@@ -342,7 +342,7 @@
     "iconSource": "assets/icons/icon.ico",
     "iconBytes": 69490,
     "iconSha256": "8a7a47d7906a72424a00a6970ad4863f40331164541251d8dc537a4933beed2e",
-    "productName": "Aglit Mini Computer",
+    "productNames": ["Aglit Mini Computer", "Aglit Computer Use"],
     "major": 5,
     "minor": 0,
     "maximumCandidateBytes": 235599360

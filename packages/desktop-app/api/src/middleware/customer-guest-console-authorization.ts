@@ -53,6 +53,20 @@ const nativeDesktopRtcOperations = new Set([
 
 const denialReasons = new Map([
   ['Private guest operator required', 'sdk_operator_required'],
+  ['Configured guest owner required', 'configured_owner_required'],
+  ['Configured guest agent required', 'configured_agent_required'],
+  ['Guest agent scope denied', 'guest_agent_denied'],
+  ['Guest device scope denied', 'guest_device_denied'],
+  ['Guest workspace scope denied', 'guest_workspace_denied'],
+  ['Guest owner scope cannot be selected', 'guest_owner_selector_denied'],
+  ['Original chat selector required', 'chat_selector_denied'],
+  ['Original guest device required', 'guest_registered_device_denied'],
+  ['Original guest host required', 'guest_host_denied'],
+  ['Stored guest chat required', 'chat_selector_invalid'],
+  ['Closed guest operation body required', 'operation_body_invalid'],
+  ['Guest owner changed', 'native_owner_changed'],
+  ['Harness session path custody changed', 'harness_path_changed'],
+
   ['Key-bound managed guest required', 'managed_owner_required'],
   ['Guest SDK custody changed', 'sdk_custody_changed'],
   ['Guest authority changed', 'native_authority_changed'],
@@ -264,7 +278,7 @@ export async function admitCustomerGuestConsole(req:Request,res:Response,operati
   const harnessPaths:Array<{value:string;allowed:string[]}>=[];
   const storageRoot=fs.realpathSync(storage.userDataPath);
   let delegatedTeamSnapshot:string|null=null;
-  let managedDeviceMetrics=false;
+  let deviceMetrics=false;
   let assertNativeCustomerControl:(()=>Promise<void>)|undefined;
   let assertOwnedTodoCancellation:(()=>Promise<void>)|undefined;
   let assertOwnedNativeFocus:(()=>Promise<void>)|undefined;
@@ -280,6 +294,19 @@ export async function admitCustomerGuestConsole(req:Request,res:Response,operati
     if(managed&&!Object.prototype.hasOwnProperty.call(TOOL_SCHEMAS,payload.params.name))
       managedCustomTool={id:payload.params.name,args:payload.params.arguments};
     const toolAction=payload.params.arguments.action;
+    // SDK custody and the current enrolled native owner authorize this device read.
+    // Session/source hints grant nothing, and readiness must not create a chat.
+    const localDeviceMetrics=local&&!managed&&payload.params.name==='p1_system'&&toolAction==='computer_metrics';
+    if(localDeviceMetrics){
+      const sessionId=payload.context?.sessionId;
+      if(params.agentId!==receipt.agentId||payload.context?.agentId!==receipt.agentId||
+         typeof sessionId!=='string'||!/^[A-Za-z0-9][A-Za-z0-9_-]{0,255}$/.test(sessionId)||
+         payload._meta?.sessionId!==sessionId||payload._meta?.conversationSessionId!==sessionId||
+         payload._meta?.persistExecution!==false||payload.profiles!==undefined||
+         Object.keys(payload._meta??{}).some(key=>!['source','sessionId','conversationSessionId','persistExecution'].includes(key))||
+         !validateGeneratedToolInput('p1_system',payload.params.arguments).ok)
+        throw Error('Closed native product tool input required');
+    }
     // The local SDK + current native owner receipt authorize the product UI to
     // cancel one existing todo in its own persisted chat. Audit hints such as
     // source/userInitiated never establish that authority. MCP calls retain the
@@ -403,7 +430,7 @@ export async function admitCustomerGuestConsole(req:Request,res:Response,operati
       }
     }
 
-    if(!managed&&!nativeCustomerControl&&payload.params.name==='p1_system' &&
+    if(!managed&&!nativeCustomerControl&&!localDeviceMetrics&&payload.params.name==='p1_system' &&
        (toolAction!=='host_vm_control'||!validateGeneratedToolInput(payload.params.name,payload.params.arguments).ok))
       throw Error('Canonical original host VM action required');
     const scopedResultRead=!!(managed||nativeCustomerControl)&&payload.params.name==='p1_system'&&
@@ -417,8 +444,8 @@ export async function admitCustomerGuestConsole(req:Request,res:Response,operati
          !validateGeneratedToolInput(payload.params.name,payload.params.arguments).ok)throw Error('Canonical managed tool action required');
     }
     // Metrics disclose this authenticated device only; synthetic MCP readiness has no chat.
-    // Other managed tools still require canonical persisted session/task scope below.
-    managedDeviceMetrics=!!managed&&payload.params.name==='p1_system'&&toolAction==='computer_metrics';
+    // Every other tool retains canonical persisted session/task scope below.
+    deviceMetrics=!!(managed||localDeviceMetrics)&&payload.params.name==='p1_system'&&toolAction==='computer_metrics';
     if(managed&&payload.params.name==='p1_task'&&payload.params.arguments.employee_id!==undefined){
       const team=await getManagedWorkspaceDeviceAssignments(storage,managed.workspaceId,deviceId);
       const sender=team.find(entry=>entry.primaryLaptopDeviceId===deviceId&&entry.agentId===managed.agentId);
@@ -442,7 +469,7 @@ export async function admitCustomerGuestConsole(req:Request,res:Response,operati
         if(meta[key]===undefined)continue;
         const sessionId=meta[idKey]??payload.context?.sessionId;
         if(typeof meta[key]!=='string'||meta[key].length>4096||!path.isAbsolute(meta[key])||typeof sessionId!=='string'||!/^[A-Za-z0-9][A-Za-z0-9_-]{0,255}$/.test(sessionId))throw Error('Bound harness session path required');
-        harnessPaths.push({value:meta[key],allowed:[path.join(storageRoot,'agents',receipt.agentId,'sessions',sessionId),...(managedDeviceMetrics?[]:[path.join(storageRoot,'sessions',sessionId)])]});
+        harnessPaths.push({value:meta[key],allowed:[path.join(storageRoot,'agents',receipt.agentId,'sessions',sessionId),...(deviceMetrics?[]:[path.join(storageRoot,'sessions',sessionId)])]});
       }
     }
     let nodes=0;
@@ -455,8 +482,8 @@ export async function admitCustomerGuestConsole(req:Request,res:Response,operati
         if(['deviceId','device_id','registeredDeviceId'].includes(key)&&!registeredDeviceAllowed(item))throw Error('Original tool device required');
         if(['sessionId','session_id','conversationSessionId'].includes(key)&&item!==undefined){
           if(transportContext&&item==='hidden')continue;
-          if(typeof item!=='string'||!/^[A-Za-z0-9][A-Za-z0-9_-]{0,255}$/.test(item))throw Error('Stored tool chat required');if(!managedDeviceMetrics&&(!delegatedTeamSnapshot||transportContext))sessions.add(item);
-          if(transportContext&&!managedDeviceMetrics)transportSessions.add(item);
+          if(typeof item!=='string'||!/^[A-Za-z0-9][A-Za-z0-9_-]{0,255}$/.test(item))throw Error('Stored tool chat required');if(!deviceMetrics&&(!delegatedTeamSnapshot||transportContext))sessions.add(item);
+          if(transportContext&&!deviceMetrics)transportSessions.add(item);
         }
         if(['toolExecutionId','tool_execution_id'].includes(key)&&item!==undefined){
           if(typeof item!=='string'||!item)throw Error('Stored execution identity required');

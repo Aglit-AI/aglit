@@ -1,4 +1,4 @@
-import { usesCustomerDevelopmentCodexAccount, prepareCustomerDevelopmentCodexAccount, removeDevelopmentCodexProxyEnvironment } from '../customer-development-codex-account';
+import { usesCustomerDevelopmentCodexAccount, removeDevelopmentCodexProxyEnvironment } from '../customer-development-codex-account';
 import {
   classifyProviderPolicyRejection,
   sanitizeProviderPolicyFailure,
@@ -873,7 +873,9 @@ export class CodexAdapter implements ProviderAdapter {
     // TOML table scope lasts until the next table header. Keep root settings
     // before the provider table so Codex reads reasoning, tools, and instructions.
     if (directDevelopmentAccount) removeDevelopmentCodexProxyEnvironment(env);
-    const modelProviderConfigLine = directDevelopmentAccount ? 'model_provider = "openai"\n' : 'model_provider = "aglit"\n';
+    const modelProviderConfigLine = directDevelopmentAccount
+      ? 'model_provider = "openai"\ncli_auth_credentials_store = "ephemeral"\n'
+      : 'model_provider = "aglit"\n';
     const aglitModelProviderConfig = directDevelopmentAccount ? '' : `[model_providers.aglit]
 name = "Aglit"
 base_url = "${escapeTomlString(aglitModelProviderBaseUrl)}"
@@ -1214,6 +1216,7 @@ ${aglitModelProviderConfig}`;
     workingDirectory: string,
     context?: PrepareSessionContext
   ): Promise<void> {
+    PathManager.assertRuntimeOwnedSessionPath(_sessionPath);
     console.log(
       `[CodexAdapter] Preparing session for agent ${agentId} (${sessionId}) at ${workingDirectory}`
     );
@@ -1227,6 +1230,29 @@ ${aglitModelProviderConfig}`;
       `.aglit-prepared-${process.pid}-${context?.env?.AGLIT_CODEX_COMPUTER_USE_ENABLED === '1' ? 'native-control' : 'p1-control'}`
     );
     const customerNativeBrowser = process.env.AGLIT_LOCAL_GUEST === '1' && context?.env?.AGLIT_CODEX_COMPUTER_USE_ENABLED === '1';
+    // The original native owner retains refresh credentials in source development.
+    // Remove stale session copies before the immutable-assets marker too, so no
+    // prepared session can retain an independent OAuth refresh owner.
+    {
+      for (const relative of ['.codex', path.join('.config', 'codex')]) {
+        const directory = path.join(_sessionPath, '.codex-home', relative);
+        try {
+          const st = fs.lstatSync(directory);
+          const actual = fs.realpathSync(directory);
+          const expected = path.resolve(directory);
+          const canonical = process.platform === 'win32'
+            ? actual.toLowerCase() === expected.toLowerCase()
+            : actual === expected;
+          if (!st.isDirectory() || st.isSymbolicLink() || !canonical) {
+            throw new Error('Canonical session Codex home required');
+          }
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code === 'ENOENT') continue;
+          throw error;
+        }
+        fs.rmSync(path.join(directory, 'auth.json'), { force: true });
+      }
+    }
     if (fs.existsSync(preparationMarker) && context?.env?.AGLIT_CODEX_COMPUTER_USE_ENABLED !== '1') {
       await refreshCodexAgentSkills(
         agentId,
@@ -1285,13 +1311,13 @@ ${aglitModelProviderConfig}`;
         })) {
           throw new Error('Native Codex control requires provisioned bundled plugin assets.');
         }
-        // Source development uses the Host-approved account. Production keeps its proxy boundary.
+        // Source development borrows access tokens from its original native owner.
+        // Production keeps its proxy boundary; neither mode owns session OAuth.
         for (const authPath of [
           path.join(sessionCodexDir, 'auth.json'),
           path.join(sessionXdgCodexDir, 'auth.json'),
         ]) {
-          if (usesCustomerDevelopmentCodexAccount()) prepareCustomerDevelopmentCodexAccount(authPath);
-          else fs.rmSync(authPath, { force: true });
+          fs.rmSync(authPath, { force: true });
         }
         for (const fileName of seedFiles) {
           const dest = path.join(sessionCodexDir, fileName);

@@ -8,6 +8,7 @@
   "scripts": {
     "sync:windows": "bash scripts/sync/sync-windows.sh",
     "dev": "node scripts/dev/dev.js --preset=default",
+    "dev:host": "node packages/host-app/scripts/dev.cjs",
     "dev:all": "node scripts/dev/dev.js --preset=all",
     "dev:lean": "node scripts/dev/dev.js --preset=lean",
     "dev:mobile": "AGLIT_DEV_WITH_MOBILE=1 AGLIT_DEV_BOOT_MOBILE_SIMULATOR=0 node scripts/dev/dev.js",

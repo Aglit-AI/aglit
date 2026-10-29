@@ -1,4 +1,5 @@
 import { UserOAuthRouter } from './user-oauth-router';
+import { registerComputerUseAccessControl } from '../services/sdk/computer-use-control';
 import { readRemoteDeviceIdentity } from '../services/remote/remote-device-identity';
 import type { RuntimeApi } from '@aglit-ai/types';
 import {
@@ -1968,6 +1969,14 @@ export function createSystemRouter(
           `🔐 [SystemSettings] Using OAuth user ID: ${userId} (${session.email || 'unknown'})`
         );
 
+        if (process.argv.includes('--computer-use') && enableAnywhereAccess) {
+          const storage = deps?.storageManager || container.resolve<FileStorageManager>('FileStorageManager');
+          const deviceId = await container.resolve<RemoteAccessService>('RemoteAccessService').getRegisteredDeviceId();
+          const owner = await storage.get<{ userId: string; deviceId: string }>('computer-use', 'registration-owner');
+          if (owner && (owner.userId !== userId || owner.deviceId !== deviceId))
+            return res.status(403).json({ success: false, error: 'Sign in as this Computer Use installation owner before changing remote access.' });
+          await storage.put('computer-use', 'registration-owner', { userId, deviceId });
+        }
         const applyResult = await applyAnywhereAccessSetting(
           userId,
           enableAnywhereAccess
@@ -1993,6 +2002,8 @@ export function createSystemRouter(
       }
     }
   );
+
+  registerComputerUseAccessControl(updateAnywhereAccessHandler);
 
   const getAnywhereAccessEligibilityHandler = async (_req: Request, res: Response) => {
     try {

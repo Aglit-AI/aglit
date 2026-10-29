@@ -622,11 +622,13 @@ function nativeInvocationUnchanged(row,owner){
 function installedWatcherBinding(row,owner,root,config,controls){
  strictKeys(row.invocationRole,['kind','configPath']);need(owner&&owner.uid===process.getuid()&&row.nativeScriptTokenIndex===1,'Original installed watcher occurrence required');
  const file=path.join(config.value.stateDirectory,'controllers/watcher-active.json'),marker=readControl(file,controls,{canonicalJson:true,maximum:16384}),w=marker.value;
- strictKeys(w,['kind','version','hostname','uid','launcherPid','launcherBirth','configPath','configSha256','directory','sourceCommit','node','createdAt']);
- need(w.kind==='aglit-package-cd-installed-watcher-v1'&&w.version===1&&w.hostname===require('node:os').hostname()&&w.uid===owner.uid&&w.launcherPid===owner.ppid&&Number.isSafeInteger(w.launcherPid)&&w.launcherPid>1&&typeof w.launcherBirth==='string'&&w.launcherBirth.length>0&&w.launcherBirth.length<=128&&w.configPath===config.control.path&&w.configSha256===config.control.sha256&&w.directory===root&&SOURCE.test(w.sourceCommit||'')&&Number.isSafeInteger(w.createdAt)&&w.createdAt>0&&sourcePredatesOccurrence(marker.control,owner),'Original installed watcher marker binding differs');
+ const v2=w.kind==='aglit-package-cd-installed-watcher-v2'&&w.version===2;
+ strictKeys(w,['kind','version','hostname','uid','launcherPid','launcherBirth','configPath','configSha256','directory','sourceCommit','node','createdAt',...(v2?['id','secretSha256','launcherNative']:[])]);
+ need((v2&&UUID.test(w.id||'')&&SHA.test(w.secretSha256||'')&&object(w.launcherNative)||w.kind==='aglit-package-cd-installed-watcher-v1'&&w.version===1)&&w.hostname===require('node:os').hostname()&&w.uid===owner.uid&&w.launcherPid===owner.ppid&&Number.isSafeInteger(w.launcherPid)&&w.launcherPid>1&&typeof w.launcherBirth==='string'&&w.launcherBirth.length>0&&w.launcherBirth.length<=128&&w.configPath===config.control.path&&w.configSha256===config.control.sha256&&w.directory===root&&SOURCE.test(w.sourceCommit||'')&&Number.isSafeInteger(w.createdAt)&&w.createdAt>0&&sourcePredatesOccurrence(marker.control,owner),'Original installed watcher marker binding differs');
  exactPath(w.node);const probe=String.raw`import sys,json,runpy,subprocess,os
 v=json.load(sys.stdin);n=runpy.run_path(sys.argv[1],run_name='readonly_installed_watcher_occurrences');w=v['marker'];child=n['occurrence'](v['child']['pid']);assert child==v['child']and child['ppid']==w['launcherPid']and child['uid']==w['uid']
 parent=n['occurrence'](w['launcherPid']);assert parent['uid']==child['uid']
+if w['version']==2:assert parent==w['launcherNative']
 script=w['directory']+'/packages/pipeline-app/scripts/package-cd.cjs'
 a,c=n['original_argv'](child['pid']);assert c==child and a==[w['node'],script,'--config',w['configPath'],'--watch']
 a,p=n['original_argv'](parent['pid']);assert p==parent and len(a)==4 and a[1:]==[script,'--config',w['configPath']]and a[0].startswith('/')and os.path.realpath(a[0])==w['node']
@@ -810,13 +812,21 @@ const FAILED_STAGE_INPUT_COMPAT=Object.freeze({
 function failedStageInputCompatible(expected,actualSha256,platform,helperSha256,ownHelperSha256){const p=FAILED_STAGE_INPUT_COMPAT[expected?.consumer];return platform==='mac'&&expected?.adopted===true&&Boolean(p)&&p.includes(expected.sourceSha256)&&p.includes(actualSha256)&&REVIEWED_ADMISSION_HELPERS.includes(helperSha256)&&sameInputAdmissionHelper(helperSha256,ownHelperSha256);}
 // Branding inspection and platform publication ownership differ; these exact
 // publishers retain the same first-byte package-output-use admission/selectors.
-const REVIEWED_ICON_INSPECTION_PUBLISHERS=Object.freeze(['7b3eed5298b9316e8625565246f22ae4a564fab8b2ffd546b19e8889ecfa33d7','46f1778ec1f1567c683f17b69fabdc6a04fc766626bd664a6556a2ed09800143','73694c8ff272f09663ab64dc9aac9738f75390ad009ec1ab2275fd0125b4751f']);
+const REVIEWED_ICON_INSPECTION_PUBLISHERS=Object.freeze(['7b3eed5298b9316e8625565246f22ae4a564fab8b2ffd546b19e8889ecfa33d7','46f1778ec1f1567c683f17b69fabdc6a04fc766626bd664a6556a2ed09800143','73694c8ff272f09663ab64dc9aac9738f75390ad009ec1ab2275fd0125b4751f','ae09c1f480c97e477541e4387c36c72fced7b5365648d577811866a8ac537319','12a4e257437421e2fc4e08d07764a91debd28fc8cf77ef235732996878b501d7']);
 // The successor adds build:mac-app-store in setting(); admit/add/verify/close
 // are byte-identical. This is input custody compatibility, not build approval.
 // Stable tools-cache preparation leaves admit/add/verify/close input custody unchanged.
 const REVIEWED_HOST_NATIVE_INPUT_SOURCES=Object.freeze(['733afcd883b07fea2e119ea30abf2a814d760d8cb314e012e6cf51f93ae76d52','5601d43c164c454ce539fcdbc90ebf26819da216d9bd0c94954971d0e4cf355c','e5d5c4e3a44329515796403f674b7b7bea67f8fc55ec98ecbe37fa575ed3ffc5']);
 function reviewedHostNativeInputCompatible(expected,actualSha256,helperSha256,ownHelperSha256){return expected?.adopted===true&&['host-native-input-contract','host-cd-native-input'].includes(expected.consumer)&&REVIEWED_HOST_NATIVE_INPUT_SOURCES.includes(expected.sourceSha256)&&REVIEWED_HOST_NATIVE_INPUT_SOURCES.includes(actualSha256)&&REVIEWED_ADMISSION_HELPERS.includes(helperSha256)&&sameInputAdmissionHelper(helperSha256,ownHelperSha256);}
+// Only the bootstrap request password pattern differs. The nativeManifest and
+// compilation definitions used to project selected input paths are identical.
+const REVIEWED_VENDOR_BOOTSTRAP_INPUT_SCHEMA=Object.freeze({relative:'scripts/vm/mac/customer-vendor-bootstrap.schema.json',expected:'cace91b78989b2cf77ca58e07470f110b0c49d6cb89b19618040aee822424819',actual:'3b4c0587046a733eaf7b2e86a8b0d3e2d16294d876baf423c8fced3b9399da63'});
 function compatibleSourceReader(root,expected,control,controls,platform,owners=[]){
+ if(platform==='mac'&&expected?.adopted===true&&expected.consumer==='host-native-input-contract'&&expected.relative===REVIEWED_VENDOR_BOOTSTRAP_INPUT_SCHEMA.relative&&control.path===path.join(root,REVIEWED_VENDOR_BOOTSTRAP_INPUT_SCHEMA.relative)&&expected.sourceSha256===REVIEWED_VENDOR_BOOTSTRAP_INPUT_SCHEMA.expected&&control.sha256===REVIEWED_VENDOR_BOOTSTRAP_INPUT_SCHEMA.actual){
+  const helper=readControl(path.join(root,'scripts/deploy/package-output-use.cjs'),controls,{json:false,maximum:2*1024**2}),ownHelper=readControl(path.join(__dirname,'package-output-use.cjs'),controls,{json:false,maximum:2*1024**2});
+  if(!REVIEWED_ADMISSION_HELPERS.includes(helper.control.sha256)||!sameInputAdmissionHelper(helper.control.sha256,ownHelper.control.sha256)||owners.some(owner=>!sourcePredatesOccurrence(helper.control,owner)||!lifecycle.sameOccurrence(owner,lifecycle.occurrence(owner.pid))))return false;
+  controls.push({path:control.path,reviewedHostInputSchemaCompatibility:{consumer:expected.consumer,relative:expected.relative,expectedSourceSha256:expected.sourceSha256,actualSourceSha256:control.sha256,helperSha256:helper.control.sha256,platform:'mac',inputScopeOnly:true,passwordValidationApprovalClaim:false,authenticationApprovalClaim:false,publicationSuccessClaim:false,currentOccurrences:owners}});return true;
+ }
  if(platform==='mac'&&expected?.consumer==='host-native-input-contract'&&REVIEWED_HOST_NATIVE_INPUT_SOURCES.includes(expected.sourceSha256)&&REVIEWED_HOST_NATIVE_INPUT_SOURCES.includes(control.sha256)){
   const helper=readControl(path.join(root,'scripts/deploy/package-output-use.cjs'),controls,{json:false,maximum:2*1024**2}),ownHelper=readControl(path.join(__dirname,'package-output-use.cjs'),controls,{json:false,maximum:2*1024**2});
   if(!reviewedHostNativeInputCompatible(expected,control.sha256,helper.control.sha256,ownHelper.control.sha256)||owners.some(owner=>!sourcePredatesOccurrence(helper.control,owner)||!lifecycle.sameOccurrence(owner,lifecycle.occurrence(owner.pid))))return false;

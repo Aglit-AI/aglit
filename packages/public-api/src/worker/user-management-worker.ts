@@ -50,6 +50,7 @@ import {
 } from '../core/datadog-redaction';
 import { infoLog, initializeInfoLogging } from '../core/info-logging';
 import { UserInformationService } from '../core/services/user-information-service';
+import { withoutAccountTrialPolicy } from '../core/services/account-trial-policy';
 import {
   loadOptionalAuthUserProfile,
   shouldLoadOptionalAuthUserProfile,
@@ -244,6 +245,8 @@ export type WorkerContext = Context<WorkerEnvironment>;
 // remains authoritative: public trailing-slash variants must still be listed
 // explicitly in USER_WORKER_ROOT_PUBLIC_ROUTES before any handler can run.
 const app = new Hono<{ Bindings: Env; Variables: Variables }>({ strict: false });
+// API-only routes have no undeclared legacy root alias.
+export const userManagementApiOnlyApp = new Hono<WorkerEnvironment>({ strict: false });
 app.use('*', async (c, next) => {
   initializeInfoLogging(c.env as Env);
   await next();
@@ -4377,7 +4380,7 @@ app.post('/auth/email/verify-code', async c => {
 
     return c.json(
       {
-        user,
+        user: withoutAccountTrialPolicy(user),
         sessionId: authService.toSessionCookieValue(session),
         csrfToken: session.csrfToken,
         refreshToken: emailRefresh.refreshToken,
@@ -5586,7 +5589,7 @@ app.post('/create-with-oauth', async c => {
     }
 
     const response: CreateUserWithOAuthResponse = {
-      user,
+      user: withoutAccountTrialPolicy(user),
       sessionId: authService.toSessionCookieValue(session),
       message: 'User authenticated successfully',
       accessToken: effectiveAccessToken, // Include access token for desktop app
@@ -5685,7 +5688,7 @@ app.post('/refresh-token', async c => {
         csrfToken: session.csrfToken,
         refreshToken: rotated.refreshToken,
         expiresIn: 24 * 60 * 60,
-        user,
+        user: withoutAccountTrialPolicy(user),
       });
     }
 
@@ -5916,7 +5919,7 @@ app.post('/refresh-token', async c => {
       expiresIn: result.expiresIn,
       scopes: result.scopes,
       success: true,
-      user, // Include user info to enable userId migration in existing sessions
+      user: user ? withoutAccountTrialPolicy(user) : user, // Retain public userId migration without internal trial policy.
     });
   } catch (error) {
     console.error('Token refresh error:', error);
@@ -6578,7 +6581,7 @@ app.get('/me/remote-access', requireAuth, async c => {
 
 // ======================================================================// MULTI-DEVICE REMOTE ACCESS ENDPOINTS
 // ======================================================================
-app.post('/me/devices/:deviceId/heartbeat', requireAuth, handleUserDeviceHeartbeat);
+userManagementApiOnlyApp.post('/me/devices/:deviceId/heartbeat', requireAuth, handleUserDeviceHeartbeat);
 
 /**
  * POST /me/devices

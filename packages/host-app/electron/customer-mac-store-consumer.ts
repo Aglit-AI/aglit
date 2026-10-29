@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
-import {randomBytes,randomUUID,createHash} from 'node:crypto';
+import {randomUUID,createHash} from 'node:crypto';
 import {execFile,type ChildProcess} from 'node:child_process';
 import {promisify} from 'node:util';
 import type {FileStorageManager} from '../../host-setup-shared/src/contracts/customer-host-record-storage';
@@ -12,7 +12,7 @@ import bootstrapSchema from '../../../scripts/vm/mac/customer-vendor-consumer.sc
 import {parseFactoryJson,validateCustomerMacFactorySourceValue} from './customer-mac-factory-contract';
 import {parseCustomerLocalOsPrincipal,sameLocalOsIdentity,sameLocalOsSession,type CustomerLocalOsPrincipal} from './customer-local-os-owner';
 import {isAdmittedCustomerMacStoreRuntime,assertCustomerMacStoreImageCapacity,CustomerMacStoreVm,completedCustomerMacStoreImage,importCustomerMacStoreImage,recoverCustomerMacStoreImage,type AdmittedMacStoreRuntime} from './customer-mac-store-runtime';
-import {acquireCustomerMacStoreImage,verifiedCustomerMacStoreImageBytes} from './customer-mac-store-image';
+import {acquireCustomerMacStoreImage,verifyCustomerMacStoreImageCache,releaseCustomerMacStoreImageVerification,retireCustomerMacStoreImageSource} from './customer-mac-store-image';
 import {customerMacVendorImage,customerMacVendorLegacyImage,customerMacVendorImageForDigest,parseCustomerVendorProvenance,type CustomerMacVendorProvenance} from './customer-mac-vendor-contract';
 import type {LocalMacGuestOptions} from './local-mac-guest';
 const execute=promisify(execFile),namespace='customer-mac-store-guest-v1';
@@ -55,6 +55,7 @@ export class CustomerMacStoreConsumer {
   private readonly children=new Set<ChildProcess>();
   private cancellation=new AbortController();private closed=false;private busy=false;
   private vm?:CustomerMacStoreVm;private vmRecord?:Readonly<MacStoreGuestRecord>;
+  private addressStartup?:{vm:CustomerMacStoreVm;deadline:number;ready:boolean};
   private originalJson:string|null=null;private pending?:Promise<unknown>;
   constructor(private readonly deps:MacStoreConsumerDependencies){if(!isAdmittedCustomerMacStoreRuntime(deps.admission))throw denied()}
   private signal(){return AbortSignal.any([this.deps.signal,this.cancellation.signal])}
@@ -98,6 +99,25 @@ export class CustomerMacStoreConsumer {
     if(!version)throw Error('Mini computer macOS compatibility check failed');
     if(Number(version[1])<image.minHostMajor)throw Error('This macOS image requires macOS 26 or later on your Mac');
   }
+  private async retireImageSource(record:Readonly<MacStoreGuestRecord>,owner:Readonly<CustomerLocalOsPrincipal>){
+    const expected=JSON.stringify(record);
+    const committed=async()=>{
+      await this.scope(record,owner);
+      if(this.children.size||this.vm||!record.configurationSha256||JSON.stringify(await this.readCurrent())!==expected)throw denied();
+      const complete=completedCustomerMacStoreImage(this.deps.admission,record.nativeVmId,record.imageDigest);
+      if(!complete||complete.configurationSha256!==record.configurationSha256)throw denied();
+      this.configuration(record);
+    };
+    try{
+      await committed();this.deps.progress({vmId:record.vmId,phase:'Clearing completed setup downloads…'});
+      const result=await retireCustomerMacStoreImageSource({directory:this.directory(record),imageDigest:record.imageDigest,assertCommitted:committed});
+      console.info('Completed macOS setup download cleanup',{vmId:record.nativeVmId,...result});
+      if(result.retainedFiles)console.warn('Unrecognized or interrupted setup downloads were preserved; mini computer setup will continue');
+    }catch{
+      // Source retirement is maintenance, never a reason to fail a committed VM.
+      console.warn('Some macOS setup downloads were retained because cleanup could not be completed; mini computer setup will continue');
+    }
+  }
   async create(resources?:ComputerSetupResources):Promise<{vmId:string;restoreId:string}>{
     if(this.busy||this.closed)throw denied();if(resources)throw Error('App Store mini computer resource changes require native restart support');
     if(this.cancellation.signal.aborted){if(this.children.size)throw denied();this.cancellation=new AbortController()}
@@ -123,18 +143,21 @@ export class CustomerMacStoreConsumer {
           if(fs.existsSync(attempt)){
             if(!fs.existsSync(closed))throw Error('The original image import remains uncertain; your files are preserved');
             const completed=completedCustomerMacStoreImage(this.deps.admission,next.nativeVmId,next.imageDigest);
-            if(completed)next.configurationSha256=completed.configurationSha256
+            if(completed){next.configurationSha256=completed.configurationSha256;await this.save(next)}
             else await recoverCustomerMacStoreImage(this.deps.admission,next.nativeVmId,{imageDigest:next.imageDigest,signal:this.signal(),assertIdle:async()=>{await live();if(this.vm)throw denied()},onOwnedChild:this.owned});
           }
           if(!next.configurationSha256){
-            const preparedCompressedBytes=await verifiedCustomerMacStoreImageBytes(this.directory(next),next.imageDigest);
-            await assertCustomerMacStoreImageCapacity(this.deps.admission,next.nativeVmId,{mode:'image',imageDigest:next.imageDigest,preparedCompressedBytes,signal:this.signal(),onOwnedChild:this.owned});
-            next.state='downloading';await this.save(next);
-            await acquireCustomerMacStoreImage({directory:this.directory(next),imageDigest:next.imageDigest,signal:this.signal(),assertLive:live,
-              progress:(downloadedBytes,phase)=>this.deps.progress({vmId:next.vmId,phase:`${phase==='verify'?'Checking macOS':'Downloading macOS'}… (${Math.min(100,Math.max(0,Math.floor(downloadedBytes/customerMacVendorImageForDigest(next.imageDigest).compressedBytes*100)))}%)`,downloadedBytes}),
-              importImage:async()=>{next.state='importing';await this.save(next);this.deps.progress({vmId:next.vmId,phase:'Preparing macOS…'});const identity=await importCustomerMacStoreImage(this.deps.admission,next.nativeVmId,{imageDigest:next.imageDigest,signal:this.signal(),assertLive:live,onOwnedChild:this.owned});next.configurationSha256=identity.configurationSha256;await this.save(next)}});
+            const verification=await verifyCustomerMacStoreImageCache(this.directory(next),next.imageDigest);
+            try{
+              await assertCustomerMacStoreImageCapacity(this.deps.admission,next.nativeVmId,{mode:'image',imageDigest:next.imageDigest,preparedCompressedBytes:verification.bytes,signal:this.signal(),onOwnedChild:this.owned});
+              next.state='downloading';await this.save(next);
+              await acquireCustomerMacStoreImage({directory:this.directory(next),imageDigest:next.imageDigest,verification,signal:this.signal(),assertLive:live,
+                progress:(downloadedBytes,phase)=>this.deps.progress({vmId:next.vmId,phase:`${phase==='verify'?'Checking macOS':'Downloading macOS'}… (${Math.min(100,Math.max(0,Math.floor(downloadedBytes/customerMacVendorImageForDigest(next.imageDigest).compressedBytes*100)))}%)`,downloadedBytes}),
+                importImage:async()=>{next.state='importing';await this.save(next);this.deps.progress({vmId:next.vmId,phase:'Preparing macOS…'});const identity=await importCustomerMacStoreImage(this.deps.admission,next.nativeVmId,{imageDigest:next.imageDigest,signal:this.signal(),assertLive:live,onOwnedChild:this.owned});next.configurationSha256=identity.configurationSha256;await this.save(next)}});
+            }finally{await releaseCustomerMacStoreImageVerification(verification)}
           }
         }
+        await this.retireImageSource(next,owner);
         const configuration=this.configuration(next);
         const bootstrap=path.join(this.directory(next),'bootstrap');await this.privateDirectory(bootstrap,true);
         const zip=path.join(bootstrap,'customer-vendor-bootstrap.zip');
@@ -154,9 +177,15 @@ export class CustomerMacStoreConsumer {
     await this.scope(record);this.configuration(record);
     if(this.vm){if(this.vmRecord?.nativeVmId!==record.nativeVmId)throw denied();await this.vm.assertLive();return}
     if(!record.configurationSha256)throw denied();
+    // Earlier releases retained image layers after enrollment. The first stopped
+    // reopen verifies and retires them; subsequent opens skip missing blobs.
+    if(record.state==='enrolled')await this.retireImageSource(record,await this.scope(record));
     if(record.state!=='enrolled'&&!record.bootstrapStarted&&this.configuration(record).bootstrapArchiveSha256!==this.deps.admission.bootstrapArchiveSha256)throw Error('Original unfinished setup requires its admitted bootstrap archive');
     await assertCustomerMacStoreImageCapacity(this.deps.admission,record.nativeVmId,{mode:'resume',imageDigest:record.imageDigest,signal:this.signal(),onOwnedChild:this.owned});
     const vm=new CustomerMacStoreVm(this.deps.admission,{vmId:record.nativeVmId,configurationSha256:record.configurationSha256});this.vm=vm;this.vmRecord=record;
+    // Native running precedes the guest login agent's RPC listener. This one
+    // deadline belongs to this exact native occurrence, never to each retry.
+    this.addressStartup={vm,deadline:performance.now()+180000,ready:false};
     void vm.closed.then(()=>{if(this.vm===vm){this.vm=undefined;this.vmRecord=undefined}},()=>{});
     await vm.ready;await this.scope(record);await vm.assertLive();
     if(record.manuallyStopped){const current=await this.readCurrent(true);if(!current||JSON.stringify(current)!==JSON.stringify(record))throw denied();
@@ -192,7 +221,7 @@ export class CustomerMacStoreConsumer {
       this.deps.progress({vmId:record.vmId,phase:'Recovering your mini computer…'});
       try{raw=await vm.bootstrapReceipt(options())}catch(error){throw Error('Mini computer enrollment receipt is unavailable; original setup is preserved',{cause:error})}
     }else{
-      const request={kind:'aglit-customer-vendor-bootstrap-input-v1',...binding,password:randomBytes(32).toString('base64url')};
+      const request={kind:'aglit-customer-vendor-bootstrap-input-v1',...binding,password:'admin'};
       validateCustomerMacFactorySourceValue(request,bootstrapSchema);await live();record.bootstrapStarted=true;await this.save(record);
       const bytes=Buffer.from(JSON.stringify(request));
       try{raw=await vm.bootstrap(bytes,{signal:this.signal(),deadline:performance.now()+180000,onOwnedChild:this.owned})}finally{bytes.fill(0);request.password=''}
@@ -212,12 +241,40 @@ export class CustomerMacStoreConsumer {
   }
   options(record:Readonly<MacStoreGuestRecord>):LocalMacGuestOptions {if(record.state!=='enrolled')throw denied();return{vmId:record.vmId,sshUser:'admin',sshIdentityFile:path.join(this.directory(record),'identity'),sshKnownHostsFile:path.join(this.directory(record),'known_hosts'),guestApiPort:49117}}
   provenance(record:Readonly<MacStoreGuestRecord>):Readonly<CustomerMacVendorProvenance>{return parseCustomerVendorProvenance({kind:'customer-mac-vendor-provenance-v1',imageDigest:record.imageDigest,vmId:record.vmId,restoreId:record.nativeVmId,configurationSha256:record.configurationSha256,bootstrapReceiptSha256:digest(JSON.stringify(record.bootstrapReceipt)),guestUuid:record.bootstrapReceipt?.actualGuestUuid})}
-  async privateAddress(record:Readonly<MacStoreGuestRecord>,signal:AbortSignal){await this.assertLive(record);return this.vm!.privateAddress({signal,deadline:performance.now()+30000,onOwnedChild:this.owned})}
+  async privateAddress(record:Readonly<MacStoreGuestRecord>,signal:AbortSignal){
+    await this.assertLive(record);const vm=this.vm!,startup=this.addressStartup;
+    const now=performance.now();
+    // A later explicit Retry can make a normal bounded read after startup's
+    // one long budget expired; it cannot renew that original startup budget.
+    const deadline=startup?.vm===vm&&!startup.ready&&startup.deadline>now?startup.deadline:now+30000;
+    const address=await vm.privateAddress({signal,deadline,onOwnedChild:this.owned});
+    await this.assertLive(record);if(this.vm!==vm)throw denied();
+    if(startup?.vm===vm)startup.ready=true;
+    return address;
+  }
   async readResources(){const record=await this.current();if(!record||!record.configurationSha256)throw Error('Create your mini computer first');const c=this.configuration(record);
     const limits={...customerVmResourceLimits(os.cpus().length,os.totalmem()),cpuMin:2,memoryMinMiB:4096};
     return{values:parseCustomerVmResources({cpuCount:c.cpuCount,memoryMiB:Number(c.memoryBytes)/1048576,display:{width:c.displayWidth,height:c.displayHeight}},limits),
       limits,stopped:!this.vm,editable:false,revision:1,changeUnavailableReason:'native-restart-recovery-unavailable' as const};}
   async openSetup(){const record=await this.current();if(!record)throw denied();await this.start(record);return{vmId:record.vmId}}
+  private developmentClosing?:{record:string;vm:CustomerMacStoreVm;issued:boolean};
+  async coldCloseOriginal(record:Readonly<MacStoreGuestRecord>,shutdown:(issued:()=>void)=>Promise<void>){
+    await this.scope(record,undefined,true);
+    const binding=JSON.stringify(record);
+    if(this.developmentClosing&&this.developmentClosing.record!==binding)throw denied();
+    if(!this.developmentClosing){await this.assertLive(record);this.developmentClosing={record:binding,vm:this.vm!,issued:false}}
+    const original=this.developmentClosing.vm;
+    if(!this.developmentClosing.issued){
+      if(this.vm!==original)throw denied();
+      try{await shutdown(()=>{if(this.developmentClosing?.vm!==original)throw denied();this.developmentClosing.issued=true})}
+      catch(error){if(!this.developmentClosing.issued)throw error}
+    }else if(this.vm&&this.vm!==original)throw denied();
+    // Retain the exact handle across an uncertain SSH result; a later retry can
+    // join its positive STOPPED event without replaying a shutdown on a successor.
+    await original.waitForGuestShutdown();
+    if(this.vm===original){this.vm=undefined;this.vmRecord=undefined}
+    this.developmentClosing=undefined;
+  }
   async suspendOriginal(record:Readonly<MacStoreGuestRecord>){await this.scope(record,undefined,true);if(!this.vm)return;
     if(this.vmRecord?.nativeVmId!==record.nativeVmId||this.vmRecord.configurationSha256!==record.configurationSha256)throw denied();
     const original=this.vm;await original.suspend();await original.closed;this.vm=undefined;this.vmRecord=undefined}

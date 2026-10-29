@@ -1,8 +1,9 @@
 import {customerWindowsPrivateFilePrelude} from './customer-windows-private-file';
+import {customerWindowsHiddenGuestTaskPrelude} from './customer-windows-hidden-guest-task';
 
 /** Temporarily add a loopback debugger to this development VM's existing native
  * task. Restore the exact launcher bytes before returning; never edit app code. */
-export const customerWindowsDevelopmentObserver=customerWindowsPrivateFilePrelude+String.raw`
+export const customerWindowsDevelopmentObserver=customerWindowsPrivateFilePrelude+customerWindowsHiddenGuestTaskPrelude+String.raw`
 $ErrorActionPreference='Stop';$r=[Console]::In.ReadToEnd()|ConvertFrom-Json
 $sid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value
 if((Get-CimInstance Win32_ComputerSystemProduct).UUID.ToLowerInvariant() -cne $r.owner.guestHardwareId -or $sid -cne $r.owner.guestSid){throw 'Original development observer guest required'}
@@ -27,7 +28,11 @@ try{
  if(($text.Split([char]10)|Where-Object{$_.TrimEnd([char]13) -ceq $expected}).Count -ne 1){throw 'Original observer launcher required'}
  $taskName='Aglit Mini Computer '+$marker.installationId;$task=Get-ScheduledTask -TaskName $taskName
  $account=[string]$task.Principal.UserId;$taskSid=if($account -match '^S-1-'){$account}else{([Security.Principal.NTAccount]::new($account)).Translate([Security.Principal.SecurityIdentifier]).Value}
- if($taskSid -cne $sid -or $task.Principal.RunLevel -ne 'Limited' -or $task.Principal.LogonType -ne 'Interactive' -or @($task.Actions).Count -ne 1 -or $task.Actions[0].Execute -ine (Join-Path $env:SystemRoot 'System32\cmd.exe') -or !$task.Actions[0].Arguments.Contains($launcher) -or $task.Actions[0].WorkingDirectory -cne $parent){throw 'Original observer task required'}
+ $hiddenAction=GetHiddenGuestTaskAction $launcher (Join-Path $profile 'desktop-startup.log') $parent
+ $hiddenTask=$task.Actions[0].Execute -ieq $hiddenAction.Execute -and $task.Actions[0].Arguments -ceq $hiddenAction.Arguments
+ $legacyArgument='/d /c ""'+$launcher+'" 1>>"'+(Join-Path $profile 'desktop-startup.log')+'" 2>&1"'
+ $legacyTask=$task.Actions[0].Execute -ieq (Join-Path $env:SystemRoot 'System32\cmd.exe') -and $task.Actions[0].Arguments -ceq $legacyArgument
+ if($taskSid -cne $sid -or $task.Principal.RunLevel -ne 'Limited' -or $task.Principal.LogonType -ne 'Interactive' -or @($task.Actions).Count -ne 1 -or !($hiddenTask -or $legacyTask) -or $task.Actions[0].WorkingDirectory -cne $parent){throw 'Original observer task required'}
  if($task.State -eq 'Running'){Stop-ScheduledTask -TaskName $taskName}
  # The original GUI may have relaunched away from the scheduler's job. Stop
  # only held processes with the original private application path and SID.

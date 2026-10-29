@@ -298,7 +298,12 @@ def create(args):
     profile = json.loads(PROFILE.read_text())
     if profile.get("version") != 1:
         raise ValueError("Unsupported worktree profile version")
-    includes = list(dict.fromkeys(relative_path(p) for p in profile["include"] + args.include))
+    source_profiles = profile.get("sourceProfiles", {})
+    selected = []
+    for name in args.source_profile:
+        if name not in source_profiles: raise ValueError("Unknown source profile: " + name)
+        selected += source_profiles[name]["includes"]
+    includes = list(dict.fromkeys(relative_path(p) for p in profile["include"] + args.include + selected))
     roots = [relative_path(p) for p in profile["rootFiles"]]
     if any(excluded(p, profile, args.with_proof_media) for p in includes):
         raise ValueError("Requested path is excluded by the profile; proof media requires --with-proof-media")
@@ -387,6 +392,7 @@ def main():
     parser.add_argument("--branch", required=True)
     parser.add_argument("--base", required=True, help="Explicit reviewed commit or ref; resolved once")
     parser.add_argument("--include", action="append", default=[], help="Needed source/test file or directory; repeatable")
+    parser.add_argument("--source-profile", action="append", default=[], help="Named source closure from task-worktree-profile.json; repeatable, no install or launch")
     parser.add_argument("--workspace-package", action="append", default=[],
                         help="Opt in to local workspace dependency links for an included package directory; repeatable, no install")
     parser.add_argument("--with-proof-media", action="store_true", help="Explicit opt-in for tasks that need proof/media paths")

@@ -6,6 +6,7 @@
 // Mac-only command reconciliation is not part of these Windows entrypoints.
 const WINDOWS_DEPLOY_INPUTS=Object.freeze([
  'scripts/deploy/README-package-publication-windows-retirement.md',
+ 'scripts/deploy/README-windows-build-output-custody.md',
  'scripts/deploy/action-tools-artifact-cache.cjs',
  'scripts/deploy/asar-closed-inventory.py',
  'scripts/deploy/bootstrap-host-mac-pnpm.cjs',
@@ -56,12 +57,21 @@ const WINDOWS_DEPLOY_INPUTS=Object.freeze([
  'scripts/deploy/managed-host-installer-manifest.schema.json',
  'scripts/deploy/managed-host-windows-installer-manifest.schema.json',
  'scripts/deploy/windows-app-branding.cjs',
+ 'scripts/deploy/windows-build-output-custody.cjs',
+ 'scripts/deploy/windows-build-output-custody.ps1',
+ 'scripts/deploy/windows-build-output-custody.schema.json',
+ 'scripts/deploy/windows-build-native-job.cjs',
+ 'scripts/deploy/windows-build-native-job.ps1',
  'scripts/deploy/windows-native-chrome-extension-settings.ps1',
  'scripts/deploy/windows-native-pipe.cjs',
  'scripts/deploy/managed-macos-tcc.py',
  'scripts/deploy/managed-macos-customer-vendor-policy.py',
  'scripts/deploy/managed-windows-full-bundle.cjs',
  'scripts/deploy/native-package-manager.cjs',
+ 'scripts/deploy/native-pnpm-store.cjs',
+ 'scripts/deploy/native-pnpm-store.py',
+ 'scripts/deploy/package-dependency-heavy-lease.py',
+ 'scripts/deploy/package-output-native-custody.py',
  'scripts/deploy/native_elicitation_contract.py',
  'scripts/deploy/original-launch-context.py',
  'scripts/deploy/package-build-dependencies.cjs',
@@ -304,15 +314,17 @@ function releaseInputs(packageName,platform,readManifest){
    'packages/host-app/windows-store-identity.json',
    'packages/host-app/schema/customer-windows-guest-credential-policy.schema.json',
    'packages/host-app/schema/host-generation.schema.json',
-  ]:['scripts'])paths.add(relative);
+  ]:['scripts','packages/chrome-extension','packages/host-app/windows-store-identity.json'])paths.add(relative);
  }else{
   // These relative/native imports are outside host-app's npm dependency graph.
   paths.add('packages/model-proxy-service/src/oauth-proxy-library.ts');
   paths.add('packages/model-proxy-service/src/grok-browser-oauth.ts');
   paths.add('packages/model-proxy-service/src/codex-account-models.ts');
-  for(const relative of ['packages/host-setup-shared','packages/types','scripts/vm/'+(platform==='mac'?'mac':'windows'),'scripts/sync','scripts/dev','scripts/install','packages/desktop-app/scripts/utils/build-info-fingerprint.js'])paths.add(relative);
+  for(const relative of ['packages/host-setup-shared','packages/types','scripts/vm/'+(platform==='mac'?'mac':'windows'),'scripts/sync','scripts/dev','scripts/install','packages/desktop-app/scripts/utils/build-info-fingerprint.js','packages/desktop-app/scripts/utils/customer-oauth-proxy-resources.cjs'])paths.add(relative);
   for(const relative of platform==='win'?[...WINDOWS_DEPLOY_INPUTS,...WINDOWS_INSPECTION_INPUTS]:['scripts/deploy'])paths.add(relative);
   if(platform==='win'){
+   // Host bundles the same fixed clone source even when the Windows branch never executes it.
+   paths.add('scripts/deploy/clone-controller-app.py');
    paths.add('packages/desktop-app/native');
    // Public fleet exclusions derive from this registry; full setup copies this signer.
    paths.add('packages/pipeline-app/data/managed-device-registry.json');

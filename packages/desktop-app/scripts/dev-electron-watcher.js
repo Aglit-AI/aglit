@@ -7,12 +7,15 @@ const fs = require('fs');
 
 // Keep the running API available while compiling its replacement. Nodemon's
 // kill-before-exec lifecycle cannot provide this guarantee for bundled Electron.
-function runDevElectronWatcher(env, { strict = false } = {}) {
+function runDevElectronWatcher(env, { strict = false, guestAdapter = null } = {}) {
   const cwd = path.resolve(__dirname, '..');
   const config = require('../nodemon.json');
-  const childEnv = { ...config.env, ...env };
+  if(guestAdapter&&['prepareBuild','stageGeneration','activateGeneration','close'].some(name=>typeof guestAdapter[name]!=='function'))throw Error('Original Desktop guest handoff adapter required');
+  const childEnv = { ...config.env, ...env, ...(guestAdapter?{NODE_ENV:'development',AGLIT_LOCAL_GUEST:'1',AGLIT_API_SDK_USE_XPC:'0',AGLIT_SKIP_ELECTRON_TYPE_CHECK:strict?'0':'1'}:{}) };
+  let guestActivated=false,buildSession=null;
+  const guestBuildRoot=guestAdapter?path.join(cwd,'dist-dev-electron','guest-generations',randomUUID()):null;
   const prebuiltEntry=childEnv.AGLIT_DEV_PREBUILT_ENTRY;
-  if(prebuiltEntry){
+  if(prebuiltEntry&&!guestAdapter){
     const expected=path.join(cwd,'dist-dev-electron','host-builds');
     const relative=path.relative(expected,prebuiltEntry).split(path.sep);
     if(childEnv.AGLIT_LOCAL_GUEST!=='1'||relative.length!==4||! /^[a-f0-9]{64}$/.test(relative[0])||relative.slice(1).join('/')!=='desktop-app/electron/main.js'||fs.realpathSync(prebuiltEntry)!==prebuiltEntry)throw Error('Original host-compiled development entry required');
@@ -108,7 +111,9 @@ function runDevElectronWatcher(env, { strict = false } = {}) {
         else reject(new Error(`${args.join(' ')} exited ${code ?? signal}`));
       });
     });
-  async function rebuild() {
+  let activeRebuild=null;
+  function rebuild(){if(activeRebuild)return activeRebuild;const value=rebuildOnce();activeRebuild=value;void value.then(()=>{if(activeRebuild===value)activeRebuild=null},()=>{if(activeRebuild===value)activeRebuild=null});return value}
+  async function rebuildOnce() {
     clearTimeout(timer);
     if (closing || busy) return;
     busy = true;
@@ -123,7 +128,7 @@ function runDevElectronWatcher(env, { strict = false } = {}) {
     // Build artifacts are immutable for the lifetime of their runtime generation.
     const buildEnv = {
       ...childEnv,
-      AGLIT_ELECTRON_DIST_DIR: prebuiltEntry ? path.resolve(path.dirname(prebuiltEntry),'../..') : path.resolve(
+      AGLIT_ELECTRON_DIST_DIR: guestAdapter ? path.join(guestBuildRoot,randomUUID()) : prebuiltEntry ? path.resolve(path.dirname(prebuiltEntry),'../..') : path.resolve(
         cwd,
         childEnv.AGLIT_ELECTRON_DIST_DIR || 'dist-dev-electron',
         'generations',
@@ -132,9 +137,35 @@ function runDevElectronWatcher(env, { strict = false } = {}) {
     };
     let submitted = false;
     log(
-      launcher ? 'Building replacement; current Electron remains available.' : 'Building Electron.'
+      guestAdapter ? (guestActivated?'Building guest Desktop replacement; current guest runtime remains available.':'Building initial guest Desktop JavaScript.') : launcher ? 'Building replacement; current Electron remains available.' : 'Building Electron.'
     );
     try {
+      if(guestAdapter){
+        if(buildSession&&changedFiles.some(file=>file.replace(/\\/g,'/').startsWith('scripts/'))){await buildSession.close();buildSession=null}
+        const snapshot=await guestAdapter.prepareBuild({changedFiles});
+        if(closing)return;
+        buildSession??=require('./development-build-session.cjs').createDevelopmentBuildSession({cwd,env:childEnv});
+        const built=await buildSession.build({directory:buildEnv.AGLIT_ELECTRON_DIST_DIR,sourceManifest:snapshot.sourceManifest});
+        log(`Desktop JavaScript compiled in ${built.elapsedMs} ms (builder generation ${built.sequence}, source ${built.sourceCommit}, manifest ${built.sourceManifestSha256}).`);
+        if(closing||pending&&guestActivated)return;
+        // The guest transport owns admission and readiness acknowledgements.
+        // Neither a copied payload nor a written descriptor proves activation.
+        submitted=true;const initial=!guestActivated;
+        const staged=await guestAdapter.stageGeneration({directory:buildEnv.AGLIT_ELECTRON_DIST_DIR,sourceManifest:snapshot.sourceManifest,initial});
+        let waitingForDrain=false;
+        while(!closing){
+          try{await guestAdapter.activateGeneration(staged,{initial});guestActivated=true;break}
+          catch(error){if(error.message!=='Two runtime generations remain live; wait for draining work')throw error;
+            if(pending)return;if(!waitingForDrain)log('Guest session owners are still draining; retaining the same compiled candidate.');waitingForDrain=true;
+            await new Promise(resolve=>setTimeout(resolve,2000));}
+        }
+        if(!closing){
+          // Readiness acknowledges the Host's independent immutable shared
+          // copy. The physical compiler no longer owns any live runtime bytes.
+          fs.rmSync(buildEnv.AGLIT_ELECTRON_DIST_DIR,{recursive:true,force:true});
+          log('Guest Desktop generation ready; original session owners retain their drain guards.');
+        }return;
+      }
       if (strict && !prebuiltEntry) {
         const tsc = require.resolve('typescript/bin/tsc');
         await buildStep(
@@ -232,16 +263,17 @@ function runDevElectronWatcher(env, { strict = false } = {}) {
       await awaitSupervisor(child);
       log('Development supervisor ready.');
     } catch (error) {
+      if(error.code==='AGLIT_DEV_COMPILER_UNSETTLED')submitted=true; // Preserve the still-owned output.
       if (!closing) log(`Build or readiness failed; existing runtime retained. ${error.message}`);
     } finally {
-      if (!submitted && !prebuiltEntry) {
+      if (!submitted && (!prebuiltEntry||guestAdapter)) {
         try {
           fs.rmSync(buildEnv.AGLIT_ELECTRON_DIST_DIR, { recursive: true, force: true });
         } catch (error) {
           log(`Could not remove unused build: ${error.message}`);
         }
       }
-      if (!prebuiltEntry && ['darwin', 'win32'].includes(process.platform) && !closing && !cleaner) {
+      if (!guestAdapter && !prebuiltEntry && ['darwin', 'win32'].includes(process.platform) && !closing && !cleaner) {
         const child = start([
           path.join(__dirname, 'prune-dev-generations.js'),
           '--apply',
@@ -270,12 +302,23 @@ function runDevElectronWatcher(env, { strict = false } = {}) {
   // concrete roots and apply exclusions ourselves so package-local Chokidar
   // versions cannot silently omit entire API source trees.
   const roots = config.watch.map(pattern => pattern.replace(/\/\*\*\/\*$/, ''));
+  // The physical compiler consumes SDK source and copies the live JSON schemas.
+  // Their existing dist watchers do not observe edits to those inputs.
+  if(guestAdapter)roots.push('../sdk/src','../types/schema');
+  const declaredRoots = roots.map(root => path.resolve(cwd, root));
+  const isDeclaredPath = file => {
+    const absolute = path.resolve(cwd, file);
+    return declaredRoots.some(root => {
+      const relative = path.relative(root, absolute);
+      return relative === '' || (!path.isAbsolute(relative) && relative !== '..' && !relative.startsWith('..' + path.sep));
+    });
+  };
   if (typeof path.matchesGlob !== 'function')
     throw new Error('Electron development requires Node.js 22.5+ (path.matchesGlob).');
   const ignores = [...config.ignore, 'dist-dev-electron/**/*', '**/_electron-tmp-*/**/*'].flatMap(
     pattern => [pattern, ...(pattern.endsWith('/**/*') ? [pattern.slice(0, -5)] : [])]
   );
-  const watcher = chokidar.watch(prebuiltEntry || env.AGLIT_DEV_AUTO_RESTART === '0' ? [] : roots, {
+  const watcher = chokidar.watch(prebuiltEntry&&!guestAdapter || env.AGLIT_DEV_AUTO_RESTART === '0' ? [] : roots, {
     cwd,
     ignored: file => {
       const relative = (path.isAbsolute(file) ? path.relative(cwd, file) : file)
@@ -290,29 +333,34 @@ function runDevElectronWatcher(env, { strict = false } = {}) {
   });
   const extensions = new Set(config.ext.split(','));
   watcher.on('all', (event, file) => {
-    if (['add', 'change', 'unlink'].includes(event) && extensions.has(path.extname(file).slice(1)))
+    if (isDeclaredPath(file) && ['add', 'change', 'unlink'].includes(event) && extensions.has(path.extname(file).slice(1)))
       schedule(file);
   });
   watcher.on('error', error => log(`Watch error: ${error.message}`));
-  const input = readline.createInterface({ input: process.stdin });
-  input.on('line', line => {
+  const input = guestAdapter?null:readline.createInterface({ input: process.stdin });
+  input?.on('line', line => {
     if (line.trim() === 'rs') schedule();
   });
-  async function shutdown() {
-    if (closing) return;
-    closing = true;
-    clearTimeout(timer);
-    input.close();
-    await watcher.close();
-    await Promise.all([stop(builder), stop(launcher), stop(cleaner)]);
-    process.exit(0);
+  let shutdownPromise;
+  function shutdown(){
+    if(shutdownPromise)return shutdownPromise;
+    closing=true;clearTimeout(timer);input?.close();
+    process.off('SIGINT',onSignal);process.off('SIGTERM',onSignal);
+    shutdownPromise=(async()=>{
+      await watcher.close();
+      const closed=await Promise.allSettled([stop(builder),stop(launcher),stop(cleaner),buildSession?.close(),guestAdapter?.close()]);
+      await activeRebuild?.catch(()=>{});
+      const failed=closed.find(value=>value.status==='rejected');if(failed)throw failed.reason;
+    })();return shutdownPromise;
   }
-  process.on('SIGINT', shutdown);
-  process.on('SIGTERM', shutdown);
+  function onSignal(){void shutdown().then(()=>process.exit(0),error=>{console.error(error.message);process.exitCode=1})}
+  // A Host-owned watcher returns a close handle; the Host owns its own signals.
+  if(!guestAdapter){process.on('SIGINT',onSignal);process.on('SIGTERM',onSignal)}
   log(
     `Serial build-before-restart enabled; automatic changes ${env.AGLIT_DEV_AUTO_RESTART === '0' ? 'deferred (type rs)' : 'debounced'}.`
   );
-  rebuild();
+  void rebuild();
+  return Object.freeze({close:shutdown,rebuild:()=>schedule()});
 }
 
 module.exports = { runDevElectronWatcher };

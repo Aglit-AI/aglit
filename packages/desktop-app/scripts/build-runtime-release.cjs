@@ -44,10 +44,11 @@ async function buildRuntimeRelease(options) {
     if (result.error || result.status !== 0) throw Error('Runtime component compilation failed: ' + args.join(' '));
     console.log(JSON.stringify({ runtimeBuildPhase: args.join(' '), elapsedMs: Date.now() - start }));
   };
-  if (options.installDependencies) run(['install', '--frozen-lockfile', '--ignore-scripts', '--filter', '@aglit-ai/desktop-app...'], repo);
+  if (options.installDependencies) require('../../../scripts/deploy/package-build-dependencies.cjs').ensurePackageDependencies(packageRoot);
   // No prebuild hook: it rebuilds native helpers and installs Electron. This
   // preset only generates contracts, compiles shared code/API/UI and bundles JS.
-  run(['run', 'build:deps']);
+  // Source generations compile interfaces/dependencies without regenerating native branding.
+  run(['run', 'build:deps:source']);
   run(['run', 'build:ui']);
   run(['run', 'build:api']);
   run(['run', 'build:electron']);

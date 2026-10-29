@@ -1373,19 +1373,9 @@ function ensureWorkspacePackageLinks() {
 ensureWorkspacePackageLinks();
 ensureOpenApiGeneratedTypesAreCurrent();
 
-// Wrangler consumes compiled package entries. Rebuild this small dependency chain
-// in order on direct API startup; the workspace supervisor owns continuous watches.
-for (const [name, script, output] of [
-  ['shared-ui', 'build:management', 'dist/management/index.js'],
-  ['pipeline-app', 'build:ui', 'dist/index.js'],
-  ['team-app', 'build', 'dist/index.js'],
-]) {
-  const packageRoot = path.join(REPO_ROOT, 'packages', name);
-  if (getLatestMtimeMs(path.join(packageRoot, 'src')) > getLatestMtimeMs(path.join(packageRoot, output))) {
-    execSync('pnpm --filter @aglit-ai/' + name + ' run ' + script, { cwd: REPO_ROOT, stdio: 'inherit' });
-  }
-}
-
+// Share canonical cold-package preparation; a failed compiler's partial index
+// never counts as a completed build.
+require('../../../../scripts/dev/shared-stack-prerequisites.cjs').prepareSharedStack({publicApi: true});
 
 function clearPublicApiDevLock() {
   const current = readJsonFile(PUBLIC_API_DEV_LOCK_PATH);

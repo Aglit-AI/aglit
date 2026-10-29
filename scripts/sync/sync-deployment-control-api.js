@@ -2,7 +2,7 @@
 // Private supervisor control stays separate from public/remote proxy clients.
 const fs = require('node:fs');
 const path = require('node:path');
-const { default: openapiTS, astToString } = require('openapi-typescript');
+const { default: openapiTS, astToString } = require('./types-tooling.cjs').load('openapi-typescript');
 const root = path.resolve(__dirname, '../..');
 async function main() {
   const schema = new URL('file://' + path.join(root, 'packages/types/schema/deployment-control.openapi.yaml'));

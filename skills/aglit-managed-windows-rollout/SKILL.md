@@ -67,6 +67,13 @@ packaged Node without changing the employee's global environment.
 - If packaged prod behavior differs from TypeScript source, inspect packaged `app.asar` and `dist-electron` output before changing runtime code.
 - Do not paper over packaged startup failures by creating ad hoc paths like `C:\\tmp`; remove the source write and rebuild cleanly.
 
+An observed pnpm alias failure packaged a current Codex wrapper with an older
+hoisted native platform package. Project actual pnpm descriptors (`from`,
+`version`, `path`) through the existing patched collector, require the selected
+manifest's exact identity, and verify official archive SRI plus whole-file hashes
+for the staged and final ZIP vendor members. Keep mismatches fail closed; do not
+manually overwrite vendor binaries, waive privacy checks or rebuild blindly.
+
 ### Native paired listener handoffs
 
 Count the complete Windows command line before dispatch: one encoded native
@@ -186,6 +193,34 @@ the original attempt, owned-process exit state and any protection record before
 a corrected retry. Diagnose the failed mechanism and pass public-only preflight
 before sending the allocated credential again; missing acknowledgement is not
 permission to replay the handoff.
+
+### Windows runtime paths beyond PowerShell's provider limit
+
+A real signed-runtime prepare wrote its files but native tree verification
+reported `Get-Item` `PathNotFound` on an existing 262-character JavaScript path.
+That result did not establish a missing payload or an ACL violation. Preserve
+the staged tree and inspect the exact failing relative path with the original
+bundled Node filesystem and native handles. Runtime metadata, ACL and enumeration
+checks must support extended Windows paths while retaining every owner/DACL,
+reparse, canonical-path, link-count, handle and tree-bound guard. Do not change
+machine long-path settings, shorten the signed hash directory, skip long files
+or loosen policy to make the probe pass. Qualify the corrected native verifier
+read-only against the original full staged tree, then normal prepare/promote.
+
+### Windows signed runtime staging and the sealed Node executable
+
+An original Windows JS-only runtime prepare linked its staged `node.exe` to the
+sealed baseline. The native file stayed byte-identical but its link count became
+two and its change time changed, so native admission correctly rejected it before
+a candidate generation started. Do not relax the one-link/native identity guard
+or rewrite the executable to make that failure pass. Preserve the failed staged
+root and receipt; any removal of its exact alias needs the original owner's
+verified closure and guarded disposition. Future Windows staging must use an
+exclusive private copy, verify its complete bytes against the original installed
+Node with fresh held identities, and leave the baseline's identity unchanged.
+Compilation or a signed archive alone does not prove this: qualify normal
+prepare/promote, unchanged baseline identity/link count, and one visible changed
+action on the original VM after the stable staging owner is updated.
 
 ### Native guest SSH streams
 

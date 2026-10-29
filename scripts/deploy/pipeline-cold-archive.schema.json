@@ -1,0 +1,34 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Original physical host cold artifact transfer",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["kind", "version", "action", "deviceId", "physicalHost", "vmName", "manifest", "manifestSha256"],
+  "properties": {
+    "kind": { "const": "aglit-pipeline-original-host-cold-archive-v1" },
+    "version": { "const": 1 },
+    "action": { "enum": ["put", "verify", "get"] },
+    "deviceId": { "type": "string", "pattern": "^[a-f0-9]{16}$" },
+    "physicalHost": { "type": "string", "pattern": "^[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?$" },
+    "vmName": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$" },
+    "manifestSha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+    "manifest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "version", "packageName", "platform", "source", "operationId", "payloadSha256", "payloadBytes", "restorePath", "producerProofSha256", "treeManifestSha256"],
+      "properties": {
+        "kind": { "const": "aglit-pipeline-cold-payload-v1" },
+        "version": { "const": 1 },
+        "packageName": { "enum": ["desktop-app", "host-app", "mobile-app", "public-api", "web-app", "model-proxy-service"] },
+        "platform": { "enum": ["darwin", "win32", "linux"] },
+        "source": { "type": "string", "pattern": "^[a-f0-9]{40}$" },
+        "operationId": { "type": "string", "pattern": "^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$" },
+        "payloadSha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+        "payloadBytes": { "type": "integer", "minimum": 1, "maximum": 68719476736 },
+        "restorePath": { "type": "string", "minLength": 1, "maxLength": 4096 },
+        "producerProofSha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+        "treeManifestSha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" }
+      }
+    }
+  }
+}

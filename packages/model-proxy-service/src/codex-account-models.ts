@@ -1,4 +1,4 @@
-import { accountModelDefault } from '../../host-setup-shared/src/contracts/account-model-default';
+import { accountModelDefault } from '@aglit-ai/host-setup-shared/contracts/account-model-default';
 
 export class CodexAccountCatalogError extends Error {
   constructor(readonly reason: 'http' | 'transport' | 'invalid-response', readonly httpStatus?: number) {

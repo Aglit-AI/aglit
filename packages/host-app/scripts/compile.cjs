@@ -16,6 +16,8 @@ function own(name){const file=require.resolve(name+'/package.json',{paths:[contr
  if(!version||p.version!==version)throw Error('Exact controller importer dependency required');return require(path.dirname(real));}
 function sourceAllowed(relative){
  if(relative==='packages/host-app/windows-store-identity.json')return true;
+ // Fixed same-volume clone primitive used by the admitted development shell migration.
+ if(relative==='scripts/deploy/clone-controller-app.py')return true;
  // Native account clients are shared with the guest; other proxy-service source stays outside the Host.
  if(['oauth-proxy-library.ts','grok-browser-oauth.ts','codex-account-models.ts'].some(name=>relative==='packages/model-proxy-service/src/'+name))return true;
  if(['scripts/vm/windows/provision-windows-virtual-disk.ps1','scripts/vm/windows/repair-new-windows-virtual-disk-boot.ps1','scripts/vm/windows/complete-new-windows-guest-boot.ps1'].includes(relative))return true;
@@ -38,7 +40,7 @@ function physicalSourceAllowed(relative){return physicalInputs.has(relative)||re
 function browserSourceAllowed(relative){
  if(['packages/host-app/src/setup-renderer.tsx','packages/types/src/provider-types.ts','packages/types/src/realtime-voice-selection.ts'].includes(relative))return true;
  if(['CustomerSetupFields.tsx','CustomerSetupEntry.tsx','CustomerLocalSetupPage.tsx','ComputerSetupAdvancedSettings.tsx','CustomerProgressRing.tsx','CustomerSetupStateHeader.tsx','CustomerVmResourceSettings.tsx','CustomerVmControls.tsx','customerSetupBridge.ts','customerSetupFailureMessage.ts','customerProviderImages.ts','ProductIntroduction.tsx','product-intro-copy.json','product-intro-assets.ts','subscription-copy.json'].some(name=>relative==='packages/host-setup-shared/src/ui/'+name))return true;
- if(['customer-local-setup-contract.ts','customer-windows-configured-agent.ts','customer-windows-setup-save-failure.ts','customer-oauth-account.ts','customer-computer-resources.ts','customer-computer-setup.ts'].some(name=>relative==='packages/host-setup-shared/src/contracts/'+name))return true;
+ if(['customer-local-setup-contract.ts','customer-windows-configured-agent.ts','customer-windows-setup-save-failure.ts','customer-guest-app-install-failure.ts','customer-oauth-account.ts','customer-computer-resources.ts','customer-computer-setup.ts'].some(name=>relative==='packages/host-setup-shared/src/contracts/'+name))return true;
  // Only React's browser renderer closure; no Node, Electron or provider runtime.
  return /(?:^|\/)node_modules\/(?:react|react-dom|scheduler)\//.test(relative);
 }
@@ -104,6 +106,14 @@ async function build(output){
  compileStage='dependencies';
  const esbuild=own('esbuild');own('yaml');
  const alias={'@aglit-ai/types':path.join(repo,'packages/types/src/provider-types.ts'),bufferutil:path.join(controller,'src/customer-ws-native-disabled.ts'),'utf-8-validate':path.join(controller,'src/customer-ws-native-disabled.ts')};
+ // Resolve these public workspace contracts from their authored source. The
+ // frozen Host compiler does not depend on a previously generated shared dist.
+ Object.assign(alias,{
+  '@aglit-ai/host-setup-shared/contracts/account-model-default':path.join(repo,'packages/host-setup-shared/src/contracts/account-model-default.ts'),
+  '@aglit-ai/host-setup-shared/contracts/customer-oauth-account':path.join(repo,'packages/host-setup-shared/src/contracts/customer-oauth-account.ts'),
+  '@aglit-ai/host-setup-shared/contracts/customer-mac-store-engine':path.join(repo,'packages/host-setup-shared/src/contracts/customer-mac-store-engine.ts'),
+  '@aglit-ai/host-setup-shared/oauth-proxy-release':path.join(repo,'packages/host-setup-shared/src/contracts/oauth-proxy-release.cjs'),
+ });
  for(const name of ['protobufjs','ws']){own(name);alias[name]=path.dirname(fs.realpathSync(require.resolve(name+'/package.json',{paths:[controller]})));}
  const results=[], snapshots=new Map(), snapshotLoads=new Map();
  const compilerCustody=windows?windows.createWindowsCompilerSnapshotSession():null;let created=false,totalInput=0;

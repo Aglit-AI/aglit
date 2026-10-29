@@ -28,15 +28,21 @@ export class LocalAccountVault {
   constructor(
     private readonly root: string,
     private readonly key: Buffer,
-    private readonly registeredModels: Readonly<Partial<Record<LocalAccountProvider, readonly string[]>>>
+    private readonly registeredModels: Readonly<Partial<Record<LocalAccountProvider, readonly string[]>>>,
+    private readonly nativeFiles?: Readonly<{
+      ensureDirectory(path: string): void;
+      assertDirectory(path: string): unknown;
+      assertFile(path: string): unknown;
+    }>
   ) {
     if (key.length !== 32) throw new Error('A 256-bit protected vault key is required.');
-    if (process.platform === 'win32') {
+    if (process.platform === 'win32' && !nativeFiles) {
       throw new Error('Protected account storage requires verifiable filesystem ownership.');
     }
   }
 
   private assertProtectedDirectory(directory: string): void {
+    if (this.nativeFiles) { this.nativeFiles.assertDirectory(directory); return; }
     const entry = lstatSync(directory);
     if (!entry.isDirectory() || entry.isSymbolicLink() ||
         entry.uid !== process.getuid?.() || (entry.mode & 0o077) !== 0) {
@@ -45,6 +51,12 @@ export class LocalAccountVault {
   }
 
   private ensureOwnerDirectory(ownerId: string): string {
+    if (this.nativeFiles) {
+      this.nativeFiles.ensureDirectory(this.root);
+      const directory = this.ownerDirectory(ownerId);
+      this.nativeFiles.ensureDirectory(directory);
+      return directory;
+    }
     mkdirSync(this.root, { recursive: true, mode: 0o700 });
     this.assertProtectedDirectory(this.root);
     const directory = this.ownerDirectory(ownerId);
@@ -72,8 +84,9 @@ export class LocalAccountVault {
     this.assertProtectedDirectory(this.ownerDirectory(ownerId));
     const filePath = this.accountPath(ownerId, accountId);
     const entry = lstatSync(filePath);
-    if (!entry.isFile() || entry.isSymbolicLink() ||
-        entry.uid !== process.getuid?.() || (entry.mode & 0o077) !== 0) {
+    if (this.nativeFiles) this.nativeFiles.assertFile(filePath);
+    if (!entry.isFile() || entry.isSymbolicLink() || entry.nlink !== 1 ||
+        (!this.nativeFiles && (entry.uid !== process.getuid?.() || (entry.mode & 0o077) !== 0))) {
       throw new Error('Account unavailable.');
     }
     const record = JSON.parse(readFileSync(filePath, 'utf8')) as SealedAccount;

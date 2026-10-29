@@ -578,7 +578,7 @@ async function prepareClaimedBuild({config,target,request,journal,bytes,files,ob
  * affected-source admission and the actual held package lane closure callback.
  * No-record targets retain their checkout and enter normal exact fetch/FF;
  * existing fresh intents retain their original grant and allocate a new UUID. */
-async function admitLatestCommandSuccessor({config,target,journal,signature,recoveryJournal,packageSourceCommit,publish,assertClosedCommandPredecessor,serialOwner,shouldStop}) {
+async function admitLatestCommandSuccessor({config,target,journal,signature,recoveryJournal,packageSourceCommit,publish,assertClosedCommandPredecessor,assertCurrentTargetPreparation,serialOwner,shouldStop}) {
   if (!['darwin','win32'].includes(process.platform) || config.branch!=='master' || !/^[a-f0-9]{40}$/.test(packageSourceCommit||'') || shouldStop?.()) return false;
   if (!recoveryJournal || typeof publish!=='function' || signature!==planSignature(config,target)) throw Error('Bound closed command admission required');
   if (recoveryJournal.unresolved(target.id) || recoveryJournal.deferred(target.id)) return false;
@@ -603,7 +603,7 @@ async function admitLatestCommandSuccessor({config,target,journal,signature,reco
     }
   };
   const failure=await preserveClosedCommandFailure({config,target:current.target,stateFile:current.stateFile,nextSource:packageSourceCommit,
-    assertClosedCommandPredecessor,serialOwner,assertRecoveryClosed});
+    assertClosedCommandPredecessor,assertCurrentTargetPreparation,serialOwner,assertRecoveryClosed});
   if (!failure || shouldStop?.()) return false;
   if (!record) return {ordinary:failure};
   // The immutable original operator grant remains the admission root, even if

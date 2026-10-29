@@ -1,3 +1,4 @@
+import type {WindowsSourceDependencies} from './customer-windows-development-contract';
 import type {CustomerHostInstallationMediaAdapter} from '../../host-setup-shared/src/contracts/customer-host-platform-adapter';
 import type { ComputerSetupResources } from '../../host-setup-shared/src/contracts/customer-computer-resources';
 import path from 'node:path';
@@ -27,6 +28,7 @@ export interface CustomerWindowsSetupDependencies {
   /** Native caller only; development keeps the VM and Host in the background. */
   backgroundVm?: true;
   developmentApplication?:CustomerWindowsDevelopmentApplication;
+  developmentSource?:WindowsSourceDependencies;
   profile: string;
   protectedStorage:CustomerWindowsStorage;
   prepareGuest?:(connection:Awaited<ReturnType<CustomerWindowsGuestRuntime['getConnection']>>,signal:AbortSignal)=>Promise<void>;
@@ -82,7 +84,7 @@ export function createCustomerWindowsSetup(deps:CustomerWindowsSetupDependencies
       });
       return file ? {path:file,sha256:CUSTOMER_WINDOWS_ISO_SHA256} : null;
     }});
-  const runtime=new CustomerWindowsGuestRuntime({developmentApplication:deps.developmentApplication,custody,storage:deps.protectedStorage,assertRuntime:() => {deps.assertRuntime();if(nativeVmControl)deps.assertControlActive?.();if(operation?.signal.aborted)throw new Error('Mini computer setup cancelled');}});
+  const runtime=new CustomerWindowsGuestRuntime({developmentApplication:deps.developmentApplication,developmentSource:deps.developmentSource,custody,storage:deps.protectedStorage,assertRuntime:() => {deps.assertRuntime();if(nativeVmControl)deps.assertControlActive?.();if(operation?.signal.aborted)throw new Error('Mini computer setup cancelled');}});
   let configuration:CustomerWindowsSetupState['vm']['configuration'];
   const engineState = async ():Promise<CustomerWindowsSetupState['engine']> => {
     try {const facts=await live();return customerWindowsEngineReady(facts,vmEngine)?'ready':'missing';}
@@ -107,6 +109,7 @@ export function createCustomerWindowsSetup(deps:CustomerWindowsSetupDependencies
   };
   const powerState=()=>custody.powerState?custody.powerState():custody.readControlState();
   const stopOriginal = async (signal: AbortSignal, disconnect?: () => Promise<unknown>) => {
+    await runtime.closeDevelopmentSource();
     await custody.stop(disconnect);
     const deadline = Date.now() + 75000;
     for (;;) {
@@ -173,7 +176,7 @@ export function createCustomerWindowsSetup(deps:CustomerWindowsSetupDependencies
   };
   let stopping: Promise<void> | undefined;
   const cancelAndStop = (allowInactiveForHostClose = false): Promise<void> => stopping ??= (async () => {
-      operation?.abort(); await operationSettled;
+      operation?.abort();await runtime.closeDevelopmentSource();await operationSettled;
       await live();
       const saved = await custody.savedState();
       // Creation cannot boot until custody reaches setup. A new, interrupted,
@@ -191,7 +194,7 @@ export function createCustomerWindowsSetup(deps:CustomerWindowsSetupDependencies
     return{state:await powerState(),suspend:supported?'supported':'unsupported',limitation:supported?null:'unverified-saved-state'};
   };
   const closeOriginalVm=(intent:CustomerHostVmCloseIntent)=>closeCustomerHostVm(intent,{
-    save:async()=>{operation?.abort();await operationSettled;await live();
+    save:async()=>{operation?.abort();await runtime.closeDevelopmentSource();await operationSettled;await live();
       const saved=await custody.savedState();
       if(saved.state==='new'&&saved.vmId===undefined&&custody.assertNeverCreated){
         // Missing metadata alone cannot prove that no disk or engine exists.
@@ -315,6 +318,9 @@ export function createCustomerWindowsSetup(deps:CustomerWindowsSetupDependencies
     assertEnrolledVm:(vmId:string) => runtime.assertEnrolledVm(vmId),
     getConnection:() => runtime.getConnection(),
     readDevelopmentRuntimeDiagnostics:(identityOnly=false,inspectObserver=false,repairSdkPublication=false,inspectSdkDenials=false,detail:'complete'|'transfer'|'runtime-fast'|'native-controls'|'native-tabs'='complete') => runtime.readDevelopmentRuntimeDiagnostics(identityOnly,inspectObserver,repairSdkPublication,inspectSdkDenials,detail),
+    originalDevelopmentGuest:()=>runtime.originalDevelopmentGuest(),
+    closeDevelopmentSource:()=>runtime.closeDevelopmentSource(),
+    reloadDevelopmentRuntime:(input:import('../../host-setup-shared/src/contracts/customer-windows-original-source-request').CustomerWindowsRuntimeReload)=>exclusive(()=>runtime.reloadDevelopmentRuntime(input)),
     restartDevelopmentObserver:()=>exclusive(()=>runtime.restartDevelopmentObserver()),
     resumeDevelopmentDesktop:() => exclusive(async signal=>{
       if(!deps.developmentApplication||process.env.NODE_ENV!=='development')throw Error('Original development Desktop required');

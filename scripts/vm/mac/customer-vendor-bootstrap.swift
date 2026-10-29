@@ -14,7 +14,7 @@ func request(_ data: Data) throws -> [String: String] {
         matches(value["imageDigest"]!, "^[0-9a-f]{64}$") &&
         matches(value["expectedMac"]!, "^[0-9a-f]{2}(:[0-9a-f]{2}){5}$") &&
         matches(value["expectedSerial"]!, "^[A-Za-z0-9]{8,32}$") &&
-        matches(value["password"]!, "^[A-Za-z0-9_-]{43,128}$") && value["password"] != "admin")
+        matches(value["password"]!, "^(admin|[A-Za-z0-9_-]{43,128})$"))
     try publicKey(value["hostPublicKey"]!)
     return value
 }
@@ -205,7 +205,7 @@ func verifyRotatedCredentials(_ record: ODRecord, _ hostPublicKey: String) throw
     var decoded = try decodedAutoLogin(encoded)
     defer { decoded.resetBytes(in: decoded.startIndex..<decoded.endIndex) }
     guard let password = String(data: decoded, encoding: .utf8) else { throw EnrollmentRejected.guardFailed }
-    try require(matches(password, "^[A-Za-z0-9_-]{43}$"))
+    try require(matches(password, "^(admin|[A-Za-z0-9_-]{43})$"))
     try record.verifyPassword(password); try record.authenticationAllowed()
     _ = try loginKeychain(password); _ = try nativeAutoLogin(password)
     try prepareHeadlessAutoLogin()

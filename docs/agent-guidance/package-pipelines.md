@@ -14,6 +14,30 @@ For release questions, inspect the authenticated [Pipelines dashboard](https://p
 
 Manual deployment, retries, progression changes and release-hold overrides retain their explicit-request requirements. This delivery policy does not register a new pipeline, enable a disabled stage or certify an installed runner's health.
 
+### Low-capacity maintenance
+
+The registered Darwin launcher admits its original source and closed ownership
+before giving a low-space startup one nonallocating maintenance opportunity. It
+then rechecks the unchanged capacity floor before starting its watcher. Existing
+runner, package lanes, native custody and collector eligibility still apply;
+unknown inventory or unresolved owners remain protected. A successful hourly
+maintenance record does not suppress another visit below the native pnpm prune's
+12 GB home-volume pressure threshold, while the 60-second retry throttle remains.
+Ordinary healthy visits remain hourly. Stronger configured admission floors and
+original physical-host checks remain enforced; a maintenance visit does not
+guarantee recovery to those floors. Actual recovered bytes and installed native
+execution must be verified separately.
+
+The Darwin idle guardian proves the existing heavy-owner boundary first, then separately walks up to the canonical PackageCD caller above it for prune only. Both native PID/birth/argv chains remain live owner checks throughout the operation. A bounded missing, foreign or changed caller still defers cleanup; a maintenance visit or source merge does not prove pruning or recovered space.
+
+The current idle guardian derives every configured and current build-source root from the original read-only journal. It retains each native directory identity and checks all roots, the CAS and metadata cache with its own frozen native auditor before and after pruning, alongside the continuous package-manager writer census. Retained sources need no helper upgrades: changing an old source would invalidate its frozen build provenance. Missing or changed roots, changed journal selection and any native use still defer pruning; this grants no source or graph retirement authority.
+
+### A new Host cycle after a closed failure
+
+An original Host checkout can already have advanced for installed-controller maintenance while its target still retains an older, genuinely closed command failure. The ordinary Darwin Host successor archives that exact failure unchanged and binds the current clean checkout's native directory identities and held Git HEAD/index controls to its real, unadmitted package worker. This is a new source cycle; the receipt does not claim how the old failed source advanced or authorize retrying it. Original predecessor closure, recovery ownership, build gates, capacity and the normal exact fetch/fast-forward remain required. Unknown closure or changed source controls preserve the failure.
+
+A Darwin `host-mac-store` target can also begin a **new native build cycle at the same source** when the only full release-signature change is its native-input selector. Both original and replacement selectors pass canonical native-input admission; their vendor resources and all release descriptor fields must match except a strictly higher Apple build number. The new Store work and controller output must be entirely absent. The original failed state is archived byte-for-byte with a typed native-input-cycle receipt, a positively closed per-target native predecessor, and the actual unadmitted package worker. Recovery, build gate and capacity checks still apply. The exact original provisioning bytes are retained for continuity; normal packaging separately qualifies the current company/distribution signature and profile. Other signature changes, partial replacement outputs and unknown native closure remain held; this never retries or overwrites the old output.
+
 ### Committed activation recovery
 
 A `prepared` selection is not necessarily an uncommitted activation: the worker
@@ -244,3 +268,42 @@ Enumeration completion remains distinct from full projection/log visibility and 
 At 07:45 UTC the Android production UI still showed v1.2.13644 (93) Active in 178 countries/regions; managed publishing was off and last publication was October 20. The new App Store tab could not restore its session, and a bounded company-mail search returned no matching Apple/Aglit submission message for October 20–21. This does not establish a current iOS review outcome or a rejection reason. No release/store setting was changed.
 
 The configured Agle LAN SSH route became unresponsive during source checks. The same VM remained Running on its original physical host; accessing its current Tailscale address with the existing SSH host-key alias restored access and the original private-key-derived device fingerprint was verified again. No VM, service, identity, queue, gate or production setting was changed. Interrupted source commands were inspected before continuation, and unconfirmed checks were rerun only after their source state was known.
+
+## Retained native pnpm namespace recovery
+
+A successful pnpm child is separate from its custody wrapper's final reference
+check. If a Desktop dependency attempt retains the original store and metadata
+locks after its wrapper closes, inspect the exact retained attempt:
+
+```sh
+python3 scripts/deploy/recover-native-pnpm-owner.py <attempt-id>
+```
+
+The recovery accepts only the original four successful, joined Desktop discovery
+and install commands. It checks the private unchanged records, original protocol
+hashes, kernel process absence, a complete package-manager census and native
+store/cache references. Live, reused or uncertain processes and other command
+shapes remain held. Use `--apply` only after inspection succeeds. It records the
+intent and renames the two exact closed owner directories, retaining both owners
+and every original receipt. Repeating that exact recovery settles its own prior
+claim; it does not delete cache contents, accept the old install, create a native
+closure receipt, or authorize source retirement. Resume through normal Pipeline
+admission afterward; a wrapper failure never becomes a successful release.
+
+Native pnpm idle maintenance first retries qualified namespace recovery. A closed
+Desktop install, or an interrupted idle prune with exactly its three joined
+discovery commands, can release its original namespace locks only after the
+recorded caller, guardian and children are absent and a fresh native reference
+census passes. For interrupted prune, the exact outer retention store owner is
+also retained by exclusive rename. Original records and payloads stay intact;
+recovery neither accepts an install nor authorizes source retirement. Unknown
+commands, incomplete child joins and live owners remain protected.
+
+A retained native owner may predate the installed controller. Recovery loads
+only its exact committed native protocol after verifying the request-recorded
+SHA-256; never update the retained source or accept a newer interpretation.
+
+Install attempts that closed exactly version/store/config discovery without
+starting installation use the same recovery path for the existing frozen Public,
+Web, Desktop and Model producer grammars. Any additional or incomplete command
+record stays protected unless its separate install recovery is explicitly supported.

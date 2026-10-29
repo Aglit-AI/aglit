@@ -1,5 +1,7 @@
 # GitHub desktop runtime updates
 
+Windows packaged Electron ignored the positional signed-runtime root during a readiness canary; its installed bootstrap must verify and load the signed entry with the native key and baseline, and reject invalid supervised selectors instead of falling back to installed application code.
+
 ## Warm updater policy adoption
 
 Public installer updates use the stable native supervisor too. A signed ordinary

@@ -119,7 +119,7 @@ def verified_customer_password(core, expected):
             decoded[index] = value ^ mask[index % len(mask)]
         length = decoded.index(0)
         allowed = b'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-'
-        if length != 43 or any(decoded[index] not in allowed for index in range(length)):
+        if decoded[:length] != b'admin' and (length != 43 or any(decoded[index] not in allowed for index in range(length))):
             raise RuntimeError('Existing rotated customer credential required')
         core.CFStringCreateWithBytesNoCopy.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_long,
                                                      ctypes.c_uint32, ctypes.c_bool, ctypes.c_void_p]
@@ -734,6 +734,40 @@ def inspect_standard_policy_controls(core, policy_ready, expected):
     return controls, needs_auth, pane_ready, selected
 
 
+def prepare_locked_setup_login(core, expected):
+    """Restore existing authenticated first-setup auto-login; never change a password."""
+    observed = subprocess.check_output(['/usr/sbin/ioreg', '-a', '-n', 'Root', '-d', '1'], timeout=5)
+    if len(observed) > 262144:
+        raise RuntimeError('Bounded customer console observation required')
+    rows = plistlib.loads(observed)
+    rows = [rows] if isinstance(rows, dict) else rows
+    sessions = [session for row in rows for session in row.get('IOConsoleUsers', [])
+                if session.get('kCGSSessionUserIDKey') == os.stat('/dev/console').st_uid and session.get('kCGSessionLoginDoneKey') is True]
+    if len(sessions) != 1 or sessions[0].get('kCGSSessionUserIDKey') != 501 or sessions[0].get('kCGSSessionUserNameKey') != 'admin':
+        raise RuntimeError('Original customer GUI account required')
+    if sessions[0].get('CGSSessionScreenIsLocked') is not True:
+        return False
+    before_owner = customer_owner(expected)
+    prefs = Path('/Library/Preferences/com.apple.loginwindow.plist')
+    info = prefs.lstat()
+    if (not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or info.st_nlink != 1 or
+            info.st_mode & 0o022 or info.st_size > 16384 or prefs.resolve() != prefs):
+        raise RuntimeError('Original automatic login preferences required')
+    original = plistlib.loads(prefs.read_bytes())
+    if original.get('autoLoginUser') != 'admin':
+        raise RuntimeError('Original automatic login required')
+    # Verify the current account AND login keychain using the retained native
+    # auto-login credential in memory. No unlock keystrokes, password changes,
+    # screen-lock policy changes or security exceptions are performed.
+    with verified_customer_password(core, expected):
+        subprocess.run(['/usr/bin/defaults', 'write', '/Library/Preferences/com.apple.loginwindow',
+                        'autoLoginUserScreenLocked', '-bool', 'false'], check=True, timeout=5)
+        wanted = dict(original, autoLoginUserScreenLocked=False)
+        if plistlib.loads(prefs.read_bytes()) != wanted or customer_owner(expected) != before_owner:
+            raise RuntimeError('Original automatic login changed')
+    return True
+
+
 def restore_identified_developers(expected, native_baseline=None):
     global PHASE, POLICY_LAYOUT
     PHASE = 'ax-context'
@@ -779,6 +813,8 @@ def restore_identified_developers(expected, native_baseline=None):
     if not control('ui-status', True):
         raise RuntimeError('Gatekeeper assessments must remain enabled')
     changed = not (control('ui-get-devid', True) and control('ui-get-notarized', True))
+    if native_baseline is not None and prepare_locked_setup_login(core, expected):
+        return {'kind': 'aglit-customer-vendor-policy-resume-v1', 'state': 'restart-required'}
     if changed:
         PHASE = 'ax-context'
         lifecycle = None

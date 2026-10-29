@@ -678,12 +678,12 @@ def closed_capture_pnpm_contract(source, sha, closed_at, authority):
     return {'sourceRoot': str(source), 'sourceCommit': sha, 'closedAt': closed_at}
 
 
-def capture_pnpm_control(path, closed_at, maximum=1024**2):
+def capture_pnpm_control(path, closed_at, maximum=1024**2, minimum=1):
     path = Path(path); initial = path.lstat()
     require(path.resolve() == path and stat.S_ISREG(initial.st_mode)
             and initial.st_uid == os.getuid() and initial.st_nlink == 1
             and not initial.st_mode & 0o022 and not initial.st_flags
-            and 0 < initial.st_size <= maximum
+            and minimum <= initial.st_size <= maximum
             and initial.st_mtime_ns <= closed_at*1000000 and initial.st_ctime_ns <= closed_at*1000000,
             'capture-original-pnpm-control-protected')
     fd = os.open(path, os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK)
@@ -881,8 +881,77 @@ def capture_ignored_workspace(entry, source, sha, projects, closed_at, locations
             'manifest':manifest,'producer':binding}
 
 
+def manual_backup_tree(entry, closed_at):
+    # A recognized package name/manifest does not admit later user additions.
+    # Bind the complete bounded original backup, without following any links.
+    original = entry.lstat()
+    rows, total, started = [], 0, time.monotonic()
+    def visit(path):
+        nonlocal total
+        require(len(rows) < 10000 and time.monotonic()-started < 10,
+                'manual-backup-tree-inventory-bound')
+        before = path.lstat()
+        require(before.st_dev == original.st_dev and before.st_uid == os.getuid() and not before.st_mode & 0o022
+                and not before.st_flags and before.st_mtime_ns <= closed_at*1000000
+                and before.st_ctime_ns <= closed_at*1000000,
+                'manual-original-backup-member-protected')
+        native = [before.st_dev, before.st_ino, before.st_mode, before.st_uid, before.st_gid,
+                  before.st_nlink, before.st_size, before.st_mtime_ns, before.st_ctime_ns]
+        if stat.S_ISDIR(before.st_mode):
+            names = sorted(p.name for p in path.iterdir())
+            require(len(rows)+len(names) < 10000, 'manual-backup-tree-inventory-bound')
+            rows.append([str(path.relative_to(entry)), 'directory', native, names])
+            for name in names: visit(path/name)
+            require(sharing_stamp(path.lstat()) == sharing_stamp(before)
+                    and sorted(p.name for p in path.iterdir()) == names,
+                    'manual-original-backup-directory-changed')
+        else:
+            require(stat.S_ISREG(before.st_mode), 'manual-unknown-backup-member')
+            total += before.st_size
+            require(total <= 64*1024**2, 'manual-backup-byte-bound')
+            _, control = capture_pnpm_control(path, closed_at, 32*1024**2, minimum=0)
+            require(control['native'] == native, 'manual-original-backup-member-changed')
+            rows.append([str(path.relative_to(entry)), 'file', native, control['sha256']])
+    visit(entry)
+    require(sharing_stamp(entry.lstat()) == sharing_stamp(original), 'manual-original-backup-root-changed')
+    return {'count':len(rows), 'bytes':total,
+            'sha256':hashlib.sha256(json.dumps(rows,separators=(',',':')).encode()).hexdigest()}
+
+
+def validate_manual_backup_context(selection, source, sha):
+    original = selection.get('manualPnpmBackups')
+    if original is None: return
+    metadata = selection['metadata']
+    cutoff = min(metadata[name][field] for name in ('.modules.yaml','.pnpm-workspace-state-v1.json')
+                 for field in ('mtimeNs','ctimeNs')) // 1000000
+    require(isinstance(original,dict) and set(original) == {'sourceRoot','sourceCommit','closedAt','ignoredWorkspacePackages'}
+            and original['sourceRoot'] == str(source) and original['sourceCommit'] == sha
+            and type(original['closedAt']) is int and original['closedAt'] == cutoff
+            and isinstance(original['ignoredWorkspacePackages'],list)
+            and 0 < len(original['ignoredWorkspacePackages']) <= 128,
+            'manual-original-backup-selection-required')
+    seen = set()
+    for item in original['ignoredWorkspacePackages']:
+        require(isinstance(item,dict) and set(item) == {'path','native','packageName','manifest','producer','manualTree'},
+                'manual-original-backup-binding-required')
+        path = Path(item['path'])
+        require(path.name.startswith('.ignored_') and str(path) not in seen
+                and any(Path(t['path']) in path.parents for t in selection['targets']),
+                'manual-original-backup-outside-targets')
+        seen.add(str(path))
+        tree = item['manualTree']
+        require(isinstance(tree,dict) and set(tree) == {'count','bytes','sha256'}
+                and type(tree['count']) is int and 0 < tree['count'] <= 10000
+                and type(tree['bytes']) is int and 0 <= tree['bytes'] <= 64*1024**2
+                and isinstance(tree['sha256'],str) and re.fullmatch(r'[a-f0-9]{64}',tree['sha256']),
+                'manual-original-backup-tree-required')
+
+
 def recheck_capture_pnpm_entries(selection, source, target, retired_roots=(), retired_parent_controls=()):
-    original = selection.get('closedCapturePnpm')
+    manual = selection.get('manualPnpmBackups') is not None
+    require(not manual or selection.get('closedCapturePnpm') is None, 'manual-rejects-capture-authority')
+    if manual: validate_manual_backup_context(selection, source, selection['head'])
+    original = selection.get('closedCapturePnpm') or selection.get('manualPnpmBackups')
     if original is None: return
     fields = {'sourceRoot','sourceCommit','closedAt','ignoredWorkspacePackages'}
     require(isinstance(original,dict) and fields <= set(original) <= fields | {'desktopRebuildCache','desktopPackageCopies'}
@@ -911,6 +980,9 @@ def recheck_capture_pnpm_entries(selection, source, target, retired_roots=(), re
         require(sharing_stamp(entry.lstat()) == item['native'], 'capture-ignored-package-changed-before-claim')
         _, control = capture_pnpm_control(Path(item['manifest']['path']), original['closedAt'])
         require(control == item['manifest'], 'capture-ignored-manifest-changed-before-claim')
+        if manual:
+            require(manual_backup_tree(entry, original['closedAt']) == item['manualTree'],
+                    'manual-original-backup-tree-changed-before-claim')
         producer = item['producer']; logical = Path(producer['logicalDirectory'])
         expected_parent = producer['native']
         for parent in retired_parent_controls:
@@ -932,13 +1004,15 @@ def recheck_capture_pnpm_entries(selection, source, target, retired_roots=(), re
             require(control == producer['manifest'], 'capture-ignored-producer-manifest-changed-before-claim')
     if root == source/'node_modules':
         for name in ('.modules.yaml','.pnpm-workspace-state-v1.json'):
-            raw, control = capture_pnpm_control(root/name, original['closedAt'], 4*1024**2)
+            # Manual backup cutoff precedes both validated-install controls;
+            # those controls themselves are bound by their exact original stamps.
+            raw, control = capture_pnpm_control(root/name, int(time.time()*1000) if manual else original['closedAt'], 4*1024**2)
             expected = selection['metadata'][name]; native = control['native']
             require(control['sha256'] == expected['sha256'] and [native[i] for i in (0,1,7,8)]
                     == [expected[k] for k in ('dev','ino','mtimeNs','ctimeNs')],
                     'capture-original-pnpm-metadata-changed-before-claim')
             if name == '.modules.yaml': modules = json.loads(raw)
-        fresh = manual_pnpm_task_state(source, modules['packageManager'], original['closedAt'])
+        fresh = manual_pnpm_task_state(source, modules['packageManager'], None if manual else original['closedAt'])
         expected = {k:v for k,v in selection['metadata'].items() if k.startswith('.pnpm-task-run-state-v1')}
         require(fresh == expected, 'capture-original-task-state-changed-before-claim')
 
@@ -980,6 +1054,29 @@ def manual_inspect(repo, state, source, sha, source_identity=manual_source_ident
         if not entry.is_symlink():
             return False
         name = entry.parent.name + "/" + entry.name if entry.parent.name.startswith("@") else entry.name
+        # Sparse installs may materialize a package directory (for example its
+        # node_modules) without its committed package.json. Removing this exact
+        # generated link never removes the preserved workspace target.
+        link = os.readlink(entry)
+        sparse_target = Path(os.path.abspath(entry.parent / link))
+        if (not Path(link).is_absolute() and sparse_target.parent == source/'packages'
+                and not os.path.lexists(sparse_target/'package.json')):
+            directory(sparse_target.parent)
+            if os.path.lexists(sparse_target):
+                directory(sparse_target)
+                target_stamp = sparse_target.lstat()
+                require(target_stamp.st_dev == source.stat().st_dev and target_stamp.st_uid == os.getuid()
+                        and not target_stamp.st_mode & 0o022 and not target_stamp.st_flags,
+                        'manual-sparse-workspace-target-protected')
+            frozen = guards.git(source, 'show', sha+':'+str((sparse_target/'package.json').relative_to(source)),
+                                timeout=10, check=False)
+            if frozen.returncode or json.loads(frozen.stdout).get('name') != name or os.readlink(entry) != link:
+                return False
+            st = entry.lstat()
+            sparse_workspace_links.append({'path':str(entry),'link':link,'dev':st.st_dev,
+                                           'ino':st.st_ino,'mtimeNs':st.st_mtime_ns,'ctimeNs':st.st_ctime_ns,
+                                           'packageSha256':hashlib.sha256(frozen.stdout.encode()).hexdigest()})
+            return True
         try:
             target = entry.resolve(strict=True)
             if workspace_projects.get(target) == name:
@@ -1006,29 +1103,21 @@ def manual_inspect(repo, state, source, sha, source_identity=manual_source_ident
                                            "packageSha256": hashlib.sha256(raw).hexdigest()})
             return True
         except FileNotFoundError:
-            # Filtered sparse installs can retain links to committed workspace
-            # packages that were never materialized. Only recognize a relative
-            # link into this checkout's exact packages directory, using the
-            # original frozen package identity; never follow an external link.
-            link = os.readlink(entry)
-            target = Path(os.path.abspath(entry.parent / link))
-            if Path(link).is_absolute() or target.parent != source / "packages" or os.path.lexists(target):
-                return False
-            directory(target.parent)
-            frozen = guards.git(source, "show", sha + ":" + str((target / "package.json").relative_to(source)),
-                                timeout=10, check=False)
-            if frozen.returncode or json.loads(frozen.stdout).get("name") != name or os.readlink(entry) != link:
-                return False
-            st = entry.lstat()
-            sparse_workspace_links.append({"path": str(entry), "link": link, "dev": st.st_dev,
-                                           "ino": st.st_ino, "mtimeNs": st.st_mtime_ns,
-                                           "ctimeNs": st.st_ctime_ns,
-                                           "packageSha256": hashlib.sha256(frozen.stdout.encode()).hexdigest()})
-            return True
+            return False
     def original_capture_backup(entry):
-        if not capture or not entry.name.startswith('.ignored_'): return False
-        row = capture_ignored_workspace(entry, source, sha, workspace_projects, closed_at, locations)
+        if not entry.name.startswith('.ignored_'): return False
+        if capture:
+            cutoff = closed_at
+        else:
+            require(modules['packageManager'] == 'pnpm@12.6.0', 'manual-unknown-backup-producer')
+            # These immutable validated-install controls follow pnpm's renamed
+            # inputs. Existing task-state completion checks remain unchanged.
+            cutoff = min(snapshot['metadata'][name][field]
+                         for name in ('.modules.yaml','.pnpm-workspace-state-v1.json')
+                         for field in ('mtimeNs','ctimeNs')) // 1000000
+        row = capture_ignored_workspace(entry, source, sha, workspace_projects, cutoff, locations)
         require(row is not None, 'capture-original-workspace-backup-required')
+        if not capture: row['manualTree'] = manual_backup_tree(entry, cutoff)
         require(len(ignored_workspace_packages) < 128, 'capture-ignored-package-inventory-bound')
         ignored_workspace_packages.append(row); return True
     def original_capture_rebuild_cache(entry):
@@ -1083,6 +1172,11 @@ def manual_inspect(repo, state, source, sha, source_identity=manual_source_ident
     return {"path": str(source), "head": sha, "branch": branch, **snapshot,
             "sparseWorkspaceLinks": sorted(sparse_workspace_links, key=lambda row: row["path"]),
             **({"nativeSharingState": native_state} if native_state else {}),
+            **({"manualPnpmBackups":{"sourceRoot":str(source),"sourceCommit":sha,"closedAt":min(
+                snapshot['metadata'][name][field] for name in ('.modules.yaml','.pnpm-workspace-state-v1.json')
+                for field in ('mtimeNs','ctimeNs')) // 1000000,
+                "ignoredWorkspacePackages":sorted(ignored_workspace_packages,key=lambda row:row['path'])}}
+               if not capture and ignored_workspace_packages else {}),
             **({"closedCapturePnpm":{**capture,"ignoredWorkspacePackages":sorted(ignored_workspace_packages,key=lambda row:row["path"]),
                                     **({'desktopRebuildCache':desktop_rebuild_cache} if desktop_rebuild_cache else {}),
                                     **({'desktopPackageCopies':desktop_package_copies} if desktop_package_copies else {})}} if capture else {})}
@@ -1128,7 +1222,7 @@ def manual_resume_selection(repo, state, source, sha, plan_path, intent):
     selection = plan["selection"]
     fields = {"path", "head", "branch", "metadata", "packageInputs", "targets",
               "preservedSourceStatusSha256", "preservedSourceDiffSha256"}
-    require(isinstance(selection, dict) and fields <= set(selection) <= fields | {"sparseWorkspaceLinks", "nativeSharingState"}
+    require(isinstance(selection, dict) and fields <= set(selection) <= fields | {"sparseWorkspaceLinks", "nativeSharingState", "manualPnpmBackups"}
             and selection["path"] == str(source) and selection["head"] == sha,
             "manual-original-selection-required")
     require(manual_source_identity(repo, source, sha) == selection["branch"],
@@ -1209,6 +1303,7 @@ def manual_resume_selection(repo, state, source, sha, plan_path, intent):
             require(not present, "manual-target-absence-is-not-original-deletion-prefix")
     require(targets[0]["path"] == str(source / "node_modules"), "manual-original-root-target-required")
     validate_manual_native_sharing_state(selection, source, sha)
+    validate_manual_backup_context(selection, source, sha)
     progress_path = intent.with_name(intent.stem + "-progress.json")
     if os.path.lexists(progress_path):
         progress, _ = private_manual_record(progress_path)
@@ -1291,6 +1386,7 @@ def resume_manual_dependencies(args, plan_path, intent, ledger, record):
                     == (target["dev"], target["ino"], target["mtimeNs"], target["ctimeNs"]),
                     "manual-interrupted-target-changed-protected")
             recheck_manual_native_sharing_target(selection, source, sha, target)
+            recheck_capture_pnpm_entries(selection, source, target, progress['removedTargets'])
             manual_deletion_progress(intent, plan_path, path)
             shutil.rmtree(path)
         require(not os.path.lexists(path), "manual-original-target-removal-unconfirmed")
@@ -1369,6 +1465,7 @@ def manual_main(args):
                 finally:
                     os.close(directory_fd)
                 record["intentPath"] = str(intent)
+                retired_roots = []
                 for target in selection["targets"]:
                     require_legacy_guard(state, "idle-manual-worktree-dependency-retention")
                     scoped_manual_references(source)
@@ -1380,10 +1477,12 @@ def manual_main(args):
                             and st.st_mtime_ns == target["mtimeNs"] and st.st_ctime_ns == target["ctimeNs"],
                             "manual-dependency-root-changed-after-intent")
                     recheck_manual_native_sharing_target(selection, source, sha, target)
+                    recheck_capture_pnpm_entries(selection, source, target, retired_roots)
                     manual_deletion_progress(intent, plan_path, path)
                     shutil.rmtree(path)
                     require(not os.path.lexists(path), "manual-original-target-removal-unconfirmed")
                     manual_deletion_progress(intent, plan_path, None)
+                    retired_roots.append(str(path))
                 status = guards.git(source, "status", "--porcelain=v1", "--untracked-files=normal", timeout=15).stdout
                 diff = preserved_source_diff(source)
                 require(hashlib.sha256(status.encode()).hexdigest() == selection["preservedSourceStatusSha256"]

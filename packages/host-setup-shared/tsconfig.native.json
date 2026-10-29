@@ -5,10 +5,18 @@
     "module": "NodeNext",
     "moduleResolution": "NodeNext",
     "lib": ["ES2022"],
-    "rootDir": "src/native",
-    "outDir": "dist/native",
+    "rootDir": "src",
+    "outDir": "dist",
     "declaration": true,
-    "types": ["node"]
+    "types": ["node"],
+    "allowJs": true
   },
-  "include": ["src/native/local-account-vault.ts"]
+  "include": [
+    "src/native/local-account-vault.ts",
+    "src/contracts/account-model-default.ts",
+    "src/contracts/customer-oauth-account.ts",
+    "src/contracts/customer-mac-store-engine.ts",
+    "src/contracts/customer-mac-vendor-image-catalog.cjs",
+    "src/contracts/customer-mac-vendor-image-catalog.json"
+  ]
 }

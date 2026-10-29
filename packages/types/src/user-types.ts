@@ -39,6 +39,8 @@ export type User = {
   firstName: string;
   lastName: string;
   createdAt: string;
+  /** Trusted creation-only Anywhere Access trial policy. Missing records retain the original 30-day grant. Never accepted from public inputs. */
+  accountTrialPolicy?: 'seven-days-v1' | 'thirty-days-v2';
   updatedAt: string;
   // OAuth provider used to create this account
   provider: OAuthProvider;

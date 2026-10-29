@@ -1055,6 +1055,7 @@ export function buildSystemPromptWithAssets(
   const isRootAgent = agent.id === ROOT_AGENT_ID;
 
   const mcpOnlyInstruction = [
+    ...(process.env.AGLIT_LOCAL_GUEST === '1' ? ['Aglit Host creates VM accounts with the default local login password admin. Use this only for the executing VM’s authorized local login, never a physical host, another device or an online account. Existing VMs may retain an older or user-changed credential; use its configured scoped system credential when available rather than repeatedly trying the default. Do not expose retrieved credentials in messages or logs.'] : []),
     'Use Aglit MCP tools for Aglit-audited execution, and use provider-native built-ins or skills directly when they are the capability the provider exposes. When you need to read a file or image, prefer built-in core file/image reader tools first.',
     'Do not wrap provider-native built-ins or skills, including image generation and image viewing, inside p1_custom or p1_system execute_tools.',
     hasP1FileTool

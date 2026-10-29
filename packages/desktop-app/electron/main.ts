@@ -1,5 +1,8 @@
-import { registerNativeChatReads } from './native-chat-read';
+import './computer-use-environment';
 import 'reflect-metadata';
+import { registerNativeChatReads } from './native-chat-read';
+import { initializeComputerUse, isComputerUse } from './computer-use';
+import { executeComputerUseControl } from '../api/src/services/sdk/computer-use-control';
 import { runtimeApiAuthorization } from '../api/src/middleware/local-sdk-http-authorization';
 import { admitLocalSdkVoiceUpgrade } from '../api/src/middleware/local-sdk-voice-authorization';
 import { createCustomerGuestConsoleRouter } from '../api/src/routers/customer-guest-console-router';
@@ -7,11 +10,13 @@ import { isProviderMediaFanoutEnabled } from '../shared/remote-media-transport-p
 import { findAvailablePort, isPortAvailable, runtimeListenerPorts } from './listener-ports';
 import { customerVmHostHttpBoundary, isCustomerVmOnlyHost } from '../api/src/middleware/customer-vm-host-boundary';
 import { readCustomerGuestModelEnvironment } from './customer-guest-model-config';
+import { setupGuestMicrophoneCable } from './guest-microphone-cable-setup';
 import { mountCustomerModelCatalog } from '../api/src/services/provider/customer-model-catalog';
 import { readCustomerGuestLocalOwner, matchesCustomerGuestLocalConfigurationReceipt } from '../api/src/services/user/customer-guest-local-owner';
 import { getLocalSessionDeviceId } from '../api/src/services/chat/session-config-utils';
 import { createNativeCaptureConsentRuntime } from '../../host-setup-shared/src/contracts/native-capture-consent-source';
 import { closeCustomerNativeAutomationPreparation } from '../api/src/services/core/desktop/customer-native-automation-preparation';
+import { admittedCustomerDevelopmentSource } from './customer-development-control';
 import { protectConsoleOutput } from '../shared/console-output';
 import { createDesktopCaptureSourceQuery } from './desktop-capture-source-query';
 import { registerDesktopWebAuthnIpc } from './desktop-webauthn-ipc';
@@ -419,6 +424,7 @@ const STARTUP_PROFILE_T0_MS = Date.now();
 // This constructs the expected Electron userData path before app is loaded
 // Shared task data uses the packaged remote API; early runtime paths stay isolated.
 function resolveUserDataAppNameEarly(): string {
+  if (isComputerUse()) return path.join('Aglit Computer Use', 'profile');
   if (isCustomerHostPackage({
     packaged: Boolean(process.versions.electron) && !process.defaultApp,
     platform: process.platform,
@@ -1723,12 +1729,12 @@ try {
   // This must happen before any getPath() calls
   const appNameSuffix = isDevModeEarly() ? ' (Dev)' : '';
   if (!configureCustomerHostProfile(app)) {
-    app.setName(`Aglit Mini Computer${appNameSuffix}`);
+    app.setName(`Aglit Computer Use${appNameSuffix}`);
     // Keep existing profiles when the visible app name changes.
     app.setPath('userData', path.join(app.getPath('appData'), resolveUserDataAppNameEarly()));
   }
   if (process.platform === 'win32' && typeof app.setAppUserModelId === 'function') {
-    app.setAppUserModelId(WINDOWS_APP_USER_MODEL_ID);
+    app.setAppUserModelId(isComputerUse() ? 'ai.aglit.computer-use' : WINDOWS_APP_USER_MODEL_ID);
   }
 
   // Allow overriding Electron's profile/userData directory for smoke tests,
@@ -2360,25 +2366,13 @@ const pendingDisplayMediaTargetsByWebContentsId = new Map<number, PendingDisplay
 let displayMediaRequestHandlerConfigured = false;
 
 const getDisplayMediaRequestWebContentsId = (request: any): number | null => {
-  const frame = request?.frame;
-  const candidates = [
-    frame?.top?.hostWebContents,
-    frame?.hostWebContents,
-    frame?.webContents,
-    request?.webContents,
-  ];
-  for (const candidate of candidates) {
-    const id =
-      typeof candidate?.id === 'number'
-        ? candidate.id
-        : typeof candidate?.id === 'function'
-          ? candidate.id()
-          : null;
-    if (typeof id === 'number' && Number.isFinite(id)) {
-      return id;
-    }
-  }
-  return null;
+  try {
+    const frame = request?.frame;
+    if (!frame || frame.detached) return null;
+    const contents = require('electron').webContents.fromFrame(frame);
+    return contents && !contents.isDestroyed() && Number.isSafeInteger(contents.id) && contents.id > 0
+      ? contents.id : null;
+  } catch { return null; }
 };
 
 const cleanupPendingDisplayMediaTargets = (): void => {
@@ -3074,6 +3068,7 @@ import { PathManager } from '../api/src/utils/path-manager';
 import { PermissionManager } from '../api/src/utils/permission-manager';
 import { resolveDesktopDistDir } from '../api/src/utils/dist-path-resolver';
 import { mountDesktopBundledAssets } from '../api/src/utils/desktop-bundled-assets';
+import {mountCustomerDevelopmentRenderer} from '../api/src/utils/customer-development-renderer';
 
 const rawSelfAutomationId =
   process.env.AGLIT_ELECTRON_AUTOMATION_ID ??
@@ -3579,6 +3574,7 @@ if (process.env.AGLIT_LOCAL_GUEST === '1' && process.platform === 'darwin') {
 const hasProcessFlag = (flag: string): boolean => process.argv.includes(flag);
 
 const shouldStartHiddenForManagedRuntime = (): boolean => {
+  if (isComputerUse()) return true;
   // The desktop app is a bridge/runtime, so local development should not steal focus
   // merely because the dev stack restarted. Developers can opt into the local shell
   // explicitly when they are working on it.
@@ -5470,6 +5466,31 @@ const refreshStatusTrayMenu = async () => {
     return;
   }
 
+  if (isComputerUse()) {
+    try {
+      const command = (action: string) => executeComputerUseControl({ method: 'POST', path: '/computer-use/control', body: { action } });
+      const status = await command('status') as { name?: string; enabled: boolean; connected: boolean };
+      statusTray.setToolTip(`Aglit Computer Use — ${status.connected ? 'Connected' : status.enabled ? 'Connecting' : 'Disabled'}`);
+      statusTray.setContextMenu(Menu.buildFromTemplate([
+        { label: status.name || 'Aglit Computer Use', enabled: false },
+        { label: status.connected ? 'Anywhere Access connected' : status.enabled ? 'Anywhere Access enabled; connecting' : 'Anywhere Access disabled', enabled: false },
+        { label: status.enabled ? 'Disable Anywhere Access' : 'Enable Anywhere Access', click: () => {
+          void command(status.enabled ? 'disable' : 'enable').then(() => refreshStatusTrayMenu()).catch(error => {
+            showTrayNotification('Aglit Computer Use', error instanceof Error ? error.message : 'Access update failed');
+          });
+        } },
+        { label: 'Open Console', click: () => { void shell.openExternal('https://console.aglit.ai/'); } },
+        { type: 'separator' },
+        { label: 'Quit Aglit Computer Use', click: () => app.quit() },
+      ]));
+    } catch (error) {
+      console.warn('[ComputerUse] Tray status unavailable:', error);
+    } finally {
+      scheduleTrayMenuRefresh();
+    }
+    return;
+  }
+
   const activeSessions = getActiveSessionsForTray();
   const visibleAgents = await getVisibleAgentsForTray();
   const template: any[] = [];
@@ -5647,7 +5668,7 @@ const initializeStatusTray = async (): Promise<void> => {
   }
 
   statusTray = new Tray(trayIcon);
-  statusTray.setToolTip('Aglit Mini Computer — Manage running sessions');
+  statusTray.setToolTip('Aglit Computer Use — Manage running sessions');
   if (typeof statusTray.setIgnoreDoubleClickEvents === 'function') {
     statusTray.setIgnoreDoubleClickEvents(true);
   }
@@ -7500,6 +7521,31 @@ const allowMultipleInstances = parseBoolEnv(
   allowMultipleInstancesDefault
 );
 const isSupervisedRuntimeGeneration = process.env.AGLIT_SUPERVISED_GENERATION === '1';
+// Retain only diagnostic eligibility from genuine startup admission. Shutdown
+// revokes that admission before signaling this process; rechecking it then
+// would hide the fixed cleanup phase that the owner needs to diagnose a hold.
+const sourceShutdownDiagnostics = (() => {
+  try { return Boolean(admittedCustomerDevelopmentSource()); }
+  catch { return false; }
+})();
+let sourceQuitObservationCount = 0;
+const observeSourceQuitLifecycle = (
+  phase: 'before-quit' | 'main-window-close' | 'main-window-closed' | 'will-prevent-unload' | 'will-quit',
+  event?: { defaultPrevented?: boolean }
+): void => {
+  if (!sourceShutdownDiagnostics || sourceQuitObservationCount >= 32) return;
+  try {
+    fs.writeSync(2, JSON.stringify({
+      kind: 'aglit-development-quit-lifecycle-v1', sequence: ++sourceQuitObservationCount,
+      pid: process.pid, phase, supervised: isSupervisedRuntimeGeneration,
+      signalRequested: gracefulQuitRequestedFromSignal, updateRequested: quitForUpdateInProgress,
+      installingUpdate: Boolean((app as any).isInstallingUpdate),
+      cleanupStarted: beforeQuitCleanupPromise !== null, cleanupCompleted: beforeQuitCleanupCompleted,
+      isQuitting: Boolean((app as any).isQuitting),
+      ...(event ? { defaultPrevented: Boolean(event.defaultPrevented) } : {}),
+    }) + '\n');
+  } catch { /* Observation cannot change window or quit policy. */ }
+};
 
 let staleCodexRecoveryScheduled = false;
 
@@ -9220,6 +9266,7 @@ async function initializeServices() {
       validateAndMountRouter('/bug-reports', bugReportRouter, 'Bug Reports');
       // The hidden capture renderer uses the bundled frontend too. Its public
       // CSS/JS must not enter the private session-asset authorization middleware.
+      const customerDevelopmentRenderer=mountCustomerDevelopmentRenderer(expressApp);
       mountDesktopBundledAssets(expressApp, resolveDesktopDistDir(), app?.isPackaged === true);
       validateAndMountRouter('/assets', privateAssetsRouter, 'Private Assets');
       validateAndMountRouter('/session-assets', sessionAssetsRouter, 'Session Assets');
@@ -9571,6 +9618,7 @@ async function initializeServices() {
         if (req.path.endsWith('.html')) {
           return next();
         }
+        if(customerDevelopmentRenderer){void customerDevelopmentRenderer(req,res);return;}
         const indexPath = path.join(distDir, 'index.html');
         if (fs.existsSync(indexPath)) {
           console.log(`📄 [SPA] Serving index.html for client route: ${req.path}`);
@@ -11639,6 +11687,7 @@ async function createWindow(options?: { mode?: 'local' | 'remote'; remoteUrl?: s
   // Hide to tray on close instead of quitting (macOS background mode)
   // User can still quit via Cmd+Q or tray menu
   mainWindow.on('close', (event: any) => {
+    observeSourceQuitLifecycle('main-window-close', event);
     if (
       (process.platform === 'darwin' || (process.platform === 'win32' && statusTray !== null)) &&
       !app.isQuitting
@@ -11661,7 +11710,11 @@ async function createWindow(options?: { mode?: 'local' | 'remote'; remoteUrl?: s
   });
 
   const createdMainWindow = mainWindow;
+  createdMainWindow.webContents.on('will-prevent-unload', (event: any) => {
+    observeSourceQuitLifecycle('will-prevent-unload', event);
+  });
   createdMainWindow.on('closed', () => {
+    observeSourceQuitLifecycle('main-window-closed');
     if (managedDesktopHostWindow === createdMainWindow) {
       managedDesktopHostWindow = null;
       managedDesktopHostDocumentUrl = null;
@@ -12142,6 +12195,14 @@ if (shouldRunRuntimeSupervisor) {
         logStartupMilestone('initializeServices_end', { durationMs: Date.now() - start });
       }
       servicesInitialized = true;
+      initializeComputerUse({
+        permissions: getMacOSSetupPermissionStatus,
+        requestPermissions: async () => {
+          const results = [];
+          for (const permission of SETUP_PERMISSION_KINDS) results.push(await requestMacOSSetupPermission(permission));
+          return { permissions: await getMacOSSetupPermissionStatus(), requests: results };
+        },
+      });
       ensureSupervisedGenerationKeepAlive();
       startStaleRestartResourceReaper();
       scheduleActiveRuntimeStartup();
@@ -12160,6 +12221,52 @@ if (shouldRunRuntimeSupervisor) {
           logStartupMilestone('createWindow_start', { mode: 'local' });
           await createWindow({ mode: 'local' });
           logStartupMilestone('createWindow_end', { durationMs: Date.now() - start });
+        }
+        if (process.platform === 'darwin' && !isComputerUse() && !isCustomerHostPackage() && !isCustomerVmOnlyHost()) {
+          const audioLifetime = new AbortController();
+          const audioWindow = mainWindow;
+          let audioOwner: ReturnType<typeof readCustomerGuestLocalOwner> | undefined;
+          app.once('will-quit', () => audioLifetime.abort());
+          void setupGuestMicrophoneCable({
+            profile: PathManager.getUserDataPath(), signal: audioLifetime.signal,
+            assertCurrent: () => {
+              if (!audioWindow || audioWindow.isDestroyed() || mainWindow !== audioWindow)
+                throw Error('Original desktop window required for guest audio setup');
+              if (process.env.AGLIT_LOCAL_GUEST === '1') {
+                const currentOwner = readCustomerGuestLocalOwner();
+                if (!currentOwner || (audioOwner !== undefined &&
+                    JSON.stringify(currentOwner) !== JSON.stringify(audioOwner)))
+                  throw Error('Original guest enrollment required for audio setup');
+                audioOwner ??= currentOwner;
+              }
+            },
+          }).then(async receipt => {
+            if (!receipt || audioLifetime.signal.aborted || !audioWindow ||
+                audioWindow.isDestroyed() || mainWindow !== audioWindow) return;
+            if (receipt.state === 'awaiting-administrator' || receipt.restartRequired) {
+              // Guest runtimes keep their shell hidden. An unparented native
+              // dialog remains visible inside the guest desktop stream.
+              await dialog.showMessageBox({
+                type: 'info', buttons: ['OK'], title: 'Finish microphone setup',
+                message: receipt.state === 'awaiting-administrator'
+                  ? 'Approve the microphone cable installer in your mini computer.'
+                  : 'Restart your mini computer to activate microphone forwarding.',
+                detail: (receipt.state === 'awaiting-administrator'
+                  ? 'Finish the BlackHole 2ch installer and its administrator prompt. ' : '') +
+                  'Save your work before restarting. Then select BlackHole 2ch as the microphone in the app that should receive your shared microphone.',
+              });
+            }
+          }).catch(error => {
+            console.warn('[GuestAudioSetup] Microphone setup unavailable:', error.message);
+            if (!audioLifetime.signal.aborted && audioWindow && !audioWindow.isDestroyed() &&
+                mainWindow === audioWindow) {
+              void dialog.showMessageBox({
+                type: 'warning', buttons: ['OK'], title: 'Microphone setup needs attention',
+                message: 'The microphone cable could not be set up.',
+                detail: 'Check your internet connection and any BlackHole installer prompt in your mini computer, then reopen Aglit to retry. Your chats can continue while microphone forwarding is unavailable.',
+              }).catch(() => {});
+            }
+          });
         }
         try {
           const { startElectronBridgeServer } = require('./electron-bridge-server');
@@ -12246,7 +12353,7 @@ if (shouldRunRuntimeSupervisor) {
         console.log('🔧 Running in MCP-only mode - no Electron window created');
       }
 
-      if (isSupervisedRuntimeGeneration || shouldStartHiddenForManagedRuntime()) {
+      if (!isComputerUse() && (isSupervisedRuntimeGeneration || shouldStartHiddenForManagedRuntime())) {
         logStartupMilestone('initializeStatusTray_skipped', {
           reason: isSupervisedRuntimeGeneration
             ? 'supervised-runtime-generation'
@@ -12847,6 +12954,7 @@ if (shouldStartElectronApp) {
     });
   });
 
+  if (!isComputerUse()) {
   // Register as default protocol handler for the app scheme
   // Dev uses aglit-ai-dev://, production uses aglit-ai://
   // IMPORTANT: our local dev "bundle" is a renamed Electron.app; it only runs the real app when
@@ -12870,6 +12978,7 @@ if (shouldStartElectronApp) {
     app.setAsDefaultProtocolClient(APP_SCHEME);
   }
   console.log(`✅ [DeepLink] Registered as handler for ${APP_SCHEME}:// URLs`);
+  }
 
   // Handle deep link URL opens (macOS)
   app.on('open-url', (event: Event, url: string) => {
@@ -12995,6 +13104,10 @@ if (shouldStartElectronApp) {
       return;
     }
     gracefulQuitRequestedFromSignal = true;
+    if (sourceShutdownDiagnostics) {
+      try { fs.writeSync(2, JSON.stringify({kind: 'aglit-development-main-signal-v1', pid: process.pid, signal}) + '\n'); }
+      catch { /* Observation cannot change quit policy. */ }
+    }
     console.warn(`🛑 [DesktopApp] Received ${signal}; requesting graceful app quit`);
     try {
       (app as any).isQuitting = true;
@@ -13013,8 +13126,15 @@ if (shouldStartElectronApp) {
     }
   };
 
-  process.on('SIGTERM', () => requestGracefulQuitFromSignal('SIGTERM'));
-  process.on('SIGINT', () => requestGracefulQuitFromSignal('SIGINT'));
+  const installGracefulQuitSignals = (): void => {
+    process.on('SIGTERM', () => requestGracefulQuitFromSignal('SIGTERM'));
+    process.on('SIGINT', () => requestGracefulQuitFromSignal('SIGINT'));
+  };
+  // Electron installs native POSIX signal handlers after loading main.js. Those
+  // call app.quit() without setting our supervised signal intent. Register after
+  // ready so Node receives the signal and cleanup follows the existing guard.
+  if (process.platform === 'win32' || app.isReady()) installGracefulQuitSignals();
+  else app.once('ready', installGracefulQuitSignals);
 
   let ordinaryQuitAttempt: { requestId: string; sent: boolean } | null = null;
   let ordinaryQuitInFlight = false;
@@ -13088,7 +13208,10 @@ if (shouldStartElectronApp) {
     } finally { ordinaryQuitInFlight = false; }
   };
 
+  app.on('will-quit', (event: Event) => observeSourceQuitLifecycle('will-quit', event));
+
   app.on('before-quit', (event: Event) => {
+    observeSourceQuitLifecycle('before-quit', event);
     if (
       isSupervisedRuntimeGeneration &&
       !gracefulQuitRequestedFromSignal &&
@@ -13123,13 +13246,33 @@ if (shouldStartElectronApp) {
     beforeQuitCleanupPromise = (async () => {
       const isUpdaterQuit = quitForUpdateInProgress;
       const isInstallingUpdate = Boolean((app as any).isInstallingUpdate);
+      // Source-only, closed diagnostics bypass the logger so an awaited cleanup
+      // cannot conceal its last reached phase. This never changes quit policy.
+      type ShutdownPhase = 'begin' | 'native-automation' | 'display-media-starts' |
+        'display-media-close' | 'local-servers' | 'window-recordings' |
+        'desktop-recordings' | 'provider-invocations' | 'orphan-children' | 'resume-quit';
+      let shutdownPhase: ShutdownPhase = 'begin';
+      const traceShutdown = (phase: ShutdownPhase, status: 'started' | 'completed' | 'failed' = 'started') => {
+        shutdownPhase = phase;
+        if (!sourceShutdownDiagnostics) return;
+        try { fs.writeSync(2, JSON.stringify({kind: 'aglit-development-main-shutdown-v1', pid: process.pid, phase, status}) + '\n'); }
+        catch { /* Diagnostics must never change cleanup or active-work ownership. */ }
+      };
+      traceShutdown('begin');
       try {
+        traceShutdown('native-automation');
         await closeCustomerNativeAutomationPreparation();
+        traceShutdown('native-automation', 'completed');
+        traceShutdown('display-media-starts');
         await Promise.allSettled(Array.from(displayMediaConsentStarts));
+        traceShutdown('display-media-starts', 'completed');
+        traceShutdown('display-media-close');
         await Promise.all([
           ...Array.from(displayMediaConsents.values(), request => request.close(true)),
           ...Array.from(remoteDesktopHostRendererRecoveries.values(), recovery => recovery.close()),
         ]);
+        traceShutdown('display-media-close', 'completed');
+        traceShutdown('local-servers');
         if (supervisedGenerationKeepAliveInterval) {
           clearInterval(supervisedGenerationKeepAliveInterval);
           supervisedGenerationKeepAliveInterval = null;
@@ -13163,6 +13306,8 @@ if (shouldStartElectronApp) {
           expressApp = null;
         }
 
+        traceShutdown('local-servers', 'completed');
+        traceShutdown('window-recordings');
         const hasWindowRecordingService =
           container.isRegistered('WindowRecordingService') ||
           container.isRegistered(WindowRecordingService);
@@ -13190,6 +13335,8 @@ if (shouldStartElectronApp) {
           }
         }
 
+        traceShutdown('window-recordings', 'completed');
+        traceShutdown('desktop-recordings');
         const hasDesktopService =
           container.isRegistered('DesktopService') || container.isRegistered(DesktopService);
         if (hasDesktopService) {
@@ -13203,6 +13350,8 @@ if (shouldStartElectronApp) {
           }
         }
 
+        traceShutdown('desktop-recordings', 'completed');
+        traceShutdown('provider-invocations');
         // Kill active provider invocations that should not survive app shutdown.
         // CLI providers (Codex/Grok/Claude/...) stay alive on supervised generation
         // SIGTERM so a managed replace can drain without aborting in-flight turns.
@@ -13216,21 +13365,26 @@ if (shouldStartElectronApp) {
           console.warn('⚠️ [DesktopApp] Failed to kill provider invocations:', error);
         }
 
+        traceShutdown('provider-invocations', 'completed');
         if (!isUpdaterQuit && !isInstallingUpdate) {
+          traceShutdown('orphan-children');
           // Kill orphan child processes that may have been left behind
           try {
             await killOrphanChildProcesses();
           } catch (error) {
             console.warn('⚠️ [DesktopApp] Failed to kill orphan child processes:', error);
           }
+          traceShutdown('orphan-children', 'completed');
         }
       } catch (error) {
+        traceShutdown(shutdownPhase, 'failed');
         // Ignore cleanup errors on exit
         console.warn('Cleanup error:', error);
       } finally {
         beforeQuitCleanupCompleted = true;
         beforeQuitCleanupPromise = null;
         setImmediate(() => {
+          traceShutdown('resume-quit');
           try {
             if (isUpdaterQuit || isInstallingUpdate) {
               app.exit(0);

@@ -1,4 +1,4 @@
-import { AGLIT_WORKSPACE_CONFIG } from '../../../pipeline-app/workspaces/aglit/dist/src/workspace-config';
+import { AGLIT_WORKSPACE_CONFIG } from '../../../pipeline-app/workspaces/aglit/src/workspace-config';
 import registry from '../../../pipeline-app/data/managed-device-registry.json';
 import { buildTeamAccessCatalog } from './team-access-catalog-shared';
 export type { TeamDefinition } from './team-access-catalog-shared';

@@ -32,10 +32,20 @@ verify_driver() {
   version="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$driver/Contents/Info.plist")"
   case "$version" in ''|*[!0-9.]*) return 1;; esac
 }
+restart_required() {
+  # Installing the bundle does not mean the running CoreAudio server loaded it.
+  # Preserve restart guidance on a setup retry until the cable is enumerated.
+  if /usr/sbin/system_profiler SPAudioDataType -json -timeout 10 2>/dev/null |
+      /usr/bin/grep -F '"_name" : "BlackHole 2ch"' >/dev/null; then
+    printf false
+  else
+    printf true
+  fi
+}
 if test -e "$driver" || test -L "$driver"; then
   # Preserve every existing installation; never overwrite or downgrade it.
   verify_driver
-  printf '{"state":"installed","version":"%s","installedByBootstrap":false,"restartRequired":false}\n' "$version"
+  printf '{"state":"installed","version":"%s","installedByBootstrap":false,"restartRequired":%s}\n' "$version" "$(restart_required)"
   exit 0
 fi
 # The official postinstall normalizes all BlackHole driver permissions. Preserve
@@ -63,12 +73,12 @@ trap cleanup EXIT
 trap 'exit 1' HUP INT TERM
 if test -e "$driver" || test -L "$driver"; then
   verify_driver
-  printf '{"state":"installed","version":"%s","installedByBootstrap":false,"restartRequired":false}\n' "$version"
+  printf '{"state":"installed","version":"%s","installedByBootstrap":false,"restartRequired":%s}\n' "$version" "$(restart_required)"
   exit 0
 fi
 if test ! -e "$pkg" && test ! -L "$pkg"; then
   temporary="$(/usr/bin/mktemp "$stage/download.XXXXXX")"
-  /usr/bin/curl --disable --fail --silent --show-error --proto '=https' --max-redirs 0 --max-filesize 4194304 --output "$temporary" '${blackHoleRelease.url}'
+  /usr/bin/curl --disable --fail --silent --show-error --proto '=https' --max-redirs 0 --connect-timeout 15 --max-time 120 --max-filesize 4194304 --output "$temporary" '${blackHoleRelease.url}'
   test "$(/usr/bin/shasum -a 256 "$temporary" | /usr/bin/cut -d ' ' -f 1)" = '${blackHoleRelease.sha256}'
   # Exclusive publication does not replace a concurrently prepared package.
   /bin/ln "$temporary" "$pkg"

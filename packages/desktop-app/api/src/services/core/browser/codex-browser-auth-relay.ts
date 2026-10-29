@@ -1,6 +1,6 @@
 import { nativeBrowserDiscoveryReadinessSource } from '../native-startup-readiness-source';
 import { customerCodexMacSkyServiceSource } from '../desktop/codex-sky-diagnostics';
-import { usesCustomerDevelopmentCodexAccount, prepareCustomerDevelopmentCodexAccount } from '../../provider/customer-development-codex-account';
+import { usesCustomerDevelopmentCodexAccount } from '../../provider/customer-development-codex-account';
 import { createHash } from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
@@ -234,7 +234,6 @@ export function prepareCodexBrowserLocalRuntime(options: LocalOptions): { config
 
 export function prepareCustomerDevelopmentBrowserRuntime(options: LocalOptions): { config: string; marketplacePath: string; customerCaptureConsent?: true } {
   if (!usesCustomerDevelopmentCodexAccount()) throw Error('Original customer development account required');
-  prepareCustomerDevelopmentCodexAccount(path.join(options.home, 'auth.json'));
   return prepareNativeBrowser(options, true, true);
 }
 

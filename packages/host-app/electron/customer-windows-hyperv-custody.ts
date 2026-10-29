@@ -1,3 +1,6 @@
+import {getWindowsDevelopmentSourceCapability} from './customer-windows-development-capability';
+import {customerWindowsDevelopmentForwardNativeProgram,customerWindowsDevelopmentForwardRemoteProgram} from './customer-windows-development-forward-native';
+import {customerWindowsDevelopmentForwardGuestProgram} from './customer-windows-development-forward';
 import { admitComputerSetupResources } from './customer-computer-resources';
 import type { ComputerSetupResources } from '../../host-setup-shared/src/contracts/customer-computer-resources';
 import {windowsBootRepairIso} from './customer-windows-boot-media';
@@ -56,7 +59,7 @@ export class CustomerWindowsHyperVCustody {
  }
  /** Fixed, readable resources only. Request stdin carries data, never host code. */
  private async scripts(){
-  const sources={'hyperv.ps1':customerWindowsHyperVProgram,'hyperv-ui.ps1':customerWindowsHyperVUiProgram,'hyperv-ui-remote.ps1':customerWindowsHyperVUiRemoteProgram,'guest-ui.ps1':customerWindowsGuestUiProgram.replaceAll('$input','$scopeInputStream'),'complete-new-windows-guest-boot.ps1':completeGuestBootScript,'repair-new-windows-virtual-disk-boot.ps1':repairBootScript,'provision-windows-virtual-disk.ps1':provisionScript};
+  const sources={'hyperv-development-forward.ps1':customerWindowsDevelopmentForwardNativeProgram,'hyperv-development-forward-remote.ps1':customerWindowsDevelopmentForwardRemoteProgram,'guest-development-forward.ps1':customerWindowsDevelopmentForwardGuestProgram,'hyperv.ps1':customerWindowsHyperVProgram,'hyperv-ui.ps1':customerWindowsHyperVUiProgram,'hyperv-ui-remote.ps1':customerWindowsHyperVUiRemoteProgram,'guest-ui.ps1':customerWindowsGuestUiProgram.replaceAll('$input','$scopeInputStream'),'complete-new-windows-guest-boot.ps1':completeGuestBootScript,'repair-new-windows-virtual-disk-boot.ps1':repairBootScript,'provision-windows-virtual-disk.ps1':provisionScript};
   const sha=createHash('sha256').update(JSON.stringify(sources)).digest('hex');
   const folder=path.win32.join(this.root,'scripts-'+sha.slice(0,16));
   let publication=scriptPublications.get(folder);
@@ -241,6 +244,15 @@ export class CustomerWindowsHyperVCustody {
   child.once('close',code=>{if(process.env.NODE_ENV!=='development')return;const stages=[...diagnostic.matchAll(/HyperVUiStage=([a-z-]+)/g)].map(match=>match[1]);const failure=/HyperVUiFailure=([A-Za-z]+Exception):([0-9]+):(-?[0-9]+)/.exec(diagnostic);fs.writeFileSync(path.win32.join(this.root,'development-hyperv-ui-'+Date.now()+'.json'),JSON.stringify({kind:'aglit-development-hyperv-ui-v1',elapsedMs:Date.now()-startedAt,exitCode:code,stages,failure:failure?{nativeClass:failure[1],line:Number(failure[2]),nativeCode:Number(failure[3])}:null}),{flag:'wx',mode:0o600});});
   const packet=Buffer.from(JSON.stringify({action:'ui',root:this.root,record,options:{user,passwordFile}})+'\n');child.stdin.on('error',()=>{});child.stdin.write(packet,()=>packet.fill(0));
   return child;
+ }
+ /** Fixed loopback source transport; never exposed to renderer actions. */
+ async openDevelopmentRelay(user:CustomerWindowsGuestUser,passwordFile:string){
+  this.deps.assertRuntime();if(!getWindowsDevelopmentSourceCapability())throw Error('Native development source context required');
+  const record=await this.record();if(!record||record.phase!=='setup')throw Error('Original enrolled source VM required');
+  const scripts=await this.scripts();
+  const child=spawn(customerWindowsPowerShell(),['-NoLogo','-NoProfile','-NonInteractive','-WindowStyle','Hidden','-File',path.win32.join(scripts,'hyperv-development-forward.ps1')],{windowsHide:true,env:customerWindowsPowerShellEnvironment(),stdio:['pipe','pipe','pipe']});
+  child.stderr.resume();child.stdin.on('error',()=>{});
+  const packet=Buffer.from(JSON.stringify({action:'development-source',root:this.root,record,options:{user,passwordFile}})+'\n');child.stdin.write(packet,()=>packet.fill(0));return child;
  }
  async runGuestProgram(user:CustomerWindowsGuestUser,passwordFile:string,source:string,data:object,scope:{guestHardwareId:string;guestSid:string|null},timeout:number,signal?:AbortSignal){
   const record=await this.record();if(!record||scope.guestHardwareId!==record.vmId||source.length<1||source.length>131072||JSON.stringify(data).length>4*1024**2)throw Error('Bounded original guest operation required');

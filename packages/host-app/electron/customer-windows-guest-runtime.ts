@@ -1,3 +1,13 @@
+import {startWindowsCustomerDevelopmentForward,closeWindowsCustomerDevelopmentForwards} from './customer-windows-development-forward';
+import {getWindowsDevelopmentSourceCapability} from './customer-windows-development-capability';
+import type {WindowsSourceDependencies,WindowsOriginalDevelopmentGuest} from './customer-windows-development-contract';
+import {customerWindowsDevelopmentShellProgram} from './customer-windows-development-shell';
+import {customerWindowsDevelopmentIncoming,customerWindowsDevelopmentStage,customerWindowsDevelopmentEnvelopeIncoming,customerWindowsDevelopmentStart,customerWindowsDevelopmentControlProgram,customerWindowsDevelopmentControlClient} from './customer-windows-development-generation';
+import windowsDevelopmentSessionSchema from '../../host-setup-shared/src/contracts/customer-windows-development-session.schema.json';
+import {validateCustomerMacFactorySourceValue} from './customer-mac-factory-contract';
+const {parseDevelopmentGeneration}=require('../../host-setup-shared/src/contracts/customer-desktop-development.cjs');
+import {customerWindowsDevelopmentRuntimeProgram,customerWindowsDevelopmentRuntimeActivation} from './customer-windows-development-runtime';
+import type {CustomerWindowsRuntimeReload,CustomerWindowsRuntimeReloadResult} from '../../host-setup-shared/src/contracts/customer-windows-original-source-request';
 import {customerWindowsNativeTabDiagnostic} from './customer-windows-native-tab-diagnostic';
 import {customerWindowsNativeControlsDiagnostic} from './customer-windows-native-controls-diagnostic';
 import {customerWindowsGuestUiRenewal} from './customer-windows-guest-ui-renewal';
@@ -210,7 +220,7 @@ $response=$request.GetResponse();try{
 export type CustomerWindowsDevelopmentApplication=(()=>Readonly<{baseline:CustomerWindowsDevelopmentGuestBaseline;archivePath:string}>)&{baselineForSource?:(sourceCommit:string)=>CustomerWindowsDevelopmentGuestBaseline|undefined;codexPackagePath?:()=>string|undefined;archiveRetirementCandidates?:()=>ReadonlyArray<{sourceCommit:string;sha256:string;bytes:number}>;canaryDiagnostic?:()=>string};
 export class CustomerWindowsGuestRuntime {
  private readonly storage: ReturnType<typeof windowsRecordStorage>;
- constructor(private readonly deps:{custody:CustomerWindowsCustody;storage:CustomerWindowsStorage;assertRuntime():void;developmentApplication?:CustomerWindowsDevelopmentApplication}){this.storage=windowsRecordStorage(deps.storage);}
+ constructor(private readonly deps:{custody:CustomerWindowsCustody;storage:CustomerWindowsStorage;assertRuntime():void;developmentApplication?:CustomerWindowsDevelopmentApplication;developmentSource?:WindowsSourceDependencies}){this.storage=windowsRecordStorage(deps.storage);}
  private async location(){this.deps.assertRuntime();if(!this.storage.isAvailable())throw new Error('Windows protected guest storage unavailable');return this.deps.custody.ownedPaths();}
  private async load():Promise<SecretRecord|null>{
   const paths=await this.location();const file=path.win32.join(paths.root,'guest-provisioning.dpapi');
@@ -498,6 +508,86 @@ if(Test-Path -LiteralPath $log){[AglitPrivateGuestFile]::Verify($log,$sid,$false
   return Object.freeze({...value,deviceFingerprint,vmId:v.enrollment.vmId,hostBinding:v.enrollment.hostBinding,enrollmentSha256}) as Readonly<import('../../host-setup-shared/src/contracts/customer-host-bridge-audit').CustomerHostBridgeIdentity>;
  }
 
+ private sourceLifetime=new AbortController();
+ private sourcePreparation?:Promise<void>;
+ private sourceForwardStarting?:Promise<Readonly<{assertCurrent():Promise<void>;close():Promise<void>}>>;
+ private sourceForward?:Readonly<{assertCurrent():Promise<void>;close():Promise<void>}>;
+ private sourceForwardSession?:string;
+ private sourceForwardBinding?:Readonly<{owner:Readonly<CustomerWindowsGuestLocalOwner>;sourceSessionId:string}>;
+ async closeDevelopmentSource():Promise<void>{
+  this.sourceLifetime.abort();await this.sourcePreparation?.catch(()=>{});await this.sourceForwardStarting?.catch(()=>{});
+  const current=this.sourceForward,binding=this.sourceForwardBinding;let failure:unknown;
+  try{if(current)await current.close();}catch(error){failure=error;}
+  // A failed start may have no returned handle. The retained original binding
+  // joins only children already admitted by that exact source session.
+  if(binding)await closeWindowsCustomerDevelopmentForwards(binding.owner,binding.sourceSessionId);
+  else if(failure)throw failure;
+  this.sourceForward=undefined;this.sourceForwardSession=undefined;this.sourceForwardBinding=undefined;this.sourceGuest=undefined;this.sourceLifetime=new AbortController();
+ }
+ private sourceGuest?:WindowsOriginalDevelopmentGuest;
+ private async resumeDevelopmentSource():Promise<void>{
+  if(!this.deps.developmentSource||!getWindowsDevelopmentSourceCapability())return;
+  if(this.sourcePreparation){await this.sourcePreparation;return;}
+  if(this.sourceGuest){await this.sourceGuest.assertLive();return;}
+  if(!this.sourcePreparation)this.sourcePreparation=(async()=>{const signal=this.sourceLifetime.signal,staged=await this.stageSharedApplication(signal);await this.prepareDevelopmentSource(staged,signal);await this.deps.developmentSource!.waitForReady(staged.owner,signal)})().finally(()=>{this.sourcePreparation=undefined});
+  await this.sourcePreparation;
+ }
+ async originalDevelopmentGuest():Promise<WindowsOriginalDevelopmentGuest|undefined>{if(!getWindowsDevelopmentSourceCapability()||!this.deps.developmentSource||!this.sourceGuest)return;await this.sourceGuest.assertLive();return this.sourceGuest;}
+ private async prepareDevelopmentSource(staged:Awaited<ReturnType<CustomerWindowsGuestRuntime['stageSharedApplication']>>,signal:AbortSignal):Promise<void>{
+  const capability=getWindowsDevelopmentSourceCapability(),source=this.deps.developmentSource;if(!capability||!source)throw Error('Native source development is unavailable');
+  const v=await this.load();if(!v?.enrollment||JSON.stringify(v.enrollment)!==JSON.stringify(staged.owner))throw Error('Original source enrollment changed');
+  const paths=await this.location(),recordFile=path.win32.join(paths.root,'source-development-session.dpapi');let selected:any;
+  try{const st=await fs.promises.lstat(recordFile);if(!st.isFile()||st.isSymbolicLink()||st.nlink!==1||st.size>16384||(await fs.promises.realpath(recordFile)).toLowerCase()!==recordFile.toLowerCase())throw Error('Private original source record required');const bytes=await fs.promises.readFile(recordFile);try{selected=JSON.parse(this.storage.decodeString(bytes))}finally{bytes.fill(0)}}catch(error){if((error as NodeJS.ErrnoException).code!=='ENOENT')throw error;selected={kind:'aglit-windows-host-source-session-v1',sourceSessionId:randomUUID(),owner:staged.owner};validateCustomerMacFactorySourceValue(selected,windowsDevelopmentSessionSchema);const bytes=this.storage.encodeString(JSON.stringify(selected));try{await fs.promises.writeFile(recordFile,bytes,{flag:'wx'})}finally{bytes.fill(0)}}
+  validateCustomerMacFactorySourceValue(selected,windowsDevelopmentSessionSchema);if(JSON.stringify(selected.owner)!==JSON.stringify(staged.owner))throw Error('Original source session owner changed');
+  const lifetimeSignal=this.sourceLifetime.signal,sourceSessionId=selected.sourceSessionId,expectedRecord=JSON.stringify(selected),owner=Object.freeze({...staged.owner});let shell:any;
+  const assertLive=async()=>{signal.throwIfAborted();lifetimeSignal.throwIfAborted();this.deps.assertRuntime();if(getWindowsDevelopmentSourceCapability()!==capability)throw Error('Native source capability changed');await this.assertEnrolledVm(v.vmId);const current=await this.load();if(!current?.enrollment||JSON.stringify(current.enrollment)!==JSON.stringify(owner))throw Error('Original source guest changed');const bytes=await fs.promises.readFile(recordFile);try{if(JSON.stringify(JSON.parse(this.storage.decodeString(bytes)))!==expectedRecord)throw Error('Original source session changed')}finally{bytes.fill(0)}};
+  const assertLease=()=>{signal.throwIfAborted();lifetimeSignal.throwIfAborted();this.deps.assertRuntime();if(getWindowsDevelopmentSourceCapability()!==capability||this.sourceGuest?.owner!==owner||this.sourceGuest?.sourceSessionId!==sourceSessionId)throw Error('Original source transport lease changed');};
+  const copy=async(file:string,target:string,copySignal:AbortSignal)=>{await assertLive();await this.password(v,passwordFile=>this.deps.custody.guestControl(['copyto','--username',v.user,'--passwordfile',passwordFile,'--no-replace',file,target],undefined,180000,copySignal));await assertLive()};
+  const ensureShell=async(copySignal:AbortSignal)=>{if(shell)return;await assertLive();await this.ensureHostTransport(v);const envelope=await source.envelope();if(envelope.kind!=='aglit-windows-dev-native-envelope-v1'||!path.win32.isAbsolute(envelope.archivePath)||!/^electron\.exe$/.test(envelope.executable)||!/^[a-f0-9]{64}$/.test(envelope.sha256))throw Error('Original registered Dev envelope required');const stat=await fs.promises.lstat(envelope.archivePath);if(!stat.isFile()||stat.isSymbolicLink()||stat.nlink!==1||stat.size!==envelope.bytes)throw Error('Native Dev envelope changed');const hash=createHash('sha256');for await(const bytes of fs.createReadStream(envelope.archivePath))hash.update(bytes);if(hash.digest('hex')!==envelope.sha256)throw Error('Native Dev envelope hash changed');const plan=JSON.parse(await this.runRecord(v,customerWindowsDevelopmentEnvelopeIncoming,{owner,sha256:envelope.sha256,bytes:envelope.bytes},copySignal,45000));if(!plan||Object.keys(plan).sort().join(',')!=='path,present'||typeof plan.present!=='boolean'||typeof plan.path!=='string'||!path.win32.isAbsolute(plan.path)||!plan.path.endsWith('\\Aglit Customer Guest\\profile\\development\\incoming-native-'+envelope.sha256+'.zip'))throw Error('Fixed native envelope destination required');if(!plan.present)await copy(envelope.archivePath,plan.path,copySignal);shell=JSON.parse(await this.runRecord(v,customerWindowsDevelopmentShellProgram,{owner,baseline:staged.baseline,loader:source.loader,electronVersion:envelope.electronVersion,nodeModuleVersion:envelope.nodeModuleVersion,envelope},copySignal,180000));if(shell.kind!=='aglit-windows-desktop-source-shell-ready-v1'||!/^[a-f0-9]{64}$/.test(shell.shellSha256)||!shell.shell||!path.win32.isAbsolute(shell.launcher))throw Error('Actual native Dev shell readiness is unavailable')};
+  const ensureForward=async(forwardSignal:AbortSignal)=>{
+   if(this.sourceForward){if(this.sourceForwardSession!==sourceSessionId)throw Error('Another original source forward is preserved');await assertLive();await this.sourceForward.assertCurrent();return;}
+   if(this.sourceForwardStarting){await this.sourceForwardStarting;return;}
+   if(!this.deps.custody.openDevelopmentRelay)throw Error('This original VM transport does not support source forwarding');
+   const binding=this.sourceForwardBinding;
+   if(binding&&(binding.sourceSessionId!==sourceSessionId||JSON.stringify(binding.owner)!==JSON.stringify(owner)))throw Error('Another original source forward binding is preserved');
+   this.sourceForwardBinding??=Object.freeze({owner,sourceSessionId});
+   const activeSignal=AbortSignal.any([forwardSignal,lifetimeSignal,signal]);
+   const starting=(async()=>{
+    await assertLive();if(binding)await closeWindowsCustomerDevelopmentForwards(binding.owner,binding.sourceSessionId);await this.ensureHostTransport(v);activeSignal.throwIfAborted();
+    return this.password(v,async file=>startWindowsCustomerDevelopmentForward({relay:await this.deps.custody.openDevelopmentRelay!(v.user,file),owner,sourceSessionId,nodeSha256:customerWindowsHostTransport.sha256,signal:activeSignal,assertLive,assertLease}));
+   })();
+   this.sourceForwardStarting=starting;
+   try{this.sourceForward=await starting;this.sourceForwardSession=sourceSessionId;}
+   finally{if(this.sourceForwardStarting===starting)this.sourceForwardStarting=undefined;}
+  };
+  this.sourceGuest=Object.freeze({owner,sourceSessionId,assertLive,
+   stageGeneration:async(value:unknown,copySignal:AbortSignal)=>{await ensureShell(copySignal);const generation=parseDevelopmentGeneration(value),packet=Buffer.from(JSON.stringify(generation)),artifactSha256=createHash('sha256').update(packet).digest('hex'),directory=path.win32.join(paths.root,'source-generations');await ensureCustomerWindowsPrivateDirectory(directory);const file=path.win32.join(directory,artifactSha256+'.json');try{await fs.promises.writeFile(file,packet,{flag:'wx'})}catch(error){if((error as NodeJS.ErrnoException).code!=='EEXIST')throw error;const bytes=await fs.promises.readFile(file);if(!bytes.equals(packet))throw Error('Existing source packet differs')}
+    const plan=JSON.parse(await this.runRecord(v,customerWindowsDevelopmentIncoming,{owner,sourceSessionId,artifactSha256},copySignal,45000));if(!plan||Object.keys(plan).sort().join(',')!=='path,present'||typeof plan.present!=='boolean'||typeof plan.path!=='string'||!path.win32.isAbsolute(plan.path)||!plan.path.endsWith('\\Aglit Customer Guest\\profile\\development\\'+sourceSessionId+'\\incoming\\'+artifactSha256+'.json'))throw Error('Fixed source generation destination required');if(!plan.present)await copy(file,plan.path,copySignal);
+    const session={kind:'aglit-windows-desktop-source-session-v1',sourceSessionId,owner,shell:shell.shell},receipt={kind:'aglit-windows-desktop-source-admission-v1',sourceSessionId,owner,generationSha256:generation.generationSha256,sourceCommit:generation.manifest.sourceCommit,sourceSha256:generation.manifest.sourceSha256,shellSha256:shell.shellSha256};
+    if(await this.runRecord(v,customerWindowsDevelopmentStage,{owner,sourceSessionId,artifactSha256,generationSha256:generation.generationSha256,manifestJson:JSON.stringify(generation.manifest),sessionJson:JSON.stringify(session),receiptJson:JSON.stringify(receipt)},copySignal,120000)!=='staged')throw Error('Original source generation staging is unconfirmed');await assertLive();},
+   activateGeneration:async(generationSha256:string,activationSignal:AbortSignal)=>{await assertLive();await ensureForward(activationSignal);if(!shell||!/^[a-f0-9]{64}$/.test(generationSha256))throw Error('Stage the original source generation first');if(await this.runRecord(v,customerWindowsDevelopmentStart,{owner,sourceSessionId,generationSha256,launcher:shell.launcher},activationSignal,45000)!=='started')throw Error('Original source controller startup is unconfirmed');const request={kind:'aglit-development-generation-control-v1',id:randomUUID(),action:'replace',generationSha256};const result=JSON.parse(await this.runRecord(v,customerWindowsDevelopmentControlProgram,{owner,sourceSessionId,nodeSha256:customerWindowsHostTransport.sha256,program:Buffer.from(customerWindowsDevelopmentControlClient).toString('base64'),request},activationSignal,90000));if(result.kind!=='aglit-development-generation-result-v1'||result.id!==request.id||result.state!=='ready'||result.generationSha256!==generationSha256)throw Error('Original source readiness is unconfirmed');await assertLive();}
+  });
+ }
+ /** Called only by the original LOCAL-TEST Host's native development receiver. */
+ async reloadDevelopmentRuntime(input:CustomerWindowsRuntimeReload):Promise<CustomerWindowsRuntimeReloadResult>{
+  this.deps.assertRuntime();
+  const v=await this.load();if(!v?.enrollment)throw Error('Original enrolled development guest required');
+  const before=await fs.promises.lstat(input.archivePath);
+  if(!before.isFile()||before.isSymbolicLink()||before.nlink!==1||before.size<1||before.size>128*1024**2)throw Error('Bounded signed runtime archive required');
+  const bytes=await fs.promises.readFile(input.archivePath);
+  if(createHash('sha256').update(bytes).digest('hex')!==input.archiveSha256)throw Error('Signed runtime archive changed');
+  await this.ensureHostTransport(v);
+  const requestId=input.requestId;
+  const staged=JSON.parse(await this.runRecord(v,customerWindowsDevelopmentRuntimeProgram,{action:'stage',owner:v.enrollment,requestId},undefined,30000));
+  await this.password(v,file=>this.deps.custody.guestControl(['copyto','--username',v.user,'--passwordfile',file,'--no-replace',input.archivePath,staged.archive],undefined,120000));
+  const after=await fs.promises.lstat(input.archivePath);
+  if(before.dev!==after.dev||before.ino!==after.ino||before.size!==after.size||before.mtimeMs!==after.mtimeMs||before.ctimeMs!==after.ctimeMs)throw Error('Runtime transfer source changed');
+  const result=JSON.parse(await this.runRecord(v,customerWindowsDevelopmentRuntimeProgram,{action:'activate',owner:v.enrollment,nodeSha256:customerWindowsHostTransport.sha256,program:Buffer.from(customerWindowsDevelopmentRuntimeActivation).toString('base64'),data:{archive:staged.archive,archiveSha256:input.archiveSha256,sourceCommit:input.sourceCommit,requestId}},undefined,790000));
+  await this.assertEnrolledVm(v.vmId);
+  if(result.generationId!=='dev-'+requestId||result.sourceCommit!==input.sourceCommit||!Number.isSafeInteger(result.supervisorPid)||result.supervisorPid<1||typeof result.incomingArchiveRetained!=='boolean')throw Error('Original development runtime result unavailable');
+  return result;
+ }
+
  private async ensureHostTransport(v:SecretRecord){
   if(!v.enrollment)throw Error('Original transport enrollment required');
   await this.assertEnrolledVm(v.vmId);
@@ -751,6 +841,9 @@ if(Test-Path -LiteralPath $log){[AglitPrivateGuestFile]::Verify($log,$sid,$false
  }
  async installSharedApplication(signal:AbortSignal):Promise<CustomerWindowsApplicationBootstrap>{
   const {vmId,owner,baseline,sourceCommit,version,files}=await this.stageSharedApplication(signal);
+  if(this.deps.developmentSource&&getWindowsDevelopmentSourceCapability()){
+    await this.prepareDevelopmentSource({vmId,owner,baseline,sourceCommit,version,files},signal);await this.deps.developmentSource.waitForReady(owner,signal);await this.assertEnrolledVm(vmId);return {state:'installed',sourceCommit,version,nativeRuntimeHandoff:'unverified'};
+  }
   const receipt=parseCustomerWindowsApplicationBootstrap(JSON.parse(await this.run(baseline.kind==='aglit-development-windows-guest-v1'?customerWindowsDevelopmentAppBootstrap():customerWindowsSharedAppBootstrap,{owner,sourceCommit,version,files,baseline},signal,customerWindowsApplicationBootstrapTimeoutMs)),sourceCommit,version);
   await this.assertEnrolledVm(vmId);
   if(baseline.kind==='aglit-development-windows-guest-v1'&&receipt.state==='installed'){
@@ -847,15 +940,15 @@ if(Test-Path -LiteralPath $log){[AglitPrivateGuestFile]::Verify($log,$sid,$false
   const v=await this.load();if(!v?.enrollment||v.state!=='enrolled'||references.length>4)throw new Error('Native guest account transfer unavailable');
   const result:{provider:string;accountId:string;state:'copied'}[]=[];
   for(const reference of references){
-   if(signal.aborted||reference.vmId!==v.vmId||!uuid.test(reference.accountId)||!['codex','claude','grok'].includes(reference.provider))throw new Error('Selected enrolled guest account required');
+   if(signal.aborted||reference.vmId!==v.vmId||!uuid.test(reference.accountId)||!['codex','claude','grok','muse'].includes(reference.provider))throw new Error('Selected enrolled guest account required');
    await this.assertEnrolledVm(v.vmId);const bytes=await credential(reference);
    try{if(bytes.length>65536)throw new Error('Provider account unavailable');const copied=JSON.parse(await this.run(customerWindowsProviderCopy,{owner:v.enrollment,provider:reference.provider,accountId:reference.accountId,credential:bytes.toString('base64')},signal));
     if(!copied||copied.provider!==reference.provider||copied.accountId!==reference.accountId||copied.state!=='copied')throw new Error('Actual provider copy unavailable');result.push(copied);
    }finally{bytes.fill(0);}
   }await this.assertEnrolledVm(v.vmId);return result;
  }
- async configureModelWorker(selection:{provider:'codex'|'grok'|'claude';accountId:string;model:string;browserAccountId?:string},signal:AbortSignal):Promise<void>{
-  const v=await this.load();if(!v?.enrollment||v.state!=='enrolled'||!selection||Object.keys(selection).sort().join(',')!==(selection.browserAccountId?'accountId,browserAccountId,model,provider':'accountId,model,provider')||!['codex','grok','claude'].includes(selection.provider)||!uuid.test(selection.accountId)||(selection.browserAccountId&&!uuid.test(selection.browserAccountId))||! /^[A-Za-z0-9._:/-]{1,128}$/.test(selection.model))throw new Error('Closed native guest model selection required');
+ async configureModelWorker(selection:{provider:'codex'|'grok'|'claude'|'muse'|'antigravity';accountId:string;model:string;browserAccountId?:string},signal:AbortSignal):Promise<void>{
+  const v=await this.load();if(!v?.enrollment||v.state!=='enrolled'||!selection||Object.keys(selection).sort().join(',')!==(selection.browserAccountId?'accountId,browserAccountId,model,provider':'accountId,model,provider')||!['codex','grok','claude','muse'].includes(selection.provider)||!uuid.test(selection.accountId)||(selection.browserAccountId&&!uuid.test(selection.browserAccountId))||! /^[A-Za-z0-9._:/-]{1,128}$/.test(selection.model))throw new Error('Closed native guest model selection required');
   await this.assertEnrolledVm(v.vmId);
   const script=String.raw`$ErrorActionPreference='Stop';$r=[Console]::In.ReadToEnd()|ConvertFrom-Json;$sid=[Security.Principal.WindowsIdentity]::GetCurrent().User;if(!((Get-CimInstance Win32_ComputerSystem).Model -ceq 'VirtualBox' -or ((Get-CimInstance Win32_ComputerSystem).Model -ceq 'Virtual Machine' -and (Get-CimInstance Win32_ComputerSystem).Manufacturer -ceq 'Microsoft Corporation')) -or (Get-CimInstance Win32_ComputerSystemProduct).UUID.ToLowerInvariant() -ne $r.owner.guestHardwareId -or $sid.Value -ne $r.owner.guestSid){throw 'Original guest required'};$profile=Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Aglit Customer Guest\profile';$receipt=Get-Content -LiteralPath (Join-Path $profile ('provider-account-copies\'+$r.selection.provider+'.json')) -Raw|ConvertFrom-Json;if($receipt.installationId -ne $r.owner.installationId -or $receipt.vmId -ne $r.owner.vmId -or $receipt.guestSid -ne $sid.Value -or $receipt.provider -ne $r.selection.provider -or $receipt.accountId -ne $r.selection.accountId){throw 'Actual selected guest account required'};$value=[pscustomobject]@{kind='customer-windows-model-selection-v1';installationId=$r.owner.installationId;vmId=$r.owner.vmId;guestSid=$sid.Value;enrollmentRevision=$r.owner.enrollmentRevision;provider=$r.selection.provider;accountId=$r.selection.accountId;model=$r.selection.model};$rBrowser=$r.selection.browserAccountId;if($rBrowser){$browserReceipt=Get-Content -LiteralPath (Join-Path $profile 'provider-account-copies\\codex.json') -Raw|ConvertFrom-Json;if($browserReceipt.installationId -ne $r.owner.installationId -or $browserReceipt.vmId -ne $r.owner.vmId -or $browserReceipt.guestSid -ne $sid.Value -or $browserReceipt.provider -ne 'codex' -or $browserReceipt.accountId -ne $rBrowser){throw 'Actual selected browser account required'};Add-Member -InputObject $value -NotePropertyName browserAccountId -NotePropertyValue $rBrowser};$file=Join-Path $profile 'windows-model-selection.json';$json=$value|ConvertTo-Json -Compress;if(Test-Path -LiteralPath $file){$st=Get-Item -LiteralPath $file -Force;$acl=Get-Acl -LiteralPath $file;if(($st.Attributes -band [IO.FileAttributes]::ReparsePoint)-or $st.Length -gt 4096 -or $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -ne $sid.Value -or !$acl.AreAccessRulesProtected -or (Get-Content -LiteralPath $file -Raw).Trim() -ne $json){throw 'Existing model selection preserved'};foreach($rule in $acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])){if($rule.AccessControlType -ne 'Allow' -or $rule.IdentityReference.Value -notin @($sid.Value,'S-1-5-18')){throw 'Existing model selection preserved'}}}else{New-Item -ItemType File -Path $file|Out-Null;$acl=New-Object Security.AccessControl.FileSecurity;$acl.SetOwner($sid);$acl.SetAccessRuleProtection($true,$false);foreach($who in @($sid,(New-Object Security.Principal.SecurityIdentifier('S-1-5-18')))){$acl.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule($who,'FullControl','Allow')))};Set-Acl -LiteralPath $file -AclObject $acl;[IO.File]::WriteAllText($file,$json,[Text.UTF8Encoding]::new($false))};[Console]::Write('selected')`;
   if(await this.run(script,{owner:v.enrollment,selection},signal)!=='selected')throw new Error('Native model selection unavailable');await this.assertEnrolledVm(v.vmId);
@@ -867,6 +960,7 @@ if(Test-Path -LiteralPath $log){[AglitPrivateGuestFile]::Verify($log,$sid,$false
   return Object.freeze({...v.enrollment});
  }
  async getConnection(){
+  await this.resumeDevelopmentSource();
   const v=await this.load();if(!v||!v.enrollment||v.state!=='enrolled')throw new Error('Actual enrolled Windows VM required');await this.assertEnrolledVm(v.vmId);
   const enrollment=Object.freeze({...v.enrollment});
   return Object.freeze({enrollment,
@@ -936,7 +1030,7 @@ try{if(!$child.Start()){throw 'Original native observation child required'};$chi
     }catch(error){closeDiagnostic();await lease.close();throw error;}
     }catch(error){try{await recordCustomerWindowsReconnectFailure((await this.location()).root,reconnectPhase,error);}catch{}throw error;}
    },
-   configureModelWorker:(selection:{provider:'codex'|'grok'|'claude';accountId:string;model:string;browserAccountId?:string},signal:AbortSignal)=>this.configureModelWorker(selection,signal),
+   configureModelWorker:(selection:{provider:'codex'|'grok'|'claude'|'muse'|'antigravity';accountId:string;model:string;browserAccountId?:string},signal:AbortSignal)=>this.configureModelWorker(selection,signal),
    copyProviderAccounts:(references:readonly CustomerWindowsAccountReference[],credential:(reference:CustomerWindowsAccountReference)=>Promise<Buffer>,signal:AbortSignal)=>this.copyProviderAccounts(references,credential,signal),
    invokeLocalSdk:async(operation:'/customer-guest/configuration'|'/customer-guest/session-authority',body:object,signal?:AbortSignal)=>{
     if(!['/customer-guest/configuration','/customer-guest/session-authority'].includes(operation)||!body||Array.isArray(body))throw new Error('Fixed native SDK operation required');

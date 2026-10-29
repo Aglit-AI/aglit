@@ -69,3 +69,10 @@ Admission requires a terminal completed/failed stage, exact cache name/source ro
 Legacy pnpm11 stages may name their original `.pnpm-install-store/v11` after it was removed. Admit only that exact stage-local path with completed dependency provenance, qualified hoisted/`.pnpm` shape and the original source-lock hash. Do not recreate a missing private store; a present store and parents must retain canonical owned-directory custody. Preserve symlinks and unrelated stores.
 
 Unlinking pnpm hardlinks can alter retained source files' link counts and ctimes without changing bytes. Preserve the original producer manifest; verify retained authored files/symlinks against their original Git objects and source/root binding, report expected metadata differences, and measure actual free bytes separately from graph size. Do not replace receipts or claim complete stamp equality from unchanged file counts. A repaired importer is not migration of old graphs.
+
+When native pnpm cleanup itself leaves locks, inspect its original attempt.
+Exactly three positively joined discovery commands prove no prune was started;
+normal idle maintenance can recover those namespace locks plus its bound outer
+retention lock after a fresh native census. Preserve the attempt and renamed
+owner directories. PID age, free disk space or an absent process alone never
+authorize lock deletion.

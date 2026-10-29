@@ -6,6 +6,7 @@ both exist. Only their public value's overlap with the original finding is
 masked; adjacent code and every other privacy category remain inspected.
 """
 import hashlib
+import json
 import re
 
 SOURCE_PATHS = (
@@ -16,7 +17,33 @@ SOURCE_PATHS = (
     'packages/desktop-app/src/components/aglit/RemoteEmployeeSelector.model.ts',
     'packages/desktop-app/src/components/settings/TeamAccessSettings.tsx',
 )
+OPTIONAL_SOURCE_PATHS = (
+    'packages/host-setup-shared/src/ui/product-intro-copy.json',
+    'packages/host-setup-shared/src/ui/ProductIntroduction.tsx',
+    'packages/host-setup-shared/src/ui/subscription-copy.json',
+    'packages/desktop-app/src/components/settings/SharedSubscriptionSettings.tsx',
+)
 _IDENTIFIER = rb'[A-Za-z_$][A-Za-z0-9_$]{0,63}'
+_INTRO_KEYS = ('titleLead', 'titleEnd', 'description', 'platformTitle',
+               'platformDescription', 'personalPlanNotice', 'enterpriseLabel', 'enterpriseEmail')
+_INTRO_CONTACT = b'"enterpriseEmail": "support@aglit.ai"'
+_INTRO_IMPORT = b"import productIntro from './product-intro-copy.json';"
+_INTRO_LINK = b'<a href={`mailto:${productIntro.enterpriseEmail}`}>{productIntro.enterpriseEmail}</a>'
+_SUBSCRIPTION_KEYS = ('title', 'description', 'aiCredits', 'accountTrial',
+                      'requiredAccess', 'personalUse', 'proPlan', 'enterprise')
+_SUBSCRIPTION_COPY_SHA256 = '53673ff51ce250c1c40c675eb8c0ae49c23cbef7ba651cc9a42beaa895b3a7cb'
+_SUBSCRIPTION_IMPORT = b"import subscriptionCopy from '../../../../host-setup-shared/src/ui/subscription-copy.json';"
+_HOISTED_SUBSCRIPTION_CONTACT = re.compile(
+    rb'(?<![A-Za-z0-9_$])(?P<binding>' + _IDENTIFIER + rb')='
+    rb'(?P<quote>[`\"\'])(?P<expression>Enterprise use requires a license\. Contact '
+    rb'(?P<public>support@aglit\.ai) for enterprise plans\.)(?P=quote),'
+    + _IDENTIFIER + rb'=\{(?P<fields>(?:' + _IDENTIFIER + rb':' + _IDENTIFIER +
+    rb',){0,15}' + _IDENTIFIER + rb':' + _IDENTIFIER + rb')\}')
+_HOISTED_INTRO_CONTACT = re.compile(
+    rb'(?<![A-Za-z0-9_$])(?P<binding>' + _IDENTIFIER + rb')='
+    rb'(?P<quote>[`\"\'])(?P<public>support@aglit\.ai)(?P=quote),'
+    + _IDENTIFIER + rb'=\{(?P<fields>(?:' + _IDENTIFIER + rb':' + _IDENTIFIER +
+    rb',){0,15}' + _IDENTIFIER + rb':' + _IDENTIFIER + rb')\}')
 # Patterns are fixed reviewed compiler forms, never constructed from artifacts.
 _RULES = (
     ('company-login-example-pair', SOURCE_PATHS[0],
@@ -55,7 +82,10 @@ def _renderer(member, platform):
 class Provenance:
     def __init__(self, source, blobs):
         if (type(source) is not str or not re.fullmatch('[a-f0-9]{40}', source)
-                or type(blobs) is not dict or set(blobs) != set(SOURCE_PATHS)
+                or type(blobs) is not dict
+                or not set(SOURCE_PATHS) <= set(blobs) <= set(SOURCE_PATHS + OPTIONAL_SOURCE_PATHS)
+                or any(len(set(blobs) & set(pair)) not in (0, 2)
+                       for pair in (OPTIONAL_SOURCE_PATHS[:2], OPTIONAL_SOURCE_PATHS[2:]))
                 or any(type(value) is not bytes or not 0 < len(value) <= 2 * 1024**2
                        for value in blobs.values())):
             raise ValueError('Exact bounded renderer source blobs required')
@@ -63,9 +93,33 @@ class Provenance:
         self._hashes = {name: _sha(value) for name, value in blobs.items()}
         self._rules = [(role, name, snippet, re.compile(pattern))
                        for role, name, snippet, pattern in _RULES if snippet in blobs[name]]
+        self._intro_contact = False
+        if all(name in blobs for name in OPTIONAL_SOURCE_PATHS[:2]):
+            def unique(pairs):
+                result = {}
+                for key, value in pairs:
+                    if key in result:
+                        raise ValueError('Unique authored product-copy properties required')
+                    result[key] = value
+                return result
+            copy = json.loads(blobs[OPTIONAL_SOURCE_PATHS[0]], object_pairs_hook=unique)
+            self._intro_contact = (type(copy) is dict and tuple(copy) == _INTRO_KEYS
+                and copy.get('enterpriseEmail') == 'support@aglit.ai'
+                and blobs[OPTIONAL_SOURCE_PATHS[0]].count(_INTRO_CONTACT) == 1
+                and _INTRO_IMPORT in blobs[OPTIONAL_SOURCE_PATHS[1]]
+                and _INTRO_LINK in blobs[OPTIONAL_SOURCE_PATHS[1]])
+            if self._intro_contact:
+                self._rules.append(('product-intro-public-contact', OPTIONAL_SOURCE_PATHS[0],
+                    _INTRO_CONTACT, re.compile(rb'(?<![A-Za-z0-9_$])enterpriseEmail:'
+                    rb'(?P<quote>[`\"\'])(?P<public1>support@aglit\.ai)(?P=quote)')))
+        self._subscription_contact = (all(name in blobs for name in OPTIONAL_SOURCE_PATHS[2:])
+            and _sha(blobs[OPTIONAL_SOURCE_PATHS[2]]) == _SUBSCRIPTION_COPY_SHA256
+            and _SUBSCRIPTION_IMPORT in blobs[OPTIONAL_SOURCE_PATHS[3]]
+            and b'{subscriptionCopy.title}' in blobs[OPTIONAL_SOURCE_PATHS[3]]
+            and b'{subscriptionCopy.description}' in blobs[OPTIONAL_SOURCE_PATHS[3]])
 
     def applies(self, member, platform):
-        return bool(self._rules) and _renderer(member, platform)
+        return (bool(self._rules) or self._subscription_contact) and _renderer(member, platform)
 
     def prove(self, member, body, start, end, category, platform):
         if (not self.applies(member, platform) or category != 'email-address'
@@ -87,4 +141,48 @@ class Provenance:
                             'contextSha256': _sha(match.group()),
                             'matchSha256': _sha(body[start:end]),
                             'start': start, 'end': end, 'maskStart': begin, 'maskEnd': finish}
+        if self._intro_contact:
+            # Rolldown may hoist JSON strings immediately before its complete
+            # generated object. Bind the literal to every authored property in
+            # order, and to this object's single enterpriseEmail reference.
+            # No bare email, identifier, file, or later assignment is exempted.
+            for match in _HOISTED_INTRO_CONTACT.finditer(body, max(0, start - 256),
+                                                        min(len(body), end + 2048)):
+                fields = [tuple(item.split(b':')) for item in match['fields'].split(b',')]
+                if tuple(key.decode('ascii') for key, _ in fields) != _INTRO_KEYS:
+                    continue
+                binding = match['binding']
+                if fields[-1] != (b'enterpriseEmail', binding) or sum(value == binding for _, value in fields) != 1:
+                    continue
+                begin, finish = match.span('public')
+                if not start <= begin < finish <= end:
+                    continue
+                name = OPTIONAL_SOURCE_PATHS[0]
+                return {'role': 'product-intro-hoisted-public-contact', 'sourceCommit': self._source,
+                        'sourcePath': name, 'sourceBlobSha256': self._hashes[name],
+                        'sourceExpressionSha256': _sha(_INTRO_CONTACT),
+                        'contextSha256': _sha(match.group()), 'matchSha256': _sha(body[start:end]),
+                        'start': start, 'end': end, 'maskStart': begin, 'maskEnd': finish}
+        if self._subscription_contact:
+            # Bind this one authored JSON value to the complete hoisted object,
+            # not to an email or an arbitrary occurrence in a renderer chunk.
+            for match in _HOISTED_SUBSCRIPTION_CONTACT.finditer(body, max(0, start - 256),
+                                                               min(len(body), end + 2048)):
+                fields = [tuple(item.split(b':')) for item in match['fields'].split(b',')]
+                if tuple(key.decode('ascii') for key, _ in fields) != _SUBSCRIPTION_KEYS:
+                    continue
+                binding = match['binding']
+                if fields[-1] != (b'enterprise', binding) or sum(value == binding for _, value in fields) != 1:
+                    continue
+                begin, finish = match.span('public')
+                if not start <= begin < finish <= end:
+                    continue
+                name = OPTIONAL_SOURCE_PATHS[2]
+                return {'role': 'subscription-hoisted-public-contact', 'sourceCommit': self._source,
+                        'sourcePath': name, 'sourceBlobSha256': self._hashes[name],
+                        'consumerPath': OPTIONAL_SOURCE_PATHS[3],
+                        'consumerBlobSha256': self._hashes[OPTIONAL_SOURCE_PATHS[3]],
+                        'sourceExpressionSha256': _sha(match['expression']),
+                        'contextSha256': _sha(match.group()), 'matchSha256': _sha(body[start:end]),
+                        'start': start, 'end': end, 'maskStart': begin, 'maskEnd': finish}
         return None

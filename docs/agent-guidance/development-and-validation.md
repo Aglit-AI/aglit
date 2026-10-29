@@ -46,25 +46,83 @@ API into a replacement JavaScript generation, through the [existing Electron wat
 existing watcher requests that lifecycle. These are existing source-development
 entries, not a command to replace an installed customer runtime or its account.
 
-In Host-enrolled **source-launcher mode**, the
-[Host guest source launcher](../../packages/host-app/dev/source-runtime.ts) launches
-`run-dev-electron.js` with
-`AGLIT_DEV_SIGNED_CUSTOMER_CONTAINER=1`, a pinned `AGLIT_DEV_PREBUILT_ENTRY`, the
-existing `Aglit Customer Guest/profile`, and `AGLIT_DEV_AUTO_RESTART=0`. Its Host
-already owns Vite and the guest UI forward. The [prebuilt watcher](../../packages/desktop-app/scripts/dev-electron-watcher.js) skips source
-compilation and file watching; `rs` reuses that same entry, so it does not load
-edited API/tool source. Its Vite-served renderer supports HMR, but a guest-local JavaScript
-generation/reload adapter is still needed for that signed prebuilt backend. It
-must preserve the signed container/helper bytes, original account/profile,
-source admission and generation drain guards. Do not patch an admitted
-`host-builds/<hash>` directory, overwrite its launcher, or rebuild Host as a
-substitute. This adapter gap does not change final native release acceptance.
+Live-stream React views and styles use renderer HMR. Shared publisher transport,
+protocol and media-profile implementations live in
+`packages/desktop-app/shared/remote-media/`; the renderer paths re-export them for
+compatibility. Changes to that shared closure require the owned backend/native
+JavaScript generation reload above because the persistent publisher bundles it.
+The Electron watcher watches `shared/`, not the entire live-stream UI directory,
+so a visual-only stream edit does not trigger a main/MCP rebuild. This source
+boundary uses the Host-enrolled handoff below when launched by native Host.
+
+For native Mac Host development, use the [Host-owned source loop](native-mac-development.md).
+The signed development Host loads its private compiled controller and setup UI;
+renderer edits reload the setup page and controller edits use normal Host
+relaunch. The Host owns first setup and every VM lifecycle action. No existing
+VM adapter or VM request file is required. Guest Desktop API HMR is a separate
+boundary and must not be inferred from Host renderer reload.
+
+The native launcher owns the Desktop
+[watcher](../../packages/desktop-app/scripts/dev-electron-watcher.js) through its
+guest adapter. It compiles immutable generations, stages them for the original
+enrolled guest and waits for that guest's supervisor readiness before selection.
+Mac source uses the read-only VM share and its one-time signed development
+wrapper; Windows uses its registered native development envelope and protected
+guest control. See [shared source development](native-development.md) and the
+[Windows acceptance gates](native-windows-development.md). These implemented
+boundaries require actual runtime verification. A packaged guest, compilation
+or Host reload does not prove guest HMR or backend replacement. Preserve the
+original signed helpers, account/profile, source admission and generation drain
+guards. Never patch a live `host-builds/<hash>` directory.
 
 The separate [local packaged guest producer](../../packages/host-app/dev/local-packaged-customer-guest.cjs)
 builds the production entry with `NODE_ENV=production`, runs `build:ui` plus the
 API and Electron builders, and packages static assets into the signed app's
 ASAR. This packaged guest provides **neither renderer nor API HMR**. Use it for
 whole-journey and package acceptance, rather than the per-edit loop.
+
+### Development orchestration to implement
+
+Use one development entry and four levels of change. These are implementation
+targets, not measured guarantees for the current enrolled guest:
+
+| Changed component | Required work | Warm edit target |
+| --- | --- | --- |
+| Renderer | Vite HMR in the existing window | Under 1 second |
+| API route or tool handler | Replace the affected handler while retaining services | Under 3 seconds |
+| Runtime service or provider | Build and select a new immutable JavaScript generation; drain existing owners | Under 10 seconds |
+| Native helper, entitlement or runtime ABI | Rebuild the affected signed shell through its existing workflow | Separate native acceptance |
+
+Host creates each development VM once. After enrollment, a Desktop-owned source
+handoff must reuse that VM's original account and profile and start the existing
+Desktop watcher. A generic development shell should keep its signed native
+resources independent of VM-specific source paths. Admit the private source
+workspace separately for the original owner; ordinary JavaScript edits, new
+modules and schema edits must not require re-signing a native shell. Native
+payload and dependency ABI changes still require their appropriate admission.
+
+Reuse the existing Vite renderer and runtime-generation supervisor. The
+standalone API watcher already separates handler reloads from service reloads;
+its full service reload disposes native input and Codex computer providers, so
+it cannot transparently reload active provider work. Use the existing readiness
+and draining lifecycle for those changes. Keep compiler contexts and dependency
+caches warm, and retain a single runtime owner per profile. Changing Host
+UI/controller source should eventually reconnect to a stable VM owner rather
+than suspend and resume the VM as part of each edit.
+
+Setup, recovery and source iteration need separate entry paths through the same
+product owners. Retry only the failed setup phase, expose its readable cause,
+and retain completed downloads and provisioning. Check usable guest filesystem
+capacity and upgrade staging requirements before installation. Increasing an
+ASIF image's logical capacity does not establish that its main APFS filesystem
+grew; preserve the original Recovery partition and VM identity.
+
+Qualify this loop on each original physical development Mac with the same VM
+identity before and after: show a renderer edit, a changed API/tool result, an
+actual Codex response and a working computer action and stream. Record source
+revision, native ABI, guest identity, reload duration and readiness failure in
+one development status view. Native packaging and TestFlight acceptance follow
+that product proof instead of serving as the per-edit loop.
 
 ### Standalone source SDK authorization
 

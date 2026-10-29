@@ -189,7 +189,8 @@ if (Number.isFinite(configuredMaxWorkers) && configuredMaxWorkers > 0) {
   config.maxWorkers = configuredMaxWorkers;
 }
 config.resolver.nodeModulesPaths = dependencySearchPaths;
-config.resolver.disableHierarchicalLookup = true;
+// Isolated pnpm dependencies resolve their own dependencies from sibling links.
+config.resolver.disableHierarchicalLookup = false;
 const defaultResolveRequest = config.resolver.resolveRequest;
 config.resolver.resolveRequest = (context, moduleName, platform) => {
   const explicitFilePath = explicitWorkspaceModuleMap.get(moduleName);
@@ -208,11 +209,14 @@ config.resolver.resolveRequest = (context, moduleName, platform) => {
     };
   }
 
+  // Keep React and its subpaths pinned to the mobile graph across workspaces.
+  const resolveContext = /^(?:react|react-dom)(?:\/|$)/.test(moduleName)
+    ? { ...context, disableHierarchicalLookup: true } : context;
   if (defaultResolveRequest) {
-    return defaultResolveRequest(context, moduleName, platform);
+    return defaultResolveRequest(resolveContext, moduleName, platform);
   }
 
-  return context.resolveRequest(context, moduleName, platform);
+  return context.resolveRequest(resolveContext, moduleName, platform);
 };
 
 // Force Metro to always resolve React from the mobile app's node_modules to

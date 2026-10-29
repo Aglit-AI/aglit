@@ -250,7 +250,9 @@ def read_source_input(raw, source):
     try:
         value = json.loads(raw, object_pairs_hook=unique)
         expected = set(owned_source_paths())
-        optional = set(oauth_proxy().SOURCE_PATHS) if TARGET_PLATFORM == 'mac' else set()
+        optional = set(public_renderer.OPTIONAL_SOURCE_PATHS)
+        if TARGET_PLATFORM in ('mac', 'win'):
+            optional.update(oauth_proxy().SOURCE_PATHS)
         need(type(value) is dict and set(value) == {'kind', 'sourceCommit', 'lock', 'builderPatch', 'owned'} and
              value['kind'] == 'aglit-release-inspection-sources-v2' and value['sourceCommit'] == source and
              type(value['owned']) is dict and expected <= set(value['owned']) <= expected | optional, 'source-blob-proof')
@@ -294,7 +296,15 @@ def configure_source(source, lock_bytes=None, owned_blobs=None, builder_patch=No
         builder_patch = release_source_blob(source, 'patches/app-builder-lib@26.15.3.patch', 65536) if TARGET_PLATFORM == 'win' else None
         owned_blobs = {name: release_source_blob(source, name, 2 * 1024**2)
                        for name in owned_source_paths()}
-        if TARGET_PLATFORM == 'mac':
+        repo = pathlib.Path(__file__).resolve().parents[2]
+        for name in public_renderer.OPTIONAL_SOURCE_PATHS:
+            found = subprocess.run(['git', '--no-replace-objects', '-C', str(repo),
+                'ls-tree', '-z', source, '--', name], stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=30)
+            need(found.returncode == 0, 'source-blob-proof')
+            if found.stdout:
+                owned_blobs[name] = release_source_blob(source, name, 2 * 1024**2)
+        if TARGET_PLATFORM in ('mac', 'win'):
             repo = pathlib.Path(__file__).resolve().parents[2]
             for name in oauth_proxy().SOURCE_PATHS:
                 found = subprocess.run(['git', '--no-replace-objects', '-C', str(repo),
@@ -342,7 +352,9 @@ def configure_source(source, lock_bytes=None, owned_blobs=None, builder_patch=No
     if owned_blobs is not None and all(name in owned_blobs for name in public_renderer.SOURCE_PATHS):
         try:
             RENDERER_LITERAL_PROVENANCE = public_renderer.Provenance(
-                source, {name: owned_blobs[name] for name in public_renderer.SOURCE_PATHS})
+                source, {name: owned_blobs[name] for name in
+                         public_renderer.SOURCE_PATHS + public_renderer.OPTIONAL_SOURCE_PATHS
+                         if name in owned_blobs})
         except Exception:
             raise Rejected('source-renderer-literal-proof') from None
     if TARGET_PLATFORM == 'win':
@@ -351,13 +363,13 @@ def configure_source(source, lock_bytes=None, owned_blobs=None, builder_patch=No
         need(type(owned_blobs.get(TRAY_SOURCE_PATH)) is bytes and 0 < len(owned_blobs[TRAY_SOURCE_PATH]) <= 2 * 1024**2 and
              owned_blobs[TRAY_SOURCE_PATH].startswith(b'\x89PNG\r\n\x1a\n'), 'source-tray-proof')
         TRAY_SOURCE_BLOB = owned_blobs[TRAY_SOURCE_PATH]
+    OAUTH_PROXY_SOURCE_BLOBS = {name: owned_blobs[name] for name in oauth_proxy().SOURCE_PATHS
+                              if owned_blobs is not None and name in owned_blobs}
     if TARGET_PLATFORM == 'mac':
         need(type(owned_blobs) is dict and type(owned_blobs.get(ICON_SOURCE_PATH)) is bytes, 'source-icon-proof')
         ICON_SOURCE_BLOB = owned_blobs[ICON_SOURCE_PATH]
         need(type(owned_blobs.get(TRAY_SOURCE_PATH)) is bytes, 'source-tray-proof')
         TRAY_SOURCE_BLOB = owned_blobs[TRAY_SOURCE_PATH]
-        OAUTH_PROXY_SOURCE_BLOBS = {name: owned_blobs[name] for name in oauth_proxy().SOURCE_PATHS
-                                  if owned_blobs is not None and name in owned_blobs}
         try:
             need(type(owned_blobs) is dict and all(name in owned_blobs for name in SDK_SOURCE_PATHS),
                  'public-sdk-proof-unavailable')
@@ -1080,7 +1092,7 @@ def _inspect_entry(name, stream, length, depth, asar_context=None):
             need(copied == length, 'entry-size')
             saved.seek(0)
             return scan_stream(saved, length)
-    if TARGET_PLATFORM == 'mac' and oauth_proxy().applies(name, TARGET_PLATFORM):
+    if oauth_proxy().applies(name, TARGET_PLATFORM):
         return inspect_oauth_proxy_entry(name, stream, length)
     if public_vendor.applies(name, TARGET_PLATFORM):
         need(count < MAX_ENTRIES and 0 < length <= MAX_FILE and total + length <= MAX_TOTAL, 'inspection-budget')

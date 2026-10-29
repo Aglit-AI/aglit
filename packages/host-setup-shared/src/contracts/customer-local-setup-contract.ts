@@ -13,6 +13,7 @@ export function parseCustomerMacHostPlatform(value:unknown):Readonly<CustomerMac
 export const customerDefaultEmployeeName = 'Lucas';
 export const customerLocalProviders = ['codex'] as const;
 export const customerMacLocalProviders = ['codex', 'grok', 'muse', 'antigravity', 'claude'] as const;
+export const customerWindowsLocalProviders = customerMacLocalProviders;
 export type CustomerLocalProvider = typeof customerMacLocalProviders[number];
 
 /** A new provider session is created only through explicit native OAuth. */

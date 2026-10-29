@@ -216,8 +216,13 @@ final class MobileComputerExecutionController {
           self.admitContinued(execution)
         }
       }
-      if #available(iOS 27.0, *) {
-        BGTaskScheduler.shared.submitTaskRequest(request, completionHandler: submitted)
+      // Resolve the fixed Objective-C entry point so SDK26 can build this
+      // SDK27 path while retaining its delayed completion/error handling.
+      let scheduler = BGTaskScheduler.shared
+      let submitWithCompletion = NSSelectorFromString("submitTaskRequest:completionHandler:")
+      if #available(iOS 27.0, *), scheduler.responds(to: submitWithCompletion) {
+        let completion: @convention(block) (NSError?) -> Void = { submitted($0) }
+        _ = scheduler.perform(submitWithCompletion, with: request, with: completion)
       } else {
         do { try BGTaskScheduler.shared.submit(request); submitted(nil) }
         catch { submitted(error) }

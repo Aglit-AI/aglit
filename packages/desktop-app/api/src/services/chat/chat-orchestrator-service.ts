@@ -460,6 +460,8 @@ interface ChatOrchestratorHMRState {
   activeToolCounts: Map<string, number>;
   recoveryDispatchSessionIds: Set<string>;
   inactiveCodexRecoveryTimer?: NodeJS.Timeout;
+  inactiveCodexRecoveryInitialTimer?: NodeJS.Timeout;
+  inactiveCodexRecoveryEnabled?: boolean;
   inactiveCodexRecoveryRunning: boolean;
   persistedInvocationRecordsCache?: Map<string, PersistedInvocationEntry>;
   persistedInvocationRecordsCacheDirectory?: string;
@@ -3249,7 +3251,7 @@ export async function recoverStaleCodexProviderInvocations(): Promise<{
 }
 
 const runInactiveCodexRecoverySweep = async (): Promise<void> => {
-  if (hmrState.inactiveCodexRecoveryRunning) {
+  if (!hmrState.inactiveCodexRecoveryEnabled || hmrState.inactiveCodexRecoveryRunning) {
     return;
   }
   // During a managed handoff only the promoted generation may recover a live provider after the
@@ -3276,21 +3278,37 @@ const runInactiveCodexRecoverySweep = async (): Promise<void> => {
   }
 };
 
-if (hmrState.inactiveCodexRecoveryTimer) {
-  clearInterval(hmrState.inactiveCodexRecoveryTimer);
+/** API bootstrap owns recovery; importing registry readers in the runtime
+ * supervisor must not start dispatch work or resolve API-only services. */
+export function stopInactiveCodexRecoveryLoop(): void {
+  hmrState.inactiveCodexRecoveryEnabled = false;
+  if (hmrState.inactiveCodexRecoveryTimer) clearInterval(hmrState.inactiveCodexRecoveryTimer);
+  if (hmrState.inactiveCodexRecoveryInitialTimer) clearTimeout(hmrState.inactiveCodexRecoveryInitialTimer);
   hmrState.inactiveCodexRecoveryTimer = undefined;
+  hmrState.inactiveCodexRecoveryInitialTimer = undefined;
 }
-if (
-  process.env.NODE_ENV !== 'test' &&
-  process.env.AGLIT_DISABLE_INACTIVE_CODEX_RECOVERY_LOOP !== '1'
-) {
+
+export function startInactiveCodexRecoveryLoop(): void {
+  stopInactiveCodexRecoveryLoop();
+  if (process.env.NODE_ENV === 'test' || process.env.AGLIT_DISABLE_INACTIVE_CODEX_RECOVERY_LOOP === '1') return;
+  if (!container.isRegistered('StorageManager')) throw Error('API services must be initialized before Codex recovery');
+  hmrState.inactiveCodexRecoveryEnabled = true;
   hmrState.inactiveCodexRecoveryTimer = setInterval(
     () => void runInactiveCodexRecoverySweep(),
     INACTIVE_CODEX_RECOVERY_SWEEP_INTERVAL_MS
   );
   hmrState.inactiveCodexRecoveryTimer.unref?.();
-  setTimeout(() => void runInactiveCodexRecoverySweep(), 5_000).unref?.();
+  hmrState.inactiveCodexRecoveryInitialTimer = setTimeout(() => {
+    hmrState.inactiveCodexRecoveryInitialTimer = undefined;
+    void runInactiveCodexRecoverySweep();
+  }, 5_000);
+  hmrState.inactiveCodexRecoveryInitialTimer.unref?.();
 }
+
+// Rebind callbacks after API HMR only if bootstrap already owns this loop.
+const resumeInactiveCodexRecovery = hmrState.inactiveCodexRecoveryEnabled === true;
+stopInactiveCodexRecoveryLoop();
+if (resumeInactiveCodexRecovery) startInactiveCodexRecoveryLoop();
 
 // Disabled: Hydrating sessions on app restart causes auto-resume bugs where:
 // 1. Sessions appear "active" in UI but stdout/stderr are not reconnected
@@ -7773,7 +7791,9 @@ export class ChatOrchestratorService {
       }
     };
 
-    copyIfExists('auth.json');
+    // Reuse the account through the provider's credential owner. Recopying its
+    // refresh token here overwrites session refreshes and races the original home.
+    // The Codex adapter owns explicit development-account preparation.
     copyIfExists('version.json');
     copyIfExists('installation_id');
     copyIfExists('models_cache.json');

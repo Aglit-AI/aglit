@@ -1,0 +1,30 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Closed Host Mac Store command successor with new native inputs at the same source",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["kind", "targetId", "package", "sourceCommit", "stateSha256", "previousSignatureSha256", "signatureSha256", "previousInput", "input", "previousRelease", "release", "marketingVersion", "previousBuild", "build", "workDirectory", "controllerDirectory"],
+  "properties": {
+    "kind": {"const": "aglit-host-mac-store-native-input-cycle-v1"},
+    "targetId": {"const": "host-mac-store"},
+    "package": {"const": "packages/host-app"},
+    "sourceCommit": {"type": "string", "pattern": "^[a-f0-9]{40}$"},
+    "stateSha256": {"$ref": "#/$defs/hash"},
+    "previousSignatureSha256": {"$ref": "#/$defs/hash"},
+    "signatureSha256": {"$ref": "#/$defs/hash"},
+    "previousInput": {"$ref": "#/$defs/pin"},
+    "input": {"$ref": "#/$defs/pin"},
+    "previousRelease": {"$ref": "#/$defs/pin"},
+    "release": {"$ref": "#/$defs/pin"},
+    "marketingVersion": {"type": "string", "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"},
+    "previousBuild": {"type": "string", "pattern": "^[1-9][0-9]{0,3}$"},
+    "build": {"type": "string", "pattern": "^[1-9][0-9]{0,3}$"},
+    "workDirectory": {"$ref": "#/$defs/path"},
+    "controllerDirectory": {"$ref": "#/$defs/path"}
+  },
+  "$defs": {
+    "hash": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+    "path": {"type": "string", "minLength": 1, "maxLength": 4096, "pattern": "^/"},
+    "pin": {"type": "object", "additionalProperties": false, "required": ["path", "sha256"], "properties": {"path": {"$ref": "#/$defs/path"}, "sha256": {"$ref": "#/$defs/hash"}}}
+  }
+}

@@ -107,6 +107,7 @@
     "expo-iap": "6.1.1"
   },
   "devDependencies": {
+    "adm-zip": "0.6.1",
     "@codemirror/commands": "6.11.1",
     "@codemirror/lang-html": "6.4.12",
     "@codemirror/lang-javascript": "6.2.5",

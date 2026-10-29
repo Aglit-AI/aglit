@@ -281,7 +281,14 @@ function sourceInspectionInput(source,platform) {
   if(platform==='mac') paths.push('packages/sdk/LICENSE','packages/sdk/package.json','assets/icons/icon.icns','packages/desktop-app/resources/assets/icons/aglit-trayTemplate@2x.png');
   if(platform==='win') paths.push('assets/icons/icon.ico','packages/desktop-app/resources/assets/icons/aglit-trayTemplate@2x.png');
   const owned=Object.fromEntries(paths.map(name=>[name,sourceBlob(source,name,2*1024**2).toString('base64')]));
-  if(platform==='mac'){
+  for(const name of ['packages/host-setup-shared/src/ui/product-intro-copy.json',
+    'packages/host-setup-shared/src/ui/ProductIntroduction.tsx',
+    'packages/host-setup-shared/src/ui/subscription-copy.json',
+    'packages/desktop-app/src/components/settings/SharedSubscriptionSettings.tsx']){
+    const optional=optionalSourceBlob(source,name,2*1024**2);
+    if(optional)owned[name]=optional.toString('base64');
+  }
+  if(['mac','win'].includes(platform)){
     const name='packages/host-setup-shared/src/contracts/oauth-proxy-release.cjs';
     const contract=optionalSourceBlob(source,name,65536);
     if(contract)owned[name]=contract.toString('base64');
@@ -454,6 +461,11 @@ async function stage(packageName, platform, options) {
   const existingPlatform = Boolean(publishedAt(repo,version)?.assets?.some(asset=>asset.name===`github-release-${platform}.json`));
   // Presence skips only this early check; the native writer rechecks the full publication.
   if(!existingPlatform){failurePhase='source-admission';latestSourceAdmission(packageName,platform,source,policyAdmission);}
+  if(resuming){
+    failurePhase='publication';
+    const preflight=await require('./package-publication-owner.cjs').preflightWindowsDraft(options['--resume-authority'],{packageName,platform,channel,source,version});
+    console.error('Publication resume preflight: '+JSON.stringify(preflight));
+  }
   failurePhase='staging';
   const staging = await require('./package-publication-stage.cjs').prepare({sourceRoot:root,directory,packageName,platform,version,source});
   const {workspace,directory:stageRoot} = staging;
@@ -477,6 +489,7 @@ async function stage(packageName, platform, options) {
     receiptSha256:receiptFiles.hash(Buffer.from(JSON.stringify(receipt)+'\n')),sourceRoot:root,directory:stageRoot,
     stageEvidence:staging.evidence,stageEvidenceSha256:evidence.sha256,receipt,...(policyAdmission?{sourceAdmission:policyAdmission.reference}:{})};
   if(resuming){
+    failurePhase='publication';
     const authority=receiptFiles.read(options['--resume-authority']);need(authority,'package-publication-resume-authority');
     const previous=JSON.parse(authority.bytes).binding;need(previous?.packageName===packageName&&previous.platform===platform&&previous.channel===channel&&previous.source===source&&previous.version===version&&previous.receiptSha256===input.receiptSha256,'package-publication-resume-binding');
     const proof=await require('./package-publication-owner.cjs').prepareWindowsDraft(options['--resume-authority'],true,Number(options['--resume-release-id']));

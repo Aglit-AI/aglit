@@ -134,13 +134,15 @@ async function begin(options) {
   finally { inventory.closeSync(); }
   const archiveOwner = platform === 'ios' && process.platform === 'darwin'
     ? require('./package-output-retention.cjs').originalArchiveOwner() : null;
+  const bundleOwner = platform === 'android' && process.platform === 'darwin'
+    ? require('./android-copied-bundle-custody.cjs').originalOwner() : null;
   const id = crypto.randomUUID(), capsule = path.join(root, id);
   if (process.platform === 'win32') windows().createExclusiveDirectory(capsule);
   else fs.mkdirSync(capsule, { mode: 0o700 });
   syncDirectory(root);
   if (previous) exclusive(path.join(capsule, 'previous-package-receipt.json'), previous.bytes);
   const file = path.join(capsule, 'operation.json');
-  let record = { version: process.platform === 'darwin' ? 2 : 1, ...(process.platform === 'darwin' ? { retentionPolicy: platform === 'ios' ? 'superseded-internal-ipa-v1' : null, nativeChildren: [] } : {}), ...(archiveOwner ? { copiedArchivePolicy: archiveOwner.policy, archiveNativeOwner: archiveOwner.owner } : {}), id, action, platform, sourceRoot, source, marketingVersion: version, outputDirectory, artifact, stateFile, createdAt: new Date().toISOString(), owner: { pid: process.pid, parentPid: process.ppid, platform: process.platform }, previousReceiptSha256: previous?.sha256 || null, state: action === 'build' ? 'building' : 'uploading' };
+  let record = { version: process.platform === 'darwin' ? 2 : 1, ...(process.platform === 'darwin' ? { retentionPolicy: platform === 'ios' ? 'superseded-internal-ipa-v1' : null, nativeChildren: [] } : {}), ...(archiveOwner ? { copiedArchivePolicy: archiveOwner.policy, archiveNativeOwner: archiveOwner.owner } : {}), ...(bundleOwner ? { copiedBundlePolicy: bundleOwner.policy, bundleNativeOwner: bundleOwner.owner } : {}), id, action, platform, sourceRoot, source, marketingVersion: version, outputDirectory, artifact, stateFile, createdAt: new Date().toISOString(), owner: { pid: process.pid, parentPid: process.ppid, platform: process.platform }, previousReceiptSha256: previous?.sha256 || null, state: action === 'build' ? 'building' : 'uploading' };
   exclusive(file, `${JSON.stringify(record)}\n`);
   let expected = read(file), closed = false, published = false;
   function update(fields) {

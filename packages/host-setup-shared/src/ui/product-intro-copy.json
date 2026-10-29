@@ -2,7 +2,7 @@
   "description": "Your AI has its own browser, files, and apps, with clear boundaries and an outcome. Watch the work happen live—then review the proof.",
   "platformTitle": "A mini computer for Mac and Windows.",
   "platformDescription": "Set up a separate mini computer on an Apple Silicon Mac or a Windows 11 Pro PC with an Intel or AMD processor. Your AI can use its browser, files, and apps while you keep working on your own computer.",
-  "personalPlanNotice": "This plan is for personal use only.",
-  "enterpriseLabel": "For enterprise plans, contact",
+  "personalPlanNotice": "Free for personal use. Pro enables Anywhere Access, with a 30-day free trial for new accounts.",
+  "enterpriseLabel": "Enterprise use requires a license. Contact",
   "enterpriseEmail": "support@aglit.ai"
 }
