@@ -48,6 +48,7 @@ import {
   loadTerminalContent,
 } from './terminalLiveStreamUtils';
 import { readPreservedWebRtcFrame } from './webRtcPreservedFrameCache';
+import { useNativeDesktopPreviewFrame } from './nativeDesktopPreviewFrame';
 
 interface CollapsedStreamPreviewProps {
   sessionId: string;
@@ -313,7 +314,10 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
   }, [stableCacheKey]);
 
   const preservedWebRtcFrame = readPreservedWebRtcFrame(stableCacheKey);
+  const nativeDesktopPreviewSrc = useNativeDesktopPreviewFrame(deviceId,
+    Boolean(platform) || isDesktopLiveStream(liveEntry) || streamId.startsWith('participant-desktop:'));
   const displayFrameSrc =
+    nativeDesktopPreviewSrc ??
     previewImageSrc ??
     stablePreviewFrameSrc ??
     (failedPreviewFrameSrc === previewFrameSrc ? null : previewFrameSrc) ??
@@ -321,7 +325,7 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
     null;
   // Backend thumbnail versions must not reuse an unrelated stream-frame cache entry.
   const displayFrameAssetId =
-    previewImageSrc ?? (stablePreviewFrameSrc ? stablePreviewFramePath : latestFramePath);
+    nativeDesktopPreviewSrc ?? previewImageSrc ?? (stablePreviewFrameSrc ? stablePreviewFramePath : latestFramePath);
   const displayTerminalFramePath = terminalFrame?.path ?? stableTerminalFramePath;
   useEffect(() => {
     if (!displayTerminalFramePath) {
