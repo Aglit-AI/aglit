@@ -78,6 +78,19 @@ loader fix needs a signed Host update; changing controller JavaScript alone
 cannot repair a loader that already stopped observing. Inspect closed cleanup
 phase diagnostics instead of treating a generic cleanup dialog as its cause.
 
+Desktop keeps disconnected WebRTC peers for 60 seconds to allow ICE recovery.
+Source cold-close waits up to 70 seconds only for that recognized viewer state;
+active sessions, provider work and unknown ownership still veto immediately.
+The launcher keeps its source transport and compiler available while normal
+shutdown joins the guest. Its 45-second notice does not tear those owners down.
+
+Released, stopped or ended provider receipts are durable history. Source shutdown
+may observe that history as idle only after verifying the private original file,
+session binding, unheld state and closure of both recorded processes and process
+groups. It neither deletes receipts nor treats an absent PID alone as closure.
+Unknown, live, changed or inconsistent records remain protected. Known shutdown
+holds have specific human-readable messages and closed diagnostic reasons.
+
 Signed shell migration requires an admitted old shell, verified incoming
 signature/entry/native compatibility, idle original guest and confirmed process
 closure. The known missing automation-purpose metadata can be migrated only
@@ -170,3 +183,23 @@ restart of the original idle guest recovered about 512 MiB of swap allocation
 and cleared all 65 previously missing entries in the 533-file source manifest.
 Owner identity was unchanged. These observations establish recovery and source
 readability, not automatic permissions, HMR, audio or packaged acceptance.
+
+### October 29 source and audio checkpoint
+
+Visible forward and reverse Desktop renderer HMR passed on Mike without changing
+the Host PID or guest boot. The fix makes the HTML preamble and component imports
+use the same React Refresh runtime. A real native screenshot also succeeded;
+the Desktop-owned consent watcher completed, with zero dialogs handled. Pending
+permission handling remains an action-level acceptance gate.
+
+Host 5.0.101 (115) passed native packaging and deep strict signature verification
+with the sandbox audio-input entitlement enabled. Its audio-only media request
+handler revalidates the original SDK frame and connection before and after the
+normal microphone permission request. This corrects two identified blockers;
+it does not prove microphone capture or BlackHole PCM. The build was staged on
+Mike while normal shutdown recovery was still being verified.
+
+Native thumbnail cards now consume bounded passive frames from the existing
+decoded desktop stream, partitioned by the original native connection lifecycle.
+They do not open another capture or peer. Actual image display and invalidation
+still require qualification on the running source Host.
