@@ -23,48 +23,6 @@ inputs:
   - ../types
 stages:
   - parallel:
-      mac:
-        - id: build
-          name: Build
-          command: build
-          runner:
-            platform: darwin
-        - id: canary
-          name: Canary
-          command: deploy:canary
-          metadata:
-            - label: Release repository
-              url: https://github.com/Aglit-AI/host-app-release-canary
-          workflows:
-            - id: verify-canary
-              name: Canary verification
-              command: deploy:verify-canary
-              runner:
-                platform: darwin
-                employeeId: employee-6274c588cc041450
-        - id: default
-          name: Production
-          command: deploy
-          metadata:
-            - label: Release repository
-              url: https://github.com/Aglit-AI/host-app-release
-          workflows:
-            - id: verify-production
-              name: Production verification
-              command: deploy:verify-production
-              runner:
-                platform: darwin
-                employeeId: employee-6274c588cc041450
-        - id: mac-app-store
-          name: Mac App Store Upload
-          command: deploy:mac-app-store
-          enabledByDefault: false
-          needs: [verify-canary]
-          runner:
-            platform: darwin
-          metadata:
-            - label: App Store Connect (manual review and release)
-              url: https://appstoreconnect.apple.com/apps/6826745396/distribution
       mac-store:
         - id: build
           name: Build Mac App Store package
@@ -81,35 +39,10 @@ stages:
               url: https://appstoreconnect.apple.com/apps/6826745396/distribution
       windows:
         - id: build
-          name: Build
+          name: Build Microsoft Store package
           command: build
           runner:
             platform: win32
-        - id: canary
-          name: GitHub Canary
-          command: deploy:canary
           metadata:
-            - label: Release repository
-              url: https://github.com/Aglit-AI/host-app-release-canary
-          workflows:
-            - id: verify-canary
-              name: Canary verification
-              command: deploy:verify-canary
-              runner:
-                platform: win32
-                employeeId: employee-ecc0ab8810cb1ebf
-        - id: default
-          name: GitHub Production
-          command: deploy
-          metadata:
-            - label: Release repository
-              url: https://github.com/Aglit-AI/host-app-release
-            - label: Store draft (not published)
+            - label: Partner Center (manual certification and release)
               url: https://partner.microsoft.com/en-us/dashboard/products/9NXF276M579P/overview
-          workflows:
-            - id: verify-production
-              name: Production verification
-              command: deploy:verify-production
-              runner:
-                platform: win32
-                employeeId: employee-ecc0ab8810cb1ebf

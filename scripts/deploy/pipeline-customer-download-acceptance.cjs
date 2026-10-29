@@ -160,34 +160,10 @@ async function observeRun(ctx,scope,phase,launcher,trace){
  }
  throw Error('Normal customer setup/acceptance window expired; preserve the original scope and children');
 }
-async function publicInstaller(ctx,channel,download=false){
- need(['canary','stable'].includes(channel),'Exact public Host channel required');
- const repository='https://github.com/Aglit-AI/host-app-release'+(channel==='canary'?'-canary':'');
- const receiptUrl=repository+'/releases/latest/download/github-release-'+ctx.platform+'.json';
- const response=await fetch(receiptUrl,{signal:AbortSignal.timeout(30000)});
- need(response.ok,'Latest public Host installer is not available; qualification is held');
- const chunks=[];let count=0;for await(const chunk of response.body){count+=chunk.length;need(count<=65536,'Bounded latest public receipt required');chunks.push(Buffer.from(chunk));}
- const receipt=require('./github-package-contract.cjs').parseReceipt(JSON.parse(Buffer.concat(chunks).toString('utf8')));
- need(canonical(receipt)===canonical(ctx.receipt)&&receipt.package==='host-app'&&receipt.platform===ctx.platform&&receipt.sourceCommit===ctx.job.sha&&receipt.version===ctx.candidate.versionString,'Latest public Host source differs; publish the current qualified source before fresh verification');
- const asset=receipt.assets[0],url=repository+'/releases/download/v'+receipt.version+'/'+encodeURIComponent(asset.name);
- need(asset.sha256===ctx.candidate.installerSha256&&asset.size===ctx.candidate.installerBytes,'Latest public installer differs from original native candidate');
- const file=path.join(ctx.recordRoot,'public-installer.'+(ctx.platform==='mac'?'dmg':'exe')),proofFile=path.join(ctx.recordRoot,'public-download.json');
- if(download){
-  need(!fs.existsSync(file)&&!fs.existsSync(proofFile),'Original public installer download is preserved; inspect it before retrying');
-  const incoming=await fetch(url);need(incoming.ok&&incoming.body,'Genuine public installer download unavailable');
-  const fd=fs.openSync(file,fs.constants.O_WRONLY|fs.constants.O_CREAT|fs.constants.O_EXCL|fs.constants.O_NOFOLLOW,0o600);
-  const digest=require('node:crypto').createHash('sha256');let bytes=0;
-  try{for await(const chunk of incoming.body){bytes+=chunk.length;need(bytes<=asset.size,'Public installer exceeds published size');digest.update(chunk);fs.writeSync(fd,chunk);}fs.fsyncSync(fd);}finally{fs.closeSync(fd);}
-  need(bytes===asset.size&&digest.digest('hex')===asset.sha256,'Public installer download differs from published bytes; preserve the failed occurrence');
-  const owner=processIdentity(process.pid);
-  write(proofFile,{kind:'aglit-native-public-host-installer-download-v1',channel,repository,receiptSha256:hash(canonical(receipt)),url,file,sha256:asset.sha256,bytes,downloadedAt:Date.now(),collectorPid:owner.pid,collectorBirthDigest:owner.birthDigest});
- }
- const proof=JSON.parse(privateBytes(proofFile));
- closed(proof,['kind','channel','repository','receiptSha256','url','file','sha256','bytes','downloadedAt','collectorPid','collectorBirthDigest']);
- need(proof.kind==='aglit-native-public-host-installer-download-v1'&&proof.channel===channel&&proof.repository===repository&&proof.receiptSha256===hash(canonical(receipt))&&proof.url===url&&proof.file===file&&proof.sha256===asset.sha256&&proof.bytes===asset.size&&Number.isSafeInteger(proof.downloadedAt)&&proof.downloadedAt>0&&proof.downloadedAt<=Date.now()&&Number.isSafeInteger(proof.collectorPid)&&proof.collectorPid>1&&/^[a-f0-9]{64}$/.test(proof.collectorBirthDigest));
- const stat=fs.lstatSync(file);need(stat.isFile()&&!stat.isSymbolicLink()&&stat.nlink===1&&stat.size===asset.size&&fs.realpathSync(file)===file&&hashFile(file)===asset.sha256,'Original downloaded public installer changed');
- ctx.installer=file;ctx.publicDownload={...proof,sha256:hash(privateBytes(proofFile))};return ctx;
+async function publicInstaller(){
+ throw Error('Host GitHub installers retired; qualify the original Store installation instead');
 }
+
 async function collect(args,physical=false,publicChannel){
  const ctx=context(args,physical);publicChannel=qualificationChannel(ctx,publicChannel);directory(ctx.acceptanceRoot,true);directory(ctx.inputRoot,true);directory(ctx.recordRoot,true);
  if(fs.existsSync(path.join(ctx.recordRoot,'receipt.json'))){await admit(args,physical,publicChannel);return;}
