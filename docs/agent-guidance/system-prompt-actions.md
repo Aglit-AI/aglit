@@ -71,6 +71,21 @@ enrollment. A normal provider has no broker authority until its native bootstrap
 explicitly admits the current process. This development adapter does not install
 a permanent production service or qualify production packaging.
 
+The native executable must also meet the host's existing Application Control
+signing policy. A UAC approval is not code-integrity admission. Windows launch
+error `4551` (`ERROR_SYSTEM_INTEGRITY_POLICY_VIOLATION`) means the executable is
+blocked; inspect the exact CodeIntegrity event and use the approved native
+signing/admission path. Do not treat changing launch wrappers, output paths or
+repeated UAC clicks as a way to resolve a signing-policy block. Unsigned native
+compilation alone does not qualify execution on such a host.
+
+Windows catalog signatures must be verified with the system Authenticode
+implementation; an embedded-signature-only check rejects valid catalog-signed
+copies of system `consent.exe`. Native prompt selection counts only verified
+interactive Yes/No dialogs, while ignoring noninteractive consent backdrops and
+still rejecting ambiguous interactive windows. Failures expose only closed
+native stage/error metadata, without credentials or raw native error text.
+
 Each native operation is bounded by a 12-second subprocess deadline and a
 bounded accessibility tree. Native process/window identity stays in backend
 memory. Only the summary and opaque challenge are exposed. Successful dismissal

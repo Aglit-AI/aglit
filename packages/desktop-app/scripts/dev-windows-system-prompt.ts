@@ -69,10 +69,28 @@ foreach($who in @($sid,[Security.Principal.SecurityIdentifier]::new('S-1-5-18'))
   const hash = createHash('sha256').update(fs.readFileSync(sourceFile)).digest('hex');
   // Values are passed through stdin JSON, not interpreted as PowerShell source.
   const bootstrap = `$ErrorActionPreference='Stop';$r=[Console]::In.ReadToEnd()|ConvertFrom-Json;
-try{$p=Start-Process -FilePath $r.executable -ArgumentList @('--install',('"'+$r.plan+'"'),$r.sha256) -Verb RunAs -PassThru -Wait -WindowStyle Hidden;exit $p.ExitCode}catch{$cause=$_.Exception;while($cause.InnerException){$cause=$cause.InnerException};if($cause -is [ComponentModel.Win32Exception]){exit $cause.NativeErrorCode};exit 199}`;
-  installer = spawn(shell, shellArgs(bootstrap), { env, windowsHide: true, stdio: ['pipe', 'ignore', 'ignore'] });
+try{$info=[Diagnostics.ProcessStartInfo]::new();$info.FileName=$r.executable;$info.Arguments='--install "'+$r.plan+'" '+$r.sha256;$info.Verb='runas';$info.UseShellExecute=$true;$info.WindowStyle='Hidden';$p=[Diagnostics.Process]::Start($info);if(!$p){exit 198};$p.WaitForExit();exit $p.ExitCode}catch{$cause=$_.Exception;while($cause.InnerException){$cause=$cause.InnerException};@{stage='setup_launch_failure';error_type=$cause.GetType().FullName;error_id=$_.FullyQualifiedErrorId}|ConvertTo-Json -Compress;if($cause -is [ComponentModel.Win32Exception]){exit $cause.NativeErrorCode};exit 199}`;
+  installer = spawn(shell, shellArgs(bootstrap), { env, windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'] });
+  let launchOutput = '';
+  installer.stdout!.on('data', bytes => {
+    launchOutput += bytes;
+    if (launchOutput.length > 4096) return;
+    const end = launchOutput.indexOf('\n');
+    if (end < 0) return;
+    try {
+      const value = JSON.parse(launchOutput.slice(0, end));
+      if (value.stage === 'setup_launch_failure' && typeof value.error_type === 'string' &&
+          /^[A-Za-z0-9_.]{1,200}$/.test(value.error_type) && typeof value.error_id === 'string' && value.error_id.length < 200) {
+        write({ stage: value.stage, error_type: value.error_type, error_id: value.error_id });
+      }
+    } catch { /* Never forward raw launcher output or configuration. */ }
+    launchOutput = '';
+  });
   installer.stdin!.end(JSON.stringify({ executable, plan: sourceFile, sha256: hash }));
-  installerDone = new Promise(resolve => installer!.once('close', code => { write({ stage: 'installer_exited', code }); resolve(code); }));
+  installerDone = new Promise(resolve => installer!.once('close', code => {
+    write({ stage: 'installer_exited', code, reason: code === 4551 ? 'application_control_blocked' : undefined });
+    resolve(code);
+  }));
   write({ stage: 'administrator_setup_pending', expires_in_seconds: 300,
     backendPid: process.pid, installerPid: installer.pid, admissionId: id });
   // Keep the human approval window within the five-minute admission while

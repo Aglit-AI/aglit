@@ -10,7 +10,7 @@ type NativeRequest = { operation: 'inspect' } | { operation: 'respond'; expected
 type NativeResult =
   | { status: 'prompt'; identity: string; kind: 'keychain_access' | 'elevation'; summary: string }
   | { status: 'none' | 'responded' }
-  | { status: 'unavailable'; reason: string };
+  | { status: 'unavailable'; reason: string; stage?: string; nativeError?: number };
 type Challenge = { scope: string; identity: string; expires: number };
 
 const reasons = new Set(['secure_desktop_unavailable', 'accessibility_permission_required',
@@ -49,6 +49,11 @@ async function nativeRequest(request: NativeRequest, signal?: AbortSignal): Prom
   const keys = Object.keys(value).sort().join(',');
   if (keys === 'status' && ['none', 'responded'].includes(value.status)) return value;
   if (keys === 'reason,status' && value.status === 'unavailable' && reasons.has(value.reason)) return value;
+  if (['reason,stage,status', 'nativeError,reason,stage,status'].includes(keys) &&
+      value.status === 'unavailable' && reasons.has(value.reason) &&
+      ['desktop_access', 'window_inventory', 'process_identity', 'accessibility_tree', 'dialog_layout',
+        'control_pattern', 'invoke', 'dismissal', 'start', 'token', 'session', 'create', 'job', 'connect', 'result'].includes(value.stage) &&
+      (value.nativeError === undefined || Number.isSafeInteger(value.nativeError))) return value;
   if (keys === 'identity,kind,status,summary' && value.status === 'prompt' &&
       ['keychain_access', 'elevation'].includes(value.kind) && typeof value.identity === 'string' &&
       value.identity.length > 0 && value.identity.length <= 16000 && typeof value.summary === 'string' &&
@@ -118,7 +123,8 @@ export class SystemPromptService {
         const result = await nativeRequest({ operation: 'respond', expected: challenge.identity,
           response: args.response as Response }, signal);
         signal.throwIfAborted();
-        if (result.status !== 'responded') return failure(result.status === 'unavailable' ? result.reason : 'prompt_changed');
+        if (result.status !== 'responded') return result.status === 'unavailable' ?
+          { ...failure(result.reason), native_stage: result.stage, native_error: result.nativeError } : failure('prompt_changed');
         return { success: true, platform, status: 'responded', response: args.response };
       }
       // Reinspection replaces this session's outstanding challenge.
@@ -127,7 +133,8 @@ export class SystemPromptService {
       signal?.throwIfAborted();
       await assertAuthorized();
       if (generation !== this.generation) return failure('system_prompt_closed');
-      if (result.status === 'unavailable') return { ...failure(result.reason), supported: false };
+      if (result.status === 'unavailable') return { ...failure(result.reason), supported: false,
+        native_stage: result.stage, native_error: result.nativeError };
       if (result.status === 'none') return { success: true, platform, status: 'no_prompt' };
       if (result.status !== 'prompt') throw new Error('Invalid native inspection receipt.');
       if (this.challenges.size >= 128) return failure('system_prompt_capacity');

@@ -189,7 +189,7 @@ internal static class PromptBroker {
    var request=Object(ReadLine(pipe));Validate(request);string executable=Path.Combine(Environment.SystemDirectory,"consent.exe");
    object result=MicrosoftConsent(executable)?(object)AglitSystemPrompt.Execute(Text(request,"operation",16),request.ContainsKey("expected")?Text(request,"expected",16000):null,request.ContainsKey("response")?Text(request,"response",16):null,executable):Failure("native_helper_unavailable");
    var observation=result as AglitPromptObservation;
-   if(observation!=null){var receipt=new Dictionary<string,object>{{"status",observation.status}};if(observation.status=="unavailable")receipt["reason"]=observation.reason;if(observation.status=="prompt"){receipt["identity"]=observation.identity;receipt["kind"]=observation.kind;receipt["summary"]=observation.summary;}result=receipt;}
+   if(observation!=null){var receipt=new Dictionary<string,object>{{"status",observation.status}};if(observation.status=="unavailable"){receipt["reason"]=observation.reason;if(observation.stage!=null)receipt["stage"]=observation.stage;}if(observation.status=="prompt"){receipt["identity"]=observation.identity;receipt["kind"]=observation.kind;receipt["summary"]=observation.summary;}result=receipt;}
    WriteLine(pipe,Json.Serialize(result));return 0;
   }
  }
