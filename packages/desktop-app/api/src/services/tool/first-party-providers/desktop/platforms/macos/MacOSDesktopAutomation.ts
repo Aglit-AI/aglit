@@ -27,6 +27,7 @@ import { enumerateWindows, EnumeratedWindow } from '../../../../../core/window';
 import { PermissionManager } from '../../../../../../utils/permission-manager';
 import {
   dispatchMacWebRtcInput,
+  ensureMacGuardedSystemPromptInput,
   getMacWebRtcCursorSnapshot,
 } from '../../../../../core/desktop/macos-webrtc-input-worker';
 
@@ -1531,7 +1532,8 @@ JSON.stringify(result);
         'com.apple.SecurityAgent': '/System/Library/Frameworks/Security.framework/Versions/A/MachServices/SecurityAgent.bundle/Contents/MacOS/SecurityAgent',
         'com.apple.Passwords': '/System/Applications/Passwords.app/Contents/MacOS/Passwords',
       } as Record<string, string>)[appId];
-      if (!executable || !request.processId || !request.windowId || !bounds ||
+      if (!executable || !Number.isSafeInteger(request.processId) || !request.processId ||
+          !Number.isSafeInteger(request.windowId) || !request.windowId || !bounds ||
           ![bounds.x, bounds.y, bounds.width, bounds.height].every(Number.isFinite) || bounds.width <= 0 || bounds.height <= 0) {
         return { success: false, message: 'Exact system prompt process/window required.' };
       }
@@ -1552,6 +1554,18 @@ JSON.stringify(app ? {
         }
         localAccount = { username: identity.username, fullName: identity.fullName };
       } catch { return { success: false, message: 'System prompt process identity unavailable.' }; }
+    }
+
+    if (request.systemPrompt && appId === 'com.apple.SecurityAgent') {
+      try {
+        const result = JSON.parse(await this.executeJXA(buildNativeSystemPromptTreeScript({
+          pid: request.processId!, windowId: request.windowId!, maxDepth: Math.max(1, Math.min(request.maxDepth ?? 7, 10)),
+        }), 6000)) as { windowId: number; tree: AccessibilityTreeNode };
+        if (result.windowId !== request.windowId || !result.tree) throw Error('Original system prompt unavailable');
+        return { success: true, appId, windowId: result.windowId, tree: result.tree, localAccount };
+      } catch {
+        return { success: false, message: 'Failed to inspect original system dialog.' };
+      }
     }
 
     const processName = await this.resolveProcessName(appId, request.processName);
@@ -1926,6 +1940,11 @@ JSON.stringify(app ? {
   }
 
   /** Type text directly to a process without changing the system foreground app. */
+  async prepareSystemPromptInput(): Promise<void> {
+    this.ensureMacPlatform();
+    await ensureMacGuardedSystemPromptInput();
+  }
+
   async typeToProcess(
     pid: number,
     text: string,
@@ -2805,6 +2824,84 @@ function transformAppleScriptMenuStructure(result: string, maxDepth: number): Me
 
   pruneEmptyChildren(root);
   return root;
+}
+
+
+/** System Events omits SecurityAgent's protected windows. Read the original CG window through native AX. */
+function buildNativeSystemPromptTreeScript(target: { pid: number; windowId: number; maxDepth: number }): string {
+  return String.raw`
+ObjC.import('Foundation');
+ObjC.import('AppKit');
+ObjC.import('ApplicationServices');
+ObjC.bindFunction('_AXUIElementGetWindow', ['int', ['id', 'unsigned int*']]);
+ObjC.bindFunction('AXValueGetValue', ['bool', ['id', 'int', 'void*']]);
+ObjC.bindFunction('AXUIElementCreateApplication', ['id', ['int']]);
+ObjC.bindFunction('AXUIElementCopyAttributeValue', ['int', ['id', 'id', 'id*']]);
+ObjC.bindFunction('AXUIElementSetMessagingTimeout', ['int', ['id', 'float']]);
+const target = ${JSON.stringify(target)};
+const deadline = Date.now() + 3500;
+let visited = 0;
+function attribute(element, name) {
+  if (Date.now() > deadline) throw Error('System prompt inspection timed out');
+  const value = Ref();
+  return $.AXUIElementCopyAttributeValue(element, $(name), value) === 0 ? value[0] : null;
+}
+function text(value) {
+  if (value === null) return '';
+  const plain = ObjC.unwrap(value);
+  if (typeof plain !== 'string') return '';
+  if (plain.length > 4096) throw Error('Unsupported system prompt text');
+  return plain;
+}
+function children(value, maximum) {
+  if (value === null) return [];
+  const plain = ObjC.unwrap(value);
+  if (!Array.isArray(plain) || plain.length > maximum) throw Error('Unsupported system prompt tree');
+  return plain;
+}
+function frame(element) {
+  const position = attribute(element, 'AXPosition'), size = attribute(element, 'AXSize');
+  if (!position || !size) return null;
+  const bytes = $.NSMutableData.dataWithLength(16);
+  if (!$.AXValueGetValue(position, 1, bytes.mutableBytes)) return null;
+  const point = $.NSValue.valueWithBytesObjCType(bytes.bytes, '{CGPoint=dd}').pointValue;
+  if (!$.AXValueGetValue(size, 2, bytes.mutableBytes)) return null;
+  const dimensions = $.NSValue.valueWithBytesObjCType(bytes.bytes, '{CGSize=dd}').sizeValue;
+  const result = { x: point.x, y: point.y, width: dimensions.width, height: dimensions.height };
+  return Object.keys(result).every(key => Number.isFinite(result[key])) ? result : null;
+}
+function node(element, depth) {
+  if (++visited > 160 || Date.now() > deadline) throw Error('System prompt tree limit');
+  $.AXUIElementSetMessagingTimeout(element, 0.1);
+  const role = text(attribute(element, 'AXRole'));
+  const subrole = text(attribute(element, 'AXSubrole'));
+  // AXValue is read only for static labels, never for editable or secure elements.
+  const title = role === 'AXStaticText' ? text(attribute(element, 'AXValue')) :
+    text(attribute(element, 'AXTitle')) || text(attribute(element, 'AXDescription'));
+  const enabledValue = attribute(element, 'AXEnabled');
+  const enabled = enabledValue === null ? null : ObjC.unwrap(enabledValue);
+  return { role, subrole, title, identifier: text(attribute(element, 'AXIdentifier')),
+    enabled: typeof enabled === 'boolean' ? enabled : null, frame: frame(element),
+    children: depth >= target.maxDepth ? [] :
+      children(attribute(element, 'AXChildren'), 40).map(child => node(child, depth + 1)) };
+}
+function inspect() {
+  if (!$.AXIsProcessTrusted()) throw Error('Accessibility unavailable');
+  const identity = $.NSRunningApplication.runningApplicationWithProcessIdentifier(target.pid);
+  if (!identity || ObjC.unwrap(identity.bundleIdentifier) !== 'com.apple.SecurityAgent' ||
+      ObjC.unwrap(identity.executableURL.path) !== '/System/Library/Frameworks/Security.framework/Versions/A/MachServices/SecurityAgent.bundle/Contents/MacOS/SecurityAgent')
+    throw Error('Original SecurityAgent required');
+  const app = $.AXUIElementCreateApplication(target.pid);
+  $.AXUIElementSetMessagingTimeout(app, 0.1);
+  const matches = children(attribute(app, 'AXWindows'), 8).filter(window => {
+    const number = Ref();
+    return $._AXUIElementGetWindow(window, number) === 0 && Number(number[0]) === target.windowId;
+  });
+  if (matches.length !== 1) throw Error('Original system prompt window unavailable');
+  return { windowId: target.windowId, tree: node(matches[0], 1) };
+}
+JSON.stringify(inspect());
+`;
 }
 
 function buildAccessibilityTreeAppleScript(options: {

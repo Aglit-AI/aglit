@@ -64,6 +64,7 @@ export class DesktopSystemPromptController {
   constructor(
     private readonly desktop: Pick<
       DesktopService,
+      | "prepareSystemPromptInput"
       | "getWindows"
       | "getAccessibilityTree"
       | "focusWindow"
@@ -348,6 +349,8 @@ export class DesktopSystemPromptController {
         throw Error("System prompt challenge expired or cancelled");
     };
     try {
+      await live();
+      await this.desktop.prepareSystemPromptInput();
       const before = await this.current(original);
       if (!before || before.fingerprint !== original.fingerprint)
         return { status: "stale_challenge" };
@@ -367,7 +370,11 @@ export class DesktopSystemPromptController {
         pid = original.prompt.pid,
         windowNumber = original.prompt.window_id;
       await live();
+      // SecurityAgent is an OS background service. Its native scoped AX click
+      // acknowledges the original control without normal-app activation.
+      // Credential HID still requires the exact system-focused secure field.
       if (
+        w.appId !== "com.apple.SecurityAgent" &&
         !(await this.desktop.focusWindow(
           w.appId,
           windowNumber,

@@ -220,6 +220,8 @@ export interface IDesktopAutomation {
    * @param text - Text to type
    * @param options - Typing and exact-window targeting options
    */
+  prepareSystemPromptInput?(): Promise<void>;
+
   typeToProcess?(
     pid: number,
     text: string,

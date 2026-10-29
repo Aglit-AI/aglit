@@ -1117,6 +1117,14 @@ private func isRecentlyAuthorizedFocusedEditableInputTarget(
     return copyAXWindowNumber(focusedElement) == windowNumber
 }
 
+// Protected SecurityAgent dialogs can own the system-focused secure field while
+// NSWorkspace still reports the requesting application as frontmost.
+private func isOriginalSecurityAgent(pid: Int32?) -> Bool {
+    guard let pid, let app = NSRunningApplication(processIdentifier: pid) else { return false }
+    return app.bundleIdentifier == "com.apple.SecurityAgent" &&
+        app.executableURL?.path == "/System/Library/Frameworks/Security.framework/Versions/A/MachServices/SecurityAgent.bundle/Contents/MacOS/SecurityAgent"
+}
+
 private func isFrontmostExactInputWindow(pid: Int32?, windowNumber: UInt32?) -> Bool {
     guard let pid, pid > 0,
           let windowNumber,
@@ -2095,7 +2103,8 @@ private func dispatchInput(_ command: InputCommand) throws {
             func requireCredentialTarget() throws {
                 guard command.pid != nil, command.windowNumber != nil,
                       isSecureTextInputTarget(pid: command.pid, windowNumber: command.windowNumber),
-                      isFrontmostExactInputWindow(pid: command.pid, windowNumber: command.windowNumber) else {
+                      (isFrontmostExactInputWindow(pid: command.pid, windowNumber: command.windowNumber) ||
+                       isOriginalSecurityAgent(pid: command.pid)) else {
                     throw HelperError.inputFailed("Credential delivery requires the exact focused secure field")
                 }
             }

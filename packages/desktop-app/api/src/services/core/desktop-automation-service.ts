@@ -4355,6 +4355,13 @@ export class DesktopService {
     return null;
   }
 
+  async prepareSystemPromptInput(): Promise<void> {
+    if (!automationHasMethod(this.automation, 'prepareSystemPromptInput')) {
+      throw Error('Guarded system prompt input is unavailable');
+    }
+    await this.automation.prepareSystemPromptInput();
+  }
+
   async inspectSystemPrompt(scope: SystemPromptScope, authorize: () => Promise<void>, signal?: AbortSignal) {
     return this.systemPrompts.inspect(scope, authorize, signal);
   }

@@ -405,6 +405,11 @@ export const getMacWebRtcCursorSnapshot = async (): Promise<MacWebRtcCursorSnaps
   return cursorSnapshotPromise;
 };
 
+export const ensureMacGuardedSystemPromptInput = async (): Promise<void> => {
+  await startWorker();
+  if (credentialInputVersion !== 1) throw new Error('Guarded native credential input is unavailable');
+};
+
 export const dispatchMacWebRtcInput = async (
   command: MacWebRtcInputCommand,
   timeoutMs: number = command.type === 'type' ||
