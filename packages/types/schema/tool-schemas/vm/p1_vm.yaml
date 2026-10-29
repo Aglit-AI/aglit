@@ -46,7 +46,7 @@ $defs:
     required: [action, disk_gb, x_aglit_ai_tool_reason]
     properties:
       action: { type: string, const: resize }
-      disk_gb: { type: integer, minimum: 64, maximum: 1024, description: New total disk capacity in decimal GB. Must exceed the current capacity by at least 7 GB. }
+      disk_gb: { type: integer, minimum: 64, maximum: 1024, description: New total disk capacity in decimal GB. Must exceed the current capacity by at least 1 GB. }
       x_aglit_ai_tool_reason: { type: string, minLength: 1 }
       x_aglit_ai_risk_score: { type: integer, minimum: 0, maximum: 100 }
       x_aglit_ai_approval_request: { type: string }

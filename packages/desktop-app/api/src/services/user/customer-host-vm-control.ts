@@ -143,7 +143,7 @@ async function requestVmControl(deps: Parameters<typeof authorizeCustomerGuestSe
     intent = mailbox.records.get(id);
     if (intent && (intent.actor !== context.agentId || intent.session !== context.sessionId || intent.execution !== context.id || intent.operation !== args.operation || intent.disk_gb !== args.disk_gb)) throw conflict();
     if (!intent) {
-      if (!available || !mailbox.lease || (args.operation === 'resize' ? !state.disk?.canResize || Number(args.disk_gb)<state.disk.diskGB+7 : args.operation === 'stop' ? !state.canStop : !state.canRestart))
+      if (!available || !mailbox.lease || (args.operation === 'resize' ? !state.disk?.canResize || Number(args.disk_gb)<state.disk.diskGB+1 : args.operation === 'stop' ? !state.canStop : !state.canRestart))
         throw new LocalHostTargetError(503, 'original_host_vm_action_unavailable');
       if (mailbox.records.size >= maximumRecords || [...mailbox.records.values()].some(value => value.status === 'queued')) throw conflict();
       intent = { request_id: id, operation: args.operation as 'stop' | 'restart' | 'resize', ...(args.operation==='resize'?{disk_gb:args.disk_gb as number}:{}), status: 'queued', expires_at: now + intentMs,
