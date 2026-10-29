@@ -4,14 +4,15 @@
   "description": "Fresh original producer assets only; neither a native descendant closure nor retirement permission.",
   "type": "object",
   "additionalProperties": false,
-  "required": ["kind", "version", "scope", "originSha256", "operationSha256", "builtReceiptSha256", "owner", "directory", "assets", "sourceRetirementAuthorized", "nativeDescendantClosureVerified"],
+  "required": ["kind", "version", "scope", "originSha256", "operationSha256", "builtReceiptSha256", "job", "owner", "directory", "assets", "sourceRetirementAuthorized", "nativeDescendantClosureVerified"],
   "properties": {
-    "kind": {"const": "aglit-original-windows-build-assets-v1"},
-    "version": {"const": 1},
+    "kind": {"const": "aglit-original-windows-build-assets-v2"},
+    "version": {"const": 2},
     "scope": {"const": "declared-release-assets-only"},
     "originSha256": {"$ref": "#/$defs/hash"},
     "operationSha256": {"$ref": "#/$defs/hash"},
     "builtReceiptSha256": {"$ref": "#/$defs/hash"},
+    "job": {"type":"object","additionalProperties":false,"required":["completionSha256","childRecordSha256"],"properties":{"completionSha256":{"$ref":"#/$defs/hash"},"childRecordSha256":{"$ref":"#/$defs/hash"}}},
     "owner": {"$ref": "#/$defs/owner"},
     "directory": {"$ref": "#/$defs/native"},
     "assets": {"type": "array", "minItems": 1, "maxItems": 16, "items": {"$ref": "#/$defs/asset"}},
@@ -19,6 +20,13 @@
     "nativeDescendantClosureVerified": {"const": false}
   },
   "$defs": {
+    "jobChild": {"type":"object","additionalProperties":false,"required":["kind","version","operationId","originSha256","childPid","childBirth","assignedBeforeResume"],"properties":{
+      "kind":{"const":"aglit-original-windows-build-job-child-v1"},"version":{"const":1},"operationId":{"type":"string","pattern":"^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$"},"originSha256":{"$ref":"#/$defs/hash"},"childPid":{"type":"integer","minimum":2,"maximum":4294967295},"childBirth":{"type":"string","pattern":"^[0-9]+$"},"assignedBeforeResume":{"const":true}
+    }},
+    "jobCompletion": {"type":"object","additionalProperties":false,"required":["kind","version","operationId","originSha256","originalOperationSha256","owner","nodeImage","launchInputScope","childPid","childBirth","childRecordSha256","exitCode","completionReason","assignedBeforeResume","jobEmptyVerified","stdoutSha256","stderrSha256","sourceRetirementAuthorized","nativeDescendantClosureVerified"],"properties":{
+      "kind":{"const":"aglit-original-windows-build-job-complete-v1"},"version":{"const":1},"operationId":{"type":"string","pattern":"^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$"},"originSha256":{"$ref":"#/$defs/hash"},"originalOperationSha256":{"$ref":"#/$defs/hash"},"owner":{"$ref":"#/$defs/owner"},"nodeImage":{"$ref":"#/$defs/image"},"launchInputScope":{"const":"fixed-package-launchers-only"},"childPid":{"type":"integer","minimum":2,"maximum":4294967295},"childBirth":{"type":"string","pattern":"^[0-9]+$"},"childRecordSha256":{"$ref":"#/$defs/hash"},"exitCode":{"type":"integer","minimum":0,"maximum":4294967295},"completionReason":{"type":"string","enum":["natural","command-failure","timeout","owner-exited","output-budget","descendants-held","native-error"]},"assignedBeforeResume":{"const":true},"jobEmptyVerified":{"const":true},"stdoutSha256":{"$ref":"#/$defs/hash"},"stderrSha256":{"$ref":"#/$defs/hash"},"sourceRetirementAuthorized":{"const":false},"nativeDescendantClosureVerified":{"const":false}
+    }},
+    "image": {"type":"object","additionalProperties":false,"required":["native","bytes","sha256"],"properties":{"native":{"$ref":"#/$defs/native"},"bytes":{"type":"integer","minimum":1,"maximum":268435456},"sha256":{"$ref":"#/$defs/hash"}}},
     "hash": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
     "owner": {"type": "object", "additionalProperties": false, "required": ["pid", "birth", "sid", "image"], "properties": {
       "pid": {"type": "integer", "minimum": 2}, "birth": {"type": "string", "pattern": "^[0-9]+$"}, "sid": {"type": "string", "pattern": "^S-1-"}, "image": {"type": "string", "minLength": 4, "maxLength": 4096}

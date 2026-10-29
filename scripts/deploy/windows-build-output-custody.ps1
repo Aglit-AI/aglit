@@ -8,7 +8,7 @@ $r=$raw|ConvertFrom-Json
 Add-Type -TypeDefinition ([Text.UTF8Encoding]::new($false,$true).GetString([Convert]::FromBase64String($r.typeSource)))
 function Need($v){[AglitPublicationRetirement]::Need([bool]$v)}
 function Closed($v,[string[]]$keys){Need ($null-ne$v-and(@($v.PSObject.Properties.Name|Sort-Object)-join',')-ceq(@($keys|Sort-Object)-join','))}
-Closed $r @('mode','typeSource','sourceFiles','requesterPid','node','capsule','expectedOwner','origin','controls','built','operationSha256','builtReceiptSha256')
+Closed $r @('mode','typeSource','sourceFiles','requesterPid','node','capsule','expectedOwner','expectedNode','origin','job','controls','built','operationSha256','builtReceiptSha256')
 Need ($r.mode-cin@('preflight','seal')-and$r.requesterPid-is[int]-and$r.requesterPid-gt1)
 $env:PSModulePath=Join-Path ([Environment]::SystemDirectory) 'WindowsPowerShell\v1.0\Modules'
 Import-Module (Join-Path $env:PSModulePath 'CimCmdlets\CimCmdlets.psd1') -ErrorAction Stop
@@ -33,7 +33,10 @@ function Write-Original([string]$name,[byte[]]$bytes){
 }
 try{
  $capsule=Hold $r.capsule $true $true
- Need (@($r.sourceFiles).Count-eq8-and@($r.controls).Count-eq$(if($r.mode-ceq'preflight'){1}else{4}))
+ $image=Hold $r.node $false $false;$imageLength=(Get-Item -LiteralPath $r.node).Length;Need ($imageLength-gt0-and$imageLength-le268435456)
+ $nodeImage=[ordered]@{native=(Native $image);bytes=$imageLength;sha256=$image.Digest($imageLength)}
+ if($r.mode-ceq'seal'){Need (($nodeImage|ConvertTo-Json -Depth 10 -Compress)-ceq($r.expectedNode|ConvertTo-Json -Depth 10 -Compress))}
+ Need (@($r.sourceFiles).Count-eq13-and@($r.controls).Count-eq$(if($r.mode-ceq'preflight'){1}else{6}))
  foreach($q in @($r.sourceFiles)+@($r.controls)){
   Closed $q @('path','sha256');Need ($q.sha256-cmatch'^[a-f0-9]{64}$')
   $h=Hold $q.path $false ($q.path.StartsWith($r.capsule+'\',[StringComparison]::OrdinalIgnoreCase))
@@ -42,6 +45,8 @@ try{
  $witnessSha=$null;$sealSha=$null
  if($r.mode-ceq'seal'){
   Need ($r.operationSha256-cmatch'^[a-f0-9]{64}$'-and$r.builtReceiptSha256-cmatch'^[a-f0-9]{64}$'-and$r.origin.sha256-cmatch'^[a-f0-9]{64}$')
+  Closed $r.job @('completionSha256','childRecordSha256');Need ($r.job.completionSha256-cmatch'^[a-f0-9]{64}$'-and$r.job.childRecordSha256-cmatch'^[a-f0-9]{64}$')
+  Need ($r.controls[4].path-ceq(Join-Path $r.capsule 'windows-build-job-complete.json')-and$r.controls[4].sha256-ceq$r.job.completionSha256-and$r.controls[5].path-ceq(Join-Path $r.capsule 'windows-build-job-child.json')-and$r.controls[5].sha256-ceq$r.job.childRecordSha256)
   $directory=Hold $r.built.directory $true $false
   Need (@($r.built.assets).Count-ge1-and@($r.built.assets).Count-le16)
   $assets=@();$names=[Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
@@ -52,12 +57,12 @@ try{
    $assets+=[ordered]@{name=$asset.name;size=$asset.size;sha256=$asset.sha256;native=(Native $h)}
   }
   foreach($h in $held){$h.Current()};Need ([AglitPublicationRetirement]::Process($r.requesterPid).birth-ceq$owner.birth)
-  $witness=[ordered]@{kind='aglit-original-windows-build-assets-v1';version=1;scope='declared-release-assets-only';originSha256=$r.origin.sha256;operationSha256=$r.operationSha256;builtReceiptSha256=$r.builtReceiptSha256;owner=$owner;directory=(Native $directory);assets=$assets;sourceRetirementAuthorized=$false;nativeDescendantClosureVerified=$false}
+  $witness=[ordered]@{kind='aglit-original-windows-build-assets-v2';version=2;scope='declared-release-assets-only';originSha256=$r.origin.sha256;operationSha256=$r.operationSha256;builtReceiptSha256=$r.builtReceiptSha256;job=$r.job;owner=$owner;directory=(Native $directory);assets=$assets;sourceRetirementAuthorized=$false;nativeDescendantClosureVerified=$false}
   $witnessSha=Write-Original 'windows-output-witness.json' (Bytes $witness)
   foreach($h in $held){$h.Current()};Need ([AglitPublicationRetirement]::Process($r.requesterPid).birth-ceq$owner.birth)
-  $seal=[ordered]@{kind='aglit-original-windows-build-assets-seal-v1';version=1;witnessSha256=$witnessSha;originSha256=$r.origin.sha256;operationSha256=$r.operationSha256;builtReceiptSha256=$r.builtReceiptSha256;sourceRetirementAuthorized=$false;nativeDescendantClosureVerified=$false}
+  $seal=[ordered]@{kind='aglit-original-windows-build-assets-seal-v2';version=2;witnessSha256=$witnessSha;originSha256=$r.origin.sha256;operationSha256=$r.operationSha256;builtReceiptSha256=$r.builtReceiptSha256;sourceRetirementAuthorized=$false;nativeDescendantClosureVerified=$false}
   $sealSha=Write-Original 'windows-output-seal.json' (Bytes $seal)
  }
  foreach($h in $held){$h.Current()};Need ([AglitPublicationRetirement]::Process($r.requesterPid).birth-ceq$owner.birth)
- [Console]::Out.WriteLine(([ordered]@{kind='aglit-windows-build-custody-result-v1';nativePid=$PID;owner=$owner;witnessSha256=$witnessSha;sealSha256=$sealSha}|ConvertTo-Json -Depth 10 -Compress))
+ [Console]::Out.WriteLine(([ordered]@{kind='aglit-windows-build-custody-result-v1';nativePid=$PID;owner=$owner;nodeImage=$nodeImage;witnessSha256=$witnessSha;sealSha256=$sealSha}|ConvertTo-Json -Depth 10 -Compress))
 }finally{foreach($h in $held){$h.Dispose()}}
