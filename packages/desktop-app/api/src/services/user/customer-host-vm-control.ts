@@ -13,7 +13,7 @@ import { LocalHostTargetError } from '../../standalone/local-host-shell-target';
 const heartbeatMs = 12000, intentMs = 30000, retentionMs = 24 * 60 * 60 * 1000, maximumRecords = 256;
 const unavailable: CustomerHostVmControlState = Object.freeze({ state: 'unavailable', canStart: false, canStop: false, canRestart: false });
 type Status = 'queued' | 'accepted' | 'failed' | 'expired';
-type Intent = { request_id: string; operation: 'stop' | 'restart'; status: Status; expires_at: number;
+type Intent = { request_id: string; operation: 'stop' | 'restart' | 'resize'; disk_gb?:number; status: Status; expires_at: number;
   actor: string; session: string; execution: string; lease: string; delivered: boolean; created: number };
 type Lease = { id: string; seen: number; state: CustomerHostVmControlState };
 type Mailbox = { scope: string; lease?: Lease; records: Map<string, Intent> };
@@ -79,7 +79,7 @@ export async function exchangeCustomerHostVmControl(deps: Parameters<typeof auth
     mailbox.lease = { id: input.lease_id, seen: now, state: input.state };
     const pending = [...mailbox.records.values()].find(intent => intent.status === 'queued' && !intent.delivered && intent.lease === input.lease_id);
     if (!pending) return { version: 1, action: 'poll', lease_id: input.lease_id, request: null };
-    if (pending.operation === 'stop' ? !input.state.canStop : !input.state.canRestart) {
+    if (pending.operation === 'resize' ? !input.state.disk?.canResize : pending.operation === 'stop' ? !input.state.canStop : !input.state.canRestart) {
       pending.status = 'failed';
       return { version: 1, action: 'poll', lease_id: input.lease_id, request: null };
     }
@@ -87,7 +87,7 @@ export async function exchangeCustomerHostVmControl(deps: Parameters<typeof auth
     if (pending.delivered || pending.status !== 'queued' || pending.expires_at <= Date.now() || mailbox.lease.id !== input.lease_id) throw conflict();
     pending.delivered = true;
     return { version: 1, action: 'poll', lease_id: input.lease_id,
-      request: { request_id: pending.request_id, operation: pending.operation, expires_at: pending.expires_at } };
+      request: { request_id: pending.request_id, operation: pending.operation, expires_at: pending.expires_at, ...(pending.operation==='resize'?{disk_gb:pending.disk_gb!}:{}) } as import('../../../../../host-setup-shared/src/contracts/customer-host-vm-control').CustomerHostVmControlRequest };
   }
   const intent = mailbox.records.get(input.request_id);
   if (!mailbox.lease || mailbox.lease.id !== input.lease_id || !intent || intent.lease !== input.lease_id ||
@@ -116,14 +116,15 @@ function requestId(owner: CustomerHostVmControlOwner, context: ToolExecutionCont
 }
 
 /** Called only through the canonical audited system tool and its normal approvals. */
-export async function requestCustomerHostVmControl(deps: Parameters<typeof authorizeCustomerGuestSession>[0],
-  args: Record<string, unknown>, context?: ToolExecutionContext) {
-  const allowed = new Set(['action', 'operation', 'x_aglit_ai_tool_reason', 'x_aglit_ai_risk_score', 'x_aglit_ai_approval_request', 'x_aglit_ai_tool_approval_image']);
+async function requestVmControl(deps: Parameters<typeof authorizeCustomerGuestSession>[0],
+  args: Record<string, unknown>, context?: ToolExecutionContext, resizeSurface=false) {
+  const allowed = new Set(['action', 'operation', ...(resizeSurface ? ['disk_gb'] : []), 'x_aglit_ai_tool_reason', 'x_aglit_ai_risk_score', 'x_aglit_ai_approval_request', 'x_aglit_ai_tool_approval_image']);
   if (Object.keys(args).some(name => !allowed.has(name)) || args.action !== 'host_vm_control' ||
-      !['status', 'stop', 'restart'].includes(args.operation as string) || typeof args.x_aglit_ai_tool_reason !== 'string' || !args.x_aglit_ai_tool_reason.trim() ||
+      !(resizeSurface?['status','resize']:['status','stop','restart']).includes(args.operation as string) || typeof args.x_aglit_ai_tool_reason !== 'string' || !args.x_aglit_ai_tool_reason.trim() ||
       args.x_aglit_ai_risk_score !== undefined && (!Number.isInteger(args.x_aglit_ai_risk_score) || Number(args.x_aglit_ai_risk_score) < 0 || Number(args.x_aglit_ai_risk_score) > 100) ||
       ['x_aglit_ai_approval_request', 'x_aglit_ai_tool_approval_image'].some(name => args[name] !== undefined && typeof args[name] !== 'string'))
     throw new LocalHostTargetError(400, 'invalid_host_vm_control_input');
+  if(args.operation==='resize' ? !Number.isInteger(args.disk_gb)||Number(args.disk_gb)<64||Number(args.disk_gb)>1024 : args.disk_gb!==undefined)throw new LocalHostTargetError(400,'invalid_vm_resize_input');
   if (!context?.id || context.id.length > 256 || !context.agentId || !context.sessionId || context.employeeTaskDelegation || context.persistExecution === false || context.abortSignal?.aborted) throw denied();
   const before = await scope(deps.storage);
   if (context.agentId !== before.receipt.agentId) throw denied();
@@ -140,16 +141,25 @@ export async function requestCustomerHostVmControl(deps: Parameters<typeof autho
   } else {
     const id = requestId(current.owner, context);
     intent = mailbox.records.get(id);
-    if (intent && (intent.actor !== context.agentId || intent.session !== context.sessionId || intent.execution !== context.id || intent.operation !== args.operation)) throw conflict();
+    if (intent && (intent.actor !== context.agentId || intent.session !== context.sessionId || intent.execution !== context.id || intent.operation !== args.operation || intent.disk_gb !== args.disk_gb)) throw conflict();
     if (!intent) {
-      if (!available || !mailbox.lease || (args.operation === 'stop' ? !state.canStop : !state.canRestart))
+      if (!available || !mailbox.lease || (args.operation === 'resize' ? !state.disk?.canResize || Number(args.disk_gb)<state.disk.diskGB+1 : args.operation === 'stop' ? !state.canStop : !state.canRestart))
         throw new LocalHostTargetError(503, 'original_host_vm_action_unavailable');
       if (mailbox.records.size >= maximumRecords || [...mailbox.records.values()].some(value => value.status === 'queued')) throw conflict();
-      intent = { request_id: id, operation: args.operation as 'stop' | 'restart', status: 'queued', expires_at: now + intentMs,
+      intent = { request_id: id, operation: args.operation as 'stop' | 'restart' | 'resize', ...(args.operation==='resize'?{disk_gb:args.disk_gb as number}:{}), status: 'queued', expires_at: now + intentMs,
         actor: context.agentId, session: context.sessionId, execution: context.id, lease: mailbox.lease.id, delivered: false, created: now };
       mailbox.records.set(id, intent);
     }
   }
-  return { action: 'host_vm_control' as const, operation: args.operation as 'status' | 'stop' | 'restart', available, state,
-    ...(intent ? { request: { request_id: intent.request_id, operation: intent.operation, status: intent.status, expires_at: intent.expires_at } } : {}) };
+  return { action: 'host_vm_control' as const, operation: args.operation as 'status' | 'stop' | 'restart' | 'resize', available, state,
+    ...(intent ? { request: { request_id: intent.request_id, operation: intent.operation, status: intent.status, expires_at: intent.expires_at, ...(intent.operation==='resize'?{disk_gb:intent.disk_gb}:{}) } } : {}) };
+}
+
+export function requestCustomerHostVmControl(deps:Parameters<typeof authorizeCustomerGuestSession>[0],args:Record<string,unknown>,context?:ToolExecutionContext){return requestVmControl(deps,args,context);}
+/** Canonical resize-only tool. Legacy VM creation, paths and selectors stay retired. */
+export async function requestCustomerVmDiskResize(deps:Parameters<typeof authorizeCustomerGuestSession>[0],args:Record<string,unknown>,context?:ToolExecutionContext){
+ const allowed=['action','disk_gb','x_aglit_ai_tool_reason','x_aglit_ai_risk_score','x_aglit_ai_approval_request','x_aglit_ai_tool_approval_image'];
+ if(!args||Object.keys(args).some(k=>!allowed.includes(k))||!['status','resize'].includes(args.action as string))throw new LocalHostTargetError(400,'invalid_vm_resize_input');
+ const {action,...input}=args;const result=await requestVmControl(deps,{...input,action:'host_vm_control',operation:action},context,true);
+ const {operation:_,action:__,...output}=result;return {action,...output};
 }

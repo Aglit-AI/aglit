@@ -193,8 +193,15 @@ export function createCustomerWindowsSetup(deps:CustomerWindowsSetupDependencies
     await live();const supported=vmEngine==='hyper-v'&&typeof custody.save==='function';
     return{state:await powerState(),suspend:supported?'supported':'unsupported',limitation:supported?null:'unverified-saved-state'};
   };
+  const assertHostCloseAvailable=async()=>{
+    await live();
+    if(custody.save)return;
+    const saved=await custody.savedState();
+    if(saved.state==='new'&&saved.vmId===undefined&&custody.assertNeverCreated){await custody.assertNeverCreated();return;}
+    if(await powerState()!=='stopped')throw Object.assign(Error('Suspend is unavailable for this mini computer. Stop it before closing Aglit.'),{code:'AGLIT_GUEST_SUSPEND_UNAVAILABLE'});
+  };
   const closeOriginalVm=(intent:CustomerHostVmCloseIntent)=>closeCustomerHostVm(intent,{
-    save:async()=>{operation?.abort();await runtime.closeDevelopmentSource();await operationSettled;await live();
+    save:async()=>{await assertHostCloseAvailable();operation?.abort();await runtime.closeDevelopmentSource();await operationSettled;await live();
       const saved=await custody.savedState();
       if(saved.state==='new'&&saved.vmId===undefined&&custody.assertNeverCreated){
         // Missing metadata alone cannot prove that no disk or engine exists.
@@ -207,7 +214,7 @@ export function createCustomerWindowsSetup(deps:CustomerWindowsSetupDependencies
     stop:cancelAndStop,
   });
   return {
-    vmControls,vmEngine,closeOriginalVm,startupCheckpoint,
+    vmControls,vmEngine,closeOriginalVm,startupCheckpoint,assertHostCloseAvailable,
     lifecycle:{readState:lifecycleState,prepareSuspendMode:lifecycleState,
       suspendComputer:async()=>{await closeOriginalVm('host-close');return lifecycleState();},
       resumeComputer:async()=>{await vmControls.execute('start');return lifecycleState();}},

@@ -37,6 +37,7 @@ $defs:
         required: [request_id, operation, status, expires_at]
         properties:
           request_id: { type: string, format: uuid }
-          operation: { type: string, enum: [stop, restart] }
+          operation: { type: string, enum: [stop, restart, resize] }
+          disk_gb: { type: integer, minimum: 64, maximum: 1024 }
           status: { type: string, enum: [queued, accepted, failed, expired] }
           expires_at: { type: integer, minimum: 1 }

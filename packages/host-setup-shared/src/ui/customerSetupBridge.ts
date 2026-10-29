@@ -1,3 +1,4 @@
+import type {CustomerVmDiskResizeResourceWrite} from '../contracts/customer-host-vm-control';
 import type { CustomerHostVmControlState } from '../contracts/customer-host-vm-control';
 import type { ComputerSetupInput } from '../contracts/customer-computer-setup';
 import type { CustomerVmResources, CustomerVmResourceState } from '../contracts/customer-vm-resources';
@@ -22,6 +23,7 @@ export type CustomerSetupState = {
 
 export type CustomerSetupBridge = {
   getVmControlState?(): Promise<CustomerHostVmControlState>;
+  resizeVmDisk?(input:{disk_gb:number}):Promise<CustomerHostVmControlState>;
   startVm?(): Promise<unknown>;
   restartVm?(): Promise<unknown>;
   getState(): Promise<CustomerSetupState>;
@@ -52,10 +54,14 @@ export type { CustomerLocalDraft, CustomerLocalSetupState, CustomerLocalDetectio
 
 export type CustomerLocalSetupBridge = {
   getVmControlState?(): Promise<CustomerHostVmControlState>;
+  resizeVmDisk?(input:{disk_gb:number}):Promise<CustomerHostVmControlState>;
   startVm?(): Promise<unknown>;
   restartVm?(): Promise<unknown>;
   getVmResources?(): Promise<CustomerVmResourceState>;
-  saveVmResources?(input: CustomerVmResources): Promise<CustomerVmResourceState>;
+  saveVmResources?: {
+    (input:CustomerVmResources):Promise<CustomerVmResourceState>;
+    (input:CustomerVmDiskResizeResourceWrite):Promise<CustomerHostVmControlState>;
+  };
   stopVmForResources?(): Promise<unknown>;
   getState(): Promise<CustomerLocalSetupState>;
   detectAccounts(): Promise<unknown>;

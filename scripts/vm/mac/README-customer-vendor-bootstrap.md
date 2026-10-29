@@ -73,8 +73,9 @@ describe the keychain rotation call.
 
 ## Native 128 GB template production
 
-New customer VMs are intended to use **128,000,000,000 bytes** of virtual disk
-capacity. The existing catalog remains unchanged until a real image qualifies;
+The retained factory qualification image uses **128,000,000,000 bytes** of virtual
+disk capacity for development. The Host resource preference defaults to 64 GB.
+The existing catalog remains unchanged until a real image qualifies;
 its current 50 GB images and all already-enrolled VMs retain their original
 identity, partitions and data. Changing a catalog number or enlarging an ASIF
 file does not enlarge the main APFS filesystem behind its trailing Recovery
@@ -194,3 +195,58 @@ APFS capacity or product readiness.
 Apple references: [VZMacOSInstaller installation](https://developer.apple.com/documentation/virtualization/installing-macos-on-a-virtual-machine),
 [VZ disk image storage](https://developer.apple.com/documentation/virtualization/vzdiskimagestoragedeviceattachment),
 and [DiskImageKit filesystem boundary](https://developer.apple.com/documentation/DiskImageKit).
+
+### Finalization and retained templates
+
+Apple installation success may leave the producer-owned VM running. Finalization
+stops that VM through `VZVirtualMachine.stop`, joins the stopped state, and releases
+its writable attachment before capacity inspection. Cancellation after installation
+still joins shutdown, preserves the image, and does not produce a success receipt.
+Shutdown failure or its sixty-second deadline preserves the exact output.
+
+Do not reinstall a completed retained template just to reach capacity inspection.
+Use a private input matching `$defs.retainedInput` and run:
+
+```sh
+node scripts/vm/mac/prepare-customer-native-template.cjs --input /absolute/retained-input.json --qualify-retained
+```
+
+This separate operation requires the original stopped template's full disk,
+configuration and auxiliary-storage hashes, its reviewed restore size/hash/build,
+and the current signed producer hash. It admits only the three pristine template
+files, takes the original configuration lock, and attaches the disk read-only.
+It never boots the template, installs macOS, resizes partitions or adopts an
+employee guest. The existing helper signature and entitlement checks still apply.
+Its capacity receipt leaves bootstrap, runtime and distribution eligibility false;
+first boot, cold reopen and actual customer setup remain separate gates.
+
+### Resizing an enrolled original Mac
+
+Agent Settings → Virtual machine and the canonical `p1_vm` tool expose the same
+grow-only request. The minimum increase is 1 decimal GB, up to 1024 GB. The
+original enrolled guest must be running for identity, root-volume and existing
+noninteractive administrator checks. Queueing is admission; a full macOS shutdown
+and subsequent Host start apply the change. Suspension preserves the old size.
+
+App Sandbox rejects DiskImages device attachment, including image-only resize.
+The Host therefore uses file I/O on its stopped original ASIF disk, preserving an
+APFS clone and a durable operation journal. The admitted standalone ASIF v1
+profile has 512-byte sectors, 1 MiB chunks and metadata chunk `0xffffffff`.
+Unknown layouts fail before mutation. Appending replacement chunks and a new
+directory permits overlapping 1 GB Recovery moves without overwriting their
+source. The original APFS data mapping remains unchanged during this phase.
+
+The same enrolled guest then grows its root APFS container through its existing
+pinned SSH identity and existing administrator authority. A root-owned journal
+prevents replay after a lost SSH reply. The Host requests guest OS shutdown,
+joins that exact native VM's stopped event, verifies Recovery's full checksum,
+all original volume identities and the pinned backup, then starts normally.
+An uncertain filesystem operation holds for read-only qualification. Never
+force-stop the engine, delete saved RAM or run a second filesystem mutation to
+turn an uncertain result into success. Retain all original recovery copies.
+
+Apple's `resizeContainer` may report an error after capacity has changed. Keep
+that operation in `filesystem-started`; an explicit app Retry only observes the
+original guest and qualifies the expected geometry and identities. It never
+replays the native resize command. Mike's 128 → 129 GB qualification exercised
+this recovery path, followed by OS shutdown, offline verification and commit.

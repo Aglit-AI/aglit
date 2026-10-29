@@ -121,7 +121,7 @@ async function main(argv, worker = false) {
     const inputBytes = custody.small(custody.file(cli.input, 65536, true));
     const input = closed(c.parse(inputBytes.toString()), buildSchema);
     c.need(process.platform === 'darwin' && process.arch === 'arm64' && process.getuid() > 0);
-    const base = path.join(os.userInfo().homedir, '.aglit-ai/purgeable-artifacts');
+    const base = path.join(os.userInfo().homedir, '.aglit-ai/pipelines/artifacts');
     c.need(path.dirname(input.candidateDirectory) === base && /^customer-factory-identify-recovery-[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(path.basename(input.candidateDirectory)));
     const candidate = input.candidateDirectory; ownedAncestors(custody, candidate); custody.directory(candidate, true);
     const inputs = path.join(candidate, 'native-inputs'); custody.directory(inputs, true);

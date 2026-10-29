@@ -48,7 +48,7 @@ final class FirstBoot:NSObject,NSApplicationDelegate,NSWindowDelegate,VZVirtualM
  init(_ args:[String])throws {
   cold=args.first=="--cold-restart";let rest=cold ? Array(args.dropFirst()):args
   try need(rest.count==2 && rest[0]=="--template" && getuid()>0 && parent>1)
-  output=rest[1];let home=FileManager.default.homeDirectoryForCurrentUser.path,parentPath=home+"/.aglit-ai/purgeable-artifacts"
+  output=rest[1];let home=FileManager.default.homeDirectoryForCurrentUser.path,parentPath=home+"/.aglit-ai/pipelines/artifacts"
   try need(URL(fileURLWithPath:output).deletingLastPathComponent().path==parentPath && match(URL(fileURLWithPath:output).lastPathComponent,"^aglit-native-mac-template-[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$"));try directory(parentPath);try directory(output)
   for leaf in ["state.json","state.vzvmsave"]{try absent(output+"/"+leaf)}
   capacity=try Held(output+"/capacity.json",16384);configuration=try Held(output+"/configuration.json",16384)

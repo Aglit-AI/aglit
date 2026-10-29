@@ -1274,6 +1274,15 @@ export class PathManager {
     // The supervisor's emulated runtime root can still point at its original build.
     // Resolve MCP from the selected generation, including when it is supervised.
     if (process.env.NODE_ENV !== 'production') {
+      // Signed development shells can start outside the source workspace. An
+      // admitted absolute generation still owns its matching MCP sidecar.
+      const configuredDist = process.env.AGLIT_ELECTRON_DIST_DIR?.trim();
+      if (configuredDist && path.isAbsolute(configuredDist)) {
+        const standalone = path.join(configuredDist, 'desktop-app', 'standalone');
+        const entry = path.join(standalone, 'mcp-stdio-server.js');
+        if (fs.existsSync(entry) && fs.existsSync(path.join(standalone, 'mcp-stdio-server.bundle.js')))
+          return entry;
+      }
       const workspaceRoot = this.findWorkspaceRoot();
       if (workspaceRoot) {
         const desktopPackageRoot = path.join(workspaceRoot, 'packages', 'desktop-app');
