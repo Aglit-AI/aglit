@@ -19,12 +19,15 @@ type RegisteredCaptureWinner = {
 const firstSuccessful = <T>(promises: Promise<T>[]): Promise<T> =>
   new Promise<T>((resolve, reject) => {
     let failures = 0;
-    let lastError: unknown = new Error('Registered device capture failed');
-    for (const promise of promises) {
+    const reasons: string[] = [];
+    for (const [index, promise] of promises.entries()) {
       promise.then(resolve, error => {
         failures += 1;
-        lastError = error;
-        if (failures === promises.length) reject(lastError);
+        const status = error?.status ?? /\bHTTP[ :]+([45][0-9]{2})\b/.exec(String(error?.message))?.[1];
+        reasons[index] = /^[45][0-9]{2}$/.test(String(status)) ? `HTTP ${status}` :
+          ['AbortError','TimeoutError','NotAllowedError','InvalidStateError','TypeError'].includes(error?.name) ? error.name : 'unavailable';
+        if (failures === promises.length)
+          reject(new Error(`Registered capture failed (native: ${reasons[0]}; frame: ${reasons[1]})`));
       });
     }
   });
@@ -69,7 +72,7 @@ export async function createRegisteredDeviceWebRtcCapture(target: RegisteredDevi
         !response.body ||
         !response.headers.get('content-type')?.startsWith('application/octet-stream')
       ) {
-        throw new Error('Continuous registered device video is unavailable');
+        throw Object.assign(new Error('Continuous registered device video is unavailable'), { status: response.status });
       }
       return await createRegisteredNativeVideo(response.body, () => nativeController.abort());
     } finally {

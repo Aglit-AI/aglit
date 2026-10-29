@@ -600,7 +600,7 @@ const connectionSteps = new Set([
   'peer-state-change', 'poll-failure', 'reconnect-request-accepted', 'reconnect-request-skipped-background',
   'reconnect-request-skipped-cooldown', 'remote-ice-candidate', 'remote-track', 'signaling-events',
   'soft-reconnect-scheduled', 'start-requested', 'start-skipped-background', 'start-skipped-prerequisites',
-  'startup-error', 'startup-transient-retry-scheduled', 'stop-viewer', 'viewer-backgrounded-hidden',
+  'startup-error', 'startup-transient-retry-scheduled', 'stop-viewer', 'viewer-backgrounded-hidden', 'host-error',
   'viewer-microphone-capture-failed', 'viewer-microphone-track-added',
 ]);
 const connectionStates = {
@@ -615,6 +615,7 @@ const connectionErrorCodes = new Set([
   'AbortError', 'NotAllowedError', 'NetworkError', 'OperationError', 'SecurityError',
   'InvalidStateError', 'NotSupportedError', 'TimeoutError', 'TypeError',
   'ECONNREFUSED', 'ECONNRESET', 'ETIMEDOUT', 'ENOTFOUND', 'EAI_AGAIN', 'HTTP_ERROR',
+  'registered_native_video_failed',
 ]);
 const connectionHttpStatus = (value: unknown): number | null =>
   typeof value === 'number' && Number.isInteger(value) && value >= 100 && value <= 599 ? value : null;
@@ -2684,6 +2685,7 @@ export const useWebRtcLiveStreamViewer = ({
                 typeof payload?.message === 'string' && payload.message.trim().length > 0
                   ? payload.message.trim()
                   : 'Live stream unavailable.';
+              recordViewerDebugStep('host-error', { errorCode: payload?.code });
               console.warn('[WebRTCLiveStreamWindow] Received host WebRTC error event', {
                 sessionId,
                 streamId,

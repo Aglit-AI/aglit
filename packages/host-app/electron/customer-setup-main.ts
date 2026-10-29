@@ -29,6 +29,7 @@ import { copyCustomerGuestAccounts } from './customer-guest-account-copy';
 import { customerProviderCopyState } from './customer-provider-copy-state';
 import { installCustomerGuestLocalOwner } from './customer-guest-local-owner';
 import { readCustomerGuestCompletedConfiguration } from './customer-guest-completed-configuration';
+import { provisionCustomerGuestPhoneBridge } from './customer-guest-phone-bridge';
 import { bootstrapCustomerGuestNative } from './customer-guest-native-bootstrap';
 import { resumeCustomerGuestApp } from './customer-mac-guest-provisioning';
 import {getMacDevelopmentSourceCapability} from './customer-mac-development-capability';
@@ -221,6 +222,8 @@ export function mountCustomerSetup(deps: {
       const initialSetup=customerHostStartupAction(completed?{state:'configured',agentId:completed.agentId}:{state:'new'})==='setup';
       bootstrapPhase = completed ? 'Connecting your mini computer…' : undefined;
       if (initialSetup) await installCustomerGuestLocalOwner({ enrollment, sshArgs, destination, signal, assertLive });
+      progress('phone-bridge');
+      await provisionCustomerGuestPhoneBridge({ enrollment, sshArgs, destination, signal, assertLive });
       progress('saved-ai-choices');
       const setup = await configuration.readReady();
       if (initialSetup) await checkSelectedAccounts(owner, setup, signal, assertLive, enrollment.options.vmId);

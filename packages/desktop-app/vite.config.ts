@@ -26,6 +26,10 @@ const customerHostSourceRoots = [
   // Isolated checkouts can reuse dependencies through a symlink. Vite
   // resolves asset requests to the real directory before checking access.
   fs.realpathSync(monorepoNodeModulesPath),
+  // Task-local installs can link individual packages instead of this directory.
+  // Vite's own client and React must remain inside the admitted dependency roots.
+  path.dirname(reactPath),
+  path.dirname(reactDomPath),
   ...(fs.existsSync(path.resolve(__dirname, 'node_modules'))
     ? [fs.realpathSync(path.resolve(__dirname, 'node_modules'))]
     : []),
@@ -513,6 +517,10 @@ export default defineConfig(async ({ mode, command }): Promise<UserConfig> => {
     ],
     // Define environment variables that will be injected into the frontend
     define: {
+      ...(sourceHostUi ? {
+        'import.meta.env.VITE_SHOW_WEBRTC_CONNECTION_DETAILS': JSON.stringify(
+          process.env.VITE_SHOW_WEBRTC_CONNECTION_DETAILS === '1' ? '1' : ''),
+      } : {}),
       'import.meta.env.VITE_API_BASE_URL': JSON.stringify(apiBaseUrl),
       'import.meta.env.VITE_API_PORT': JSON.stringify(serverPort),
       'import.meta.env.VITE_PUBLIC_API_BASE_URL': JSON.stringify(publicApiTarget),

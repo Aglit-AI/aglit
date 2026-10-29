@@ -4,6 +4,7 @@ import { normalizeRegisteredDeviceCatalog, projectRegisteredDevice, type Registe
 import { AndroidTool } from '../tool/first-party-providers/android/tools/android-tool';
 import { rewriteTartGuestBridgeUrl } from '../tool/first-party-providers/common/tart-guest-gateway';
 import type { Attachment, DeviceSettingsScope } from './agent-device-settings';
+import { hostPhoneBridgeConfiguration } from './host-phone-bridge';
 
 type Status = RuntimeApi.AgentDeviceSettings['connections'][number];
 const canonicalUdid = (id: string) => id.replace(/-/g, '').toLowerCase();
@@ -19,7 +20,8 @@ export async function discoverAgentPhones(scope: DeviceSettingsScope, registry: 
     ? [entry.connection.bridgeUrl.replace(/\/$/, '')] : []))];
   const adbOrigins = [...new Set(runtimes.flatMap(entry => entry.connection.transport === 'adb'
     ? [JSON.stringify([entry.connection.host, entry.connection.port])] : []))];
-  const iosOrigin = process.env.AGLIT_HOST_IOS_DEVICE_BRIDGE_URL || (iosOrigins.length === 1 ? iosOrigins[0] : undefined);
+  // A failed iPhone receipt must not suppress an independently configured Android.
+  let iosConfigured = true;
   const adbOrigin = process.env.AGLIT_ANDROID_ADB_HOST?.trim();
   const base = (platform: 'ios' | 'android', identity: string, displayName: string, connection: Attachment['connection']) => {
     const existing = registered.runtimeRegistrations.filter(entry => platform === 'ios'
@@ -39,12 +41,15 @@ export async function discoverAgentPhones(scope: DeviceSettingsScope, registry: 
   };
   const probes = await Promise.allSettled([
     (async (): Promise<Attachment[]> => {
+      const bridge = hostPhoneBridgeConfiguration();
+      const iosOrigin = bridge.bridgeUrl || (iosOrigins.length === 1 ? iosOrigins[0] : undefined);
+      iosConfigured = Boolean(iosOrigin);
       if (!iosOrigin) return [];
       const url = new URL(rewriteTartGuestBridgeUrl(iosOrigin));
       if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password ||
           url.pathname !== '/' || url.search || url.hash) throw Error('Invalid configured phone bridge');
       const response = await fetch(new URL('/devices', url), { redirect: 'error', signal: AbortSignal.timeout(15000),
-        headers: process.env.AGLIT_HOST_IOS_BRIDGE_TOKEN ? { authorization: `Bearer ${process.env.AGLIT_HOST_IOS_BRIDGE_TOKEN}` } : {} });
+        headers: bridge.token ? { authorization: `Bearer ${bridge.token}` } : {} });
       if (!response.ok) throw Error('Phone bridge unavailable');
       const payload = await response.json();
       if (payload.ok !== true || !Array.isArray(payload.devices) || payload.devices.length > 16) throw Error('Invalid phone inventory');
@@ -86,7 +91,7 @@ export async function discoverAgentPhones(scope: DeviceSettingsScope, registry: 
     })(),
   ]);
   await scope.assertCurrent();
-  const configured = [Boolean(iosOrigin), Boolean(adbOrigin || adbOrigins.length === 1)];
+  const configured = [iosConfigured, Boolean(adbOrigin || adbOrigins.length === 1)];
   const connections: Status[] = probes.map((probe, index) => ({
     platform: index === 0 ? 'ios' : 'android',
     status: !configured[index] ? 'unconfigured' : probe.status === 'fulfilled' ? 'ready' : 'unavailable',
