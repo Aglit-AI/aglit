@@ -1,9 +1,9 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { createHash } from 'node:crypto';
 import { readCustomerGuestLocalOwner } from '../user/customer-guest-local-owner';
 import { parseCustomerMacModelSelection } from '../../../../electron/customer-mac-model-selection-contract';
+import { customerDevelopmentCodexAuthPath, parseCustomerDevelopmentCodexAuthRequest, parseCustomerDevelopmentCodexAuthTokens, type CustomerDevelopmentCodexAuthTokens } from '../../../../electron/customer-guest-service-contract';
 
 /** Explicit source-development account routing, never a failed-proxy fallback. */
 export function usesCustomerDevelopmentCodexAccount(): boolean {
@@ -27,7 +27,7 @@ export function usesCustomerDevelopmentCodexAccount(): boolean {
       throw Error('Original development model selection changed');
     // The physically signed customer source container exercises the native
     // broker and its held worker admission. This only disables direct account
-    // seeding; the flag itself grants no broker/session authorization.
+    // handoff; the flag itself grants no broker/session authorization.
     return selection.provider === 'codex' && process.env.AGLIT_DEV_SIGNED_CUSTOMER_CONTAINER !== '1';
   } finally { fs.closeSync(fd); }
 }
@@ -38,54 +38,101 @@ export function removeDevelopmentCodexProxyEnvironment(env: Record<string, strin
     'AGLIT_PREFER_LOCAL_MODEL_PROXY', 'AGLIT_FORCE_CODEX_AGLIT_MODEL_PROVIDER']) delete env[key];
 }
 
-/** Seed only the original Host-approved ChatGPT account; preserve refreshed session auth. */
-export function prepareCustomerDevelopmentCodexAccount(destination: string): void {
-  if (!usesCustomerDevelopmentCodexAccount()) throw Error('Original development guest required');
-  const owner = readCustomerGuestLocalOwner()!;
-  const home = os.userInfo().homedir;
-  const profile = path.join(home, 'Library/Application Support/Aglit Customer Guest/profile');
-  const read = (file: string, maximum: number) => {
-    const fd = fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
-    try {
-      const st = fs.fstatSync(fd);
-      if (!st.isFile() || st.uid !== process.getuid?.() || st.nlink !== 1 ||
-          (st.mode & 0o777) !== 0o600 || st.size < 1 || st.size > maximum) throw Error('Private original account required');
-      const bytes = fs.readFileSync(fd), after = fs.fstatSync(fd), named = fs.lstatSync(file);
-      if (after.size !== st.size || after.mtimeMs !== st.mtimeMs || after.ctimeMs !== st.ctimeMs ||
-          named.dev !== st.dev || named.ino !== st.ino) { bytes.fill(0); throw Error('Original account changed'); }
-      return bytes;
-    } finally { fs.closeSync(fd); }
-  };
-  const parent = fs.lstatSync(path.dirname(destination));
-  if (!parent.isDirectory() || parent.isSymbolicLink() || parent.uid !== process.getuid?.() ||
-      (parent.mode & 0o077) || fs.realpathSync(path.dirname(destination)) !== path.dirname(destination))
-    throw Error('Private Codex session home required');
-  const record = read(path.join(profile, 'provider-account-copies/codex.json'), 4096);
-  let ledger;
-  try { ledger = JSON.parse(record.toString('utf8')); } finally { record.fill(0); }
-  if (ledger.provider !== 'codex' || ledger.state !== 'ready' ||
-      ['installationId', 'hostBinding', 'vmId'].some(key => ledger[key] !== owner[key as keyof typeof owner]))
-    throw Error('Host-approved development account required');
-  const source = read(path.join(home, '.codex/auth.json'), 1048576);
+/** Access-only handoff from the original native refresh owner. Session homes
+ * retain their own tool/config state; refresh credentials never leave that owner. */
+export async function readCustomerDevelopmentCodexAuthTokens(
+  sessionId: string, refresh?: { expectedAccountId: string }
+): Promise<CustomerDevelopmentCodexAuthTokens> {
   try {
-    if (createHash('sha256').update(source).digest('hex') !== ledger.sha) throw Error('Original Host account changed');
-    const original = JSON.parse(source.toString('utf8'));
-    const validate = (auth: typeof original) => {
-      if (auth.auth_mode !== 'chatgpt' || !auth.tokens?.access_token || !auth.tokens?.refresh_token ||
-          !auth.tokens?.id_token || auth.tokens.account_id !== original.tokens.account_id)
-        throw Error('Original ChatGPT account required');
+    if (!usesCustomerDevelopmentCodexAccount() || !/^[A-Za-z0-9._-]{1,128}$/.test(sessionId))
+      throw Error('Original development guest required');
+    const owner = readCustomerGuestLocalOwner();
+    if (owner?.kind !== 'customer-local-guest-owner-v1') throw Error('Original development guest required');
+    const home = os.userInfo().homedir;
+    const profile = path.join(home, 'Library/Application Support/Aglit Customer Guest/profile');
+    const read = (file: string, maximum = 4096) => {
+      let parent = path.dirname(file);
+      while (parent !== home) {
+        const st = fs.lstatSync(parent);
+        if (!st.isDirectory() || st.isSymbolicLink() || st.uid !== process.getuid?.() ||
+            (st.mode & 0o022) || fs.realpathSync(parent) !== parent) throw Error('Original private guest directory required');
+        parent = path.dirname(parent);
+      }
+      const fd = fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
+      try {
+        const st = fs.fstatSync(fd), named = fs.lstatSync(file);
+        if (!st.isFile() || st.uid !== process.getuid?.() || st.nlink !== 1 || (st.mode & 0o777) !== 0o600 ||
+            st.size < 1 || st.size > maximum || fs.realpathSync(file) !== file || st.dev !== named.dev || st.ino !== named.ino)
+          throw Error('Original private guest record required');
+        const bytes = fs.readFileSync(fd), after = fs.fstatSync(fd), current = fs.lstatSync(file);
+        try {
+          if (after.size !== st.size || after.mtimeMs !== st.mtimeMs || after.ctimeMs !== st.ctimeMs ||
+              current.dev !== st.dev || current.ino !== st.ino)
+            throw Error('Original private guest record changed');
+          return JSON.parse(bytes.toString('utf8'));
+        } finally { bytes.fill(0); }
+      } finally { fs.closeSync(fd); }
     };
-    if (typeof original.tokens?.account_id !== 'string' || !original.tokens.account_id)
-      throw Error('Original ChatGPT account identity required');
-    validate(original);
-    if (JSON.stringify(readCustomerGuestLocalOwner()) !== JSON.stringify(owner))
-      throw Error('Original development guest changed');
-    try {
-      const existing = read(destination, 1048576);
-      try { validate(JSON.parse(existing.toString('utf8'))); } finally { existing.fill(0); }
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
-      fs.writeFileSync(destination, source, { flag: 'wx', mode: 0o600 });
-    }
-  } finally { source.fill(0); }
+    const json = async (response: Response, maximum: number) => {
+      if (!response.ok || !response.body) throw Error('Original native account unavailable');
+      const reader = response.body.getReader(), chunks: Uint8Array[] = []; let size = 0;
+      try {
+        while (true) {
+          const next = await reader.read(); if (next.done) break;
+          size += next.value.length;
+          if (size > maximum) { next.value.fill(0); throw Error('Bounded private response required'); }
+          chunks.push(next.value);
+        }
+        const bytes = Buffer.concat(chunks);
+        try { return JSON.parse(bytes.toString('utf8')); } finally { bytes.fill(0); }
+      } finally { await reader.cancel().catch(() => undefined); for (const bytes of chunks) bytes.fill(0); }
+    };
+    const connectionFile = path.join(profile, 'customer-model-transport.json');
+    const connection = read(connectionFile);
+    if (!connection || typeof connection !== 'object' || Array.isArray(connection) ||
+        Object.keys(connection).sort().join(',') !== 'baseUrl,connectionId,purpose,token,version' ||
+        connection.version !== 2 || connection.purpose !== 'inference' || connection.baseUrl !== 'http://127.0.0.1:49281' ||
+        typeof connection.token !== 'string' || !/^[a-f0-9]{64}$/.test(connection.token) ||
+        typeof connection.connectionId !== 'string' || !/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(connection.connectionId))
+      throw Error('Original private native broker required');
+    const selectionFile = path.join(profile, 'mac-model-selection.json');
+    const selection = parseCustomerMacModelSelection(read(selectionFile), owner);
+    if (selection.provider !== 'codex') throw Error('Original selected Codex account required');
+    const assertCurrent = async (signal: AbortSignal) => {
+      if (!usesCustomerDevelopmentCodexAccount() || JSON.stringify(readCustomerGuestLocalOwner()) !== JSON.stringify(owner) ||
+          JSON.stringify(read(connectionFile)) !== JSON.stringify(connection) ||
+          JSON.stringify(parseCustomerMacModelSelection(read(selectionFile), owner)) !== JSON.stringify(selection))
+        throw Error('Original development connection changed');
+      const sdk = read(path.join(profile, 'ipc/sdk-ipc.json'), 16384);
+      if (typeof sdk.token !== 'string' || !sdk.token || sdk.token.length > 1024 || /[\r\n]/.test(sdk.token))
+        throw Error('Original private SDK required');
+      const port = process.env.SERVER_PORT ?? '49117';
+      if (!/^[0-9]{1,5}$/.test(port) || Number(port) < 1 || Number(port) > 65535) throw Error('Original guest SDK unavailable');
+      const response = await fetch(`http://127.0.0.1:${port}/customer-guest/session-authority`, {
+        method: 'POST', redirect: 'error', signal,
+        headers: { 'content-type': 'application/json', 'x-aglit-sdk-authorization': sdk.token },
+        body: JSON.stringify({ sessionId }),
+      });
+      const result = await json(response, 4096);
+      if (!result || typeof result !== 'object' || Array.isArray(result) ||
+          Object.keys(result).sort().join(',') !== 'local_installation_id,sessionId' ||
+          result.local_installation_id !== owner.installationId || result.sessionId !== sessionId ||
+          JSON.stringify(readCustomerGuestLocalOwner()) !== JSON.stringify(owner))
+        throw Error('Original guest session changed');
+    };
+    const body = parseCustomerDevelopmentCodexAuthRequest(refresh
+      ? { refresh: true, expectedAccountId: refresh.expectedAccountId }
+      : { refresh: false, expectedAccountId: null });
+    const signal = AbortSignal.timeout(8000);
+    await assertCurrent(signal);
+    const response = await fetch(connection.baseUrl + customerDevelopmentCodexAuthPath, {
+      method: 'POST', redirect: 'error', signal,
+      headers: { 'content-type': 'application/json', authorization: 'Bearer ' + connection.token, 'x-aglit-session-id': sessionId },
+      body: JSON.stringify(body),
+    });
+    const tokens = parseCustomerDevelopmentCodexAuthTokens(await json(response, 70000));
+    if (refresh && tokens.chatgptAccountId !== refresh.expectedAccountId) throw Error('Original development account changed');
+    await assertCurrent(signal);
+    return tokens;
+  } catch { throw Error('Original native development Codex account unavailable'); }
 }
