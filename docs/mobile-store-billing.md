@@ -1,5 +1,17 @@
 # Shared Aglit subscriptions
 
+## Current release: free access
+
+The current Mini Computer release is free, including Anywhere Access. It requires no checkout or active trial. Existing enterprise licensing and explicit account/device/workspace authorization remain unchanged.
+
+`packages/host-setup-shared/src/billing/release-policy.json` is the source-controlled release policy shared by clients and Public API. With `paidAccessEnabled: false`, authenticated account access reports `entitled: true` and `expiresAt: null`; store ownership and existing account-trial fields remain factual and unchanged. This policy does not grant access to another account, device or workspace: the consolidated authorization checks still run before the Anywhere Access billing check.
+
+Free access does not depend on store verification or the expiry scheduler. Existing expiry alarms cancel themselves without changing tunnel/device state, account settings, enterprise licensing or purchase records. New Microsoft checkout tickets are unavailable; verification/restoration of an existing purchase remains strict and account-bound. Re-enabling paid access requires a reviewed bundled source change and release; no environment or remote switch changes this policy.
+
+## Dormant paid-access configuration
+
+The following configuration is retained for existing purchases and a future reviewed paid release. It is not an active purchase requirement in the current bundled free release.
+
 Mini Computer desktop and mobile are free for personal use. Pro enables Anywhere Access; enterprise use requires a license (support@aglit.ai). Subscription state must not gate the entire app, provider setup or local-computer use. Existing verified authorization still protects every remote target and Anywhere Access operation.
 
 New accounts receive a thirty-day account-funded Anywhere Access trial from immutable account creation, with no automatic subscription or charge. Existing accounts retain their granted expiry, including the previous seven-day policy and legacy thirty-day grants; protected operator overrides retain their existing semantics. This account trial is distinct from an eligible store introductory offer, which starts only after explicit checkout and may auto-renew. The store configuration described below is a recorded state, not changed by UI copy or account-trial source.
