@@ -9,28 +9,28 @@ administrative existing-VM scope. See [Host VM controls](../../docs/architecture
 The shared setup step includes platform license documents and an unchecked
 acceptance checkbox. Windows downloads and verifies Microsoft's installer when
 needed, reuses its verified cache for another mini computer, and offers a verified
-local-ISO fallback if Microsoft requires a browser download. Mac retains the
-verified Tart vendor-image flow. An installer download supplies no Windows license.
+local-ISO fallback if Microsoft requires a browser download. Mac uses its
+admitted native restore/import flow. An installer download supplies no Windows license.
 
-For local development, run `pnpm --filter @aglit-ai/host-app dev`; add
-`--compile-only` for a bounded main/preload/setup-renderer compilation without
-launching Electron. Install the Host's development dependency closure in the
-owned worktree first. The launcher also supports its private `.dev/tooling`
-dependency installation, without sharing another checkout's writable dependencies.
-Development profiles and generated assets stay in this checkout's `.dev/`.
-For bounded diagnosis, append `--bounded --duration-ms 45000
---capture-setup`. The Host remains visible, captures only its
-local setup renderer without input, and requests normal shutdown after
-the bounded duration. It does not open administrative employee VMs. Without an
-explicit setup operation it does not connect to a guest. Captures and the native preflight stay inside
-the private development profile. A failed native shutdown remains a blocker.
-`--resources <absolute-directory>` supplies the native helper/release resources
-needed for the full platform setup; Windows copies only the reviewed unattended
-setup templates automatically. Guest release descriptors, trust resources and
-archives still require their normal admission. Compilation alone proves neither
-VM boot nor Desktop/browser readiness. `--managed` remains an explicit Mac-only
-attachment to its original administrative VM; fresh Windows development does
-not adopt an employee VM.
+For local development, use `pnpm dev` from the owned checkout for the shared
+Console/Public API and native Host stack, or `pnpm --filter @aglit-ai/host-app dev`
+for the Host entry. Prepare the platform's dependencies explicitly first.
+`--compile-only` compiles without starting an app or VM. Mac source development
+runs the signed Apple Development Host; Windows uses its registered native
+Dev Host. The Host owns creation, enrollment and lifecycle of its original VM.
+Ordinary Desktop JavaScript edits reuse that VM, account/profile and admitted
+native resources through renderer HMR and backend generation replacement.
+
+Follow the [Host source lifecycle](docs/source-development-lifecycle.md),
+[shared development entry](../../docs/agent-guidance/native-development.md),
+[Mac preparation/signing](../../docs/agent-guidance/native-mac-development.md)
+and [Windows preparation](../../docs/agent-guidance/native-windows-development.md).
+A compiled or signed app is not proof of guest setup, inference, native tools,
+streaming or audio. Retain incomplete acceptance gates explicitly.
+
+The Windows entry also has bounded diagnostic operations. These use the real
+setup renderer and normal shutdown; failed native shutdown remains a blocker.
+Their captures and operation records stay inside the selected private profile.
 
 For an explicitly approved Windows development installation, `--bounded`
 also accepts `--set-up-computer=<base64url-JSON>`. The decoded input is the same
@@ -91,41 +91,21 @@ encoding. Administrative restore/factory callers retain their DPAPI-only policy.
 
 ## Local Mac development
 
-After installing this package's development dependencies, run
-`pnpm --filter @aglit-ai/host-app dev`. This compiles the shipping setup renderer,
-preload and native VM engine into ignored `.dev/` outputs and launches unpackaged
-Electron. Default development uses a persistent private `Aglit Host Development`
-profile and a separate VM. It never adopts the installed Host's managed VM.
-Subsequent runs reuse that development profile and VM rather than downloading a
-new image for each test. The official image currently requires at least 2 CPUs
-and 4 GB RAM; its disk is sparse, not a tiny macOS installation.
+Use the signed source entry described in
+[native Mac development](../../docs/agent-guidance/native-mac-development.md).
+Prepare tools once with `node packages/host-app/scripts/prepare-mac-host.cjs`,
+then start `pnpm dev` or `node packages/host-app/scripts/start-mac-host.cjs`.
+The selected signed Development Host ingests compiled source and uses its normal
+setup flow. Subsequent runs reuse the same development profile and original VM.
+Fresh development setup does not require installing Tart or attaching an
+existing employee VM.
 
-Install official Homebrew Tart on this Mac. Supply the genuine signed
-`customer-vendor-bootstrap`, `customer-vendor-bootstrap.json` and
-`customer-restore-image` resources in `.dev/resources/`, or use
-`dev --resources /absolute/helper-directory`. Native helper signatures remain
-checked. Full guest runtime setup additionally requires the real published
-`customer-native-guest.json` baseline descriptor and matching public GitHub
-archive. Missing release inputs are blockers, not simulated readiness.
-
-`pnpm --filter @aglit-ai/host-app dev --managed` explicitly attaches the existing
-managed VM using a separate `Aglit Host Development Managed` viewer profile.
-Closing that viewer detaches its connection; it does not stop the managed VM or
-its existing work. Normal dev owns and stops only its own VM on exit.
-
-```mermaid
-flowchart LR
-  Dev[dev] --> Profile[Private development profile]
-  Profile --> Separate[Separate vendor VM: 2 CPUs / 4 GB minimum]
-  Managed[dev --managed] --> Viewer[Separate viewer profile]
-  Viewer --> Existing[Original managed VM]
-```
-
-Local validation has exercised separate image download, interrupted-download
-resume and headless launch at the minimum resources, plus actual managed desktop
-attachment and cold reopen without restarting the managed VM. Fresh setup still
-fails while waiting for the vendor guest agent. Native bootstrap, Codex inference
-and public-installer acceptance remain outstanding.
+The guest's signed generic Dev shell reuses the installed native/dependency
+resources and original profile. The Host publishes immutable JavaScript through
+its existing read-only VM share. Ordinary edits require neither a Host rebuild,
+Desktop reinstall nor VM recreation. Signed loader, native or bundle metadata
+changes use the normal signed-resource workflow and guarded inactive-shell
+migration; see [lifecycle and recovery](docs/source-development-lifecycle.md).
 
 Build with `pnpm --filter @aglit-ai/host-app run build` (optionally append an absolute output directory). The entry point selects production compilation and native priority 19; the frozen compiler verifies actual invocation ownership and source. Package Mac releases with `package:mac` through the required signing gates. The packaged application contains only the explicit compiled host closure.
 
