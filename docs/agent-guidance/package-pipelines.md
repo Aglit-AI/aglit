@@ -266,3 +266,24 @@ Enumeration completion remains distinct from full projection/log visibility and 
 At 07:45 UTC the Android production UI still showed v1.2.13644 (93) Active in 178 countries/regions; managed publishing was off and last publication was October 20. The new App Store tab could not restore its session, and a bounded company-mail search returned no matching Apple/Aglit submission message for October 20–21. This does not establish a current iOS review outcome or a rejection reason. No release/store setting was changed.
 
 The configured Agle LAN SSH route became unresponsive during source checks. The same VM remained Running on its original physical host; accessing its current Tailscale address with the existing SSH host-key alias restored access and the original private-key-derived device fingerprint was verified again. No VM, service, identity, queue, gate or production setting was changed. Interrupted source commands were inspected before continuation, and unconfirmed checks were rerun only after their source state was known.
+
+## Retained native pnpm namespace recovery
+
+A successful pnpm child is separate from its custody wrapper's final reference
+check. If a Desktop dependency attempt retains the original store and metadata
+locks after its wrapper closes, inspect the exact retained attempt:
+
+```sh
+python3 scripts/deploy/recover-native-pnpm-owner.py <attempt-id>
+```
+
+The recovery accepts only the original four successful, joined Desktop discovery
+and install commands. It checks the private unchanged records, original protocol
+hashes, kernel process absence, a complete package-manager census and native
+store/cache references. Live, reused or uncertain processes and other command
+shapes remain held. Use `--apply` only after inspection succeeds. It records the
+intent and renames the two exact closed owner directories, retaining both owners
+and every original receipt. Repeating that exact recovery settles its own prior
+claim; it does not delete cache contents, accept the old install, create a native
+closure receipt, or authorize source retirement. Resume through normal Pipeline
+admission afterward; a wrapper failure never becomes a successful release.
