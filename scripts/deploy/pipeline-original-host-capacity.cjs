@@ -42,6 +42,23 @@ function command(p,nonce,stream){
  // existing pinned key under its original DNS identity, never the discovered IP.
  return['-F','/dev/null','-T','-o','BatchMode=yes','-o','StrictHostKeyChecking=yes','-o','ForwardAgent=no','-o','ClearAllForwardings=yes','-o','PermitLocalCommand=no','-o','ConnectTimeout=5','-o','ConnectionAttempts=1','-o','ServerAliveInterval=3','-o','ServerAliveCountMax=2','-o','ControlMaster=no','-o','ControlPath=none','-o','GlobalKnownHostsFile=/dev/null','-o','UserKnownHostsFile='+p.pin,'-o','HostKeyAlias='+p.host,'-o','CheckHostIP=no','-o','UpdateHostKeys=no','-o','VerifyHostKeyDNS=no','-o','HostKeyAlgorithms=ssh-ed25519',p.user+'@'+gateway,'exec /usr/bin/nice -n 15 /usr/bin/python3 -u -c '+quote(python)];
 }
+function coldArchiveCommand(config){
+ const p=profile(config);if(!p)throw Error('Existing original physical host archive binding unavailable');
+ const helper=path.join(__dirname,'pipeline-original-host-archive.py'),s=fs.lstatSync(helper,{bigint:true});
+ if(!s.isFile()||s.isSymbolicLink()||fs.realpathSync(helper)!==helper||s.nlink!==1n||s.size<1n||s.size>65536n||s.mode&0o022n||(process.getuid&&s.uid!==BigInt(process.getuid())))throw Error('Authored original-host archive helper unavailable');
+ const sameHelper=value=>['dev','ino','mode','uid','gid','nlink','size','birthtimeNs','mtimeNs','ctimeNs'].every(key=>s[key]===value[key]);
+ const fd=fs.openSync(helper,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW);let source;
+ try{
+  if(!sameHelper(fs.fstatSync(fd,{bigint:true})))throw Error('Archive helper inode changed');
+  source=fs.readFileSync(fd);
+  if(!sameHelper(fs.fstatSync(fd,{bigint:true}))||!sameHelper(fs.lstatSync(helper,{bigint:true})))throw Error('Archive helper changed');
+ }finally{fs.closeSync(fd);}
+ // Reuse the exact existing pinned, noninteractive route. Only this fixed
+ // source-owned receiver is admitted; no remote path or shell is caller input.
+ const args=command(p,crypto.randomUUID(),false);
+ args[args.length-1]='exec /usr/bin/nice -n 15 /usr/bin/python3 -u -c '+quote(source.toString('utf8'))+' '+quote(p.deviceId)+' '+quote(p.host)+' '+quote(p.vmName);
+ return {args,binding:{deviceId:p.deviceId,physicalHost:p.host,vmName:p.vmName,sha256:p.key},helperSha256:crypto.createHash('sha256').update(source).digest('hex')};
+}
 function decode(line,nonce,p,requireFresh=true){
  const v=JSON.parse(line),keys=['kind','nonce','deviceId','physicalHost','vmName','observedAt','freeBytes','diskIdentity'];
  if(!v||Object.keys(v).sort().join(',')!==keys.sort().join(',')||v.kind!=='aglit-original-host-capacity-v1'||v.nonce!==nonce||v.deviceId!==p.deviceId||v.physicalHost!==p.host||v.vmName!==p.vmName||!Number.isSafeInteger(v.freeBytes)||v.freeBytes<0||!Number.isSafeInteger(v.observedAt)||!Array.isArray(v.diskIdentity)||v.diskIdentity.length!==3||v.diskIdentity.some(n=>!Number.isSafeInteger(n)||n<=0))throw capacityError('malformed-frame');
@@ -133,4 +150,4 @@ function watchIndependent(config,p,onPressure,minimum){
  worker.once('exit',code=>{if(!closed)fail('ssh-exit');if(code===0&&nativeClosed)resolveClosed();else rejectClosed(Error('Original host capacity SSH close unconfirmed'));});
  return Object.assign(close,{ready});
 }
-module.exports={inspect,watch};
+module.exports={inspect,watch,coldArchiveCommand};

@@ -101,3 +101,27 @@ October 28 investigation checkpoint, not a release qualification:
 Do not promote a passed compilation, signature, service health or device list
 into inference, native tool, audio or package acceptance. Carry each unresolved
 stage forward until its changed action has been observed on the actual app.
+
+### Later October 28 checkpoint
+
+Mike's original VM retained its enrollment and account while an ordinary guest
+OS reboot restored visibility of all 533 files in the same shared source
+generation (each size and SHA-256 verified). The selected Desktop runtime then
+reported ready; guest requests to the forwarded Public API health endpoint and
+Vite client both returned 200. These are transport and source-readability checks,
+not proof of a changed renderer, inference, computer tools or two-way audio.
+
+A Host controller restart that saves and restores guest RAM can still leave the
+VirtIOFS source mount listing files that fail to open. Publishing the final
+manifest last did not eliminate this observed failure. The normal guest reboot
+is a diagnostic recovery on the same VM, not an implemented automatic lifecycle
+fix. Keep this defect separate from ordinary renderer HMR and do not recreate a
+VM or remove its RAM save as a workaround.
+
+Desktop's admitted permission resolver handles narrowly recognized focused
+screen/audio, local-network and System Events/Chrome automation dialogs. It
+rechecks the original signed guest scope, exact dialog and closure. It does not
+accept arbitrary permission or administrator dialogs. Microphone/camera,
+notification, Accessibility settings, unknown or localized prompts still need a
+supported handling path and action-level verification. Existing privileged
+permission migrations and stored grants alone do not prove dialog handling.

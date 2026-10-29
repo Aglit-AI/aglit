@@ -6,6 +6,7 @@
 // Mac-only command reconciliation is not part of these Windows entrypoints.
 const WINDOWS_DEPLOY_INPUTS=Object.freeze([
  'scripts/deploy/README-package-publication-windows-retirement.md',
+ 'scripts/deploy/README-windows-build-output-custody.md',
  'scripts/deploy/action-tools-artifact-cache.cjs',
  'scripts/deploy/asar-closed-inventory.py',
  'scripts/deploy/bootstrap-host-mac-pnpm.cjs',
@@ -56,6 +57,11 @@ const WINDOWS_DEPLOY_INPUTS=Object.freeze([
  'scripts/deploy/managed-host-installer-manifest.schema.json',
  'scripts/deploy/managed-host-windows-installer-manifest.schema.json',
  'scripts/deploy/windows-app-branding.cjs',
+ 'scripts/deploy/windows-build-output-custody.cjs',
+ 'scripts/deploy/windows-build-output-custody.ps1',
+ 'scripts/deploy/windows-build-output-custody.schema.json',
+ 'scripts/deploy/windows-build-native-job.cjs',
+ 'scripts/deploy/windows-build-native-job.ps1',
  'scripts/deploy/windows-native-chrome-extension-settings.ps1',
  'scripts/deploy/windows-native-pipe.cjs',
  'scripts/deploy/managed-macos-tcc.py',

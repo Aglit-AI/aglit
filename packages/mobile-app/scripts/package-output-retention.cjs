@@ -253,7 +253,7 @@ function admission({ platform, home = os.homedir(), requireLease = false }) {
   const root = path.join(home, '.aglit-ai/release-artifacts');
   if (!fs.existsSync(root)) directory(path.join(home, '.aglit-ai')); else directory(root);
   pendingIntents(path.join(root, '.package-retention'));
-  const recorded = platform === 'ios' ? operations(path.join(root, '.package-operations')).result : new Map();
+  const recorded = operations(path.join(root, '.package-operations'), undefined, platform).result;
   let proofs, bookkeepingState = 'available';
   try { proofs = accountingProofs(recorded); }
   catch { proofs = { producers: new Map(), owners: new Map(), failedOutputs: new Map() }; bookkeepingState = 'unavailable-all-outputs-live'; }
@@ -275,7 +275,7 @@ function admission({ platform, home = os.homedir(), requireLease = false }) {
   }
   for (const output of recorded.keys()) if (path.dirname(output) === platformRoot && !names.includes(path.basename(output))) outputs++;
   need(outputs < 64, 'Mobile output directory budget reached; preserve unknown/pending releases and reconcile their original owners');
-  // Include every original iOS capsule byte: witnesses, journals and an archive
+  // Include every original platform capsule byte: witnesses, journals and an archive
   // held outside ios/ by an interrupted private claim remain in the budget.
   for (const rows of recorded.values()) for (const row of rows) queue.push(row.capsule);
   while (queue.length) {
@@ -310,7 +310,8 @@ function nativeClosed(directoryPath, groups) {
     else throw Error('Native holder inventory incomplete');
   }
 }
-function operations(root, sourceRoot) {
+function operations(root, sourceRoot, platform = 'ios') {
+  need(['ios', 'android'].includes(platform), 'Exact native mobile operation platform required');
   const result = new Map(), observations = [];
   if (!fs.existsSync(root)) return { result, observations };
   directory(root, true);
@@ -322,7 +323,7 @@ function operations(root, sourceRoot) {
     const original = snapshot(path.join(capsule, 'operation.json')), op = original.value;
     observations.push(original);
     need(op && op.id === name && typeof op.outputDirectory === 'string' && typeof op.sourceRoot === 'string', 'Unknown mobile operation identity protected');
-    if (op.platform !== 'ios') continue;
+    if (op.platform !== platform) continue;
     const rows = result.get(op.outputDirectory) || []; rows.push({ op, capsule, original }); result.set(op.outputDirectory, rows);
   }
   return { result, observations };
@@ -473,7 +474,12 @@ async function collect({ sourceRoot, platform = 'ios', home = os.homedir(), appl
   // One IPA per pass; later normal builds continue the bounded collector.
   for (const item of eligible.slice(0, 3)) observations.push(await observeStore(client, item));
   const item = eligible[2];
-  need(observations.slice(0, 2).every(row => Date.parse(row.uploadedDate) > Date.parse(observations[2].uploadedDate) && BigInt(row.build) > BigInt(observations[2].build)), 'Two newer verified internal builds required');
+  const { compareVersion } = require('../../../scripts/deploy/ios-release-window.cjs');
+  need(observations.slice(0, 2).every(row => {
+    const versionOrder = compareVersion(row.version, observations[2].version);
+    return Date.parse(row.uploadedDate) > Date.parse(observations[2].uploadedDate) &&
+      (versionOrder > 0 || versionOrder === 0 && BigInt(row.build) > BigInt(observations[2].build));
+  }), 'Two newer verified internal builds required');
   const pinned = localPins(item, sourceRoot);
   originalSource.git(['cat-file', '-e', `${item.built.source}^{commit}`]);
   nativeClosed(item.directory, item.groups);

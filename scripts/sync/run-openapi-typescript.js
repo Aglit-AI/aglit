@@ -4,13 +4,7 @@ const os = require('os');
 const path = require('path');
 
 function generateOpenApiTypescriptContent({ rootDir, schemaPath }) {
-  const cliPath = path.join(
-    rootDir,
-    'node_modules',
-    'openapi-typescript',
-    'bin',
-    'cli.js'
-  );
+  const cliPath = path.join(path.dirname(require('./types-tooling.cjs').resolve('openapi-typescript/package.json')), 'bin', 'cli.js');
   if (!fs.existsSync(cliPath)) {
     throw new Error(
       `openapi-typescript CLI not found at ${cliPath}; install workspace dependencies first`

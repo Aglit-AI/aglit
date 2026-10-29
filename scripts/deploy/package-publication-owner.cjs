@@ -228,7 +228,7 @@ function authorizePackagePublication(authorityFile,inputFile,action='package-pub
  for(;;){
  const remaining=deadline-performance.now();if(contention&&remaining<=0)throw contention;
  try{
-  const timeout=action==='package-publication-latest-acquire'?Math.max(1,Math.min(nativeTimeout,remaining)):nativeTimeout;
+  const timeout=action==='package-publication-latest-acquire'?Math.max(1,Math.floor(Math.min(nativeTimeout,remaining))):nativeTimeout;
   const raw=execFileSync(process.execPath,[__filename,flag,authorityFile,'--input',inputFile],{encoding:'utf8',stdio:['ignore','pipe','pipe'],timeout,maxBuffer:4096,windowsHide:true});
   const value=JSON.parse(raw);closed(value,['authorized']);need(value.authorized===true);return value;
  }catch(error){
@@ -450,17 +450,21 @@ async function unpublishedHeld(authorityFile,settle,gate,releaseId){
   // Reuse the Mac route's private, ordered prefix proof. A starter/unknown
   // upload is deliberately not recoverable through this continuation.
   const closedAt=Date.parse(completion.completedAt),names=contract.releaseAssetNames(input.version,'win',input.package);
+  const retained=input.resume?readWindowsDraftResume(input,authorityFile):null;
+  if(retained){read(input.resume.authority.file);read(path.join(workspace,'publication-resume-proof.json'));need(retained.releaseId===releaseId&&retained.assets.length===names.length,'package-publication-resume-proof');}
+  const createdFloor=retained?Date.parse(retained.createdAt):Math.max(owner.createdAt,Date.parse(children[0].writerBirth));
   function draftSnapshot(){assertClosed();phase='github';
    const repository=github(['repos/'+repo]);need(repository.full_name===repo&&repository.private===false&&repository.archived===false&&repository.permissions?.push===true&&Number.isSafeInteger(repository.id),'package-publication-incomplete-draft-repository');
    const release=github(['repos/'+repo+'/releases/'+releaseId]),assets=github(['repos/'+repo+'/releases/'+releaseId+'/assets?per_page=10']),created=Date.parse(release.created_at);
-   need(release.id===releaseId&&release.tag_name===tag&&release.draft===true&&release.prerelease===false&&release.published_at===null&&Number.isFinite(created)&&created>=owner.createdAt&&created>=Date.parse(children[0].writerBirth)&&created<=closedAt&&Date.parse(release.updated_at)>=created&&Date.parse(release.updated_at)<=closedAt&&Array.isArray(release.assets)&&Array.isArray(assets)&&assets.length>0&&assets.length<=names.length&&assets.length===release.assets.length&&github(['repos/'+repo+'/git/ref/tags/'+tag],true)===null,'package-publication-incomplete-draft-changed');
+   need(release.id===releaseId&&release.tag_name===tag&&release.draft===true&&release.prerelease===false&&release.published_at===null&&Number.isFinite(created)&&created>=createdFloor&&created<=closedAt&&Date.parse(release.updated_at)>=created&&Date.parse(release.updated_at)<=closedAt&&Array.isArray(release.assets)&&Array.isArray(assets)&&assets.length>0&&assets.length<=names.length&&assets.length===release.assets.length&&github(['repos/'+repo+'/git/ref/tags/'+tag],true)===null,'package-publication-incomplete-draft-changed');
    const key=a=>JSON.stringify([a.id,a.name,a.size,a.state,a.digest,a.created_at,a.updated_at]);
    need(new Set(assets.map(a=>a.id)).size===assets.length&&same(assets.map(key).sort(),release.assets.map(key).sort()),'package-publication-incomplete-draft-changed');
    assets.sort((a,b)=>names.indexOf(a.name)-names.indexOf(b.name));
    const rows=assets.map((asset,index)=>{const expected=stage.assets.find(a=>a.name===names[index]),at=Date.parse(asset.created_at),updated=Date.parse(asset.updated_at);
     need(expected&&asset.name===names[index]&&Number.isSafeInteger(asset.id)&&asset.id>0&&asset.size===expected.size&&asset.state==='uploaded'&&asset.digest==='sha256:'+expected.sha256&&Number.isFinite(at)&&at>=created&&updated>=at&&updated<=closedAt,'package-publication-incomplete-draft-asset-changed');
     return{id:asset.id,name:asset.name,size:asset.size,state:asset.state,digest:asset.digest,createdAt:asset.created_at,updatedAt:asset.updated_at};});
-   return{kind:'aglit-abandoned-incomplete-draft-v1',repositoryId:repository.id,releaseId,tag,createdAt:release.created_at,updatedAt:release.updated_at,assets:rows,tagAbsent:true};
+   const snapshot={kind:'aglit-abandoned-incomplete-draft-v1',repositoryId:repository.id,releaseId,tag,createdAt:release.created_at,updatedAt:release.updated_at,assets:rows,tagAbsent:true};
+   if(retained)need(same(snapshot,retained),'package-publication-incomplete-draft-changed');return snapshot;
   }
   phase='central-inspect';const api=client(owner),selected=await api('package-publication-inspect');requireRecoverableWindowsDraft(selected);
   const first=draftSnapshot();assertClosed();const second=draftSnapshot();need(same(first,second),'package-publication-incomplete-draft-changed');assertClosed();

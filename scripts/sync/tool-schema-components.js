@@ -1,6 +1,6 @@
 const fs = require('node:fs');
 const path = require('node:path');
-const yaml = require('yaml');
+const yaml = require('./types-tooling.cjs').load('yaml');
 
 /** Import only referenced OpenAPI components into the tool generator's shared definitions. */
 function createComponentCollector(definitions) {

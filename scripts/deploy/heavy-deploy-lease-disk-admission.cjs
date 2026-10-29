@@ -7,9 +7,10 @@ const crypto = require('node:crypto');
 // Match pipeline-disk-budget.cjs. This generic local admission intentionally has
 // no controller/physical-host dependency; those original-host guards stay active.
 const RESERVE_BYTES = 10_000_000_000;
-// Reserve and allowance remain diagnostic values, not a free-space minimum.
-// Every external output, store or cache volume is declared with
-// --disk-output-root; cwd/home/tmp are always inventoried.
+// Compatibility start margin, not a prediction/cap on an arbitrary child. A
+// reviewed larger operation needs a larger allowance and every external output,
+// store or cache volume declared with --disk-output-root. cwd/home/tmp are always
+// checked.
 // Maintenance explicitly declares no payload allocation; it is never
 // inferred from the command/label or inherited environment. No post-spawn disk
 // watcher kills uploads, and the short global gate makes no future reservation.
@@ -84,9 +85,9 @@ function inspect(value) {
       volumes.set(device, { device, roots: [...(prior?.roots || []), root],
         freeBytes: Math.min(prior?.freeBytes ?? Number(bytes), Number(bytes)) });
     }
-    // Native inventory, admission mutex and original child/lease custody remain;
-    // neither allocating nor maintenance work has a minimum free-space floor.
-    const requiredBytes = 0;
+    // Nonallocating maintenance remains available below the build reserve.
+    // The existing explicit allocating override is invocation-scoped only.
+    const requiredBytes = value.mode === 'maintenance' || value.floorDisabled === true ? 0 : RESERVE_BYTES + value.allowanceBytes;
     const result = { kind: KIND, state: 'admitted', mode: value.mode,
       reserveBytes: RESERVE_BYTES, allowanceBytes: value.allowanceBytes, requiredBytes,
       volumes: [...volumes.values()], admissionOnly: true,

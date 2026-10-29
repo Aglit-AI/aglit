@@ -122,3 +122,39 @@ Neither source changes nor a ready-state check supply the actual native purchase
 screenshot or requested screen recording. Capture those from the corrected build
 and include the recording in App Review Information before resubmission. The
 October 28 rejection was iOS 1.3.15618 (403), with only one app-version item.
+# Native review evidence before PackageCD submission
+
+The iOS PackageCD production stage may build and distribute an exact binary to
+internal TestFlight before purchase-flow QA. It stops before review replacement,
+metadata changes or submission unless the original runner has operator-reviewed
+native evidence for that exact Apple build. Gates and upload checkpoints are
+unchanged. A retry continues the saved upload; it must not compile or upload it
+again merely because evidence is missing.
+
+After installing and inspecting the actual new binary, retain the native
+welcome → plans → back captures and a screen recording in the private directory
+`~/.aglit-ai/release-artifacts/.app-review-evidence/<appId>/<Apple-build-id>/`.
+The recording should also demonstrate reopening plans, loading/error exit,
+restore and working legal links. Inspect the complete price, duration, renewal,
+eligible-trial and access-requirement disclosures. Source previews do not qualify.
+Show the actual captures to the user before resuming submission, and attach the
+recording to App Review Information with the existing reviewer workflow.
+
+Create `review.json` only after that inspection. Use canonical `JSON.stringify`
+serialization plus one newline, mode 0600, with exactly `kind`, `version`,
+`binding`, `capturedAt`, and `assets`. The kind is
+`aglit-operator-reviewed-native-purchase-flow-v1`, version is 1, and `capturedAt`
+is the actual capture time in Unix milliseconds. Binding fields, in order, are
+`appId`, `bundleId`, `source`, `version`, `build`, `buildId`, `artifactSha256`,
+`uploadedAt`; these come from the unchanged package receipt and Apple's exact
+processed-build response. `uploadedAt` is Apple's uploadedDate in Unix milliseconds.
+The four asset entries, in order, have roles `welcome`, `plans`, `back`,
+`recording`, with exactly `role`, `name`, `size`, `sha256`, `mime`. Use original
+PNG/JPEG screenshots and MP4/MOV recording basenames; preserve their full hashes.
+
+The admission checks exact source, company identity, IPA digest, Apple build and
+capture time, full held-file hashes, and actual media signatures. It cannot
+determine UI correctness from those bytes: the operator must inspect the native
+journey before authoring the receipt. Missing, stale or changed evidence holds
+production while preserving the existing review and uploaded binary. Mac's
+registered package command remains upload-only and does not submit App Review.

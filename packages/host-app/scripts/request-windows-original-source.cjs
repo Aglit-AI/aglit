@@ -123,7 +123,7 @@ async function main(){
    const response=JSON.parse(fs.readFileSync(selected.response,'utf8'));
    const keys=Object.keys(response).sort().join(',');
    if(response.kind!=='aglit-windows-original-source-response-v1'||response.requestId!==requestId||response.backendReload!==(response.status==='runtime-ready'?'signed-runtime':'unavailable')||
-    !(response.status==='runtime-ready'&&response.backendReload==='signed-runtime'&&keys==='backendReload,generationId,kind,requestId,sourceCommit,status,supervisorPid'&&/^[A-Za-z0-9._-]{1,128}$/.test(response.generationId)&&response.sourceCommit===request.sourceCommit&&Number.isSafeInteger(response.supervisorPid)&&response.supervisorPid>0||
+    !(response.status==='runtime-ready'&&response.backendReload==='signed-runtime'&&keys==='backendReload,generationId,incomingArchiveRetained,kind,requestId,sourceCommit,status,supervisorPid'&&/^[A-Za-z0-9._-]{1,128}$/.test(response.generationId)&&response.sourceCommit===request.sourceCommit&&Number.isSafeInteger(response.supervisorPid)&&response.supervisorPid>0&&typeof response.incomingArchiveRetained==='boolean'||
      response.status==='runtime-reload-unavailable'&&response.backendReload==='unavailable'&&keys==='backendReload,kind,requestId,status'||
      response.status==='rejected'&&keys==='backendReload,kind,requestId,status'||response.status==='stopped'&&keys==='backendReload,kind,leaseId,requestId,status'&&uuid(response.leaseId)||
      response.status==='renderer-source-ready'&&keys==='backendReload,expiresAt,kind,leaseId,requestId,sourceSha256,status'&&uuid(response.leaseId)&&/^[a-f0-9]{64}$/.test(response.sourceSha256)&&Number.isSafeInteger(response.expiresAt)))

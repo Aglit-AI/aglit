@@ -13,7 +13,7 @@
 const fs = require('fs');
 const { writeFileIfChanged } = require('./write-file-if-changed');
 const path = require('path');
-const yaml = require('yaml');
+const yaml = require('./types-tooling.cjs').load('yaml');
 
 const rootDir = path.resolve(__dirname, '..', '..');
 const toolIdsOutputPath = path.join(rootDir, 'packages/types/src/generated/tool-ids.ts');

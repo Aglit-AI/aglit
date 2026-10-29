@@ -41,7 +41,7 @@ below the build reserve, without force-releasing another owner's lease. A busy w
 unknown native custody or incomplete reader adoption preserves the output and
 does not turn a completed build or upload into a retry.
 
-The collector preserves the newest complete usable package, exact current and
+The collector preserves the newest two complete usable packages, exact current and
 queued inputs, selected publication and installer inputs, paused work, registered
 readers, and actual delta or incremental bases. Artifact files are independent
 components, so retaining a delta ZIP does not itself retain an unrelated DMG or

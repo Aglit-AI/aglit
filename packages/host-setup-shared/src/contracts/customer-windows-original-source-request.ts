@@ -7,7 +7,7 @@ export const customerWindowsSourceLocalPath = (v: unknown): v is string => typeo
     !/[. ]$/.test(p) && !/^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(p));
 type Host = Readonly<{pid:number;createdAt:string}>;
 export type CustomerWindowsRuntimeReload = Readonly<{requestId:string;archivePath:string;archiveSha256:string;sourceCommit:string}>;
-export type CustomerWindowsRuntimeReloadResult = Readonly<{generationId:string;sourceCommit:string;supervisorPid:number}>;
+export type CustomerWindowsRuntimeReloadResult = Readonly<{generationId:string;sourceCommit:string;supervisorPid:number;incomingArchiveRetained:boolean}>;
 type Base = Readonly<{kind:'aglit-windows-original-source-request-v1';requestId:string;host:Host}>;
 export type CustomerWindowsOriginalSourceRequest = Base & (
   Readonly<{action:'start';sourceRoot:string;sourceCommit:string}> | Readonly<{action:'stop';leaseId:string}> |

@@ -116,6 +116,10 @@ async function main() {
       // Release builds run the same one-item collector before allocating output.
       // Failed/unknown retention never creates a substitute deletion path.
       if(releaseBuild){
+        if(platform==='ios'){
+          try { console.log(JSON.stringify({ iosUploadScratchMaintenance: require('../../../scripts/deploy/ios-upload-scratch.cjs').collectUploadScratch() })); }
+          catch (error) { console.error(`iOS upload scratch maintenance deferred; original custody preserved: ${error.message}`); }
+        }
         try { console.log(JSON.stringify(await retention.collect({ sourceRoot: root, platform, apply: true }))); }
         catch (error) { console.error(`Mobile package retention deferred; original artifacts and custody preserved: ${error.message}`); }
       }
@@ -182,6 +186,9 @@ async function main() {
       if (platform === 'ios') {
         try { console.log(JSON.stringify(retention.sealCopiedArchive({ operation: operation.evidence }))); }
         catch (error) { console.error(`Copied iOS archive custody deferred; original output preserved: ${error.message}`); }
+      } else if(process.platform==='darwin') {
+        try { console.log(JSON.stringify(require('./android-copied-bundle-custody.cjs').seal({operation:operation.evidence}))); }
+        catch { console.error('Original Android bundle custody deferred; completed output preserved.'); }
       }
       console.log(`Built mobile-app ${platform}: ${artifact}`);
       continue;

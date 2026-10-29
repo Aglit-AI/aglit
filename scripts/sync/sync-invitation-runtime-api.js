@@ -2,7 +2,7 @@
 // Private contracts are generated separately so this capability stays out of public proxy clients.
 const fs = require('node:fs');
 const path = require('node:path');
-const { default: openapiTS, astToString } = require('openapi-typescript');
+const { default: openapiTS, astToString } = require('./types-tooling.cjs').load('openapi-typescript');
 const root = path.resolve(__dirname, '../..');
 async function main() {
   const schema = new URL(
