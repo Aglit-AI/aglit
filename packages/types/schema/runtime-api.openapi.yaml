@@ -325,15 +325,6 @@ components:
         canStart: { type: boolean }
         canStop: { type: boolean }
         canRestart: { type: boolean }
-    CustomerHostVmControlOwner:
-      type: object
-      additionalProperties: false
-      required: [installationId, hostBinding, vmId, enrollmentRevision]
-      properties:
-        installationId: { type: string, format: uuid }
-        hostBinding: { type: string, pattern: '^customer-(mac|windows):[a-f0-9]{64}$' }
-        vmId: { type: string, pattern: '^aglit-[a-f0-9-]{36}$' }
-        enrollmentRevision: { type: string, format: uuid }
         disk:
           type: object
           additionalProperties: false
@@ -343,6 +334,15 @@ components:
             canResize: { type: boolean }
             resizeUnavailableReason: { const: native-adapter-required }
             pendingDiskGB: { type: integer, minimum: 64, maximum: 1024 }
+    CustomerHostVmControlOwner:
+      type: object
+      additionalProperties: false
+      required: [installationId, hostBinding, vmId, enrollmentRevision]
+      properties:
+        installationId: { type: string, format: uuid }
+        hostBinding: { type: string, pattern: '^customer-(mac|windows):[a-f0-9]{64}$' }
+        vmId: { type: string, pattern: '^aglit-[a-f0-9-]{36}$' }
+        enrollmentRevision: { type: string, format: uuid }
     CustomerHostVmControlRequest:
       oneOf:
         - type: object
