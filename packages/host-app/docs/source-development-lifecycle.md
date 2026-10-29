@@ -27,6 +27,17 @@ whole-app installation, dependency copy or VM recreation belongs in this loop.
 A source snapshot or build receipt alone does not prove that the guest selected
 that generation. Check its actual readiness acknowledgement and changed action.
 
+## Shared cold preparation
+
+The canonical shared entry prepares `@aglit-ai/host-setup-shared` with its
+existing `build:native` target before starting local Public API. This produces
+the native account and setup contracts that Public API imports; compiling only
+Desktop or types leaves that cold-start dependency missing. The shared
+prerequisite cache binds package inputs, compiler rules, dependency outputs and
+required output identities. It rejects changes during generation/compilation.
+Ordinary Desktop edits reuse unchanged prerequisites rather than rebuilding the
+shared graph or requiring manual package commands.
+
 ## Stop, reconnect and migrate
 
 A source session owns its transport and source-runtime handles. Close and join
@@ -43,6 +54,20 @@ prevents successful controller exit. The Host preserves the active/retired
 bundle and original profile rather than publishing over a live executable.
 No force-kill is part of this recovery contract.
 
+The development supervisor sends normal SIGTERM to each retained generation's
+Electron root first, allowing main to join its own capture, renderer and native
+children. It retains the final 45-second process-closure confirmation. The
+`aglit-development-root-signal-v1` record reports only the retained PID, fixed
+`sent`/`failed` outcome and a closed native error-code projection. It is evidence
+of signal delivery, not proof of child closure.
+
+Failed service or worker-lease closure retains its custody and generation pin.
+A retry joins the current close attempt and repeats only unfinished steps;
+successful worker disposal is not repeated. Both synchronous descriptors and
+asynchronous native Windows custody must finish before release is complete.
+These fixes require a newly compiled and started guest supervisor; replacing
+only a backend generation cannot repair an already-created old lease closure.
+
 A registered launchd job can be inactive (`spawn scheduled`, `waiting`,
 `not running` or `exited`) without a PID. That differs from an absent job. Mac
 source reconciliation admits the exact private production plist and original
@@ -56,6 +81,12 @@ does not rerun native guest tool bootstrap or recopy accounts. Initial native
 setup can reboot the guest; its post-bootstrap continuation rejoins genuine
 source readiness instead of registering the packaged production job beside Dev.
 Public setup retains the normal packaged-app resume path.
+
+The original VM's first address acquisition receives one fixed 180-second
+startup deadline. Retries share that deadline instead of extending it. After
+that VM has positively acquired its first address, normal address retries use
+the existing 30-second budget. This distinguishes cold guest boot from a
+connected VM's ordinary transport retry without changing enrollment.
 
 For a source Host controller reload, quiesce its source receiver and release only
 that Host's viewer. Retain setup, provider, session and foreign-viewer guards;
@@ -98,6 +129,24 @@ with the same sealed entry. Unknown metadata is not a migration candidate.
 Preserve the original bundle and exact canonical launcher until the replacement
 actually reaches readiness. Failure restores only that known inactive owner;
 uncertain rollback preserves artifacts and reports the blocker.
+
+### Inspecting idle state after complete runtime closure
+
+With SQLite 3.54, opening the original WAL database read-only can fail with
+`CANTOPEN` when its WAL/SHM sidecars are absent. Do not mark the original database
+immutable, create sidecars, change database flags or bypass idle-state checks.
+The closed-runtime reader is available only after all original app processes
+have closed, the production LaunchAgent is unregistered, and the Dev job is
+absent or exactly admitted and inactive with `KeepAlive=false`. The caller
+rechecks that closure and original owner after inspection.
+
+Only in that closed state, it copies at most 256 MiB from the original private
+single-link database through a held no-follow descriptor into an exclusive
+0600 file in an owned 0700 temporary directory. Source identity and sidecar
+absence are checked before and after copying and querying. SQLite opens only
+that private copy with `mode=ro&immutable=1`; the original database is untouched.
+All copy handles and the temporary directory are joined and retired. Live or
+uncertain runtime state retains the ordinary read-only path and its guards.
 
 ## Diagnosis and legacy orphan recovery
 
@@ -196,10 +245,27 @@ Host 5.0.101 (115) passed native packaging and deep strict signature verificatio
 with the sandbox audio-input entitlement enabled. Its audio-only media request
 handler revalidates the original SDK frame and connection before and after the
 normal microphone permission request. This corrects two identified blockers;
-it does not prove microphone capture or BlackHole PCM. The build was staged on
-Mike while normal shutdown recovery was still being verified.
+it does not prove microphone capture or BlackHole PCM. The build was later
+installed on Mike and its actual native UI displayed the original guest stream;
+normal shutdown recovery was still being verified.
 
 Native thumbnail cards now consume bounded passive frames from the existing
 decoded desktop stream, partitioned by the original native connection lifecycle.
 They do not open another capture or peer. Actual image display and invalidation
 still require qualification on the running source Host.
+
+### October 29 lifecycle follow-up checkpoint
+
+Host 115 is installed on Mike and its actual UI displayed the original guest
+stream. Visible forward and reverse renderer HMR previously passed in one
+unchanged guest boot. The closed-runtime private-snapshot reader also passed on
+Mike after all original app processes had closed, with the original database
+unchanged and no new WAL sidecar. These observations do not qualify the complete
+updated cold-close/cold-start journey.
+
+One legacy old Host controller required a forced quit only after normal guest
+OS shutdown and confirmed app-process closure. That recovery is not acceptance
+of the new normal shutdown path and is not part of the supported lifecycle.
+Full new normal cold-close/reopen, end-to-end output and microphone audio, and
+actual native thumbnail display/invalidation remain pending. Other-device and
+TestFlight qualification remain downstream of Mike's local-development gates.
