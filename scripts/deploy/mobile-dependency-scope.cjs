@@ -3,12 +3,21 @@
 // transition; this module never deletes a graph or rewrites pnpm metadata.
 const fs=require('node:fs'),path=require('node:path'),os=require('node:os');
 const {spawnSync}=require('node:child_process');
+const {createRequire}=require('node:module');
+const {randomUUID}=require('node:crypto');
 const {nativePackageManager}=require('./native-package-manager.cjs');
 const receipt=require('./package-receipt-files.cjs');
 const {need,hash}=receipt;
-const PROTOCOL='aglit-mobile-frozen-importers-v1';
+const PROTOCOL='aglit-mobile-declared-root-importers-v2';
 const IMPORTERS=Object.freeze(['packages/crypto','packages/mobile-app','packages/public-api-client','packages/types']);
 const NAMES=Object.freeze(['@aglit-ai/crypto','@aglit-ai/mobile-app','@aglit-ai/public-api-client','@aglit-ai/types']);
+const DECLARED_IMPORTERS=Object.freeze(['.',...IMPORTERS]);
+// Native pnpm 12.6 always installs the workspace root. This release protocol
+// explicitly admits its existing 95/7/11 dependency pins; it is not a minimal graph.
+const ROOT_DEPENDENCIES_SHA256='07841f34871c16738e15879a1fbeef9441e952f21eaa9f0ed021ee4270cf0817';
+const DEPENDENCY_SECTIONS=Object.freeze(['dependencies','devDependencies','optionalDependencies']);
+const dependencyDeclaration=m=>Object.fromEntries(DEPENDENCY_SECTIONS.map(section=>[section,Object.fromEntries(Object.entries(m[section]||{}).sort(([a],[b])=>a<b?-1:a>b?1:0))]));
+
 const fingerprint=s=>['dev','ino','mode','uid','gid','nlink','size','birthtimeNs','mtimeNs','ctimeNs'].map(k=>String(s[k]));
 function held(file,maximum=32*1024**2){
  receipt.canonical(file);const fd=fs.openSync(file,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW);
@@ -44,10 +53,12 @@ function plan(root){
   if(relative==='packages/types')need(m.devDependencies?.yaml==='2.9.1'&&m.devDependencies?.['openapi-typescript']==='^7.6.1','Types-owned schema generation tools required');
  }
  for(const relative of ['package.json','pnpm-lock.yaml','pnpm-workspace.yaml','.npmrc','packages/mobile-app/scripts/package-commands.cjs','scripts/deploy/package-build-dependencies.cjs','scripts/deploy/mobile-dependency-scope.cjs','scripts/deploy/mobile-dependency-transition.py','scripts/deploy/package-dependency-heavy-lease.py','scripts/deploy/package-output-native-custody.py','scripts/deploy/with-heavy-deploy-lease.js','scripts/sync/types-tooling.cjs'])inputs.push(held(path.join(root,relative)));
- need(JSON.parse(inputs.find(r=>r.path===path.join(root,'package.json')).bytes).packageManager==='pnpm@12.6.0','Original pinned package manager required');
+ const rootManifest=JSON.parse(inputs.find(r=>r.path===path.join(root,'package.json')).bytes);
+ need(rootManifest.packageManager==='pnpm@12.6.0'&&rootManifest.name==='@aglit-ai/desktop-app'&&hash(Buffer.from(JSON.stringify(dependencyDeclaration(rootManifest))))===ROOT_DEPENDENCIES_SHA256,'Reviewed existing root dependency declaration required');
+ for(const relative of ['packages/root-workspace','packages/sdk','packages/shared-ui'])inputs.push(held(path.join(root,relative,'package.json')));
  for(const relative of ['.pnpmfile.cjs','.pnpmfile.js','.pnpmfile.mjs',...IMPORTERS.map(p=>p+'/.npmrc')])need(!fs.existsSync(path.join(root,relative)),'New importer hooks/config require an explicit scope review');
  const args=['install',...IMPORTERS.flatMap(p=>['--workspace-packages',p]),'--filter','@aglit-ai/mobile-app...','--node-linker=isolated','--frozen-lockfile','--ignore-scripts',...(process.platform==='darwin'?['--package-import-method=clone']:[])];
- return {protocol:PROTOCOL,importers:IMPORTERS,linker:'isolated',args,inputs,inputsSha256:hash(Buffer.from(JSON.stringify({protocol:PROTOCOL,args,inputs:inputs.map(r=>[path.relative(root,r.path),r.sha256])})))};
+ return {protocol:PROTOCOL,importers:DECLARED_IMPORTERS,linker:'isolated',args,inputs,inputsSha256:hash(Buffer.from(JSON.stringify({protocol:PROTOCOL,args,inputs:inputs.map(r=>[path.relative(root,r.path),r.sha256])})))};
 }
 function metadata(root){
  const modules=path.join(root,'node_modules');if(!fs.existsSync(modules))return null;
@@ -103,7 +114,36 @@ function metadata(root){
   bind(modules,allowed,true);
   for(const [scope,expected]of scopes)if(fs.existsSync(path.join(modules,scope))){const dir=path.join(modules,scope);receipt.directory(dir);bind(dir,expected);}
  }
- return {rows,manifests,membership,linker:m.nodeLinker,store:m.storeDir,sha256:hash(Buffer.from(JSON.stringify(rows.map(r=>[r.path,r.sha256])))),importers:Object.keys(lock.importers||{})};
+ return {rows,manifests,membership,lock,projects:Object.keys(state.projects),linker:m.nodeLinker,store:m.storeDir,sha256:hash(Buffer.from(JSON.stringify(rows.map(r=>[r.path,r.sha256])))),importers:Object.keys(lock.importers||{})};
+}
+function declaredGraph(root,selected,observed){
+ need(observed?.linker==='isolated'&&JSON.stringify(observed.importers.slice().sort())===JSON.stringify(DECLARED_IMPORTERS.slice().sort())&&JSON.stringify(observed.projects.slice().sort())===JSON.stringify(DECLARED_IMPORTERS.map(p=>path.resolve(root,p)).sort()),'Only the declared root and four mobile importers are admitted');
+ const yaml=require('../sync/types-tooling.cjs').load('yaml'),documents=yaml.parseAllDocuments(selected.inputs.find(r=>r.path===path.join(root,'pnpm-lock.yaml')).bytes.toString('utf8'),{uniqueKeys:true});
+ need(documents.length>=1&&documents.length<=2&&documents.every(d=>!d.errors.length),'Original complete frozen lockfile required');
+ const wanted=documents.at(-1).toJS({maxAliasCount:0});need(wanted.lockfileVersion==='9.0'&&wanted.importers,'Original frozen workspace importers required');
+ for(const relative of DECLARED_IMPORTERS){
+  const manifest=JSON.parse(selected.inputs.find(r=>r.path===path.join(root,relative,'package.json')).bytes),installed=observed.lock.importers[relative],frozen=wanted.importers[relative];
+  need(installed&&frozen,'Original frozen importer unavailable');
+  for(const section of DEPENDENCY_SECTIONS){
+   const authored=manifest[section]||{},actual=installed[section]||{},locked=frozen[section]||{};
+   need(JSON.stringify(Object.keys(actual).sort())===JSON.stringify(Object.keys(authored).sort())&&Object.entries(authored).every(([name,pin])=>actual[name]?.specifier===pin&&locked[name]?.specifier===pin),'Declared importer dependency specifiers differ from source/frozen lock');
+   need(Object.entries(actual).every(([name,value])=>typeof value.version==='string'&&value.version===locked[name]?.version),'Declared resolved dependency version differs from frozen lock');
+  }
+ }
+}
+function packageHealth(root,observed){
+ for(const [relative,names,bins]of [
+  ['packages/mobile-app',['expo','react-native','@babel/core','esbuild','typescript','adm-zip'],['expo','react-native','esbuild','tsc']],
+  ['packages/types',['yaml','openapi-typescript','typescript'],['openapi-typescript','tsc']],
+ ]){
+  const owner=createRequire(path.join(root,relative,'package.json'));
+  for(const name of names){
+   const file=fs.realpathSync(owner.resolve(name+'/package.json'));need(file.startsWith(root+path.sep),'Original importer tool escaped its source graph');
+   const actual=JSON.parse(held(file).bytes),locked=DEPENDENCY_SECTIONS.map(k=>observed.lock.importers[relative][k]?.[name]).find(Boolean);
+   need(locked&&typeof locked.version==='string'&&actual.name===name&&actual.version===locked.version.split('(')[0],'Declared importer tool version differs from installed frozen importer');
+  }
+  for(const name of bins){const file=fs.realpathSync(path.join(root,relative,'node_modules/.bin',name));need(file.startsWith(root+path.sep),'Original importer binary escaped its graph');held(file);fs.accessSync(file,fs.constants.X_OK);}
+ }
 }
 function unchanged(rows){for(const row of rows){const fresh=held(row.path);need(fresh.sha256===row.sha256&&JSON.stringify(fresh.native)===JSON.stringify(row.native),'Original dependency admission changed');}}
 function packageManagerScope(root,pm,before){
@@ -125,6 +165,16 @@ function originalOwner(root,selected,before){
  }
  const proof=JSON.parse(r.stdout);need(proof.kind==='aglit-mobile-dependency-transition-admission-v1'&&proof.sourceRoot===root,'Original mobile transition proof differs');return proof;
 }
+function rerunAdmission(root,selected,before,directory,manager){
+ declaredGraph(root,selected,before);packageHealth(root,before);
+ const backup=path.join(directory,'original-hoisted');receipt.directory(backup,true);
+ need(JSON.stringify(fs.readdirSync(backup).sort())===JSON.stringify(['0.metadata','1.metadata','2.metadata']),'Exact original hoisted controls required for a new rerun');
+ const rows=['0.metadata','1.metadata','2.metadata'].map(name=>held(path.join(backup,name))),yaml=require('../sync/types-tooling.cjs').load('yaml');
+ const parse=row=>{const docs=yaml.parseAllDocuments(row.bytes.toString('utf8'),{uniqueKeys:true});need(docs.length===1&&!docs[0].errors.length,'Original whole hoisted control required');return docs[0].toJS({maxAliasCount:0});};
+ const modules=parse(rows[0]),lock=parse(rows[1]),state=JSON.parse(rows[2].bytes);
+ need(modules.nodeLinker==='hoisted'&&modules.packageManager==='pnpm@12.6.0'&&modules.layoutVersion===5&&modules.storeDir===manager.store&&lock.lockfileVersion==='9.0'&&state.projects&&Object.hasOwn(state.projects,root),'Original owned hoisted predecessor controls differ');
+ unchanged(rows);return rows;
+}
 function install(root){
  need(process.platform==='darwin','Mobile graph transition requires the original Darwin native owner');
  const selected=plan(root),before=metadata(root),owner=originalOwner(root,selected,before),pm=nativePackageManager('pnpm'),manager=packageManagerScope(root,pm,before);
@@ -132,22 +182,35 @@ function install(root){
  fs.mkdirSync(parent,{recursive:true,mode:0o700});receipt.directory(parent,true);
  const directory=path.join(parent,hash(Buffer.from(root+'\0'+owner.abi)));fs.mkdirSync(directory,{mode:0o700,recursive:true});receipt.directory(directory,true);
  const current=path.join(directory,'current.json'),prior=receipt.read(current);
- if(prior){const value=JSON.parse(prior.bytes);need(Object.keys(value).sort().join(',')==='abi,completedAt,configSha256,inputsSha256,kind,metadataSha256,originalAdmission,sourceCommit,sourceRoot,store,version'&&value.kind===PROTOCOL&&value.version===1&&value.sourceRoot===root&&value.abi===owner.abi&&/^[a-f0-9]{40}$/.test(value.sourceCommit)&&['inputsSha256','metadataSha256','configSha256'].every(k=>/^[a-f0-9]{64}$/.test(value[k]))&&Number.isFinite(Date.parse(value.completedAt))&&value.originalAdmission?.nativeReadersClosed===true&&value.originalAdmission?.sourceRetirementAuthorized===false&&value.originalAdmission?.sourceRoot===root&&value.originalAdmission?.abi===owner.abi&&before?.linker==='isolated'&&value.store===before.store&&value.metadataSha256===before.sha256,'Existing mobile install protocol changed; preserve original graph');}
- if(before?.linker==='isolated')need(prior,'Unqualified isolated graph requires its original install protocol');
+ if(prior){const value=JSON.parse(prior.bytes);need(Object.keys(value).sort().join(',')==='abi,completedAt,configSha256,inputsSha256,kind,metadataSha256,originalAdmission,sourceCommit,sourceRoot,store,version'&&(value.kind===PROTOCOL&&value.version===2||value.kind==='aglit-mobile-frozen-importers-v1'&&value.version===1)&&value.sourceRoot===root&&value.abi===owner.abi&&/^[a-f0-9]{40}$/.test(value.sourceCommit)&&['inputsSha256','metadataSha256','configSha256'].every(k=>/^[a-f0-9]{64}$/.test(value[k]))&&Number.isFinite(Date.parse(value.completedAt))&&value.originalAdmission?.nativeReadersClosed===true&&value.originalAdmission?.sourceRetirementAuthorized===false&&value.originalAdmission?.sourceRoot===root&&value.originalAdmission?.abi===owner.abi&&before?.linker==='isolated'&&value.store===before.store&&value.metadataSha256===before.sha256,'Existing mobile install protocol changed; preserve original graph');}
+ const originalControls=before?.linker==='isolated'&&!prior?rerunAdmission(root,selected,before,directory,manager):[];
  // Save the original whole pnpm manifests before the one admitted layout
  // transition. These are controls only, never another dependency/source tree.
  if(before?.linker==='hoisted'){
   const backup=path.join(directory,'original-hoisted');fs.mkdirSync(backup,{mode:0o700,recursive:true});receipt.directory(backup,true);
   for(const [i,row]of before.rows.entries()){const file=path.join(backup,String(i)+'.metadata'),old=fs.existsSync(file)?held(file):null;if(old)need(old.sha256===row.sha256,'Previous mobile transition remains unresolved');else receipt.exclusive(file,row.bytes);}
  }
- unchanged(selected.inputs);if(before){unchanged([...before.rows,...before.manifests]);for(const row of before.membership){need(JSON.stringify(fs.readdirSync(row.path).sort())===JSON.stringify(row.names),'Original dependency entry membership changed');for(const entry of row.entries){const file=path.join(row.path,entry.name);need(JSON.stringify(fingerprint(fs.lstatSync(file,{bigint:true})))===JSON.stringify(entry.native)&&(entry.link===null||fs.readlinkSync(file)===entry.link),'Original dependency member occurrence changed');}}}receipt.unchanged(current,prior);
+ unchanged([...selected.inputs,...originalControls]);if(before){unchanged([...before.rows,...before.manifests]);for(const row of before.membership){need(JSON.stringify(fs.readdirSync(row.path).sort())===JSON.stringify(row.names),'Original dependency entry membership changed');for(const entry of row.entries){const file=path.join(row.path,entry.name);need(JSON.stringify(fingerprint(fs.lstatSync(file,{bigint:true})))===JSON.stringify(entry.native)&&(entry.link===null||fs.readlinkSync(file)===entry.link),'Original dependency member occurrence changed');}}}receipt.unchanged(current,prior);
+ // An unprotocolled isolated graph is only admitted for a NEW real command.
+ // Keep its whole controls and admission; this never completes the earlier failure.
+ let attempt;
+ if(originalControls.length){
+  attempt=path.join(directory,'rerun-'+randomUUID());fs.mkdirSync(attempt,{mode:0o700});receipt.directory(attempt,true);
+  for(const [i,row]of before.rows.entries())receipt.exclusive(path.join(attempt,String(i)+'.metadata'),row.bytes);
+  receipt.exclusive(path.join(attempt,'rerun-required.json'),JSON.stringify({kind:'aglit-mobile-declared-root-rerun-required-v2',version:2,sourceRoot:root,abi:owner.abi,sourceCommit:owner.sourceCommit,inputsSha256:selected.inputsSha256,beforeMetadataSha256:before.sha256,originalControls:originalControls.map(({bytes,...row})=>row),originalAdmission:owner,previousInstallationCompleted:false,requiresNewPackageManagerSuccess:true})+'\n');
+ }
  // The existing heavy/lane owner remains held throughout this exact supported
  // package-manager command. No force, cleanup fallback or metadata edits.
  const r=spawnSync(pm.executable,[...pm.args,...selected.args],{cwd:path.join(root,'packages/mobile-app'),env:process.env,stdio:'inherit',shell:false});
  if(r.error||r.signal||r.status!==0)throw Object.assign(Error('Scoped mobile frozen install failed; original command/metadata retained'),{exitCode:r.status===75?75:1});
- unchanged(selected.inputs);const after=metadata(root);
- need(after?.linker==='isolated'&&after.store===manager.store&&after.importers.length>0&&after.importers.every(p=>IMPORTERS.includes(p)),'Mobile install materialized an unreviewed importer/store; preserve it for diagnosis');
- const value={kind:PROTOCOL,version:1,sourceRoot:root,abi:owner.abi,sourceCommit:owner.sourceCommit,inputsSha256:selected.inputsSha256,metadataSha256:after.sha256,store:after.store,configSha256:manager.configSha256,originalAdmission:owner,completedAt:new Date().toISOString()};
+ unchanged([...selected.inputs,...originalControls]);const after=metadata(root);
+ need(after?.store===manager.store,'Mobile install changed the original store; preserve it for diagnosis');declaredGraph(root,selected,after);packageHealth(root,after);
+ need(JSON.stringify(packageManagerScope(root,pm,after))===JSON.stringify(manager),'Original package-manager configuration changed');
+ const finalOwner=originalOwner(root,selected,after);
+ for(const key of ['sourceRoot','sourceCommit','abi','target','mobileOwner','heavyOwner'])need(JSON.stringify(finalOwner[key])===JSON.stringify(owner[key]),'Original mobile install owner changed');
+ unchanged([...selected.inputs,...after.rows,...after.manifests,...originalControls]);
+ if(attempt)receipt.exclusive(path.join(attempt,'new-command-complete.json'),JSON.stringify({kind:'aglit-mobile-declared-root-new-command-complete-v2',sourceCommit:owner.sourceCommit,metadataSha256:after.sha256,originalAdmission:finalOwner,packageManagerReturnedZero:true,previousInstallationCompleted:false})+'\n');
+ const value={kind:PROTOCOL,version:2,sourceRoot:root,abi:owner.abi,sourceCommit:owner.sourceCommit,inputsSha256:selected.inputsSha256,metadataSha256:after.sha256,store:after.store,configSha256:manager.configSha256,originalAdmission:owner,completedAt:new Date().toISOString()};
  receipt.replace(current,JSON.stringify(value)+'\n',prior);return {status:0};
 }
 module.exports={PROTOCOL,IMPORTERS,plan,install};
