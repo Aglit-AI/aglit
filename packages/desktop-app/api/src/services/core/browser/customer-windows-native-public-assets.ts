@@ -171,16 +171,16 @@ if($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparseP
 // The child cannot receive its input until it belongs to this finite Job.
 // Closing this runner on cancellation closes the Job and only its new subtree.
 // Additive diagnostic-only v4 receipt fields; never used to admit native work.
-const nativeAssetsRunnerFailureCategories = ['runner-input','worker-bytes','job-create','node-start','job-assign','worker-input','worker-wait','worker-deadline','worker-output'] as const;
+const nativeAssetsRunnerFailureCategories = ['runner-input','worker-bytes','job-create','node-start','job-assign','worker-input','worker-wait','worker-deadline','worker-output','worker-exit'] as const;
 type NativeAssetsFailureCategory = typeof nativeAssetsRunnerFailureCategories[number] | 'outer-deadline' | 'outer-helper' | 'outer-output' | 'cancelled' | 'asset-guard' | 'validation';
-type NativeAssetsFailure = Readonly<{ version:1; phase:'pre-worker'|'worker-runner'|'post-worker'; category:NativeAssetsFailureCategory; elapsedMs:number; runnerElapsedMs?:number }>;
+type NativeAssetsFailure = Readonly<{ version:1; phase:'pre-worker'|'worker-runner'|'post-worker'; category:NativeAssetsFailureCategory; elapsedMs:number; runnerElapsedMs?:number; workerExitCode?:number }>;
 class NativeAssetsRunnerError extends Error {
-  constructor(readonly category:NativeAssetsFailureCategory,readonly elapsedMs?:number){super('Native public asset runner unavailable');}
+  constructor(readonly category:NativeAssetsFailureCategory,readonly elapsedMs?:number,readonly workerExitCode?:number){super('Native public asset runner unavailable');}
 }
 
 const runWorker = String.raw`
 $ErrorActionPreference='Stop';$ProgressPreference='SilentlyContinue'
-$clock=[Diagnostics.Stopwatch]::StartNew();$failure='runner-input'
+$clock=[Diagnostics.Stopwatch]::StartNew();$failure='runner-input';$workerExitCode=$null
 try {
 $r=[Console]::In.ReadToEnd()|ConvertFrom-Json
 Add-Type -TypeDefinition @'
@@ -217,9 +217,13 @@ try{
  $process.StandardInput.Write($r.input);$process.StandardInput.Close()
  $failure='worker-wait'
  if(!$process.WaitForExit(35000)){$failure='worker-deadline';throw 'Native asset worker deadline'}
+ $workerExitCode=[int]$process.ExitCode
  $failure='worker-output'
  $text=$output.GetAwaiter().GetResult();[void]$errors.GetAwaiter().GetResult()
- if($text.Length -gt 4096){throw 'Closed native worker output required'}
+ try {
+  if([string]::IsNullOrWhiteSpace($text) -or $text.Length -gt 4096){throw 'Closed native worker output required'}
+  $null=ConvertFrom-Json -InputObject $text -ErrorAction Stop
+ } catch {if($workerExitCode -ne 0){$failure='worker-exit'};throw}
 }finally{
  [void][NativeAssetsJob]::CloseHandle($job)
  if($started -and !$process.HasExited){try{$process.Kill();$process.WaitForExit(5000)|Out-Null}catch{}}
@@ -227,7 +231,9 @@ try{
 }
 [Console]::Write($text)
 } catch {
- [Console]::Write((@{state='runner-failed';category=$failure;elapsedMs=[Math]::Min(40000,[Math]::Max(0,$clock.ElapsedMilliseconds))}|ConvertTo-Json -Compress))
+ $diagnostic=@{state='runner-failed';category=$failure;elapsedMs=[Math]::Min(40000,[Math]::Max(0,$clock.ElapsedMilliseconds))}
+ if($null -ne $workerExitCode){$diagnostic.workerExitCode=[int]$workerExitCode}
+ [Console]::Write(($diagnostic|ConvertTo-Json -Compress))
 }
 `;
 
@@ -302,7 +308,7 @@ async function ensureOriginalScope(scope:{agentId:string;sessionId:string;signal
     const operationId=path.win32.basename(directory),receiptPath=path.win32.join(directory,'receipt.json');
     const startedAt=performance.now();
     let failurePhase:NativeAssetsFailure['phase']='pre-worker';
-    const failureFacts=(category:NativeAssetsFailureCategory,runnerElapsedMs?:number):NativeAssetsFailure=>Object.freeze({version:1,phase:failurePhase,category,elapsedMs:Math.max(0,Math.min(20*60*1000,Math.round(performance.now()-startedAt))),...(runnerElapsedMs!==undefined?{runnerElapsedMs}:{})});
+    const failureFacts=(category:NativeAssetsFailureCategory,runnerElapsedMs?:number,workerExitCode?:number):NativeAssetsFailure=>Object.freeze({version:1,phase:failurePhase,category,elapsedMs:Math.max(0,Math.min(20*60*1000,Math.round(performance.now()-startedAt))),...(runnerElapsedMs!==undefined?{runnerElapsedMs}:{}),...(workerExitCode!==undefined?{workerExitCode}:{})});
     let nativeApp:NativeAppConnection|undefined;
     let nativeConnectionVerified=false;
     let configurationSha256:string|undefined;
@@ -381,10 +387,11 @@ async function ensureOriginalScope(scope:{agentId:string;sessionId:string;signal
     let output:any;
     try{output=JSON.parse(runnerText);}catch{throw new NativeAssetsRunnerError('worker-output');}
     if(output?.state==='runner-failed'){
-      if(Object.keys(output).sort().join(',')!=='category,elapsedMs,state'||
-        !nativeAssetsRunnerFailureCategories.includes(output.category)||!Number.isSafeInteger(output.elapsedMs)||output.elapsedMs<0||output.elapsedMs>40000)
+      if(!['category,elapsedMs,state','category,elapsedMs,state,workerExitCode'].includes(Object.keys(output).sort().join(','))||
+        !nativeAssetsRunnerFailureCategories.includes(output.category)||!Number.isSafeInteger(output.elapsedMs)||output.elapsedMs<0||output.elapsedMs>40000||
+        (Object.hasOwn(output,'workerExitCode')&&(!Number.isSafeInteger(output.workerExitCode)||output.workerExitCode<-2147483648||output.workerExitCode>2147483647)))
         throw new NativeAssetsRunnerError('worker-output');
-      throw new NativeAssetsRunnerError(output.category,output.elapsedMs);
+      throw new NativeAssetsRunnerError(output.category,output.elapsedMs,output.workerExitCode);
     }
     failurePhase='post-worker';
     await assertScope();if(JSON.stringify(before)!==JSON.stringify(await vendor()))throw Error('Native Store registration changed');
@@ -409,7 +416,7 @@ async function ensureOriginalScope(scope:{agentId:string;sessionId:string;signal
       // Rejected ownership must not authorize even a diagnostic write. Preserve
       // partial public software work for the reviewed idempotent next attempt.
       let receipt:CustomerWindowsNativeAssetsReceipt|undefined;
-      try{await assertScope();receipt=record('failed',{failure:failureFacts(error instanceof NativeAssetsRunnerError?error.category:'validation',error instanceof NativeAssetsRunnerError?error.elapsedMs:undefined)});}catch{/* No private/raw failure data is emitted. */}
+      try{await assertScope();receipt=record('failed',{failure:failureFacts(error instanceof NativeAssetsRunnerError?error.category:'validation',error instanceof NativeAssetsRunnerError?error.elapsedMs:undefined,error instanceof NativeAssetsRunnerError?error.workerExitCode:undefined)});}catch{/* No private/raw failure data is emitted. */}
       throw new CustomerWindowsNativeAssetMigrationError('worker-failed',receipt);
     }
   });
