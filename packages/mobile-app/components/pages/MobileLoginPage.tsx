@@ -1,6 +1,8 @@
 import { Platform, Text, View } from 'react-native';
 import productCopy from '../../../types/src/product-copy.json';
 import subscriptionCopy from '../../../host-setup-shared/src/ui/subscription-copy.json';
+import productIntro from '../../../host-setup-shared/src/ui/product-intro-copy.json';
+import releasePolicy from '../../../host-setup-shared/src/billing/release-policy.json';
 
 import { useTypedTranslation } from '../../i18n';
 import { useMobileLoginPageStore } from '../../stores/mobile-login-page-store';
@@ -398,8 +400,8 @@ export function MobileLoginPage({ onViewPlans }: { onViewPlans?: () => void }) {
         titleThirdAccent=""
         titleThirdRest=""
         subtitle={subscriptionCopy.remoteLoginDescription}
-        requirementNote={subscriptionCopy.remoteLoginRequirement}
-        onViewPlans={onViewPlans}
+        requirementNote={releasePolicy.paidAccessEnabled ? subscriptionCopy.remoteLoginRequirement : productIntro.freeReleaseNotice}
+        onViewPlans={releasePolicy.paidAccessEnabled ? onViewPlans : undefined}
         termsLabel={t('settings.terms')}
         privacyLabel={t('settings.privacy')}
         googleLabel={t('common.auth.signInWithGoogle')}
