@@ -1552,7 +1552,7 @@ def customer_development_capture_grants(owner_file, owner_bytes):
         raise RuntimeError('Canonical development renderer required')
     run(['/usr/bin/codesign', '--verify', '--deep', '-R',
          '=anchor apple generic and certificate leaf[subject.OU] = "8DVJD3J343" and certificate leaf[field.1.2.840.113635.100.6.1.13] exists', str(renderer)])
-    _, renderer_requirement = signing_details(renderer, 'com.github.Electron.helper.Renderer', '8DVJD3J343')
+    _, renderer_requirement = signing_details(renderer, 'com.github.Electron.helper', '8DVJD3J343')
     executable = renderer / 'Contents/MacOS/Electron Helper (Renderer)'
     info = executable.lstat()
     if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_nlink != 1
