@@ -17,8 +17,15 @@ catalog, then prints file hashes and per-group digests. The agent compares those
 digests with its durable store receipts and reconciles actual store state before
 writing. Thus an unchanged group is skipped, and an interrupted upload is read
 back instead of blindly repeated. The same tablet images intentionally serve both
-Google tablet groups. Windows intentionally reuses the human-approved edited
-Mac/shared UI artwork. These are marketing assets, not native feature acceptance.
+Google tablet groups. The retained Windows gallery reused edited Mac/shared UI
+artwork. Microsoft's October 29, 2026 report for package 5.0.100 rejected the
+English (US) screenshots under 10.1.1.3, Inaccurate Representation: non-Windows
+UI/devices were shown without explaining cross-platform functionality. That
+gallery is pending correction; prior artwork approval does not establish Store
+acceptance. Prepare actual Windows product captures, or an accurately explained
+supported cross-platform scene, before replacing this target. See the
+[report and asset audit](../../skills/aglit-microsoft-store-submission/references/screenshot-representation.md).
+These marketing assets do not establish native feature acceptance.
 
 Distinct hashes do not prove distinct feature coverage. The agent visually audits
 each complete gallery and reads back its actual placements. The multiple-chat
