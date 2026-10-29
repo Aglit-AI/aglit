@@ -45,14 +45,33 @@ def main():
     mobile = [r for r in rows if len(r['argv']) == 4 and r['argv'][1] in
               ('scripts/package-commands.cjs', str(root / 'packages/mobile-app/scripts/package-commands.cjs'))
               and r['argv'][2] == 'build' and r['argv'][3] in ('--ios', '--android')]
-    need(len(mobile) == 1, 'Original native mobile build caller required')
+    need(1 <= len(mobile) <= 2, 'Original native mobile build caller required')
     heavy_pid = int(os.environ.get('AGLIT_HEAVY_DEPLOY_LEASE_OWNER_PID', '0'))
     heavy = [r for r in rows if r['native']['pid'] == heavy_pid and len(r['argv']) > 2
              and Path(r['argv'][1]).name == 'with-heavy-deploy-lease.js']
     need(len(heavy) == 1, 'Original heavy owner occurrence required')
+    need(rows.index(mobile[0]) < rows.index(heavy[0]), 'Original inner mobile caller must be under its heavy owner')
+    if len(mobile) == 2:
+        need(rows.index(mobile[1]) > rows.index(heavy[0]) and mobile[0]['argv'][2:] == mobile[1]['argv'][2:]
+             and mobile[0]['argv'][1] == str(root / 'packages/mobile-app/scripts/package-commands.cjs'),
+             'Only the original matching waiting mobile outer caller is admitted')
+    for caller in mobile:
+        cwd = core['capture'](['/usr/sbin/lsof', '-a', '-p', str(caller['native']['pid']), '-d', 'cwd', '-Fpfn'], 10, 4096)
+        need(cwd.returncode == 0 and not cwd.stderr and cwd.stdout.decode().splitlines() ==
+             ['p' + str(caller['native']['pid']), 'fcwd', 'n' + str(root / 'packages/mobile-app')],
+             'Original mobile caller native working directory changed')
     home = Path(pwd.getpwuid(os.getuid()).pw_dir)
-    lease_raw, lease = core['held_record'](home / '.aglit-ai/deploy/aglit-ai/.deploy-locks/build.lease/owner.json', 65536)
-    need(lease['pid'] == heavy_pid and lease['family'] == 'build', 'Original mobile lease changed')
+    lease_root = Path(os.environ.get('AGLIT_HEAVY_DEPLOY_LOCK_ROOT', ''))
+    relative = lease_root.relative_to(home / '.aglit-ai/deploy/aglit-ai/.deploy-locks')
+    need(lease_root.is_absolute() and lease_root.resolve() == lease_root and
+         (str(relative) == '.' or len(relative.parts) == 2 and relative.parts[0] in ('build-invocations', 'pipeline-builds')
+          and re.fullmatch(r'[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}', relative.parts[1])),
+         'Original heavy invocation namespace required')
+    lease_file = lease_root / 'build.lease/owner.json'
+    lease_raw, lease = core['held_record'](lease_file, 65536)
+    need(set(lease) == {'pid', 'label', 'family', 'hostname', 'cwd', 'startedAt', 'heartbeatAt'}
+         and lease['pid'] == heavy_pid and lease['family'] == 'build' and lease['hostname'] == os.uname().nodename,
+         'Original mobile lease changed')
     controls = []
     for row in request['inputs']:
         need(set(row) == {'path', 'sha256', 'native'}, 'Closed frozen source control required')
@@ -112,7 +131,9 @@ def main():
         need(core['held_record'](filename, 262144)[0] == original, 'Original target selector changed')
     for filename, expected in controls:
         need(hashlib.sha256(Path(filename).read_bytes()).hexdigest() == expected, 'Frozen mobile source changed')
-    need(core['held_record'](home / '.aglit-ai/deploy/aglit-ai/.deploy-locks/build.lease/owner.json', 65536)[1]['pid'] == heavy_pid,
+    latest_lease = core['held_record'](lease_file, 65536)[1]
+    need({k: v for k, v in latest_lease.items() if k != 'heartbeatAt'} ==
+         {k: v for k, v in lease.items() if k != 'heartbeatAt'},
          'Original heavy owner changed')
     print(json.dumps({'kind': 'aglit-mobile-dependency-transition-admission-v1', 'version': 1,
                       'sourceRoot': str(root), 'sourceCommit': request['source'], 'abi': request['abi'],
