@@ -6,6 +6,17 @@ import type { CustomerGuestModelWorker, CustomerGuestRuntimeWorkerLease, Custome
 
 type Handle = { worker: CustomerGuestModelWorker; lease: CustomerGuestRuntimeWorkerLease; active: number; jobs: number; retired: boolean; closing?: Promise<void> };
 type Affinity = { jobId: string; generationId: string; handle: Handle };
+/** Private closed diagnostics: never log exception messages, requests or accounts. */
+function workerCleanupFailure(phase: 'worker-close' | 'lease-release' | 'startup-worker-close' | 'failed-start-worker-close', error: unknown): void {
+  try {
+    const value = error && typeof error === 'object' ? Object.getOwnPropertyDescriptor(error, 'code')?.value : undefined;
+    const nativeCode = ['EBADF', 'EINVAL', 'ESRCH', 'EPERM', 'EACCES', 'ENOENT', 'EIO', 'EBUSY', 'ETIMEDOUT', 'ERR_SERVER_NOT_RUNNING'].includes(value) ? value : null;
+    const category = error instanceof TypeError ? 'type' : error instanceof SyntaxError ? 'syntax' :
+      error instanceof RangeError ? 'range' : error instanceof Error ? 'error' : 'unknown';
+    console.warn('[CustomerGuestModelService]', { kind: 'aglit-guest-worker-cleanup-failure-v1', phase, category, nativeCode });
+  } catch { /* Diagnostics cannot change retirement or release uncertain custody. */ }
+}
+
 /** Installed native singleton composition only. Provider code is obtained solely
  * from a code-owned admitted runtime lease; it is never inlined into this broker. */
 export async function startCustomerGuestService(signal: AbortSignal, capabilities: CustomerGuestServiceCapabilities): Promise<CustomerGuestService> {
@@ -35,7 +46,11 @@ export async function startCustomerGuestService(signal: AbortSignal, capabilitie
   };
   const retire = (handle: Handle) => {
     handle.retired = true; if (handle.active || handle.jobs || handle.closing) return;
-    const promise = handle.closing = (async () => { await handle.worker.close(); handle.lease.release(); handles.delete(handle); })();
+    const promise = handle.closing = (async () => {
+      let phase: 'worker-close' | 'lease-release' = 'worker-close';
+      try { await handle.worker.close(); phase = 'lease-release'; handle.lease.release(); handles.delete(handle); }
+      catch (error) { workerCleanupFailure(phase, error); throw error; }
+    })();
     retirements.add(promise); void promise.catch(error => retirementFailures.push(error)).finally(() => retirements.delete(promise));
   };
   const refresh = async (): Promise<Handle | null> => {
@@ -78,8 +93,16 @@ export async function startCustomerGuestService(signal: AbortSignal, capabilitie
             !binding || Object.keys(binding).sort().join(',') !== 'accountId,enrollmentRevision,installationId,model,provider,vmId' ||
             ['installationId', 'vmId', 'enrollmentRevision', 'provider', 'accountId', 'model'].some(k => binding[k as keyof typeof binding] !== selected[k])) throw new Error('Actual selected native worker binding required');
         const handle = { worker, lease, active: 0, jobs: 0, retired: false }; handles.add(handle); current = handle; return handle;
-      } catch { if (lease) { try { if (worker) { if (typeof worker.close !== 'function') throw new Error('Unknown worker cleanup preserved'); await worker.close(); } lease.release(); }
-        catch { failedStarts.add({ lease, worker }); } } throw new Error('Verified guest worker unavailable'); }
+      } catch {
+        if (lease) {
+          let phase: 'startup-worker-close' | 'lease-release' = 'startup-worker-close';
+          try {
+            if (worker) { if (typeof worker.close !== 'function') throw new Error('Unknown worker cleanup preserved'); await worker.close(); }
+            phase = 'lease-release'; lease.release();
+          } catch (error) { workerCleanupFailure(phase, error); failedStarts.add({ lease, worker }); }
+        }
+        throw new Error('Verified guest worker unavailable');
+      }
     })();
     pendingStarts.add(operation);
     void operation.finally(() => pendingStarts.delete(operation)).catch(() => undefined);
@@ -229,7 +252,14 @@ export async function startCustomerGuestService(signal: AbortSignal, capabilitie
     for (const handle of handles) retire(handle);
     await new Promise<void>((resolve, reject) => { let deadline: ReturnType<typeof setTimeout>; const check = setInterval(() => { if ([...handles].every(handle => handle.active === 0)) { clearInterval(check); clearTimeout(deadline); resolve(); } }, 25); deadline = setTimeout(() => { clearInterval(check); reject(new Error('Original worker response did not settle')); }, 30000); });
     await bounded(Promise.all([...retirements]), 30000);
-    for (const start of failedStarts) { if (!start.worker || typeof start.worker.close !== 'function') throw new Error('Original failed worker preserved'); await bounded(start.worker.close(), 30000); start.lease.release(); failedStarts.delete(start); }
+    for (const start of failedStarts) {
+      if (!start.worker || typeof start.worker.close !== 'function') throw new Error('Original failed worker preserved');
+      try { await bounded(start.worker.close(), 30000); }
+      catch (error) { workerCleanupFailure('failed-start-worker-close', error); throw error; }
+      try { start.lease.release(); }
+      catch (error) { workerCleanupFailure('lease-release', error); throw error; }
+      failedStarts.delete(start);
+    }
     if (handles.size || retirementFailures.length) throw new Error('Original guest worker cleanup failed'); custody.retireConnection(); authorization.fill(0);
   })();
   signal.addEventListener('abort', abort, { once: true }); if (signal.aborted) abort();
