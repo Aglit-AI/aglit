@@ -6,6 +6,7 @@ import Darwin
 // Build-only producer. It can create one new, empty 128 GB Apple template; it
 // never opens an existing VM, resizes a partition, boots an employee or publishes.
 let diskBytes: Int64 = 128_000_000_000
+let osMajor = 26
 let installationAllocationBudgetBytes: Int64 = 64_000_000_000
 let reserveBytes: Int64 = 10_000_000_000
 let producerParentPid = getppid()
@@ -72,7 +73,7 @@ final class Producer {
   VZMacOSRestoreImage.load(from:URL(fileURLWithPath:source.file)) { result in DispatchQueue.main.async {do {let image=try result.get();try self.configure(image)}catch{self.fail()}} }
  }
  func configure(_ image:VZMacOSRestoreImage) throws {
-  try require(!cancelled && image.isSupported && image.operatingSystemVersion.majorVersion==27 && getppid()==parentPid)
+  try require(!cancelled && image.isSupported && image.operatingSystemVersion.majorVersion==osMajor && getppid()==parentPid)
   guard let needs=image.mostFeaturefulSupportedConfiguration else{throw Rejected.guardFailed}
   try require(needs.minimumSupportedCPUCount<=2 && needs.minimumSupportedMemorySize<=4_294_967_296)
   phase="storage";try source.unchanged();try capacity(parent);try require(mkdir(output,0o700)==0);try directory(output);phase="blank-disk"
@@ -87,7 +88,7 @@ final class Producer {
   let graphics=VZMacGraphicsDeviceConfiguration();graphics.displays=[VZMacGraphicsDisplayConfiguration(widthInPixels:1024,heightInPixels:768,pixelsPerInch:72)];config.graphicsDevices=[graphics]
   config.keyboards=[VZUSBKeyboardConfiguration()];config.pointingDevices=[VZUSBScreenCoordinatePointingDeviceConfiguration()];try config.validate()
   restoreBuild=image.buildVersion;try require(matches(restoreBuild,"^[A-Za-z0-9.]{1,32}$"))
-  configuration=try json(["kind":"aglit-native-mac-template-configuration-v1","diskFormat":"asif","diskBytes":diskBytes,"hardwareModel":needs.hardwareModel.dataRepresentation.base64EncodedString(),"machineIdentifier":platform.machineIdentifier.dataRepresentation.base64EncodedString(),"macAddress":network.macAddress.string,"cpuCount":2,"memoryBytes":4_294_967_296,"osMajor":27,"restoreBuild":restoreBuild])
+  configuration=try json(["kind":"aglit-native-mac-template-configuration-v1","diskFormat":"asif","diskBytes":diskBytes,"hardwareModel":needs.hardwareModel.dataRepresentation.base64EncodedString(),"machineIdentifier":platform.machineIdentifier.dataRepresentation.base64EncodedString(),"macAddress":network.macAddress.string,"cpuCount":2,"memoryBytes":4_294_967_296,"osMajor":osMajor,"restoreBuild":restoreBuild])
   try writeNew(output+"/configuration.json",configuration);try source.unchanged();try capacity(output);try require(!cancelled)
   phase="installation";machine=VZVirtualMachine(configuration:config);installer=VZMacOSInstaller(virtualMachine:machine!,restoringFromImageAt:URL(fileURLWithPath:source.file));started=true
   watch=Timer.scheduledTimer(withTimeInterval:2,repeats:true){_ in
@@ -127,7 +128,7 @@ final class Producer {
   }catch{_ = try? command("/usr/bin/hdiutil",["detach",disk]);throw error}
   _=try command("/usr/bin/hdiutil",["detach",disk]);try require(!cancelled);try source.unchanged();try directory(output)
   phase="stopped-disk-hash";let diskFile=try Held(output+"/disk.img",maximum:diskBytes),auxiliary=try Held(output+"/nvram.bin",maximum:134_217_728)
-  let result:[String:Any]=["kind":"aglit-native-mac-template-capacity-v1","diskBytes":diskBytes,"diskFileBytes":diskFile.original.st_size,"diskSha256":try diskFile.digest(),"restoreSha256":input["restoreSha256"]!,"restoreBytes":input["restoreBytes"]!,"restoreBuild":restoreBuild,"osMajor":27,"mainContainerBytes":mainBytes,"mainContainerFreeBytes":freeBytes,"recoveryPartitionBytes":recoveryBytes,"configurationSha256":sha(configuration),"auxiliaryStorageSha256":try auxiliary.digest(),"capacityQualified":true,"bootstrapQualified":false,"runtimeReady":false,"distributionEligible":false]
+  let result:[String:Any]=["kind":"aglit-native-mac-template-capacity-v1","diskBytes":diskBytes,"diskFileBytes":diskFile.original.st_size,"diskSha256":try diskFile.digest(),"restoreSha256":input["restoreSha256"]!,"restoreBytes":input["restoreBytes"]!,"restoreBuild":restoreBuild,"osMajor":osMajor,"mainContainerBytes":mainBytes,"mainContainerFreeBytes":freeBytes,"recoveryPartitionBytes":recoveryBytes,"configurationSha256":sha(configuration),"auxiliaryStorageSha256":try auxiliary.digest(),"capacityQualified":true,"bootstrapQualified":false,"runtimeReady":false,"distributionEligible":false]
   try source.unchanged();try require(getppid()==parentPid && !cancelled);let bytes=try json(result);try writeNew(output+"/capacity.json",bytes);finished=true;FileHandle.standardOutput.write(bytes+Data([10]));exit(0)
  }
  func fail(){finished=true;watch?.invalidate();FileHandle.standardError.write(Data(("Native Apple template did not qualify during "+phase+"; preserve its owned output.\n").utf8));exit(1)}

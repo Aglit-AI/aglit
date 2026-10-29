@@ -84,8 +84,9 @@ The build-only `customer-native-template-producer.swift` uses Apple's
 `VZMacOSInstaller` with a **new blank 128 GB ASIF disk created before installing
 macOS**. It has no Tart dependency, imports no employee/template disk and never
 boots an existing VM. Supply an already downloaded, independently reviewed Apple
-Golden Gate IPSW; `VZMacOSRestoreImage` checks host compatibility and the Apple
-installer performs installation. The producer leaves the new machine stopped,
+macOS Tahoe 26 IPSW. The producer fixes the guest major version at 26;
+`VZMacOSRestoreImage` checks host compatibility and the Apple installer performs
+installation. The producer leaves the new machine stopped,
 then attaches only that new disk read-only to inspect GPT and APFS. It requires:
 
 - Exactly 128 GB of guest-visible logical disk capacity.
