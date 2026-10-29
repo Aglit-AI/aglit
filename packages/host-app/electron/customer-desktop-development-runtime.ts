@@ -5,6 +5,8 @@ import {spawn,execFileSync} from 'node:child_process';
 import {pipeline} from 'node:stream/promises';
 import {getMacDevelopmentSourceCapability} from './customer-mac-development-capability';
 import {guestProgram} from './customer-guest-configuration';
+import nativeCloneProgram from '../../../scripts/deploy/clone-controller-app.py';
+import shellOverlayProgram from './customer-development-shell-overlay.py';
 import type {OriginalDesktopSourceGuest} from './customer-desktop-source-receiver';
 const {parseCustomerDesktopDevelopmentRuntime,descriptorName,archiveName}=require('../../host-setup-shared/src/contracts/customer-desktop-development-runtime.cjs');
 
@@ -54,43 +56,87 @@ function verifyApp(){
  command('/usr/bin/codesign',['--verify','--deep','-R','=identifier "ai.aglit-dev.desktop" and anchor apple generic and certificate leaf[subject.OU] = "8DVJD3J343"',app]);
  if(sha(read(path.join(app,'Contents/Resources/app/dev-entry.cjs'),2*1024**2,false))!==data.resource.entrySha256)throw Error('Sealed development entry changed');
  for(const suffix of ['app.asar.unpacked/dist-electron','app.asar.unpacked/node_modules','python-venvs']){const p=path.join(app,'Contents/Resources',suffix),target=path.join(originalResources,suffix),s=fs.lstatSync(p);if(!s.isSymbolicLink()||s.uid!==uid||fs.readlinkSync(p)!==path.relative(path.dirname(p),target)||fs.realpathSync(p)!==target)throw Error('Original signed native resources required');}
+ const info=JSON.parse(command('/usr/bin/plutil',['-convert','json','-o','-',path.join(app,'Contents/Info.plist')]));
+ if(info.CFBundleIdentifier!=='ai.aglit-dev.desktop')throw Error('Original development bundle identity changed');
+ if(info.NSAppleEventsUsageDescription===undefined)return false;
+ if(info.NSAppleEventsUsageDescription!=='Aglit needs to control other apps for desktop automation workflows.')throw Error('Original development automation purpose changed');
+ return true;
 }
 let cancelled=false;for(const sig of ['SIGTERM','SIGHUP'])process.once(sig,()=>{cancelled=true});
 async function run(){
- current();await health();const running=await status();if(running){if(data.verifyShell)verifyApp();process.stdout.write(JSON.stringify({state:'ready',generationSha256:running.generationSha256}));return;}
- if(data.action==='probe'){if(exists(app))verifyApp();process.stdout.write(JSON.stringify({state:exists(app)?'installed':'missing'}));return;}
+ current();await health();const running=await status();
+ if(running&&data.action==='probe'&&!data.verifyShell){process.stdout.write(JSON.stringify({state:'ready',generationSha256:running.generationSha256}));return;}
+ const installed=!!exists(app),shellCurrent=installed?verifyApp():false;
+ if(running&&shellCurrent){process.stdout.write(JSON.stringify({state:'ready',generationSha256:running.generationSha256}));return;}
+ if(data.action==='probe'){process.stdout.write(JSON.stringify({state:installed?(shellCurrent?'installed':'outdated'):'missing'}));return;}
+ const label='ai.aglit.customer-guest.'+data.vmId,plist=path.join(root,'runtime.plist'),devLabel='ai.aglit.customer-development.'+data.vmId+'.'+data.sourceSessionId,devPlist=path.join(runtime,'development-runtime.plist');
+ const inspectLabel=(name,allowExited=false)=>{const result=cp.spawnSync('/bin/launchctl',['print','gui/'+uid+'/'+name],{encoding:'utf8',timeout:5000,maxBuffer:65536});if(result.error)throw result.error;if(result.status!==0){if(!/Could not find service|Could not find specified service/i.test(result.stderr))throw Error('Native service state is uncertain');return;}const match=/^\s*pid = ([0-9]+)\s*$/m.exec(result.stdout);if(!match){if(allowExited&&/^\s*state = (?:not running|exited)\s*$/m.test(result.stdout))return 0;throw Error('Native service process identity is uncertain');}if(!Number.isSafeInteger(Number(match[1]))||Number(match[1])<2)throw Error('Native service process identity is uncertain');return Number(match[1]);};
+ const alive=pid=>{try{process.kill(pid,0);return true}catch(e){if(e.code==='ESRCH')return false;throw e}};
+ const waitGone=async pid=>{const deadline=Date.now()+45000;while(alive(pid)){if(Date.now()>deadline)throw Error('Original runtime shutdown remains unconfirmed');await delay(200)}};
+ const appProcesses=()=>command('/bin/ps',['-axo','comm=']).split('\n').some(p=>p.trim().startsWith(container+'/'));
+ const waitContainerGone=async()=>{const deadline=Date.now()+45000;while(appProcesses()){if(Date.now()>deadline)throw Error('Development shell is still in use');await delay(200)}};
+ const xmlEscape=s=>s.replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&apos;'}[c]));
+ const launcherXml=entry=>'<?xml version="1.0"?><!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd"><plist version="1.0"><dict><key>Label</key><string>'+xmlEscape(devLabel)+'</string><key>ProgramArguments</key><array>'+[exe,entry,'--aglit-desktop-development-session='+data.sourceSessionId].map(x=>'<string>'+xmlEscape(x)+'</string>').join('')+'</array><key>RunAtLoad</key><true/><key>KeepAlive</key><false/><key>StandardOutPath</key><string>'+xmlEscape(path.join(runtime,'desktop.out.log'))+'</string><key>StandardErrorPath</key><string>'+xmlEscape(path.join(runtime,'desktop.err.log'))+'</string></dict></plist>';
+ const admittedLauncher=bytes=>{const value=JSON.parse(command('/usr/bin/plutil',['-convert','json','-o','-',devPlist])),entry=value.ProgramArguments?.[1];if(typeof entry!=='string'||!path.isAbsolute(entry)||!/^packages\/desktop-app\/dist-dev-electron\/host-builds\/[a-f0-9]{64}\/desktop-app\/electron\/runtime-supervisor\.js$/.test(path.relative(workspace,entry))||bytes.toString('utf8')!==launcherXml(entry))throw Error('Original development launcher required');};
+ let migrated;
  // Only this incoming directory is temporary. Existing apps and unknown cache
  // entries are preserved, including on verification or activation failure.
  for(const p of [cache,container])directory(p,true);
- if(!exists(app)){
+ if(!shellCurrent){
   const incoming=fs.mkdtempSync(path.join(container,'.incoming-'));fs.chmodSync(incoming,0o700);
+  let retired,swapped=false,stoppedDevelopment=false,previousLauncher;
   try{
    const archive=path.join(incoming,'runtime.zip'),fd=fs.openSync(archive,'wx',0o600),digest=crypto.createHash('sha256');let total=0;
    try{for await(const b of process.stdin){total+=b.length;if(total>data.resource.bytes)throw Error('Development runtime transfer exceeded bound');fs.writeSync(fd,b);digest.update(b)}fs.fsyncSync(fd)}finally{fs.closeSync(fd)}
    if(total!==data.resource.bytes||digest.digest('hex')!==data.resource.sha256)throw Error('Development runtime transfer changed');
    command('/usr/bin/python3',['-I','-S','-c',data.zipInspection,archive,String(data.resource.expandedBytes)],4096);
-   const expanded=path.join(incoming,'expanded');fs.mkdirSync(expanded,{mode:0o700});command('/usr/bin/ditto',['-x','-k','--norsrc','--noextattr',archive,expanded]);
-   if(fs.readdirSync(expanded).join(',')!=='Aglit AI (Dev).app')throw Error('One signed development shell required');
+   const expanded=path.join(incoming,'expanded');fs.mkdirSync(expanded,{mode:0o700});
    const candidate=path.join(expanded,'Aglit AI (Dev).app');
+   if(installed){
+    // The old sealed entry must match the current resource exactly. Only the
+    // signed shell missing its automation purpose is a recognized migration.
+    current();if(verifyApp()!==false)throw Error('Development shell migration selection changed');
+    command('/usr/bin/python3',['-I','-S','-c',data.nativeCloneProgram.replace("if __name__ == '__main__':","if False:")+"\nprint(_aglit_native_clone_tree(Path(sys.argv[1]),Path(sys.argv[2])))",app,candidate],4096);
+    command('/usr/bin/python3',['-I','-S','-c',data.shellOverlayProgram,archive,candidate],4096);
+   }else command('/usr/bin/ditto',['-x','-k','--norsrc','--noextattr',archive,expanded]);
+   if(fs.readdirSync(expanded).join(',')!=='Aglit AI (Dev).app')throw Error('One signed development shell required');
    command('/usr/bin/codesign',['--verify','--deep','-R','=identifier "ai.aglit-dev.desktop" and anchor apple generic and certificate leaf[subject.OU] = "8DVJD3J343"',candidate]);
    if(sha(read(path.join(candidate,'Contents/Resources/app/dev-entry.cjs'),2*1024**2,false))!==data.resource.entrySha256)throw Error('Development runtime entry changed');
-   current();if(exists(app))throw Error('Development shell destination became occupied');fs.renameSync(candidate,app);verifyApp();
+   const purpose=command('/usr/libexec/PlistBuddy',['-c','Print :NSAppleEventsUsageDescription',path.join(candidate,'Contents/Info.plist')]).trim();
+   if(purpose!=='Aglit needs to control other apps for desktop automation workflows.')throw Error('Development runtime automation purpose required');
+   current();
+   if(installed){
+    command('/usr/bin/python3',['-I','-S','-c',data.idleInspection,profile]);current();
+    const pid=inspectLabel(devLabel,true),productionPid=inspectLabel(label);
+    if(pid!==undefined&&productionPid!==undefined)throw Error('Original installed runtime remains active');
+    if(pid!==undefined){
+     previousLauncher=read(devPlist,65536);
+     admittedLauncher(previousLauncher);
+     if(pid){const observed=command('/bin/ps',['-p',String(pid),'-o','uid=,comm=']).trim(),match=/^(\d+)\s+(.+)$/.exec(observed);if(!match||Number(match[1])!==uid||match[2]!==exe)throw Error('Development supervisor PID changed');}
+     current();if(!read(devPlist,65536).equals(previousLauncher))throw Error('Original development launcher changed');
+     command('/bin/launchctl',['bootout','gui/'+uid+'/'+devLabel]);stoppedDevelopment=true;if(pid)await waitGone(pid);
+    }
+    await waitContainerGone();
+    current();if(cancelled||verifyApp()!==false||inspectLabel(devLabel,true)!==undefined||inspectLabel(label)!==productionPid)throw Error('Development shell handoff changed');
+    retired=path.join(container,'Aglit AI (Dev).retired-'+crypto.randomUUID()+'.app');fs.renameSync(app,retired);
+   }else if(exists(app)||inspectLabel(devLabel,true)!==undefined||appProcesses())throw Error('Development shell destination became occupied');
+   fs.renameSync(candidate,app);swapped=true;if(!verifyApp())throw Error('Development runtime automation purpose required');
+   if(retired)migrated={retired,stoppedDevelopment,previousLauncher};
+  }catch(error){
+   // Retain both candidates; rollback only the exact inactive owner we stopped.
+   if(retired){if(swapped)fs.renameSync(app,path.join(container,'Aglit AI (Dev).failed-'+crypto.randomUUID()+'.app'));if(!exists(app))fs.renameSync(retired,app);}
+   if(stoppedDevelopment){current();if(appProcesses()||inspectLabel(devLabel,true)!==undefined||inspectLabel(label)!==undefined||!read(devPlist,65536).equals(previousLauncher))throw Error('Development rollback ownership changed');command('/bin/launchctl',['bootstrap','gui/'+uid,devPlist]);}
+   throw error;
   }finally{fs.rmSync(incoming,{recursive:true,force:true})}
  }else verifyApp();
- const label='ai.aglit.customer-guest.'+data.vmId,plist=path.join(root,'runtime.plist'),devLabel='ai.aglit.customer-development.'+data.vmId+'.'+data.sourceSessionId,devPlist=path.join(runtime,'development-runtime.plist');
- const inspectLabel=(name,allowExited=false)=>{const result=cp.spawnSync('/bin/launchctl',['print','gui/'+uid+'/'+name],{encoding:'utf8',timeout:5000,maxBuffer:65536});if(result.error)throw result.error;if(result.status!==0){if(!/Could not find service|Could not find specified service/i.test(result.stderr))throw Error('Native service state is uncertain');return;}const match=/^\s*pid = ([0-9]+)\s*$/m.exec(result.stdout);if(!match){if(allowExited&&/^\s*state = (?:not running|exited)\s*$/m.test(result.stdout))return 0;throw Error('Native service process identity is uncertain');}if(!Number.isSafeInteger(Number(match[1]))||Number(match[1])<2)throw Error('Native service process identity is uncertain');return Number(match[1]);};
- const alive=pid=>{try{process.kill(pid,0);return true}catch(e){if(e.code==='ESRCH')return false;throw e}};
- const waitGone=async pid=>{const deadline=Date.now()+45000;while(alive(pid)){if(Date.now()>deadline)throw Error('Original runtime shutdown remains unconfirmed');await delay(200)}};
+ try{
  if(inspectLabel(devLabel))throw Error('Existing source owner preserved');
- const appProcesses=()=>command('/bin/ps',['-axo','comm=']).split('\n').some(p=>p.trim().startsWith(container+'/'));
  if(appProcesses())throw Error('Existing development executable preserved');
  const oldPid=inspectLabel(label),originalPlist=read(plist,65536);
  const specification=JSON.parse(command('/usr/bin/plutil',['-convert','json','-o','-',plist]));
  if(specification.Label!==label||!Array.isArray(specification.ProgramArguments)||!specification.ProgramArguments[0]?.startsWith(path.join(root,'Aglit AI.app/Contents/MacOS')+'/')||fs.realpathSync(specification.ProgramArguments[0])!==specification.ProgramArguments[0])throw Error('Original guest supervisor required');
  if(oldPid){const observed=command('/bin/ps',['-p',String(oldPid),'-o','uid=,comm=']).trim(),match=/^(\d+)\s+(.+)$/.exec(observed);if(!match||Number(match[1])!==uid||match[2]!==specification.ProgramArguments[0])throw Error('Original supervisor PID changed');}
  command('/usr/bin/python3',['-I','-S','-c',data.idleInspection,profile]);current();
- const xmlEscape=s=>s.replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&apos;'}[c]));
- const launcherXml=entry=>'<?xml version="1.0"?><!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd"><plist version="1.0"><dict><key>Label</key><string>'+xmlEscape(devLabel)+'</string><key>ProgramArguments</key><array>'+[exe,entry,'--aglit-desktop-development-session='+data.sourceSessionId].map(x=>'<string>'+xmlEscape(x)+'</string>').join('')+'</array><key>RunAtLoad</key><true/><key>KeepAlive</key><false/><key>StandardOutPath</key><string>'+xmlEscape(path.join(runtime,'desktop.out.log'))+'</string><key>StandardErrorPath</key><string>'+xmlEscape(path.join(runtime,'desktop.err.log'))+'</string></dict></plist>';
  const xml=launcherXml(initial);
  if(exists(devPlist)){
   const previous=read(devPlist,65536);
@@ -129,8 +175,18 @@ async function run(){
   current();if(cancelled)throw Error('Source activation cancelled');command('/bin/launchctl',['bootstrap','gui/'+uid,devPlist]);launched=true;
   const launchedAt=Date.now(),deadline=launchedAt+120000;while(Date.now()<deadline){if(cancelled)throw Error('Source activation cancelled');const ready=await status();if(ready){await health();current();process.stdout.write(JSON.stringify({state:'ready',generationSha256:ready.generationSha256}));return;}const failure=startupFailure();if(failure)throw failure;if(Date.now()-launchedAt>5000&&!inspectLabel(devLabel,true))throw Error('Desktop source launcher exited before readiness; inspect its private startup log');await delay(500)}throw Error('Development source runtime did not become ready');
  }catch(error){
-  if(launched){const pid=inspectLabel(devLabel,true);if(pid!==undefined)command('/bin/launchctl',['bootout','gui/'+uid+'/'+devLabel]);if(pid)await waitGone(pid);if(appProcesses())throw Error('Source shutdown uncertain; original app preserved without a second owner');}
+  if(launched){const pid=inspectLabel(devLabel,true);if(pid!==undefined)command('/bin/launchctl',['bootout','gui/'+uid+'/'+devLabel]);if(pid)await waitGone(pid);await waitContainerGone();}
   if(stopped){if(oldPid&&alive(oldPid))throw Error('Original shutdown uncertain; rollback deferred');current();if(!read(plist,65536).equals(originalPlist)||inspectLabel(label))throw Error('Original rollback ownership changed');command('/bin/launchctl',['bootstrap','gui/'+uid,plist]);}
+  throw error;
+ }
+ }catch(error){
+  if(migrated){
+   current();
+   if(appProcesses()||inspectLabel(devLabel,true)!==undefined||migrated.stoppedDevelopment&&inspectLabel(label)!==undefined||!verifyApp())throw Error('Development migration rollback remains unconfirmed');
+   if(migrated.stoppedDevelopment){const launcher=read(devPlist,65536);admittedLauncher(launcher);}
+   fs.renameSync(app,path.join(container,'Aglit AI (Dev).failed-'+crypto.randomUUID()+'.app'));fs.renameSync(migrated.retired,app);if(verifyApp()!==false)throw Error('Original development shell rollback changed');
+   if(migrated.stoppedDevelopment){const next=devPlist+'.incoming-'+crypto.randomUUID();fs.writeFileSync(next,migrated.previousLauncher,{flag:'wx',mode:0o600});try{current();fs.renameSync(next,devPlist)}finally{if(exists(next))fs.unlinkSync(next)}command('/bin/launchctl',['bootstrap','gui/'+uid,devPlist]);}
+  }
   throw error;
  }
 }
@@ -238,7 +294,7 @@ async function start(staged:Staged,guest:OriginalDesktopSourceGuest,signal:Abort
   execFileSync('/usr/bin/codesign',['--verify','--deep','--strict','-R','=identifier \"ai.aglit.desktop.store\" and anchor apple generic and certificate leaf[subject.OU] = \"JXF6MR68Q8\" and certificate leaf[field.1.2.840.113635.100.6.1.2] exists',bundle],{stdio:'ignore',timeout:30000});
   descriptor.verify();
  }finally{descriptor.close();}
- const b={installationId:guest.enrollment.owner.installationId,hostBinding:guest.enrollment.owner.hostBinding,vmId:guest.enrollment.options.vmId,enrollmentRevision:guest.enrollment.revision,guestUid:staged.guestUid,sourceSessionId:guest.sourceSessionId,generationSha256:staged.generationSha256,initialGenerationSha256:staged.initialGenerationSha256,resource,zipInspection,idleInspection};
+ const b={installationId:guest.enrollment.owner.installationId,hostBinding:guest.enrollment.owner.hostBinding,vmId:guest.enrollment.options.vmId,enrollmentRevision:guest.enrollment.revision,guestUid:staged.guestUid,sourceSessionId:guest.sourceSessionId,generationSha256:staged.generationSha256,initialGenerationSha256:staged.initialGenerationSha256,resource,zipInspection,idleInspection,nativeCloneProgram,shellOverlayProgram};
  async function rpc(action:'probe'|'ensure',archive?:ReturnType<typeof heldResource>,verifyShell=false){
   await assertCurrent();const source='const data='+JSON.stringify({...b,action,verifyShell})+';\n'+program;
   const child=spawn('/usr/bin/ssh',[...guest.sshArgs,guest.destination,guestProgram(source)],{stdio:['pipe','pipe','pipe']});processes.add(child);
@@ -271,7 +327,7 @@ async function start(staged:Staged,guest:OriginalDesktopSourceGuest,signal:Abort
   if(observed.state!=='ready'){
    let archive:ReturnType<typeof heldResource>|undefined;
    try{
-    if(observed.state==='missing'){
+    if(observed.state==='missing'||observed.state==='outdated'){
      archive=heldResource(path.join(process.resourcesPath,archiveName),512*1024**2);
      if(archive.size!==resource.bytes)throw Error('Sealed source runtime size changed');
      const digest=createHash('sha256'),buffer=Buffer.alloc(65536);let offset=0;while(offset<archive.size){const n=fs.readSync(archive.fd,buffer,0,Math.min(buffer.length,archive.size-offset),offset);if(!n)throw Error('Source runtime archive incomplete');digest.update(buffer.subarray(0,n));offset+=n;}archive.verify();if(digest.digest('hex')!==resource.sha256)throw Error('Sealed source runtime hash changed');
