@@ -5,9 +5,10 @@ This is the native implementation boundary, in addition to the existing shared
 setup UI, renderer bridge and `CustomerNativeVmControls`. The contract and shared
 continuation are available before either platform's migration is complete.
 
-The current native entrypoints are `customer-setup-main.ts` (Mac),
-`customer-windows-setup-main.ts` (Windows), and `dev/main.ts` (source development)
-under `packages/host-app`. Their remaining direct setup calls still need to be
+The current native entrypoints are `customer-setup-main.ts` (Mac) and
+`customer-windows-setup-main.ts` (Windows) under `packages/host-app`.
+Mac source development loads the actual Host controller inside its signed
+development shell, so it uses the same Mac setup entrypoint. Their remaining direct setup calls still need to be
 routed through the adapter; the contract is not proof of a completed migration.
 Implement `bootstrapComputer` by calling the existing platform bootstrap, not by
 reimplementing its installers: `electron/customer-guest-native-bootstrap.ts` on

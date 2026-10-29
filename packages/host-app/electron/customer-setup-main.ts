@@ -13,7 +13,7 @@ import fs from 'node:fs';
 import {createHash,randomUUID} from 'node:crypto';
 import { isCustomerHostSetupRequestEntry } from '../../host-setup-shared/src/contracts/customer-host-console';
 import path from 'node:path';
-import { app, ipcMain, BrowserWindow, dialog, shell } from 'electron';
+import { app, ipcMain, BrowserWindow, shell } from 'electron';
 import type { FileStorageManager } from '../../host-setup-shared/src/contracts/customer-host-record-storage';
 import type { mountCustomerControllerAccounts } from './customer-controller-accounts';
 import type { NativeCustomerGuestEnrollment } from './customer-mac-guest-authority';
@@ -30,6 +30,8 @@ import { customerProviderCopyState } from './customer-provider-copy-state';
 import { installCustomerGuestLocalOwner } from './customer-guest-local-owner';
 import { readCustomerGuestCompletedConfiguration } from './customer-guest-completed-configuration';
 import { bootstrapCustomerGuestNative } from './customer-guest-native-bootstrap';
+import { resumeCustomerGuestApp } from './customer-mac-guest-provisioning';
+import {getMacDevelopmentSourceCapability} from './customer-mac-development-capability';
 import { inspectCustomerHostPlatform } from './customer-host-platform';
 import { mountCustomerWindowsFirstPartySetup } from './customer-windows-setup-main';
 import { requestCustomerGuestNativeValidation } from './customer-guest-native-validation';
@@ -49,9 +51,11 @@ export const customerSetupRequestSchema = {
   oauthProvider: customerOAuthAccountRequestSchema,
 };
 
+import type {OriginalDesktopSourceGuest} from './customer-desktop-source-receiver';
 export function mountCustomerSetup(deps: {
   profile?: string;
   macStoreRuntime?:Readonly<AdmittedMacStoreRuntime>;
+  sourceDevelopment?:{start(enrollment:Readonly<NativeCustomerGuestEnrollment>,ssh:readonly string[],destination:string,signal:AbortSignal):Promise<void>};
   registerIpc?: boolean;
   qualification?():Promise<CustomerDownloadQualification|null>;
   storage: Pick<FileStorageManager, 'get' | 'put'>;
@@ -68,7 +72,7 @@ export function mountCustomerSetup(deps: {
   openProduct(): Promise<void>;
   focusGuestWindow?(): Promise<boolean>;
 }) {
-  if (process.platform === 'win32') return mountCustomerWindowsFirstPartySetup(deps);
+  if (process.platform === 'win32') return {...mountCustomerWindowsFirstPartySetup(deps),originalDevelopmentGuest:async():Promise<OriginalDesktopSourceGuest|undefined>=>undefined};
   if(isCustomerMacStoreRuntime()&&!isAdmittedCustomerMacStoreRuntime(deps.macStoreRuntime))throw Error('Admitted native App Store setup required');
   const setupPlatform=isCustomerMacStoreRuntime()?'macStore':'mac';
   const entry = new URL('/setup/local-employee', deps.origin).href;
@@ -199,7 +203,9 @@ export function mountCustomerSetup(deps: {
     appBundle: path.resolve(process.resourcesPath, '..', '..'), localPrincipal: principal, assertRuntime,
     startLocalBootstrap: async (enrollment, sshArgs, destination, signal) => {
       let stage: 'owner' | 'accounts' | 'prerequisites' | 'model-handoff' = 'owner';
+      const progress=(phase:string)=>{if(deps.sourceDevelopment)console.info(JSON.stringify({kind:'aglit-host-development-setup-phase-v1',phase}));};
       try {
+      progress('owner');
       const owner = await principal();
       await assertScope(enrollment.owner);
       const storedCompletion = await readCompletedConfiguration(enrollment);
@@ -209,11 +215,13 @@ export function mountCustomerSetup(deps: {
         if (JSON.stringify(await readCompletedConfiguration(enrollment)) !== expectedCompletion)
           throw Error('Mini computer enrollment receipt does not match its original identity');
       };
+      progress('existing-guest-configuration');
       const adoptedAgentId = storedCompletion ? null : await readCustomerGuestCompletedConfiguration({ enrollment, sshArgs, destination, signal, assertLive });
       const completed = storedCompletion ?? (adoptedAgentId ? { agentId: adoptedAgentId } : null);
       const initialSetup=customerHostStartupAction(completed?{state:'configured',agentId:completed.agentId}:{state:'new'})==='setup';
       bootstrapPhase = completed ? 'Connecting your mini computer…' : undefined;
       if (initialSetup) await installCustomerGuestLocalOwner({ enrollment, sshArgs, destination, signal, assertLive });
+      progress('saved-ai-choices');
       const setup = await configuration.readReady();
       if (initialSetup) await checkSelectedAccounts(owner, setup, signal, assertLive, enrollment.options.vmId);
       const window = deps.window();
@@ -228,6 +236,7 @@ export function mountCustomerSetup(deps: {
       };
       await assertSavedSetup();
       stage = 'accounts';
+      progress('account-handoff');
       const copiedAccounts = new Map<CustomerLocalProvider, string>();
       const pendingProviders: CustomerLocalProvider[] = [];
       // Grok remains the selected model account; native browser control uses
@@ -243,11 +252,9 @@ export function mountCustomerSetup(deps: {
       if (completed && pendingProviders.length)
         throw Error('The original provider session handoff is uncertain; its guest login was preserved');
       if (pendingProviders.length) {
-        const decision = await qualificationConsent()?{response:1}:await dialog.showMessageBox(window, { type: 'question',
-          title: 'Connect model accounts', message: 'Connect your new Aglit account sessions to this mini computer?',
-          detail: `For first setup, deliver the new ${pendingProviders.join(', ')} sessions through this mini computer’s verified private connection. The mini computer then manages their token refresh. Existing logins in other apps stay unchanged.`,
-          buttons: ['Cancel', 'Connect accounts'], defaultId: 0, cancelId: 0, noLink: true });
-        await assertLive(); if (signal.aborted || decision.response !== 1) throw new Error('Account copy cancelled');
+        // Provider sign-in and the saved setup choices authorize this initial
+        // handoff to the enrolled mini computer; continue without another prompt.
+        await assertSavedSetup();
         const selected = [];
         for (const provider of pendingProviders) {
           const copyingId = await providerCopies.copyingAccountId(owner, enrollment.options.vmId, provider);
@@ -283,6 +290,7 @@ export function mountCustomerSetup(deps: {
       const copiedAccountId = copiedAccounts.get('codex');
       if (setup.primaryProvider === 'grok' && !copiedAccountId) throw new Error('Browser account handoff unavailable');
       stage = 'prerequisites';
+      progress('native-prerequisites');
       const native = !initialSetup ? { guidedSteps: [] } : await bootstrapCustomerGuestNative({ enrollment,
         privateIp: destination.slice(destination.indexOf('@') + 1), assertLive, signal,
         progress: phase => { bootstrapPhase = customerNativeBootstrapPhaseLabel(phase); },
@@ -290,9 +298,26 @@ export function mountCustomerSetup(deps: {
         // OS permission dialogs and all installer/native receipt checks remain.
         assertConsent: assertSavedSetup });
       await assertSavedSetup();
+      // Native setup may have restarted the guest to activate login or audio.
+      // That clears launchd jobs bootstrapped from our private runtime.plist.
+      // Re-admit and resume the original Desktop before querying its broker;
+      // Completed reconnect already resumes it through native custody without
+      // replaying tool setup.
+      if(initialSetup){
+        bootstrapPhase='Starting your mini computer apps…';
+        // A sealed source session owns its original Dev supervisor. Rejoin its
+        // actual readiness after a possible native reboot; resuming the packaged
+        // job here would create a competing launchd owner in the same profile.
+        if(getMacDevelopmentSourceCapability()&&deps.sourceDevelopment)
+          await deps.sourceDevelopment.start(enrollment,sshArgs,destination,signal);
+        else await resumeCustomerGuestApp(enrollment.options.vmId,enrollment.artifact,enrollment.publisherTeamId,
+          sshArgs,destination,assertLive,signal,enrollment.options.guestApiPort);
+      }
+      await assertSavedSetup();
       for (const [provider, accountId] of copiedAccounts)
         if (await providerCopies.readyAccountId(owner, enrollment.options.vmId, provider) !== accountId) throw new Error('Original provider handoff changed');
       stage = 'model-handoff';
+      progress('model-selection');
       if (!completed) bootstrapPhase = 'Connecting your AI…';
       if (signal.aborted) throw new Error('Native setup cancelled');
       if (native.guidedSteps.length > 10 || native.guidedSteps.some(step => typeof step !== 'string' || !step.trim() || step.length > 1000))
@@ -339,7 +364,7 @@ export function mountCustomerSetup(deps: {
       } catch (error) { recordBootstrapFailure(stage,error); throw error; }
     },
   };
-  const custody = deps.macStoreRuntime ? new CustomerMacStoreCustody({...custodyDependencies,
+  const custody = deps.macStoreRuntime ? new CustomerMacStoreCustody({...custodyDependencies,sourceDevelopment:deps.sourceDevelopment,
     configurationComplete: async enrollment => Boolean(await readCompletedConfiguration(enrollment)),
     configurationReady:async()=>{try{await configuration.readReady();return true}catch{return false}}},deps.macStoreRuntime) : new CustomerMacGuestCustody(custodyDependencies);
   const legacyCustody=()=>{if(!(custody instanceof CustomerMacGuestCustody))throw Error('App Store updates are managed by the App Store');return custody};
@@ -724,6 +749,7 @@ export function mountCustomerSetup(deps: {
   };
   app.once('will-quit', dispose);
   return { principal, custody, authority, vmControls, dispose, handleRequest,
+    async originalDevelopmentGuest():Promise<OriginalDesktopSourceGuest|undefined>{return custody instanceof CustomerMacStoreCustody?custody.originalDevelopmentGuest():undefined;},
     async invokeQualification(request:unknown){
       const qualification=await deps.qualification?.();
       if(!qualification||qualificationOperation)throw Error('Original idle public qualification required');

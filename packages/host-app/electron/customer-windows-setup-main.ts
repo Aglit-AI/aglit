@@ -1,3 +1,4 @@
+import type {WindowsSourceDependencies} from './customer-windows-development-contract';
 import {customerWindowsStoreMode} from './customer-host-package';
 import type { CustomerModelAccountView } from '../../host-setup-shared/src/contracts/customer-oauth-account';
 import {createCustomerWindowsQualificationMedia} from './customer-windows-qualification-media';
@@ -49,13 +50,14 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
   developmentImportConsent?:(providers:readonly string[],vmId:string)=>Promise<void>;
   developmentWindowsIso?: string;
   developmentApplication?:CustomerWindowsDevelopmentApplication;
+  developmentSource?:WindowsSourceDependencies;
   window(): BrowserWindow | null;
   origin: string;
   active?:()=>boolean;
   onGuestReady?:(connection:CustomerHostProductConnection,reconnecting?:true)=>Promise<CustomerHostProductConnection|void>;
   onGuestDisconnected?:()=>Promise<void>;
 }) {
-  if ((deps.backgroundVm || deps.developmentWindowsIso || deps.developmentApplication || deps.developmentImportConsent || deps.developmentRenewalCheck) && app.isPackaged) throw Error('Background development mode requires an unpackaged Host');
+  if ((deps.backgroundVm || deps.developmentWindowsIso || deps.developmentApplication || deps.developmentSource || deps.developmentImportConsent || deps.developmentRenewalCheck) && app.isPackaged) throw Error('Background development mode requires an unpackaged Host');
   const profile=deps.profile??app.getPath('userData');
   const entry = new URL('/setup/local-employee', deps.origin).href;
   let closed = false,closingRequests=false;
@@ -151,7 +153,7 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
     },
   });
   setup = createCustomerWindowsSetup({
-    developmentApplication:deps.developmentApplication,
+    developmentApplication:deps.developmentApplication,developmentSource:deps.developmentSource,
     ...(deps.backgroundVm ? { backgroundVm: true as const } : {}),
     profile: profile, assertRuntime, protectedStorage: localStorage, accounts,
     assertControlActive: () => { assertRuntime(); if (deps.active?.() === false) throw Error('Original Host VM control is inactive'); },
@@ -579,6 +581,7 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
     readDownloadObservation,
     refreshDevelopmentProductUi:async(connection:CustomerHostProductConnection)=>{if(!deps.developmentApplication||app.isPackaged)throw Error('Original development application required');if(!await setup.refreshDevelopmentApplication(()=>connection.detach()))return connection;return (await setup.getConnection()).openProductUi();},
     readDevelopmentRuntimeDiagnostics:(identityOnly=false,detail:'complete'|'native-tabs'='complete')=>{if(!deps.developmentApplication||app.isPackaged)throw Error('Original development runtime required');return setup.readDevelopmentRuntimeDiagnostics(identityOnly,false,false,false,detail);},
+    originalDevelopmentGuest:()=>{assertRuntime();assertNoQualificationOwner();return setup.originalDevelopmentGuest();},
     reloadDevelopmentRuntime:(input:import('../../host-setup-shared/src/contracts/customer-windows-original-source-request').CustomerWindowsRuntimeReload)=>{assertRuntime();assertNoQualificationOwner();if(customerWindowsStoreMode()!=='local-test')throw Error('Original local-test Host required');return setup.reloadDevelopmentRuntime(input);},
     inspectCurrentCustomerUpdate:() => { assertNoQualificationOwner();return setup.inspectCurrentCustomerUpdate(); },
     readHostUpdateIdentity:async()=>{assertRuntime();assertNoQualificationOwner();const preservation=await setup.inspectCurrentCustomerUpdate();if(preservation.powerState!=='running')throw Error('Original running customer guest required');const connection=await setup.getConnection();return{preservation,guest:connection.enrollment};},

@@ -1,6 +1,8 @@
 #!/usr/bin/env node
 
 const esbuild = require('esbuild');
+const developmentBundler = require('./development-esbuild-context.cjs');
+const { installCustomerDevelopmentStartupDiagnostics } = require('./customer-development-startup-diagnostics.cjs');
 const path = require('path');
 const fs = require('fs');
 const { desktopManagedDataPlugin, assertNoPrivateManagedData, assertWindowsReleaseInputCoverage } = require('./utils/desktop-managed-data.cjs');
@@ -72,6 +74,9 @@ const sqliteStorageWorkerEntry = path.join(
 );
 
 const isProd = process.env.NODE_ENV === 'production';
+const sourceStartupBanner = !isProd && process.env.AGLIT_LOCAL_GUEST === '1'
+  ? `(${installCustomerDevelopmentStartupDiagnostics.toString()})();`
+  : '';
 const runtimeReleaseKey = (process.env.AGLIT_RUNTIME_RELEASE_PUBLIC_KEY || '').trim();
 const runtimeReleaseFeed = ''; // GitHub runtime pulls are retired.
 if (runtimeReleaseKey) {
@@ -138,8 +143,13 @@ function readDevelopmentSourceManifest() {
   const file=process.env.AGLIT_DEV_SOURCE_MANIFEST||path.join(sourceRoot,'aglit-development-source.json');
   if(!path.isAbsolute(file))throw Error('Absolute development source manifest required');
   const stat=fs.lstatSync(file);
-  if(!stat.isFile()||stat.isSymbolicLink()||stat.uid!==process.getuid()||stat.nlink!==1||(stat.mode&0o077)||stat.size<1||stat.size>4*1024**2)throw Error('Private development source manifest required');
-  const source=JSON.parse(fs.readFileSync(file,'utf8'));
+  let manifestBytes;
+  if(process.platform==='win32')manifestBytes=require('../../../scripts/deploy/customer-controller-windows-custody.cjs').heldPrivateWindowsBytes(file,4*1024**2);
+  else{
+    if(!stat.isFile()||stat.isSymbolicLink()||stat.uid!==process.getuid()||stat.nlink!==1||(stat.mode&0o077)||stat.size<1||stat.size>4*1024**2)throw Error('Private development source manifest required');
+    manifestBytes=fs.readFileSync(file);
+  }
+  const source=JSON.parse(manifestBytes.toString('utf8'));
   if(Object.keys(source).sort().join(',')!=='baseCommit,files,kind'||source.kind!=='aglit-local-development-source-v1'||! /^[a-f0-9]{40}$/.test(source.baseCommit)||!Array.isArray(source.files)||source.files.length<1||source.files.length>10000)throw Error('Actual local development source required');
   const seen=new Set();
   for(const row of source.files){
@@ -200,14 +210,15 @@ async function build() {
     if (fs.existsSync(tempOutDir)) {
       fs.rmSync(tempOutDir, { recursive: true, force: true });
     }
-    const mainBuild = await esbuild.build({
+    const mainBuild = await developmentBundler.build(esbuild,'electron-main',{
       loader: { '.py': 'text', '.sh': 'text', '.ps1': 'text' },
       metafile: true,
       entryPoints,
       // Managed deltas ship the complete current SDK outside the baseline ASAR.
       // Resolve it before the bootstrap's packaged-first fallback can select an
       // old archive header that lacks newly added SDK modules. Preloads skip this.
-      banner: { js: `if (process.type === 'browser' && process.resourcesPath) {
+      banner: { js: `${sourceStartupBanner}
+      if (process.type === 'browser' && process.resourcesPath) {
         const nativeSdkModule = require('module');
         const nativeSdkPath = require('path').join(process.resourcesPath, 'app.asar.unpacked', 'node_modules', '@aglit-ai', 'sdk');
         if (require('fs').existsSync(nativeSdkPath)) {
@@ -271,7 +282,7 @@ async function build() {
       console.log(`[build-control-plane] Wrote supervisor bundles to ${outDir}`);
       return;
     }
-    await esbuild.build({
+    await developmentBundler.build(esbuild,'publisher-renderer',{
       entryPoints: { 'persistent-desktop-publisher-renderer': publisherRendererEntry },
       bundle: true,
       platform: 'browser',
@@ -320,20 +331,37 @@ async function build() {
       if (source.kind !== 'aglit-local-development-source-v1' || !/^[a-f0-9]{40}$/.test(source.baseCommit) ||
           !Array.isArray(source.files) || source.files.length > 10000) throw Error('Actual local development source required');
       const sourceHash = crypto.createHash('sha256');
-      for (const row of source.files) {
+      const windowsCustody=process.platform==='win32'?require('../../../scripts/deploy/customer-controller-windows-custody.cjs'):undefined;
+      let snapshotSession,snapshotCount=0;
+      try{for (const row of source.files) {
         if (typeof row.path !== 'string' || row.path.startsWith('/') || row.path.split('/').some(p => !p || p === '..' || p === '.git' || p === '.env'))
           throw Error('Public development source files required');
-        const file=path.join(sourceRoot,row.path),stat=fs.lstatSync(file),bytes=fs.readFileSync(file);
-        if(!stat.isFile()||stat.isSymbolicLink()||stat.uid!==process.getuid()||stat.nlink!==1||bytes.length!==row.bytes||crypto.createHash('sha256').update(bytes).digest('hex')!==row.sha256)throw Error('Development source changed during compilation');
+        const file=path.join(sourceRoot,row.path),stat=fs.lstatSync(file);
+        let bytes;
+        if(windowsCustody){
+          const stamp=s=>[s.dev,s.ino,s.size,s.mtimeMs,s.ctimeMs,s.mode,s.nlink].join(':'),fd=fs.openSync(file,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW);
+          try{
+            if(!stat.isFile()||stat.isSymbolicLink()||stat.nlink!==1||stat.size<0||stat.size>128*1024**2||fs.realpathSync.native(file).toLowerCase()!==file.toLowerCase()||stamp(fs.fstatSync(fd))!==stamp(stat))throw Error('Canonical source compiler input required');
+            bytes=fs.readFileSync(fd);
+            if(!snapshotSession||snapshotCount>=4096){if(snapshotSession)await snapshotSession.close();snapshotSession=windowsCustody.createWindowsCompilerSnapshotSession({allowEmpty:true,maxFileBytes:128*1024**2});snapshotCount=0;}
+            await snapshotSession.admit(file,bytes);snapshotCount++;
+            if(stamp(fs.fstatSync(fd))!==stamp(stat)||stamp(fs.lstatSync(file))!==stamp(stat))throw Error('Development source changed during native verification');
+          }finally{fs.closeSync(fd);}
+        }else{
+          bytes=fs.readFileSync(file);
+          if(!stat.isFile()||stat.isSymbolicLink()||stat.uid!==process.getuid()||stat.nlink!==1)throw Error('Owned development source required');
+        }
+        if(bytes.length!==row.bytes||crypto.createHash('sha256').update(bytes).digest('hex')!==row.sha256)throw Error('Development source changed during compilation');
         sourceHash.update(row.path + '\0'); sourceHash.update(bytes);
-      }
+      }}finally{if(snapshotSession)await snapshotSession.close();}
       const files = ['customer-mac-guest-worker.js'].map(name => {
         const bytes = fs.readFileSync(path.join(outDir, name));
         return { path: 'electron/' + name, bytes: bytes.length, sha256: crypto.createHash('sha256').update(bytes).digest('hex') };
       });
-      fs.writeFileSync(path.join(path.dirname(outDir), 'customer-development-worker.json'), JSON.stringify({
-        kind: 'aglit-development-customer-worker-v1', source: source.baseCommit, sourceSha256: sourceHash.digest('hex'), files,
-      }), { flag: 'wx', mode: 0o600 });
+      const receipt=Buffer.from(JSON.stringify({kind:'aglit-development-customer-worker-v1',source:source.baseCommit,sourceSha256:sourceHash.digest('hex'),files}));
+      const receiptFile=path.join(path.dirname(outDir),'customer-development-worker.json');
+      if(windowsCustody)windowsCustody.writePrivateWindowsFile(receiptFile,receipt);
+      else fs.writeFileSync(receiptFile,receipt,{flag:'wx',mode:0o600});
     }
 
     // The SQLite worker runs in a separate worker_thread and therefore cannot be bundled into
@@ -372,6 +400,7 @@ async function build() {
   } catch (error) {
     console.error('[build-electron-main] esbuild failed');
     console.error(error);
+    if(process.env.AGLIT_DESKTOP_BUILD_WORKER==='1')throw error;
     process.exit(1);
   }
 }
@@ -380,4 +409,4 @@ if (require.main === module) {
   build();
 }
 
-module.exports = { stageMainRuntimeResources };
+module.exports = { stageMainRuntimeResources, build };

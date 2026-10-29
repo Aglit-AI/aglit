@@ -421,6 +421,15 @@ components:
               enum: [codex, grok, claude, muse, antigravity]
               description: Account provider. Grok, Muse and Antigravity use the guest Codex harness; legacy Claude selections use Claude Code.
             model: { type: string, minLength: 1, maxLength: 128 }
+    CustomerGuestConfigurationFailure:
+      type: object
+      additionalProperties: false
+      required: [error]
+      description: Closed native guest setup failure. Automation preparation failures are distinct from other unavailable configuration steps; native exception text is never returned.
+      properties:
+        error:
+          type: string
+          enum: [local_customer_guest_required, invalid_guest_configuration, guest_owner_login_required, guest_configuration_owner_changed, guest_browser_extension_disabled, guest_browser_setup_failed, guest_automation_preparation_failed, guest_configuration_pending, guest_configuration_grant_unavailable, guest_default_tools_unavailable, preserved_root_configuration_mismatch, guest_configuration_unavailable]
     CustomerGuestConfigurationResult:
       oneOf:
         - type: object
@@ -2164,7 +2173,11 @@ paths:
         '401': { description: Missing SDK authorization or persisted guest login }
         '403': { description: Foreign owner, expired grant or nonlocal caller }
         '409': { description: Configuration pending }
-        '503': { description: Guest configuration unavailable }
+        '503':
+          description: Native automation preparation failed or guest configuration unavailable
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CustomerGuestConfigurationFailure' }
   /customer-guest/session-job-state:
     post:
       operationId: readCustomerGuestSessionJobState

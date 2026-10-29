@@ -193,6 +193,8 @@ export class CustomerGuestConfigurationService {
         const status = error instanceof LocalHostTargetError && [400, 401, 403, 404, 409, 429, 500, 503].includes(error.status) ? error.status : null;
         console.error('[CustomerGuestConfiguration]', { kind: 'aglit-guest-configuration-failure-v1', phase, category, nativeCode, status });
       } catch {}
+      if (phase === 'automation' && !(error instanceof LocalHostTargetError))
+        throw new LocalHostTargetError(503, 'guest_automation_preparation_failed');
       throw error;
     } finally { this.busy = false; }
   }

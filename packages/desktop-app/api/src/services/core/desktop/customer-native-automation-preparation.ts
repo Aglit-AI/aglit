@@ -4,6 +4,7 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { createNativeCaptureConsentRuntime } from '../../../../../../host-setup-shared/src/contracts/native-capture-consent-source';
 import { readCustomerGuestLocalOwner } from '../../user/customer-guest-local-owner';
+import { admittedCustomerDevelopmentSource } from '../../../../../electron/customer-development-control';
 
 let prepared: Promise<void> | undefined;
 let closing = false;
@@ -28,9 +29,14 @@ export async function prepareCustomerNativeAutomation(): Promise<void> {
     if (!owner) return;
     if (owner?.kind !== 'customer-local-guest-owner-v1')
       throw new Error('Original native automation owner required');
-    const executable = path.join(os.homedir(), 'Library/Application Support/Aglit Customer Guest/Aglit AI.app/Contents/MacOS/Aglit AI');
+    const development = admittedCustomerDevelopmentSource();
+    const executable = development
+      ? path.join(development.workspace, 'packages/desktop-app/.cache/dev-electron-dist/Aglit AI (Dev).app/Contents/MacOS/Electron')
+      : path.join(os.homedir(), 'Library/Application Support/Aglit Customer Guest/Aglit AI.app/Contents/MacOS/Aglit AI');
     const assertCurrent = () => {
+      development?.assertCurrent();
       if (closing || fs.realpathSync(process.execPath) !== executable ||
+          development && development.guestUid !== owner.guestUid ||
           JSON.stringify(readCustomerGuestLocalOwner()) !== JSON.stringify(owner))
         throw new Error('Original native automation process changed');
     };

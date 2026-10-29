@@ -1,0 +1,140 @@
+import Foundation
+import Virtualization
+import CryptoKit
+import Darwin
+
+// Build-only producer. It can create one new, empty 128 GB Apple template; it
+// never opens an existing VM, resizes a partition, boots an employee or publishes.
+let diskBytes: Int64 = 128_000_000_000
+let reserveBytes: Int64 = 10_000_000_000
+let producerParentPid = getppid()
+enum Rejected: Error { case guardFailed }
+func require(_ value: @autoclosure () throws -> Bool) throws { if try !value() { throw Rejected.guardFailed } }
+func matches(_ value: String, _ pattern: String) -> Bool { value.range(of:pattern,options:.regularExpression) != nil }
+func sha(_ value: Data) -> String { SHA256.hash(data:value).map { String(format:"%02x",$0) }.joined() }
+func stamp(_ s: stat) -> String { [String(s.st_dev),String(s.st_ino),String(s.st_uid),String(s.st_gid),String(s.st_mode),String(s.st_nlink),String(s.st_size),String(s.st_mtimespec.tv_sec),String(s.st_mtimespec.tv_nsec),String(s.st_ctimespec.tv_sec),String(s.st_ctimespec.tv_nsec)].joined(separator:":") }
+func directory(_ file: String) throws {
+ var s=stat();try require(lstat(file,&s)==0 && s.st_mode&S_IFMT==S_IFDIR && s.st_uid==getuid() && s.st_mode&0o077==0 && URL(fileURLWithPath:file).resolvingSymlinksInPath().path==file)
+}
+final class Held {
+ let file:String,fd:Int32,original:stat
+ init(_ file:String,maximum:Int64) throws {
+  var s=stat();try require(lstat(file,&s)==0 && s.st_mode&S_IFMT==S_IFREG && s.st_uid==getuid() && s.st_nlink==1 && s.st_mode&0o022==0 && s.st_size>0 && s.st_size<=maximum && URL(fileURLWithPath:file).resolvingSymlinksInPath().path==file)
+  self.file=file;original=s;fd=open(file,O_RDONLY|O_NOFOLLOW);try require(fd>=0)
+  do { try unchanged() } catch { close(fd);throw error }
+ }
+ deinit { close(fd) }
+ func unchanged() throws { var a=stat(),b=stat();try require(fstat(fd,&a)==0 && lstat(file,&b)==0 && stamp(a)==stamp(original) && stamp(b)==stamp(original)) }
+ func digest() throws -> String {
+  var hash=SHA256(),offset:Int64=0,buffer=[UInt8](repeating:0,count:1_048_576)
+  while offset<original.st_size { try require(producerParentPid>1 && getppid()==producerParentPid);let count=pread(fd,&buffer,Int(min(Int64(buffer.count),original.st_size-offset)),off_t(offset));if count<0 && errno==EINTR {continue};try require(count>0);hash.update(data:Data(buffer.prefix(count)));offset+=Int64(count) }
+  try unchanged();return hash.finalize().map { String(format:"%02x",$0) }.joined()
+ }
+}
+func writeNew(_ file:String,_ bytes:Data) throws {
+ let fd=open(file,O_WRONLY|O_CREAT|O_EXCL|O_NOFOLLOW,0o600);try require(fd>=0);defer{close(fd)}
+ try bytes.withUnsafeBytes { raw in var offset=0;while offset<raw.count { let n=Darwin.write(fd,raw.baseAddress!.advanced(by:offset),raw.count-offset);if n<0 && errno==EINTR{continue};try require(n>0);offset+=n } };try require(fsync(fd)==0)
+}
+func json(_ value:Any) throws -> Data { try JSONSerialization.data(withJSONObject:value,options:[.sortedKeys,.withoutEscapingSlashes]) }
+func command(_ executable:String,_ args:[String],maximum:Int=1_048_576) throws -> Data {
+ let process=Process(),out=Pipe();process.executableURL=URL(fileURLWithPath:executable);process.arguments=args
+ process.environment=["PATH":"/usr/bin:/bin:/usr/sbin:/sbin","HOME":FileManager.default.homeDirectoryForCurrentUser.path,"LANG":"en_US.UTF-8","LC_ALL":"en_US.UTF-8"]
+ process.standardInput=FileHandle.nullDevice;process.standardOutput=out;process.standardError=FileHandle.nullDevice
+ try process.run();var result=Data();while let bytes=try out.fileHandleForReading.read(upToCount:65536),!bytes.isEmpty { try require(result.count+bytes.count<=maximum);result.append(bytes) };process.waitUntilExit();try require(process.terminationReason == .exit && process.terminationStatus==0);return result
+}
+func plist(_ data:Data) throws -> [String:Any] { guard let value=try PropertyListSerialization.propertyList(from:data,format:nil) as? [String:Any] else{throw Rejected.guardFailed};return value }
+func integer(_ value:Any?) throws -> Int64 { guard let n=value as? NSNumber,CFGetTypeID(n) != CFBooleanGetTypeID(),n.doubleValue==Double(n.int64Value) else {throw Rejected.guardFailed};return n.int64Value }
+
+final class Producer {
+ let input:[String:Any],source:Held,output:String,parent:String,parentPid:pid_t
+ var machine:VZVirtualMachine?,installer:VZMacOSInstaller?,watch:Timer?,sources:[DispatchSourceSignal]=[]
+ var cancelled=false,started=false,finished=false,configuration=Data(),restoreBuild="",phase="restore-image"
+ init(_ input:[String:Any]) throws {
+  try require(Set(input.keys)==["kind","restoreImage","restoreSha256","restoreBytes","outputDirectory","helper","helperSha256","diskBytes"] && input["kind"] as? String == "aglit-native-mac-template-input-v1" && integer(input["diskBytes"])==diskBytes)
+  guard let image=input["restoreImage"] as? String,let expected=input["restoreSha256"] as? String,let output=input["outputDirectory"] as? String,let helper=input["helper"] as? String,let helperHash=input["helperSha256"] as? String else {throw Rejected.guardFailed}
+  try require(matches(expected,"^[a-f0-9]{64}$") && matches(helperHash,"^[a-f0-9]{64}$") && image.hasSuffix(".ipsw") && image.hasPrefix("/") && helper.hasPrefix("/"))
+  parent=FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".aglit-ai/purgeable-artifacts").path
+  try require(URL(fileURLWithPath:output).deletingLastPathComponent().path==parent && matches(URL(fileURLWithPath:output).lastPathComponent,"^aglit-native-mac-template-[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$"))
+  try directory(parent);var absent=stat();try require(lstat(output,&absent) != 0 && errno==ENOENT)
+  let held=try Held(image,maximum:34_359_738_368);try require(held.original.st_size==integer(input["restoreBytes"]) && held.digest()==expected)
+  let binary=try Held(helper,maximum:10_485_760);try require(binary.digest()==helperHash && URL(fileURLWithPath:CommandLine.arguments[0]).resolvingSymlinksInPath().path==helper)
+  try require(producerParentPid>1 && getppid()==producerParentPid);self.input=input;source=held;self.output=output;parentPid=producerParentPid
+ }
+ func capacity(_ file:String) throws {
+  let value=try URL(fileURLWithPath:file).resourceValues(forKeys:[.volumeAvailableCapacityForImportantUsageKey]).volumeAvailableCapacityForImportantUsage
+  var raw=statfs();try require(statfs(file,&raw)==0 && UInt64(raw.f_bavail)*UInt64(raw.f_bsize)>=UInt64(reserveBytes) && (value ?? 0)>=diskBytes+reserveBytes)
+ }
+ func cancel() { if finished{return};cancelled=true;if started {installer?.progress.cancel()} }
+ func run() {
+  for number in [SIGINT,SIGTERM,SIGHUP] {signal(number,SIG_IGN);let source=DispatchSource.makeSignalSource(signal:number,queue:.main);source.setEventHandler{self.cancel()};source.resume();sources.append(source)}
+  VZMacOSRestoreImage.load(from:URL(fileURLWithPath:source.file)) { result in DispatchQueue.main.async {do {let image=try result.get();try self.configure(image)}catch{self.fail()}} }
+ }
+ func configure(_ image:VZMacOSRestoreImage) throws {
+  try require(!cancelled && image.isSupported && image.operatingSystemVersion.majorVersion==27 && getppid()==parentPid)
+  guard let needs=image.mostFeaturefulSupportedConfiguration else{throw Rejected.guardFailed}
+  try require(needs.minimumSupportedCPUCount<=2 && needs.minimumSupportedMemorySize<=4_294_967_296)
+  phase="storage";try source.unchanged();try capacity(parent);try require(mkdir(output,0o700)==0);try directory(output);phase="blank-disk"
+  _=try command("/usr/sbin/diskutil",["image","create","blank","--fs","none","--format","ASIF","--size",String(diskBytes)+"B",output+"/disk.img"])
+  try require(chmod(output+"/disk.img",0o600)==0)
+  phase="configuration";let platform=VZMacPlatformConfiguration();platform.hardwareModel=needs.hardwareModel;platform.machineIdentifier=VZMacMachineIdentifier()
+  platform.auxiliaryStorage=try VZMacAuxiliaryStorage(creatingStorageAt:URL(fileURLWithPath:output+"/nvram.bin"),hardwareModel:needs.hardwareModel,options:[])
+  try require(chmod(output+"/nvram.bin",0o600)==0)
+  let config=VZVirtualMachineConfiguration();config.platform=platform;config.bootLoader=VZMacOSBootLoader();config.cpuCount=2;config.memorySize=4_294_967_296
+  config.storageDevices=[VZVirtioBlockDeviceConfiguration(attachment:try VZDiskImageStorageDeviceAttachment(url:URL(fileURLWithPath:output+"/disk.img"),readOnly:false))]
+  let network=VZVirtioNetworkDeviceConfiguration();network.attachment=VZNATNetworkDeviceAttachment();network.macAddress=VZMACAddress.randomLocallyAdministered();config.networkDevices=[network]
+  let graphics=VZMacGraphicsDeviceConfiguration();graphics.displays=[VZMacGraphicsDisplayConfiguration(widthInPixels:1024,heightInPixels:768,pixelsPerInch:72)];config.graphicsDevices=[graphics]
+  config.keyboards=[VZUSBKeyboardConfiguration()];config.pointingDevices=[VZUSBScreenCoordinatePointingDeviceConfiguration()];try config.validate()
+  restoreBuild=image.buildVersion;try require(matches(restoreBuild,"^[A-Za-z0-9.]{1,32}$"))
+  configuration=try json(["kind":"aglit-native-mac-template-configuration-v1","diskFormat":"asif","diskBytes":diskBytes,"hardwareModel":needs.hardwareModel.dataRepresentation.base64EncodedString(),"machineIdentifier":platform.machineIdentifier.dataRepresentation.base64EncodedString(),"macAddress":network.macAddress.string,"cpuCount":2,"memoryBytes":4_294_967_296,"osMajor":27,"restoreBuild":restoreBuild])
+  try writeNew(output+"/configuration.json",configuration);try source.unchanged();try capacity(output);try require(!cancelled)
+  phase="installation";machine=VZVirtualMachine(configuration:config);installer=VZMacOSInstaller(virtualMachine:machine!,restoringFromImageAt:URL(fileURLWithPath:source.file));started=true
+  watch=Timer.scheduledTimer(withTimeInterval:2,repeats:true){_ in
+   do {try directory(self.output);try self.source.unchanged();try require(getppid()==self.parentPid);var raw=statfs();try require(statfs(self.output,&raw)==0 && UInt64(raw.f_bavail)*UInt64(raw.f_bsize)>=UInt64(reserveBytes))}catch{self.cancel()}
+  }
+  installer!.install { result in
+   self.watch?.invalidate();self.watch=nil
+   do {try result.get();try require(!self.cancelled && self.machine?.state == .stopped);try self.source.unchanged();self.installer=nil;self.machine=nil
+    // Release the stopped VM's writable attachment before read-only inspection.
+    DispatchQueue.main.async {do {try self.qualify()}catch{self.fail()}}
+   }catch{self.fail()}
+  }
+ }
+ func qualify() throws {
+  phase="filesystem-inspection";try require(!cancelled && machine==nil && installer==nil && getppid()==parentPid);try directory(output);try source.unchanged()
+  let imageInfo=try plist(command("/usr/sbin/diskutil",["image","info","--plist",output+"/disk.img"]))
+  let sizeInfo=imageInfo["Size Info"] as? [String:Any],total=sizeInfo?["Total Bytes"] ?? imageInfo["Size"]
+  try require(integer(total)==diskBytes)
+  if let other=imageInfo["Size"] {try require(integer(other)==diskBytes)}
+  let attached=try plist(command("/usr/bin/hdiutil",["attach","-readonly","-nomount","-noverify","-plist",output+"/disk.img"]))
+  guard let entries=attached["system-entities"] as? [[String:Any]],let disk=entries.first(where:{$0["content-hint"] as? String == "GUID_partition_scheme"})?["dev-entry"] as? String,matches(disk,"^/dev/disk[0-9]+$") else{throw Rejected.guardFailed}
+  phase="partition-layout";var mainBytes:Int64=0,freeBytes:Int64=0,recoveryBytes:Int64=0
+  do {
+   let listing=try plist(command("/usr/sbin/diskutil",["list","-plist",disk]))
+   guard let roots=listing["AllDisksAndPartitions"] as? [[String:Any]],roots.count==1,let root=roots.first,let partitions=root["Partitions"] as? [[String:Any]],let physical=root["DeviceIdentifier"] as? String else{throw Rejected.guardFailed}
+   try require("/dev/"+physical==disk && integer(root["Size"])==diskBytes)
+   let main=partitions.filter{$0["Content"] as? String == "Apple_APFS"},recovery=partitions.filter{$0["Content"] as? String == "Apple_APFS_Recovery"}
+   try require(main.count==1 && recovery.count==1)
+   guard let device=main[0]["DeviceIdentifier"] as? String,matches(device,"^disk[0-9]+s[0-9]+$") else{throw Rejected.guardFailed}
+   let info=try plist(command("/usr/sbin/diskutil",["info","-plist",device]))
+   guard let container=info["APFSContainerReference"] as? String,matches(container,"^disk[0-9]+$") else{throw Rejected.guardFailed}
+   let apfs=try plist(command("/usr/sbin/diskutil",["apfs","list","-plist",container]))
+   guard let containers=apfs["Containers"] as? [[String:Any]],containers.count==1,let c=containers.first,let stores=c["PhysicalStores"] as? [[String:Any]],stores.count==1,stores[0]["DeviceIdentifier"] as? String == device,let volumes=c["Volumes"] as? [[String:Any]] else{throw Rejected.guardFailed}
+   mainBytes=try integer(c["CapacityCeiling"]);freeBytes=try integer(c["CapacityFree"]);recoveryBytes=try integer(recovery[0]["Size"])
+   try require(mainBytes>=100_000_000_000 && mainBytes<=diskBytes && integer(main[0]["Size"])==mainBytes && freeBytes>=64_000_000_000 && freeBytes<=mainBytes && recoveryBytes>0 && recoveryBytes<=16_000_000_000)
+   let roles=Set(volumes.flatMap{($0["Roles"] as? [String]) ?? []});try require(roles.contains("System") && roles.contains("Data"))
+  }catch{_ = try? command("/usr/bin/hdiutil",["detach",disk]);throw error}
+  _=try command("/usr/bin/hdiutil",["detach",disk]);try require(!cancelled);try source.unchanged();try directory(output)
+  phase="stopped-disk-hash";let diskFile=try Held(output+"/disk.img",maximum:diskBytes),auxiliary=try Held(output+"/nvram.bin",maximum:134_217_728)
+  let result:[String:Any]=["kind":"aglit-native-mac-template-capacity-v1","diskBytes":diskBytes,"diskFileBytes":diskFile.original.st_size,"diskSha256":try diskFile.digest(),"restoreSha256":input["restoreSha256"]!,"restoreBytes":input["restoreBytes"]!,"restoreBuild":restoreBuild,"osMajor":27,"mainContainerBytes":mainBytes,"mainContainerFreeBytes":freeBytes,"recoveryPartitionBytes":recoveryBytes,"configurationSha256":sha(configuration),"auxiliaryStorageSha256":try auxiliary.digest(),"capacityQualified":true,"bootstrapQualified":false,"runtimeReady":false,"distributionEligible":false]
+  try source.unchanged();try require(getppid()==parentPid && !cancelled);let bytes=try json(result);try writeNew(output+"/capacity.json",bytes);finished=true;FileHandle.standardOutput.write(bytes+Data([10]));exit(0)
+ }
+ func fail(){finished=true;watch?.invalidate();FileHandle.standardError.write(Data(("Native Apple template did not qualify during "+phase+"; preserve its owned output.\n").utf8));exit(1)}
+}
+var active:Producer?
+do {
+ try require(CommandLine.arguments.count==1 && ProcessInfo.processInfo.operatingSystemVersion.majorVersion>=26)
+ var data=Data(),buffer=[UInt8](repeating:0,count:4096)
+ while true {let n=Darwin.read(STDIN_FILENO,&buffer,buffer.count);if n<0 && errno==EINTR{continue};try require(n>=0);if n==0{break};try require(data.count+n<=16384);data.append(contentsOf:buffer.prefix(n))}
+ guard let request=try JSONSerialization.jsonObject(with:data) as? [String:Any] else{throw Rejected.guardFailed}
+ active=try Producer(request);active!.run();RunLoop.main.run()
+}catch{FileHandle.standardError.write(Data("Native Apple template input was rejected.\n".utf8));exit(1)}

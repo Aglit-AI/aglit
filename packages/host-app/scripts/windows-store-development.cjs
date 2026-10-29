@@ -96,7 +96,7 @@ if($p.Count -ne 1 -or $p[0].InstallLocation -ine $r.layout -or !$p[0].IsDevelopm
  console.log(JSON.stringify({kind:receipt.kind,name:receipt.name,development:receipt.development,sourceLoop:'compiled-entry-no-package-rebuild'}));
  return {executable:path.join(registeredLayout,'app',path.basename(electron)),registration:receipt};
 }
-async function launchWindowsStoreDevelopment(electron,host,args){
+async function launchWindowsStoreDevelopment(electron,host,args,{shouldStop=()=>false}={}){
  const env={...process.env,NODE_ENV:'development'};
  for(const key of Object.keys(env))if(key.startsWith('AGLIT_')||['ELECTRON_RUN_AS_NODE','NODE_OPTIONS','NODE_EXTRA_CA_CERTS','ELECTRON_OVERRIDE_DIST_PATH'].includes(key)||key.toLowerCase()==='psmodulepath')delete env[key];
  const selected=args.find(value=>value.startsWith('--aglit-mini-computer='));
@@ -108,7 +108,7 @@ async function launchWindowsStoreDevelopment(electron,host,args){
   const output=execFileSync(electron,[path.join(host,'.dev/windows-storage-migration.cjs'),...(mini?[mini]:[]),'--background'],{env,windowsHide:true,encoding:'utf8',timeout:120000,maxBuffer:65536});
   console.log(output.trim());
  }
- const {executable,registration}=await prepareWindowsStoreDevelopment(electron,host);
+ if(shouldStop())return;const {executable,registration}=await prepareWindowsStoreDevelopment(electron,host);if(shouldStop())return;
  const work=path.join(host,'.dev/windows-store-development');
  const launches=path.join(work,'launches');directory(launches);
  const launchDirectory=path.join(launches,crypto.randomUUID());directory(launchDirectory);
@@ -121,11 +121,17 @@ async function launchWindowsStoreDevelopment(electron,host,args){
  console.log('Windows Store-context source development log: '+path.join(launchDirectory,'host.log'));
  const stop=()=>{const file=path.join(launchDirectory,'stop.json');if(!fs.existsSync(file))fs.writeFileSync(file,JSON.stringify({kind:'aglit-source-development-quit-v1'}),{flag:'wx'});};
  for(const signal of ['SIGINT','SIGTERM'])process.once(signal,stop);
+ const birth=powershell("$r=[Console]::In.ReadToEnd()|ConvertFrom-Json;(Get-CimInstance Win32_Process -Filter ('ProcessId='+$r.pid)).CreationDate.ToUniversalTime().ToString('o')",{pid:activation.pid});
+ const ownerStop=message=>{if(message&&Object.keys(message).join(',')==='kind'&&message.kind==='aglit-development-stop-v1')stop();else if(message&&Object.keys(message).sort().join(',')==='id,kind,pid'&&message.kind==='aglit-source-pid-check-v1'&&/^[a-f0-9-]{36}$/.test(message.id)&&message.pid===activation.pid){let valid=false;try{const current=powershell("$r=[Console]::In.ReadToEnd()|ConvertFrom-Json;(Get-CimInstance Win32_Process -Filter ('ProcessId='+$r.pid)).CreationDate.ToUniversalTime().ToString('o')",{pid:activation.pid}),context=JSON.parse(powershell(fs.readFileSync(path.join(host,'dev/windows-store-context.ps1'),'utf8'),{pid:activation.pid,file}));valid=current===birth&&context.fullName===registration.fullName&&context.familyName===registration.familyName&&context.elevated===false&&context.appContainer===false;}catch{}if(process.send)process.send({kind:'aglit-source-pid-proof-v1',id:message.id,valid});}};
+ process.on('message',ownerStop);if(shouldStop())stop();let readyReported=false;
  const durationAt=args.indexOf('--duration-ms'),duration=durationAt>=0?Number(args[durationAt+1]):null;
  const deadline=duration===null?Infinity:Date.now()+duration+90000;
  const result=path.join(launchDirectory,'result.json');
  try{
-  while(!fs.existsSync(result)){if(Date.now()>deadline){stop();throw Error('Bounded native source shutdown remains unconfirmed');}await new Promise(resolve=>setTimeout(resolve,500));}
+  while(!fs.existsSync(result)){
+   if(!readyReported&&fs.existsSync(path.join(launchDirectory,'controller-ready.json'))){const ready=JSON.parse(custody.heldPrivateWindowsBytes(path.join(launchDirectory,'controller-ready.json'),256));if(Object.keys(ready).sort().join(',')!=='electronVersion,kind,nodeModuleVersion,pid'||ready.kind!=='aglit-native-development-host-ready-v1'||ready.pid!==activation.pid||!/^\d+\.\d+\.\d+$/.test(ready.electronVersion)||!/^[1-9][0-9]{1,3}$/.test(ready.nodeModuleVersion))throw Error('Original native controller readiness required');
+    if(args.includes('--shared-desktop-development'))require('./prepare-windows-desktop-development-envelope.cjs').prepareWindowsDesktopDevelopmentEnvelope({host,executable,electronVersion:ready.electronVersion,nodeModuleVersion:ready.nodeModuleVersion});readyReported=true;if(process.send)process.send({kind:ready.kind,pid:ready.pid});}
+   if(Date.now()>deadline){stop();throw Error('Bounded native source shutdown remains unconfirmed');}await new Promise(resolve=>setTimeout(resolve,500));}
   // This exit receipt grants no access. Its parent is the original private
   // launch directory; an elevated app can legitimately own the receipt as Administrators.
   const stat=fs.lstatSync(result);if(!stat.isFile()||stat.isSymbolicLink()||stat.nlink!==1||stat.size<1||stat.size>4096||fs.realpathSync(result)!==result)throw Error('Original bounded source exit receipt required');
@@ -134,6 +140,6 @@ async function launchWindowsStoreDevelopment(electron,host,args){
   if(!Number.isInteger(value.exitCode)||value.exitCode<0||value.exitCode>255)throw Error('Native source completion unavailable');
   console.log(fs.readFileSync(path.join(launchDirectory,'host.log'),'utf8'));
   process.exitCode=value.exitCode;
- }finally{for(const signal of ['SIGINT','SIGTERM'])process.removeListener(signal,stop);}
+ }finally{for(const signal of ['SIGINT','SIGTERM'])process.removeListener(signal,stop);process.removeListener('message',ownerStop);}
 }
 module.exports={prepareWindowsStoreDevelopment,launchWindowsStoreDevelopment};

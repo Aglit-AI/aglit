@@ -1,3 +1,4 @@
+import {startInactiveCodexRecoveryLoop,stopInactiveCodexRecoveryLoop} from './services/chat/chat-orchestrator-service';
 /**
  * bootstrap.ts
  *
@@ -568,6 +569,7 @@ export async function bootstrapServices(options: BootstrapOptions = {}): Promise
     taskSlackSocketModeService,
   };
 
+  startInactiveCodexRecoveryLoop();
   options.onReady?.();
 
   return bootstrapResult;
@@ -593,6 +595,7 @@ export function isBootstrapped(): boolean {
  * This allows re-initialization when modules are hot-reloaded.
  */
 export function resetBootstrap(): void {
+  stopInactiveCodexRecoveryLoop();
   isInitialized = false;
   bootstrapResult = null;
 }

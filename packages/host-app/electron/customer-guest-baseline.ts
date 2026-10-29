@@ -89,6 +89,41 @@ export function installedCustomerGuestBaseline(): CustomerGuestBaseline {
   } finally { fs.closeSync(fd); }
 }
 
+/** Recover an interrupted admission only from exact source-admitted archive
+ * bytes. The archive contains no VM identity; normal installation still checks
+ * the publisher and binds the app to the current original guest. Unknown files
+ * and ambiguous directories remain untouched. */
+export async function recoverCustomerGuestBaseline(directory:string, baselines:readonly CustomerGuestBaseline[],
+  assertLive:()=>Promise<unknown>, signal:AbortSignal):Promise<CustomerGuestArtifact|null> {
+  const denied=()=>Error('Original guest artifact admission is incomplete; existing files are preserved');
+  const original=fs.lstatSync(directory,{bigint:true});
+  const entries=await fs.promises.readdir(directory);
+  if(!entries.length)return null;
+  if(entries.length!==1||!/^guest-baseline-[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}\.zip$/.test(entries[0]))throw denied();
+  const file=path.join(directory,entries[0]),fd=fs.openSync(file,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW|fs.constants.O_NONBLOCK);
+  try{
+    const before=fs.fstatSync(fd,{bigint:true}),uid=BigInt(process.getuid!());
+    const current=async()=>{
+      await assertLive();
+      const root=fs.lstatSync(directory,{bigint:true});
+      if(signal.aborted||!root.isDirectory()||root.isSymbolicLink()||root.uid!==uid||(root.mode&0o077n)||
+        root.dev!==original.dev||root.ino!==original.ino||fs.realpathSync(directory)!==directory||
+        archiveStamp(fs.fstatSync(fd,{bigint:true}))!==archiveStamp(before)||
+        archiveStamp(fs.lstatSync(file,{bigint:true}))!==archiveStamp(before))throw denied();
+    };
+    if(!before.isFile()||before.uid!==uid||before.nlink!==1n||(before.mode&0o777n)!==0o600n)throw denied();
+    const candidates=baselines.filter(value=>BigInt(value.bytes)===before.size);
+    if(!candidates.length)throw denied();
+    await current();const hash=createHash('sha256');
+    for await(const chunk of fs.createReadStream(file,{fd,autoClose:false,start:0,end:Number(before.size)-1})){
+      await current();hash.update(chunk);
+    }
+    await current();const digest=hash.digest('hex'),baseline=candidates.find(value=>value.sha256===digest);
+    if(!baseline||JSON.stringify(await fs.promises.readdir(directory))!==JSON.stringify(entries))throw denied();
+    return Object.freeze({file,sha256:baseline.sha256,nativeBaseline:baseline});
+  }finally{fs.closeSync(fd)}
+}
+
 /** Exact pinned public archive only. Never copies or launches the thin host App. */
 export async function acquireCustomerGuestBaseline(directory: string, assertLive: () => Promise<unknown>, signal: AbortSignal): Promise<CustomerGuestArtifact> {
   const baseline = installedCustomerGuestBaseline();
