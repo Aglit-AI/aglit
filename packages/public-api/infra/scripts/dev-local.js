@@ -1930,15 +1930,16 @@ function startLocalSubdomainHostProxy() {
       req.headers[':authority'] ||
       `${DEFAULT_LOCAL_APP_HOST}:${LOCAL_SUBDOMAIN_PROXY_PORT}`;
     const originalHostname = originalHost.replace(/:\d+$/, '').trim().toLowerCase();
-    const canonicalAppOrigin = `${LOCAL_APP_PUBLIC_PROTOCOL}://${DEFAULT_LOCAL_APP_HOST}`;
+    const canonicalAppOrigin = `${LOCAL_APP_PUBLIC_PROTOCOL}://${DEFAULT_LOCAL_APP_HOST}${isLoopbackHost(DEFAULT_LOCAL_APP_HOST) ? ':' + LOCAL_SUBDOMAIN_PROXY_PORT : ''}`;
     if (
+      originalHostname !== DEFAULT_LOCAL_APP_HOST && (
       originalHostname === '127.0.0.1' ||
       originalHostname === 'localhost' ||
       originalHostname === 'aglit.app' ||
       originalHostname === 'www.aglit.app' ||
       originalHostname === 'aglit.test' ||
       originalHostname === 'www.aglit.test' ||
-      originalHostname === 'console.aglit.test'
+      originalHostname === 'console.aglit.test')
     ) {
       const redirectLocation = `${canonicalAppOrigin}${req.url || '/'}`;
       res.writeHead(307, {

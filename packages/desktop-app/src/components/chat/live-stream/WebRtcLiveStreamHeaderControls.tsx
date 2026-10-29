@@ -78,6 +78,7 @@ type WebRtcLiveStreamHeaderControlsProps = {
   showDesktopActionControls?: boolean;
   showAppPickerControl?: boolean;
   hidePointerMode?: boolean;
+  phoneControls?: boolean;
   deviceHardwareButtons?: Array<{
     id: 'home' | 'back' | 'lock' | 'volume-up' | 'volume-down';
     label: string;
@@ -129,6 +130,7 @@ export function WebRtcLiveStreamHeaderControls({
   showDesktopActionControls = true,
   showAppPickerControl = true,
   hidePointerMode = false,
+  phoneControls = false,
   deviceHardwareButtons,
   onDeviceHardwareButton,
   onCaptureScreenshot,
@@ -539,6 +541,7 @@ export function WebRtcLiveStreamHeaderControls({
       <button
         type="button"
         {...buildActionButtonHandlers(onCaptureScreenshot)}
+        disabled={!isInteractive}
         className={actionButtonClass()}
         title="Screenshot"
         aria-label="Screenshot"
@@ -560,8 +563,8 @@ export function WebRtcLiveStreamHeaderControls({
           setShowTypePanel(opening);
         }}
         className={interactiveActionButtonClass(showTypePanel)}
-        title={t('liveStream.visualWindow.typeAndKeysTitle')}
-        aria-label={t('liveStream.visualWindow.typeAndKeysTitle')}
+        title={phoneControls ? 'Keyboard' : t('liveStream.visualWindow.typeAndKeysTitle')}
+        aria-label={phoneControls ? 'Keyboard' : t('liveStream.visualWindow.typeAndKeysTitle')}
       >
         {renderActionContent(
           'Type',
@@ -898,7 +901,7 @@ export function WebRtcLiveStreamHeaderControls({
                 onTouchEndCapture={stopControlEvent}
                 onWheelCapture={stopControlEvent}
               >
-                {showTypePanel && showAdvancedKeys ? (
+                {showTypePanel && showAdvancedKeys && !phoneControls ? (
                   <div className="mb-2">
                     <div className="mb-1 text-[10px] font-semibold uppercase tracking-wide text-white/60">
                       Function keys
@@ -979,26 +982,28 @@ export function WebRtcLiveStreamHeaderControls({
                   >
                     {typeInput.length > 0 ? sendPreviewLabel : 'Return'}
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => setShowAdvancedKeys(value => !value)}
-                    className={`${keyboardKeyButtonClass} inline-flex items-center justify-center`}
-                    title={
-                      showAdvancedKeys
-                        ? 'Hide advanced keyboard controls'
-                        : 'Show advanced keyboard controls'
-                    }
-                    aria-label={
-                      showAdvancedKeys
-                        ? 'Hide advanced keyboard controls'
-                        : 'Show advanced keyboard controls'
-                    }
-                    aria-expanded={showAdvancedKeys}
-                  >
-                    <Keyboard className="h-4 w-4" aria-hidden="true" />
-                  </button>
+                  {!phoneControls && (
+                    <button
+                      type="button"
+                      onClick={() => setShowAdvancedKeys(value => !value)}
+                      className={`${keyboardKeyButtonClass} inline-flex items-center justify-center`}
+                      title={
+                        showAdvancedKeys
+                          ? 'Hide advanced keyboard controls'
+                          : 'Show advanced keyboard controls'
+                      }
+                      aria-label={
+                        showAdvancedKeys
+                          ? 'Hide advanced keyboard controls'
+                          : 'Show advanced keyboard controls'
+                      }
+                      aria-expanded={showAdvancedKeys}
+                    >
+                      <Keyboard className="h-4 w-4" aria-hidden="true" />
+                    </button>
+                  )}
                 </div>
-                {showTypePanel && showAdvancedKeys ? (
+                {showTypePanel && showAdvancedKeys && !phoneControls ? (
                   <>
                     <div className="mt-2 grid grid-cols-2 gap-1">
                       <button

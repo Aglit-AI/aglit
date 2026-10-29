@@ -4496,6 +4496,15 @@ let emergencyKillSwitchInFlight = false;
 let quitForUpdateInProgress = false;
 
 const buildRemoteDesktopHostUrl = (baseUrl: string): string => {
+  // The source guest API already proxies Vite assets. Keep its publisher and
+  // credentialed raw capture on one origin; the renderer-only Vite server
+  // cannot authorize capture or answer the supervisor's CORS preflight.
+  if (isDev && process.env.AGLIT_LOCAL_GUEST === '1') {
+    const apiPort = Number(process.env.SERVER_PORT || 49117);
+    if (!Number.isInteger(apiPort) || apiPort < 1 || apiPort > 65535)
+      throw new Error('Original guest publisher API port required');
+    baseUrl = `http://127.0.0.1:${apiPort}`;
+  }
   const normalizedBase = baseUrl.endsWith('/') ? baseUrl.slice(0, -1) : baseUrl;
   // The dev Vite proxy reserves `/remote-desktop-host` for remote-access API routing.
   // Keep the hidden renderer on the SPA root and select its dedicated surface by query.

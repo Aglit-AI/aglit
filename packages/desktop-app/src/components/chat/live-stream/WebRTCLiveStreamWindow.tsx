@@ -1405,10 +1405,11 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
         setShowTypePanel={setShowTypePanel}
         setTypeInput={setTypeInput}
         showTypePanel={showTypePanel}
-        isFullscreenLike={Boolean(isFullscreenOverride)}
+        isFullscreenLike={Boolean(isFullscreenOverride) || isNativePlayerFullscreen}
         isStreamRotated={streamRotationEnabled}
         keyboardPanelHost={keyboardPanelHost}
-        showDesktopActionControls={showDesktopActionControls}
+        showDesktopActionControls={showDesktopActionControls || selectedPeripheral}
+        phoneControls={selectedPeripheral}
         showAppPickerControl={showAppPickerControl && !selectedPeripheral}
         hidePointerMode={selectedPeripheral}
         deviceHardwareButtons={phoneHardwareButtons}
@@ -1422,7 +1423,7 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
     </div>
   );
 
-  const floatingRightContent = showDesktopActionControls
+  const floatingRightContent = showDesktopActionControls || selectedPeripheral
     ? renderKeyboardActionControl()
     : undefined;
 
@@ -1507,7 +1508,7 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
           ) : undefined
         }
         variant={variant}
-        showControls={showControls}
+        showControls={showControls || selectedPeripheral}
         stream={selectedMediaEvent}
         floatingRightContent={floatingRightContent}
         onBack={onBack}

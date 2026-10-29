@@ -1,0 +1,16 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Original Host phone bridge provisioning",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["kind", "installationId", "hostBinding", "vmId", "enrollmentRevision", "bridgeUrl", "token"],
+  "properties": {
+    "kind": {"const": "aglit-host-phone-bridge-v1"},
+    "installationId": {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"},
+    "hostBinding": {"type": "string", "pattern": "^customer-mac:[0-9a-f]{64}$"},
+    "vmId": {"type": "string", "pattern": "^aglit-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"},
+    "enrollmentRevision": {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"},
+    "bridgeUrl": {"type": "string", "maxLength": 128, "pattern": "^http://(?:10\\.[0-9.]+|192\\.168\\.[0-9.]+):[0-9]{1,5}$"},
+    "token": {"type": "string", "maxLength": 4096, "pattern": "^[A-Za-z0-9._~+/-]*$"}
+  }
+}
