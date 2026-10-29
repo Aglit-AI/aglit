@@ -164,9 +164,10 @@ async function preserveClosedCommandFailure({config,target,stateFile,nextSource,
       !commit.test(nextSource||'')) return false;
   if (typeof target.id!=='string' || !/^[a-z0-9][a-z0-9-]{0,63}$/.test(target.id) || !path.isAbsolute(config.stateDirectory) ||
       !path.isAbsolute(target.directory) || typeof stateFile!=='string' || !path.isAbsolute(stateFile)) throw Error('Original ordinary target state required');
-  const attempt=path.dirname(stateFile),occurrence=path.relative(path.join(config.stateDirectory,'build-attempts',target.id),attempt);
-  const reusable=uuid.test(occurrence)?require('./package-cd-build-source.cjs').readSourceLayout(config.stateDirectory,target.id,occurrence):undefined;
-  const completedAttempt=process.platform==='darwin' && uuid.test(occurrence) && path.basename(stateFile)==='state.json' &&
+  const sourceLayout=require('./package-cd-build-source.cjs'),attempt=path.dirname(stateFile),occurrence=path.basename(attempt);
+  const originalAttempt=uuid.test(occurrence)&&samePath(attempt,sourceLayout.attemptRoot(config.stateDirectory,target.id,occurrence));
+  const reusable=originalAttempt?sourceLayout.readSourceLayout(config.stateDirectory,target.id,occurrence):undefined;
+  const completedAttempt=process.platform==='darwin' && originalAttempt && path.basename(stateFile)==='state.json' &&
     (samePath(target.directory,path.join(attempt,'source')) || reusable && samePath(target.directory,reusable.directory));
   // A completed first recovery intent later runs ordinary CD in its own source.
   // Its caller must first verify that completed record's retained bindings.
