@@ -50,6 +50,7 @@ import {
 } from '../core/datadog-redaction';
 import { infoLog, initializeInfoLogging } from '../core/info-logging';
 import { UserInformationService } from '../core/services/user-information-service';
+import { withoutAccountTrialPolicy } from '../core/services/account-trial-policy';
 import {
   loadOptionalAuthUserProfile,
   shouldLoadOptionalAuthUserProfile,
@@ -4379,7 +4380,7 @@ app.post('/auth/email/verify-code', async c => {
 
     return c.json(
       {
-        user,
+        user: withoutAccountTrialPolicy(user),
         sessionId: authService.toSessionCookieValue(session),
         csrfToken: session.csrfToken,
         refreshToken: emailRefresh.refreshToken,
@@ -5588,7 +5589,7 @@ app.post('/create-with-oauth', async c => {
     }
 
     const response: CreateUserWithOAuthResponse = {
-      user,
+      user: withoutAccountTrialPolicy(user),
       sessionId: authService.toSessionCookieValue(session),
       message: 'User authenticated successfully',
       accessToken: effectiveAccessToken, // Include access token for desktop app
@@ -5687,7 +5688,7 @@ app.post('/refresh-token', async c => {
         csrfToken: session.csrfToken,
         refreshToken: rotated.refreshToken,
         expiresIn: 24 * 60 * 60,
-        user,
+        user: withoutAccountTrialPolicy(user),
       });
     }
 
@@ -5918,7 +5919,7 @@ app.post('/refresh-token', async c => {
       expiresIn: result.expiresIn,
       scopes: result.scopes,
       success: true,
-      user, // Include user info to enable userId migration in existing sessions
+      user: user ? withoutAccountTrialPolicy(user) : user, // Retain public userId migration without internal trial policy.
     });
   } catch (error) {
     console.error('Token refresh error:', error);

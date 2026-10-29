@@ -8,7 +8,7 @@ const { resolveCloudflareDeployToken } = require('../deploy/cloudflare-deploy-au
 async function main() {
   const args = process.argv.slice(2);
   if (args.length === 1 && args[0] === '--help') {
-    console.log('Usage: node scripts/mobile/subscription-trial.cjs show|set|reset --email <email> [--started-at <ISO date> --reason <reason>]. set changes only the operator trial override; reset restores the real Aglit account creation date. Requires the provisioned Cloudflare KV operator credential.');
+    console.log('Usage: node scripts/mobile/subscription-trial.cjs show|set|reset --email <email> [--started-at <ISO date> --reason <reason>]. set changes only the operator trial override; set preserves the existing 30-day operator grant; reset restores the real account creation date and its original trial policy. Requires the provisioned Cloudflare KV operator credential.');
     return;
   }
   const [action, ...rest] = args;
@@ -53,6 +53,7 @@ async function main() {
   if (!raw) throw Error('Canonical account not found');
   const user = JSON.parse(raw);
   if (user.id !== userId || user.email?.trim().toLowerCase() !== email) throw Error('Canonical account mapping does not match');
+  if (user.accountTrialPolicy !== undefined && user.accountTrialPolicy !== 'seven-days-v1') throw Error('Invalid account trial policy');
   const key = 'subscription-trial-start:v1:' + userId;
   const prior = await request(users, key);
   const before = prior === null ? null : JSON.parse(prior);
@@ -60,13 +61,14 @@ async function main() {
   if (action === 'set') await request(users, key, 'PUT', JSON.stringify(next));
   if (action === 'reset') await request(users, key, 'DELETE');
   const override = action === 'show' ? before : next;
+  const trialDays = override !== null ? 30 : user.accountTrialPolicy === 'seven-days-v1' ? 7 : 30;
   const effective = Date.parse(override?.startedAt ?? user.createdAt);
   console.log(JSON.stringify({
-    action, email, accountCreatedAt: user.createdAt,
+    action, email, accountCreatedAt: user.createdAt, trialDays,
     previousOverride: before, override,
     trialStartedAt: Number.isFinite(effective) ? new Date(effective).toISOString() : null,
-    trialExpiresAt: Number.isFinite(effective) ? new Date(effective + 30 * 86400000).toISOString() : null,
-    trialActive: Number.isFinite(effective) && effective <= Date.now() && effective + 30 * 86400000 > Date.now(),
+    trialExpiresAt: Number.isFinite(effective) ? new Date(effective + trialDays * 86400000).toISOString() : null,
+    trialActive: Number.isFinite(effective) && effective <= Date.now() && effective + trialDays * 86400000 > Date.now(),
     ...(action === 'show' ? {} : { reason, note: 'KV changes may take up to 60 seconds to reach cached access checks. Store purchases and billing are unchanged.' }),
   }, null, 2));
 }
