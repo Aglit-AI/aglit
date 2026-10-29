@@ -1,5 +1,6 @@
 import { Platform, Text, View } from 'react-native';
 import productCopy from '../../../types/src/product-copy.json';
+import subscriptionCopy from '../../../host-setup-shared/src/ui/subscription-copy.json';
 
 import { useTypedTranslation } from '../../i18n';
 import { useMobileLoginPageStore } from '../../stores/mobile-login-page-store';
@@ -18,7 +19,7 @@ const newChatLoginStyles = {
   heroCard: [
     styles.heroCard,
     {
-      width: '92%',
+      width: '100%',
       maxWidth: 420,
       alignSelf: 'center',
       marginHorizontal: 0,
@@ -88,7 +89,7 @@ const newChatLoginStyles = {
   heroTitle: [
     styles.heroTitle,
     {
-      marginTop: 24,
+      marginTop: 8,
       color: '#090909',
       fontSize: 38,
       lineHeight: 39,
@@ -107,16 +108,17 @@ const newChatLoginStyles = {
     styles.heroSubtitle,
     {
       alignSelf: 'stretch',
-      borderLeftWidth: 1,
+      borderLeftWidth: 0,
       borderLeftColor: '#111111',
-      paddingLeft: 12,
+      paddingLeft: 0,
       color: '#525252',
       fontSize: 14,
       lineHeight: 21,
       textAlign: 'left',
-      maxWidth: 310,
+      maxWidth: undefined,
     },
   ],
+  requirementNote: [styles.requirementNote, { color: '#525252', fontSize: 14, lineHeight: 21, textAlign: 'left', maxWidth: undefined, marginTop: 0 }],
   emailButton: [
     styles.emailButton,
     {
@@ -190,7 +192,7 @@ const newChatLoginStyles = {
   unauthenticatedSection: [
     styles.unauthenticatedSection,
     {
-      marginTop: 24,
+      marginTop: 8,
       gap: 18,
       flexGrow: 0,
     },
@@ -378,7 +380,7 @@ function NewChatLoginWordmark() {
   );
 }
 
-export function MobileLoginPage() {
+export function MobileLoginPage({ onViewPlans }: { onViewPlans?: () => void }) {
   const { t } = useTypedTranslation();
   const state = useMobileLoginPageStore(store => store.pageState);
   if (!state) {
@@ -395,7 +397,9 @@ export function MobileLoginPage() {
         titleSecondRest=""
         titleThirdAccent=""
         titleThirdRest=""
-        subtitle="Sign in to assign work, watch the computer live, and review proof from your phone."
+        subtitle={subscriptionCopy.remoteLoginDescription}
+        requirementNote={subscriptionCopy.remoteLoginRequirement}
+        onViewPlans={onViewPlans}
         termsLabel={t('settings.terms')}
         privacyLabel={t('settings.privacy')}
         googleLabel={t('common.auth.signInWithGoogle')}

@@ -921,6 +921,7 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
   // still needs a native sign-in. Keep that recovered remote state, but never
   // mount the authenticated WebView until public auth is ready. Otherwise the
   // web shell renders its own login page inside the WebView.
+  const [showSignedOutPlans, setShowSignedOutPlans] = useState(false);
   const shouldShowNativeLogin = shouldShowNativeLoginScreen(hasSession, isPublicLoginRequired);
 
   useEffect(() => {
@@ -2918,6 +2919,7 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
         <Text style={styles.mobileWebShellLoadingText}>Opening your mobile computer…</Text>
       </View>;
     }
+    if (showSignedOutPlans) return <MobileSubscriptionGate client={invitationClient} accountEmail={null} startWithPlans onDismissPlans={() => setShowSignedOutPlans(false)} onSignOut={() => setShowSignedOutPlans(false)}>{null}</MobileSubscriptionGate>;
     return (
       <View style={styles.safeArea}>
         <StatusBar style="dark" backgroundColor="#ffffff" />
@@ -2933,16 +2935,16 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
               style={styles.mainScrollView}
               keyboardShouldPersistTaps="always"
               keyboardDismissMode="on-drag"
-              contentContainerStyle={[styles.content, styles.unauthenticatedContent]}
+              contentContainerStyle={[styles.content, styles.unauthenticatedContent, { justifyContent: 'flex-start', paddingHorizontal: 20, paddingTop: 8, gap: 16, alignSelf: 'center', width: '100%', maxWidth: 460 }]}
             >
               {localComputers.error && <>
                 <Text accessibilityRole="alert">Unable to open your mobile computer: {localComputers.error}</Text>
                 <Pressable accessibilityRole="button" onPress={localComputers.retry}><Text>Retry</Text></Pressable>
               </>}
-              {localComputers.reopen && <Pressable accessibilityRole="button" accessibilityLabel="Back to mobile computer" onPress={localComputers.reopen} style={{ alignSelf: 'flex-start', paddingHorizontal: 16, paddingVertical: 12 }}>
+              {localComputers.reopen && <Pressable accessibilityRole="button" accessibilityLabel="Back to mobile computer" onPress={localComputers.reopen} style={{ alignSelf: 'flex-start', paddingHorizontal: 0, paddingVertical: 12 }}>
                 <Text style={{ fontSize: 16, fontWeight: '600' }}>‹ Back</Text>
               </Pressable>}
-              <MobileLoginPage />
+              <MobileLoginPage onViewPlans={() => setShowSignedOutPlans(true)} />
             </ScrollView>
           </SafeAreaView>
         </LinearGradient>

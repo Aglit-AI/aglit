@@ -58,9 +58,9 @@ export function NativeComputerHostPage({ sourceUrl, onClose, onSignIn, onDiagnos
     <StatusBar hidden={fullscreen && !showDesktop} barStyle={fullscreen && !showDesktop ? 'light-content' : 'dark-content'} />
     <View style={[s.flex, { overflow: 'hidden' }]}>
     {host ? <>
-      {!showDesktop && (onSignIn || !configured) && <View style={{ zIndex: 2, backgroundColor: '#fff', flexDirection: 'row', justifyContent: 'flex-end', gap: 16, paddingHorizontal: 20, paddingVertical: 8 }}>
-        {onSignIn && <Pressable accessibilityRole="button" accessibilityLabel="Sign in or sign up" testID="mobile-computer-account-button" onPress={onSignIn} style={[s.link, { padding: 8 }]}><Svg width={28} height={28} viewBox="0 0 24 24" fill="none" stroke="#111111" strokeWidth={1.7}><Circle cx={12} cy={12} r={9} /><Circle cx={12} cy={9} r={3} /><Path d="M5.5 18.3c.9-3 3-4.3 6.5-4.3s5.6 1.3 6.5 4.3" /></Svg></Pressable>}
+      {!showDesktop && (onSignIn || !configured) && <View style={{ zIndex: 2, backgroundColor: '#fff', flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 16, paddingHorizontal: 20, paddingVertical: 8 }}>
         {!configured && <Pressable accessibilityRole="button" onPress={() => setDesktop(true)} style={s.link}><Text style={s.linkText}>Open computer</Text></Pressable>}
+        {onSignIn && <Pressable accessibilityRole="button" accessibilityLabel="Sign in or sign up" testID="mobile-computer-account-button" onPress={onSignIn} style={[s.link, { padding: 8 }]}><Svg width={28} height={28} viewBox="0 0 24 24" fill="none" stroke="#111111" strokeWidth={1.7}><Circle cx={12} cy={12} r={9} /><Circle cx={12} cy={9} r={3} /><Path d="M5.5 18.3c.9-3 3-4.3 6.5-4.3s5.6 1.3 6.5 4.3" /></Svg></Pressable>}
       </View>}
       {/* Keep the native computer and its browser attached while the product UI is open. */}
       <View ref={desktopView} collapsable={false} onLayout={event => {

@@ -2,6 +2,12 @@
 
 Anywhere Access uses `ai.aglit.anywhere.monthly` on iOS and Android. The US base price is $4.99 per month, localized by each store, with one calendar month free on Apple and 30 days free on Google Play for eligible new subscribers. The paywall reads the actual localized renewal price and trial eligibility from the store; source copy alone does not change store billing. Users enroll in the store subscription before the trial begins. The store determines trial eligibility and renews automatically unless the user cancels.
 
+## Trial duration and mobile sign-in copy
+
+Confirmed by Allen on October 29, 2026: keep the existing **30-day account trial**; do not describe Anywhere Access as a one-week trial. The shared login disclosure lives in `packages/host-setup-shared/src/ui/subscription-copy.json`. Local mobile computer setup does not require Aglit login or an Anywhere Access subscription. Sign in to control other computers, and use **View Anywhere Access plans** to open the existing native purchase page.
+
+The account trial starts at account creation. Any separately eligible store introductory offer is shown from the actual store catalog (currently one calendar month on Apple and 30 days on Google Play). Viewing plans starts no subscription or trial checkout.
+
 ## One subscription across platforms
 
 A verified subscription belongs to the signed-in Aglit account, not a device or operating system. The canonical `GET /api/subscriptions/access` returns that one entitlement for Mac, Windows, Android and iOS; `/mobile` remains compatible with already released clients. Desktop and mobile consume the same status and existing device authorization still applies. The mobile gate checks this account entitlement on launch, foreground and its existing refresh interval, and skips the paywall when the account is entitled. Sign in with the same Aglit account on every platform; matching emails, platform identities and claimed purchase fields never grant access.
