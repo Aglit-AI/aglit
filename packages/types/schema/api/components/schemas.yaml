@@ -827,6 +827,24 @@ components:
           items:
             type: string
 
+    ManagedModelEndpointsResponse:
+      type: object
+      additionalProperties: false
+      required: [endpoints]
+      properties:
+        endpoints:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [endpoint, chatProvider]
+            properties:
+              endpoint:
+                $ref: '#/components/schemas/RegisteredEndpoint'
+              chatProvider:
+                type: string
+                enum: [aglit]
+
     RegisteredEndpoint:
       type: object
       required: [id, name, endpointUrl, capabilities]

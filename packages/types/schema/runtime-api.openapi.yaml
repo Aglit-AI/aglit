@@ -5731,7 +5731,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: 'api.openapi.yaml#/paths/~1system~1model-endpoints/get/responses/200/content/application~1json/schema'
+                $ref: 'api.openapi.yaml#/components/schemas/ManagedModelEndpointsResponse'
         '400':
           description: Unknown input
         '401':
