@@ -5974,11 +5974,24 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
       ? path.resolve(path.dirname(generation.developmentEntryPath), '../..')
       : null;
     const codeDist = generation.runtimeReleasePath ? path.join(generation.runtimeReleasePath, 'dist-electron') : developmentDist;
+    // An admitted source generation supplies JavaScript only. Keep the original
+    // native Node envelope separate from that generation's MCP script closure.
+    // Public runtime releases still resolve both from their own sealed release.
+    const developmentCustody = developmentDist && this.options.developmentEntryPath &&
+      process.env.AGLIT_LOCAL_GUEST === '1'
+      ? holdDevelopmentCustomerWorker(generation.developmentEntryPath!) : undefined;
+    try {
+    developmentCustody?.assertCurrent();
+    const nativeRuntimeRoot = developmentCustody ? process.env.AGLIT_RUNTIME_ROOT : undefined;
+    if (developmentCustody && (!nativeRuntimeRoot || !path.isAbsolute(nativeRuntimeRoot))) {
+      throw new Error('Original development native runtime is unavailable');
+    }
+    const nativeDist = nativeRuntimeRoot ? path.join(nativeRuntimeRoot, 'dist-electron') : codeDist;
     const packagedRuntime = codeDist
       ? {
           resourcesRoot: generation.runtimeReleasePath || process.env.AGLIT_RUNTIME_ROOT || developmentDist,
           nodePath: path.join(
-            codeDist,
+            nativeDist!,
             'runtime',
             process.platform === 'win32' ? 'node.exe' : 'node'
           ),
@@ -6126,6 +6139,7 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
         throw new Error('Deployment verification cannot use root agent');
       await assertManagedCanaryScope();
 
+      developmentCustody?.assertCurrent();
       const child = spawn(
         nodePath,
         [
@@ -6294,6 +6308,9 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
       }
     } finally {
       probeConfig.cleanup();
+    }
+    } finally {
+      developmentCustody?.close();
     }
   }
 
