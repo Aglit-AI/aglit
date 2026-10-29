@@ -106,6 +106,14 @@ PPID1, open port or health response alone grants no recovery authority.
 
 ## Acceptance record
 
+Qualify Mike's original development VM first: complete setup, supported pending
+permissions and the affected native action, visible renderer HMR, API replacement,
+ordinary quit/cold boot/reconnect, active-work veto and two-way audio PCM. Then
+repeat local setup on Agle and the other devices with sufficient capacity. Only
+after those local-development gates pass, install and qualify TestFlight on a
+separate device kept free of local development. Do not use a package install to
+skip an unresolved development lifecycle failure.
+
 Keep evidence per original target and source revision. The following is the
 October 28 investigation checkpoint, not a release qualification:
 
