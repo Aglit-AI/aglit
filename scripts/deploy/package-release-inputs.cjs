@@ -48,6 +48,8 @@ const WINDOWS_DEPLOY_INPUTS=Object.freeze([
  'scripts/deploy/heavy-deploy-lease-disk-admission.cjs',
  'scripts/deploy/host-release-privacy.cjs',
  'scripts/deploy/release-privacy-policy.cjs',
+ 'scripts/deploy/github-release-publisher.cjs',
+ 'scripts/deploy/github-release-publisher.schema.json',
  'scripts/deploy/inspect-shared-release-zip.py',
  'scripts/deploy/install-shared-host-controller.ps1',
  'scripts/deploy/macos-signing-keychain.cjs',
