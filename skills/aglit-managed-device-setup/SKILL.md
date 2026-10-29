@@ -27,6 +27,13 @@ A signed shell and passing source compilation do not prove VM onboarding or a
 working source handoff. Keep capacity, account, renderer/backend reload, native
 tools and audio failures explicit per device.
 
+After refreshing source, run the direct Mac launcher with `--compile-only`;
+installed convenience wrappers must forward their arguments. Bundle shared setup
+contracts from workspace source rather than relying on a prior `dist` build.
+Native or source-loader changes since the installed development shell require
+one refreshed signed shell. Preserve that compatibility check and the original
+profile; ordinary JavaScript edits continue to reuse the compatible shell.
+
 On Windows, an SSH administrator session can activate the registered source app
 with an elevated token. Use the existing Limited interactive-user workflow and
 verify native context admission; preserve UAC and PowerShell execution policy.
