@@ -27,6 +27,26 @@ async function subscriptionReviewPlan(request, appId) {
   if (!groups.some(row => row.id === config.group)) throw Error('Subscription group belongs to another app');
   const subscriptions = await list(request, `/subscriptionGroups/${config.group}/subscriptions?limit=200`);
   const product = subscriptions.find(row => row.id === config.subscription);
+  // Apple requires the first subscription and binary to use the ASC website.
+  // An approved binary, group or non-consumable is not subscription approval.
+  const subscriptionVersions = new Map();
+  let previouslyApproved = false, catalogCount = 0;
+  if (groups.length > 200) throw Error('Subscription approval inventory is unavailable; use the App Store Connect website and preserve existing reviews');
+  for (const group of groups) {
+    if (typeof group.id !== 'string' || !/^[A-Za-z0-9-]{1,100}$/.test(group.id)) throw Error('Subscription approval identity is unavailable');
+    const catalog = group.id === config.group ? subscriptions : await list(request, `/subscriptionGroups/${group.id}/subscriptions?limit=200`);
+    catalogCount += catalog.length;
+    if (catalogCount > 4000) throw Error('Subscription approval inventory exceeded its bound; preserve existing reviews');
+    for (const subscription of catalog) {
+      if (typeof subscription.id !== 'string' || !/^[A-Za-z0-9-]{1,100}$/.test(subscription.id)) throw Error('Subscription approval identity is unavailable');
+      if (subscription.type === 'subscriptions' && subscription.attributes?.state === 'APPROVED') { previouslyApproved = true; break; }
+      const versions = await list(request, `/subscriptions/${subscription.id}/versions?limit=200`);
+      subscriptionVersions.set(subscription.id, versions);
+      if (versions.some(row => row.type === 'subscriptionVersions' && typeof row.id === 'string' && /^[A-Za-z0-9-]{1,100}$/.test(row.id) && Number.isInteger(row.attributes?.version) && row.attributes.state === 'APPROVED')) { previouslyApproved = true; break; }
+    }
+    if (previouslyApproved) break;
+  }
+  if (!previouslyApproved) throw Error('Submit the first subscription with the app binary through https://appstoreconnect.apple.com; existing reviews were left unchanged');
   if (product?.attributes?.productId !== config.product || product.attributes.subscriptionPeriod !== 'ONE_MONTH') throw Error('Subscription identity differs');
   if (!['READY_TO_SUBMIT','WAITING_FOR_REVIEW','IN_REVIEW','PENDING_BINARY_APPROVAL','APPROVED'].includes(product.attributes.state)) throw Error('Complete subscription metadata and its App Review screenshot before replacing app review');
   const screenshot = (await request(`/subscriptions/${config.subscription}/appStoreReviewScreenshot`)).data;
@@ -36,7 +56,8 @@ async function subscriptionReviewPlan(request, appId) {
     ['subscriptionVersion', 'subscriptionVersions', `/subscriptions/${config.subscription}/versions?limit=200`],
     ['subscriptionGroupVersion', 'subscriptionGroupVersions', `/subscriptionGroups/${config.group}/versions?limit=200`],
   ]) {
-    const versions = await list(request, route);
+    const versions = relationship === 'subscriptionVersion' && subscriptionVersions.has(config.subscription)
+      ? subscriptionVersions.get(config.subscription) : await list(request, route);
     if (!versions.length || versions.some(row => !Number.isInteger(row.attributes?.version))) throw Error('Subscription version identity unavailable');
     const maximum = Math.max(...versions.map(row => row.attributes.version));
     const latest = versions.filter(row => row.attributes.version === maximum);
