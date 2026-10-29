@@ -75,7 +75,7 @@ function publication(sourceRoot,packageName,platform,source,receipt,ref){
  const selectedReceiptFile=path.join(sourceRoot,'.deploy-state',packageName+'-package.json'),selectedReceipt=files.read(selectedReceiptFile);
  if(selectedReceipt?.sha256!==binding.builtReceiptSha256){need(ref===undefined,'Selected admitted build receipt changed');return null;}
  const op=files.read(binding.operation);need(op?.sha256===binding.operationSha256,'Original admitted build changed');const record=JSON.parse(op.bytes),capsule=path.dirname(binding.operation);
- need(binding.operation===path.join(os.homedir(),'.aglit-ai/release-artifacts','.package-operations-'+packageName,record.id,'operation.json')&&uuid(record.id),'Original private native build capsule required');
+ need(binding.operation===path.join(os.homedir(),'.aglit-ai/pipelines/release-artifacts','.package-operations-'+packageName,record.id,'operation.json')&&uuid(record.id),'Original private native build capsule required');
  // An old selector never qualifies another selected receipt or source.
  if(record.source!==source||record.packageName!==packageName||record.platform!==platform||record.sourceRoot!==sourceRoot)return null;
  const built=files.read(path.join(capsule,'built-package-receipt.json'));need(built?.sha256===binding.builtReceiptSha256&&record.builtReceiptSha256===binding.builtReceiptSha256&&record.state==='built'&&record.selectedReceiptPublished===true&&instant(record.finishedAt),'Original completed selected native build required');

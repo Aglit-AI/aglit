@@ -25,7 +25,7 @@ PREREQUISITE_SHA = "34a89f331d1a4869107051f3919812f6700397636a76ed97807c64c04d4a
 BOOTSTRAP_SCHEMA_SHA = "20ddb8c7c5c3bc6d01916e742ccc965d8b5cd2324aa103feb76d7ea6f540c640"
 COMPILE_SOURCE = "8988763d8a4b19fa0839312d2d20f02bcc7eb341"
 COMPILE_RECEIPT_SHA = "5447345dabd7cfe30779c2e9fe70213df8d1fcf80b9f1ee5c2ad77c75c2a9a27"
-BUILD_ROOT = Path("/Users/admin/.aglit-ai/purgeable-artifacts")
+BUILD_ROOT = Path("/Users/admin/.aglit-ai/pipelines/artifacts")
 READY_FALSE = {key: False for key in ("executed", "installed", "notarized", "factoryBooted",
     "firstGuiLoginVerified", "postLoginVolumeOwnershipVerified", "runtimeReady", "distributionEligible")}
 support = contracts = custody = None

@@ -25,7 +25,7 @@
     },
     "outputDirectory": {
       "type": "string",
-      "pattern": "^/[^\\u0000-\\u001f]+/\\.aglit-ai/purgeable-artifacts/customer-mac-factory-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+      "pattern": "^/[^\\u0000-\\u001f]+/\\.aglit-ai/(?:purgeable-artifacts|pipelines/artifacts)/customer-mac-factory-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
     },
     "appleRestoreImage": {
       "type": "string",

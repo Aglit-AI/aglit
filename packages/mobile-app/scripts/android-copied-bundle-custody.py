@@ -73,7 +73,7 @@ def load_mobile(root):
 
 
 def original_build(mobile, core, root, capsule):
-    release = Path.home() / '.aglit-ai/release-artifacts'
+    release = Path.home() / '.aglit-ai/pipelines/release-artifacts'
     need(capsule.parent == release / '.package-operations'
          and UUID.fullmatch(capsule.name), 'Original mobile allocation required')
     core.canon(capsule.parent, True)
@@ -100,7 +100,7 @@ def original_build(mobile, core, root, capsule):
          and op.get('selectedReceiptSha256') == mobile.digest(built_raw),
          'Original Android receipt required')
     output = Path(built['directory'])
-    need(output.parent == release / 'android' and UUID.fullmatch(output.name)
+    need(output.parent == release / 'android' and (output.name == 'current' or UUID.fullmatch(output.name))
          and built['artifact'] == str(output / 'app-release.aab')
          and op.get('outputDirectory') == str(output) and op.get('artifact') == built['artifact']
          and op.get('source') == built['source'] and op.get('marketingVersion') == built['version']

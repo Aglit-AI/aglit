@@ -565,10 +565,10 @@ function readPublicationInput(file,{parent}={}){
   need(!Object.hasOwn(input,'sourceAdmission')||policyAdmission,'native-publication-source-admission');
   const evidence=receiptFiles.read(input.stageEvidence);need(evidence?.sha256===input.stageEvidenceSha256,'native-publication-stage');
   const stage=JSON.parse(evidence.bytes);
-  const capsule=path.join(os.homedir(),'.aglit-ai','release-artifacts','.package-publication-staging',input.operationId);
+  const capsule=path.join(os.homedir(),'.aglit-ai','pipelines','release-artifacts','.package-publication-staging',input.operationId);
   need(input.stageEvidence===path.join(capsule,'operation.json')&&stage.kind==='aglit-package-publication-stage-v1'&&stage.version===1&&stage.id===input.operationId&&
     stage.state==='publication-pending'&&stage.sourceRoot===root&&stage.packageName===input.package&&stage.platform===input.platform&&stage.requestedSource===input.source&&
-    stage.releaseVersion===input.version&&input.directory===stage.output&&stage.workspace===path.join(root,'release','github-stage-'+input.operationId)&&
+    stage.releaseVersion===input.version&&input.directory===stage.output&&stage.workspace===require('./pipeline-storage-paths.cjs').publicationWorkspace(input.package,input.platform,input.operationId)&&
     input.directory===path.join(stage.workspace,'artifacts')&&file===path.join(stage.workspace,'publication-input.json')&&
     Array.isArray(stage.assets)&&JSON.stringify(stage.assets.map(a=>a.name))===JSON.stringify(releaseAssetNames(input.version,input.platform,input.package))&&
     Number.isSafeInteger(stage.owner?.pid)&&stage.owner.pid>1&&(parent===undefined||parent===process.ppid),'native-publication-stage');

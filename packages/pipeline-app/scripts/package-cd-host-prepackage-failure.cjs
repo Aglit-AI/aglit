@@ -44,7 +44,7 @@ function held(file,maximum,privateOnly=true){
 }
 function absent(file){try{fs.lstatSync(file);return false;}catch(error){if(error.code==='ENOENT')return true;throw error;}}
 function noPackageOperation(sourceRoot){
- const root=path.join(os.homedir(),'.aglit-ai','release-artifacts','.package-operations-host-app');
+ const root=path.join(os.homedir(),'.aglit-ai','pipelines','release-artifacts','.package-operations-host-app');
  if(absent(root))return;
  const before=directory(root,true),stream=fs.opendirSync(root);let count=0;
  try{

@@ -20,11 +20,11 @@
     },
     "jobDirectory": {
       "type": "string",
-      "pattern": "^/Users/admin/\\.aglit-ai/purgeable-artifacts/customer-shared-admin-native-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+      "pattern": "^/Users/admin/\\.aglit-ai/(?:purgeable-artifacts|pipelines/artifacts)/customer-shared-admin-native-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
     },
     "guestAgentFile": {
       "type": "string",
-      "pattern": "^/Users/admin/\\.aglit-ai/purgeable-artifacts/customer-(?:bootstrap|vendor)-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}/(?:packet/)?tart-guest-agent$"
+      "pattern": "^/Users/admin/\\.aglit-ai/(?:purgeable-artifacts|pipelines/artifacts)/customer-(?:bootstrap|vendor)-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}/(?:packet/)?tart-guest-agent$"
     }
   },
   "$defs": {

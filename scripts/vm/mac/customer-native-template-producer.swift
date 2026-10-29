@@ -97,7 +97,7 @@ final class Producer {
   try require(Set(input.keys)==["kind","restoreImage","restoreSha256","restoreBytes","outputDirectory","helper","helperSha256","diskBytes"] && input["kind"] as? String == "aglit-native-mac-template-input-v1" && integer(input["diskBytes"])==diskBytes)
   guard let image=input["restoreImage"] as? String,let expected=input["restoreSha256"] as? String,let output=input["outputDirectory"] as? String,let helper=input["helper"] as? String,let helperHash=input["helperSha256"] as? String else {throw Rejected.guardFailed}
   try require(matches(expected,"^[a-f0-9]{64}$") && matches(helperHash,"^[a-f0-9]{64}$") && image.hasSuffix(".ipsw") && image.hasPrefix("/") && helper.hasPrefix("/"))
-  parent=FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".aglit-ai/purgeable-artifacts").path
+  parent=FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".aglit-ai/pipelines/artifacts").path
   try require(URL(fileURLWithPath:output).deletingLastPathComponent().path==parent && matches(URL(fileURLWithPath:output).lastPathComponent,"^aglit-native-mac-template-[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$"))
   try directory(parent);var absent=stat();try require(lstat(output,&absent) != 0 && errno==ENOENT)
   let held=try Held(image,maximum:34_359_738_368);try require(held.original.st_size==integer(input["restoreBytes"]) && held.digest()==expected)

@@ -10,7 +10,7 @@ function regular(file){
  const s=fs.statSync(file);if(!s.isFile()||s.uid!==process.getuid())throw Error('Unsafe compiled resource cache');
  return fs.readFileSync(file);
 }
-function readCompiledResources(root,source,manifest=process.env.AGLIT_IOS_COMPILED_RESOURCES_MANIFEST||path.join(os.homedir(),'.aglit-ai/release-artifacts/ios-compiled-resources/current/manifest.json')){
+function readCompiledResources(root,source,manifest=process.env.AGLIT_IOS_COMPILED_RESOURCES_MANIFEST||path.join(os.homedir(),'.aglit-ai/pipelines/release-artifacts/ios-compiled-resources/current/manifest.json')){
  if(!path.isAbsolute(manifest))throw Error('Absolute compiled resource cache required');
  if(!fs.existsSync(manifest))return null;
  const bytes=regular(manifest),cache=JSON.parse(bytes),directory=path.dirname(manifest);

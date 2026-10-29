@@ -15,10 +15,14 @@ import { detectComputerUseProviders } from './computer-use-providers';
 import { setComputerUseStartup } from './computer-use-startup';
 
 export const isComputerUse = (): boolean => process.argv.includes('--computer-use');
+let headed = false;
+export const isComputerUseHeaded = (): boolean => isComputerUse() && headed;
 
 type NativeSetup = {
   permissions: () => Promise<unknown>;
   requestPermissions: () => Promise<unknown>;
+  setWindowMode: (mode: 'headless' | 'headed') => Promise<void>;
+  windowVisible: () => boolean;
 };
 
 export function initializeComputerUse(setup: NativeSetup): void {
@@ -83,6 +87,7 @@ export function initializeComputerUse(setup: NativeSetup): void {
     try { email = (await account()).email; } catch { /* Signed out is a real status. */ }
     return {
       product: 'Aglit Computer Use', version: app.getVersion(), running: true, pid: process.pid,
+      mode: headed ? 'headed' : 'headless', windowVisible: setup.windowVisible(),
       email, name: config.remoteAccessDeviceName || null, deviceId: config.remoteAccessDeviceId || null,
       teamId: (await storage.get<{ teamId?: string }>('computer-use', 'team'))?.teamId || null,
       sharing: 'owner-account',
@@ -113,6 +118,14 @@ export function initializeComputerUse(setup: NativeSetup): void {
   registerComputerUseNativeControl(async input => {
     switch (input.action) {
       case 'status': return status();
+      case 'window': {
+        const previous = headed;
+        headed = input.mode === 'headed';
+        try {
+          await setup.setWindowMode(headed ? 'headed' : 'headless');
+          return { mode: headed ? 'headed' : 'headless', windowVisible: setup.windowVisible() };
+        } catch (error) { headed = previous; throw error; }
+      }
       case 'login': {
         const result = await local('GET', '/oauth/google/auth-url') as { authUrl?: string };
         const url = new URL(result.authUrl || '');
@@ -150,6 +163,18 @@ export function initializeComputerUse(setup: NativeSetup): void {
         return status();
       }
       case 'teams': return publicRequest('/companies/me/roles', {});
+      case 'pipelines': {
+        const current = await account();
+        const catalog = await publicRequest('/remote-access/api/pipelines', {}) as { authenticatedEmail?: string; transport?: string; devices?: unknown[] };
+        if (catalog.authenticatedEmail?.toLowerCase() !== current.email.toLowerCase() || catalog.transport !== 'device-encrypted' || !Array.isArray(catalog.devices))
+          throw new Error('The authenticated pipeline catalog could not be confirmed');
+        return catalog;
+      }
+      case 'open-pipelines': {
+        await account();
+        await shell.openExternal('https://pipelines.aglit.ai/');
+        return { opened: true, url: 'https://pipelines.aglit.ai/' };
+      }
       case 'invite': return publicRequest('/companies/teams/:teamId/access', {
         teamId: input.teamId, action: 'invite', value: input.email.trim().toLowerCase(),
       }, 'POST');

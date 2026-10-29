@@ -82,7 +82,7 @@ def original_owner_observation(core,op):
     return 'same-occurrence'if first[1]==immutable(expected)else'different-occurrence'
 
 def owner_bookkeeping(core,oid):
-    capsule=Path.home()/'.aglit-ai/release-artifacts/.package-operations'/oid
+    capsule=Path.home()/'.aglit-ai/pipelines/release-artifacts/.package-operations'/oid
     try:
         core.canon(capsule.parent,True);core.canon(capsule,True);raw,op=core.held_record(capsule/'operation.json',16384)
         need(op.get('id')==oid and op.get('version')==2 and op.get('platform')=='ios'and op.get('copiedArchivePolicy')==POLICY,'Original mobile owner operation required')
@@ -96,7 +96,7 @@ def owner_projection(op):
     return {key:op[key]for key in keys}
 
 def original_build(core,root,capsule,historical=False):
-    home=Path.home();release=home/'.aglit-ai/release-artifacts'
+    home=Path.home();release=home/'.aglit-ai/pipelines/release-artifacts'
     need(capsule.parent==release/'.package-operations'and UUID.fullmatch(capsule.name),'Original private mobile capsule required');core.canon(capsule.parent,True);core.canon(capsule,True)
     raw,op=core.held_record(capsule/'operation.json',16384);builtRaw,built=core.held_record(capsule/'built-package-receipt.json',16384)
     need(op.get('version')==2 and op.get('id')==capsule.name and op.get('action')=='build'and op.get('platform')=='ios'and op.get('state')=='built'and op.get('selectedReceiptPublished')is True and op.get('ownedNativeCommandGroupsClosed')is True,'Original successful v2 iOS producer required')
@@ -105,7 +105,7 @@ def original_build(core,root,capsule,historical=False):
     originalRoot=Path(op['sourceRoot'])
     need(op.get('copiedArchivePolicy')==POLICY and isinstance(op.get('archiveNativeOwner'),dict),'Original archive custody must have been admitted before this build')
     need(set(built)=={'source','version','platform','directory','artifact','sha256'}and built['platform']=='ios'and re.fullmatch('[a-f0-9]{40}',built['source'])and re.fullmatch(r'\d+\.\d+\.\d+',built['version'])and SHA.fullmatch(built['sha256'])and op.get('selectedReceiptSha256')==digest(builtRaw),'Exact original iOS built receipt required')
-    output=Path(built['directory']);need(output.parent==release/'ios'and UUID.fullmatch(output.name)and built['artifact']==str(output/'AglitAI.ipa')and op['outputDirectory']==str(output)and op['artifact']==built['artifact']and op['source']==built['source']and op['marketingVersion']==built['version']and op['stateFile']==str(originalRoot/'.deploy-state/mobile-app-ios-package.json'),'Original copied output/receipt binding changed')
+    output=Path(built['directory']);need(output.parent==release/'ios'and (output.name == 'current' or UUID.fullmatch(output.name))and built['artifact']==str(output/'AglitAI.ipa')and op['outputDirectory']==str(output)and op['artifact']==built['artifact']and op['source']==built['source']and op['marketingVersion']==built['version']and op['stateFile']==str(originalRoot/'.deploy-state/mobile-app-ios-package.json'),'Original copied output/receipt binding changed')
     children=op.get('nativeChildren');need(isinstance(children,list)and 0<len(children)<=4,'Original mobile command slots required')
     for child in children:
         need(type(child.get('pid'))is int and 1<child['pid']<=2147483647 and child.get('isolatedProcessGroup')is True and type(child.get('exitCode'))is int and child['exitCode']==0 and child.get('groupAbsent')is True and isinstance(child.get('exitedAt'),str)and(historical or group_absent(child['pid'])),'Original mobile build command remains unclosed')
@@ -242,14 +242,14 @@ def completed_bookkeeping(core,capsule,wanted,context):
     return digest(completeRaw)
 
 def failed_context(core,capsule,historical=False):
-    release=Path.home()/'.aglit-ai/release-artifacts';core.canon(capsule.parent,True);core.canon(capsule,True)
+    release=Path.home()/'.aglit-ai/pipelines/release-artifacts';core.canon(capsule.parent,True);core.canon(capsule,True)
     need(capsule.parent==release/'.package-operations'and UUID.fullmatch(capsule.name),'Original failed operation capsule required')
     raw,op=core.held_record(capsule/'operation.json',16384)
     keys={'version','retentionPolicy','nativeChildren','copiedArchivePolicy','archiveNativeOwner','id','action','platform','sourceRoot','source','marketingVersion','outputDirectory','artifact','stateFile','createdAt','owner','previousReceiptSha256','state','selectedReceiptPublished','finishedAt','nativeDescendantClosureVerified','ownedNativeCommandGroupsClosed'}
     need(set(op)==keys and op['version']==2 and op['id']==capsule.name and op['action']=='build'and op['platform']=='ios'and op['state']=='build-attention'and op['selectedReceiptPublished']is False and op['nativeDescendantClosureVerified']is False and op['ownedNativeCommandGroupsClosed']is False and op['retentionPolicy']=='superseded-internal-ipa-v1'and op['copiedArchivePolicy']==POLICY,'Only original completed unpublished failed builds qualify')
     need(SHA.fullmatch(op['previousReceiptSha256']or'')and re.fullmatch('[a-f0-9]{40}',op['source'])and re.fullmatch(r'\d+\.\d+\.\d+',op['marketingVersion']),'Original failed release provenance required')
     source=Path(op['sourceRoot']);output=Path(op['outputDirectory'])
-    need(source.is_absolute()and str(source)==op['sourceRoot']and output.parent==release/'ios'and UUID.fullmatch(output.name)and op['artifact']==str(output/'AglitAI.ipa')and op['stateFile']==str(source/'.deploy-state/mobile-app-ios-package.json'),'Original failed output binding changed')
+    need(source.is_absolute()and str(source)==op['sourceRoot']and output.parent==release/'ios'and (output.name == 'current' or UUID.fullmatch(output.name))and op['artifact']==str(output/'AglitAI.ipa')and op['stateFile']==str(source/'.deploy-state/mobile-app-ios-package.json'),'Original failed output binding changed')
     need(original_owner_observation(core,op)in['absent','different-occurrence'],'Original failed producer remains live or unknown')
     children=op['nativeChildren'];need(isinstance(children,list)and 0<len(children)<=4,'Original failed native commands required')
     for child in children:
@@ -363,7 +363,7 @@ def account(core,root):
     owners=[owner_bookkeeping(core,oid)for oid in request['ownerOperationIds']];ownerMap={row['operationId']:row for row in owners}
     result=[];deferred=[];failed=[];total=0
     for oid in request['operationIds']:
-        core.bound();capsule=Path.home()/'.aglit-ai/release-artifacts/.package-operations'/oid
+        core.bound();capsule=Path.home()/'.aglit-ai/pipelines/release-artifacts/.package-operations'/oid
         try:
             context=original_build(core,root,capsule,True);op=context['operation'];observed=ownerMap[oid]
             need(observed['operationSha256']==digest(context['operationRaw'])and observed['observation']in['absent','different-occurrence'],'Original producer remains live or its occurrence is unknown')

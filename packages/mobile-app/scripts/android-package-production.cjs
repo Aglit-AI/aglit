@@ -75,7 +75,7 @@ async function continueProduction(input) {
   const sourceRoot=path.dirname(path.dirname(receiptFile)), selected=custody.read(receiptFile);
   need(selected,'Saved Android package receipt is unavailable');
   const built=JSON.parse(selected.bytes); custody.validateBuild(built);
-  const sourceOwner=fs.lstatSync(sourceRoot), relative=path.relative(path.join(os.homedir(),'.aglit-ai/release-artifacts/android'),built.directory);
+  const sourceOwner=fs.lstatSync(sourceRoot), relative=path.relative(path.join(os.homedir(),'.aglit-ai/pipelines/release-artifacts/android'),built.directory);
   need(sourceOwner.isDirectory() && !sourceOwner.isSymbolicLink() && sourceOwner.uid===process.getuid() && !(sourceOwner.mode&0o022) && relative && !relative.startsWith('..') && !path.isAbsolute(relative), 'Original Android source and output custody required');
   need(built.platform==='android' && built.artifact===artifactPath && (process.env.AGLIT_PACKAGE_CD_SOURCE_COMMIT===undefined || process.env.AGLIT_PACKAGE_CD_SOURCE_COMMIT===built.source), 'Selected Android artifact or admitted source differs');
   const binding={packageName:app,source:built.source,version:built.version,sha256:built.sha256,receiptSha256:selected.sha256};

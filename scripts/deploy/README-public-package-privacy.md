@@ -15,7 +15,7 @@ Raw, escaped and UTF-16 artifact views use those literals alongside the normal
 email, credential, private-key, profile-path and private-network checks. Public
 vendor provenance remains exact; it does not authorize modified private bytes.
 
-CLI publication snapshots only its six admitted text files. The complete gzip
+CLI publication snapshots only its seven admitted text files. The complete gzip
 and tar framing, metadata, names, padding and payload are inspected; alternate
 members, links, binary payloads and trailing streams reject. Build scripts and
 private manifest fields are omitted. The publisher passes a directory to npm:

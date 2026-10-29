@@ -743,7 +743,7 @@ def run(argv):
     factory_id = factory.name[len("customer-mac-factory-"):]
     require(owner >= 501 and stat.S_IMODE(os.lstat(factory).st_mode) == 0o700 and
             str(uuid.UUID(factory_id)) == factory_id and uuid.UUID(factory_id).version == 4 and
-            factory.parent == Path(pwd.getpwuid(owner).pw_dir) / ".aglit-ai/purgeable-artifacts", "custody")
+            factory.parent == Path(pwd.getpwuid(owner).pw_dir) / ".aglit-ai/pipelines/artifacts", "custody")
     custody = Custody(owner)
     whole = mounted = media = None
     output = None

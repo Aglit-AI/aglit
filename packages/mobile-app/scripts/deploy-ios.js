@@ -1039,7 +1039,7 @@ async function reserveFreshBuildNumber(version) {
     next = result.links?.next || null;
     if (next && !next.startsWith(`${ASC_BASE_URL}/builds?`)) throw new Error('Unexpected App Store build history continuation');
   }
-  const root = path.join(os.homedir(), '.aglit-ai/release-artifacts/ios');
+  const root = path.join(os.homedir(), '.aglit-ai/pipelines/release-artifacts/ios');
   fs.mkdirSync(root, { recursive: true, mode: 0o700 });
   const file = path.join(root, `build-number-${config.appId}-${version}.json`);
   if (fs.existsSync(file)) {
@@ -1369,7 +1369,7 @@ function projectArchiveBuildPaths(derived) {
 function prepareCompiledIosResources() {
   const helper = require('../../../scripts/deploy/ios-compiled-resources.cjs');
   const manifestPath = process.env.AGLIT_IOS_COMPILED_RESOURCES_MANIFEST ||
-    path.join(os.homedir(), '.aglit-ai/release-artifacts/ios-compiled-resources/current/manifest.json');
+    path.join(os.homedir(), '.aglit-ai/pipelines/release-artifacts/ios-compiled-resources/current/manifest.json');
   if (!path.isAbsolute(manifestPath)) throw new Error('Absolute compiled resource cache required');
   if (!fs.existsSync(manifestPath)) return null;
   const source = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: repoRoot, encoding: 'utf8' }).trim();
