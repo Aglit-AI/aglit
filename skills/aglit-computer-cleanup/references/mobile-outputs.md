@@ -77,3 +77,14 @@ retention history; apply must find that already-reviewed generation. Completed
 plans and intents stay unchanged. An unresolved intent, altered plan, unknown
 history, or replay of a completed cache occurrence still blocks retirement.
 Never delete or move prior evidence to make a second cleanup pass admission.
+
+An iOS Simulator runtime download is separate from reusable build folders. On
+October 29 an ad hoc onboarding job ran `xcodebuild -downloadPlatform iOS` for
+26.5 while a physical-device build was blocked; its 8.49 GB runtime consumed the
+VM reserve outside PackageCD custody. Check the exact installer job and native
+child before attributing that growth to compiler caches. Under the repository
+no-simulator rule, stop that exact prohibited installer through its owning native
+job, remove only its identified deletable runtime with the supported Apple runtime
+remover, and measure settled free bytes. Preserve device SDKs, physical-phone
+state, other jobs and release artifacts; never remove arbitrary Xcode directories.
+The runtime download command is not a device-SDK repair.
