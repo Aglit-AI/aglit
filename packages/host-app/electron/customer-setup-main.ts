@@ -31,6 +31,7 @@ import { installCustomerGuestLocalOwner } from './customer-guest-local-owner';
 import { readCustomerGuestCompletedConfiguration } from './customer-guest-completed-configuration';
 import { bootstrapCustomerGuestNative } from './customer-guest-native-bootstrap';
 import { resumeCustomerGuestApp } from './customer-mac-guest-provisioning';
+import {getMacDevelopmentSourceCapability} from './customer-mac-development-capability';
 import { inspectCustomerHostPlatform } from './customer-host-platform';
 import { mountCustomerWindowsFirstPartySetup } from './customer-windows-setup-main';
 import { requestCustomerGuestNativeValidation } from './customer-guest-native-validation';
@@ -304,7 +305,12 @@ export function mountCustomerSetup(deps: {
       // replaying tool setup.
       if(initialSetup){
         bootstrapPhase='Starting your mini computer apps…';
-        await resumeCustomerGuestApp(enrollment.options.vmId,enrollment.artifact,enrollment.publisherTeamId,
+        // A sealed source session owns its original Dev supervisor. Rejoin its
+        // actual readiness after a possible native reboot; resuming the packaged
+        // job here would create a competing launchd owner in the same profile.
+        if(getMacDevelopmentSourceCapability()&&deps.sourceDevelopment)
+          await deps.sourceDevelopment.start(enrollment,sshArgs,destination,signal);
+        else await resumeCustomerGuestApp(enrollment.options.vmId,enrollment.artifact,enrollment.publisherTeamId,
           sshArgs,destination,assertLive,signal,enrollment.options.guestApiPort);
       }
       await assertSavedSetup();
