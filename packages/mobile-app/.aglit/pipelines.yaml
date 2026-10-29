@@ -3,6 +3,7 @@ name: Mobile
 cache:
   directory: ~/.aglit-ai/pipelines/mobile-app
 inputs:
+  - ../../scripts/deploy/apple-native-review-evidence.cjs
   - ../../scripts/deploy/apple-subscription-review.cjs
   - ../../patches
   - ../../scripts/deploy/build-stage.cjs
@@ -11,10 +12,16 @@ inputs:
   - ../../scripts/deploy/ios-app-store-publication.cjs
   - ../../scripts/deploy/ios-compiled-resources.cjs
   - ../../scripts/deploy/ios-release-window.cjs
+  - ../../scripts/deploy/ios-upload-scratch.cjs
   - ../../scripts/deploy/managed-macos-unlock-keychains.py
   - ../../scripts/deploy/mobile-release-version.cjs
+  - ../../scripts/deploy/mobile-dependency-scope.cjs
+  - ../../scripts/deploy/mobile-dependency-transition.py
+  - ../../scripts/deploy/package-dependency-heavy-lease.py
+  - ../../scripts/deploy/package-build-dependencies.cjs
   - ../../scripts/deploy/native-package-manager.cjs
   - ../../scripts/deploy/package-release-version.cjs
+  - ../../scripts/deploy/package-output-native-custody.py
   - ../../scripts/deploy/pipeline-disk-budget.cjs
   - ../../scripts/deploy/pipeline-original-host-capacity.cjs
   - ../../scripts/deploy/with-heavy-deploy-lease.js

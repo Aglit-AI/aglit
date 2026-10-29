@@ -247,7 +247,7 @@ export default defineConfig(async ({ mode, command }): Promise<UserConfig> => {
   const baseEnv = sourceHostUi ? {} : loadOperatorViteEnvironment({packageRoot:__dirname,mode,loadEnv,prefixes:'',allowEmptyPrefix:true}) ?? loadEnv(mode, __dirname, '');
   const operatorEnvPlugin = sourceHostUi ? null : createOperatorViteEnvironmentPlugin({packageRoot:__dirname,mode,loadEnv});
   const env: Record<string, string | undefined> = sourceHostUi
-    ? { NODE_ENV: 'development', AGLIT_SOURCE_HOST_UI: '1', AGLIT_LOCAL_DEV_BUILD: '1' }
+    ? { NODE_ENV: 'development', AGLIT_SOURCE_HOST_UI: '1', AGLIT_LOCAL_DEV_BUILD: '1', AGLIT_DEV_WITH_PUBLIC_API: '1', AGLIT_LOCAL_PUBLIC_API_ORIGIN: 'http://127.0.0.1:8787', VITE_DESKTOP_APP_PORT: '5174' }
     : { ...baseEnv, ...monorepoEnv, ...process.env };
 
   // Use bundled env vars for production builds. Local dev runtime is served over HTTP,
@@ -260,7 +260,7 @@ export default defineConfig(async ({ mode, command }): Promise<UserConfig> => {
   // Local Vite must not proxy the renderer at that generation or it stalls production.
   const packagedRuntimePorts = new Set(['49117', '49118', '49119', '49217', '49218']);
   const configuredServerPort = env.SERVER_PORT || '49117';
-  const serverPort =
+  const serverPort = sourceHostUi ? '49117' :
     isLocalDevBuild && packagedRuntimePorts.has(configuredServerPort)
       ? env.AGLIT_DEV_SERVER_PORT || '55217'
       : configuredServerPort;

@@ -2,7 +2,7 @@
 
 const fs = require('fs');
 const path = require('path');
-const yaml = require('yaml');
+const yaml = require('./types-tooling.cjs').load('yaml');
 const {
   generateOpenApiTypescriptContent,
   writeFileIfChanged,

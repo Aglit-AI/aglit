@@ -98,7 +98,7 @@ function inventory(work, deadline, hashes = true) {
   return rows.sort((a, b) => a.relative.localeCompare(b.relative));
 }
 function inspectRoot(root, deadline) {
-  files.directory(root, true); const capsules = fs.readdirSync(root).filter(name => name !== '.admission-lock');
+  files.directory(root, true); const capsules = fs.readdirSync(root).filter(name => !['.admission-lock', '.collection-cursor.json'].includes(name));
   need(capsules.length < LIMIT.capsules, 'scratch-capsule-bound');
   let pending = 0, payloadBytes = 0, auditBytes = 0, entries = 0; const resumable = [];
   for (const name of capsules) {
@@ -189,6 +189,31 @@ function reconcileCapsule(root, capsule, device, allowOwner, deadline) {
     return { disposition: 'deferred', reason, evidence: file };
   }
 }
+function collectUploadScratch() {
+  if (process.platform !== 'darwin') return { disposition: 'preserved', reason: 'native-mac-required' };
+  const deadline = Date.now() + 45000, home = os.homedir(); let release;
+  try {
+    const releaseRoot = path.join(home, '.aglit-ai/release-artifacts'), root = path.join(releaseRoot, '.ios-upload-scratch');
+    if (absent(root)) return { disposition: 'empty' };
+    files.directory(home); files.directory(releaseRoot); files.directory(root, true);
+    release = lockRoot(root, deadline);
+    const usage = inspectRoot(root, deadline);
+    if (!usage.resumable.length) return usage.pending ? { disposition: 'preserved', reason: 'no-verified-successful-scratch', pending: usage.pending } : { disposition: 'empty' };
+    const device = machine(home, deadline);
+    const freeBytes = () => { try { const s = fs.statfsSync(root, { bigint: true }); return String(s.bavail * s.bsize); } catch { return null; } };
+    const cursorPath=path.join(root,'.collection-cursor.json');let previous=files.read(cursorPath),lastId=null;
+    if(previous){const value=JSON.parse(previous.bytes);need(value&&Object.keys(value).sort().join(',')==='kind,lastId,version'&&value.kind==='aglit-ios-upload-scratch-cursor-v1'&&value.version===1&&UUID.test(value.lastId),'unknown-scratch-cursor');lastId=value.lastId;}
+    const sorted=usage.resumable.slice().sort(),offset=lastId===null?0:sorted.findIndex(capsule=>path.basename(capsule)>lastId),start=offset<0?0:offset;
+    const selected=[...sorted.slice(start),...sorted.slice(0,start)].slice(0,8),rows=[],freeBytesBefore=freeBytes();
+    for(const capsule of selected){
+      budget(deadline);rows.push({id:path.basename(capsule),...reconcileCapsule(root,capsule,device,false,deadline)});
+      files.replace(cursorPath,json({kind:'aglit-ios-upload-scratch-cursor-v1',version:1,lastId:path.basename(capsule)}),previous);previous=files.read(cursorPath);
+      if(Date.now()>=deadline)break;
+    }
+    return { disposition:rows.some(row=>row.disposition==='removed')?'removed':'deferred',rows,freeBytesBefore,freeBytesAfter:freeBytes(),nativeDescendantClosureVerified:false };
+  } catch (error) { return { disposition: 'deferred', reason: error.scratchReason || 'scratch-cleanup-unavailable' }; }
+  finally { if (release) release(); }
+}
 async function prepareUploadScratch({ sourceRoot }) {
   const deadline = Date.now() + 45000, home = os.homedir(); let release;
   try {
@@ -229,4 +254,8 @@ async function prepareUploadScratch({ sourceRoot }) {
   } catch (error) { fail(`ios-upload-scratch-admission-${error.scratchReason || 'unavailable'}`); }
   finally { if (release) release(); }
 }
-module.exports = { prepareUploadScratch };
+module.exports = { prepareUploadScratch, collectUploadScratch };
+if(require.main===module){
+  if(process.argv.length!==3||process.argv[2]!=='--collect'){console.error('Exact original scratch collection required');process.exitCode=2;}
+  else console.log(JSON.stringify(collectUploadScratch()));
+}

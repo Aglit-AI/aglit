@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import {createHash} from 'node:crypto';
+import {createHash,randomUUID} from 'node:crypto';
 import type {ComputerSetupResources} from '../../host-setup-shared/src/contracts/customer-computer-resources';
 import type {NativeCustomerGuestCustody,NativeCustomerGuestEnrollment} from './customer-mac-guest-authority';
 import type {CustomerMacGuestCustodyDependencies,CustomerMacGuestCustody} from './customer-mac-guest-custody';
@@ -10,12 +10,17 @@ import {CustomerMacStoreConsumer,type MacStoreGuestRecord} from './customer-mac-
 import {customerMacVendorImage} from './customer-mac-vendor-contract';
 import {isAdmittedCustomerMacStoreRuntime,type AdmittedMacStoreRuntime} from './customer-mac-store-runtime';
 import {sameLocalOsIdentity,sameLocalOsSession,type CustomerLocalOsPrincipal} from './customer-local-os-owner';
-import {approvedBaseline} from '../../host-setup-shared/src/contracts/customer-mac-store-baseline-catalog.cjs';
+import {approvedBaseline,parseCatalog} from '../../host-setup-shared/src/contracts/customer-mac-store-baseline-catalog.cjs';
+import baselineCatalog from '../../host-setup-shared/src/contracts/customer-mac-store-baseline-catalog.json';
 import {parseCustomerGuestBaseline,type NativeCustomerGuestBaseline as CustomerGuestBaseline} from '../../host-setup-shared/src/contracts/customer-guest-baseline-contract';
-import {acquireCustomerGuestBaseline,installedCustomerGuestBaseline} from './customer-guest-baseline';
-import {installCustomerGuestApp,type CustomerGuestArtifact} from './customer-mac-guest-provisioning';
+import {acquireCustomerGuestBaseline,recoverCustomerGuestBaseline,installedCustomerGuestBaseline} from './customer-guest-baseline';
+import {installCustomerGuestApp,resumeCustomerGuestApp,repairUnconfiguredCustomerGuestApp,customerGuestExistingAppCommand,customerGuestSshOptions,runCustomerGuestCommand,type CustomerGuestArtifact} from './customer-mac-guest-provisioning';
+import {customerMacGuestAwakeCommand} from './customer-mac-guest-awake';
 import {readCustomerMacStoreEnrollment,stableCustomerMacStoreEnrollment} from './customer-mac-store-enrollment';
 import {admittedCustomerGuestBaseline} from './customer-development-guest-baseline';
+import {customerGuestArchiveIdentity} from './customer-guest-archive-identity';
+import {getMacDevelopmentSourceCapability} from './customer-mac-development-capability';
+import type {OriginalDesktopSourceGuest} from './customer-desktop-source-receiver';
 const denied=()=>Error('Original sandboxed mini computer custody required');
 /** App Store custody owns an actual container VM and the original enrolled SSH
  * transport. It does not adapt Developer ID host/launchd or update capabilities. */
@@ -28,20 +33,28 @@ export class CustomerMacStoreCustody implements NativeCustomerGuestCustody {
   private readonly configurations=new Map<string,{state:'installed'|'bootstrapping'|'waiting-for-login'|'ready'|'error';agentId?:string}>();
   private progress?:{vmId:string;phase:string;downloadedBytes?:number};private creating=false;
   private issuing?:Promise<Readonly<NativeCustomerGuestEnrollment>>;
+  private developmentGuest?:OriginalDesktopSourceGuest;private selectingDevelopment?:Promise<OriginalDesktopSourceGuest>;
   private artifactStamp?:string;private artifactReference?:string;
-  constructor(private readonly deps:CustomerMacGuestCustodyDependencies&{configurationReady():Promise<boolean>;configurationComplete(enrollment:Readonly<NativeCustomerGuestEnrollment>):Promise<boolean>},private readonly admission:Readonly<AdmittedMacStoreRuntime>){
+  constructor(private readonly deps:CustomerMacGuestCustodyDependencies&{configurationReady():Promise<boolean>;configurationComplete(enrollment:Readonly<NativeCustomerGuestEnrollment>):Promise<boolean>;sourceDevelopment?:{start(enrollment:Readonly<NativeCustomerGuestEnrollment>,ssh:readonly string[],destination:string,signal:AbortSignal):Promise<void>}},private readonly admission:Readonly<AdmittedMacStoreRuntime>){
     if(!isAdmittedCustomerMacStoreRuntime(admission))throw denied();
     this.consumer=new CustomerMacStoreConsumer({storage:deps.storage,admission,signal:this.cancellation.signal,
       owner:deps.localPrincipal,assertRuntime:()=>this.live(),progress:value=>{this.progress=value;deps.onProgress?.(value)}});
   }
   private live(){this.deps.assertRuntime();if(this.closed||this.cancellation.signal.aborted||!isAdmittedCustomerMacStoreRuntime(this.admission))throw denied()}
+  private sourceDevelopment(){return this.deps.sourceDevelopment&&getMacDevelopmentSourceCapability()?this.deps.sourceDevelopment:undefined}
   private async record(){this.live();const record=await this.consumer.current();if(!record||record.state!=='enrolled')throw denied();return record}
+  private async archiveRoot(slot?:'repair'){
+    const root=path.join(this.deps.profile,slot==='repair'?'store-guest-repair':'store-guest-publisher');
+    await fs.promises.mkdir(root,{recursive:true,mode:0o700});
+    const st=await fs.promises.lstat(root);
+    if(!st.isDirectory()||st.isSymbolicLink()||st.uid!==process.getuid?.()||(st.mode&0o077)||await fs.promises.realpath(root)!==root)throw denied();
+    return root;
+  }
   private async artifact(record:Readonly<MacStoreGuestRecord>):Promise<CustomerGuestArtifact>{
-    const baseline=installedCustomerGuestBaseline(),baselineSha256=createHash('sha256').update(JSON.stringify(baseline,Object.keys(baseline).sort())).digest('hex');
-    const root=path.join(this.deps.profile,'store-guest-publisher');await fs.promises.mkdir(root,{recursive:true,mode:0o700});
-    const st=await fs.promises.lstat(root);if(!st.isDirectory()||st.isSymbolicLink()||st.uid!==process.getuid?.()||(st.mode&0o077)||await fs.promises.realpath(root)!==root)throw denied();
+    const source=!!this.sourceDevelopment(),baseline=installedCustomerGuestBaseline(),baselineSha256=createHash('sha256').update(JSON.stringify(baseline,Object.keys(baseline).sort())).digest('hex');
+    const root=await this.archiveRoot();
     let previous=await this.deps.storage.get<unknown>('customer-mac-store-guest-v1','guest-artifact');
-    if(baseline.kind==='aglit-local-development-guest-baseline-v1'&&previous!=null){
+    if(!source&&baseline.kind==='aglit-local-development-guest-baseline-v1'&&previous!=null){
       validateCustomerMacFactorySourceValue(previous,recordSchema.$defs.artifact);
       const selected=previous as {owner:CustomerLocalOsPrincipal;baselineSha256:string};
       if(!sameLocalOsIdentity(selected.owner,record.owner))throw denied();
@@ -59,33 +72,90 @@ export class CustomerMacStoreCustody implements NativeCustomerGuestCustody {
     }
     if(previous!=null){
       validateCustomerMacFactorySourceValue(previous,recordSchema.$defs.artifact);
-      const saved=previous as {owner:CustomerLocalOsPrincipal;basename:string;baselineSha256:string;nativeBaseline?:CustomerGuestBaseline};
+      const saved=previous as {owner:CustomerLocalOsPrincipal;basename:string;baselineSha256:string;nativeBaseline?:CustomerGuestBaseline;archiveSlot?:'repair'};
       if(!sameLocalOsIdentity(saved.owner,record.owner))throw denied();
-      const original=baseline.kind==='aglit-local-development-guest-baseline-v1'?admittedCustomerGuestBaseline(saved.nativeBaseline):approvedBaseline(saved.nativeBaseline??baseline,baseline,parseCustomerGuestBaseline);
-      if(baseline.kind==='aglit-local-development-guest-baseline-v1'&&original.kind!=='aglit-local-development-guest-baseline-v1')throw denied();
+      const original=source&&saved.nativeBaseline?.kind==='aglit-customer-native-guest-archive-v2'?approvedBaseline(saved.nativeBaseline,saved.nativeBaseline,parseCustomerGuestBaseline):baseline.kind==='aglit-local-development-guest-baseline-v1'?admittedCustomerGuestBaseline(saved.nativeBaseline):approvedBaseline(saved.nativeBaseline??baseline,baseline,parseCustomerGuestBaseline);
+      if(!source&&baseline.kind==='aglit-local-development-guest-baseline-v1'&&original.kind!=='aglit-local-development-guest-baseline-v1')throw denied();
       if(!['aglit-customer-native-guest-archive-v2','aglit-local-development-guest-baseline-v1'].includes(original.kind)||createHash('sha256').update(JSON.stringify(original,Object.keys(original).sort())).digest('hex')!==saved.baselineSha256)
         throw Error('Original guest publisher metadata is unavailable; existing files are preserved');
       this.artifactReference=JSON.stringify(previous);
-      return Object.freeze({file:path.join(root,saved.basename),sha256:original.sha256,nativeBaseline:original});
+      return Object.freeze({file:path.join(saved.archiveSlot?await this.archiveRoot(saved.archiveSlot):root,saved.basename),sha256:original.sha256,nativeBaseline:original});
     }
-    // A completed download whose record was never committed is uncertain. Do
-    // not accumulate another archive beside it during ordinary setup retries.
-    const directory=await fs.promises.opendir(root);
-    try{if(await directory.read())throw Error('Original guest artifact admission is incomplete; existing files are preserved')}finally{await directory.close()}
     if(baseline.kind==='aglit-local-development-guest-baseline-v1')admittedCustomerGuestBaseline(baseline);else approvedBaseline(baseline,baseline,parseCustomerGuestBaseline);
-    const artifact=await acquireCustomerGuestBaseline(root,()=>this.consumer.assertLive(record),this.cancellation.signal);
-    if(!['aglit-customer-native-guest-archive-v2','aglit-local-development-guest-baseline-v1'].includes(baseline.kind)||JSON.stringify(artifact.nativeBaseline)!==JSON.stringify(baseline)||artifact.sha256!==baseline.sha256)throw denied();
-    const reference={kind:'customer-mac-store-guest-artifact-v1',owner:record.owner,basename:path.basename(artifact.file),baselineSha256,nativeBaseline:baseline};
+    const allowed=!source&&baseline.kind==='aglit-local-development-guest-baseline-v1'?[baseline]:parseCatalog(baselineCatalog,parseCustomerGuestBaseline).baselines;
+    const recovered=await recoverCustomerGuestBaseline(root,allowed,()=>this.consumer.assertLive(record),this.cancellation.signal);
+    const reuse=recovered&&(source||JSON.stringify(recovered.nativeBaseline)===JSON.stringify(baseline));
+    const archiveSlot=recovered&&!reuse?'repair':undefined;
+    const destination=archiveSlot?await this.archiveRoot(archiveSlot):root;
+    const artifact=reuse?recovered:(archiveSlot?await recoverCustomerGuestBaseline(destination,[baseline],()=>this.consumer.assertLive(record),this.cancellation.signal):null)??
+      await acquireCustomerGuestBaseline(destination,()=>this.consumer.assertLive(record),this.cancellation.signal);
+    const admitted=artifact.nativeBaseline;
+    if(!admitted||!['aglit-customer-native-guest-archive-v2','aglit-local-development-guest-baseline-v1'].includes(admitted.kind)||artifact.sha256!==admitted.sha256||
+      (!source&&JSON.stringify(admitted)!==JSON.stringify(baseline)))throw denied();
+    const reference={kind:'customer-mac-store-guest-artifact-v1',owner:record.owner,basename:path.basename(artifact.file),
+      ...(archiveSlot?{archiveSlot}:{}),baselineSha256:createHash('sha256').update(JSON.stringify(admitted,Object.keys(admitted).sort())).digest('hex'),nativeBaseline:admitted};
     validateCustomerMacFactorySourceValue(reference,recordSchema.$defs.artifact);await this.consumer.assertLive(record);
     if(JSON.stringify(installedCustomerGuestBaseline())!==JSON.stringify(baseline)||await this.deps.storage.get('customer-mac-store-guest-v1','guest-artifact')!=null)throw denied();
     await this.deps.storage.put('customer-mac-store-guest-v1','guest-artifact',reference);this.artifactReference=JSON.stringify(reference);return artifact;
+  }
+  /** Historical baselines remain valid for configured guests. First setup must
+   * use the current admitted app, including when an older download was recovered.
+   * The original enrollment is not published until repair has committed. */
+  private async repairInitialApp(enrollment:Readonly<NativeCustomerGuestEnrollment>):Promise<Readonly<NativeCustomerGuestEnrollment>>{
+    const baseline=installedCustomerGuestBaseline(),original=enrollment.artifact.nativeBaseline;
+    if(baseline.kind!=='aglit-customer-native-guest-archive-v2'||original?.kind!=='aglit-customer-native-guest-archive-v2'||
+      JSON.stringify(baseline)===JSON.stringify(original)||await this.deps.configurationComplete(enrollment))return enrollment;
+    approvedBaseline(baseline,baseline,parseCustomerGuestBaseline);approvedBaseline(original,baseline,parseCustomerGuestBaseline);
+    const previous=this.artifactReference!,namespace='customer-mac-store-guest-v1',key='initial-app-repair';
+    const digest=(value:string)=>createHash('sha256').update(value).digest('hex');
+    const baselineSha256=digest(JSON.stringify(baseline,Object.keys(baseline).sort()));
+    const live=async()=>{
+      await this.assertLive(enrollment);
+      if(await this.deps.configurationComplete(enrollment)||JSON.stringify(installedCustomerGuestBaseline())!==JSON.stringify(baseline))throw denied();
+    };
+    await live();const root=await this.archiveRoot('repair');
+    let intent=await this.deps.storage.get<any>(namespace,key),nextArtifact:CustomerGuestArtifact;
+    const binding={installationId:enrollment.owner.installationId,hostBinding:enrollment.owner.hostBinding,vmId:enrollment.options.vmId,
+      enrollmentRevision:enrollment.revision,previousReferenceSha256:digest(previous),nextBaselineSha256:baselineSha256};
+    if(intent!=null){
+      validateCustomerMacFactorySourceValue(intent,recordSchema.$defs.initialAppRepair);
+      if(intent.state!=='prepared'||Object.entries(binding).some(([k,value])=>intent[k]!==value))throw denied();
+      nextArtifact=Object.freeze({file:path.join(root,intent.nextBasename),sha256:baseline.sha256,nativeBaseline:baseline});
+    }else{
+      this.progress={vmId:enrollment.options.vmId,phase:'Updating your mini computer apps…'};
+      nextArtifact=await recoverCustomerGuestBaseline(root,[baseline],live,this.cancellation.signal)??
+        await acquireCustomerGuestBaseline(root,live,this.cancellation.signal);
+      if(JSON.stringify(nextArtifact.nativeBaseline)!==JSON.stringify(baseline)||nextArtifact.sha256!==baseline.sha256)throw denied();
+      intent={kind:'customer-mac-store-initial-app-repair-v1',state:'prepared',...binding,nextBasename:path.basename(nextArtifact.file)};
+      validateCustomerMacFactorySourceValue(intent,recordSchema.$defs.initialAppRepair);await live();
+      if(await this.deps.storage.get(namespace,key)!=null)throw denied();
+      await this.deps.storage.put(namespace,key,intent);
+    }
+    const expected=JSON.stringify(intent),assertPrepared=async()=>{
+      await live();await this.archiveRoot('repair');
+      if(JSON.stringify(await this.deps.storage.get(namespace,key))!==expected)throw denied();
+    };
+    await assertPrepared();
+    const guestIp=await this.consumer.privateAddress(this.issued!.record,this.cancellation.signal);
+    await repairUnconfiguredCustomerGuestApp({enrollment,nextArtifact,sshArgs:customerGuestSshOptions(enrollment.options),
+      destination:enrollment.options.sshUser+'@'+guestIp,assertLive:assertPrepared,signal:this.cancellation.signal});
+    await assertPrepared();
+    const reference={kind:'customer-mac-store-guest-artifact-v1',owner:enrollment.owner,archiveSlot:'repair',
+      basename:intent.nextBasename,baselineSha256,nativeBaseline:baseline};
+    validateCustomerMacFactorySourceValue(reference,recordSchema.$defs.artifact);
+    await this.deps.storage.put(namespace,'guest-artifact',reference);
+    this.artifactReference=JSON.stringify(reference);this.artifactStamp=undefined;
+    const next=Object.freeze({...enrollment,artifact:Object.freeze(nextArtifact)});
+    this.issued={record:this.issued!.record,enrollment:next};await this.assertLive(next);
+    await this.deps.storage.put(namespace,key,{...intent,state:'committed'});
+    return next;
   }
   async create(resources?:ComputerSetupResources){this.live();if(this.creating)throw denied();this.creating=true;this.progress=undefined;
     try{return await this.consumer.create(resources)}finally{this.creating=false}}
   async current():ReturnType<CustomerMacGuestCustody['current']>{
     this.live();const record=await this.consumer.current();if(!record)return{state:'new',setupMethod:'vendor',imageDigest:customerMacVendorImage.digest};
     return{state:this.creating?'creating':record.state==='enrolled'?'enrolled':'setup',vmId:record.vmId,setupMethod:'vendor',imageDigest:record.imageDigest,
-      ...(this.creating&&this.progress?this.progress:{}),...(!this.creating&&record.state==='interrupted'?{phase:'Setup was interrupted. Your mini computer is preserved.'}:{}),
+      ...((this.creating||this.issuing)&&this.progress?this.progress:{}),...(!this.creating&&record.state==='interrupted'?{phase:'Setup was interrupted. Your mini computer is preserved.'}:{}),
       manuallyStopped:record.manuallyStopped,renewalRequired:!this.issued,
       ...(this.issued?{configuration:this.configurations.get(this.issued.enrollment.revision)}:{})};
   }
@@ -94,19 +164,25 @@ export class CustomerMacStoreCustody implements NativeCustomerGuestCustody {
   }
   private async activate():Promise<Readonly<NativeCustomerGuestEnrollment>>{
     let record=await this.record();await this.consumer.start(record);record=await this.record();
-    if(this.issued){await this.assertLive(this.issued.enrollment);return this.issued.enrollment}
     if(this.issuing)return this.issuing;
+    if(this.issued){await this.assertLive(this.issued.enrollment);return this.issued.enrollment}
     const pending=(async()=>{const owner=await this.deps.localPrincipal();await this.consumer.assertLive(record,owner);
-      const artifact=await this.artifact(record);await this.consumer.assertLive(record,owner);
       const live=async()=>{this.live();await this.consumer.assertLive(record,owner);};
+      const options=this.consumer.options(record),guestIp=await this.consumer.privateAddress(record,this.cancellation.signal);
       const stable=await stableCustomerMacStoreEnrollment({record,storage:this.deps.storage,assertLive:live,
-        observe:async()=>readCustomerMacStoreEnrollment({options:this.consumer.options(record),
-          guestIp:await this.consumer.privateAddress(record,this.cancellation.signal),guestUuid:record.bootstrapReceipt!.actualGuestUuid as string,
+        observe:async()=>readCustomerMacStoreEnrollment({options,
+          guestIp,guestUuid:record.bootstrapReceipt!.actualGuestUuid as string,
           installationId:owner.installationId,hostBinding:owner.hostBinding,signal:this.cancellation.signal,assertLive:live})});
+      // The first Desktop download can take minutes. Keep the verified original
+      // guest awake before that wait, rather than only after the archive arrives.
+      if(await this.deps.storage.get('customer-mac-store-guest-v1','guest-artifact')==null)
+        await runCustomerGuestCommand('ssh',[...customerGuestSshOptions(options),`${options.sshUser}@${guestIp}`,customerMacGuestAwakeCommand],live,this.cancellation.signal,120000,'keepawake');
+      const artifact=await this.artifact(record);await live();
       const enrollment=Object.freeze({owner,hostEnrollmentId:owner.hostBinding,restoreId:record.nativeVmId,
         vendorProvenance:this.consumer.provenance(record),revision:stable.enrollmentRevision,options:Object.freeze(this.consumer.options(record)),
         artifact:Object.freeze(artifact),publisherTeamId:'8DVJD3J343',expiresAt:Date.now()+24*60*60*1000});
-      this.issued={record,enrollment};await this.assertLive(enrollment);return enrollment;
+      this.issued={record,enrollment};await this.assertLive(enrollment);
+      try{return this.sourceDevelopment()?enrollment:await this.repairInitialApp(enrollment)}catch(error){this.issued=undefined;this.artifactStamp=undefined;throw error}
     })();this.issuing=pending;try{return await pending}finally{if(this.issuing===pending)this.issuing=undefined}
   }
   async assertLive(enrollment:Readonly<NativeCustomerGuestEnrollment>):Promise<void>{
@@ -132,10 +208,44 @@ export class CustomerMacStoreCustody implements NativeCustomerGuestCustody {
     return Object.freeze({privateAddress:async(signal:AbortSignal)=>{await this.assertLive(enrollment);return this.consumer.privateAddress(record,signal)},
       stopOriginal:()=>this.consumer.suspendOriginal(record),suspendOriginal:()=>this.consumer.suspendOriginal(record)});
   }
+  async originalDevelopmentGuest():Promise<OriginalDesktopSourceGuest|undefined>{
+    if(!this.sourceDevelopment()||!this.developmentGuest)return;await this.developmentGuest.assertLive();return this.developmentGuest;
+  }
+  private async selectDevelopmentGuest(enrollment:Readonly<NativeCustomerGuestEnrollment>,ssh:readonly string[],destination:string):Promise<OriginalDesktopSourceGuest>{
+    if(!this.selectingDevelopment){const pending=this.selectDevelopmentGuestOnce(enrollment,ssh,destination);this.selectingDevelopment=pending;void pending.finally(()=>{if(this.selectingDevelopment===pending)this.selectingDevelopment=undefined}).catch(()=>undefined)}
+    const selected=await this.selectingDevelopment;if(selected.enrollment!==enrollment||selected.destination!==destination||JSON.stringify(selected.sshArgs)!==JSON.stringify(ssh))throw denied();return selected;
+  }
+  private async selectDevelopmentGuestOnce(enrollment:Readonly<NativeCustomerGuestEnrollment>,ssh:readonly string[],destination:string):Promise<OriginalDesktopSourceGuest>{
+    await this.assertLive(enrollment);if(!this.sourceDevelopment())throw denied();
+    const record=this.issued!.record,options=this.consumer.options(record),actual=options.sshUser+'@'+await this.consumer.privateAddress(record,this.cancellation.signal);
+    // The authority admits installation through its original bootstrap
+    // transport, including the cold-boot handshake policy.
+    if(destination!==actual||JSON.stringify(ssh)!==JSON.stringify(customerGuestSshOptions(options,'bootstrap')))throw denied();
+    const namespace='customer-mac-store-guest-v1',key='desktop-development-session:'+record.vmId;
+    const binding={installationId:enrollment.owner.installationId,hostBinding:enrollment.owner.hostBinding,vmId:record.vmId,enrollmentRevision:enrollment.revision};
+    let saved=await this.deps.storage.get<any>(namespace,key);
+    if(saved==null){saved={kind:'aglit-mac-store-desktop-development-session-v1',...binding,sourceSessionId:randomUUID()};validateCustomerMacFactorySourceValue(saved,recordSchema.$defs.desktopDevelopmentSession);await this.assertLive(enrollment);if(await this.deps.storage.get(namespace,key)!=null)throw denied();await this.deps.storage.put(namespace,key,saved)}
+    validateCustomerMacFactorySourceValue(saved,recordSchema.$defs.desktopDevelopmentSession);if(Object.entries(binding).some(([name,value])=>saved[name]!==value))throw denied();
+    await this.assertLive(enrollment);if(!this.sourceDevelopment())throw denied();
+    const exact=JSON.stringify(saved),assertLive=async()=>{await this.assertLive(enrollment);if(!this.sourceDevelopment()||JSON.stringify(await this.deps.storage.get(namespace,key))!==exact)throw denied()};await assertLive();
+    return Object.freeze({enrollment,sourceSessionId:saved.sourceSessionId,sshArgs:Object.freeze([...ssh]),destination,assertLive});
+  }
   async install(enrollment:Readonly<NativeCustomerGuestEnrollment>,ssh:readonly string[],destination:string,signal:AbortSignal){
     await this.assertLive(enrollment);
-    if(!await this.deps.configurationComplete(enrollment))await installCustomerGuestApp(enrollment.options.vmId,enrollment.artifact,enrollment.publisherTeamId,ssh,destination,()=>this.assertLive(enrollment),signal,enrollment.options.guestApiPort);
+    const source=this.sourceDevelopment();
+    if(source){
+      const original=await this.selectDevelopmentGuest(enrollment,ssh,destination);
+      // An existing native base is attested without resuming its packaged job.
+      // Only canonical app absence permits the normal one-time installation.
+      const identity=await customerGuestArchiveIdentity(enrollment.artifact.file,enrollment.artifact.sha256);
+      try{await runCustomerGuestCommand('ssh',[...ssh,destination,customerGuestExistingAppCommand(enrollment.options.vmId,enrollment.publisherTeamId,identity,enrollment.options.guestApiPort,enrollment.artifact.nativeBaseline,false)],()=>this.assertLive(enrollment),signal,120000,'install')}
+      catch(error){if(!(error instanceof Error)||Object.getOwnPropertyDescriptor(error,'guestCommandFailure')?.value?.status!==75)throw error;
+        await installCustomerGuestApp(enrollment.options.vmId,enrollment.artifact,enrollment.publisherTeamId,ssh,destination,()=>this.assertLive(enrollment),signal,enrollment.options.guestApiPort)}
+      this.developmentGuest=original;console.info(JSON.stringify({kind:'aglit-host-development-setup-phase-v1',phase:'waiting-for-desktop-source'}));await source.start(enrollment,ssh,destination,signal);console.info(JSON.stringify({kind:'aglit-host-development-setup-phase-v1',phase:'desktop-source-ready'}));await this.assertLive(enrollment);if(!this.sourceDevelopment())throw denied();}
+    else if(!await this.deps.configurationComplete(enrollment))await installCustomerGuestApp(enrollment.options.vmId,enrollment.artifact,enrollment.publisherTeamId,ssh,destination,()=>this.assertLive(enrollment),signal,enrollment.options.guestApiPort);
+    else await resumeCustomerGuestApp(enrollment.options.vmId,enrollment.artifact,enrollment.publisherTeamId,ssh,destination,()=>this.assertLive(enrollment),signal,enrollment.options.guestApiPort);
     if(!this.deps.startLocalBootstrap)throw Error('Native model bootstrap is unavailable');
+    if(source)console.info(JSON.stringify({kind:'aglit-host-development-setup-phase-v1',phase:'guest-configuration'}));
     const transport=await this.deps.startLocalBootstrap(enrollment,ssh,destination,signal);
     try{await this.assertLive(enrollment);if(signal.aborted)throw denied();await this.transports.get(enrollment.revision)?.close();this.transports.set(enrollment.revision,transport);
       this.configurations.set(enrollment.revision,{state:'bootstrapping'});
@@ -145,7 +255,7 @@ export class CustomerMacStoreCustody implements NativeCustomerGuestCustody {
     }catch(error){await transport.close();throw error}
   }
   async stop(enrollment:Readonly<NativeCustomerGuestEnrollment>,_ssh:readonly string[],_destination:string){
-    const held=this.issued;if(!held||held.enrollment.revision!==enrollment.revision)throw denied();const transport=this.transports.get(enrollment.revision);await transport?.close();this.transports.delete(enrollment.revision);
+    const held=this.issued;if(!held||held.enrollment.revision!==enrollment.revision)throw denied();const transport=this.transports.get(enrollment.revision);await transport?.close();this.transports.delete(enrollment.revision);if(this.developmentGuest?.enrollment.revision===enrollment.revision)this.developmentGuest=undefined;
   }
   async options(){return(await this.activate()).options}
   async renew(){await this.options()}
@@ -161,7 +271,7 @@ export class CustomerMacStoreCustody implements NativeCustomerGuestCustody {
   async enroll(_sshUser:string){throw Error('App Store mini computer enrollment is automatic')}
   async readVendorDownloadBootstrap(enrollment:Readonly<NativeCustomerGuestEnrollment>){await this.assertLive(enrollment);const raw=JSON.stringify(this.issued!.record.bootstrapReceipt);if(createHash('sha256').update(raw).digest('hex')!==enrollment.vendorProvenance?.bootstrapReceiptSha256)throw denied();return raw}
   async readResources(){this.live();return this.consumer.readResources()}
-  async dispose(){if(this.closed)return;this.closed=true;this.cancellation.abort();for(const item of this.subscriptions)item.revoke();this.subscriptions.clear();
+  async dispose(){if(this.closed)return;this.closed=true;this.developmentGuest=undefined;this.cancellation.abort();for(const item of this.subscriptions)item.revoke();this.subscriptions.clear();
     await this.issuing?.catch(()=>undefined);
     for(const transport of this.transports.values())await transport.close();this.transports.clear();await this.consumer.dispose()}
 }

@@ -139,6 +139,9 @@
         "kind": {
           "const": "customer-mac-store-guest-artifact-v1"
         },
+        "archiveSlot": {
+          "enum": ["repair"]
+        },
         "owner": {
           "type": "object",
           "additionalProperties": false,
@@ -308,6 +311,22 @@
         }
       }
     },
+    "initialAppRepair": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "state", "installationId", "hostBinding", "vmId", "enrollmentRevision", "previousReferenceSha256", "nextBaselineSha256", "nextBasename"],
+      "properties": {
+        "kind": {"const": "customer-mac-store-initial-app-repair-v1"},
+        "state": {"enum": ["prepared", "committed"]},
+        "installationId": {"type": "string", "pattern": "^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$"},
+        "hostBinding": {"type": "string", "pattern": "^customer-mac:[a-f0-9]{64}$"},
+        "vmId": {"type": "string", "pattern": "^aglit-[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$"},
+        "enrollmentRevision": {"type": "string", "pattern": "^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$"},
+        "previousReferenceSha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+        "nextBaselineSha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+        "nextBasename": {"type": "string", "pattern": "^guest-baseline-[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}\\.zip$"}
+      }
+    },
     "legacyRecord": {
       "type": "object",
       "additionalProperties": false,
@@ -425,6 +444,43 @@
         },
         "manuallyStopped": {
           "type": "boolean"
+        }
+      }
+    },
+    "desktopDevelopmentSession": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "installationId",
+        "hostBinding",
+        "vmId",
+        "enrollmentRevision",
+        "sourceSessionId"
+      ],
+      "properties": {
+        "kind": {
+          "const": "aglit-mac-store-desktop-development-session-v1"
+        },
+        "installationId": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$"
+        },
+        "hostBinding": {
+          "type": "string",
+          "pattern": "^customer-mac:[a-f0-9]{64}$"
+        },
+        "vmId": {
+          "type": "string",
+          "pattern": "^aglit-[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$"
+        },
+        "enrollmentRevision": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$"
+        },
+        "sourceSessionId": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$"
         }
       }
     }

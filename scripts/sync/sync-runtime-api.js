@@ -16,7 +16,7 @@
 const fs = require('fs');
 const { booleanSchemaType } = require('./boolean-schema-type');
 const path = require('path');
-const yaml = require('yaml');
+const yaml = require('./types-tooling.cjs').load('yaml');
 const { writeFileIfChanged } = require('./write-file-if-changed');
 
 const rootDir = path.resolve(__dirname, '..', '..');

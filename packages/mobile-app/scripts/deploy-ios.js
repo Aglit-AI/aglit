@@ -3131,6 +3131,14 @@ async function submitAppStoreVersionForReview(params) {
   const processedBuild = await waitForProcessedBuild(
     () => createAppStoreConnectJwt(config), config.appId, version, build
   );
+  if(params.packageRelease){
+    const uploadCustody=require('./ios-package-upload.cjs');
+    const selected=uploadCustody.packageSource(params.sourceReceipt).built;
+    if(selected.version!==version||selected.platform!=='ios')throw Error('Exact saved iOS release required before native evidence admission');
+    const native=assertExportedIpaApnsEnvironment(selected.artifact);
+    if(native.version!==version||String(native.build)!==String(build)||native.bundleId!=='ai.aglit.mobile'||!(await uploadCustody.packageUpload(params.sourceReceipt,selected.artifact,native)).uploaded)throw Error('Exact completed iOS upload required before native evidence admission');
+    await require('../../../scripts/deploy/apple-native-review-evidence.cjs').admitNativeReviewEvidence({appId:String(config.appId),bundleId:'ai.aglit.mobile',source:selected.source,version,build:String(build),buildId:processedBuild.id,artifactSha256:selected.sha256,uploadedAt:Date.parse(processedBuild.attributes?.uploadedDate)});
+  }
   token = createAppStoreConnectJwt(config);
   const reviewCompliance = require('../../../scripts/deploy/apple-subscription-review.cjs');
   const reviewRequest = (route, init) => ascRequest(token, route, init);
@@ -3962,7 +3970,7 @@ async function main() {
       if (submitToTestFlight && submitForReview) {
         const destination=resolveReleaseOutput({args:rawArgs,repoRoot,uploadOnly:true});
         const recordTargets=prepareStoreTargetsReceipt(destination,newVersion,String(newBuild??getCurrentBuildNumber()));
-        const targets=[['testflight',()=>submitBuildToTestFlight({version:newVersion,build:newBuild??getCurrentBuildNumber(),groupSelectors:testFlightGroupSelectors,submitBetaReview:packageReceipt?false:submitBetaReview,internalOnly:internalOnly||Boolean(packageReceipt)})],['app-store',()=>submitAppStoreVersionForReview({version:newVersion,build:newBuild??getCurrentBuildNumber(),packageRelease:Boolean(packageReceipt)})]];
+        const targets=[['testflight',()=>submitBuildToTestFlight({version:newVersion,build:newBuild??getCurrentBuildNumber(),groupSelectors:testFlightGroupSelectors,submitBetaReview:packageReceipt?false:submitBetaReview,internalOnly:internalOnly||Boolean(packageReceipt)})],['app-store',()=>submitAppStoreVersionForReview({version:newVersion,build:newBuild??getCurrentBuildNumber(),packageRelease:Boolean(packageReceipt),sourceReceipt:packageReceipt})]];
         const executeTarget=async([target,operation])=>{
           const finish=require('../../../scripts/deploy/build-stage.cjs').startStage('mobile-ios',target==='testflight'?'testflight-distribution':'app-store-review-submission');
           try{const result=await operation();if(target==='app-store'&&(result?.state==='unknown'||!result?.exactSelectedBuild&&(result?.alreadyComplete||!result?.submissionId)))throw new Error('App Store target needs exact selected-build submission verification; preserve the existing review');finish('succeeded');return result;}catch(error){finish('failed');throw error;}
@@ -3983,7 +3991,7 @@ async function main() {
       } else if (submitToTestFlight) {
         await submitBuildToTestFlight({version:newVersion,build:newBuild??getCurrentBuildNumber(),groupSelectors:testFlightGroupSelectors,submitBetaReview,internalOnly});
       } else if (submitForReview) {
-        await submitAppStoreVersionForReview({version:newVersion,build:newBuild??getCurrentBuildNumber(),packageRelease:Boolean(packageReceipt)});
+        await submitAppStoreVersionForReview({version:newVersion,build:newBuild??getCurrentBuildNumber(),packageRelease:Boolean(packageReceipt),sourceReceipt:packageReceipt});
       } else if (agenticSubmit) {
         await maybeTriggerAgenticAppStoreSubmit({
           enabled: true,

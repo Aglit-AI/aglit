@@ -2,7 +2,7 @@
 // Generate the private bridge route/query boundary and typed client from OpenAPI.
 const fs = require('fs');
 const path = require('path');
-const yaml = require('yaml');
+const yaml = require('./types-tooling.cjs').load('yaml');
 const root = path.resolve(__dirname, '../..');
 const spec = yaml.parse(fs.readFileSync(path.join(root, 'packages/types/schema/host-ios-bridge.openapi.yaml'), 'utf8'));
 const operations = [];

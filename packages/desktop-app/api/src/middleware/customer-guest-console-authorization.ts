@@ -53,6 +53,20 @@ const nativeDesktopRtcOperations = new Set([
 
 const denialReasons = new Map([
   ['Private guest operator required', 'sdk_operator_required'],
+  ['Configured guest owner required', 'configured_owner_required'],
+  ['Configured guest agent required', 'configured_agent_required'],
+  ['Guest agent scope denied', 'guest_agent_denied'],
+  ['Guest device scope denied', 'guest_device_denied'],
+  ['Guest workspace scope denied', 'guest_workspace_denied'],
+  ['Guest owner scope cannot be selected', 'guest_owner_selector_denied'],
+  ['Original chat selector required', 'chat_selector_denied'],
+  ['Original guest device required', 'guest_registered_device_denied'],
+  ['Original guest host required', 'guest_host_denied'],
+  ['Stored guest chat required', 'chat_selector_invalid'],
+  ['Closed guest operation body required', 'operation_body_invalid'],
+  ['Guest owner changed', 'native_owner_changed'],
+  ['Harness session path custody changed', 'harness_path_changed'],
+
   ['Key-bound managed guest required', 'managed_owner_required'],
   ['Guest SDK custody changed', 'sdk_custody_changed'],
   ['Guest authority changed', 'native_authority_changed'],

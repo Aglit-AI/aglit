@@ -1,4 +1,7 @@
 import {recordCustomerWindowsReconnectFailure} from './customer-windows-reconnect-diagnostics';
+import {getMacDevelopmentSourceCapability} from './customer-mac-development-capability';
+import {startCustomerDesktopSourceReceiver} from './customer-desktop-source-receiver';
+import {ensureCustomerDesktopDevelopmentRuntime} from './customer-desktop-development-runtime';
 import { mountCustomerMacStoreBilling } from './customer-mac-store-billing';
 import { createCustomerHostBeforeRequest } from './customer-host-before-request';
 import { customerWindowsConsommeMedia } from './customer-windows-consomme-media';
@@ -92,9 +95,28 @@ const startupFailureCodes = Object.freeze({
   'customer-storage-admission': 'HOST_STARTUP_CUSTOMER_STORAGE_ADMISSION',
   'native-update-owner': 'HOST_STARTUP_NATIVE_UPDATE_OWNER',
 });
-function publicStartupFailureCode(): string {
+type StartupFailureCode = (typeof startupFailureCodes)[keyof typeof startupFailureCodes] | 'HOST_STARTUP_UNKNOWN';
+function publicStartupFailureCode(): StartupFailureCode {
   return Object.hasOwn(startupFailureCodes,startupPhase) ? startupFailureCodes[startupPhase as keyof typeof startupFailureCodes] : 'HOST_STARTUP_UNKNOWN';
 }
+const startupFailureMessages: Record<StartupFailureCode,string> = {
+  HOST_STARTUP_PACKAGE_ADMISSION: 'Aglit couldn’t verify its installation. Install the latest official Aglit app, then try again.',
+  HOST_STARTUP_PRIVATE_PROFILE: 'Aglit couldn’t open its saved setup. Reopen Aglit and try again. Contact support if this continues.',
+  HOST_STARTUP_NATIVE_READY: 'Aglit couldn’t start its system components. Reopen Aglit and try again.',
+  HOST_STARTUP_MANAGED_ENROLLMENT: 'Aglit couldn’t verify this mini computer’s enrollment. Its saved setup is preserved. Contact support to reconnect it.',
+  HOST_STARTUP_WINDOWS_ORIGINAL_VM_INSPECTION: 'Aglit couldn’t check your existing mini computer. Reopen Aglit and try again.',
+  HOST_STARTUP_WINDOWS_GUEST_AUTHORIZATION: 'Aglit couldn’t verify access to your mini computer. Reopen Aglit and try again.',
+  HOST_STARTUP_WINDOWS_EXISTING_VM_CONSENT: 'Aglit couldn’t confirm access to your existing mini computer. Reopen setup to continue.',
+  HOST_STARTUP_CONSOLE_PRESENTATION: 'Aglit couldn’t open its setup window. Reopen Aglit and try again.',
+  HOST_STARTUP_WINDOWS_NATIVE_HOST_IDENTITY: 'Aglit couldn’t verify this PC. Reopen Aglit and try again.',
+  HOST_STARTUP_LOCAL_OS_OWNER: 'Aglit couldn’t verify your computer account. Reopen Aglit from your signed-in account.',
+  HOST_STARTUP_NATIVE_SDK_MOUNT: 'Aglit couldn’t connect its local controls. Reopen Aglit and try again.',
+  HOST_STARTUP_GUEST_CONNECTION: 'Aglit couldn’t connect to your mini computer. Reopen Aglit to reconnect. Your mini computer is preserved.',
+  HOST_STARTUP_CUSTOMER_STORAGE_PREPARATION: 'Aglit couldn’t prepare its saved setup. Reopen Aglit and try again. Existing data is preserved.',
+  HOST_STARTUP_CUSTOMER_STORAGE_ADMISSION: 'Aglit couldn’t verify its saved setup. Existing data is preserved. Contact support to recover setup.',
+  HOST_STARTUP_NATIVE_UPDATE_OWNER: 'Aglit couldn’t verify its app update. Reopen Aglit and try again.',
+  HOST_STARTUP_UNKNOWN: 'Aglit couldn’t open setup. Reopen Aglit and try again. Contact support if this continues.',
+};
 
 const retryOccurrence = randomUUID();
 let retrySequence = 0;
@@ -145,8 +167,17 @@ async function recordStartupFailure(error: unknown, retry = false) {
 /** Fixed signed host controller. The guest supervisor owns application/provider code.
  * Static setup HTML is deliberately public and carries no identity or user metadata. */
 async function startController() {
-  if (!app.isPackaged || app.isReady() || process.env.NODE_ENV && process.env.NODE_ENV !== 'production' ||
-      !isCustomerControllerPackage(process.resourcesPath)) throw new Error('Installed customer controller required');
+  const signedMacSource=getMacDevelopmentSourceCapability();
+  // The source compiler runs in development; its admitted native Host keeps
+  // the production controller's profile and lifecycle semantics.
+  if(signedMacSource)process.env.NODE_ENV='production';
+  const controllerPackage=isCustomerControllerPackage(process.resourcesPath);
+  // Signed source acquisition is asynchronous and can finish after Electron is
+  // ready. Only its sealed native capability admits that development timing.
+  if (!app.isPackaged || app.isReady() && !signedMacSource || process.env.NODE_ENV && process.env.NODE_ENV !== 'production' || !controllerPackage){
+    if(signedMacSource)console.error(JSON.stringify({kind:'aglit-source-host-package-admission-v1',packaged:app.isPackaged,ready:app.isReady(),controllerPackage}));
+    throw new Error('Installed customer controller required');
+  }
   process.env.NODE_ENV = 'production';
   const nativeWindowAction=customerHostWindowArguments(process.argv);
   const sourceSelector=customerWindowsOriginalSourceSelector(process.argv);
@@ -250,6 +281,9 @@ async function startController() {
   window.webContents.on('will-navigate', (event, target) => { try { if (target !== entry && new URL(target).origin !== CUSTOMER_HOST_CONSOLE_ORIGIN && new URL(target).origin !== productOrigin() && !isCustomerConsoleSignInNavigation(window.webContents.getURL(), target)) event.preventDefault(); } catch { event.preventDefault(); } });
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   let setup: ReturnType<typeof mountCustomerSetup> | ReturnType<typeof mountCustomerWindowsFirstPartySetup> | undefined;
+  let macSourceReceiver:ReturnType<typeof startCustomerDesktopSourceReceiver>;
+  const macSourceCancellation=new AbortController();
+  const macSourceTransports=new Set<{close():Promise<void>}>();
   startupPhase = 'managed-enrollment';
   const managed = process.platform==='darwin'&&!isCustomerMacStoreRuntime()&&customerHostNamespace().managedAdoption ? ManagedMacGuestAuthority.open(assertRuntime) : undefined;
   if (process.platform === 'win32') startupPhase = 'windows-original-vm-inspection';
@@ -390,12 +424,28 @@ async function startController() {
     macStore:isCustomerMacStoreRuntime(),consoleOrigin:CUSTOMER_HOST_CONSOLE_ORIGIN,
     currentUrl:()=>window.webContents.getURL(),selectedProduct,productOrigin,guestApiPort:managed?.options.guestApiPort,
   });
+  const authorizeMacSourceHmr=async(target:URL):Promise<boolean>=>{
+    if(!signedMacSource||getMacDevelopmentSourceCapability()!==signedMacSource||
+      target.protocol!=='ws:'||target.hostname!=='127.0.0.1'||target.port!=='5174'||
+      target.pathname!=='/__vite_hmr_desktop'||target.username||target.password||target.hash||
+      !setup||!('originalDevelopmentGuest' in setup)||!macSourceReceiver)return false;
+    const original=selectedProduct();
+    const current=()=>!window.isDestroyed()&&!window.webContents.isDestroyed()&&!quitting&&!closing&&!updating&&
+      getMacDevelopmentSourceCapability()===signedMacSource&&original!==undefined&&original===product&&selectedProduct()===original&&
+      original.isLive?.()===true&&new URL(window.webContents.mainFrame.url).origin===new URL(original.url).origin;
+    if(!current())return false;
+    const guest=await setup.originalDevelopmentGuest();
+    const state=controller.getStatus();
+    if(!guest||state.state!=='ready'||state.vmId!==guest.enrollment.options.vmId)return false;
+    await guest.assertLive();
+    return current();
+  };
   window.webContents.session.webRequest.onBeforeRequest((details,callback)=>{
     let target:URL;try{target=new URL(details.url);}catch{ordinaryBeforeRequest(details,callback);return;}
     if(target.protocol==='ws:'&&target.pathname==='/__vite_hmr_desktop'){
       const originalFrame=()=>!window.isDestroyed()&&!window.webContents.isDestroyed()&&details.webContentsId===window.webContents.id&&details.frame===window.webContents.mainFrame;
       if(!originalFrame()){callback({cancel:true});return;}
-      void (sourceReceiver?.authorizeHmrRequest(target)??Promise.resolve(false)).then(allowed=>callback({cancel:!allowed||!originalFrame()}),()=>callback({cancel:true}));return;
+      void (signedMacSource?authorizeMacSourceHmr(target):sourceReceiver?.authorizeHmrRequest(target)??Promise.resolve(false)).then(allowed=>callback({cancel:!allowed||!originalFrame()}),()=>callback({cancel:true}));return;
     }
     ordinaryBeforeRequest(details,callback);
   });
@@ -409,7 +459,8 @@ async function startController() {
   const showPrimary=async(setupPage=false,releaseConsole=false)=>{
     const generation=++presentationGeneration;
     const currentProduct=selectedProduct();
-    const developmentGuest=isCustomerMacStoreRuntime()&&installedCustomerDevelopmentGuestBaseline()!==undefined;
+    const developmentGuest=isCustomerMacStoreRuntime()&&Boolean(
+      signedMacSource&&getMacDevelopmentSourceCapability()===signedMacSource||installedCustomerDevelopmentGuestBaseline()!==undefined);
     // The signed development guest owns the UI under test as well as its API.
     // Reuse the native-console SPA entry; public Console can serve older code.
     const fallback=developmentGuest&&currentProduct?new URL('/setup/local-employee',currentProduct.url).href:currentProduct?.url??entry;
@@ -475,7 +526,12 @@ async function startController() {
     startupPhase='customer-storage-admission';
     const storage = createCustomerControllerStorage(app.getPath('userData'), assertRuntime);
     accounts = mountCustomerControllerAccounts(assertRuntime);
-    setup = mountCustomerSetup({ storage, accounts,...(macStoreRuntime?{macStoreRuntime}:{}), qualification:downloadObserver.qualification,registerIpc: false,active:()=>!updating&&!closing&&!quitting&&(!standby||standby.active()), window: () => window.isDestroyed() ? null : window, origin,
+    setup = mountCustomerSetup({ storage, accounts,...(macStoreRuntime?{macStoreRuntime}:{}),
+      ...(getMacDevelopmentSourceCapability()?{sourceDevelopment:{start:async(enrollment,_ssh,_destination,signal)=>{
+        if(!macSourceReceiver)throw Error('The original Desktop source receiver is unavailable');
+        await macSourceReceiver.waitForReady(enrollment,signal);
+      }}}:{}),
+      qualification:downloadObserver.qualification,registerIpc: false,active:()=>!updating&&!closing&&!quitting&&(!standby||standby.active()), window: () => window.isDestroyed() ? null : window, origin,
       guestModels: startCustomerGuestModelSelection, status: () => controller.getStatus(), startGuest: openGuest, stopGuest:()=>stopGuest('user-stop'), openProduct:()=>showPrimary(),
       focusGuestWindow: async () => { if (!setup || !('custody' in setup) || !product || window.isDestroyed()) return false;
         const current = await setup.custody.current(), active = controller.getStatus();
@@ -483,6 +539,12 @@ async function startController() {
         window.show(); window.focus(); return true; } });
     if (!('authority' in setup)) throw new Error('Native Mac customer authority unavailable'); authority = setup.authority;
     const originalSetup = setup;
+    macSourceReceiver=startCustomerDesktopSourceReceiver({signal:macSourceCancellation.signal,
+      resolveOriginalGuest:()=>originalSetup.originalDevelopmentGuest(),
+      startOriginalDevelopmentRuntime:async(staged,guest,signal)=>{
+        const transport=await ensureCustomerDesktopDevelopmentRuntime(staged,guest,signal);macSourceTransports.add(transport);
+      },
+    });
     if (isCustomerVendorPackage(process.resourcesPath)) {
       const original: CustomerMacComputerContext = { setup: originalSetup, connection: () => product,
         assertSelectionIdle: () => originalSetup.assertSelectionIdle(),
@@ -543,6 +605,8 @@ async function startController() {
   let cleanupStage='cleanup-producers';
   const cleanup = () => closing ??= (async () => {
     cleanupStage='cleanup-producers';
+    macSourceCancellation.abort();await macSourceReceiver?.close();
+    await Promise.all([...macSourceTransports].map(transport=>transport.close()));macSourceTransports.clear();
     await sourceReceiver?.dispose();
     storeBilling.dispose();
     macStoreBilling?.dispose();
@@ -596,7 +660,7 @@ async function startController() {
     owner:async()=>{const current=computers?computers.current().setup:setup;if(!current)throw Error('Original source setup required');return current.vmControls.owner();},
     reloadRuntime:async input=>{
       const current=computers?computers.current().setup:setup;
-      if(!current||!('reloadDevelopmentRuntime' in current))throw Error('runtime-reload-unavailable');
+      if(!current||!('reloadDevelopmentRuntime' in current))throw Error('The selected mini computer cannot reload development code');
       return current.reloadDevelopmentRuntime(input);
     },
     restore:async()=>{if(!updating&&!closing&&!quitting&&!window.isDestroyed())await showPrimary();},
@@ -756,4 +820,4 @@ async function startController() {
   }
   catch (error) { await recordStartupFailure(error); await cleanup(); throw new Error('Local setup could not open'); }
 }
-void startController().catch(async error => { await recordStartupFailure(error); if(!process.argv.some(x=>x.startsWith('--aglit-public-release-check')||x.startsWith('--aglit-managed-windows-employee-restore')||x.startsWith('--aglit-managed-windows-employee-prepare')))dialog.showErrorBox('Aglit setup unavailable',(startupPhase==='private-profile'?'Aglit could not open its setup data. Please contact support if this continues.':'The installed controller or its verified guest baseline could not be opened.')+'\n\nError code: '+publicStartupFailureCode()); app.exit(1); });
+void startController().catch(async error => { await recordStartupFailure(error); if(!process.argv.some(x=>x.startsWith('--aglit-public-release-check')||x.startsWith('--aglit-managed-windows-employee-restore')||x.startsWith('--aglit-managed-windows-employee-prepare')))dialog.showErrorBox('Aglit setup unavailable',startupFailureMessages[publicStartupFailureCode()]); app.exit(1); });
