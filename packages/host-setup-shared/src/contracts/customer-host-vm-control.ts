@@ -27,15 +27,15 @@ function closed(value: unknown, keys: string): Record<string, unknown> {
 function id(value: unknown): string { if (typeof value !== 'string' || !uuid.test(value)) return fail(); return value; }
 function outcome(value: unknown): 'accepted' | 'failed' { if (value !== 'accepted' && value !== 'failed') return fail(); return value; }
 export function parseCustomerHostVmControlState(input: unknown): CustomerHostVmControlState {
-  const hasDisk = !!input && typeof input === 'object' && Object.hasOwn(input, 'disk');
+  const hasDisk = !!input && typeof input === 'object' && Object.prototype.hasOwnProperty.call(input, 'disk');
   const value = closed(input, hasDisk ? 'canRestart,canStart,canStop,disk,state' : 'canRestart,canStart,canStop,state');
   let disk: CustomerHostVmControlState['disk'];
   if (hasDisk) {
     const raw = value.disk as Record<string, unknown>;
-    const d = closed(raw, raw && Object.hasOwn(raw, 'pendingDiskGB') ? 'canResize,diskGB,pendingDiskGB' : 'canResize,diskGB');
+    const d = closed(raw, raw && Object.prototype.hasOwnProperty.call(raw, 'pendingDiskGB') ? 'canResize,diskGB,pendingDiskGB' : 'canResize,diskGB');
     if (!Number.isInteger(d.diskGB) || Number(d.diskGB) < 1 || Number(d.diskGB) > 1024 || typeof d.canResize !== 'boolean') return fail();
-    if (Object.hasOwn(d, 'pendingDiskGB')) parseCustomerVmDiskResize({disk_gb:d.pendingDiskGB});
-    disk = Object.freeze({ diskGB: d.diskGB as number, canResize: d.canResize, ...(Object.hasOwn(d,'pendingDiskGB') ? {pendingDiskGB:d.pendingDiskGB as number} : {}) });
+    if (Object.prototype.hasOwnProperty.call(d, 'pendingDiskGB')) parseCustomerVmDiskResize({disk_gb:d.pendingDiskGB});
+    disk = Object.freeze({ diskGB: d.diskGB as number, canResize: d.canResize, ...(Object.prototype.hasOwnProperty.call(d,'pendingDiskGB') ? {pendingDiskGB:d.pendingDiskGB as number} : {}) });
   }
   if (!['running', 'stopped', 'starting', 'unavailable'].includes(value.state as string) ||
       ['canStart', 'canStop', 'canRestart'].some(key => typeof value[key] !== 'boolean')) return fail();
