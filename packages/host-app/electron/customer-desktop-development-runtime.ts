@@ -93,13 +93,28 @@ async function run(){
  const xml='<?xml version="1.0"?><!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd"><plist version="1.0"><dict><key>Label</key><string>'+xmlEscape(devLabel)+'</string><key>ProgramArguments</key><array>'+[exe,initial,'--aglit-desktop-development-session='+data.sourceSessionId].map(x=>'<string>'+xmlEscape(x)+'</string>').join('')+'</array><key>RunAtLoad</key><true/><key>KeepAlive</key><false/><key>StandardOutPath</key><string>'+xmlEscape(path.join(runtime,'desktop.out.log'))+'</string><key>StandardErrorPath</key><string>'+xmlEscape(path.join(runtime,'desktop.err.log'))+'</string></dict></plist>';
  if(exists(devPlist)){if(read(devPlist,65536).toString('utf8')!==xml)throw Error('Existing source launcher changed');}else fs.writeFileSync(devPlist,xml,{flag:'wx',mode:0o600});
  for(const name of ['desktop.out.log','desktop.err.log']){const file=path.join(runtime,name);if(!exists(file))fs.writeFileSync(file,'',{flag:'wx',mode:0o600});const s=fs.lstatSync(file);if(!s.isFile()||s.isSymbolicLink()||s.uid!==uid||s.nlink!==1||(s.mode&0o077)||fs.realpathSync(file)!==file)throw Error('Private source runtime log required');}
+ const errorLog=path.join(runtime,'desktop.err.log'),errorLogBefore=fs.lstatSync(errorLog),errorOffset=errorLogBefore.size;
+ const startupPhases=['entry','native-platform','owner','source-session','generation-receipt','source-manifest','native-shell','original-resources','native-capability','source-environment','source-compile','source-loaded'];
+ function startupFailure(){
+  const s=fs.lstatSync(errorLog),fd=fs.openSync(errorLog,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW);
+  try{
+   const held=fs.fstatSync(fd);
+   if(s.dev!==errorLogBefore.dev||s.ino!==errorLogBefore.ino||s.uid!==uid||s.nlink!==1||(s.mode&0o077)||!s.isFile()||fs.realpathSync(errorLog)!==errorLog||stamp(held)!==stamp(s)||s.size<errorOffset)throw Error('Private source startup log changed');
+   const length=Math.min(s.size-errorOffset,65536),bytes=Buffer.alloc(length);fs.readSync(fd,bytes,0,length,Math.max(errorOffset,s.size-length));
+   for(const line of bytes.toString('utf8').split('\n').reverse()){
+    let event;try{event=JSON.parse(line)}catch{continue}
+    if(event?.kind!=='aglit-desktop-development-startup-failed-v1'||!startupPhases.includes(event.phase))continue;
+    return Error('Desktop source startup failed during '+event.phase.replace(/-/g,' ')+'; inspect its private startup log');
+   }
+  }finally{fs.closeSync(fd)}
+ }
  let stopped=false,launched=false;
  try{
   current();if(!read(plist,65536).equals(originalPlist))throw Error('Original supervisor plist changed');
   if(cancelled)throw Error('Source activation cancelled');
   if(oldPid){command('/bin/launchctl',['bootout','gui/'+uid+'/'+label]);stopped=true;await waitGone(oldPid)}
   current();if(cancelled)throw Error('Source activation cancelled');command('/bin/launchctl',['bootstrap','gui/'+uid,devPlist]);launched=true;
-  const deadline=Date.now()+120000;while(Date.now()<deadline){if(cancelled)throw Error('Source activation cancelled');const ready=await status();if(ready){await health();current();process.stdout.write(JSON.stringify({state:'ready',generationSha256:ready.generationSha256}));return;}await delay(500)}throw Error('Development source runtime did not become ready');
+  const launchedAt=Date.now(),deadline=launchedAt+120000;while(Date.now()<deadline){if(cancelled)throw Error('Source activation cancelled');const ready=await status();if(ready){await health();current();process.stdout.write(JSON.stringify({state:'ready',generationSha256:ready.generationSha256}));return;}const failure=startupFailure();if(failure)throw failure;if(Date.now()-launchedAt>5000&&!inspectLabel(devLabel,true))throw Error('Desktop source launcher exited before readiness; inspect its private startup log');await delay(500)}throw Error('Development source runtime did not become ready');
  }catch(error){
   if(launched){const pid=inspectLabel(devLabel,true);if(pid!==undefined)command('/bin/launchctl',['bootout','gui/'+uid+'/'+devLabel]);if(pid)await waitGone(pid);if(appProcesses())throw Error('Source shutdown uncertain; original app preserved without a second owner');}
   if(stopped){if(oldPid&&alive(oldPid))throw Error('Original shutdown uncertain; rollback deferred');current();if(!read(plist,65536).equals(originalPlist)||inspectLabel(label))throw Error('Original rollback ownership changed');command('/bin/launchctl',['bootstrap','gui/'+uid,plist]);}
