@@ -424,12 +424,28 @@ async function startController() {
     macStore:isCustomerMacStoreRuntime(),consoleOrigin:CUSTOMER_HOST_CONSOLE_ORIGIN,
     currentUrl:()=>window.webContents.getURL(),selectedProduct,productOrigin,guestApiPort:managed?.options.guestApiPort,
   });
+  const authorizeMacSourceHmr=async(target:URL):Promise<boolean>=>{
+    if(!signedMacSource||getMacDevelopmentSourceCapability()!==signedMacSource||
+      target.protocol!=='ws:'||target.hostname!=='127.0.0.1'||target.port!=='5174'||
+      target.pathname!=='/__vite_hmr_desktop'||target.username||target.password||target.hash||
+      !setup||!('originalDevelopmentGuest' in setup)||!macSourceReceiver)return false;
+    const original=selectedProduct();
+    const current=()=>!window.isDestroyed()&&!window.webContents.isDestroyed()&&!quitting&&!closing&&!updating&&
+      getMacDevelopmentSourceCapability()===signedMacSource&&original!==undefined&&original===product&&selectedProduct()===original&&
+      original.isLive?.()===true&&new URL(window.webContents.mainFrame.url).origin===new URL(original.url).origin;
+    if(!current())return false;
+    const guest=await setup.originalDevelopmentGuest();
+    const state=controller.getStatus();
+    if(!guest||state.state!=='ready'||state.vmId!==guest.enrollment.options.vmId)return false;
+    await guest.assertLive();
+    return current();
+  };
   window.webContents.session.webRequest.onBeforeRequest((details,callback)=>{
     let target:URL;try{target=new URL(details.url);}catch{ordinaryBeforeRequest(details,callback);return;}
     if(target.protocol==='ws:'&&target.pathname==='/__vite_hmr_desktop'){
       const originalFrame=()=>!window.isDestroyed()&&!window.webContents.isDestroyed()&&details.webContentsId===window.webContents.id&&details.frame===window.webContents.mainFrame;
       if(!originalFrame()){callback({cancel:true});return;}
-      void (sourceReceiver?.authorizeHmrRequest(target)??Promise.resolve(false)).then(allowed=>callback({cancel:!allowed||!originalFrame()}),()=>callback({cancel:true}));return;
+      void (signedMacSource?authorizeMacSourceHmr(target):sourceReceiver?.authorizeHmrRequest(target)??Promise.resolve(false)).then(allowed=>callback({cancel:!allowed||!originalFrame()}),()=>callback({cancel:true}));return;
     }
     ordinaryBeforeRequest(details,callback);
   });
