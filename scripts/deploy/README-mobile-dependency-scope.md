@@ -6,6 +6,8 @@ lockfile with pnpm's isolated linker. The root manifest also describes Desktop's
 runtime; installing it to obtain shared generator tools materializes unrelated
 Desktop dependencies. Shared schema generators therefore resolve their declared
 tools from types. The types importer explicitly pins the existing yaml 2.9.1.
+Mobile explicitly owns the existing adm-zip 0.6.1 used by its required IPA/AAB
+credential scan; it no longer obtains that release tool from Desktop's root.
 
 `mobile-dependency-scope.cjs` is called inside the normal heavy build wrapper.
 Before a package-manager invocation, the native observer joins the actual mobile

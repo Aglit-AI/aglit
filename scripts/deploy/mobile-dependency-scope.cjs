@@ -20,6 +20,7 @@ function plan(root){
  for(const [i,relative]of IMPORTERS.entries()){
   const row=held(path.join(root,relative,'package.json')),m=JSON.parse(row.bytes);inputs.push(row);
   need(m.name===NAMES[i],'Reviewed mobile importer identity required');
+  if(relative==='packages/mobile-app')need(m.devDependencies?.['adm-zip']==='0.6.1','Declared mobile release scanner dependency required');
   for(const section of ['dependencies','devDependencies','optionalDependencies','peerDependencies'])for(const [name,pin]of Object.entries(m[section]||{})){
    if(/^(?:workspace|file|link|portal):/.test(pin))need(selected.has(name)&&pin==='workspace:*','New mobile local dependency requires an explicit importer review');
   }
@@ -42,11 +43,35 @@ function metadata(root){
  need(required.every(k=>Object.hasOwn(m,k))&&Object.keys(m).every(k=>required.includes(k)||['hoistedLocations','injectedDeps','ignoredBuilds','registries'].includes(k))&&m.layoutVersion===5&&m.packageManager==='pnpm@12.6.0'&&['hoisted','isolated'].includes(m.nodeLinker)&&Array.isArray(m.pendingBuilds)&&!m.pendingBuilds.length&&(!m.ignoredBuilds||Array.isArray(m.ignoredBuilds)&&!m.ignoredBuilds.length)&&['dependencies','devDependencies','optionalDependencies'].every(k=>m.included?.[k]===true)&&typeof m.virtualStoreDir==='string'&&path.resolve(modules,m.virtualStoreDir)===path.join(modules,'.pnpm')&&m.storeDir&&path.isAbsolute(m.storeDir)&&fs.realpathSync(m.storeDir)===m.storeDir&&lock.lockfileVersion==='9.0','Unknown or interrupted original dependency graph stays protected');
  need(Object.keys(state).sort().join(',')==='filteredInstall,lastValidatedTimestamp,pnpmfiles,projects,settings'&&typeof state.filteredInstall==='boolean'&&Number.isSafeInteger(state.lastValidatedTimestamp)&&state.lastValidatedTimestamp>0&&Array.isArray(state.pnpmfiles)&&!state.pnpmfiles.length&&state.settings&&typeof state.settings==='object'&&!Array.isArray(state.settings)&&state.projects&&typeof state.projects==='object'&&!Array.isArray(state.projects),'Original dependency workspace state required');
  const manifests=[];
+ need(Object.keys(state.projects).length>0&&Object.keys(state.projects).length<=128,'Bounded original workspace manifest inventory required');
  for(const project of Object.keys(state.projects).sort()){
   need(project===root||/^packages\/(?:[a-z0-9-]+|sdk\/typescript)$/.test(path.relative(root,project)),'Original workspace project escaped its source');
   manifests.push(held(path.join(project,'package.json')));
  }
- return {rows,manifests,linker:m.nodeLinker,store:m.storeDir,sha256:hash(Buffer.from(JSON.stringify(rows.map(r=>[r.path,r.sha256])))),importers:Object.keys(lock.importers||{})};
+ const membership=[];
+ if(m.nodeLinker==='hoisted'){
+  need(m.hoistedLocations&&typeof m.hoistedLocations==='object'&&!Array.isArray(m.hoistedLocations),'Complete original hoisted locations required');
+  const allowed=new Set(),scopes=new Map();
+  for(const locations of Object.values(m.hoistedLocations)){
+   need(Array.isArray(locations)&&locations.length<=128,'Bounded original hoisted locations required');
+   for(const location of locations){
+    need(typeof location==='string'&&!path.isAbsolute(location)&&!location.split('/').some(p=>!p||p==='.'||p==='..'),'Original hoisted location escaped source');
+    if(!location.startsWith('node_modules/'))continue;
+    const parts=location.slice('node_modules/'.length).split('/');
+    need(/^(?:@[a-z0-9._-]+|[a-z0-9._-]+)$/.test(parts[0]),'Original hoisted package name required');
+    allowed.add(parts[0]);
+    if(parts[0].startsWith('@')){need(parts.length>=2&&/^[a-z0-9._-]+$/.test(parts[1]),'Original scoped package name required');if(!scopes.has(parts[0]))scopes.set(parts[0],new Set());scopes.get(parts[0]).add(parts[1]);}
+   }
+  }
+  const bind=(directory,expected,preserveHidden=false)=>{
+   const entries=fs.readdirSync(directory).sort();need(entries.length<=8192,'Bounded original dependency entries required');
+   for(const name of entries.filter(n=>!preserveHidden||!n.startsWith('.'))){need(expected.has(name),'Unknown top-level dependency entry stays protected');const file=path.join(directory,name),s=fs.lstatSync(file);need((s.isDirectory()||s.isSymbolicLink())&&s.uid===process.getuid()&&(s.isSymbolicLink()?s.nlink===1&&fs.realpathSync(file).startsWith(root+path.sep):!(s.mode&0o022)),'Original package entry ownership changed');}
+   membership.push({path:directory,names:entries});
+  };
+  bind(modules,allowed,true);
+  for(const [scope,expected]of scopes)if(fs.existsSync(path.join(modules,scope))){const dir=path.join(modules,scope);receipt.directory(dir);bind(dir,expected);}
+ }
+ return {rows,manifests,membership,linker:m.nodeLinker,store:m.storeDir,sha256:hash(Buffer.from(JSON.stringify(rows.map(r=>[r.path,r.sha256])))),importers:Object.keys(lock.importers||{})};
 }
 function unchanged(rows){for(const row of rows){const fresh=held(row.path);need(fresh.sha256===row.sha256&&JSON.stringify(fresh.native)===JSON.stringify(row.native),'Original dependency admission changed');}}
 function originalOwner(root,selected){
@@ -68,7 +93,7 @@ function install(root){
   const backup=path.join(directory,'original-hoisted');fs.mkdirSync(backup,{mode:0o700,recursive:true});receipt.directory(backup,true);
   for(const [i,row]of before.rows.entries()){const file=path.join(backup,String(i)+'.metadata'),old=fs.existsSync(file)?held(file):null;if(old)need(old.sha256===row.sha256,'Previous mobile transition remains unresolved');else receipt.exclusive(file,row.bytes);}
  }
- unchanged(selected.inputs);if(before)unchanged([...before.rows,...before.manifests]);receipt.unchanged(current,prior);
+ unchanged(selected.inputs);if(before){unchanged([...before.rows,...before.manifests]);for(const row of before.membership)need(JSON.stringify(fs.readdirSync(row.path).sort())===JSON.stringify(row.names),'Original dependency entry membership changed');}receipt.unchanged(current,prior);
  // The existing heavy/lane owner remains held throughout this exact supported
  // package-manager command. No force, cleanup fallback or metadata edits.
  const pm=nativePackageManager('pnpm'),r=spawnSync(pm.executable,[...pm.args,...selected.args],{cwd:path.join(root,'packages/mobile-app'),env:process.env,stdio:'inherit',shell:false});
