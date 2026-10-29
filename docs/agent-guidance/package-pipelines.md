@@ -289,3 +289,12 @@ and every original receipt. Repeating that exact recovery settles its own prior
 claim; it does not delete cache contents, accept the old install, create a native
 closure receipt, or authorize source retirement. Resume through normal Pipeline
 admission afterward; a wrapper failure never becomes a successful release.
+
+Native pnpm idle maintenance first retries qualified namespace recovery. A closed
+Desktop install, or an interrupted idle prune with exactly its three joined
+discovery commands, can release its original namespace locks only after the
+recorded caller, guardian and children are absent and a fresh native reference
+census passes. For interrupted prune, the exact outer retention store owner is
+also retained by exclusive rename. Original records and payloads stay intact;
+recovery neither accepts an install nor authorizes source retirement. Unknown
+commands, incomplete child joins and live owners remain protected.
