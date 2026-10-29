@@ -74,6 +74,9 @@ const sqliteStorageWorkerEntry = path.join(
 );
 
 const isProd = process.env.NODE_ENV === 'production';
+const sourceStartupBanner = !isProd && process.env.AGLIT_LOCAL_GUEST === '1'
+  ? `(${installCustomerDevelopmentStartupDiagnostics.toString()})();`
+  : '';
 const runtimeReleaseKey = (process.env.AGLIT_RUNTIME_RELEASE_PUBLIC_KEY || '').trim();
 const runtimeReleaseFeed = ''; // GitHub runtime pulls are retired.
 if (runtimeReleaseKey) {
@@ -214,7 +217,7 @@ async function build() {
       // Managed deltas ship the complete current SDK outside the baseline ASAR.
       // Resolve it before the bootstrap's packaged-first fallback can select an
       // old archive header that lacks newly added SDK modules. Preloads skip this.
-      banner: { js: `(${installCustomerDevelopmentStartupDiagnostics.toString()})();
+      banner: { js: `${sourceStartupBanner}
       if (process.type === 'browser' && process.resourcesPath) {
         const nativeSdkModule = require('module');
         const nativeSdkPath = require('path').join(process.resourcesPath, 'app.asar.unpacked', 'node_modules', '@aglit-ai', 'sdk');
