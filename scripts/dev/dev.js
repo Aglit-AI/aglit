@@ -7,9 +7,7 @@ const root = path.join(__dirname, '..', '..');
 
 function selectDevCommands({ platform = process.platform, args = [] } = {}) {
   const hostOnly = args.includes('--preset=lean') || args.includes('--compile-only');
-  const combinedStack = args.some(value => ['--preset=default', '--preset=all', '--preset=web'].includes(value)) ||
-    ['AGLIT_DEV_WITH_PUBLIC_API', 'AGLIT_DEV_WITH_WEB', 'AGLIT_DEV_WITH_MOBILE'].some(name => process.env[name] === '1');
-  if (platform === 'darwin' && (hostOnly || !combinedStack)) {
+  if (platform === 'darwin' && hostOnly) {
     return {
       command: process.execPath,
       args: [
