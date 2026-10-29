@@ -315,7 +315,8 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
 
   const preservedWebRtcFrame = readPreservedWebRtcFrame(stableCacheKey);
   const nativeDesktopPreviewSrc = useNativeDesktopPreviewFrame(deviceId,
-    Boolean(platform) || isDesktopLiveStream(liveEntry) || streamId.startsWith('participant-desktop:'));
+    streamId.startsWith('participant-desktop:') ||
+      (isDesktopLiveStream(liveEntry) && liveEntry.status === 'running'));
   const displayFrameSrc =
     nativeDesktopPreviewSrc ??
     previewImageSrc ??

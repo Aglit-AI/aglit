@@ -5,6 +5,11 @@ const TTL_MS = 30_000;
 const MAX_FRAMES = 4;
 const frames = new Map<string, { src: string; timer: ReturnType<typeof setTimeout> }>();
 const listeners = new Map<string, Set<() => void>>();
+function notify(key: string): void {
+  for (const listener of listeners.get(key) ?? []) {
+    try { listener(); } catch { /* One observer cannot interrupt cache custody. */ }
+  }
+}
 
 function previewKey(deviceId: string | null | undefined): string | null {
   if (!deviceId || deviceId.length > 512 || /[\x00-\x1f\x7f]/.test(deviceId)) return null;
@@ -30,7 +35,7 @@ function remove(key: string): void {
   const frame = frames.get(key);
   if (!frame) return;
   clearTimeout(frame.timer); frames.delete(key);
-  for (const listener of listeners.get(key) ?? []) listener();
+  notify(key);
 }
 
 export function nativeDesktopPreviewRequested(key: string): boolean {
@@ -45,7 +50,7 @@ export function rememberNativeDesktopPreview(key: string, src: string): void {
   const frame = { src, timer: setTimeout(() => remove(key), TTL_MS) };
   frames.set(key, frame);
   while (frames.size > MAX_FRAMES) remove(frames.keys().next().value!);
-  for (const listener of listeners.get(key) ?? []) listener();
+  notify(key);
 }
 
 /** Passive cards consume only frames from this native namespace/epoch/device;
