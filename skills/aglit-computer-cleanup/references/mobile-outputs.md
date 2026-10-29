@@ -59,3 +59,14 @@ version cache. Their measured free-byte intervals were +4,206,641,152 and
 can remain only with its authenticated idle-peer proof and no cache/file/cwd/map
 references; preserve the existing watch and daemon. This exact incident operation
 is not a policy to adopt other unknown caches or retire their source.
+
+For the original registered PackageCD Android `.gradle-local` cache, use
+`pipeline-automatic-retention.cjs --plan-package-android-gradle-cache`, inspect its
+exact private plan, then `--recover-package-android-gradle-cache`, each as the
+original whole-machine maintenance lease child. The original runner environment
+must name that same Gradle home. This scope binds the private PackageCD config,
+locks the mobile package lane and shared store, requires no native owner, Java or
+open cache files, and selects only `caches/8.14.3` and `caches/build-cache-1`.
+Download modules, distributions, source, compiled app products and signed release
+artifacts remain outside that selection. A completed global-cache cleanup does
+not cover this separately configured package cache.

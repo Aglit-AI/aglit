@@ -35,22 +35,53 @@ function noOpenCacheFiles(root){
  requireCondition(!r.error&&r.status===1&&!r.stdout.trim()&&!r.stderr.trim(),'Exact Gradle cache open-file inventory is busy or unavailable');
 }
 function freeBytes(root){const s=fs.statfsSync(root);return s.bavail*s.bsize;}
-async function retireGradleCache({config,apply,assertRecoveryLease}){
+// This opt-in names only the original registered Android package cache. It
+// cannot turn an arbitrary GRADLE_USER_HOME into deletion authority.
+function packageCdAndroidCache(home=os.homedir(),env=process.env){
+ const files=require('./package-receipt-files.cjs');
+ const file=path.join(home,'.aglit-ai/package-cd/config.json'),held=files.read(file);
+ requireCondition(held&&held.bytes.length<=65536,'Original private PackageCD configuration required');
+ const config=JSON.parse(held.bytes),targets=config.targets?.filter(target=>target.id==='mobile-android');
+ const source=path.join(home,'Projects/aglit-cd/mobile-android'),stateDirectory=path.join(home,'.aglit-ai/package-cd/state');
+ requireCondition(config.report?.key==='package-cd:agle'&&config.stateDirectory===stateDirectory&&targets?.length===1&&targets[0].package==='packages/mobile-app'&&targets[0].directory===source,'Original Android package registration required');
+ directory(source);directory(stateDirectory);
+ const gradle=path.join(source,'.gradle-local');
+ requireCondition(env.GRADLE_USER_HOME===gradle,'Original registered Android Gradle home required');
+ directory(gradle);
+ return {root:path.join(gradle,'caches'),stateDirectory,configurationSha256:held.sha256,verify(){files.unchanged(file,held);}};
+}
+async function retireGradleCache({config,apply,assertRecoveryLease,packageCdAndroid=false}){
+ requireCondition(typeof packageCdAndroid==='boolean','Explicit Gradle cache scope required');
  requireCondition(process.platform==='darwin'&&os.homedir()==='/Users/admin','Original Agle macOS cache scope required');
- const root=path.join(os.homedir(),'.gradle','caches'),pipeline=pipelineRoot(config);
+ const android=packageCdAndroid?packageCdAndroidCache():undefined;
+ const root=android?.root??path.join(os.homedir(),'.gradle','caches'),pipeline=pipelineRoot(config);
  // These two observed standard generated cache types are the entire allowlist.
  const targets=['8.14.3','build-cache-1'].map(name=>path.join(root,name));
- const evidence=path.join(config.stateDirectory,'gradle-cache-retention');
+ const evidence=path.join(config.stateDirectory,packageCdAndroid?'package-cd-android-gradle-cache-retention':'gradle-cache-retention');
  for(const selected of [config.repo,config.stateDirectory,config.runnerDependencyRoot,config.compilerDependencyRoot,config.modelProxyCompilerRoot,config.operatorConfigRoot,config.artifactDirectory].filter(Boolean)){
   const actual=fs.realpathSync(selected);
   requireCondition(!targets.some(target=>actual===target||actual.startsWith(target+path.sep)),'Configured source, runtime or artifact root is protected');
  }
  const close=await policy.acquireStore({store:path.join(pipeline,'shared','package-store'),jobId:'idle-gradle-cache-retention',wait:false});
+ let lane;
  try{
+ if(android){
+  lane=require('../../packages/pipeline-app/scripts/package-cd-dispatcher.cjs').acquirePackageLane(android.stateDirectory,'mobile-app');
+  requireCondition(!lane.busy,'Original mobile package lane is active');
+ }
  let receipt={version:1,observedAt:Date.now(),action:'keep',freeBytesBefore:freeBytes(root)};
  let evidenceReady=false;
  try{
-  const idle=()=>{assertRecoveryLease();policy.assertIdleLanes(pipeline);noGradleWriters();};
+  const idle=()=>{
+   assertRecoveryLease();android?.verify();policy.assertIdleLanes(pipeline);
+   if(android){
+    const journal=path.join(android.stateDirectory,'package-dispatch/journal.sqlite'),before=fs.lstatSync(journal);
+    const owners=require('../../packages/pipeline-app/scripts/package-cd-capacity-status.cjs').readCapacityOwnership(android.stateDirectory,['mobile-app']);
+    const after=fs.lstatSync(journal);
+    requireCondition(owners.size===0&&before.dev===after.dev&&before.ino===after.ino,'Original mobile package owner is active or unknown');
+   }
+   noGradleWriters();
+  };
   idle();directory(path.dirname(root));const custody=directory(root);
   const tag=path.join(root,'CACHEDIR.TAG'),tagStat=fs.lstatSync(tag,{bigint:true});
   requireCondition(tagStat.isFile()&&!tagStat.isSymbolicLink()&&fs.realpathSync(tag)===tag&&tagStat.uid===BigInt(process.getuid())&&tagStat.nlink===1n&&tagStat.size<=4096n,'Original Gradle cache tag required');
@@ -59,7 +90,7 @@ async function retireGradleCache({config,apply,assertRecoveryLease}){
   const cacheTag={path:tag,dev:String(tagStat.dev),ino:String(tagStat.ino),size:String(tagStat.size),mtimeNs:String(tagStat.mtimeNs),ctimeNs:String(tagStat.ctimeNs),sha256:crypto.createHash('sha256').update(tagBytes).digest('hex')};
   // Native inventory is scoped to this cache, not the computer's open files.
   noOpenCacheFiles(root);idle();
-  const plan={version:1,kind:'aglit-regenerable-gradle-cache-v1',root:custody,cacheTag,targets:targets.map(cacheTarget)};
+  const plan={version:1,kind:'aglit-regenerable-gradle-cache-v1',root:custody,cacheTag,targets:targets.map(cacheTarget),...(android?{packageCdConfigurationSha256:android.configurationSha256}:{})};
   if(!fs.existsSync(evidence))fs.mkdirSync(evidence,{mode:0o700});
   directory(evidence);requireCondition(!(fs.lstatSync(evidence).mode&0o077),'Private cache evidence required');
   evidenceReady=true;
@@ -91,6 +122,6 @@ async function retireGradleCache({config,apply,assertRecoveryLease}){
  console.log(JSON.stringify({gradleCacheRetention:receipt}));
  requireCondition(['would-retire-generated-gradle-cache','retired-generated-gradle-cache'].includes(receipt.action),'Gradle cache recovery deferred: '+(receipt.reason||receipt.action));
  return receipt;
- }finally{close();}
+ }finally{lane?.close?.();close();}
 }
-module.exports={retireGradleCache};
+module.exports={retireGradleCache,packageCdAndroidCache};

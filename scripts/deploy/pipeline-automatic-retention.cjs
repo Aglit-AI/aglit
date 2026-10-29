@@ -14,8 +14,9 @@ if(planFailedHost||recoverFailedHost){
 }
 const planLegacy=process.argv[2]==='--plan-legacy-dependencies';
 const recoverLegacy=process.argv[2]==='--recover-legacy-dependencies';
-const planGradle=process.argv.length===3&&process.argv[2]==='--plan-gradle-cache';
-const recoverGradle=process.argv.length===3&&process.argv[2]==='--recover-gradle-cache';
+const androidGradle=process.argv.length===3&&['--plan-package-android-gradle-cache','--recover-package-android-gradle-cache'].includes(process.argv[2]);
+const planGradle=process.argv.length===3&&['--plan-gradle-cache','--plan-package-android-gradle-cache'].includes(process.argv[2]);
+const recoverGradle=process.argv.length===3&&['--recover-gradle-cache','--recover-package-android-gradle-cache'].includes(process.argv[2]);
 const planLegacyNx=process.argv.length===3&&process.argv[2]==='--plan-legacy-nx-cache';
 const recoverLegacyNx=process.argv.length===3&&process.argv[2]==='--recover-legacy-nx-cache';
 const planManual=process.argv[2]==='--plan-manual-dependencies';
@@ -163,7 +164,7 @@ let routineAttempt;
   return;
  }
  if(planGradle||recoverGradle){
-  await require('./pipeline-gradle-cache-retention.cjs').retireGradleCache({config,apply:recoverGradle,assertRecoveryLease});
+  await require('./pipeline-gradle-cache-retention.cjs').retireGradleCache({config,apply:recoverGradle,assertRecoveryLease,packageCdAndroid:androidGradle});
   return;
  }
  if(planLegacy||recoverLegacy){
