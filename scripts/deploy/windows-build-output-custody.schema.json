@@ -1,0 +1,33 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Original Windows package asset creation witness",
+  "description": "Fresh original producer assets only; neither a native descendant closure nor retirement permission.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["kind", "version", "scope", "originSha256", "operationSha256", "builtReceiptSha256", "owner", "directory", "assets", "sourceRetirementAuthorized", "nativeDescendantClosureVerified"],
+  "properties": {
+    "kind": {"const": "aglit-original-windows-build-assets-v1"},
+    "version": {"const": 1},
+    "scope": {"const": "declared-release-assets-only"},
+    "originSha256": {"$ref": "#/$defs/hash"},
+    "operationSha256": {"$ref": "#/$defs/hash"},
+    "builtReceiptSha256": {"$ref": "#/$defs/hash"},
+    "owner": {"$ref": "#/$defs/owner"},
+    "directory": {"$ref": "#/$defs/native"},
+    "assets": {"type": "array", "minItems": 1, "maxItems": 16, "items": {"$ref": "#/$defs/asset"}},
+    "sourceRetirementAuthorized": {"const": false},
+    "nativeDescendantClosureVerified": {"const": false}
+  },
+  "$defs": {
+    "hash": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+    "owner": {"type": "object", "additionalProperties": false, "required": ["pid", "birth", "sid", "image"], "properties": {
+      "pid": {"type": "integer", "minimum": 2}, "birth": {"type": "string", "pattern": "^[0-9]+$"}, "sid": {"type": "string", "pattern": "^S-1-"}, "image": {"type": "string", "minLength": 4, "maxLength": 4096}
+    }},
+    "native": {"type": "object", "additionalProperties": false, "required": ["path", "identity", "ino", "birthNs", "volume", "securitySha256"], "properties": {
+      "path": {"type": "string", "minLength": 4, "maxLength": 4096}, "identity": {"type": "string", "minLength": 5, "maxLength": 128}, "ino": {"type": "string", "pattern": "^[0-9]+$"}, "birthNs": {"type": "string", "pattern": "^[0-9]+$"}, "volume": {"type": "string", "pattern": "^[a-f0-9]{8}$"}, "securitySha256": {"$ref": "#/$defs/hash"}
+    }},
+    "asset": {"type": "object", "additionalProperties": false, "required": ["name", "size", "sha256", "native"], "properties": {
+      "name": {"type": "string", "minLength": 1, "maxLength": 256}, "size": {"type": "integer", "minimum": 1, "maximum": 2147483648}, "sha256": {"$ref": "#/$defs/hash"}, "native": {"$ref": "#/$defs/native"}
+    }}
+  }
+}
