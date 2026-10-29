@@ -114,12 +114,17 @@ def main():
                  'Original Desktop or Model install recovery only')
             expected_args.append(request['args'])
     else:
-        # This exact interrupted idle visit closed discovery before starting
-        # either its writer-root query or pnpm prune. No store payload changed.
+        # Discovery may also include the exact read-only writer-root query.
+        # A fifth command, prune result or other member remains protected.
         need(request['args'] == [] and request['configPath'] ==
              str(home / '.aglit-ai/package-cd/config.json'),
              'Original idle prune selector required')
         expected_args = [['--version'], ['store', 'path'], ['config', 'list', '--json']]
+        writer_query = ['-e', 'process.stdout.write(JSON.stringify(require(process.argv[1]).writerRoots(process.argv[2])))',
+                        str(Path(request['root']) / 'scripts/deploy/native-pnpm-store.cjs'),
+                        request['configPath']]
+        if (attempt / '4.intent.json').exists():
+            expected_args.append(writer_query)
     original_names = {'request.json', 'owner.json'}
     for index in range(1, len(expected_args) + 1):
         original_names.update(str(index) + '.' + kind + '.json'
@@ -129,6 +134,7 @@ def main():
     need(set(os.listdir(attempt)) <= original_names | {intent_file.name, complete_file.name}
          and original_names <= set(os.listdir(attempt)), 'Exact retained command membership required')
     held = {}
+    writer_bindings = []
     try:
         for name in sorted(original_names):
             file = attempt / name
@@ -142,7 +148,9 @@ def main():
             closed = core.strict(native.raw(attempt / (str(index) + '.closed.json')))
             need(set(intent) == {'kind', 'program', 'args', 'parent', 'guardian'}
                  and intent['kind'] == 'aglit-native-pnpm-command-v1'
-                 and intent['program'] == request['pm'] and intent['args'] == command_args
+                 and intent['program'] == (request['node'] if request['operation'] == 'prune'
+                                          and index == 4 else request['pm'])
+                 and intent['args'] == command_args
                  and intent['parent'] == owner['parent']
                  and set(child) == {'child', 'guardian'}
                  and set(closed) == {'child', 'exitCode', 'ownedNativeGroupClosed',
@@ -169,6 +177,48 @@ def main():
         ]
         lock_bytes = {}
         if request['operation'] == 'prune':
+            source_root = Path(request['root'])
+            need(source_root.is_absolute() and source_root.resolve() == source_root,
+                 'Original configured writer source required')
+            writer_helper = source_root / 'scripts/deploy/native-pnpm-store.cjs'
+            helper_sha = inputs.get(str(writer_helper))
+            need(helper_sha and digest(native.raw(writer_helper)) == helper_sha,
+                 'Original frozen writer inventory helper required')
+            writer_config = native.raw(request['configPath'])
+
+            def writer_scope():
+                need(native.raw(request['configPath']) == writer_config
+                     and digest(native.raw(writer_helper)) == helper_sha,
+                     'Original writer inventory controls changed')
+                query = core.capture([request['node'], *writer_query], 15, 1024**2,
+                                     env={**os.environ, 'GIT_NO_LAZY_FETCH': '1',
+                                          'GIT_OPTIONAL_LOCKS': '0', 'GIT_NO_REPLACE_OBJECTS': '1',
+                                          'GIT_TERMINAL_PROMPT': '0'})
+                need(query.returncode == 0 and not query.stderr
+                     and core.strict(query.stdout) == request['writerRoots'],
+                     'Original configured writer inventory changed')
+                need(native.raw(request['configPath']) == writer_config
+                     and digest(native.raw(writer_helper)) == helper_sha,
+                     'Original writer inventory controls changed during query')
+                roots = request['writerRoots']
+                need(isinstance(roots, list) and 0 < len(roots) <= 64
+                     and all(isinstance(p, str) and Path(p).is_absolute()
+                             and str(Path(p)) == p and Path(p).resolve() == Path(p) for p in roots)
+                     and len(set(roots)) == len(roots), 'Complete original writer roots required')
+
+            writer_scope()
+            for root in request['writerRoots']:
+                path = Path(root)
+                native.directory(path)
+                fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+                try:
+                    identity = [os.fstat(fd).st_dev, core.stamp(os.fstat(fd)), core.birth(fd),
+                                core.metadata(fd), core.volume(fd)]
+                    need(core.same_named(fd, path.lstat()), 'Original writer root changed opening')
+                    writer_bindings.append((path, fd, identity))
+                except Exception:
+                    os.close(fd)
+                    raise
             config_raw = native.raw(home / '.aglit-ai/pipeline/config.json')
             config = core.strict(config_raw)
             pipeline = Path(config.get('releasePipelineDirectory',
@@ -229,6 +279,11 @@ def main():
             if request['operation'] == 'prune':
                 need(native.raw(home / '.aglit-ai/pipeline/config.json') == config_raw,
                      'Original legacy selector changed')
+                for path, fd, identity in writer_bindings:
+                    need(path.resolve() == path and core.same_named(fd, path.lstat())
+                         and [os.fstat(fd).st_dev, core.stamp(os.fstat(fd)), core.birth(fd),
+                              core.metadata(fd), core.volume(fd)] == identity,
+                         'Original configured writer identity changed')
             for name, (fd, expected) in held.items():
                 need(native.member_snapshot(attempt / name, fd) == expected,
                      'Retained command evidence changed')
@@ -241,6 +296,8 @@ def main():
 
         def idle():
             unchanged()
+            if request['operation'] == 'prune':
+                writer_scope()
             census = core.capture(['/bin/ps', '-axo', 'pid=,pgid=,command=', '-ww'],
                                   10, 8 * 1024**2)
             need(census.returncode == 0 and not census.stderr,
@@ -253,8 +310,10 @@ def main():
                      'Package-manager writer is still present')
             core.native_closed([store_parent, home / 'Library/Caches/pnpm', attempt,
                                 *[Path(row['parent']) / row['name'] for row in lock_rows],
-                                *[Path(row['claimed']) for row in lock_rows]],
-                               held=tuple(fd for fd, _ in held.values()),
+                                *[Path(row['claimed']) for row in lock_rows],
+                                *[path for path, _, _ in writer_bindings]],
+                               held=tuple(fd for fd, _ in held.values())
+                                    + tuple(fd for _, fd, _ in writer_bindings),
                                command_pids=(os.getpid(),))
             unchanged()
 
@@ -300,6 +359,8 @@ def main():
             native.write(complete_file, result)
         print(json.dumps(result))
     finally:
+        for _, fd, _ in writer_bindings:
+            os.close(fd)
         for fd, _ in held.values():
             os.close(fd)
 
