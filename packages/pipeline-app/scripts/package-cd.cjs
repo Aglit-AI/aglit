@@ -993,7 +993,7 @@ async function reserveOrReportCapacity({config,configPath,args,reservationId,tar
 async function main() {
   let invocation, returned=false;
   try { const result=await runMain(value=>{invocation=value;}); returned=true; return result; }
-  finally { invocation?.close({returned,exitCode:process.exitCode??0}); }
+  finally { await invocation?.close({returned,exitCode:process.exitCode??0}); }
 }
 async function runMain(setInvocation) {
   const args=process.argv.slice(2).filter(arg=>arg!=='--'), options={};
@@ -1008,6 +1008,7 @@ async function runMain(setInvocation) {
   if(options['--prepare-unstarted-build']&&(!options['--target']||['--watch','--retry','--status','--plan'].some(key=>options[key])||!path.isAbsolute(options['--prepare-unstarted-build'])))throw Error('Unstarted preparation requires one explicit finite target and private request');
   const configPath=fs.realpathSync(path.resolve(options['--config'])),config=configAt(configPath);
   let invocation;
+  if(options['--controller-generation']&&process.env.AGLIT_PACKAGE_CD_INSTALLED_WATCHER!==undefined)throw Error('One original controller invocation required');
   if(options['--controller-generation']) {
     invocation=controller.validateInvocation({config,configPath,args,entryScript:__filename});
     setInvocation(invocation);
@@ -1018,6 +1019,7 @@ async function runMain(setInvocation) {
     args.splice(0,args.length,...invocation.args);
     delete options['--controller-generation'];
   }else if(process.env.AGLIT_PACKAGE_CD_CONTROLLER_INVOCATION!==undefined)throw Error('Original controller generation invocation required');
+  else if(process.env.AGLIT_PACKAGE_CD_INSTALLED_WATCHER!==undefined){invocation=controller.validateInstalledWatcher({config,configPath,args,entryScript:__filename});setInvocation(invocation);}
   workerMode=options['--package-worker']!==undefined;
   if(workerMode && (options['--watch']||options['--plan']||options['--status']||options['--dispatch-reserved']||!supportsDispatchReservation()))throw Error('Invalid internal package worker mode');
   if(options['--dispatch-reserved']&&!supportsDispatchReservation())throw Error('Reserved dispatch is unavailable on this platform');
@@ -1044,15 +1046,15 @@ async function runMain(setInvocation) {
     // Each drained pass keeps independent invocation custody. Idle polling
     // creates no machine build mutex; canonical package lanes remain exclusive.
     if(options['--watch']&&!options['--dispatch-reserved']) {
-      let outerStopping=false;
+      let outerStopping=invocation?.shouldStop()===true;
       const stopOuter=()=>{outerStopping=true;};
       process.on('SIGTERM',stopOuter);process.on('SIGINT',stopOuter);
       try {
-        do {
+        while(!outerStopping) {
           const result=await reserveOrReportCapacity({config,configPath,args:args.filter(arg=>arg!=='--watch'),targets,watch:true,shouldStop:()=>outerStopping});
           if(result.exitCode)process.exitCode=result.exitCode;
           for(let seconds=0;seconds<config.intervalSeconds&&!outerStopping;seconds++)await new Promise(resolve=>setTimeout(resolve,1000));
-        }while(!outerStopping);
+        }
       }finally{process.off('SIGTERM',stopOuter);process.off('SIGINT',stopOuter);}
       return;
     }
