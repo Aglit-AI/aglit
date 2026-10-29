@@ -1,3 +1,4 @@
+import { requireMobileComputerTerms } from './mobileComputerTerms';
 import { createNativeActivityStreams } from './nativeActivityStreams';
 import { parseSessionAssetReference } from '../../types/src/session-asset-reference';
 import * as Crypto from 'expo-crypto';
@@ -33,6 +34,7 @@ export function getLocalComputer(computerRef?: LocalComputerRef) {
 }
 export type NativeRuntimeDiagnostic = { operationId: string; status: number; error?: string; tool?: string; action?: string };
 export async function openLocalHost(report?: (event: NativeRuntimeDiagnostic) => void, computerRef?: LocalComputerRef) {
+  await requireMobileComputerTerms();
   const key = cacheKey(computerRef);
   const runtime = await getLocalComputer(computerRef);
   let sessions = sessionStores.get(key);
