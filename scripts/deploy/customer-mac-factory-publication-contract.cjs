@@ -30,18 +30,4 @@ function partKey(archiveSha256, index) {
   if (!Number.isSafeInteger(index) || index < 0 || index >= 512) throw new Error('Invalid factory part');
   return `${publicationPrefix(archiveSha256)}/parts/${String(index).padStart(6, '0')}`;
 }
-const FACTORY_REPO = 'Aglit-AI/host-app-release';
-function factoryTag(archiveSha256) {
-  publicationPrefix(archiveSha256);
-  return `factory-mac-${archiveSha256}`;
-}
-function factoryAssetName(archiveSha256, index) {
-  factoryTag(archiveSha256);
-  if (index === undefined) return 'factory-manifest.json';
-  partKey(archiveSha256, index);
-  return `factory-${String(index).padStart(6, '0')}.part`;
-}
-function factoryAssetUrl(archiveSha256, index) {
-  return `https://github.com/${FACTORY_REPO}/releases/download/${factoryTag(archiveSha256)}/${factoryAssetName(archiveSha256, index)}`;
-}
-module.exports = { PART_BYTES, parsePublication, publicationPrefix, partKey, FACTORY_REPO, factoryTag, factoryAssetName, factoryAssetUrl };
+module.exports = { PART_BYTES, parsePublication, publicationPrefix, partKey };
