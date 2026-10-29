@@ -2537,7 +2537,10 @@ export class RuntimeGenerationSupervisor {
     const descriptor = fs.openSync(manifest, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
     const stamp = (stat: fs.Stats) => [stat.dev, stat.ino, stat.uid, stat.gid, stat.mode, stat.nlink, stat.size, stat.mtimeMs, stat.ctimeMs].join(':');
     let closed = false;
-    const close = () => { if (!closed) { closed = true; fs.closeSync(descriptor); } };
+    const close = () => { if (!closed) {
+      if (stamp(fs.fstatSync(descriptor)) !== stamp(before)) throw new Error('Public native worker descriptor changed before closure');
+      fs.closeSync(descriptor); closed = true;
+    } };
     const assertCurrent = () => {
       if (closed) throw new Error('Public native worker manifest is closed');
       directory(generation.appPath, appStat); directory(root, rootStat);
@@ -2677,10 +2680,30 @@ export class RuntimeGenerationSupervisor {
       const leaseKey = {};
       const leases = this.getCustomerWorkerLeases();
       leases.set(leaseKey, { generationId: generation.id, root: generation.runtimeReleasePath });
-      let released = false;
+      let released = false, retiring = false, workerClosed = false, rootClosed = !rootCustody;
       return Object.freeze({ generationId: generation.id, source, workerExports: Object.freeze({ ...heldWorker.workerExports }),
-        assertCurrent: () => { if (released || this.isClosing) throw new Error('Customer worker lease unavailable'); heldWorker.assertCurrent(); },
-        release: () => { if (!released) { released = true; leases.delete(leaseKey); heldWorker.close(); rootCustody?.close(); } },
+        assertCurrent: () => { if (retiring || released || this.isClosing) throw new Error('Customer worker lease unavailable'); heldWorker.assertCurrent(); },
+        release: () => {
+          if (released) return;
+          retiring = true;
+          let failure: unknown, failed = false;
+          const close = (phase: 'worker-file' | 'root-custody', action: () => void) => {
+            try { action(); }
+            catch (error) {
+              if (!failed) failure = error;
+              failed = true;
+              const value = error && typeof error === 'object' ? Object.getOwnPropertyDescriptor(error, 'code')?.value : undefined;
+              const code = typeof value === 'string' && ['EBADF', 'EIO', 'EINVAL', 'EBUSY', 'EPERM', 'EACCES'].includes(value) ? value : null;
+              try { console.warn('[DeploySupervisor] Customer worker lease closure unconfirmed', { phase, code }); } catch { /* Preserve closure evidence if diagnostic output is unavailable. */ }
+            }
+          };
+          // Independent custody must each settle. Keep the generation pin and
+          // completed-step state if either close fails; never close twice on retry.
+          if (!workerClosed) close('worker-file', () => { heldWorker.close(); workerClosed = true; });
+          if (!rootClosed) close('root-custody', () => { rootCustody!.close(); rootClosed = true; });
+          if (failed) throw failure;
+          released = true; leases.delete(leaseKey);
+        },
       });
     } catch (error) { held?.close(); rootCustody?.close(); throw error; }
   }

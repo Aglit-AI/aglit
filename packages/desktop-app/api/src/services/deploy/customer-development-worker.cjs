@@ -53,7 +53,10 @@ function holdDevelopmentCustomerWorker(entryPath){
     !Number.isSafeInteger(row.bytes)||row.bytes<1||row.bytes>64*1024**2||!/^[a-f0-9]{64}$/.test(row.sha256))throw Error('Development worker closure required');
   const assertCurrent=()=>{shared?.assertCurrent();const current=fs.lstatSync(root);if(closed||stamp(fs.fstatSync(fd))!==stamp(before)||stamp(fs.lstatSync(file))!==stamp(before)||
     current.dev!==directory.dev||current.ino!==directory.ino||current.isSymbolicLink()||fs.realpathSync(root)!==root)throw Error('Original development worker changed');};
-  assertCurrent();return{root,source:value.source,sourceSha256:value.sourceSha256,files:value.files,assertCurrent,close(){if(!closed){closed=true;fs.closeSync(fd);}}};
+  assertCurrent();return{root,source:value.source,sourceSha256:value.sourceSha256,files:value.files,assertCurrent,close(){if(!closed){
+   if(stamp(fs.fstatSync(fd))!==stamp(before))throw Error('Development worker descriptor changed before closure');
+   fs.closeSync(fd);closed=true;
+  }}};
  }catch(error){fs.closeSync(fd);throw error;}
 }
 module.exports={holdDevelopmentCustomerWorker};
