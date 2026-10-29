@@ -61,6 +61,7 @@ contextBridge.exposeInMainWorld('electronAPI', Object.freeze({
     stopVmForResources: () => request('stop-for-resources'),
     getState: () => request('state'), detectAccounts: () => request('detect-accounts'),
     connectProvider: (input: CustomerLocalProviderConnection) => request('connect-provider', input),
+    completeOAuthCode: (input: {provider:'grok';code:string}) => request('complete-oauth-code', input),
     oauthProvider: (input: CustomerOAuthAccountRequest): Promise<CustomerOAuthAccountView> => request('oauth-provider', input),
     chooseDownloadedFactory: () => request('choose-downloaded-factory'),
     saveConfiguration: (input: unknown) => request('save', input),

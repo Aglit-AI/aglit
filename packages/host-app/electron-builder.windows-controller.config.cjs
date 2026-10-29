@@ -134,9 +134,12 @@ if(!managed){
  if(bytes.length!==pin.bytes||hash(bytes)!==pin.sha256)throw Error('Frozen Host transport bytes required');
  transportResources.push(['windows-host-transport/node.exe',file,bytes]);pinnedVendorResourceBytes.set('windows-host-transport/node.exe',bytes);
 }
-const publicResources=[...transportResources,[controller.manifest.windowsProfileAcl.path,controller.profileAclFile,controller.profileAclBytes],...openVmmResources,...billingResources,...updateResources,...managedResources,['customer-host-entry.json',entryPath,entryBytes],...(!managed?[['customer-windows-guest-baseline.json',baselinePath,baselineBytes],['customer-fleet-public-keys.json',exclusionsPath,exclusionsBytes]]:[]),...templates.map(v=>[v.name,v.from,v.bytes]),...(trustPath?[['customer-guest-release-trust.json',trustPath,trustBytes]]:[])];
-const resourceLimit=name=>(name.startsWith('windows-openvmm/')||name.startsWith('windows-host-transport/'))?128*1024**2:4*1024**2;
-const verifyInputs=()=>{controller.verify();codexResource?.verify();for(const [name,file,bytes] of publicResources)if(!read(file,resourceLimit(name)).equals(bytes))throw Error('Windows controller public input changed: '+name);};
+const oauthResources=managed?null:require('../desktop-app/scripts/utils/customer-oauth-proxy-resources.cjs').admitOAuthProxyResources(process.env.AGLIT_CUSTOMER_OAUTH_PROXY_DIRECTORY);
+if(oauthResources)process.once('exit',oauthResources.close);
+const oauthPublicResources=(oauthResources?.extraResources??[]).map(({to,from})=>{const bytes=read(from,128*1024**2);pinnedVendorResourceBytes.set(to,bytes);return[to,from,bytes];});
+const publicResources=[...oauthPublicResources,...transportResources,[controller.manifest.windowsProfileAcl.path,controller.profileAclFile,controller.profileAclBytes],...openVmmResources,...billingResources,...updateResources,...managedResources,['customer-host-entry.json',entryPath,entryBytes],...(!managed?[['customer-windows-guest-baseline.json',baselinePath,baselineBytes],['customer-fleet-public-keys.json',exclusionsPath,exclusionsBytes]]:[]),...templates.map(v=>[v.name,v.from,v.bytes]),...(trustPath?[['customer-guest-release-trust.json',trustPath,trustBytes]]:[])];
+const resourceLimit=name=>(name.startsWith('windows-openvmm/')||name.startsWith('windows-host-transport/')||name.startsWith('cli-proxy-api/'))?128*1024**2:4*1024**2;
+const verifyInputs=()=>{oauthResources?.verifyInputs();controller.verify();codexResource?.verify();for(const [name,file,bytes] of publicResources)if(!read(file,resourceLimit(name)).equals(bytes))throw Error('Windows controller public input changed: '+name);};
 const preparedElevateHelpers=new Map();
 const verifyElevateHelper=(root,expected)=>{const file=path.join(root,'elevate.exe'),bytes=read(file,4*1024**2);
  if(expected&&!bytes.equals(expected))throw Error('Prepared Windows elevation helper changed');
@@ -155,7 +158,7 @@ const prepareElevateHelper=async context=>{
   preparedElevateHelpers.set(root,{bytes:verifyElevateHelper(root,previous?.bytes),helper,preparation,appOutDir:context.appOutDir});
  }
 };
-const verifyCopied=root=>{if(codexResource)codexResource.verify(path.join(root,codexResource.resourceName));for(const [name,,bytes]of publicResources){const copied=read(path.join(root,name),resourceLimit(name));if(!copied.equals(bytes))throw Error('Copied Windows controller resource differs: '+name);if(!pinnedVendorResourceBytes.get(name)?.equals(copied))assertPublicHostBytes(copied);}
+const verifyCopied=root=>{oauthResources?.verifyCopied(root);if(codexResource)codexResource.verify(path.join(root,codexResource.resourceName));for(const [name,,bytes]of publicResources){const copied=read(path.join(root,name),resourceLimit(name));if(!copied.equals(bytes))throw Error('Copied Windows controller resource differs: '+name);if(!pinnedVendorResourceBytes.get(name)?.equals(copied))assertPublicHostBytes(copied);}
  if(!managed){
   const expected=openVmmResources.filter(([name])=>name.startsWith('windows-openvmm/')).map(([name])=>name.slice('windows-openvmm/'.length)).sort();
   const nativeRoot=path.join(root,'windows-openvmm'),actual=fs.readdirSync(nativeRoot).flatMap(name=>name==='openssh'?fs.readdirSync(path.join(nativeRoot,name)).map(child=>name+'/'+child):[name]).sort();

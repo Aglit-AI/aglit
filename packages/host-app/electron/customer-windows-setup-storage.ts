@@ -32,7 +32,7 @@ export function createCustomerWindowsSetupStorage(deps: {
     await ensureCustomerWindowsPrivateDirectory(directory);
     return owner;
   };
-  const readRecord = async (file: string, kind: string, keys: string): Promise<Record<string, unknown> | null> => {
+  const readRecord = async (file: string, kind: string|readonly string[], keys: string): Promise<Record<string, unknown> | null> => {
     const scope = await live();
     let before: fs.Stats;
     try { before = await fs.promises.lstat(file); }
@@ -57,15 +57,15 @@ export function createCustomerWindowsSetupStorage(deps: {
           current.ino !== stat.ino || current.dev !== stat.dev) throw new Error('Windows setup changed');
       const value = JSON.parse(storage.decodeString(encrypted));
       if (!value || typeof value !== 'object' || Array.isArray(value) ||
-          Object.keys(value).sort().join(',') !== keys || value.kind !== kind ||
+          Object.keys(value).sort().join(',') !== keys || !(typeof kind==='string'?value.kind===kind:kind.includes(value.kind)) ||
           value.sid !== scope.sid || value.hostBinding !== scope.hostBinding) throw new Error('Native Windows setup owner changed');
       await live();
       return value;
     } finally { encrypted?.fill(0); await handle.close(); }
   };
   const readStatus = async (): Promise<ReturnType<typeof recoverStoredCustomerLocalDraft> | null> => {
-    const value = await readRecord(file, 'customer-windows-setup-v1', 'draft,hostBinding,kind,sid');
-    return value ? recoverStoredCustomerLocalDraft(value.draft) : null;
+    const value = await readRecord(file, ['customer-windows-setup-v1','customer-windows-setup-v2'], 'draft,hostBinding,kind,sid');
+    return value ? value.kind==='customer-windows-setup-v2'?{draft:parseCustomerLocalDraft(value.draft),requiresSave:false}:recoverStoredCustomerLocalDraft(value.draft) : null;
   };
   const catalogAddress = (namespace: string, key: string) => {
     if (namespace !== 'customer-host-computers-v1' || key !== 'catalog') throw Error('Windows computer catalog record required');
@@ -99,7 +99,7 @@ export function createCustomerWindowsSetupStorage(deps: {
     readStatus,
     async readReady() {
       const record = await readStatus();
-      if (!record || record.requiresSave) throw new Error('Review and save your Codex choices before finishing setup');
+      if (!record || record.requiresSave) throw new Error('Review and save your AI choices before finishing setup');
       return parseCustomerLocalDraft(record.draft);
     },
     async save(input: unknown) {
@@ -111,7 +111,7 @@ export function createCustomerWindowsSetupStorage(deps: {
       try {
         const scope = await live();
         await read(); // Reject foreign/damaged preferences before replacement.
-        encrypted = storage.encodeString(JSON.stringify({ kind: 'customer-windows-setup-v1', ...scope, draft }));
+        encrypted = storage.encodeString(JSON.stringify({ kind: 'customer-windows-setup-v2', ...scope, draft }));
         temporary = path.win32.join(directory, randomUUID() + '.partial');
         await fs.promises.writeFile(temporary, encrypted, { flag: 'wx' });
         await live();

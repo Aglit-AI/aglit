@@ -7,7 +7,7 @@ import { CustomerSetupStateHeader } from './CustomerSetupStateHeader';
 import { CustomerVmControls } from './CustomerVmControls';
 import { CustomerVmResourceSettings } from './CustomerVmResourceSettings';
 import { useEffect, useRef, useState } from 'react';
-import { canOpenCustomerHostProduct, customerDefaultEmployeeName, customerLocalProviders, customerMacLocalProviders, type CustomerLocalProvider } from '../contracts/customer-local-setup-contract';
+import { canOpenCustomerHostProduct, customerDefaultEmployeeName, customerWindowsLocalProviders, customerMacLocalProviders, type CustomerLocalProvider } from '../contracts/customer-local-setup-contract';
 import { getCustomerLocalSetupBridge, type CustomerLocalDraft, type CustomerLocalSetupState } from './customerSetupBridge';
 import { customerSetupFailureDetails, type CustomerSetupFailureDetails } from './customerSetupFailureMessage';
 import { computerSetupTerms } from '../contracts/customer-computer-setup';
@@ -34,9 +34,12 @@ export function CustomerLocalSetupPage({ embedded = false, accountsOnly = false 
   const [state, setState] = useState<CustomerLocalSetupState | null>(null);
   const [draft, setDraft] = useState<CustomerLocalDraft>(initialDraft);
   const [savedAccountDraft, setSavedAccountDraft] = useState<string | null>(null);
+  const [grokConnecting,setGrokConnecting]=useState(false);
+  const [grokCode,setGrokCode]=useState('');
+  const [grokSubmitting,setGrokSubmitting]=useState(false);
   const [oauthAccounts, setOAuthAccounts] = useState<Partial<Record<CustomerLocalProvider, CustomerModelAccountView>>>({});
   const defaultModelFor = (provider: CustomerLocalProvider | null) => provider && oauthAccounts[provider]?.status === 'connected' ? oauthAccounts[provider]?.defaultModel ?? null : null;
-  const providers = (state?.platform.os === 'mac' ? customerMacLocalProviders : customerLocalProviders).map(id => ({ id, label: providerLabels[id] }));
+  const providers = (state?.platform.os === 'mac' ? customerMacLocalProviders : customerWindowsLocalProviders).map(id => ({ id, label: providerLabels[id] }));
   const [pending, setPending] = useState<string | null>(null);
   const [stopping, setStopping] = useState(false);
   const [error, setError] = useState<CustomerSetupFailureDetails | null>(null);
@@ -195,7 +198,8 @@ export function CustomerLocalSetupPage({ embedded = false, accountsOnly = false 
   const savedSelection = state?.vm.selectionLocked === true &&
     state.draft?.primaryProvider === draft.primaryProvider && state.draft?.model === draft.model &&
     state.draft?.providers.join('\0') === draft.providers.join('\0');
-  const draftComplete = draft.providers.length > 0 && draft.model !== null &&
+  const windowsBrowserAccountReady=savedSelection||state?.platform.os!=='windows'||draft.primaryProvider==='codex'||draft.providers.includes('codex');
+  const draftComplete = windowsBrowserAccountReady && draft.providers.length > 0 && draft.model !== null &&
     draft.primaryProvider !== null && draft.providers.includes(draft.primaryProvider) &&
     (savedSelection || modelsFor(draft.primaryProvider).some(model => model === draft.model));
   const accountAvailable = (provider: CustomerLocalProvider) => !providerUnsupported(provider) && state?.detectedAccounts.some(account => account.provider === provider && account.status === 'available') === true;
@@ -215,7 +219,9 @@ export function CustomerLocalSetupPage({ embedded = false, accountsOnly = false 
     const label = oauthLabels[provider];
     void run(mode === 'connect' ? `Connecting ${label}…` : `Checking ${label}…`, async () => {
       setOAuthAccounts(current => ({ ...current, [provider]: undefined }));
-      const view = await bridge.oauthProvider!({ provider, mode });
+      let view:Awaited<ReturnType<NonNullable<typeof bridge.oauthProvider>>>;
+      if(provider==='grok'&&mode==='connect')setGrokConnecting(true);
+      try{view=await bridge.oauthProvider!({ provider, mode });}finally{setGrokConnecting(false);setGrokCode('');}
       if (live.current) {
         setOAuthAccounts(current => ({ ...current, [provider]: view }));
         if (view.status === 'connected' && view.models.length)
@@ -448,7 +454,7 @@ export function CustomerLocalSetupPage({ embedded = false, accountsOnly = false 
       <section hidden={step !== 2} className="aglit-setup-step space-y-8 text-center" aria-label="AI provider">
         {embedded && <h2 className="text-[28px] font-semibold tracking-[-0.035em]">Choose an AI provider</h2>}
         {requiresConfigurationSave && <p role="status" className="text-sm text-neutral-600">Review your account and model, then choose Continue to update your saved setup.</p>}
-        <fieldset disabled={!editable} className="space-y-7">
+        <fieldset disabled={!editable&&!grokConnecting} className="space-y-7">
           <div className="space-y-2">
             <div className="flex items-center justify-between gap-3">
               <span id="customer-provider-label" className="sr-only">AI provider</span>
@@ -480,6 +486,12 @@ export function CustomerLocalSetupPage({ embedded = false, accountsOnly = false 
                 <span className="font-medium">Custom</span><span className="h-4" aria-hidden="true" />
               </button>
             </div>
+            {state?.platform.os==='windows'&&draft.primaryProvider&&draft.primaryProvider!=='codex'&&!windowsBrowserAccountReady&&<p role="status" className="pt-3 text-center text-xs text-neutral-500">Also connect OpenAI for browser access, then select your preferred AI provider.</p>}
+            {state?.platform.os==='windows'&&grokConnecting&&bridge?.completeOAuthCode&&<form className="space-y-2 pt-3" onSubmit={event=>{event.preventDefault();if(grokSubmitting||!grokCode.trim())return;setGrokSubmitting(true);void bridge.completeOAuthCode!({provider:'grok',code:grokCode.trim()}).catch(failure=>setError(customerSetupFailureDetails(failure))).finally(()=>setGrokSubmitting(false));}}>
+              <label className="block text-sm" htmlFor="grok-sign-in-code">If Grok shows a completion code, paste it here.</label>
+              <input id="grok-sign-in-code" disabled={grokSubmitting||stopping} className="w-full rounded-lg border p-2" type="password" autoComplete="off" value={grokCode} maxLength={8192} onChange={event=>setGrokCode(event.target.value)} />
+              <button className={button} disabled={stopping||grokSubmitting||!grokCode.trim()} type="submit">Finish Grok sign-in</button>
+            </form>}
             {draft.primaryProvider && !selectedAvailable && <div className="flex min-h-10 flex-col items-center justify-center gap-3 pt-3 text-xs text-neutral-500">
               {(providerUnsupported(draft.primaryProvider) || providerDeviceOnly(draft.primaryProvider) || selectedOAuth?.issue === 'provider-setup-required') && <p role="status">{providerUnsupported(draft.primaryProvider) ? 'Antigravity does not allow its account login in other AI apps.' : providerDeviceOnly(draft.primaryProvider) ? 'Browser sign-in is unavailable for this provider. Choose another provider.' : `Finish setting up your ${providerLabels[draft.primaryProvider]} account to continue.`}</p>}
               {!providerUnsupported(draft.primaryProvider) && !providerDeviceOnly(draft.primaryProvider) && (draft.primaryProvider === 'codex' ? bridge?.connectProvider ?
@@ -510,7 +522,7 @@ export function CustomerLocalSetupPage({ embedded = false, accountsOnly = false 
       {pending && !stopping && !centeredProgress && <p role="status">{pending}</p>}
       {pending && !stopping && state?.platform.os === 'windows' && ['new', 'creating', 'setup'].includes(state.vm.state) && <button className={button} onClick={() => void stop()}>Cancel setup</button>}
 
-      {(pending === 'Signing in to Codex…' || pending === 'Signing in with ChatGPT…') && !stopping && <button className={button} onClick={() => void stop()}>Cancel sign-in</button>}
+      {(pending === 'Signing in to Codex…' || pending === 'Signing in with ChatGPT…' || ['Grok', 'Claude', 'Muse'].some(label => pending === `Connecting ${label}…`)) && !stopping && <button className={button} onClick={() => void stop()}>Cancel sign-in</button>}
       {stopping && !centeredProgress && <p role="status">Stopping setup…</p>}
       {embedded && error && <SetupFailureAlert failure={error} />}
       {step === 2 && error?.code === 'SETUP_PROVIDER_REFRESH_FAILED' && !guestCodexPreserved && <div className="flex justify-center">
