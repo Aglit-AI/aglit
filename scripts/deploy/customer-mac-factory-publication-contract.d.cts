@@ -11,7 +11,3 @@ export const PART_BYTES: number;
 export function parsePublication(value: unknown, archiveSha256: string): CustomerMacFactoryPublication;
 export function publicationPrefix(archiveSha256: string): string;
 export function partKey(archiveSha256: string, index: number): string;
-export const FACTORY_REPO: 'Aglit-AI/host-app-release';
-export function factoryTag(archiveSha256: string): string;
-export function factoryAssetName(archiveSha256: string, index?: number): string;
-export function factoryAssetUrl(archiveSha256: string, index?: number): string;

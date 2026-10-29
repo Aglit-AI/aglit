@@ -23,13 +23,11 @@ import { CUSTOMER_HOST_PROFILE_NAME } from './customer-host-package';
 import {vendorWarmCanonical} from './customer-vendor-host-warm';
 import {customerPublicReleaseCheckArgument} from '../../host-setup-shared/src/contracts/customer-public-release-check';
 import {prepareWindowsReleaseCheckClient,mountWindowsReleaseCheck} from './customer-windows-release-check';
-import {startHostReleasePolling} from './customer-host-release-updater';
 import { startCustomerHostVmControl } from './customer-host-vm-control';
 import { createCustomerHostVmControlJournal } from './customer-host-vm-control-journal';
 import { ensureCustomerWindowsPrivateDirectory } from './customer-windows-guest-custody';
-import {applyPublicHostRelease} from './customer-host-public-apply';
 import {launchCurrentHostGeneration,prepareHostGenerationStandby} from './customer-host-generation-handoff';
-import {hostConsoleAccount,hostConsoleSession} from './customer-host-generation-session';
+import {hostConsoleAccount} from './customer-host-generation-session';
 import {generationHash} from './customer-host-generation-native';
 import {CUSTOMER_HOST_WINDOW_CSS,customerHostWindowOptions} from './customer-host-window';
 import { isManagedExistingVmPackage } from './customer-host-package';
@@ -47,7 +45,7 @@ import { isCustomerConsoleSignInNavigation } from './customer-console-navigation
 import fs from 'node:fs';
 import path from 'node:path';
 import http from 'node:http';
-import { app, BrowserWindow, dialog, Menu, powerMonitor, ipcMain, systemPreferences } from 'electron';
+import { app, BrowserWindow, dialog, Menu, ipcMain, systemPreferences } from 'electron';
 import { createCustomerHostComputers } from './customer-host-computers';
 import { openCustomerMacComputerContext, type CustomerMacComputerContext } from './customer-mac-computer-context';
 import { openCustomerWindowsComputerContext, type CustomerWindowsComputerContext } from './customer-windows-computer-context';
@@ -300,7 +298,6 @@ async function startController() {
   let managedWindowsRecovery:ReturnType<typeof createManagedViewerRecovery<Awaited<ReturnType<CustomerWindowsGuestRuntime['openManagedProductUi']>>>>|undefined;
   let managedVBoxCandidate:Awaited<ReturnType<CustomerWindowsGuestRuntime['openManagedProductUi']>>|undefined;
   let managedVBoxAttempt:AbortController|undefined;
-  let releaseUpdates:ReturnType<typeof startHostReleasePolling>|undefined;
   let updateCustody: Awaited<ReturnType<typeof mountCustomerHostUpdateCustody>> | undefined;
   const chatInvalidations=new Set<()=>void>();
   const invalidateChat=()=>{for(const listener of chatInvalidations){try{listener();}catch{/* Presentation cannot interrupt native lifecycle. */}}};
@@ -685,7 +682,6 @@ async function startController() {
     macStoreBilling?.dispose();
     cleanupPhase('cleanup-pipelines');await physicalPipelines?.dispose();
     cleanupPhase('cleanup-vm-control');await vmControl.dispose();
-    cleanupPhase('cleanup-release');releaseUpdates?.dispose();
     await releaseCheck?.dispose();
     managedRecovery?.cancel();
     managedWindowsRecovery?.cancel();
@@ -784,7 +780,7 @@ async function startController() {
   const applicationMenu=Menu.buildFromTemplate([
     { label: 'Aglit Mini Computer', submenu: [{ role: 'about' }, { type: 'separator' }, { role: 'quit' }] },
     { label: customerMacApp?'Settings':'Mini computer', submenu: [
-      { id:'host-public-update-status',label:isCustomerMacStoreRuntime()?'Updates: Managed by App Store':customerWindowsStoreMode()!==undefined?'Updates: Managed by Microsoft Store':'Updates: Not checked',enabled:false },
+      { id:'host-public-update-status',label:isCustomerMacStoreRuntime()?'Updates: Managed by App Store':customerWindowsStoreMode()!==undefined?'Updates: Managed by Microsoft Store':'Updates: Install the Store edition',enabled:false },
       { label: 'Show mini computer', visible: !isCustomerMacStoreRuntime()&&!isCustomerVendorPackage(process.resourcesPath), click: () => { if (managedWindows) { void openManagedWindows().catch(() => dialog.showErrorBox('Managed desktop unavailable', 'The original mini computer could not be opened.')); return; } if (!window.isDestroyed()) { window.show(); window.focus(); } } },
       { label: 'Open Console', visible: adopted, click: () => { if (!window.isDestroyed()) void showPrimary(false,true); } },
       { label: 'Reconnect mini computer', visible: Boolean(managed||managedVBox), click: () => { if(managedVBox){void stopGuest().then(()=>openManagedWindows()).catch(()=>dialog.showErrorBox('Managed desktop unavailable','The original managed mini computer could not be verified.'));return;}if (managed) void stopGuest().then(() => openGuest(managed.options)).catch(() => dialog.showErrorBox('Managed desktop unavailable', 'The original managed mini computer could not be verified.')); } },
@@ -894,33 +890,6 @@ async function startController() {
         });
       } catch { /* Optional update transport must not block fresh customer setup. */ }
     }
-    const releaseSource = JSON.parse(fs.readFileSync(path.join(process.resourcesPath, 'customer-host-entry.json'), 'utf8')).sourceCommit;
-    if (typeof releaseSource !== 'string' || !/^[a-f0-9]{40}$/.test(releaseSource)) throw Error('Installed customer controller required');
-    if(!isCustomerMacStoreRuntime()&&(process.platform==='darwin'||process.platform==='win32')&&customerWindowsStoreMode()===undefined)releaseUpdates=startHostReleasePolling({
-      profile:app.getPath('userData'),version:app.getVersion(),sourceCommit:releaseSource,platform:process.platform==='darwin'?'mac':'win',assertOwner:assertHostOwner,
-      apply:async update=>{
-        if(!adopted&&(!setup||(process.platform==='darwin'?!('inspectFactoryHostUpdate' in setup):process.platform==='win32'?!('inspectCurrentCustomerUpdate' in setup):true)))return 'unsupported';
-        await assertHostOwner();
-        if(computers?.hasAdditionalComputers()||updating||closing||quitting||managedWindowsOpening||controller.getStatus().state==='starting'||nativeSdk.updateBusy()||powerMonitor.getSystemIdleTime()<60)return 'busy';
-        if(!adopted){
-          if(process.platform==='darwin'&&setup&&'inspectFactoryHostUpdate' in setup){try{await setup.inspectFactoryHostUpdate();await setup.assertWarmHostUpdateSupported();}catch{return 'busy';}}
-          else if(process.platform==='win32'&&setup&&'inspectCurrentCustomerUpdate' in setup){try{await setup.inspectCurrentCustomerUpdate();}catch{return 'busy';}}
-          else return 'unsupported';
-        }
-        const factorySetup=!adopted&&process.platform==='darwin'&&setup&&'prepareWarmHostUpdate' in setup?setup:undefined;
-        let transferredRequest:string|undefined,transferredPid:number|undefined;
-        try{return await applyPublicHostRelease({app,profile:app.getPath('userData'),resourcesPath:process.resourcesPath,installedVersion:app.getVersion(),mode:adopted?'adopted':process.platform==='darwin'?(isCustomerVendorPackage(process.resourcesPath)?'vendor-customer':'factory-customer'):'current-customer',identity:generationIdentity,...(factorySetup?{
-          prepareNative:async(ticket:import('./customer-host-generation-contract').HostGenerationTicket)=>{await factorySetup.prepareWarmHostUpdate({sourceCommit:ticket.sourceCommit,version:ticket.version,requestId:ticket.requestId,receiptSha256:ticket.receiptSha256},assertHostOwner);},
-          commitNative:async(ticket:import('./customer-host-generation-contract').HostGenerationTicket,ready:import('./customer-host-generation-contract').HostGenerationReady)=>{transferredRequest=ticket.requestId;transferredPid=ready.pid;await factorySetup.commitWarmHostUpdate(ready.pid,generationHash(ticket.mode==='vendor-customer'?vendorWarmCanonical(ready):JSON.stringify(ready)));},
-          assertTransferred:async()=>{if(!transferredRequest||!transferredPid)throw Error('Original native transfer required');await factorySetup.assertWarmTransferred(transferredRequest,transferredPid);},
-        }:{}),account:()=>hostConsoleAccount(window),session:(requestId,capability,account)=>hostConsoleSession(window,requestId,capability,account),beforeCommit:()=>downloadObserver.preflightCleanup(),
-          reserve:()=>{if(updating||closing||quitting||managedWindowsOpening||powerMonitor.getSystemIdleTime()<60)throw Error('Original native user remains active');const release=nativeSdk.reserveUpdate();updating=true;return()=>{updating=false;release();};},
-          retire:async()=>{await cleanup();await updateCustody?.dispose();quitting=true;app.quit();},
-          assertOwner:assertHostOwner},update);
-        }catch(error){throw error;}
-      },
-      status:value=>{const item=Menu.getApplicationMenu()?.getMenuItemById('host-public-update-status');if(item)item.label=value.phase==='applying'?'Updates: Installing '+value.version:value.phase==='pending'?'Update pending: '+value.version+' (waiting until idle)':value.phase==='unsupported'||value.phase==='ready'?'Update downloaded: '+value.version+' (native apply unavailable)':value.phase==='current'?'Updates: Up to date':value.phase==='downloading'?'Updates: Downloading '+value.version:value.phase==='checking'?'Updates: Checking':'Updates: Unavailable';},
-    });
   }
   catch (error) { await recordStartupFailure(error); await cleanup(); throw new Error('Local setup could not open'); }
 }

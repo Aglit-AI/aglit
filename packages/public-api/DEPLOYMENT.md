@@ -1,3 +1,8 @@
+> Host distribution now uses fixed Store metadata and retired artifact routes return
+> `410 Gone`. `PUBLIC_API_CUSTOMER_RELEASE_STORAGE` no longer selects Host downloads.
+> Historical Host release instructions below do not authorize new publication.
+> See [Host store distribution](../../docs/agent-guidance/host-store-distribution.md).
+
 # Deployment Guide
 
 ## Public HTTP configuration

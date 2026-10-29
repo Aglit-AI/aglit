@@ -9,7 +9,6 @@
   },
   "scripts": {
     "build": "pnpm --filter @aglit-ai/host-app run build",
-    "deploy": "pnpm --filter @aglit-ai/host-app run deploy",
     "build:native": "tsc -p tsconfig.native.json"
   },
   "exports": {
