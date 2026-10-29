@@ -33,8 +33,9 @@ function attributeValue(rows){
  if(interpreted!==undefined&&literal!==undefined&&literal!=='')need(interpreted===literal);
  return interpreted??literal;
 }
-function readAndroidIdentity(artifact){
- const options={timeout:10000,maxBuffer:2*1024*1024,stdio:['ignore','pipe','pipe']};
+function readAndroidIdentity(artifact,{heldFd}={}){
+ if(heldFd!==undefined){need(Number.isSafeInteger(heldFd)&&heldFd>2);artifact='/dev/fd/3';}
+ const options={timeout:10000,maxBuffer:2*1024*1024,stdio:heldFd===undefined?['ignore','pipe','pipe']:['ignore','pipe','pipe',heldFd]};
  const entry='base/manifest/AndroidManifest.xml';
  const names=execFileSync('unzip',['-Z1',artifact],{...options,encoding:'utf8'}).split('\n');
  need(names.filter(name=>name===entry).length===1);

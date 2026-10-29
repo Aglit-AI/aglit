@@ -99,10 +99,13 @@ def wait_original_unreaped(pid):
     need(info.code in (1,2,3),'Unknown original child terminal state')
     return info.status if info.code==1 else -info.status
 
-def capture(args,timeout,maximum,env=None):
+def capture(args,timeout,maximum,env=None,pass_fds=()):
     # Native inventories are exact owned subprocess groups, joined on every path.
+    need(isinstance(pass_fds,tuple)and len(pass_fds)<=4 and len(set(pass_fds))==len(pass_fds)
+         and all(type(fd)is int and fd>2 for fd in pass_fds),'Exact bounded inherited native descriptors required')
+    for fd in pass_fds:os.fstat(fd)
     process=subprocess.Popen(args,stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.PIPE,
-                             env=env,start_new_session=True)
+                             env=env,start_new_session=True,pass_fds=pass_fds)
     buffers=[bytearray(),bytearray()];limit=min(DEADLINE,time.monotonic()+timeout)
     selector=selectors.DefaultSelector()
     try:
