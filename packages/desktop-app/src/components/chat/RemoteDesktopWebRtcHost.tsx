@@ -284,6 +284,17 @@ const DESKTOP_WEBRTC_CURSOR_METADATA_MAX_FAILURES = 5;
 const WEBRTC_TYPE_BATCH_DELAY_MS = 8;
 const WEBRTC_SCROLL_BATCH_DELAY_MS = 16;
 const WEBRTC_HOST_PERF_LOG_INTERVAL_MS = 15_000;
+let desktopCaptureObservationSequence = 0;
+const observeDesktopCapture = (path: 'display-media' | 'source-id' | 'ipc-frame', requestedAudio: boolean, stream: MediaStream): void => {
+  try {
+    if (!import.meta.hot || desktopCaptureObservationSequence >= 32) return;
+    const tracks = stream.getAudioTracks();
+    if (tracks.length > 16) return;
+    import.meta.hot.send('aglit:desktop-capture-observation', {version: 1,
+      sequence: ++desktopCaptureObservationSequence, path, requestedAudio,
+      audioTracks: tracks.length, liveAudioTracks: tracks.filter(track => track.readyState === 'live').length});
+  } catch { /* Source observations cannot change capture. */ }
+};
 const WEBRTC_HOST_STALLED_CAPTURE_SAMPLE_LIMIT = 6;
 const WEBRTC_HOST_MUTED_CAPTURE_RECOVERY_DELAY_MS = 20_000;
 
@@ -2515,6 +2526,7 @@ export function RemoteDesktopWebRtcHostProvider({
               fps: DESKTOP_WEBRTC_IPC_FRAME_FALLBACK_FPS,
             });
             displayStream = fallbackCapture.mediaStream;
+            observeDesktopCapture('ipc-frame', request.captureSpeakerAudio === true, displayStream);
             mediaCleanup = fallbackCapture.cleanup;
             logWebRtcHostInfo('IPC frame WebRTC fallback ready', {
               sessionId: currentSessionId,
@@ -2665,6 +2677,7 @@ export function RemoteDesktopWebRtcHostProvider({
                 `Timed out waiting for display media capture after ${DESKTOP_WEBRTC_DISPLAY_MEDIA_TIMEOUT_MS}ms`
               );
               const [displayMediaTrack] = displayStream.getVideoTracks();
+              observeDesktopCapture('display-media', request.captureSpeakerAudio === true, displayStream);
               logWebRtcHostInfo('Display media desktop capture ready', {
                 sessionId: currentSessionId,
                 webrtcSessionId: request.webrtcSessionId,
@@ -2809,6 +2822,7 @@ export function RemoteDesktopWebRtcHostProvider({
                 `Timed out waiting for native desktop capture after ${DESKTOP_WEBRTC_USER_MEDIA_TIMEOUT_MS}ms`
               );
               const [nativeTrack] = displayStream.getVideoTracks();
+              observeDesktopCapture('source-id', request.captureSpeakerAudio === true, displayStream);
               const audioTracks = displayStream.getAudioTracks();
               const nativeProgress = await waitForNativeCaptureProgress(displayStream);
               logWebRtcHostInfo('Native desktop capture ready', {

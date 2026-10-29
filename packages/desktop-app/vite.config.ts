@@ -98,6 +98,18 @@ report('ready');
       const sequences = new WeakMap<object, number>();
       const clients = new WeakMap<object, number>();
       let nextClient = 0;
+      let captureReports = 64;
+      server.ws.on('aglit:desktop-capture-observation', (value: unknown) => {
+        if (captureReports <= 0 || !value || typeof value !== 'object' || Array.isArray(value)) return;
+        const payload = value as Record<string, unknown>;
+        if (Object.keys(payload).sort().join(',') !== 'audioTracks,liveAudioTracks,path,requestedAudio,sequence,version' ||
+            payload.version !== 1 || typeof payload.path !== 'string' || !['display-media','source-id','ipc-frame'].includes(payload.path) ||
+            typeof payload.requestedAudio !== 'boolean' || !['sequence','audioTracks','liveAudioTracks'].every(key => typeof payload[key] === 'number' && Number.isSafeInteger(payload[key])) ||
+            Number(payload.sequence) < 1 || Number(payload.sequence) > 32 || Number(payload.audioTracks) < 0 || Number(payload.audioTracks) > 16 ||
+            Number(payload.liveAudioTracks) < 0 || Number(payload.liveAudioTracks) > Number(payload.audioTracks)) return;
+        captureReports--;
+        console.info(JSON.stringify({kind:'aglit-desktop-capture-observation-v1', ...payload}));
+      });
       let previewReports = 64;
       server.ws.on('aglit:native-preview-observation', (value: unknown) => {
         if (previewReports <= 0 || !value || typeof value !== 'object' || Array.isArray(value)) return;
