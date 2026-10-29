@@ -620,10 +620,15 @@ async function startController() {
     claim: receipt => vmControlJournal.claim(receipt),
     observe: value => console.info(JSON.stringify({ kind: 'aglit-native-host-vm-control-v1', ...value })),
   });
-  const stopOriginal = async (intent?:CustomerHostVmCloseIntent) => {
+  const stopOriginal = async (intent?:CustomerHostVmCloseIntent,closedSourceSetup?:NonNullable<typeof setup>) => {
     let failure: unknown;
     try { if (setup && 'custody' in setup) {
-      if(intent==='host-close'){setup.assertSelectionIdle();const current=await setup.custody.current();if(current.vmId&&current.state!=='enrolled'){
+      if(intent==='host-close'){
+        if(closedSourceSetup){
+          if(!signedMacSource||closedSourceSetup!==setup||!('assertCleanupOperationsIdle' in setup)||typeof setup.assertCleanupOperationsIdle!=='function')throw Error('Original source cleanup ownership changed');
+          setup.assertCleanupOperationsIdle();
+        }else setup.assertSelectionIdle();
+        const current=await setup.custody.current();if(current.vmId&&current.state!=='enrolled'){
         if(!('closeOriginalSetup' in setup.custody))throw new Error('Finish the original mini computer setup before closing');}}
       else await setup.custody.cancelFactorySetup();
     } } catch (error) { failure = error; }
@@ -644,6 +649,7 @@ async function startController() {
       setup.assertSelectionIdle();
     }
     cleanupPhase('source-quiesce');const resumeSource=await macSourceReceiver?.quiesce();
+    let closedSourceSetup:NonNullable<typeof setup>|undefined;
     // Source VM RAM restores can retain stale VirtIOFS handles. Close only the
     // idle original development runtime and observe a real guest OS shutdown.
     const releaseSourceViewer=macSourceTransports.size>0&&!window.isDestroyed()&&window.webContents.getURL()!==entry;
@@ -659,7 +665,12 @@ async function startController() {
       if(sourceTransport){
         cleanupPhase('source-guest');
         console.info(JSON.stringify({kind:'aglit-host-source-cold-close-v1',phase:'closing-guest'}));
+        const originalSetup=setup;
         await sourceTransport.coldClose();
+        if(!originalSetup||setup!==originalSetup)throw Error('Original source cleanup ownership changed');
+        // This exact native guest has positively stopped. Its normal SSH loss
+        // may report recovering; setup operations must still remain idle.
+        closedSourceSetup=originalSetup;
         console.info(JSON.stringify({kind:'aglit-host-source-cold-close-v1',phase:'guest-stopped'}));
       }
     }catch(error){
@@ -678,7 +689,7 @@ async function startController() {
     await releaseCheck?.dispose();
     managedRecovery?.cancel();
     managedWindowsRecovery?.cancel();
-    cleanupPhase('cleanup-vm');await stopOriginal('host-close');
+    cleanupPhase('cleanup-vm');await stopOriginal('host-close',closedSourceSetup);
     cleanupPhase('cleanup-computers');await computers?.dispose();
     ipcMain.removeHandler('customer-first-party-setup');
     ipcMain.removeHandler('customer-host-window-v1');
