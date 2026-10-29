@@ -40,6 +40,7 @@ import type { RemoteHeaderDeviceOption } from '../../aglit/RemoteDeviceSelector'
 import { SessionSecurityTab } from './SessionSecurityTab';
 import { useSessionProfiles } from './useSessionProfiles';
 import { EquipmentRestartButton } from './EquipmentRestartButton';
+import {CustomerVmControls} from '../../../../../host-setup-shared/src/ui/CustomerVmControls';
 import { CustomerLocalSetupPage } from '../../../../../host-setup-shared/src/ui/CustomerLocalSetupPage';
 import { getCustomerLocalSetupBridge } from '../../../../../host-setup-shared/src/ui/customerSetupBridge';
 import { isCustomerHostGuestView } from '../../../api/customer-host-transport';
@@ -304,13 +305,17 @@ const AgentMemoryDialogContent = memo(function AgentMemoryDialogContent({
   const { t } = useTypedTranslation();
   const settingsExecutionAgentId=isCustomerHostGuestView()?agentId:AGENT_SETTINGS_EXECUTION_AGENT_ID;
   const [localVmSettingsAvailable, setLocalVmSettingsAvailable] = useState(false);
+  const [localVmControlsOnly,setLocalVmControlsOnly]=useState(false);
   useEffect(() => {
     let current = true;
-    setLocalVmSettingsAvailable(false);
+    setLocalVmSettingsAvailable(false);setLocalVmControlsOnly(false);
     const bridge = isOpen && isCustomerHostGuestView() ? getCustomerLocalSetupBridge() : null;
     if (bridge) void bridge.getState().then(state => {
       if (current) setLocalVmSettingsAvailable(state.localSetupAvailable === true && state.vm.state === 'enrolled');
-    }).catch(() => { /* Adopted managed hosts do not mount fresh VM setup. */ });
+    }).catch(async () => {
+      // A source guest exposes only the scoped VM controls, never account setup.
+      try{const state=await bridge.getVmControlState?.();if(current&&state&&(state.state!=='unavailable'||state.disk)){setLocalVmControlsOnly(true);setLocalVmSettingsAvailable(true);}}catch{/* Adopted managed hosts do not mount fresh VM setup. */}
+    });
     return () => { current = false; };
   }, [isOpen, agentId]);
   const { selectedWorkspace, deviceId } = useRemoteWorkspaceSelection();
@@ -2695,7 +2700,7 @@ const AgentMemoryDialogContent = memo(function AgentMemoryDialogContent({
           )}
 
           <div className="max-h-[calc(100dvh-12rem)] overflow-y-auto overscroll-contain pr-1 sm:max-h-[520px]">
-            {activeTab === 'virtual-machine' && localVmSettingsAvailable ? <CustomerLocalSetupPage embedded /> : activeTab === 'equipment' && isCustomerHostGuestView() ? renderEquipmentTab() : settingsReady ? (
+            {activeTab === 'virtual-machine' && localVmSettingsAvailable ? localVmControlsOnly ? <CustomerVmControls /> : <CustomerLocalSetupPage embedded /> : activeTab === 'equipment' && isCustomerHostGuestView() ? renderEquipmentTab() : settingsReady ? (
               <>
             {activeTab === 'overview' && renderOverviewTab()}
             {activeTab === 'memory' && renderLearningsTab()}

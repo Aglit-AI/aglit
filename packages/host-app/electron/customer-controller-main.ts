@@ -1,3 +1,4 @@
+import {isCustomerHostDevelopmentVmSettingsEntry} from '../../host-setup-shared/src/contracts/customer-host-console';
 import {recordCustomerWindowsReconnectFailure} from './customer-windows-reconnect-diagnostics';
 import {getMacDevelopmentSourceCapability,resumeMacDevelopmentSourceAfterQuitVeto} from './customer-mac-development-capability';
 import {startCustomerDesktopSourceReceiver} from './customer-desktop-source-receiver';
@@ -557,6 +558,7 @@ async function startController() {
         if(!macSourceReceiver)throw Error('The original Desktop source receiver is unavailable');
         await macSourceReceiver.waitForReady(enrollment,signal);
       }}}:{}),
+      isOriginalGuestVmSettingsEntry:(value,action)=>{const connection=selectedProduct();return Boolean(isCustomerMacStoreRuntime()&&signedMacSource&&getMacDevelopmentSourceCapability()===signedMacSource&&(!computers||computers.current().setup===setup)&&connection?.isLive?.()===true&&controller.getStatus().state==='ready'&&isCustomerHostDevelopmentVmSettingsEntry(value,connection.url,action));},
       qualification:downloadObserver.qualification,registerIpc: false,active:()=>!updating&&!closing&&!quitting&&(!standby||standby.active()), window: () => window.isDestroyed() ? null : window, origin,
       guestModels: startCustomerGuestModelSelection, status: () => controller.getStatus(), startGuest: openGuest, stopGuest:()=>stopGuest('user-stop'), openProduct:async()=>{if(signedMacSource&&(updating||closing||quitting))throw Error('Original Host is closing');await showPrimary();},
       focusGuestWindow: async () => { if (!setup || !('custody' in setup) || !product || window.isDestroyed()) return false;
@@ -636,6 +638,9 @@ async function startController() {
   let cleanupStage='cleanup-producers';
   const cleanupPhase=(phase:string)=>{cleanupStage=phase;if(signedMacSource)console.info(JSON.stringify({kind:'aglit-host-source-cleanup-phase-v1',phase}));};
   const cleanup = () => closing ??= (async () => {
+    // Unsupported suspend must veto quit before source, viewers or controls close.
+    cleanupPhase('cleanup-vm-preflight');
+    if(setup&&'assertHostCloseAvailable' in setup)await setup.assertHostCloseAvailable();
     cleanupPhase('cleanup-preflight');await downloadObserver.preflightCleanup();
     cleanupPhase('cleanup-producers');
     if(macSourceTransports.size){
@@ -729,6 +734,7 @@ async function startController() {
         ['AGLIT_GUEST_SESSIONS_ACTIVE','Finish active mini computer sessions, then try quitting again.'],
         ['AGLIT_GUEST_PROVIDER_WORK_ACTIVE','Wait for mini computer tasks to finish, then try quitting again.'],
         ['AGLIT_GUEST_IDLE_UNAVAILABLE','Mini computer idle state could not be verified. Your work was preserved. Keep Aglit open and retry.'],
+        ['AGLIT_GUEST_SUSPEND_UNAVAILABLE','This mini computer does not support saving its running state yet. Use Stop mini computer before quitting. Your connection and controls were preserved.'],
       ]).get(code)??'Keep Aglit open and stop your mini computer before quitting.';
       void dialog.showErrorBox('Mini computer cleanup could not finish',detail); }); });
   // This controller starts after app.whenReady(). Keep repeat POSIX shutdown
