@@ -501,9 +501,15 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
   const speakerAudioEnabledRef = useRef(speakerAudioEnabled);
   const mediaPlaySequenceRef = useRef(0);
   const decodedVideoSourceRef = useRef<MediaStream | null>(null);
+  const nativePreviewSourceOwnerRef = useRef<{ source: MediaStream; key: string } | null>(null);
   useEffect(() => {
     const key = nativeDesktopPreviewKey, source = webRtcRemoteStream;
     if (!key || !source || !webRtcConnected || streamType !== 'desktop') return;
+    const previous = nativePreviewSourceOwnerRef.current;
+    // A connection/epoch change cannot relabel a retained old decoded stream.
+    // Wait for the new admitted RTC MediaStream rather than borrowing its pixels.
+    if (previous?.source === source && previous.key !== key) return;
+    if (previous?.source !== source) nativePreviewSourceOwnerRef.current = { source, key };
     const canvas = document.createElement('canvas');
     const publish = () => {
       const video = webRtcVideoRef.current;

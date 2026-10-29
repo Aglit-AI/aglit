@@ -1,6 +1,6 @@
 import {randomUUID} from 'node:crypto';
 import {createCustomerHostChatReadObserver} from './customer-host-chat-read-observer';
-import type {CustomerHostConnectionState} from '../../host-setup-shared/src/contracts/customer-host-sdk';
+import type {CustomerHostConnectionState,CustomerHostMediaReadScope} from '../../host-setup-shared/src/contracts/customer-host-sdk';
 import {createCustomerHostChatReadOwner} from './customer-host-chat-read';
 import type {CustomerHostBridgeIdentity} from '../../host-setup-shared/src/contracts/customer-host-bridge-audit';
 import type {Socket} from 'node:net';
@@ -92,6 +92,36 @@ export function mountCustomerHostSdk(deps:{profile:string;window:()=>BrowserWind
     }catch{return denyFrame('inspection-failed');}
   };
   let chatConnection:CustomerHostProductConnection|null=null;
+  let mediaEpoch=0;
+  let mediaBinding:{connection:CustomerHostProductConnection;url:string;token:string;namespace:string;unsubscribe:()=>void}|undefined;
+  const invalidateMedia=()=>{
+    const previous=mediaBinding;mediaBinding=undefined;mediaEpoch++;
+    try{previous?.unsubscribe();}catch{/* Revocation cannot depend on observer cleanup. */}
+    try{const window=deps.window();if(!window.isDestroyed()&&!window.webContents.isDestroyed())
+      window.webContents.send('customer-host-media-read:invalidated');}catch{/* A destroyed frame cannot retain this scope. */}
+  };
+  const readMediaScope=(event:Electron.IpcMainEvent)=>{
+    event.returnValue=null;
+    try{
+      if(!ownsFrame(event))return;
+      const connection=deps.currentConnection();
+      if(deps.state()!=='ready'||!connection?.isLive?.()||!connection.onInvalidated){if(mediaBinding)invalidateMedia();return;}
+      if(mediaBinding&&(mediaBinding.connection!==connection||mediaBinding.url!==connection.url||mediaBinding.token!==connection.token))invalidateMedia();
+      if(!mediaBinding){
+        const binding={connection,url:connection.url,token:connection.token,namespace:randomUUID(),unsubscribe:()=>{}};
+        mediaBinding=binding;
+        const unsubscribe=connection.onInvalidated(()=>{if(mediaBinding===binding)invalidateMedia();});
+        binding.unsubscribe=unsubscribe;
+        if(mediaBinding!==binding){unsubscribe();return;}
+      }
+      // Recheck the actual selected lease, not renderer IDs or a copied token.
+      const binding=mediaBinding;
+      if(!ownsFrame(event)||deps.state()!=='ready'||deps.currentConnection()!==binding.connection||
+        !binding.connection.isLive?.()||binding.url!==binding.connection.url||binding.token!==binding.connection.token){invalidateMedia();return;}
+      event.returnValue={kind:'customer-host-media',namespace:binding.namespace,epoch:mediaEpoch} satisfies CustomerHostMediaReadScope;
+    }catch{if(mediaBinding)invalidateMedia();}
+  };
+  ipcMain.on('customer-host-media-read:scope',readMediaScope);
   const chatOwner=createCustomerHostChatReadOwner({
     current:connection=>!closed&&chatConnection===connection&&deps.currentConnection()===connection&&deps.state()==='ready',
     identity:async connection=>{await deps.assertOwner();if(!deps.identity||await deps.connection()!==connection)throw Error('Original enrolled connection required');return deps.identity(connection);},
@@ -273,10 +303,10 @@ export function mountCustomerHostSdk(deps:{profile:string;window:()=>BrowserWind
     }catch(error){observation?.mark('failed','admission-failed');observation?.finish();if((action.request as CustomerHostRequest)?.chatRead)chatOwner.invalidate();throw error;}finally{releaseRequest?.();admissions.delete(admission);}
     }catch(error){observation?.mark('failed','admission-failed');observation?.finish();throw error;}
   });
-  const revoke=()=>{for(const waiter of requestWaiters)waiter.reject(Error('Native connection invalidated while queued'));requestWaiters.clear();chatOwner.invalidate();chatConnection=null;voice.revoke();voiceOwner=undefined;for(const id of streams.keys())stop(id);for(const request of pending)request.destroy();pending.clear();for(const value of ownedTransports)value.agent.destroy();};
+  const revoke=()=>{invalidateMedia();for(const waiter of requestWaiters)waiter.reject(Error('Native connection invalidated while queued'));requestWaiters.clear();chatOwner.invalidate();chatConnection=null;voice.revoke();voiceOwner=undefined;for(const id of streams.keys())stop(id);for(const request of pending)request.destroy();pending.clear();for(const value of ownedTransports)value.agent.destroy();};
   deps.window().webContents.on('did-start-navigation',(_event,_url,_inPlace,isMainFrame)=>{if(isMainFrame)revoke();});
   const updateBusy=()=>closed||updateReserved||pending.size>0||streams.size>0||admissions.size>0||diagnosticInFlight>0||transportMaintenance||voice.busy();
-  const reserveUpdate=()=>{if(updateBusy())throw Error('Original native work remains busy');updateReserved=true;return()=>{updateReserved=false;};};
+  const reserveUpdate=()=>{if(updateBusy())throw Error('Original native work remains busy');updateReserved=true;invalidateMedia();return()=>{updateReserved=false;};};
   const inspectReady=async(binding?:()=>Promise<string>)=>{
     await deps.assertOwner();const connection=await deps.connection();
     if(closed||updateReserved||deps.state()!=='ready'||!connection?.isLive?.()||!deps.identity&&!binding||!connection.onInvalidated)throw Error('Original live native SDK connection required');
@@ -287,5 +317,5 @@ export function mountCustomerHostSdk(deps:{profile:string;window:()=>BrowserWind
     });request.setTimeout(10000,()=>request.destroy(Error('Native SDK readiness timed out')));request.once('error',reject);});
     if(await deps.connection()!==connection||!connection.isLive()||deps.state()!=='ready'||(binding?await binding():JSON.stringify(await deps.identity!(connection)))!==identity)throw Error('Original native SDK connection changed');
   };
-  return {revoke,updateBusy,reserveUpdate,inspectReady,invalidateChat:chatOwner.invalidate,dispose:()=>{closed=true;ipcMain.removeListener('customer-host-chat-read:scope',readChatScope);ipcMain.removeListener('customer-host-chat-read:supported',supportsChatRead);revoke();voice.dispose();ipcMain.removeHandler(channel);}};
+  return {revoke,updateBusy,reserveUpdate,inspectReady,invalidateChat:chatOwner.invalidate,dispose:()=>{closed=true;ipcMain.removeListener('customer-host-media-read:scope',readMediaScope);ipcMain.removeListener('customer-host-chat-read:scope',readChatScope);ipcMain.removeListener('customer-host-chat-read:supported',supportsChatRead);revoke();voice.dispose();ipcMain.removeHandler(channel);}};
 }

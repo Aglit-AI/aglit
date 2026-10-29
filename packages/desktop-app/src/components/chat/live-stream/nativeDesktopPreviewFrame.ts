@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useSyncExternalStore } from 'react';
-import { customerHostBridge, customerHostChatReadScope, subscribeCustomerHostTransport } from '../../../api/customer-host-transport';
+import { customerHostBridge, customerHostMediaReadScope, subscribeCustomerHostTransport } from '../../../api/customer-host-transport';
 
 const TTL_MS = 30_000;
 const MAX_FRAMES = 4;
@@ -12,7 +12,7 @@ let observationSequence = 0;
 export function observeNativeDesktopPreview(stage: 'publisher' | 'consumer' | 'sample' | 'stored', key: string | null,
   facts: PreviewObservation = {}): void {
   if (!import.meta.hot || !customerHostBridge() || observationSequence >= 32) return;
-  let scope = false; try { scope = Boolean(customerHostChatReadScope()); } catch { /* Observation only. */ }
+  let scope = false; try { scope = Boolean(customerHostMediaReadScope()); } catch { /* Observation only. */ }
   const record = { version: 1, stage, scope, device: facts.device ?? 'missing', binding: facts.binding === true,
     decoded: facts.decoded === true, demand: facts.demand === true, current: facts.current === true, frame: facts.frame === true };
   const observation = JSON.stringify([key, record]); if (observations.has(observation)) return;
@@ -32,7 +32,7 @@ function notify(key: string): void {
 function previewKey(deviceId: string | null | undefined): string | null {
   if (!deviceId || deviceId.length > 512 || /[\x00-\x1f\x7f]/.test(deviceId)) return null;
   try {
-    const scope = customerHostChatReadScope();
+    const scope = customerHostMediaReadScope();
     return scope ? JSON.stringify([scope.namespace, scope.epoch, deviceId]) : null;
   } catch { return null; }
 }

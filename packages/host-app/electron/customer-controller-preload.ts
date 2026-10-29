@@ -30,6 +30,8 @@ contextBridge.exposeInMainWorld('electronAPI', Object.freeze({
     environment: process.argv.includes('--aglit-host-environment=development') ? 'development' : process.argv.includes('--aglit-host-environment=canary') ? 'canary' : 'production',
     supportsChatRead:()=>ipcRenderer.sendSync('customer-host-chat-read:supported')===true,
     chatReadScope:()=>ipcRenderer.sendSync('customer-host-chat-read:scope'),
+    mediaReadScope:()=>ipcRenderer.sendSync('customer-host-media-read:scope'),
+    onMediaReadInvalidated:(listener:()=>void)=>{const handler=()=>listener();ipcRenderer.on('customer-host-media-read:invalidated',handler);return()=>{ipcRenderer.removeListener('customer-host-media-read:invalidated',handler);};},
     onChatReadInvalidated:(listener:()=>void)=>{const handler=()=>listener();ipcRenderer.on('customer-host-chat-read:invalidated',handler);return()=>{ipcRenderer.removeListener('customer-host-chat-read:invalidated',handler);};},
     getConnectionState: (diagnosticBinding?:CustomerHostDiagnosticBinding) => ipcRenderer.invoke('customer-host-sdk-v1', { action:'state',...(diagnosticBinding?{diagnosticBinding}:{}) }),
     connect: () => ipcRenderer.invoke('customer-host-sdk-v1', {action:'connect'} satisfies CustomerHostConnectAction),
