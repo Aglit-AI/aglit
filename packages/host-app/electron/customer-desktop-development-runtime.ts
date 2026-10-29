@@ -77,9 +77,13 @@ function verifyApp(){
 }
 let cancelled=false;for(const sig of ['SIGTERM','SIGHUP'])process.once(sig,()=>{cancelled=true});
 async function run(){
- current();if(data.action!=='shutdown')await health();const running=await status();
- if(running&&data.action==='probe'&&!data.verifyShell){process.stdout.write(JSON.stringify({state:'ready',generationSha256:running.generationSha256}));return;}
+ current();const running=await status();
  const installed=!!exists(app),shellCurrent=installed?verifyApp():false;
+ // After an ordinary guest OS boot there is no source owner or forward yet.
+ // Only an already admitted current signed shell may reach the existing cold
+ // activation guards without that forward; readiness still checks it below.
+ if(data.action!=='shutdown'&&(running||!shellCurrent))await health();
+ if(running&&data.action==='probe'&&!data.verifyShell){process.stdout.write(JSON.stringify({state:'ready',generationSha256:running.generationSha256}));return;}
  if(running&&shellCurrent&&data.action!=='shutdown'){process.stdout.write(JSON.stringify({state:'ready',generationSha256:running.generationSha256}));return;}
  // A new or migrated shell needs the archive and its expanded candidate at
  // once. Keep the runtime-write floor in addition to both admitted sizes.
