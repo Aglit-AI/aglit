@@ -1,9 +1,47 @@
 p1_codex_computer:
   displayName: Codex Computer
-  description: Control browsers and native apps through Codex's persistent cua_repl. Execute JavaScript using only the API documentation returned by the first call. On first use call only cua.getState, cua.getBrowser, cua.getTab, cua.createBrowserTab or cua.getApp; read the returned documentation before further actions. Browser and desktop permissions must be unrestricted. Use task ticket and title in browser session names. Original screenshots feed Aglit's live streams and proof. Use capture for final proof. Mark tabs for handoff before close when they must survive; native Stop cleanup can close unmarked automation tabs. The runtime expires after 15 idle minutes; initialize targets again after expiry. Close ends the runtime without closing user apps. Do not retry a failed mutation automatically.
+  description: Control browsers and native apps through Codex's persistent cua_repl. Execute JavaScript using only the API documentation returned by the first call. On first use call only cua.getState, cua.getBrowser, cua.getTab, cua.createBrowserTab or cua.getApp; read the returned documentation before further actions. Browser and desktop permissions must be unrestricted. Use task ticket and title in browser session names. Original screenshots feed Aglit's live streams and proof. Use capture for final proof. Mark tabs for handoff before close when they must survive; native Stop cleanup can close unmarked automation tabs. The runtime expires after 15 idle minutes; initialize targets again after expiry. inspect_system_prompt and respond_system_prompt share one interface across macOS and Windows. Platform handlers are not yet available; these actions return success false with an explicit unavailable reason and do not interact with OS prompts. Close ends the runtime without closing user apps. Do not retry a failed mutation automatically.
   categories: [Browser, App]
   inputSchema:
     oneOf:
+      - type: object
+        additionalProperties: false
+        properties:
+          x_aglit_ai_risk_score:
+            type: integer
+            minimum: 0
+            maximum: 100
+            description: Estimated tool risk; metadata only, never an authorization grant.
+          action:
+            type: string
+            const: inspect_system_prompt
+            x_aglit_ai_action_presentation:
+              inspect_system_prompt:
+                displayName: Inspect system prompt
+        required: [action]
+      - type: object
+        additionalProperties: false
+        properties:
+          x_aglit_ai_risk_score:
+            type: integer
+            minimum: 0
+            maximum: 100
+            description: Estimated tool risk; metadata only, never an authorization grant.
+          action:
+            type: string
+            const: respond_system_prompt
+            x_aglit_ai_action_presentation:
+              respond_system_prompt:
+                displayName: Respond to system prompt
+          challenge_id:
+            type: string
+            format: uuid
+            description: Single-use challenge from inspect_system_prompt on this guest and agent session.
+          response:
+            type: string
+            enum: [allow_once, deny]
+            description: Allow this exact supported request once or deny it. No password, window ID or coordinates are accepted.
+        required: [action, challenge_id, response]
       - type: object
         additionalProperties: false
         properties:

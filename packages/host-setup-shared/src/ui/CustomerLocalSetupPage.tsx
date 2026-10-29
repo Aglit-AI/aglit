@@ -12,7 +12,6 @@ import { getCustomerLocalSetupBridge, type CustomerLocalDraft, type CustomerLoca
 import { customerSetupFailureDetails, type CustomerSetupFailureDetails } from './customerSetupFailureMessage';
 import { computerSetupTerms } from '../contracts/customer-computer-setup';
 import { customerOAuthDeviceOnlyProviders, customerOAuthUnsupportedProviders, type CustomerModelAccountView, type CustomerOAuthProvider } from '../contracts/customer-oauth-account';
-import productIntro from './product-intro-copy.json';
 
 const initialDraft: CustomerLocalDraft = { employeeName: customerDefaultEmployeeName, providers: [],
   primaryProvider: null, model: null, systemPrompt: '' };
@@ -280,7 +279,7 @@ export function CustomerLocalSetupPage({ embedded = false, accountsOnly = false 
     void run(reconnecting ? 'Connecting to your mini computer…' : 'Preparing your mini computer…', () => bridge.activateVm());
   }, [embedded, initializing, bridge, step, busy, error, draftComplete, requiresConfigurationSave, state, reconnecting]);
   const steps = ['Set up your mini computer', 'Name your AI', 'Choose an AI provider', 'Getting your mini computer ready'];
-  const descriptions = [productIntro.description, 'Choose how your agent appears in Aglit.', 'Connect the account your agent will use.', 'Your mini computer will appear here when the connection is ready.'];
+  const descriptions = ["Set up a private mini computer for your agent's browser, files, and apps.", 'Choose how your agent appears in Aglit.', 'Connect the account your agent will use.', 'Your mini computer will appear here when the connection is ready.'];
   const nativeSetupFailed=state?.vm.configuration?.state==='error'||state?.vm.runtime?.state==='error';
   const centeredProgress=!embedded&&!nativeSetupFailed&&(progressing||step===3&&!error)&&(step===0||step===3);
   const nativePhase=state?.vm.phase;
@@ -340,7 +339,7 @@ export function CustomerLocalSetupPage({ embedded = false, accountsOnly = false 
       `}</style>
       <div className={embedded ? "space-y-6 text-center" : `w-full ${step === 2 ? "max-w-xl" : "max-w-[420px]"} space-y-8 text-center`}>
       {!embedded && <CustomerSetupStateHeader active={initializing || centeredProgress || busy || progressing && step !== 1}
-        title={centeredProgress?(step===0?'Setting up your mini computer':'Getting your mini computer ready'):step===0?`${productIntro.titleLead} ${productIntro.titleEnd}`:steps[step]}
+        title={centeredProgress?(step===0?'Setting up your mini computer':'Getting your mini computer ready'):steps[step]}
         titleClassName={step===0&&!centeredProgress?'text-4xl font-semibold leading-tight tracking-[-0.035em]':'text-[28px] font-semibold leading-tight tracking-[-0.035em]'}
         description={centeredProgress?progressLabel:descriptions[step]} descriptionRole={centeredProgress?'status':undefined}
         descriptionClassName="mx-auto max-w-[340px] text-[15px] leading-6 text-neutral-500" />}
@@ -352,7 +351,7 @@ export function CustomerLocalSetupPage({ embedded = false, accountsOnly = false 
       {embedded && !accountsOnly && state?.vm.state === 'enrolled' && <CustomerVmResourceSettings />}
 
       <section hidden={embedded || step !== 0} className="space-y-4" aria-label="Mini computer setup">
-        <h2 className={embedded ? "text-lg font-semibold" : "sr-only"}>{productIntro.titleLead} {productIntro.titleEnd}</h2>
+        <h2 className={embedded ? "text-lg font-semibold" : "sr-only"}>{steps[0]}</h2>
         {state && state.platform.supported === false && <p role="alert">{state.platform.reason === 'windows-11-pro-required' ? 'This existing mini computer requires its original Windows 11 Pro host.' : state.platform.reason === 'windows-hypervisor-unavailable' ? 'Windows virtualization could not be verified. Restart Windows and try again.' : 'Mini computer setup requires an Apple silicon Mac or a supported Windows 11 computer.'}</p>}
         {state?.platform.supported && state.platform.os === 'windows' && state.platform.preparation !== 'ready' && <div className="space-y-3">
           <p>{state.platform.preparation === 'enable-virtualization' ? 'Turn on virtualization in your computer’s startup settings, then reopen Aglit.' : state.platform.preparation === 'restart-windows' ? 'Restart Windows to finish preparing your mini computer, then reopen Aglit.' : state.platform.vmEngine === 'openvmm' ? 'Open Windows settings, choose More Windows features, and turn on Windows Hypervisor Platform. Windows may ask for administrator approval and a restart.' : 'Restore the Windows features required by this existing mini computer on its original host.'}</p>
