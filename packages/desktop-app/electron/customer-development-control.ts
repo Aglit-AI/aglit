@@ -94,8 +94,15 @@ export async function startCustomerDevelopmentControl(admission: SourceAdmission
   // the long owner-bound path, while this deterministic socket stays under 104B.
   const identity = createHash('sha256').update(admission.vmId + '\0' + admission.sourceSessionId).digest('hex').slice(0, 24);
   const directory = '/private/tmp/aglit-desktop-' + admission.guestUid + '-' + identity;
-  fs.mkdirSync(directory, { mode: 0o700 });
+  try { fs.mkdirSync(directory, { mode: 0o700 }); }
+  catch (error) { if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error; }
   const owned = fs.lstatSync(directory);
+  // A supervisor crash can leave its empty owner-bound directory behind.
+  // Nonempty directories, including any existing socket, retain their owner.
+  if (!owned.isDirectory() || owned.isSymbolicLink() || owned.uid !== admission.guestUid ||
+      (owned.mode & 0o777) !== 0o700 || fs.realpathSync(directory) !== directory || fs.readdirSync(directory).length) {
+    throw Error('An empty original development control directory is required');
+  }
   const socketPath = path.join(directory, 'control.sock');
   let selected = admission.generationSha256;
   let pending = false;
@@ -106,7 +113,7 @@ export async function startCustomerDevelopmentControl(admission: SourceAdmission
     admission.assertCurrent();
     const current = fs.lstatSync(directory);
     if (closing || !current.isDirectory() || current.isSymbolicLink() || current.dev !== owned.dev || current.ino !== owned.ino ||
-        current.uid !== admission.guestUid || (current.mode & 0o077) || fs.realpathSync(directory) !== directory) {
+        current.uid !== admission.guestUid || current.mode !== owned.mode || (current.mode & 0o077) || fs.realpathSync(directory) !== directory) {
       throw Error('The original development control owner changed');
     }
   };
@@ -159,6 +166,8 @@ export async function startCustomerDevelopmentControl(admission: SourceAdmission
     });
   });
   try {
+    assertCurrent();
+    if (fs.readdirSync(directory).length) throw Error('Existing development control files were preserved');
     await new Promise<void>((resolve, reject) => {
       server.once('error', reject);
       server.listen(socketPath, () => { server.removeListener('error', reject); resolve(); });
@@ -167,8 +176,9 @@ export async function startCustomerDevelopmentControl(admission: SourceAdmission
     assertCurrent();
   } catch (error) {
     server.close();
-    // Node closes its own socket pathname; remove only the directory we made.
-    try { fs.rmdirSync(directory); } catch {}
+    // Node closes only its own socket. Retire the directory only while its
+    // admitted identity is unchanged and it is empty; never unlink a socket.
+    try { assertCurrent(); fs.rmdirSync(directory); } catch {}
     throw error;
   }
   server.on('error', () => { for (const socket of connections) socket.destroy(); });
@@ -180,7 +190,7 @@ export async function startCustomerDevelopmentControl(admission: SourceAdmission
       await replacement?.catch(() => {});
       await new Promise<void>(resolve => server.close(() => resolve()));
       const current = fs.lstatSync(directory);
-      if (current.dev !== owned.dev || current.ino !== owned.ino) throw Error('The development control directory changed');
+      if (current.dev !== owned.dev || current.ino !== owned.ino || current.uid !== owned.uid || current.mode !== owned.mode) throw Error('The development control directory changed');
       fs.rmdirSync(directory);
     },
   };
