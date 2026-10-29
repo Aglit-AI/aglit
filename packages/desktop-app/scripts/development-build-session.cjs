@@ -34,6 +34,25 @@ function manifestBytes(file) {
   }
 }
 
+// Darwin's killpg1 excludes zombies and returns EPERM when a retained group
+// has no signal-eligible members. EPERM alone is never proof of closure.
+function darwinGroupHasNoLiveMembers(group) {
+  if (process.platform !== 'darwin' || !Number.isSafeInteger(group) || group < 2) return false;
+  const result = cp.spawnSync('/bin/ps', ['-g', String(group), '-o', 'pid=,pgid=,uid=,stat='], {
+    encoding: 'utf8', timeout: 1000, maxBuffer: 64 * 1024,
+    env: { ...process.env, LC_ALL: 'C' },
+  });
+  if (result.error || result.signal || ![0, 1].includes(result.status) || result.stderr.trim()) return false;
+  const rows = result.stdout.trim().split('\n').filter(Boolean);
+  if (!rows.length) return result.status === 1;
+  if (result.status !== 0 || rows.length > 2048) return false;
+  return rows.every(row => {
+    const fields = /^\s*([1-9][0-9]*)\s+([1-9][0-9]*)\s+([0-9]+)\s+(\S+)\s*$/.exec(row);
+    return fields && Number.isSafeInteger(Number(fields[1])) &&
+      Number(fields[2]) === group && Number(fields[3]) === process.getuid() && /^Z/.test(fields[4]);
+  });
+}
+
 function createDevelopmentBuildSession({ cwd, env }) {
   if (env.NODE_ENV !== 'development') throw Error('Development builder cannot package releases');
   const base = path.join(cwd, 'dist-dev-electron', '.build-sessions');
@@ -131,9 +150,14 @@ function createDevelopmentBuildSession({ cwd, env }) {
             for (let attempt = 0; attempt < 50; attempt++) {
               try { process.kill(-child.pid, 0); }
               catch (error) {
-                if (error.code !== 'ESRCH') throw error;
-                absent = true;
-                break;
+                if (error.code === 'ESRCH' ||
+                    error.code === 'EPERM' && darwinGroupHasNoLiveMembers(child.pid)) {
+                  absent = true;
+                  break;
+                }
+                if (error.code !== 'EPERM' || process.platform !== 'darwin') throw error;
+                // Live, foreign or unreadable members keep ownership held.
+                // Retry briefly, then preserve the scratch tree below.
               }
               await new Promise(resolve => setTimeout(resolve, 100));
             }
