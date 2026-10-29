@@ -377,8 +377,8 @@ try:
   if before.st_mode&0o077: raise RuntimeError('Closed guest database snapshot unavailable')
   no_sidecars();source=os.open(file,os.O_RDONLY|os.O_NOFOLLOW)
   if identity(os.fstat(source))!=identity(before): raise RuntimeError('Closed guest database snapshot unavailable')
-  snapshot=tempfile.TemporaryDirectory(prefix='aglit-closed-guest-db-')
-  os.chmod(snapshot.name,0o700);copy=os.path.join(snapshot.name,'snapshot.sqlite')
+  snapshot=tempfile.TemporaryDirectory(prefix='aglit-closed-guest-db-',dir=os.path.realpath(tempfile.gettempdir()))
+  os.chmod(snapshot.name,0o700);directory(snapshot.name);copy=os.path.join(snapshot.name,'snapshot.sqlite')
   target=os.open(copy,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600)
   try:
    remaining=before.st_size
