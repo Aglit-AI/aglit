@@ -1841,7 +1841,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
     >
       {floatingDesktopControls}
       {webAuthnPanel}
-      {!isPreview && !floatingDesktopControls && (
+      {!isPreview && (!floatingDesktopControls || !onToggleFullscreen) && (
         <button
           type="button"
           onTouchEnd={handleFullscreenButtonEvent}

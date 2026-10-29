@@ -5,6 +5,9 @@ by USB, approve the host's USB/accessory request and the phone's trust/debugging
 request when presented, then select **Add device**. In a chat's computer viewer,
 choose the registered phone from the device menu to view, tap, swipe and type.
 Anywhere Access uses the same registration and existing computer/chat access.
+The phone viewer keeps fullscreen, Screenshot, Keyboard, Home, Lock and volume
+controls available in embedded and fullscreen views. Android also offers Back.
+Keyboard text and hardware buttons use the same authorized phone input path.
 
 USB access is a general Host/OS capability. It is not an employee preference or a
 separate phone-access switch. The Mac App Store Host declares
@@ -61,3 +64,11 @@ the original main-frame SDK authorization. A renderer-server HTTP 200 containing
 HTML is not a phone frame, and a separate API origin can fail browser preflight.
 Verify the actual publisher URL, decoded dimensions, advancing frames and visible
 phone input before treating source compilation or registration as completion.
+Give native H.264 its bounded first-frame startup window before starting the
+screenshot fallback. Racing a cached screenshot against native capture can abort
+a healthy encoder before its first decoded frame. Verify native source selection
+and the negotiated viewer codec separately; encoded bytes on the host alone do
+not prove browser decoding or a live, controllable phone picture.
+Explicit canvas `requestFrame()` publishing needs its own frame-rate limit;
+the `captureStream()` fallback rate does not bound those canvas copies or encodes.
+Include sustained playback and reconnect in the original sandbox VM acceptance.

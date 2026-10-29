@@ -11,27 +11,6 @@ export interface RegisteredDeviceCaptureTarget {
   webrtcSessionId: string;
 }
 
-type RegisteredCaptureWinner = {
-  source: 'native' | 'frame';
-  capture: { mediaStream: MediaStream; cleanup: () => void };
-};
-
-const firstSuccessful = <T>(promises: Promise<T>[]): Promise<T> =>
-  new Promise<T>((resolve, reject) => {
-    let failures = 0;
-    const reasons: string[] = [];
-    for (const [index, promise] of promises.entries()) {
-      promise.then(resolve, error => {
-        failures += 1;
-        const status = error?.status ?? /\bHTTP[ :]+([45][0-9]{2})\b/.exec(String(error?.message))?.[1];
-        reasons[index] = /^[45][0-9]{2}$/.test(String(status)) ? `HTTP ${status}` :
-          ['AbortError','TimeoutError','NotAllowedError','InvalidStateError','TypeError'].includes(error?.name) ? error.name : 'unavailable';
-        if (failures === promises.length)
-          reject(new Error(`Registered capture failed (native: ${reasons[0]}; frame: ${reasons[1]})`));
-      });
-    }
-  });
-
 /** Capture through the existing authenticated runtime client; private transport
  * addresses and native USB identifiers never enter the publisher renderer.
  */
@@ -51,9 +30,8 @@ export async function createRegisteredDeviceWebRtcCapture(target: RegisteredDevi
       registeredDeviceId: target.registeredDeviceId,
     }
   );
-  // Race the native H.264 stream with the exact-device authenticated frame
-  // endpoint. Native video remains the fast path, while a capture helper that
-  // accepts the connection but emits no bytes can no longer leave the WebRTC stage blank.
+  // Give native H.264 its bounded startup window. Racing a cached screenshot
+  // against it aborted healthy USB capture before the first decoded frame.
   const nativeCapture = (async () => {
     const startupTimer = setTimeout(() => nativeController.abort(), 30_000);
     try {
@@ -79,27 +57,28 @@ export async function createRegisteredDeviceWebRtcCapture(target: RegisteredDevi
       clearTimeout(startupTimer);
     }
   })();
-  const frameCapture = createRegisteredFrameVideo(target, frameController);
-
   try {
-    const winner = await firstSuccessful<RegisteredCaptureWinner>([
-      nativeCapture.then(capture => ({ source: 'native' as const, capture })),
-      frameCapture.then(capture => ({ source: 'frame' as const, capture })),
-    ]);
-    console.info(`[RegisteredDeviceCapture] Selected ${winner.source} source`);
-    if (winner.source === 'native') {
-      frameController.abort();
-      void frameCapture.then(capture => capture.cleanup()).catch(() => undefined);
-    } else {
+    let capture: { mediaStream: MediaStream; cleanup: () => void };
+    try {
+      capture = await nativeCapture;
+      console.info('[RegisteredDeviceCapture] Selected native H.264 source');
+    } catch (error) {
       nativeController.abort();
-      void nativeCapture.then(capture => capture.cleanup()).catch(() => undefined);
+      // Browser decoder errors and our fixed capture errors contain no device
+      // content or transport credentials. Keep other runtime errors closed.
+      const reason = error instanceof DOMException ? error.name :
+        error instanceof Error && /^(Native video|Native H\.264|Invalid native|Continuous native)/.test(error.message)
+          ? error.message : 'unavailable';
+      console.warn('[RegisteredDeviceCapture] Native source unavailable', { reason });
+      capture = await createRegisteredFrameVideo(target, frameController);
+      console.info('[RegisteredDeviceCapture] Selected frame fallback');
     }
     return {
-      mediaStream: winner.capture.mediaStream,
+      mediaStream: capture.mediaStream,
       cleanup: () => {
         nativeController.abort();
         frameController.abort();
-        winner.capture.cleanup();
+        capture.cleanup();
       },
     };
   } catch (error) {
