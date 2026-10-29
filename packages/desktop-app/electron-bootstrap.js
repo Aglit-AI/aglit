@@ -251,16 +251,24 @@ try {
     if (computerUseRequested || wantsRuntimeSupervisor) throw new Error('Conflicting signed runtime launch mode');
     const nativeEntry = path.join(process.resourcesPath, 'app.asar.unpacked',
       'dist-electron', 'desktop-app', 'electron', 'runtime-native-entry.js');
-    require(nativeEntry).loadSignedRuntimeEntry().then(verified => {
-      try {
-        verified.assertCurrent();
-        writeBootstrapLog(`signed_runtime_entry=${verified.entryPath}`);
-        require(verified.entryPath);
-      } catch (error) { verified.close(); throw error; }
-    }).catch(error => {
-      writeBootstrapLog(`signed runtime admission failed: ${error?.message || String(error)}`);
-      require('electron').app.exit(1);
-    });
+    const verified = require(nativeEntry).loadSignedRuntimeEntry();
+    if (Module._cache[verified.entryPath]) throw new Error('Signed runtime entry was already loaded');
+    // Compile the exact signed buffer, retaining ordinary CommonJS filenames,
+    // relative resolution, parent linkage and cycle/cache behavior.
+    const runtimeModule = new Module(verified.entryPath, module);
+    runtimeModule.filename = verified.entryPath;
+    runtimeModule.paths = Module._nodeModulePaths(path.dirname(verified.entryPath));
+    Module._cache[verified.entryPath] = runtimeModule;
+    try {
+      writeBootstrapLog(`signed_runtime_entry=${verified.entryPath}`);
+      runtimeModule._compile(verified.bytes.toString('utf8'), verified.entryPath);
+      runtimeModule.loaded = true;
+    } catch (error) {
+      delete Module._cache[verified.entryPath];
+      const childIndex = module.children.indexOf(runtimeModule);
+      if (childIndex >= 0) module.children.splice(childIndex, 1);
+      throw error;
+    }
   } else {
     require(target);
   }
