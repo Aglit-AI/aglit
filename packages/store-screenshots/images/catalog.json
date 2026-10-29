@@ -256,40 +256,8 @@
       "group": "windows-desktop",
       "images": [
         {
-          "file": "windows/01-workspace.png",
-          "caption": "Open separate mini chats for markets, monthly finances and a website, each with a preview, conversation, saved files and composer."
-        },
-        {
-          "file": "windows/02-desktop-controls.png",
-          "caption": "Expand the remote desktop and use the collapse, typing, lock and audio controls."
-        },
-        {
-          "file": "windows/03-recent-chats.png",
-          "caption": "Return to recent conversations with previews and saved results."
-        },
-        {
-          "file": "windows/04-computers.png",
-          "caption": "Switch between your employees and their computers from one workspace."
-        },
-        {
-          "file": "windows/05-files.png",
-          "caption": "Open a saved market brief and its CSV in the file editor."
-        },
-        {
-          "file": "windows/06-terminal.png",
-          "caption": "Inspect a completed local chess-engine command and its recorded output."
-        },
-        {
           "file": "windows/07-task-board.png",
           "caption": "Track planned, active, waiting, completed and recurring work on the task board."
-        },
-        {
-          "file": "windows/08-notifications.png",
-          "caption": "Find unread conversations and new replies in your workspace."
-        },
-        {
-          "file": "windows/09-wide-chat.png",
-          "caption": "Use a wide conversation beside the desktop stream and its control rail."
         }
       ]
     }
