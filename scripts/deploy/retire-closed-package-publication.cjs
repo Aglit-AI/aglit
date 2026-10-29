@@ -36,10 +36,15 @@ async function retire(id,apply=false,windowsOptions){
  const hardware=/"IOPlatformUUID"\s*=\s*"([A-Fa-f0-9-]{36})"/.exec(command('/usr/sbin/ioreg',['-rd1','-c','IOPlatformExpertDevice']))?.[1];
  need(hardware?.toUpperCase()===r.device.hardware&&r.device.uid===process.getuid(),'Original physical device required');
  const volume=JSON.parse(command('/usr/bin/python3',[path.join(__dirname,'pipeline-output-volume.py'),r.sourceRoot])).volumeUuid;need(volume===r.device.volume,'Original native volume required');
+ // macOS can renumber st_dev after reboot; the original stable volume UUID
+ // above remains authoritative. All other native identity fields stay exact.
+ const sourceDevice=String(stat(r.sourceRoot).dev),recordedDevice=r.sourceIdentity?.[0];
+ const sameRecordedIdentity=(actual,expected)=>Array.isArray(expected)&&actual.length===expected.length&&actual[0]===sourceDevice&&expected[0]===recordedDevice&&same(actual.slice(1),expected.slice(1));
+ const sameOutputIdentity=(actual,expected)=>unsealed?same(actual,expected):sameRecordedIdentity(actual,expected);
  for(const [leaf,digest]of Object.entries(r.tooling))need(path.basename(leaf)===leaf&&files.hash(Buffer.from(command('git',['-C',r.sourceRoot,'show',r.sourceRevision+':scripts/deploy/'+leaf])))===digest,'Original tooling differs');
  function recheck(names){
   files.unchanged(file,original);files.unchanged(stateFile,stateOriginal);
-  for(const [p,id]of [[r.sourceRoot,r.sourceIdentity],[r.workspace,r.workspaceIdentity],[r.output,r.outputIdentity]]){files.directory(p,p!==r.sourceRoot);need(same(directoryIdentity(stat(p)),id),'Original directory identity changed');}
+  for(const [p,id]of [[r.sourceRoot,r.sourceIdentity],[r.workspace,r.workspaceIdentity],[r.output,r.outputIdentity]]){files.directory(p,p!==r.sourceRoot);need(sameRecordedIdentity(directoryIdentity(stat(p)),id),'Original directory identity changed');}
   need(command('git',['-C',r.sourceRoot,'rev-parse','HEAD']).trim()===r.sourceRevision,'Original source changed');
   need(same(fs.readdirSync(r.output).sort(),names.slice().sort()),'Unknown copied output protected');
   const rows=command('/bin/ps',['-axo','pid=,ppid=,pgid=,uid=,lstart=,command=']).split('\n').filter(Boolean).map(line=>{const m=/^\s*(\d+)\s+(\d+)\s+(\d+)\s+(-?\d+)\s+(\S+\s+\S+\s+\S+\s+\S+\s+\S+)\s+(.+)$/.exec(line);need(m,'Incomplete process census');return{pid:Number(m[1]),group:Number(m[3]),birth:m[5],command:m[6]};});
@@ -54,7 +59,7 @@ async function retire(id,apply=false,windowsOptions){
   const assets=unsealed?r.originalAssets:r.assets;
   need(same(held.assets,assets),'Original copied bytes changed');
   const outputFiles=unsealed?held.assets.map(v=>({...v,identity:identity(stat(path.join(r.output,v.name)))})):r.outputFiles;
-  need(outputFiles.every(v=>same(identity(stat(path.join(r.output,v.name))),v.identity)),'Original copied metadata changed');held.assertUnchanged();recheck(expected);
+  need(outputFiles.every(v=>sameOutputIdentity(identity(stat(path.join(r.output,v.name))),v.identity)),'Original copied metadata changed');held.assertUnchanged();recheck(expected);
   const result={kind:'aglit-closed-failed-publication-reconciliation-v1',id,originalOperationSha256:original.sha256,originalCommandSha256:stateOriginal.sha256,assets,unsealedCopy:unsealed,historicalDescendantClosureVerified:false,publicPublicationClaimed:false};
   if(!apply)return {...result,disposition:'eligible'};
   const lock=path.join(root,'.admission-lock');files.exclusiveDirectory(lock);let locked=true;
@@ -65,10 +70,10 @@ async function retire(id,apply=false,windowsOptions){
    const journal=path.join(capsule,'closed-failure-retirement.jsonl'),fd=fs.openSync(journal,fs.constants.O_WRONLY|fs.constants.O_CREAT|fs.constants.O_EXCL|fs.constants.O_NOFOLLOW,0o600);
    try{for(let i=0;i<expected.length;i++){
     recheck(expected.slice(i));files.unchanged(intentFile,intent);
-    const row=outputFiles[i],p=path.join(r.output,row.name);need(same(identity(stat(p)),row.identity),'Copied file changed');
+    const row=outputFiles[i],p=path.join(r.output,row.name);need(sameOutputIdentity(identity(stat(p)),row.identity),'Copied file changed');
     fs.writeSync(fd,json({name:row.name,event:'unlink-intent',identity:row.identity,sha256:row.sha256}));fs.fsyncSync(fd);
     // Previously removed members cannot be re-admitted through holdAssets.
-    need(same(identity(stat(p)),row.identity),'Copied file replaced');fs.unlinkSync(p);files.syncDirectory(r.output);
+    need(sameOutputIdentity(identity(stat(p)),row.identity),'Copied file replaced');fs.unlinkSync(p);files.syncDirectory(r.output);
     fs.writeSync(fd,json({name:row.name,event:'unlinked'}));fs.fsyncSync(fd);
    }}finally{fs.closeSync(fd);}
    recheck([]);fs.rmdirSync(r.output);files.syncDirectory(r.workspace);
