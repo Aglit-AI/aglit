@@ -1,4 +1,5 @@
-import { SystemPromptService } from '../../../core/desktop/system-prompt-service';
+import { DesktopService } from '../../../core/desktop-automation-service';
+import { readManagedSystemCredential } from '../system/tools/passwords-tool';
 import { container, singleton } from 'tsyringe';
 import { getToolSchema, DEFAULT_BROWSER_PROFILE_IDS, DEFAULT_DESKTOP_APP_PROFILE_IDS } from '@aglit-ai/types';
 import type { FirstPartyToolProvider } from '../../first-party-tools-provider-service';
@@ -28,7 +29,7 @@ export async function disposeAllCodexComputerProviders(): Promise<void> {
 export class CodexComputerProvider implements FirstPartyToolProvider {
   name = 'codex-computer'; requiresAuth = false;
   private service = new CodexComputerService();
-  private systemPrompts = new SystemPromptService();
+  private desktop?: DesktopService;
   private mobileService = new MobileComputerService(context => this.authorize('p1_codex_computer', context));
   private browserService = new CodexBrowserService();
   private knownStreams = new Map<string, Set<string>>();
@@ -42,7 +43,7 @@ export class CodexComputerProvider implements FirstPartyToolProvider {
         const [name, agentId, sessionId] = key.split('/');
         await this.executeTool(name, { action: 'close' }, { agentId, sessionId } as ToolExecutionContext);
       }));
-    } finally { this.systemPrompts.close(); this.mobileService.dispose(); activeProviders.delete(this); }
+    } finally { this.mobileService.dispose(); activeProviders.delete(this); }
   }
   getTools(): ProviderTool[] {
     return ['p1_codex_computer', 'p1_codex_browser'].flatMap(id => {
@@ -122,7 +123,7 @@ export class CodexComputerProvider implements FirstPartyToolProvider {
       if (args.action === 'close' || args.action === 'stop_stream') {
         await stop();
         if (args.action === 'close') {
-          this.systemPrompts.close(key);
+          this.desktop?.closeSystemPrompts({ agentId: context.agentId, sessionId: context.sessionId });
           try { await service.close(context.agentId, context.sessionId); }
           finally {
             for (const streamId of this.knownStreams.get(key) ?? []) {
@@ -142,7 +143,13 @@ export class CodexComputerProvider implements FirstPartyToolProvider {
            !['allow_once', 'deny'].includes(args.response))) throw Error('Invalid system prompt response.');
         if (process.platform === 'darwin') {
           this.scopes.add(key);
-          const native = await this.systemPrompts.execute(args, key, () => this.authorize(name, context), context.abortSignal);
+          const desktop = this.desktop ??= container.resolve(DesktopService);
+          const scope = { agentId: context.agentId, sessionId: context.sessionId };
+          const authorize = () => this.authorize(name, context);
+          const native = args.action === 'inspect_system_prompt'
+            ? await desktop.inspectSystemPrompt(scope, authorize, context.abortSignal)
+            : await desktop.respondSystemPrompt(scope, args.challenge_id, args.response, authorize,
+                () => readManagedSystemCredential(null, context), context.abortSignal);
           const success = ['pending', 'no_prompt', 'responded'].includes(native.status);
           const result = { ...native, success, platform: 'mac',
             supported: !['unsupported_prompt', 'ambiguous_prompt', 'accessibility_unavailable', 'native_unavailable', 'native_busy'].includes(native.status),

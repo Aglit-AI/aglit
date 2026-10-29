@@ -1,3 +1,4 @@
+import { DesktopSystemPromptController, type SystemPromptScope, type SystemPromptCredential } from './desktop/desktop-system-prompt-controller';
 import { selectFrontmostDesktopWindow } from './desktop-frontmost-window';
 import { exec, spawn } from 'child_process';
 import * as fs from 'fs';
@@ -367,6 +368,7 @@ const deriveStreamIdentity = async (
  */
 @singleton()
 export class DesktopService {
+  private readonly systemPrompts = new DesktopSystemPromptController(this);
   private recordings: Map<string, RecordingState> = sharedRecordingRegistry;
   private persistedRecordings = new Map<string, PersistedRecordingState>();
   private readonly activeDesktopStreams = new Set<string>();
@@ -467,7 +469,8 @@ export class DesktopService {
     liveStreamControllerService?: LiveStreamController,
     @inject(WindowRecordingService) desktopCapturerService?: WindowRecordingService,
     @inject(StreamStateRepository) liveStreamStateService?: StreamStateRepository,
-    @inject(WindowManagementService) windowManagementService?: WindowManagementService
+    @inject(WindowManagementService) windowManagementService?: WindowManagementService,
+    @inject('DesktopServiceBackgroundWork', { isOptional: true }) backgroundWork: boolean = true
   ) {
     desktopServiceInstances.add(this);
     this.storageManager = storageManager;
@@ -492,10 +495,12 @@ export class DesktopService {
     verboseLog(
       `🖥️  [DesktopService] Initialized with ${this.automation.getAutomationMethod()} automation`
     );
-    void this.reconcilePersistedRecordingsOnStartup();
-    void this.cleanupStaleMacScreenRecordingArtifacts();
-    this.startRecordingLivenessSweep();
-    this.startDeviceThumbnailCaptureLoop();
+    if (backgroundWork) {
+      void this.reconcilePersistedRecordingsOnStartup();
+      void this.cleanupStaleMacScreenRecordingArtifacts();
+      this.startRecordingLivenessSweep();
+      this.startDeviceThumbnailCaptureLoop();
+    }
   }
 
   private getRecordingRegistryPath(): string {
@@ -3748,6 +3753,7 @@ export class DesktopService {
   disposeForHmr(): void {
     if (this.disposedForHmr) return;
     this.disposedForHmr = true;
+    this.systemPrompts.close();
 
     if (this.recordingLivenessSweepHandle) {
       clearInterval(this.recordingLivenessSweepHandle);
@@ -3919,7 +3925,7 @@ export class DesktopService {
   async typeToProcess(
     pid: number,
     text: string,
-    options?: { charDelayMs?: number; pressEnter?: boolean; windowNumber?: number }
+    options?: { charDelayMs?: number; pressEnter?: boolean; windowNumber?: number; sensitive?: boolean }
   ): Promise<{ success: boolean; error?: string }> {
     if (!automationHasMethod(this.automation, 'typeToProcess')) {
       return {
@@ -4348,6 +4354,17 @@ export class DesktopService {
     }
     return null;
   }
+
+  async inspectSystemPrompt(scope: SystemPromptScope, authorize: () => Promise<void>, signal?: AbortSignal) {
+    return this.systemPrompts.inspect(scope, authorize, signal);
+  }
+
+  async respondSystemPrompt(scope: SystemPromptScope, challengeId: string, response: 'allow_once' | 'deny',
+    authorize: () => Promise<void>, credential: () => Promise<SystemPromptCredential | null>, signal?: AbortSignal) {
+    return this.systemPrompts.respond(scope, challengeId, response, authorize, credential, signal);
+  }
+
+  closeSystemPrompts(scope: SystemPromptScope): void { this.systemPrompts.close(scope); }
 
   async getAccessibilityTree(
     request: AccessibilityTreeRequest

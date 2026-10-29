@@ -223,7 +223,7 @@ export interface IDesktopAutomation {
   typeToProcess?(
     pid: number,
     text: string,
-    options?: { charDelayMs?: number; pressEnter?: boolean; windowNumber?: number }
+    options?: { charDelayMs?: number; pressEnter?: boolean; windowNumber?: number; sensitive?: boolean }
   ): Promise<{ success: boolean; error?: string }>;
 
   /**
