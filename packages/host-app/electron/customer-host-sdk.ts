@@ -35,6 +35,7 @@ function parse(input:unknown):CustomerHostRequest {
 }
 export function mountCustomerHostSdk(deps:{profile:string;window:()=>BrowserWindow;assertOwner:()=>Promise<void>;connection:()=>Promise<CustomerHostProductConnection|null>;state:()=>CustomerHostConnectionState['state'];currentConnection:()=>CustomerHostProductConnection|null;active?:()=>boolean;recover?:()=>Promise<void>;connect?:()=>Promise<void>;identity?:(connection:object)=>Promise<CustomerHostBridgeIdentity>;audit?:ReturnType<typeof createCustomerHostBridgeAudit>;observeResponse?:(method:string,route:string,status:number,bytes:Buffer)=>void}) {
   let closed=false,updateReserved=false;
+  const signedMacSource=getMacDevelopmentSourceCapability();
   const chatObservations=createCustomerHostChatReadObserver(deps.profile);
   const checkpoint=(stage:'observer-start'|'capability-query'|'scope-query',facts:{supportReply?:boolean;scopePresent?:boolean}={})=>{try{const observation=chatObservations.begin();observation.mark(stage,'none',facts);observation.finish();}catch{/* Passive health/checkpoint failure cannot change an IPC reply. */}};
   checkpoint('observer-start');
@@ -73,7 +74,11 @@ export function mountCustomerHostSdk(deps:{profile:string;window:()=>BrowserWind
         if(!connection)return denyFrame('guest-absent');
         if(deps.state()!=='ready')return denyFrame('guest-not-ready');
         if(connection.isLive?.()!==true)return denyFrame('guest-not-live');
-        if(!installedCustomerDevelopmentGuestBaseline())return denyFrame('development-baseline-missing');
+        // The sealed source Host admits the official native guest baseline.
+        // Legacy development archives are a separate retained admission path;
+        // their presence is not required by this genuine source capability.
+        if(!(signedMacSource&&getMacDevelopmentSourceCapability()===signedMacSource)&&
+          !installedCustomerDevelopmentGuestBaseline())return denyFrame('development-baseline-missing');
         const endpoint=new URL(connection.url);
         if(endpoint.protocol!=='http:'||endpoint.hostname!=='127.0.0.1'||!endpoint.port||endpoint.username||endpoint.password||endpoint.pathname!=='/'||endpoint.search||endpoint.hash)return denyFrame('relay-endpoint-invalid');
         if(endpoint.origin!==origin)return denyFrame('relay-origin-mismatch');

@@ -459,7 +459,8 @@ async function startController() {
   const showPrimary=async(setupPage=false,releaseConsole=false)=>{
     const generation=++presentationGeneration;
     const currentProduct=selectedProduct();
-    const developmentGuest=isCustomerMacStoreRuntime()&&installedCustomerDevelopmentGuestBaseline()!==undefined;
+    const developmentGuest=isCustomerMacStoreRuntime()&&Boolean(
+      signedMacSource&&getMacDevelopmentSourceCapability()===signedMacSource||installedCustomerDevelopmentGuestBaseline()!==undefined);
     // The signed development guest owns the UI under test as well as its API.
     // Reuse the native-console SPA entry; public Console can serve older code.
     const fallback=developmentGuest&&currentProduct?new URL('/setup/local-employee',currentProduct.url).href:currentProduct?.url??entry;
