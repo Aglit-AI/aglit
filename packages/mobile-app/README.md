@@ -62,7 +62,7 @@ Store review and publication still follow the existing Play gates.
 
 Signed-out launches open the device-local mobile computer setup. Its files and
 provider session stay in a separate native namespace from computers attached to
-signed-in accounts. The setup and local chat header offer optional Aglit sign-in;
+signed-in accounts. The local chat header offers optional Aglit sign-in after computer setup;
 closing the local computer also exposes cloud login. Signed-out setup never
 adopts a legacy computer from an earlier account.
 
@@ -220,4 +220,4 @@ configuration, rather than computing checksums with standalone `pod ipc spec`.
 
 First launch shows the versioned Aglit Terms of Service and Privacy Policy before provider setup. The user must check acceptance and choose **Agree and continue**. Native code saves a device-only SecureStore receipt before mounting the computer or provider bridge; the host-opening boundary checks that receipt too. Later launches reuse the current receipt, while a terms-version change asks again. This acceptance grants no cloud or account access.
 
-The setup header keeps the account icon for optional sign-in. It does not offer **Open computer** before setup is complete. Desktop access after setup continues through the existing product controls. Mobile terms are defined in `packages/host-setup-shared/src/contracts/mobile-computer-terms.ts`; macOS and Windows VM license agreements remain specific to those platforms.
+Initial setup shows no Back button or account icon that opens Aglit sign-in. Provider-step Back navigation stays within setup. After the computer is configured, the account icon opens optional sign-in and the login screen's Back button returns to the computer. Setup does not offer **Open computer** before completion. Desktop access after setup continues through the existing product controls. Native safe-area insets keep setup clear of the Android status bar and iPhone cutouts. Mobile terms are defined in `packages/host-setup-shared/src/contracts/mobile-computer-terms.ts`; macOS and Windows VM license agreements remain specific to those platforms.
