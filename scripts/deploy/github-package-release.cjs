@@ -36,6 +36,7 @@ const root = path.resolve(__dirname, '../..');
 const SOURCE_REPO = 'Aglit-AI/monorepo';
 let publicationStage = null;
 let nativeWriteAdmission = null;
+let nativePublisherRepo = null;
 let failurePhase = 'arguments';
 const failureContexts = new WeakMap();
 const failurePhases = new Set(['arguments','source-admission','repository-admission','staging','candidate-read','candidate-download','candidate-metadata','inspection-source','inspection','publication','platform-pointer']);
@@ -118,7 +119,12 @@ function command(program, args, options = {}) {
   }
 }
 function gh(args, options = {}) {
-  if(nativeWriteAdmission&&args[0]==='release'&&['create','edit','upload'].includes(args[1]))nativeWriteAdmission();
+  if(nativeWriteAdmission&&args[0]==='release'&&['create','edit','upload'].includes(args[1])){
+    nativeWriteAdmission();
+    const repo=args[args.indexOf('--repo')+1];
+    need(repo===nativePublisherRepo,'company-release-publisher-repository');
+    options={...options,env:require('./github-release-publisher.cjs').publicationEnvironment(repo)};
+  }
   return command('gh', args, options);
 }
 function sourceReadOptions() { return process.env.GITHUB_TOKEN ? {env:{...process.env,GH_TOKEN:process.env.GITHUB_TOKEN}} : {}; }
@@ -369,7 +375,8 @@ function assertPublicReleaseMetadata(release) {
 function assertPublicUploadActor() {
   // Appending to a public release exposes uploader metadata immediately.
   // A private draft can instead qualify its actual uploader before promotion.
-  need(['github-actions[bot]','aglit-ai-release-publisher[bot]'].includes(api('user')?.login), 'public-service-publisher-required');
+  need(nativePublisherRepo,'public-service-publisher-required');
+  require('./github-release-publisher.cjs').assertPublicationActor(nativePublisherRepo);
 }
 function publication(release,receipt,draft=false,prerelease=false) {
   assertPublicReleaseMetadata(release);
@@ -658,7 +665,7 @@ async function writeAdmittedPublication(admitted,inputPath,authorityPath){
   const {input,stage}=admitted,receipt=parseReceipt(input.receipt);
   const {package:packageName,platform,source,version,directory,channel}=input,repo=repository(packageName,platform,channel),names=releaseAssetNames(version,platform,packageName);
   let held,authorized=false,writerPhase='admission',assetRole=null;
-  const previousAdmission=nativeWriteAdmission;
+  const previousAdmission=nativeWriteAdmission,previousPublisherRepo=nativePublisherRepo;
   try{
     held=await receiptFiles.holdAssets(directory,names,2*1024**3);
     const roles=platform==='win'?['installer','blockmap','archive','updater','receipt']:['installer','archive','blockmap','updater','receipt'];
@@ -692,6 +699,7 @@ async function writeAdmittedPublication(admitted,inputPath,authorityPath){
       need(authority?.authorized===true,'publication-authorization');authorized=true;
       admitted.assertUnchanged();held.assertUnchanged();writerPhase=callerPhase;
     };
+    nativePublisherRepo=repo;
     failurePhase='publication';
     if(alreadyPublished)publication(final,receipt);
     else{
@@ -748,7 +756,7 @@ async function writeAdmittedPublication(admitted,inputPath,authorityPath){
     // admitted binding, fixed stage/asset role and closed failure enum first.
     try{receiptFiles.exclusive(path.join(stage.workspace,'publication-writer-failure.json'),JSON.stringify({kind:'aglit-native-package-publication-failure-v1',binding:publicationBinding(input),writerPhase,assetRole,failure:failureSummary(error)})+'\n');}catch{/* Diagnostic failure cannot replace the original error or admit retry. */}
     throw error;
-  }finally{nativeWriteAdmission=previousAdmission;held?.close();admitted.close();}
+  }finally{nativeWriteAdmission=previousAdmission;nativePublisherRepo=previousPublisherRepo;held?.close();admitted.close();}
 }
 async function main(argv) {
   if(argv.length===1&&argv[0]==='--help'){console.log('Native Pipeline upload: desktop-app --mode deploy --platform mac|win --release-dir <saved native assets> --source <full reviewed commit> --version <saved version> [--channel canary|stable] [--windows-signing-policy signed|unsigned-user-accepted]. Build and inspect on the original native Pipeline; GitHub only stores verified assets. --mode verify inspects local assets without upload.');return;}
