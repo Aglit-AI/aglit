@@ -440,12 +440,20 @@ async function startController() {
     await guest.assertLive();
     return current();
   };
+  let sourceHmrObservation:string|undefined;
+  const observeSourceHmr=(state:'admitted'|'frame-rejected'|'owner-rejected'|'verification-failed')=>{
+    if(!signedMacSource||sourceHmrObservation===state)return;
+    sourceHmrObservation=state;
+    console.info(JSON.stringify({kind:'aglit-host-source-hmr-v1',state}));
+  };
   window.webContents.session.webRequest.onBeforeRequest((details,callback)=>{
     let target:URL;try{target=new URL(details.url);}catch{ordinaryBeforeRequest(details,callback);return;}
     if(target.protocol==='ws:'&&target.pathname==='/__vite_hmr_desktop'){
       const originalFrame=()=>!window.isDestroyed()&&!window.webContents.isDestroyed()&&details.webContentsId===window.webContents.id&&details.frame===window.webContents.mainFrame;
-      if(!originalFrame()){callback({cancel:true});return;}
-      void (signedMacSource?authorizeMacSourceHmr(target):sourceReceiver?.authorizeHmrRequest(target)??Promise.resolve(false)).then(allowed=>callback({cancel:!allowed||!originalFrame()}),()=>callback({cancel:true}));return;
+      if(!originalFrame()){observeSourceHmr('frame-rejected');callback({cancel:true});return;}
+      void (signedMacSource?authorizeMacSourceHmr(target):sourceReceiver?.authorizeHmrRequest(target)??Promise.resolve(false)).then(allowed=>{
+        const frame=originalFrame();observeSourceHmr(!frame?'frame-rejected':allowed?'admitted':'owner-rejected');callback({cancel:!allowed||!frame});
+      },()=>{observeSourceHmr('verification-failed');callback({cancel:true})});return;
     }
     ordinaryBeforeRequest(details,callback);
   });
