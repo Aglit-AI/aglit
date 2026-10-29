@@ -194,3 +194,27 @@ APFS capacity or product readiness.
 Apple references: [VZMacOSInstaller installation](https://developer.apple.com/documentation/virtualization/installing-macos-on-a-virtual-machine),
 [VZ disk image storage](https://developer.apple.com/documentation/virtualization/vzdiskimagestoragedeviceattachment),
 and [DiskImageKit filesystem boundary](https://developer.apple.com/documentation/DiskImageKit).
+
+### Finalization and retained templates
+
+Apple installation success may leave the producer-owned VM running. Finalization
+stops that VM through `VZVirtualMachine.stop`, joins the stopped state, and releases
+its writable attachment before capacity inspection. Cancellation after installation
+still joins shutdown, preserves the image, and does not produce a success receipt.
+Shutdown failure or its sixty-second deadline preserves the exact output.
+
+Do not reinstall a completed retained template just to reach capacity inspection.
+Use a private input matching `$defs.retainedInput` and run:
+
+```sh
+node scripts/vm/mac/prepare-customer-native-template.cjs --input /absolute/retained-input.json --qualify-retained
+```
+
+This separate operation requires the original stopped template's full disk,
+configuration and auxiliary-storage hashes, its reviewed restore size/hash/build,
+and the current signed producer hash. It admits only the three pristine template
+files, takes the original configuration lock, and attaches the disk read-only.
+It never boots the template, installs macOS, resizes partitions or adopts an
+employee guest. The existing helper signature and entitlement checks still apply.
+Its capacity receipt leaves bootstrap, runtime and distribution eligibility false;
+first boot, cold reopen and actual customer setup remain separate gates.
