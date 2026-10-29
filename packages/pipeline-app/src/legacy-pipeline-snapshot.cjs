@@ -6,7 +6,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const {createHash} = require('node:crypto');
 const {parsePipelineRunPacket, parsePackageCdRecoveryRequest, parsePackageCdBuildRequest} = require('./package-cd-report.cjs');
-const MAX_FILE = 1024 * 1024, MAX_TOTAL = 64 * 1024 * 1024, MAX_PATHS = 1000, MAX_ROWS = 20000;
+const MAX_FILE = 1024 * 1024, MAX_TOTAL = 64 * 1024 * 1024, MAX_PATHS = 5000, MAX_ROWS = 200000;
 const idPattern = /^[a-z0-9][a-z0-9-]{0,63}$/, shaPattern = /^[a-f0-9]{40}$/;
 const uuidPattern = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
@@ -27,7 +27,7 @@ function readLegacyPipelineSnapshot({config, dispatchDatabase, recoveryDatabase,
  if (!config || !path.isAbsolute(config.stateDirectory || '') || path.resolve(config.stateDirectory) !== config.stateDirectory || !Array.isArray(config.targets) || !config.targets.length || config.targets.length > 32) throw Error('Bounded native configuration required');
  const root = config.stateDirectory, targets = new Map(), owners = new Set();
  let bytes = 0, rows = 0, paths = 0, directoryEntries = 0;
- const blockers = [], files = [], executions = new Map(), seen = new Set();
+ const blockers = [], files = [], unavailableHistoricalStates = [], executions = new Map(), seen = new Set();
  function budget(value) { const size = Buffer.byteLength(typeof value === 'string' ? value : JSON.stringify(value)); bytes += size; if (bytes > MAX_TOTAL) throw Error('Native snapshot byte limit exceeded; migration remains held'); }
  function directory(file, privateMode = true) {
   const stat = fs.lstatSync(file);
@@ -115,24 +115,26 @@ function readLegacyPipelineSnapshot({config, dispatchDatabase, recoveryDatabase,
   }
   files.push({path:relative, sha256:hash(content), bytes:content.length, provenance, value});
  }
- function buildState(targetId, requestId, provenance) {
+ function buildState(targetId, requestId, provenance, required = true) {
   if (!targets.has(targetId) || !uuidPattern.test(requestId || '')) throw Error('Native build path identity invalid');
-  read(path.join(root,'build-attempts',targetId,requestId,'state.json'), provenance, true, targetId);
+  const file=path.join(root,'build-attempts',targetId,requestId,'state.json'),relative=within(file);
+  read(file, provenance, required, targetId);
+  if(!required&&!files.some(value=>value.path===relative)&&!unavailableHistoricalStates.some(value=>value.path===relative))unavailableHistoricalStates.push({targetId,path:relative,provenance});
  }
  for (const target of targets.values()) read(path.join(root,target.id+'.json'),'original-target',false,target.id);
  for (const row of build.attempts) {
   const request = parsePackageCdBuildRequest(row.request_bytes);
   if (!request || request.requestId !== row.request_id || request.targetId !== row.target_id) throw Error('Native build request binding differs');
-  buildState(row.target_id,row.request_id,'build-attempt');
+  buildState(row.target_id,row.request_id,'build-attempt',!(row.status==='blocked'&&row.reason==='stale-state'));
   if (['preparing','active'].includes(row.status)) blockers.push({kind:'build-unresolved',targetId:row.target_id,requestId:row.request_id,status:row.status});
  }
- for (const row of build.execution_generations) { if (!uuidPattern.test(row.request_id || '') || row.source_commit !== null && !shaPattern.test(row.source_commit || '')) throw Error('Native execution generation invalid'); buildState(row.target_id,row.request_id,'execution-generation'); }
+ for (const row of build.execution_generations) { if (!uuidPattern.test(row.request_id || '') || row.source_commit !== null && !shaPattern.test(row.source_commit || '')) throw Error('Native execution generation invalid'); buildState(row.target_id,row.request_id,'execution-generation',build.attempts.some(value=>value.target_id===row.target_id&&value.request_id===row.request_id&&!(value.status==='blocked'&&value.reason==='stale-state'))); }
  for (const row of build.attempt_events) {
   if (Buffer.byteLength(row.record_bytes) > MAX_FILE) throw Error('Native build event too large');
   const event = JSON.parse(row.record_bytes);
   if (event.record?.request_id !== undefined) {
    if (event.record.target_id !== row.target_id) throw Error('Native predecessor target differs');
-   buildState(row.target_id,event.record.request_id,'build-event:'+row.sequence);
+   buildState(row.target_id,event.record.request_id,'build-event:'+row.sequence,build.attempts.some(value=>value.target_id===row.target_id&&value.request_id===event.record.request_id&&!(value.status==='blocked'&&value.reason==='stale-state')));
   }
  }
  function entries(directoryPath, optional = true) {
@@ -171,7 +173,7 @@ function readLegacyPipelineSnapshot({config, dispatchDatabase, recoveryDatabase,
   return {targetId:target.id,path:selectedPath,available:Boolean(file),sha256:file?.sha256 ?? null,sourceCommit:sourceCommit ?? null,
    buildRequestId:attempt?.request_id ?? null,generationSource:generation ? generation.source_commit : legacySource?.source_commit ?? null};
  });
- const snapshot = {version:1,targets:[...targets.values()],dispatch,recovery,build,files,targetStates,executions:[...executions.values()],blockers,totals:{bytes,rows,paths}};
+ const snapshot = {version:1,targets:[...targets.values()],dispatch,recovery,build,files,targetStates,executions:[...executions.values()],unavailableHistoricalStates,blockers,totals:{bytes,rows,paths}};
  snapshot.sha256 = hash(Buffer.from(JSON.stringify(snapshot)));
  function freeze(value) { if (value && typeof value === 'object') { for (const child of Object.values(value)) freeze(child); Object.freeze(value); } return value; }
  return freeze(snapshot);
