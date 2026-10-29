@@ -125,7 +125,12 @@ async function run(){
      admittedLauncher(previousLauncher);
      if(pid){const observed=command('/bin/ps',['-p',String(pid),'-o','uid=,comm=']).trim(),match=/^(\d+)\s+(.+)$/.exec(observed);if(!match||Number(match[1])!==uid||match[2]!==exe)throw Error('Development supervisor PID changed');}
      current();if(!read(devPlist,65536).equals(previousLauncher))throw Error('Original development launcher changed');
-     command('/bin/launchctl',['bootout','gui/'+uid+'/'+devLabel]);stoppedDevelopment=true;if(pid)await waitGone(pid);
+     // KeepAlive is false in the exact launcher above. Signal its own normal
+     // shutdown first and join async cleanup before unregistering the job;
+     // bootout itself can impose a shorter OS termination deadline.
+     if(pid){process.kill(pid,'SIGTERM');await waitGone(pid);await waitContainerGone();}
+     current();if(!read(devPlist,65536).equals(previousLauncher)||inspectLabel(devLabel,true)!==0)throw Error('Original development shutdown changed');
+     command('/bin/launchctl',['bootout','gui/'+uid+'/'+devLabel]);stoppedDevelopment=true;
     }
     await waitContainerGone();
     current();if(cancelled||verifyApp()!==false||inspectLabel(devLabel,true)!==undefined||inspectLabel(label,true)!==productionPid)throw Error('Development shell handoff changed');
@@ -184,7 +189,7 @@ async function run(){
   current();if(cancelled)throw Error('Source activation cancelled');command('/bin/launchctl',['bootstrap','gui/'+uid,devPlist]);launched=true;
   const launchedAt=Date.now(),deadline=launchedAt+120000;while(Date.now()<deadline){if(cancelled)throw Error('Source activation cancelled');const ready=await status();if(ready){await health();current();process.stdout.write(JSON.stringify({state:'ready',generationSha256:ready.generationSha256}));return;}const failure=startupFailure();if(failure)throw failure;if(Date.now()-launchedAt>5000&&!inspectLabel(devLabel,true))throw Error('Desktop source launcher exited before readiness; inspect its private startup log');await delay(500)}throw Error('Development source runtime did not become ready');
  }catch(error){
-  if(launched){const pid=inspectLabel(devLabel,true);if(pid!==undefined)command('/bin/launchctl',['bootout','gui/'+uid+'/'+devLabel]);if(pid)await waitGone(pid);await waitContainerGone();}
+  if(launched){const pid=inspectLabel(devLabel,true);if(pid){process.kill(pid,'SIGTERM');await waitGone(pid);await waitContainerGone();}if(pid!==undefined){if(inspectLabel(devLabel,true)!==0)throw Error('Development shutdown ownership changed');command('/bin/launchctl',['bootout','gui/'+uid+'/'+devLabel]);}await waitContainerGone();}
   if(stopped){if(oldPid&&alive(oldPid))throw Error('Original shutdown uncertain; rollback deferred');current();if(!read(plist,65536).equals(originalPlist)||inspectLabel(label))throw Error('Original rollback ownership changed');command('/bin/launchctl',['bootstrap','gui/'+uid,plist]);}
   throw error;
  }
