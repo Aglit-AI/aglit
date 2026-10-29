@@ -1,0 +1,37 @@
+# Mobile frozen dependency scope
+
+The mobile package owns four importers: mobile-app, public-api-client, crypto and
+types. Its registered Darwin PackageCD build now uses their original frozen workspace policies and
+lockfile with pnpm's isolated linker. The root manifest also describes Desktop's
+runtime; installing it to obtain shared generator tools materializes unrelated
+Desktop dependencies. Shared schema generators therefore resolve their declared
+tools from types. The types importer explicitly pins the existing yaml 2.9.1.
+
+`mobile-dependency-scope.cjs` is called inside the normal heavy build wrapper.
+Before a package-manager invocation, the native observer joins the actual mobile
+build ancestry to its original heavy occurrence, frozen source bytes/HEAD and
+configured PackageCD target or reusable target/ABI receipt. Complete native
+process/open/mapped/cwd observations must admit the original module roots.
+Unknown ownership, metadata, isolated-install protocols or readers preserve the
+existing graph. No force, graph deletion or manual pnpm metadata edits exist.
+
+The first known hoisted installation retains its three whole original pnpm
+manifests in a private metadata-only predecessor namespace. Only supported pnpm
+performs the layout transition. A successful isolated installation receives the
+new `aglit-mobile-frozen-importers-v1` protocol and full manifest fingerprints;
+old generic hoisted reuse receipts do not admit it. The actual store path must
+remain unchanged. This does not migrate stores or create another source or
+dependency graph. Interrupted or unqualified transitions require original-owner
+diagnosis, rather than an automatic replacement graph.
+
+Ordinary development and other platform installers retain their existing entry
+until their own native ownership is qualified; an environment value alone does
+not admit this PackageCD transition.
+
+Source syntax and frozen importer checks do not establish native acceptance.
+The original installed normal pipeline must still prove isolated dependency
+resolution, shared interface generation, Metro/CocoaPods and an actual native
+build. Preserve native review evidence and store submission gates. Package
+counts and allocated graph sizes do not establish exclusive APFS growth or
+reclaimed bytes. The wider native CAS idle-prune and signed archive retention
+work remain separate.

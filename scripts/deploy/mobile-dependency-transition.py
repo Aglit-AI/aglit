@@ -1,0 +1,129 @@
+#!/usr/bin/env python3
+"""Read-only native admission for the original mobile package manager owner."""
+import hashlib
+import json
+import os
+import pwd
+import re
+from pathlib import Path
+import runpy
+import sys
+
+sys.dont_write_bytecode = True
+
+
+def need(ok, message):
+    if not ok:
+        raise RuntimeError(message)
+
+
+def main():
+    need(sys.platform == 'darwin' and not sys.flags.optimize and os.getuid() == os.geteuid(),
+         'Original Darwin mobile owner required')
+    raw = sys.stdin.buffer.read(65537)
+    need(0 < len(raw) <= 65536, 'Bounded mobile admission required')
+    request = json.loads(raw)
+    need(set(request) == {'root', 'abi', 'source', 'inputs'}, 'Closed source admission required')
+    need(isinstance(request['source'], str) and re.fullmatch('[a-f0-9]{40}', request['source'])
+         and isinstance(request['abi'], str) and re.fullmatch(r'darwin-(?:arm64|x64)-node[1-9][0-9]*', request['abi']),
+         'Original source and native ABI required')
+    root = Path(request['root'])
+    need(root.is_absolute() and root.resolve() == root and Path(__file__).resolve() ==
+         root / 'scripts/deploy/mobile-dependency-transition.py', 'Original mobile helper source required')
+    core = runpy.run_path(str(root / 'scripts/deploy/package-output-native-custody.py'), run_name='mobile_transition_observer')
+    rows = []
+    pid = os.getppid()
+    for _ in range(32):
+        argv, native = core['original_argv'](pid)
+        need(native['uid'] == os.getuid(), 'Original mobile ancestry changed account')
+        rows.append({'argv': argv, 'native': native})
+        pid = native['ppid']
+        if pid <= 1:
+            break
+    else:
+        raise RuntimeError('Bounded mobile ancestry unavailable')
+    mobile = [r for r in rows if len(r['argv']) == 4 and r['argv'][1] in
+              ('scripts/package-commands.cjs', str(root / 'packages/mobile-app/scripts/package-commands.cjs'))
+              and r['argv'][2] == 'build' and r['argv'][3] in ('--ios', '--android')]
+    need(len(mobile) == 1, 'Original native mobile build caller required')
+    heavy_pid = int(os.environ.get('AGLIT_HEAVY_DEPLOY_LEASE_OWNER_PID', '0'))
+    heavy = [r for r in rows if r['native']['pid'] == heavy_pid and len(r['argv']) > 2
+             and Path(r['argv'][1]).name == 'with-heavy-deploy-lease.js']
+    need(len(heavy) == 1, 'Original heavy owner occurrence required')
+    home = Path(pwd.getpwuid(os.getuid()).pw_dir)
+    lease_raw, lease = core['held_record'](home / '.aglit-ai/deploy/aglit-ai/.deploy-locks/build.lease/owner.json', 65536)
+    need(lease['pid'] == heavy_pid and lease['family'] == 'build', 'Original mobile lease changed')
+    controls = []
+    for row in request['inputs']:
+        need(set(row) == {'path', 'sha256', 'native'}, 'Closed frozen source control required')
+        p = Path(row['path'])
+        p.relative_to(root)
+        need(p.resolve() == p and not p.is_symlink(), 'Original authored source input required')
+        # Source bytes are checked against the actual original HEAD as well as
+        # the caller's held observation; IDs/environment alone grant nothing.
+        value = core['capture'](['/usr/bin/git', '--no-optional-locks', '-C', str(root),
+                                 'show', request['source'] + ':' + str(p.relative_to(root))], 15, 32 * 1024**2)
+        need(value.returncode == 0 and not value.stderr and hashlib.sha256(value.stdout).hexdigest() == row['sha256']
+             and hashlib.sha256(p.read_bytes()).hexdigest() == row['sha256'], 'Frozen source bytes changed')
+        controls.append([str(p), row['sha256']])
+    need(hashlib.sha256(Path(heavy[0]['argv'][1]).read_bytes()).hexdigest() ==
+         dict(controls)[str(root / 'scripts/deploy/with-heavy-deploy-lease.js')],
+         'Original heavy wrapper source differs')
+    head = core['capture'](['/usr/bin/git', '--no-optional-locks', '-C', str(root), 'rev-parse', 'HEAD'], 10, 4096)
+    need(head.returncode == 0 and not head.stderr and head.stdout.decode().strip() == request['source'],
+         'Original build HEAD differs')
+    configs = []
+    config_controls = {}
+    for row in rows:
+        argv = row['argv']
+        if len(argv) < 4 or not argv[1].endswith('/packages/pipeline-app/scripts/package-cd.cjs') or '--config' not in argv:
+            continue
+        i = argv.index('--config')
+        need(i + 1 < len(argv), 'Original PackageCD selector missing')
+        filename = Path(argv[i + 1])
+        data, config = core['held_record'](filename, 262144)
+        config_controls[str(filename)] = data
+        need(config.get('stateDirectory') == os.environ.get('AGLIT_PACKAGE_CD_STATE_DIRECTORY')
+             and isinstance(config.get('targets'), list) and 0 < len(config['targets']) <= 32,
+             'Original PackageCD source selector differs')
+        candidates = [t for t in config['targets'] if t.get('package') == 'packages/mobile-app'
+                      and t.get('platform', 'darwin') == 'darwin']
+        direct = [t for t in candidates if t.get('directory') == str(root)]
+        if not direct:
+            _, source_owner = core['held_record'](root.parent / 'source-owner.json', 65536)
+            direct = [t for t in candidates if source_owner.get('kind') == 'aglit-pipeline-reusable-source-v1'
+                      and source_owner.get('version') == 1 and source_owner.get('directory') == str(root)
+                      and source_owner.get('sourceCommit') == request['source']
+                      and source_owner.get('owner') == 'package-cd:' + t['id']
+                      and root == Path(config['stateDirectory']) / 'build-cache' / t['id'] / 'builds'
+                      / request['abi'] / 'reusable-v1/source']
+        need(len(direct) == 1, 'Original configured target/ABI source required')
+        configs.append({'path': str(filename), 'sha256': hashlib.sha256(data).hexdigest(), 'target': direct[0]['id']})
+    need(configs and len({(c['path'], c['sha256'], c['target']) for c in configs}) == 1,
+         'Unique original PackageCD target required')
+    paths = [str(root / 'node_modules')] + [str(root / p / 'node_modules') for p in
+             ('packages/crypto', 'packages/mobile-app', 'packages/public-api-client', 'packages/types')]
+    # No broad ancestor exemption: none of these package command argv paths
+    # needs a module path. Every native open/mapped/cwd or argv reader blocks.
+    core['native_closed'](paths)
+    for row in rows:
+        need(core['occurrence'](row['native']['pid']) == row['native'], 'Original mobile ancestry changed')
+    for filename, original in config_controls.items():
+        need(core['held_record'](filename, 262144)[0] == original, 'Original target selector changed')
+    for filename, expected in controls:
+        need(hashlib.sha256(Path(filename).read_bytes()).hexdigest() == expected, 'Frozen mobile source changed')
+    need(core['held_record'](home / '.aglit-ai/deploy/aglit-ai/.deploy-locks/build.lease/owner.json', 65536)[1]['pid'] == heavy_pid,
+         'Original heavy owner changed')
+    print(json.dumps({'kind': 'aglit-mobile-dependency-transition-admission-v1', 'version': 1,
+                      'sourceRoot': str(root), 'sourceCommit': request['source'], 'abi': request['abi'],
+                      'target': configs[0], 'mobileOwner': mobile[0]['native'], 'heavyOwner': heavy[0]['native'],
+                      'inputsSha256': hashlib.sha256(json.dumps(controls, separators=(',', ':')).encode()).hexdigest(),
+                      'nativeReadersClosed': True, 'sourceRetirementAuthorized': False}, separators=(',', ':')))
+
+
+if __name__ == '__main__':
+    try:
+        main()
+    except Exception:
+        sys.stderr.write('Original mobile dependency source, owner or native readers unavailable; preserve graph.\n')
+        sys.exit(1)
