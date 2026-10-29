@@ -1214,6 +1214,7 @@ ${aglitModelProviderConfig}`;
     workingDirectory: string,
     context?: PrepareSessionContext
   ): Promise<void> {
+    PathManager.assertRuntimeOwnedSessionPath(_sessionPath);
     console.log(
       `[CodexAdapter] Preparing session for agent ${agentId} (${sessionId}) at ${workingDirectory}`
     );
@@ -1227,6 +1228,28 @@ ${aglitModelProviderConfig}`;
       `.aglit-prepared-${process.pid}-${context?.env?.AGLIT_CODEX_COMPUTER_USE_ENABLED === '1' ? 'native-control' : 'p1-control'}`
     );
     const customerNativeBrowser = process.env.AGLIT_LOCAL_GUEST === '1' && context?.env?.AGLIT_CODEX_COMPUTER_USE_ENABLED === '1';
+    // Account custody is not an immutable provider asset. Older turn setup can
+    // restore an OAuth snapshot even after this session was prepared for proxy use.
+    if (!usesCustomerDevelopmentCodexAccount()) {
+      for (const relative of ['.codex', path.join('.config', 'codex')]) {
+        const directory = path.join(_sessionPath, '.codex-home', relative);
+        try {
+          const st = fs.lstatSync(directory);
+          const actual = fs.realpathSync(directory);
+          const expected = path.resolve(directory);
+          const canonical = process.platform === 'win32'
+            ? actual.toLowerCase() === expected.toLowerCase()
+            : actual === expected;
+          if (!st.isDirectory() || st.isSymbolicLink() || !canonical) {
+            throw new Error('Canonical session Codex home required');
+          }
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code === 'ENOENT') continue;
+          throw error;
+        }
+        fs.rmSync(path.join(directory, 'auth.json'), { force: true });
+      }
+    }
     if (fs.existsSync(preparationMarker) && context?.env?.AGLIT_CODEX_COMPUTER_USE_ENABLED !== '1') {
       await refreshCodexAgentSkills(
         agentId,
