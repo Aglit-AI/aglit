@@ -6,6 +6,7 @@ import { selectRuntimeRecoverySeed } from './runtime-recovery-seed';
 import { createGenerationProxyAgent } from './generation-proxy-agent';
 import { readProviderInvocationRegistry } from './provider-invocation-registry';
 import { readWindowsProcessInventory, disposeWindowsProcessInventory } from './windows-process-inventory';
+import { measureCustomerWindowsRuntimeObservation, markCustomerWindowsRuntimeObservation } from '../user/customer-windows-owner-verifier';
 import { CoalescedStateWriter } from './coalesced-state-writer';
 import { createLocalClient, resolveLocalSdkConfigPath } from '@aglit-ai/sdk';
 import {
@@ -2397,7 +2398,9 @@ export class RuntimeGenerationSupervisor {
     const options = this.options as SupervisorOptions & { [key: symbol]: CustomerGuestSupervisorLifecycle };
     if (!options[key]) Object.defineProperty(options, key, {
       value: new CustomerGuestSupervisorLifecycle(this.options.customerGuestServiceFactory, {
-        observeRuntimeJob: sessionId => this.observeCustomerRuntimeSessionJob(sessionId),
+        observeRuntimeJob: sessionId => process.platform === 'win32'
+          ? measureCustomerWindowsRuntimeObservation(() => this.observeCustomerRuntimeSessionJob(sessionId))
+          : this.observeCustomerRuntimeSessionJob(sessionId),
         getSelectedRuntime: () => {
           const generation = this.getActiveGeneration();
           if (this.isClosing || !generation || (generation.status !== 'ready' && !this.isPendingCustomerSetupGeneration(generation)) || !this.isGenerationRoutable(generation) || !isRuntimeExecutionReady(generation.lastHealth)) return null;
@@ -2425,6 +2428,7 @@ export class RuntimeGenerationSupervisor {
     if (!service) return { state: 'unknown' };
     try {
       const agentId = await service.resolveCanaryAgent();
+      markCustomerWindowsRuntimeObservation('initialCanary');
       const sdkPort = this.options.stableMainPort;
       if (!sdkPort) return { state: 'unknown' };
       const response = await fetch(`http://127.0.0.1:${sdkPort}/customer-guest/session-job-state`, {
@@ -2443,19 +2447,26 @@ export class RuntimeGenerationSupervisor {
           body += Buffer.from(chunk.value).toString('utf8'); }
       } finally { await reader.cancel().catch(() => undefined); }
       const scope = JSON.parse(body);
+      markCustomerWindowsRuntimeObservation('sdkState');
       if (!scope || Object.keys(scope).sort().join(',') !== 'kind,local_installation_id,sessionId,state' ||
           scope.kind !== 'customer-local-session-job-state-v1' || scope.sessionId !== sessionId ||
           !['active', 'held', 'completed', 'cancelled'].includes(scope.state) ||
           typeof scope.local_installation_id !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(scope.local_installation_id)) return { state: 'unknown' };
       if (this.isClosing || await service.resolveCanaryAgent() !== agentId) return { state: 'unknown' };
+      markCustomerWindowsRuntimeObservation('middleCanary');
       if (scope.state === 'completed') return { state: 'inactive' };
       if (scope.state === 'cancelled') return { state: 'revoked' };
       const records = await readProviderInvocationRegistry(PathManager.getActiveProviderInvocationsDir());
+      markCustomerWindowsRuntimeObservation('registry');
       const generations = await Promise.all(Object.values(this.state.generations)
         .filter(generation => generation.pid && isPidAlive(generation.pid))
         .map(async generation => ({ generationId: generation.id, ownerPids: new Set(await listProcessTreePids(generation.pid!)) })));
+      markCustomerWindowsRuntimeObservation('processInventory');
       if (this.isClosing || await service.resolveCanaryAgent() !== agentId) return { state: 'unknown' };
-      return observeCustomerRuntimeJob(records, agentId, sessionId, generations, isPidAlive);
+      markCustomerWindowsRuntimeObservation('finalCanary');
+      const observed = observeCustomerRuntimeJob(records, agentId, sessionId, generations, isPidAlive);
+      markCustomerWindowsRuntimeObservation('jobJoin');
+      return observed;
     } catch { return { state: 'unknown' }; }
   }
 
