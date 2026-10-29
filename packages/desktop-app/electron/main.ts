@@ -3075,6 +3075,7 @@ import { PathManager } from '../api/src/utils/path-manager';
 import { PermissionManager } from '../api/src/utils/permission-manager';
 import { resolveDesktopDistDir } from '../api/src/utils/dist-path-resolver';
 import { mountDesktopBundledAssets } from '../api/src/utils/desktop-bundled-assets';
+import {mountCustomerDevelopmentRenderer} from '../api/src/utils/customer-development-renderer';
 
 const rawSelfAutomationId =
   process.env.AGLIT_ELECTRON_AUTOMATION_ID ??
@@ -9221,6 +9222,7 @@ async function initializeServices() {
       validateAndMountRouter('/bug-reports', bugReportRouter, 'Bug Reports');
       // The hidden capture renderer uses the bundled frontend too. Its public
       // CSS/JS must not enter the private session-asset authorization middleware.
+      const customerDevelopmentRenderer=mountCustomerDevelopmentRenderer(expressApp);
       mountDesktopBundledAssets(expressApp, resolveDesktopDistDir(), app?.isPackaged === true);
       validateAndMountRouter('/assets', privateAssetsRouter, 'Private Assets');
       validateAndMountRouter('/session-assets', sessionAssetsRouter, 'Session Assets');
@@ -9572,6 +9574,7 @@ async function initializeServices() {
         if (req.path.endsWith('.html')) {
           return next();
         }
+        if(customerDevelopmentRenderer){void customerDevelopmentRenderer(req,res);return;}
         const indexPath = path.join(distDir, 'index.html');
         if (fs.existsSync(indexPath)) {
           console.log(`📄 [SPA] Serving index.html for client route: ${req.path}`);
