@@ -56,6 +56,9 @@ const currentBaseline=baseline.parseCustomerGuestBaseline(JSON.parse(publicInput
 const developmentGuestDirectory=process.env.AGLIT_MAC_STORE_DEVELOPMENT_GUEST_RESOURCES;
 const developmentGuest=developmentGuestDirectory===undefined?null:require('../../scripts/deploy/customer-mac-store-development-guest.cjs').admit(input('AGLIT_MAC_STORE_DEVELOPMENT_GUEST_RESOURCES'),mode);
 if(developmentGuest)process.once('exit',()=>developmentGuest.close());
+const developmentDesktopDirectory=process.env.AGLIT_MAC_STORE_DEVELOPMENT_DESKTOP_RUNTIME_RESOURCES;
+const developmentDesktop=developmentDesktopDirectory===undefined?null:require('../../scripts/deploy/customer-mac-store-development-desktop.cjs').admit(input('AGLIT_MAC_STORE_DEVELOPMENT_DESKTOP_RUNTIME_RESOURCES'),mode);
+if(developmentDesktop)process.once('exit',()=>developmentDesktop.close());
 const catalog=require('../host-setup-shared/src/contracts/customer-mac-store-baseline-catalog.cjs');
 const admittedCatalog=catalog.parseCatalog(require('../host-setup-shared/src/contracts/customer-mac-store-baseline-catalog.json'),baseline.parseCustomerGuestBaseline);
 if(!catalog.includesBaseline(admittedCatalog,currentBaseline))throw Error('Current MAS guest baseline must be retained in its source-owned catalog');
@@ -70,7 +73,7 @@ if(checkOAuthProxyExecutable(oauthBytes,'darwin-arm64')!=='vendor'||crypto.creat
 const oauthResources=[{from:oauthExecutable,to:'cli-proxy-api/cli-proxy-api'},{from:oauthLicense,to:'cli-proxy-api/LICENSE'}];
 const entitlements=path.join(__dirname,'resources/entitlements.mac-store.plist'),inherit=path.join(__dirname,'resources/entitlements.mac-store-inherit.plist'),engine=path.join(__dirname,'resources/entitlements.mac-store-engine.plist');
 const command=(args)=>execFileSync('/usr/bin/codesign',args,{stdio:['ignore','pipe','pipe'],maxBuffer:262144});
-const assertInputs=()=>{controller.verify();runtime.verify();icon.verify();developmentGuest?.verify();if(!read(profile,1048576).equals(profileBytes)||!read(oauthExecutable,268435456).equals(oauthBytes)||!read(oauthLicense,65536).equals(licenseBytes))throw Error('Original MAS inputs changed');for(const resource of publicInputs)if(!read(resource.from,262144).equals(resource.bytes))throw Error('Original public MAS resource changed');};
+const assertInputs=()=>{controller.verify();runtime.verify();icon.verify();developmentGuest?.verify();developmentDesktop?.verify();if(!read(profile,1048576).equals(profileBytes)||!read(oauthExecutable,268435456).equals(oauthBytes)||!read(oauthLicense,65536).equals(licenseBytes))throw Error('Original MAS inputs changed');for(const resource of publicInputs)if(!read(resource.from,262144).equals(resource.bytes))throw Error('Original public MAS resource changed');};
 function verifyVersions(appPath){
   const info=JSON.parse(execFileSync('/usr/bin/plutil',['-convert','json','-o','-',path.join(appPath,'Contents/Info.plist')],{stdio:['ignore','pipe','pipe'],maxBuffer:1048576}));
   if(info.CFBundleVersion!==buildNumber||info.CFBundleShortVersionString!==entry.version)throw Error('MAS native marketing/build versions differ from frozen inputs');
@@ -78,7 +81,7 @@ function verifyVersions(appPath){
 const resources=context=>path.join(context.appOutDir,context.packager.appInfo.productFilename+'.app','Contents/Resources');
 function copied(root){
   runtime.verifyCopied(root);for(const resource of publicInputs)if(!read(path.join(root,resource.to),262144).equals(resource.bytes))throw Error('Copied public MAS resource differs');
-  developmentGuest?.verifyCopied(root);
+  developmentGuest?.verifyCopied(root);developmentDesktop?.verifyCopied(root);
   if(!read(path.join(root,'cli-proxy-api/LICENSE'),65536).equals(licenseBytes)||!['vendor','publisher-required'].includes(checkOAuthProxyExecutable(read(path.join(root,'cli-proxy-api/cli-proxy-api'),268435456),'darwin-arm64')))throw Error('Copied MAS OAuth library differs');
   for(const name of ['customer-tart-channel','customer-tart-lifetime','customer-mac-vnc-client','customer-restore-image','customer-vendor-bootstrap','host-update','app-update.yml'])if(fs.existsSync(path.join(root,name)))throw Error('Non-MAS runtime resource in Store package');
   verifyAsar(path.join(root,'app.asar'),controller,own('@electron/asar'));
@@ -116,7 +119,7 @@ module.exports={appId:bundle,productName:'Aglit',executableName:'Aglit',buildVer
   },
   beforePack:async context=>{assertInputs();if(context.packager.appInfo.version!==entry.version||context.packager.appInfo.productName!=='Aglit'||context.packager.appInfo.buildVersion!==buildNumber)throw Error('MAS app metadata differs');await icon.verifyResolved(context.packager);},
   afterPack:async context=>{
-    const root=resources(context);for(const resource of [...runtime.resources,...publicInputs,...oauthResources,...(developmentGuest?.resources??[])])fs.chmodSync(path.join(root,resource.to),resource.to==='store-vm-engine'||resource.to==='cli-proxy-api/cli-proxy-api'?0o755:0o644);
+    const root=resources(context);for(const resource of [...runtime.resources,...publicInputs,...oauthResources,...(developmentGuest?.resources??[]),...(developmentDesktop?.resources??[])])fs.chmodSync(path.join(root,resource.to),resource.to==='store-vm-engine'||resource.to==='cli-proxy-api/cli-proxy-api'?0o755:0o644);
     assertInputs();copied(root);
     const appPath=path.resolve(root,'../..');verifyVersions(appPath);assertMacAppHelperLookup(appPath,'mac-app-store');localizeMacAppDisplayName(appPath,'mac-app-store');
   },
@@ -135,4 +138,4 @@ module.exports={appId:bundle,productName:'Aglit',executableName:'Aglit',buildVer
     if(relative.startsWith('..')||path.isAbsolute(relative))throw Error('Owned MAS installer package required');
     verifyPackage(event.file,installer);
   },
-  extraResources:[...runtime.resources,...publicInputs.map(({from,to})=>({from,to})),...oauthResources,...(developmentGuest?.resources??[])]};
+  extraResources:[...runtime.resources,...publicInputs.map(({from,to})=>({from,to})),...oauthResources,...(developmentGuest?.resources??[]),...(developmentDesktop?.resources??[])]};

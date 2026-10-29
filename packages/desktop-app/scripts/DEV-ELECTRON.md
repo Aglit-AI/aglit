@@ -74,3 +74,36 @@ without polling (`useFsEvents: false` also avoids older macOS traversal issues).
 
 Desktop-only port cleanup preserves the independently managed Public API and HTTPS
 proxy ports. Their existing service lock owns reuse and recovery.
+
+## Physical compilation for a Host-created guest
+
+The existing watcher accepts an internal `guestAdapter` with `prepareBuild`,
+`stageGeneration`, `activateGeneration`, and `close` methods. The normal Host dev
+entry supplies this adapter after its original VM is enrolled. There is no
+second operator command, guest watcher, guest dependency installation or VM
+creation path here.
+
+`prepareBuild({changedFiles})` returns a private current `sourceManifest` path.
+The original source workspace can add or edit JavaScript, TypeScript and schema
+files; the source-handoff owner validates public source closure and pins native
+ABI/dependency inputs separately. The watcher never treats an initial exact
+source-file list as a permanent native baseline.
+
+One owned physical compiler process retains esbuild contexts for the Electron,
+MCP and publisher renderer bundles. Compiler output goes to a private mutable
+scratch tree that no runtime executes. Each completed build is cloned into a
+fresh immutable candidate; native helpers, runtime Node and dependency trees are
+excluded. The guest reuses its original installed signed resources.
+
+`stageGeneration({directory,sourceManifest,initial})` returns an admitted guest
+candidate. `activateGeneration(candidate,{initial})` must resolve only after the
+existing guest supervisor reports actual readiness and selection. Copying files
+or writing a descriptor is insufficient. Capacity refusal retains the same
+compiled candidate until old session owners drain. Compile/admission failures
+leave the serving generation selected. Shutdown closes the owned compiler and
+transport; uncertain compiler closure retains its scratch files.
+
+Release builds keep their existing cold compiler behavior. The incremental
+worker is development-only. Its compilation sequence and elapsed milliseconds
+are logged; actual API/tool behavior and Codex/stream continuity still require a
+live original-guest check before this path is accepted.

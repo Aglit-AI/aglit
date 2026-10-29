@@ -34,16 +34,32 @@ async function directory(value:string):Promise<void> {
   const stat=await fs.promises.lstat(value);
   if(!path.isAbsolute(value)||path.resolve(value)!==value||await fs.promises.realpath(value)!==value||!stat.isDirectory()||stat.isSymbolicLink()||stat.uid!==process.getuid?.()||(stat.mode&0o077))throw refused();
 }
-async function verifiedFile(file:string,size:number,digest:string):Promise<void> {
-  const before=await fs.promises.lstat(file);
-  const stamp=(v:fs.Stats)=>[v.dev,v.ino,v.uid,v.mode,v.nlink,v.size,v.mtimeMs,v.ctimeMs].join(':');
-  if(!before.isFile()||before.isSymbolicLink()||before.uid!==process.getuid?.()||before.nlink!==1||(before.mode&0o077)||before.size!==size||await fs.promises.realpath(file)!==file)throw refused();
-  const handle=await fs.promises.open(file,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW|fs.constants.O_NONBLOCK);
+interface HeldVerifiedFile {readonly file:string;readonly handle:FileHandle;readonly stamp:string}
+const verifiedStamp=(v:fs.BigIntStats)=>[v.dev,v.ino,v.uid,v.gid,v.mode,v.nlink,v.size,v.mtimeNs,v.ctimeNs].join(':');
+async function assertVerifiedFile(value:HeldVerifiedFile):Promise<void> {
+  if(verifiedStamp(await value.handle.stat({bigint:true}))!==value.stamp||verifiedStamp(await fs.promises.lstat(value.file,{bigint:true}))!==value.stamp||await fs.promises.realpath(value.file)!==value.file)throw refused();
+}
+async function verifiedFile(file:string,size:number,digest:string,retain=false):Promise<HeldVerifiedFile|undefined> {
+  const before=await fs.promises.lstat(file,{bigint:true}),stamp=verifiedStamp(before);
+  if(!before.isFile()||before.isSymbolicLink()||before.uid!==BigInt(process.getuid!())||before.nlink!==1n||(before.mode&0o077n)||before.size!==BigInt(size)||await fs.promises.realpath(file)!==file)throw refused();
+  const handle=await fs.promises.open(file,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW|fs.constants.O_NONBLOCK);let retained=false;
   try{
-    if(stamp(await handle.stat())!==stamp(before))throw refused();
+    if(verifiedStamp(await handle.stat({bigint:true}))!==stamp)throw refused();
     const hash=createHash('sha256');for await(const chunk of handle.createReadStream({autoClose:false}))hash.update(chunk);
-    if(hash.digest('hex')!==digest||stamp(await handle.stat())!==stamp(before)||stamp(await fs.promises.lstat(file))!==stamp(before))throw refused();
-  }finally{await handle.close()}
+    const value={file,handle,stamp};
+    if(hash.digest('hex')!==digest)throw refused();await assertVerifiedFile(value);
+    if(retain){retained=true;return value}
+  }finally{if(!retained)await handle.close()}
+}
+export interface CustomerMacStoreImageVerification {readonly bytes:number}
+interface ImageVerification {readonly directory:string;readonly imageDigest:string;readonly held:Map<string,HeldVerifiedFile>}
+const imageVerifications=new WeakMap<CustomerMacStoreImageVerification,ImageVerification>();
+async function closeVerification(value:ImageVerification):Promise<void> {
+  const closed=await Promise.allSettled([...value.held.values()].map(file=>file.handle.close()));value.held.clear();
+  if(closed.some(result=>result.status==='rejected'))throw refused();
+}
+export async function releaseCustomerMacStoreImageVerification(receipt:CustomerMacStoreImageVerification):Promise<void> {
+  const value=imageVerifications.get(receipt);if(!value)return;imageVerifications.delete(receipt);await closeVerification(value);
 }
 async function bytes(response:Response,maximum:number):Promise<Buffer> {
   if(!response.ok||!response.body)throw refused();
@@ -99,71 +115,124 @@ async function transferLayer(source:string,layer:Layer,get:()=>Promise<Response>
   }
   await assertLive();await directory(source);if(fileStamp(await fs.promises.lstat(partial))!==fileStamp(after!))throw refused();await fs.promises.link(partial,file);await fs.promises.unlink(partial);await fs.promises.unlink(partial+'.interrupted.json');
 }
-/** Credit only complete source-bound cached layers, never arbitrary file sizes
- * or an interrupted download. The native import still checks every full hash. */
-export async function verifiedCustomerMacStoreImageBytes(vmDirectory:string,imageDigest:string):Promise<number> {
+/** Hold source-bound cached files after one full hash pass. Capacity credit and
+ * acquisition share this private one-use receipt, with nanosecond custody checks;
+ * the native import still independently checks every full hash. The caller must
+ * release the receipt when capacity or acquisition fails before consumption. */
+export async function verifyCustomerMacStoreImageCache(vmDirectory:string,imageDigest:string):Promise<Readonly<CustomerMacStoreImageVerification>> {
   const image=customerMacVendorImageForDigest(imageDigest);
   const root=path.join(os.homedir(),'Library/Application Support/Aglit Customer Host/store-native-vms'),id=path.basename(vmDirectory);
   if(!isCustomerMacStoreRuntime()||! /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(id)||vmDirectory!==path.join(root,id))throw refused();
-  await directory(vmDirectory);const source=path.join(vmDirectory,'source');
-  try{await directory(source)}catch(error){if((error as NodeJS.ErrnoException).code==='ENOENT')return 0;throw error}
-  const file=path.join(source,'manifest.json');
-  try{await verifiedFile(file,image.manifestBytes,image.digest)}catch(error){if((error as NodeJS.ErrnoException).code==='ENOENT')return 0;throw error}
-  const handle=await fs.promises.open(file,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW|fs.constants.O_NONBLOCK);let manifest:Buffer;
-  try{const before=await handle.stat();if(before.size!==image.manifestBytes)throw refused();manifest=Buffer.alloc(before.size);const read=await handle.read(manifest,0,manifest.length,0);if(read.bytesRead!==manifest.length||fileStamp(await handle.stat())!==fileStamp(before)||fileStamp(await fs.promises.lstat(file))!==fileStamp(before))throw refused()}finally{await handle.close()}
-  let total=0;
-  for(const layer of macStoreVendorLayers(manifest!,imageDigest)){
-    try{await verifiedFile(path.join(source,layer.digest.slice(7)+'.blob'),layer.size,layer.digest.slice(7));total+=layer.size}catch(error){if((error as NodeJS.ErrnoException).code!=='ENOENT')throw error}
-  }
-  return total;
+  const value:ImageVerification={directory:vmDirectory,imageDigest,held:new Map()};
+  const finish=(bytes:number)=>{const receipt=Object.freeze({bytes});imageVerifications.set(receipt,value);return receipt};
+  try{
+    await directory(vmDirectory);const source=path.join(vmDirectory,'source');
+    try{await directory(source)}catch(error){if((error as NodeJS.ErrnoException).code==='ENOENT')return finish(0);throw error}
+    const file=path.join(source,'manifest.json');let held:HeldVerifiedFile|undefined;
+    try{held=await verifiedFile(file,image.manifestBytes,image.digest,true)}catch(error){if((error as NodeJS.ErrnoException).code==='ENOENT')return finish(0);throw error}
+    if(!held)throw refused();value.held.set(file,held);
+    const manifest=Buffer.alloc(image.manifestBytes),read=await held.handle.read(manifest,0,manifest.length,0);
+    if(read.bytesRead!==manifest.length)throw refused();await assertVerifiedFile(held);
+    let total=0;
+    for(const layer of macStoreVendorLayers(manifest,imageDigest)){
+      const file=path.join(source,layer.digest.slice(7)+'.blob');
+      try{const held=await verifiedFile(file,layer.size,layer.digest.slice(7),true);if(!held)throw refused();value.held.set(file,held);total+=layer.size}catch(error){if((error as NodeJS.ErrnoException).code!=='ENOENT')throw error}
+    }
+    return finish(total);
+  }catch(error){await closeVerification(value);throw error}
+}
+
+/** Retire only authenticated acquisition leaves after the caller proves the
+ * native child closed successfully and committed this exact VM configuration.
+ * Interrupted downloads, unknown leaves and every VM/identity/receipt stay put. */
+export async function retireCustomerMacStoreImageSource(options:Readonly<{
+  directory:string;imageDigest:string;assertCommitted:()=>Promise<void>;
+}>):Promise<Readonly<{removedBytes:number;removedFiles:number;retainedFiles:number}>> {
+  const image=customerMacVendorImageForDigest(options.imageDigest),root=path.join(os.homedir(),'Library/Application Support/Aglit Customer Host/store-native-vms');
+  const vmId=path.basename(options.directory);
+  if(!isCustomerMacStoreRuntime()||Object.keys(options).sort().join(',')!=='assertCommitted,directory,imageDigest'||! /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(vmId)||options.directory!==path.join(root,vmId))throw refused();
+  const source=path.join(options.directory,'source');await directory(options.directory);await directory(source);await options.assertCommitted();
+  const identity=(v:fs.BigIntStats)=>[v.dev,v.ino,v.uid,v.gid,v.mode].join(':');
+  const originalVm=identity(await fs.promises.lstat(options.directory,{bigint:true})),originalSource=identity(await fs.promises.lstat(source,{bigint:true}));
+  const live=async()=>{
+    await options.assertCommitted();await directory(options.directory);await directory(source);
+    if(identity(await fs.promises.lstat(options.directory,{bigint:true}))!==originalVm||identity(await fs.promises.lstat(source,{bigint:true}))!==originalSource)throw refused();
+  };
+  const manifest=await verifiedFile(path.join(source,'manifest.json'),image.manifestBytes,image.digest,true);if(!manifest)throw refused();
+  let removedBytes=0,removedFiles=0;
+  try{
+    const bytes=Buffer.alloc(image.manifestBytes),read=await manifest.handle.read(bytes,0,bytes.length,0);
+    if(read.bytesRead!==bytes.length)throw refused();await assertVerifiedFile(manifest);
+    const layers=macStoreVendorLayers(bytes,options.imageDigest);
+    for(const layer of layers){
+      await live();let file:HeldVerifiedFile|undefined;
+      try{file=await verifiedFile(path.join(source,layer.digest.slice(7)+'.blob'),layer.size,layer.digest.slice(7),true)}
+      catch(error){if((error as NodeJS.ErrnoException).code==='ENOENT')continue;throw error}
+      if(!file)throw refused();
+      try{
+        await live();await assertVerifiedFile(manifest);await assertVerifiedFile(file);
+        await fs.promises.unlink(file.file);removedBytes+=layer.size;removedFiles++;
+      }finally{await file.handle.close()}
+    }
+    await live();await assertVerifiedFile(manifest);
+    const remaining=await fs.promises.readdir(source);
+    return Object.freeze({removedBytes,removedFiles,retainedFiles:remaining.filter(leaf=>leaf!=='manifest.json').length});
+  }finally{await manifest.handle.close()}
 }
 
 /** The fixed public OCI reference is the existing product image authority. No
  * employee cache, external path, registry override or caller-selected URL enters
  * this sandbox acquisition path. The token exists only for anonymous public pull. */
 export async function acquireCustomerMacStoreImage(options:Readonly<{
-  directory:string;imageDigest:string;signal:AbortSignal;assertLive:()=>Promise<void>;
+  directory:string;imageDigest:string;verification:Readonly<CustomerMacStoreImageVerification>;signal:AbortSignal;assertLive:()=>Promise<void>;
   progress:(downloadedBytes:number,phase:'download'|'verify')=>void;importImage:()=>Promise<void>;
 }>):Promise<void> {
-  if(!options||!isCustomerMacStoreRuntime()||Object.keys(options).sort().join(',')!=='assertLive,directory,imageDigest,importImage,progress,signal')throw refused();
+  if(!options||!isCustomerMacStoreRuntime()||Object.keys(options).sort().join(',')!=='assertLive,directory,imageDigest,importImage,progress,signal,verification')throw refused();
   const image=customerMacVendorImageForDigest(options.imageDigest),repository=image.repository.slice('ghcr.io/'.length);
   const vmId=path.basename(options.directory),root=path.join(os.homedir(),'Library/Application Support/Aglit Customer Host/store-native-vms');
   if(!/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(vmId)||options.directory!==path.join(root,vmId))throw refused();
-  await directory(options.directory);await options.assertLive();
-  const source=path.join(options.directory,'source');
-  try{await fs.promises.mkdir(source,{mode:0o700})}catch(error){if((error as NodeJS.ErrnoException).code!=='EEXIST')throw error}
-  await directory(source);
-  const auth=await fetch(`${registry}/token?service=ghcr.io&scope=repository:${repository}:pull`,{redirect:'error',credentials:'omit',signal:options.signal,headers:{'Accept-Encoding':'identity'}});
-  const authBytes=await bytes(auth,32768);
-  let token:string;
-  try{const value=parseFactoryJson(authBytes.toString('utf8')) as Record<string,unknown>;if(!value||Object.keys(value).some(k=>!['token','expires_in','issued_at'].includes(k))||typeof value.token!=='string'||!/^[-A-Za-z0-9._~+/=]{1,16384}$/.test(value.token))throw refused();token=value.token}finally{authBytes.fill(0)}
-  const get=async(relative:string):Promise<Response>=>{
-    let url=new URL(`${registry}/v2/${repository}/${relative}`);
-    for(let redirects=0;redirects<=4;redirects++){
-      await options.assertLive();
-      if(url.protocol!=='https:'||url.username||url.password||url.hash||url.href.length>16384||!['ghcr.io','pkg-containers.githubusercontent.com'].includes(url.hostname))throw refused();
-      const response=await fetch(url,{redirect:'manual',credentials:'omit',signal:options.signal,headers:{'Accept-Encoding':'identity',...(url.hostname==='ghcr.io'?{Authorization:`Bearer ${token}`,Accept:'application/vnd.oci.image.manifest.v1+json'}:{})}});
-      if([301,302,303,307,308].includes(response.status)){
-        const location=response.headers.get('location');await response.body?.cancel();if(!location||redirects===4)throw refused();url=new URL(location,url);continue;
-      }
-      if(!response.ok||!response.body||!['','identity'].includes(response.headers.get('content-encoding')??'')){await response.body?.cancel();throw refused()}
-      return response;
-    }
-    throw refused();
-  };
+  const verified=imageVerifications.get(options.verification);
+  if(!verified||verified.directory!==options.directory||verified.imageDigest!==options.imageDigest)throw refused();
+  imageVerifications.delete(options.verification);
   try{
-    const manifest=await bytes(await get(`manifests/sha256:${image.digest}`),image.manifestBytes);
-    const layers=macStoreVendorLayers(manifest,options.imageDigest);
-    const manifestPath=path.join(source,'manifest.json');
-    try{await fs.promises.writeFile(manifestPath,manifest,{flag:'wx',mode:0o600})}catch(error){if((error as NodeJS.ErrnoException).code!=='EEXIST')throw error;await verifiedFile(manifestPath,manifest.length,image.digest)}
-    let total=0;
-    for(const layer of layers){
-      await directory(source);await options.assertLive();const digest=layer.digest.slice(7),file=path.join(source,digest+'.blob');
-      try{
-        await verifiedFile(file,layer.size,digest);total+=layer.size;options.progress(total,'verify');continue;
-      }catch(error){if((error as NodeJS.ErrnoException).code!=='ENOENT')throw error}
-      await transferLayer(source,layer,()=>get(`blobs/${layer.digest}`),options.signal,options.assertLive,count=>options.progress(total+count,'download'));total+=layer.size;
-    }
-    if(total!==image.compressedBytes)throw refused();await options.assertLive();await options.importImage();
-  }finally{token=''}
+    await directory(options.directory);await options.assertLive();
+    const source=path.join(options.directory,'source');
+    try{await fs.promises.mkdir(source,{mode:0o700})}catch(error){if((error as NodeJS.ErrnoException).code!=='EEXIST')throw error}
+    await directory(source);
+    const auth=await fetch(`${registry}/token?service=ghcr.io&scope=repository:${repository}:pull`,{redirect:'error',credentials:'omit',signal:options.signal,headers:{'Accept-Encoding':'identity'}});
+    const authBytes=await bytes(auth,32768);
+    let token:string;
+    try{const value=parseFactoryJson(authBytes.toString('utf8')) as Record<string,unknown>;if(!value||Object.keys(value).some(k=>!['token','expires_in','issued_at'].includes(k))||typeof value.token!=='string'||!/^[-A-Za-z0-9._~+/=]{1,16384}$/.test(value.token))throw refused();token=value.token}finally{authBytes.fill(0)}
+    const get=async(relative:string):Promise<Response>=>{
+      let url=new URL(`${registry}/v2/${repository}/${relative}`);
+      for(let redirects=0;redirects<=4;redirects++){
+        await options.assertLive();
+        if(url.protocol!=='https:'||url.username||url.password||url.hash||url.href.length>16384||!['ghcr.io','pkg-containers.githubusercontent.com'].includes(url.hostname))throw refused();
+        const response=await fetch(url,{redirect:'manual',credentials:'omit',signal:options.signal,headers:{'Accept-Encoding':'identity',...(url.hostname==='ghcr.io'?{Authorization:`Bearer ${token}`,Accept:'application/vnd.oci.image.manifest.v1+json'}:{})}});
+        if([301,302,303,307,308].includes(response.status)){
+          const location=response.headers.get('location');await response.body?.cancel();if(!location||redirects===4)throw refused();url=new URL(location,url);continue;
+        }
+        if(!response.ok||!response.body||!['','identity'].includes(response.headers.get('content-encoding')??'')){await response.body?.cancel();throw refused()}
+        return response;
+      }
+      throw refused();
+    };
+    try{
+      const manifest=await bytes(await get(`manifests/sha256:${image.digest}`),image.manifestBytes);
+      const layers=macStoreVendorLayers(manifest,options.imageDigest);
+      const manifestPath=path.join(source,'manifest.json');
+      try{await fs.promises.writeFile(manifestPath,manifest,{flag:'wx',mode:0o600})}catch(error){if((error as NodeJS.ErrnoException).code!=='EEXIST')throw error;await verifiedFile(manifestPath,manifest.length,image.digest)}
+      let total=0;
+      for(const layer of layers){
+        await directory(source);await options.assertLive();const digest=layer.digest.slice(7),file=path.join(source,digest+'.blob');
+        try{
+          const cached=verified.held.get(file);
+          if(cached)await assertVerifiedFile(cached);else await verifiedFile(file,layer.size,digest);
+          total+=layer.size;options.progress(total,'verify');continue;
+        }catch(error){if((error as NodeJS.ErrnoException).code!=='ENOENT')throw error}
+        await transferLayer(source,layer,()=>get(`blobs/${layer.digest}`),options.signal,options.assertLive,count=>options.progress(total+count,'download'));total+=layer.size;
+      }
+      if(total!==image.compressedBytes)throw refused();await options.assertLive();await options.importImage();
+    }finally{token=''}
+  }finally{await closeVerification(verified)}
 }

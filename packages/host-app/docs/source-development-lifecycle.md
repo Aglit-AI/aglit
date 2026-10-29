@@ -1,0 +1,127 @@
+# Host source development lifecycle
+
+Use the [shared entry](../../../docs/agent-guidance/native-development.md),
+[Mac preparation](../../../docs/agent-guidance/native-mac-development.md) or
+[Windows preparation](../../../docs/agent-guidance/native-windows-development.md).
+Run the actual native Development Host on the original physical machine. Host
+creates and enrolls a VM through normal setup, then retains that VM and its
+private profile across source edits and reconnects. A second developer machine
+uses its own admitted Host, profile and VM; it does not copy another employee's
+enrollment, VM or credentials.
+
+## Who owns an edit
+
+| Change | Owner and normal action |
+| --- | --- |
+| Host setup renderer | Host source compiler reloads its existing renderer. |
+| Host controller/preload | Source owner requests normal Host shutdown, joins it, then reopens the same signed app/profile. |
+| Desktop renderer | Existing guest renderer HMR through the owned loopback transport. |
+| Desktop API/tool JavaScript or schemas | Physical persistent compiler stages an immutable generation; original guest supervisor admits, activates and acknowledges readiness, then drains the previous generation. |
+| Native helper, sealed loader or signed bundle metadata | Existing signed-resource workflow, followed by guarded inactive-shell migration and actual launch verification. |
+| Guest tools and OS permission migrations | Desktop's admitted migration/helper update; preserve original grants, accounts and work. |
+
+The guest Dev shell reuses the admitted original Desktop's native dependencies,
+Node/runtime resources and account/profile. On Mac, immutable JavaScript uses
+the Host's existing read-only bootstrap share. No per-edit native signing,
+whole-app installation, dependency copy or VM recreation belongs in this loop.
+A source snapshot or build receipt alone does not prove that the guest selected
+that generation. Check its actual readiness acknowledgement and changed action.
+
+## Stop, reconnect and migrate
+
+A source session owns its transport and source-runtime handles. Close and join
+those handles before releasing the original VM. For Desktop shutdown, stop
+admitting new work, retain the existing provider/session idle guards, request
+normal Electron shutdown and join the selected main process and its owned
+children. Only then unregister its exact launchd job or replace the inactive
+signed shell. Do not treat a supervisor PID exiting as proof that its selected
+generation or native workers have closed.
+
+Development supervisor cleanup attempts generation shutdown even when native
+worker cleanup reports an error. An uncertain worker or surviving generation
+prevents successful controller exit. The Host preserves the active/retired
+bundle and original profile rather than publishing over a live executable.
+No force-kill is part of this recovery contract.
+
+A registered launchd job can be inactive (`spawn scheduled`, `waiting`,
+`not running` or `exited`) without a PID. That differs from an absent job. Mac
+source reconciliation admits the exact private production plist and original
+executable, proves that executable is absent, and normally unloads that dormant
+production registration before stopping Dev. This prevents its KeepAlive policy
+from racing source activation. Concurrent live production and Dev owners remain
+a refusal; unknown labels, processes or launcher contents are preserved.
+
+Reconnect resumes the same enrolled VM and source owner. Completed reconnect
+does not rerun native guest tool bootstrap or recopy accounts. Initial native
+setup can reboot the guest; its post-bootstrap continuation rejoins genuine
+source readiness instead of registering the packaged production job beside Dev.
+Public setup retains the normal packaged-app resume path.
+
+Signed shell migration requires an admitted old shell, verified incoming
+signature/entry/native compatibility, idle original guest and confirmed process
+closure. The known missing automation-purpose metadata can be migrated only
+with the same sealed entry. Unknown metadata is not a migration candidate.
+Preserve the original bundle and exact canonical launcher until the replacement
+actually reaches readiness. Failure restores only that known inactive owner;
+uncertain rollback preserves artifacts and reports the blocker.
+
+## Diagnosis and legacy orphan recovery
+
+Record the physical machine, source revision, signed app/build, original Host
+profile, VM/enrollment identity, source session/generation and failing phase.
+Use bounded private Host/source-runtime logs and exact launchd/PID observations.
+Read guest Data APFS free space separately from physical free space or image
+size. Never purge a VM, delete a RAM save or remove an unknown runtime to clear a
+source startup error.
+
+An older supervisor may already have exited while leaving Electron under PPID1.
+The new supervisor fix cannot retroactively acquire that process. Recovery is an
+explicit original-host operation: prove the exact guest UID, native executable,
+argv, private source admission and selected generation in original runtime
+storage; establish no active provider/session work; then request that exact
+main process's supported normal SIGTERM/app.quit path and observe full owned
+container closure. Preserve and report uncertainty. A matching process name,
+PPID1, open port or health response alone grants no recovery authority.
+
+## Acceptance record
+
+Keep evidence per original target and source revision. The following is the
+October 28 investigation checkpoint, not a release qualification:
+
+| Stage | Observed checkpoint | Remaining acceptance |
+| --- | --- | --- |
+| Local services and signed Host source entry | Mike local Public API/Vite/Console and signed Host113 source entry exercised. | Authenticated complete customer journey on the final revision. |
+| Original VM and guest source | Host created/enrolled the original VM; signed source supervisor and selected Electron generation launched. | Complete setup, retained identity and reconnect after the lifecycle fixes. |
+| Legacy orphan recovery | Exact original idle generation received normal SIGTERM and closed. | Exercise the fixed supervisor's own shutdown, child join, migration and rollback. |
+| Fast iteration | Source compilation and controller/renderer reload paths exercised during diagnosis. | Measure renderer and API edit-to-result latency; prove active work survives or drains. |
+| Native automation | Missing Dev automation-purpose/permission scope diagnosed and source fixes prepared. | Actual supported prompt handling followed by successful browser/computer actions. |
+| Audio output and microphone proxy | Not qualified by this checkpoint. | Timed guest tone received by viewer, silence recovery, and mute/unmute changing guest recording through the installed input/output pair. |
+| Other original devices and packages | Source implementation/compilation is partial evidence only. | Agle and Windows actual same-owner guest journeys; separate actual submitted TestFlight/customer package journey. |
+
+Do not promote a passed compilation, signature, service health or device list
+into inference, native tool, audio or package acceptance. Carry each unresolved
+stage forward until its changed action has been observed on the actual app.
+
+### Later October 28 checkpoint
+
+Mike's original VM retained its enrollment and account while an ordinary guest
+OS reboot restored visibility of all 533 files in the same shared source
+generation (each size and SHA-256 verified). The selected Desktop runtime then
+reported ready; guest requests to the forwarded Public API health endpoint and
+Vite client both returned 200. These are transport and source-readability checks,
+not proof of a changed renderer, inference, computer tools or two-way audio.
+
+A Host controller restart that saves and restores guest RAM can still leave the
+VirtIOFS source mount listing files that fail to open. Publishing the final
+manifest last did not eliminate this observed failure. The normal guest reboot
+is a diagnostic recovery on the same VM, not an implemented automatic lifecycle
+fix. Keep this defect separate from ordinary renderer HMR and do not recreate a
+VM or remove its RAM save as a workaround.
+
+Desktop's admitted permission resolver handles narrowly recognized focused
+screen/audio, local-network and System Events/Chrome automation dialogs. It
+rechecks the original signed guest scope, exact dialog and closure. It does not
+accept arbitrary permission or administrator dialogs. Microphone/camera,
+notification, Accessibility settings, unknown or localized prompts still need a
+supported handling path and action-level verification. Existing privileged
+permission migrations and stored grants alone do not prove dialog handling.

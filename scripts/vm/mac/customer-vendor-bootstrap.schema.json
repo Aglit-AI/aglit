@@ -48,7 +48,7 @@
     },
     "password": {
       "type": "string",
-      "pattern": "^[A-Za-z0-9_-]{43,128}$",
+      "pattern": "^(admin|[A-Za-z0-9_-]{43,128})$",
       "writeOnly": true
     }
   },

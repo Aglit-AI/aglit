@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 
 const esbuild = require('esbuild');
+const developmentBundler = require('./development-esbuild-context.cjs');
 const path = require('path');
 const fs = require('fs');
 const { resolveElectronDistDir } = require('./utils/electron-dist-paths');
@@ -53,7 +54,7 @@ async function copySchemaDirectoryAtomically(srcDir, destDir) {
 
 async function build() {
   try {
-    const result = await esbuild.build({
+    const result = await developmentBundler.build(esbuild,'mcp-stdio',{
       loader: { '.py': 'text', '.sh': 'text', '.ps1': 'text' },
       entryPoints: [srcFile],
       metafile: true,
@@ -130,8 +131,10 @@ require('./mcp-stdio-server.bundle.js');
   } catch (error) {
     console.error('[build-mcp-stdio-server] esbuild failed');
     console.error(error);
+    if(process.env.AGLIT_DESKTOP_BUILD_WORKER==='1')throw error;
     process.exit(1);
   }
 }
 
-build();
+if(require.main===module)build();
+module.exports={build};

@@ -6,6 +6,65 @@ import type { CustomerGuestModelWorker, CustomerGuestRuntimeWorkerLease, Custome
 
 type Handle = { worker: CustomerGuestModelWorker; lease: CustomerGuestRuntimeWorkerLease; active: number; jobs: number; retired: boolean; closing?: Promise<void> };
 type Affinity = { jobId: string; generationId: string; handle: Handle };
+/** Private closed diagnostics: never log exception messages, requests or accounts. */
+function workerCleanupFailure(phase: 'worker-close' | 'lease-release' | 'startup-worker-close' | 'failed-start-worker-close', error: unknown): void {
+  try {
+    const value = error && typeof error === 'object' ? Object.getOwnPropertyDescriptor(error, 'code')?.value : undefined;
+    const nativeCode = ['EBADF', 'EINVAL', 'ESRCH', 'EPERM', 'EACCES', 'ENOENT', 'EIO', 'EBUSY', 'ETIMEDOUT', 'ERR_SERVER_NOT_RUNNING'].includes(value) ? value : null;
+    const category = error instanceof TypeError ? 'type' : error instanceof SyntaxError ? 'syntax' :
+      error instanceof RangeError ? 'range' : error instanceof Error ? 'error' : 'unknown';
+    console.warn('[CustomerGuestModelService]', { kind: 'aglit-guest-worker-cleanup-failure-v1', phase, category, nativeCode });
+  } catch { /* Diagnostics cannot change retirement or release uncertain custody. */ }
+}
+
+type WorkerStartupPhase = 'pending' | 'admit' | 'selected' | 'lease' | 'lease-binding' | 'factory' | 'revalidate' | 'binding' | 'deadline';
+function workerStartupFailure(phase: WorkerStartupPhase, error: unknown): void {
+  try {
+    // Exact code-owned messages select closed reasons; never log exception text.
+    const reasons = {
+      'Candidate worker startup is still settling': 'prior-start-unsettled',
+      'Candidate worker startup expired': 'startup-expired',
+      'Original guest broker revoked': 'broker-revoked',
+      'Native selected runtime snapshot required': 'selected-snapshot-invalid',
+      'Customer runtime owner unavailable': 'runtime-owner-unavailable',
+      'Customer runtime not selected or ready': 'runtime-not-ready',
+      'Actual selected held worker required': 'lease-selection-mismatch',
+      'Customer worker lease unavailable': 'lease-unavailable',
+      'Fixed verified worker ABI required': 'worker-abi-missing',
+      'Worker generation changed during startup': 'generation-changed',
+      'Actual selected native worker binding required': 'worker-binding-mismatch',
+      'Actual native guest resources required': 'native-resources-unavailable',
+      'Reviewed native guest Codex unavailable': 'native-codex-unavailable',
+      'Native Mac VM required': 'native-mac-required',
+      'Fixed native guest profile required': 'guest-profile-mismatch',
+      'Original native guest enrollment changed': 'guest-owner-changed',
+      'Native guest models unavailable': 'model-worker-unavailable',
+      'Customer inference unavailable': 'inference-unavailable',
+      'Original guest ChatGPT session unavailable': 'codex-session-unavailable',
+      'Original copied guest account required': 'copied-account-unavailable',
+      'Copied guest account changed': 'copied-account-changed',
+      'Selected guest account changed': 'selected-account-changed',
+      'Canonical capture Node required': 'capture-node-unavailable',
+      'Original capture migration receipt required': 'capture-receipt-invalid',
+      'Original development permission receipt required': 'development-permission-receipt-invalid',
+      'Protected capture helper directory required': 'capture-helper-unavailable',
+      'Capture migration custody changed': 'capture-custody-changed',
+      'Admitted capture migration source required': 'capture-source-unavailable',
+      'Native capture migration completion unavailable': 'capture-migration-incomplete',
+      'Native capture permission helper failed': 'capture-helper-failed',
+      'Native capture scope unavailable': 'capture-scope-unavailable',
+      'Original development permission scope required': 'development-permission-scope-unavailable',
+      'Original development permission image changed': 'development-permission-image-changed',
+    } as const;
+    const message = error && typeof error === 'object' ? Object.getOwnPropertyDescriptor(error, 'message')?.value : undefined;
+    const reason = typeof message === 'string' && Object.hasOwn(reasons, message) ? reasons[message as keyof typeof reasons] : 'unclassified';
+    const code = error && typeof error === 'object' ? Object.getOwnPropertyDescriptor(error, 'code')?.value : undefined;
+    const nativeCode = ['ENOSPC', 'EDQUOT', 'EACCES', 'EPERM', 'ENOENT', 'EIO', 'EROFS', 'EBADF', 'EAGAIN', 'EWOULDBLOCK', 'ETIMEDOUT', 'ECONNREFUSED', 'MODULE_NOT_FOUND', 'ERR_MODULE_NOT_FOUND', 'ERR_DLOPEN_FAILED', 'CUSTOMER_CODEX_LEGACY_SESSION_PRESERVED', 'CUSTOMER_GROK_LEGACY_SESSION_PRESERVED'].includes(code) ? code : null;
+    const category = error instanceof TypeError ? 'type' : error instanceof SyntaxError ? 'syntax' :
+      error instanceof RangeError ? 'range' : error instanceof Error ? 'error' : 'unknown';
+    console.warn('[CustomerGuestModelService]', { kind: 'aglit-guest-worker-startup-failure-v1', phase, reason, category, nativeCode });
+  } catch { /* Diagnostics cannot change admission or original custody. */ }
+}
 /** Installed native singleton composition only. Provider code is obtained solely
  * from a code-owned admitted runtime lease; it is never inlined into this broker. */
 export async function startCustomerGuestService(signal: AbortSignal, capabilities: CustomerGuestServiceCapabilities): Promise<CustomerGuestService> {
@@ -35,31 +94,37 @@ export async function startCustomerGuestService(signal: AbortSignal, capabilitie
   };
   const retire = (handle: Handle) => {
     handle.retired = true; if (handle.active || handle.jobs || handle.closing) return;
-    const promise = handle.closing = (async () => { await handle.worker.close(); handle.lease.release(); handles.delete(handle); })();
+    const promise = handle.closing = (async () => {
+      let phase: 'worker-close' | 'lease-release' = 'worker-close';
+      try { await handle.worker.close(); phase = 'lease-release'; handle.lease.release(); handles.delete(handle); }
+      catch (error) { workerCleanupFailure(phase, error); throw error; }
+    })();
     retirements.add(promise); void promise.catch(error => retirementFailures.push(error)).finally(() => retirements.delete(promise));
   };
   const refresh = async (): Promise<Handle | null> => {
     if (acquiring) return acquiring;
     // An uncertain candidate keeps its own custody. It never revokes the
     // broker or any old job, and cannot admit a second overlapping startup.
-    if (pendingStarts.size || failedStarts.size) throw new Error('Candidate worker startup is still settling');
+    if (pendingStarts.size || failedStarts.size) { const error = new Error('Candidate worker startup is still settling'); workerStartupFailure('pending', error); throw error; }
     const startup = new AbortController(), startupSignal = AbortSignal.any([lifetime.signal, signal, startup.signal]);
     const assertStarting = () => { if (startupSignal.aborted) throw new Error('Candidate worker startup expired'); };
     let startDeadline: ReturnType<typeof setTimeout>;
     const deadline = new Promise<never>((_resolve, reject) => {
-      startDeadline = setTimeout(() => { startup.abort(); reject(new Error('Candidate worker startup expired')); }, 45000);
+      startDeadline = setTimeout(() => { const error = new Error('Candidate worker startup expired'); workerStartupFailure('deadline', error); startup.abort(); reject(error); }, 45000);
       startDeadline.unref();
     });
     const operation = (async (): Promise<Handle | null> => {
-      await assertOwner(); assertStarting(); const snapshot = selectedRuntime();
+      let phase: WorkerStartupPhase = 'admit';
+      let lease: CustomerGuestRuntimeWorkerLease | undefined, worker: CustomerGuestModelWorker | null = null;
+      try {
+        await assertOwner(); assertStarting(); phase = 'selected'; const snapshot = selectedRuntime();
       if (current && (!snapshot || current.lease.generationId !== snapshot.generationId || current.lease.source !== snapshot.source)) { retire(current); current = undefined; }
       if (!snapshot) return null;
       if (current) { current.lease.assertCurrent(); const selected = custody.selection();
         if (Object.entries(current.worker.binding).some(([k, value]) => selected[k] !== value)) { retire(current); current = undefined; return null; }
         return current; }
-      let lease: CustomerGuestRuntimeWorkerLease | undefined, worker: CustomerGuestModelWorker | null = null;
-      try {
-        lease = await capabilities.acquireRuntimeWorker(); await assertOwner(); assertStarting();
+        phase = 'lease'; lease = await capabilities.acquireRuntimeWorker(); await assertOwner(); assertStarting();
+        phase = 'lease-binding';
         const live = selectedRuntime();
         if (!live || lease.generationId !== live.generationId || lease.source !== live.source || lease.generationId !== snapshot.generationId || lease.source !== snapshot.source ||
             typeof lease.assertCurrent !== 'function' || typeof lease.release !== 'function' ||
@@ -67,19 +132,29 @@ export async function startCustomerGuestService(signal: AbortSignal, capabilitie
         lease.assertCurrent();
         const factory = lease.workerExports[custody.owner.kind === 'customer-local-guest-owner-v1' ? 'createCustomerMacGuestModelWorker' : 'createCustomerWindowsGuestModelWorker'];
         if (typeof factory !== 'function') throw new Error('Fixed verified worker ABI required');
+        phase = 'factory';
         worker = await (factory as CustomerGuestModelWorkerFactory)({ signal: startupSignal,
           admitBrokerRequest: async request => { await admit(request); const permit = permits.get(request); if (!permit || permit.worker !== worker || permit.lease !== lease) throw new Error('Original admitted request handle required'); } });
-        await assertOwner(); assertStarting(); lease.assertCurrent(); const after = selectedRuntime();
+        phase = 'revalidate'; await assertOwner(); assertStarting(); lease.assertCurrent(); const after = selectedRuntime();
         if (!after || after.generationId !== lease.generationId || after.source !== lease.source) throw new Error('Worker generation changed during startup');
         if (!worker) { lease.release(); lease = undefined; return null; }
-        const selected = custody.selection(), binding = worker.binding;
+        phase = 'binding'; const selected = custody.selection(), binding = worker.binding;
         if (worker.kind !== (custody.owner.kind === 'customer-local-guest-owner-v1' ? 'customer-mac-guest-model-worker-v1' : 'customer-windows-guest-model-worker-v1') ||
             typeof worker.handle !== 'function' || typeof worker.close !== 'function' || worker.maxRequestBytes !== 1048576 || worker.requestBodyDeadlineMs !== 15000 ||
             !binding || Object.keys(binding).sort().join(',') !== 'accountId,enrollmentRevision,installationId,model,provider,vmId' ||
             ['installationId', 'vmId', 'enrollmentRevision', 'provider', 'accountId', 'model'].some(k => binding[k as keyof typeof binding] !== selected[k])) throw new Error('Actual selected native worker binding required');
         const handle = { worker, lease, active: 0, jobs: 0, retired: false }; handles.add(handle); current = handle; return handle;
-      } catch { if (lease) { try { if (worker) { if (typeof worker.close !== 'function') throw new Error('Unknown worker cleanup preserved'); await worker.close(); } lease.release(); }
-        catch { failedStarts.add({ lease, worker }); } } throw new Error('Verified guest worker unavailable'); }
+      } catch (error) {
+        workerStartupFailure(phase, error);
+        if (lease) {
+          let phase: 'startup-worker-close' | 'lease-release' = 'startup-worker-close';
+          try {
+            if (worker) { if (typeof worker.close !== 'function') throw new Error('Unknown worker cleanup preserved'); await worker.close(); }
+            phase = 'lease-release'; lease.release();
+          } catch (error) { workerCleanupFailure(phase, error); failedStarts.add({ lease, worker }); }
+        }
+        throw new Error('Verified guest worker unavailable');
+      }
     })();
     pendingStarts.add(operation);
     void operation.finally(() => pendingStarts.delete(operation)).catch(() => undefined);
@@ -229,7 +304,14 @@ export async function startCustomerGuestService(signal: AbortSignal, capabilitie
     for (const handle of handles) retire(handle);
     await new Promise<void>((resolve, reject) => { let deadline: ReturnType<typeof setTimeout>; const check = setInterval(() => { if ([...handles].every(handle => handle.active === 0)) { clearInterval(check); clearTimeout(deadline); resolve(); } }, 25); deadline = setTimeout(() => { clearInterval(check); reject(new Error('Original worker response did not settle')); }, 30000); });
     await bounded(Promise.all([...retirements]), 30000);
-    for (const start of failedStarts) { if (!start.worker || typeof start.worker.close !== 'function') throw new Error('Original failed worker preserved'); await bounded(start.worker.close(), 30000); start.lease.release(); failedStarts.delete(start); }
+    for (const start of failedStarts) {
+      if (!start.worker || typeof start.worker.close !== 'function') throw new Error('Original failed worker preserved');
+      try { await bounded(start.worker.close(), 30000); }
+      catch (error) { workerCleanupFailure('failed-start-worker-close', error); throw error; }
+      try { start.lease.release(); }
+      catch (error) { workerCleanupFailure('lease-release', error); throw error; }
+      failedStarts.delete(start);
+    }
     if (handles.size || retirementFailures.length) throw new Error('Original guest worker cleanup failed'); custody.retireConnection(); authorization.fill(0);
   })();
   signal.addEventListener('abort', abort, { once: true }); if (signal.aborted) abort();

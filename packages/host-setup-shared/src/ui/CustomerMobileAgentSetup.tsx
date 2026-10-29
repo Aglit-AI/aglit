@@ -106,7 +106,7 @@ export function CustomerMobileAgentSetup({ adapter, onComplete, onCancel }: {
           })}>Continue</button>
         </fieldset>
       </section>}
-      {error && <div role="alert" className="text-sm text-red-700"><p>{error.message}</p><p className="mt-2 select-text text-xs font-normal text-neutral-500">Error code: <code>{error.code}</code></p></div>}
+      {error && <div role="alert" className="text-sm text-red-700"><p>{error.message}</p></div>}
       {!state && !busyNow && <button type="button" className={customerSetupPrimaryButton} onClick={() => setReload(value => value + 1)}>Try again</button>}
       {pending && <p role="status" className="text-sm text-neutral-500">{pending}</p>}
     </div>

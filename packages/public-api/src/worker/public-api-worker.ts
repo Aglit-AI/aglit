@@ -35,6 +35,7 @@ import {
 import { Hono, type Context } from 'hono';
 import { invitationPublicSurfaces } from './invitation-public-surfaces';
 import userManagementApp, {
+  userManagementApiOnlyApp,
   USER_WORKER_PUBLIC_ROUTES,
   createAuthenticatedPublicApiWorkerDependencies,
   createPushNotificationManagementWorkerDependencies,
@@ -168,7 +169,7 @@ const musicApp = createMusicWorker();
 const openedChatApp = createOpenedChatWorker(requireAuth);
 const chatStarApp = createChatStarWorker({ requireAuth, authorizeScope: authorizeChatStarScope });
 const userManagementRootRoutes = userManagementApp.routes;
-const userManagementApiRoutes = userManagementApp.routes;
+const userManagementApiRoutes = [...userManagementApp.routes, ...userManagementApiOnlyApp.routes];
 
 const SECURITY_HEADERS: Record<string, string> = {
   'Strict-Transport-Security': 'max-age=31536000; includeSubDomains; preload',
@@ -816,6 +817,7 @@ app.route('/', createPublicCustomerDownloadWorker());
 app.route('/', userManagementApp);
 app.route('/', pushNotificationManagementApp);
 app.route('/api/users', userManagementApp);
+app.route('/api/users', userManagementApiOnlyApp);
 app.route('/api/users', pushNotificationManagementApp);
 app.route('/api/users', chatStarApp);
 app.route('/api/users', openedChatApp);

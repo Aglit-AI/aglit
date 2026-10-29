@@ -13,6 +13,7 @@ import { ipcMain, type BrowserWindow, type IpcMainInvokeEvent } from 'electron';
 import { customerHostOperation } from '../src/managed-viewer-route-policy';
 import { CUSTOMER_HOST_CONSOLE_ORIGIN } from '../../host-setup-shared/src/contracts/customer-host-console';
 import { installedCustomerDevelopmentGuestBaseline } from './customer-development-guest-baseline';
+import {getMacDevelopmentSourceCapability} from './customer-mac-development-capability';
 import type { CustomerHostRequest, CustomerHostStreamEvent } from '../../host-setup-shared/src/contracts/customer-host-sdk';
 
 import type {CustomerHostProductConnection} from './customer-host-product-connection';
@@ -34,33 +35,61 @@ function parse(input:unknown):CustomerHostRequest {
 }
 export function mountCustomerHostSdk(deps:{profile:string;window:()=>BrowserWindow;assertOwner:()=>Promise<void>;connection:()=>Promise<CustomerHostProductConnection|null>;state:()=>CustomerHostConnectionState['state'];currentConnection:()=>CustomerHostProductConnection|null;active?:()=>boolean;recover?:()=>Promise<void>;connect?:()=>Promise<void>;identity?:(connection:object)=>Promise<CustomerHostBridgeIdentity>;audit?:ReturnType<typeof createCustomerHostBridgeAudit>;observeResponse?:(method:string,route:string,status:number,bytes:Buffer)=>void}) {
   let closed=false,updateReserved=false;
+  const signedMacSource=getMacDevelopmentSourceCapability();
   const chatObservations=createCustomerHostChatReadObserver(deps.profile);
   const checkpoint=(stage:'observer-start'|'capability-query'|'scope-query',facts:{supportReply?:boolean;scopePresent?:boolean}={})=>{try{const observation=chatObservations.begin();observation.mark(stage,'none',facts);observation.finish();}catch{/* Passive health/checkpoint failure cannot change an IPC reply. */}};
   checkpoint('observer-start');
   type FrameEvent={sender:Electron.WebContents;senderFrame:Electron.WebFrameMain|null};
   type FrameBinding={origin:string;connection?:CustomerHostProductConnection;url?:string;token?:string};
   const frameBindings=new WeakMap<object,FrameBinding>();
+  type FrameDenial='closed'|'update-reserved'|'inactive'|'window-gone'|'sender-gone'|'wrong-window'|'missing-frame'|'not-main-frame'|'document-origin-changed'|'guest-absent'|'guest-not-ready'|'guest-not-live'|'development-baseline-missing'|'relay-endpoint-invalid'|'relay-origin-mismatch'|'relay-token-invalid'|'binding-changed'|'inspection-failed';
+  const frameDenials=new Map<FrameDenial,number>();
+  const denyFrame=(reason:FrameDenial):false=>{
+    try{
+      if(getMacDevelopmentSourceCapability()){
+        const now=Date.now(),previous=frameDenials.get(reason);
+        if(previous===undefined||now-previous>=30000){frameDenials.set(reason,now);console.error(JSON.stringify({kind:'aglit-source-host-frame-denied-v1',reason}));}
+      }
+    }catch{/* Diagnostics cannot admit a frame or change its denial. */}
+    return false;
+  };
   const ownsFrame=(event:FrameEvent,standbyRead=false)=>{
     const window=deps.window();
-    if(closed||updateReserved||deps.active?.()===false&&!standbyRead||window.isDestroyed()||event.sender.isDestroyed()||event.sender!==window.webContents||!event.senderFrame||event.senderFrame!==event.sender.mainFrame)return false;
+    if(closed)return denyFrame('closed');
+    if(updateReserved)return denyFrame('update-reserved');
+    if(deps.active?.()===false&&!standbyRead)return denyFrame('inactive');
+    if(window.isDestroyed())return denyFrame('window-gone');
+    if(event.sender.isDestroyed())return denyFrame('sender-gone');
+    if(event.sender!==window.webContents)return denyFrame('wrong-window');
+    if(!event.senderFrame)return denyFrame('missing-frame');
+    if(event.senderFrame!==event.sender.mainFrame)return denyFrame('not-main-frame');
     try{
       const origin=new URL(event.senderFrame.url).origin;
-      if(new URL(event.sender.getURL()).origin!==origin)return false;
+      if(new URL(event.sender.getURL()).origin!==origin)return denyFrame('document-origin-changed');
       let binding:FrameBinding={origin};
       if(origin!==CUSTOMER_HOST_CONSOLE_ORIGIN){
         // Only an authenticated, exact-profile Apple Development MAS package
         // may show its sealed guest UI through the original main-owned relay.
         const connection=deps.currentConnection();
-        if(!connection||deps.state()!=='ready'||connection.isLive?.()!==true||!installedCustomerDevelopmentGuestBaseline())return false;
+        if(!connection)return denyFrame('guest-absent');
+        if(deps.state()!=='ready')return denyFrame('guest-not-ready');
+        if(connection.isLive?.()!==true)return denyFrame('guest-not-live');
+        // The sealed source Host admits the official native guest baseline.
+        // Legacy development archives are a separate retained admission path;
+        // their presence is not required by this genuine source capability.
+        if(!(signedMacSource&&getMacDevelopmentSourceCapability()===signedMacSource)&&
+          !installedCustomerDevelopmentGuestBaseline())return denyFrame('development-baseline-missing');
         const endpoint=new URL(connection.url);
-        if(endpoint.protocol!=='http:'||endpoint.hostname!=='127.0.0.1'||!endpoint.port||endpoint.username||endpoint.password||endpoint.pathname!=='/'||endpoint.search||endpoint.hash||endpoint.origin!==origin||!/^[a-f0-9]{64}$/.test(connection.token))return false;
+        if(endpoint.protocol!=='http:'||endpoint.hostname!=='127.0.0.1'||!endpoint.port||endpoint.username||endpoint.password||endpoint.pathname!=='/'||endpoint.search||endpoint.hash)return denyFrame('relay-endpoint-invalid');
+        if(endpoint.origin!==origin)return denyFrame('relay-origin-mismatch');
+        if(!/^[a-f0-9]{64}$/.test(connection.token))return denyFrame('relay-token-invalid');
         binding={origin,connection,url:connection.url,token:connection.token};
       }
       const held=frameBindings.get(event);
-      if(held&&(held.origin!==binding.origin||held.connection!==binding.connection||held.url!==binding.url||held.token!==binding.token))return false;
+      if(held&&(held.origin!==binding.origin||held.connection!==binding.connection||held.url!==binding.url||held.token!==binding.token))return denyFrame('binding-changed');
       if(!held)frameBindings.set(event,binding);
       return true;
-    }catch{return false;}
+    }catch{return denyFrame('inspection-failed');}
   };
   let chatConnection:CustomerHostProductConnection|null=null;
   const chatOwner=createCustomerHostChatReadOwner({

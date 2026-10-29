@@ -244,6 +244,8 @@ export type WorkerContext = Context<WorkerEnvironment>;
 // remains authoritative: public trailing-slash variants must still be listed
 // explicitly in USER_WORKER_ROOT_PUBLIC_ROUTES before any handler can run.
 const app = new Hono<{ Bindings: Env; Variables: Variables }>({ strict: false });
+// API-only routes have no undeclared legacy root alias.
+export const userManagementApiOnlyApp = new Hono<WorkerEnvironment>({ strict: false });
 app.use('*', async (c, next) => {
   initializeInfoLogging(c.env as Env);
   await next();
@@ -6578,7 +6580,7 @@ app.get('/me/remote-access', requireAuth, async c => {
 
 // ======================================================================// MULTI-DEVICE REMOTE ACCESS ENDPOINTS
 // ======================================================================
-app.post('/me/devices/:deviceId/heartbeat', requireAuth, handleUserDeviceHeartbeat);
+userManagementApiOnlyApp.post('/me/devices/:deviceId/heartbeat', requireAuth, handleUserDeviceHeartbeat);
 
 /**
  * POST /me/devices
