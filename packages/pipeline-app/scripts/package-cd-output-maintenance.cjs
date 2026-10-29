@@ -40,6 +40,30 @@ async function scratch(){
   }});
  });
 }
+async function nativePnpm(config){
+ const configPath=path.join(os.homedir(),'.aglit-ai/package-cd/config.json');
+ const original=files.read(configPath);if(!original||JSON.stringify(JSON.parse(original.bytes))!==JSON.stringify(config))throw Error('Original idle config required');
+ const env={...process.env};
+ for(const name of ['AGLIT_HEAVY_DEPLOY_LOCK_ROOT','AGLIT_HEAVY_DEPLOY_LEASE_OWNER_PID','AGLIT_HEAVY_DEPLOY_RELEASE_SIGNAL_PATH'])delete env[name];
+ return new Promise((resolve,reject)=>{
+  // Same runner/all-package lanes remain held while the original global heavy
+  // maintenance owner serializes legacy lanes, native CAS and metadata writers.
+  const child=spawn(process.execPath,[path.join(sourceRoot,'scripts/deploy/with-heavy-deploy-lease.js'),'--label','pipeline-retention-native-pnpm','--wait-ms','0','--disk-mode','maintenance','--',process.execPath,path.join(sourceRoot,'scripts/deploy/native-pnpm-store.cjs'),'--prune',configPath],{env,stdio:['ignore','pipe','pipe']});
+  let output='',failure;
+  child.once('error',error=>{failure=error;});
+  const capture=piece=>{if(Buffer.byteLength(output)+piece.length<=262144)output+=piece.toString('utf8');else failure ||= Error('Bounded native pnpm result required');};
+  child.stdout.on('data',capture);child.stderr.on('data',capture);
+  child.once('close',(code,signal)=>{
+   try{
+    if(failure||code!==0||signal)throw failure||Error('Native pnpm maintenance deferred');
+    const rows=output.trim().split('\n').filter(line=>line.startsWith('{')).map(line=>JSON.parse(line));
+    const selected=rows.filter(row=>row?.nativePnpmStoreRetention);
+    if(selected.length!==1||selected[0].nativePnpmStoreRetention.state!=='completed'||!files.read(configPath)?.bytes.equals(original.bytes))throw Error('Positive native pnpm maintenance required');
+    resolve(selected[0].nativePnpmStoreRetention);
+   }catch(error){reject(error);}
+  });
+ });
+}
 async function retryMac(packageName,stopped){
  const root=path.join(os.homedir(),'.aglit-ai/release-artifacts/.package-operations-'+packageName);
  try{files.directory(root,true);}catch(error){if(error.code==='ENOENT')return {state:'empty'};throw error;}
@@ -77,7 +101,8 @@ async function runClosedOutputMaintenance({config,shouldStop=()=>false}){
   runner=acquireRunnerLock(config.stateDirectory);if(!runner)return {state:'busy'};
   const owners=[...new Set(config.targets.filter(target=>!target.platform||target.platform===process.platform).map(canonicalPackageOwner))].sort();
   if(!owners.length||readCapacityOwnership(config.stateDirectory,owners).size)return {state:'owned-work-protected'};
-  if(!owners.some(name=>['mobile-app','desktop-app','host-app'].includes(name)))return {state:'unsupported'};
+  const nativeStoreWriters=owners.some(name=>['mobile-app','desktop-app','public-api','web-app','model-proxy-service'].includes(name));
+  if(!nativeStoreWriters&&!owners.includes('host-app'))return {state:'unsupported'};
   // Includes finite coordinators: absence of a runner/PID is not lane closure.
   for(const owner of owners){const lane=acquirePackageLane(config.stateDirectory,owner);if(lane.busy)return {state:'busy'};lanes.push(lane);}
   if(shouldStop()||readCapacityOwnership(config.stateDirectory,owners).size)return {state:'owned-work-protected'};
@@ -85,6 +110,7 @@ async function runClosedOutputMaintenance({config,shouldStop=()=>false}){
   const rows=[];let deferred=false;
   if(owners.includes('mobile-app')&&!shouldStop())try{const result=await scratch();rows.push({collector:'ios-upload-scratch',result});if(result.disposition==='deferred'||result.disposition==='preserved'||result.rows?.some(row=>row.disposition==='deferred'))deferred=true;}catch{deferred=true;rows.push({collector:'ios-upload-scratch',state:'deferred'});}
   for(const name of ['desktop-app','host-app'])if(owners.includes(name)&&!shouldStop())try{const result=await retryMac(name,shouldStop);rows.push({collector:name,result});if(result.state==='deferred')deferred=true;}catch{deferred=true;rows.push({collector:name,state:'deferred'});}
+  if(nativeStoreWriters&&!shouldStop())try{rows.push({collector:'native-pnpm-store',result:await nativePnpm(config)});}catch{deferred=true;rows.push({collector:'native-pnpm-store',state:'deferred'});}
   const outcome=deferred||shouldStop()?'deferred':'completed';attempt.finish(outcome);attempt=null;
   console.log(JSON.stringify({packageCDOutputMaintenance:{state:outcome,rows,nativeDescendantClosureVerified:false}}));
   return {state:outcome,nativeDescendantClosureVerified:false};

@@ -4107,6 +4107,7 @@ export class RuntimeGenerationSupervisor {
     const generationLogs = getGenerationLogPaths(id);
     fs.mkdirSync(path.dirname(generationLogs.stdoutPath), { recursive: true });
     const runtimeCustody = productionRuntime ? await holdRuntimeCustody(productionRuntime.root, PathManager.getUserDataPath()) : undefined;
+    let runtimeCustodyRetained = false;
     let windowsSourceLease:RetainedWindowsDevelopmentGeneration|undefined;
     let child: ChildProcess;
     try {
@@ -4220,8 +4221,14 @@ export class RuntimeGenerationSupervisor {
       },
       stdio: ['ignore', 'pipe', 'pipe'],
     });
+      if (process.platform === 'win32' && runtimeCustody) {
+        // Keep signed entry/dependency bytes held through this exact child and
+        // its lazy imports, including failed spawns; never release from a PID.
+        child.once('close', () => runtimeCustody.close());
+        runtimeCustodyRetained = true;
+      }
     } catch(error){await windowsSourceLease?.close();throw error;}
-    finally { runtimeCustody?.close(); }
+    finally { if (!runtimeCustodyRetained) runtimeCustody?.close(); }
     if(windowsSourceLease){
       const retained=windowsSourceLease;
       // 'close' joins this original ChildProcess and its stdio. Keep source
