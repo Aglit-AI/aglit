@@ -52,7 +52,9 @@ async function main(args=process.argv.slice(2)){
  const alive=pid=>{try{process.kill(pid,0);return true}catch(error){if(error.code==='ESRCH')return false;throw error}};
  const close=async()=>{if(closed)return;closed=true;clearTimeout(timer);clearInterval(monitor);for(const sig of ['SIGINT','SIGTERM','SIGHUP'])process.removeListener(sig,stop);try{await transport?.close();await desktopWatcher?.close()}finally{await built.close()}};
  const fail=error=>{console.error(error.message);process.exitCode=1;void close()};
- const stop=()=>{if(stopping)return;stopping=true;transport.requestStop();timer=setTimeout(()=>fail(Error('Host has not finished its normal shutdown; preserving the VM and source files')),45000)};
+ const stop=()=>{if(stopping)return;stopping=true;transport.requestStop();timer=setTimeout(()=>{
+  console.error('Host is still joining its original guest shutdown; keeping its source transport and compiler available.');
+ },45000)};
  const validateHostPid=pid=>{
     const row=native('/bin/ps',['-ww','-p',String(pid),'-o','uid=,comm=']),match=/^(\d+)\s+(.+)$/.exec(row);
     if(!match||Number(match[1])!==process.getuid()||match[2]!==executable)throw Error('Original development Host process required');
