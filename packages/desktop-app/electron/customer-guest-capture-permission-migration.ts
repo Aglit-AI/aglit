@@ -7,7 +7,7 @@ import {spawn} from 'node:child_process';
 import type {CustomerMacGuestLocalOwner} from '../api/src/services/user/customer-guest-local-owner';
 
 // sync-runtime-scripts.js verifies this pair before copying the source asset.
-export const customerCapturePermissionSourceSha256 = 'a94b1db306d88823975f655241257c8aed818f78be1374f916681207b6d6b014';
+export const customerCapturePermissionSourceSha256 = 'b8c57dae53637aa300565812ab15a2175d907f867c20678aa70c3719d7adac0b';
 const nodeKeys = ['dev','ino','uid','gid','mode','nlink','size','mtime_ns','ctime_ns'];
 const stable = (st: fs.BigIntStats) => [st.dev,st.ino,st.uid,st.gid,st.mode,st.nlink,st.size,st.mtimeNs,st.ctimeNs].map(String);
 const same = (a: unknown,b: unknown): boolean => {
@@ -65,6 +65,16 @@ export async function ensureCustomerGuestCapturePermissions(deps: {
     }
     const bytes=protectedFile(helper,0,200000);try{return createHash('sha256').update(bytes).digest('hex')===customerCapturePermissionSourceSha256}finally{bytes.fill(0)}
   }catch(error){if((error as NodeJS.ErrnoException).code==='ENOENT')return false;throw error;}};
+  const developmentExecutable=path.join(home,'Library/Application Support/Aglit Host Development/sources',deps.owner.vmId,'workspace/packages/desktop-app/.cache/dev-electron-dist/Aglit AI (Dev).app/Contents/MacOS/Electron');
+  const cached=receipt();
+  if(cached?.kind==='customer-native-capture-permissions-v2'&&cached.resolverSha256===customerCapturePermissionSourceSha256&&same(cached.node,fileIdentity(node))&&helperCurrent()){
+    let unchanged=false;
+    if(cached.development)try{unchanged=same(cached.development.executable,fileIdentity(developmentExecutable))}catch(error){if((error as NodeJS.ErrnoException).code!=='ENOENT')throw error;}
+    else try{fs.lstatSync(developmentExecutable)}catch(error){if((error as NodeJS.ErrnoException).code==='ENOENT')unchanged=true;else throw error;}
+    // This only skips a completed migration; it grants no permission or source
+    // authority. New/changed source identity still requires the crypto query.
+    if(unchanged){await live();development?.assertCurrent();if(!same(receipt(),cached)||!same(fileIdentity(node),cached.node)||cached.development&&!same(fileIdentity(developmentExecutable),cached.development.executable)||!helperCurrent())throw Error('Capture migration custody changed');return;}
+  }
   const source=protectedFile(script,deps.owner.guestUid,200000);
   try{
     if(createHash('sha256').update(source).digest('hex')!==customerCapturePermissionSourceSha256)throw Error('Admitted capture migration source required');
@@ -73,15 +83,20 @@ export async function ensureCustomerGuestCapturePermissions(deps: {
     const launcher="const {spawn}=require('node:child_process');const c=spawn('/usr/bin/python3',['-I','-B','-c',"+JSON.stringify(python)+"],{stdio:['pipe','inherit','inherit'],env:{HOME:require('node:os').userInfo().homedir,PATH:'/usr/bin:/bin:/usr/sbin:/sbin'}});process.stdin.pipe(c.stdin);c.stdin.on('error',()=>{});for(const s of ['SIGTERM','SIGINT','SIGHUP'])process.on(s,()=>c.kill('SIGTERM'));c.once('error',()=>{process.exitCode=1;process.stdin.destroy()});c.once('close',n=>{process.exitCode=n===0?0:1;process.stdin.destroy()});";
     return await new Promise<any>((resolve,reject)=>{
       const child=spawn(node,['-e',launcher],{env:{HOME:home,PATH:'/usr/bin:/bin:/usr/sbin:/sbin'},stdio:'pipe',detached:true,windowsHide:true});
-      let output='',failed=false,closed=false,killTimer:ReturnType<typeof setTimeout>|undefined;
+      const startedAt=Date.now();let output='',diagnostic='',failed=false,closed=false,timedOut=false,aborted=false,killTimer:ReturnType<typeof setTimeout>|undefined;
       const stop=()=>{failed=true;if(!closed&&child.pid)try{process.kill(-child.pid,'SIGTERM')}catch{}killTimer??=setTimeout(()=>{if(!closed&&child.pid)try{process.kill(-child.pid,'SIGKILL')}catch{}},2000);};
-      const timer=setTimeout(stop,35000);const abort=()=>stop();deps.signal.addEventListener('abort',abort,{once:true});
-      child.stdout.on('data',b=>{output+=b;if(output.length>4096)stop()});child.stderr.on('data',()=>{});child.stdin.on('error',stop);child.once('error',()=>{failed=true});
+      const timer=setTimeout(()=>{timedOut=true;stop()},35000);const abort=()=>{aborted=true;stop()};deps.signal.addEventListener('abort',abort,{once:true});
+      child.stdout.on('data',b=>{output+=b;if(output.length>4096)stop()});child.stderr.on('data',b=>{diagnostic+=b;if(diagnostic.length>4096)diagnostic=diagnostic.slice(-4096)});child.stdin.on('error',stop);child.once('error',()=>{failed=true});
       child.once('close',code=>{closed=true;clearTimeout(timer);clearTimeout(killTimer);deps.signal.removeEventListener('abort',abort);
         let value:any;try{value=JSON.parse(output)}catch{}
-        if(failed||code!==0||!value||value.success!==true)reject(Error('Native capture permission helper failed'));
-        else resolve(value);});
-      child.stdin.end(source);if(deps.signal.aborted)stop();
+        if(failed||code!==0||!value||value.success!==true){
+          const phases=['admission','development-scope','receipt-read','node-admission','development-grants','user-grants','system-grants','verify-grants','install-helper','receipt-write'];
+          const reasons=['node-ancestry','node-admission','node-changed','development-owner','development-live-code','receipt-admission','receipt-changed','rejected','native-timeout','native-command-rejected','native-unavailable','internal'];
+          let detail:any;for(const line of diagnostic.split('\n')){try{const event=JSON.parse(line);if(event&&Object.keys(event).sort().join(',')==='kind,phase,reason'&&event.kind==='aglit-customer-capture-helper-failure-v1'&&phases.includes(event.phase)&&reasons.includes(event.reason))detail=event}catch{}}
+          console.error(JSON.stringify({kind:'aglit-customer-capture-migration-failure-v1',mode:mode==='--customer-capture-scope'?'scope':'upgrade',elapsedMs:Date.now()-startedAt,exitCode:Number.isInteger(code)?code:null,timedOut,aborted,phase:detail?.phase??'unknown',reason:detail?.reason??'unavailable'}));
+          reject(Error('Native capture permission helper failed'));
+        }else resolve(value);});
+      child.stdin.end(source);if(deps.signal.aborted)abort();
     });
     };
     // Scope comes from held admitted Python, which independently verifies the
@@ -93,7 +108,7 @@ export async function ensureCustomerGuestCapturePermissions(deps: {
     if(developmentScope!==null&&(!developmentScope||Object.keys(developmentScope).sort().join(',')!=='bundleId,executable'||developmentScope.bundleId!=='ai.aglit-dev.desktop'||!developmentScope.executable||Object.keys(developmentScope.executable).sort().join(',')!==[...nodeKeys].sort().join(',')||Object.values(developmentScope.executable).some(item=>typeof item!=='string'||!/^\d{1,24}$/.test(item))))throw Error('Original development permission scope required');
     const expected=()=>{
       development?.assertCurrent();
-      if(developmentScope&&!same(fileIdentity(path.join(home,'Library/Application Support/Aglit Host Development/sources',deps.owner.vmId,'workspace/packages/desktop-app/.cache/dev-electron-dist/Aglit AI (Dev).app/Contents/MacOS/Electron')),developmentScope.executable))throw Error('Original development permission image changed');
+      if(developmentScope&&!same(fileIdentity(developmentExecutable),developmentScope.executable))throw Error('Original development permission image changed');
       return {kind:'customer-native-capture-permissions-v2',owner:deps.owner,resolverSha256:customerCapturePermissionSourceSha256,node:fileIdentity(node),development:developmentScope};
     };
     const original=expected(),saved=receipt();

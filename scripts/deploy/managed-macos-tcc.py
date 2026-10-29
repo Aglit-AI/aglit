@@ -1677,12 +1677,42 @@ def write_customer_capture_permission_receipt(owner_file, owner_bytes, app, deve
             os.unlink(temporary)
 
 
+_customer_capture_phase = 'admission'
+
+
+def run_customer_capture_operation(operation):
+    # Only closed phase/reason values leave this helper. Native stderr,
+    # exception text, paths and tracebacks are never diagnostic payloads.
+    try:
+        operation()
+    except Exception as error:
+        reasons = {
+            'Original customer bootstrap launcher ancestry required': 'node-ancestry',
+            'Original installed customer consent launcher required': 'node-admission',
+            'Customer consent launcher changed during admission': 'node-changed',
+            'Original development permission owner required': 'development-owner',
+            'Live signed development image required': 'development-live-code',
+            'Original customer capture permission receipt required': 'receipt-admission',
+            'Customer capture permission custody changed before commit': 'receipt-changed',
+        }
+        reason = reasons.get(str(error), 'rejected') if isinstance(error, RuntimeError) else (
+            'native-timeout' if isinstance(error, subprocess.TimeoutExpired) else
+            'native-command-rejected' if isinstance(error, subprocess.CalledProcessError) else
+            'native-unavailable' if isinstance(error, OSError) else 'internal')
+        print(json.dumps({'kind': 'aglit-customer-capture-helper-failure-v1',
+                          'phase': _customer_capture_phase, 'reason': reason}), file=sys.stderr)
+        raise SystemExit(1)
+
+
 def inspect_customer_capture_scope():
+    global _customer_capture_phase
+    _customer_capture_phase = 'admission'
     # This read-only query uses the same original Node ancestry and enrolled
     # guest proof as migration. A process-local Electron symbol cannot cross
     # into that Node worker; live signed-code admission supplies the scope.
     owner_file, owner_bytes, app, _ = customer_guest_capture_scope()
     customer_capture_consent_launcher_grant(app)  # admission only; no TCC write
+    _customer_capture_phase = 'development-scope'
     scope = customer_development_app_scope(owner_file, owner_bytes)
     if owner_file.read_bytes() != owner_bytes:
         raise RuntimeError('Customer capture enrollment changed during inspection')
@@ -1691,30 +1721,40 @@ def inspect_customer_capture_scope():
 
 
 def upgrade_customer_capture_permissions(development=False):
+    global _customer_capture_phase
+    _customer_capture_phase = 'admission'
     # Called once by the admitted selected worker, never a runtime tool or reopen
     # bootstrap. Only the exact canonical Node AX row and protected resolver change.
     owner_file, owner_bytes, app, _ = customer_guest_capture_scope()
+    _customer_capture_phase = 'receipt-read'
     previous = read_customer_capture_permission_receipt(owner_file, owner_bytes)
     expected = customer_capture_permission_receipt(owner_file, owner_bytes, app, development)
     source = customer_capture_permission_source()
+    _customer_capture_phase = 'node-admission'
     grant = customer_capture_consent_launcher_grant(app)
+    _customer_capture_phase = 'development-grants'
     grants = [grant] + (customer_development_capture_grants(owner_file, owner_bytes) if development else [])
     if owner_file.read_bytes() != owner_bytes:
         raise RuntimeError('Customer capture enrollment changed before upgrade')
     system_db = Path('/Library/Application Support/com.apple.TCC/TCC.db')
     capture_db = customer_capture_tcc_database()
     capture = [grant for grant in grants if grant[0] in CAPTURE_SERVICES]
+    _customer_capture_phase = 'user-grants'
     user_changed = grant_permissions(capture_db, capture) if capture and capture_db != system_db else False
+    _customer_capture_phase = 'system-grants'
     result = grant_system_permissions(system_db, grants)
     if user_changed or result['changed']:
         subprocess.run(['sudo', '-n', '/usr/bin/pkill', '-TERM', '-x', 'tccd'], capture_output=True, check=False, timeout=10)
         reload_user_tccd()
+    _customer_capture_phase = 'verify-grants'
     if capture:
         verify_permissions(capture_db, capture)
+    _customer_capture_phase = 'install-helper'
     install_native_capture_consent_helper(base64.b64encode(source).decode('ascii'))
     if (owner_file.read_bytes() != owner_bytes
             or customer_capture_permission_receipt(owner_file, owner_bytes, app, development) != expected):
         raise RuntimeError('Customer capture enrollment changed during upgrade')
+    _customer_capture_phase = 'receipt-write'
     write_customer_capture_permission_receipt(owner_file, owner_bytes, app, development)
     print(json.dumps({'success': True, 'mode': 'customer-capture-upgrade', 'changed': True}))
 
@@ -2044,12 +2084,12 @@ def main():
     if args.customer_capture_scope:
         if len(sys.argv) != 2:
             parser.error("customer capture inspection requires its own fixed mode")
-        inspect_customer_capture_scope()
+        run_customer_capture_operation(inspect_customer_capture_scope)
         return
     if args.customer_capture_upgrade or args.customer_capture_upgrade_development:
         if len(sys.argv) != 2:
             parser.error("customer capture upgrade requires its own fixed mode")
-        upgrade_customer_capture_permissions(args.customer_capture_upgrade_development)
+        run_customer_capture_operation(lambda: upgrade_customer_capture_permissions(args.customer_capture_upgrade_development))
         return
     if args.guest_keepawake_only:
         if len(sys.argv) != 2:
