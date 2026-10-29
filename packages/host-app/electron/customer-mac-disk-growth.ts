@@ -8,6 +8,7 @@ const maximumImageBytes = 1024 * 1000 ** 3;
 const recoveryType = '52637672-7900-11aa-aa11-00306543ecac';
 const apfsType = '7c3457ef-0000-11aa-aa11-00306543ecac';
 const iscType = '69646961-6700-11aa-aa11-00306543ecac';
+const unavailableImageInspectors=new Set<string>();
 const stamp = (s: fs.BigIntStats) => [s.dev,s.ino,s.uid,s.mode,s.nlink,s.size,s.mtimeNs,s.ctimeNs].join(':');
 function need(value: unknown): asserts value { if (!value) throw Error('Original stopped Mac disk required'); }
 type Partition = { index: number; type: string; uuid: string; first: number; last: number; bytes: number };
@@ -130,12 +131,12 @@ export function assertMacDiskGrowthSettled(owner:Pick<MacDiskGrowthOwner,'direct
 export async function readMacDiskGrowthState(owner:MacDiskRequestOwner) {
  await owner.assertOriginal();directory(owner.directory);assertMacDiskGrowthSettled(owner);regular(path.join(owner.directory,'configuration.json'),16384);need(await hashFile(path.join(owner.directory,'configuration.json'))===owner.configurationSha256);
  const image=path.join(owner.directory,'disk.img');regular(image);let bytes:number,nativeAdapter=true;
- try{const info=await plist(['image','info','--plist',image]);bytes=info['Size Info']?.['Total Bytes'];need(info['Image Format']==='ASIF');}
+ try{if(unavailableImageInspectors.has(owner.directory))throw Error('Native image inspection unavailable');const info=await plist(['image','info','--plist',image]);bytes=info['Size Info']?.['Total Bytes'];need(info['Image Format']==='ASIF');}
  catch(error){
   // App Sandbox can deny DiskImages service access. Never substitute a host
   // listener or unsandboxed utility. The committed native journal is a read-only
   // capacity receipt; it grants no resize capability.
-  nativeAdapter=false;bytes=owner.originalDiskBytes!;const journal=path.join(owner.directory,'disk-growth.json');
+  nativeAdapter=false;if(unavailableImageInspectors.size<128)unavailableImageInspectors.add(owner.directory);bytes=owner.originalDiskBytes!;const journal=path.join(owner.directory,'disk-growth.json');
   if(fs.existsSync(journal)){regular(journal,65536);const record=JSON.parse(fs.readFileSync(journal,'utf8'));need(record.kind==='aglit-original-mac-disk-growth-v1'&&record.configurationSha256===owner.configurationSha256&&record.state==='committed'&&record.after?.diskBytes===record.targetBytes);bytes=record.targetBytes;}
   if(!Number.isSafeInteger(bytes))throw error;
  }
