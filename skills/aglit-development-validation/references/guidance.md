@@ -139,6 +139,8 @@ check on the native app before accepting browser or purchase workflows.
 
 ## HMR Notes
 
+For signed source guests, qualify both the API and MCP bundles from the selected immutable generation. A successful API catalog read does not prove that a chat can call the tool. Resolve an admitted absolute development dist independently of the launcher's workspace discovery; a signed app can start outside the source workspace and otherwise fall back to an older packaged MCP. Mike's actual chat called the new VM status action only after its matching MCP sidecar was selected. Preserve backend authorization and verify the persisted tool execution, rather than treating a model's availability claim as catalog evidence.
+
 - HMR supported:
   - Desktop API (`packages/desktop-app/api/src/*`)
   - Action tools (`packages/*-tools/src/tools/*`)
