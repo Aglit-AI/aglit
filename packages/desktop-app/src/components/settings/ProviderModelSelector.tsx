@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 
-import type { Provider } from '@aglit-ai/types';
+import type { RegisteredEndpoint, Provider } from '@aglit-ai/types';
 import {
   PROVIDER_MODELS,
   getProviderLogoFile,
@@ -12,6 +12,7 @@ import { getAssetPath } from '../../utils/assets';
 import { getDefaultModelForProvider } from '../../utils/providerSettings';
 import { GlassSelectMenu } from '../shared/GlassSelectMenu';
 import apiClient from '../../api/api-client';
+import { typedApi } from '../../api/desktop-api';
 import { useRemoteScopeStore } from '../../stores/remoteScopeStore';
 
 type AccountCatalog = { models: { id: string; name: string; provider: string }[]; defaultModel: string | null };
@@ -37,22 +38,24 @@ export function ProviderModelSelector({
   const authEpoch = useRemoteScopeStore(state => state.cacheEpoch);
   const [attempt, setAttempt] = useState(0);
   const scope = JSON.stringify([agentId, deviceId, authEpoch, attempt]);
-  const [result, setResult] = useState<{ scope: string; catalog: AccountCatalog | null } | null>(null);
+  const [result, setResult] = useState<{ scope: string; catalog: AccountCatalog | null; managedEndpoint?: RegisteredEndpoint } | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
   const loaded = result?.scope === scope;
+  const managedEndpoint = loaded ? result?.managedEndpoint : undefined;
   const catalog = result?.scope === scope ? result.catalog : undefined;
   useEffect(() => {
     let cancelled = false;
     setFailure(null);
     void apiClient.call<{ success: boolean; catalog: AccountCatalog | null }>({
       method: 'GET', path: `/agents/${encodeURIComponent(agentId)}/model-catalog`, skipCache: true,
-    }).then(value => {
+    }).then(async value => {
       if (!value || value.success !== true || !Object.hasOwn(value, 'catalog') ||
           (value.catalog !== null && (!Array.isArray(value.catalog?.models) || value.catalog.models.length > 512 ||
             value.catalog.models.some(model => !model || typeof model.id !== 'string' || typeof model.name !== 'string') ||
             (value.catalog.defaultModel !== null && !value.catalog.models.some(model => model.id === value.catalog!.defaultModel)))))
         throw new Error('Model catalog unavailable');
-      if (!cancelled) setResult({ scope, catalog: value.catalog });
+      const presets = value.catalog ? [] : (await typedApi.get('/system/model-endpoints')).endpoints;
+      if (!cancelled) setResult({ scope, catalog: value.catalog, managedEndpoint: presets[0]?.endpoint });
     }).catch(() => { if (!cancelled) setFailure(scope); });
     return () => { cancelled = true; };
   }, [agentId, scope]);
@@ -60,31 +63,37 @@ export function ProviderModelSelector({
     if (loaded && catalog && provider === 'codex' && model && !catalog.models.some(value => value.id === model))
       onChange('codex', catalog.defaultModel ?? '');
   }, [loaded, catalog, provider, model, onChange]);
+  useEffect(() => {
+    if (loaded && managedEndpoint && provider === 'aglit' && model) {
+      const models = managedEndpoint.models?.chat ?? [];
+      if (!models.some(value => value.id === model)) onChange('aglit', models[0]?.id ?? '');
+    }
+  }, [loaded, managedEndpoint, provider, model, onChange]);
   const providerOptions = useMemo(
     () => !loaded ? [] : catalog ? [{ value: 'codex' as Provider, label: ({ codex: 'ChatGPT / Codex',
       claude: 'Claude', grok: 'Grok', muse: 'Muse', antigravity: 'Antigravity' } as Record<string, string>)[catalog.models[0]?.provider ?? ''] ?? 'Connected account' }] :
       (Object.keys(PROVIDER_MODELS) as Provider[]).filter(value => value !== 'gemini').map(value => ({
         value,
-        label: providerDisplayLabel(value),
+        label: value === 'aglit' && managedEndpoint ? managedEndpoint.name : providerDisplayLabel(value),
         icon: (
           <span className="flex h-5 w-5 items-center justify-center rounded-md bg-white/90 p-0.5">
             <img src={getAssetPath(getProviderLogoFile(value))} alt="" className="h-full w-full" />
           </span>
         ),
       })),
-    [catalog, loaded]
+    [catalog, loaded, managedEndpoint]
   );
   const modelOptions = useMemo(
     () => !loaded ? [] : catalog ? provider === 'codex' ? catalog.models.map(value => ({ value: value.id, label: value.name })) : []
-      : getProviderModels(provider).map(value => ({ value: value.id, label: value.id })),
-    [provider, catalog, loaded]
+      : (provider === 'aglit' && managedEndpoint ? managedEndpoint.models?.chat ?? [] : getProviderModels(provider)).map(value => ({ value: value.id, label: value.id })),
+    [provider, catalog, loaded, managedEndpoint]
   );
 
   const changeProvider = (nextProvider: Provider) => {
-    const availableModels = catalog ? catalog.models.map(value => value.id) : getProviderModels(nextProvider).map(value => value.id);
+    const availableModels = catalog ? catalog.models.map(value => value.id) : (nextProvider === 'aglit' && managedEndpoint ? managedEndpoint.models?.chat ?? [] : getProviderModels(nextProvider)).map(value => value.id);
     const nextModel = availableModels.includes(model)
       ? model
-      : catalog ? catalog.defaultModel ?? '' : (getDefaultModelForProvider(nextProvider) ?? availableModels[0] ?? '');
+      : catalog ? catalog.defaultModel ?? '' : availableModels.includes(getDefaultModelForProvider(nextProvider) ?? '') ? getDefaultModelForProvider(nextProvider)! : availableModels[0] ?? '';
     onChange(nextProvider, nextModel);
   };
 
