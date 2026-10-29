@@ -37,3 +37,8 @@ build. Preserve native review evidence and store submission gates. Package
 counts and allocated graph sizes do not establish exclusive APFS growth or
 reclaimed bytes. The wider native CAS idle-prune and signed archive retention
 work remain separate.
+
+Reader bootstrap profile 20 binds 228 exact original files and the same four
+absent historical helper paths. It preserves all 19 prior profiles and other
+reader families. This is source admission only; it does not hot-adopt retained
+native outputs, migrate a legacy graph or establish native acceptance.
