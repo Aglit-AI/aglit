@@ -25,7 +25,7 @@ documentation can link the exact historical commit when a session artifact link 
 unavailable. Deleting these entries reduces new checkout size; it does not shrink old
 Git object packs or erase captures already materialized in other active worktrees.
 
-Pipeline runner snapshots are retireable build tooling, not durable task repositories. Create task worktrees from the durable repository. Tooling retention must preserve any snapshot with linked Git worktree administration, including stale or unknown registrations; clean files and merged commits do not release that ownership.
+Pipeline runner snapshots are retireable build tooling, not durable task repositories. Reuse the durable repository checkout; create a task worktree only when explicitly requested. Tooling retention must preserve any snapshot with linked Git worktree administration, including stale or unknown registrations; clean files and merged commits do not release that ownership.
 
 ## Repository layout
 
