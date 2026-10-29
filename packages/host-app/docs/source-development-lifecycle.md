@@ -57,6 +57,27 @@ setup can reboot the guest; its post-bootstrap continuation rejoins genuine
 source readiness instead of registering the packaged production job beside Dev.
 Public setup retains the normal packaged-app resume path.
 
+For a source Host controller reload, quiesce its source receiver and release only
+that Host's viewer. Retain setup, provider, session and foreign-viewer guards;
+join normal Desktop shutdown, then observe the original native VM's positive
+STOPPED event and child closure before reopening. RAM save/restore can retain
+stale VirtIOFS handles. A listing of source filenames therefore does not prove
+that those files can be opened. Never delete a RAM save to manufacture closure.
+
+An ordinary guest OS boot can leave both private runtime LaunchAgents
+unregistered. A verified existing signed Dev shell may reach its normal
+owner/plist/resource/idle checks and registration without first requiring the
+forward that it is about to establish. Running and first-install paths retain
+their health checks; actual source readiness remains required after startup.
+
+The signed source loader must resume observation when the controller vetoes
+Quit. It acknowledges the rejected restart to its original launcher and consumes
+that source revision without automatically retrying it. A newer edit or explicit
+Quit can retry after work drains. Explicit stop requests remain stopped. This
+loader fix needs a signed Host update; changing controller JavaScript alone
+cannot repair a loader that already stopped observing. Inspect closed cleanup
+phase diagnostics instead of treating a generic cleanup dialog as its cause.
+
 Signed shell migration requires an admitted old shell, verified incoming
 signature/entry/native compatibility, idle original guest and confirmed process
 closure. The known missing automation-purpose metadata can be migrated only
@@ -125,3 +146,19 @@ accept arbitrary permission or administrator dialogs. Microphone/camera,
 notification, Accessibility settings, unknown or localized prompts still need a
 supported handling path and action-level verification. Existing privileged
 permission migrations and stored grants alone do not prove dialog handling.
+
+### October 29 permission update checkpoint
+
+Actual native screenshot requests succeeded while their consent metadata
+reported an admission failure in the helper's `hw.model` utility invocation.
+The candidate helper reads the same bounded kernel value directly and keeps
+strict VM admission, with its matching admitted source hash. Its actual worker
+context and pending-dialog closure still require verification. A successful
+screenshot does not establish that the prompt resolver succeeded.
+
+The first update attempt compiled in 5.3 seconds but the guest's free space was
+below the 512 MiB reload floor, so the old helper remained installed. A normal
+restart of the original idle guest recovered about 512 MiB of swap allocation
+and cleared all 65 previously missing entries in the 533-file source manifest.
+Owner identity was unchanged. These observations establish recovery and source
+readability, not automatic permissions, HMR, audio or packaged acceptance.
