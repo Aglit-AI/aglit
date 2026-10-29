@@ -93,6 +93,9 @@ function main() {
     return;
   }
 
+  // Hold source ownership across cold preparation and the existing shared stack.
+  if (process.env.AGLIT_DEV_WITH_ELECTRON === '1') require('./source-preparation.cjs').prepareDevelopmentSourceFiles();
+
   if (process.env.AGLIT_DEV_WITH_PUBLIC_API === '1' || process.env.AGLIT_DEV_WITH_WEB === '1') {
     require('./shared-stack-prerequisites.cjs').prepareSharedStack({
       publicApi: process.env.AGLIT_DEV_WITH_PUBLIC_API === '1', web: process.env.AGLIT_DEV_WITH_WEB === '1',

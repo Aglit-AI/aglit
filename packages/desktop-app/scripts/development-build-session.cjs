@@ -194,6 +194,9 @@ function createDevelopmentBuildSession({ cwd, env }) {
 async function runWorker() {
   if (!process.send || process.env.NODE_ENV !== 'development' || process.env.AGLIT_DESKTOP_BUILD_WORKER !== '1')
     throw Error('Owned development builder IPC required');
+  // Independent OS-held reader: a lost watcher cannot release source custody
+  // while its original compiler worker is still consuming the checkout.
+  const sourceLease = require('../../../scripts/dev/source-preparation.cjs').acquireSourcePreparationLease();
   const scratch = process.argv[2];
   privateDirectory(scratch);
   const compiled = path.join(scratch, 'compiled');
@@ -208,6 +211,7 @@ async function runWorker() {
     await contexts.dispose();
     await running?.catch(() => {});
     require('esbuild').stop();
+    sourceLease.close();
     process.exit(0);
   };
   process.once('SIGTERM', () => { void finish().catch(() => process.exit(1)); });

@@ -201,11 +201,23 @@ source compilation on Iris in 15.5 seconds. The canonical shared entry then
 prepared the package chain, started Console/renderer/local Public API and reached
 native Host registration. Iris loose development package registration currently
 fails with Windows access denied; guest setup, HMR and authenticated actions are
-still separate acceptance gates. The canonical cold source-preparation path still
-lacks a supported fix for
-pnpm injected workspace hardlinks (666 selected files on Iris). This is an open
-implementation gate, not an operator/manual-detach step: normal preparation must
-produce private single-link source under the existing custody guard before fleet
-qualification can pass. Cache stability refinements currently have bounded syntax
+still separate acceptance gates. The canonical root Desktop entry now prepares
+pnpm injected workspace hardlinks (666 selected files observed on Iris) before
+compilation or services start. It selects the same bounded Git source closure as
+Desktop's immutable manifest, copies only linked checkout files, verifies stable
+held bytes and publishes only that checkout name. Other link targets and dependency
+trees remain intact. Windows uses native owner/DACL checks and replacement that
+preserves the original security descriptor; ordinary single-link capture remains
+mandatory afterward. Warm single-link preparation does not copy files.
+
+This concurrency guard requires Node 22.23 or newer with built-in SQLite, not a
+new package. A private checkout database holds an exclusive OS lock only during
+normalization, then readers retain source ownership through compiler shutdown.
+Warm invocations can join readers; conflicting normalization refuses without
+stopping another owner. OS locks release on process exit, including crashes;
+there is no age-based lease stealing or operator stale-directory deletion.
+Native Windows compilation/replacement, crash/competing-owner behavior and the
+actual corrected cold/warm entry still need product qualification after the Mike
+gate. Cache stability refinements currently have bounded syntax
 validation; the corrected cold/warm entry still needs actual acceptance after the
 Mike gate. These results do not establish TestFlight or whole-journey success.
