@@ -631,7 +631,12 @@ async function startController() {
         nativeSdk.revoke();await showPrimary(true);
         if(window.isDestroyed()||window.webContents.getURL()!==entry)throw Error('The original Host viewer could not close');
       }
-      await [...macSourceTransports].at(-1)?.coldClose();
+      const sourceTransport=[...macSourceTransports].at(-1);
+      if(sourceTransport){
+        console.info(JSON.stringify({kind:'aglit-host-source-cold-close-v1',phase:'closing-guest'}));
+        await sourceTransport.coldClose();
+        console.info(JSON.stringify({kind:'aglit-host-source-cold-close-v1',phase:'guest-stopped'}));
+      }
     }catch(error){
       resumeSource?.();
       if(releaseSourceViewer&&!window.isDestroyed())try{await showPrimary()}catch{console.error('The original development viewer could not reopen')}
