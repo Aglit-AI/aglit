@@ -4,7 +4,8 @@
 const rules = Object.freeze([
   ['email-address', /[A-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Z0-9](?:[A-Z0-9.-]*[A-Z0-9])?\.[A-Z]{2,63}\b/i],
   ['private-key', /-----BEGIN (?:[A-Z0-9 ]+ )?PRIVATE KEY-----/],
-  ['access-token', /\b(?:gh[pousr]_[A-Za-z0-9]{30,255}|github_pat_[A-Za-z0-9_]{30,255}|sk-(?:proj-|ant-)?[A-Za-z0-9_-]{32,255}|(?:AKIA|ASIA)[A-Z0-9]{16}|npm_[A-Za-z0-9_]{30,255}|glpat-[A-Za-z0-9_-]{20,255}|AIza[A-Za-z0-9_-]{30,100}|eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,})\b/],
+  // Stateless GitHub tokens include an App ID, underscores and JWT separators.
+  ['access-token', /\b(?:gh[pousr]_[A-Za-z0-9._-]{30,8192}|github_pat_[A-Za-z0-9_]{30,255}|sk-(?:proj-|ant-)?[A-Za-z0-9_-]{32,255}|(?:AKIA|ASIA)[A-Z0-9]{16}|npm_[A-Za-z0-9_]{30,255}|glpat-[A-Za-z0-9_-]{20,255}|AIza[A-Za-z0-9_-]{30,100}|eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,})\b/],
   ['credential-url', /\b(?:https?|ssh):\/\/[^\s/"'<>:@]+:[^\s/"'<>@]+@/i],
   ['private-workspace-resource', /(?:enterprise-workspaces|packages[\\/]pipeline[\\/]workspaces[\\/]enterprise|managed-device-registry\.json|managed-vm-images\.json)/i],
   ['private-network', /\b[a-z0-9.-]+\.tail[0-9a-z]+\.ts\.net\b/i],
