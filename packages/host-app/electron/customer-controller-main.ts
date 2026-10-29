@@ -283,7 +283,7 @@ async function startController() {
   let setup: ReturnType<typeof mountCustomerSetup> | ReturnType<typeof mountCustomerWindowsFirstPartySetup> | undefined;
   let macSourceReceiver:ReturnType<typeof startCustomerDesktopSourceReceiver>;
   const macSourceCancellation=new AbortController();
-  const macSourceTransports=new Set<{close():Promise<void>}>();
+  const macSourceTransports=new Set<{close():Promise<void>;coldClose():Promise<void>}>();
   startupPhase = 'managed-enrollment';
   const managed = process.platform==='darwin'&&!isCustomerMacStoreRuntime()&&customerHostNamespace().managedAdoption ? ManagedMacGuestAuthority.open(assertRuntime) : undefined;
   if (process.platform === 'win32') startupPhase = 'windows-original-vm-inspection';
@@ -604,8 +604,14 @@ async function startController() {
   };
   let cleanupStage='cleanup-producers';
   const cleanup = () => closing ??= (async () => {
+    cleanupStage='cleanup-preflight';await downloadObserver.preflightCleanup();
     cleanupStage='cleanup-producers';
-    macSourceCancellation.abort();await macSourceReceiver?.close();
+    const resumeSource=await macSourceReceiver?.quiesce();
+    // Source VM RAM restores can retain stale VirtIOFS handles. Close only the
+    // idle original development runtime and observe a real guest OS shutdown.
+    try{for(const transport of macSourceTransports)await transport.coldClose();}
+    catch(error){resumeSource?.();throw error}
+    await macSourceReceiver?.close();macSourceCancellation.abort();
     await Promise.all([...macSourceTransports].map(transport=>transport.close()));macSourceTransports.clear();
     await sourceReceiver?.dispose();
     storeBilling.dispose();
@@ -616,7 +622,6 @@ async function startController() {
     await releaseCheck?.dispose();
     managedRecovery?.cancel();
     managedWindowsRecovery?.cancel();
-    cleanupStage='cleanup-preflight';await downloadObserver.preflightCleanup();
     cleanupStage='cleanup-vm';await stopOriginal('host-close');
     cleanupStage='cleanup-computers';await computers?.dispose();
     ipcMain.removeHandler('customer-first-party-setup');

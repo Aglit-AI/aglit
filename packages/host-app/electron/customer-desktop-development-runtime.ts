@@ -11,7 +11,7 @@ import type {OriginalDesktopSourceGuest} from './customer-desktop-source-receive
 const {parseCustomerDesktopDevelopmentRuntime,descriptorName,archiveName}=require('../../host-setup-shared/src/contracts/customer-desktop-development-runtime.cjs');
 
 type Staged={generationSha256:string;guestUid:number;entryPath:string;initialGenerationSha256:string};
-type Handle=Readonly<{close():Promise<void>}>;
+type Handle=Readonly<{close():Promise<void>;coldClose():Promise<void>}>;
 type RuntimeHandle=Handle&Readonly<{assertReady():Promise<void>}>;
 const sessions=new Map<string,{binding:string;promise:Promise<RuntimeHandle>}>();
 const stamp=(s:fs.BigIntStats)=>[s.dev,s.ino,s.uid,s.mode,s.nlink,s.size,s.mtimeNs,s.ctimeNs].join(':');
@@ -77,13 +77,13 @@ function verifyApp(){
 }
 let cancelled=false;for(const sig of ['SIGTERM','SIGHUP'])process.once(sig,()=>{cancelled=true});
 async function run(){
- current();await health();const running=await status();
+ current();if(data.action!=='shutdown')await health();const running=await status();
  if(running&&data.action==='probe'&&!data.verifyShell){process.stdout.write(JSON.stringify({state:'ready',generationSha256:running.generationSha256}));return;}
  const installed=!!exists(app),shellCurrent=installed?verifyApp():false;
- if(running&&shellCurrent){process.stdout.write(JSON.stringify({state:'ready',generationSha256:running.generationSha256}));return;}
+ if(running&&shellCurrent&&data.action!=='shutdown'){process.stdout.write(JSON.stringify({state:'ready',generationSha256:running.generationSha256}));return;}
  // A new or migrated shell needs the archive and its expanded candidate at
  // once. Keep the runtime-write floor in addition to both admitted sizes.
- assertActivationCapacity(shellCurrent?0:data.resource.bytes+data.resource.expandedBytes);
+ if(data.action!=='shutdown')assertActivationCapacity(shellCurrent?0:data.resource.bytes+data.resource.expandedBytes);
  if(data.action==='probe'){process.stdout.write(JSON.stringify({state:installed?(shellCurrent?'installed':'outdated'):'missing'}));return;}
  const label='ai.aglit.customer-guest.'+data.vmId,plist=path.join(root,'runtime.plist'),devLabel='ai.aglit.customer-development.'+data.vmId+'.'+data.sourceSessionId,devPlist=path.join(runtime,'development-runtime.plist');
  const inspectLabel=(name,allowExited=false)=>{const result=cp.spawnSync('/bin/launchctl',['print','gui/'+uid+'/'+name],{encoding:'utf8',timeout:5000,maxBuffer:65536});if(result.error)throw result.error;if(result.status!==0){if(!/Could not find service|Could not find specified service/i.test(result.stderr))throw Error('Native service state is uncertain');return;}const match=/^\tpid = ([0-9]+)\s*$/m.exec(result.stdout);if(!match){if(allowExited&&/^\tstate = (?:not running|exited|spawn scheduled|waiting)\s*$/m.test(result.stdout))return 0;throw Error('Native service process identity is uncertain');}if(!Number.isSafeInteger(Number(match[1]))||Number(match[1])<2)throw Error('Native service process identity is uncertain');return Number(match[1]);};
@@ -98,6 +98,27 @@ async function run(){
  const xmlEscape=s=>s.replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&apos;'}[c]));
  const launcherXml=entry=>'<?xml version="1.0"?><!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd"><plist version="1.0"><dict><key>Label</key><string>'+xmlEscape(devLabel)+'</string><key>ProgramArguments</key><array>'+[exe,entry,'--aglit-desktop-development-session='+data.sourceSessionId].map(x=>'<string>'+xmlEscape(x)+'</string>').join('')+'</array><key>RunAtLoad</key><true/><key>KeepAlive</key><false/><key>StandardOutPath</key><string>'+xmlEscape(path.join(runtime,'desktop.out.log'))+'</string><key>StandardErrorPath</key><string>'+xmlEscape(path.join(runtime,'desktop.err.log'))+'</string></dict></plist>';
  const admittedLauncher=bytes=>{const value=JSON.parse(command('/usr/bin/plutil',['-convert','json','-o','-',devPlist])),entry=value.ProgramArguments?.[1];if(typeof entry!=='string'||!path.isAbsolute(entry)||!/^packages\/desktop-app\/dist-dev-electron\/host-builds\/[a-f0-9]{64}\/desktop-app\/electron\/runtime-supervisor\.js$/.test(path.relative(workspace,entry))||bytes.toString('utf8')!==launcherXml(entry))throw Error('Original development launcher required');};
+ if(data.action==='shutdown'){
+  if(!shellCurrent)throw Error('Original signed development runtime required before shutdown');
+  const launcher=read(devPlist,65536);admittedLauncher(launcher);
+  if(inspectLabel(label,true)!==undefined||originalProcesses())throw Error('Original production runtime must remain stopped');
+  command('/usr/bin/python3',['-I','-S','-c',data.idleInspection,profile]);current();
+  const pid=inspectLabel(devLabel,true);
+  if(pid){if(command('/bin/ps',['-p',String(pid),'-o','uid=']).trim()!==String(uid)||command('/bin/ps',['-p',String(pid),'-o','comm=']).trim()!==exe||command('/bin/ps',['-p',String(pid),'-o','args=']).trim()!==JSON.parse(command('/usr/bin/plutil',['-convert','json','-o','-',devPlist])).ProgramArguments.join(' '))throw Error('Original development supervisor process changed');
+  if(inspectLabel(devLabel,true)!==pid||!read(devPlist,65536).equals(launcher))throw Error('Original development shutdown changed');
+  process.kill(pid,'SIGTERM');await waitGone(pid);await waitContainerGone();current();}
+  const stopped=inspectLabel(devLabel,true);
+  if(stopped!==0&&stopped!==undefined||!read(devPlist,65536).equals(launcher)||inspectLabel(label,true)!==undefined||originalProcesses())throw Error('Original development shutdown remains unconfirmed');
+  if(stopped===0)command('/bin/launchctl',['bootout','gui/'+uid+'/'+devLabel]);
+  if(inspectLabel(devLabel,true)!==undefined||appProcesses())throw Error('Original development children remain active');
+  command('/usr/bin/python3',['-I','-S','-c',data.idleInspection,profile]);current();
+  // The Host records issuance before sending the fixed confirmation. Losing
+  // SSH after that point may only join this native VM, never replay shutdown.
+  await new Promise((resolve,reject)=>process.stdout.write(JSON.stringify({state:'prepared',sourceSessionId:data.sourceSessionId})+'\n',error=>error?reject(error):resolve()));
+  await new Promise((resolve,reject)=>{let bytes=Buffer.alloc(0);const timer=setTimeout(()=>reject(Error('Original shutdown confirmation unavailable')),15000);process.stdin.on('data',chunk=>{bytes=Buffer.concat([bytes,chunk]);if(bytes.length>256){clearTimeout(timer);reject(Error('Bounded shutdown confirmation required'));return;}if(!bytes.includes(10))return;clearTimeout(timer);try{const value=JSON.parse(bytes.toString('utf8'));if(Object.keys(value).sort().join(',')!=='kind,sourceSessionId'||value.kind!=='aglit-development-shutdown-v1'||value.sourceSessionId!==data.sourceSessionId)throw Error('Original shutdown confirmation required');resolve()}catch(error){reject(error)}});process.stdin.once('end',()=>{clearTimeout(timer);reject(Error('Original shutdown confirmation ended'))});});
+  current();command('/usr/bin/python3',['-I','-S','-c',data.idleInspection,profile]);
+  command('/usr/bin/sudo',['-n','/sbin/shutdown','-h','now']);return;
+ }
  let migrated;
  // Only this incoming directory is temporary. Existing apps and unknown cache
  // entries are preserved, including on verification or activation failure.
@@ -345,13 +366,15 @@ async function start(staged:Staged,guest:OriginalDesktopSourceGuest,signal:Abort
   descriptor.verify();
  }finally{descriptor.close();}
  const b={installationId:guest.enrollment.owner.installationId,hostBinding:guest.enrollment.owner.hostBinding,vmId:guest.enrollment.options.vmId,enrollmentRevision:guest.enrollment.revision,guestUid:staged.guestUid,sourceSessionId:guest.sourceSessionId,generationSha256:staged.generationSha256,initialGenerationSha256:staged.initialGenerationSha256,resource,zipInspection,idleInspection,nativeCloneProgram,shellOverlayProgram};
- async function rpc(action:'probe'|'ensure',archive?:ReturnType<typeof heldResource>,verifyShell=false){
+ async function rpc(action:'probe'|'ensure'|'shutdown',archive?:ReturnType<typeof heldResource>,verifyShell=false,onShutdownIssued?:()=>void){
   await assertCurrent();const source='const data='+JSON.stringify({...b,action,verifyShell})+';\n'+program;
   const child=spawn('/usr/bin/ssh',[...guest.sshArgs,guest.destination,guestProgram(source)],{stdio:['pipe','pipe','pipe']});processes.add(child);
-  let out=Buffer.alloc(0),diagnostic='',failed=false,kill:ReturnType<typeof setTimeout>|undefined;
+  let out=Buffer.alloc(0),diagnostic='',failed=false,shutdownIssued=false,kill:ReturnType<typeof setTimeout>|undefined;
   const abort=()=>{failed=true;child.kill('SIGTERM');kill??=setTimeout(()=>child.kill('SIGKILL'),2000);};
   const timer=setTimeout(abort,300000);combined.addEventListener('abort',abort,{once:true});
-  child.stdout!.on('data',chunk=>{if(out.length+chunk.length>4096)abort();else out=Buffer.concat([out,chunk])});child.stderr!.on('data',chunk=>{if(diagnostic.length+chunk.length<=4096)diagnostic+=chunk.toString('utf8')});child.stdin!.on('error',()=>{});
+  child.stdout!.on('data',chunk=>{if(out.length+chunk.length>4096){abort();return;}out=Buffer.concat([out,chunk]);
+   if(action==='shutdown'&&!shutdownIssued&&out.includes(10)){try{const value=JSON.parse(out.toString('utf8'));if(Object.keys(value).sort().join(',')!=='sourceSessionId,state'||value.state!=='prepared'||value.sourceSessionId!==guest.sourceSessionId||!onShutdownIssued)throw Error();onShutdownIssued();shutdownIssued=true;child.stdin!.end(JSON.stringify({kind:'aglit-development-shutdown-v1',sourceSessionId:guest.sourceSessionId})+'\n');}catch{abort();}}
+  });child.stderr!.on('data',chunk=>{if(diagnostic.length+chunk.length<=4096)diagnostic+=chunk.toString('utf8')});child.stdin!.on('error',()=>{});
   const ended=new Promise<number|null>((resolve,reject)=>{child.once('error',reject);child.once('close',resolve)});
   try{
    let transfer:Promise<unknown>;
@@ -363,8 +386,8 @@ async function start(staged:Staged,guest:OriginalDesktopSourceGuest,signal:Abort
     try{if(stamp(fs.fstatSync(fd,{bigint:true}))!==stamp(fs.fstatSync(archive.fd,{bigint:true})))throw Error('Original runtime transfer identity changed');reader=fs.createReadStream('',{fd,autoClose:true,start:0,end:archive.size-1});}
     catch(error){fs.closeSync(fd);throw error;}
     transfer=pipeline(reader,child.stdin!,{signal:combined});
-   }else transfer=Promise.resolve(child.stdin!.end());
-   const settled=await Promise.allSettled([ended,transfer]);if(failed||settled[0].status!=='fulfilled'||settled[0].value!==0||settled[1].status!=='fulfilled'){let message='Original guest development startup failed; inspect its source runtime log';try{const value=JSON.parse(diagnostic.trim());if(value.kind==='aglit-desktop-development-runtime-failed-v1'&&typeof value.message==='string'&&/^[A-Za-z][A-Za-z0-9 ;.,()-]{0,240}$/.test(value.message))message=value.message}catch{}throw Error(message)}archive?.verify();await assertCurrent();return JSON.parse(out.toString('utf8'));}
+   }else transfer=Promise.resolve(action==='shutdown'?undefined:child.stdin!.end());
+   const settled=await Promise.allSettled([ended,transfer]);if(action==='shutdown'&&shutdownIssued)return{state:'stopping'};if(failed||settled[0].status!=='fulfilled'||settled[0].value!==0||settled[1].status!=='fulfilled'){let message='Original guest development startup failed; inspect its source runtime log';try{const value=JSON.parse(diagnostic.trim());if(value.kind==='aglit-desktop-development-runtime-failed-v1'&&typeof value.message==='string'&&/^[A-Za-z][A-Za-z0-9 ;.,()-]{0,240}$/.test(value.message))message=value.message}catch{}throw Error(message)}archive?.verify();if(action!=='shutdown')await assertCurrent();return JSON.parse(out.toString('utf8'));}
   finally{clearTimeout(timer);if(kill)clearTimeout(kill);combined.removeEventListener('abort',abort);if(child.exitCode===null&&child.signalCode===null)await stop(child);processes.delete(child);}
  }
  signal.addEventListener('abort',onAbort,{once:true});
@@ -386,6 +409,6 @@ async function start(staged:Staged,guest:OriginalDesktopSourceGuest,signal:Abort
    }finally{archive?.close();}
   }
   if(observed.state!=='ready'||! /^[a-f0-9]{64}$/.test(observed.generationSha256)||tunnelClosed)throw Error('Original source runtime readiness unavailable');
-  await assertCurrent();return Object.freeze({async assertReady(){if(tunnelClosed)throw Error('Original source forwards closed');const status=await rpc('probe');if(status.state!=='ready'||tunnelClosed)throw Error('Original source runtime is not ready');},async close(){signal.removeEventListener('abort',onAbort);await close();}});
+  await assertCurrent();let coldClosed=false;return Object.freeze({async assertReady(){if(tunnelClosed)throw Error('Original source forwards closed');const status=await rpc('probe');if(status.state!=='ready'||tunnelClosed)throw Error('Original source runtime is not ready');},async coldClose(){if(coldClosed)return;await guest.coldClose(async issued=>{const result=await rpc('shutdown',undefined,false,issued);if(result.state!=='stopping')throw Error('Original guest shutdown request was not confirmed')});coldClosed=true;},async close(){signal.removeEventListener('abort',onAbort);await close();}});
  }catch(error){signal.removeEventListener('abort',onAbort);await close();throw error;}
 }

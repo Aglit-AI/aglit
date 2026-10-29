@@ -243,6 +243,24 @@ export class CustomerMacStoreConsumer {
     return{values:parseCustomerVmResources({cpuCount:c.cpuCount,memoryMiB:Number(c.memoryBytes)/1048576,display:{width:c.displayWidth,height:c.displayHeight}},limits),
       limits,stopped:!this.vm,editable:false,revision:1,changeUnavailableReason:'native-restart-recovery-unavailable' as const};}
   async openSetup(){const record=await this.current();if(!record)throw denied();await this.start(record);return{vmId:record.vmId}}
+  private developmentClosing?:{record:string;vm:CustomerMacStoreVm;issued:boolean};
+  async coldCloseOriginal(record:Readonly<MacStoreGuestRecord>,shutdown:(issued:()=>void)=>Promise<void>){
+    await this.scope(record,undefined,true);
+    const binding=JSON.stringify(record);
+    if(this.developmentClosing&&this.developmentClosing.record!==binding)throw denied();
+    if(!this.developmentClosing){await this.assertLive(record);this.developmentClosing={record:binding,vm:this.vm!,issued:false}}
+    const original=this.developmentClosing.vm;
+    if(!this.developmentClosing.issued){
+      if(this.vm!==original)throw denied();
+      try{await shutdown(()=>{if(this.developmentClosing?.vm!==original)throw denied();this.developmentClosing.issued=true})}
+      catch(error){if(!this.developmentClosing.issued)throw error}
+    }else if(this.vm&&this.vm!==original)throw denied();
+    // Retain the exact handle across an uncertain SSH result; a later retry can
+    // join its positive STOPPED event without replaying a shutdown on a successor.
+    await original.waitForGuestShutdown();
+    if(this.vm===original){this.vm=undefined;this.vmRecord=undefined}
+    this.developmentClosing=undefined;
+  }
   async suspendOriginal(record:Readonly<MacStoreGuestRecord>){await this.scope(record,undefined,true);if(!this.vm)return;
     if(this.vmRecord?.nativeVmId!==record.nativeVmId||this.vmRecord.configurationSha256!==record.configurationSha256)throw denied();
     const original=this.vm;await original.suspend();await original.closed;this.vm=undefined;this.vmRecord=undefined}
