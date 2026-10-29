@@ -2538,7 +2538,8 @@ export class RuntimeGenerationSupervisor {
     const stamp = (stat: fs.Stats) => [stat.dev, stat.ino, stat.uid, stat.gid, stat.mode, stat.nlink, stat.size, stat.mtimeMs, stat.ctimeMs].join(':');
     let closed = false;
     const close = () => { if (!closed) {
-      if (stamp(fs.fstatSync(descriptor)) !== stamp(before)) throw new Error('Public native worker descriptor changed before closure');
+      const current = fs.fstatSync(descriptor);
+      if (current.dev !== before.dev || current.ino !== before.ino) throw new Error('Public native worker descriptor changed before closure');
       fs.closeSync(descriptor); closed = true;
     } };
     const assertCurrent = () => {

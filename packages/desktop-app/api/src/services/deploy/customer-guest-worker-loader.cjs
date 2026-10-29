@@ -20,7 +20,8 @@ function readHeldCustomerGuestWorkerFile({ file, record, assertRootCurrent }) {
   let closed = false;
   const held = fs.fstatSync(fd);
   const close = () => { if (!closed) {
-    if (stamp(fs.fstatSync(fd)) !== stamp(held)) throw Error('Guest worker descriptor changed before closure');
+    const current = fs.fstatSync(fd);
+    if (current.dev !== held.dev || current.ino !== held.ino) throw Error('Guest worker descriptor changed before closure');
     fs.closeSync(fd); closed = true;
   } };
   const assertCurrent = () => {

@@ -54,7 +54,8 @@ function holdDevelopmentCustomerWorker(entryPath){
   const assertCurrent=()=>{shared?.assertCurrent();const current=fs.lstatSync(root);if(closed||stamp(fs.fstatSync(fd))!==stamp(before)||stamp(fs.lstatSync(file))!==stamp(before)||
     current.dev!==directory.dev||current.ino!==directory.ino||current.isSymbolicLink()||fs.realpathSync(root)!==root)throw Error('Original development worker changed');};
   assertCurrent();return{root,source:value.source,sourceSha256:value.sourceSha256,files:value.files,assertCurrent,close(){if(!closed){
-   if(stamp(fs.fstatSync(fd))!==stamp(before))throw Error('Development worker descriptor changed before closure');
+   const current=fs.fstatSync(fd);
+   if(current.dev!==before.dev||current.ino!==before.ino)throw Error('Development worker descriptor changed before closure');
    fs.closeSync(fd);closed=true;
   }}};
  }catch(error){fs.closeSync(fd);throw error;}
