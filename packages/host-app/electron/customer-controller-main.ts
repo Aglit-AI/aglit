@@ -636,6 +636,9 @@ async function startController() {
   let cleanupStage='cleanup-producers';
   const cleanupPhase=(phase:string)=>{cleanupStage=phase;if(signedMacSource)console.info(JSON.stringify({kind:'aglit-host-source-cleanup-phase-v1',phase}));};
   const cleanup = () => closing ??= (async () => {
+    // Unsupported suspend must veto quit before source, viewers or controls close.
+    cleanupPhase('cleanup-vm-preflight');
+    if(setup&&'assertHostCloseAvailable' in setup)await setup.assertHostCloseAvailable();
     cleanupPhase('cleanup-preflight');await downloadObserver.preflightCleanup();
     cleanupPhase('cleanup-producers');
     if(macSourceTransports.size){
@@ -729,6 +732,7 @@ async function startController() {
         ['AGLIT_GUEST_SESSIONS_ACTIVE','Finish active mini computer sessions, then try quitting again.'],
         ['AGLIT_GUEST_PROVIDER_WORK_ACTIVE','Wait for mini computer tasks to finish, then try quitting again.'],
         ['AGLIT_GUEST_IDLE_UNAVAILABLE','Mini computer idle state could not be verified. Your work was preserved. Keep Aglit open and retry.'],
+        ['AGLIT_GUEST_SUSPEND_UNAVAILABLE','This mini computer does not support saving its running state yet. Use Stop mini computer before quitting. Your connection and controls were preserved.'],
       ]).get(code)??'Keep Aglit open and stop your mini computer before quitting.';
       void dialog.showErrorBox('Mini computer cleanup could not finish',detail); }); });
   // This controller starts after app.whenReady(). Keep repeat POSIX shutdown
