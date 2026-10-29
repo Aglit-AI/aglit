@@ -56,6 +56,21 @@ function processQuery(command: string, args: string[]): Promise<string> {
     env: { ...process.env, LC_ALL: 'C' },
   }, (error, stdout) => error ? reject(error) : resolve(stdout.trim())));
 }
+async function windowsChildFacts(pid: number): Promise<{ start: string; path: string }> {
+  const text = await processQuery('powershell.exe', ['-NoProfile','-NonInteractive','-Command',
+    '$p=Get-Process -Id ' + pid + ' -ErrorAction Stop;try{' +
+    '$held=$p.Handle;$start=$p.StartTime.ToUniversalTime().Ticks.ToString();$path=$p.Path;' +
+    '$again=Get-Process -Id ' + pid + ' -ErrorAction Stop;try{' +
+    'if($p.HasExited -or $again.StartTime.ToUniversalTime().Ticks.ToString() -cne $start){throw "Native process changed"};' +
+    '[Console]::Write((@{start=$start;path=$path}|ConvertTo-Json -Compress))' +
+    '}finally{$again.Dispose()}}finally{$p.Dispose()}']);
+  const facts: unknown = JSON.parse(text);
+  exact(facts, ['start','path']);
+  if (typeof facts.start !== 'string' || !/^[0-9]{1,24}$/.test(facts.start) ||
+      typeof facts.path !== 'string' || facts.path.length > 4096 || !path.isAbsolute(facts.path))
+    throw new Error('Unknown native Windows process facts');
+  return facts as { start: string; path: string };
+}
 export async function captureNativeMcpChildStart(pid: number): Promise<string | null> {
   if (!Number.isSafeInteger(pid) || pid <= 0) return null;
   try {
@@ -98,26 +113,30 @@ export async function fingerprintNativeMcpExecutable(file: string): Promise<{ sh
 }
 export async function captureNativeMcpChildBinding(pid: number, command: string): Promise<
   Pick<NativeMcpOwner, 'childPid' | 'processStartIdentity' | 'executablePath' | 'executableSha256' | 'processRole'> | null> {
-  const processStartIdentity = await captureNativeMcpChildStart(pid);
-  if (!processStartIdentity) return null;
   try {
+    if (!Number.isSafeInteger(pid) || pid <= 0) return null;
+    // Retain the same process while measuring birth and image together, on both
+    // sides of the full executable digest. No per-process facts are cached.
+    const windowsBefore = process.platform === 'win32' ? await windowsChildFacts(pid) : null;
+    const processStartIdentity = windowsBefore ? 'win32:' + windowsBefore.start
+      : await captureNativeMcpChildStart(pid);
+    if (!processStartIdentity) return null;
     const measured = process.platform === 'win32'
-      ? await processQuery('powershell.exe', ['-NoProfile','-NonInteractive','-Command',
-          '(Get-Process -Id ' + pid + ' -ErrorAction Stop).Path'])
+      ? windowsBefore!.path
       : await processQuery('ps', ['-p', String(pid), '-o', 'comm=']);
     if (!path.isAbsolute(measured) || !path.isAbsolute(command)) return null;
     const executablePath = await fs.promises.realpath(measured);
     const selected = await fs.promises.realpath(command);
     const equal = process.platform === 'win32'
       ? executablePath.toLowerCase() === selected.toLowerCase() : executablePath === selected;
-    if (!equal || await captureNativeMcpChildStart(pid) !== processStartIdentity) return null;
+    if (!equal || (!windowsBefore && await captureNativeMcpChildStart(pid) !== processStartIdentity)) return null;
     const fingerprint = await fingerprintNativeMcpExecutable(executablePath);
+    const windowsAfter = windowsBefore ? await windowsChildFacts(pid) : null;
     const measuredAfter = process.platform === 'win32'
-      ? await processQuery('powershell.exe', ['-NoProfile','-NonInteractive','-Command',
-          '(Get-Process -Id ' + pid + ' -ErrorAction Stop).Path'])
+      ? windowsAfter!.path
       : await processQuery('ps', ['-p', String(pid), '-o', 'comm=']);
     if (await fs.promises.realpath(measuredAfter) !== executablePath ||
-        await captureNativeMcpChildStart(pid) !== processStartIdentity) return null;
+        (windowsAfter ? 'win32:' + windowsAfter.start : await captureNativeMcpChildStart(pid)) !== processStartIdentity) return null;
     const leaf = path.basename(executablePath).toLowerCase();
     const magic = fingerprint.magic;
     const binary = magic.startsWith('4d5a') ||
