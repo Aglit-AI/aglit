@@ -1,4 +1,4 @@
-import {startWindowsCustomerDevelopmentForward} from './customer-windows-development-forward';
+import {startWindowsCustomerDevelopmentForward,closeWindowsCustomerDevelopmentForwards} from './customer-windows-development-forward';
 import {getWindowsDevelopmentSourceCapability} from './customer-windows-development-capability';
 import type {WindowsSourceDependencies,WindowsOriginalDevelopmentGuest} from './customer-windows-development-contract';
 import {customerWindowsDevelopmentShellProgram} from './customer-windows-development-shell';
@@ -513,7 +513,17 @@ if(Test-Path -LiteralPath $log){[AglitPrivateGuestFile]::Verify($log,$sid,$false
  private sourceForwardStarting?:Promise<Readonly<{assertCurrent():Promise<void>;close():Promise<void>}>>;
  private sourceForward?:Readonly<{assertCurrent():Promise<void>;close():Promise<void>}>;
  private sourceForwardSession?:string;
- async closeDevelopmentSource():Promise<void>{this.sourceLifetime.abort();await this.sourcePreparation?.catch(()=>{});await this.sourceForwardStarting?.catch(()=>{});const current=this.sourceForward;if(current)await current.close();this.sourceForward=undefined;this.sourceForwardSession=undefined;this.sourceGuest=undefined;this.sourceLifetime=new AbortController();}
+ private sourceForwardBinding?:Readonly<{owner:Readonly<CustomerWindowsGuestLocalOwner>;sourceSessionId:string}>;
+ async closeDevelopmentSource():Promise<void>{
+  this.sourceLifetime.abort();await this.sourcePreparation?.catch(()=>{});await this.sourceForwardStarting?.catch(()=>{});
+  const current=this.sourceForward,binding=this.sourceForwardBinding;let failure:unknown;
+  try{if(current)await current.close();}catch(error){failure=error;}
+  // A failed start may have no returned handle. The retained original binding
+  // joins only children already admitted by that exact source session.
+  if(binding)await closeWindowsCustomerDevelopmentForwards(binding.owner,binding.sourceSessionId);
+  else if(failure)throw failure;
+  this.sourceForward=undefined;this.sourceForwardSession=undefined;this.sourceForwardBinding=undefined;this.sourceGuest=undefined;this.sourceLifetime=new AbortController();
+ }
  private sourceGuest?:WindowsOriginalDevelopmentGuest;
  private async resumeDevelopmentSource():Promise<void>{
   if(!this.deps.developmentSource||!getWindowsDevelopmentSourceCapability())return;
@@ -536,10 +546,16 @@ if(Test-Path -LiteralPath $log){[AglitPrivateGuestFile]::Verify($log,$sid,$false
   const ensureShell=async(copySignal:AbortSignal)=>{if(shell)return;await assertLive();await this.ensureHostTransport(v);const envelope=await source.envelope();if(envelope.kind!=='aglit-windows-dev-native-envelope-v1'||!path.win32.isAbsolute(envelope.archivePath)||!/^electron\.exe$/.test(envelope.executable)||!/^[a-f0-9]{64}$/.test(envelope.sha256))throw Error('Original registered Dev envelope required');const stat=await fs.promises.lstat(envelope.archivePath);if(!stat.isFile()||stat.isSymbolicLink()||stat.nlink!==1||stat.size!==envelope.bytes)throw Error('Native Dev envelope changed');const hash=createHash('sha256');for await(const bytes of fs.createReadStream(envelope.archivePath))hash.update(bytes);if(hash.digest('hex')!==envelope.sha256)throw Error('Native Dev envelope hash changed');const plan=JSON.parse(await this.runRecord(v,customerWindowsDevelopmentEnvelopeIncoming,{owner,sha256:envelope.sha256,bytes:envelope.bytes},copySignal,45000));if(!plan||Object.keys(plan).sort().join(',')!=='path,present'||typeof plan.present!=='boolean'||typeof plan.path!=='string'||!path.win32.isAbsolute(plan.path)||!plan.path.endsWith('\\Aglit Customer Guest\\profile\\development\\incoming-native-'+envelope.sha256+'.zip'))throw Error('Fixed native envelope destination required');if(!plan.present)await copy(envelope.archivePath,plan.path,copySignal);shell=JSON.parse(await this.runRecord(v,customerWindowsDevelopmentShellProgram,{owner,baseline:staged.baseline,loader:source.loader,electronVersion:envelope.electronVersion,nodeModuleVersion:envelope.nodeModuleVersion,envelope},copySignal,180000));if(shell.kind!=='aglit-windows-desktop-source-shell-ready-v1'||!/^[a-f0-9]{64}$/.test(shell.shellSha256)||!shell.shell||!path.win32.isAbsolute(shell.launcher))throw Error('Actual native Dev shell readiness is unavailable')};
   const ensureForward=async(forwardSignal:AbortSignal)=>{
    if(this.sourceForward){if(this.sourceForwardSession!==sourceSessionId)throw Error('Another original source forward is preserved');await assertLive();await this.sourceForward.assertCurrent();return;}
+   if(this.sourceForwardStarting){await this.sourceForwardStarting;return;}
    if(!this.deps.custody.openDevelopmentRelay)throw Error('This original VM transport does not support source forwarding');
-   await assertLive();await this.ensureHostTransport(v);
+   const binding=this.sourceForwardBinding;
+   if(binding&&(binding.sourceSessionId!==sourceSessionId||JSON.stringify(binding.owner)!==JSON.stringify(owner)))throw Error('Another original source forward binding is preserved');
+   this.sourceForwardBinding??=Object.freeze({owner,sourceSessionId});
    const activeSignal=AbortSignal.any([forwardSignal,lifetimeSignal,signal]);
-   const starting=this.password(v,async file=>startWindowsCustomerDevelopmentForward({relay:await this.deps.custody.openDevelopmentRelay!(v.user,file),owner,sourceSessionId,nodeSha256:customerWindowsHostTransport.sha256,signal:activeSignal,assertLive,assertLease}));
+   const starting=(async()=>{
+    await assertLive();if(binding)await closeWindowsCustomerDevelopmentForwards(binding.owner,binding.sourceSessionId);await this.ensureHostTransport(v);activeSignal.throwIfAborted();
+    return this.password(v,async file=>startWindowsCustomerDevelopmentForward({relay:await this.deps.custody.openDevelopmentRelay!(v.user,file),owner,sourceSessionId,nodeSha256:customerWindowsHostTransport.sha256,signal:activeSignal,assertLive,assertLease}));
+   })();
    this.sourceForwardStarting=starting;
    try{this.sourceForward=await starting;this.sourceForwardSession=sourceSessionId;}
    finally{if(this.sourceForwardStarting===starting)this.sourceForwardStarting=undefined;}
