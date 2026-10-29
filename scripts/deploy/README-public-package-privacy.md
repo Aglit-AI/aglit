@@ -54,6 +54,9 @@ the original layout and the reviewed layout with remote-login guidance.
 The copied Faker 10.6.0 directory fixture requires its complete literal hash,
 fixed split expression, exact upstream member hash and lockfile-bound registry
 integrity. Only the original finding span is classified as public fixture data.
+The fixed Python runtime manifest includes the unchanged Tcl `MkChoose.tcl`
+demo, independently matched to the original public distribution and checksum.
+Its complete file hash remains mandatory; no Python/Tcl directory is exempted.
 
 Both `host-app` and `desktop-app` GitHub releases use `scan-github-release.py`
 before the first draft upload. The independent master-only publication workflow
