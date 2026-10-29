@@ -75,7 +75,7 @@ def inspect_inputs():
     parser.add_argument('--source', type=Path, required=True)
     parser.add_argument('--donor', type=Path, required=True)
     args = parser.parse_args()
-    parent = Path.home() / 'Projects/aglit-ai-release-pipeline/release-tooling'
+    parent = Path.home() / '.aglit-ai/pipelines/release-tooling'
     require(args.source.parent.parent == parent and args.source.name == 'source'
             and args.source.resolve() == args.source and args.donor.resolve() == args.donor,
             'canonical tooling input inventory required')
@@ -127,7 +127,7 @@ def main():
             and v['version'] == 1 and v['state'] == 'sharing' and v['pid'] == os.getppid(),
             'original live creation occurrence required')
     root, donor = Path(v['source']), Path(v['donor'])
-    parent = Path.home() / 'Projects/aglit-ai-release-pipeline/release-tooling'
+    parent = Path.home() / '.aglit-ai/pipelines/release-tooling'
     require(re.fullmatch(r'[a-f0-9]{40}', v['sha']) and root == parent / ('runner-' + v['sha']) / 'source'
             and root.resolve() == root and donor.resolve() == donor and root != donor
             and intent == root.parent / 'fresh-input-sharing.json' and root.stat().st_ino == v['sourceInode'],

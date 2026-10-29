@@ -90,7 +90,7 @@ for helper, binding in DESKTOP_BINDINGS.items():
     PACKET_HASHES[DESKTOP_RECEIPT_NAMES[helper]] = binding["compilerReceiptSha256"]
 BINARY_ARCHITECTURES = {"customer-guest-enrollment": ("arm64",), "tart-guest-agent": ("arm64", "x86_64"),
                         "customer-restore-image": ("arm64",), **{name: ("arm64",) for name in DESKTOP_BINDINGS}}
-BUILD_ROOT = Path("/Users/admin/.aglit-ai/purgeable-artifacts")
+BUILD_ROOT = Path("/Users/admin/.aglit-ai/pipelines/artifacts")
 UNLOCK = Path("/private/tmp/aglit-final-keychain-stdin-unlock-5ceb.py")
 UNLOCK_SHA = "44b74925a9fb73c244ebd76d0bcc91b38ebfe415b0581c3da506c7bf709c4d4f"
 IDENTITY = "Developer ID Application: Aglit AI, Inc. (8DVJD3J343)"

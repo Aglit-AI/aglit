@@ -40,7 +40,7 @@ async function publish(options) {
   try {
     const request=c.parse(custody.small(custody.file(options.input,65536,true)).toString('utf8'));
     c.validate(request,inputSchema,0,inputSchema);
-    const candidate=request.candidateDirectory,base=path.join(os.homedir(),'.aglit-ai/purgeable-artifacts');
+    const candidate=request.candidateDirectory,base=path.join(os.homedir(),'.aglit-ai/pipelines/artifacts');
     need(path.dirname(candidate)===base);custody.directory(base);custody.directory(candidate,true);
     // Require the genuine observation before hashes, credentials, output or cloud writes.
     const observationRaw=custody.small(custody.file(path.join(candidate,'qualification-observation.json'),65536,true));

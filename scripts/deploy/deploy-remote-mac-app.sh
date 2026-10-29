@@ -3897,61 +3897,6 @@ python3 -c {q(retention_command)} --deploy-root {q(deploy_root)} --apply --durin
         timeout=900,
     )
 
-def schedule_guest_deploy_cache_prune(vm_name):
-    retention_command = (
-        "import base64; exec(compile(base64.b64decode("
-        + repr(managed_macos_retention_script_b64)
-        + "), '<managed-macos-deploy-retention>', 'exec'))"
-    )
-    cleanup_script = f'''set -u
-deploy_root={q(deploy_root)}
-lock_dir="$deploy_root/.deploy-cache-prune.lock"
-if ! mkdir "$lock_dir" 2>/dev/null; then
-  owner_pid="$(cat "$lock_dir/owner-pid" 2>/dev/null || true)"
-  case "$owner_pid" in
-    ''|*[!0-9]*) owner_pid='' ;;
-  esac
-  if [ -n "$owner_pid" ] && kill -0 "$owner_pid" 2>/dev/null; then
-    touch "$lock_dir/rerun"
-    exit 0
-  fi
-  rm -rf "$lock_dir"
-  mkdir "$lock_dir" 2>/dev/null || exit 0
-fi
-printf '%s\\n' "$$" > "$lock_dir/owner-pid"
-trap 'rm -rf "$lock_dir"' EXIT HUP INT TERM
-/usr/bin/renice 15 -p "$$" >/dev/null 2>&1 || true
-
-while :; do
-  rm -f "$lock_dir/rerun"
-  # Stages and backups use the same fail-closed reference/session/rollback checks as generations.
-  # Session-aware retention is off the promotion path. A failed inventory leaves bundles intact.
-  python3 -c {q(retention_command)} --deploy-root {q(deploy_root)} --apply --keep 0 --include-retired-artifacts || echo "Generation retention deferred; see error above."
-
-  rm -f "$lock_dir/owner-pid"
-  if [ -f "$lock_dir/rerun" ]; then
-    continue
-  fi
-  if rmdir "$lock_dir" 2>/dev/null; then
-    trap - EXIT HUP INT TERM
-    break
-  fi
-done
-'''
-    encoded_script = base64.b64encode(cleanup_script.encode('utf-8')).decode('ascii')
-    decoded_command = (
-        f"printf '%s' {q(encoded_script)} | /usr/bin/base64 -D | /bin/sh"
-    )
-    tart_shell(
-        vm_name,
-        f'''set -e
-mkdir -p {q(deploy_root)}
-python3 -c {q(retention_command)} --deploy-root {q(deploy_root)} --install-schedule-source-base64 {q(managed_macos_retention_script_b64)} --keep 0
-nohup /bin/sh -c {q(decoded_command)} </dev/null > {q(os.path.join(deploy_root, 'deploy-cache-prune.log'))} 2>&1 &
-''',
-        timeout=20,
-    )
-
 def sync_host_app_to_guest(vm_name, guest_stage_dir, http_port, delta_base_app_path=None):
     if delta_unpacked_runtime_only:
         stage_app_path = os.path.join(guest_stage_dir, 'Aglit AI.app')
@@ -7364,8 +7309,7 @@ def install_fast_deploy_policy():
                    + ' --slug ' + q(slug) + ' --expected-active-id ' + q(expected_active_id)
                    + ' --supervisor-port ' + q(str(remote_port)), timeout=120)
     globals()['record_guest_current_generation'] = record_routed
-    for name in ('record_guest_current_generation', 'prune_guest_demo_source_bundles',
-                 'schedule_guest_deploy_cache_prune'):
+    for name in ('record_guest_current_generation', 'prune_guest_demo_source_bundles'):
         globals()[name] = nonblocking(globals()[name])
     # Controller adoption reads its state once; it does not poll health or recover.
     def inspect_handoff(vm_name, remote_port, *args, **kwargs):
@@ -7858,10 +7802,6 @@ done''',
                 release_guest_deploy_lock(vm_name, slug)
                 guest_lock_acquired = False
             prune_guest_demo_source_bundles(vm_name, guest)
-            try:
-                schedule_guest_deploy_cache_prune(vm_name)
-            except Exception as exc:
-                print(f'warning: unable to schedule guest deploy cache prune: {exc}')
             results.append({
                 'deviceId': device_id,
                 'deviceName': device_name,
@@ -7872,7 +7812,6 @@ done''',
             if guest_lock_acquired:
                 release_guest_deploy_lock(vm_name, slug)
                 guest_lock_acquired = False
-            schedule_guest_deploy_cache_prune(vm_name)
             raise SystemExit(f'guest deploy single attempt failed: {sanitized_deploy_failure(exc)}') from None
 finally:
     for locked_vm_name, locked_slug in list(active_guest_locks):
@@ -9345,61 +9284,6 @@ def reclaim_guest_generations_for_space(vm_name):
 python3 -c {q(retention_command)} --deploy-root {q(deploy_root)} --apply --during-deploy --keep 0 --min-age-seconds 60
 ''',
         timeout=900,
-    )
-
-def schedule_guest_deploy_cache_prune(vm_name):
-    retention_command = (
-        "import base64; exec(compile(base64.b64decode("
-        + repr(managed_macos_retention_script_b64)
-        + "), '<managed-macos-deploy-retention>', 'exec'))"
-    )
-    cleanup_script = f'''set -u
-deploy_root={q(deploy_root)}
-lock_dir="$deploy_root/.deploy-cache-prune.lock"
-if ! mkdir "$lock_dir" 2>/dev/null; then
-  owner_pid="$(cat "$lock_dir/owner-pid" 2>/dev/null || true)"
-  case "$owner_pid" in
-    ''|*[!0-9]*) owner_pid='' ;;
-  esac
-  if [ -n "$owner_pid" ] && kill -0 "$owner_pid" 2>/dev/null; then
-    touch "$lock_dir/rerun"
-    exit 0
-  fi
-  rm -rf "$lock_dir"
-  mkdir "$lock_dir" 2>/dev/null || exit 0
-fi
-printf '%s\\n' "$$" > "$lock_dir/owner-pid"
-trap 'rm -rf "$lock_dir"' EXIT HUP INT TERM
-/usr/bin/renice 15 -p "$$" >/dev/null 2>&1 || true
-
-while :; do
-  rm -f "$lock_dir/rerun"
-  # Stages and backups use the same fail-closed reference/session/rollback checks as generations.
-  # Session-aware retention is off the promotion path. A failed inventory leaves bundles intact.
-  python3 -c {q(retention_command)} --deploy-root {q(deploy_root)} --apply --keep 0 --include-retired-artifacts || echo "Generation retention deferred; see error above."
-
-  rm -f "$lock_dir/owner-pid"
-  if [ -f "$lock_dir/rerun" ]; then
-    continue
-  fi
-  if rmdir "$lock_dir" 2>/dev/null; then
-    trap - EXIT HUP INT TERM
-    break
-  fi
-done
-'''
-    encoded_script = base64.b64encode(cleanup_script.encode('utf-8')).decode('ascii')
-    decoded_command = (
-        f"printf '%s' {q(encoded_script)} | /usr/bin/base64 -D | /bin/sh"
-    )
-    tart_shell(
-        vm_name,
-        f'''set -e
-mkdir -p {q(deploy_root)}
-python3 -c {q(retention_command)} --deploy-root {q(deploy_root)} --install-schedule-source-base64 {q(managed_macos_retention_script_b64)} --keep 0
-nohup /bin/sh -c {q(decoded_command)} </dev/null > {q(os.path.join(deploy_root, 'deploy-cache-prune.log'))} 2>&1 &
-''',
-        timeout=20,
     )
 
 def sync_host_app_to_guest(vm_name, guest_stage_dir, http_port, delta_base_app_path=None):
@@ -12805,8 +12689,7 @@ def install_fast_deploy_policy():
                    + ' --slug ' + q(slug) + ' --expected-active-id ' + q(expected_active_id)
                    + ' --supervisor-port ' + q(str(remote_port)), timeout=120)
     globals()['record_guest_current_generation'] = record_routed
-    for name in ('record_guest_current_generation', 'prune_guest_demo_source_bundles',
-                 'schedule_guest_deploy_cache_prune'):
+    for name in ('record_guest_current_generation', 'prune_guest_demo_source_bundles'):
         globals()[name] = nonblocking(globals()[name])
     # Controller adoption reads its state once; it does not poll health or recover.
     def inspect_handoff(vm_name, remote_port, *args, **kwargs):
@@ -13296,10 +13179,6 @@ done''',
                 release_guest_deploy_lock(vm_name, slug)
                 guest_lock_acquired = False
             prune_guest_demo_source_bundles(vm_name, guest)
-            try:
-                schedule_guest_deploy_cache_prune(vm_name)
-            except Exception as exc:
-                print(f'warning: unable to schedule guest deploy cache prune: {exc}')
             results.append({
                 'deviceId': device_id,
                 'deviceName': device_name,
@@ -13310,7 +13189,6 @@ done''',
             if guest_lock_acquired:
                 release_guest_deploy_lock(vm_name, slug)
                 guest_lock_acquired = False
-            schedule_guest_deploy_cache_prune(vm_name)
             raise SystemExit(f'guest deploy single attempt failed: {sanitized_deploy_failure(exc)}') from None
 finally:
     for locked_vm_name, locked_slug in list(active_guest_locks):

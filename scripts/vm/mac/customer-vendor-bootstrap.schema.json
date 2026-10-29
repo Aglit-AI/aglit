@@ -290,7 +290,7 @@
         },
         "jobDirectory": {
           "type": "string",
-          "pattern": "^/Users/admin/\\.aglit-ai/purgeable-artifacts/customer-vendor-bootstrap-[0-9a-f-]{36}$"
+          "pattern": "^/Users/admin/\\.aglit-ai/(?:purgeable-artifacts|pipelines/artifacts)/customer-vendor-bootstrap-[0-9a-f-]{36}$"
         }
       }
     },

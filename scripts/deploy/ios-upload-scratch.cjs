@@ -193,7 +193,7 @@ function collectUploadScratch() {
   if (process.platform !== 'darwin') return { disposition: 'preserved', reason: 'native-mac-required' };
   const deadline = Date.now() + 45000, home = os.homedir(); let release;
   try {
-    const releaseRoot = path.join(home, '.aglit-ai/release-artifacts'), root = path.join(releaseRoot, '.ios-upload-scratch');
+    const releaseRoot = path.join(home, '.aglit-ai/pipelines/release-artifacts'), root = path.join(releaseRoot, '.ios-upload-scratch');
     if (absent(root)) return { disposition: 'empty' };
     files.directory(home); files.directory(releaseRoot); files.directory(root, true);
     release = lockRoot(root, deadline);
@@ -222,7 +222,7 @@ async function prepareUploadScratch({ sourceRoot }) {
     const rootCheck = capture('git', ['-C', sourceRoot, '-c', 'core.fsmonitor=false', '-c', 'diff.autoRefreshIndex=false', '-c', 'credential.interactive=false', 'rev-parse', '--show-toplevel'], deadline, 16384).trim();
     need(fs.realpathSync(rootCheck) === sourceRoot, 'original-upload-source-unavailable');
     const revision = capture('git', ['-C', sourceRoot, '-c', 'core.fsmonitor=false', '-c', 'credential.interactive=false', 'rev-parse', 'HEAD'], deadline, 16384).trim(); need(/^[a-f0-9]{40}$/.test(revision), 'original-upload-source-unavailable');
-    const device = machine(home, deadline), releaseRoot = path.join(home, '.aglit-ai/release-artifacts'); files.canonical(releaseRoot); fs.mkdirSync(releaseRoot, { recursive: true, mode: 0o700 }); files.directory(releaseRoot);
+    const device = machine(home, deadline), releaseRoot = path.join(home, '.aglit-ai/pipelines/release-artifacts'); files.canonical(releaseRoot); fs.mkdirSync(releaseRoot, { recursive: true, mode: 0o700 }); files.directory(releaseRoot);
     const root = path.join(releaseRoot, '.ios-upload-scratch'); await files.privateDirectory(root); release = lockRoot(root, deadline);
     let usage = inspectRoot(root, deadline);
     if (usage.resumable.length) { reconcileCapsule(root, usage.resumable[0], device, false, deadline); usage = inspectRoot(root, deadline); }

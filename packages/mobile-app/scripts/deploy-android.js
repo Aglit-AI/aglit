@@ -912,7 +912,7 @@ async function reserveFreshVersionCode() {
         for (const code of codes) maximum = Math.max(maximum, androidVersionCode(code));
       }
     }
-    const directory = path.join(os.homedir(), '.aglit-ai/release-artifacts/android');
+    const directory = path.join(os.homedir(), '.aglit-ai/pipelines/release-artifacts/android');
     fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
     const file = path.join(directory, `version-code-${packageName}.json`);
     if (fs.existsSync(file)) {
