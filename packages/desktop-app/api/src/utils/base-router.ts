@@ -443,7 +443,7 @@ export class BaseRouter {
     const mockRes = BaseRouter.createStaticMockResponse(undefined, route.streaming || false);
 
     const operation = options?.isIpc ? matchRoute(request.method, resolvedPath)?.operationId : undefined;
-    if (operation === 'getAgentDevices' || operation === 'attachAgentDevice') {
+    if (operation === 'getAgentDevices' || operation === 'attachAgentDevice' || operation === 'setAgentPhoneAccess') {
       const { admitNativeAgentDeviceSettings } = await import('../routers/agent-device-settings-handlers');
       await admitNativeAgentDeviceSettings(mockReq);
     }

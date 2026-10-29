@@ -158,8 +158,22 @@ components:
     AgentDeviceSettings:
       type: object
       additionalProperties: false
-      required: [devices, available]
+      required: [enabled, devices, available, connections]
       properties:
+        enabled:
+          type: boolean
+          description: Explicit owner opt-in for phone viewing and input on this employee's original computer. Defaults to false.
+        connections:
+          type: array
+          maxItems: 2
+          items:
+            type: object
+            additionalProperties: false
+            required: [platform, status, message]
+            properties:
+              platform: {type: string, enum: [ios, android]}
+              status: {type: string, enum: [ready, unavailable, unconfigured]}
+              message: {type: string, maxLength: 300}
         devices:
           type: array
           maxItems: 32
@@ -2045,7 +2059,7 @@ paths:
         - {name: agentId, in: path, required: true, schema: {type: string, minLength: 1}}
       responses:
         '200':
-          description: Assigned devices and available connected iPhones
+          description: Phone access preference, bridge readiness and connected phones
           content:
             application/json:
               schema: {$ref: '#/components/schemas/AgentDeviceSettings'}
@@ -2054,7 +2068,7 @@ paths:
         '503': {description: Original phone bridge unavailable}
     post:
       operationId: attachAgentDevice
-      summary: Attach a connected iPhone to the employee's existing computer
+      summary: Attach a connected phone to the employee's existing computer
       description: Revalidates the phone on its original host. Never moves an existing assignment or accepts transport configuration from the caller.
       x-remote-access: true
       x-aglit-local-sdk-alternative: true
@@ -2082,6 +2096,36 @@ paths:
         '403': {description: Original employee device owner required}
         '409': {description: Phone is already bound to another employee or host}
         '503': {description: Original phone bridge unavailable}
+    patch:
+      operationId: setAgentPhoneAccess
+      summary: Enable or disable connected phone viewing and control
+      description: Requires the original device owner. Disabled by default. Disabling revokes phone capture and input, including active viewers, while preserving phone assignments and the computer's own stream.
+      x-remote-access: true
+      x-aglit-local-sdk-alternative: true
+      x-aglit-reject-unknown-query: true
+      security: [{oauth: []}, {localSdk: []}]
+      parameters:
+        - {name: agentId, in: path, required: true, schema: {type: string, minLength: 1}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [enabled]
+              properties:
+                enabled: {type: boolean}
+      responses:
+        '200':
+          description: Current phone access and connected phones
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AgentDeviceSettings'}
+        '400': {description: Invalid or unknown input}
+        '401': {description: Authentication required}
+        '403': {description: Original employee device owner required}
+        '503': {description: Phone access settings unavailable}
   /customer-guest/pipelines/exchange: {"post":{"operationId":"exchangeCustomerHostPipelines","tags":["Pipelines"],"summary":"Exchange source-bound pipeline commands with the original physical host","description":"Private enrolled host pull transport only. Requires consolidated local SDK authorization, loopback peer and local guest runtime, plus independently bound host enrollment and immutable native command authority. Posted owner IDs confer no authority. No generic shell, environment, cwd, agent task creation, host enrollment or new access grant is accepted. Physical commands and canonical guest agent workflows retain distinct actual workspaces. Admission acknowledgements never prove process closure; uncertain physical work is not replayed. Ordinary renderer proxy requests must not receive SDK authorization for this route; only the existing main-process enrolled relay capability may send it.","security":[{"localSdk":[]}],"x-aglit-reject-unknown-query":true,"requestBody":{"required":true,"content":{"application/json":{"schema":{"$ref":"#/components/schemas/CustomerHostPipelineExchangeInput"}}}},"responses":{"200":{"description":"Exact lease and original native occurrence exchange","content":{"application/json":{"schema":{"$ref":"#/components/schemas/CustomerHostPipelineExchangeResult"}}}},"400":{"description":"Invalid exchange input"},"401":{"description":"Private SDK authorization required"},"403":{"description":"Original enrolled host and guest binding required"},"409":{"description":"Original durable receipt or lease conflict"},"503":{"description":"Native pipeline custody unavailable"}},"x-aglit-native-main-only":true}}
   /private-sites/{site_name}/request:
     post:

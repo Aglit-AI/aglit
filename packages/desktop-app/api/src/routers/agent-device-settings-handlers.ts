@@ -1,7 +1,8 @@
 import type { RequestHandler } from 'express';
+import { normalizeRegisteredDeviceCatalog } from '@aglit-ai/types/device-registration';
 import type { RemoteAccessRequest } from '../middleware/remote-api-access-security-middleware';
 import type { FileStorageManager } from '../services/core/file-storage-manager';
-import { attachAgentDevice, getAgentDeviceSettings, DeviceSettingsError } from '../services/devices/agent-device-settings';
+import { attachAgentDevice, getAgentDeviceSettings, setAgentPhoneAccess, DeviceSettingsError } from '../services/devices/agent-device-settings';
 import { getManagedWorkspaceDeviceAssignments } from '../services/workspace/workspace-service';
 import { customerGuestConsoleReceipt } from '../services/sdk/customer-guest-console-principal';
 import { container } from 'tsyringe';
@@ -10,6 +11,8 @@ import { FileStorageManager as StorageManager } from '../services/core/file-stor
 import { resolveKeyBoundEmployeeScope } from '../services/devices/employee-device-scope';
 import { customerPhoneScope } from '../services/devices/customer-phone-scope';
 import { getLocalSessionDeviceId } from '../services/chat/session-config-utils';
+import { RemoteDesktopWebRtcService } from '../services/core/desktop/remote-desktop-webrtc-service';
+import { managedRuntimeCatalog } from '../services/core/managed-runtime-data';
 
 type DeviceSettingsScope = NonNullable<RemoteAccessRequest['authorizedDeviceSettingsScope']>;
 const nativeScopes = new WeakMap<object, DeviceSettingsScope>();
@@ -50,7 +53,7 @@ async function deviceSettingsScope(req: Parameters<RequestHandler>[0]) {
 
 /** Authority is minted by consolidated middleware, including for local callers. */
 export function createAgentDeviceSettingsHandlers(storage: () => FileStorageManager): {
-  get: RequestHandler; attach: RequestHandler;
+  get: RequestHandler; attach: RequestHandler; setAccess: RequestHandler;
 } {
   return {
     get: async (req, res) => {
@@ -77,6 +80,26 @@ export function createAgentDeviceSettingsHandlers(storage: () => FileStorageMana
           local?.loadAssignments ?? (() => getManagedWorkspaceDeviceAssignments(manager, scope.workspaceId)), req.body, local?.registry));
       } catch (error) { res.status(error instanceof DeviceSettingsError ? error.status : 503)
         .json({ error: error instanceof Error ? error.message : 'Phone attachment failed' }); }
+    },
+    setAccess: async (req, res) => {
+      const scope = await deviceSettingsScope(req);
+      if (!scope || scope.agentId !== req.params.agentId) {
+        res.status(403).json({ error: 'Authenticated device owner required' }); return;
+      }
+      try {
+        const manager = storage();
+        const local = await customerPhoneScope(manager, scope.agentId);
+        const result = await setAgentPhoneAccess(manager, scope,
+          local?.loadAssignments ?? (() => getManagedWorkspaceDeviceAssignments(manager, scope.workspaceId)), req.body, local?.registry);
+        if (!result.enabled) {
+          const registry = normalizeRegisteredDeviceCatalog(local?.registry ?? managedRuntimeCatalog);
+          const phoneIds = registry.devices.filter(entry => ['ios', 'android'].includes(entry.descriptor.platform ?? ''))
+            .map(entry => entry.descriptor.deviceId);
+          container.resolve(RemoteDesktopWebRtcService).revokePhoneSessions(scope, phoneIds);
+        }
+        res.json(result);
+      } catch (error) { res.status(error instanceof DeviceSettingsError ? error.status : 503)
+        .json({ error: error instanceof Error ? error.message : 'Phone access settings unavailable' }); }
     },
   };
 }
