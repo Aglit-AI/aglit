@@ -302,3 +302,8 @@ commands, incomplete child joins and live owners remain protected.
 A retained native owner may predate the installed controller. Recovery loads
 only its exact committed native protocol after verifying the request-recorded
 SHA-256; never update the retained source or accept a newer interpretation.
+
+Install attempts that closed exactly version/store/config discovery without
+starting installation use the same recovery path for the existing frozen Public,
+Web, Desktop and Model producer grammars. Any additional or incomplete command
+record stays protected unless its separate install recovery is explicitly supported.
