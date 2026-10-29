@@ -1412,7 +1412,9 @@ function buildArchive(exportPath, signingConfig, { clean = false, nativeInputs }
   if (fs.readdirSync(exportPath).some(name => name !== '.aglit-release-output.json')) {
     throw new Error('Archive output is not empty; select a new --output-dir');
   }
-  const cache = require('./ios-native-compiler-cache.cjs').acquireCompilerCache(IOS_PROJECT_PATH);
+  const source = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: repoRoot, encoding: 'utf8' }).trim();
+  const compiledResources = require('../../../scripts/deploy/ios-compiled-resources.cjs').readCompiledResources(repoRoot, source);
+  const cache = require('./ios-native-compiler-cache.cjs').acquireCompilerCache(IOS_PROJECT_PATH, process.env, compiledResources);
   const previousProjectArchive = process.env.AGLIT_IOS_PROJECT_ARCHIVE;
   let resources;
   try {
@@ -1458,8 +1460,8 @@ function buildArchiveWithCache(exportPath, signingConfig, derived, requiredCompo
   if (process.env.AGLIT_IOS_PROJECT_ARCHIVE === '1') {
     // A project target uses the installed device SDK without scheme destination
     // discovery. Build the workspace's CocoaPods aggregate into the exact same
-    // product directory first. Component admission requires an available asset
-    // compiler runtime; this build path never installs or boots one.
+    // product directory first. Validated compiled resources avoid asset compilation;
+    // otherwise component admission requires an available asset compiler runtime.
     run(withLowResourceXcode(xcodebuildCommand(`build -project Pods/Pods.xcodeproj -target Pods-AglitAI -configuration Release -sdk iphoneos ${projectArchiveBuildPaths(derived)} COMPILER_INDEX_STORE_ENABLE=NO CLANG_INDEX_STORE_ENABLE=NO`)), { cwd: IOS_PROJECT_PATH });
     if (!signingConfig.hasDistributionProfiles) throw new Error('Device-product archive requires exact local App Store profiles');
     const entryFile = fs.realpathSync(process.env.ENTRY_FILE || path.join(__dirname, '..', 'index.js'));
