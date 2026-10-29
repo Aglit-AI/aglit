@@ -7533,6 +7533,13 @@ const allowMultipleInstances = parseBoolEnv(
   allowMultipleInstancesDefault
 );
 const isSupervisedRuntimeGeneration = process.env.AGLIT_SUPERVISED_GENERATION === '1';
+// Retain only diagnostic eligibility from genuine startup admission. Shutdown
+// revokes that admission before signaling this process; rechecking it then
+// would hide the fixed cleanup phase that the owner needs to diagnose a hold.
+const sourceShutdownDiagnostics = (() => {
+  try { return Boolean(admittedCustomerDevelopmentSource()); }
+  catch { return false; }
+})();
 
 let staleCodexRecoveryScheduled = false;
 
@@ -13086,6 +13093,10 @@ if (shouldStartElectronApp) {
       return;
     }
     gracefulQuitRequestedFromSignal = true;
+    if (sourceShutdownDiagnostics) {
+      try { fs.writeSync(2, JSON.stringify({kind: 'aglit-development-main-signal-v1', pid: process.pid, signal}) + '\n'); }
+      catch { /* Observation cannot change quit policy. */ }
+    }
     console.warn(`🛑 [DesktopApp] Received ${signal}; requesting graceful app quit`);
     try {
       (app as any).isQuitting = true;
@@ -13104,8 +13115,15 @@ if (shouldStartElectronApp) {
     }
   };
 
-  process.on('SIGTERM', () => requestGracefulQuitFromSignal('SIGTERM'));
-  process.on('SIGINT', () => requestGracefulQuitFromSignal('SIGINT'));
+  const installGracefulQuitSignals = (): void => {
+    process.on('SIGTERM', () => requestGracefulQuitFromSignal('SIGTERM'));
+    process.on('SIGINT', () => requestGracefulQuitFromSignal('SIGINT'));
+  };
+  // Electron installs native POSIX signal handlers after loading main.js. Those
+  // call app.quit() without setting our supervised signal intent. Register after
+  // ready so Node receives the signal and cleanup follows the existing guard.
+  if (process.platform === 'win32' || app.isReady()) installGracefulQuitSignals();
+  else app.once('ready', installGracefulQuitSignals);
 
   let ordinaryQuitAttempt: { requestId: string; sent: boolean } | null = null;
   let ordinaryQuitInFlight = false;
@@ -13216,8 +13234,6 @@ if (shouldStartElectronApp) {
       const isInstallingUpdate = Boolean((app as any).isInstallingUpdate);
       // Source-only, closed diagnostics bypass the logger so an awaited cleanup
       // cannot conceal its last reached phase. This never changes quit policy.
-      let sourceShutdownDiagnostics = false;
-      try { sourceShutdownDiagnostics = Boolean(admittedCustomerDevelopmentSource()); } catch { /* No diagnostics without genuine admission. */ }
       type ShutdownPhase = 'begin' | 'native-automation' | 'display-media-starts' |
         'display-media-close' | 'local-servers' | 'window-recordings' |
         'desktop-recordings' | 'provider-invocations' | 'orphan-children' | 'resume-quit';

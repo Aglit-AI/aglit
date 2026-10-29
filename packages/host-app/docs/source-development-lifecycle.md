@@ -269,3 +269,19 @@ of the new normal shutdown path and is not part of the supported lifecycle.
 Full new normal cold-close/reopen, end-to-end output and microphone audio, and
 actual native thumbnail display/invalidation remain pending. Other-device and
 TestFlight qualification remain downstream of Mike's local-development gates.
+
+The next normal restart sent SIGTERM to the retained original Desktop PID, but
+the process remained alive with its API listeners open. A bounded native sample
+showed Electron's shutdown detector had processed the signal. Electron 43.4.1
+installs native POSIX handlers after loading main.js; their direct Quit reaches
+the supervised unsignaled-quit guard instead of the earlier Node callback.
+Desktop now registers its POSIX callbacks after Electron is ready, preserving
+the existing supervised cleanup policy. Fixed shutdown observations retain
+diagnostic eligibility established at startup, so source revocation cannot hide
+the last cleanup phase. Windows retains its existing registration timing.
+Actual normal restart acceptance of this correction remains pending.
+
+The native media-scope handler also replied null before sending its qualified
+scope. Electron sends a synchronous IPC reply on assignment, so the handler now
+computes its result and assigns returnValue exactly once. Its original frame,
+connection, live-state and invalidation checks are unchanged.
