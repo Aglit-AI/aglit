@@ -108,10 +108,11 @@ def main():
              'Original frozen install grammar required')
         expected_args = [['--version'], ['store', 'path'], ['config', 'list', '--json']]
         if (attempt / '4.intent.json').exists():
-            # Preserve the already qualified Desktop install recovery. Other
-            # install commands remain protected once actual installation began.
-            need(request['args'] == desktop, 'Original Desktop install recovery only')
-            expected_args.append(desktop)
+            # These exact producers can retain their namespace after all four
+            # joined commands succeed. Other install grammars remain protected.
+            need(request['args'] in (desktop, model),
+                 'Original Desktop or Model install recovery only')
+            expected_args.append(request['args'])
     else:
         # This exact interrupted idle visit closed discovery before starting
         # either its writer-root query or pnpm prune. No store payload changed.
