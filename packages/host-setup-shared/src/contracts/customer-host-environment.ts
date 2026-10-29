@@ -12,6 +12,7 @@ export function customerHostEnvironment(input: unknown): CustomerHostEnvironment
   return input;
 }
 
+// Historical selectors preserve existing profile names only; they are never fetched.
 export const customerHostStableReleaseUrl = 'https://github.com/Aglit-AI/host-app-release';
 export const customerHostCanaryReleaseUrl = customerHostStableReleaseUrl + '-canary';
 

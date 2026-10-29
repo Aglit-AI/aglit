@@ -1,5 +1,25 @@
 import path from 'node:path';
 import {Worker} from 'node:worker_threads';
+import {AsyncLocalStorage} from 'node:async_hooks';
+
+type ObservationPhase='initialCanary'|'sdkState'|'middleCanary'|'registry'|'processInventory'|'finalCanary'|'jobJoin';
+type ProofKind='owner'|'privatePath'|'other';
+type ObservationTiming={started:number;startedAtUnixMs:number;timings:Partial<Record<ObservationPhase,number>>;ownerReads:number;ownerReadMs:number;ownerWorkerStarts:number;privatePathReads:number;privatePathReadMs:number;privatePathWorkerStarts:number;otherReads:number;otherReadMs:number;otherWorkerStarts:number};
+const observationTiming=new AsyncLocalStorage<ObservationTiming>();
+/** One Windows broker observation only. Proofs and their failures are unchanged. */
+export async function measureCustomerWindowsRuntimeObservation<T extends {state:string}>(operation:()=>Promise<T>):Promise<T>{
+ // Phase offsets are cumulative; proof counters cover this process only.
+ // Worker starts count construction, not a claim of native child readiness.
+ const measured:ObservationTiming={started:performance.now(),startedAtUnixMs:Date.now(),timings:{},ownerReads:0,ownerReadMs:0,ownerWorkerStarts:0,privatePathReads:0,privatePathReadMs:0,privatePathWorkerStarts:0,otherReads:0,otherReadMs:0,otherWorkerStarts:0};
+ return observationTiming.run(measured,async()=>{
+  let outcome='unknown';
+  try{const result=await operation();if(['active','inactive','revoked','unknown'].includes(result.state))outcome=result.state;return result;}
+  finally{try{console.log(JSON.stringify({event:'customer_windows_runtime_observation_timing',startedAtUnixMs:measured.startedAtUnixMs,outcome,timings:measured.timings,durationMs:Math.round(performance.now()-measured.started),ownerReads:measured.ownerReads,ownerReadMs:Math.round(measured.ownerReadMs),ownerWorkerStarts:measured.ownerWorkerStarts,privatePathReads:measured.privatePathReads,privatePathReadMs:Math.round(measured.privatePathReadMs),privatePathWorkerStarts:measured.privatePathWorkerStarts,otherReads:measured.otherReads,otherReadMs:Math.round(measured.otherReadMs),otherWorkerStarts:measured.otherWorkerStarts}));}catch{/* Diagnostics cannot change observation. */}}
+ });
+}
+export function markCustomerWindowsRuntimeObservation(phase:ObservationPhase):void{
+ try{const measured=observationTiming.getStore();if(measured)measured.timings[phase]=Math.round(performance.now()-measured.started);}catch{/* Diagnostics cannot change observation. */}
+}
 
 // One private worker per API process. Every request rereads the actual SID and
 // private ACLs; no request fields, roles or profile paths select the proof.
@@ -22,13 +42,13 @@ process.on('uncaughtException',fail);process.on('unhandledRejection',fail);
 `;
 type Verifier={worker:Worker;control:Int32Array;bytes:Uint8Array};
 /** Fixed native programs reuse a process, but every message runs their fresh proof. */
-export function createCustomerWindowsNativeVerifier(program:string){
+export function createCustomerWindowsNativeVerifier(program:string,proofKind:ProofKind='other'){
 let verifier:Verifier|undefined;
 const dispose=():void=>{
  const current=verifier;verifier=undefined;if(current){current.bytes.fill(0);try{current.worker.postMessage('close');}catch{void current.worker.terminate().catch(()=>{});}}
 };
 process.once('exit',dispose);
-const read=(message:string):unknown=>{
+const readProof=(message:string):unknown=>{
  if(typeof message!=='string'||!message||message==='close'||message.length>16384||/[\r\n]/.test(message))throw Error('Closed native Windows proof required');
  const root=process.env.SystemRoot;
  if(process.platform!=='win32'||!root||!/^[A-Za-z]:\\[^\r\n]+$/.test(root))throw Error('Native Windows guest required');
@@ -36,6 +56,7 @@ const read=(message:string):unknown=>{
  if(!verifier){
   const control=new Int32Array(new SharedArrayBuffer(8)),bytes=new Uint8Array(new SharedArrayBuffer(4096));
   const worker=new Worker(workerSource,{eval:true,workerData:{control:control.buffer,bytes:bytes.buffer,program,ps:path.win32.join(root,'System32','WindowsPowerShell','v1.0','powershell.exe')}});
+  const measured=observationTiming.getStore();if(measured){if(proofKind==='owner')measured.ownerWorkerStarts++;else if(proofKind==='privatePath')measured.privatePathWorkerStarts++;else measured.otherWorkerStarts++;}
   const current={worker,control,bytes};verifier=current;
   worker.on('error',()=>{Atomics.store(control,0,-1);Atomics.notify(control,0);});
   worker.once('exit',()=>{if(verifier===current)verifier=undefined;bytes.fill(0);});worker.unref();
@@ -45,8 +66,13 @@ const read=(message:string):unknown=>{
  const length=Atomics.load(current.control,1);if(length<1||length>4096){dispose();throw Error('Invalid native Windows guest facts');}
  try{return JSON.parse(Buffer.from(current.bytes.subarray(0,length)).toString('utf8'));}finally{current.bytes.fill(0);}
 };
+const read=(message:string):unknown=>{
+ const measured=observationTiming.getStore();if(!measured)return readProof(message);
+ const started=performance.now();if(proofKind==='owner')measured.ownerReads++;else if(proofKind==='privatePath')measured.privatePathReads++;else measured.otherReads++;
+ try{return readProof(message);}finally{if(proofKind==='owner')measured.ownerReadMs+=performance.now()-started;else if(proofKind==='privatePath')measured.privatePathReadMs+=performance.now()-started;else measured.otherReadMs+=performance.now()-started;}
+};
 return {read,dispose};
 }
-const ownerVerifier=createCustomerWindowsNativeVerifier(program);
+const ownerVerifier=createCustomerWindowsNativeVerifier(program,'owner');
 export const disposeCustomerWindowsOwnerVerifier=()=>ownerVerifier.dispose();
 export const readCustomerWindowsOwnerFacts=():unknown=>ownerVerifier.read('owner');

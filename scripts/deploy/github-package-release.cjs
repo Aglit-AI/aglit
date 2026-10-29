@@ -445,6 +445,7 @@ function parse(argv) {
   return {packageName, platform, options};
 }
 async function stage(packageName, platform, options) {
+  need(packageName!=='host-app','host-store-distribution-only');
   if(platform==='mac')command(process.execPath,[path.join(__dirname,'package-publication-owner.cjs'),'--preflight-mac'],{stdio:'pipe',timeout:185000,maxBuffer:4096});
   const policy = windowsSigningPolicy(packageName,platform,options['--windows-signing-policy']);
   const source=options['--source'],version=options['--version'],directory=options['--release-dir'];
@@ -617,7 +618,9 @@ async function publicDownload(url,expected){
   return{name:expected.name,size:count,sha256:expected.sha256};
 }
 async function writeNativePublication(inputPath,authorityPath){
-  return writeAdmittedPublication(readPublicationInput(inputPath),inputPath,authorityPath);
+  const admitted=readPublicationInput(inputPath);
+  if(admitted.input.package==='host-app'){admitted.close();throw Error('host-store-distribution-only');}
+  return writeAdmittedPublication(admitted,inputPath,authorityPath);
 }
 // Native admission stays above this orchestration boundary. Kept separate so
 // isolated HTTP fixtures can exercise mutations without publication authority.
@@ -715,7 +718,7 @@ async function writeAdmittedPublication(admitted,inputPath,authorityPath){
   }finally{nativeWriteAdmission=previousAdmission;held?.close();admitted.close();}
 }
 async function main(argv) {
-  if(argv.length===1&&argv[0]==='--help'){console.log('Native Pipeline upload: <host-app|desktop-app> --mode deploy --platform mac|win --release-dir <saved native assets> --source <full reviewed commit> --version <saved version> [--channel canary|stable] [--windows-signing-policy signed|unsigned-user-accepted]. Build and inspect on the original native Pipeline; GitHub only stores verified assets. --mode verify inspects local assets without upload.');return;}
+  if(argv.length===1&&argv[0]==='--help'){console.log('Native Pipeline upload: desktop-app --mode deploy --platform mac|win --release-dir <saved native assets> --source <full reviewed commit> --version <saved version> [--channel canary|stable] [--windows-signing-policy signed|unsigned-user-accepted]. Build and inspect on the original native Pipeline; GitHub only stores verified assets. --mode verify inspects local assets without upload.');return;}
   if(argv[0]==='--native-verify'){need(argv.length===2,'native-publication-input');await verifyNativePublication(argv[1]);return;}
   if(argv[0]==='--native-write'){need(argv.length===3,'native-publication-input');await writeNativePublication(argv[1],argv[2]);return;}
   const {packageName,platform,options} = parse(argv);
