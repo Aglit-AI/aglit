@@ -57,7 +57,8 @@ MAX_ENTRIES = 150000
 RULES = (
     ('email-address', rb"[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]{1,128}@[A-Za-z0-9][A-Za-z0-9.-]{0,190}\.[A-Za-z]{2,63}\b"),
     ('private-key', rb'-----BEGIN (?:[A-Z0-9 ]+ )?PRIVATE KEY-----'),
-    ('access-token', rb'\b(?:gh[pousr]_[A-Za-z0-9]{30,255}|github_pat_[A-Za-z0-9_]{30,255}|sk-(?:proj-|ant-)?[A-Za-z0-9_-]{32,255}|(?:AKIA|ASIA)[A-Z0-9]{16}|npm_[A-Za-z0-9_]{30,255}|glpat-[A-Za-z0-9_-]{20,255}|AIza[A-Za-z0-9_-]{30,100}|eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,})\b'),
+    # Stateless GitHub tokens include an App ID, underscores and JWT separators.
+    ('access-token', rb'\b(?:gh[pousr]_[A-Za-z0-9._-]{30,8192}|github_pat_[A-Za-z0-9_]{30,255}|sk-(?:proj-|ant-)?[A-Za-z0-9_-]{32,255}|(?:AKIA|ASIA)[A-Z0-9]{16}|npm_[A-Za-z0-9_]{30,255}|glpat-[A-Za-z0-9_-]{20,255}|AIza[A-Za-z0-9_-]{30,100}|eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,})\b'),
     ('credential-url', rb'\b(?:https?|ssh)://[^\s/"\'<>:@]{1,128}:[^\s/"\'<>@]{1,512}@'),
     ('private-network', rb'\b[a-z0-9.-]{1,128}\.tail[0-9a-z]+\.ts\.net\b'),
     ('developer-profile', rb'(?:/Users/|/home/|[A-Z]:\\Users\\)[^\s/\\"\'<>]{1,128}[\\/]'),
