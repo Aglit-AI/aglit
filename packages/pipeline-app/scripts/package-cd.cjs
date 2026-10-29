@@ -805,7 +805,7 @@ async function runPass(config,targets,options,stopped,onSource,packageSourceComm
 
       for (const originalTarget of observed) {
         if (stopped()) break;
-        let target=originalTarget,targetWorkAttempted=false;
+        let target=originalTarget,targetWorkAttempted=false,nativeInputCycle;
         try {
           let currentContext=targetContext(config,originalTarget);
           let file=currentContext.stateFile;
@@ -887,6 +887,23 @@ async function runPass(config,targets,options,stopped,onSource,packageSourceComm
               if(!successor)continue;
             }
           }
+          // A changed Store build descriptor is a new native build cycle even
+          // when its authored source is unchanged. No other signature delta
+          // gains this admission, and Retry keeps its original frozen meaning.
+          if(!ordinarySuccessor&&failedCommand&&!matchingRetry&&options['--retry']!==target.id&&!currentContext.record&&packageSourceCommit===failedBuild.sha){
+            const cycle=require('./package-cd-host-native-input-cycle.cjs');
+            if(cycle.candidate(config,target,failedBuild,packageSourceCommit)){
+              const assertRecoveryClosed=()=>{if(recoveryJournal.deferred(target.id)||recoveryJournal.unresolved(target.id)||recoveries.get(target.id)?.available!==true||recoveries.get(target.id)?.request)throw Error('Host native-input recovery custody unavailable');};
+              assertRecoveryClosed();if(stopped()||(await readGate(config,target,'build')).enabled!==true)continue;
+              storage.assertCapacity(storage.configuration(target.directory,config.stateDirectory));
+              nativeInputCycle=await cycle.prepare({config,target,state:failedBuild,stateFile:file,nextSource:packageSourceCommit,assertCurrentTargetPreparation:workerAdmission?.assertCurrentTargetPreparation});
+              if(!nativeInputCycle)continue;
+              ordinarySuccessor=await require('./package-cd-failed-build.cjs').preserveClosedCommandFailure({config,target,stateFile:file,nextSource:packageSourceCommit,nativeInputCycle:nativeInputCycle.cycle,
+                assertClosedCommandPredecessor:workerAdmission?.assertClosedHostNativeInputPredecessor,assertRecoveryClosed});
+              if(!ordinarySuccessor)continue;
+              ordinarySuccessor.assertGate=async()=>{assertRecoveryClosed();await nativeInputCycle.verify();if(stopped()||(await readGate(config,target,'build')).enabled!==true)throw Error('Host native-input build gate is not enabled');storage.assertCapacity(storage.configuration(target.directory,config.stateDirectory));};
+            }
+          }
           currentContext=freshBuild.originalQueueContext(currentContext);
           if (currentContext.record) {
             if (!freshBuild.continuesQueue(currentContext.record)) continue;
@@ -949,7 +966,7 @@ async function runPass(config,targets,options,stopped,onSource,packageSourceComm
           }
         }
         catch (error) { failed = true; console.error(`${target.id}: ${error.message}`); if (error.nativeClosureUnconfirmed) { nativeHeld = true; break; } }
-        finally { if(!targetWorkAttempted&&!nativeHeld)workerAdmission?.noteTargetMetadataOnly?.(originalTarget.id); }
+        finally { await nativeInputCycle?.close(); if(!targetWorkAttempted&&!nativeHeld)workerAdmission?.noteTargetMetadataOnly?.(originalTarget.id); }
       }
 
     await publishReport(config);
@@ -1107,6 +1124,7 @@ async function runMain(setInvocation) {
         {assertClosedPreparationPredecessor:(source,targetId,requestedAt)=>workerJournal.assertClosedPreparationPredecessor(workerBinding.owner,workerBinding.attemptId,source,targetId,requestedAt),
           assertUnstartedTarget:(targetId,createdAt,source)=>workerJournal.assertUnstartedTarget(workerBinding.owner,workerBinding.attemptId,targetId,createdAt,source),
           assertClosedCommandPredecessor:(source,targetId,failedAt)=>workerJournal.assertClosedCommandPredecessor(workerBinding.owner,workerBinding.attemptId,source,targetId,failedAt),
+          assertClosedHostNativeInputPredecessor:(source,targetId,failedAt)=>workerJournal.assertClosedHostNativeInputPredecessor(workerBinding.owner,workerBinding.attemptId,source,targetId,failedAt),
           assertCurrentTargetPreparation:(targetId,source)=>workerJournal.assertCurrentTargetPreparation(workerBinding.owner,workerBinding.attemptId,targetId,source),
           assertClosedTargetSource:(source,targetId,completedAt)=>workerJournal.assertClosedTargetPredecessor(workerBinding.owner,workerBinding.attemptId,source,targetId,completedAt),
           assertSuccessfulPausedTarget:(source,targetId,completedAt)=>workerJournal.assertSuccessfulPausedTarget(workerBinding.owner,workerBinding.attemptId,source,targetId,completedAt),
