@@ -7528,6 +7528,24 @@ const sourceShutdownDiagnostics = (() => {
   try { return Boolean(admittedCustomerDevelopmentSource()); }
   catch { return false; }
 })();
+let sourceQuitObservationCount = 0;
+const observeSourceQuitLifecycle = (
+  phase: 'before-quit' | 'main-window-close' | 'main-window-closed' | 'will-prevent-unload' | 'will-quit',
+  event?: { defaultPrevented?: boolean }
+): void => {
+  if (!sourceShutdownDiagnostics || sourceQuitObservationCount >= 32) return;
+  try {
+    fs.writeSync(2, JSON.stringify({
+      kind: 'aglit-development-quit-lifecycle-v1', sequence: ++sourceQuitObservationCount,
+      pid: process.pid, phase, supervised: isSupervisedRuntimeGeneration,
+      signalRequested: gracefulQuitRequestedFromSignal, updateRequested: quitForUpdateInProgress,
+      installingUpdate: Boolean((app as any).isInstallingUpdate),
+      cleanupStarted: beforeQuitCleanupPromise !== null, cleanupCompleted: beforeQuitCleanupCompleted,
+      isQuitting: Boolean((app as any).isQuitting),
+      ...(event ? { defaultPrevented: Boolean(event.defaultPrevented) } : {}),
+    }) + '\n');
+  } catch { /* Observation cannot change window or quit policy. */ }
+};
 
 let staleCodexRecoveryScheduled = false;
 
@@ -11669,6 +11687,7 @@ async function createWindow(options?: { mode?: 'local' | 'remote'; remoteUrl?: s
   // Hide to tray on close instead of quitting (macOS background mode)
   // User can still quit via Cmd+Q or tray menu
   mainWindow.on('close', (event: any) => {
+    observeSourceQuitLifecycle('main-window-close', event);
     if (
       (process.platform === 'darwin' || (process.platform === 'win32' && statusTray !== null)) &&
       !app.isQuitting
@@ -11691,7 +11710,11 @@ async function createWindow(options?: { mode?: 'local' | 'remote'; remoteUrl?: s
   });
 
   const createdMainWindow = mainWindow;
+  createdMainWindow.webContents.on('will-prevent-unload', (event: any) => {
+    observeSourceQuitLifecycle('will-prevent-unload', event);
+  });
   createdMainWindow.on('closed', () => {
+    observeSourceQuitLifecycle('main-window-closed');
     if (managedDesktopHostWindow === createdMainWindow) {
       managedDesktopHostWindow = null;
       managedDesktopHostDocumentUrl = null;
@@ -13185,7 +13208,10 @@ if (shouldStartElectronApp) {
     } finally { ordinaryQuitInFlight = false; }
   };
 
+  app.on('will-quit', (event: Event) => observeSourceQuitLifecycle('will-quit', event));
+
   app.on('before-quit', (event: Event) => {
+    observeSourceQuitLifecycle('before-quit', event);
     if (
       isSupervisedRuntimeGeneration &&
       !gracefulQuitRequestedFromSignal &&
