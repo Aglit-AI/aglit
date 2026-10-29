@@ -14,7 +14,7 @@ import {
   WELL_KNOWN_APP_IDS,
 } from '@aglit-ai/types';
 
-import { isCustomerHostGuestView } from '../../../api/customer-host-transport';
+import { customerHostConfiguredAgentId, isCustomerHostGuestView } from '../../../api/customer-host-transport';
 import { isPrivateNativeRuntimeView } from '../../../api/private-native-runtime';
 import { getRuntimeAPI } from '../../../api/runtime-api';
 import { getRemoteRuntime } from '../../../config/remote-runtime';
@@ -32,7 +32,7 @@ import {
 } from './AppControlPickerDialog';
 import { PREVIEW_FOOTER_HEIGHT } from './LiveStreamWindowFooter';
 import { WebRTCLiveStreamPlayer } from './WebRTCLiveStreamPlayer';
-import { useNativeDesktopPreviewKey } from './nativeDesktopPreviewFrame';
+import { observeNativeDesktopPreview, useNativeDesktopPreviewKey } from './nativeDesktopPreviewFrame';
 import { WebRtcLiveStreamHeaderControls } from './WebRtcLiveStreamHeaderControls';
 import { useDesktopWebAuthnViewer } from './useDesktopWebAuthnViewer';
 import {
@@ -593,7 +593,20 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
       : isPrivateNativeRuntimeView()
         ? null
         : sessionId;
-  const nativeDesktopPreviewKey = useNativeDesktopPreviewKey(registeredDeviceId ?? deviceId);
+  // Native default desktop signaling intentionally omits a device selector.
+  // Its admitted original guest uses this same presentation selector in cards.
+  const nativeOriginalAgent = streamType === 'desktop' && inputSessionId && webRtcConnected && webRtcRemoteStream &&
+    !registeredDeviceId && !deviceId && isCustomerHostGuestView()
+    ? customerHostConfiguredAgentId() : null;
+  const nativePreviewDeviceId = registeredDeviceId ?? deviceId ??
+    (nativeOriginalAgent ? `agent:${nativeOriginalAgent}` : null);
+  const nativeDesktopPreviewKey = useNativeDesktopPreviewKey(nativePreviewDeviceId);
+  useEffect(() => {
+    observeNativeDesktopPreview('publisher', nativeDesktopPreviewKey, {
+      device: !nativePreviewDeviceId ? 'missing' : nativePreviewDeviceId.startsWith('agent:') ? 'presentation' : 'device',
+      binding: streamType === 'desktop' && Boolean(inputSessionId && webRtcConnected && webRtcRemoteStream),
+    });
+  }, [nativeDesktopPreviewKey, nativePreviewDeviceId, streamType, inputSessionId, webRtcConnected, webRtcRemoteStream]);
 
   const [isNativePlayerFullscreen, setIsNativePlayerFullscreen] = useState(false);
   const [desktopInputControl, setDesktopInputControl] = useState<RemoteDesktopInputControlUiState>({

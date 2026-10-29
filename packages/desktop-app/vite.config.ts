@@ -98,6 +98,19 @@ report('ready');
       const sequences = new WeakMap<object, number>();
       const clients = new WeakMap<object, number>();
       let nextClient = 0;
+      let previewReports = 64;
+      server.ws.on('aglit:native-preview-observation', (value: unknown) => {
+        if (previewReports <= 0 || !value || typeof value !== 'object' || Array.isArray(value)) return;
+        const payload = value as Record<string, unknown>;
+        if (Object.keys(payload).sort().join(',') !== 'binding,current,decoded,demand,device,frame,keyHash,scope,sequence,stage,version' ||
+            payload.version !== 1 || typeof payload.stage !== 'string' || !['publisher','consumer','sample','stored'].includes(payload.stage) ||
+            typeof payload.device !== 'string' || !['missing','presentation','device'].includes(payload.device) ||
+            !['scope','binding','decoded','demand','current','frame'].every(key => typeof payload[key] === 'boolean') ||
+            payload.keyHash !== null && (typeof payload.keyHash !== 'string' || !/^[a-f0-9]{16}$/.test(payload.keyHash)) ||
+            !Number.isSafeInteger(payload.sequence) || Number(payload.sequence) < 1 || Number(payload.sequence) > 32) return;
+        previewReports--;
+        console.info(JSON.stringify({ kind: 'aglit-native-preview-observation-v1', ...payload }));
+      });
       server.ws.on(event, (value: unknown, client) => {
         if (!value || typeof value !== 'object' || Array.isArray(value)) return;
         const payload = value as Record<string, unknown>;

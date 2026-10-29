@@ -66,7 +66,7 @@ import {
   readPreservedWebRtcFrame,
   rememberPreservedWebRtcFrame,
 } from './webRtcPreservedFrameCache';
-import { nativeDesktopPreviewRequested, rememberNativeDesktopPreview } from './nativeDesktopPreviewFrame';
+import { nativeDesktopPreviewRequested, observeNativeDesktopPreview, rememberNativeDesktopPreview } from './nativeDesktopPreviewFrame';
 
 type WebRTCLiveStreamPlayerProps = {
   deviceSelector?: ReactNode;
@@ -507,7 +507,12 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
     const canvas = document.createElement('canvas');
     const publish = () => {
       const video = webRtcVideoRef.current;
-      if (document.visibilityState === 'hidden' || !nativeDesktopPreviewRequested(key) ||
+      const demand = nativeDesktopPreviewRequested(key);
+      observeNativeDesktopPreview('sample', key, { binding: true, demand,
+        decoded: decodedVideoSourceRef.current === source,
+        current: Boolean(video?.srcObject === source && videoFrameKeyRef.current === preservedFrameKeyRef.current),
+      });
+      if (document.visibilityState === 'hidden' || !demand ||
           !video || video.srcObject !== source || decodedVideoSourceRef.current !== source ||
           videoFrameKeyRef.current !== preservedFrameKeyRef.current ||
           video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA || !video.videoWidth || !video.videoHeight ||
