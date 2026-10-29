@@ -26,7 +26,7 @@ aglit init --name "Office Mac" --provider codex
 aglit providers
 aglit teams
 aglit init --name "Office Mac" --provider auto --team TEAM_ID
-aglit invite colleague@example.com --team TEAM_ID
+aglit invite USER_EMAIL --team TEAM_ID
 ```
 
 For unattended setup, provide `--name` and an explicit `--provider` when detection

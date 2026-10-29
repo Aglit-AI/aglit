@@ -294,7 +294,8 @@ function sourceInspectionInput(source,platform) {
     if(contract)owned[name]=contract.toString('base64');
   }
   const builderPatch=platform==='win'?sourceBlob(source,'patches/app-builder-lib@26.15.3.patch',65536).toString('base64'):null;
-  const input=JSON.stringify({kind:'aglit-release-inspection-sources-v2',sourceCommit:source,lock:sourceLock(source).toString('base64'),builderPatch,owned});
+  const privacy=require('./release-privacy-policy.cjs').readPolicy();
+  const input=JSON.stringify({kind:'aglit-release-inspection-sources-v3',sourceCommit:source,lock:sourceLock(source).toString('base64'),builderPatch,owned,privacy});
   need(Buffer.byteLength(input)<=16*1024**2,'source-lock-proof');
   return input;
 }
@@ -345,7 +346,33 @@ async function digest(file) {
 async function assertAssets(directory, receipt) {
   for (const asset of receipt.assets) need(await digest(path.join(directory, asset.name)) === asset.sha256, 'release-asset-changed');
 }
+function assertPublicReleaseMetadata(release) {
+  need(release && typeof release === 'object' && Array.isArray(release.assets), 'release-metadata-required');
+  const actors=[release.author?.login,...release.assets.map(asset=>asset.uploader?.login)];
+  need(actors.every(login=>['github-actions[bot]','aglit-ai-release-publisher[bot]'].includes(login)), 'public-service-publisher-required');
+  require('./release-privacy-policy.cjs').assertPrivateIdentityAbsent(JSON.stringify(release));
+  const publicMetadata=structuredClone(release);
+  // These server-generated actor API URLs contain /users/<login>/, which is
+  // also a filesystem profile pattern. Classify only this exact public prefix
+  // for the already verified service actor; retain every other byte and rule.
+  for(const actor of [publicMetadata.author,...publicMetadata.assets.map(asset=>asset.uploader)]){
+    for(const key of ['followers_url','following_url','gists_url','starred_url','subscriptions_url','organizations_url','repos_url','events_url','received_events_url']){
+      if(typeof actor[key]!=='string')continue;
+      for(const login of [actor.login,encodeURIComponent(actor.login)]){
+        const prefix='https://api.github.com/users/'+login+'/';
+        if(actor[key].startsWith(prefix))actor[key]='https://api.github.com/public-service/'+login+'/'+actor[key].slice(prefix.length);
+      }
+    }
+  }
+  require('./host-release-privacy.cjs').assertPublicHostBytes(Buffer.from(JSON.stringify(publicMetadata)));
+}
+function assertPublicUploadActor() {
+  // Appending to a public release exposes uploader metadata immediately.
+  // A private draft can instead qualify its actual uploader before promotion.
+  need(['github-actions[bot]','aglit-ai-release-publisher[bot]'].includes(api('user')?.login), 'public-service-publisher-required');
+}
 function publication(release,receipt,draft=false,prerelease=false) {
+  assertPublicReleaseMetadata(release);
   const metadata = Object.fromEntries([
     [receipt.platform==='mac'?'latest-mac.yml':'latest.yml',updater(receipt)],
     [`github-release-${receipt.platform}.json`,JSON.stringify(receipt)+'\n'],
@@ -420,12 +447,15 @@ function publishPlatformPointer(repo,receipt,directory,beforePromotion=()=>{}) {
   }
   const planned=platformPointer(repo,packageName,platform);
   need(planned && JSON.stringify(planned.receipt)===JSON.stringify(receipt),'platform-pointer-integrity');
+  assertPublicReleaseMetadata(planned.release);
   if(JSON.stringify(planned.assetReceipt)!==JSON.stringify(receipt)){
+    if(!planned.release.draft)assertPublicUploadActor();
     if(advancing)beforePromotion();
     gh(['release','upload',tag,file,'--repo',repo,...(planned.assetReceipt?['--clobber']:[])],{timeout:120000});
   }
   const uploaded=platformPointer(repo,packageName,platform);
   need(uploaded && JSON.stringify(uploaded.receipt)===JSON.stringify(receipt) && JSON.stringify(uploaded.assetReceipt)===JSON.stringify(receipt),'platform-pointer-integrity');
+  assertPublicReleaseMetadata(uploaded.release);
   if(advancing)beforePromotion();
   gh(['release','edit',tag,'--repo',repo,'--draft=false','--latest=false']);
   const published=platformPointer(repo,packageName,platform);
@@ -672,6 +702,7 @@ async function writeAdmittedPublication(admitted,inputPath,authorityPath){
       const tag=releaseTag(packageName,version);
       if(previous)need(candidateSnapshot(releaseAt(repo,tag))===previous,'existing-version-changed');
       else if(!resumed){writerPhase='draft-create';gh(['release','create',tag,'--repo',repo,'--draft','--title',`Aglit Mini Computer v${version}${receipt.windowsSigningPolicy==='unsigned-user-accepted'?' (unsigned Windows)':''}`,'--notes',`Aglit Mini Computer installers and updater assets. Platform receipts record source and signing policy.`]);}
+      assertPublicReleaseMetadata(releaseAt(repo,tag));
       // Keep the platform receipt last: clients cannot admit a partial append.
       for(const [index,name]of names.entries()){
         assetRole=roles[index];writerPhase='asset-verification';admitted.assertUnchanged();held.assertUnchanged();await assertAssets(directory,receipt);
@@ -680,7 +711,9 @@ async function writeAdmittedPublication(admitted,inputPath,authorityPath){
         // Admission hooks can report their own phase; restore asset-upload
         // immediately before the actual native upload command.
         nativeWriteAdmission();writerPhase='asset-upload';
+        if(previous)assertPublicUploadActor();
         gh(['release','upload',tag,path.join(directory,name),'--repo',repo],{timeout:uploadBudget.uploads.get(name)});
+        assertPublicReleaseMetadata(releaseAt(repo,tag));
         if(resuming)prefix=checkPrefix(index+1);
       }
       assetRole=null;
