@@ -286,7 +286,7 @@ export function NativeRuntimeWebView({ nativeRuntime, sourceUrl, computers, acti
   return <WebView key={secret} ref={ref} style={styles.webview} source={{ uri: sourceUrl }}
     originWhitelist={[origin]} injectedJavaScriptBeforeContentLoaded={bootstrap(origin, secret, Boolean(onOpenComputer), Boolean(nativeRuntime.connect), Boolean(onViewerDiagnostic), Boolean(nativeRuntime.setup)) + (computerDocument?.script ?? '')}
     injectedJavaScriptBeforeContentLoadedForMainFrameOnly injectedJavaScriptForMainFrameOnly
-    onMessage={event => { event.persist(); void onMessage(event); }} onLoadStart={() => { reset(); onDocumentReset?.(); }}
+    onMessage={event => { event.persist?.(); void onMessage(event); }} onLoadStart={() => { reset(); onDocumentReset?.(); }}
     onShouldStartLoadWithRequest={request => { try { return new URL(request.url).origin === origin; } catch { return false; } }}
     onContentProcessDidTerminate={() => { reset(); ref.current?.reload(); }}
     onRenderProcessGone={() => { reset(); ref.current?.reload(); }} onError={reset}
