@@ -161,3 +161,42 @@ is used. A stalled native shutdown must be investigated through its original Hos
 controls; do not start a second owner. Local service readiness alone does not prove
 source admission, guest activation, authenticated API routing or audio. Those
 require the same-app acceptance actions above.
+
+## Cold shared-stack preparation
+
+Create one source checkout with the maintained shared source closure:
+
+```sh
+python3 scripts/dev/create-task-worktree.py ../task-worktrees/native-stack \
+  --branch codex/native-stack --base <reviewed-master-commit> \
+  --source-profile shared-native-development
+```
+
+Use the platform's existing Python interpreter on Windows. This profile adds the
+normal Host/Desktop and local-service source, the Pipeline catalog package
+metadata, the tracked Aglit workspace parser/JSON, and the exact Console preview
+images. It contains no employee VM/profile, generated dist or dependency tree.
+Install the frozen filtered development dependencies through the existing
+workspace preparation workflow, then run the same root `pnpm dev` entry.
+
+Before starting Vite, that entry prepares the shared types, crypto, Public API
+client, shared UI, Pipeline UI and team module through their existing build
+commands. Direct local Public API startup uses the same helper. Successful
+receipts bind each package's input metadata, lockfile/build rule and required
+output identities. An emitted partial `dist/index.js` from a failed compiler is
+insufficient. Unchanged package receipts are reused; ordinary Desktop backend
+edits do not depend on the repository HEAD and do not rebuild this package chain.
+This cache is a compilation optimization, not source/native admission.
+
+Public API bundles the pure tracked workspace-config parser and its original
+workspace.json directly. Booting local services does not require exporting the
+employee workspace, enrolling public keys or publishing a package.
+
+Current qualification: the Windows immutable Desktop compiler completed a real
+source compilation on Iris in 15.5 seconds. The canonical shared entry then
+prepared the package chain, started Console/renderer/local Public API and reached
+native Host registration. Iris loose development package registration currently
+fails with Windows access denied; guest setup, HMR and authenticated actions are
+still separate acceptance gates. Injected pnpm workspace hardlinks also need
+private source materialization before the unchanged one-link source guard can
+admit them. These results do not establish TestFlight or whole-journey success.

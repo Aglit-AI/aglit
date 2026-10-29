@@ -1,6 +1,9 @@
 {
   "version": 1,
-  "workspaceManifests": ["packages/*/package.json", "packages/sdk/typescript/package.json"],
+  "workspaceManifests": [
+    "packages/*/package.json",
+    "packages/sdk/typescript/package.json"
+  ],
   "rootFiles": [
     "AGENTS.md",
     ".gitignore",
@@ -14,8 +17,18 @@
     ".nvmrc",
     "nx.json"
   ],
-  "include": ["scripts/dev", "docs/agent-guidance", "skills/aglit-development-validation", "skills/aglit-workspace-conventions"],
-  "mediaExcludes": ["docs/remote-access", "docs/web-mock-reference", "proof", ".agents/proofs"],
+  "include": [
+    "scripts/dev",
+    "docs/agent-guidance",
+    "skills/aglit-development-validation",
+    "skills/aglit-workspace-conventions"
+  ],
+  "mediaExcludes": [
+    "docs/remote-access",
+    "docs/web-mock-reference",
+    "proof",
+    ".agents/proofs"
+  ],
   "alwaysExcludes": [
     "agents/tmp/**",
     "agents/artifacts/**",
@@ -33,5 +46,65 @@
     "release-proof/**",
     "packages/public-api/remote-access-dev-dist/**",
     "**/.nx/**"
-  ]
+  ],
+  "sourceProfiles": {
+    "shared-native-development": {
+      "includes": [
+        "assets/icons",
+        "packages/crypto",
+        "packages/desktop-app",
+        "packages/host-app",
+        "packages/host-setup-shared",
+        "packages/pipeline-app",
+        "packages/public-api",
+        "packages/public-api-client",
+        "packages/root-workspace",
+        "packages/sdk",
+        "packages/shared-ui",
+        "packages/team-app",
+        "packages/types",
+        "packages/web-app",
+        "packages/model-proxy-service/src",
+        "packages/model-proxy-service/package.json",
+        "packages/mobile-app/package.json",
+        "packages/chrome-extension",
+        "patches",
+        "scripts",
+        "packages/store-screenshots/images/apple/mac/01-multiple-chats.webp",
+        "packages/store-screenshots/images/apple/mac/02-desktop-controls.webp",
+        "packages/store-screenshots/images/apple/mac/03-recent-chats.webp",
+        "packages/store-screenshots/images/apple/mac/04-computers.webp",
+        "packages/store-screenshots/images/apple/mac/05-files.webp",
+        "packages/store-screenshots/images/apple/mac/06-terminal.webp",
+        "packages/store-screenshots/images/apple/mac/07-task-board.webp",
+        "packages/store-screenshots/images/apple/mac/08-notifications.webp",
+        "packages/store-screenshots/images/apple/mac/09-wide-chat.webp",
+        "packages/store-screenshots/images/apple/iphone/07-tasks.webp",
+        "packages/store-screenshots/images/apple/iphone/08-notifications.webp",
+        "packages/store-screenshots/images/apple/iphone/01-markets.webp",
+        "packages/store-screenshots/images/apple/iphone/04-computers.webp"
+      ],
+      "publicApiRequiredSources": [
+        "packages/mobile-app/package.json",
+        "packages/model-proxy-service/package.json",
+        "packages/pipeline-app/workspaces/aglit/src/workspace-config.ts",
+        "packages/pipeline-app/workspaces/aglit/src/workspace.json"
+      ],
+      "consoleRequiredSources": [
+        "packages/store-screenshots/images/apple/mac/01-multiple-chats.webp",
+        "packages/store-screenshots/images/apple/mac/02-desktop-controls.webp",
+        "packages/store-screenshots/images/apple/mac/03-recent-chats.webp",
+        "packages/store-screenshots/images/apple/mac/04-computers.webp",
+        "packages/store-screenshots/images/apple/mac/05-files.webp",
+        "packages/store-screenshots/images/apple/mac/06-terminal.webp",
+        "packages/store-screenshots/images/apple/mac/07-task-board.webp",
+        "packages/store-screenshots/images/apple/mac/08-notifications.webp",
+        "packages/store-screenshots/images/apple/mac/09-wide-chat.webp",
+        "packages/store-screenshots/images/apple/iphone/07-tasks.webp",
+        "packages/store-screenshots/images/apple/iphone/08-notifications.webp",
+        "packages/store-screenshots/images/apple/iphone/01-markets.webp",
+        "packages/store-screenshots/images/apple/iphone/04-computers.webp"
+      ]
+    }
+  }
 }

@@ -93,6 +93,12 @@ function main() {
     return;
   }
 
+  if (process.env.AGLIT_DEV_WITH_PUBLIC_API === '1' || process.env.AGLIT_DEV_WITH_WEB === '1') {
+    require('./shared-stack-prerequisites.cjs').prepareSharedStack({
+      publicApi: process.env.AGLIT_DEV_WITH_PUBLIC_API === '1', web: process.env.AGLIT_DEV_WITH_WEB === '1',
+    });
+  }
+
   const isWin = process.platform === 'win32';
   process.env.AGLIT_SKIP_GCP_SETUP = process.env.AGLIT_SKIP_GCP_SETUP || '1';
   process.env.AGLIT_SKIP_GCP_CHECK = process.env.AGLIT_SKIP_GCP_CHECK || '1';
