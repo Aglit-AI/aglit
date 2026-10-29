@@ -127,9 +127,16 @@ The first command prints a plan only. The second verifies the virtualization-onl
 signed helper and full IPSW digest, then joins the native installation. Preserve
 partial output on failure. Cancellation uses `VZMacOSInstaller.progress.cancel()`
 and waits for its completion; never force-stop a VM during Apple installation.
-The conservative capacity guard requires 128 GB plus a 10 GB physical-host reserve
-before creation, independently of the sparse disk's eventual allocation. This
-producer does not promise that a 76 GB-free host can reserve a 128 GB disk.
+The initial capacity guard requires a 64 GB installation allocation budget plus
+a 10 GB physical-host reserve, checked through both Important Usage capacity and
+`statfs` available bytes. The 128 GB ASIF disk is sparse: its guest-visible size
+is not a requirement to reserve 128 GB of physical storage. The initial budget
+does not guarantee the installation will fit; the existing two-second installer
+watch cancels and joins installation if physical free space falls below the 10 GB
+reserve, preserving partial output for owned recovery. Qualification still
+requires the full 128 GB virtual disk and at least 64 GB free in its main guest
+APFS container. This factory guard changes no catalog, existing VM capacity or
+customer Host admission.
 
 `capacity.json` is **filesystem capacity proof**, not a catalog publication gate.
 A pristine Apple installation lacks the existing vendor admin/auto-login and

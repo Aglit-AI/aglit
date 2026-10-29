@@ -6,6 +6,7 @@ import Darwin
 // Build-only producer. It can create one new, empty 128 GB Apple template; it
 // never opens an existing VM, resizes a partition, boots an employee or publishes.
 let diskBytes: Int64 = 128_000_000_000
+let installationAllocationBudgetBytes: Int64 = 64_000_000_000
 let reserveBytes: Int64 = 10_000_000_000
 let producerParentPid = getppid()
 enum Rejected: Error { case guardFailed }
@@ -62,7 +63,8 @@ final class Producer {
  }
  func capacity(_ file:String) throws {
   let value=try URL(fileURLWithPath:file).resourceValues(forKeys:[.volumeAvailableCapacityForImportantUsageKey]).volumeAvailableCapacityForImportantUsage
-  var raw=statfs();try require(statfs(file,&raw)==0 && UInt64(raw.f_bavail)*UInt64(raw.f_bsize)>=UInt64(reserveBytes) && (value ?? 0)>=diskBytes+reserveBytes)
+  let requiredBytes=installationAllocationBudgetBytes+reserveBytes
+  var raw=statfs();try require(statfs(file,&raw)==0 && UInt64(raw.f_bavail)*UInt64(raw.f_bsize)>=UInt64(requiredBytes) && (value ?? 0)>=requiredBytes)
  }
  func cancel() { if finished{return};cancelled=true;if started {installer?.progress.cancel()} }
  func run() {
