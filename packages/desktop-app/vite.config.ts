@@ -80,6 +80,8 @@ report('ready');
     },
     configureServer(server) {
       const sequences = new WeakMap<object, number>();
+      const clients = new WeakMap<object, number>();
+      let nextClient = 0;
       server.ws.on(event, (value: unknown, client) => {
         if (!value || typeof value !== 'object' || Array.isArray(value)) return;
         const payload = value as Record<string, unknown>;
@@ -87,8 +89,14 @@ report('ready');
             typeof payload.stage !== 'string' || !stages.includes(payload.stage) ||
             typeof payload.sequence !== 'number' || !Number.isSafeInteger(payload.sequence) || payload.sequence < 1 || payload.sequence > 128 ||
             payload.sequence <= (sequences.get(client) ?? 0)) return;
+        let ordinal = clients.get(client);
+        if (ordinal === undefined) {
+          if (nextClient >= 128) return;
+          ordinal = ++nextClient;
+          clients.set(client, ordinal);
+        }
         sequences.set(client, payload.sequence);
-        report({ stage: payload.stage, sequence: payload.sequence });
+        report({ stage: payload.stage, sequence: payload.sequence, client: ordinal });
       });
     },
     handleHotUpdate(context) {
