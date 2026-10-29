@@ -7791,7 +7791,9 @@ export class ChatOrchestratorService {
       }
     };
 
-    copyIfExists('auth.json');
+    // Reuse the account through the provider's credential owner. Recopying its
+    // refresh token here overwrites session refreshes and races the original home.
+    // The Codex adapter owns explicit development-account preparation.
     copyIfExists('version.json');
     copyIfExists('installation_id');
     copyIfExists('models_cache.json');

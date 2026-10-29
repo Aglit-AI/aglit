@@ -151,12 +151,14 @@ export class CodexNativeConversation {
       finish: (failed: boolean) => void;
       onTurnCompleted?: () => Promise<void>;
       startupDiagnostics?: () => NativeStartupDiagnostics;
+      protocolTiming?: (method: string, elapsedMs: number) => void;
     }
   ) {}
 
   private request(method: string, params: unknown, timeoutMs?: number): Promise<any> {
     if (this.stopped) return Promise.reject(new Error('Native conversation closed'));
     const id = ++this.nextId;
+    const startedAt = performance.now();
     return new Promise((resolve, reject) => {
       // Startup and resume can backfill/replay native storage under device pressure.
       // They need a bounded loading deadline longer than ordinary control RPCs.
@@ -175,6 +177,9 @@ export class CodexNativeConversation {
         this.pending.delete(id);
         reject(error);
       }
+    }).finally(() => {
+      try { this.options.protocolTiming?.(method, Math.round(performance.now() - startedAt)); }
+      catch { /* Timing observation cannot change native delivery. */ }
     });
   }
 
@@ -953,6 +958,11 @@ export const spawnCodexNativeInvocation = (options: {
     mailbox: options.mailbox,
     onTurnCompleted: options.onTurnCompleted,
     startupDiagnostics: () => ({ childPid: child.pid ?? null, stdoutChars, stderrChars, stdoutLines, bufferedStdoutChars: buffer.length, stdinDestroyed: nativeStdin.destroyed, childClosed: closed !== null }),
+    protocolTiming: (method, elapsedMs) => {
+      const line = JSON.stringify({ type: 'native.protocol_timing', timestamp: new Date().toISOString(), method, elapsedMs }) + '\n';
+      if (stderr.listenerCount('data')) stderr.emit('data', line);
+      else bufferedStderr = (bufferedStderr + line).slice(-maxBufferedStderrChars);
+    },
     write: message => {
       if (nativeStdin.destroyed) throw new Error('Codex native stdin is closed');
       nativeStdin.write(JSON.stringify(message) + '\n');
