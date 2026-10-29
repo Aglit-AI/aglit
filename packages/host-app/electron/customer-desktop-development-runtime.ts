@@ -341,8 +341,18 @@ if override.returncode not in [0,1] or override.stdout.strip() or os.environ.get
 jobs=os.path.join(root,'runtime/active-provider-invocations')
 if os.path.lexists(jobs):
  directory(os.path.dirname(jobs));directory(jobs)
+ identity=lambda s:(s.st_dev,s.st_ino,s.st_uid,s.st_gid,s.st_mode,s.st_nlink,s.st_mtime_ns,s.st_ctime_ns)
+ before=identity(os.lstat(jobs))
  with os.scandir(jobs) as entries:
-  if next(entries,None) is not None: raise RuntimeError('Guest provider work must finish before initial source activation')
+  for entry in entries:
+   # The provider launch contract leaves this directory after releasing its
+   # claims. Only its positively empty, original directory is idle history.
+   if entry.name!='launch-claims': raise RuntimeError('Guest provider work must finish before initial source activation')
+   directory(entry.path);claim=identity(os.lstat(entry.path))
+   with os.scandir(entry.path) as claims:
+    if next(claims,None) is not None: raise RuntimeError('Guest provider work must finish before initial source activation')
+   if identity(os.lstat(entry.path))!=claim: raise RuntimeError('Original invocation registry changed')
+ if identity(os.lstat(jobs))!=before: raise RuntimeError('Original invocation registry changed')
 print('idle')
 `;
 
