@@ -43,7 +43,7 @@ async fn start(root: PathBuf) -> std::io::Result<InProcessAppServerClient> {
         .cli_overrides(overrides.clone()).loader_overrides(loader.clone())
         .cloud_config_bundle(cloud.clone())
         .harness_overrides(ConfigOverrides { cwd: Some(cwd), ..Default::default() }).build().await?;
-    // iOS has no subprocess runtime. Every computer action is an app dynamic tool.
+    // Mobile computer actions use app dynamic tools, without subprocess executors.
     let environment = codex_app_server_client::EnvironmentManager::without_environments(config.http_client_factory());
     InProcessAppServerClient::start(InProcessClientStartArgs {
         arg0_paths: Default::default(), config: std::sync::Arc::new(config), cli_overrides: overrides,
