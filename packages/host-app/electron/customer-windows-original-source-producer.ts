@@ -16,6 +16,16 @@ const fs=require('node:fs'),path=require('node:path'),net=require('node:net');
 const {createRequire}=require('node:module'),{pathToFileURL}=require('node:url');
 let server,root,configDependencies=[],initialized=false,stopping=false;
 const send=value=>{if(process.connected)process.send(value)};
+async function settleOptimizer(){
+ const optimizer=server?.environments.client.depsOptimizer;if(!optimizer)return;
+ await optimizer.scanProcessing;
+ for(let cycle=0;cycle<8;cycle++){
+  const pending=Object.values(optimizer.metadata.discovered).map(dep=>dep.processing).filter(Boolean);
+  if(!pending.length)return;
+  optimizer.run();await Promise.all(pending);await server.waitForRequestsIdle();
+ }
+ throw Error('Renderer optimizer did not settle');
+}
 async function stop(code){if(stopping)return;stopping=true;try{await server?.close()}finally{process.exit(code)}}
 process.on('disconnect',()=>void stop(0));
 process.on('uncaughtException',()=>void stop(1));process.on('unhandledRejection',()=>void stop(1));
@@ -38,23 +48,20 @@ process.on('message',message=>{void(async()=>{
   const loaded=await vite.loadConfigFromFile({command:'serve',mode:'development'},configFile,path.join(root,'packages/desktop-app'),'silent');
   if(!loaded)throw Error();configDependencies=[configFile,...loaded.dependencies];
   const configured=loaded.config;
-  const inlineConfig={...configured,configFile:false,root:path.join(root,'packages/desktop-app'),cacheDir:path.join(root,'packages/desktop-app/.cache/vite/desktop'),
+  server=await vite.createServer({...configured,configFile:false,root:path.join(root,'packages/desktop-app'),cacheDir:path.join(root,'packages/desktop-app/.cache/vite/desktop'),
    clearScreen:false,logLevel:'silent',plugins:[onlySource,...(configured.plugins||[])],server:{...configured.server,proxy:{},host:'127.0.0.1',port,strictPort:true,open:false,allowedHosts:['127.0.0.1'],
-   hmr:{host:'127.0.0.1',protocol:'ws',port,clientPort:port,path:'/__vite_hmr_desktop'},fs:{...configured.server?.fs,strict:true}}};
-  // A cold transform can name optimized modules before their cache commit.
-  // The public optimizer resolves only after those generated inputs exist.
-  await vite.optimizeDeps(await vite.resolveConfig(inlineConfig,'serve'));
-  server=await vite.createServer(inlineConfig);
+   hmr:{host:'127.0.0.1',protocol:'ws',port,clientPort:port,path:'/__vite_hmr_desktop'},fs:{...configured.server?.fs,strict:true}}});
   await server.listen();
   // Finish the ordinary entry's cold transforms/optimized inputs before the
   // first admitted graph capture. This starts no backend or guest generation.
   // Unlike warmupRequest, transformRequest propagates import failures instead
   // of announcing a ready renderer after a failed cold entry transform.
-  await server.transformRequest('/src/main.tsx');await server.waitForRequestsIdle();
+  await server.transformRequest('/src/main.tsx');await server.waitForRequestsIdle();await settleOptimizer();
   const address=server.httpServer?.address();if(!address||typeof address==='string'||address.address!=='127.0.0.1'||address.port!==port)throw Error();
   send({type:'ready',pid:process.pid,origin:'http://127.0.0.1:'+port});return;
  }
  if(!closed(message,'id,type')||message.type!=='snapshot'||!Number.isSafeInteger(message.id)||message.id<1||!server||stopping)throw Error();
+ await settleOptimizer();
  const names=new Set([path.join(root,'package.json'),path.join(root,'packages/desktop-app/package.json'),
   path.join(root,'packages/desktop-app/index.html'),path.join(root,'packages/desktop-app/postcss.config.cjs'),
   path.join(root,'packages/desktop-app/tailwind.config.cjs'),...configDependencies]);
