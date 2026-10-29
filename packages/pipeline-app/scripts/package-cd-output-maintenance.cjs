@@ -6,6 +6,7 @@ const {spawn}=require('node:child_process');
 const {acquireRunnerLock,readCapacityOwnership}=require('./package-cd-capacity-status.cjs');
 const {acquirePackageLane,canonicalPackageOwner}=require('./package-cd-dispatcher.cjs');
 const files=require('../../../scripts/deploy/package-receipt-files.cjs');
+const admission=require('../../../scripts/deploy/heavy-deploy-lease-disk-admission.cjs');
 const sourceRoot=path.resolve(__dirname,'../../..');
 const UUID=/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/;
 const json=value=>Buffer.from(JSON.stringify(value)+'\n');
@@ -16,7 +17,15 @@ function scheduling(stateDirectory){
   value=JSON.parse(prior.bytes);
   if(!value||Object.keys(value).sort().join(',')!=='attemptedAt,finishedAt,kind,nextEligibleAt,outcome,version'||!prior.bytes.equals(json(value))||value.kind!=='aglit-package-cd-output-maintenance-cadence-v1'||value.version!==1||!['running','completed','deferred'].includes(value.outcome)||!Number.isSafeInteger(value.attemptedAt)||value.attemptedAt<1||value.attemptedAt>Date.now()+60000||value.nextEligibleAt!==value.attemptedAt+(value.outcome==='completed'?SUCCESS_INTERVAL:RETRY_INTERVAL)||(value.outcome==='running'?value.finishedAt!==null:!Number.isSafeInteger(value.finishedAt)||value.finishedAt<value.attemptedAt))throw Error('Unknown output maintenance cadence preserved');
  }
- return {due:!value||Date.now()>=value.nextEligibleAt,begin(){
+ let due=!value||Date.now()>=value.nextEligibleAt;
+ // Pressure may bypass a successful hourly visit, not the bounded retry
+ // throttle. Match the original pnpm idle prune's actual home-volume pressure.
+ if(!due&&value.outcome==='completed'&&Date.now()>=value.attemptedAt+RETRY_INTERVAL){
+  const disk=fs.statfsSync(fs.realpathSync(os.userInfo().homedir)),free=disk.bavail*disk.bsize;
+  if(!Number.isSafeInteger(free)||free<0)throw Error('Actual native maintenance capacity required');
+  due=free<admission.RESERVE_BYTES+admission.DEFAULT_ALLOWANCE_BYTES;
+ }
+ return {due,begin(){
   const attemptedAt=Date.now(),record={kind:'aglit-package-cd-output-maintenance-cadence-v1',version:1,attemptedAt,nextEligibleAt:attemptedAt+RETRY_INTERVAL,outcome:'running',finishedAt:null};
   files.replace(file,json(record),prior);const started=files.read(file);
   return {finish(outcome){if(!['completed','deferred'].includes(outcome))throw Error('Known maintenance outcome required');files.replace(file,json({...record,outcome,finishedAt:Date.now(),nextEligibleAt:attemptedAt+(outcome==='completed'?SUCCESS_INTERVAL:RETRY_INTERVAL)}),started);}};

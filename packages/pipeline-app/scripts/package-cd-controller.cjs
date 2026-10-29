@@ -235,7 +235,6 @@ async function runController(options) {
   const stop = () => { stopping = true; drainChild(); };
   process.on('SIGTERM', stop); process.on('SIGINT', stop);
   try {
-    storage.assertCapacity(storage.configuration(config.targets[0].directory, config.stateDirectory));
     fs.mkdirSync(config.stateDirectory, { recursive: true, mode: 0o700 }); directory(config.stateDirectory);
     const pool = path.join(config.stateDirectory, 'controllers');
     fs.mkdirSync(pool, { mode: 0o700, recursive: true }); directory(pool);
@@ -251,6 +250,17 @@ async function runController(options) {
     if (!sha.test(source) || git(root, ['status', '--porcelain', '--untracked-files=normal'])) throw Error('Installed controller entry changed');
     singleton.close(); singleton = undefined;
     if (stopping || shouldStop()) return { exitCode: 0 };
+    try { storage.assertCapacity(storage.configuration(config.targets[0].directory, config.stateDirectory)); }
+    catch (error) {
+      if (error.capacityReason !== 'low-space') throw error;
+      // One nonallocating recovery opportunity, under the existing runner,
+      // all-package/native custody and collector guards, before refusing work.
+      await require('./package-cd-output-maintenance.cjs').runClosedOutputMaintenance({config,shouldStop:()=>stopping||shouldStop()});
+      if (stopping || shouldStop()) return { exitCode: 0 };
+      storage.assertCapacity(storage.configuration(config.targets[0].directory, config.stateDirectory));
+      if (digest(bytes(configPath, 1024 * 1024, false)) !== binding.configSha256 ||
+          git(root, ['rev-parse', 'HEAD']) !== source || git(root, ['status', '--porcelain', '--untracked-files=normal'])) throw Error('Installed controller entry changed');
+    }
     // Persist before spawning: a launcher crash must never let its surviving
     // watcher be replaced merely because the launcher SQLite lock was released.
     // Unknown/interrupted intents require original-owner reconciliation.

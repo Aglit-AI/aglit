@@ -14,6 +14,20 @@ For release questions, inspect the authenticated [Pipelines dashboard](https://p
 
 Manual deployment, retries, progression changes and release-hold overrides retain their explicit-request requirements. This delivery policy does not register a new pipeline, enable a disabled stage or certify an installed runner's health.
 
+### Low-capacity maintenance
+
+The registered Darwin launcher admits its original source and closed ownership
+before giving a low-space startup one nonallocating maintenance opportunity. It
+then rechecks the unchanged capacity floor before starting its watcher. Existing
+runner, package lanes, native custody and collector eligibility still apply;
+unknown inventory or unresolved owners remain protected. A successful hourly
+maintenance record does not suppress another visit below the native pnpm prune's
+12 GB home-volume pressure threshold, while the 60-second retry throttle remains.
+Ordinary healthy visits remain hourly. Stronger configured admission floors and
+original physical-host checks remain enforced; a maintenance visit does not
+guarantee recovery to those floors. Actual recovered bytes and installed native
+execution must be verified separately.
+
 ### A new Host cycle after a closed failure
 
 An original Host checkout can already have advanced for installed-controller maintenance while its target still retains an older, genuinely closed command failure. The ordinary Darwin Host successor archives that exact failure unchanged and binds the current clean checkout's native directory identities and held Git HEAD/index controls to its real, unadmitted package worker. This is a new source cycle; the receipt does not claim how the old failed source advanced or authorize retrying it. Original predecessor closure, recovery ownership, build gates, capacity and the normal exact fetch/fast-forward remain required. Unknown closure or changed source controls preserve the failure.
