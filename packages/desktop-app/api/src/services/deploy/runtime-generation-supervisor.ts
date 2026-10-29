@@ -34,7 +34,8 @@ import { runtimeReleasePublicKey } from './runtime-release-key';
 const { verifyRuntimeDirectory, stageRuntimeRelease, holdRuntimeCustody } = require('./runtime-release.cjs');
 const { loadHeldCustomerGuestWorker } = require('./customer-guest-worker-loader.cjs');
 const { holdDevelopmentCustomerWorker } = require('./customer-development-worker.cjs');
-import {windowsDevelopmentGenerationForEntry,type RetainedWindowsDevelopmentGeneration} from '../../../../electron/customer-windows-development-source';
+import {admittedCustomerDevelopmentSource} from '../../../../electron/customer-development-control';
+import {admittedWindowsDevelopmentSource,windowsDevelopmentGenerationForEntry,type RetainedWindowsDevelopmentGeneration} from '../../../../electron/customer-windows-development-source';
 const { reclaimRuntimeDirectories } = require('./runtime-release-git.cjs');
 
 import { coalescePublisherInput, publisherInputCoalesceKey } from './publisher-input-coalescing';
@@ -5505,6 +5506,27 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
     const previous = this.getActiveGeneration();
     if (previous?.initialSetup?.state === 'pending' &&
         await this.startInitialCustomerDevelopmentSetup(previous, resolvedEntry)) return;
+    const nativeSource = process.platform==='darwin'?admittedCustomerDevelopmentSource():
+      process.platform==='win32'?admittedWindowsDevelopmentSource():undefined;
+    let warmSource: {assertCurrent():void;close():void}|undefined;
+    let sourceOwnerSnapshot:string|undefined,sourceConfigurationSnapshot:string|undefined;
+    // Initial setup and public/managed admission retain their full canaries.
+    // A configured original source guest rotates API code under retained native
+    // custody; tool/provider/capture readiness remains separately observable.
+    if(nativeSource&&!isManagedRuntimeSupervisor()&&this.getCustomerGuestService()&&
+      previous?.status==='ready'&&previous.developmentEntryPath){
+      const owner=readCustomerGuestLocalOwner(PathManager.getUserDataPath());
+      const configuration=await this.storageManager.get('customer-local-guest-configuration-v1','agent');
+      if(!owner||!matchesCustomerGuestLocalConfigurationReceipt(configuration,owner)||
+        ('owner' in nativeSource?JSON.stringify(nativeSource.owner)!==JSON.stringify(owner):
+          owner.kind!=='customer-local-guest-owner-v1'||nativeSource.vmId!==owner.vmId||nativeSource.guestUid!==owner.guestUid))
+        throw Error('Original configured development guest required');
+      if(this.isClosing||this.promotionInFlightGenerationId||this.activeRecoveryPromise||this.getActiveGeneration()!==previous)
+        throw Error('A runtime transition started during source admission');
+      sourceOwnerSnapshot=JSON.stringify(owner);sourceConfigurationSnapshot=JSON.stringify(configuration);
+      warmSource=holdDevelopmentCustomerWorker(resolvedEntry);
+      try{warmSource!.assertCurrent()}catch(error){warmSource!.close();throw error;}
+    }
     const id = `dev-${now().toString(36)}`;
     this.promotionInFlightGenerationId = id;
     try {
@@ -5515,11 +5537,17 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
       });
       await this.waitForGenerationReady(id, PROMOTE_TIMEOUT_MS);
       await this.verifyCandidateGenerationRouting(id, CANDIDATE_VERIFY_TIMEOUT_MS);
-      // A fresh ordinary source checkout must be able to serve its setup UI
-      // before an agent is authorized. Agent execution and desktop capture
-      // retain their own authorization; starting dev grants neither capability.
-      // Enrolled guests still prove their real agent and capture before handoff.
-      if (isManagedRuntimeSupervisor() || this.getCustomerGuestService()) {
+      if(warmSource){
+        const currentSource=process.platform==='darwin'?admittedCustomerDevelopmentSource():admittedWindowsDevelopmentSource();
+        warmSource.assertCurrent();nativeSource!.assertCurrent();
+        const candidate=this.state.generations[id],health=candidate?.lastHealth;
+        if(currentSource!==nativeSource||this.getActiveGeneration()!==previous||
+          JSON.stringify(readCustomerGuestLocalOwner(PathManager.getUserDataPath()))!==sourceOwnerSnapshot||
+          JSON.stringify(await this.storageManager.get('customer-local-guest-configuration-v1','agent'))!==sourceConfigurationSnapshot||
+          health?.localGuestSafe!==true||health.mainGenerationId!==id||health.remoteGenerationId!==id)
+          throw Error('Original development API handoff changed');
+        warmSource.assertCurrent();
+      }else if (isManagedRuntimeSupervisor() || this.getCustomerGuestService()) {
         await this.verifyCandidateMcp(id, undefined, 'candidate');
         await this.verifyDesktopCaptureReadyBeforePromotion(id, previous?.id ?? null);
       }
@@ -5547,7 +5575,7 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
       }
       throw error;
     } finally {
-      this.promotionInFlightGenerationId = null;
+      try{warmSource?.close()}finally{this.promotionInFlightGenerationId = null;}
     }
   }
 
