@@ -227,7 +227,7 @@ def run(argv):
         validate(input, parse(public_bytes(SCHEMA)))
         for key in ('factoryDirectory', 'preparationInput', 'offlineReceipt', 'nativeBundleDirectory', 'candidateDirectory'):
             require(os.path.normpath(input[key]) == input[key], 'schema')
-        root = Path(pwd.getpwuid(custody.owner).pw_dir) / '.aglit-ai/purgeable-artifacts'
+        root = Path(pwd.getpwuid(custody.owner).pw_dir) / '.aglit-ai/pipelines/artifacts'
         factory, candidate = Path(input['factoryDirectory']), Path(input['candidateDirectory'])
         require(factory.parent == candidate.parent == root and factory != candidate and
                 re.fullmatch(r'customer-mac-factory-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}', factory.name) and

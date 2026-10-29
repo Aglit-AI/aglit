@@ -9,7 +9,7 @@ const exact=(value,keys)=>value&&typeof value==='object'&&!Array.isArray(value)&
 const SHA=/^[a-f0-9]{64}$/,ID=/^[A-Za-z0-9-]{1,100}$/;
 async function admitNativeReviewEvidence(binding){
  need(exact(binding,'appId,bundleId,source,version,build,buildId,artifactSha256,uploadedAt')&&binding.appId==='6754395814'&&binding.bundleId==='ai.aglit.mobile'&&/^[a-f0-9]{40}$/.test(binding.source)&&/^\d+\.\d+\.\d+$/.test(binding.version)&&/^[1-9][0-9]*$/.test(binding.build)&&ID.test(binding.buildId)&&SHA.test(binding.artifactSha256)&&Number.isSafeInteger(binding.uploadedAt)&&binding.uploadedAt>0,'Exact uploaded iOS binary required for native review evidence');
- const root=path.join(os.homedir(),'.aglit-ai/release-artifacts/.app-review-evidence',binding.appId,binding.buildId);
+ const root=path.join(os.homedir(),'.aglit-ai/pipelines/release-artifacts/.app-review-evidence',binding.appId,binding.buildId);
  const file=path.join(root,'review.json');
  let original;
  try{files.directory(root,true);original=files.read(file);}catch{throw Error(releasePolicy.paidAccessEnabled?'App Review held: capture and inspect this uploaded binary\'s native welcome → plans → back flow and recording first':'App Review held: capture and inspect this uploaded free binary\'s native startup, usable app, settings and recording first');}

@@ -19,7 +19,7 @@ scanner = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(scanner)
 MEMBERS = {'package/' + name for name in (
     'package.json', 'README.md', 'bin/aglit.cjs', 'src/control.cjs',
-    'src/extract.cjs', 'src/installation.cjs')}
+    'src/extract.cjs', 'src/installation.cjs', 'src/ui.cjs')}
 
 
 def identity(value):

@@ -221,7 +221,7 @@ async function main(argv, worker = false) {
     const input = c.buildInput(custody.small(custody.file(cli.input, 65536, true)).toString('utf8'));
     c.need(input.kind === 'aglit-customer-mac-factory-qualification-build-input-v2');
     c.need(process.platform === 'darwin' && process.arch === 'arm64' && process.getuid() > 0);
-    const base = path.join(os.userInfo().homedir, '.aglit-ai/purgeable-artifacts');
+    const base = path.join(os.userInfo().homedir, '.aglit-ai/pipelines/artifacts');
     const candidate = input.candidateDirectory;
     c.need(path.dirname(candidate) === base && /^customer-factory-qualification-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(path.basename(candidate)));
     for (const directory of [os.userInfo().homedir, path.dirname(base), base]) custody.directory(directory);

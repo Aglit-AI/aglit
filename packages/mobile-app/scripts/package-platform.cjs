@@ -26,8 +26,8 @@ async function savedPackagePlatform(root,expectedSource){
  need(matches.length===1,'Use an explicit --ios or --android selector when no unique exact-source saved mobile build exists');
  const {platform,built}=matches[0];
  assertRecordedVersion(root,source,built.version,{platform,continuous:process.env.AGLIT_PACKAGE_CD_SOURCE_COMMIT===undefined?undefined:true});
- const output=path.join(os.homedir(),'.aglit-ai/release-artifacts',platform);
- need(/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(path.relative(output,built.directory)),'Original mobile output directory required');
+ const output=path.join(os.homedir(),'.aglit-ai/pipelines/release-artifacts',platform);
+ need(path.relative(output,built.directory)==='current'||/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(path.relative(output,built.directory)),'Original mobile output directory required');
  files.directory(output);files.directory(built.directory);
  need(await custody.digestArtifact(built.artifact)===built.sha256,'Saved mobile artifact differs');
  verifySource();for(const {file,receipt}of held){const current=custody.read(file);need(receipt?current?.stamp===receipt.stamp&&current.bytes.equals(receipt.bytes):current===null,'Saved mobile package selection changed');}

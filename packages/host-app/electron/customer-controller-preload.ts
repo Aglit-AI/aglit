@@ -54,6 +54,7 @@ contextBridge.exposeInMainWorld('electronAPI', Object.freeze({
   }),
   customerSetup: Object.freeze({
     getVmControlState: () => request('read-vm-control'),
+    resizeVmDisk: (input: {disk_gb:number}) => request('resize-vm-disk', input),
     startVm: () => request('start-vm'),
     restartVm: () => request('restart-vm'),
     getVmResources: () => request('read-resources'),

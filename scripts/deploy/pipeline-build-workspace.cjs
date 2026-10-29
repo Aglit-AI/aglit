@@ -3,7 +3,7 @@ const path = require('node:path');
 const { pipelineRoot } = require('./pipeline-build-lane.cjs');
 
 function artifactRoot(config) {
-  const root = config.artifactDirectory || config.buildDirectory || path.join(config.stateDirectory, 'artifacts');
+  const root = config.artifactDirectory || config.buildDirectory || path.join(pipelineRoot(config), 'artifacts');
   if (!path.isAbsolute(root) || path.resolve(root) === path.parse(root).root ||
       path.resolve(root) === path.resolve(config.repo || config.stateDirectory) ||
       path.resolve(root) === path.resolve(config.stateDirectory)) throw Error('Invalid artifact directory');
