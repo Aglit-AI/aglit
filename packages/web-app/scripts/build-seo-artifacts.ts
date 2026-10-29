@@ -1,4 +1,4 @@
-import productCopy from '../../types/src/product-copy.json';
+import productCopy from '../../types/src/product-copy.json' with { type: 'json' };
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
