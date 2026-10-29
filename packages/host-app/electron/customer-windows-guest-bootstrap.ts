@@ -1,5 +1,6 @@
 import {customerWindowsPrivateFilePrelude} from './customer-windows-private-file';
-const windowsGuestApplicationOwnerPrelude=String.raw`
+import {customerWindowsHiddenGuestTaskPrelude} from './customer-windows-hidden-guest-task';
+const windowsGuestApplicationOwnerPrelude=customerWindowsHiddenGuestTaskPrelude+String.raw`
 $ErrorActionPreference='Stop';$ProgressPreference='SilentlyContinue'
 $r=[Console]::In.ReadToEnd()|ConvertFrom-Json
 $sid=[Security.Principal.WindowsIdentity]::GetCurrent().User
@@ -86,6 +87,9 @@ if(Test-Path -LiteralPath $launcher){
 [AglitPrivateGuestFile]::Verify($launcher,$sid.Value,$false)
 $startup=[Environment]::GetFolderPath('Startup')
 $link=Join-Path $startup 'Aglit Mini Computer.lnk'
+$startupLog=Join-Path $profile 'desktop-startup.log'
+$hiddenAction=GetHiddenGuestTaskAction $launcher $startupLog $parent
+$startupAction=GetHiddenGuestStartupAction ('Aglit Mini Computer '+$r.owner.installationId)
 # Windows launches unknown backup extensions in Startup too. Preserve our owned
 # shortcut history in the private application directory, outside Startup.
 $shortcutHistory=Join-Path $parent 'startup-shortcut-history'
@@ -105,21 +109,23 @@ if(!$historyItem.PSIsContainer -or ($historyItem.Attributes -band [IO.FileAttrib
 foreach($rule in $historyAcl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])){if($rule.AccessControlType -ne 'Allow' -or $rule.IdentityReference.Value -notin @($sid.Value,'S-1-5-18')){throw 'Private startup history required'}}
 function PreserveStartupShortcut([string]$source,[string]$name){
  $item=Get-Item -LiteralPath $source -Force
- if($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or (Get-Acl -LiteralPath $source).GetOwner([Security.Principal.SecurityIdentifier]).Value -cnotin @($sid.Value,'S-1-5-32-544') -or [IO.Path]::GetDirectoryName($source) -ine $startup -or $name -cnotmatch '^Aglit Mini Computer\.lnk\.pre-v[2-6]-[a-f0-9-]{36}$'){throw 'Owned startup shortcut required'}
+ if($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or (Get-Acl -LiteralPath $source).GetOwner([Security.Principal.SecurityIdentifier]).Value -cnotin @($sid.Value,'S-1-5-32-544') -or [IO.Path]::GetDirectoryName($source) -ine $startup -or $name -cnotmatch '^Aglit Mini Computer\.lnk\.pre-v[2-7]-[a-f0-9-]{36}$'){throw 'Owned startup shortcut required'}
  $destination=Join-Path $shortcutHistory $name
  if(Test-Path -LiteralPath $destination){throw 'Previous startup history preserved'}
  Move-Item -LiteralPath $source -Destination $destination -ErrorAction Stop
 }
-foreach($backup in @(Get-ChildItem -LiteralPath $startup -File|Where-Object{$_.Name -cmatch '^Aglit Mini Computer\.lnk\.pre-v[2-6]-[a-f0-9-]{36}$'})){PreserveStartupShortcut $backup.FullName $backup.Name}
+foreach($backup in @(Get-ChildItem -LiteralPath $startup -File|Where-Object{$_.Name -cmatch '^Aglit Mini Computer\.lnk\.pre-v[2-7]-[a-f0-9-]{36}$'})){PreserveStartupShortcut $backup.FullName $backup.Name}
 if(Test-Path -LiteralPath $link){
  $linkItem=Get-Item -LiteralPath $link -Force
  if($linkItem.PSIsContainer -or ($linkItem.Attributes -band [IO.FileAttributes]::ReparsePoint)){throw 'Original startup shortcut preserved'}
  $shell=New-Object -ComObject WScript.Shell;$priorShortcut=$shell.CreateShortcut($link)
- if($priorShortcut.TargetPath -ine (Join-Path $env:SystemRoot 'System32\cmd.exe') -or $priorShortcut.WorkingDirectory -ine $parent -or $priorShortcut.Arguments -cnotin @(('/d /c "'+$legacyLauncher+'"'),('/d /c "'+$previousLauncher+'"'),('/d /c "'+$diagnosticLauncher+'"'),('/d /c "'+$captureLauncher+'"'),('/d /c "'+$composedLauncher+'"'),('/d /c "'+$launcher+'"'))){throw 'Original startup shortcut preserved'}
- if($priorShortcut.Arguments -cne ('/d /c "'+$launcher+'"')){PreserveStartupShortcut $link ('Aglit Mini Computer.lnk.pre-v6-'+[guid]::NewGuid().ToString())}
+ $hiddenShortcut=$priorShortcut.TargetPath -ieq $startupAction.Execute -and $priorShortcut.Arguments -ceq $startupAction.Arguments
+ $legacyShortcut=$priorShortcut.TargetPath -ieq (Join-Path $env:SystemRoot 'System32\cmd.exe') -and $priorShortcut.Arguments -cin @(('/d /c "'+$legacyLauncher+'"'),('/d /c "'+$previousLauncher+'"'),('/d /c "'+$diagnosticLauncher+'"'),('/d /c "'+$captureLauncher+'"'),('/d /c "'+$composedLauncher+'"'),('/d /c "'+$launcher+'"'))
+ if($priorShortcut.WorkingDirectory -ine $parent -or !($hiddenShortcut -or $legacyShortcut)){throw 'Original startup shortcut preserved'}
+ if(!$hiddenShortcut){PreserveStartupShortcut $link ('Aglit Mini Computer.lnk.pre-v7-'+[guid]::NewGuid().ToString())}
 }
 if(!(Test-Path -LiteralPath $link)){
- $shell=New-Object -ComObject WScript.Shell;$shortcut=$shell.CreateShortcut($link);$shortcut.TargetPath=Join-Path $env:SystemRoot 'System32\cmd.exe';$shortcut.Arguments='/d /c "'+$launcher+'"';$shortcut.WorkingDirectory=$parent;$shortcut.Save()
+ $shell=New-Object -ComObject WScript.Shell;$shortcut=$shell.CreateShortcut($link);$shortcut.TargetPath=$startupAction.Execute;$shortcut.Arguments=$startupAction.Arguments;$shortcut.WorkingDirectory=$parent;$shortcut.Save()
 }
 $shell=New-Object -ComObject WScript.Shell;$shortcut=$shell.CreateShortcut($link);$shortcut.WindowStyle=7;$shortcut.Save()
 $startupLog=Join-Path $profile 'desktop-startup.log'
@@ -142,10 +148,12 @@ if($existing.Count -eq 0){
  $argument='/d /c ""'+$launcher+'" 1>>"'+$startupLog+'" 2>&1"'
  $task=Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
  if($task){
-  if(!(OwnsGuestInteractiveTask $task) -or $task.Principal.LogonType -ne 'Interactive' -or $task.Principal.RunLevel -ne 'Limited' -or @($task.Actions).Count -ne 1 -or $task.Actions[0].Execute -ne (Join-Path $env:SystemRoot 'System32\cmd.exe') -or $task.Actions[0].Arguments -cnotin @($argument,$composedArgument,$captureArgument,$diagnosticArgument,$previousArgument,$legacyArgument,$legacyDiagnosticArgument) -or $task.Actions[0].WorkingDirectory -cne $parent){throw 'Existing desktop task preserved'}
-  if($task.Actions[0].Arguments -cne $argument){$action=New-ScheduledTaskAction -Execute (Join-Path $env:SystemRoot 'System32\cmd.exe') -Argument $argument -WorkingDirectory $parent;Set-ScheduledTask -TaskName $taskName -Action $action|Out-Null}
+  $hiddenTask=$task.Actions[0].Execute -ieq $hiddenAction.Execute -and $task.Actions[0].Arguments -ceq $hiddenAction.Arguments
+  $legacyTask=$task.Actions[0].Execute -ieq (Join-Path $env:SystemRoot 'System32\cmd.exe') -and $task.Actions[0].Arguments -cin @($argument,$composedArgument,$captureArgument,$diagnosticArgument,$previousArgument,$legacyArgument,$legacyDiagnosticArgument)
+  if(!(OwnsGuestInteractiveTask $task) -or $task.Principal.LogonType -ne 'Interactive' -or $task.Principal.RunLevel -ne 'Limited' -or @($task.Actions).Count -ne 1 -or !($hiddenTask -or $legacyTask) -or $task.Actions[0].WorkingDirectory -cne $parent){throw 'Existing desktop task preserved'}
+  if(!$hiddenTask){$action=New-ScheduledTaskAction -Execute $hiddenAction.Execute -Argument $hiddenAction.Arguments -WorkingDirectory $parent;Set-ScheduledTask -TaskName $taskName -Action $action|Out-Null}
  }else{
-  $action=New-ScheduledTaskAction -Execute (Join-Path $env:SystemRoot 'System32\cmd.exe') -Argument $argument -WorkingDirectory $parent
+  $action=New-ScheduledTaskAction -Execute $hiddenAction.Execute -Argument $hiddenAction.Arguments -WorkingDirectory $parent
   $principal=New-ScheduledTaskPrincipal -UserId $sid.Value -LogonType Interactive -RunLevel Limited
   Register-ScheduledTask -TaskName $taskName -Action $action -Principal $principal|Out-Null
  }
