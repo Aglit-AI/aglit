@@ -51,7 +51,7 @@ function plan(root){
 }
 function metadata(root){
  const modules=path.join(root,'node_modules');if(!fs.existsSync(modules))return null;
- receipt.directory(modules);const rows=['.modules.yaml','.pnpm/lock.yaml','.pnpm-workspace-state-v1.json'].map(p=>held(path.join(modules,p)));
+ receipt.directory(modules);const moduleDevice=fs.lstatSync(modules,{bigint:true}).dev,rows=['.modules.yaml','.pnpm/lock.yaml','.pnpm-workspace-state-v1.json'].map(p=>held(path.join(modules,p)));
  const yaml=require('../sync/types-tooling.cjs').load('yaml');
  need(require('../sync/types-tooling.cjs').load('yaml/package.json').version==='2.9.1','Original schema parser required');
  const parse=bytes=>{const docs=yaml.parseAllDocuments(bytes.toString('utf8'),{uniqueKeys:true});need(docs.length===1&&!docs[0].errors.length,'One complete original dependency manifest required');return docs[0].toJS({maxAliasCount:0});};
@@ -63,11 +63,12 @@ function metadata(root){
  // this neither executes that debt nor attests any native build as complete.
  need(lock.snapshots&&typeof lock.snapshots==='object'&&!Array.isArray(lock.snapshots)&&lock.packages&&typeof lock.packages==='object'&&!Array.isArray(lock.packages)&&m.pendingBuilds.length<=4096&&new Set(m.pendingBuilds).size===m.pendingBuilds.length&&m.pendingBuilds.every(id=>deferredDependency(id,lock)),'Unknown deferred dependency build stays protected');
  need(Object.keys(state).sort().join(',')==='filteredInstall,lastValidatedTimestamp,pnpmfiles,projects,settings'&&typeof state.filteredInstall==='boolean'&&Number.isSafeInteger(state.lastValidatedTimestamp)&&state.lastValidatedTimestamp>0&&Array.isArray(state.pnpmfiles)&&!state.pnpmfiles.length&&state.settings&&typeof state.settings==='object'&&!Array.isArray(state.settings)&&state.projects&&typeof state.projects==='object'&&!Array.isArray(state.projects),'Original dependency workspace state required');
- const manifests=[];
+ const manifests=[],workspaceLinks=new Map();
  need(Object.keys(state.projects).length>0&&Object.keys(state.projects).length<=128,'Bounded original workspace manifest inventory required');
  for(const project of Object.keys(state.projects).sort()){
   need(project===root||/^packages\/(?:[a-z0-9-]+|sdk\/typescript)$/.test(path.relative(root,project)),'Original workspace project escaped its source');
-  manifests.push(held(path.join(project,'package.json')));
+  const row=held(path.join(project,'package.json')),manifest=JSON.parse(row.bytes);manifests.push(row);
+  if(project!==root){need(typeof manifest.name==='string'&&/^(?:@[a-z0-9._-]+\/)?[a-z0-9._-]+$/.test(manifest.name)&&!workspaceLinks.has(manifest.name),'Unique original workspace package required');workspaceLinks.set(manifest.name,project);}
  }
  const membership=[];
  if(m.nodeLinker==='hoisted'){
@@ -86,8 +87,18 @@ function metadata(root){
   }
   const bind=(directory,expected,preserveHidden=false)=>{
    const entries=fs.readdirSync(directory).sort();need(entries.length<=8192,'Bounded original dependency entries required');
-   for(const name of entries.filter(n=>!preserveHidden||!n.startsWith('.'))){need(expected.has(name),'Unknown top-level dependency entry stays protected');const file=path.join(directory,name),s=fs.lstatSync(file);need((s.isDirectory()||s.isSymbolicLink())&&s.uid===process.getuid()&&(s.isSymbolicLink()?s.nlink===1&&fs.realpathSync(file).startsWith(root+path.sep):!(s.mode&0o022)),'Original package entry ownership changed');}
-   membership.push({path:directory,names:entries});
+   const observed=[];
+   for(const name of entries.filter(n=>!preserveHidden||!n.startsWith('.'))){
+    const file=path.join(directory,name),s=fs.lstatSync(file,{bigint:true}),fullName=directory===modules?name:path.basename(directory)+'/'+name;
+    const project=workspaceLinks.get(fullName),link=s.isSymbolicLink()?fs.readlinkSync(file):null;
+    const originalWorkspaceLink=project&&s.isSymbolicLink()&&link===path.relative(directory,project)&&fs.realpathSync(file)===project;
+    const emptyScope=directory===modules&&/^@[a-z0-9._-]+$/.test(name)&&s.isDirectory()&&!s.isSymbolicLink()&&s.dev===moduleDevice&&fs.readdirSync(file).length===0;
+    need(expected.has(name)||originalWorkspaceLink||emptyScope,'Unknown top-level dependency entry stays protected');
+    need((s.isDirectory()||s.isSymbolicLink())&&s.uid===BigInt(process.getuid())&&(s.isSymbolicLink()?s.nlink===1n&&fs.realpathSync(file).startsWith(root+path.sep):!(s.mode&0o022n)),'Original package entry ownership changed');
+    observed.push({name,native:fingerprint(s),link});
+    if(emptyScope)membership.push({path:file,names:[],entries:[]});
+   }
+   membership.push({path:directory,names:entries,entries:observed});
   };
   bind(modules,allowed,true);
   for(const [scope,expected]of scopes)if(fs.existsSync(path.join(modules,scope))){const dir=path.join(modules,scope);receipt.directory(dir);bind(dir,expected);}
@@ -104,13 +115,14 @@ function packageManagerScope(root,pm,before){
  const store=query(['store','path']);need(path.isAbsolute(store)&&fs.realpathSync(store)===store&&store===(before?.store||path.join(fs.realpathSync(os.userInfo().homedir),'Library/pnpm/store/v11')),'Original mobile package-manager store differs');
  return {store,configSha256:hash(Buffer.from(JSON.stringify(config)))};
 }
-function originalOwner(root,selected){
- const r=spawnSync('/usr/bin/python3',[path.join(__dirname,'mobile-dependency-transition.py')],{cwd:root,input:JSON.stringify({root,abi:`${process.platform}-${process.arch}-node${process.versions.modules}`,source:process.env.AGLIT_PACKAGE_CD_SOURCE_COMMIT,inputs:selected.inputs.map(({bytes,...r})=>r)}),encoding:'utf8',maxBuffer:65536,timeout:100000,stdio:['pipe','pipe','pipe'],env:{...process.env,PYTHONDONTWRITEBYTECODE:'1'}});
+function originalOwner(root,selected,before){
+ const inputs=[...new Map([...selected.inputs,...(before?.manifests||[])].map(row=>[row.path,row])).values()];
+ const r=spawnSync('/usr/bin/python3',[path.join(__dirname,'mobile-dependency-transition.py')],{cwd:root,input:JSON.stringify({root,abi:`${process.platform}-${process.arch}-node${process.versions.modules}`,source:process.env.AGLIT_PACKAGE_CD_SOURCE_COMMIT,inputs:inputs.map(({bytes,...r})=>r)}),encoding:'utf8',maxBuffer:65536,timeout:100000,stdio:['pipe','pipe','pipe'],env:{...process.env,PYTHONDONTWRITEBYTECODE:'1'}});
  need(!r.error&&!r.signal&&r.status===0&&!r.stderr,'Original mobile dependency ownership/readers unavailable; graph preserved');const proof=JSON.parse(r.stdout);need(proof.kind==='aglit-mobile-dependency-transition-admission-v1'&&proof.sourceRoot===root,'Original mobile transition proof differs');return proof;
 }
 function install(root){
  need(process.platform==='darwin','Mobile graph transition requires the original Darwin native owner');
- const selected=plan(root),before=metadata(root),owner=originalOwner(root,selected),pm=nativePackageManager('pnpm'),manager=packageManagerScope(root,pm,before);
+ const selected=plan(root),before=metadata(root),owner=originalOwner(root,selected,before),pm=nativePackageManager('pnpm'),manager=packageManagerScope(root,pm,before);
  const home=fs.realpathSync(os.userInfo().homedir),parent=path.join(home,'.aglit-ai/mobile-dependency-installs');
  fs.mkdirSync(parent,{recursive:true,mode:0o700});receipt.directory(parent,true);
  const directory=path.join(parent,hash(Buffer.from(root+'\0'+owner.abi)));fs.mkdirSync(directory,{mode:0o700,recursive:true});receipt.directory(directory,true);
@@ -123,7 +135,7 @@ function install(root){
   const backup=path.join(directory,'original-hoisted');fs.mkdirSync(backup,{mode:0o700,recursive:true});receipt.directory(backup,true);
   for(const [i,row]of before.rows.entries()){const file=path.join(backup,String(i)+'.metadata'),old=fs.existsSync(file)?held(file):null;if(old)need(old.sha256===row.sha256,'Previous mobile transition remains unresolved');else receipt.exclusive(file,row.bytes);}
  }
- unchanged(selected.inputs);if(before){unchanged([...before.rows,...before.manifests]);for(const row of before.membership)need(JSON.stringify(fs.readdirSync(row.path).sort())===JSON.stringify(row.names),'Original dependency entry membership changed');}receipt.unchanged(current,prior);
+ unchanged(selected.inputs);if(before){unchanged([...before.rows,...before.manifests]);for(const row of before.membership){need(JSON.stringify(fs.readdirSync(row.path).sort())===JSON.stringify(row.names),'Original dependency entry membership changed');for(const entry of row.entries){const file=path.join(row.path,entry.name);need(JSON.stringify(fingerprint(fs.lstatSync(file,{bigint:true})))===JSON.stringify(entry.native)&&(entry.link===null||fs.readlinkSync(file)===entry.link),'Original dependency member occurrence changed');}}}receipt.unchanged(current,prior);
  // The existing heavy/lane owner remains held throughout this exact supported
  // package-manager command. No force, cleanup fallback or metadata edits.
  const r=spawnSync(pm.executable,[...pm.args,...selected.args],{cwd:path.join(root,'packages/mobile-app'),env:process.env,stdio:'inherit',shell:false});
