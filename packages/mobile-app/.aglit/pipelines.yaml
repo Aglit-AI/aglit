@@ -3,6 +3,7 @@ name: Mobile
 cache:
   directory: ~/.aglit-ai/pipelines/mobile-app
 inputs:
+  - ../../scripts/deploy/apple-native-review-evidence.cjs
   - ../../scripts/deploy/apple-subscription-review.cjs
   - ../../patches
   - ../../scripts/deploy/build-stage.cjs
@@ -16,6 +17,7 @@ inputs:
   - ../../scripts/deploy/mobile-release-version.cjs
   - ../../scripts/deploy/native-package-manager.cjs
   - ../../scripts/deploy/package-release-version.cjs
+  - ../../scripts/deploy/package-output-native-custody.py
   - ../../scripts/deploy/pipeline-disk-budget.cjs
   - ../../scripts/deploy/pipeline-original-host-capacity.cjs
   - ../../scripts/deploy/with-heavy-deploy-lease.js
