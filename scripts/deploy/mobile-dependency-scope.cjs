@@ -118,7 +118,12 @@ function packageManagerScope(root,pm,before){
 function originalOwner(root,selected,before){
  const inputs=[...new Map([...selected.inputs,...(before?.manifests||[])].map(row=>[row.path,row])).values()];
  const r=spawnSync('/usr/bin/python3',[path.join(__dirname,'mobile-dependency-transition.py')],{cwd:root,input:JSON.stringify({root,abi:`${process.platform}-${process.arch}-node${process.versions.modules}`,source:process.env.AGLIT_PACKAGE_CD_SOURCE_COMMIT,inputs:inputs.map(({bytes,...r})=>r)}),encoding:'utf8',maxBuffer:65536,timeout:100000,stdio:['pipe','pipe','pipe'],env:{...process.env,PYTHONDONTWRITEBYTECODE:'1'}});
- need(!r.error&&!r.signal&&r.status===0&&!r.stderr,'Original mobile dependency ownership/readers unavailable; graph preserved');const proof=JSON.parse(r.stdout);need(proof.kind==='aglit-mobile-dependency-transition-admission-v1'&&proof.sourceRoot===root,'Original mobile transition proof differs');return proof;
+ if(r.error||r.signal||r.status!==0||r.stderr){
+  let diagnostic;
+  try{const d=JSON.parse(r.stderr);const phases=['bootstrap','ancestry','mobile-caller','heavy-lease','input-source','config','native-readers','recheck'],codes=['platform-context','request-bounds','request-shape','source-abi','source-root','ancestry-account','mobile-caller','heavy-owner','mobile-inner','mobile-outer','caller-cwd','lease-namespace','lease-fields','control-shape','control-path','control-bytes','wrapper-bytes','source-head','config-selector','config-fields','config-target','config-unique','ancestry-recheck','config-recheck','source-recheck','lease-recheck','predicate-refused','observation-unavailable'];if(Object.keys(d).sort().join(',')==='code,kind,phase,version'&&d.kind==='aglit-mobile-dependency-admission-refusal-v1'&&d.version===1&&phases.includes(d.phase)&&codes.includes(d.code))diagnostic=d;}catch{}
+  throw Error(diagnostic?`Original mobile admission refused (${diagnostic.phase}: ${diagnostic.code}); graph preserved`:'Original mobile dependency ownership/readers unavailable; graph preserved');
+ }
+ const proof=JSON.parse(r.stdout);need(proof.kind==='aglit-mobile-dependency-transition-admission-v1'&&proof.sourceRoot===root,'Original mobile transition proof differs');return proof;
 }
 function install(root){
  need(process.platform==='darwin','Mobile graph transition requires the original Darwin native owner');
