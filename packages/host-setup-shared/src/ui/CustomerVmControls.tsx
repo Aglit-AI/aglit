@@ -73,6 +73,7 @@ export function CustomerVmControls({ disabled = false }: { disabled?: boolean })
     {(bridge.resizeVmDisk||bridge.saveVmResources) && state && !state.disk && <p className="text-sm text-neutral-600">Disk resizing is unavailable on this host.</p>}
     {state?.disk && <div className="space-y-2 border-t border-neutral-200 pt-3">
       <p className="text-sm">Disk capacity: {state.disk.diskGB} GB</p>
+      {state.disk.resizeUnavailableReason && <p className="text-sm text-neutral-600">Disk resizing isn’t supported by this installed Host yet.</p>}
       {state.disk.pendingDiskGB ? <p role="status" className="text-sm text-neutral-600">Resize to {state.disk.pendingDiskGB} GB is queued. Shut down macOS inside the mini computer, then start it again.</p> : <>
         <label className="flex flex-wrap items-center gap-2 text-sm">New disk capacity (GB)
           <input type="number" min={Math.max(64,state.disk.diskGB+7)} max={1024} step={1} value={diskGB}

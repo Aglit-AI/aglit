@@ -72,11 +72,13 @@ export function mountCustomerSetup(deps: {
   stopGuest(): Promise<unknown>;
   openProduct(): Promise<void>;
   focusGuestWindow?(): Promise<boolean>;
+  isOriginalGuestVmSettingsEntry?(value:string,action:unknown):boolean;
 }) {
   if (process.platform === 'win32') return {...mountCustomerWindowsFirstPartySetup(deps),originalDevelopmentGuest:async():Promise<OriginalDesktopSourceGuest|undefined>=>undefined};
   if(isCustomerMacStoreRuntime()&&!isAdmittedCustomerMacStoreRuntime(deps.macStoreRuntime))throw Error('Admitted native App Store setup required');
   const setupPlatform=isCustomerMacStoreRuntime()?'macStore':'mac';
   const entry = new URL('/setup/local-employee', deps.origin).href;
+  const isEntry=(value:string,action:unknown)=>isCustomerHostSetupRequestEntry(value,entry,action)||deps.isOriginalGuestVmSettingsEntry?.(value,action)===true;
   let closed = false;
   let qualificationOperation:CustomerDownloadQualification|undefined;
   const qualificationConsent=async()=>{
@@ -418,8 +420,8 @@ export function mountCustomerSetup(deps: {
     const window = deps.window();
     const action = request && typeof request === 'object' ? (request as Record<string, unknown>).action : undefined;
     if (!window || window.isDestroyed() || event.sender !== window.webContents ||
-        event.senderFrame !== event.sender.mainFrame || !isCustomerHostSetupRequestEntry(event.senderFrame.url, entry, action) ||
-        !isCustomerHostSetupRequestEntry(event.sender.getURL(), entry, action))
+        event.senderFrame !== event.sender.mainFrame || !isEntry(event.senderFrame.url, action) ||
+        !isEntry(event.sender.getURL(), action))
       throw new Error('Customer setup requires its own local window');
     if(action!=='state'&&(qualificationOperation||await deps.qualification?.()))throw Error('Original public qualification owns setup');
     try { return await executeRequest(request); }
@@ -458,7 +460,7 @@ export function mountCustomerSetup(deps: {
     const scope = await principal();
     const assertOwner = async () => {
       if(qualification){if(await deps.qualification?.()!==qualification)throw Error('Original native qualification changed');await qualification.assert();}
-      if (window.isDestroyed() || window.webContents.isDestroyed() || !qualification&&!isCustomerHostSetupRequestEntry(window.webContents.getURL(), entry, fields.action))
+      if (window.isDestroyed() || window.webContents.isDestroyed() || !qualification&&!isEntry(window.webContents.getURL(), fields.action))
         throw new Error('Customer setup window closed');
       await assertScope(scope);
     };

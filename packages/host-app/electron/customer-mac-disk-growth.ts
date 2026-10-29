@@ -115,7 +115,7 @@ export async function finalizeOriginalMacDiskGrowth(owner:MacDiskGrowthOwner,ope
  }finally{fs.closeSync(lock)}
 }
 
-export type MacDiskRequestOwner = Pick<MacDiskGrowthOwner,'directory'|'configurationSha256'> & {assertOriginal():Promise<void>};
+export type MacDiskRequestOwner = Pick<MacDiskGrowthOwner,'directory'|'configurationSha256'> & {assertOriginal():Promise<void>;originalDiskBytes?:number};
 function growthRequest(owner:MacDiskRequestOwner) {
  const file=path.join(owner.directory,'disk-growth-request.json');if(!fs.existsSync(file))return;
  regular(file,4096);const r=JSON.parse(fs.readFileSync(file,'utf8'));
@@ -129,10 +129,20 @@ export function assertMacDiskGrowthSettled(owner:Pick<MacDiskGrowthOwner,'direct
 }
 export async function readMacDiskGrowthState(owner:MacDiskRequestOwner) {
  await owner.assertOriginal();directory(owner.directory);assertMacDiskGrowthSettled(owner);regular(path.join(owner.directory,'configuration.json'),16384);need(await hashFile(path.join(owner.directory,'configuration.json'))===owner.configurationSha256);
- const image=path.join(owner.directory,'disk.img');regular(image);const info=await plist(['image','info','--plist',image]);const bytes=info['Size Info']?.['Total Bytes'];
- need(info['Image Format']==='ASIF'&&Number.isSafeInteger(bytes)&&bytes>0&&bytes<=maximumImageBytes&&bytes%1000**3===0);
- const request=growthRequest(owner);await owner.assertOriginal();return {diskGB:bytes/1000**3,canResize:bytes/1000**3<=1017&&(!request||request.state==='applied'),...(request?.state==='pending'?{pendingDiskGB:request.targetBytes/1000**3}:{})};
+ const image=path.join(owner.directory,'disk.img');regular(image);let bytes:number,nativeAdapter=true;
+ try{const info=await plist(['image','info','--plist',image]);bytes=info['Size Info']?.['Total Bytes'];need(info['Image Format']==='ASIF');}
+ catch(error){
+  // App Sandbox can deny DiskImages service access. Never substitute a host
+  // listener or unsandboxed utility. The committed native journal is a read-only
+  // capacity receipt; it grants no resize capability.
+  nativeAdapter=false;bytes=owner.originalDiskBytes!;const journal=path.join(owner.directory,'disk-growth.json');
+  if(fs.existsSync(journal)){regular(journal,65536);const record=JSON.parse(fs.readFileSync(journal,'utf8'));need(record.kind==='aglit-original-mac-disk-growth-v1'&&record.configurationSha256===owner.configurationSha256&&record.state==='committed'&&record.after?.diskBytes===record.targetBytes);bytes=record.targetBytes;}
+  if(!Number.isSafeInteger(bytes))throw error;
+ }
+ need(Number.isSafeInteger(bytes)&&bytes>0&&bytes<=maximumImageBytes&&bytes%1000**3===0);
+ const request=growthRequest(owner);await owner.assertOriginal();return {diskGB:bytes/1000**3,canResize:nativeAdapter&&bytes/1000**3<=1017&&(!request||request.state==='applied'),...(!nativeAdapter?{resizeUnavailableReason:'native-adapter-required' as const}:{}),...(request?.state==='pending'?{pendingDiskGB:request.targetBytes/1000**3}:{})};
 }
+
 export async function queueOriginalMacDiskGrowth(owner:MacDiskRequestOwner,diskGB:number,operationId:string) {
  need(Number.isInteger(diskGB)&&diskGB>=64&&diskGB<=1024&&/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(operationId));
  const state=await readMacDiskGrowthState(owner),previous=growthRequest(owner);

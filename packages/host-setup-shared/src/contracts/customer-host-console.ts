@@ -31,3 +31,10 @@ export function isCustomerHostSetupRequestEntry(value: string, localEntry: strin
   return isCustomerHostSetupEntry(value, localEntry) || (isCustomerHostVmSettingsEntry(value) &&
     ['resize-vm-disk','state', 'read-vm-control', 'start-vm', 'restart-vm', 'read-resources', 'save-resources', 'stop-for-resources', 'detect-accounts', 'connect-provider', 'oauth-provider', 'complete-oauth-code', 'save', 'open-vm-setup', 'activate-vm', 'stop-vm', 'open-devices', 'check-native-setup'].includes(action as string));
 }
+
+/** Presentation check only. Native composition supplies the original live private
+ * guest connection; owner/window/custody checks still precede every action. */
+export function isCustomerHostDevelopmentVmSettingsEntry(value:string,connection:string,action:unknown):boolean {
+ if(!['read-vm-control','read-resources','save-resources','resize-vm-disk','start-vm','stop-vm','restart-vm'].includes(action as string))return false;
+ try{const base=new URL(connection);if(base.protocol!=='http:'||base.hostname!=='127.0.0.1'||!base.port||base.username||base.password||base.search||base.hash||base.pathname!=='/')return false;return value===new URL('/setup/local-employee',base).href;}catch{return false;}
+}

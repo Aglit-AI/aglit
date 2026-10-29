@@ -162,11 +162,6 @@ export class CustomerMacStoreConsumer {
         }
         await this.retireImageSource(next,owner);
         const configuration=this.configuration(next);
-        if(!next.bootstrapStarted&&!this.vm){
-          const owner=this.diskOwner(next),disk=await readMacDiskGrowthState(owner);
-          if(disk.diskGB<64&&!disk.pendingDiskGB)await queueOriginalMacDiskGrowth(owner,64,randomUUID());
-          await applyPendingMacDiskGrowth(owner);
-        }
         const bootstrap=path.join(this.directory(next),'bootstrap');await this.privateDirectory(bootstrap,true);
         const zip=path.join(bootstrap,'customer-vendor-bootstrap.zip');
         if(!fs.existsSync(zip)){
@@ -182,7 +177,7 @@ export class CustomerMacStoreConsumer {
   }
   private diskOwner(record:Readonly<MacStoreGuestRecord>) {
     if(!record.configurationSha256)throw denied();const expected=JSON.stringify(record);
-    return {directory:this.directory(record),configurationSha256:record.configurationSha256,
+    return {directory:this.directory(record),configurationSha256:record.configurationSha256,originalDiskBytes:customerMacVendorImageForDigest(record.imageDigest).diskBytes,
       assertOriginal:async()=>{await this.scope(record);this.configuration(record);if(JSON.stringify(await this.current())!==expected)throw denied();},
       assertOriginalStopped:async()=>{await this.scope(record);this.configuration(record);if(this.vm||this.children.size||JSON.stringify(await this.current())!==expected)throw denied();},
       progress:(phase:string)=>this.deps.progress({vmId:record.vmId,phase})};

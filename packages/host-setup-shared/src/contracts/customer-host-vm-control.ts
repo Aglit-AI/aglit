@@ -2,7 +2,7 @@
 export type CustomerHostVmControlState = Readonly<{
   state: 'running' | 'stopped' | 'starting' | 'unavailable';
   canStart: boolean; canStop: boolean; canRestart: boolean;
-  disk?: Readonly<{ diskGB: number; canResize: boolean; pendingDiskGB?: number }>;
+  disk?: Readonly<{ diskGB: number; canResize: boolean; pendingDiskGB?: number; resizeUnavailableReason?: 'native-adapter-required' }>;
 }>;
 export type CustomerHostVmControlOwner = Readonly<{
   installationId: string; hostBinding: string; vmId: string; enrollmentRevision: string;
@@ -32,10 +32,12 @@ export function parseCustomerHostVmControlState(input: unknown): CustomerHostVmC
   let disk: CustomerHostVmControlState['disk'];
   if (hasDisk) {
     const raw = value.disk as Record<string, unknown>;
-    const d = closed(raw, raw && Object.prototype.hasOwnProperty.call(raw, 'pendingDiskGB') ? 'canResize,diskGB,pendingDiskGB' : 'canResize,diskGB');
+    const keys=['canResize','diskGB'];for(const key of ['pendingDiskGB','resizeUnavailableReason'])if(raw&&Object.prototype.hasOwnProperty.call(raw,key))keys.push(key);
+    const d=closed(raw,keys.sort().join(','));
+    if(d.resizeUnavailableReason!==undefined&&(d.resizeUnavailableReason!=='native-adapter-required'||d.canResize!==false))return fail();
     if (!Number.isInteger(d.diskGB) || Number(d.diskGB) < 1 || Number(d.diskGB) > 1024 || typeof d.canResize !== 'boolean') return fail();
     if (Object.prototype.hasOwnProperty.call(d, 'pendingDiskGB')) parseCustomerVmDiskResize({disk_gb:d.pendingDiskGB});
-    disk = Object.freeze({ diskGB: d.diskGB as number, canResize: d.canResize, ...(Object.prototype.hasOwnProperty.call(d,'pendingDiskGB') ? {pendingDiskGB:d.pendingDiskGB as number} : {}) });
+    disk = Object.freeze({ diskGB: d.diskGB as number, canResize: d.canResize, ...(d.resizeUnavailableReason?{resizeUnavailableReason:'native-adapter-required' as const}:{}), ...(Object.prototype.hasOwnProperty.call(d,'pendingDiskGB') ? {pendingDiskGB:d.pendingDiskGB as number} : {}) });
   }
   if (!['running', 'stopped', 'starting', 'unavailable'].includes(value.state as string) ||
       ['canStart', 'canStop', 'canRestart'].some(key => typeof value[key] !== 'boolean')) return fail();
