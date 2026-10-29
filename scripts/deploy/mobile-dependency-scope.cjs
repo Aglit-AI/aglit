@@ -51,7 +51,7 @@ function plan(root){
 }
 function metadata(root){
  const modules=path.join(root,'node_modules');if(!fs.existsSync(modules))return null;
- receipt.directory(modules);const rows=['.modules.yaml','.pnpm/lock.yaml','.pnpm-workspace-state-v1.json'].map(p=>held(path.join(modules,p)));
+ receipt.directory(modules);const moduleDevice=fs.lstatSync(modules,{bigint:true}).dev,rows=['.modules.yaml','.pnpm/lock.yaml','.pnpm-workspace-state-v1.json'].map(p=>held(path.join(modules,p)));
  const yaml=require('../sync/types-tooling.cjs').load('yaml');
  need(require('../sync/types-tooling.cjs').load('yaml/package.json').version==='2.9.1','Original schema parser required');
  const parse=bytes=>{const docs=yaml.parseAllDocuments(bytes.toString('utf8'),{uniqueKeys:true});need(docs.length===1&&!docs[0].errors.length,'One complete original dependency manifest required');return docs[0].toJS({maxAliasCount:0});};
@@ -92,7 +92,7 @@ function metadata(root){
     const file=path.join(directory,name),s=fs.lstatSync(file,{bigint:true}),fullName=directory===modules?name:path.basename(directory)+'/'+name;
     const project=workspaceLinks.get(fullName),link=s.isSymbolicLink()?fs.readlinkSync(file):null;
     const originalWorkspaceLink=project&&s.isSymbolicLink()&&link===path.relative(directory,project)&&fs.realpathSync(file)===project;
-    const emptyScope=directory===modules&&/^@[a-z0-9._-]+$/.test(name)&&s.isDirectory()&&!s.isSymbolicLink()&&fs.readdirSync(file).length===0;
+    const emptyScope=directory===modules&&/^@[a-z0-9._-]+$/.test(name)&&s.isDirectory()&&!s.isSymbolicLink()&&s.dev===moduleDevice&&fs.readdirSync(file).length===0;
     need(expected.has(name)||originalWorkspaceLink||emptyScope,'Unknown top-level dependency entry stays protected');
     need((s.isDirectory()||s.isSymbolicLink())&&s.uid===BigInt(process.getuid())&&(s.isSymbolicLink()?s.nlink===1n&&fs.realpathSync(file).startsWith(root+path.sep):!(s.mode&0o022n)),'Original package entry ownership changed');
     observed.push({name,native:fingerprint(s),link});

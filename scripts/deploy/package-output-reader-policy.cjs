@@ -3087,7 +3087,7 @@ module.exports=freeze({
         "scripts/deploy/managed-host-installer-manifest.schema.json": "c113246a6e82ec2479eb6ee3b68d7f3d260594e1154431eb4957195972044937",
         "scripts/deploy/managed-host-windows-installer-manifest.schema.json": "74682f0bb46029dca5272e998570aa97d227929a1fffeff7fa09992de7e73988",
         "scripts/deploy/managed-macos-unlock-keychains.py": "8b96749f6b6e5f3caf6d9b4fc3c133cef7e2f58e69583e02a68bd1c2adea4337",
-        "scripts/deploy/mobile-dependency-scope.cjs": "dbf0d5e1242a554e8d71f6e457a5dcd127b363a0db8a79cf7510cacaad482bda",
+        "scripts/deploy/mobile-dependency-scope.cjs": "3abf1a1aea4e7b2eb32f8ddd717c90fcf95a00deb6c38b0d51f58fbc3c1c4b90",
         "scripts/deploy/mobile-dependency-transition.py": "53ffdc27c97b5443efbf8d10340b95ae3b9f8365f70aa48d4933821bed3c98b3",
         "scripts/deploy/mobile-release-version.cjs": "25d43b43ce0ff19733136f99e5f13f4903f01d6f8267bb8fb3d839a5c8bed073",
         "scripts/deploy/mobile-version-allocation.cjs": "7aa522a6deed4065e62c2c5acdf733bba21bc636b072b85b1adc14d23f286491",
