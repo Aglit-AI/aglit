@@ -1471,7 +1471,7 @@ class SSESubscriptionManager {
             session.messageStreamActive = true;
           }
         }
-        if (this.isElectron && !hasSessionSubscription && session.agentId) {
+        if (this.isElectron && session.agentId) {
           void sessionEventsManager.subscribeToBackgroundSession(sessionId, session.agentId);
         }
         this.notifyListeners(true);
