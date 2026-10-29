@@ -199,7 +199,7 @@ def print_member_rejection(error):
 
 
 def print_inspection_failure(error):
-    """Best-effort fixed boundary/class only; never exception text or trace."""
+    """Fixed class and owned scanner coordinate; never exception text or trace."""
     try:
         classes = {OSError: 'OSError', FileNotFoundError: 'FileNotFoundError',
                    PermissionError: 'PermissionError', ValueError: 'ValueError',
@@ -211,7 +211,9 @@ def print_inspection_failure(error):
                    struct.error: 'StructError', zipfile.BadZipFile: 'BadZipFile',
                    gzip.BadGzipFile: 'BadGzipFile', json.JSONDecodeError: 'JSONDecodeError',
                    subprocess.TimeoutExpired: 'TimeoutExpired',
-                   subprocess.CalledProcessError: 'CalledProcessError'}
+                   subprocess.CalledProcessError: 'CalledProcessError',
+                   AttributeError: 'AttributeError', AssertionError: 'AssertionError',
+                   NameError: 'NameError', UnboundLocalError: 'UnboundLocalError'}
         phases = {'arguments', 'source-configuration', 'zip-inspection', 'package-binding',
                   'installer-inspection', 'native-elicitation', 'asset-hash',
                   'blockmap-inspection', 'receipt'}
@@ -219,6 +221,13 @@ def print_inspection_failure(error):
             return
         row = {'kind': 'aglit-release-inspection-failure-v1', 'operation': 'python-scanner',
                'phase': INSPECTION_PHASE, 'errorClass': classes.get(type(error), 'Other')}
+        frame, scanner_line, walked = error.__traceback__, None, 0
+        while frame is not None and walked < 64:
+            if frame.tb_frame.f_code.co_filename == __file__:
+                scanner_line = frame.tb_lineno
+            frame, walked = frame.tb_next, walked + 1
+        if frame is None and type(scanner_line) is int and 0 < scanner_line <= 1000000:
+            row['scannerLine'] = scanner_line
         line = 'Release inspection failure: ' + json.dumps(row, separators=(',', ':'))
         if len(line.encode('utf-8')) + 1 <= 1024:
             print(line, file=sys.stderr)
