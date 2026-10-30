@@ -28,9 +28,6 @@ import { findClaudeCredentialsInKeychain } from '../utils/claude-keychain';
 import { formatShellInvocation } from '../services/core/terminal/terminal-shell-command';
 import { normalizeProviderInput } from '@aglit-ai/types';
 import { AgentLearningService } from '../services/agent/agent-learning-service';
-import {
-  isUsableLinuxChromeExecutable,
-} from '../services/core/browser/installed-browser-executable';
 import { ComputerMetricsService } from '../services/core/computer-metrics-service';
 import { FileStorageManager } from '../services/core/file-storage-manager';
 import { OAuthStorageHelper, UnifiedOAuthStorage } from '../services/core/oauth-storage-schema';
@@ -136,31 +133,6 @@ const logResolvedOAuthUser = (userId: string, email?: string | null) => {
   lastOAuthResolutionLoggedAt = now;
 };
 
-const resolveChromeExecutablePath = (): string | null => {
-  if (process.platform === 'linux') {
-    return (
-      LINUX_CHROME_EXECUTABLE_CANDIDATES.find(candidate =>
-        isUsableLinuxChromeExecutable(candidate)
-      ) ?? null
-    );
-  }
-
-  if (process.platform !== 'win32') {
-    return null;
-  }
-
-  const programFiles = process.env['ProgramFiles'] || 'C:\\Program Files';
-  const programFilesX86 = process.env['ProgramFiles(x86)'] || 'C:\\Program Files (x86)';
-  const localAppData = process.env.LOCALAPPDATA;
-
-  const candidates = [
-    path.join(programFiles, 'Google', 'Chrome', 'Application', 'chrome.exe'),
-    path.join(programFilesX86, 'Google', 'Chrome', 'Application', 'chrome.exe'),
-    localAppData ? path.join(localAppData, 'Google', 'Chrome', 'Application', 'chrome.exe') : null,
-  ].filter(Boolean) as string[];
-
-  return candidates.find(candidate => fs.existsSync(candidate)) ?? null;
-};
 
 export function createSystemRouter(
   deps?: SystemRouterDependencies,

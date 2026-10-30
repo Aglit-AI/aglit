@@ -1,6 +1,7 @@
 import productCopy from '../types/src/product-copy.json';
 import react from '@vitejs/plugin-react-swc';
 import { buildProvenancePlugin } from './scripts/build-provenance-plugin';
+import { outputDirectory, viteCacheDirectory } from './scripts/web-output-paths.cjs';
 import { defineConfig, loadEnv } from 'vite';
 import type { Plugin, ProxyOptions } from 'vite';
 import { dirname, resolve } from 'node:path';
@@ -78,6 +79,7 @@ export default defineConfig(({ mode, command }) => {
   const operatorEnvPlugin = createOperatorViteEnvironmentPlugin({packageRoot:__dirname,mode,loadEnv});
   return {
   ...worktreeViteConfig,
+  cacheDir: viteCacheDirectory('website'),
   logLevel: 'warn', // Only show warnings and errors, hide transformation logs
   plugins: [{ name: 'shared-product-headline', transformIndexHtml: { order: 'pre', handler: (html: string) => html.replaceAll('%AGLIT_PRODUCT_HEADLINE%', productCopy.headline) } }, ...(operatorEnvPlugin ? [operatorEnvPlugin] : []),buildProvenancePlugin('website', __dirname), micromarkUtilSymbolAlias(), react()],
   base: '/',
@@ -133,6 +135,7 @@ export default defineConfig(({ mode, command }) => {
       'micromark-factory-title',
     ],
     alias: [
+      { find: '@aglit-ai/host-setup-shared/customer-host-store', replacement: resolve(__dirname, '../host-setup-shared/src/contracts/customer-host-store.cjs') },
       {
         find: /^micromark-factory-title$/,
         replacement: resolve(__dirname, '../../node_modules/micromark-factory-title/dev/index.js'),
@@ -165,6 +168,8 @@ export default defineConfig(({ mode, command }) => {
     __DEV__: JSON.stringify(mode !== 'production'),
   },
   build: {
+    outDir: outputDirectory('website', true),
+    emptyOutDir: true,
     // Vite 8 uses the native Oxc minifier.
     minify: 'oxc',
     rolldownOptions: {

@@ -1,5 +1,6 @@
 import react from '@vitejs/plugin-react-swc';
 import { buildProvenancePlugin } from './scripts/build-provenance-plugin';
+import { outputDirectory, viteCacheDirectory } from './scripts/web-output-paths.cjs';
 import { defineConfig, loadEnv } from 'vite';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -134,7 +135,7 @@ function appHtmlPlugin(): Plugin {
       });
     },
     closeBundle() {
-      const outDir = resolve(__dirname, 'dist-app');
+      const outDir = outputDirectory('app');
       const appHtml = resolve(outDir, 'app.html');
       const indexHtml = resolve(outDir, 'index.html');
       if (fs.existsSync(appHtml)) {
@@ -205,6 +206,7 @@ export default defineConfig(({ mode, command }) => {
   const operatorEnvPlugin = createOperatorViteEnvironmentPlugin({packageRoot:__dirname,mode,loadEnv});
   return {
   ...worktreeViteConfig,
+  cacheDir: viteCacheDirectory('app'),
   plugins: [...(operatorEnvPlugin ? [operatorEnvPlugin] : []),buildProvenancePlugin('app', __dirname), appHtmlPlugin(), micromarkUtilSymbolAlias(), react()],
   base: '/',
   server: {
@@ -360,6 +362,7 @@ export default defineConfig(({ mode, command }) => {
       'micromark-factory-title',
     ],
     alias: [
+      { find: '@aglit-ai/host-setup-shared/customer-host-store', replacement: resolve(__dirname, '../host-setup-shared/src/contracts/customer-host-store.cjs') },
       {
         find: /^micromark-factory-title$/,
         replacement: resolve(__dirname, '../../node_modules/micromark-factory-title/dev/index.js'),
@@ -392,7 +395,8 @@ export default defineConfig(({ mode, command }) => {
     __DEV__: JSON.stringify(mode !== 'production'),
   },
   build: {
-    outDir: 'dist-app',
+    outDir: outputDirectory('app', true),
+    emptyOutDir: true,
     // The public API worker owns /assets/* for the remote desktop bundle. Keep the
     // app-shell chunks on a disjoint path so a worker deploy cannot serve its SPA
     // fallback for a Pages chunk and trigger strict MIME failures.

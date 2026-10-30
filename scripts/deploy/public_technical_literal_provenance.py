@@ -215,7 +215,7 @@ def _member_matches(source_path, member, platform, role=None):
         return (source_path == 'packages/types/schema/runtime-api.openapi.yaml'
                 and (_types_member(source_path, member, platform)
                      or _renderer_member(source_path, member, platform)
-                     or platform == 'win' and member in tuple(_WINDOWS_MEMBER_ROLES) +
+                     or member in tuple(_WINDOWS_MEMBER_ROLES if platform == 'win' else _MAC_MEMBER_ROLES) +
                      (root + 'dist-electron/desktop-app/electron/main.js',
                       root + 'dist-electron/desktop-app/standalone/mcp-stdio-server.bundle.js')))
     # The fixed vendor guest account is a product protocol path, not a build

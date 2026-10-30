@@ -8605,6 +8605,9 @@ async function initializeServices() {
           parseObservation: protocol.parseCustomerHostPipelineObservation,
         });
       }
+      if (!customerRuntime && !isCustomerVmOnlyHost()) {
+        (await import('../api/src/services/core/device-pipeline-runtime')).startDevicePipelineRuntime();
+      }
       const customerHostPipelineRouter = process.platform === 'win32'
         ? (await import('../api/src/routers/customer-host-pipeline-router')).createCustomerHostPipelineRouter({
             parseInput: (await import('../../host-setup-shared/src/contracts/customer-host-pipeline-exchange')).parseCustomerHostPipelineExchangeInput,
@@ -12164,7 +12167,9 @@ if (shouldRunRuntimeSupervisor) {
           if (!isComputerUse() || !mainWindow || mainWindow.isDestroyed()) await createWindow({ mode: 'local' });
           logStartupMilestone('createWindow_end', { durationMs: Date.now() - start });
         }
-        if (process.platform === 'darwin' && !isComputerUse() && !isCustomerHostPackage() && !isCustomerVmOnlyHost()) {
+        if (process.platform === 'darwin' && !isComputerUse() && !isCustomerHostPackage({
+          packaged: app.isPackaged, platform: process.platform, resourcesPath: process.resourcesPath,
+        }) && !isCustomerVmOnlyHost()) {
           const audioLifetime = new AbortController();
           const audioWindow = mainWindow;
           let audioOwner: ReturnType<typeof readCustomerGuestLocalOwner> | undefined;
@@ -13166,7 +13171,9 @@ if (shouldStartElectronApp) {
       if (app.isPackaged && process.env.NODE_ENV !== 'development' &&
           !parseBoolEnv(process.env.AGLIT_MANAGED_DEVICE, false) &&
           !process.env.AGLIT_MANAGED_DEVICE_ID?.trim() && !process.env.AGLIT_REMOTE_ACCESS_DEVICE_ID?.trim() &&
-          process.env.AGLIT_LOCAL_GUEST !== '1' && !isCustomerVmOnlyHost() && !isCustomerHostPackage()) {
+          process.env.AGLIT_LOCAL_GUEST !== '1' && !isCustomerVmOnlyHost() && !isCustomerHostPackage({
+            packaged: app.isPackaged, platform: process.platform, resourcesPath: process.resourcesPath,
+          })) {
         void requestOrdinarySupervisorQuit();
         return;
       }

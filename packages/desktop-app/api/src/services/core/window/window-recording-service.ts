@@ -621,32 +621,6 @@ export class WindowRecordingService {
     }
   }
 
-  /**
-   * Request accessibility permissions by attempting to use System Events
-   * This will trigger macOS permission dialog if not already granted
-   * Non-blocking - continues immediately regardless of permission state
-   */
-  private requestAccessibilityPermissions(): void {
-    // Fire and forget - don't block on permission check
-    const script = `tell application "System Events" to get name of first process`;
-    const child = require('child_process').exec(`osascript -e '${script}'`);
-
-    // Listen for result but don't block
-    child.on('exit', (code: number) => {
-      if (code === 0) {
-        verboseLog('✅ [WindowRecordingService] Accessibility permissions granted');
-      } else {
-        console.warn(
-          '⚠️  [WindowRecordingService] Accessibility permissions not granted - window detection will use pattern matching fallback'
-        );
-        console.warn(
-          '💡 [WindowRecordingService] To improve accuracy, grant permissions in System Settings > Privacy & Security > Accessibility'
-        );
-      }
-    });
-
-    child.on('error', () => {});
-  }
 
   /**
    * List all available windows that can be captured
@@ -1308,30 +1282,6 @@ export class WindowRecordingService {
     }
   }
 
-  private isDesktopCapturerDownscaled(
-    expected: { width: number; height: number },
-    actual: { width: number; height: number },
-    scaleFactor: number
-  ): boolean {
-    if (!(scaleFactor > 1)) {
-      return false;
-    }
-
-    const expectedWidth = Math.max(1, Math.round(expected.width));
-    const expectedHeight = Math.max(1, Math.round(expected.height));
-    const actualWidth = Math.max(0, Math.round(actual.width));
-    const actualHeight = Math.max(0, Math.round(actual.height));
-
-    if (!actualWidth || !actualHeight) {
-      return false;
-    }
-
-    const widthRatio = actualWidth / expectedWidth;
-    const heightRatio = actualHeight / expectedHeight;
-    const threshold = 0.8; // treat anything below 80% of the requested dimension as downscaled
-
-    return widthRatio < threshold || heightRatio < threshold;
-  }
 
   /**
    * Start the frame capture loop for a session
@@ -2606,26 +2556,6 @@ export class WindowRecordingService {
     return null;
   }
 
-  private resolveDisplayIndex(displayId: number | string | undefined): number | null {
-    if (typeof displayId === 'number' && Number.isFinite(displayId)) {
-      return Math.max(1, Math.trunc(displayId));
-    }
-    if (typeof displayId === 'string' && displayId.trim().length > 0) {
-      const trimmed = displayId.trim();
-      const direct = Number.parseInt(trimmed, 10);
-      if (Number.isFinite(direct)) {
-        return Math.max(1, direct);
-      }
-      const match = trimmed.match(/display:(\d+)/i);
-      if (match && match[1]) {
-        const parsed = Number.parseInt(match[1], 10);
-        if (Number.isFinite(parsed)) {
-          return Math.max(1, parsed);
-        }
-      }
-    }
-    return 1;
-  }
 
   getPrimaryDisplayIndex(): number {
     if (!this.screen) {
@@ -2701,20 +2631,6 @@ export class WindowRecordingService {
     );
   }
 
-  private throwPermissionAwareCaptureError(context: string, error: unknown): void {
-    const status = this.getScreenRecordingStatus();
-    const message = error instanceof Error ? error.message : String(error);
-    if (
-      status !== 'unknown' &&
-      status !== 'granted' &&
-      /screen capture.*denied|capture timed out|desktopcapturer|permission/i.test(message)
-    ) {
-      throw new Error(
-        `Screen recording permission is "${status}" (required for ${context}). ` +
-          'Open System Settings > Privacy & Security > Screen Recording, enable "Aglit AI", then restart the desktop app.'
-      );
-    }
-  }
 
   /**
    * Build a descriptive error for empty thumbnails and hint at permission issues when detected
