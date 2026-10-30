@@ -4,11 +4,15 @@
 const fs = require('node:fs'), os = require('node:os'), path = require('node:path');
 const {spawnSync} = require('node:child_process');
 const root = path.resolve(__dirname, '../..');
-const files = ['README.md', 'bin/aglit.cjs', 'package.json', 'src/control.cjs', 'src/extract.cjs', 'src/installation.cjs', 'src/ui.cjs'];
+const files = ['README.md', 'bin/aglit.cjs', 'package.json', 'src/control.cjs', 'src/extract.cjs', 'src/installation.cjs', 'src/launcher.cjs', 'src/ui.cjs', 'src/update-worker.cjs', 'src/updates.cjs'];
 const registry = 'https://registry.npmjs.org/';
 const privacy = require('./release-privacy-policy.cjs');
 function need(value, code) { if (!value) throw Object.assign(Error(code), {code}); }
 function run(program, args, options = {}) {
+  if (program === 'npm' && process.platform === 'win32') {
+    args = [path.join(path.dirname(process.execPath), 'node_modules/npm/bin/npm-cli.js'), ...args];
+    program = process.execPath;
+  }
   const result = spawnSync(program, args, {encoding: 'utf8', timeout: 60000, maxBuffer: 4 * 1024**2, stdio: 'pipe', ...options});
   need(!result.error && !result.signal && result.status === 0, 'RELEASE_COMMAND_FAILED');
   return result.stdout;
@@ -46,17 +50,20 @@ function registryMetadata(value, manifest, receipt) {
 }
 async function main() {
   const args = process.argv.slice(2).filter(value => value !== '--');
-  need(args.length === 0 || args.length === 1 && args[0] === '--check', 'RELEASE_ARGUMENTS');
+  need(args.length === 0 || args.length === 1 && ['--check', '--verify'].includes(args[0]), 'RELEASE_ARGUMENTS');
   const check = args[0] === '--check';
+  const verify = args[0] === '--verify';
   const revision = run('git', ['rev-parse', 'HEAD'], {cwd: root}).trim();
   need(/^[a-f0-9]{40}$/.test(revision), 'RELEASE_SOURCE_REVISION');
-  if (!check) {
+  if (!check && !verify) {
     need(!run('git', ['status', '--porcelain', '--untracked-files=no'], {cwd: root}).trim(), 'RELEASE_CLEAN_SOURCE_REQUIRED');
     for (const name of ['npm-package-release.cjs', 'scan-npm-release.py', 'release-privacy-policy.cjs', 'release.cjs']) {
       run('git', ['ls-files', '--error-unmatch', 'scripts/deploy/' + name], {cwd: root});
     }
   }
-  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-public-package-'));
+  const parent = path.join(os.homedir(), '.aglit-ai/pipelines/staging/npm-cli');
+  fs.mkdirSync(parent, {recursive: true, mode: 0o700});
+  const directory = fs.mkdtempSync(path.join(parent, 'publication-'));
   fs.chmodSync(directory, 0o700);
   const stage = path.join(directory, 'package'); fs.mkdirSync(stage);
   const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^npm_config_|^node_auth_token$|^npm_token$/i.test(key)));
@@ -70,6 +77,8 @@ async function main() {
     const artifact = path.join(directory, packed[0].filename);
     const receipt = JSON.parse(run(process.platform === 'win32' ? 'python' : 'python3', [path.join(__dirname, 'scan-npm-release.py'), artifact], {input: JSON.stringify(privacy.readPolicy())}));
     need(receipt.name === manifest.name && receipt.version === manifest.version && receipt.integrity === packed[0].integrity, 'RELEASE_PACK_BINDING');
+    const checked = {kind: 'aglit-npm-cli-publication-v1', sourceCommit: revision, directory, artifact, manifest, receipt};
+    fs.writeFileSync(path.join(directory, 'checked-package.json'), JSON.stringify(checked) + '\n', {flag: 'wx', mode: 0o600});
     if (check) { console.log(JSON.stringify({...receipt, published: false})); return; }
     need(run('git', ['rev-parse', 'HEAD'], {cwd: root}).trim() === revision, 'RELEASE_SOURCE_CHANGED');
     const existing = await fetch(registry + '@aglit-ai%2fcli', {signal: AbortSignal.timeout(15000)});
@@ -80,10 +89,20 @@ async function main() {
         console.log(JSON.stringify({...receipt, verifiedSourceCommit: revision, published: true, reused: true})); return;
       }
     } else need(existing.status === 404, 'RELEASE_REGISTRY_READBACK');
-    const token = require('../dev/deployer-secrets.cjs').readSecretText('npm-publish-token');
-    need(/^npm_[A-Za-z0-9_]{20,1000}$/.test(token), 'RELEASE_PUBLISHING_CREDENTIAL');
-    fs.appendFileSync(config, '//registry.npmjs.org/:_authToken=' + token + '\n');
-    run('npm', ['publish', '.', '--ignore-scripts', '--access', 'public', '--registry', registry, '--logs-max=0', '--json'], options);
+    need(!verify, 'RELEASE_REGISTRY_VERSION_UNAVAILABLE');
+    const intentFile = path.join(parent, 'publication-' + manifest.version + '.json');
+    if (fs.existsSync(intentFile)) {
+      const previous = JSON.parse(fs.readFileSync(intentFile, 'utf8'));
+      need(previous.receipt?.integrity === receipt.integrity, 'RELEASE_RETAINED_PUBLICATION_DIFFERS');
+      need(previous.accepted === true, 'RELEASE_RETAINED_PUBLICATION_UNCERTAIN');
+    } else {
+      const token = require('../dev/deployer-secrets.cjs').readSecretText('npm-publish-token');
+      need(/^npm_[A-Za-z0-9_]{20,1000}$/.test(token), 'RELEASE_PUBLISHING_CREDENTIAL');
+      fs.writeFileSync(intentFile, JSON.stringify({...checked, accepted: false}) + '\n', {flag: 'wx', mode: 0o600});
+      fs.appendFileSync(config, '//registry.npmjs.org/:_authToken=' + token + '\n');
+      run('npm', ['publish', '.', '--ignore-scripts', '--access', 'public', '--registry', registry, '--logs-max=0', '--json'], options);
+      fs.writeFileSync(intentFile, JSON.stringify({...checked, accepted: true}) + '\n', {mode: 0o600});
+    }
     console.log(JSON.stringify({...receipt, sourceCommit: revision, accepted: true, published: false, availability: 'registry scan pending'}));
     // npm can delay availability while its own scanner runs. Never republish
     // after an accepted upload, or treat acceptance as a passing public check.
@@ -99,7 +118,7 @@ async function main() {
       await new Promise(resolve => setTimeout(resolve, 15000));
     }
     throw Object.assign(Error('RELEASE_REGISTRY_SCAN_PENDING'), {code: 'RELEASE_REGISTRY_SCAN_PENDING'});
-  } finally { fs.rmSync(directory, {recursive: true, force: true}); }
+  } finally { fs.writeFileSync(config, 'registry=' + registry + '\n', {mode: 0o600}); }
 }
 module.exports = {prepare, registryMetadata};
 if (require.main === module) main().catch(error => { console.error('npm release stopped: ' + (/^RELEASE_[A-Z_]+$/.test(error.code || '') ? error.code : 'RELEASE_INSPECTION_INCOMPLETE')); process.exitCode = 1; });

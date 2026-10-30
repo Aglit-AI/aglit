@@ -5,6 +5,7 @@ const path = require('node:path');
 const os = require('node:os');
 const { parseArgs } = require('node:util');
 const installation = require('../src/installation.cjs');
+const updates = require('../src/updates.cjs');
 const { createUi, teamsFromRoles } = require('../src/ui.cjs');
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
 const help = `Aglit Computer Use
@@ -12,10 +13,13 @@ const help = `Aglit Computer Use
   aglit                         Interactive setup
   aglit init                    Install and register this computer
     [--name "Computer name"] [--provider codex|claude|auto]
-    [--account EMAIL] [--headed | --headless] [--team TEAM_ID] [--invite EMAIL]
+    [--account EMAIL] [--headed | --headless] [--channel latest|canary|embedded]
+    [--team TEAM_ID] [--invite EMAIL]
   aglit install                 Install the signed Desktop runtime
   aglit start [--headed | --headless]
   aglit status [--json]
+  aglit update [--check] [--channel latest|canary|embedded] [--json]
+  aglit updates on|off|status [--json]
   aglit enable | disable
   aglit teams
   aglit pipelines [--open]
@@ -44,19 +48,22 @@ async function finishUninstall(receipt) {
 }
 
 async function main() {
+  const delegated = updates.delegate(__filename); if (delegated !== null) { process.exitCode = delegated; return; }
   const { values, positionals } = parseArgs({ options: {
     name: { type: 'string' }, provider: { type: 'string' }, account: { type: 'string' },
     team: { type: 'string' }, invite: { type: 'string' }, headed: { type: 'boolean' },
-    headless: { type: 'boolean' }, open: { type: 'boolean' }, json: { type: 'boolean' }, help: { type: 'boolean', short: 'h' },
+    headless: { type: 'boolean' }, check: { type: 'boolean' }, channel: { type: 'string' }, open: { type: 'boolean' }, json: { type: 'boolean' }, help: { type: 'boolean', short: 'h' },
   }, allowPositionals: true, strict: true });
   const interactive = Boolean(process.stdin.isTTY && process.stderr.isTTY && !values.json && !process.env.CI);
   if (values.help || !positionals.length && !interactive) { process.stdout.write(help); return; }
   const [command = 'init', email] = positionals;
   const options = {
-    install: ['json'], init: ['name', 'provider', 'account', 'team', 'invite', 'headed', 'headless', 'json'],
-    start: ['headed', 'headless', 'json'], status: ['json'], enable: [], disable: [], teams: ['json'], pipelines: ['open', 'json'], providers: ['json'], invite: ['team'], uninstall: [],
+    install: ['json', 'channel'], init: ['name', 'provider', 'account', 'team', 'invite', 'headed', 'headless', 'json', 'channel'],
+    start: ['headed', 'headless', 'json', 'channel'], status: ['json'], update: ['check', 'channel', 'json'], updates: ['json'], enable: [], disable: [], teams: ['json'], pipelines: ['open', 'json'], providers: ['json'], invite: ['team'], uninstall: [],
   };
-  if (!Object.hasOwn(options, command) || Object.keys(values).some(key => !options[command].includes(key)) || positionals.length > (command === 'invite' ? 2 : 1)) throw Error('Invalid command or options. Run aglit --help.');
+  if (!Object.hasOwn(options, command) || Object.keys(values).some(key => !options[command].includes(key)) || positionals.length > (['invite', 'updates'].includes(command) ? 2 : 1)) throw Error('Invalid command or options. Run aglit --help.');
+  if (command === 'updates' && !['on', 'off', 'status'].includes(email)) throw Error('Use aglit updates on|off|status');
+  if (values.channel !== undefined && !['latest', 'canary', 'embedded'].includes(values.channel)) throw Error('Update channel must be latest, canary or embedded');
   if (values.headed && values.headless) throw Error('Choose either --headed or --headless');
   if (values.team && !/^[A-Za-z0-9._:-]{1,128}$/.test(values.team)) throw Error('Invalid team ID');
   if (values.provider && !['auto', 'codex', 'claude'].includes(values.provider)) throw Error('Provider must be auto, codex or claude');
@@ -68,8 +75,18 @@ async function main() {
   if (values.name !== undefined && (!values.name.trim() || values.name.length > 100 || /[\x00-\x1f\x7f-\x9f]/.test(values.name))) throw Error('Computer name must contain 1–100 printable characters');
   const ui = await createUi(interactive);
   const installed = () => fs.existsSync(path.join(installation.root, 'installation.json'));
+  if (command === 'update') {
+    ui.result(await ui.step(values.check ? 'Check npm updates' : 'Update Aglit from npm', () => updates.update({check: Boolean(values.check), channel: values.channel})));
+    ui.finish('Update check complete'); return;
+  }
+  if (command === 'updates') {
+    if (!installed()) throw Error('Run aglit init before configuring automatic updates');
+    ui.result(email === 'status' ? await updates.status() : await updates.automatic(email === 'on'));
+    ui.finish('Automatic updates'); return;
+  }
   if (command === 'install') {
-    const receipt = await ui.step('Download and verify Desktop', () => installation.install());
+    const receipt = await ui.step('Download and verify Desktop', () => installation.install(values.channel));
+    updates.initialize(values.channel);
     if (interactive) ui.info('Desktop installed. Run aglit init to register this computer.');
     else ui.result(receipt);
     ui.finish('Ready for setup'); return;
@@ -85,6 +102,7 @@ async function main() {
   if ((command === 'uninstall' || command === 'status') && installed()) {
     const pending = installation.readUninstall();
     if (pending) {
+      if (command === 'uninstall') await updates.stopWorker();
       ui.result(command === 'uninstall' ? await finishUninstall(pending) : { installed: true, uninstalling: true, enabled: false });
       ui.finish('Uninstall cleanup'); return;
     }
@@ -96,17 +114,33 @@ async function main() {
     if (interactive && values.headed === undefined && values.headless === undefined) mode = await ui.mode();
     if (!installed()) {
       if (!interactive && !name) throw Error('Provide --name for unattended setup');
-      await ui.step('Download and verify Desktop', () => installation.install());
+      await ui.step('Download and verify Desktop', () => installation.install(values.channel));
     }
   }
   if (!installed()) throw Error('Run aglit init to install and register this computer first.');
   installation.readInstallation();
+  if (['start', 'init'].includes(command)) {
+    const recovered = await updates.recoverActivation();
+    if (recovered.updating) { ui.result(recovered); ui.finish('Update in progress'); return; }
+  }
+  if (['start', 'init'].includes(command)) updates.initialize(values.channel);
   const configPath = path.join(installation.profile, 'ipc/sdk-ipc.json');
   const control = (action, fields = {}) => require('../src/control.cjs').control(configPath, action, fields);
   let state;
   try { state = await control('status'); } catch (error) {
     if (command === 'status') { ui.result({ product: 'Aglit Computer Use', installed: true, running: false, enabled: null, error: error.message }); ui.finish('Runtime stopped'); process.exitCode = 1; return; }
     state = await ui.step('Start Desktop in the background', async () => {
+      // A stopped legacy runtime can make its first npm migration here without
+      // terminating active work or relying on handoff commands it predates.
+      if (updates.state().automatic && updates.runtimeStopped(installation.readInstallation())) {
+        try { await updates.update(); } catch {
+          if (fs.existsSync(path.join(installation.root, 'update-transaction.json')) || fs.existsSync(path.join(installation.root, 'update-activation.json'))) {
+            const recovered = await updates.recoverActivation(); if (recovered.updating) throw Error('An update is still active; retry aglit start after it finishes');
+          }
+          ui.info('Automatic update deferred; starting the installed Desktop.');
+        }
+        try { const current = await control('status'); if (current.running) return current; } catch { /* No update started Desktop. */ }
+      }
       installation.start();
       const deadline = Date.now() + 60000;
       while (Date.now() < deadline) {
@@ -116,6 +150,8 @@ async function main() {
       throw Error('Computer Use did not become ready. See runtime.log in its installation directory.');
     });
   }
+  if (state.running && ['status', 'start', 'init'].includes(command)) updates.rememberStatus(state);
+  if (['start', 'init'].includes(command) && state.running) updates.ensureWorker(state.pid);
   if (command === 'status') { ui.result(state); ui.finish('Computer status'); return; }
   if (command === 'teams' || command === 'pipelines') {
     const result = await ui.step(command === 'teams' ? 'Load your teams' : 'Load authorized pipeline devices', () => control(command));
@@ -179,14 +215,18 @@ async function main() {
       throw Error('Anywhere Access is enabled but its connection is not ready. Check aglit status before retrying.');
     });
     if (values.invite) ui.result(await control('invite', { teamId: values.team, email: values.invite }));
+    updates.rememberStatus(state);
     ui.result(state); ui.finish('Computer ready · https://console.aglit.ai/'); return;
   }
   if (command === 'invite') { ui.result(await control('invite', { teamId: values.team, email })); ui.finish('Invitation sent'); return; }
   if (command === 'uninstall') {
-    const result = await control('uninstall');
-    if (!result?.revoked || !result?.quitting || !Number.isSafeInteger(result.pid) || result.pid <= 0) throw Error('Revocation was not confirmed; installation preserved');
-    ui.result(await ui.step('Remove this installation', () => finishUninstall(result)));
-    ui.finish('Uninstalled'); return;
+    const unlock = await updates.prepareUninstall();
+    try {
+      const result = await control('uninstall');
+      if (!result?.revoked || !result?.quitting || !Number.isSafeInteger(result.pid) || result.pid <= 0) throw Error('Revocation was not confirmed; installation preserved');
+      ui.result(await ui.step('Remove this installation', () => finishUninstall(result)));
+      ui.finish('Uninstalled'); return;
+    } finally { unlock(); }
   }
   ui.result(await control(command)); ui.finish('Done');
 }
