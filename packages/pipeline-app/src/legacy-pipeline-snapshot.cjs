@@ -4,6 +4,8 @@ const {mergeRecordedExecutions}=require('./legacy-pipeline-execution-version.cjs
 // existing journals. This module never opens a database or changes native work.
 const fs = require('node:fs');
 const path = require('node:path');
+const sourceLayout = require('../scripts/package-cd-build-source.cjs');
+const {buildRoot} = require('../../../scripts/deploy/pipeline-storage-paths.cjs');
 const {createHash} = require('node:crypto');
 const {parsePipelineRunPacket, parsePackageCdRecoveryRequest, parsePackageCdBuildRequest} = require('./package-cd-report.cjs');
 const MAX_FILE = 1024 * 1024, MAX_TOTAL = 64 * 1024 * 1024, MAX_PATHS = 5000, MAX_ROWS = 200000;
@@ -80,15 +82,16 @@ function readLegacyPipelineSnapshot({config, dispatchDatabase, recoveryDatabase,
  }
  for (const row of dispatch.observations) if (!shaPattern.test(row.source_commit || '')) throw Error('Native observed source invalid');
  for (const row of dispatch.attempts) if (['starting','running','held','interrupted'].includes(row.status)) blockers.push({kind:'dispatch-unresolved', owner:row.owner, attemptId:row.id, status:row.status});
- function within(file) { const relative = path.relative(root, file); if (!relative || relative.startsWith('../') || path.isAbsolute(relative)) throw Error('Native evidence escaped state directory'); return relative; }
- function validateParents(file) { const relative = within(file); let current = root; for (const part of relative.split(path.sep).slice(0,-1)) { current = path.join(current, part); directory(current); } }
- function read(file, provenance, required = false, targetId) {
-  const relative = within(file);
+ function within(file, evidenceRoot = root) { const relative = path.relative(evidenceRoot, file); if (!relative || relative.startsWith('../') || path.isAbsolute(relative)) throw Error('Native evidence escaped state directory'); return relative; }
+ function validateParents(file, evidenceRoot = root) { directory(evidenceRoot); const relative = within(file,evidenceRoot); let current = evidenceRoot; for (const part of relative.split(path.sep).slice(0,-1)) { current = path.join(current, part); directory(current); } }
+ function read(file, provenance, required = false, targetId, evidenceRoot = root) {
+  if(evidenceRoot!==root&&evidenceRoot!==buildRoot())throw Error('Unregistered native evidence root');
+  const relative = within(file,evidenceRoot);
   if (seen.has(relative)) return;
   if (++paths > MAX_PATHS) throw Error('Native snapshot path limit exceeded; migration remains held');
   seen.add(relative);
   let before;
-  try { validateParents(file); before = fs.lstatSync(file); }
+  try { validateParents(file,evidenceRoot); before = fs.lstatSync(file); }
   catch (error) { if (error.code !== 'ENOENT') throw error; if (required) blockers.push({kind:'state-unavailable', targetId, path:relative}); return; }
   if (!before.isFile() || before.isSymbolicLink() || before.nlink !== 1 || before.uid !== process.getuid() || before.mode & 0o077 || before.size > MAX_FILE || fs.realpathSync(file) !== file) throw Error('Private bounded native evidence required');
   const fd = fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
@@ -117,8 +120,9 @@ function readLegacyPipelineSnapshot({config, dispatchDatabase, recoveryDatabase,
  }
  function buildState(targetId, requestId, provenance, required = true) {
   if (!targets.has(targetId) || !uuidPattern.test(requestId || '')) throw Error('Native build path identity invalid');
-  const file=path.join(root,'build-attempts',targetId,requestId,'state.json'),relative=within(file);
-  read(file, provenance, required, targetId);
+  const attempt=sourceLayout.attemptRoot(root,targetId,requestId),evidenceRoot=path.dirname(path.dirname(path.dirname(attempt)));
+  const file=path.join(attempt,'state.json'),relative=within(file,evidenceRoot);
+  read(file, provenance, required, targetId,evidenceRoot);
   if(!required&&!files.some(value=>value.path===relative)&&!unavailableHistoricalStates.some(value=>value.path===relative))unavailableHistoricalStates.push({targetId,path:relative,provenance});
  }
  for (const target of targets.values()) read(path.join(root,target.id+'.json'),'original-target',false,target.id);
