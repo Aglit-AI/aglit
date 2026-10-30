@@ -4119,7 +4119,14 @@ function buildManagedMacBundleArtifacts({
     log('Skipping build-electron; no relevant tracked changes for managed rollout.');
   }
   run('pnpm run smart-rebuild', { env, cwd: DESKTOP_APP_DIR });
-  if (cleanedDist || shouldRunManagedDesktopTarget('prepare-runtime', changedFiles)) {
+  const runtimeReady = [
+    path.join(DESKTOP_APP_DIR, 'dist-electron', 'runtime', process.platform === 'win32' ? 'node.exe' : 'node'),
+    path.join(DESKTOP_APP_DIR, 'dist-electron', 'desktop-app', 'scripts', 'install-ffmpeg.js'),
+  ].every(file => {
+    try { const stat = fs.statSync(file); return stat.isFile() && stat.size > 0; } catch { return false; }
+  });
+  if (cleanedDist || !runtimeReady || shouldRunManagedDesktopTarget('prepare-runtime', changedFiles)) {
+    if (!runtimeReady) log('Preparing missing packaged Node/runtime resources before signing.');
     if (cleanedDist && !shouldRunManagedDesktopTarget('prepare-runtime', changedFiles)) {
       log('Running prepare-runtime because clean:dist removed packaged runtime assets.');
     }
