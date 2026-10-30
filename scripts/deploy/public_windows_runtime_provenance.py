@@ -6,11 +6,11 @@ from pathlib import Path
 import re
 
 
-_PACKET_SHA256 = '4560015b8d851a7f1444e55cff84e0708aa455caf984d4005e47851ad7f2ffd0'
+_PACKET_SHA256 = '34f2443dabbdb4ac1765295054321b71fb5d366081c8d46ca4e46c074ee1eaf8'
 _SOURCES = {
     'node-windows-22.18.0': (35400406, 'c95d8a7e1c99e669cc08c9f1176e068c1f50847c37908fcb8c35b62482366511', 1),
     'cloudflared-windows-2026.10.4': (55344848, '411b16d40c8d872243efeb52c550053d00af0a8a97fbb32e730fb8aba429eaa8', 1),
-    'python-windows-3.12.8-20241205': (21157986, 'd09c2c3a978c2c42fad3b4ff8563f1305e7f3a626f410f671b6732ac7ec5b817', 212),
+    'python-windows-3.12.8-20241205': (21157986, 'd09c2c3a978c2c42fad3b4ff8563f1305e7f3a626f410f671b6732ac7ec5b817', 213),
 }
 
 
@@ -47,7 +47,7 @@ def records():
         _need(type(value) is dict and set(value) == {'kind', 'sources', 'files'}
               and value['kind'] == 'aglit-public-windows-runtime-v1'
               and type(value['sources']) is list and len(value['sources']) == 3
-              and type(value['files']) is list and len(value['files']) == 214)
+              and type(value['files']) is list and len(value['files']) == 215)
         sources = {}
         for row in value['sources']:
             _need(type(row) is dict and set(row) == {
@@ -87,8 +87,8 @@ def records():
         canonical = json.dumps(sorted(python_rows, key=lambda row: row['member']),
                                sort_keys=True, separators=(',', ':')).encode()
         # Independent public-archive comparison fixed this complete finite list.
-        _need(len(canonical) == 45133 and hashlib.sha256(canonical).hexdigest() ==
-              'cd889faa9811247651055dd401b4cb6b9facd59ebeaaca8a1627e9b59fcceae7')
+        _need(len(canonical) == 45358 and hashlib.sha256(canonical).hexdigest() ==
+              '7248de96e9d796e1fb68ba6269fe2f5a8a31858d7602b2e4ce64616119ca6263')
         return result
     except ProofUnavailable:
         raise

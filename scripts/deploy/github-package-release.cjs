@@ -259,6 +259,7 @@ function sourceInspectionInput(source,platform) {
     'packages/desktop-app/api/src/services/core/telemetry-proxy-service.ts',
     'packages/desktop-app/electron/main.ts',
     'packages/types/schema/api.openapi.yaml',
+    'packages/types/schema/runtime-api.openapi.yaml',
     'packages/types/schema/public-api.openapi.yaml',
     'packages/desktop-app/api/src/middleware/remote-api-access-security-middleware.ts',
     'packages/desktop-app/api/src/routers/workspaces-router.ts',

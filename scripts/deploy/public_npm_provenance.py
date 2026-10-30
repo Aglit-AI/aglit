@@ -541,11 +541,51 @@ class Provenance:
                 'sourceLockSha256': self.lock_sha256, 'start': start, 'end': end}
         return None
 
+    def prove_renderer_faker_directory_table(self, member, body, start, end, category, platform):
+        root = {'mac': 'Contents/Resources/app.asar.unpacked/',
+                'win': 'resources/app.asar.unpacked/'}.get(platform)
+        if (root is None or type(member) is not str
+                or not re.fullmatch(r'dist/assets/[A-Za-z0-9_-]{1,128}\.js', member.removeprefix(root))
+                or category != 'developer-profile' or type(body) is not bytes
+                or not 0 < len(body) <= 64 * 1024**2
+                or type(start) is not int or type(end) is not int
+                or not 0 <= start < end <= len(body)
+                or ('@faker-js/faker', '10.6.0') not in self.sources):
+            return None
+        for quote in (b'`', b'"', b"'"):
+            begin = body.rfind(quote, max(0, start - 4096), start)
+            finish = body.find(quote, end, min(len(body), end + 4096))
+            if begin < 0 or finish < end:
+                continue
+            literal = body[begin + 1:finish]
+            if (len(literal) != 554 or hashlib.sha256(literal).hexdigest() !=
+                    '954873cf98cda7d2b3d540df3563839bb56ed8aa48a159bc3bb02f31b7731f1c'
+                    or not any(body.startswith(b'.split(' + q + b'.' + q + b')', finish + 1)
+                               for q in (b'`', b'"', b"'"))):
+                continue
+            try:
+                source = self._inventory('@faker-js/faker', '10.6.0')
+            except Exception:
+                raise ProofUnavailable('public-npm-proof-unavailable') from None
+            expected = (128073, '0be943e2cd5f44280c961b7084e14d4743103e8c424bf47067e2ef86493c06e4')
+            if source['files'].get('dist/base-BpJm8uRb.js') != expected:
+                return None
+            return {key: source[key] for key in ('package', 'version', 'url', 'integrity',
+                                                'archiveBytes', 'archiveSha256')} | {
+                'role': 'complete-public-faker-directory-table',
+                'sourcePath': source['archiveRoot'] + '/dist/base-BpJm8uRb.js',
+                'sourceBytes': expected[0], 'sourceSha256': expected[1],
+                'compiledLiteralSha256': hashlib.sha256(literal).hexdigest(),
+                'sourceLockSha256': self.lock_sha256, 'start': start, 'end': end}
+        return None
+
     def prove_copied_literal(self, member, body, start, end, category, platform):
         """Prove one exact public snippet occurrence, never its containing bundle."""
         renderer = self.prove_renderer_public_wasm(member, body, start, end, category, platform)
         if renderer is None:
             renderer = self.prove_renderer_keyword_table(member, body, start, end, category, platform)
+        if renderer is None:
+            renderer = self.prove_renderer_faker_directory_table(member, body, start, end, category, platform)
         if renderer is not None:
             return renderer
         if (not copied_literal_member(member, platform)
