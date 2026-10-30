@@ -360,6 +360,13 @@ function createDevicePipelineService(options = {}) {
     const reusable=require('./pipeline-build-source.cjs');
     const result=await reusable.prepareBuildSource({repository:record.directory||repositoryPath(record),directory,sourceCommit,sourcePaths,owner:identity,
       run:(command,args,settings)=>prepareCommand(command,args,{...settings,environment:pipelineGitEnvironment(process.env)}),mkdir:privateMkdir,
+      assertInitializationClosed:commands=>{
+        for(const {args,cwd} of commands){
+          const receipt=read(preparationFile('git',args,cwd),null);
+          if(!receipt||receipt.status!=='succeeded'||!Number.isFinite(Date.parse(receipt.startedAt))||!Number.isFinite(Date.parse(receipt.completedAt)))
+            throw Error('Original Pipeline initialization command closure is unproven; preserved');
+        }
+      },
       assertReusable:async()=>{
         // The catalog keeps a target's frozen source while any native/agent
         // admission is unsettled, including a paused continuation of that run.
@@ -398,6 +405,7 @@ function createDevicePipelineService(options = {}) {
     let sourceReuse;
     try{sourceReuse=await prepareBuildSource(record,buildDirectory,value.sourceCommit,value.sourcePaths,value.id+'-source-'+value.configRevision.slice(0,8));}
     catch(error){if(error.nativeClosureUnconfirmed){value.preparationHold='Original source preparation custody is unconfirmed; preserve and reconcile it before admitting another source';save();}throw error;}
+    delete value.lastError;delete value.waitReason;
     const actual=(await exec('git',['-C',buildDirectory,'rev-parse','HEAD'],{timeout:10000,maxBuffer:1024})).stdout.trim();
     if(actual!==value.sourceCommit) throw Error('Retained Pipeline source revision mismatch');
     const manifestFile=value.packagePath==='.'?'package.json':value.packagePath+'/package.json';

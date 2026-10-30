@@ -1,0 +1,3 @@
+export type LocalPipelineCommandContext={kind:'local-pipeline';reference:{path:string;sha256:string};repositoryUrl:string;packagePath:string;branch:string;sourceCommit:string};
+export function readLocalPipelineExecution(input:{repositoryUrl:string;packagePath:string;branch:string;sourceCommit:string}):{commandContext:LocalPipelineCommandContext;nativeEnvironment:Record<string,string>}|null;
+export function resolveLocalPipelineContext(context:LocalPipelineCommandContext,nativeEnvironment:Record<string,string>):{executable:string;environment:Readonly<Record<string,string>>;context:LocalPipelineCommandContext};

@@ -26,18 +26,18 @@ const backupRoot = path.join(temporaryRoot, `backup-${process.pid}`);
 const generatedWorkspacesPath = path.join(
   repoRoot,
   'packages',
-  'pipeline', 'data', 'generated-enterprise-workspaces.json'
+  'pipeline-app', 'data', 'generated-enterprise-workspaces.json'
 );
 const enterpriseWorkspaceAssetsRoot = path.join(
   repoRoot,
   'packages',
-  'pipeline', 'workspaces', 'enterprise',
+  'pipeline-app', 'workspaces', 'enterprise',
   'dist',
   'defaults',
   'workspaces'
 );
 const standaloneWorkspaceRoots = {
-  'aglit-workspace': path.join(repoRoot, 'packages', 'pipeline', 'workspaces', 'aglit', 'dist', 'defaults'),
+  'aglit-workspace': path.join(repoRoot, 'packages', 'pipeline-app', 'workspaces', 'aglit', 'dist', 'defaults'),
 };
 
 if (!fs.existsSync(sourceRoot)) {

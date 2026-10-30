@@ -6,6 +6,30 @@ Self-update defaults to true for every version-one config: omitting `selfUpdate`
 
 ## Production delivery after merge
 
+The registered scheduler follows repository changes and package specs without
+waiting for legacy queue, gate or history adoption. Only the automatically
+created `Waiting for verified adoption of original queues, gates and history`
+hold is retired; explicit holds, current gates and admitted execution ownership
+remain intact. Historical import is an optional reader and never a delivery gate.
+Earlier migration checkpoints below describe the predecessor implementation.
+
+The installed runtime reads optional private local build configuration from
+`~/.aglit-ai/pipelines/execution.json`, validated against
+`packages/pipeline-app/src/device-pipeline-local-execution.schema.json`.
+It binds one repository to its standalone Node, operator files, native state and
+package/branch/platform input descriptors. The detached command revalidates the
+frozen configuration hash and exact environment. No running legacy controller,
+original launch receipt or source-owned private parent is required. Existing
+native descriptor and artifact qualification still belongs to each package.
+
+Build leases are per invocation. Separate packages can build concurrently;
+compiler worker limits such as `buildMaxProcs: 1` apply within each build.
+Destructive maintenance retains its separate mutex. A missing ownership receipt
+is recoverable only for an empty unborn source with all five original Git setup
+commands positively closed; authored files, refs, indexes and uncertain commands
+remain protected. Repository workspace manifests are validated before source
+mutation, including Persona `apps/*/package.json` layouts.
+
 Registered package Pipelines own normal production delivery after reviewed changes merge to master. The configured runner observes relevant changes, builds the selected source and advances through enabled release stages. Agents should verify that existing automation instead of starting a separate manual release. Preserve user pauses, progression gates and original execution ownership.
 
 The [Mobile definition](../../packages/mobile-app/.aglit/pipelines.yaml) runs iOS Build → TestFlight → App Store, and Android Build → Internal testing → Google Play. Production publication follows store approval. A successful merge, local native build or TestFlight upload does not establish production availability.
@@ -366,3 +390,11 @@ Install attempts that closed exactly version/store/config discovery without
 starting installation use the same recovery path for the existing frozen Public,
 Web, Desktop and Model producer grammars. Any additional or incomplete command
 record stays protected unless its separate install recovery is explicitly supported.
+
+### Independent builds during original queue adoption
+
+Original adoption fences queue admission, not all native activity on Agle. The retired launcher, exclusive original dispatch leases, active-owner rows and unresolved snapshot records remain mandatory checks. The process inventory holds on original queue controllers, detached pipeline supervisors and host takeover; unrelated finite builds, development shells and browser helpers do not own the whole repository. Each command still uses its original target/source, native resource admission and publisher guards. Existing jobs are neither stopped nor moved by adoption.
+
+The v1 enrolled Host census is deliberately broader: a fresh verified zero is sufficient, while a fresh verified nonzero uses the existing authenticated SSH inventory to distinguish queue admission from independent work. Invalid or stale signed observations still deny admission without fallback. Never clear original journals, gates or receipts to enable concurrency.
+
+A journal build intent marked `active` can outlive a failed command. Adoption may retain that intent as closed history only when the exact source and state digest bind a terminal blocked run, explicit native-command closure, complete terminal attempt timestamps, and a matching original dispatch worker birth/exit with its `workflow-closed` event. Preparing, live, incomplete or unmatched intents remain held. This classification never rewrites the original intent or invents success.

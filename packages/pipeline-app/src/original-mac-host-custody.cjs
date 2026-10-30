@@ -62,7 +62,12 @@ function readOriginalMacHostCustody() {
     const result = spawnSync('/usr/bin/ssh-keygen', ['-Y','verify','-f',signers,'-I','original-host','-n',contract.namespace,'-s',signature],
       {input:contract.canonical('proof',proof),timeout:5000,maxBuffer:4096,stdio:['pipe','pipe','pipe'],env:{PATH:'/usr/bin:/bin'}});
     if (result.error || result.status !== 0) throw Error('Original native host custody signature denied');
-    if (proof.ownerCount) throw Error('Original physical host finite/native work retains custody (' + proof.ownerCount + ' candidates)');
+    // The v1 native census also counts unrelated finite builds and dev shells.
+    // A verified zero proves admission is idle. A verified nonzero requires the
+    // existing authenticated SSH inventory to identify actual queue admitters.
+    // Invalid, stale or untrusted envelopes still throw above; no such record
+    // can authorize fallback.
+    if (proof.ownerCount) return null;
     return {scope:policy.physicalHost,sha256:proof.inventorySha256,observedAt:new Date(proof.observedAt).toISOString()};
   } finally {
     for (const file of [signers,signature]) { try { fs.unlinkSync(file); } catch (error) { if (error.code !== 'ENOENT') throw error; } }

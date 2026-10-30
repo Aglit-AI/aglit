@@ -2913,9 +2913,16 @@ function buildNxRunCommand({ project, target }) {
 }
 
 function runManagedWorkspacePackageBuilds({ projects, env = process.env }) {
-  const filters = [...new Set(projects)].map(project => `--filter ${quote(`${project}...`)}`).join(' ');
-  run(`pnpm ${filters} --workspace-concurrency=1 run build`, { env, cwd: REPO_ROOT });
-
+  const selected = [...new Set(projects)];
+  const filters = selected.map(project => `--filter ${quote(`${project}...`)}`).join(' ');
+  // Generic build aliases also start Host/Public API apps and default-workspace
+  // compilation. Prepare native contracts and managed workspaces explicitly;
+  // root action-tool artifacts have their own packaging step below.
+  run('pnpm --filter @aglit-ai/host-setup-shared run build:native', { env, cwd: REPO_ROOT });
+  run(`pnpm ${filters} --filter ${quote('!@aglit-ai/host-setup-shared')} --filter ${quote('!@aglit-ai/pipeline-app')} --filter ${quote('!@aglit-ai/root-workspace')} --workspace-concurrency=1 run build`, { env, cwd: REPO_ROOT });
+  if (selected.includes('@aglit-ai/pipeline-app')) {
+    run('pnpm --filter @aglit-ai/pipeline-app run build:managed-workspaces', { env, cwd: REPO_ROOT });
+  }
 }
 
 function runManagedWorkspaceBuilds({ files = null, env = process.env }) {
@@ -4112,7 +4119,14 @@ function buildManagedMacBundleArtifacts({
     log('Skipping build-electron; no relevant tracked changes for managed rollout.');
   }
   run('pnpm run smart-rebuild', { env, cwd: DESKTOP_APP_DIR });
-  if (cleanedDist || shouldRunManagedDesktopTarget('prepare-runtime', changedFiles)) {
+  const runtimeReady = [
+    path.join(DESKTOP_APP_DIR, 'dist-electron', 'runtime', process.platform === 'win32' ? 'node.exe' : 'node'),
+    path.join(DESKTOP_APP_DIR, 'dist-electron', 'desktop-app', 'scripts', 'install-ffmpeg.js'),
+  ].every(file => {
+    try { const stat = fs.statSync(file); return stat.isFile() && stat.size > 0; } catch { return false; }
+  });
+  if (cleanedDist || !runtimeReady || shouldRunManagedDesktopTarget('prepare-runtime', changedFiles)) {
+    if (!runtimeReady) log('Preparing missing packaged Node/runtime resources before signing.');
     if (cleanedDist && !shouldRunManagedDesktopTarget('prepare-runtime', changedFiles)) {
       log('Running prepare-runtime because clean:dist removed packaged runtime assets.');
     }
@@ -5404,7 +5418,7 @@ let managedActionToolsBuilt = false;
 function syncManagedActionToolsDist() {
   if (managedActionToolsBuilt) return;
   // Root owns shared tool sources; the compiler preserves the installed artifact layout.
-  run('pnpm --filter @aglit-ai/root-workspace run build:tools', { cwd: REPO_ROOT });
+  run('pnpm --filter @aglit-ai/root-workspace run build:tools -- --preserve-source-runtimes', { cwd: REPO_ROOT });
   managedActionToolsBuilt = true;
 }
 
