@@ -80,10 +80,14 @@ async function main(){
   process.env.AGLIT_API_MODE='hmr';
   process.env.AGLIT_API_SDK_USE_XPC='0';
   process.env.AGLIT_SDK_XPC_ONLY='0';
+  process.env.VITE_DESKTOP_RUNTIME_URL='http://127.0.0.1:55217';
  }
  for(const [key,value]of Object.entries({AGLIT_LOCAL_APP_HOSTNAME:'localhost',AGLIT_LOCAL_APP_PUBLIC_ORIGIN:'http://localhost:8788'})){
   if(process.env[key]&&process.env[key]!==value)throw Error(`Native source development requires ${key}=${value}`);process.env[key]=value;
  }
+ // Vite exposes only VITE_* values to the browser. Keep the source login and
+ // session handoff on this stack even when an older checkout configured a domain.
+ Object.assign(process.env,{VITE_LOCAL_APP_HOSTNAME:'localhost',VITE_PUBLIC_CHAT_BASE_URL:'http://localhost:8788',VITE_PUBLIC_API_BASE_URL:'/api'});
  for(const [name,value]of Object.entries({VITE_DESKTOP_APP_PORT:'5174',AGLIT_LOCAL_DESKTOP_VITE_PORT:'5174',AGLIT_LOCAL_APP_VITE_PORT:'6173',AGLIT_LOCAL_SUBDOMAIN_PROXY_PORT:'8788',AGLIT_LOCAL_PUBLIC_API_PORT:'8787',AGLIT_LOCAL_SUBDOMAIN_UPSTREAM_PORT:'8789',AGLIT_LOCAL_PUBLIC_API_INSPECTOR_PORT:'9229',AGLIT_LOCAL_SUBDOMAIN_INSPECTOR_PORT:'9230'})){
   if(process.env[name]&&process.env[name]!==value)throw Error(`Shared native stack requires ${name}=${value}`);process.env[name]=value;
  }

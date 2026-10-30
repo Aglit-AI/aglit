@@ -17,6 +17,14 @@ The root launcher also reads app/profile selectors from the checkout's ignored
 `.env.development` before choosing its native owner. Existing shell values and
 explicit `--app` / `--profile-id` options take precedence.
 
+When no signing key is configured, the Mac local Public API creates a private
+session key beside that checkout's isolated Wrangler KV. It reuses the key on
+restart; normal generated-code login still verifies the challenge and account.
+When Gmail delivery is absent, the requested local sign-in code appears in the
+Public API Worker log without requiring verbose mode.
+The Mac supervisor also supplies the browser's localhost API, Console and guest
+runtime routing, so sign-in stays on the same local stack without DNS setup.
+
 ```sh
 pnpm dev
 pnpm dev --app /absolute/Aglit.app
