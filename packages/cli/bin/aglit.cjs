@@ -196,9 +196,11 @@ async function main() {
     const detected = await ui.step('Find signed-in AI providers', () => control('providers'));
     const available = detected.providers.filter(provider => provider.authenticated).map(provider => provider.provider);
     let provider = values.provider && values.provider !== 'auto' ? values.provider :
-      available.includes(detected.preferred) ? detected.preferred : available.length === 1 ? available[0] : null;
+      available.includes(detected.preferred) ? detected.preferred : values.provider === 'auto' ?
+        ['codex', 'claude'].find(candidate => available.includes(candidate)) : available.length === 1 ? available[0] : null;
     if (!provider && available.length && interactive) provider = await ui.provider(available, detected.preferred);
     if (!provider || !available.includes(provider)) throw Error('Sign in to Codex or Claude on this computer, then rerun aglit init --provider codex|claude.');
+    ui.info(`AI provider: ${provider}`);
     await ui.step('Save computer settings', () => control('configure', { name, provider, ...(teamId ? { teamId } : {}) }));
     const permissions = await ui.step('Check screen recording and input permissions', () => control('permissions'));
     if (!interactive) ui.result(permissions);
