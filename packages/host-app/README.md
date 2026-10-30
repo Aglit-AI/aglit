@@ -102,7 +102,9 @@ Use `--desktop-source-root /absolute/existing/checkout` to compile Desktop from
 a separate owned checkout while retaining this Host checkout's original native
 shell and VM. The selected checkout owns its watcher, source manifest and actual
 build-info; a clean checkout can qualify its Pipeline worker through the ordinary
-writer, while dirty development sources remain dirty. This does not publish a
+writer, while dirty development sources remain dirty. API/Electron-only generations
+record no renderer build identity; separate renderer HMR does not borrow a prior
+production UI build. This does not publish a
 release or change the Host's native admission.
 The selected signed Development Host ingests compiled source and uses its normal
 setup flow. Subsequent runs reuse the same development profile and original VM.

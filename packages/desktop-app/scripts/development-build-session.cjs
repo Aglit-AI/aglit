@@ -245,7 +245,9 @@ async function runWorker() {
       require(sync).main();
       // Stamp these actual final bytes. Development source is allowed to be
       // dirty, but only a genuinely clean checkout can admit its Pipeline worker.
-      const identityEnv={...process.env,AGLIT_ELECTRON_DIST_DIR:compiled};
+      // Renderer HMR is separate; never attribute an older package dist/ UI to
+      // this API/Electron-only candidate. Its own UI output is absent.
+      const identityEnv={...process.env,AGLIT_ELECTRON_DIST_DIR:compiled,AGLIT_VITE_BUILD_OUT_DIR:path.join(compiled,'ui')};
       delete identityEnv.AGLIT_DEPLOY_SOURCE_COMMIT;
       delete identityEnv.AGLIT_CONTROLLER_SERVICE_REVISION_BASELINE;
       for(const key of Object.keys(identityEnv))if(key.startsWith('GIT_'))delete identityEnv[key];
