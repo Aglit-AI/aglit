@@ -12,5 +12,12 @@ export function consumerToolRequiresApproval(input: {
   if (input.mode === 'all') return true;
   if (input.sensitive) return true;
   if (input.mode === 'read_only') return !input.readOnly;
-  return input.riskScore !== null && input.riskScore > 75;
+  // Missing or malformed agent-supplied scores cannot authorize a mutation.
+  const validRiskScore =
+    typeof input.riskScore === 'number' &&
+    Number.isInteger(input.riskScore) &&
+    input.riskScore >= 0 &&
+    input.riskScore <= 100;
+  if (!validRiskScore) return !input.readOnly;
+  return input.riskScore! > 75;
 }
