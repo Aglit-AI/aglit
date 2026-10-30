@@ -51,7 +51,7 @@ export type UseWebRtcLiveStreamViewerOptions = {
   deviceId?: string | null;
   registeredDeviceId?: string | null;
   desktopDisplayId?: number | null;
-  speakerAudioEnabled?: boolean;
+  captureSpeakerAudio?: boolean;
   viewerMicrophoneEnabled?: boolean;
   onAudioWarning?: (kind: WebRtcAudioWarningKind, message: string | null) => void;
   onViewerMicrophoneCaptureFailed?: () => void;
@@ -267,7 +267,7 @@ export const buildWebRtcViewerTargetKey = ({
   deviceId,
   registeredDeviceId,
   desktopDisplayId,
-  speakerAudioEnabled,
+  captureSpeakerAudio = true,
   viewerMicrophoneEnabled,
   sessionId,
   shouldUseDedicatedWebRtc,
@@ -281,7 +281,7 @@ export const buildWebRtcViewerTargetKey = ({
   deviceId?: string | null;
   registeredDeviceId?: string | null;
   desktopDisplayId?: number | null;
-  speakerAudioEnabled?: boolean;
+  captureSpeakerAudio?: boolean;
   viewerMicrophoneEnabled?: boolean;
   sessionId?: string | null;
   shouldUseDedicatedWebRtc: boolean;
@@ -293,7 +293,8 @@ export const buildWebRtcViewerTargetKey = ({
     return null;
   }
 
-  // Key the viewer to the remote stream and its negotiated audio capabilities.
+  // Key the viewer to the remote stream and its capture capabilities. Client
+  // playback mute is intentionally independent of capture and peer ownership.
   // Browser/window metadata can settle later during bootstrap and must not
   // tear down an in-flight viewer for the same stream.
   void browserInteractionWindowId;
@@ -309,7 +310,7 @@ export const buildWebRtcViewerTargetKey = ({
     streamId,
     streamType,
     desktopDisplayId != null ? String(desktopDisplayId) : '',
-    speakerAudioEnabled ? 'speaker-audio:on' : 'speaker-audio:off',
+    captureSpeakerAudio ? 'system-audio:on' : 'system-audio:off',
     viewerMicrophoneEnabled ? 'viewer-mic:on' : 'viewer-mic:off',
   ].join('::');
 };

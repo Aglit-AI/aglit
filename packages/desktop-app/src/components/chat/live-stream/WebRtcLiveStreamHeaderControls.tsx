@@ -309,6 +309,7 @@ export function WebRtcLiveStreamHeaderControls({
   const typePanelInputClass = isTouchLayout
     ? 'min-w-0 flex-1 rounded border border-white/30 bg-black px-2 py-1 text-base leading-6 text-white outline-none placeholder:text-white/45 focus:border-white focus:ring-0'
     : 'aglit-accent-input min-w-0 flex-1 rounded border bg-black px-2 py-1 text-xs text-white outline-none';
+  const dockedDesktopPanel = !isTouchLayout && panelPlacement === 'dock-left';
   const panelPositionClass =
     panelPlacement === 'dock-left' ? 'left-[calc(100%+0.5rem)] top-0' : 'right-0 top-11';
   const dockLeftTouchPanelWidthClass = 'w-[min(34rem,calc(100vw-4.75rem))]';
@@ -796,14 +797,14 @@ export function WebRtcLiveStreamHeaderControls({
               await onFillPassword(value);
               if (scope === passwordScopeRef.current) setShowPasswordPanel(false);
             } catch {
-              if (scope === passwordScopeRef.current) setPasswordStatus('Password not sent. Reconnect the desktop, then select it again.');
+              if (scope === passwordScopeRef.current) setPasswordStatus('Password not sent. Reconnect the desktop, then try again.');
             } finally { value = ''; passwordSendingRef.current = false; }
           }}>
           <label htmlFor={passwordInputId} className="mb-2 block font-medium">Passwords</label>
-          <p className="mb-3 text-sm text-white/75">Focus the password field on the remote desktop first. Use Password AutoFill on this device to select a saved password, then tap Fill remote field.</p>
+          <p className="mb-3 text-sm text-white/75">Focus the password field on the remote desktop first. Use Password AutoFill or type a password below, then tap Fill remote field.</p>
           <input ref={passwordInputRef} id={passwordInputId} name="password" type="password"
             autoComplete="current-password" autoCapitalize="none" autoCorrect="off" spellCheck={false}
-            maxLength={4096} required aria-label="Select a saved password" className="w-full rounded border border-white/40 bg-black px-3 py-2 text-base text-white" />
+            maxLength={4096} required aria-label="Password" placeholder="Enter a password or use AutoFill" className="w-full rounded border border-white/40 bg-black px-3 py-2 text-base text-white" />
           {passwordStatus && <p role="status" className="mt-2 text-sm">{passwordStatus}</p>}
           <div className="mt-3 flex justify-end gap-3">
             <button type="button" className="rounded px-3 py-2" onClick={() => {
@@ -871,7 +872,9 @@ export function WebRtcLiveStreamHeaderControls({
                       : isStreamRotated && !isPhysicalLandscapeViewport
                         ? 'fixed left-1/2 top-1/2 w-[min(30rem,calc(100dvh-1.5rem))] -translate-x-1/2 -translate-y-1/2 rotate-90'
                         : 'fixed bottom-[max(0.5rem,var(--aglit-native-safe-area-bottom,env(safe-area-inset-bottom,0px)))] left-1/2 w-[min(30rem,calc(100vw-1.5rem))] -translate-x-1/2'
-                    : `absolute ${panelPositionClass} ${typePanelWidthClass}`
+                    : dockedDesktopPanel
+                      ? 'fixed bottom-2 left-1/2 w-[min(24rem,calc(100vw-1.5rem))] -translate-x-1/2'
+                      : `absolute ${panelPositionClass} ${typePanelWidthClass}`
                 } ${isTouchLayout ? 'border-white/20 bg-black text-white' : ''}`}
                 style={
                   shouldPortalKeyboardPanelBelowStream
@@ -1093,9 +1096,11 @@ export function WebRtcLiveStreamHeaderControls({
                 ) : null}
               </div>
             );
-            return shouldPortalKeyboardPanelBelowStream && keyboardPanelHost
-              ? createPortal(keyboardPanel, keyboardPanelHost)
-              : keyboardPanel;
+            return dockedDesktopPanel && typeof document !== 'undefined'
+              ? createPortal(keyboardPanel, document.body)
+              : shouldPortalKeyboardPanelBelowStream && keyboardPanelHost
+                ? createPortal(keyboardPanel, keyboardPanelHost)
+                : keyboardPanel;
           })()
         : null}
     </div>
