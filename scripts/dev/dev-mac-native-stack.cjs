@@ -2,7 +2,7 @@
 'use strict';
 
 // Physical Macs start their signed Host. An existing macOS guest starts the
-// Desktop HMR services in that guest, preserving its original VM and employee.
+// Desktop development application in that guest, preserving its original VM and employee.
 const {spawn, spawnSync}=require('node:child_process');
 const fs=require('node:fs'),path=require('node:path'),net=require('node:net');
 const root=path.resolve(__dirname,'../..');
@@ -81,6 +81,7 @@ async function main(){
   process.env.AGLIT_API_SDK_USE_XPC='0';
   process.env.AGLIT_SDK_XPC_ONLY='0';
   process.env.VITE_DESKTOP_RUNTIME_URL='http://127.0.0.1:55217';
+  process.env.AGLIT_DEV_CREATE_LOCAL_WINDOW='1';
  }
  for(const [key,value]of Object.entries({AGLIT_LOCAL_APP_HOSTNAME:'localhost',AGLIT_LOCAL_APP_PUBLIC_ORIGIN:'http://localhost:8788'})){
   if(process.env[key]&&process.env[key]!==value)throw Error(`Native source development requires ${key}=${value}`);process.env[key]=value;
@@ -99,9 +100,9 @@ async function main(){
  const vite=path.join(path.dirname(require.resolve('vite/package.json')),'bin/vite.js');
  const services=[
   {name:'Public API and HTTPS proxy',api:true,ports:[8787,8788,8789],reserved:[9229,9230],cwd:'packages/public-api',args:[path.join(root,'packages/public-api/infra/scripts/dev-local.js'),'--local'],enabled:process.env.AGLIT_DEV_WITH_PUBLIC_API!=='0'},
-  {name:'Desktop source API',desktopApi:true,ports:[55217],reserved:[55218,55219,55220,55221,55280],cwd:'packages/desktop-app',args:[require.resolve('tsx/cli'),'--tsconfig','api/tsconfig.json','api/dev-server.ts'],enabled:guest&&process.env.AGLIT_DEV_WITH_ELECTRON!=='0'},
   {name:'Shared renderer',ports:[5174],cwd:'packages/desktop-app',args:[vite,'--host','127.0.0.1','--port','5174','--strictPort'],enabled:process.env.AGLIT_DEV_WITH_ELECTRON!=='0'},
   {name:'Console',web:true,ports:[6173],cwd:'packages/web-app',args:[vite,'--config','vite.config.app.ts','--host','127.0.0.1','--port','6173','--strictPort'],enabled:process.env.AGLIT_DEV_WITH_WEB!=='0'},
+  {name:'Desktop source application',desktopApi:true,ports:[55217],reserved:[55218,55219,55220,55221,55280],cwd:'packages/desktop-app',args:[path.join(root,'packages/desktop-app/scripts/run-dev-electron.js')],enabled:guest&&process.env.AGLIT_DEV_WITH_ELECTRON!=='0'},
  ].filter(service=>service.enabled);
  // Complete ownership preflight before starting any service. A partial/unknown
  // stack is preserved and must be repaired by its owner, never killed here.
@@ -115,14 +116,14 @@ async function main(){
  for(const service of services){
   if(stopping)return;
   if(service.reuse){console.info(`[dev] Reusing ${service.name}; its owner retains shutdown responsibility.`);continue}
-  console.info(`[dev] Starting ${service.name}.`);start(service);
+  console.info(`[dev] Starting ${service.name}.`);const child=start(service);if(service.desktopApi)host=child;
   const deadline=Date.now()+120000;
   while(!await ready(service)){if(stopping)return;if(Date.now()>deadline)throw Error(`${service.name} readiness timed out`);await delay(500)}
  }
  if(stopping)return;
  if(!guest&&process.env.AGLIT_DEV_WITH_ELECTRON!=='0')host=start({name:'Native Aglit Host',cwd:'.',args:[path.join(root,'packages/host-app/scripts/start-mac-host.cjs')]});
  console.info(guest
-  ?'[dev] Desktop API and renderer HMR are ready in this existing VM at http://127.0.0.1:5174/; console: http://localhost:8788/. Employee data stays in its original profile; native product actions retain their existing admission.'
+  ?'[dev] Desktop development application and renderer HMR are ready in this existing VM; console: http://localhost:8788/. Employee data stays in its original profile; native product actions retain their existing admission.'
   :'[dev] Local services are ready at http://localhost:8788/; native Host source admission and guest readiness are reported by Host.');
 }
 if(require.main===module)main().catch(error=>{console.error(`[dev] ${error.message}`);void stop(1)});

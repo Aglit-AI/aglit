@@ -4,6 +4,7 @@ import { registerNativeChatReads } from './native-chat-read';
 import { initializeComputerUse, isComputerUse, isComputerUseHeaded } from './computer-use';
 import { setComputerUseWindowMode } from './computer-use-window';
 import { executeComputerUseControl } from '../api/src/services/sdk/computer-use-control';
+import { configureSourceDevelopmentSdkOperator, isSourceDevelopmentSdkRuntime } from '../api/source-development-sdk-operator';
 import { runtimeApiAuthorization } from '../api/src/middleware/local-sdk-http-authorization';
 import { admitLocalSdkVoiceUpgrade } from '../api/src/middleware/local-sdk-voice-authorization';
 import { createCustomerGuestConsoleRouter } from '../api/src/routers/customer-guest-console-router';
@@ -7905,6 +7906,10 @@ const resetMacPermissionsOnDevStart = async (): Promise<void> => {
 };
 
 async function initializeServices() {
+  const sourceSdkConfigPath = process.env.AGLIT_API_SDK_IPC_CONFIG_PATH ||
+    path.join(PathManager.getUserDataPath(), 'ipc', 'sdk-ipc.json');
+  configureSourceDevelopmentSdkOperator(PathManager.getUserDataPath(), sourceSdkConfigPath);
+  if (isSourceDevelopmentSdkRuntime()) process.env.AGLIT_API_SDK_IPC_CONFIG_PATH = sourceSdkConfigPath;
   // Initialize services
   const serviceTimings: Record<string, number> = {};
   const startTime = Date.now();
