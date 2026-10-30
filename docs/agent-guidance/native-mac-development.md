@@ -13,6 +13,10 @@ install it as `~/Applications/Aglit Host Local Dev.app`. Native changes and
 changes to the signed source loader require a new shell. Ordinary JavaScript
 edits do not require repackaging or signing.
 
+The root launcher also reads app/profile selectors from the checkout's ignored
+`.env.development` before choosing its native owner. Existing shell values and
+explicit `--app` / `--profile-id` options take precedence.
+
 ```sh
 pnpm dev
 pnpm dev --app /absolute/Aglit.app

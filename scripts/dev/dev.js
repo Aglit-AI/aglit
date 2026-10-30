@@ -34,6 +34,16 @@ function selectDevCommands({ platform = process.platform, args = [], macGuest = 
 }
 
 function main() {
+  // Resolve the native app/profile from the same local configuration as the
+  // shared stack before forwarding those selectors to its children.
+  const fs = require('node:fs');
+  const environmentFile = path.join(root, '.env.development');
+  if (process.platform === 'darwin' && fs.existsSync(environmentFile)) {
+    const configured = require('node:util').parseEnv(fs.readFileSync(environmentFile, 'utf8'));
+    for (const [name, value] of Object.entries(configured)) {
+      if (process.env[name] === undefined) process.env[name] = value;
+    }
+  }
   const presetArgument = process.argv.find(argument => argument.startsWith('--preset='));
   if (presetArgument) {
     const presets = {
