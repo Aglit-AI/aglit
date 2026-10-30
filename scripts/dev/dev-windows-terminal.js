@@ -290,6 +290,9 @@ async function main() {
   for (const [key, value] of Object.entries(loaded)) {
     if (process.env[key] === undefined) process.env[key] = value;
   }
+  const profileId = process.env.AGLIT_WINDOWS_STORE_DEVELOPMENT_PROFILE_ID;
+  if (profileId !== undefined && !/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(profileId))
+    throw new Error('A Windows development profile UUID is required');
   const appData = process.env.APPDATA || path.join(require('os').homedir(), 'AppData', 'Roaming');
   isolateWindowsDevEnvironment(process.env, appData);
   // Local isolated KV may start without credential files; authorization still
@@ -369,6 +372,10 @@ async function main() {
   }
   process.once('SIGINT', () => stopOwnedServices(130));
   process.once('SIGTERM', () => stopOwnedServices(143));
+  process.on('message', message => {
+    if (message && Object.keys(message).join(',') === 'kind' && message.kind === 'aglit-development-stop-v1')
+      void stopOwnedServices(143);
+  });
   for (const service of services) {
     if (service.reuse) {
       console.log(`[dev] Reusing ${service.name}; it will not be stopped by this launcher.`);
@@ -405,9 +412,9 @@ async function main() {
    if(pid!==admittedPid||!nativeHost?.connected)throw Error('Original native Dev Host required');const id=require('node:crypto').randomUUID();await new Promise((resolve,reject)=>{const timer=setTimeout(()=>{proofs.delete(id);reject(Error('Native Host proof timed out'))},20000);proofs.set(id,{resolve:()=>{clearTimeout(timer);resolve()},reject:()=>{clearTimeout(timer);reject(Error('Original native Host changed'))}});nativeHost.send({kind:'aglit-source-pid-check-v1',id,pid})});
   }});
   console.log('[dev] Starting the native registered Host; it owns the original mini computer.');
-  const host=spawn(process.execPath,[path.join(root,'packages/host-app/scripts/dev.cjs'),'--shared-desktop-development','--aglit-host-source='+sourceId,'--aglit-host-source-transport='+sourceTransport.port+':'+sourceTransport.publicKey],{cwd:root,env:process.env,stdio:['inherit','inherit','inherit','ipc'],windowsHide:false});
+  const host=spawn(process.execPath,[path.join(root,'packages/host-app/scripts/dev.cjs'),'--shared-desktop-development',...(profileId?['--aglit-mini-computer='+profileId]:[]),'--aglit-host-source='+sourceId,'--aglit-host-source-transport='+sourceTransport.port+':'+sourceTransport.publicKey],{cwd:root,env:process.env,stdio:['inherit','inherit','inherit','ipc'],windowsHide:false});
   nativeHost=host;children.add(host);host.on('message',message=>{if(message?.kind==='aglit-source-pid-proof-v1'&&Object.keys(message).sort().join(',')==='id,kind,valid'&&typeof message.valid==='boolean'){const pending=proofs.get(message.id);if(pending){proofs.delete(message.id);if(message.valid)pending.resolve();else pending.reject()}}});
-  host.once('exit',()=>{children.delete(host);if(!stopping)void stopOwnedServices(1)});
+  host.once('exit',code=>{children.delete(host);if(!stopping)void stopOwnedServices(code===0?0:1)});
   await new Promise((resolve,reject)=>{const timer=setTimeout(()=>reject(Error('Native Host setup did not become ready within ten minutes')),600000);const done=error=>{clearTimeout(timer);host.removeListener('message',message);host.removeListener('error',done);host.removeListener('exit',exit);if(error)reject(error);else resolve()};const message=value=>{if(value&&Object.keys(value).sort().join(',')==='kind,pid'&&value.kind==='aglit-native-development-host-ready-v1'&&Number.isSafeInteger(value.pid)&&value.pid>0){admittedPid=value.pid;done()}};const exit=()=>done(Error('Native Host exited before its setup was ready'));host.on('message',message);host.once('error',done);host.once('exit',exit)});
   desktopWatcher=require('../../packages/desktop-app/scripts/dev-electron-watcher.js').runDevElectronWatcher({...process.env},{guestAdapter:require('../../packages/desktop-app/scripts/customer-development-guest-adapter.cjs').createCustomerDevelopmentGuestAdapter({sourceTransport})});
   console.log(

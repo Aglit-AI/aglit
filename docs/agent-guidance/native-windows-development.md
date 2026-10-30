@@ -15,6 +15,14 @@ session sends immutable generations to the original owner-bound guest. The
 existing supervisor selects them through its private named pipe and acknowledges
 actual readiness. No physical standalone Runtime API substitutes for that guest.
 
+The native entry selects the sole existing VM profile in its owned development
+collection instead of opening an empty primary profile. Multiple existing VMs
+require an explicit `AGLIT_WINDOWS_STORE_DEVELOPMENT_PROFILE_ID` in the shared
+entry (or `--aglit-mini-computer=<UUID>` in the Host entry). These values route
+to existing profiles; native ownership and enrollment checks still admit access.
+`request-windows-original-source.cjs inspect` separately reports the installed
+local-test Host and its actual OpenVMM child occurrences without activating them.
+
 The generic guest development shell reuses the native Electron envelope from the
 working registered Dev Host. Its fixed entry is compiled once; the original
 installed Desktop provides dependencies and native resources. Ordinary source
