@@ -34,14 +34,6 @@
           }
         },
         {
-          "file": "apple/iphone/05-desktop-controls.png",
-          "caption": "Expand the desktop stream, type, and use its real control rail."
-        },
-        {
-          "file": "apple/iphone/06-multiple-chats.png",
-          "caption": "Keep markets, money, and website projects in separate chat windows."
-        },
-        {
           "file": "apple/iphone/07-tasks.png",
           "caption": "Track tasks on your phone with status filters and readable task cards.",
           "web": {
@@ -68,7 +60,8 @@
       "images": [
         {
           "file": "apple/ipad/01-monthly-budget.png",
-          "caption": "Organize monthly spending in a useful dashboard on your mini computer."
+          "caption": "Organize monthly spending in a useful dashboard on your mini computer.",
+          "storeFile": "apple/ipad/01-monthly-budget-titled.png"
         },
         {
           "file": "apple/ipad/07-tasks.png",
@@ -93,7 +86,8 @@
           "web": {
             "file": "apple/mac/01-multiple-chats.webp",
             "sourceSha256": "4465c25011b462f383a2095dcab4e4ae2085dbbe2837472e49a439ccc9da0cfa"
-          }
+          },
+          "storeFile": "apple/mac-titled/01-multiple-chats.png"
         },
         {
           "file": "apple/mac/02-desktop-controls.png",
@@ -101,7 +95,8 @@
           "web": {
             "file": "apple/mac/02-desktop-controls.webp",
             "sourceSha256": "043a668f25bf718afe6ddf6528e46abdc6e139c5b0ede571ea9f54fb89c3edca"
-          }
+          },
+          "storeFile": "apple/mac-titled/02-desktop-controls.png"
         },
         {
           "file": "apple/mac/03-recent-chats.png",
@@ -109,7 +104,8 @@
           "web": {
             "file": "apple/mac/03-recent-chats.webp",
             "sourceSha256": "2b249106e0befb22045f9c983789dac73fe55495f9006d7561a5f0d26cbcdf4f"
-          }
+          },
+          "storeFile": "apple/mac-titled/03-recent-chats.png"
         },
         {
           "file": "apple/mac/04-computers.png",
@@ -117,7 +113,8 @@
           "web": {
             "file": "apple/mac/04-computers.webp",
             "sourceSha256": "1b548358f88bd7f41825a9d812fb9e5deb5b5d080be88def67dc487f6d0920e5"
-          }
+          },
+          "storeFile": "apple/mac-titled/04-computers.png"
         },
         {
           "file": "apple/mac/05-files.png",
@@ -125,7 +122,8 @@
           "web": {
             "file": "apple/mac/05-files.webp",
             "sourceSha256": "6ec5132f8f22bed847a9988a0a434bbd7b478654112ee43259c171f81a47ff60"
-          }
+          },
+          "storeFile": "apple/mac-titled/05-files.png"
         },
         {
           "file": "apple/mac/06-terminal.png",
@@ -133,7 +131,8 @@
           "web": {
             "file": "apple/mac/06-terminal.webp",
             "sourceSha256": "28e0dc07bec77a7e13e02d8eabc4a352cd3cc7e653c72214957f16f51617c0f9"
-          }
+          },
+          "storeFile": "apple/mac-titled/06-terminal.png"
         },
         {
           "file": "apple/mac/07-task-board.png",
@@ -141,7 +140,8 @@
           "web": {
             "file": "apple/mac/07-task-board.webp",
             "sourceSha256": "be717c8b0ffa64731c3aa1cc66498262b40745f4ad39e82d53613f6c9efdf32c"
-          }
+          },
+          "storeFile": "apple/mac-titled/07-task-board.png"
         },
         {
           "file": "apple/mac/08-notifications.png",
@@ -149,7 +149,8 @@
           "web": {
             "file": "apple/mac/08-notifications.webp",
             "sourceSha256": "828f3d9e1bb82b24df922b4fb537135ee2c298d11a48ac28676271c054cf31bf"
-          }
+          },
+          "storeFile": "apple/mac-titled/08-notifications.png"
         },
         {
           "file": "apple/mac/09-wide-chat.png",
@@ -157,7 +158,8 @@
           "web": {
             "file": "apple/mac/09-wide-chat.webp",
             "sourceSha256": "26f67d0e32ed6871da20ba5b79892795267cc1ed6de5bd6299881a6d904b65ff"
-          }
+          },
+          "storeFile": "apple/mac-titled/09-wide-chat.png"
         }
       ]
     },
@@ -169,24 +171,20 @@
       "group": "android-phone",
       "images": [
         {
-          "file": "google-play/phone/05-desktop-controls.png",
-          "caption": "Expand the desktop stream, type, and use its real control rail."
-        },
-        {
-          "file": "google-play/phone/06-multiple-chats.png",
-          "caption": "Keep markets, money, and website projects in separate chat windows."
-        },
-        {
-          "file": "google-play/phone/03-recent-chats.png",
-          "caption": "Find and continue recent conversations with your personal assistant."
+          "file": "google-play/phone/01-markets.png",
+          "caption": "Stock updates, live previews, and saved files."
         },
         {
           "file": "google-play/phone/02-finances.png",
           "caption": "Organize monthly spending into a budget, dashboard, and useful files."
         },
         {
-          "file": "google-play/phone/01-markets.png",
-          "caption": "Stock updates, live previews, and saved files."
+          "file": "google-play/phone/03-recent-chats.png",
+          "caption": "Find and continue recent conversations with your personal assistant."
+        },
+        {
+          "file": "google-play/phone/04-computers.png",
+          "caption": "Switch among your remote Mac and Windows mini computers from your phone."
         },
         {
           "file": "google-play/phone/07-tasks.png",
@@ -206,12 +204,12 @@
       "group": "android-tablet-7",
       "images": [
         {
-          "file": "google-play/tablet/05-desktop-controls.png",
-          "caption": "Expand the desktop stream, type, and use its real control rail."
+          "file": "google-play/tablet/01-monthly-budget.png",
+          "caption": "Organize monthly spending in your mini computer."
         },
         {
-          "file": "google-play/tablet/06-multiple-chats.png",
-          "caption": "Keep markets, money, and website projects in separate chat windows."
+          "file": "google-play/tablet/05-desktop-controls.png",
+          "caption": "Expand the desktop stream, type, and use its real control rail."
         },
         {
           "file": "google-play/tablet/07-tasks.png",
@@ -231,12 +229,12 @@
       "group": "android-tablet-10",
       "images": [
         {
-          "file": "google-play/tablet/05-desktop-controls.png",
-          "caption": "Expand the desktop stream, type, and use its real control rail."
+          "file": "google-play/tablet/01-monthly-budget.png",
+          "caption": "Organize monthly spending in your mini computer."
         },
         {
-          "file": "google-play/tablet/06-multiple-chats.png",
-          "caption": "Keep markets, money, and website projects in separate chat windows."
+          "file": "google-play/tablet/05-desktop-controls.png",
+          "caption": "Expand the desktop stream, type, and use its real control rail."
         },
         {
           "file": "google-play/tablet/07-tasks.png",

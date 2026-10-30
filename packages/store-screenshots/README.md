@@ -77,3 +77,39 @@ switching, file editing, terminal results, the task board, new-reply notificatio
 and a wide conversation beside the desktop stream. Phone and tablet packs also
 include task and notification scenes using their own responsive layouts. Website previews are edited shared
 UI artwork; they do not establish native acceptance or independent market research.
+
+## API delivery and titled artwork
+
+The Apple Mac gallery selects nine approved titled exports through optional `storeFile`, while `file` and `web` preserve original website PNG/WebP admission. iPhone selects six portrait images, iPad three titled images. Android selects six matching phone stories and four tablet images including the titled budget. Original PNGs remain preserved. `artwork/apple-media-scenes.json` records source, title and crop provenance.
+
+API delivery is the default. Apple images use App Asset Library upload,
+processing, placement and ordering APIs. Keep upload URLs and credentials only
+in memory; persist IDs, hashes and intent/result receipts. Google image updates
+use a single Publisher edit, compare returned ordered hashes, preserve tracks,
+and set `changesInReviewBehavior=ERROR_IF_IN_REVIEW` at commit. Stop for a required
+console-only artwork declaration or review step; reuse completed API work.
+
+`node scripts/google-play-media.cjs --save|--submit --plan <absolute JSON>`
+also takes `--image-root <absolute images directory>` and
+`--receipt <absolute JSON>`. Its closed plan specifies version=1,
+appId=ai.aglit.mobile, locale=en-US, artworkDeclarationsComplete, and groups
+(`type`, ordered `images` with `file` and `sha256`). It uses the original
+operator's scoped Keychain credential, validates PNG bytes, preserves tracks,
+records unknown outcomes, and reads back committed hashes. `--save` holds review
+for a required console declaration; `--submit` requires that declaration to be
+complete. Use `--inspect` with an existing receipt to read an unfinished edit.
+
+For an already prepared Apple version, the repository command
+`scripts/deploy/apple-reviewed-version.cjs` accepts `--inspect` or `--submit`,
+`--plan <absolute JSON path>` and `--journal <absolute receipt directory>`.
+The closed plan contains appId, platform, versionId, version, buildId, build,
+releaseType, and localizations (`id`, `groups`, each with `group`, `imageIds` in
+audited order). Use the original operator's ASC credentials. The command checks
+the exact valid build, app, version, release setting and saved gallery, resumes
+only an app-only matching draft, and reads the actual review state afterward.
+It never cancels a review, attaches another binary, changes release settings,
+or releases an approved app. Unknown write outcomes require reconciliation.
+Binary compilation/upload remains in its registered package Pipeline. A console
+fallback must identify a specific unsupported API operation; it must not repeat
+an upload or replace a review simply because browser automation is available.
+
