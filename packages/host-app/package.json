@@ -35,6 +35,7 @@
     "build:controller": "node scripts/build.cjs",
     "build:mac-app-store": "node scripts/package-commands.cjs mac-app-store-build",
     "deploy:mac-app-store": "node scripts/package-commands.cjs mac-app-store",
+    "review:mac-app-store": "node scripts/package-commands.cjs mac-app-store-review",
     "build:managed": "node scripts/managed-package.cjs build",
     "deploy:managed": "node scripts/managed-package.cjs deploy",
     "deploy:managed-local": "node scripts/managed-package.cjs deploy-local",
