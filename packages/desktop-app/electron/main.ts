@@ -91,8 +91,6 @@ import {
   isSessionOverlayVoiceWebContents,
 } from './session-overlay';
 import { setupScreenOverlayHandlers } from './screen-overlay';
-import { setupInteractiveLearningHandlers } from './interactive-learning-window';
-import { setupProactiveLearningHandlers } from './proactive-learning-window';
 import {
   ORPHAN_PROCESS_PATTERNS,
   isBridgeResourceProcessCommand,
@@ -378,9 +376,7 @@ async function captureMacDirectScreenCaptureHelperDisplayFrameBuffer({
     child.stdin.end(`${payload}\n`);
   });
 }
-let proactiveUserActivityListenerRegistered = false;
 let systemSuspendListenerRegistered = false;
-let proactiveIdlePollInterval: NodeJS.Timeout | null = null;
 
 const resolveEvaluationPublisher = (): { start: () => void; stop: () => void } | null => {
   if (
@@ -413,8 +409,6 @@ const resolveEvaluationPublisher = (): { start: () => void; stop: () => void } |
     throw error;
   }
 };
-let proactiveIdleLastValue: number | null = null;
-let proactiveIdleLastSentAt = 0;
 
 // -----------------------------------------------------------------------------
 // Startup profiling (writes to userData/logs/startup-profile.jsonl)
@@ -4491,7 +4485,6 @@ let sleepBlockerId: number | null = null;
 let appSuspensionBlockerId: number | null = null;
 let statusTray: any = null;
 let trayMenuUpdateTimer: NodeJS.Timeout | null = null;
-let trayDesktopActionRecordingEnabled = false;
 let emergencyKillSwitchInFlight = false;
 let quitForUpdateInProgress = false;
 
@@ -4871,19 +4864,6 @@ const showTrayNotification = (title: string, body: string) => {
   }
 };
 
-const broadcastTrayDesktopRecordingState = () => {
-  if (!mainWindow || mainWindow.isDestroyed()) {
-    return;
-  }
-  try {
-    mainWindow.webContents.send('proactive-learning:tray-recording-changed', {
-      enabled: trayDesktopActionRecordingEnabled,
-    });
-  } catch (error) {
-    console.warn('⚠️ [Tray] Failed to broadcast desktop recording state:', error);
-  }
-};
-
 const getTrayIconImage = (): any => {
   if (!nativeImage) {
     return null;
@@ -5050,31 +5030,6 @@ const openActiveSessionFromTray = async (session: ActiveSessionSnapshot): Promis
   } catch (error) {
     console.error('❌ [Tray] Failed to open active session from tray:', error);
     showTrayNotification('Aglit', 'Could not open the selected session.');
-  }
-};
-
-const setTrayDesktopActionRecordingEnabled = async (enabled: boolean): Promise<void> => {
-  if (trayDesktopActionRecordingEnabled === enabled) {
-    return;
-  }
-  trayDesktopActionRecordingEnabled = enabled;
-  broadcastTrayDesktopRecordingState();
-  await refreshStatusTrayMenu();
-};
-
-const toggleTrayDesktopActionRecording = async (): Promise<void> => {
-  const targetEnabled = !trayDesktopActionRecordingEnabled;
-  try {
-    await setTrayDesktopActionRecordingEnabled(targetEnabled);
-    showTrayNotification(
-      'Aglit',
-      targetEnabled
-        ? 'Recording desktop actions in the background. This can create a custom tool and a 1:1 custom skill.'
-        : 'Stopped recording desktop actions.'
-    );
-  } catch (error) {
-    console.error('❌ [Tray] Failed to toggle desktop action recording from tray:', error);
-    showTrayNotification('Aglit', 'Failed to update desktop action recording state.');
   }
 };
 
@@ -5529,20 +5484,6 @@ const refreshStatusTrayMenu = async () => {
             },
           }))
         : [{ label: 'No visible agents', enabled: false }],
-  });
-
-  template.push({ type: 'separator' });
-  template.push({
-    label: 'Record Desktop Actions',
-    type: 'checkbox',
-    checked: trayDesktopActionRecordingEnabled,
-    click: () => {
-      void toggleTrayDesktopActionRecording();
-    },
-  });
-  template.push({
-    label: 'Creates a custom tool + paired custom skill from captured actions',
-    enabled: false,
   });
 
   template.push({ type: 'separator' });
@@ -8892,10 +8833,6 @@ async function initializeServices() {
         disposeDesktopWebAuthn = null;
         if (customerHostSession) await customerHostSession.dispose();
         workspaceStartStreamHeartbeatService.stop();
-        if (proactiveIdlePollInterval) {
-          clearInterval(proactiveIdlePollInterval);
-          proactiveIdlePollInterval = null;
-        }
         console.log('🛑 [App] Shutting down services...');
         stopActionToolsAutoUpdate();
         taskScheduler.stop();
@@ -9640,7 +9577,7 @@ async function initializeServices() {
           return next();
         }
         // Skip .html file requests - let express.static serve them directly
-        // This ensures interactive-learning.html, session-overlay.html, etc. are served correctly
+        // This ensures session-overlay.html and other windows are served correctly
         if (req.path.endsWith('.html')) {
           return next();
         }
@@ -11166,7 +11103,6 @@ async function createWindow(options?: { mode?: 'local' | 'remote'; remoteUrl?: s
 
   mainWindow.webContents.once('did-finish-load', () => {
     appendStartupProfile('webContents_did_finish_load', { url: mainWindow?.webContents?.getURL() });
-    broadcastTrayDesktopRecordingState();
   });
 
   attachWebContentsConsoleLogging(mainWindow.webContents, 'main-window');
@@ -11337,8 +11273,6 @@ async function createWindow(options?: { mode?: 'local' | 'remote'; remoteUrl?: s
   if (!isCustomerVmOnlyHost()) {
     setupSessionOverlayHandlers(mainWindow);
     setupScreenOverlayHandlers();
-    setupInteractiveLearningHandlers();
-    setupProactiveLearningHandlers();
   }
   if (powerMonitor && !systemSuspendListenerRegistered) {
     systemSuspendListenerRegistered = true;
@@ -11397,35 +11331,6 @@ async function createWindow(options?: { mode?: 'local' | 'remote'; remoteUrl?: s
       }
     });
   }
-  if (powerMonitor && !proactiveUserActivityListenerRegistered) {
-    proactiveUserActivityListenerRegistered = true;
-    powerMonitor.on('user-did-something', (_event: any, details: any) => {
-      if (!mainWindow || mainWindow.isDestroyed()) {
-        return;
-      }
-      mainWindow.webContents.send('proactive-learning:user-activity', details ?? {});
-    });
-    if (typeof powerMonitor.getSystemIdleTime === 'function') {
-      proactiveIdleLastValue = powerMonitor.getSystemIdleTime();
-      proactiveIdlePollInterval = setInterval(() => {
-        if (!mainWindow || mainWindow.isDestroyed()) {
-          return;
-        }
-        const current = powerMonitor.getSystemIdleTime();
-        const now = Date.now();
-        if (
-          proactiveIdleLastValue !== null &&
-          current < proactiveIdleLastValue &&
-          now - proactiveIdleLastSentAt > 400
-        ) {
-          proactiveIdleLastSentAt = now;
-          mainWindow.webContents.send('proactive-learning:user-activity', { inputType: 'unknown' });
-        }
-        proactiveIdleLastValue = current;
-      }, 500);
-    }
-  }
-
   if (mode === 'remote') {
     const targetUrl = options?.remoteUrl;
     if (!targetUrl) {
