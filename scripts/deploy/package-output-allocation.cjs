@@ -1,5 +1,5 @@
 'use strict';
-// Only new normal Mac package outputs use this original allocation contract.
+// New builds own immutable occurrence outputs; existing fixed slots remain readable.
 const fs=require('node:fs'),path=require('node:path'),os=require('node:os'),crypto=require('node:crypto');
 const {spawnSync}=require('node:child_process');
 const files=require('./package-receipt-files.cjs');
@@ -34,12 +34,12 @@ function plan({sourceRoot,packageName,platform,id,outputSuffix,capsule,home=os.h
  const selected=configuration(sourceRoot,home),base=selected.selectedRoot;
  need(base!==sourceRoot&&!sourceRoot.startsWith(base+path.sep)&&!base.startsWith(sourceRoot+path.sep),'Package payloads must remain outside source');
  files.canonical(base);fs.mkdirSync(base,{recursive:true,mode:0o700});files.directory(base,true);
- const parent=path.join(base,'native-packages'),payload=path.join(parent,packageName+'-'+platform+'-'+process.arch);
+ const parent=path.join(base,'native-packages'),payload=path.join(parent,'github-build-'+outputSuffix);
  files.canonical(parent);files.canonical(payload);
- const workspace=path.join(base,'workspaces',packageName+'-'+platform+'-'+process.arch);
+ const workspace=path.join(capsule,'build-logs');
  const binding=device(base);need(device(capsule).volumeUuid===binding.volumeUuid,'Original package capsule and payload must share the same native volume');
  const outputs={workspace,outputDirectory:path.join(payload,'artifacts'),customerOutput:packageName==='host-app'?path.join(payload,'customer'):null,controllerOutput:packageName==='host-app'?path.join(payload,'controller'):null};
- return {kind:'aglit-normal-package-output-allocation-v1',version:2,id,sourceRoot,packageName,platform,outputSuffix,capsule,home,configuration:selected,artifactRoot:base,artifactRootIdentity:directoryIdentity(base),device:binding,parent,payloadRoot:payload,outputs};
+ return {kind:'aglit-normal-package-output-allocation-v1',version:1,id,sourceRoot,packageName,platform,outputSuffix,capsule,home,configuration:selected,artifactRoot:base,artifactRootIdentity:directoryIdentity(base),device:binding,parent,payloadRoot:payload,outputs};
 }
 function original(capsule,expectedSha256){
  files.directory(capsule,true);const raw=files.read(path.join(capsule,'allocation.json'));need(raw&&raw.sha256===expectedSha256,'Original immutable package allocation changed');
@@ -57,7 +57,7 @@ function unchanged(a){
 }
 function allocate(a){
  unchanged(a);
- // A normal build replaces its own fixed slot. No pool scan or cleanup job.
+ // Retained fixed-slot reservations keep their existing reader guards.
  // Keep active native readers and original package input admission intact.
  const paths=[a.payloadRoot,a.outputs.workspace].filter(p=>fs.existsSync(p));
  let previousLock;

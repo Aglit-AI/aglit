@@ -54,6 +54,17 @@ class MacStore:
         size, data, item = c.c_uint32(), c.c_void_p(), c.c_void_p()
         status = self.s.SecKeychainFindGenericPassword(None, len(service), service, len(account), account, c.byref(size), c.byref(data), c.byref(item))
         if status == -25300:
+            # A concurrent signer may temporarily omit the original login
+            # keychain from discovery. Query that existing store explicitly;
+            # never alter the signing searchlist or credential access controls.
+            keychain = c.c_void_p()
+            if self.s.SecKeychainOpen(str(Path.home() / 'Library/Keychains/login.keychain-db').encode(), c.byref(keychain)):
+                raise RuntimeError('KEYCHAIN_UNAVAILABLE')
+            try:
+                status = self.s.SecKeychainFindGenericPassword(keychain, len(service), service, len(account), account, c.byref(size), c.byref(data), c.byref(item))
+            finally:
+                self.cf.CFRelease(keychain)
+        if status == -25300:
             raise Missing()
         if status == -25293 and self.login_locked():
             raise LoginKeychainLocked()

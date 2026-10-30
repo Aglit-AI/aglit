@@ -15,7 +15,7 @@ import {
   executeTool,
   resolveLocalSdkConfigPath,
 } from '@aglit-ai/sdk';
-import type { AgentToolContext, ExtendedJSONSchema, P1Agent_GetOutput } from '@aglit-ai/types';
+import type { AgentToolContext, P1Agent_GetOutput } from '@aglit-ai/types';
 import { getToolSchema } from '@aglit-ai/types';
 import { exactActionSchema } from './mcp-exact-action-schema';
 import { executeWithMcpTransportDeadline, resolveMcpTransportDeadline } from './mcp-tool-transport';
@@ -515,34 +515,6 @@ const resolveOriginalToolName = (aliasOrOriginal: string): string => {
   return originalToolByAlias.get(aliasOrOriginal) || aliasOrOriginal;
 };
 
-const removeApprovalRequestFromSchema = (
-  schema: ExtendedJSONSchema | undefined
-): ExtendedJSONSchema => {
-  if (!schema || typeof schema !== 'object') {
-    return (schema ?? { type: 'object' }) as ExtendedJSONSchema;
-  }
-  const candidate = schema as ExtendedJSONSchema;
-  const properties =
-    candidate.properties && typeof candidate.properties === 'object'
-      ? { ...candidate.properties }
-      : null;
-  if (properties && 'x_aglit_ai_approval_request' in properties) {
-    delete properties.x_aglit_ai_approval_request;
-  }
-  const required = Array.isArray(candidate.required)
-    ? candidate.required.filter(
-        field => typeof field === 'string' && field !== 'x_aglit_ai_approval_request'
-      )
-    : undefined;
-  const nextSchema: ExtendedJSONSchema = {
-    ...candidate,
-    ...(properties ? { properties } : {}),
-  };
-  if (required !== undefined) {
-    nextSchema.required = required;
-  }
-  return nextSchema;
-};
 
 type ToolExecutionResponse = {
   result?: Record<string, unknown>;
@@ -1625,8 +1597,6 @@ function setupMCPHandlers(server: Server) {
   });
 }
 
-const delay = (ms: number): Promise<void> =>
-  new Promise(resolvePromise => setTimeout(resolvePromise, ms));
 
 // Start the server
 async function main() {

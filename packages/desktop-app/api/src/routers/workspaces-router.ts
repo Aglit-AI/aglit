@@ -1,5 +1,5 @@
 import { execFile, type ExecFileOptionsWithStringEncoding } from 'child_process';
-import { createHash, randomUUID } from 'crypto';
+import { createHash } from 'crypto';
 import { appendFileSync, mkdirSync, promises as fs, type Dirent } from 'fs';
 import * as path from 'path';
 import { pathToFileURL } from 'url';
@@ -1100,9 +1100,6 @@ function toTrimmedString(value: unknown): string | undefined {
   return trimmed.length > 0 ? trimmed : undefined;
 }
 
-function createGeneratedReferenceId(): string {
-  return `ws_${randomUUID().replace(/-/g, '')}`;
-}
 
 function createDeterministicReferenceIdFromSeed(seed: string): string {
   return `ws_${createHash('sha256').update(seed).digest('hex').slice(0, 32)}`;
@@ -3651,21 +3648,6 @@ function isInternalServerReferencePayload(reference: ScopedReferencePayload): bo
   return isInternalAglitPackageSource(reference.source, reference.slug, companyId);
 }
 
-function isInternalServerReferenceRecord(record: PackageReferenceRecord): boolean {
-  if (record.origin !== 'server') {
-    return false;
-  }
-  const companyId = firstNonEmptyString(
-    record.companyId,
-    record.scopeType === 'company' ? record.scopeId : undefined
-  );
-  const sourceReference = firstNonEmptyString(
-    record.sourceReference,
-    record.sourcePath,
-    record.packageName ? `package:${record.packageName}` : undefined
-  );
-  return isInternalAglitPackageSource(sourceReference, record.slug, companyId);
-}
 
 function isInternalReferenceRecord(record: PackageReferenceRecord): boolean {
   const sourceReference = firstNonEmptyString(

@@ -36,12 +36,13 @@
     "release:push": "git push origin master && git push origin --tags",
     "deploy": "node scripts/deploy.mjs",
     "deploy:verify-production": "node scripts/verify-production.mjs",
-    "security-scan": "node ../../scripts/deploy/security-scan-web.js",
+    "security-scan": "node scripts/security-scan.mjs",
     "deploy:production": "pnpm run deploy",
     "build:raw": "tsc && pnpm exec cross-env NODE_ENV=production vite build",
     "build:app:raw": "tsc && pnpm exec cross-env NODE_ENV=production vite build --config vite.config.app.ts"
   },
   "dependencies": {
+    "@aglit-ai/host-setup-shared": "workspace:*",
     "@aglit-ai/public-api-client": "workspace:*",
     "@aglit-ai/shared-ui": "workspace:*",
     "@aglit-ai/types": "workspace:*",

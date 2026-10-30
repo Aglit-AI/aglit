@@ -26,10 +26,6 @@ import {
   getProviderInvocationEntry,
   notifyActiveSessionsChanged,
 } from '../chat/chat-orchestrator-service';
-import {
-  getSessionTimelineLastModified,
-  readSessionUserTurnTimestamps,
-} from '../chat/session-timeline-log';
 import { readSessionAgentIdFromPath } from '../chat/session-path-resolver';
 import { isBrowserAppIcon } from '../core/browser/browser-app-icons';
 import type { WindowRecordingService } from '../core/window/window-recording-service';
@@ -37,7 +33,6 @@ import { DesktopService } from '../core/desktop-automation-service';
 import { WindowManagementService } from '../core/window';
 import { FileStorageManager } from '../core/file-storage-manager';
 import type { TerminalService } from '../core/terminal/terminal-automation-service';
-import type { RemoteAccessService } from '../remote/remote-access-service';
 import { LiveStreamEventStore } from './live-stream-event-store';
 import { StreamStateRepository } from './stream-state-repository';
 
@@ -136,45 +131,6 @@ const verboseLog: (...args: Parameters<typeof console.log>) => void = VERBOSE_PR
   ? (...args) => console.log(...args)
   : () => {};
 
-/**
- * Derives a desktop label like "Desktop #1" from metadata if display info is available.
- * Falls back to 'Desktop' if no display info can be extracted.
- */
-const deriveDesktopLabelFromMetadata = (metadata: Record<string, unknown> | null): string => {
-  if (!metadata) {
-    return 'Desktop';
-  }
-
-  // Check for explicit label first
-  const explicitLabel = metadata['desktopStreamLabel'];
-  if (typeof explicitLabel === 'string' && explicitLabel.trim()) {
-    return explicitLabel.trim();
-  }
-
-  // Try to extract display ID from various sources
-  const displayId =
-    metadata['displayId'] ??
-    metadata['display'] ??
-    metadata['screenId'] ??
-    (Array.isArray(metadata['desktopStreamDisplayIds']) &&
-    (metadata['desktopStreamDisplayIds'] as unknown[]).length > 0
-      ? (metadata['desktopStreamDisplayIds'] as unknown[])[0]
-      : undefined);
-
-  if (displayId !== undefined && displayId !== null) {
-    const numericId =
-      typeof displayId === 'number'
-        ? displayId
-        : typeof displayId === 'string'
-          ? parseInt(displayId, 10)
-          : null;
-    if (numericId !== null && !isNaN(numericId) && numericId > 0) {
-      return `Desktop #${numericId}`;
-    }
-  }
-
-  return 'Desktop';
-};
 
 export interface FinalizeSessionBeforeCancelOptions {
   sessionId: string;
@@ -278,10 +234,6 @@ export class LiveStreamControllerService implements LiveStreamController {
   private static readonly WINDOW_IDENTITY_CACHE_TTL_MS = 5_000;
 
   private readonly controllers = new Map<ManagedStreamType, StreamController>();
-  private readonly turnCache = new Map<
-    string,
-    { mtime: number; turns: Array<{ timestamp: number }> }
-  >();
   private readonly finalizedSessions = new Set<string>();
   private readonly backgroundFinalizationJobs = new Map<string, Promise<void>>();
 
@@ -2457,19 +2409,6 @@ export class LiveStreamControllerService implements LiveStreamController {
     notifyActiveSessionsChanged();
   }
 
-  private tryResolveRemoteAccessService(): RemoteAccessService | null {
-    try {
-      if (container.isRegistered('RemoteAccessService')) {
-        return container.resolve<RemoteAccessService>('RemoteAccessService');
-      }
-    } catch (error) {
-      console.debug(
-        'ℹ️  [LiveStreamControllerService] RemoteAccessService resolution failed:',
-        error instanceof Error ? error.message : error
-      );
-    }
-    return null;
-  }
 
   private async finalizeBrowserFrames(
     agentId: string,
@@ -2832,69 +2771,7 @@ export class LiveStreamControllerService implements LiveStreamController {
     return `/session-assets/sessions/${encodedSession}/${encodedSegments.join('/')}`;
   }
 
-  private resolveTurnIndex(agentId: string, sessionId: string, timestampMs: number): number | null {
-    try {
-      const sessionPath = this.storageManager.getFullFilePath(['sessions', sessionId], {
-        ensureDirectory: false,
-      });
 
-      if (!fs.existsSync(sessionPath)) {
-        return null;
-      }
-
-      const timelineMtime = getSessionTimelineLastModified(sessionPath);
-      const cacheKey = `${agentId}:${sessionId}`;
-      let cache = this.turnCache.get(cacheKey);
-
-      if (!cache || cache.mtime !== timelineMtime) {
-        const turns = readSessionUserTurnTimestamps(sessionPath).map(timestamp => ({ timestamp }));
-        cache = { mtime: timelineMtime, turns };
-        this.turnCache.set(cacheKey, cache);
-      }
-
-      if (!cache || cache.turns.length === 0) {
-        return null;
-      }
-
-      let candidateIndex = -1;
-      for (let index = 0; index < cache.turns.length; index++) {
-        const turn = cache.turns[index];
-        if (turn.timestamp <= timestampMs) {
-          candidateIndex = index;
-        } else {
-          break;
-        }
-      }
-
-      if (candidateIndex < 0) {
-        return 0;
-      }
-      return candidateIndex;
-    } catch (error) {
-      console.warn('⚠️ [LiveStreamControllerService] Failed to resolve turn index:', error);
-      return null;
-    }
-  }
-
-  private static normalizeReplayStreamType(streamType: ReplayStreamType): ReplayStreamType {
-    // Exhaustive check - all LiveStreamType values must be handled
-    switch (streamType) {
-      case 'browser':
-      case 'app':
-      case 'desktop':
-      case 'terminal':
-      case 'file':
-      case 'image':
-      case 'video':
-        return streamType;
-      default: {
-        // TypeScript will error if we miss any LiveStreamType value
-        const _exhaustiveCheck: never = streamType;
-        console.error(`[LiveStreamControllerService] Invalid streamType: ${_exhaustiveCheck}`);
-        return 'file'; // Safe fallback
-      }
-    }
-  }
 
   private resolveAgentIdForSession(
     sessionId: string,

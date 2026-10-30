@@ -118,7 +118,7 @@ def main():
     pm=Path(r['pm']);need(pm.is_absolute() and pm.resolve()==pm and pm.name=='pnpm','Original native pnpm image required')
     pm_fd=os.open(pm,os.O_RDONLY|os.O_NOFOLLOW);pm_stat=os.fstat(pm_fd)
     need(stat.S_ISREG(pm_stat.st_mode) and pm_stat.st_uid in (0,os.getuid()) and not pm_stat.st_mode&0o022
-         and pm_stat.st_nlink==1 and 0<pm_stat.st_size<=256*1024**2,'Owned bounded native pnpm image required')
+         and not pm_stat.st_mode&0o6000 and pm_stat.st_nlink==1 and 0<pm_stat.st_size<=256*1024**2,'Owned bounded native pnpm image required')
     pm_native=(core.stamp(pm_stat),core.birth(pm_fd),core.metadata(pm_fd));pm_digest=hashlib.sha256()
     for block in iter(lambda:os.read(pm_fd,1024**2),b''):pm_digest.update(block)
     pm_hash=pm_digest.hexdigest()
@@ -153,14 +153,18 @@ def main():
     else:raise RuntimeError('Original heavy ancestry unavailable')
     need(Path(r['node']).resolve()==Path(r['node']) and r['node']==str(Path(ancestors[0][1][0]).resolve()),'Original waiting Node image required')
     node_hash=sha(raw(r['node'],256*1024**2))
-    heavy_path=Path(ancestors[-1][1][1])
-    need(ancestors[-1][0]['uid']==os.getuid() and heavy_path.name=='with-heavy-deploy-lease.js'
-         and sha(raw(heavy_path))==inputs[ROOT/'scripts/deploy/with-heavy-deploy-lease.js'],'Original native heavy wrapper required')
     DIAGNOSTIC_PHASE='heavy-lease'
     lease_root=Path(os.environ['AGLIT_HEAVY_DEPLOY_LOCK_ROOT']);lease_path=lease_root/'build.lease/owner.json'
     ns={};exec(compile(raw(ROOT/'scripts/deploy/package-dependency-heavy-lease.py'),str(ROOT/'scripts/deploy/package-dependency-heavy-lease.py'),'exec'),ns)
     lease_reader=ns['OwnedHeavyLease'](vars(core),ROOT,lease_path,need);_,lease=lease_reader.read();stable_lease={k:v for k,v in lease.items() if k!='heartbeatAt'}
     need(lease['pid']==owner_pid and lease['family']=='build' and lease['hostname']==socket.gethostname(),'Original heavy lease differs')
+    # Native argv retains a relative script argument even when Node normalizes
+    # process.argv. Resolve it from its original owner's retained working directory.
+    heavy_cwd=Path(lease['cwd'])
+    need(heavy_cwd.is_absolute() and heavy_cwd.resolve()==heavy_cwd and heavy_cwd.is_relative_to(ROOT),'Original native heavy wrapper required')
+    heavy_path=(heavy_cwd/ancestors[-1][1][1]).resolve()
+    need(ancestors[-1][0]['uid']==os.getuid() and heavy_path==ROOT/'scripts/deploy/with-heavy-deploy-lease.js'
+         and sha(raw(heavy_path))==inputs[heavy_path],'Original native heavy wrapper required')
     def owner_check():
         need(core.occurrence(parent['pid'])==parent and os.getppid()==parent['pid'],'Original pnpm producer closed')
         for old,argv in ancestors:
@@ -186,9 +190,19 @@ def main():
         if program==r['pm']:args=['--store-dir',str(store_parent),'--state-dir',str(cache/'metadata'),*args]
         write(attempt/(str(n)+'.intent.json'),{'kind':'aglit-native-pnpm-command-v1','program':program,'args':args,'parent':parent,'guardian':core.occurrence(os.getpid())})
         def start(pid):
-            child['occurrence']=core.occurrence(pid);write(attempt/(str(n)+'.child.json'),{'child':child['occurrence'],'guardian':core.occurrence(os.getpid())})
+            child['pid']=pid
+            try:child['occurrence']=core.occurrence(pid)
+            except ValueError as error:
+                if str(error)!='Original native process occurrence unavailable':raise
+                # A fast exited child can lose BSD info before this callback.
+                # capture retains the original unreaped Popen child until its
+                # group is empty and wait() joins it; never invent its birth.
+            record={'child':child['occurrence']} if 'occurrence' in child else {'childPid':pid,'nativeOccurrenceUnavailable':True}
+            write(attempt/(str(n)+'.child.json'),{**record,'guardian':core.occurrence(os.getpid())})
         def close(pid,status):
-            need(child.get('occurrence',{}).get('pid')==pid,'Original native child differs');write(attempt/(str(n)+'.closed.json'),{'child':child['occurrence'],'exitCode':status,'ownedNativeGroupClosed':True,'nativeDescendantClosureVerified':False});joined['yes']=True
+            need(child.get('pid')==pid,'Original native child differs')
+            record={'child':child['occurrence']} if 'occurrence' in child else {'childPid':pid,'nativeOccurrenceUnavailable':True,'originalChildJoined':True}
+            write(attempt/(str(n)+'.closed.json'),{**record,'exitCode':status,'ownedNativeGroupClosed':True,'nativeDescendantClosureVerified':False});joined['yes']=True
         all_closed=False;mutating=True
         try:
             result=core.capture([program,*args],900,maximum,env=dict(os.environ),on_started=start,on_closed=close)

@@ -32,7 +32,6 @@ export interface CustomerRestoreRecord {
 const namespace = 'customer-local-native-restores-v2';
 const uuid = new RegExp(customerRestoreRecordSchema.properties.restoreId.pattern);
 const object = (value: unknown): value is Record<string, unknown> => Boolean(value && typeof value === 'object' && !Array.isArray(value));
-const text = (value: unknown): value is string => typeof value === 'string' && value.trim().length > 0 && !value.includes('\0');
 
 export function parseCustomerRestoreRecord(value: unknown): CustomerRestoreRecord {
   const props = customerRestoreRecordSchema.properties;

@@ -14,8 +14,12 @@ const enrolledRuntime = (): boolean =>
  * This module lives outside the HMR source cache so reloads retain the same profile.
  */
 export function configureSourceDevelopmentSdkOperator(profile: string, configPath: string): void {
+  const entry = path.resolve(process.argv[1] ?? '');
+  const sourceServer = entry === path.join(__dirname, 'dev-server.ts');
+  const sourceElectron = (process as any).type === 'browser' &&
+    entry === path.join(__dirname, 'main.js') && !require('electron').app.isPackaged;
   if (process.env.NODE_ENV !== 'development' || enrolledRuntime() ||
-      path.resolve(process.argv[1] ?? '') !== path.join(__dirname, 'dev-server.ts')) return;
+      (!sourceServer && !sourceElectron)) return;
   const resolved = path.resolve(profile);
   if (!path.basename(resolved).includes('(Dev)') ||
       path.resolve(configPath) !== path.join(resolved, 'ipc', 'sdk-ipc.json')) return;

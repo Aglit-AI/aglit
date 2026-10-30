@@ -377,21 +377,6 @@ function buildSessionNotificationDeepLink(
   return `${MOBILE_APP_SCHEME}://session/${agentId}/${sessionId}${query ? `?${query}` : ''}`;
 }
 
-/**
- * Check if a push token looks like a valid APNs device token.
- * Real APNs tokens are 64-character hex strings.
- * Simulator tokens typically start with "simulator-" or "test-".
- */
-function isValidApnsToken(token: string): boolean {
-  // Simulator/test tokens - never valid for APNs
-  if (token.startsWith('simulator-') || token.startsWith('test-')) {
-    return false;
-  }
-  // Real APNs tokens are 64 hex characters (sometimes with spaces/brackets that get cleaned)
-  const cleanToken = token.replace(/[<>\s]/g, '');
-  // Must be 64 hex characters
-  return /^[a-fA-F0-9]{64}$/.test(cleanToken);
-}
 
 const encryptNotificationPayload = (
   devicePublicKeyBase64: string,

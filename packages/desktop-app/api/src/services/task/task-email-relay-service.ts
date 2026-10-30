@@ -796,16 +796,6 @@ function buildMobileWorkspaceLinkUrl(workspaceUrl: string | null | undefined): s
   );
 }
 
-function replaceLocalMarkdownImages(markdown: string): string {
-  return markdown.replace(/!\[([^\]]*)\]\(([^)]+)\)/g, (_match, alt: string, rawSrc: string) => {
-    const src = rawSrc.trim();
-    if (/^(https?:\/\/|cid:)/i.test(src)) {
-      return `![${alt}](${src})`;
-    }
-    const label = alt?.trim() ? alt.trim() : 'Image';
-    return `[${label}](${src})`;
-  });
-}
 
 function truncateEmailPreviewText(value: string, maxLength = 280): string {
   const normalized = value.replace(/\s+/g, ' ').trim();
@@ -919,9 +909,6 @@ function markdownToEmailHtml(
   });
 }
 
-function toBase64UrlBuffer(value: Buffer): string {
-  return value.toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
-}
 
 function fromBase64Url(value: string): Buffer {
   const normalized = value.replace(/-/g, '+').replace(/_/g, '/');
@@ -3836,16 +3823,6 @@ export class TaskEmailRelayService {
     }
   }
 
-  private createAuditRefreshToken(payload: AuditRefreshTokenPayload): string | null {
-    const secret = this.getAuditSigningSecret();
-    if (!secret) {
-      return null;
-    }
-
-    const encodedPayload = toBase64UrlBuffer(Buffer.from(JSON.stringify(payload), 'utf8'));
-    const signature = crypto.createHmac('sha256', secret).update(encodedPayload).digest();
-    return `${encodedPayload}.${toBase64UrlBuffer(signature)}`;
-  }
 
   private getAuditSigningSecret(): Buffer | null {
     const secretPath = this.resolveAuditSecretPath();

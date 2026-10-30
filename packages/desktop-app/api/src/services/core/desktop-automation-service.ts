@@ -2237,30 +2237,6 @@ export class DesktopService {
     return false;
   }
 
-  private buildMetadataFromTarget(
-    target?: DesktopStreamCaptureTarget | null
-  ): Record<string, unknown> | undefined {
-    if (!target) {
-      return undefined;
-    }
-    if (target.type === 'display') {
-      return { displayId: target.displayId };
-    }
-    const metadata: Record<string, unknown> = {
-      appId: target.appId,
-      windowId: target.windowId,
-    };
-    if (target.tabId) {
-      metadata.tabId = target.tabId;
-    }
-    if (target.tabName) {
-      metadata.tabName = target.tabName;
-    }
-    if (target.appName) {
-      metadata.appName = target.appName;
-    }
-    return metadata;
-  }
 
   private getCaptureCacheKey(target?: DesktopStreamCaptureTarget | null): string | null {
     if (!target) {
@@ -2547,31 +2523,6 @@ export class DesktopService {
     });
   }
 
-  private async getAppTargetFocusState(
-    target: Extract<DesktopStreamCaptureTarget, { type: 'app' }>
-  ): Promise<'focused' | 'not_focused' | 'unknown'> {
-    const numericWindowId = this.resolveWindowNumericId(target.windowId);
-    if (numericWindowId === null) {
-      return 'unknown';
-    }
-
-    try {
-      const windowInfo = await this.getWindowById(numericWindowId, target.appId);
-      if (!windowInfo) {
-        return 'unknown';
-      }
-      if (windowInfo.isFrontmost === true) {
-        return 'focused';
-      }
-      if (windowInfo.isFrontmost === false) {
-        return 'not_focused';
-      }
-      return 'unknown';
-    } catch (error) {
-      console.warn('⚠️  [DesktopService] Failed to determine app stream focus state:', error);
-      return 'unknown';
-    }
-  }
 
   private async runDesktopStreamCaptureLoop(
     params: {
@@ -3239,58 +3190,8 @@ export class DesktopService {
     }
   }
 
-  private getPersistedLiveStreamFramesDir(
-    agentId: string,
-    sessionId: string,
-    streamId: string,
-    streamType: VisualDesktopStreamType
-  ): string | null {
-    const streamIdStr = String(streamId ?? '');
-    const sanitizedStreamId = this.sanitizeFilenameSegment(streamIdStr, 'stream');
-    const resourceId = streamIdStr.split(':').pop();
-    if (!resourceId) {
-      return null;
-    }
 
-    const baseSegments =
-      streamType === 'desktop'
-        ? ['sessions', sessionId, 'desktop', resourceId]
-        : ['sessions', sessionId, 'app', resourceId];
 
-    return this.storageManager.getFullFilePath(
-      [...baseSegments, 'live-stream', streamType, sanitizedStreamId],
-      { ensureParent: false }
-    );
-  }
-
-  private async clearPersistedLiveStreamFrames(
-    agentId: string,
-    sessionId: string,
-    streamId: string,
-    streamType: VisualDesktopStreamType
-  ): Promise<void> {
-    const framesDir = this.getPersistedLiveStreamFramesDir(
-      agentId,
-      sessionId,
-      streamId,
-      streamType
-    );
-    if (!framesDir) {
-      return;
-    }
-
-    try {
-      await fs.promises.rm(framesDir, { recursive: true, force: true });
-    } catch (error) {
-      console.warn('⚠️ [DesktopService] Failed to clear persisted live-stream frames:', error);
-    }
-  }
-
-  private buildImageDataUri(format: 'webp' | 'jpeg' | 'png', buffer: Buffer): string {
-    const mimeType =
-      format === 'jpeg' ? 'image/jpeg' : format === 'png' ? 'image/png' : 'image/webp';
-    return `data:${mimeType};base64,${buffer.toString('base64')}`;
-  }
 
   private async buildWindowCaptureInfo(
     target: Extract<DesktopStreamCaptureTarget, { type: 'app' }>

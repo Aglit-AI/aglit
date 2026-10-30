@@ -23,3 +23,17 @@ After inspecting the exact original attempt, the corresponding
 authenticated central owner. The draft and its assets remain in GitHub. Settlement
 does not publish, delete, retry, or resume a release. Continue releases through
 Pipeline; use CLI recovery only within the operator's authorized fallback scope.
+
+## Complete payloads on a public version
+
+After native inspection and normal publication admission, the canonical writer
+can finish a public version whose platform payloads are already fully uploaded.
+It compares every reused name, size and SHA-256 with the held native inventory,
+requires the complete native payload set, and uploads only missing metadata in
+canonical order with the selecting platform receipt last. An existing updater
+must also match exactly. A complete other-platform set can coexist unchanged.
+
+Unfinished uploads, partial native sets, unknown names, changed bytes or service
+actors, and concurrent inventory changes stop publication. This path never
+deletes or replaces an asset. Source admission, the central owner, privacy checks,
+cohort QA gates and monotonic platform-pointer validation remain required.

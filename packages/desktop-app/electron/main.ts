@@ -4,6 +4,7 @@ import { registerNativeChatReads } from './native-chat-read';
 import { initializeComputerUse, isComputerUse, isComputerUseHeaded } from './computer-use';
 import { setComputerUseWindowMode } from './computer-use-window';
 import { executeComputerUseControl } from '../api/src/services/sdk/computer-use-control';
+import { configureSourceDevelopmentSdkOperator, isSourceDevelopmentSdkRuntime } from '../api/source-development-sdk-operator';
 import { runtimeApiAuthorization } from '../api/src/middleware/local-sdk-http-authorization';
 import { admitLocalSdkVoiceUpgrade } from '../api/src/middleware/local-sdk-voice-authorization';
 import { createCustomerGuestConsoleRouter } from '../api/src/routers/customer-guest-console-router';
@@ -7905,6 +7906,10 @@ const resetMacPermissionsOnDevStart = async (): Promise<void> => {
 };
 
 async function initializeServices() {
+  const sourceSdkConfigPath = process.env.AGLIT_API_SDK_IPC_CONFIG_PATH ||
+    path.join(PathManager.getUserDataPath(), 'ipc', 'sdk-ipc.json');
+  configureSourceDevelopmentSdkOperator(PathManager.getUserDataPath(), sourceSdkConfigPath);
+  if (isSourceDevelopmentSdkRuntime()) process.env.AGLIT_API_SDK_IPC_CONFIG_PATH = sourceSdkConfigPath;
   // Initialize services
   const serviceTimings: Record<string, number> = {};
   const startTime = Date.now();
@@ -8599,6 +8604,9 @@ async function initializeServices() {
           parseOwner: protocol.parseCustomerHostPipelineOwner,
           parseObservation: protocol.parseCustomerHostPipelineObservation,
         });
+      }
+      if (!customerRuntime && !isCustomerVmOnlyHost()) {
+        (await import('../api/src/services/core/device-pipeline-runtime')).startDevicePipelineRuntime();
       }
       const customerHostPipelineRouter = process.platform === 'win32'
         ? (await import('../api/src/routers/customer-host-pipeline-router')).createCustomerHostPipelineRouter({
@@ -12159,7 +12167,9 @@ if (shouldRunRuntimeSupervisor) {
           if (!isComputerUse() || !mainWindow || mainWindow.isDestroyed()) await createWindow({ mode: 'local' });
           logStartupMilestone('createWindow_end', { durationMs: Date.now() - start });
         }
-        if (process.platform === 'darwin' && !isComputerUse() && !isCustomerHostPackage() && !isCustomerVmOnlyHost()) {
+        if (process.platform === 'darwin' && !isComputerUse() && !isCustomerHostPackage({
+          packaged: app.isPackaged, platform: process.platform, resourcesPath: process.resourcesPath,
+        }) && !isCustomerVmOnlyHost()) {
           const audioLifetime = new AbortController();
           const audioWindow = mainWindow;
           let audioOwner: ReturnType<typeof readCustomerGuestLocalOwner> | undefined;
@@ -13161,7 +13171,9 @@ if (shouldStartElectronApp) {
       if (app.isPackaged && process.env.NODE_ENV !== 'development' &&
           !parseBoolEnv(process.env.AGLIT_MANAGED_DEVICE, false) &&
           !process.env.AGLIT_MANAGED_DEVICE_ID?.trim() && !process.env.AGLIT_REMOTE_ACCESS_DEVICE_ID?.trim() &&
-          process.env.AGLIT_LOCAL_GUEST !== '1' && !isCustomerVmOnlyHost() && !isCustomerHostPackage()) {
+          process.env.AGLIT_LOCAL_GUEST !== '1' && !isCustomerVmOnlyHost() && !isCustomerHostPackage({
+            packaged: app.isPackaged, platform: process.platform, resourcesPath: process.resourcesPath,
+          })) {
         void requestOrdinarySupervisorQuit();
         return;
       }

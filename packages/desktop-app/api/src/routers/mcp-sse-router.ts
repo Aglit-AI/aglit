@@ -27,7 +27,7 @@ import { ToolsProviderService } from '../services/tool/tools-provider-service';
 import { AgentManagementService } from '../services/agent/agent-management-service';
 import { SystemSettingsService } from '../services/system-settings-service';
 import { executeTool } from '@aglit-ai/sdk';
-import { ALWAYS_ENABLED_TOOL_IDS, AgentToolContext, ExtendedJSONSchema } from '@aglit-ai/types';
+import { ALWAYS_ENABLED_TOOL_IDS, AgentToolContext } from '@aglit-ai/types';
 import { addFrameworkParamsToSchema } from '../utils/tool-reason-schema';
 import {
   applyAlwaysAllowedActionsForTool,
@@ -86,34 +86,6 @@ function resolveOriginalToolName(aliasOrOriginal: string): string {
   return toolAliasToOriginal.get(aliasOrOriginal) || aliasOrOriginal;
 }
 
-function removeApprovalRequestFromSchema(
-  schema: ExtendedJSONSchema | undefined
-): ExtendedJSONSchema {
-  if (!schema || typeof schema !== 'object') {
-    return (schema ?? { type: 'object' }) as ExtendedJSONSchema;
-  }
-  const candidate = schema as ExtendedJSONSchema;
-  const properties =
-    candidate.properties && typeof candidate.properties === 'object'
-      ? { ...candidate.properties }
-      : null;
-  if (properties && 'x_aglit_ai_approval_request' in properties) {
-    delete properties.x_aglit_ai_approval_request;
-  }
-  const required = Array.isArray(candidate.required)
-    ? candidate.required.filter(
-        field => typeof field === 'string' && field !== 'x_aglit_ai_approval_request'
-      )
-    : undefined;
-  const nextSchema: ExtendedJSONSchema = {
-    ...candidate,
-    ...(properties ? { properties } : {}),
-  };
-  if (required !== undefined) {
-    nextSchema.required = required;
-  }
-  return nextSchema;
-}
 
 type ToolExecutionResponse = {
   result?: Record<string, unknown>;
