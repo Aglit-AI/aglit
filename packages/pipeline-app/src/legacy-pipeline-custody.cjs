@@ -22,10 +22,11 @@ function configuration(configPath){
  const value=JSON.parse(privateFile(configPath));
  if(value.branch!=='master'||value.report?.key!=='package-cd:agle'||!path.isAbsolute(value.stateDirectory)||path.resolve(value.stateDirectory)!==value.stateDirectory||!Array.isArray(value.targets)||!value.targets.length||value.targets.length>32||value.targets.some(target=>!packages.has(target.package?.replace(/^packages\//,''))||!/^packages\/[a-z0-9-]+$/.test(target.package)||!path.isAbsolute(target.directory)||!/^[-a-z0-9]{1,64}$/.test(target.id)))throw Error('Original Agle pipeline configuration unavailable');return value;
 }
-// A finite/manual native command may not own the old dispatch lease. Read the
-// original guest AND original host, with bounded process/cwd inventories. An
-// uninspectable candidate never establishes idle custody. No command text is
-// returned to product clients or included in the certificate.
+// Fence original queue admission, not machine-wide build activity. The SQL
+// leases and snapshot below retain original active jobs, queues and journals.
+// Finite builds keep their own target/source and native resource custody; they
+// do not own every other package merely because they run on the same machine.
+// No command text is returned to clients or included in the certificate.
 function processInventory(host,supervisedOwners=[]){
  if(host){const native=require('./original-mac-host-custody.cjs').readOriginalMacHostCustody();if(native)return native;}
  const run=(command,args)=>execFileSync(host?'ssh':command,host?['-o','BatchMode=yes','-o','ConnectTimeout=10',physicalHost,command,...args]:args,{stdio:['ignore','pipe','pipe'],timeout:15000,maxBuffer:4*1024*1024,encoding:'utf8'});
@@ -34,8 +35,6 @@ function processInventory(host,supervisedOwners=[]){
  if(lines.length>8192||!lines.length)throw Error('Bounded original native process inventory unavailable');
  const rows=lines.map(line=>{const item=/^\s*(\d+)\s+(\d+)\s+(.+)$/.exec(line);if(!item||!item[3].trim()||![item[1],item[2]].every(value=>Number.isSafeInteger(Number(value))))throw Error('Complete original native process inventory required');return {pid:Number(item[1]),ppid:Number(item[2]),command:item[3]};});
  if(new Set(rows.map(row=>row.pid)).size!==rows.length)throw Error('Unique original native process inventory required');
- let cwdOutput;try{cwdOutput=run('/usr/sbin/lsof',['-n','-P','-d','cwd','-Fpn']);}catch{throw Error('Original native working-directory inventory unavailable');}
- const cwd=new Map();let pid;for(const line of cwdOutput.split('\n')){if(/^p\d+$/.test(line))pid=Number(line.slice(1));else if(line.startsWith('n')&&pid)cwd.set(pid,line.slice(1));}
  const exempt=new Set();if(!host){let current=process.pid;for(let depth=0;current&&depth<32;depth++){exempt.add(current);current=rows.find(row=>row.pid===current)?.ppid;}}
  if(!host){
   const {nativeProcessIdentity}=require('../scripts/package-cd-dispatcher.cjs');
@@ -43,11 +42,10 @@ function processInventory(host,supervisedOwners=[]){
   for(const owner of supervisedOwners){const row=rows.find(value=>value.pid===owner.pid);if(!row||nativeProcessIdentity(owner.pid).birth!==owner.birth||!row.command.endsWith(owner.launchPath)||!row.command.includes('device-pipeline-command.'))throw Error('Generalized supervisor native identity changed');exempt.add(owner.pid);supervised.add(owner.pid);}
   for(let depth=0;depth<64;depth++){let added=false;for(const row of rows)if(supervised.has(row.ppid)&&!supervised.has(row.pid)){supervised.add(row.pid);exempt.add(row.pid);added=true;}if(!added)break;}
  }
- const nativePattern=/(?:package-cd(?:-launcher|-controller)?\.cjs|device-pipeline-command\.(?:cjs|js)|heavy-deploy|host-takeover|scripts\/[^\s]*(?:release|deploy|build|pipeline)[^\s]*\.(?:cjs|mjs|js|py)|\b(?:build|pipeline):(?:windows|mac|ios|android|deploy|install)\b)/i;
- const candidate=/\b(?:node|pnpm|npm|yarn|python3?|bash|zsh|sh|xcodebuild|swift|cargo|rustc|clang|cmake|ninja|gradle|java|dotnet|msbuild)(?:\s|$)/i;
- const owners=rows.filter(row=>!exempt.has(row.pid)&&(nativePattern.test(row.command)||candidate.test(row.command)&&(!cwd.has(row.pid)||/(?:\/aglit-ai(?:\/|$)|\/aglit-task-worktrees(?:\/|$)|\/\.aglit-ai\/package-cd(?:\/|$))/.test(cwd.get(row.pid)))));
- if(owners.length)throw Error('Original '+(host?'physical host':'guest')+' finite/native work retains custody ('+owners.length+' candidates)');
- return {scope:host?physicalHost:'original-agle-guest',sha256:hash({rows,cwd:[...cwd]}),observedAt:new Date().toISOString()};
+ const admissionOwner=/(?:^|\s)(?:\S*[/\\])?(?:package-cd(?:-launcher|-controller)?\.cjs|device-pipeline-command\.(?:cjs|js)|host-takeover(?:[-\w]*\.(?:cjs|mjs|js|py))?)(?=\s|$)/i;
+ const owners=rows.filter(row=>!exempt.has(row.pid)&&admissionOwner.test(row.command));
+ if(owners.length)throw Error('Original '+(host?'physical host':'guest')+' queue admission remains active ('+owners.length+' owners)');
+ return {scope:host?physicalHost:'original-agle-guest',sha256:hash({rows}),observedAt:new Date().toISOString()};
 }
 function gateDigest(entries){
  if(!Array.isArray(entries)||entries.length>512)throw Error('Fresh authoritative native gate evidence required');
