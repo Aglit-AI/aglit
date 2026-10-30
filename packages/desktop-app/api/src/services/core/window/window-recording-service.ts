@@ -621,32 +621,6 @@ export class WindowRecordingService {
     }
   }
 
-  /**
-   * Request accessibility permissions by attempting to use System Events
-   * This will trigger macOS permission dialog if not already granted
-   * Non-blocking - continues immediately regardless of permission state
-   */
-  private requestAccessibilityPermissions(): void {
-    // Fire and forget - don't block on permission check
-    const script = `tell application "System Events" to get name of first process`;
-    const child = require('child_process').exec(`osascript -e '${script}'`);
-
-    // Listen for result but don't block
-    child.on('exit', (code: number) => {
-      if (code === 0) {
-        verboseLog('✅ [WindowRecordingService] Accessibility permissions granted');
-      } else {
-        console.warn(
-          '⚠️  [WindowRecordingService] Accessibility permissions not granted - window detection will use pattern matching fallback'
-        );
-        console.warn(
-          '💡 [WindowRecordingService] To improve accuracy, grant permissions in System Settings > Privacy & Security > Accessibility'
-        );
-      }
-    });
-
-    child.on('error', () => {});
-  }
 
   /**
    * List all available windows that can be captured

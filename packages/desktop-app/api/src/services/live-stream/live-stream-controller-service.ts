@@ -33,7 +33,6 @@ import { DesktopService } from '../core/desktop-automation-service';
 import { WindowManagementService } from '../core/window';
 import { FileStorageManager } from '../core/file-storage-manager';
 import type { TerminalService } from '../core/terminal/terminal-automation-service';
-import type { RemoteAccessService } from '../remote/remote-access-service';
 import { LiveStreamEventStore } from './live-stream-event-store';
 import { StreamStateRepository } from './stream-state-repository';
 
@@ -132,45 +131,6 @@ const verboseLog: (...args: Parameters<typeof console.log>) => void = VERBOSE_PR
   ? (...args) => console.log(...args)
   : () => {};
 
-/**
- * Derives a desktop label like "Desktop #1" from metadata if display info is available.
- * Falls back to 'Desktop' if no display info can be extracted.
- */
-const deriveDesktopLabelFromMetadata = (metadata: Record<string, unknown> | null): string => {
-  if (!metadata) {
-    return 'Desktop';
-  }
-
-  // Check for explicit label first
-  const explicitLabel = metadata['desktopStreamLabel'];
-  if (typeof explicitLabel === 'string' && explicitLabel.trim()) {
-    return explicitLabel.trim();
-  }
-
-  // Try to extract display ID from various sources
-  const displayId =
-    metadata['displayId'] ??
-    metadata['display'] ??
-    metadata['screenId'] ??
-    (Array.isArray(metadata['desktopStreamDisplayIds']) &&
-    (metadata['desktopStreamDisplayIds'] as unknown[]).length > 0
-      ? (metadata['desktopStreamDisplayIds'] as unknown[])[0]
-      : undefined);
-
-  if (displayId !== undefined && displayId !== null) {
-    const numericId =
-      typeof displayId === 'number'
-        ? displayId
-        : typeof displayId === 'string'
-          ? parseInt(displayId, 10)
-          : null;
-    if (numericId !== null && !isNaN(numericId) && numericId > 0) {
-      return `Desktop #${numericId}`;
-    }
-  }
-
-  return 'Desktop';
-};
 
 export interface FinalizeSessionBeforeCancelOptions {
   sessionId: string;
@@ -2449,19 +2409,6 @@ export class LiveStreamControllerService implements LiveStreamController {
     notifyActiveSessionsChanged();
   }
 
-  private tryResolveRemoteAccessService(): RemoteAccessService | null {
-    try {
-      if (container.isRegistered('RemoteAccessService')) {
-        return container.resolve<RemoteAccessService>('RemoteAccessService');
-      }
-    } catch (error) {
-      console.debug(
-        'ℹ️  [LiveStreamControllerService] RemoteAccessService resolution failed:',
-        error instanceof Error ? error.message : error
-      );
-    }
-    return null;
-  }
 
   private async finalizeBrowserFrames(
     agentId: string,

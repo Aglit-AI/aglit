@@ -1056,29 +1056,8 @@ const truncateForNotification = (value: string, maxLength = 96): string => {
   return `${normalized.slice(0, Math.max(0, maxLength - 3)).trimEnd()}...`;
 };
 
-const getAgentDisplayName = (entry?: ProviderInvocationRegistryEntry, fallback = 'Aglit AI') => {
-  const agentLabel = entry?.agentName?.trim();
-  if (agentLabel && agentLabel.length > 0) {
-    return agentLabel;
-  }
-  return fallback;
-};
 
-const buildCompletionBody = (entry?: ProviderInvocationRegistryEntry): string => {
-  const agentLabel = entry?.agentName?.trim();
-  const requestLabel = truncateForNotification(entry?.title ?? '', 120);
-  const agentPrefix = agentLabel && agentLabel.length > 0 ? `Agent ${agentLabel}` : 'The agent';
-  if (requestLabel && requestLabel.length > 0) {
-    return `${agentPrefix} finished user request of "${requestLabel}".`;
-  }
-  return `${agentPrefix} finished the requested task.`;
-};
 
-const buildStartBody = (entry?: ProviderInvocationRegistryEntry): string => {
-  const agentLabel = entry?.agentName?.trim();
-  const agentDisplay = agentLabel && agentLabel.length > 0 ? agentLabel : 'the agent';
-  return `Please avoid using this computer while the ${agentDisplay} agent completes the task.`;
-};
 
 // ---------------------------------------------------------------------------
 // Desktop stream activity helpers
@@ -6120,34 +6099,6 @@ async function resolvePendingTodoSummary(
   return { hasUnresolvedTodos: false };
 }
 
-function getLatestRenderableAssistantMessage(agentId: string, sessionId: string): string | null {
-  try {
-    const history = loadConversationHistory({ agentId, sessionId, limit: 80 });
-    for (let index = history.length - 1; index >= 0; index -= 1) {
-      const entry = history[index];
-      if (entry.role !== 'assistant') {
-        continue;
-      }
-      const messageType =
-        typeof entry.metadata?.messageType === 'string'
-          ? entry.metadata.messageType.trim().toLowerCase()
-          : '';
-      if (messageType === 'thought') {
-        continue;
-      }
-      const trimmed = typeof entry.content === 'string' ? entry.content.trim() : '';
-      if (trimmed.length > 0) {
-        return trimmed;
-      }
-    }
-  } catch (error) {
-    console.warn(
-      `⚠️ [ChatOrchestratorService] Failed to read fallback assistant output for session ${sessionId}:`,
-      error
-    );
-  }
-  return null;
-}
 
 interface RecoveryUserRequest {
   content: string;

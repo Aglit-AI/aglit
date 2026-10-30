@@ -39,25 +39,6 @@ export class LinuxDesktopAutomation implements IDesktopAutomation {
     }
   }
 
-  private normalizeWindowId(rawId: string | number): string | null {
-    if (rawId === undefined || rawId === null) {
-      return null;
-    }
-    const numeric = Number(rawId);
-    if (!Number.isNaN(numeric)) {
-      return `0x${numeric.toString(16)}`;
-    }
-    const str = String(rawId).trim();
-    if (!str) return null;
-    if (str.startsWith('0x')) {
-      return str;
-    }
-    const fallbackNumeric = Number(str);
-    if (!Number.isNaN(fallbackNumeric)) {
-      return `0x${fallbackNumeric.toString(16)}`;
-    }
-    return null;
-  }
 
   private async resolveWindowId(
     windowId?: number,

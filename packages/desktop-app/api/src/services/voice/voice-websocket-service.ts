@@ -91,12 +91,6 @@ function normalizeSpokenText(text: string): string {
     .replace(/[^\p{L}\p{N}\s'".,!?-]/gu, ''); // drop control chars/odd markers
 }
 
-function sanitizeStreamSegment(value: string): string {
-  return String(value || '')
-    .trim()
-    .replace(/[^a-zA-Z0-9_-]+/g, '_')
-    .slice(0, 120);
-}
 import {
   voiceSTTService,
   VAD_CONFIG,
@@ -3412,35 +3406,6 @@ class VoiceWebSocketService {
     session.ttsGenerationId = (session.ttsGenerationId ?? 0) + 1;
   }
 
-  private extractSpeakableChunk(text: string): { chunk?: string; rest: string } {
-    const trimmed = text.trimStart();
-    if (trimmed.length === 0) {
-      return { rest: '' };
-    }
-
-    const boundaryRegex = /[.!?](?=\s)/g;
-    let lastBoundary = -1;
-    let match: RegExpExecArray | null = null;
-    while ((match = boundaryRegex.exec(trimmed)) !== null) {
-      lastBoundary = match.index;
-    }
-
-    if (lastBoundary >= 0 && lastBoundary + 1 >= 30) {
-      const chunk = trimmed.slice(0, lastBoundary + 1);
-      const rest = trimmed.slice(lastBoundary + 1).trimStart();
-      return { chunk, rest };
-    }
-
-    if (trimmed.length >= 220) {
-      const cutoff = trimmed.lastIndexOf(' ', 220);
-      const splitIndex = cutoff > 40 ? cutoff : 220;
-      const chunk = trimmed.slice(0, splitIndex).trim();
-      const rest = trimmed.slice(splitIndex).trimStart();
-      return { chunk, rest };
-    }
-
-    return { rest: trimmed };
-  }
 
   /**
    * Queue a TTS segment from streaming LLM response.

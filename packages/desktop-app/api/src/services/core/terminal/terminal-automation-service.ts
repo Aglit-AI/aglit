@@ -53,7 +53,6 @@ const verboseLog: (...args: Parameters<typeof console.log>) => void = VERBOSE_PR
   ? (...args) => console.log(...args)
   : () => {};
 
-const shellQuote = (value: string): string => `'${value.replace(/'/g, `'\\''`)}'`;
 
 type PtyProcess = NativeTerminal;
 
@@ -3280,9 +3279,6 @@ This README is generated once per session and provides guidance for analyzing te
     return normalizedKey;
   }
 
-  private buildTerminalBacklogPath(agentId: string, sessionId: string, streamId: string): string {
-    return `/session-assets/sessions/${sessionId}/terminal-assets/${streamId}.ansi`;
-  }
 
   private async publishTerminalEvent(
     session: TerminalSession,
