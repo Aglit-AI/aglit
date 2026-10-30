@@ -506,4 +506,3 @@ including the exact pnpm alias-path repair. Both framing and native proof requir
 that complete patch and the same hash in every matching lockfile snapshot. The
 official Electron archive, module closure, icon and byte-for-byte resource replay
 remain mandatory; an updated patch pin alone does not qualify an executable.
-
