@@ -16,7 +16,7 @@ export function CustomerDownloadButton({ state, className }: CustomerDownloadBut
   if (state.kind === 'ready') {
     return <a href={state.url} className={className}
       aria-label={`Get on the ${state.platform === 'windows' ? 'Microsoft Store' : 'Mac App Store'}`}>
-      {state.platform === 'windows' ? 'Get on Microsoft Store' : 'Get on Mac App Store'}
+      Download
     </a>;
   }
   return <button type="button" disabled className={className}
