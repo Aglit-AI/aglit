@@ -2915,10 +2915,11 @@ function buildNxRunCommand({ project, target }) {
 function runManagedWorkspacePackageBuilds({ projects, env = process.env }) {
   const selected = [...new Set(projects)];
   const filters = selected.map(project => `--filter ${quote(`${project}...`)}`).join(' ');
-  // These packages' generic build aliases build whole Host/Public API apps.
-  // Desktop needs their native contracts and bundled workspaces, respectively.
+  // Generic build aliases also start Host/Public API apps and default-workspace
+  // compilation. Prepare native contracts and managed workspaces explicitly;
+  // root action-tool artifacts have their own packaging step below.
   run('pnpm --filter @aglit-ai/host-setup-shared run build:native', { env, cwd: REPO_ROOT });
-  run(`pnpm ${filters} --filter ${quote('!@aglit-ai/host-setup-shared')} --filter ${quote('!@aglit-ai/pipeline-app')} --workspace-concurrency=1 run build`, { env, cwd: REPO_ROOT });
+  run(`pnpm ${filters} --filter ${quote('!@aglit-ai/host-setup-shared')} --filter ${quote('!@aglit-ai/pipeline-app')} --filter ${quote('!@aglit-ai/root-workspace')} --workspace-concurrency=1 run build`, { env, cwd: REPO_ROOT });
   if (selected.includes('@aglit-ai/pipeline-app')) {
     run('pnpm --filter @aglit-ai/pipeline-app run build:managed-workspaces', { env, cwd: REPO_ROOT });
   }
@@ -5410,7 +5411,7 @@ let managedActionToolsBuilt = false;
 function syncManagedActionToolsDist() {
   if (managedActionToolsBuilt) return;
   // Root owns shared tool sources; the compiler preserves the installed artifact layout.
-  run('pnpm --filter @aglit-ai/root-workspace run build:tools', { cwd: REPO_ROOT });
+  run('pnpm --filter @aglit-ai/root-workspace run build:tools -- --preserve-source-runtimes', { cwd: REPO_ROOT });
   managedActionToolsBuilt = true;
 }
 

@@ -195,6 +195,9 @@
   "type": "module",
   "typesVersions": {
     "*": {
+      "local-execution": [
+        "src/device-pipeline-local-execution.d.cts"
+      ],
       "ui": [
         "dist/index.d.ts"
       ],
