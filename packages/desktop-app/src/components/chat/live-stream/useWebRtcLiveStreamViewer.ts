@@ -252,7 +252,8 @@ const prioritizeScreenContentVideoCodecs = (sdp: string, mobileClient: boolean):
 
 const enhanceScreenContentOfferSdp = (
   sdp: string,
-  streamType: string | null | undefined
+  streamType: string | null | undefined,
+  nativeDevice = false
 ): string => {
   if ((streamType ?? 'desktop') !== 'desktop' || !sdp.trim()) {
     return sdp;
@@ -320,7 +321,7 @@ const enhanceScreenContentOfferSdp = (
     enhanced.push(line);
   }
 
-  return prioritizeScreenContentVideoCodecs(enhanced.join('\r\n'), isMobileWebRtcClient());
+  return prioritizeScreenContentVideoCodecs(enhanced.join('\r\n'), isMobileWebRtcClient() || nativeDevice);
 };
 
 const shouldLogWebRtcViewerDebug = (): boolean =>
@@ -389,7 +390,7 @@ const orderVideoCodecsWithRtx = (
   ];
 };
 
-const preferScreenRenderableVideoCodecs = (transceiver: RTCRtpTransceiver): void => {
+const preferScreenRenderableVideoCodecs = (transceiver: RTCRtpTransceiver, nativeDevice = false): void => {
   const capabilities =
     typeof RTCRtpReceiver !== 'undefined' && typeof RTCRtpReceiver.getCapabilities === 'function'
       ? RTCRtpReceiver.getCapabilities('video')
@@ -405,7 +406,7 @@ const preferScreenRenderableVideoCodecs = (transceiver: RTCRtpTransceiver): void
 
   const preferredCodecs = orderVideoCodecsWithRtx(
     codecs,
-    isMobileWebRtcClient()
+    isMobileWebRtcClient() || nativeDevice
       ? [/^video\/h264$/i]
       : [/^video\/vp9$/i, /^video\/av1$/i, /^video\/h264$/i, /^video\/vp8$/i]
   );
@@ -600,7 +601,7 @@ const connectionSteps = new Set([
   'peer-state-change', 'poll-failure', 'reconnect-request-accepted', 'reconnect-request-skipped-background',
   'reconnect-request-skipped-cooldown', 'remote-ice-candidate', 'remote-track', 'signaling-events',
   'soft-reconnect-scheduled', 'start-requested', 'start-skipped-background', 'start-skipped-prerequisites',
-  'startup-error', 'startup-transient-retry-scheduled', 'stop-viewer', 'viewer-backgrounded-hidden',
+  'startup-error', 'startup-transient-retry-scheduled', 'stop-viewer', 'viewer-backgrounded-hidden', 'host-error',
   'viewer-microphone-capture-failed', 'viewer-microphone-track-added',
 ]);
 const connectionStates = {
@@ -615,6 +616,7 @@ const connectionErrorCodes = new Set([
   'AbortError', 'NotAllowedError', 'NetworkError', 'OperationError', 'SecurityError',
   'InvalidStateError', 'NotSupportedError', 'TimeoutError', 'TypeError',
   'ECONNREFUSED', 'ECONNRESET', 'ETIMEDOUT', 'ENOTFOUND', 'EAI_AGAIN', 'HTTP_ERROR',
+  'registered_native_video_failed',
 ]);
 const connectionHttpStatus = (value: unknown): number | null =>
   typeof value === 'number' && Number.isInteger(value) && value >= 100 && value <= 599 ? value : null;
@@ -2022,7 +2024,7 @@ export const useWebRtcLiveStreamViewer = ({
       };
 
       const videoTransceiver = peer.addTransceiver('video', { direction: 'recvonly' });
-      preferScreenRenderableVideoCodecs(videoTransceiver);
+      preferScreenRenderableVideoCodecs(videoTransceiver, Boolean(registeredDeviceId && registeredDeviceId !== deviceId));
       peer.addTransceiver('audio', { direction: 'recvonly' });
       if (viewerMicrophoneEnabled) {
         let microphoneStream: MediaStream | null = null;
@@ -2353,7 +2355,8 @@ export const useWebRtcLiveStreamViewer = ({
       const offer = await createLocalWebRtcOffer(peer, WEBRTC_CREATE_OFFER_TIMEOUT_MS);
       const enhancedOffer: RTCSessionDescriptionInit = {
         type: offer.type,
-        sdp: enhanceScreenContentOfferSdp(offer.sdp ?? '', normalizedStreamType),
+        sdp: enhanceScreenContentOfferSdp(offer.sdp ?? '', normalizedStreamType,
+          Boolean(registeredDeviceId && registeredDeviceId !== deviceId)),
       };
       recordViewerDebugStep('after-create-offer', {
         webrtcSessionId,
@@ -2411,7 +2414,8 @@ export const useWebRtcLiveStreamViewer = ({
       const localOffer = peer.localDescription;
       const offerSdp = enhanceScreenContentOfferSdp(
         localOffer?.sdp ?? enhancedOffer.sdp ?? '',
-        normalizedStreamType
+        normalizedStreamType,
+        Boolean(registeredDeviceId && registeredDeviceId !== deviceId)
       );
       if (!offerSdp) {
         throw new Error('Failed to create WebRTC offer SDP');
@@ -2684,6 +2688,7 @@ export const useWebRtcLiveStreamViewer = ({
                 typeof payload?.message === 'string' && payload.message.trim().length > 0
                   ? payload.message.trim()
                   : 'Live stream unavailable.';
+              recordViewerDebugStep('host-error', { errorCode: payload?.code });
               console.warn('[WebRTCLiveStreamWindow] Received host WebRTC error event', {
                 sessionId,
                 streamId,

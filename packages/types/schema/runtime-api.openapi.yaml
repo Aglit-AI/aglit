@@ -158,8 +158,19 @@ components:
     AgentDeviceSettings:
       type: object
       additionalProperties: false
-      required: [devices, available]
+      required: [devices, available, connections]
       properties:
+        connections:
+          type: array
+          maxItems: 2
+          items:
+            type: object
+            additionalProperties: false
+            required: [platform, status, message]
+            properties:
+              platform: {type: string, enum: [ios, android]}
+              status: {type: string, enum: [ready, unavailable, unconfigured]}
+              message: {type: string, maxLength: 300}
         devices:
           type: array
           maxItems: 32
@@ -2063,7 +2074,7 @@ paths:
         - {name: agentId, in: path, required: true, schema: {type: string, minLength: 1}}
       responses:
         '200':
-          description: Assigned devices and available connected iPhones
+          description: Bridge readiness and connected phones
           content:
             application/json:
               schema: {$ref: '#/components/schemas/AgentDeviceSettings'}
@@ -2072,7 +2083,7 @@ paths:
         '503': {description: Original phone bridge unavailable}
     post:
       operationId: attachAgentDevice
-      summary: Attach a connected iPhone to the employee's existing computer
+      summary: Attach a connected phone to the employee's existing computer
       description: Revalidates the phone on its original host. Never moves an existing assignment or accepts transport configuration from the caller.
       x-remote-access: true
       x-aglit-local-sdk-alternative: true
@@ -5719,6 +5730,27 @@ paths:
     put:
       $ref: 'api.openapi.yaml#/paths/~1system~1settings~1anywhere-access/put'
 
+  /system/model-endpoints:
+    get:
+      operationId: getManagedModelEndpoints
+      summary: Discover managed endpoints in the authenticated device scope
+      x-aglit-local-sdk-alternative: true
+      x-aglit-reject-unknown-query: true
+      responses:
+        '200':
+          description: Verified managed endpoint configurations
+          content:
+            application/json:
+              schema:
+                $ref: 'api.openapi.yaml#/components/schemas/ManagedModelEndpointsResponse'
+        '400':
+          description: Unknown input
+        '401':
+          description: Authentication required
+        '403':
+          description: Device access denied
+        '503':
+          description: Managed model endpoint unavailable
   /system/user-settings:
     get:
       operationId: getUserSettings

@@ -4,6 +4,8 @@ param(
   [Parameter(Mandatory = $true)][string]$ManagedDeviceId,
   [Parameter(Mandatory = $true)][string]$ManagedDeviceName,
   [Parameter(Mandatory = $true)][string]$ManagedDevicePrivateKeyBase64,
+  [Parameter(Mandatory = $true)][string]$ManagedModelProviderConfigurationBase64,
+  [Parameter(Mandatory = $true)][string]$ManagedModelProviderScriptBase64,
   [Parameter(Mandatory = $true)][string]$GithubCliInstallerScriptBase64,
   [Parameter(Mandatory = $true)][string]$HostHardeningScriptBase64
 )
@@ -13,6 +15,9 @@ $ProgressPreference = 'SilentlyContinue'
 if ($env:USERNAME -ine $HostUser) {
   throw 'Bootstrap must run as the registered Windows runtime account.'
 }
+. ([ScriptBlock]::Create([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($ManagedModelProviderScriptBase64))))
+$modelPreset = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($ManagedModelProviderConfigurationBase64)) | ConvertFrom-Json
+Assert-ManagedModelProviderPreset -DeviceId $ManagedDeviceId -Preset $modelPreset
 $keyBytes = [Convert]::FromBase64String($ManagedDevicePrivateKeyBase64)
 $keyPem = [Text.Encoding]::UTF8.GetString($keyBytes)
 if ($keyPem -notmatch '-----BEGIN (RSA )?PRIVATE KEY-----') {
@@ -68,16 +73,7 @@ if (-not $chrome) {
 
 New-Item -ItemType Directory -Path $userData -Force | Out-Null
 if (-not (Test-Path -LiteralPath $keyPath)) { [IO.File]::WriteAllBytes($keyPath, $keyBytes) }
-$settingsPath = Join-Path $userData 'system-settings.json'
-$settings = @{}
-if (Test-Path -LiteralPath $settingsPath) {
-  $current = Get-Content -LiteralPath $settingsPath -Raw | ConvertFrom-Json
-  foreach ($property in $current.PSObject.Properties) { $settings[$property.Name] = $property.Value }
-}
-if (-not $settings.settings) { $settings.settings = [pscustomobject]@{} }
-$settings.settings | Add-Member -NotePropertyName remoteAccessDeviceId -NotePropertyValue $ManagedDeviceId -Force
-$settings.settings | Add-Member -NotePropertyName remoteAccessDeviceName -NotePropertyValue $ManagedDeviceName -Force
-[IO.File]::WriteAllText($settingsPath, ($settings | ConvertTo-Json -Depth 32), (New-Object Text.UTF8Encoding($false)))
+Set-ManagedModelProviderProfile -ProfilePath $userData -DeviceId $ManagedDeviceId -Preset $modelPreset -DeviceName $ManagedDeviceName
 
 foreach ($name in @('sshd', 'Tailscale')) {
   $service = Get-Service -Name $name -ErrorAction Stop

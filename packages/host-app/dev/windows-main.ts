@@ -8,7 +8,7 @@ import windowsDevelopmentEntry from 'aglit-windows-development-entry-source';
 import {inspectWindowsDevelopmentProduct} from './windows-product-check';
 import {purgeMergedWindowsWorktrees} from './windows-worktree-cleanup';
 import {requestDevelopmentHostClose} from './windows-request-host-close';
-import {CustomerWindowsHyperVCustody} from '../electron/customer-windows-hyperv-custody';
+import {createCustomerWindowsCustody} from '../electron/customer-windows-custody';
 import {createCustomerWindowsRecordStorage} from '../electron/customer-windows-record-storage';
 import {CUSTOMER_HOST_WINDOW_CSS,customerHostWindowOptions} from '../electron/customer-host-window';
 import {mountWindowsDevelopmentConsole} from './windows-console-ui';
@@ -83,7 +83,7 @@ async function start() {
     fs.writeFileSync(path.join(selected.profile,'development-instance-held-'+Date.now()+'.json'),JSON.stringify({kind:'host-development-instance-held-v1',pid:process.pid}),{flag:'wx',mode:0o600});
     if(command==='inspect-installation-media'||command==='retire-installation-media'){
       await app.whenReady();
-      const custody=new CustomerWindowsHyperVCustody({profile:selected.profile,assertRuntime:assertOwner,assertConsent:async()=>{throw Error('No VM lifecycle mutation permitted');},selectWindowsImage:async()=>null});
+      const {custody}=createCustomerWindowsCustody({profile:selected.profile,assertRuntime:assertOwner,assertConsent:async()=>{throw Error('No VM lifecycle mutation permitted');},selectWindowsImage:async()=>null});
       const result=await custody.retireDevelopmentInstallationMedia(command==='retire-installation-media').catch(error=>({state:'preserved',reason:error instanceof Error?error.message:'native-retirement-unavailable'}));
       fs.writeFileSync(path.join(selected.profile,'development-installer-retirement-'+Date.now()+'.json'),JSON.stringify(result),{flag:'wx',mode:0o600});
     }else if(command==='purge-merged-worktrees'){

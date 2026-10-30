@@ -7,6 +7,7 @@ import { detectCustomerDownloadPlatform } from '../lib/customerPlatform';
 export const CUSTOMER_DOWNLOAD_SUPPORT_CAPTION = 'Available on Apple Silicon Macs and Windows 11 Pro';
 export type CustomerDownloadState =
   | { kind: 'checking' | 'unsupported' | 'unavailable' | 'error' }
+  | { kind: 'store'; platform: 'ios' | 'android'; url: string }
   | { kind: 'ready'; platform: 'mac' | 'windows'; url: string };
 
 export function customerDownloadCaption(state: CustomerDownloadState): string | null {
@@ -15,6 +16,7 @@ export function customerDownloadCaption(state: CustomerDownloadState): string | 
     case 'checking': return 'Checking store availability…';
     case 'unavailable': return 'Coming to the Mac App Store and Microsoft Store.';
     case 'error': return 'Store availability could not be checked. Please try again later.';
+    case 'store': return null;
     case 'ready': return state.platform === 'windows' ? 'Requires Windows 11 Pro.' : null;
   }
 }
@@ -30,6 +32,12 @@ export function useCustomerDownload(): CustomerDownloadState {
       try {
         const detected = await detectCustomerDownloadPlatform();
         if (!active) return;
+        if (detected === 'ios' || detected === 'android') {
+          setState({ kind: 'store', platform: detected, url: detected === 'ios'
+            ? 'https://apps.apple.com/us/app/aglit-ai/id6754395814'
+            : 'https://play.google.com/store/apps/details?id=ai.aglit.mobile' });
+          return;
+        }
         if (detected !== 'mac-arm64' && detected !== 'windows') {
           setState({ kind: 'unsupported' });
           return;

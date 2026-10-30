@@ -9,6 +9,7 @@ declare module '*?raw' {
 
 declare global {
   interface ElectronAPI {
+    readonly runtimeApiBaseUrl?: string;
     platform?: string;
     invoke?: (channel: string, ...args: any[]) => Promise<any>;
     getDesktopCaptureSourceForStream?: (args: {

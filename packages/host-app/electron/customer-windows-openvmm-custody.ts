@@ -7,6 +7,8 @@ import {randomUUID,createHash} from 'node:crypto';
 import {spawn,type ChildProcess,type ChildProcessWithoutNullStreams} from 'node:child_process';
 import type {Writable} from 'node:stream';
 import {readCustomerWindowsNativeFacts} from './customer-windows-native';
+import {runCustomerWindowsVerification} from './customer-windows-private-custody';
+import {customerWindowsVhdxGrowth} from './customer-windows-vhdx-growth';
 import {ensureCustomerWindowsPrivateDirectory,type CustomerWindowsGuestDependencies,type CustomerWindowsGuestRecord,type CustomerWindowsCustody} from './customer-windows-guest-custody';
 import type {CustomerWindowsGuestUser} from './customer-windows-guest-credential-policy';
 import {customerWindowsGuestProgram} from './customer-windows-guest-program';
@@ -78,6 +80,17 @@ export class CustomerWindowsOpenVmmCustody implements CustomerWindowsCustody {
   return{state:'setup',vmId:r.vmId,runtime:'stopped'};
  }
  async readControlState():Promise<'running'|'stopped'|'unavailable'>{return (await this.inspect()).runtime??'unavailable';}
+ async readDisk(){
+  await this.native(false);const paths=await this.ownedPaths();
+  return JSON.parse(await runCustomerWindowsVerification(customerWindowsVhdxGrowth,{disk:path.join(paths.machine,'system.vhdx'),targetBytes:0,expected:null})) as {bytes:number;identifier:string};
+ }
+ async expandDisk(targetBytes:number,expected:{bytes:number;identifier:string},signal?:AbortSignal){
+  signal?.throwIfAborted();await this.native();
+  if(this.booting||await this.readControlState()!=='stopped')throw Error('Fully stopped original OpenVMM guest required');
+  const paths=await this.ownedPaths();
+  await runCustomerWindowsVerification(customerWindowsVhdxGrowth,{disk:path.join(paths.machine,'system.vhdx'),targetBytes,expected});
+  signal?.throwIfAborted();
+ }
  async prepareUnattended(passwordFile:string,user:CustomerWindowsGuestUser,signal?:AbortSignal,retry=false){
   await this.native();
   const r=await this.ownerRecord(),paths=await this.ownedPaths(),s=this.settings();if(s.prepared||retry)throw Error('Existing installation media preserved');if(path.dirname(passwordFile)!==this.root||!/^guest-password-[a-f0-9-]{36}\.tmp$/.test(path.basename(passwordFile)))throw Error('Private runtime credential required');signal?.throwIfAborted();

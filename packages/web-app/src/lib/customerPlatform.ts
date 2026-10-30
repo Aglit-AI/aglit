@@ -1,4 +1,4 @@
-export type CustomerDownloadPlatform = 'mac-arm64' | 'mac-unconfirmed' | 'windows' | 'windows-unconfirmed' | 'unsupported';
+export type CustomerDownloadPlatform = 'ios' | 'android' | 'mac-arm64' | 'mac-unconfirmed' | 'windows' | 'windows-unconfirmed' | 'unsupported';
 
 type CustomerPlatformHints = {
   platformVersion?: string;
@@ -42,7 +42,8 @@ export async function detectCustomerDownloadPlatform(): Promise<CustomerDownload
   const agent = navigator.userAgent;
   const data = (navigator as Navigator & { userAgentData?: CustomerUserAgentData }).userAgentData;
   if (/iPhone|iPad|iPod/i.test(agent) ||
-      (navigator.maxTouchPoints > 1 && navigator.platform === 'MacIntel')) return 'unsupported';
+      (navigator.maxTouchPoints > 1 && navigator.platform === 'MacIntel')) return 'ios';
+  if (/Android/i.test(agent) || data?.platform === 'Android') return 'android';
   if (data?.platform && !['Windows', 'macOS'].includes(data.platform)) return 'unsupported';
   if (data?.platform === 'Windows' || (!data?.platform && /Windows NT/i.test(agent))) return detectWindowsPlatform(data);
   if (data?.platform !== 'macOS' && !/Macintosh|Mac OS X/i.test(agent)) return 'unsupported';

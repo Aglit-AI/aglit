@@ -7,6 +7,7 @@ export const VITE_DEV_RUNTIME_ASSET_PREFIXES = [
   '/src',
   '/shared',
   '/node_modules',
+  '/.cache/vite/desktop/deps',
   '/assets',
 ] as const;
 
