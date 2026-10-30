@@ -506,3 +506,10 @@ including the exact pnpm alias-path repair. Both framing and native proof requir
 that complete patch and the same hash in every matching lockfile snapshot. The
 official Electron archive, module closure, icon and byte-for-byte resource replay
 remain mandatory; an updated patch pin alone does not qualify an executable.
+
+The fixed mobile workspace preview URI also appears in the Mac MCP, main and
+four named native runtime bundles. These members use the same exact release-source
+schema snippet and complete authored or compiled description proof as Windows.
+Only the original developer-profile match inside that virtual URI is classified;
+local file paths, changed descriptions and unlisted members still reject. The
+retained 5.0.16763 Mac assets reproduced eight such matches across six bundles.
