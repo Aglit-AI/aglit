@@ -352,6 +352,13 @@ def install_native_browser_host():
             'scripts/installManifest.mjs': 'ad99f90b9a50203fe656413546f2050982ab88215b0227ebe53120f1d99d03b6',
             'scripts/browser-client.mjs': 'ce253a7fdaaac7f1845283be71a57510feda7422e7e7b2194a72eb2b2ba1522e',
         },
+        # Official signed macOS app 26.1027.30824. Installer registers the signed
+        # native host and explicit runtime paths; browser client uses the trusted
+        # REPL browser RPC. No account/config credentials are imported.
+        '26.1027.30824': {
+            'scripts/installManifest.mjs': '2a1daeb3a0de6f66efe13ae757a0ef20f383ef044420b460424d9402c4eb589e',
+            'scripts/browser-client.mjs': '2af7c75a9d7c880fae2a80b6e1da65ab6e002158ff10e4a6bd8fa7b584a8d9b2',
+        },
     }
     manifest = json.loads((source / '.codex-plugin/plugin.json').read_text())
     version = manifest.get('version')

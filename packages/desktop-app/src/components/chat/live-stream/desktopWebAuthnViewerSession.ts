@@ -5,7 +5,7 @@ import {
   parseWebAuthnViewerMessage,
   type WebAuthnError,
   type WebAuthnViewerMessage,
-} from '../../../../shared/desktop-webauthn-protocol';
+} from '../../../../shared/auth/desktop-webauthn-protocol';
 import {
   desktopWebAuthnIsUvpaa,
   performDesktopWebAuthnRequest,

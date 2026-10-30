@@ -1,4 +1,4 @@
-import { DIRECT_WEBRTC_REQUIRED, isProviderMediaFanoutEnabled } from '../shared/remote-media-transport-policy';
+import { DIRECT_WEBRTC_REQUIRED, isProviderMediaFanoutEnabled } from '../shared/remote-media/remote-media-transport-policy';
 import {
   attachPersistentCloudflareRealtimeViewerInput,
   bootstrapPersistentCloudflareRealtimePublisher,

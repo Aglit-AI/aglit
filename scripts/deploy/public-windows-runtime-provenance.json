@@ -1380,6 +1380,13 @@
       "sourceMember": "python/tcl/tcl8/8.6/http-2.9.5.tm"
     },
     {
+      "bytes": 9221,
+      "member": "resources/python-standalone/python/tcl/tix8.4.3/demos/MkChoose.tcl",
+      "sha256": "15855b365f76e23cec3629ad97d7fc52ba673538026d11851cf59d2f725d0443",
+      "source": "python-windows-3.12.8-20241205",
+      "sourceMember": "python/tcl/tix8.4.3/demos/MkChoose.tcl"
+    },
+    {
       "bytes": 2360,
       "member": "resources/python-standalone/python/tcl/tix8.4.3/demos/bitmaps/about.xpm",
       "sha256": "24805c306d3a88dc8274fa0c4225093a7404720fc0d8b294fc803d444965f0d4",

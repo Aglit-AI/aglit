@@ -24,9 +24,11 @@ function inspectionFailureDiagnostic(line,category,prefix='GitHub release reject
  const start='Release inspection failure: ';need(category==='inspection-incomplete'&&line.startsWith(start)&&Buffer.byteLength(line+'\n')<=3584);
  const raw=line.slice(start.length),row=JSON.parse(raw);
  const detail=['nativeCode','custodyStage','primaryFailure'].some(key=>Object.hasOwn(row,key));
- closed(row,['kind','operation','phase','errorClass',...(detail?['nativeCode','custodyStage','primaryFailure']:[])]);need(JSON.stringify(row)===raw&&row.kind==='aglit-release-inspection-failure-v1');
+ const coordinate=Object.hasOwn(row,'scannerLine');
+ closed(row,['kind','operation','phase','errorClass',...(detail?['nativeCode','custodyStage','primaryFailure']:[]),...(coordinate?['scannerLine']:[])]);need(JSON.stringify(row)===raw&&row.kind==='aglit-release-inspection-failure-v1');
+ if(coordinate)need(!detail&&row.operation==='python-scanner'&&Number.isSafeInteger(row.scannerLine)&&row.scannerLine>0&&row.scannerLine<=1000000);
  need(detail?depth===0&&row.operation==='source-custody'&&closePhases.includes(row.phase):Buffer.byteLength(line+'\n')<=1024);
- const python=['OSError','FileNotFoundError','PermissionError','ValueError','TypeError','KeyError','IndexError','RuntimeError','TimeoutError','ConnectionError','ConnectionResetError','EOFError','UnicodeDecodeError','MemoryError','OverflowError','StructError','BadZipFile','BadGzipFile','JSONDecodeError','TimeoutExpired','CalledProcessError','Other'];
+ const python=['OSError','FileNotFoundError','PermissionError','ValueError','TypeError','KeyError','IndexError','RuntimeError','TimeoutError','ConnectionError','ConnectionResetError','EOFError','UnicodeDecodeError','MemoryError','OverflowError','StructError','BadZipFile','BadGzipFile','JSONDecodeError','TimeoutExpired','CalledProcessError','AttributeError','AssertionError','NameError','UnboundLocalError','Other'];
  const native=['Error','TypeError','RangeError','SyntaxError','ReferenceError','AggregateError','Other'];
  if(row.operation==='python-scanner')need(['arguments','source-configuration','zip-inspection','package-binding','installer-inspection','native-elicitation','asset-hash','blockmap-inspection','receipt'].includes(row.phase)&&python.includes(row.errorClass));
  else need((row.operation==='source-custody'&&['prepare','close',...closePhases].includes(row.phase)||row.operation==='guardian-process'&&['launch','execution'].includes(row.phase))&&native.includes(row.errorClass));
@@ -34,7 +36,7 @@ function inspectionFailureDiagnostic(line,category,prefix='GitHub release reject
   need((row.nativeCode===null||custodyCodes.includes(row.nativeCode))&&(row.custodyStage===null||custodyStages.includes(row.custodyStage)));
   if(row.primaryFailure!==null){need(typeof row.primaryFailure==='string'&&Buffer.byteLength(row.primaryFailure)<=2048);const primary=primaryInspectionFailure(row.primaryFailure,prefix);need(primary&&primary.stderr===row.primaryFailure);}
  }
- return start+JSON.stringify({kind:row.kind,operation:row.operation,phase:row.phase,errorClass:row.errorClass,...(detail?{nativeCode:row.nativeCode,custodyStage:row.custodyStage,primaryFailure:row.primaryFailure}:{})})+'\n';
+ return start+JSON.stringify({kind:row.kind,operation:row.operation,phase:row.phase,errorClass:row.errorClass,...(detail?{nativeCode:row.nativeCode,custodyStage:row.custodyStage,primaryFailure:row.primaryFailure}:{}),...(coordinate?{scannerLine:row.scannerLine}:{})})+'\n';
 }
 function annotateInspectionFailure(error,script,operation,phase,cause=error,primaryFailure=null){
  try{

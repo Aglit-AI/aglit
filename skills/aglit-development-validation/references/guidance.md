@@ -89,6 +89,17 @@ completed tools and HTTP 200 alone do not prove a completed reply.
 
 ### Native Host VM development
 
+For a source-backed macOS guest permission change, choose **Later** in the OS
+restart dialog and use the existing Desktop generation reload. This retained the
+VM/profile and picked up the microphone grant on Mike. macOS **Quit & Reopen**
+launched the signed development shell without its required source-session argument;
+that failed launch then vetoed guarded Host cleanup. If this already happened,
+verify the exact task-owned executable, UID, parent and missing source-session/
+guest-profile environment before normally closing that failed launch, then recover
+through the original source launcher. Preserve valid source processes, native idle
+checks, VM identity and existing grants. A new permission switch alone is not
+audio proof: verify decoded speaker samples and the exact virtual microphone input.
+
 For physical-iPhone mini-computer QA, `run-ios-device.js` and store builds use
 the same `scripts/mobile/device-native-inputs.cjs` preparation for the pinned
 Codex, Vitre and OAuth libraries. A native app built without those flags cannot

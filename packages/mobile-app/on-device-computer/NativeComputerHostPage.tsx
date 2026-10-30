@@ -44,7 +44,7 @@ function ReadyNativeComputerHostPage({ sourceUrl, onClose, onSignIn, onDiagnosti
       const setup = createMobileAgentSetup(value.computer, {
         editing: () => editing.current,
         async saved(name) { if (cancelled) throw new Error('Computer closed'); await onNamed?.(name); editing.current = false; setConfigured(value.computer.state().configured); },
-        cancelled() { linuxPreviewDiagnostic('setup-cancelled'); if (!cancelled && value.computer.state().configured) onClose(); },
+        cancelled() { linuxPreviewDiagnostic('setup-cancelled'); if (!cancelled) onClose(); },
       });
       disposeSetup = setup.dispose;
       const readState = value.bridge.getConnectionState;

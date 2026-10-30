@@ -27,16 +27,20 @@ stages:
         - id: build
           name: Build Mac App Store package
           command: build:mac-app-store
-          enabledByDefault: false
           runner:
             platform: darwin
         - id: upload
           name: Mac App Store Upload
           command: deploy:mac-app-store
-          enabledByDefault: false
           metadata:
-            - label: App Store Connect (manual review and release)
+            - label: App Store Connect upload
               url: https://appstoreconnect.apple.com/apps/6826745396/distribution
+        - id: review
+          name: Submit Mac app for review
+          command: review:mac-app-store
+          metadata:
+            - label: App Store Connect review (manual release)
+              url: https://appstoreconnect.apple.com/apps/6826745396/distribution/reviewsubmissions
       windows:
         - id: build
           name: Build Microsoft Store package

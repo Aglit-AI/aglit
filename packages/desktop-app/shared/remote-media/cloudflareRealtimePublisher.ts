@@ -1,4 +1,4 @@
-import { requireProviderMediaFanout, isProviderMediaFanoutEnabled } from '../remote-media-transport-policy';
+import { requireProviderMediaFanout, isProviderMediaFanoutEnabled } from './remote-media-transport-policy';
 import * as publisherSupport from './cloudflareRealtimePublisherSupport';
 export {
   waitForCloudflarePublisherMediaConnection,

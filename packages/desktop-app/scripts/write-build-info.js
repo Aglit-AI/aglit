@@ -69,7 +69,6 @@ const trackedNativeArtifactFiles = [
 const trackedUiRootFiles = [
   'index.html',
   'dialog-overlay.html',
-  'interactive-learning.html',
   'screen-overlay.html',
   'session-overlay.html',
   'stream-dock.html',

@@ -1,4 +1,4 @@
-import { requireProviderMediaFanout, isProviderMediaFanoutEnabled } from '../../../../shared/remote-media-transport-policy';
+import { requireProviderMediaFanout, isProviderMediaFanoutEnabled } from '../../../../shared/remote-media/remote-media-transport-policy';
 import {
   applyCloudflareRemoteOffer,
   establishCloudflareDataChannelTransport,

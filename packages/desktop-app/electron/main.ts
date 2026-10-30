@@ -7,7 +7,7 @@ import { executeComputerUseControl } from '../api/src/services/sdk/computer-use-
 import { runtimeApiAuthorization } from '../api/src/middleware/local-sdk-http-authorization';
 import { admitLocalSdkVoiceUpgrade } from '../api/src/middleware/local-sdk-voice-authorization';
 import { createCustomerGuestConsoleRouter } from '../api/src/routers/customer-guest-console-router';
-import { isProviderMediaFanoutEnabled } from '../shared/remote-media-transport-policy';
+import { isProviderMediaFanoutEnabled } from '../shared/remote-media/remote-media-transport-policy';
 import { findAvailablePort, isPortAvailable, runtimeListenerPorts } from './listener-ports';
 import { customerVmHostHttpBoundary, isCustomerVmOnlyHost } from '../api/src/middleware/customer-vm-host-boundary';
 import { readCustomerGuestModelEnvironment } from './customer-guest-model-config';
@@ -18,7 +18,7 @@ import { getLocalSessionDeviceId } from '../api/src/services/chat/session-config
 import { createNativeCaptureConsentRuntime } from '../../host-setup-shared/src/contracts/native-capture-consent-source';
 import { closeCustomerNativeAutomationPreparation } from '../api/src/services/core/desktop/customer-native-automation-preparation';
 import { admittedCustomerDevelopmentSource } from './customer-development-control';
-import { protectConsoleOutput } from '../shared/console-output';
+import { protectConsoleOutput } from '../shared/runtime/console-output';
 import { createDesktopCaptureSourceQuery } from './desktop-capture-source-query';
 import { registerDesktopWebAuthnIpc } from './desktop-webauthn-ipc';
 import { startManagedExtensionObservation } from './managed-extension-observation';
@@ -75,7 +75,7 @@ import {
   type LocalSdkServerHandle,
 } from '../api/src/services/sdk/local-sdk-server';
 import { callLocalSdkIpc } from '@aglit-ai/sdk';
-import { applyBundledRuntimeOverrides, setRuntimeMode } from '../shared/runtime-env';
+import { applyBundledRuntimeOverrides, setRuntimeMode } from '../shared/runtime/runtime-env';
 import { assertIsolatedDevUserDataPath } from '../shared/user-data-isolation';
 import { NativeExecutionAdmission } from '../api/src/services/native-execution-admission';
 import { matchDesktopCaptureScreenSource } from './desktop-capture-source-resolver';
@@ -91,8 +91,6 @@ import {
   isSessionOverlayVoiceWebContents,
 } from './session-overlay';
 import { setupScreenOverlayHandlers } from './screen-overlay';
-import { setupInteractiveLearningHandlers } from './interactive-learning-window';
-import { setupProactiveLearningHandlers } from './proactive-learning-window';
 import {
   ORPHAN_PROCESS_PATTERNS,
   isBridgeResourceProcessCommand,
@@ -378,9 +376,7 @@ async function captureMacDirectScreenCaptureHelperDisplayFrameBuffer({
     child.stdin.end(`${payload}\n`);
   });
 }
-let proactiveUserActivityListenerRegistered = false;
 let systemSuspendListenerRegistered = false;
-let proactiveIdlePollInterval: NodeJS.Timeout | null = null;
 
 const resolveEvaluationPublisher = (): { start: () => void; stop: () => void } | null => {
   if (
@@ -413,8 +409,6 @@ const resolveEvaluationPublisher = (): { start: () => void; stop: () => void } |
     throw error;
   }
 };
-let proactiveIdleLastValue: number | null = null;
-let proactiveIdleLastSentAt = 0;
 
 // -----------------------------------------------------------------------------
 // Startup profiling (writes to userData/logs/startup-profile.jsonl)
@@ -4491,7 +4485,6 @@ let sleepBlockerId: number | null = null;
 let appSuspensionBlockerId: number | null = null;
 let statusTray: any = null;
 let trayMenuUpdateTimer: NodeJS.Timeout | null = null;
-let trayDesktopActionRecordingEnabled = false;
 let emergencyKillSwitchInFlight = false;
 let quitForUpdateInProgress = false;
 
@@ -4871,19 +4864,6 @@ const showTrayNotification = (title: string, body: string) => {
   }
 };
 
-const broadcastTrayDesktopRecordingState = () => {
-  if (!mainWindow || mainWindow.isDestroyed()) {
-    return;
-  }
-  try {
-    mainWindow.webContents.send('proactive-learning:tray-recording-changed', {
-      enabled: trayDesktopActionRecordingEnabled,
-    });
-  } catch (error) {
-    console.warn('⚠️ [Tray] Failed to broadcast desktop recording state:', error);
-  }
-};
-
 const getTrayIconImage = (): any => {
   if (!nativeImage) {
     return null;
@@ -5050,31 +5030,6 @@ const openActiveSessionFromTray = async (session: ActiveSessionSnapshot): Promis
   } catch (error) {
     console.error('❌ [Tray] Failed to open active session from tray:', error);
     showTrayNotification('Aglit', 'Could not open the selected session.');
-  }
-};
-
-const setTrayDesktopActionRecordingEnabled = async (enabled: boolean): Promise<void> => {
-  if (trayDesktopActionRecordingEnabled === enabled) {
-    return;
-  }
-  trayDesktopActionRecordingEnabled = enabled;
-  broadcastTrayDesktopRecordingState();
-  await refreshStatusTrayMenu();
-};
-
-const toggleTrayDesktopActionRecording = async (): Promise<void> => {
-  const targetEnabled = !trayDesktopActionRecordingEnabled;
-  try {
-    await setTrayDesktopActionRecordingEnabled(targetEnabled);
-    showTrayNotification(
-      'Aglit',
-      targetEnabled
-        ? 'Recording desktop actions in the background. This can create a custom tool and a 1:1 custom skill.'
-        : 'Stopped recording desktop actions.'
-    );
-  } catch (error) {
-    console.error('❌ [Tray] Failed to toggle desktop action recording from tray:', error);
-    showTrayNotification('Aglit', 'Failed to update desktop action recording state.');
   }
 };
 
@@ -5532,20 +5487,6 @@ const refreshStatusTrayMenu = async () => {
   });
 
   template.push({ type: 'separator' });
-  template.push({
-    label: 'Record Desktop Actions',
-    type: 'checkbox',
-    checked: trayDesktopActionRecordingEnabled,
-    click: () => {
-      void toggleTrayDesktopActionRecording();
-    },
-  });
-  template.push({
-    label: 'Creates a custom tool + paired custom skill from captured actions',
-    enabled: false,
-  });
-
-  template.push({ type: 'separator' });
 
   if (activeSessions.length === 0) {
     template.push({ label: 'No active sessions', enabled: false });
@@ -5723,6 +5664,7 @@ const ensureProviderInvocationDestroyHandler = (webContents: WebContents | undef
 
 type SetupPermissionKind =
   | 'screen-recording'
+  | 'system-audio'
   | 'accessibility'
   | 'photos'
   | 'camera'
@@ -5738,6 +5680,7 @@ type SetupPermissionStatus = 'not-determined' | 'granted' | 'denied' | 'restrict
 
 const SETUP_PERMISSION_KINDS: readonly SetupPermissionKind[] = [
   'screen-recording',
+  'system-audio',
   'accessibility',
   'photos',
   'camera',
@@ -5752,6 +5695,7 @@ const SETUP_PERMISSION_KINDS: readonly SetupPermissionKind[] = [
 
 const SETUP_PERMISSION_PRIVACY_ANCHORS: Partial<Record<SetupPermissionKind, string>> = {
   'screen-recording': 'Privacy_ScreenCapture',
+  'system-audio': 'Privacy_ScreenCapture',
   accessibility: 'Privacy_Accessibility',
   photos: 'Privacy_Photos',
   camera: 'Privacy_Camera',
@@ -5936,6 +5880,17 @@ const requestMacOSSetupPermission = async (
   }
 
   try {
+    if (permission === 'system-audio') {
+      // Screen Recording does not prove the separate CoreAudio Tap grant.
+      // The capture request owns the OS prompt; denied audio needs this pane.
+      return {
+        supported: true,
+        permission,
+        granted: false,
+        openedSettings: await openSetupPermissionSettings(permission),
+        status: 'unknown',
+      };
+    }
     if (permission === 'screen-recording') {
       if (process.env.AGLIT_MANAGED_DEVICE === '1') {
         return {
@@ -6497,7 +6452,9 @@ const registerAppLevelIpcHandlers = () => {
     'app:macos-permissions-request',
     async (_event: IpcMainInvokeEvent, args?: { permission?: SetupPermissionKind }) => {
       const permission = args?.permission;
-      if (!permission || !SETUP_PERMISSION_KINDS.includes(permission)) {
+      if (!args || typeof args !== 'object' || Array.isArray(args) ||
+          Object.keys(args).some(key => key !== 'permission') ||
+          !permission || !SETUP_PERMISSION_KINDS.includes(permission)) {
         return {
           supported: process.platform === 'darwin' && Boolean(systemPreferences),
           permission: permission ?? 'screen-recording',
@@ -8876,10 +8833,6 @@ async function initializeServices() {
         disposeDesktopWebAuthn = null;
         if (customerHostSession) await customerHostSession.dispose();
         workspaceStartStreamHeartbeatService.stop();
-        if (proactiveIdlePollInterval) {
-          clearInterval(proactiveIdlePollInterval);
-          proactiveIdlePollInterval = null;
-        }
         console.log('🛑 [App] Shutting down services...');
         stopActionToolsAutoUpdate();
         taskScheduler.stop();
@@ -9624,7 +9577,7 @@ async function initializeServices() {
           return next();
         }
         // Skip .html file requests - let express.static serve them directly
-        // This ensures interactive-learning.html, session-overlay.html, etc. are served correctly
+        // This ensures session-overlay.html and other windows are served correctly
         if (req.path.endsWith('.html')) {
           return next();
         }
@@ -11150,7 +11103,6 @@ async function createWindow(options?: { mode?: 'local' | 'remote'; remoteUrl?: s
 
   mainWindow.webContents.once('did-finish-load', () => {
     appendStartupProfile('webContents_did_finish_load', { url: mainWindow?.webContents?.getURL() });
-    broadcastTrayDesktopRecordingState();
   });
 
   attachWebContentsConsoleLogging(mainWindow.webContents, 'main-window');
@@ -11321,8 +11273,6 @@ async function createWindow(options?: { mode?: 'local' | 'remote'; remoteUrl?: s
   if (!isCustomerVmOnlyHost()) {
     setupSessionOverlayHandlers(mainWindow);
     setupScreenOverlayHandlers();
-    setupInteractiveLearningHandlers();
-    setupProactiveLearningHandlers();
   }
   if (powerMonitor && !systemSuspendListenerRegistered) {
     systemSuspendListenerRegistered = true;
@@ -11381,35 +11331,6 @@ async function createWindow(options?: { mode?: 'local' | 'remote'; remoteUrl?: s
       }
     });
   }
-  if (powerMonitor && !proactiveUserActivityListenerRegistered) {
-    proactiveUserActivityListenerRegistered = true;
-    powerMonitor.on('user-did-something', (_event: any, details: any) => {
-      if (!mainWindow || mainWindow.isDestroyed()) {
-        return;
-      }
-      mainWindow.webContents.send('proactive-learning:user-activity', details ?? {});
-    });
-    if (typeof powerMonitor.getSystemIdleTime === 'function') {
-      proactiveIdleLastValue = powerMonitor.getSystemIdleTime();
-      proactiveIdlePollInterval = setInterval(() => {
-        if (!mainWindow || mainWindow.isDestroyed()) {
-          return;
-        }
-        const current = powerMonitor.getSystemIdleTime();
-        const now = Date.now();
-        if (
-          proactiveIdleLastValue !== null &&
-          current < proactiveIdleLastValue &&
-          now - proactiveIdleLastSentAt > 400
-        ) {
-          proactiveIdleLastSentAt = now;
-          mainWindow.webContents.send('proactive-learning:user-activity', { inputType: 'unknown' });
-        }
-        proactiveIdleLastValue = current;
-      }, 500);
-    }
-  }
-
   if (mode === 'remote') {
     const targetUrl = options?.remoteUrl;
     if (!targetUrl) {

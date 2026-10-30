@@ -7,7 +7,7 @@ import type {
 } from './useVoiceService';
 import { selectEmployeeRealtimeVoice, OPENAI_CODEX_REALTIME_VOICE_CATALOG, type ProviderModelSettings } from '@aglit-ai/types';
 import { useVoiceServiceStore } from '../stores/voiceServiceStore';
-import { filterVoiceTranscription } from '../../shared/voice-transcription-filter';
+import { filterVoiceTranscription } from '../../shared/chat/voice-transcription-filter';
 
 // Stop the previous microphone synchronously before opening another chat's call.
 let stopActiveBrowserVoice: (() => void) | null = null;

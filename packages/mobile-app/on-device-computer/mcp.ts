@@ -4,6 +4,8 @@ import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js';
 import { RUNTIME_API_ROUTE_DEFS, type ExecuteOnDeviceComputerToolInput, type OnDeviceComputerToolResult } from '@aglit-ai/types/generated/runtime-api-types';
 import { validateNativeInput } from './schemaValidation';
+import { executeApprovedMobileTool } from './toolTrust';
+import { requestMobileToolApproval } from './toolApproval';
 
 /** Hermes/RN supplies AbortSignal but older native versions omit this standard
  * method required by MCP. Adapt only signals crossing this private tool bridge.
@@ -23,7 +25,7 @@ export class MiniComputerMcp {
   private readonly server = new Server({ name: 'aglit-local-tools', version: '1.0.0' }, { capabilities: { tools: {} } });
   private readonly ready: Promise<void>;
 
-  constructor(execute: (input: ExecuteOnDeviceComputerToolInput, signal: AbortSignal) => Promise<OnDeviceComputerToolResult>) {
+  constructor(execute: (input: ExecuteOnDeviceComputerToolInput, signal: AbortSignal) => Promise<OnDeviceComputerToolResult>, computerLabel = 'This mobile computer') {
     const body = RUNTIME_API_ROUTE_DEFS.executeOnDeviceComputerTool.requestBodySchema!;
     const inputSchema = { type: 'object' as const, properties: { request: body }, required: ['request'], additionalProperties: false };
     this.server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: [{
@@ -34,7 +36,7 @@ export class MiniComputerMcp {
       validateNativeInput(inputSchema, request.params.arguments);
       const input = request.params.arguments!.request as ExecuteOnDeviceComputerToolInput;
       try {
-        const result = await execute(input, compatibleSignal(context.signal));
+        const result = await executeApprovedMobileTool(input, compatibleSignal(context.signal), (approved, signal) => requestMobileToolApproval(approved, signal, computerLabel), execute);
         return { content: [{ type: 'text' as const, text: JSON.stringify(result) }] };
       } catch (error) {
         return { isError: true, content: [{ type: 'text' as const, text: error instanceof Error ? error.message : 'Local tool failed' }] };

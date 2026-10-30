@@ -1,8 +1,8 @@
-import type { NativeChatReadBridge } from '../shared/native-chat-read';
+import type { NativeChatReadBridge } from '../shared/native/native-chat-read';
 import { contextBridge, ipcRenderer } from 'electron';
 
 import type { ApiAgent } from '../src/types/api';
-import type { ScreenOverlayState } from '../shared/screen-overlay';
+import type { ScreenOverlayState } from '../shared/native/screen-overlay';
 
 type AgentConfig = ApiAgent & {
   greetingPhrases?: string[];
@@ -12,7 +12,7 @@ type AgentConfig = ApiAgent & {
   apiKeys?: Array<{ id?: string; name?: string }>;
 };
 import log from 'electron-log/renderer';
-import { resolveRuntimeEnvValue } from '../shared/runtime-env';
+import { resolveRuntimeEnvValue } from '../shared/runtime/runtime-env';
 
 // Initialize renderer logging - forwards to main process log file
 log.transports.ipc.level = 'info';
@@ -586,6 +586,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   requestMacOSPermission: (
     permission:
       | 'screen-recording'
+      | 'system-audio'
       | 'accessibility'
       | 'photos'
       | 'camera'

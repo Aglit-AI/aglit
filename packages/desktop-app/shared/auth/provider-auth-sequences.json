@@ -1,0 +1,16 @@
+{
+  "login": {
+    "claude": ["", "", "", "", "/login", ""],
+    "codex": ["", "/login", "login"],
+    "qwen": ["", "", "", "/auth", ""],
+    "grok": [""],
+    "copilot": [""]
+  },
+  "relogin": {
+    "claude": ["", "", "", "", "/login", ""],
+    "codex": ["", "/logout", "", "/login", "login"],
+    "qwen": ["", "", "", "/auth", ""],
+    "grok": [""],
+    "copilot": [""]
+  }
+}

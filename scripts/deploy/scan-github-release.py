@@ -123,6 +123,7 @@ OWNED_SOURCE_PATHS = (
     'packages/pipeline-app/src/pipeline-controller-manifest.cjs',
     'packages/pipeline-app/src/pipeline-controller-source.cjs',
     'packages/host-app/electron/customer-mac-vendor-consumer.ts',
+    'packages/types/schema/runtime-api.openapi.yaml',
 ) + public_renderer.SOURCE_PATHS + public_sdk.SOURCE_PATHS + public_dotnet.SOURCE_PATHS
 SDK_SOURCE_PATHS = ('packages/sdk/LICENSE', 'packages/sdk/package.json')
 ICON_SOURCE_PATH = 'assets/icons/icon.icns'
@@ -198,7 +199,7 @@ def print_member_rejection(error):
 
 
 def print_inspection_failure(error):
-    """Best-effort fixed boundary/class only; never exception text or trace."""
+    """Fixed class and owned scanner coordinate; never exception text or trace."""
     try:
         classes = {OSError: 'OSError', FileNotFoundError: 'FileNotFoundError',
                    PermissionError: 'PermissionError', ValueError: 'ValueError',
@@ -210,7 +211,9 @@ def print_inspection_failure(error):
                    struct.error: 'StructError', zipfile.BadZipFile: 'BadZipFile',
                    gzip.BadGzipFile: 'BadGzipFile', json.JSONDecodeError: 'JSONDecodeError',
                    subprocess.TimeoutExpired: 'TimeoutExpired',
-                   subprocess.CalledProcessError: 'CalledProcessError'}
+                   subprocess.CalledProcessError: 'CalledProcessError',
+                   AttributeError: 'AttributeError', AssertionError: 'AssertionError',
+                   NameError: 'NameError', UnboundLocalError: 'UnboundLocalError'}
         phases = {'arguments', 'source-configuration', 'zip-inspection', 'package-binding',
                   'installer-inspection', 'native-elicitation', 'asset-hash',
                   'blockmap-inspection', 'receipt'}
@@ -218,6 +221,13 @@ def print_inspection_failure(error):
             return
         row = {'kind': 'aglit-release-inspection-failure-v1', 'operation': 'python-scanner',
                'phase': INSPECTION_PHASE, 'errorClass': classes.get(type(error), 'Other')}
+        frame, scanner_line, walked = error.__traceback__, None, 0
+        while frame is not None and walked < 64:
+            if frame.tb_frame.f_code.co_filename == __file__:
+                scanner_line = frame.tb_lineno
+            frame, walked = frame.tb_next, walked + 1
+        if frame is None and type(scanner_line) is int and 0 < scanner_line <= 1000000:
+            row['scannerLine'] = scanner_line
         line = 'Release inspection failure: ' + json.dumps(row, separators=(',', ':'))
         if len(line.encode('utf-8')) + 1 <= 1024:
             print(line, file=sys.stderr)
@@ -598,7 +608,14 @@ def inspect_owned_entry(name, stream, length):
                 continue
             for category, pattern in RULES:
                 if category != 'email-address':
-                    need(pattern.search(view) is None, category)
+                    for found in pattern.finditer(view):
+                        # Require the complete source-bound virtual URI description.
+                        # Every other original non-email finding still rejects.
+                        proof = (TECHNICAL_LITERAL_PROVENANCE.prove(
+                            logical, view, found.start(), found.end(), category, TARGET_PLATFORM)
+                            if category == 'developer-profile' and
+                            TECHNICAL_LITERAL_PROVENANCE is not None else None)
+                        need(proof is not None and proof['role'] == 'mobile-workspace-preview-uri', category)
     ranges, matches = [], 0
     for category, pattern in RULES:
         if category not in ('email-address', 'private-key', 'developer-profile', 'access-token'):

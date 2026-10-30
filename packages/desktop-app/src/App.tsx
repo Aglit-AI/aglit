@@ -1,6 +1,5 @@
 import { isPrivateNativeRuntimeView, privateNativeRuntimeBridge } from './api/private-native-runtime';
 import { useRemoteConnectionFailureNotice } from './hooks/useRemoteConnectionFailureNotice';
-import { nativeComputerUi } from './utils/native-control-ui';
 import { parseTeamInvitationUrl } from '@aglit-ai/types';
 import { type TypedTFunction, useTypedTranslation } from '@/i18n';
 
@@ -15,7 +14,7 @@ import {
 } from '@aglit-ai/types';
 import { Copy } from 'lucide-react';
 
-import type { ScreenOverlayState } from '../shared/screen-overlay';
+import type { ScreenOverlayState } from '../shared/native/screen-overlay';
 // Load debug tools
 import analyticsService from './analytics';
 import { typedApi } from './api/desktop-api';
@@ -688,11 +687,6 @@ function AppShell({
   );
   const dependencyInstallTriggeredRef = useRef(false);
 
-  const proactiveCaptureInFlightRef = useRef(false);
-  const proactivePendingActionRef = useRef<'click' | 'type' | 'scroll' | null>(null);
-  const proactiveLastCaptureRef = useRef(0);
-  const proactiveTypingTimeoutRef = useRef<number | null>(null);
-
   // Authentication state
   const {
     user,
@@ -788,17 +782,10 @@ function AppShell({
   const isRemoteRuntimeSurface = remoteScoped || isWorkspaceRemoteContext || isPublicRemoteContext;
   const isOverlayWindow =
     typeof window !== 'undefined' && Boolean((window as any).avatarOverlayAPI);
-  const interactiveLearningEnabled = providerSettingsStore(
-    state => state.interactiveLearningEnabled
-  );
   const developerModeEnabled = providerSettingsStore(state => state.developerModeEnabled);
   const [hasWorkspaceAdminAccess, setHasWorkspaceAdminAccess] = useState(false);
   const [hasRemoteSessionsPage, setHasRemoteSessionsPage] = useState(false);
   const canAccessWorkspacePage = hasWorkspaceAdminAccess;
-  const proactiveUILearningEnabled = providerSettingsStore(
-    state => state.proactiveUILearningEnabled
-  );
-  const [trayDesktopRecordingEnabled, setTrayDesktopRecordingEnabled] = useState(false);
   const wakeWordSummonEnabled = providerSettingsStore(state => state.wakeWordSummonEnabled);
   const agents = useAgentStore(state => state.agents);
   const conversations = useSessionConversationStore(state => state.conversations);
@@ -942,261 +929,6 @@ function AppShell({
   const subscription = useUserContext(state => state.subscription);
 
   const setPendingAgentImport = usePageStore(state => state.setPendingAgentImport);
-
-  useEffect(() => {
-    if (!isDesktop || !window.electronAPI?.invoke) return;
-    if (!interactiveLearningEnabled) {
-      void window.electronAPI.invoke('interactive-learning:close', {});
-    }
-  }, [interactiveLearningEnabled, isDesktop]);
-
-  useEffect(() => {
-    if (!isDesktop || !window.electronAPI?.on) {
-      return;
-    }
-    const electronAPI = window.electronAPI;
-    const handleTrayRecordingChanged = (payload?: { enabled?: boolean }) => {
-      setTrayDesktopRecordingEnabled(payload?.enabled === true);
-    };
-    electronAPI.on?.('proactive-learning:tray-recording-changed', handleTrayRecordingChanged);
-    return () => {
-      electronAPI.removeListener?.(
-        'proactive-learning:tray-recording-changed',
-        handleTrayRecordingChanged
-      );
-    };
-  }, [isDesktop]);
-
-  useEffect(() => {
-    if (!isDesktop || !window.electronAPI?.invoke) return;
-    const desktopActionRecordingEnabled = proactiveUILearningEnabled || trayDesktopRecordingEnabled;
-    if (!desktopActionRecordingEnabled || isOverlayWindow) return;
-
-    let cancelled = false;
-    type FrontmostInfo = {
-      appId: string;
-      windowId?: string;
-      ownerName?: string;
-      title?: string;
-      capturedAt: number;
-    };
-    const lastFrontmostRef = { current: null as FrontmostInfo | null };
-
-    const shouldCaptureTyping = (event: KeyboardEvent) => {
-      if (event.metaKey || event.ctrlKey || event.altKey) return false;
-      if (event.key.length === 1) return true;
-      return event.key === 'Enter' || event.key === 'Backspace' || event.key === 'Delete';
-    };
-
-    const triggerCapture = async (
-      action: 'click' | 'type' | 'scroll',
-      frontmostOverride?: FrontmostInfo | null
-    ) => {
-      if (cancelled) return;
-      if (proactiveCaptureInFlightRef.current) {
-        proactivePendingActionRef.current = action;
-        return;
-      }
-      const now = Date.now();
-      if (now - proactiveLastCaptureRef.current < PROACTIVE_CAPTURE_COOLDOWN_MS) {
-        proactivePendingActionRef.current = action;
-        return;
-      }
-
-      proactiveCaptureInFlightRef.current = true;
-      proactiveLastCaptureRef.current = now;
-
-      try {
-        console.log(`[ProactiveLearning] Capture triggered (${action})`);
-        const actionContextPromise = (async () => {
-          const fallbackFrontmost =
-            frontmostOverride && now - frontmostOverride.capturedAt < 5000
-              ? frontmostOverride
-              : null;
-          const frontmostPromise = window.electronAPI?.invoke
-            ? window.electronAPI.invoke('proactive-learning:get-frontmost-window')
-            : Promise.resolve(null);
-          const cursorPromise =
-            action === 'click'
-              ? window.electronAPI?.invoke?.('remote-desktop:get-cursor-position')
-              : Promise.resolve(null);
-
-          const [frontmostResult, cursorResult] = await Promise.all([
-            frontmostPromise,
-            cursorPromise,
-          ]);
-
-          const frontmostData =
-            fallbackFrontmost ??
-            (frontmostResult && typeof frontmostResult === 'object' && frontmostResult.success
-              ? frontmostResult.data
-              : null);
-          const cursorData =
-            cursorResult?.success ? cursorResult : null;
-
-          return {
-            frontmost: frontmostData
-              ? {
-                  appId: frontmostData.appId,
-                  windowId: frontmostData.windowId,
-                  ownerName: frontmostData.ownerName,
-                  title: frontmostData.title,
-                }
-              : undefined,
-            cursor:
-              cursorData && typeof cursorData.x === 'number' && typeof cursorData.y === 'number'
-                ? { x: cursorData.x, y: cursorData.y }
-                : undefined,
-          };
-        })();
-        const actionContext = await actionContextPromise;
-        const targetWindowId = actionContext.frontmost?.windowId;
-        const targetAppId = actionContext.frontmost?.appId;
-        if (!targetWindowId || !targetAppId) {
-          throw new Error('Exact frontmost window target was unavailable for proactive capture');
-        }
-        const target = {
-          appId: targetAppId,
-          windowId: targetWindowId,
-          captureTarget: 'window',
-        } as const;
-        const capturePromise = nativeComputerUi.desktop(
-          { action: 'capture', appId: target.appId, windowId: target.windowId },
-          `UI: Capture ${target.captureTarget} view after ${action} action`,
-          { sessionId: 'proactive-learning' }
-        );
-        const timeoutPromise = new Promise<never>((_, reject) => {
-          window.setTimeout(() => reject(new Error('Capture timeout')), 15000);
-        });
-        const result = await Promise.race([capturePromise, timeoutPromise]);
-
-        if (!cancelled && result.success && result.data) {
-          const payload =
-            result.data && typeof result.data === 'object'
-              ? {
-                  ...(result.data as unknown as Record<string, unknown>),
-                  captureTarget: target.captureTarget,
-                  captureAppId: target.appId,
-                  captureWindowId: target.windowId,
-                  actionContext,
-                }
-              : result.data;
-          await window.electronAPI?.invoke?.('proactive-learning:record-frame', {
-            action,
-            timestamp: now,
-            payload,
-          });
-        } else if (!cancelled) {
-          console.warn('[ProactiveLearning] Capture returned no data:', result);
-        }
-      } catch (error) {
-        console.warn('[ProactiveLearning] Failed to capture desktop state:', error);
-      } finally {
-        proactiveCaptureInFlightRef.current = false;
-        if (proactivePendingActionRef.current) {
-          const pending = proactivePendingActionRef.current;
-          proactivePendingActionRef.current = null;
-          void triggerCapture(pending);
-        }
-      }
-    };
-
-    const handleClick = () => {
-      if (window.electronAPI?.invoke) {
-        void window.electronAPI
-          .invoke('proactive-learning:get-frontmost-window')
-          .then(response => {
-            if (response?.success && response.data?.appId) {
-              lastFrontmostRef.current = {
-                appId: response.data.appId,
-                windowId: response.data.windowId,
-                ownerName: response.data.ownerName,
-                title: response.data.title,
-                capturedAt: Date.now(),
-              };
-            }
-          })
-          .finally(() => {
-            void triggerCapture('click', lastFrontmostRef.current);
-          });
-        return;
-      }
-      void triggerCapture('click');
-    };
-
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (!shouldCaptureTyping(event)) return;
-      if (window.electronAPI?.invoke) {
-        void window.electronAPI.invoke('proactive-learning:get-frontmost-window').then(response => {
-          if (response?.success && response.data?.appId) {
-            lastFrontmostRef.current = {
-              appId: response.data.appId,
-              windowId: response.data.windowId,
-              ownerName: response.data.ownerName,
-              title: response.data.title,
-              capturedAt: Date.now(),
-            };
-          }
-        });
-      }
-      if (proactiveTypingTimeoutRef.current) {
-        window.clearTimeout(proactiveTypingTimeoutRef.current);
-      }
-      proactiveTypingTimeoutRef.current = window.setTimeout(() => {
-        proactiveTypingTimeoutRef.current = null;
-        void triggerCapture('type', lastFrontmostRef.current);
-      }, PROACTIVE_TYPING_DELAY_MS);
-    };
-
-    const handleUserActivity = (payload?: { type?: string; inputType?: string }) => {
-      const rawType =
-        typeof payload === 'string' ? payload : (payload?.inputType ?? payload?.type ?? '');
-      const normalized = String(rawType).toLowerCase();
-      if (!normalized || normalized === 'unknown' || normalized === 'idle') {
-        if (proactiveTypingTimeoutRef.current) {
-          window.clearTimeout(proactiveTypingTimeoutRef.current);
-        }
-        proactiveTypingTimeoutRef.current = window.setTimeout(() => {
-          proactiveTypingTimeoutRef.current = null;
-          void triggerCapture('type', lastFrontmostRef.current);
-        }, PROACTIVE_TYPING_DELAY_MS);
-        return;
-      }
-      if (normalized.includes('scroll')) {
-        void triggerCapture('scroll', lastFrontmostRef.current);
-        return;
-      }
-      if (normalized.includes('key')) {
-        if (proactiveTypingTimeoutRef.current) {
-          window.clearTimeout(proactiveTypingTimeoutRef.current);
-        }
-        proactiveTypingTimeoutRef.current = window.setTimeout(() => {
-          proactiveTypingTimeoutRef.current = null;
-          void triggerCapture('type', lastFrontmostRef.current);
-        }, PROACTIVE_TYPING_DELAY_MS);
-        return;
-      }
-      if (normalized.includes('mouse') || normalized.includes('click')) {
-        void triggerCapture('click', lastFrontmostRef.current);
-      }
-    };
-
-    const electronAPI = window.electronAPI;
-    electronAPI?.on?.('proactive-learning:user-activity', handleUserActivity);
-    document.addEventListener('click', handleClick, true);
-    document.addEventListener('keydown', handleKeyDown, true);
-
-    return () => {
-      cancelled = true;
-      electronAPI?.removeListener?.('proactive-learning:user-activity', handleUserActivity);
-      document.removeEventListener('click', handleClick, true);
-      document.removeEventListener('keydown', handleKeyDown, true);
-      if (proactiveTypingTimeoutRef.current) {
-        window.clearTimeout(proactiveTypingTimeoutRef.current);
-        proactiveTypingTimeoutRef.current = null;
-      }
-    };
-  }, [isDesktop, proactiveUILearningEnabled, trayDesktopRecordingEnabled, isOverlayWindow]);
 
   // Handle agent import deep links (aglit-ai://agents/{agentId})
   useEffect(() => {

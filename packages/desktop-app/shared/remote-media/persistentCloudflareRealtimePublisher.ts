@@ -1,4 +1,4 @@
-import { requireProviderMediaFanout } from '../remote-media-transport-policy';
+import { requireProviderMediaFanout } from './remote-media-transport-policy';
 import { CloudflareRealtimePublisher } from './cloudflareRealtimePublisher';
 import type { CloudflareRealtimePublisherOptions } from './cloudflareRealtimePublisher';
 import type { CloudflareRealtimeSource } from './cloudflareRealtimeProtocol';

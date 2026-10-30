@@ -26,17 +26,26 @@ OPTIONAL_SOURCE_PATHS = (
 _IDENTIFIER = rb'[A-Za-z_$][A-Za-z0-9_$]{0,63}'
 _INTRO_KEYS = ('titleLead', 'titleEnd', 'description', 'platformTitle',
                'platformDescription', 'personalPlanNotice', 'enterpriseLabel', 'enterpriseEmail')
+_INTRO_FREE_RELEASE_KEYS = ('description', 'platformTitle', 'platformDescription',
+                           'personalPlanNotice', 'freeReleaseNotice', 'enterpriseLabel', 'enterpriseEmail')
 _INTRO_CONTACT = b'"enterpriseEmail": "support@aglit.ai"'
 _INTRO_IMPORT = b"import productIntro from './product-intro-copy.json';"
 _INTRO_LINK = b'<a href={`mailto:${productIntro.enterpriseEmail}`}>{productIntro.enterpriseEmail}</a>'
 _SUBSCRIPTION_KEYS = ('title', 'description', 'aiCredits', 'accountTrial',
                       'requiredAccess', 'personalUse', 'proPlan', 'enterprise')
 _SUBSCRIPTION_COPY_SHA256 = '53673ff51ce250c1c40c675eb8c0ae49c23cbef7ba651cc9a42beaa895b3a7cb'
+_SUBSCRIPTION_REMOTE_LOGIN_COPY_SHA256 = 'b7fe70ba9bff42d6a0ba42b92d0de8149936a4c54e0b822e8fc7e2f7ed892e95'
 _SUBSCRIPTION_IMPORT = b"import subscriptionCopy from '../../../../host-setup-shared/src/ui/subscription-copy.json';"
 _HOISTED_SUBSCRIPTION_CONTACT = re.compile(
     rb'(?<![A-Za-z0-9_$])(?P<binding>' + _IDENTIFIER + rb')='
     rb'(?P<quote>[`\"\'])(?P<expression>Enterprise use requires a license\. Contact '
     rb'(?P<public>support@aglit\.ai) for enterprise plans\.)(?P=quote),'
+    rb'(?:'
+    rb'(?P<remote_description_binding>' + _IDENTIFIER + rb')='
+    rb'(?P<description_quote>[`\"\'])Sign in to control your other computers\.(?P=description_quote),'
+    rb'(?P<remote_requirement_binding>' + _IDENTIFIER + rb')='
+    rb'(?P<requirement_quote>[`\"\'])Anywhere Access requires a subscription after your 30-day account trial\.(?P=requirement_quote),'
+    rb')?'
     + _IDENTIFIER + rb'=\{(?P<fields>(?:' + _IDENTIFIER + rb':' + _IDENTIFIER +
     rb',){0,15}' + _IDENTIFIER + rb':' + _IDENTIFIER + rb')\}')
 _HOISTED_INTRO_CONTACT = re.compile(
@@ -94,6 +103,7 @@ class Provenance:
         self._rules = [(role, name, snippet, re.compile(pattern))
                        for role, name, snippet, pattern in _RULES if snippet in blobs[name]]
         self._intro_contact = False
+        self._intro_keys = None
         if all(name in blobs for name in OPTIONAL_SOURCE_PATHS[:2]):
             def unique(pairs):
                 result = {}
@@ -103,17 +113,23 @@ class Provenance:
                     result[key] = value
                 return result
             copy = json.loads(blobs[OPTIONAL_SOURCE_PATHS[0]], object_pairs_hook=unique)
-            self._intro_contact = (type(copy) is dict and tuple(copy) == _INTRO_KEYS
+            self._intro_contact = (type(copy) is dict and tuple(copy) in (_INTRO_KEYS, _INTRO_FREE_RELEASE_KEYS)
                 and copy.get('enterpriseEmail') == 'support@aglit.ai'
                 and blobs[OPTIONAL_SOURCE_PATHS[0]].count(_INTRO_CONTACT) == 1
                 and _INTRO_IMPORT in blobs[OPTIONAL_SOURCE_PATHS[1]]
                 and _INTRO_LINK in blobs[OPTIONAL_SOURCE_PATHS[1]])
             if self._intro_contact:
+                self._intro_keys = tuple(copy)
                 self._rules.append(('product-intro-public-contact', OPTIONAL_SOURCE_PATHS[0],
                     _INTRO_CONTACT, re.compile(rb'(?<![A-Za-z0-9_$])enterpriseEmail:'
                     rb'(?P<quote>[`\"\'])(?P<public1>support@aglit\.ai)(?P=quote)')))
-        self._subscription_contact = (all(name in blobs for name in OPTIONAL_SOURCE_PATHS[2:])
-            and _sha(blobs[OPTIONAL_SOURCE_PATHS[2]]) == _SUBSCRIPTION_COPY_SHA256
+        self._subscription_keys = ({
+            _SUBSCRIPTION_COPY_SHA256: _SUBSCRIPTION_KEYS,
+            _SUBSCRIPTION_REMOTE_LOGIN_COPY_SHA256:
+                _SUBSCRIPTION_KEYS + ('remoteLoginDescription', 'remoteLoginRequirement'),
+        }.get(_sha(blobs[OPTIONAL_SOURCE_PATHS[2]]))
+            if all(name in blobs for name in OPTIONAL_SOURCE_PATHS[2:]) else None)
+        self._subscription_contact = (self._subscription_keys is not None
             and _SUBSCRIPTION_IMPORT in blobs[OPTIONAL_SOURCE_PATHS[3]]
             and b'{subscriptionCopy.title}' in blobs[OPTIONAL_SOURCE_PATHS[3]]
             and b'{subscriptionCopy.description}' in blobs[OPTIONAL_SOURCE_PATHS[3]])
@@ -149,7 +165,7 @@ class Provenance:
             for match in _HOISTED_INTRO_CONTACT.finditer(body, max(0, start - 256),
                                                         min(len(body), end + 2048)):
                 fields = [tuple(item.split(b':')) for item in match['fields'].split(b',')]
-                if tuple(key.decode('ascii') for key, _ in fields) != _INTRO_KEYS:
+                if tuple(key.decode('ascii') for key, _ in fields) != self._intro_keys:
                     continue
                 binding = match['binding']
                 if fields[-1] != (b'enterpriseEmail', binding) or sum(value == binding for _, value in fields) != 1:
@@ -169,10 +185,20 @@ class Provenance:
             for match in _HOISTED_SUBSCRIPTION_CONTACT.finditer(body, max(0, start - 256),
                                                                min(len(body), end + 2048)):
                 fields = [tuple(item.split(b':')) for item in match['fields'].split(b',')]
-                if tuple(key.decode('ascii') for key, _ in fields) != _SUBSCRIPTION_KEYS:
+                if tuple(key.decode('ascii') for key, _ in fields) != self._subscription_keys:
                     continue
                 binding = match['binding']
-                if fields[-1] != (b'enterprise', binding) or sum(value == binding for _, value in fields) != 1:
+                enterprise_index = self._subscription_keys.index('enterprise')
+                if fields[enterprise_index] != (b'enterprise', binding) or sum(value == binding for _, value in fields) != 1:
+                    continue
+                remote_bindings = (match['remote_description_binding'], match['remote_requirement_binding'])
+                if self._subscription_keys == _SUBSCRIPTION_KEYS:
+                    if any(value is not None for value in remote_bindings):
+                        continue
+                elif (fields[-2:] != [(b'remoteLoginDescription', remote_bindings[0]),
+                                     (b'remoteLoginRequirement', remote_bindings[1])]
+                      or any(binding is None or sum(value == binding for _, value in fields) != 1
+                             for binding in remote_bindings)):
                     continue
                 begin, finish = match.span('public')
                 if not start <= begin < finish <= end:
