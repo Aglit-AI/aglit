@@ -15,6 +15,24 @@ const json = value => JSON.stringify(value, null, 2) + '\n';
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const stamp = value => ['dev', 'ino', 'size', 'mode', 'uid', 'gid', 'nlink', 'mtimeNs', 'ctimeNs'].map(key => String(value[key])).join(':');
 const platform = () => process.platform === 'darwin' && process.arch === 'arm64' ? 'mac' : process.platform === 'win32' && process.arch === 'x64' ? 'win' : null;
+async function publisherToken() {
+  const keychain = require('../dev/deployer-secrets.cjs');
+  const before = keychain.describeSecret('npm-publish-token');
+  const token = keychain.readSecretText('npm-publish-token');
+  need(/^npm_[A-Za-z0-9_]{20,1000}$/.test(token), 'NPM_RUNTIME_PUBLISHING_CREDENTIAL');
+  const response = await fetch('https://registry.npmjs.org/-/whoami', {redirect: 'error', headers: {Authorization: 'Bearer ' + token}, signal: AbortSignal.timeout(15000)});
+  const text = await response.text();
+  need(response.ok && Buffer.byteLength(text) <= 4096, 'NPM_RUNTIME_COMPANY_PUBLISHER_REQUIRED');
+  let identity;
+  try { identity = JSON.parse(text); } catch { throw Error('NPM_RUNTIME_COMPANY_PUBLISHER_REQUIRED'); }
+  need(identity?.username === 'aglit-ai-dev', 'NPM_RUNTIME_COMPANY_PUBLISHER_REQUIRED');
+  need(same(before, keychain.describeSecret('npm-publish-token')), 'NPM_RUNTIME_PUBLISHING_CREDENTIAL_CHANGED');
+  return token;
+}
+async function publisherReady() {
+  await publisherToken();
+  return {kind: 'aglit-npm-publisher-ready-v1', ready: true};
+}
 function original() {
   const native = platform(); need(native, 'NPM_RUNTIME_NATIVE_PLATFORM');
   const file = path.join(root, '.deploy-state/desktop-app-package.json'), held = files.read(file);
@@ -230,8 +248,7 @@ async function publish(channel) {
     return promote(context, channel, version);
   }
   const prepared = await prepare(context), plan = prepared.plan;
-  const token = require('../dev/deployer-secrets.cjs').readSecretText('npm-publish-token');
-  need(/^npm_[A-Za-z0-9_]{20,1000}$/.test(token), 'NPM_RUNTIME_PUBLISHING_CREDENTIAL');
+  const token = await publisherToken();
   const published = [];
   for (const item of plan.packages) published.push(await publishPackage(item, context, token, context.built.platform));
   const qualification = contract.qualification({kind: 'aglit-npm-runtime-qualification-v1', runtimeVersion: contract.runtimeVersion(plan.runtime.version, plan.runtime.platform), platform: plan.runtime.platform, sourceCommit: plan.sourceCommit, archive: plan.runtime.archive, packages: published, inspection: plan.inspection});
@@ -269,7 +286,7 @@ async function promote(context, channel, version) {
   if (current?.version !== version) {
     const base = path.join(os.homedir(), '.aglit-ai/pipelines/staging/npm-runtime-' + context.built.platform); await files.privateDirectory(base, true);
     const config = path.join(base, 'promotion-' + crypto.randomUUID() + '-npmrc');
-    const token = require('../dev/deployer-secrets.cjs').readSecretText('npm-publish-token'); need(/^npm_[A-Za-z0-9_]{20,1000}$/.test(token), 'NPM_RUNTIME_PUBLISHING_CREDENTIAL');
+    const token = await publisherToken();
     files.exclusive(config, 'registry=https://registry.npmjs.org/\n//registry.npmjs.org/:_authToken=' + token + '\n');
     const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^npm_config_|^node_auth_token$|^npm_token$/i.test(key)));
     try { npm.run(packageRoot, ['dist-tag', 'add', '@aglit-ai/cli@' + version, tag, '--registry=https://registry.npmjs.org/', '--logs-max=0'], {cwd: base, env: {...env, NPM_CONFIG_USERCONFIG: config}}); }
@@ -312,13 +329,14 @@ function preflight() {
   require('./heavy-deploy-lease-disk-admission.cjs').inspect({mode: 'allocating', allowanceBytes: Math.max(2000000000, zip.size * 3), roots: [context.built.directory, path.join(os.homedir(), '.aglit-ai/pipelines/staging')]});
   return {platform: context.built.platform, version: context.built.version, sourceCommit: context.built.source, buildReceiptSha256: context.held.sha256, archiveSha256: zip.sha256, nativeInspection: 'required-during-prepare', published: false};
 }
-module.exports = {splitArchive, prepare, publish, verify, preflight};
+module.exports = {splitArchive, prepare, publish, verify, preflight, publisherReady};
 if (require.main === module) {
   const args = process.argv.slice(2).filter(value => value !== '--');
   (async () => {
-    if (args.length === 1 && args[0] === '--preflight') console.log(JSON.stringify(preflight()));
+    if (args.length === 1 && args[0] === '--publisher-ready') console.log(JSON.stringify(await publisherReady()));
+    else if (args.length === 1 && args[0] === '--preflight') console.log(JSON.stringify(preflight()));
     else if (args.length === 1 && args[0] === '--prepare') { const prepared = await prepare(original()); console.log(JSON.stringify({prepared: true, file: prepared.file, published: false})); }
     else if (args.length === 3 && ['--publish', '--verify'].includes(args[0]) && args[1] === '--channel' && ['canary', 'stable'].includes(args[2])) console.log(JSON.stringify(await (args[0] === '--publish' ? publish(args[2]) : verify(args[2]))));
-    else throw Error('Use --preflight, --prepare, or --publish|--verify --channel canary|stable');
+    else throw Error('Use --publisher-ready, --preflight, --prepare, or --publish|--verify --channel canary|stable');
   })().catch(error => { console.error(error.message); process.exitCode = 1; });
 }
