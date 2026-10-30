@@ -26,6 +26,7 @@ MEMBERS = {'package/' + name for name in (
 PUBLIC_UPDATER_SHA256 = {
     '1b963ac3e19029270dba8361f58a7984e0f9c936d3ac494e91a8329b72ce80ce',
     'b34bda7309d7a9b598c373e5795ffa1d377f0d2a01ddfabc57f96e4945b081a2',
+    '3bad399604970ac8cab303828a160721873f7f10fbd2de8a5fdc06a6d426ef4e',
 }
 
 
