@@ -4,7 +4,7 @@ const path = require('node:path');
 // Public installers can execute ordinary owner-authorized pipelines. The fixed
 // employee migration readers belong to the source installation that owns their
 // private configuration and credentials; shipping them embeds employee details.
-// Private operator configuration is required only by jobs that consume it.
+// Keep original-repository admission denied until that source owner hands off.
 function publicPipelineModules(packageDir) {
   if (process.env.AGLIT_GITHUB_RELEASE !== '1') return new Map();
   const root = path.resolve(packageDir, '../pipeline-app/src');
@@ -22,8 +22,7 @@ function publicPipelineModules(packageDir) {
       };
     }
     const {originalControllerSourceDirectory}=require('./pipeline-controller-source-owner.cjs');
-    function readPipelineNativeEnvironment(input){if(isOriginalRepository(input.repositoryUrl))unavailable();return {};}
-    module.exports={readPipelineNativeEnvironment,createLegacyPipelineCustody,isOriginalRepository,originalControllerSourceDirectory,requiresPrivateSourceParent:true};
+    module.exports={createLegacyPipelineCustody,isOriginalRepository,originalControllerSourceDirectory,requiresPrivateSourceParent:true};
   `;
   // Capacity uses the existing private device configuration and host-key pin.
   // Its implementation contains no employee routes and must remain executable

@@ -3,14 +3,14 @@ import os from 'node:os';
 import { performance } from 'node:perf_hooks';
 import { PathManager } from '../../utils/path-manager';
 import type { createDevicePipelineService } from '@aglit-ai/pipeline-app/device-service';
-import { readPipelineNativeEnvironment, isOriginalRepository } from '@aglit-ai/pipeline-app/legacy-custody';
+import { isOriginalRepository } from '@aglit-ai/pipeline-app/legacy-custody';
 import { getLocalSessionDeviceId } from '../chat/session-config-utils';
 import { createDevicePipelineAgentAdapter } from './device-pipeline-agent-adapter';
 import { createNativePipelineExecutionAdapter } from './native-pipeline-execution-adapter';
 import { createLegacyPipelineRemoteEvidenceReader } from '@aglit-ai/pipeline-app/legacy-remote-evidence';
 import { revalidateNativePipelineAuthorization } from '../../middleware/native-pipeline-channel-auth';
 
-import { readOriginalAgleLaunchContextPolicy } from '@aglit-ai/pipeline-app/original-launch-context';
+import { readLocalPipelineExecution } from '@aglit-ai/pipeline-app/local-execution';
 import { createControllerSupervisor } from '@aglit-ai/pipeline-app/controller-supervisor';
 import { createAutomaticControllerAdoption, type InstalledControllerUpdater } from '@aglit-ai/pipeline-app/controller-adoption';
 import { getInstalledControllerCandidate, holdControllerGenerationFiles } from './pipeline-controller-installed';
@@ -113,12 +113,10 @@ export function getDevicePipelineRuntime(): Service {
     options: {
     hostProtocol,
     admissionPolicy: qualifyNewAdmission,
-    commandContext: ({ pipeline }) => {
-      if (!isOriginalRepository(pipeline.repositoryUrl)) return null;
-      const context = readOriginalAgleLaunchContextPolicy();
-      if (!context) throw new Error('Original native command context has not been certified');
-      return context;
-    },
+    commandContext: ({ pipeline, run, node }) => readLocalPipelineExecution({
+      repositoryUrl: pipeline.repositoryUrl, packagePath: run.packagePath,
+      branch: node.branch, sourceCommit: run.sourceCommit,
+    })?.commandContext ?? null,
     executionAdapter: createNativePipelineExecutionAdapter(),
     legacyLogReader: async reference => {
       // Historical reads are optional and cannot block current delivery.
@@ -130,17 +128,18 @@ export function getDevicePipelineRuntime(): Service {
       await revalidateNativePipelineAuthorization(context.authorization);
       const qualification = await qualifyNewAdmission();
       if (!qualification.allowed) return qualification;
-      return { allowed: true, close: () => {}, revalidate: async () => {
+      const local = readLocalPipelineExecution({ repositoryUrl: context.authorization.repositoryUrl,
+        packagePath: context.packagePath, branch: context.node.branch, sourceCommit: context.request.sourceCommit });
+      return { allowed: true, ...local, close: () => {}, revalidate: async () => {
         const grant = await runtime!.getNativeAuthorization(context.authorization.id);
         await revalidateNativePipelineAuthorization(grant);
         return (await qualifyNewAdmission()).allowed;
       }};
     },
-    nodeEnvironment: ({ pipeline, run, node }) => readPipelineNativeEnvironment({
-      id: pipeline.id, repositoryId: pipeline.repositoryId,
+    nodeEnvironment: ({ pipeline, run, node }) => readLocalPipelineExecution({
       repositoryUrl: pipeline.repositoryUrl, packagePath: run.packagePath,
-      sourceCommit: run.sourceCommit, node,
-    }),
+      branch: node.branch, sourceCommit: run.sourceCommit,
+    })?.nativeEnvironment ?? {},
     agentAdapter: {
       start: input => agentRuntime().start(input),
       poll: reference => agentRuntime().poll(reference),

@@ -1,0 +1,27 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Private local Pipeline execution configuration",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "repositoryUrl", "nodeExecutable", "operatorConfigRoot", "stateDirectory", "nativeInputs"],
+  "properties": {
+    "version": {"const": 1},
+    "repositoryUrl": {"type": "string", "minLength": 1, "maxLength": 2048},
+    "nodeExecutable": {"type": "string", "minLength": 1, "maxLength": 4096},
+    "operatorConfigRoot": {"type": "string", "minLength": 1, "maxLength": 4096},
+    "stateDirectory": {"type": "string", "minLength": 1, "maxLength": 4096},
+    "nativeInputs": {
+      "type": "array", "maxItems": 64,
+      "items": {
+        "type": "object", "additionalProperties": false,
+        "required": ["packagePath", "branch", "platform", "file"],
+        "properties": {
+          "packagePath": {"type": "string", "minLength": 1, "maxLength": 512},
+          "branch": {"type": "string", "maxLength": 512},
+          "platform": {"enum": ["darwin", "win32", "linux"]},
+          "file": {"type": "string", "minLength": 1, "maxLength": 4096}
+        }
+      }
+    }
+  }
+}

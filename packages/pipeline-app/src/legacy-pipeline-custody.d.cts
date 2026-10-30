@@ -20,6 +20,3 @@ export function originalControllerSourceDirectory():string;
 export const requiresPrivateSourceParent:boolean;
 
 export function originalTargetBindings(pipelines:Array<{id:string;packagePath:string;nodes?:Array<{key:string;branch:string;command?:string;workflow?:boolean;stageId:string}>}>,targets:Array<{id:string;package:string;stages:string[]}>):Record<string,import('./legacy-pipeline-adoption.cjs').LegacyTargetBinding[]>;
-
-/** Read retained operator/native input configuration without legacy queue admission. */
-export function readPipelineNativeEnvironment(input:{id:string;repositoryId:string;repositoryUrl?:string;packagePath:string;sourceCommit:string;node:{platform?:string;branch:string}},configPath?:string):Record<string,string>;

@@ -1,0 +1,20 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Frozen private local Pipeline execution context",
+  "type": "object", "additionalProperties": false,
+  "required": ["kind", "reference", "repositoryUrl", "packagePath", "branch", "sourceCommit"],
+  "properties": {
+    "kind": {"const": "local-pipeline"},
+    "reference": {
+      "type": "object", "additionalProperties": false, "required": ["path", "sha256"],
+      "properties": {
+        "path": {"type": "string", "minLength": 1, "maxLength": 4096},
+        "sha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"}
+      }
+    },
+    "repositoryUrl": {"type": "string", "minLength": 1, "maxLength": 2048},
+    "packagePath": {"type": "string", "minLength": 1, "maxLength": 512},
+    "branch": {"type": "string", "maxLength": 512},
+    "sourceCommit": {"type": "string", "pattern": "^[a-f0-9]{40}$"}
+  }
+}

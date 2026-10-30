@@ -13,6 +13,7 @@
     "dist",
     "src/device-pipeline-*.cjs",
     "src/device-pipeline-*.d.cts",
+    "src/device-pipeline-local-*.schema.json",
     "src/physical-pipeline-*.cjs",
     "src/physical-pipeline-*.d.cts",
     "src/pipeline-controller-*.cjs",
@@ -85,6 +86,10 @@
     "pipelines:validate": "node scripts/package-pipeline-config.cjs --validate"
   },
   "exports": {
+    "./local-execution": {
+      "types": "./src/device-pipeline-local-execution.d.cts",
+      "default": "./src/device-pipeline-local-execution.cjs"
+    },
     "./presets/demo": {
       "types": "./presets/demo/index.d.ts",
       "import": "./presets/demo/index.cjs",
