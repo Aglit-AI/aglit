@@ -313,7 +313,6 @@ const GENERATION_PORT_STRIDE = 20;
 const HEALTH_TIMEOUT_MS = 15_000;
 const SUPERVISOR_HEALTH_REFRESH_MS = 2_000;
 const ACTIVE_ROUTING_HEALTH_MAX_AGE_MS = 2_000;
-const ACTIVE_ROUTING_STALE_HEALTH_GRACE_MS = 60_000;
 const ROUTING_HEALTH_TIMEOUT_MS = 2_500;
 const PROXY_REQUEST_TIMEOUT_MS = 30_000;
 // Node's default Agent.maxSockets is Infinity. One remote tab polling tools, live-stream
@@ -450,7 +449,6 @@ async function prewarmRuntimeBundleForRecovery(appPath: string): Promise<void> {
 }
 const ACTIVE_GENERATION_RESTART_WINDOW_MS = 5 * 60_000;
 const MISSING_ACTIVE_RECOVERY_RETRY_MS = 15_000;
-const PINNED_GENERATION_HEALTH_MAX_AGE_MS = 10_000;
 const ACTIVE_GENERATION_HEALTH_FAILURE_RECOVERY_THRESHOLD = 3;
 const ACTIVE_GENERATION_PARTIAL_HEALTH_FAILURE_RECOVERY_THRESHOLD = 6;
 const ACTIVE_GENERATION_HEALTH_FAILURE_WINDOW_MS = 5 * 60_000;
@@ -3276,33 +3274,6 @@ export class RuntimeGenerationSupervisor {
     return candidates.filter((_, index) => isAglitRuntimeSupervisorCommand(commands[index]!));
   }
 
-  private async reclaimStaleSupervisorPortOwner(): Promise<boolean> {
-    const stalePids = await this.listRuntimeSupervisorPortOwners();
-    if (stalePids.length === 0) {
-      return false;
-    }
-
-    console.warn(
-      `[DeploySupervisor] Reclaiming stale runtime supervisor on ${this.host}:${this.stableRemotePort} (pids: ${stalePids.join(', ')})`
-    );
-    for (const pid of stalePids) {
-      try {
-        process.kill(pid, 'SIGTERM');
-      } catch {
-        // The process may have exited between discovery and termination.
-      }
-    }
-    await waitForPidsToExit(stalePids, 1500);
-    const remainingPids = stalePids.filter(isPidAlive);
-    if (remainingPids.length > 0) {
-      console.warn(
-        `[DeploySupervisor] Existing runtime supervisor did not exit after SIGTERM; refusing to force-kill pids ${remainingPids.join(', ')}`
-      );
-      return false;
-    }
-    await sleep(250);
-    return true;
-  }
 
   async focusActiveGeneration(): Promise<boolean> {
     const activeGeneration = this.getActiveGeneration();
@@ -5836,38 +5807,6 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
     );
   }
 
-  private recordLiveDesktopCaptureProbe(generation: RuntimeGeneration, ready: boolean): boolean {
-    if (ready) {
-      const readinessChanged = generation.desktopCaptureReady !== true;
-      const failureCountChanged = Boolean(generation.desktopCaptureProbeFailureCount);
-      generation.desktopCaptureReady = true;
-      generation.desktopCaptureProbeFailureCount = 0;
-      if (readinessChanged || failureCountChanged) {
-        this.persistState();
-      }
-      if (readinessChanged) {
-        console.log(
-          `[DeploySupervisor] Desktop capture readiness recovered from live probe for ${generation.id}`
-        );
-      }
-      return true;
-    }
-    generation.desktopCaptureProbeFailureCount =
-      (generation.desktopCaptureProbeFailureCount ?? 0) + 1;
-    if (generation.desktopCaptureProbeFailureCount < 3) {
-      this.persistState();
-      console.warn(
-        `[DeploySupervisor] Desktop capture readiness probe timed out for ${generation.id} ` +
-          `(${generation.desktopCaptureProbeFailureCount}/3); preserving ready routing state`
-      );
-      return true;
-    }
-    this.clearDesktopCaptureReady(
-      generation,
-      'three consecutive live desktop capture routing probes failed'
-    );
-    return false;
-  }
 
   private async promoteGenerationWithRollback(id: string): Promise<PromotionOutcome> {
     const previousId = this.state.activeGenerationId;
@@ -6850,65 +6789,8 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
     return false;
   }
 
-  private async isPinnedGenerationHealthy(generation: RuntimeGeneration): Promise<boolean> {
-    const lastHealth = generation.lastHealth;
-    if (
-      lastHealth &&
-      isRemoteAccessHealthAvailable(lastHealth) &&
-      now() - lastHealth.checkedAt <= PINNED_GENERATION_HEALTH_MAX_AGE_MS
-    ) {
-      return true;
-    }
-    try {
-      const health = await this.checkGenerationHealth(generation, {
-        includePublicAlias: false,
-      });
-      return isRemoteAccessHealthAvailable(health);
-    } catch (error) {
-      generation.lastHealth = {
-        ok: false,
-        mainOk: false,
-        remoteOk: false,
-        checkedAt: now(),
-        error: error instanceof Error ? error.message : String(error),
-      };
-      this.persistState();
-      return false;
-    }
-  }
 
-  private async isCaptureReadyGenerationHealthyForRouting(
-    generation: RuntimeGeneration
-  ): Promise<boolean> {
-    const lastHealth = generation.lastHealth;
-    const healthAgeMs = lastHealth ? now() - lastHealth.checkedAt : Number.POSITIVE_INFINITY;
-    if (
-      lastHealth &&
-      isRemoteAccessHealthAvailable(lastHealth) &&
-      healthAgeMs <= RECENTLY_DEMOTED_GENERATION_MIN_OVERLAP_MS
-    ) {
-      this.refreshGenerationHealthInBackground(generation);
-      return true;
-    }
-    return this.isPinnedGenerationHealthy(generation);
-  }
 
-  private refreshGenerationHealthInBackground(generation: RuntimeGeneration): void {
-    void this.checkGenerationHealth(generation, {
-      includePublicAlias: false,
-      timeoutMs: ROUTING_HEALTH_TIMEOUT_MS,
-      recoveryMode: 'threshold',
-    }).catch(error => {
-      generation.lastHealth = {
-        ok: false,
-        mainOk: false,
-        remoteOk: false,
-        checkedAt: now(),
-        error: error instanceof Error ? error.message : String(error),
-      };
-      this.persistState();
-    });
-  }
 
   private refreshActiveGenerationHealthInBackground(generation: RuntimeGeneration): void {
     void this.checkGenerationHealth(generation, {
@@ -6929,95 +6811,6 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
     });
   }
 
-  private async isActiveGenerationHealthyForRouting(
-    generation: RuntimeGeneration
-  ): Promise<boolean> {
-    const lastHealth = generation.lastHealth;
-    const healthAgeMs = lastHealth ? now() - lastHealth.checkedAt : Number.POSITIVE_INFINITY;
-    if (
-      lastHealth?.mainOk === false &&
-      lastHealth.remoteOk === false &&
-      healthAgeMs <= ACTIVE_ROUTING_STALE_HEALTH_GRACE_MS
-    ) {
-      this.refreshActiveGenerationHealthInBackground(generation);
-      // One overloaded event-loop interval must not make the stable supervisor
-      // reject new chats/streams while the promoted runtime is still alive and
-      // routable. Recovery already requires repeated failures; keep routing the
-      // ready active generation during that same bounded uncertainty window.
-      if (generation.status === 'ready' && this.state.activeGenerationId === generation.id) {
-        console.warn(
-          `[DeploySupervisor] Routing to active generation ${generation.id} during transient dual-surface health failure: ${lastHealth.error || 'health check failed'}`
-        );
-        return true;
-      }
-      return false;
-    }
-    if (lastHealth && isRemoteAccessHealthAvailable(lastHealth)) {
-      if (healthAgeMs <= ACTIVE_ROUTING_HEALTH_MAX_AGE_MS) {
-        return true;
-      }
-      if (healthAgeMs <= ACTIVE_ROUTING_STALE_HEALTH_GRACE_MS) {
-        this.refreshActiveGenerationHealthInBackground(generation);
-        return true;
-      }
-    }
-
-    if (
-      generation.status === 'ready' &&
-      lastHealth &&
-      healthAgeMs <= ACTIVE_ROUTING_STALE_HEALTH_GRACE_MS
-    ) {
-      this.refreshActiveGenerationHealthInBackground(generation);
-      console.warn(
-        `[DeploySupervisor] Routing to active generation ${generation.id} during transient health uncertainty: ${lastHealth.error || 'stale health'}`
-      );
-      return true;
-    }
-
-    if (generation.status === 'ready' && this.state.activeGenerationId === generation.id) {
-      this.refreshActiveGenerationHealthInBackground(generation);
-      console.warn(
-        `[DeploySupervisor] Routing to active generation ${generation.id} without blocking on a fresh health probe; recovery remains threshold-gated`
-      );
-      return true;
-    }
-
-    try {
-      const health = await this.checkGenerationHealth(generation, {
-        includePublicAlias: false,
-        timeoutMs: ROUTING_HEALTH_TIMEOUT_MS,
-        recoveryMode: 'threshold',
-      });
-      if (isRemoteAccessHealthAvailable(health)) {
-        return true;
-      }
-      if (generation.status === 'ready' && this.state.activeGenerationId === generation.id) {
-        console.warn(
-          `[DeploySupervisor] Routing to active generation ${generation.id} after failed routing probe; recovery remains threshold-gated: ${health.error || 'health check failed'}`
-        );
-        return true;
-      }
-      return false;
-    } catch (error) {
-      const health: RuntimeHealth = {
-        ok: false,
-        mainOk: false,
-        remoteOk: false,
-        checkedAt: now(),
-        error: error instanceof Error ? error.message : String(error),
-      };
-      generation.lastHealth = health;
-      this.persistState();
-      void this.recoverActiveGenerationAfterHealthFailure(generation, health);
-      if (generation.status === 'ready' && this.state.activeGenerationId === generation.id) {
-        console.warn(
-          `[DeploySupervisor] Routing to active generation ${generation.id} despite routing health probe error; recovery remains threshold-gated: ${health.error}`
-        );
-        return true;
-      }
-      return false;
-    }
-  }
 
   private async selectHealthyFallbackGeneration(
     excludeId: string | undefined,
@@ -7062,35 +6855,6 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
     return null;
   }
 
-  private async selectCaptureReadyGeneration(
-    excludeId?: string
-  ): Promise<RuntimeGeneration | null> {
-    const candidates = Object.values(this.state.generations)
-      .filter(
-        generation =>
-          generation.id !== excludeId &&
-          generation.desktopCaptureReady === true &&
-          (generation.status === 'draining' || generation.id === this.previousActiveGenerationId) &&
-          generation.status !== 'failed' &&
-          generation.status !== 'stopped' &&
-          this.isGenerationRoutable(generation)
-      )
-      .sort((a, b) => {
-        const aReady = a.status === 'ready' ? 1 : 0;
-        const bReady = b.status === 'ready' ? 1 : 0;
-        if (aReady !== bReady) return bReady - aReady;
-        const aTime = a.promotedAt ?? a.startedAt ?? 0;
-        const bTime = b.promotedAt ?? b.startedAt ?? 0;
-        return bTime - aTime;
-      });
-
-    for (const generation of candidates) {
-      if (await this.isCaptureReadyGenerationHealthyForRouting(generation)) {
-        return generation;
-      }
-    }
-    return null;
-  }
 
   private async selectGeneration(req: http.IncomingMessage): Promise<RuntimeGeneration | null> {
     // A promoted generation owns new work, but an already-running provider remains process-local
@@ -9013,21 +8777,6 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
     await this.persistStateDurably();
   }
 
-  private async reclaimUnusedRuntimeCode(): Promise<void> {
-    const processes = await parseProcessList();
-    if (this.isClosing) return;
-    // Re-read state after the process snapshot yields. Prepared, live, draining,
-    // unverified retirement and rollback owners all retain their exact bytes.
-    const retainedPaths = Object.values(this.state.generations).filter(g =>
-      g.runtimeReleasePath && (g.id === this.state.activeGenerationId || g.id === this.state.rollbackGenerationId ||
-        isPidAlive(g.pid) || g.status !== 'stopped' || !g.retirementVerifiedAt))
-      .map(g => g.runtimeReleasePath!);
-    retainedPaths.push(...[...this.getCustomerWorkerLeases().values()].flatMap(lease => lease.root ? [lease.root] : []));
-    reclaimRuntimeDirectories({ profileRoot: PathManager.getUserDataPath(), directory: path.join(PathManager.getUserDataPath(), 'deploy', 'runtime-github'),
-      publicKey: runtimeReleasePublicKey, baseline: readBuildInfoForAppPath(this.appPath),
-      nativeRoot: resolveRuntimeRootForAppPath(this.appPath), retainedPaths,
-      processReferences: processes.map(entry => entry.command) });
-  }
 
   private async inspectRetiredGenerationNativeClosure(generation: RuntimeGeneration): Promise<{
     profile: string; generationRoot: string; ownsBundle: boolean;
