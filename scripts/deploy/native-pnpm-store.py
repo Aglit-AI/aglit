@@ -153,14 +153,18 @@ def main():
     else:raise RuntimeError('Original heavy ancestry unavailable')
     need(Path(r['node']).resolve()==Path(r['node']) and r['node']==str(Path(ancestors[0][1][0]).resolve()),'Original waiting Node image required')
     node_hash=sha(raw(r['node'],256*1024**2))
-    heavy_path=Path(ancestors[-1][1][1])
-    need(ancestors[-1][0]['uid']==os.getuid() and heavy_path.name=='with-heavy-deploy-lease.js'
-         and sha(raw(heavy_path))==inputs[ROOT/'scripts/deploy/with-heavy-deploy-lease.js'],'Original native heavy wrapper required')
     DIAGNOSTIC_PHASE='heavy-lease'
     lease_root=Path(os.environ['AGLIT_HEAVY_DEPLOY_LOCK_ROOT']);lease_path=lease_root/'build.lease/owner.json'
     ns={};exec(compile(raw(ROOT/'scripts/deploy/package-dependency-heavy-lease.py'),str(ROOT/'scripts/deploy/package-dependency-heavy-lease.py'),'exec'),ns)
     lease_reader=ns['OwnedHeavyLease'](vars(core),ROOT,lease_path,need);_,lease=lease_reader.read();stable_lease={k:v for k,v in lease.items() if k!='heartbeatAt'}
     need(lease['pid']==owner_pid and lease['family']=='build' and lease['hostname']==socket.gethostname(),'Original heavy lease differs')
+    # Native argv retains a relative script argument even when Node normalizes
+    # process.argv. Resolve it from its original owner's retained working directory.
+    heavy_cwd=Path(lease['cwd'])
+    need(heavy_cwd.is_absolute() and heavy_cwd.resolve()==heavy_cwd and heavy_cwd.is_relative_to(ROOT),'Original native heavy wrapper required')
+    heavy_path=(heavy_cwd/ancestors[-1][1][1]).resolve()
+    need(ancestors[-1][0]['uid']==os.getuid() and heavy_path==ROOT/'scripts/deploy/with-heavy-deploy-lease.js'
+         and sha(raw(heavy_path))==inputs[heavy_path],'Original native heavy wrapper required')
     def owner_check():
         need(core.occurrence(parent['pid'])==parent and os.getppid()==parent['pid'],'Original pnpm producer closed')
         for old,argv in ancestors:
