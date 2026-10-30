@@ -19,7 +19,14 @@ scanner = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(scanner)
 MEMBERS = {'package/' + name for name in (
     'package.json', 'README.md', 'bin/aglit.cjs', 'src/control.cjs',
-    'src/extract.cjs', 'src/installation.cjs', 'src/ui.cjs')}
+    'src/extract.cjs', 'src/installation.cjs', 'src/launcher.cjs', 'src/ui.cjs',
+    'src/update-worker.cjs', 'src/updates.cjs')}
+# Public company publisher predicate in the recovered, checked 0.1.4 wrapper.
+# This grants only its exact email span, never an email/domain-wide exemption.
+PUBLIC_UPDATER_SHA256 = {
+    '1b963ac3e19029270dba8361f58a7984e0f9c936d3ac494e91a8329b72ce80ce',
+    'b34bda7309d7a9b598c373e5795ffa1d377f0d2a01ddfabc57f96e4945b081a2',
+}
 
 
 def identity(value):
@@ -37,10 +44,17 @@ def main():
     scanner.need(stat.S_ISREG(before.st_mode) and not file.is_symlink() and before.st_nlink == 1
                  and 0 < before.st_size <= 2 * 1024**2, 'npm-archive')
     with file.open('rb') as held:
-        scanner.need(identity(os.fstat(held.fileno())) == identity(before), 'npm-archive-changed')
+        opened = os.fstat(held.fileno())
+        object_identity = lambda value: (value.st_dev, value.st_ino, value.st_size,
+                                         value.st_mtime_ns, value.st_nlink)
+        scanner.need(stat.S_ISREG(opened.st_mode)
+                     and object_identity(opened) == object_identity(before), 'npm-archive-changed')
         data = held.read(2 * 1024**2 + 1)
+        # Python 3.14 on Windows reports distinct lstat/fstat ctime projections.
+        # Keep each complete API observation exact instead of equating projections.
         scanner.need(len(data) == before.st_size
-                     and identity(os.fstat(held.fileno())) == identity(before), 'npm-archive-changed')
+                     and identity(os.fstat(held.fileno())) == identity(opened)
+                     and identity(file.lstat()) == identity(before), 'npm-archive-changed')
     decoder = zlib.decompressobj(31)
     raw = decoder.decompress(data, 2 * 1024**2 + 1)
     scanner.need(decoder.eof and not decoder.unused_data and not decoder.unconsumed_tail
@@ -48,8 +62,8 @@ def main():
     # Scan framing, headers, owner fields, padding and payload together. Logical
     # member inspection alone would omit private data in archive metadata.
     scanner.scan_stream(io.BytesIO(data[:10]), 10)
-    scanner.scan_stream(io.BytesIO(raw), len(raw))
     scanner.need(data[:4] == b'\x1f\x8b\x08\x00', 'npm-gzip-metadata')
+    public_ranges = []
     with tarfile.open(fileobj=io.BytesIO(raw), mode='r:') as archive:
         entries = archive.getmembers()
         scanner.need(len(entries) == len(MEMBERS) and {m.name for m in entries} == MEMBERS,
@@ -61,6 +75,14 @@ def main():
                          'npm-member-metadata')
             scanner.public_path(member.name)
             content = archive.extractfile(member).read()
+            if member.name == 'package/src/updates.cjs':
+                publisher = b'developers@aglit.ai'
+                predicate = b"value._npmUser?.email === 'developers@aglit.ai'"
+                scanner.need(hashlib.sha256(content).hexdigest() in PUBLIC_UPDATER_SHA256
+                             and content.count(predicate) == 1 and content.count(publisher) == 1,
+                             'npm-public-publisher-source')
+                at = member.offset_data + content.index(publisher)
+                public_ranges.append((at, at + len(publisher)))
             text = content.decode('utf8', 'strict')
             scanner.need(not any(ord(c) < 32 and c not in '\n\r\t' for c in text),
                          'npm-text-member-required')
@@ -72,6 +94,9 @@ def main():
                      'npm-public-manifest')
         end = max(m.offset_data + (m.size + 511) // 512 * 512 for m in entries)
         scanner.need(len(raw) - end >= 1024 and not any(raw[end:]), 'npm-tar-trailing-data')
+    normalized = raw.decode('utf8', 'replace').casefold().encode('utf8')
+    scanner.need(not any(literal in normalized for literal in scanner.PRIVATE_LITERALS), 'private-identity')
+    scanner.scan_stream(io.BytesIO(raw), len(raw), public_ranges=public_ranges)
     scanner.need(identity(file.lstat()) == identity(before), 'npm-archive-changed')
     print(json.dumps({'kind': 'aglit-npm-release-privacy-v1', 'name': manifest['name'],
                       'version': manifest['version'], 'sha256': hashlib.sha256(data).hexdigest(),

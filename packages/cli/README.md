@@ -87,3 +87,19 @@ identity. It never adopts a managed guest's key or changes its registration.
 
 See [architecture and acceptance](../../docs/computer-use.md). The source CLI can
 be inspected without installation using `node packages/cli/bin/aglit.cjs --help`.
+
+## Updates
+
+One CLI installation includes the correct signed Desktop runtime for this
+computer. The runtime assets are bundled internally through npm; no separate
+runtime package installation is needed.
+Downloads verify the npm package integrities, every runtime part, the complete
+Desktop archive and the native publisher before launch. GitHub delta downloads
+are not used by this installation.
+
+Automatic update checks run while Desktop is active. They preserve the computer's
+account, device identity and profile, and wait for an idle runtime before a native
+restart. Use `aglit update --check` to inspect available updates, `aglit update`
+to apply one, and `aglit updates off` or `aglit updates on` to change automatic
+checks. New installations follow `latest`; experimental installations can save
+an explicit channel with `aglit init --channel embedded`.

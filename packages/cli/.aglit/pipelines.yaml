@@ -1,0 +1,24 @@
+version: 1
+name: Computer Use CLI
+cache:
+  directory: ~/.aglit-ai/pipelines/cli
+inputs:
+  - ../../scripts/deploy
+  - ../../scripts/dev/deployer-secrets.cjs
+stages:
+  - id: build
+    name: Pack and inspect
+    command: build
+    runner:
+      platform: darwin
+  - id: default
+    name: Publish npm
+    command: deploy
+    metadata:
+      - label: npm
+        url: https://www.npmjs.com/package/@aglit-ai/cli
+    workflows:
+      - id: verify-production
+        name: Verify public package
+        command: deploy:verify-production
+        retry: automatic
