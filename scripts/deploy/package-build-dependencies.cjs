@@ -9,8 +9,8 @@ function ensurePackageDependencies(directory){
  const manifest=JSON.parse(fs.readFileSync(path.join(pkg,'package.json'),'utf8'));
  if(typeof manifest.name!=='string'||!/^(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/.test(manifest.name))throw Error('Named workspace package required');
  if(process.platform==='darwin'&&manifest.name==='@aglit-ai/desktop-app'&&relative===path.join('packages','desktop-app')&&/^[a-f0-9]{40}$/.test(process.env.AGLIT_PACKAGE_CD_SOURCE_COMMIT||'')){
-  const checked=spawnSync(process.execPath,[path.join(__dirname,'package-publication-owner.cjs'),'--preflight-mac'],{cwd:root,stdio:'pipe',shell:false,env:process.env});
-  if(checked.error||checked.status!==0)throw Error('Mac publication credential unavailable; dependency preparation has not started.');
+  const checked=spawnSync(process.execPath,[path.join(__dirname,'npm-desktop-runtime-release.cjs'),'--publisher-ready'],{cwd:root,stdio:'pipe',shell:false,env:process.env});
+  if(checked.error||checked.status!==0)throw Error('Company npm publisher unavailable; dependency preparation has not started.');
  }
  const pnpm=nativePackageManager('pnpm');
  // pnpm's frozen shared-lockfile install restores unrelated workspace/root
