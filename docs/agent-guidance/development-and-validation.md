@@ -89,6 +89,12 @@ API and Electron builders, and packages static assets into the signed app's
 ASAR. This packaged guest provides **neither renderer nor API HMR**. Use it for
 whole-journey and package acceptance, rather than the per-edit loop.
 
+After tool-schema metadata changes, regenerate the interfaces and compile
+`@aglit-ai/types` before rebuilding the API and Electron. Those consumers import
+the compiled shared package; a fresh `tool-schemas.ts` alone can leave the
+packaged approval metadata stale. Check the actual compiled `getToolSchema`
+result for the changed action before signing another managed bundle.
+
 ### Development orchestration to implement
 
 Use one development entry and four levels of change. These are implementation

@@ -62,6 +62,7 @@ import { assertCustomerWindowsGuestUiRelaysClosed } from './customer-windows-gue
 import { startCustomerGuestModelSelection } from './customer-guest-model-selection';
 import { LocalMacGuestController } from './local-mac-guest';
 import { ManagedMacGuestAuthority } from './customer-managed-mac-adoption';
+import {mountManagedMacPipelineCustody} from './customer-managed-mac-pipeline-custody';
 import { createManagedViewerRecovery } from './customer-managed-viewer-recovery';
 import { readCustomerManagedWindowsHyperV, detachCustomerManagedWindowsHyperVViewers } from './customer-windows-managed-hyperv';
 import {readCustomerManagedWindowsEnrollment,customerManagedWindowsVBoxCustody,assertCustomerManagedWindowsVBoxBindingsClosed} from './customer-windows-managed-vbox';
@@ -285,6 +286,11 @@ async function startController() {
   const macSourceTransports=new Set<{close():Promise<void>;coldClose():Promise<void>}>();
   startupPhase = 'managed-enrollment';
   const managed = process.platform==='darwin'&&!isCustomerMacStoreRuntime()&&customerHostNamespace().managedAdoption ? ManagedMacGuestAuthority.open(assertRuntime) : undefined;
+  let managedPipelineCustody:ReturnType<typeof mountManagedMacPipelineCustody>|undefined;
+  const startManagedPipelineCustody=()=>{
+    if(managed&&!managedPipelineCustody)try{const source=managed.pipelineCustodySource();if(source)managedPipelineCustody=mountManagedMacPipelineCustody(source);}
+    catch{console.warn('[Pipelines] Original managed host custody adapter unavailable.');}
+  };
   if (process.platform === 'win32') startupPhase = 'windows-original-vm-inspection';
   const managedWindows = miniComputer ? null : await readCustomerManagedWindowsEnrollment();
   const managedVBox=managedWindows&&'binding' in managedWindows?managedWindows:null;
@@ -685,7 +691,7 @@ async function startController() {
     await sourceReceiver?.dispose();
     cleanupPhase('cleanup-billing');storeBilling.dispose();
     macStoreBilling?.dispose();
-    cleanupPhase('cleanup-pipelines');await physicalPipelines?.dispose();
+    cleanupPhase('cleanup-pipelines');await physicalPipelines?.dispose();await managedPipelineCustody?.close();managedPipelineCustody=undefined;
     cleanupPhase('cleanup-vm-control');await vmControl.dispose();
     await releaseCheck?.dispose();
     managedRecovery?.cancel();
@@ -724,7 +730,7 @@ async function startController() {
       ]).get(error.message)??'cleanup-failed':'cleanup-failed');
       console.error(JSON.stringify({kind:'aglit-host-source-cleanup-veto-v1',phase:cleanupStage,reason}));
     }
-    closing = undefined; throw error;
+    closing = undefined;startManagedPipelineCustody();throw error;
   });
   app.on('before-quit', event => { if (quitting) return; event.preventDefault(); void cleanup().then(async () => { cleanupPhase('cleanup-update-custody');await updateCustody?.dispose(); quitting = true; cleanupPhase('cleanup-quit');app.quit(); })
     .catch(async(error) => { if(signedMacSource)try{await resumeMacDevelopmentSourceAfterQuitVeto(signedMacSource)}catch{console.error(JSON.stringify({kind:'aglit-host-source-cleanup-veto-v1',phase:'source-resume',reason:'observer-resume-failed'}))}
@@ -750,6 +756,7 @@ async function startController() {
     event.preventDefault();
     app.quit();
   });
+  startManagedPipelineCustody();
   const showVmResources=async()=>{
     if(process.platform!=='win32'||adopted||!setup||updating||closing||quitting||window.isDestroyed()||standby&&!standby.active())throw Error('Original Host resource controls unavailable');
     await assertHostOwner();

@@ -269,6 +269,56 @@ At 07:45 UTC the Android production UI still showed v1.2.13644 (93) Active in 17
 
 The configured Agle LAN SSH route became unresponsive during source checks. The same VM remained Running on its original physical host; accessing its current Tailscale address with the existing SSH host-key alias restored access and the original private-key-derived device fingerprint was verified again. No VM, service, identity, queue, gate or production setting was changed. Interrupted source commands were inspected before continuation, and unconfirmed checks were rerun only after their source state was known.
 
+## Original Mac host custody
+
+The managed Mac Host can answer an original guest's private custody challenge
+through its existing administratively enrolled SSH transport. The guest signs
+the nonce and boot-session request with its existing device key. Native Host
+validates that proof against its root-owned enrollment, collects the same bounded
+process/cwd inventory as the original fence, and signs only the closed custody
+namespace with the existing host-to-guest SSH key. The guest verifies its pinned
+public key, original physical UUID and immutable root-enrollment digest, nonce,
+boot session and five-second freshness before accepting an
+inventory. Command lines, paths and credentials stay on the host; only a count
+and digest cross this boundary. Any active or unconfirmed owner still holds
+adoption. Missing native support retains the prior authenticated SSH path;
+invalid or stale native evidence never authorizes fallback.
+
+```mermaid
+sequenceDiagram
+  participant Guest as Original guest custody fence
+  participant Host as Root-enrolled native Host
+  Guest->>Guest: Persist nonce and boot-session challenge
+  Host->>Guest: Read challenge over enrolled SSH
+  Guest-->>Host: Device-key signature
+  Host->>Host: Verify enrollment and collect native inventory
+  Host->>Guest: Signed bounded observation over same SSH
+  Guest->>Guest: Verify host key, freshness and zero owners
+```
+
+The Host owns and joins its observer children during normal cleanup, and resumes
+the observer after a vetoed quit. This requires an actual signed Host update;
+syntax, signature diagnostics and a running guest do not establish that the
+native observer is mounted or that original queue adoption has completed.
+
+If the native installer stops at its historical inactive-payload cap, rerun its
+same exact installer/manifest/enrollment inputs with `--inspect-history` instead
+of `--launch` and `--history-plan` pointing to a private closed plan. The plan
+pins only the named stages, inode identities, entry/ack hashes and current native
+owner digest; it grants no retirement authority. This read-only path returns the closed
+`host-installer-history.schema.json` record and exits 75. Retain that output in
+the original task's private Pipeline maintenance directory. It binds each exact
+stage inode, signed payload entry, old quiescent acknowledgement and the current
+native Host process/socket/enrollment without copying the socket capability.
+
+An old Host's quiescent acknowledgement does not prove that its installer and
+all descendants finished. This inspection deliberately records
+`historicalDescendantClosureVerified: false`, preserves every payload and keeps
+the installer cap. Neither elapsed time, an absent PID, a newer running Host nor
+an empty current path-reference search supplies missing historical terminal
+ownership. A stage without that original lifecycle evidence remains held;
+moving it out of the Applications directory is not reconciliation.
+
 ## Retained native pnpm namespace recovery
 
 A successful pnpm child is separate from its custody wrapper's final reference

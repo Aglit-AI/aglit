@@ -1,0 +1,75 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$defs": {
+    "plan": {
+      "type": "object", "additionalProperties": false,
+      "required": ["kind", "target", "candidateSource", "installerSha256", "enrollmentSha256", "ownerRecordSha256", "stages"],
+      "properties": {
+        "kind": {"const": "aglit-host-installer-history-plan-v1"},
+        "target": {"type": "string", "maxLength": 4096},
+        "candidateSource": {"type": "string", "pattern": "^[a-f0-9]{40}$"},
+        "installerSha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+        "enrollmentSha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+        "ownerRecordSha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+        "stages": {
+          "type": "array", "minItems": 1, "maxItems": 16,
+          "items": {
+            "type": "object", "additionalProperties": false,
+            "required": ["path", "payload", "entrySha256", "ackSha256", "stageIdentity"],
+            "properties": {
+              "path": {"type": "string", "maxLength": 4096},
+              "payload": {"enum": ["previous.app", "candidate.app"]},
+              "entrySha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+              "ackSha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+              "stageIdentity": {"type": "array", "minItems": 5, "maxItems": 5, "items": {"type": "integer", "minimum": 0}}
+            }
+          }
+        }
+      }
+    }
+  },
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["kind", "disposition", "reason", "target", "candidateSource", "installerSha256", "enrollmentSha256", "currentOwner", "stages", "payloadsChanged"],
+  "properties": {
+    "kind": {"const": "aglit-host-installer-history-v1"},
+    "disposition": {"const": "held"},
+    "reason": {"const": "historical-owner-closure-unavailable"},
+    "target": {"type": "string", "maxLength": 4096},
+    "candidateSource": {"type": "string", "pattern": "^[a-f0-9]{40}$"},
+    "installerSha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+    "enrollmentSha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+    "currentOwner": {
+      "type": "object", "additionalProperties": false,
+      "required": ["sourceCommit", "pid", "instanceId", "recordSha256", "nativeStartSha256"],
+      "properties": {
+        "sourceCommit": {"type": "string", "pattern": "^[a-f0-9]{40}$"},
+        "pid": {"type": "integer", "minimum": 1},
+        "instanceId": {"type": "string", "pattern": "^[a-f0-9-]{36}$"},
+        "recordSha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+        "nativeStartSha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"}
+      }
+    },
+    "stages": {
+      "type": "array", "minItems": 1, "maxItems": 16,
+      "items": {
+        "type": "object", "additionalProperties": false,
+        "required": ["path", "payload", "entrySha256", "payloadSource", "ackSha256", "ackSource", "ackPid", "ackInstanceId", "ackRequestId", "stageIdentity", "historicalDescendantClosureVerified"],
+        "properties": {
+          "path": {"type": "string", "maxLength": 4096},
+          "payload": {"enum": ["previous.app", "candidate.app"]},
+          "entrySha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+          "payloadSource": {"type": "string", "pattern": "^[a-f0-9]{40}$"},
+          "ackSha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+          "ackSource": {"type": "string", "pattern": "^[a-f0-9]{40}$"},
+          "ackPid": {"type": "integer", "minimum": 1},
+          "ackInstanceId": {"type": "string", "pattern": "^[a-f0-9-]{36}$"},
+          "ackRequestId": {"type": "string", "pattern": "^[a-f0-9-]{36}$"},
+          "stageIdentity": {"type": "array", "minItems": 5, "maxItems": 5, "items": {"type": "integer", "minimum": 0}},
+          "historicalDescendantClosureVerified": {"const": false}
+        }
+      }
+    },
+    "payloadsChanged": {"const": false}
+  }
+}

@@ -27,10 +27,13 @@ function configuration(configPath){
 // uninspectable candidate never establishes idle custody. No command text is
 // returned to product clients or included in the certificate.
 function processInventory(host,supervisedOwners=[]){
+ if(host){const native=require('./original-mac-host-custody.cjs').readOriginalMacHostCustody();if(native)return native;}
  const run=(command,args)=>execFileSync(host?'ssh':command,host?['-o','BatchMode=yes','-o','ConnectTimeout=10',physicalHost,command,...args]:args,{stdio:['ignore','pipe','pipe'],timeout:15000,maxBuffer:4*1024*1024,encoding:'utf8'});
  const output=run('/bin/ps',['-axo','pid=,ppid=,command=']);
- const rows=output.trim().split('\n').map(line=>/^\s*(\d+)\s+(\d+)\s+(.+)$/.exec(line)).filter(Boolean).map(item=>({pid:Number(item[1]),ppid:Number(item[2]),command:item[3]}));
- if(rows.length>8192||!rows.length)throw Error('Bounded original native process inventory unavailable');
+ const lines=output.split('\n').filter(line=>line.trim());
+ if(lines.length>8192||!lines.length)throw Error('Bounded original native process inventory unavailable');
+ const rows=lines.map(line=>{const item=/^\s*(\d+)\s+(\d+)\s+(.+)$/.exec(line);if(!item||!item[3].trim()||![item[1],item[2]].every(value=>Number.isSafeInteger(Number(value))))throw Error('Complete original native process inventory required');return {pid:Number(item[1]),ppid:Number(item[2]),command:item[3]};});
+ if(new Set(rows.map(row=>row.pid)).size!==rows.length)throw Error('Unique original native process inventory required');
  let cwdOutput;try{cwdOutput=run('/usr/sbin/lsof',['-n','-P','-d','cwd','-Fpn']);}catch{throw Error('Original native working-directory inventory unavailable');}
  const cwd=new Map();let pid;for(const line of cwdOutput.split('\n')){if(/^p\d+$/.test(line))pid=Number(line.slice(1));else if(line.startsWith('n')&&pid)cwd.set(pid,line.slice(1));}
  const exempt=new Set();if(!host){let current=process.pid;for(let depth=0;current&&depth<32;depth++){exempt.add(current);current=rows.find(row=>row.pid===current)?.ppid;}}
