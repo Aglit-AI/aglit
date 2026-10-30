@@ -6,7 +6,7 @@
 
 import { contextBridge, ipcRenderer } from 'electron';
 
-import type { ScreenOverlayState } from '../shared/screen-overlay';
+import type { ScreenOverlayState } from '../shared/native/screen-overlay';
 
 // Types for screen overlay API
 interface BorderBounds {

@@ -1,5 +1,5 @@
-import { isProviderMediaFanoutEnabled } from '../shared/remote-media-transport-policy';
-import { protectConsoleOutput } from '../shared/console-output';
+import { isProviderMediaFanoutEnabled } from '../shared/remote-media/remote-media-transport-policy';
+import { protectConsoleOutput } from '../shared/runtime/console-output';
 import 'reflect-metadata';
 import path from 'path';
 import fs from 'fs';

@@ -1,4 +1,4 @@
-import { requireDirectWebRtcMedia } from '../../../../shared/remote-media-transport-policy';
+import { requireDirectWebRtcMedia } from '../../../../shared/remote-media/remote-media-transport-policy';
 /* eslint-disable max-lines */
 import { useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { VmDisplayVisibilityContext } from './VmDisplayVisibilityContext';

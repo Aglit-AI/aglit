@@ -29,3 +29,6 @@ oauth-tokens.json
 *.pem
 *.der
 *.key
+
+# Legacy deployment dry-run output is not source.
+/deploy_dry_run.txt

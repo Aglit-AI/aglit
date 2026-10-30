@@ -1,4 +1,4 @@
-import { isProviderMediaFanoutEnabled } from '../../../../shared/remote-media-transport-policy';
+import { isProviderMediaFanoutEnabled } from '../../../../shared/remote-media/remote-media-transport-policy';
 import { normalizePrimaryDesktopStreamId } from '@aglit-ai/types';
 import { readLocalSdkAuthorizationToken } from '../sdk/local-sdk-authorization';
 

@@ -410,3 +410,12 @@ packages/pipeline-app/workspaces/*/dist-dev/
 
 # Nested task checkouts duplicate source and are managed independently by Git.
 /task-worktrees/
+
+# Generated historical run captures belong in the owning task/session.
+/docs/remote-access/canary-report-*.html
+/docs/remote-access/qa-chat-panel-*.html
+/docs/remote-access/zero-downtime-*.ndjson
+/docs/remote-access/zero-downtime-*.json
+/docs/remote-access/zero-downtime-*.stop
+/docs/remote-access/mac-bootstrap-deploy-health-*.ndjson
+/docs/remote-access/primary-assistant-email-canary-*.json

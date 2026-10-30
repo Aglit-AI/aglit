@@ -14,7 +14,7 @@ import {
 } from '@aglit-ai/types';
 import { Copy } from 'lucide-react';
 
-import type { ScreenOverlayState } from '../shared/screen-overlay';
+import type { ScreenOverlayState } from '../shared/native/screen-overlay';
 // Load debug tools
 import analyticsService from './analytics';
 import { typedApi } from './api/desktop-api';

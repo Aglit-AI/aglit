@@ -10,7 +10,7 @@ function load(relative, deps, names=[]){
  return new Function(...Object.keys(deps),`${source}\nreturn {${names.join(',')}};`)(...Object.values(deps));
 }
 const policy=load('./remote-media-transport-policy.ts',{},['isProviderMediaFanoutEnabled','requireProviderMediaFanout','requireDirectWebRtcMedia','DIRECT_WEBRTC_REQUIRED']);
-const helpers=load('../src/components/chat/live-stream/useWebRtcLiveStreamViewerHelpers.ts',{
+const helpers=load('../../src/components/chat/live-stream/useWebRtcLiveStreamViewerHelpers.ts',{
  ...policy,isDeviceScopedRemoteDesktopStream:()=>true,
 },['shouldUseCloudflareRealtimeDesktopFanout','shouldUseCloudflareRealtimeInputTransport','isWebRtcViewerTransportAuthReady']);
 test('remote media always selects direct peer transport and requires endpoint session readiness',()=>{
@@ -26,7 +26,7 @@ test('remote media always selects direct peer transport and requires endpoint se
 });
 test('retired persistent startup rejects before capture, API calls, or publisher creation',async()=>{
  let effects=0;const effect=()=>{effects++;throw Error('side effect');};
- const persistent=load('../src/components/chat/live-stream/persistentCloudflareRealtimePublisher.ts',{
+ const persistent=load('../../src/components/chat/live-stream/persistentCloudflareRealtimePublisher.ts',{
  ...policy,CloudflareRealtimePublisher:class{constructor(){effect();}},createCloudflareRealtimeSessionApi:effect,createManagedDeviceCloudflareRealtimeInvoker:effect,
  },['startPersistentCloudflareRealtimePublisher','bootstrapPersistentCloudflareRealtimePublisher']);
  await assert.rejects(persistent.startPersistentCloudflareRealtimePublisher({capture:effect}),/Direct WebRTC/);
@@ -34,7 +34,7 @@ test('retired persistent startup rejects before capture, API calls, or publisher
  assert.equal(effects,0);
 });
 test('persistent lifecycle cannot spawn or restart the retired transport',async()=>{
- const {PersistentDesktopPublisherLifecycle}=load('../electron/persistent-desktop-publisher-lifecycle.ts',{...policy,normalizePrimaryDesktopStreamId:value=>value},['PersistentDesktopPublisherLifecycle']);
+ const {PersistentDesktopPublisherLifecycle}=load('../../electron/persistent-desktop-publisher-lifecycle.ts',{...policy,normalizePrimaryDesktopStreamId:value=>value},['PersistentDesktopPublisherLifecycle']);
  let spawned=0;const lifecycle=new PersistentDesktopPublisherLifecycle(async()=>{spawned++;throw Error('spawned');});
  await assert.rejects(lifecycle.reconcile({appPath:'/synthetic',fingerprint:'build'}),/Direct WebRTC/);
  await assert.rejects(lifecycle.orchestrate({}),/Direct WebRTC/);
@@ -44,7 +44,7 @@ test('persistent lifecycle cannot spawn or restart the retired transport',async(
 test('persistent renderer reports an explicit retirement without capture or polling',async()=>{
  let orchestrate;const status=[];let effects=0;const effect=()=>{effects++;throw Error('side effect');};
  const bridge={onOrchestrate:fn=>{orchestrate=fn;},onSuspend:()=>{},reportStatus:value=>status.push(value)};
- load('../electron/persistent-desktop-publisher-renderer.ts',{
+ load('../../electron/persistent-desktop-publisher-renderer.ts',{
  ...policy,window:{persistentDesktopPublisher:bridge,setTimeout:effect,setInterval:effect},navigator:{mediaDevices:{getDisplayMedia:effect}},
  });
  orchestrate({sessionId:'session',viewerSessionId:'viewer'});await Promise.resolve();
@@ -52,7 +52,7 @@ test('persistent renderer reports an explicit retirement without capture or poll
 });
 test('every provider SFU media/control endpoint returns retirement before authorization, tunnel or provider I/O',async()=>{
  let effects=0;const effect=()=>{effects++;throw Error('provider/network side effect');};
- const {createRemoteDesktopRealtimeHandlers}=load('../../public-api/src/worker/remote-access/realtime-service.ts',{},['createRemoteDesktopRealtimeHandlers']);
+ const {createRemoteDesktopRealtimeHandlers}=load('../../../public-api/src/worker/remote-access/realtime-service.ts',{},['createRemoteDesktopRealtimeHandlers']);
  const deps=new Proxy({getRemoteEnv:()=>({}),generateNonce:()=>'nonce',parseAllowedOrigins:()=>[],applySecurityHeaders:()=>{},applyCorsHeaders:()=>{}},{get:(target,key)=>target[key]??effect});
  const handlers=createRemoteDesktopRealtimeHandlers(deps);
  for(const handler of Object.values(handlers)){

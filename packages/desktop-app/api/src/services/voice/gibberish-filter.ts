@@ -1,4 +1,4 @@
 export {
   filterVoiceTranscription as filterGibberish,
   type VoiceTranscriptionFilterResult as GibberishFilterResult,
-} from '../../../../shared/voice-transcription-filter';
+} from '../../../../shared/chat/voice-transcription-filter';

@@ -1,6 +1,6 @@
 import { DesktopCaptureRegistry, withOwnedDesktopCaptureTimeout, type SharedDesktopCapture } from './remoteDesktopCaptureOwnership';
 import { acquireDesktopDisplayMedia, isDesktopDisplayMediaAcquisitionPending } from './desktopDisplayMediaAcquisition';
-import { requireDirectWebRtcMedia } from '../../../shared/remote-media-transport-policy';
+import { requireDirectWebRtcMedia } from '../../../shared/remote-media/remote-media-transport-policy';
 import { useCallback, useEffect, useRef } from 'react';
 
 import { RuntimeApiEndpoint } from '@aglit-ai/types';
@@ -45,7 +45,7 @@ import {
   shouldHandlePushedRemoteDesktopWebRtcRequest,
 } from './remoteDesktopWebRtcHostLifecycle';
 import { shouldCollectRemoteDesktopHostStats } from './remoteDesktopWebRtcHostStats';
-import { WEB_AUTHN_CHANNEL_LABEL } from '../../../shared/desktop-webauthn-protocol';
+import { WEB_AUTHN_CHANNEL_LABEL } from '../../../shared/auth/desktop-webauthn-protocol';
 import { attachDesktopWebAuthnHost } from './desktopWebAuthnHost';
 
 type RemoteDesktopWebRtcRequest = {

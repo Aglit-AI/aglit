@@ -7,7 +7,7 @@ import { executeComputerUseControl } from '../api/src/services/sdk/computer-use-
 import { runtimeApiAuthorization } from '../api/src/middleware/local-sdk-http-authorization';
 import { admitLocalSdkVoiceUpgrade } from '../api/src/middleware/local-sdk-voice-authorization';
 import { createCustomerGuestConsoleRouter } from '../api/src/routers/customer-guest-console-router';
-import { isProviderMediaFanoutEnabled } from '../shared/remote-media-transport-policy';
+import { isProviderMediaFanoutEnabled } from '../shared/remote-media/remote-media-transport-policy';
 import { findAvailablePort, isPortAvailable, runtimeListenerPorts } from './listener-ports';
 import { customerVmHostHttpBoundary, isCustomerVmOnlyHost } from '../api/src/middleware/customer-vm-host-boundary';
 import { readCustomerGuestModelEnvironment } from './customer-guest-model-config';
@@ -18,7 +18,7 @@ import { getLocalSessionDeviceId } from '../api/src/services/chat/session-config
 import { createNativeCaptureConsentRuntime } from '../../host-setup-shared/src/contracts/native-capture-consent-source';
 import { closeCustomerNativeAutomationPreparation } from '../api/src/services/core/desktop/customer-native-automation-preparation';
 import { admittedCustomerDevelopmentSource } from './customer-development-control';
-import { protectConsoleOutput } from '../shared/console-output';
+import { protectConsoleOutput } from '../shared/runtime/console-output';
 import { createDesktopCaptureSourceQuery } from './desktop-capture-source-query';
 import { registerDesktopWebAuthnIpc } from './desktop-webauthn-ipc';
 import { startManagedExtensionObservation } from './managed-extension-observation';
@@ -75,7 +75,7 @@ import {
   type LocalSdkServerHandle,
 } from '../api/src/services/sdk/local-sdk-server';
 import { callLocalSdkIpc } from '@aglit-ai/sdk';
-import { applyBundledRuntimeOverrides, setRuntimeMode } from '../shared/runtime-env';
+import { applyBundledRuntimeOverrides, setRuntimeMode } from '../shared/runtime/runtime-env';
 import { assertIsolatedDevUserDataPath } from '../shared/user-data-isolation';
 import { NativeExecutionAdmission } from '../api/src/services/native-execution-admission';
 import { matchDesktopCaptureScreenSource } from './desktop-capture-source-resolver';

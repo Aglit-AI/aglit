@@ -8,3 +8,9 @@ cdk.out
 # APNs secrets (never commit)
 secrets/
 *.p8
+
+# In-source compiler output; normal compilation writes to dist.
+/src/**/*.map
+/src/worker/managed-device-registry-types.d.ts
+/src/worker/third-party-api/device-signature-auth.d.ts
+/.temp-kv-value
