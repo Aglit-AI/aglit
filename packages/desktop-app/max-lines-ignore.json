@@ -214,7 +214,6 @@
   "src/hooks/useAudioRecorder.ts",
   "src/hooks/useProviderAuthFlow.ts",
   "src/hooks/useRemoteAppBootstrap.tsx",
-  "src/hooks/useRemoteChatPublish.ts",
   "src/hooks/useSession.ts",
   "src/hooks/useWorkspace.ts",
   "src/pages/agent/AgentsPage.tsx",
