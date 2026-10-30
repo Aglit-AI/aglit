@@ -59,19 +59,22 @@ function prepareScreenshotPack() {
     if (!Array.isArray(target.images) || !target.images.length || target.images.length > 10) throw Error('Expected one to ten ordered screenshots');
     const files = new Set(), hashes = new Set();
     const ordered = target.images.map(image => {
-      record(image, ['file', 'caption', 'web'], 'image');
+      record(image, ['file', 'caption', 'web', 'storeFile'], 'image');
       text(image.caption, 200, 'caption');
       if (typeof image.file !== 'string' || !image.file.endsWith('.png') || files.has(image.file)) throw Error('Duplicate or invalid screenshot PNG');
       files.add(image.file);
-      let info = images.get(image.file);
-      if (!info) {
+      function pngInfo(file) {
+        let info = images.get(file);
+        if (info) return info;
         if (images.size >= 128) throw Error('Screenshot pack exceeds image limit');
-        const bytes = read(image.file, 50 * 1024 * 1024);
+        const bytes = read(file, 50 * 1024 * 1024);
         if (bytes.length < 33 || !bytes.subarray(0, 8).equals(Buffer.from('89504e470d0a1a0a', 'hex')) || bytes.toString('ascii', 12, 16) !== 'IHDR')
-          throw Error('Invalid PNG header: ' + image.file);
+          throw Error('Invalid PNG header: ' + file);
         info = {sha256: hash(bytes), bytes: bytes.length, width: bytes.readUInt32BE(16), height: bytes.readUInt32BE(20), colorType: bytes[25]};
-        images.set(image.file, info);
+        images.set(file, info);
+        return info;
       }
+      let info = pngInfo(image.file);
       if (image.web !== undefined) {
         record(image.web, ['file', 'sourceSha256'], 'web preview');
         if (image.web.sourceSha256 !== info.sha256 || typeof image.web.file !== 'string' || image.web.file !== image.file.replace(/\.png$/, '.webp'))
@@ -80,10 +83,13 @@ function prepareScreenshotPack() {
         if (bytes.length < 20 || bytes.toString('ascii', 0, 4) !== 'RIFF' || bytes.toString('ascii', 8, 12) !== 'WEBP')
           throw Error('Invalid WebP preview: ' + image.web.file);
       }
+      const storeFile = image.storeFile === undefined ? image.file : image.storeFile;
+      if (typeof storeFile !== 'string' || !storeFile.endsWith('.png')) throw Error('Invalid store PNG');
+      info = pngInfo(storeFile);
       if (hashes.has(info.sha256)) throw Error('Duplicate screenshot content in group: ' + target.group);
       hashes.add(info.sha256);
       if (!dimensions(target.group, info.width, info.height, info.colorType)) throw Error('Image dimensions/alpha do not match group: ' + image.file);
-      return {file: image.file, caption: image.caption, ...info};
+      return {file: storeFile, caption: image.caption, ...info};
     });
     const value = {...target, images: ordered};
     return {...value, digest: hash(JSON.stringify(value))};
