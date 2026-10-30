@@ -166,13 +166,16 @@ class NotificationService: UNNotificationServiceExtension {
                 if let attachment = attachment {
                     NSLog("[NotificationService] Successfully created attachment")
                     bestAttemptContent.attachments = [attachment]
+                    self.recordStage("avatar_image_ready")
                 } else {
                     NSLog("[NotificationService] Failed to create attachment")
+                    self.recordStage("avatar_image_failed")
                 }
                 self.deliverWithImageAvatar(bestAttemptContent)
             }
         } else {
             NSLog("[NotificationService] No imageUrl found in payload")
+            recordStage("avatar_image_missing")
             // No image URL, deliver notification as-is
             deliver(bestAttemptContent)
         }
@@ -187,6 +190,7 @@ class NotificationService: UNNotificationServiceExtension {
         let accessing = attachment.url.startAccessingSecurityScopedResource()
         defer { if accessing { attachment.url.stopAccessingSecurityScopedResource() } }
         guard let data = try? Data(contentsOf: attachment.url) else {
+            recordStage("avatar_image_unreadable")
             deliver(content)
             return
         }
@@ -223,8 +227,12 @@ class NotificationService: UNNotificationServiceExtension {
         let interaction = INInteraction(intent: intent, response: nil)
         interaction.direction = .incoming
         interaction.donate { error in
-            guard error == nil,
-                  let updated = try? content.updating(from: intent).mutableCopy() as? UNMutableNotificationContent else {
+            guard error == nil else {
+                self.recordStage("avatar_donation_failed")
+                self.deliver(content)
+                return
+            }
+            guard let updated = try? content.updating(from: intent).mutableCopy() as? UNMutableNotificationContent else {
                 self.recordStage("avatar_fallback")
                 self.deliver(content)
                 return
@@ -236,6 +244,7 @@ class NotificationService: UNNotificationServiceExtension {
             updated.userInfo = content.userInfo
             updated.categoryIdentifier = content.categoryIdentifier
             updated.attachments = content.attachments
+            self.recordStage("avatar_applied")
             self.deliver(updated)
         }
     }
