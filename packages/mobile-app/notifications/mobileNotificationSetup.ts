@@ -1,6 +1,7 @@
 import { Platform } from 'react-native';
 
 import * as Notifications from 'expo-notifications';
+import { canPresentNativeTaskNotification, isNativeTaskNotification } from '../on-device-computer/taskNotifications';
 
 let hasConfiguredMobileNotifications = false;
 const hiddenNotification = {
@@ -25,6 +26,10 @@ export function configureMobileNotificationSetup(): void {
 
   Notifications.setNotificationHandler({
     handleNotification: async notification => {
+      if (isNativeTaskNotification(notification.request.content.data)) {
+        try { return await canPresentNativeTaskNotification(notification.request) ? visibleNotification : hiddenNotification; }
+        catch { return hiddenNotification; }
+      }
       if (Platform.OS !== 'ios') return visibleNotification;
       // Native presentation owns encrypted iOS alerts, including raw APNs
       // payloads. JavaScript never grants private display or queues decrypted

@@ -1,3 +1,4 @@
+import { consumeNativeTaskNotificationTarget, subscribeNativeTaskNotificationTarget } from './taskNotifications';
 import { MobileComputerTermsGate } from './MobileComputerTermsGate';
 import Svg, { Circle, Path } from 'react-native-svg';
 import type { LocalComputerRef } from './computerRegistry';
@@ -22,6 +23,13 @@ export function NativeComputerHostPage(props: Props) {
 }
 
 function ReadyNativeComputerHostPage({ sourceUrl, onClose, onSignIn, onDiagnostic, computerRef, computers, onNamed }: Props) {
+  const [taskRoute, setTaskRoute] = useState<string | null>(null);
+  useEffect(() => {
+    setTaskRoute(null);
+    if (!computerRef) return;
+    const open = () => { const target = consumeNativeTaskNotificationTarget(computerRef); if (target) { const url = new URL(sourceUrl); url.pathname = '/tasks'; url.searchParams.set('taskId', target.taskId); setTaskRoute(url.toString()); } };
+    open(); return subscribeNativeTaskNotificationTarget(open);
+  }, [computerRef, sourceUrl]);
   const [host, setHost] = useState<Host | null>(null);
   const [configured, setConfigured] = useState(false);
   const [desktop, setDesktop] = useState(false);
@@ -90,13 +98,13 @@ function ReadyNativeComputerHostPage({ sourceUrl, onClose, onSignIn, onDiagnosti
         </DesktopInputSurface>
       </View>
       {<View style={showDesktop ? s.hidden : [s.flex, { backgroundColor: '#fff' }]} pointerEvents={showDesktop ? 'none' : 'auto'}>
-        <NativeRuntimeWebView active={!showDesktop} onFullscreenChange={setFullscreen} onViewerDiagnostic={onDiagnostic ? stage => onDiagnostic({ operationId: 'viewer', status: 0, error: stage }) : undefined} onDocumentReset={() => { void host.releaseViewers(); }} nativeRuntime={host.bridge} computers={computers} sourceUrl={sourceUrl} onOpenComputer={() => { if (!host.computer.state().configured) throw new Error('Finish setup first'); setDesktop(true); }} />
+        <NativeRuntimeWebView active={!showDesktop} onFullscreenChange={setFullscreen} onViewerDiagnostic={onDiagnostic ? stage => onDiagnostic({ operationId: 'viewer', status: 0, error: stage }) : undefined} onDocumentReset={() => { void host.releaseViewers(); }} nativeRuntime={host.bridge} computers={computers} sourceUrl={taskRoute ?? sourceUrl} onOpenComputer={() => { if (!host.computer.state().configured) throw new Error('Finish setup first'); setDesktop(true); }} />
       </View>}
     </> : <View style={s.content}>
       <Text style={s.title}>{error ? 'Unable to open computer' : 'Opening your computer…'}</Text>
       {!!error && <Text accessibilityRole="alert" style={s.error}>{error}</Text>}
       {!!error && <Pressable accessibilityRole="button" style={s.button} onPress={() => setAttempt(value => value + 1)}><Text style={s.buttonText}>Retry</Text></Pressable>}
-      {configured && <Pressable accessibilityRole="button" style={s.link} onPress={onClose}><Text style={s.linkText}>Back</Text></Pressable>}
+      <Pressable accessibilityRole="button" style={s.link} onPress={onClose}><Text style={s.linkText}>Back</Text></Pressable>
     </View>}
   </View></SafeAreaView></View>;
 }

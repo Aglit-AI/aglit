@@ -1,3 +1,4 @@
+import { isMobileNativeRuntimeView, mobileNativeRuntimeDeviceId, privateNativeRuntimeConfiguredAgent } from '../api/private-native-runtime';
 import { useQuery } from '@tanstack/react-query';
 import type {
   P1EmployeeListOutput,
@@ -36,6 +37,12 @@ export const taskDirectoryFromResponse = (response: P1EmployeeListOutput) => ({
 });
 
 async function loadDirectory(scope: TaskCollectionScope) {
+  if (isMobileNativeRuntimeView()) {
+    const agentId = await privateNativeRuntimeConfiguredAgent(), deviceId = mobileNativeRuntimeDeviceId();
+    if (!deviceId || scope.deviceId !== deviceId || scope.agentId !== agentId) throw new Error('Foreign native task scope');
+    const self: TaskDirectoryEmployee = { employeeId: agentId, agentId, deviceId, name: 'Assistant on this phone' };
+    return { self, manager: null, employees: [], teammates: [] };
+  }
   const result = await executeTool({
     toolName: 'p1_employee',
     args: { action: 'list' },
@@ -55,7 +62,7 @@ export function useTaskEmployeeDirectory(scope: TaskCollectionScope, enabled: bo
   const identity = useTaskQueryIdentity();
   const remoteAuthReady = useRemoteScopeStore(state => state.authReady);
   const runtime = getRemoteRuntime();
-  const authReady = !hasRemoteWorkspaceContext(runtime) || remoteAuthReady || runtime.authReady;
+  const authReady = isMobileNativeRuntimeView() || !hasRemoteWorkspaceContext(runtime) || remoteAuthReady || runtime.authReady;
   const ready = enabled && identity.ready && authReady && Boolean(scope.deviceId && scope.agentId);
   const directoryKey = (target: TaskCollectionScope) => [
     'task-employees',

@@ -1,3 +1,4 @@
+import { isMobileNativeRuntimeView, mobileNativeRuntimeDeviceId } from '../api/private-native-runtime';
 import { getRemoteRuntime, hasRemoteWorkspaceContext } from '../config/remote-runtime';
 import { useRemoteScopeStore } from '../stores/remoteScopeStore';
 
@@ -7,10 +8,11 @@ export function useTaskQueryIdentity() {
   const epoch = useRemoteScopeStore(state => state.cacheEpoch);
   const authReady = useRemoteScopeStore(state => state.authReady);
   const runtime = getRemoteRuntime();
-  const remote = hasRemoteWorkspaceContext(runtime);
+  const mobile = isMobileNativeRuntimeView();
+  const remote = !mobile && hasRemoteWorkspaceContext(runtime);
   const principal = email?.trim().toLowerCase() || null;
   return {
-    key: JSON.stringify([remote ? principal : 'local-device', epoch ?? 0]),
+    key: JSON.stringify([remote ? principal : mobile ? mobileNativeRuntimeDeviceId() : 'local-device', epoch ?? 0]),
     principal,
     remote,
     ready: !remote || Boolean(principal && (authReady || runtime.authReady)),

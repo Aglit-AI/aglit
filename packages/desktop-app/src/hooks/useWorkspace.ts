@@ -1,3 +1,4 @@
+import { isMobileNativeRuntimeView, mobileNativeRuntimeAgentId } from '../api/private-native-runtime';
 import apiClient from '@/api/api-client';
 import { customerHostConfiguredAgentId, isCustomerHostGuestView } from '@/api/customer-host-transport';
 import { typedApi } from '@/api/desktop-api';
@@ -495,7 +496,7 @@ const includeActiveAccessReference = (
 };
 
 const shouldUseDirectRemoteReferenceFetch = (): boolean => {
-  if (isCustomerHostGuestView()) return false;
+  if ((isCustomerHostGuestView() || isMobileNativeRuntimeView())) return false;
   if (typeof window === 'undefined') {
     return false;
   }
@@ -503,7 +504,7 @@ const shouldUseDirectRemoteReferenceFetch = (): boolean => {
 };
 
 const shouldUseBareDeviceLocalWorkspaceFetch = (): boolean => {
-  if (isCustomerHostGuestView()) return false;
+  if ((isCustomerHostGuestView() || isMobileNativeRuntimeView())) return false;
   const remoteScope = useRemoteScopeStore.getState();
   return (
     isElectronDesktopContext() &&
@@ -513,13 +514,13 @@ const shouldUseBareDeviceLocalWorkspaceFetch = (): boolean => {
 };
 
 const shouldSkipAgentRefreshForRemoteWorkspaceBootstrap = (): boolean => {
-  if (isCustomerHostGuestView()) return false;
+  if ((isCustomerHostGuestView() || isMobileNativeRuntimeView())) return false;
   const remoteScope = useRemoteScopeStore.getState();
   return remoteScope.enabled && Boolean(remoteScope.deviceId);
 };
 
 const shouldUseBootstrapOnlyWorkspaceReferences = (): boolean => {
-  if (isCustomerHostGuestView()) return false;
+  if ((isCustomerHostGuestView() || isMobileNativeRuntimeView())) return false;
   const remoteScope = useRemoteScopeStore.getState();
   return Boolean(remoteScope.enabled && remoteScope.deviceId && remoteScope.activeContext);
 };
@@ -772,7 +773,7 @@ export function useWorkspace(options?: {
   );
   const loadReferences = useCallback(async (): Promise<AglitReferenceSummary[]> => {
     // A customer guest exposes its configured assistant, not a remote workspace catalogue.
-    if (isCustomerHostGuestView()) return [];
+    if ((isCustomerHostGuestView() || isMobileNativeRuntimeView())) return [];
     if (shouldUseBootstrapOnlyReferences) {
       const bootstrapReferences = includeActiveAccessReference([], effectiveActiveAccess);
       return dedupeReferencesByIdForSourceMode(bootstrapReferences, sourceMode);
@@ -836,7 +837,7 @@ export function useWorkspace(options?: {
     setRefreshing(true);
 
     try {
-      if (isCustomerHostGuestView()) {
+      if ((isCustomerHostGuestView() || isMobileNativeRuntimeView())) {
         await refreshAgents({ force: true });
         setReferences([]);
         setHasLoadedReferences(true);
@@ -1004,13 +1005,13 @@ export function useWorkspace(options?: {
   ]);
 
   const rootAgent = useMemo(
-    () => agents.find(agent => agent.id === (isCustomerHostGuestView()
-      ? customerHostConfiguredAgentId() : ROOT_AGENT_ID)) ?? null,
+    () => agents.find(agent => agent.id === ((isCustomerHostGuestView() || isMobileNativeRuntimeView())
+      ? (mobileNativeRuntimeAgentId() ?? customerHostConfiguredAgentId()) : ROOT_AGENT_ID)) ?? null,
     [agents]
   );
 
   const shouldApplyActiveAccessReference = useMemo(() => {
-    if (isCustomerHostGuestView() || !effectiveActiveAccess) {
+    if ((isCustomerHostGuestView() || isMobileNativeRuntimeView()) || !effectiveActiveAccess) {
       return false;
     }
     return Boolean(options?.forcedReferenceId) || shouldUseDirectRemoteReferenceFetch();
@@ -1031,7 +1032,7 @@ export function useWorkspace(options?: {
       }),
     [effectiveActiveAccess, agents, resolvedReferences, rootAgent]
   );
-  const routedReferenceId = isCustomerHostGuestView() ? null :
+  const routedReferenceId = (isCustomerHostGuestView() || isMobileNativeRuntimeView()) ? null :
     options?.forcedReferenceId?.trim() ||
     (remoteRuntime.enabled ? effectiveActiveAccess?.workspaceId?.trim() || null : null);
   const explicitlySelectedWorkspace = useMemo<AglitWorkspace | null>(() => {

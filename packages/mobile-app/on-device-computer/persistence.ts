@@ -109,3 +109,32 @@ export async function openNativeSessionPersistence(computer?: LocalComputerRef) 
     },
   };
 }
+
+export async function openNativeTaskPersistence(computer?: LocalComputerRef) {
+  const binding = computer ? computerStorageBinding(computer) : null;
+  const key = (value: string) => (binding?.keyPrefix ?? '') + value;
+  const readValue = (value: string) => read(key(value));
+  const writeValue = (value: string, text: string) => write(key(value), text);
+  const root = binding?.directory ?? `${FileSystem.documentDirectory}on-device-computer/`;
+  if (Platform.OS !== 'web') {
+    if (!FileSystem.documentDirectory) throw new Error('Native document storage is unavailable');
+    await FileSystem.makeDirectoryAsync(root, { intermediates: true });
+  }
+  return {
+    async load(): Promise<unknown> {
+      if (Platform.OS === 'web') { const saved = await readValue('tasks'); return saved === null ? null : JSON.parse(saved); }
+      const slot = await readValue('tasks_slot');
+      if (slot === null) return null;
+      if (slot !== 'a' && slot !== 'b') throw new Error('Invalid saved tasks slot');
+      const path = root + `tasks-${slot}.json`, info = await FileSystem.getInfoAsync(path);
+      if (!info.exists || info.isDirectory || info.size > 4_000_000) throw new Error('Saved tasks are missing or exceed the mobile limit');
+      return JSON.parse(await FileSystem.readAsStringAsync(path));
+    },
+    async save(snapshot: import('./taskStore').NativeTaskSnapshot) {
+      if (Platform.OS === 'web') { await writeValue('tasks', JSON.stringify(snapshot)); return; }
+      const slot = await readValue('tasks_slot') === 'a' ? 'b' : 'a';
+      await FileSystem.writeAsStringAsync(root + `tasks-${slot}.json`, JSON.stringify(snapshot));
+      await writeValue('tasks_slot', slot);
+    },
+  };
+}

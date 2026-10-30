@@ -11,11 +11,11 @@ export type AgentEvent = { role: 'user' | 'assistant' | 'tool'; text: string };
 export type MobileProviderEvent =
   | { type: 'text_delta'; delta: string; id?: string }
   | { type: 'message'; id: string; text: string }
-  | { type: 'tool_start'; id: string; input: ExecuteOnDeviceComputerToolInput }
-  | { type: 'tool_complete'; id: string; input: ExecuteOnDeviceComputerToolInput; result: { text: string; path?: string; url?: string } }
-  | { type: 'tool_error'; id: string; input?: ExecuteOnDeviceComputerToolInput; error: string }
+  | { type: 'tool_start'; id: string; input: ExecuteOnDeviceComputerToolInput; toolName?: string }
+  | { type: 'tool_complete'; id: string; input: ExecuteOnDeviceComputerToolInput; result: { text: string; path?: string; url?: string }; toolName?: string }
+  | { type: 'tool_error'; id: string; input?: ExecuteOnDeviceComputerToolInput; error: string; toolName?: string }
   | { type: 'thread'; threadId: string };
-export type MobileCodexSession = { threadId?: string; timing?: MobileTurnTiming; instructions: string; publish(event: MobileProviderEvent): Promise<void> };
+export type MobileCodexSession = { taskTool?: { description: string; execute(input: unknown): Promise<Record<string, unknown>> }; threadId?: string; timing?: MobileTurnTiming; instructions: string; publish(event: MobileProviderEvent): Promise<void> };
 export function mobileComputerInstructions(assistant: string, systemPrompt = '') {
   const schema = RUNTIME_API_ROUTE_DEFS.executeOnDeviceComputerTool.requestBodySchema!;
   return `You are ${assistant}, the assistant in an Aglit on-device mini computer.\n` +
@@ -314,11 +314,13 @@ export class MobileCodexAdapter {
       const startParams = {
         model, ephemeral: !this.session, approvalPolicy: 'never', environments: [],
         baseInstructions: this.session?.instructions ?? mobileComputerInstructions(assistant, systemPrompt),
-        dynamicTools: visible ? [{ type: 'namespace', name: 'mini_computer', description: 'This phone’s local computer', tools: [{
+        dynamicTools: visible ? [...(this.session?.taskTool ? [{ type: 'namespace', name: 'aglit', description: 'Tasks saved on this phone', tools: [{ type: 'function', name: 'p1_task', description: this.session.taskTool.description, inputSchema: { type: 'object', additionalProperties: false, required: ['request_json'], properties: { request_json: { type: 'string' } } } }] }] : []), { type: 'namespace', name: 'mini_computer', description: 'This phone’s local computer', tools: [{
           type: 'function', name: 'local_tool', description: 'Use the on-device files, bounded terminal, and WebKit browser.',
           inputSchema: { type: 'object', additionalProperties: false, required: ['request_json'], properties: { request_json: { type: 'string' } } },
         }] }] : [],
       };
+      // Upstream resumes the persisted tool catalogue; it cannot replace dynamic
+      // tools on resume. Existing chats keep their tools; new chats get p1_task.
       const result = this.session?.threadId
         ? await connection.request('thread/resume', { threadId: this.session.threadId, model, approvalPolicy: 'never', baseInstructions: startParams.baseInstructions, excludeTurns: true })
         : await connection.request('thread/start', startParams);
@@ -381,6 +383,15 @@ export class MobileCodexAdapter {
           const callId = typeof params.callId === 'string' ? params.callId : String(id);
           try {
             if (signal.aborted) throw new Error('Stopped');
+            if (params.tool === 'p1_task' && params.namespace === 'aglit' && this.session?.taskTool) {
+              if (!params.arguments || Object.keys(params.arguments).length !== 1 || typeof params.arguments.request_json !== 'string' || params.arguments.request_json.length > 64000) throw new Error('Invalid task tool call');
+              const taskInput = JSON.parse(params.arguments.request_json);
+              input = taskInput as ExecuteOnDeviceComputerToolInput;
+              await publish({ type: 'tool_start', id: callId, input, toolName: 'p1_task' });
+              const result = await this.session.taskTool.execute(taskInput);
+              await publish({ type: 'tool_complete', id: callId, input, result: { text: JSON.stringify(result) }, toolName: 'p1_task' });
+              await connection.reply(id, { contentItems: [{ type: 'inputText', text: formatMobileToolData(JSON.stringify(result)) }], success: true }); return;
+            }
             if (params.tool !== 'local_tool' || params.namespace !== 'mini_computer' ||
                 !params.arguments || Object.keys(params.arguments).length !== 1 ||
                 typeof params.arguments.request_json !== 'string' || params.arguments.request_json.length > 300000) throw new Error('Invalid mobile tool call');
@@ -391,7 +402,7 @@ export class MobileCodexAdapter {
             text = result.text;
             await publish({ type: 'tool_complete', id: callId, input, result });
           } catch (error) { text = error instanceof Error ? error.message : 'Mobile tool failed'; success = false; }
-          if (!success) await publish({ type: 'tool_error', id: callId, input, error: text });
+          if (!success) await publish({ type: 'tool_error', id: callId, input, error: text, ...(params.tool === 'p1_task' ? { toolName: 'p1_task' } : {}) });
           if (visible) this.event({ role: 'tool', text: text.slice(0, 4000) });
           await connection.reply(id, { contentItems: [{ type: 'inputText', text: formatMobileToolData(text) }], success });
         })().catch(error => finish(error));

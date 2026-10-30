@@ -1,6 +1,6 @@
 import React from 'react';
 
-import { isPrivateNativeRuntimeView } from '../api/private-native-runtime';
+import { isPrivateNativeRuntimeView, mobileNativeRuntimeAgentId, mobileNativeRuntimeDeviceId } from '../api/private-native-runtime';
 
 import {
   type AglitWorkspace,
@@ -207,8 +207,8 @@ export function useRemoteWorkspaceSelection() {
         : [...effectiveRemoteHeaderWorkspaces, selectedWorkspace],
     [effectiveRemoteHeaderWorkspaces, selectedWorkspace]
   );
-  const deviceId = selectedRemoteDeviceId;
-  const primaryAgentId =
+  const deviceId = mobileNativeRuntimeDeviceId() ?? selectedRemoteDeviceId;
+  const primaryAgentId = mobileNativeRuntimeAgentId() ||
     normalizePrimaryAssistantAgentId(selectedWorkspace.primaryAssistantAgentId) ||
     normalizePrimaryAssistantAgentId(remoteResolvedContext?.resolvedAgentId) ||
     ROOT_AGENT_ID;

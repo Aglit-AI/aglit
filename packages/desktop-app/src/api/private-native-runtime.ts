@@ -8,13 +8,14 @@ import {
 let selected: PrivateNativeRuntimeBridge | null = null;
 let ready = false;
 let deviceId: string | null = null;
+let agentId: string | null = null;
 let generation = 0;
 let unsubscribe: (() => void) | undefined;
 const invalidations = new Set<() => void>();
 
 function invalidate() {
   ready = false;
-  deviceId = null;
+  deviceId = null; agentId = null;
   generation++;
   for (const listener of invalidations) {
     try { listener(); } catch { /* One consumer cannot suppress native revocation. */ }
@@ -31,6 +32,7 @@ export function mobileNativeRuntimeBridge(): PrivateNativeRuntimeBridge | null {
 /** Presentation selection only. The native boundary authorizes every operation. */
 export const isMobileNativeRuntimeView = () => ready && selected !== null && selected === mobileNativeRuntimeBridge();
 export const isPrivateNativeRuntimeView = () => isMobileNativeRuntimeView() || isCustomerHostGuestView();
+export const mobileNativeRuntimeAgentId = () => isMobileNativeRuntimeView() ? agentId : null;
 export const mobileNativeRuntimeDeviceId = () => isMobileNativeRuntimeView() ? deviceId : null;
 export const privateNativeRuntimeBridge = () => mobileNativeRuntimeBridge() ?? customerHostBridge();
 export const subscribePrivateNativeRuntimeInvalidation = (listener: () => void) => {
@@ -60,6 +62,7 @@ export async function readPrivateNativeRuntimeState() {
   if (ready && (state.state !== 'ready' || state.deviceId !== deviceId)) invalidate();
   ready = state.state === 'ready';
   deviceId = ready ? state.deviceId! : null;
+  if (ready && !agentId) { const id = await privateNativeRuntimeConfiguredAgent(); if (epoch !== generation || selected !== bridge) throw Error("Native runtime changed"); agentId = id; }
   return state.state;
 }
 
