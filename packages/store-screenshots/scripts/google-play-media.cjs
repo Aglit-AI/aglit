@@ -26,7 +26,8 @@ async function run({plan,imageRoot,receipt,mode,request,upload}){
     if(!s.isFile()||s.isSymbolicLink()||s.size>8*1024*1024||fs.realpathSync(f)!==f)throw Error('Bounded original media file required');
     const b=fs.readFileSync(f);if(hash(b)!==i.sha256||!b.subarray(0,8).equals(Buffer.from('89504e470d0a1a0a','hex'))||b[25]!==2)throw Error('Reviewed PNG changed or has alpha');sources.set(i.file,b);
   }
-  const digest=hash(JSON.stringify(plan));
+  // A completed declaration can resume the same exact gallery/edit.
+  const digest=hash(JSON.stringify({...plan,artworkDeclarationsComplete:undefined}));
   let saved=fs.existsSync(receipt)?JSON.parse(fs.readFileSync(receipt)):null;
   if(saved&&saved.digest!==digest)throw Error('Receipt belongs to a different approved pack');
   function persist(){const tmp=receipt+'.next';fs.writeFileSync(tmp,JSON.stringify(saved,null,2),{flag:'wx',mode:0o600});fs.renameSync(tmp,receipt);}
@@ -42,6 +43,7 @@ async function run({plan,imageRoot,receipt,mode,request,upload}){
   if(saved?.phase==='committed')return readBack();
   if(mode==='inspect'&&!saved)throw Error('Use the existing read-only Play status command or provide a saved edit receipt');
   if(saved?.phase==='commit-intent'&&mode!=='inspect')throw Error('Uncertain commit; read the actual store before any further write');
+  if(saved?.phase==='requires-console'&&mode==='save')return saved;
   if(!saved){
     fs.mkdirSync(path.dirname(receipt),{recursive:true,mode:0o700});saved={digest,phase:'create-intent',at:new Date().toISOString(),groups:{}};fs.writeFileSync(receipt,JSON.stringify(saved),{flag:'wx',mode:0o600});
     const e=await request('/edits','POST',{});saved.edit=e.id;saved.phase='editing';persist();
@@ -73,7 +75,14 @@ async function run({plan,imageRoot,receipt,mode,request,upload}){
   await request(edit+':validate','POST');
   saved.phase='commit-intent';persist();
   const query='?changesInReviewBehavior=ERROR_IF_IN_REVIEW'+(mode==='save'?'&changesNotSentForReview=true':'');
-  const result=await request(edit+':commit'+query,'POST');
+  let result;
+  try { result=await request(edit+':commit'+query,'POST'); }
+  catch(error){
+    if(error.status===400&&/changesNotSentForReview must not be set/i.test(error.message)){
+      saved.phase='requires-console';saved.requirement='This app does not allow an API save without review. Complete required artwork declarations before --submit; retain the exact uploaded edit and hashes.';persist();return saved;
+    }
+    throw error;
+  }
   saved.phase='committed';saved.review=mode==='save'?'NOT_SENT_FOR_REVIEW':'SUBMITTED';saved.commit={id:result.id,at:new Date().toISOString()};persist();return readBack();
 }
 module.exports={validate,run};
@@ -91,7 +100,7 @@ if(require.main===module)(async()=>{
     const base=bytes?'https://androidpublisher.googleapis.com/upload/androidpublisher/v3/applications/':'https://androidpublisher.googleapis.com/androidpublisher/v3/applications/';
     const r=await fetch(base+plan.appId+route+(bytes?'?uploadType=media':''),{method,headers:{Authorization:'Bearer '+token.access_token,'Content-Type':bytes?'image/png':'application/json'},body:bytes|| (body?JSON.stringify(body):undefined),signal:AbortSignal.timeout(30000)});
     const t=await r.text();let v;try{v=t?JSON.parse(t):null;}catch{throw Error('Invalid Play response; reconcile the edit');}
-    if(!r.ok)throw Error('Play '+r.status+' '+(v?.error?.status||'request failed')+' '+(v?.error?.message||'')+'; inspect existing edit before retry');return v;
+    if(!r.ok){const e=Error('Play '+r.status+' '+(v?.error?.status||'request failed')+' '+(v?.error?.message||'')+'; inspect existing edit before retry');e.status=r.status;throw e;}return v;
   }
   const result=await run({plan,imageRoot:a[4],receipt:a[6],mode:a[0].slice(2),request:call,upload:(route,bytes)=>call(route,'POST',null,bytes)});console.log(JSON.stringify(result));
 })().catch(e=>{console.error(e.message);process.exitCode=1});

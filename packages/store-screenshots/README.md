@@ -95,8 +95,10 @@ also takes `--image-root <absolute images directory>` and
 appId=ai.aglit.mobile, locale=en-US, artworkDeclarationsComplete, and groups
 (`type`, ordered `images` with `file` and `sha256`). It uses the original
 operator's scoped Keychain credential, validates PNG bytes, preserves tracks,
-records unknown outcomes, and reads back committed hashes. `--save` holds review
-for a required console declaration; `--submit` requires that declaration to be
+records unknown outcomes, and reads back committed hashes. `--save` requests a hold for a required console declaration. This app currently
+rejects API holds with `changesNotSentForReview must not be set`. That known
+rejection retains the exact edit as `requires-console`; it does not silently
+send review. `--submit` requires that declaration to be
 complete. Use `--inspect` with an existing receipt to read an unfinished edit.
 
 For an already prepared Apple version, the repository command

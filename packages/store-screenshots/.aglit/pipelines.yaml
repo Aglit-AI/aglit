@@ -8,6 +8,12 @@ watch:
   - images
 inputs:
   - ../../skills/aglit-store-screenshots
+  - ../../scripts/deploy/apple-reviewed-version.cjs
+  - ../../scripts/deploy/apple-subscription-review.cjs
+  - ../../scripts/dev/deployer-secrets.cjs
+  - ../../scripts/dev/deployer-keychain.py
+  - ../../scripts/dev/google-service-account.cjs
+  - ../host-setup-shared/src/billing/release-policy.json
 stages:
   - id: images
     name: Prepare changed images
@@ -51,8 +57,10 @@ stages:
           plan has version=1, appId=ai.aglit.mobile, locale=en-US,
           artworkDeclarationsComplete, and groups of type plus ordered images
           (file and sha256 from preparation). Pass --save or --submit, --plan,
-          --image-root and --receipt with absolute paths. --save commits without
-          sending review; --submit requires completed artwork declarations.
+          --image-root and --receipt with absolute paths. --save requests a save
+          without review; if the app rejects that, retain the exact edit and
+          return requires-console. Do not silently submit it. --submit requires
+          completed artwork declarations and reuses the exact uploaded gallery.
           The receipt retains exact edit and commit outcomes. Reconcile an
           uncertain write before continuing; never create a replacement edit
           simply because a request timed out. Read back committed groups and
