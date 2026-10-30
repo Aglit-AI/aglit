@@ -26,6 +26,35 @@ const unlockCooldownMs = Number.parseInt(
   10
 );
 const token = process.env.AGLIT_HOST_IOS_BRIDGE_TOKEN || '';
+const tunnelRecoveryByUdid = new Map();
+const tunneldPort = Number(process.env.AGLIT_IOS_TUNNELD_PORT || 49151);
+if (!Number.isInteger(tunneldPort) || tunneldPort < 1 || tunneldPort > 65535) {
+  throw new Error('Invalid AGLIT_IOS_TUNNELD_PORT.');
+}
+
+async function ensureDeviceTunnel(udid) {
+  // Only recover explicitly configured phones attached to this bridge. Never
+  // clear other tunnels or restart the shared root daemon.
+  if (!configuredDevices.some(device => device.udid === udid)) return;
+  const origin = `http://127.0.0.1:${tunneldPort}`;
+  const read = async pathname => {
+    const response = await fetch(`${origin}${pathname}`, { signal: AbortSignal.timeout(15000) });
+    if (!response.ok) throw new Error(`tunneld HTTP ${response.status}`);
+    return response.json();
+  };
+  const tunnels = await read('/');
+  if (Array.isArray(tunnels[udid]) && tunnels[udid].length > 0) return;
+  const now = Date.now();
+  if (now - (tunnelRecoveryByUdid.get(udid) || 0) < 60000) return;
+  tunnelRecoveryByUdid.set(udid, now);
+  console.log(`[host-ios-watchdog] Restoring missing USB tunnel for ${udid}.`);
+  await read(`/start-tunnel?udid=${encodeURIComponent(udid)}&connection_type=usbmux`);
+  const restored = await read('/');
+  if (!Array.isArray(restored[udid]) || restored[udid].length === 0) {
+    throw new Error(`USB tunnel still unavailable for ${udid}`);
+  }
+  console.log(`[host-ios-watchdog] USB tunnel restored for ${udid}.`);
+}
 
 function parseConfiguredDevices() {
   const raw = process.env.AGLIT_HOST_IOS_WATCHDOG_IOS_DEVICES_JSON || '[]';
@@ -158,6 +187,8 @@ async function warmDevice(device) {
   lockedNoticeByUdid.delete(udid);
   unlockAttemptByUdid.delete(udid);
 
+  await ensureDeviceTunnel(udid);
+
   // The /devices tick above is the lightweight USB liveness probe. Do not use
   // screenshots as a keepalive: CoreDevice capture can occupy the serialized
   // per-phone action gate for 30 seconds and starve real taps/presses while also
@@ -211,4 +242,4 @@ if (require.main === module) {
   startWatchdog();
 }
 
-module.exports = { request, startWatchdog, tick };
+module.exports = { request, startWatchdog, tick, ensureDeviceTunnel };

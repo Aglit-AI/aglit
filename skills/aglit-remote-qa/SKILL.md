@@ -26,6 +26,35 @@ iPhone result. Physical-host inspection still requires explicit user authorizati
 Never print entire LaunchAgent environment values: device configuration JSON can
 contain a passcode even when its environment key does not mention credentials.
 
+## Missing developer tunnel recovery
+
+A running tunneld process or HTTP 200 does not establish phone connectivity.
+On October 29, the connected iPhone remained USB-visible with Developer Mode and
+its developer image ready, while tunneld returned an empty device listing after
+a disconnect. The host watchdog now checks its explicitly configured attached
+phone and requests `/start-tunnel?udid=<exact-udid>&connection_type=usbmux` on the
+existing loopback daemon when missing, with bounded requests and a cooldown.
+Do not clear all tunnels or restart the shared daemon for one missing phone.
+Verify the recovered entry and a fresh real screenshot/input action; a successful
+start receipt alone is not phone control proof.
+
+Native accessibility-ID taps and field fills must resolve in the native hierarchy.
+Do not enumerate WebView contexts first: WebKit discovery can stall Appium and
+block later screenshots even when WDA and the USB tunnel are healthy. Use an
+explicit CSS selector for DOM targets. Validate native taps, text entry and a
+fresh screenshot in the retained session after changing this routing.
+
+For phone-hosting qualification, measure fresh uncached requests from an external
+client in foreground, background, locked and resumed states. Identify any Mac/USB
+relay explicitly. On October 29, the existing ARM64 evaluation app served its
+bundled frontend publicly through a scoped Mac relay, stopped responding during
+background checks at about 25 and 55 seconds, and returned HTTP 200 after resume.
+That evaluation app does not qualify the Aglit continued-processing integration
+or standalone on-phone public publishing. Keep those product checks separate.
+
+Keep no-passcode unlock and its source verification on the retained native
+Appium driver. A separate CLI/Python WDA session can invalidate the active Appium target.
+
 ## Inputs
 
 - `QA_BASE_URL`: employee URL, for example `https://console.aglit.ai/employees/<employeeId>`.
@@ -158,3 +187,6 @@ outputs; do not cap or restart live UI streams to clean diagnostic files.
 For cross-employee loading regressions, record the requested device and owner separately from the selected employee metadata. Exercise a fresh authorized history receipt while metadata is absent or still points at the previous employee: the exact chat must render without another foreground read. A cached page may render only after fresh authorization; a receipt for another device must remain hidden. Confirm bootstrap preserves a recorded concrete chat owner instead of inserting the old employee or the new-chat root default.
 
 Include one timed-out encryption handshake followed by a successful fresh read, and a repeated timeout. Automatic retries are bounded; permission denials never reveal history or trigger owner/task fallback. The unavailable page must offer a retry of the same original chat without creating a replacement. Check the installed app after a credential refresh as well as immediately after deploy; an earlier successful tap is insufficient.
+
+The native lock driver reported a lock-state timeout on this iOS build; do not
+count an acknowledged power-button command as verified screen-lock acceptance.
