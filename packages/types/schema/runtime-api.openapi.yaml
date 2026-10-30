@@ -458,13 +458,13 @@ components:
       properties:
         error:
           type: string
-          enum: [local_customer_guest_required, invalid_guest_configuration, guest_owner_login_required, guest_configuration_owner_changed, guest_browser_extension_disabled, guest_browser_setup_failed, guest_automation_preparation_failed, guest_configuration_pending, guest_configuration_grant_unavailable, guest_default_tools_unavailable, preserved_root_configuration_mismatch, guest_configuration_unavailable]
+          enum: [local_customer_guest_required, invalid_guest_configuration, guest_owner_login_required, guest_configuration_owner_changed, guest_browser_extension_disabled, guest_browser_file_access_required, guest_browser_setup_failed, guest_automation_preparation_failed, guest_configuration_pending, guest_configuration_grant_unavailable, guest_default_tools_unavailable, preserved_root_configuration_mismatch, guest_configuration_unavailable]
     CustomerGuestConfigurationResult:
       oneOf:
         - type: object
           additionalProperties: false
           required: [ready]
-          description: Official Chrome extension installed and enabled for the configured native guest. This is prerequisite readiness, not browser-action acceptance.
+          description: Official Chrome extension installed, enabled and allowed file URL access in the selected profile for the configured native guest. This is prerequisite readiness, not browser-action acceptance.
           properties:
             ready: { type: boolean }
         - type: object

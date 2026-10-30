@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { prepareCustomerNativeAutomation } from '../core/desktop/customer-native-automation-preparation';
-import { ensureConfiguredNativeBrowserExtension, NativeBrowserExtensionDisabledError } from '../core/browser/native-browser-extension-setup';
+import { ensureConfiguredNativeBrowserExtension, NativeBrowserExtensionDisabledError, NativeBrowserExtensionFileAccessRequiredError } from '../core/browser/native-browser-extension-setup';
 import { PROVIDER_MODELS } from '@aglit-ai/types';
 import { readCustomerModelCatalog } from '../provider/customer-model-catalog';
 import type { FileStorageManager } from '../core/file-storage-manager';
@@ -57,7 +57,8 @@ export class CustomerGuestConfigurationService {
       // A failed native attempt is a recovery state, never pending progress.
       // Return a closed error; do not expose native stderr or alter restrictions.
       throw new LocalHostTargetError(409, error instanceof NativeBrowserExtensionDisabledError
-        ? 'guest_browser_extension_disabled' : 'guest_browser_setup_failed');
+        ? 'guest_browser_extension_disabled' : error instanceof NativeBrowserExtensionFileAccessRequiredError
+          ? 'guest_browser_file_access_required' : 'guest_browser_setup_failed');
     }
     const current = await this.owner();
     const latest = owner.kind === 'local-os'
