@@ -1,4 +1,7 @@
+import { readManagedModelEndpoints } from '../services/provider/managed-model-endpoints';
+import { DEFAULT_AGLIT_MODEL, getProviderModels } from '@aglit-ai/types';
 import { UserOAuthRouter } from './user-oauth-router';
+import { registerComputerUseAccessControl } from '../services/sdk/computer-use-control';
 import { readRemoteDeviceIdentity } from '../services/remote/remote-device-identity';
 import type { RuntimeApi } from '@aglit-ai/types';
 import {
@@ -25,9 +28,6 @@ import { findClaudeCredentialsInKeychain } from '../utils/claude-keychain';
 import { formatShellInvocation } from '../services/core/terminal/terminal-shell-command';
 import { normalizeProviderInput } from '@aglit-ai/types';
 import { AgentLearningService } from '../services/agent/agent-learning-service';
-import {
-  isUsableLinuxChromeExecutable,
-} from '../services/core/browser/installed-browser-executable';
 import { ComputerMetricsService } from '../services/core/computer-metrics-service';
 import { FileStorageManager } from '../services/core/file-storage-manager';
 import { OAuthStorageHelper, UnifiedOAuthStorage } from '../services/core/oauth-storage-schema';
@@ -133,31 +133,6 @@ const logResolvedOAuthUser = (userId: string, email?: string | null) => {
   lastOAuthResolutionLoggedAt = now;
 };
 
-const resolveChromeExecutablePath = (): string | null => {
-  if (process.platform === 'linux') {
-    return (
-      LINUX_CHROME_EXECUTABLE_CANDIDATES.find(candidate =>
-        isUsableLinuxChromeExecutable(candidate)
-      ) ?? null
-    );
-  }
-
-  if (process.platform !== 'win32') {
-    return null;
-  }
-
-  const programFiles = process.env['ProgramFiles'] || 'C:\\Program Files';
-  const programFilesX86 = process.env['ProgramFiles(x86)'] || 'C:\\Program Files (x86)';
-  const localAppData = process.env.LOCALAPPDATA;
-
-  const candidates = [
-    path.join(programFiles, 'Google', 'Chrome', 'Application', 'chrome.exe'),
-    path.join(programFilesX86, 'Google', 'Chrome', 'Application', 'chrome.exe'),
-    localAppData ? path.join(localAppData, 'Google', 'Chrome', 'Application', 'chrome.exe') : null,
-  ].filter(Boolean) as string[];
-
-  return candidates.find(candidate => fs.existsSync(candidate)) ?? null;
-};
 
 export function createSystemRouter(
   deps?: SystemRouterDependencies,
@@ -1968,6 +1943,14 @@ export function createSystemRouter(
           `🔐 [SystemSettings] Using OAuth user ID: ${userId} (${session.email || 'unknown'})`
         );
 
+        if (process.argv.includes('--computer-use') && enableAnywhereAccess) {
+          const storage = deps?.storageManager || container.resolve<FileStorageManager>('FileStorageManager');
+          const deviceId = await container.resolve<RemoteAccessService>('RemoteAccessService').getRegisteredDeviceId();
+          const owner = await storage.get<{ userId: string; deviceId: string }>('computer-use', 'registration-owner');
+          if (owner && (owner.userId !== userId || owner.deviceId !== deviceId))
+            return res.status(403).json({ success: false, error: 'Sign in as this Computer Use installation owner before changing remote access.' });
+          await storage.put('computer-use', 'registration-owner', { userId, deviceId });
+        }
         const applyResult = await applyAnywhereAccessSetting(
           userId,
           enableAnywhereAccess
@@ -1993,6 +1976,8 @@ export function createSystemRouter(
       }
     }
   );
+
+  registerComputerUseAccessControl(updateAnywhereAccessHandler);
 
   const getAnywhereAccessEligibilityHandler = async (_req: Request, res: Response) => {
     try {
@@ -4429,6 +4414,21 @@ export function createSystemRouter(
     path: '/voice/stt/corrections',
     method: 'PUT',
     handler: sttCorrectionsPutHandler,
+  });
+
+  baseRouter.registerRoute({
+    path: '/model-endpoints',
+    method: 'GET',
+    handler: createTypedHandler<'/system/model-endpoints', 'get'>(async (req, res) => {
+      if (Object.keys(req.query).length || (req.body != null &&
+          (typeof req.body !== 'object' || Array.isArray(req.body) || Object.keys(req.body).length))) {
+        res.status(400).json({ error: 'Unknown model endpoint input' });
+        return;
+      }
+      res.setHeader('cache-control', 'no-store');
+      try { res.json(await readManagedModelEndpoints(process.env, DEFAULT_AGLIT_MODEL, getProviderModels('codex').map(model => model.id))); }
+      catch { res.status(503).json({ error: 'Managed model endpoint unavailable' }); }
+    }),
   });
 
   // Mount BaseRouter routes on the main router

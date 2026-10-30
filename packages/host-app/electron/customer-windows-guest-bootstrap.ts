@@ -1,5 +1,7 @@
 import {customerWindowsPrivateFilePrelude} from './customer-windows-private-file';
-const windowsGuestApplicationOwnerPrelude=String.raw`
+import {customerWindowsHiddenGuestTaskPrelude} from './customer-windows-hidden-guest-task';
+import {windowsSystemPromptInstallPrelude} from '../../host-setup-shared/src/contracts/windows-system-prompt-install';
+const windowsGuestApplicationOwnerPrelude=customerWindowsHiddenGuestTaskPrelude+String.raw`
 $ErrorActionPreference='Stop';$ProgressPreference='SilentlyContinue'
 $r=[Console]::In.ReadToEnd()|ConvertFrom-Json
 $sid=[Security.Principal.WindowsIdentity]::GetCurrent().User
@@ -40,6 +42,24 @@ try{foreach($item in $expected){
  $stream=[IO.File]::Open($file,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::Read)
  try{$digest=([BitConverter]::ToString($applicationHash.ComputeHash($stream))).Replace('-','').ToLowerInvariant();if($digest -cne $item.sha256){throw 'Shared application payload changed'}}finally{$stream.Dispose()}
 }}finally{$applicationHash.Dispose()}
+# The admitted Desktop owns the helper bytes and its versioned migration. Host
+# supplies only the existing elevated original-guest provisioning transport.
+$promptResources=Join-Path $resources 'windows-system-prompt'
+if(Test-Path -LiteralPath $promptResources){
+ ${windowsSystemPromptInstallPrelude}
+ $promptExpectedExeSha=$null
+ foreach($leaf in @('PromptBroker.exe','resource.json')){
+  $entry=@($expected|Where-Object{$_.name.Replace('\','/') -ceq ('resources/windows-system-prompt/'+$leaf)})
+  if($entry.Count -ne 1 -or (Get-FileHash -LiteralPath (Join-Path $promptResources $leaf) -Algorithm SHA256).Hash.ToLowerInvariant() -cne $entry[0].sha256){throw 'Prompt helper missing from admitted Desktop roster'}
+  if($leaf -ceq 'PromptBroker.exe'){$promptExpectedExeSha=[string]$entry[0].sha256}
+ }
+ $promptManifest=Get-Content -LiteralPath (Join-Path $promptResources 'resource.json') -Raw|ConvertFrom-Json
+ if((@($promptManifest.PSObject.Properties.Name|Sort-Object)-join ',') -cne 'kind,sha256,sourceSha256,version' -or $promptManifest.kind -cne 'aglit-windows-system-prompt-resource-v1' -or $promptManifest.version -ne 1 -or $promptManifest.sha256 -cnotmatch '^[a-f0-9]{64}$' -or $promptManifest.sourceSha256 -cnotmatch '^[a-f0-9]{64}$'){throw 'Admitted Desktop prompt helper required'}
+ $promptExe=Join-Path $promptResources 'PromptBroker.exe'
+ if($promptManifest.sha256 -cne $promptExpectedExeSha){throw 'Admitted Desktop prompt helper changed'}
+ $promptExit=Invoke-AglitPromptRuntimeInstall -Executable $promptExe -Profile $profile -Sha256 $promptExpectedExeSha
+ if($promptExit -ne 0){[Console]::Error.WriteLine('AglitGuestSystemPrompt=unavailable:'+ $promptExit)}
+}
 ${development?"[Console]::Error.WriteLine('AglitDevelopmentBootstrapStage=payload:'+ $aglitBootstrapTimer.ElapsedMilliseconds)":''}
 
 
@@ -86,6 +106,9 @@ if(Test-Path -LiteralPath $launcher){
 [AglitPrivateGuestFile]::Verify($launcher,$sid.Value,$false)
 $startup=[Environment]::GetFolderPath('Startup')
 $link=Join-Path $startup 'Aglit Mini Computer.lnk'
+$startupLog=Join-Path $profile 'desktop-startup.log'
+$hiddenAction=GetHiddenGuestTaskAction $launcher $startupLog $parent
+$startupAction=GetHiddenGuestStartupAction ('Aglit Mini Computer '+$r.owner.installationId)
 # Windows launches unknown backup extensions in Startup too. Preserve our owned
 # shortcut history in the private application directory, outside Startup.
 $shortcutHistory=Join-Path $parent 'startup-shortcut-history'
@@ -105,21 +128,23 @@ if(!$historyItem.PSIsContainer -or ($historyItem.Attributes -band [IO.FileAttrib
 foreach($rule in $historyAcl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])){if($rule.AccessControlType -ne 'Allow' -or $rule.IdentityReference.Value -notin @($sid.Value,'S-1-5-18')){throw 'Private startup history required'}}
 function PreserveStartupShortcut([string]$source,[string]$name){
  $item=Get-Item -LiteralPath $source -Force
- if($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or (Get-Acl -LiteralPath $source).GetOwner([Security.Principal.SecurityIdentifier]).Value -cnotin @($sid.Value,'S-1-5-32-544') -or [IO.Path]::GetDirectoryName($source) -ine $startup -or $name -cnotmatch '^Aglit Mini Computer\.lnk\.pre-v[2-6]-[a-f0-9-]{36}$'){throw 'Owned startup shortcut required'}
+ if($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or (Get-Acl -LiteralPath $source).GetOwner([Security.Principal.SecurityIdentifier]).Value -cnotin @($sid.Value,'S-1-5-32-544') -or [IO.Path]::GetDirectoryName($source) -ine $startup -or $name -cnotmatch '^Aglit Mini Computer\.lnk\.pre-v[2-7]-[a-f0-9-]{36}$'){throw 'Owned startup shortcut required'}
  $destination=Join-Path $shortcutHistory $name
  if(Test-Path -LiteralPath $destination){throw 'Previous startup history preserved'}
  Move-Item -LiteralPath $source -Destination $destination -ErrorAction Stop
 }
-foreach($backup in @(Get-ChildItem -LiteralPath $startup -File|Where-Object{$_.Name -cmatch '^Aglit Mini Computer\.lnk\.pre-v[2-6]-[a-f0-9-]{36}$'})){PreserveStartupShortcut $backup.FullName $backup.Name}
+foreach($backup in @(Get-ChildItem -LiteralPath $startup -File|Where-Object{$_.Name -cmatch '^Aglit Mini Computer\.lnk\.pre-v[2-7]-[a-f0-9-]{36}$'})){PreserveStartupShortcut $backup.FullName $backup.Name}
 if(Test-Path -LiteralPath $link){
  $linkItem=Get-Item -LiteralPath $link -Force
  if($linkItem.PSIsContainer -or ($linkItem.Attributes -band [IO.FileAttributes]::ReparsePoint)){throw 'Original startup shortcut preserved'}
  $shell=New-Object -ComObject WScript.Shell;$priorShortcut=$shell.CreateShortcut($link)
- if($priorShortcut.TargetPath -ine (Join-Path $env:SystemRoot 'System32\cmd.exe') -or $priorShortcut.WorkingDirectory -ine $parent -or $priorShortcut.Arguments -cnotin @(('/d /c "'+$legacyLauncher+'"'),('/d /c "'+$previousLauncher+'"'),('/d /c "'+$diagnosticLauncher+'"'),('/d /c "'+$captureLauncher+'"'),('/d /c "'+$composedLauncher+'"'),('/d /c "'+$launcher+'"'))){throw 'Original startup shortcut preserved'}
- if($priorShortcut.Arguments -cne ('/d /c "'+$launcher+'"')){PreserveStartupShortcut $link ('Aglit Mini Computer.lnk.pre-v6-'+[guid]::NewGuid().ToString())}
+ $hiddenShortcut=$priorShortcut.TargetPath -ieq $startupAction.Execute -and $priorShortcut.Arguments -ceq $startupAction.Arguments
+ $legacyShortcut=$priorShortcut.TargetPath -ieq (Join-Path $env:SystemRoot 'System32\cmd.exe') -and $priorShortcut.Arguments -cin @(('/d /c "'+$legacyLauncher+'"'),('/d /c "'+$previousLauncher+'"'),('/d /c "'+$diagnosticLauncher+'"'),('/d /c "'+$captureLauncher+'"'),('/d /c "'+$composedLauncher+'"'),('/d /c "'+$launcher+'"'))
+ if($priorShortcut.WorkingDirectory -ine $parent -or !($hiddenShortcut -or $legacyShortcut)){throw 'Original startup shortcut preserved'}
+ if(!$hiddenShortcut){PreserveStartupShortcut $link ('Aglit Mini Computer.lnk.pre-v7-'+[guid]::NewGuid().ToString())}
 }
 if(!(Test-Path -LiteralPath $link)){
- $shell=New-Object -ComObject WScript.Shell;$shortcut=$shell.CreateShortcut($link);$shortcut.TargetPath=Join-Path $env:SystemRoot 'System32\cmd.exe';$shortcut.Arguments='/d /c "'+$launcher+'"';$shortcut.WorkingDirectory=$parent;$shortcut.Save()
+ $shell=New-Object -ComObject WScript.Shell;$shortcut=$shell.CreateShortcut($link);$shortcut.TargetPath=$startupAction.Execute;$shortcut.Arguments=$startupAction.Arguments;$shortcut.WorkingDirectory=$parent;$shortcut.Save()
 }
 $shell=New-Object -ComObject WScript.Shell;$shortcut=$shell.CreateShortcut($link);$shortcut.WindowStyle=7;$shortcut.Save()
 $startupLog=Join-Path $profile 'desktop-startup.log'
@@ -129,7 +154,8 @@ if(!(Test-Path -LiteralPath $startupLog)){
 }
 [AglitPrivateGuestFile]::Verify($startupLog,$sid.Value,$false)
 $existing=@(Get-CimInstance Win32_Process -Filter "Name='Aglit AI.exe'"|Where-Object {$_.ExecutablePath -eq $exe})
-if($existing.Count -eq 0){
+ # Ensure the shortcut's task also exists when setup observes an already-running
+ # original app. Updating its next action does not stop the current task/process.
  # Guestcontrol runs as an elevated noninteractive service token. The app must
  # start in this account's real logged-in desktop, with its normal user token.
  $taskName='Aglit Mini Computer '+$r.owner.installationId
@@ -142,15 +168,16 @@ if($existing.Count -eq 0){
  $argument='/d /c ""'+$launcher+'" 1>>"'+$startupLog+'" 2>&1"'
  $task=Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
  if($task){
-  if(!(OwnsGuestInteractiveTask $task) -or $task.Principal.LogonType -ne 'Interactive' -or $task.Principal.RunLevel -ne 'Limited' -or @($task.Actions).Count -ne 1 -or $task.Actions[0].Execute -ne (Join-Path $env:SystemRoot 'System32\cmd.exe') -or $task.Actions[0].Arguments -cnotin @($argument,$composedArgument,$captureArgument,$diagnosticArgument,$previousArgument,$legacyArgument,$legacyDiagnosticArgument) -or $task.Actions[0].WorkingDirectory -cne $parent){throw 'Existing desktop task preserved'}
-  if($task.Actions[0].Arguments -cne $argument){$action=New-ScheduledTaskAction -Execute (Join-Path $env:SystemRoot 'System32\cmd.exe') -Argument $argument -WorkingDirectory $parent;Set-ScheduledTask -TaskName $taskName -Action $action|Out-Null}
+  $hiddenTask=$task.Actions[0].Execute -ieq $hiddenAction.Execute -and $task.Actions[0].Arguments -ceq $hiddenAction.Arguments
+  $legacyTask=$task.Actions[0].Execute -ieq (Join-Path $env:SystemRoot 'System32\cmd.exe') -and $task.Actions[0].Arguments -cin @($argument,$composedArgument,$captureArgument,$diagnosticArgument,$previousArgument,$legacyArgument,$legacyDiagnosticArgument)
+  if(!(OwnsGuestInteractiveTask $task) -or $task.Principal.LogonType -ne 'Interactive' -or $task.Principal.RunLevel -ne 'Limited' -or @($task.Actions).Count -ne 1 -or !($hiddenTask -or $legacyTask) -or $task.Actions[0].WorkingDirectory -cne $parent){throw 'Existing desktop task preserved'}
+  if(!$hiddenTask){$action=New-ScheduledTaskAction -Execute $hiddenAction.Execute -Argument $hiddenAction.Arguments -WorkingDirectory $parent;Set-ScheduledTask -TaskName $taskName -Action $action|Out-Null}
  }else{
-  $action=New-ScheduledTaskAction -Execute (Join-Path $env:SystemRoot 'System32\cmd.exe') -Argument $argument -WorkingDirectory $parent
+  $action=New-ScheduledTaskAction -Execute $hiddenAction.Execute -Argument $hiddenAction.Arguments -WorkingDirectory $parent
   $principal=New-ScheduledTaskPrincipal -UserId $sid.Value -LogonType Interactive -RunLevel Limited
   Register-ScheduledTask -TaskName $taskName -Action $action -Principal $principal|Out-Null
  }
- Start-ScheduledTask -TaskName $taskName
-}
+ if($existing.Count -eq 0){Start-ScheduledTask -TaskName $taskName}
 ${development?"[Console]::Error.WriteLine('AglitDevelopmentBootstrapStage=desktop-start:'+ $aglitBootstrapTimer.ElapsedMilliseconds)":''}
 [pscustomobject]@{state='installed';sourceCommit=$r.sourceCommit;version=$r.version;nativeRuntimeHandoff='unverified'}|ConvertTo-Json -Compress
 `; }
@@ -194,11 +221,16 @@ if(!((Get-CimInstance Win32_ComputerSystem).Model -ceq 'VirtualBox' -or ((Get-Ci
 $parent=Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Aglit Customer Guest'
 $profile=Join-Path $parent 'profile';$owner=Get-Content -LiteralPath (Join-Path $profile 'native-local-owner.json') -Raw|ConvertFrom-Json
 foreach($name in @('kind','installationId','hostBinding','vmId','guestSid','guestHardwareId','enrollmentRevision')){if($owner.$name -ne $r.owner.$name){throw 'Native enrolled VM changed'}}
-if($r.provider -notin @('codex','claude','grok') -or $r.accountId -notmatch '^[a-f0-9-]{36}$'){throw 'Selected native provider required'}
+if($r.provider -notin @('codex','claude','grok','muse') -or $r.accountId -notmatch '^[a-f0-9-]{36}$'){throw 'Selected native provider required'}
 $bytes=[Convert]::FromBase64String($r.credential)
 try{
  if($bytes.Length -lt 1 -or $bytes.Length -gt 65536){throw 'Provider account unavailable'}
- [Text.Encoding]::UTF8.GetString($bytes)|ConvertFrom-Json|Out-Null
+ $auth=[Text.Encoding]::UTF8.GetString($bytes)|ConvertFrom-Json
+ $library=$auth.kind -ceq 'aglit-oauth-library-credential-v1'
+ if($library){
+  $channel=@{grok='xai';claude='claude';muse='meta'}[$r.provider]
+  if(!$channel -or (($auth.PSObject.Properties.Name|Sort-Object)-join ',') -cne 'auth,kind,provider' -or $auth.provider -cne $r.provider -or $auth.auth.type -cne $channel){throw 'Selected OAuth envelope required'}
+ }elseif($r.provider -eq 'muse'){throw 'Muse OAuth envelope required'}
  function Private($p,$directory){
   $st=Get-Item -LiteralPath $p -Force;if($st.Attributes -band [IO.FileAttributes]::ReparsePoint){throw 'Private provider path required'}
   if($directory){$acl=New-Object Security.AccessControl.DirectorySecurity}else{$acl=New-Object Security.AccessControl.FileSecurity}
@@ -214,13 +246,13 @@ try{
   foreach($rule in $acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])){if($rule.AccessControlType -ne 'Allow' -or $rule.IdentityReference.Value -notin @($sid.Value,'S-1-5-18')){throw 'Existing provider path preserved'}}
   if(!$directory){[AglitPrivateGuestFile]::Verify($p,$sid.Value,[bool]$allowInherited)}
  }
- $guestHome=[Environment]::GetFolderPath('UserProfile');$config=if($r.provider -eq 'claude'){Join-Path $profile 'claude'}else{Join-Path $guestHome ('.'+$r.provider)}
+ $guestHome=[Environment]::GetFolderPath('UserProfile');$config=if($library){Join-Path $profile ('oauth-'+$r.provider)}elseif($r.provider -eq 'claude' -and !$library){Join-Path $profile 'claude'}else{Join-Path $guestHome ('.'+$r.provider)}
  if(Test-Path -LiteralPath $config){
   $st=Get-Item -LiteralPath $config -Force;$acl=Get-Acl -LiteralPath $config
   if(!$st.PSIsContainer -or ($st.Attributes -band [IO.FileAttributes]::ReparsePoint)-or $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -ne $sid.Value){throw 'Existing provider profile preserved'}
   VerifyPrivate $config $true 0
  }else{New-Item -ItemType Directory -Path $config|Out-Null;Private $config $true}
- $name=if($r.provider -eq 'claude'){'.credentials.json'}else{'auth.json'}
+ $name=if($r.provider -eq 'claude' -and !$library){'.credentials.json'}else{'auth.json'}
  $file=Join-Path $config $name
  $receipts=Join-Path $profile 'provider-account-copies'
  if(!(Test-Path -LiteralPath $receipts)){New-Item -ItemType Directory -Path $receipts|Out-Null;Private $receipts $true}
@@ -229,11 +261,11 @@ try{
  $hash=[Security.Cryptography.SHA256]::Create();try{$digest=([BitConverter]::ToString($hash.ComputeHash($bytes))).Replace('-','').ToLowerInvariant()}finally{$hash.Dispose()}
  if(Test-Path -LiteralPath $file){
   if(!(Test-Path -LiteralPath $receiptPath)){throw 'Existing provider account preserved'}
-  VerifyPrivate $file $false 65536 ($r.provider -eq 'claude');VerifyPrivate $receiptPath $false 4096
+  VerifyPrivate $file $false 65536 ($r.provider -eq 'claude' -and !$library);VerifyPrivate $receiptPath $false 4096
   $prior=Get-Content -LiteralPath $receiptPath -Raw|ConvertFrom-Json
   if($prior.accountId -ne $r.accountId -or $prior.installationId -ne $owner.installationId -or $prior.vmId -ne $owner.vmId -or $prior.guestSid -ne $sid.Value -or $prior.provider -ne $r.provider){throw 'Existing provider account preserved'}
   $keys=($prior.PSObject.Properties.Name|Sort-Object)-join ','
-  if($r.provider -eq 'claude'){
+  if($r.provider -eq 'claude' -and !$library){
    if($prior.kind -eq 'customer-windows-claude-import-v1'){
     if($keys -ne 'accountId,configSlot,guestSid,initialSha256,installationId,kind,provider,vmId' -or $prior.configSlot -ne 'profile-claude' -or $prior.initialSha256 -notmatch '^[a-f0-9]{64}$'){throw 'Original Claude import audit required'}
     # Vendor CLI owns subsequent refreshes; this audit is not a current token hash.
@@ -249,7 +281,7 @@ try{
   VerifyPrivate $file $false 65536
   if((Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant() -ne $digest){throw 'Exact initial provider copy required'}
   $receipt=[pscustomobject]@{kind='customer-windows-provider-copy-v1';installationId=$owner.installationId;vmId=$owner.vmId;guestSid=$sid.Value;provider=$r.provider;accountId=$r.accountId;sha256=$digest}
-  if($r.provider -eq 'claude'){$receipt=[pscustomobject]@{kind='customer-windows-claude-import-v1';installationId=$owner.installationId;vmId=$owner.vmId;guestSid=$sid.Value;provider='claude';accountId=$r.accountId;configSlot='profile-claude';initialSha256=$digest}}
+  if($r.provider -eq 'claude' -and !$library){$receipt=[pscustomobject]@{kind='customer-windows-claude-import-v1';installationId=$owner.installationId;vmId=$owner.vmId;guestSid=$sid.Value;provider='claude';accountId=$r.accountId;configSlot='profile-claude';initialSha256=$digest}}
   New-Item -ItemType File -Path $receiptPath|Out-Null;Private $receiptPath $false;[IO.File]::WriteAllText($receiptPath,($receipt|ConvertTo-Json -Compress),[Text.UTF8Encoding]::new($false))
  }
  [pscustomobject]@{provider=$r.provider;accountId=$r.accountId;state='copied'}|ConvertTo-Json -Compress

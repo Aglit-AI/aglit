@@ -4,7 +4,7 @@
 const fs=require('node:fs'),path=require('node:path'),os=require('node:os'),crypto=require('node:crypto');
 const {execFileSync}=require('node:child_process');
 const {DatabaseSync}=require('node:sqlite');
-const {repositoryIdentity}=require('./device-pipeline-service.cjs');
+const {repositoryIdentity}=require('./device-pipeline-repository.cjs');
 const {readLegacyPipelineSnapshot}=require('./legacy-pipeline-snapshot.cjs');
 const {buildLegacyPipelineAdoptionPlan}=require('./legacy-pipeline-adoption.cjs');
 const {parsePackageCdGate,packageCdGateKey}=require('./package-cd-report.cjs');
@@ -27,10 +27,13 @@ function configuration(configPath){
 // uninspectable candidate never establishes idle custody. No command text is
 // returned to product clients or included in the certificate.
 function processInventory(host,supervisedOwners=[]){
+ if(host){const native=require('./original-mac-host-custody.cjs').readOriginalMacHostCustody();if(native)return native;}
  const run=(command,args)=>execFileSync(host?'ssh':command,host?['-o','BatchMode=yes','-o','ConnectTimeout=10',physicalHost,command,...args]:args,{stdio:['ignore','pipe','pipe'],timeout:15000,maxBuffer:4*1024*1024,encoding:'utf8'});
  const output=run('/bin/ps',['-axo','pid=,ppid=,command=']);
- const rows=output.trim().split('\n').map(line=>/^\s*(\d+)\s+(\d+)\s+(.+)$/.exec(line)).filter(Boolean).map(item=>({pid:Number(item[1]),ppid:Number(item[2]),command:item[3]}));
- if(rows.length>8192||!rows.length)throw Error('Bounded original native process inventory unavailable');
+ const lines=output.split('\n').filter(line=>line.trim());
+ if(lines.length>8192||!lines.length)throw Error('Bounded original native process inventory unavailable');
+ const rows=lines.map(line=>{const item=/^\s*(\d+)\s+(\d+)\s+(.+)$/.exec(line);if(!item||!item[3].trim()||![item[1],item[2]].every(value=>Number.isSafeInteger(Number(value))))throw Error('Complete original native process inventory required');return {pid:Number(item[1]),ppid:Number(item[2]),command:item[3]};});
+ if(new Set(rows.map(row=>row.pid)).size!==rows.length)throw Error('Unique original native process inventory required');
  let cwdOutput;try{cwdOutput=run('/usr/sbin/lsof',['-n','-P','-d','cwd','-Fpn']);}catch{throw Error('Original native working-directory inventory unavailable');}
  const cwd=new Map();let pid;for(const line of cwdOutput.split('\n')){if(/^p\d+$/.test(line))pid=Number(line.slice(1));else if(line.startsWith('n')&&pid)cwd.set(pid,line.slice(1));}
  const exempt=new Set();if(!host){let current=process.pid;for(let depth=0;current&&depth<32;depth++){exempt.add(current);current=rows.find(row=>row.pid===current)?.ppid;}}
@@ -49,6 +52,21 @@ function processInventory(host,supervisedOwners=[]){
 function gateDigest(entries){
  if(!Array.isArray(entries)||entries.length>512)throw Error('Fresh authoritative native gate evidence required');
  const seen=new Set(),values=entries.map(entry=>{if(entry.reportKey!=='package-cd:agle')throw Error('Original native gate report differs');const key=packageCdGateKey(entry.reportKey,entry.targetId,entry.stage);if(seen.has(key))throw Error('Duplicate native gate evidence');seen.add(key);parsePackageCdGate(entry.value);return {key,rawSha256:hash(entry.value===null?'null':entry.value)};}).sort((a,b)=>a.key.localeCompare(b.key));return hash(values);
+}
+function originalTargetBindings(pipelines,targets){
+ const branches={'public-api':'','web-app':'','model-proxy':'','mobile-ios':'ios','mobile-android':'android','desktop-mac':'mac','host-mac':'mac','host-mac-store':'mac-store'};
+ return Object.fromEntries(pipelines.map(pipeline=>[pipeline.id,targets.filter(target=>target.package===pipeline.packagePath).map(target=>{
+  const branch=branches[target.id];if(branch===undefined)throw Error('Original target branch has no reviewed migration binding');
+  if(!pipeline.nodes)return {targetId:target.id,branch};
+  const selected=pipeline.nodes.filter(node=>node.branch===branch);
+  if(!selected.length){
+   if(target.id==='host-mac'&&pipeline.packagePath==='packages/host-app')return {targetId:target.id,branch,historicalOnly:true};
+   throw Error('Original target branch is absent from the current pipeline');
+  }
+  const available=new Set(['build',...target.stages]),gateStages={};
+  for(const node of selected){const stage=node.command==='pipeline:install'?'build':node.workflow?node.key.split('/').at(-1):node.stageId;if(available.has(stage))gateStages[node.key]=stage;}
+  return {targetId:target.id,branch,gateStages};
+ })]));
 }
 function createLegacyPipelineCustody(identity){
  const configPath=identity.configPath||path.join(os.homedir(),'.aglit-ai/package-cd/config.json');
@@ -110,7 +128,7 @@ function createLegacyPipelineCustody(identity){
  async function nativeEnvironment(input){
   if(!isOriginalRepository(input.repositoryUrl))return {};
   const decision=await policy(input);if(!decision.allowed)throw Error(decision.reason);
-  const target=binding.targets.find(target=>target.package===input.packagePath&&(!target.platform||target.platform===(input.node.platform||process.platform))&&(input.packagePath!=='packages/mobile-app'||!input.node.branch||target.buildScript==='build:'+input.node.branch.split('/')[0]));
+  const target=binding.targets.find(target=>(input.packagePath!=='packages/host-app'||input.node.branch!=='mac-store'||target.id==='host-mac-store')&&target.package===input.packagePath&&(!target.platform||target.platform===(input.node.platform||process.platform))&&(input.packagePath!=='packages/mobile-app'||!input.node.branch||target.buildScript==='build:'+input.node.branch.split('/')[0]));
   if(!target){if(!binding.targets.some(value=>value.package===input.packagePath))return {};throw Error('Original package native input binding unavailable');}
   const runnerConfig=path.join(os.homedir(),'.aglit-ai/pipeline/config.json'),files=require('../../../scripts/deploy/package-receipt-files.cjs'),held=files.read(runnerConfig);
   if(!held)throw Error('Original private operator configuration unavailable');
@@ -127,4 +145,4 @@ function originalControllerSourceDirectory(){
  if(fs.realpathSync(directory)!==directory)throw Error('Canonical original controller repository required');
  return directory;
 }
-module.exports={createLegacyPipelineCustody,isOriginalRepository,originalControllerSourceDirectory,requiresPrivateSourceParent:false};
+module.exports={originalTargetBindings,createLegacyPipelineCustody,isOriginalRepository,originalControllerSourceDirectory,requiresPrivateSourceParent:false};

@@ -49,8 +49,9 @@ function prepare({owner,input,terminalStage,read,children,completionSha256,githu
  const completion=read(path.join(path.dirname(input.stageEvidence),'completion.json'));
  need(completionSha256===terminalStage.completionSha256&&completion.kind==='aglit-package-publication-stage-complete-v1'&&completion.id===input.operationId&&completion.policy==='closed-original-windows-copy-v1'&&completion.terminalCopyRetirement===true&&completion.originalFilesVerified===3&&completion.originalBuildRetained===true&&completion.nativeStageReferenceClosureVerified===true&&completion.nativeDescendantClosureVerified===false);
  const closedAt=Date.parse(completion.completedAt);need(Number.isFinite(closedAt)&&closedAt>=owner.createdAt&&closedAt<=Date.now());
- const attention={...terminalStage,state:'attention'};delete attention.completionSha256;need(files.hash(json(attention))===completion.originalOperationSha256);
- const pending={...attention,state:'publication-pending',nativeChildren:attention.nativeChildren.slice(0,-1)};
+ const before={...terminalStage};delete before.completionSha256;
+ need(['attention','cleanup-deferred'].some(state=>files.hash(json({...before,state}))===completion.originalOperationSha256));
+ const pending={...before,state:'publication-pending',nativeChildren:before.nativeChildren.slice(0,-1)};delete pending.cleanupReason;
  need(files.hash(json(pending))===input.stageEvidenceSha256);
  const rows=terminalStage.nativeChildren;need(Array.isArray(rows)&&rows.length===1&&rows[0].pid===owner.owner.pid&&Number.isSafeInteger(rows[0].status)&&rows[0].status>0&&rows[0].status<=255&&rows[0].signal===null&&rows[0].error===false&&rows[0].isolatedProcessGroup===false&&rows[0].groupAbsent===false);
  need(Array.isArray(children)&&children.length===2);

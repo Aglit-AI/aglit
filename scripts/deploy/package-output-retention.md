@@ -41,7 +41,7 @@ below the build reserve, without force-releasing another owner's lease. A busy w
 unknown native custody or incomplete reader adoption preserves the output and
 does not turn a completed build or upload into a retry.
 
-The collector preserves the newest complete usable package, exact current and
+The collector preserves the newest two complete usable packages, exact current and
 queued inputs, selected publication and installer inputs, paused work, registered
 readers, and actual delta or incremental bases. Artifact files are independent
 components, so retaining a delta ZIP does not itself retain an unrelated DMG or
@@ -77,6 +77,20 @@ a disjoint finite role does not declare them closed. These compatibility roles
 do not qualify ZIP or DMG retirement. Unknown source versions, aliases, roles or
 inputs still defer. Ordinary current readers retain their registered-read
 contract across source revisions.
+
+The reviewed Mac GitHub inspection publisher revisions `ae09c1f4` and
+`12a4e257` share the existing first-byte input admission and selectors. The
+latter only adds optional pinned introduction source blobs for inspection.
+Their exact hashes participate in the existing Mac-only input compatibility
+list; helper provenance, native occurrence and complete reader inventories
+remain required. This does not equate publication success or adopt unknown readers.
+
+The exact selected vendor-bootstrap schema pair `cace91b7` → `3b4c0587`
+changes only the request password pattern. Its native-manifest/compilation
+input projection is identical. Mac input inspection records that narrow
+compatibility with the existing helper and native-occurrence checks; it does
+not change the actual schema, approve password/authentication behavior or
+accept publication. Other schema versions and input paths remain unqualified.
 
 Runtime health updates do not change the input-policy fingerprint. Every read
 still validates the exact durable key and namespace migration, and compares all

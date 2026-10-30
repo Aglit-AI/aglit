@@ -44,6 +44,47 @@ function regularFile(file, limit = MAX_BYTES) {
     return bytes;
   } finally { fs.closeSync(fd); }
 }
+function nativeWindowsNodeDigest(file, copyTo) {
+  const before = fs.lstatSync(file);
+  if (!before.isFile() || before.isSymbolicLink() || before.nlink !== 1 || !before.ino ||
+      before.size < 1 || before.size > 256 * 1024 * 1024 ||
+      fs.realpathSync(file).toLowerCase() !== path.resolve(file).toLowerCase()) throw Error('Canonical unlinked native Node required');
+  const fd = fs.openSync(file, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0));
+  let output;
+  try {
+    const held = fs.fstatSync(fd), hash = crypto.createHash('sha256'), buffer = Buffer.alloc(65536);
+    if (identity(held) !== identity(before)) throw Error('Native Node changed during open');
+    // Create rather than CopyFile so the new file inherits its private staging
+    // directory's ACL instead of an installed public executable's DACL.
+    if (copyTo) output = fs.openSync(copyTo, 'wx', 0o444);
+    let offset = 0;
+    for (;;) {
+      const count = fs.readSync(fd, buffer, 0, buffer.length, offset);
+      if (!count) break;
+      offset += count;
+      if (offset > held.size) throw Error('Native Node exceeded its held size');
+      hash.update(buffer.subarray(0, count));
+      if (output !== undefined) for (let written = 0; written < count;) {
+        const part = fs.writeSync(output, buffer, written, count - written);
+        if (!part) throw Error('Native Node copy made no progress');
+        written += part;
+      }
+    }
+    if (offset !== held.size || identity(fs.fstatSync(fd)) !== identity(held) ||
+        identity(fs.lstatSync(file)) !== identity(held)) throw Error('Native Node changed during read');
+    return { stat: held, identity: identity(held), sha256: hash.digest('hex') };
+  } finally {
+    try { if (output !== undefined) fs.closeSync(output); } finally { fs.closeSync(fd); }
+  }
+}
+function verifyNativeWindowsNode(installed, selected, profileRoot) {
+  require('./runtime-release-windows-custody.cjs').verify(path.dirname(selected), profileRoot, { file: selected });
+  const a = nativeWindowsNodeDigest(installed), b = nativeWindowsNodeDigest(selected);
+  if ((a.stat.dev === b.stat.dev && a.stat.ino === b.stat.ino) ||
+      a.stat.size !== b.stat.size || a.sha256 !== b.sha256 ||
+      identity(fs.lstatSync(installed)) !== a.identity || identity(fs.lstatSync(selected)) !== b.identity)
+    throw Error('Runtime native Node copy binding changed');
+}
 function privateDirectory(directory, strict = false) {
   if (process.platform === 'win32') { require('./runtime-release-windows-custody.cjs').verify(directory,directory); return fs.lstatSync(directory); }
   const stat = fs.lstatSync(directory);
@@ -254,8 +295,7 @@ function verifyRuntimeDirectory(root, key, baseline, nativeRoot, profileRoot) {
     const name = process.platform === 'win32' ? 'node.exe' : 'node';
     const installed = path.join(nativeRoot, 'dist-electron/runtime', name), selected = path.join(root, 'dist-electron/runtime', name);
     if (process.platform === 'win32') {
-      const a = fs.statSync(installed), b = fs.statSync(selected);
-      if (!a.ino || a.ino !== b.ino || a.dev !== b.dev) throw Error('Runtime native Node binding changed');
+      verifyNativeWindowsNode(installed, selected, profileRoot);
     } else if (fs.realpathSync(selected) !== fs.realpathSync(installed)) throw Error('Runtime native Node binding changed');
   }
   return { root, entryPath: path.join(root, ENTRY), manifest: envelope.manifest };
@@ -297,9 +337,13 @@ function stageRuntimeFiles(options) {
     const node = process.platform === 'win32' ? 'node.exe' : 'node';
     const nativeNode = path.join(options.nativeRoot, 'dist-electron/runtime', node);
     const runtimeNode = path.join(temporary, 'dist-electron/runtime', node);
-    // A hard link on Windows avoids another native Node copy per generation.
-    // The native baseline and profile must be on the same volume.
-    if (process.platform === 'win32') fs.linkSync(nativeNode, runtimeNode);
+    // A hard link changes the sealed baseline's link count and ctime. Keep the
+    // Windows native file unlinked and bind a fresh copy by its complete bytes.
+    if (process.platform === 'win32') {
+      const original = nativeWindowsNodeDigest(nativeNode, runtimeNode);
+      verifyNativeWindowsNode(nativeNode, runtimeNode, options.profileRoot);
+      if (identity(fs.lstatSync(nativeNode)) !== original.identity) throw Error('Sealed native Node changed during copy');
+    }
     else fs.symlinkSync(nativeNode, runtimeNode);
     fs.renameSync(temporary, root);
     return verifyRuntimeDirectory(root, options.publicKey, options.baseline, options.nativeRoot, options.profileRoot);

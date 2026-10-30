@@ -1,5 +1,5 @@
 import { AppState, NativeModules } from 'react-native';
-import { parseNativeWebAuthnMessage } from '../../desktop-app/shared/desktop-webauthn-native';
+import { parseNativeWebAuthnMessage } from '../../desktop-app/shared/auth/desktop-webauthn-native';
 
 type Scope = { scopeId: string; accountId: string | null; deviceId: string | null; sessionId: string | null; sessionToken: string | null };
 type NativeModule = {

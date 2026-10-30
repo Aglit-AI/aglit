@@ -419,6 +419,29 @@ paths:
   # BROWSER PROFILES
   # --------------------------------------------------------------------------
 
+  /system/model-endpoints:
+    get:
+      operationId: getManagedModelEndpoints
+      summary: Discover preconfigured model endpoints using this device's existing signer
+      tags: [System]
+      security:
+        - oauthBearer: []
+      responses:
+        '200':
+          description: Verified managed endpoints; empty on unmanaged devices
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ManagedModelEndpointsResponse'
+        '400':
+          description: Unknown input
+        '401':
+          description: Authentication required
+        '403':
+          description: Device access denied
+        '503':
+          description: Managed model endpoint unavailable
+
   # --------------------------------------------------------------------------
   # SYSTEM - Health & Status
   # --------------------------------------------------------------------------
@@ -1095,16 +1118,7 @@ paths:
                       userId:
                         type: string
                       providerSettings:
-                        type: object
-                        properties:
-                          chatProvider:
-                            type: string
-                          chatModel:
-                            type: string
-                          visionProvider:
-                            type: string
-                          visionModel:
-                            type: string
+                        $ref: '#/components/schemas/ProviderModelSettings'
                       chatProvider:
                         type: string
                       chatModel:
@@ -4704,6 +4718,24 @@ components:
           type: array
           items:
             type: string
+
+    ManagedModelEndpointsResponse:
+      type: object
+      additionalProperties: false
+      required: [endpoints]
+      properties:
+        endpoints:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [endpoint, chatProvider]
+            properties:
+              endpoint:
+                $ref: '#/components/schemas/RegisteredEndpoint'
+              chatProvider:
+                type: string
+                enum: [aglit]
 
     RegisteredEndpoint:
       type: object

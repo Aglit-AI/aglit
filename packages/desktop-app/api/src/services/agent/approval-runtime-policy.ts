@@ -5,6 +5,8 @@ export interface RuntimeToolApprovalPolicyInput {
   consumerApprovalMode?: 'intelligent' | 'read_only' | 'all';
   authenticatedEmployeeTaskDelegation: boolean;
   requiresApproval: boolean;
+  /** Code-owned intelligent policy cannot be disabled by legacy autopilot/hidden flags. */
+  enforceActionPolicy?: boolean;
   enableDesktopApprovals: boolean;
   sessionAutoApprove: boolean;
   userInitiated: boolean;
@@ -15,8 +17,8 @@ export interface RuntimeToolApprovalPolicyInput {
 export const shouldRequireRuntimeToolApproval = (input: RuntimeToolApprovalPolicyInput): boolean =>
   Boolean(input.credentialConsumption) ||
   (input.requiresApproval &&
-    (Boolean(input.consumerApprovalMode) || input.enableDesktopApprovals) &&
-    (Boolean(input.consumerApprovalMode) || !input.sessionAutoApprove) &&
+    (Boolean(input.enforceActionPolicy) || Boolean(input.consumerApprovalMode) || input.enableDesktopApprovals) &&
+    (Boolean(input.enforceActionPolicy) || Boolean(input.consumerApprovalMode) || !input.sessionAutoApprove) &&
     !input.userInitiated &&
-    (Boolean(input.consumerApprovalMode) || !input.hiddenToolCallRequested) &&
+    (Boolean(input.enforceActionPolicy) || Boolean(input.consumerApprovalMode) || !input.hiddenToolCallRequested) &&
     !input.executeToolsChildCall);

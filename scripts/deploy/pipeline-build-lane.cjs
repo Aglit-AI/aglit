@@ -7,7 +7,7 @@ const { acquireStore, assertCapacity, assertFreeSpace } = require('./pipeline-pa
 const resources = { 'public-worker': 'public-api', testflight: 'mobile/ios', 'google-play': 'mobile/android', website: 'web/site', 'web-app': 'web/app', 'customer-download-mac':'customer-download/mac', 'customer-download-win':'customer-download/win' };
 const downloadHost=job=>['customer-download-mac','customer-download-win'].includes(job.resourceId);
 function pipelineRoot(config) {
-  const root = config.releasePipelineDirectory || path.join(os.homedir(), 'Projects', 'aglit-ai-release-pipeline');
+  const root = config.releasePipelineDirectory || require('./pipeline-storage-paths.cjs').buildRoot();
   if (!path.isAbsolute(root) || path.resolve(root) === path.parse(root).root || path.resolve(root) === path.resolve(config.repo)) throw Error('Invalid Pipeline release root');
   return path.resolve(root);
 }

@@ -66,12 +66,18 @@ export function customerGuestServiceCustody(signal: AbortSignal) {
       original = prove(file);
     } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
     const temp = path.join(profile, 'customer-broker-' + randomUUID() + '.tmp'), fd = fs.openSync(temp, fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL | fs.constants.O_NOFOLLOW, 0o600), owned = fs.fstatSync(fd);
-    const bytes = Buffer.from(JSON.stringify(value));
+    const bytes = Buffer.from(JSON.stringify(value)); let writerClosed = false;
     try { fs.writeFileSync(fd, bytes); fs.fsyncSync(fd); if (windows) windows.prove(temp, false, true); await assertOwner();
       if (original ? stamp(prove(file)) !== stamp(original) : fs.existsSync(file)) throw new Error('Previous broker record changed');
-      fs.renameSync(temp, file); written = { st: prove(file), bytes };
+      fs.renameSync(temp, file);
+      // Windows finalizes ctime when its write handle closes, including after
+      // the native ACL migration. Snapshot that final state, not our own write.
+      if (windows) { writerClosed = true; fs.closeSync(fd); }
+      const published = prove(file);
+      if (windows && (published.dev !== owned.dev || published.ino !== owned.ino)) throw new Error('Original broker publication replaced');
+      written = { st: published, bytes };
     } catch (error) { bytes.fill(0); throw error; }
-    finally { fs.closeSync(fd); try { const st = fs.lstatSync(temp); if (st.dev === owned.dev && st.ino === owned.ino) fs.unlinkSync(temp); } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; } }
+    finally { if (!writerClosed) fs.closeSync(fd); try { const st = fs.lstatSync(temp); if (st.dev === owned.dev && st.ino === owned.ino) fs.unlinkSync(temp); } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; } }
   };
   const assertConnection = () => {
     if (!written) throw new Error('Original broker connection required');

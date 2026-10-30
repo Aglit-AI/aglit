@@ -4,7 +4,6 @@ import type { PipelinePageRoute } from './contracts';
 
 /** Pipelines display native runs and command attempts; controls retain their existing CAS boundary. */
 export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typeof managementComponents) {
-  const legacyPageRoutes = [...pageRoutes];
   type View = components['schemas']['PipelineView'];
   type RefreshOptions = { signal?: AbortSignal; onProgress?: (value: unknown) => void };
   type Remote = {
@@ -18,18 +17,8 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
   type RunList = components['schemas']['PipelineRunList'];
   type RunDetail = components['schemas']['PipelineRunDetail'];
   type LogRead = components['schemas']['PipelineLogRead'];
-  type ArchivedHistory = components['schemas']['PipelineArchivedHistory'];
   type Queue = View & { key: View['reportKey'] };
-  type Target = components['schemas']['PipelinePackageCdTarget'] & { owner: Queue };
-  type Gate = components['schemas']['PipelinePackageCdGateState'];
-  type BuildEntry = components['schemas']['PipelinePackageCdBuildEntry'];
-  type BuildSelection = Omit<components['schemas']['PipelinePackageCdBuildRequest'], 'requestedAt'>;
-  type BuildSubmission = { request: BuildSelection; state: 'pending' | 'uncertain' };
-  type RecoveryEntry = components['schemas']['PipelinePackageCdRecoveryEntry'];
-  type RetrySelection = Omit<components['schemas']['PipelinePackageCdRecoveryRequest'], 'requestedAt'>;
-  type RetrySubmission = { request: RetrySelection; state: 'pending' | 'uncertain' };
   const { element, append, actionButton } = management();
-  const routes = (window as unknown as { pipelineRoutes: Record<string, string> }).pipelineRoutes;
   const list = document.querySelector<HTMLElement>('#pipeline-list')!;
   const detail = document.querySelector<HTMLElement>('#pipeline-detail')!;
   const title = document.querySelector<HTMLElement>('#pipeline-title')!;
@@ -41,30 +30,18 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
   const sync = document.querySelector<HTMLElement>('#sync-state')!;
   const refreshButton = document.querySelector<HTMLButtonElement>('#refresh')!;
   const cleanPaths = location.hostname === 'pipelines.aglit.ai';
-  let pipelines: Queue[] = [], gateReadAt: number | undefined, readAvailable = false, active = true, pending = false, needsSignIn = false;
+  let pipelines: Queue[] = [], readAvailable = false, active = true, pending = false, needsSignIn = false;
   let accessRevision = 0;
   const reads = new Set<AbortController>();
-  const requested = new Map<string, { gate: Gate; requestedAt: number }>();
-  const buildSubmissions = new Map<string, BuildSubmission>();
-  const retrySubmissions = new Map<string, RetrySubmission>();
   const visible = () => active && document.visibilityState === 'visible';
   const page = () => pageRoutes.find(route => cleanPaths ? route.path === location.pathname : route.name === location.hash.slice(1));
   const short = (sha?: string) => sha?.slice(0, 12) || 'Not reported';
   const date = (value: string) => new Date(value).toLocaleString();
-  const pipelineLabel = (queue: Queue) => queue.definition.name;
   const reportCurrent = (queue?: Queue) => {
     const age = queue?.reportedAt ? Date.now() - Date.parse(queue.reportedAt) : Infinity;
     return readAvailable && age >= 0 && age <= Math.max(120000, (queue?.intervalSeconds ?? 60) * 3000);
   };
   const fresh = (queue?: Queue) => Boolean(queue?.available) && reportCurrent(queue);
-  const gateId = (owner: string, gate: Pick<Gate, 'targetId' | 'stage'>) => owner + ':' + gate.targetId + ':' + gate.stage;
-  function observedGate(owner: string, gate: Gate): Gate {
-    const key = gateId(owner, gate), saved = requested.get(key);
-    if (!saved?.gate.value) return gate;
-    const age = Date.now() - saved.requestedAt;
-    if (age < 0 || age >= 120000 || gate.value && gate.value.revision >= saved.gate.value.revision) { requested.delete(key); return gate; }
-    return gate.available && gate.value ? saved.gate : gate;
-  }
   function canonicalize() {
     if (!cleanPaths) return;
     let hash = ''; try { hash = decodeURIComponent(location.hash.slice(1)); } catch {}
@@ -87,24 +64,9 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
     } });
     if (revision !== accessRevision) throw Error('Employee access changed. Refresh to read current pipelines.');
     if (delegated?.handled) return delegated.value;
-    const controller = new AbortController(); if (!body) reads.add(controller);
-    const timeout = setTimeout(() => controller.abort('request-timeout'), 15000);
-    const csrf = document.cookie.split(';').map(value => value.trim()).find(value => value.startsWith('aglit_csrf_token='));
-    let route = routes[name];
-    for (const [key, value] of Object.entries(parameters)) route = route.replace(':' + key, encodeURIComponent(value));
-    try {
-      const response = await fetch(route + query, { method: body ? 'POST' : 'GET', credentials: 'same-origin', signal: controller.signal,
-        headers: body ? { 'Content-Type': 'application/json', 'X-AGLIT-CSRF': csrf ? decodeURIComponent(csrf.slice(csrf.indexOf('=') + 1)) : '' } : {}, body: body ? JSON.stringify(body) : undefined });
-      if (response.status === 401 || response.status === 403) { needsSignIn = true; throw Error('Reload this page to sign in again.'); }
-      const value = await response.json() as { error?: string };
-      if (!response.ok) throw Error(value.error || 'Unable to read the pipeline.');
-      if (revision !== accessRevision) throw Error('Employee access changed. Refresh to read current pipelines.');
-      return value;
-    } catch (error) {
-      if (controller.signal.reason === 'request-timeout') throw Error(body ? 'Request timed out. Refresh to check its saved outcome before trying again.' : 'Pipeline read timed out. Use Refresh to retry.');
-      throw error;
-    } finally { clearTimeout(timeout); reads.delete(controller); }
+    throw Error('Pipeline device access is unavailable. Refresh to retry.');
   }
+
   function statusBadge(status: string, running = false) {
     const state = ['Ready', 'Succeeded', 'Retry completed'].includes(status) ? 'good' : ['Blocked', 'Failed', 'Needs attention', 'Retry rejected', 'Retry uncertain'].includes(status) ? 'failed' : status === 'Paused' ? 'blocked' : running ? 'running' : '';
     return element('span', status, 'status ' + state + (running ? ' stage-activity' : ''));
@@ -133,7 +95,6 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
     if (page()?.name !== 'public-api' || step.name && step.name !== step.id) return step.name || step.id;
     return ({ build: 'Build', default: 'Production', 'verify-production': 'Production verification' } as Record<string, string>)[step.id] || step.id.replace(/[-_]+/g, ' ').replace(/^./, value => value.toUpperCase());
   }
-  function stageLabel(stage: string, target?: Target) { const step = target?.owner.definition.steps.find(step => step.id === stage); return stepName(step || { id: stage, name: stage }); }
   const latestAttempt = (view: View, stepId: string) => view.attempts.filter(attempt => attempt.runId === view.run?.id && attempt.stepId === stepId).sort((a, b) => b.attempt - a.attempt)[0];
   function attemptStatus(attempt?: Attempt) {
     if (!attempt) return 'Not recorded';
@@ -314,24 +275,6 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
     const queued = view.target?.queuedSourceCommit;
     if (queued && queued !== commit) append(container, element('small', 'Queued ' + short(queued), 'muted'));
   }
-  function renderHostedPipeline(view: Queue) {
-    const stages = element('section', undefined, 'stages');
-    const target = view.target ? { ...view.target, owner: view } : undefined;
-    const commit = view.run?.sourceCommit || view.target?.sourceCommit || view.definition.config?.sourceCommit;
-    const source = stageCard('Source', fresh(view) && commit ? 'Ready' : 'Unknown', short(commit));
-    renderQueuedSource(source, view, commit);
-    append(source, renderTargetMetadata(view, 'source')); append(stages, source);
-    for (const stage of stageCommands(view.definition.steps, view.definition.stages)) {
-      append(stages, renderArrow(target, stage.command.id), renderStep(view, stage.command, true, stage.name));
-      if (!stage.workflows.length) continue;
-      const box = element('section', undefined, 'workflows production'), heading = element('div', undefined, 'workflow-heading'), rows = element('div', undefined, 'release-workflow');
-      box.setAttribute('aria-label', stage.name + ' workflows'); append(heading, element('h3', 'Workflows')); append(box, heading, rows);
-      for (const workflow of stage.workflows) append(rows, renderArrow(target, workflow.id), renderStep(view, workflow, true));
-      append(stages, box);
-    }
-    if (!view.definition.steps.length) append(stages, element('p', 'Command progress is not available yet.', 'muted'));
-    return stages;
-  }
   function renderLayout(view: Queue, entries: NonNullable<View['definition']['layout']>, scope = ''): HTMLElement {
     const flow = element('section', undefined, 'release-workflow');
     for (const entry of entries) {
@@ -366,7 +309,7 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
   function renderSteps(view: Queue) {
     if (view.definition.layout) return renderLayout(view, view.definition.layout);
 
-    const target = view.target ? { ...view.target, owner: view } : undefined, lane = element('section', undefined, 'platform-lane');
+    const lane = element('section', undefined, 'platform-lane');
     lane.setAttribute('aria-label', view.definition.name + ' pipeline'); append(lane, element('h2', view.definition.name, 'platform-name'));
     append(lane, element('small', 'Source ' + short(view.run?.sourceCommit || view.target?.sourceCommit || view.definition.config?.sourceCommit), 'muted'));
     renderQueuedSource(lane, view, view.run?.sourceCommit || view.target?.sourceCommit || view.definition.config?.sourceCommit);
@@ -375,19 +318,15 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
     if (reportCurrent(view) && !view.available) append(lane, element('p', 'This pipeline is not configured on the original runner.', 'muted'));
     if (!view.definition.steps.length) {
       append(lane, element('p', 'The runner has not reported command step metadata.', 'muted'));
-      if (view.gates.length) {
-        const settings = element('details'); append(settings, element('summary', 'Progression settings'));
-        for (const gate of view.gates) { const row = element('div', undefined, 'workflow-row'); append(row, element('span', gate.stage), renderArrow(target, gate.stage)); append(settings, row); }
-        append(lane, settings);
-      }
+
     }
     for (const stage of stageCommands(view.definition.steps, view.definition.stages)) {
-      append(lane, renderArrow(target, stage.command.id), renderStep(view, stage.command, false, stage.name));
+      append(lane, renderStep(view, stage.command, false, stage.name));
       if (stage.workflows.length) {
         const box = element('section', undefined, 'workflows production'), rows = element('div', undefined, 'release-workflow');
         box.setAttribute('aria-label', stage.name + ' workflows');
         append(box, element('h3', 'Workflows'), rows);
-        for (const workflow of stage.workflows) append(rows, renderArrow(target, workflow.id), renderStep(view, workflow, true));
+        for (const workflow of stage.workflows) append(rows, renderStep(view, workflow, true));
         append(lane, box);
       }
     }
@@ -448,171 +387,8 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
     box.ontoggle = () => { if (box.open) { openHistory.add(id); if (!selected.loaded) void load(); } else openHistory.delete(id); };
     more.onclick = () => { void load(); }; paint(); return box;
   }
-  type ArchiveState = { items: ArchivedHistory['items']; readAt: string | null; next: string | null; loaded: boolean; pending: boolean; error: string };
-  const archives = new Map<string, ArchiveState>(), openArchives = new Set<string>();
-  function renderArchivedHistory(packageName: string) {
-    const box = element('details', undefined, 'saved-workflows'); box.open = openArchives.has(packageName);
-    append(box, element('summary', 'Archived history'));
-    let state = archives.get(packageName);
-    if (!state) { state = { items: [], readAt: null, next: null, loaded: false, pending: false, error: '' }; archives.set(packageName, state); }
-    const selected = state, status = element('p', '', 'muted'), rows = element('div'), more = element('button'); append(box, status, rows, more);
-    const paint = () => {
-      status.textContent = selected.error || (selected.pending ? 'Reading archived history…' : selected.loaded && !selected.items.length ? selected.next ? 'No matching records on this page. Older records may be available.' : 'No archived records are available.' : selected.readAt ? 'Saved records · Read ' + date(selected.readAt) : '');
-      rows.replaceChildren();
-      for (const item of selected.items) {
-        const row = element('section', undefined, 'workflow-row'), button = element('button', 'View logs'); button.disabled = true;
-        append(row, element('strong', item.name), statusBadge(item.status === 'blocked' ? 'Blocked' : item.status), element('small', short(item.sourceCommit || undefined) + ' · ' + date(item.updatedAt), 'workflow-detail'), button, element('small', 'Command exit codes and logs were not recorded with this saved record.', 'workflow-detail')); append(rows, row);
-      }
-      more.textContent = selected.loaded ? 'Load older records' : 'Load archived history'; more.disabled = selected.pending; more.hidden = selected.loaded && selected.next === null;
-    };
-    const load = async () => {
-      if (selected.pending || needsSignIn || !visible() || selected.loaded && selected.next === null) return;
-      selected.pending = true; selected.error = ''; paint();
-      try {
-        const value = await api('archived', undefined, '?packageName=' + encodeURIComponent(packageName) + (selected.next ? '&cursor=' + encodeURIComponent(selected.next) : '')) as ArchivedHistory;
-        if (value.packageName !== packageName || !Array.isArray(value.items) || value.items.length > 100 || value.items.some(item => item.logsAvailable !== false)) throw Error('Archived history could not be confirmed.');
-        for (const item of value.items) if (!selected.items.some(previous => previous.id === item.id)) selected.items.push(item);
-        selected.items = selected.items.slice(-100); selected.readAt = value.readAt; selected.next = value.nextCursor; selected.loaded = true;
-      } catch (error) { selected.error = error instanceof Error ? error.message : 'Archived history unavailable.'; }
-      finally { selected.pending = false; if (box.isConnected) paint(); }
-    };
-    box.ontoggle = () => { if (box.open) { openArchives.add(packageName); if (!selected.loaded) void load(); } else openArchives.delete(packageName); };
-    more.onclick = () => { void load(); }; paint(); return box;
-  }
-  function renderArrow(target: Target | undefined, stage: string) {
-    const queue = target?.owner, gate = target && queue?.gates.find(value => value.targetId === target.id && value.stage === stage), value = gate?.value;
-    const windowsPolicy = queue?.runnerId === 'eglit' && ['desktop-app-win', 'host-app-win'].includes(target?.id || '');
-    const currentGateRead = () => {
-      const age = gateReadAt === undefined ? -1 : Date.now() - gateReadAt;
-      return readAvailable && (windowsPolicy ? age >= 0 && age <= 30000 : fresh(queue));
-    };
-    const known = currentGateRead() && gate?.available && value;
-    const action = (value?.enabled === false ? 'Enable' : 'Disable') + ' progression into ' + stageLabel(stage, target);
-    const toggle = actionButton('↓', async () => {
-      if (!queue || !target || !currentGateRead() || !gate?.available || !value) throw Error('Refresh the progression setting before editing.');
-      const saved = await api('packageCdGate', { key: queue.key, targetId: target.id, stage, expectedRevision: value.revision, enabled: !value.enabled }) as Gate;
-      requested.set(gateId(queue.key, saved), { gate: saved, requestedAt: Date.now() });
-      queue.gates = queue.gates.map(item => item.targetId === saved.targetId && item.stage === saved.stage ? saved : item);
-      markReadModelStale(); render();
-    }, { before: () => { message.textContent = ''; }, onError: error => { message.textContent = error instanceof Error ? error.message : 'Unable to update progression.'; } });
-    toggle.className = 'stage-arrow ' + (known ? value.enabled ? 'enabled' : 'disabled' : 'unavailable');
-    toggle.disabled = !known || needsSignIn;
-    toggle.setAttribute('aria-label', known ? action : stageLabel(stage, target) + ' progression unavailable');
-    if (known) toggle.setAttribute('aria-pressed', String(value.enabled));
-    toggle.title = known ? action + '. A command already running will finish.' : 'No current progression setting is available.';
-    return toggle;
-  }
-  function retryKey(target: Target) {
-    return ['pipeline-package-retry', target.owner.key, target.id, target.sourceCommit, target.stage, target.failedAt].join(':');
-  }
-  function retainedRetry(target: Target) {
-    const key = retryKey(target), saved = retrySubmissions.get(key);
-    if (saved) return saved;
-    try {
-      const value = JSON.parse(sessionStorage.getItem(key) || 'null') as RetrySubmission | null;
-      const request = value?.request;
-      if (request?.action === 'retry' && request.targetId === target.id && request.sourceCommit === target.sourceCommit && request.stage === target.stage && request.failedAt === target.failedAt && /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(request.requestId) && (value?.state === 'pending' || value?.state === 'uncertain')) {
-        retrySubmissions.set(key, value); return value;
-      }
-    } catch {}
-    return undefined;
-  }
-  function retainRetry(target: Target, value: RetrySubmission) {
-    const key = retryKey(target); retrySubmissions.set(key, value);
-    try { sessionStorage.setItem(key, JSON.stringify(value)); } catch {}
-  }
-  function renderRecovery(target: Target) {
-    if (target.buildCurrent && ['preparing','blocked'].includes(target.buildCurrent.status)) return undefined;
-    const queue = target.owner, entry = queue.recoveries.find(value => value.targetId === target.id);
-    const retained = retainedRetry(target), request = entry?.request;
-    const selectionMatches = request?.sourceCommit === target.sourceCommit && request?.stage === target.stage && request?.failedAt === target.failedAt;
-    const selectedRequest = selectionMatches ? request : retained?.request;
-    const failed = ['attention', 'build-failed'].includes(target.phase) && Boolean(target.sourceCommit && target.stage && target.failedAt);
-    const observedRequest = selectedRequest || (!failed && request?.sourceCommit === target.sourceCommit ? request : undefined);
-    const native = observedRequest && target.recovery?.requestId === observedRequest.requestId ? target.recovery : undefined;
-    if (!failed && (!native && !selectedRequest || native?.status === 'completed')) return undefined;
-    const uncertain = native?.status === 'blocked' && ['interrupted', 'publication-unconfirmed', 'reconciliation-unavailable'].includes(native.reason || '');
-    const status = !fresh(queue) ? 'Retry status unknown' : native ? native.status === 'running' ? 'Retry running' : native.status === 'deferred' ? 'Retry waiting' : native.status === 'completed' ? 'Retry completed' : uncertain ? 'Retry uncertain' : 'Retry rejected' : retained?.state === 'uncertain' ? 'Retry uncertain' : selectedRequest ? 'Retry pending' : 'Failed stage';
-    const reasons = { 'publication-unconfirmed': 'The previous publication is not confirmed. The runner will preserve it for reconciliation.', 'native-work-active': 'Work from the previous attempt is still active. Retry will preserve that work.', 'reconciliation-unavailable': 'The original publication could not be checked. Refresh after reconciliation is available.', interrupted: 'The original runner stopped before a retry outcome was recorded. Inspect the retained outcome before another request.', 'stale-state': 'The failed stage changed before this request was admitted.', 'source-changed': 'The original source checkout changed before this request was admitted.', 'configuration-changed': 'The original builder configuration changed before this request was admitted.', 'retry-failed': 'The retry failed. The original build and remaining stages are retained.' };
-    const text = !fresh(queue) ? 'Refresh for current retry status.' : native?.status === 'blocked' ? native.reason ? reasons[native.reason] : 'The original runner rejected the retry.' : native?.status === 'completed' ? 'The retry finished. The release stages show the actual outcome.' : native?.status === 'deferred' ? 'The retry is waiting for the existing progression and capacity checks.' : native?.status === 'running' ? 'The original runner is retrying the selected failed stage.' : retained?.state === 'uncertain' ? 'The request outcome is uncertain. Refresh to inspect the saved request; no request will be replayed automatically.' : selectedRequest ? 'Waiting for the original runner. Existing progression settings still apply.' : (target.recoverySupported !== true || target.recoveryVersion !== 2) ? 'Retry unavailable until the original runner updates.' : 'Retry the original failed stage with its retained source and build.';
-    const kind = target.stage === 'build' ? 'build' : 'step';
-    const card = stageCard(pipelineLabel(queue) + ' · ' + (target.stage ? stageLabel(target.stage, target) : 'Recovery'), status, text, fresh(queue) && native?.status === 'running');
-    card.setAttribute('role', 'status');
-    const requestedAt = native?.requestedAt || (selectionMatches ? request?.requestedAt : undefined);
-    if (requestedAt) append(card, element('small', 'Requested ' + date(requestedAt), 'muted'));
-    if (failed) {
-      append(card, element('small', stageLabel(target.stage!, target) + ' · ' + short(target.sourceCommit) + ' · Failed ' + date(target.failedAt!), 'muted'));
-    }
-    if (failed && target.recoverySupported === true && target.recoveryVersion === 2) {
-      const retry = actionButton('Retry ' + kind, async () => {
-        if (retainedRetry(target) || !fresh(queue) || (target.recoverySupported !== true || target.recoveryVersion !== 2) || !entry?.available || selectionMatches || native?.status === 'running') return;
-        const request: RetrySelection = { action: 'retry', requestId: crypto.randomUUID(), targetId: target.id, sourceCommit: target.sourceCommit!, stage: target.stage!, failedAt: target.failedAt! };
-        retainRetry(target, { request, state: 'pending' }); message.textContent = ''; render();
-        try {
-          const saved = await api('packageCdRecovery', { key: queue.key, ...request }) as RecoveryEntry;
-          if (!saved?.available || saved.targetId !== target.id || saved.request?.requestId !== request.requestId) throw Error('The retry request could not be confirmed.');
-          queue.recoveries = [...queue.recoveries.filter(value => value.targetId !== target.id), saved];
-        } catch {
-          retainRetry(target, { request, state: 'uncertain' });
-        } finally { markReadModelStale(); render(); }
-      });
-      retry.disabled = !fresh(queue) || needsSignIn || (target.recoverySupported !== true || target.recoveryVersion !== 2) || !entry?.available || Boolean(selectedRequest) || native?.status === 'running';
-      append(card, retry);
-      if (target.recoverySupported === true && !entry?.available) append(card, element('small', 'Retry request status is unavailable. Refresh before requesting recovery.', 'muted'));
-    }
-    return card;
-  }
-  function buildKey(target: Target) {
-    return ['pipeline-package-new-build',target.owner.key,target.id,target.retainedFailure?.sourceCommit || target.sourceCommit].join(':');
-  }
-  function retainedBuild(target: Target): BuildSubmission | undefined {
-    const key=buildKey(target), saved=buildSubmissions.get(key); if(saved)return saved;
-    try {
-      const value=JSON.parse(sessionStorage.getItem(key)||'null') as BuildSubmission | null, request=value?.request;
-      if(request?.action==='build-current'&&request.targetId===target.id&&request.sourceCommit===(target.retainedFailure?.sourceCommit||target.sourceCommit)&&/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(request.requestId)&&(value?.state==='pending'||value?.state==='uncertain')){buildSubmissions.set(key,value);return value;}
-    } catch {}
-    return undefined;
-  }
-  function retainBuild(target: Target,value: BuildSubmission) {
-    const key=buildKey(target);buildSubmissions.set(key,value);try{sessionStorage.setItem(key,JSON.stringify(value));}catch{}
-  }
-  function renderNewBuild(target: Target) {
-    const queue=target.owner, entry=queue.builds.find(value=>value.targetId===target.id), reportedNative=target.buildCurrent;
-    const stale=reportedNative?.status==='blocked'&&reportedNative.reason==='stale-state', native=stale?undefined:reportedNative;
-    if(native?.status==='completed')return undefined;
-    const savedBuild=retainedBuild(target), retained=stale&&savedBuild?.request.requestId===target.buildCurrent?.requestId?undefined:savedBuild, request=(stale?undefined:entry?.request) || retained?.request, source=target.buildCurrentSource;
-    if(!source&&!native&&!request)return undefined;
-    const sourceAge=source?Date.now()-Date.parse(source.checkedAt):Infinity;
-    const buildGate=target.gateObservations?.find(gate=>gate.stage==='build');
-    const paused=target.id==='desktop-mac'&&target.phase==='paused'&&target.stage==='build'&&buildGate?.enabled===false;
-    const canBuild=fresh(queue)&&sourceAge>=0&&sourceAge<=120000&&entry?.available&&(paused||['attention','build-failed'].includes(target.phase))&&source?.sourceCommit!==target.sourceCommit&&Boolean(target.sourceCommit&&target.stage&&target.failedAt);
-    const reasons={'interrupted':'Source preparation stopped before its outcome was recorded. Inspect the retained attempt; it will not be recreated automatically.','stale-state':'The held occurrence changed before admission.','source-changed':'Master or the held source changed before admission.','configuration-changed':'The original target configuration changed.','preparation-failed':'Source preparation could not be admitted. The owned attempt and held occurrence are preserved.','native-work-active':'Work from the previous occurrence is still active.','reconciliation-unavailable':'Native activity could not be inspected safely.'};
-    const text=!fresh(queue)?'Refresh for current new-build status.':native?.status==='blocked'?reasons[native.reason!]:native?.status==='active'?'The new source is admitted. The workflow above shows its actual build and release progress.':native?.status==='preparing'?'The original runner is preparing a separate source checkout.':retained?.state==='uncertain'?'The request outcome is uncertain. Refresh to inspect the saved intent; it will not be replayed automatically.':request?'Waiting for the original runner to admit this distinct source.':'Start a distinct build at the displayed master commit. The held occurrence and its saved artifact remain unchanged; existing progression settings apply.';
-    const card=stageCard(pipelineLabel(queue)+' · New build',!fresh(queue)?'Unknown':native?.status==='active'?'Active':native?.status==='preparing'?'Preparing':native?.status==='blocked'?'Held':request?'Pending':canBuild?'Available':'Unavailable',text,fresh(queue)&&native?.status==='preparing');
-    card.setAttribute('role','status');
-    append(card,element('small','Source '+short(native?.sourceCommit||request?.buildSourceCommit||source?.sourceCommit),'muted'));
-    if(!native){
-      const button=actionButton('New build',async()=>{
-        if(!canBuild||request||retained||needsSignIn)return;
-        const selected: BuildSelection={requestId:crypto.randomUUID(),action:'build-current',targetId:target.id,sourceCommit:target.sourceCommit!,stage:target.stage!,failedAt:target.failedAt!,buildSourceCommit:source!.sourceCommit,...(paused?{expectedBuildRevision:buildGate!.revision}:{})};
-        retainBuild(target,{request:selected,state:'pending'});render();
-        try{
-          const saved=await api('packageCdBuild',{key:queue.key,...selected}) as BuildEntry;
-          if(!saved?.available||saved.targetId!==target.id||saved.request?.requestId!==selected.requestId)throw Error('New build request unconfirmed');
-          queue.builds=[...queue.builds.filter(value=>value.targetId!==target.id),saved];
-        }catch{retainBuild(target,{request:selected,state:'uncertain'});}finally{markReadModelStale();render();}
-      });
-      button.disabled=!canBuild||needsSignIn||Boolean(request);append(card,button);
-    }
-    if(target.retainedFailure){
-      const held=target.retainedFailure, history=element('details'), summary=element('summary','Retained failed occurrence · '+short(held.sourceCommit));
-      append(history,summary,element('p',stageLabel(held.stage, target)+' · '+date(held.failedAt)+' · '+held.phase+'. Its outcome remains held; this new build does not retry or complete it.','muted'),element('small','Completed stages: '+(held.completedStages.map(stage => stageLabel(stage, target)).join(', ')||'None'),'muted'));append(card,history);
-    }
-    return card;
-  }
   function pipelineState(selected: PipelinePageRoute) {
     const views = pipelines.filter(view => selected.pipelineId ? view.definition.id === selected.pipelineId : view.definition.packageName === selected.packageName), blockers: string[] = [];
-    const targets = views.flatMap(view => view.target ? [{ ...view.target, owner: view }] : []);
     let setup = !views.length, failed = false;
     if (!readAvailable) blockers.push('Current pipeline status is unavailable.');
     if (!views.length) blockers.push('The original runner has not reported this pipeline configuration.');
@@ -626,13 +402,8 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
       if (view.status === 'unknown') blockers.push(name + ': current run progress is unknown.');
       if (!view.run) blockers.push(name + ': native run identity has not been reported.');
       if (view.management) for (const step of view.definition.steps) if (view.management.gates[step.id] === false) blockers.push(name + ': ' + stepName(step) + ' progression is disabled.');
-      for (const step of view.controlMode === 'configuration' ? [] : view.definition.steps) {
-        const gate = view.gates.find(value => value.targetId === view.targetId && value.stage === step.id);
-        if (!gate?.available || !gate.value) blockers.push(name + ': ' + (step.name || step.id) + ' progression is unavailable.');
-        else if (!gate.value.enabled) blockers.push(name + ': ' + (step.name || step.id) + ' progression is disabled.');
-      }
     }
-    return { views, targets, blockers, label: blockers.length ? failed ? 'Blocked' : setup ? 'Setup needed' : 'Blocked' : 'Continuous deployment', style: blockers.length ? 'blocked' : 'good' };
+    return { views, blockers, label: blockers.length ? failed ? 'Blocked' : setup ? 'Setup needed' : 'Blocked' : 'Continuous deployment', style: blockers.length ? 'blocked' : 'good' };
   }
   function cdBadge(selected: PipelinePageRoute) { const state = pipelineState(selected), badge = element('span', state.label, 'status cd-badge ' + state.style); badge.title = state.blockers.join(' ') || 'All configured command progressions are enabled.'; return badge; }
   const openHistoryPages = new Set<string>();
@@ -646,10 +417,9 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
       for (const route of pageRoutes) { const link = element('a', undefined, 'list-row'); link.href = 'https://pipelines.aglit.ai' + route.path; const copy = element('span', undefined, 'pipeline-copy'); append(copy, element('strong', route.name), element('small', route.description, 'pipeline-description')); const arrow = element('span', '→', 'list-arrow'); arrow.setAttribute('aria-hidden', 'true'); append(link, copy, cdBadge(route), arrow); append(nav, link); }
       append(list, nav); return;
     }
-    const { views, targets, blockers, label, style } = pipelineState(selected); badge.textContent = label; badge.title = blockers.join(' '); badge.className = 'status cd-badge ' + style;
+    const { views, blockers, label, style } = pipelineState(selected); badge.textContent = label; badge.title = blockers.join(' '); badge.className = 'status cd-badge ' + style;
     if (blockers.length) { const reasons = element('ul', undefined, 'muted'); reasons.setAttribute('aria-label', 'Continuous deployment blockers'); for (const reason of blockers) append(reasons, element('li', reason)); append(detail, reasons); }
-    if (selected.name === 'public-api' && views.length === 1) append(detail, renderHostedPipeline(views[0]));
-    else {
+    {
       const flow = element('section', undefined, views.length > 1 ? 'platform-flow' : 'release-workflow');
       const commits = [...new Set(views.map(view => view.run?.sourceCommit || view.target?.sourceCommit || view.definition.config?.sourceCommit).filter(Boolean))];
       append(flow, stageCard('Source', views.length && views.every(view => fresh(view) && (view.run?.sourceCommit || view.target?.sourceCommit || view.definition.config?.sourceCommit)) ? 'Ready' : 'Unknown', commits.length === 1 ? short(commits[0]) : 'Source identities are reported separately for each pipeline.'));
@@ -658,29 +428,25 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
       append(flow, branches); append(detail, flow);
     }
     for (const view of views) if (view.management) append(detail, renderDeviceControls(view));
-    for (const target of targets) { const recovery = renderRecovery(target); if (recovery) append(detail, recovery); const build = renderNewBuild(target); if (build) append(detail, build); }
     const history = element('details', undefined, 'pipeline-history'); history.open = openHistoryPages.has(selected.name);
     history.ontoggle = () => { if (history.open) openHistoryPages.add(selected.name); else openHistoryPages.delete(selected.name); };
     append(history, element('summary', 'History'));
     for (const view of views) append(history, renderHistory(view));
-    if (selected.packageName && !selected.pipelineId) append(history, renderArchivedHistory(selected.packageName));
     append(detail, history);
   }
   function markReadModelStale() {
-    readAvailable = false; gateReadAt = undefined;
+    readAvailable = false;
     sync.textContent = 'Refresh to read the latest status';
   }
-  function applyReadModel(value: ReadModel, complete: boolean) {
+  function applyReadModel(value: ReadModel) {
     if (!value || !Array.isArray(value.pipelines)) throw Error('Pipeline response is unavailable.');
     const discovered = remote()?.pageRoutes?.();
     if (discovered) {
-      const selected = page();
-      const legacy = legacyPageRoutes.filter(route => !complete || route.path === selected?.path || value.pipelines.some(view => view.reportKey.startsWith('package-cd:') && view.definition.packageName === route.packageName));
       const devices = discovered.filter(route => value.pipelines.some(view => view.definition.id === route.pipelineId));
-      pageRoutes.splice(0, pageRoutes.length, ...legacy, ...devices);
+      pageRoutes.splice(0, pageRoutes.length, ...devices);
     }
-    pipelines = value.pipelines.map(view => ({ ...view, key: view.reportKey, gates: view.gates.map(gate => observedGate(view.reportKey, gate)) }));
-    gateReadAt = Number.isFinite(Date.parse(value.readAt)) ? Date.now() : undefined; readAvailable = true;
+    pipelines = value.pipelines.map(view => ({ ...view, key: view.reportKey }));
+    readAvailable = true;
     message.textContent = ''; render();
   }
   // One initial refresh. Results arrive independently; only an explicit Refresh
@@ -692,24 +458,22 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
     try {
       const value = await api('pipelines', undefined, '', {}, {
         signal: controller.signal,
-        onProgress: value => applyReadModel(value as ReadModel, false),
+        onProgress: value => applyReadModel(value as ReadModel),
       }) as ReadModel;
       if (!active || controller.signal.aborted) return;
-      applyReadModel(value, true);
+      applyReadModel(value);
       sync.textContent = 'Updated ' + new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
     } catch (error) { if (active && !controller.signal.aborted) { readAvailable = false; message.textContent = error instanceof Error ? error.message : 'Pipelines unavailable.'; sync.textContent = 'Current status unavailable'; render(); } }
     finally { reads.delete(controller); pending = false; refreshButton.disabled = false; }
   }
   function navigate() { canonicalize(); render(); }
-  refreshButton.onclick = () => { histories.clear(); runDetails.clear(); archives.clear(); logs.clear(); void refresh(); };
+  refreshButton.onclick = () => { histories.clear(); runDetails.clear(); logs.clear(); void refresh(); };
   window.addEventListener('aglit:pipeline-access-revoked', () => {
     accessRevision++; stopReads();
-    histories.clear(); runDetails.clear(); archives.clear(); logs.clear();
+    histories.clear(); runDetails.clear(); logs.clear();
     openLogs.clear(); openResults.clear(); openSteps.clear(); openHistory.clear(); openRuns.clear();
-    openArchives.clear(); openHistoryPages.clear();
-    requested.clear(); buildSubmissions.clear(); retrySubmissions.clear();
     pipelines = []; pageRoutes.splice(0, pageRoutes.length);
-    gateReadAt = undefined; readAvailable = false;
+    readAvailable = false;
     message.textContent = 'Employee access changed. Refresh to read current pipelines.';
     sync.textContent = 'Current status unavailable'; render();
   });

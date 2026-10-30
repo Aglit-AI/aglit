@@ -22,8 +22,13 @@ async function prepareWindowsStoreDevelopment(electron,host){
  const identity=JSON.parse(fs.readFileSync(path.join(host,'windows-store-identity.json'),'utf8'));
  const selected=options(identity,'store');selected.identityName+='.Dev.'+sha(Buffer.from(fs.realpathSync(host))).slice(0,8);selected.publisher='CN=Aglit Source Development';
  const electronRoot=fs.realpathSync(path.dirname(electron));
- const envelopeInputs=['resources/windows-store-manifest.xml','native/windows-store-billing.cpp','native/windows-store-billing.manifest','scripts/windows-host-execution.cjs'];
- const runtimeKey=sha(Buffer.concat([fs.readFileSync(electron),Buffer.from('native-package-v3|'+JSON.stringify(selected)),...envelopeInputs.map(file=>fs.readFileSync(path.join(host,file)))])).slice(0,20);
+ const {ICON_SCRIPT}=require('./package-windows-store.cjs');
+ const iconBytes=execFileSync('git',['-c','maintenance.auto=false','-c','gc.auto=0','show','HEAD:assets/icons/windows-icon-256x256.png'],{cwd:root,windowsHide:true,maxBuffer:1048576});
+ const envelopeInputs=['resources/windows-store-manifest.xml','resources/windows-store-development-priconfig.xml','native/windows-store-billing.cpp','native/windows-store-billing.manifest','scripts/windows-host-execution.cjs'];
+ const runtimeKey=sha(Buffer.concat([fs.readFileSync(electron),Buffer.from('native-package-v5|'+JSON.stringify(selected)),Buffer.from(ICON_SCRIPT),iconBytes,...envelopeInputs.map(file=>fs.readFileSync(path.join(host,file)))])).slice(0,20);
+ // A new layout needs a distinct AppX full name; re-registering the same version
+ // can leave Windows pointing at the previous layout and its cached icon assets.
+ const developmentVersion=[1,...[0,4,8].map(offset=>parseInt(runtimeKey.slice(offset,offset+4),16))].join('.');
  const layout=path.join(work,'layout-'+runtimeKey),target=path.join(layout,'app');
  if(!fs.existsSync(layout)){
   directory(layout,false);directory(target,false);
@@ -42,15 +47,15 @@ async function prepareWindowsStoreDevelopment(electron,host){
  if(!fs.existsSync(assets)){
   directory(assets,false);
   const source=path.join(assets,'source.png');
-  fs.writeFileSync(source,execFileSync('git',['-c','maintenance.auto=false','-c','gc.auto=0','show','HEAD:assets/icons/windows-icon-256x256.png'],{cwd:root,windowsHide:true,maxBuffer:1048576}),{flag:'wx'});
-  if(powershell(require('./package-windows-store.cjs').ICON_SCRIPT,{source,destination:assets})!=='icons-ready')throw Error('Native development icons unavailable');
+  fs.writeFileSync(source,iconBytes,{flag:'wx'});
+  if(powershell(ICON_SCRIPT,{source,destination:assets})!=='icons-ready')throw Error('Native development icons unavailable');
  }
  const billing=path.join(target,'resources/store-billing');
  if(!fs.existsSync(billing)){
   const compiled=require('./build-windows-store-billing.cjs').buildWindowsStoreBilling({root,output:path.join(work,'billing-'+crypto.randomUUID())});
   directory(billing,false);fs.copyFileSync(compiled.executable,path.join(billing,'AglitStoreBilling.exe'),fs.constants.COPYFILE_EXCL);
  }
- const replacements={identityName:selected.identityName,arch:'x64',publisher:selected.publisher,version:'1.0.0.2',displayName:'Aglit Source Development',publisherDisplayName:selected.publisherDisplayName,description:'Aglit Windows source development',logo:'assets\\StoreLogo.png',resourceLanguages:'<Resource Language="en-US"/>',minVersion:selected.minVersion,maxVersionTested:selected.maxVersionTested,capabilities:'<Capabilities>'+selected.capabilities.map(name=>'<rescap:Capability Name="'+xml(name)+'"/>').join('')+'</Capabilities>',applicationId:selected.applicationId,executable:'app\\'+path.basename(electron),backgroundColor:selected.backgroundColor,square150x150Logo:'assets\\Square150x150Logo.png',square44x44Logo:'assets\\Square44x44Logo.png',lockScreen:'',defaultTile:'',splashScreen:'',extensions:''};
+ const replacements={identityName:selected.identityName,arch:'x64',publisher:selected.publisher,version:developmentVersion,displayName:'Aglit Source Development',publisherDisplayName:selected.publisherDisplayName,description:'Aglit Windows source development',logo:'assets\\StoreLogo.png',resourceLanguages:'<Resource Language="en-US"/>',minVersion:selected.minVersion,maxVersionTested:selected.maxVersionTested,capabilities:'<Capabilities>'+selected.capabilities.map(name=>'<rescap:Capability Name="'+xml(name)+'"/>').join('')+'</Capabilities>',applicationId:selected.applicationId,executable:'app\\'+path.basename(electron),backgroundColor:selected.backgroundColor,square150x150Logo:'assets\\Square150x150Logo.png',square44x44Logo:'assets\\Square44x44Logo.png',lockScreen:'',defaultTile:'',splashScreen:'',extensions:''};
  const raw=new Set(['resourceLanguages','capabilities','lockScreen','defaultTile','splashScreen','extensions']);
  const manifest=fs.readFileSync(path.join(host,'resources/windows-store-manifest.xml'),'utf8').replace(/\$\{([a-zA-Z0-9]+)\}/g,(_,key)=>{if(!Object.hasOwn(replacements,key))throw Error('Unknown Store manifest field');return raw.has(key)?replacements[key]:xml(replacements[key]);});
  const manifestPath=path.join(layout,'AppxManifest.xml');
@@ -67,6 +72,12 @@ async function prepareWindowsStoreDevelopment(electron,host){
   const version=fs.readdirSync(kit).filter(value=>/^10\.0\.[0-9]+\.0$/.test(value)).sort((a,b)=>b.localeCompare(a,undefined,{numeric:true}))[0];
   const makeappx=path.join(kit,version,'x64/makeappx.exe'),archive=path.join(work,'runtime-'+runtimeKey+'.appx');
   console.log('Host source Store: preparing native package metadata once');
+  // Starting at assets/ flattens it out of the PRI resource keys, so Windows
+  // cannot resolve the manifest's assets/ logo variants and adds a backplate.
+  const iconIndex=path.join(work,'icon-index-'+runtimeKey),indexAssets=path.join(iconIndex,'assets');
+  directory(iconIndex,false);directory(indexAssets,false);
+  for(const name of fs.readdirSync(assets))if(name!=='source.png')fs.copyFileSync(path.join(assets,name),path.join(indexAssets,name));
+  execFileSync(path.join(kit,version,'x64/makepri.exe'),['new','/Overwrite','/Manifest',manifestPath,'/ProjectRoot',iconIndex,'/ConfigXml',path.join(host,'resources/windows-store-development-priconfig.xml'),'/OutputFile',path.join(layout,'resources.pri')],{windowsHide:true,timeout:30000,stdio:['ignore','pipe','pipe']});
   execFileSync(makeappx,['pack','/d',layout,'/p',archive,'/o','/nc'],{windowsHide:true,timeout:120000,stdio:['ignore','pipe','pipe']});
   execFileSync(makeappx,['unpack','/p',archive,'/d',registeredLayout,'/o'],{windowsHide:true,timeout:120000,stdio:['ignore','pipe','pipe']});
  }
@@ -96,7 +107,7 @@ if($p.Count -ne 1 -or $p[0].InstallLocation -ine $r.layout -or !$p[0].IsDevelopm
  console.log(JSON.stringify({kind:receipt.kind,name:receipt.name,development:receipt.development,sourceLoop:'compiled-entry-no-package-rebuild'}));
  return {executable:path.join(registeredLayout,'app',path.basename(electron)),registration:receipt};
 }
-async function launchWindowsStoreDevelopment(electron,host,args){
+async function launchWindowsStoreDevelopment(electron,host,args,{shouldStop=()=>false}={}){
  const env={...process.env,NODE_ENV:'development'};
  for(const key of Object.keys(env))if(key.startsWith('AGLIT_')||['ELECTRON_RUN_AS_NODE','NODE_OPTIONS','NODE_EXTRA_CA_CERTS','ELECTRON_OVERRIDE_DIST_PATH'].includes(key)||key.toLowerCase()==='psmodulepath')delete env[key];
  const selected=args.find(value=>value.startsWith('--aglit-mini-computer='));
@@ -108,7 +119,7 @@ async function launchWindowsStoreDevelopment(electron,host,args){
   const output=execFileSync(electron,[path.join(host,'.dev/windows-storage-migration.cjs'),...(mini?[mini]:[]),'--background'],{env,windowsHide:true,encoding:'utf8',timeout:120000,maxBuffer:65536});
   console.log(output.trim());
  }
- const {executable,registration}=await prepareWindowsStoreDevelopment(electron,host);
+ if(shouldStop())return;const {executable,registration}=await prepareWindowsStoreDevelopment(electron,host);if(shouldStop())return;
  const work=path.join(host,'.dev/windows-store-development');
  const launches=path.join(work,'launches');directory(launches);
  const launchDirectory=path.join(launches,crypto.randomUUID());directory(launchDirectory);
@@ -121,11 +132,17 @@ async function launchWindowsStoreDevelopment(electron,host,args){
  console.log('Windows Store-context source development log: '+path.join(launchDirectory,'host.log'));
  const stop=()=>{const file=path.join(launchDirectory,'stop.json');if(!fs.existsSync(file))fs.writeFileSync(file,JSON.stringify({kind:'aglit-source-development-quit-v1'}),{flag:'wx'});};
  for(const signal of ['SIGINT','SIGTERM'])process.once(signal,stop);
+ const birth=powershell("$r=[Console]::In.ReadToEnd()|ConvertFrom-Json;(Get-CimInstance Win32_Process -Filter ('ProcessId='+$r.pid)).CreationDate.ToUniversalTime().ToString('o')",{pid:activation.pid});
+ const ownerStop=message=>{if(message&&Object.keys(message).join(',')==='kind'&&message.kind==='aglit-development-stop-v1')stop();else if(message&&Object.keys(message).sort().join(',')==='id,kind,pid'&&message.kind==='aglit-source-pid-check-v1'&&/^[a-f0-9-]{36}$/.test(message.id)&&message.pid===activation.pid){let valid=false;try{const current=powershell("$r=[Console]::In.ReadToEnd()|ConvertFrom-Json;(Get-CimInstance Win32_Process -Filter ('ProcessId='+$r.pid)).CreationDate.ToUniversalTime().ToString('o')",{pid:activation.pid}),context=JSON.parse(powershell(fs.readFileSync(path.join(host,'dev/windows-store-context.ps1'),'utf8'),{pid:activation.pid,file}));valid=current===birth&&context.fullName===registration.fullName&&context.familyName===registration.familyName&&context.elevated===false&&context.appContainer===false;}catch{}if(process.send)process.send({kind:'aglit-source-pid-proof-v1',id:message.id,valid});}};
+ process.on('message',ownerStop);if(shouldStop())stop();let readyReported=false;
  const durationAt=args.indexOf('--duration-ms'),duration=durationAt>=0?Number(args[durationAt+1]):null;
  const deadline=duration===null?Infinity:Date.now()+duration+90000;
  const result=path.join(launchDirectory,'result.json');
  try{
-  while(!fs.existsSync(result)){if(Date.now()>deadline){stop();throw Error('Bounded native source shutdown remains unconfirmed');}await new Promise(resolve=>setTimeout(resolve,500));}
+  while(!fs.existsSync(result)){
+   if(!readyReported&&fs.existsSync(path.join(launchDirectory,'controller-ready.json'))){const ready=JSON.parse(custody.heldPrivateWindowsBytes(path.join(launchDirectory,'controller-ready.json'),256));if(Object.keys(ready).sort().join(',')!=='electronVersion,kind,nodeModuleVersion,pid'||ready.kind!=='aglit-native-development-host-ready-v1'||ready.pid!==activation.pid||!/^\d+\.\d+\.\d+$/.test(ready.electronVersion)||!/^[1-9][0-9]{1,3}$/.test(ready.nodeModuleVersion))throw Error('Original native controller readiness required');
+    if(args.includes('--shared-desktop-development'))require('./prepare-windows-desktop-development-envelope.cjs').prepareWindowsDesktopDevelopmentEnvelope({host,executable,electronVersion:ready.electronVersion,nodeModuleVersion:ready.nodeModuleVersion});readyReported=true;if(process.send)process.send({kind:ready.kind,pid:ready.pid});}
+   if(Date.now()>deadline){stop();throw Error('Bounded native source shutdown remains unconfirmed');}await new Promise(resolve=>setTimeout(resolve,500));}
   // This exit receipt grants no access. Its parent is the original private
   // launch directory; an elevated app can legitimately own the receipt as Administrators.
   const stat=fs.lstatSync(result);if(!stat.isFile()||stat.isSymbolicLink()||stat.nlink!==1||stat.size<1||stat.size>4096||fs.realpathSync(result)!==result)throw Error('Original bounded source exit receipt required');
@@ -134,6 +151,6 @@ async function launchWindowsStoreDevelopment(electron,host,args){
   if(!Number.isInteger(value.exitCode)||value.exitCode<0||value.exitCode>255)throw Error('Native source completion unavailable');
   console.log(fs.readFileSync(path.join(launchDirectory,'host.log'),'utf8'));
   process.exitCode=value.exitCode;
- }finally{for(const signal of ['SIGINT','SIGTERM'])process.removeListener(signal,stop);}
+ }finally{for(const signal of ['SIGINT','SIGTERM'])process.removeListener(signal,stop);process.removeListener('message',ownerStop);}
 }
 module.exports={prepareWindowsStoreDevelopment,launchWindowsStoreDevelopment};

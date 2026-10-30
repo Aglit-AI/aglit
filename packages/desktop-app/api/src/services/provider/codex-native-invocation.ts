@@ -1,3 +1,4 @@
+import { codexAmbientTurnContext, type CodexAmbientContext } from './codex-native-ambient-context';
 import { isSuccessfulCodexReplyToolCall } from './codex-native-reply';
 import { drainCodexLifecycleHooks } from './codex-native-lifecycle-hooks';
 import { spawn } from 'child_process';
@@ -22,6 +23,10 @@ import { captureNativeMcpChildBinding } from './codex-pending-mcp-ownership';
 import { resolveCodexNativeCommand } from './codex-native-command';
 import { nativeUserHistory, NativeUserHistory } from './codex-native-user-history';
 import { isNativeMailboxContinuation } from '../chat/native-mailbox-continuation';
+import {
+  readCustomerDevelopmentCodexAuthTokens,
+  usesCustomerDevelopmentCodexAccount,
+} from './customer-development-codex-account';
 
 // Error-only launch metadata: never include arguments, environment or prompt content.
 function nativeSpawnPathMetadata(value: string) {
@@ -60,6 +65,8 @@ export interface NativeUserMailbox {
   ): boolean;
 }
 export interface CodexNativeInput {
+  ambientContext?: CodexAmbientContext;
+  coldDeveloperInstructions?: string;
   prompt: string;
   resumeSessionId?: string | null;
   developerInstructions?: string;
@@ -103,8 +110,23 @@ export async function inspectActiveCustomerCodexNativeRuntime(
   return result;
 }
 
+/** In-memory original-process proof only; identifiers never grant dispatch authority. */
+export function isOwnedResidentCodexProcess(sessionId: string, agentId: string, pid: number, idleOnly = false): boolean {
+  const original = activeCustomerNativeConversations.get(sessionId);
+  return Boolean(original?.ownsProcess(agentId, pid) && (!idleOnly || original.canRetain()));
+}
+
+/** Preserve only the original process's evidence queue, never a credential or caller grant. */
+export function idleResidentCodexHookGeneration(sessionId: string, agentId: string, home: string): string | null {
+  return activeCustomerNativeConversations.get(sessionId)?.hookGeneration(agentId, home) ?? null;
+}
+
 /** Codex's native conversation protocol owns user input, independently of tool execution. */
 export class CodexNativeConversation {
+  private developmentAccountId: string | null = null;
+  private ambientContextSupported = false;
+  private coldFallback = false;
+  private startupObservedAt = performance.now();
   private nextId = 0;
   private pending = new Map<
     number,
@@ -123,6 +145,9 @@ export class CodexNativeConversation {
   private finalMessage: string | null = null;
   private usage: Record<string, number> | undefined;
   private stopped = false;
+  private idle = false;
+  private closing = false;
+  private reattachmentPending = false;
   private historyAbort = new AbortController();
   private retryNotificationCount = 0;
   private pendingMcpCalls = new Set<string>();
@@ -150,13 +175,18 @@ export class CodexNativeConversation {
       emit: (event: Record<string, unknown>) => void;
       finish: (failed: boolean) => void;
       onTurnCompleted?: () => Promise<void>;
+      resident?: boolean;
+      beforeTurnSubmission?: () => Promise<void>;
       startupDiagnostics?: () => NativeStartupDiagnostics;
+      protocolTiming?: (method: string, elapsedMs: number) => void;
+      mcpStartupTiming?: (status: string, elapsedMs: number) => void;
     }
   ) {}
 
   private request(method: string, params: unknown, timeoutMs?: number): Promise<any> {
     if (this.stopped) return Promise.reject(new Error('Native conversation closed'));
     const id = ++this.nextId;
+    const startedAt = performance.now();
     return new Promise((resolve, reject) => {
       // Startup and resume can backfill/replay native storage under device pressure.
       // They need a bounded loading deadline longer than ordinary control RPCs.
@@ -175,6 +205,9 @@ export class CodexNativeConversation {
         this.pending.delete(id);
         reject(error);
       }
+    }).finally(() => {
+      try { this.options.protocolTiming?.(method, Math.round(performance.now() - startedAt)); }
+      catch { /* Timing observation cannot change native delivery. */ }
     });
   }
 
@@ -182,11 +215,34 @@ export class CodexNativeConversation {
     if (this.stopped) return;
     try {
       this.persistPendingMcpCalls();
-      await this.request('initialize', {
+      const initialized = await this.request('initialize', {
         clientInfo: { name: 'aglit_native_conversation', version: '1' },
         capabilities: { experimentalApi: true },
       });
+      this.ambientContextSupported = typeof initialized?.userAgent === 'string' && initialized.userAgent.length <= 1024 &&
+        /^[A-Za-z0-9._-]+\/(?:0\.155\.0|0\.155\.1|0\.159\.2)(?:\s|$)/.test(initialized.userAgent);
       this.options.write({ method: 'initialized', params: {} });
+      if (this.options.resident && !this.ambientContextSupported) {
+        // Compatibility qualifies the optimization, never the user's model access.
+        this.options.resident = false;
+        this.coldFallback = true;
+        this.options.input = {...this.options.input, ambientContext: undefined,
+          developerInstructions: this.options.input.coldDeveloperInstructions ?? this.options.input.developerInstructions};
+      }
+      if (usesCustomerDevelopmentCodexAccount()) {
+        try {
+          const tokens = await readCustomerDevelopmentCodexAuthTokens(this.options.sessionId);
+          const login = await this.request('account/login/start', {
+            type: 'chatgptAuthTokens',
+            ...tokens,
+          });
+          if (login?.type !== 'chatgptAuthTokens') throw new Error('Unexpected login mode');
+          this.developmentAccountId = tokens.chatgptAccountId;
+        } catch {
+          // Authentication payloads and server errors must never reach session diagnostics.
+          throw new Error('Original development Codex account login failed');
+        }
+      }
       await this.prepareGuard();
       if (this.options.nativeControlEnabled) {
         if (!this.options.codexHome) throw new Error('Native plugin requires its scoped provider home');
@@ -214,7 +270,7 @@ export class CodexNativeConversation {
                   }
                 : {}),
             }
-          : { experimentalRawEvents: true }
+          : { experimentalRawEvents: true, ...(this.coldFallback ? {developerInstructions: this.options.input.developerInstructions} : {}) }
       );
       this.threadId = response.thread.id;
       if (process.env.AGLIT_LOCAL_GUEST === '1') activeCustomerNativeConversations.set(this.options.sessionId, this);
@@ -234,6 +290,71 @@ export class CodexNativeConversation {
             throw new Error('Pending native user input belongs to a different thread');
           this.reconciled.set(entry.idempotencyKey!, entry.message);
         }
+      await this.startInputTurn(resumed);
+    } catch (error) {
+      this.fail(error);
+    }
+  }
+
+  retainsNativeProcess(): boolean { return this.options.resident === true; }
+
+  isResidentIdle(): boolean {
+    return this.options.resident === true && this.idle && !this.stopped &&
+      this.nativeChildIsLive?.() === true && !this.turnId && !this.sending &&
+      !this.pendingMcpCalls.size && !this.pending.size;
+  }
+
+  canRetain(): boolean { return !this.closing && this.isResidentIdle(); }
+
+  beginResidentClose(): void {
+    if (this.stopped) return;
+    if (!this.isResidentIdle()) throw new Error('Active native work cannot be evicted');
+    this.closing = true;
+  }
+
+  async reattach(input: CodexNativeInput): Promise<void> {
+    if (!this.canRetain() || !this.nativeChild || !this.threadId ||
+        input.resumeSessionId !== this.threadId) throw new Error('Original idle native owner required');
+    this.startupObservedAt = performance.now();
+    const current = await captureNativeMcpChildBinding(this.nativeChild.childPid, this.nativeChild.executablePath);
+    if (!current || JSON.stringify(current) !== JSON.stringify(this.nativeChild) || !this.isResidentIdle())
+      throw new Error('Original native process identity changed');
+    await this.prepareGuard();
+    if (!this.isResidentIdle()) throw new Error('Native owner changed before next turn');
+    if (input.developerInstructions !== this.options.input.developerInstructions)
+      throw new Error('Changed developer policy requires a new native process');
+    const pendingKeys = new Set(this.options.mailbox.peekNativeUserEntries(this.options.sessionId).map(entry => entry.idempotencyKey));
+    for (const key of this.reconciled.keys()) if (!pendingKeys.has(key)) this.reconciled.delete(key);
+    for (const key of this.submitted.keys()) if (!pendingKeys.has(key)) this.submitted.delete(key);
+    this.options.input = input;
+    this.idle = false;
+    this.usage = undefined;
+    this.finalMessage = null;
+    this.reattachmentPending = true;
+  }
+
+  async activateReattachment(): Promise<void> {
+    if (!this.reattachmentPending || this.stopped || !this.nativeChildIsLive?.())
+      throw new Error('Original reattached native owner required');
+    this.reattachmentPending = false;
+    await this.startInputTurn(true);
+  }
+
+  hookGeneration(agentId: string, home: string): string | null {
+    if (!this.canRetain() || this.options.agentId !== agentId ||
+        this.options.codexHome !== home || !this.options.guard) return null;
+    const generation = path.basename(this.options.guard.lifecycleDirectory);
+    return /^[a-f0-9-]{36}$/.test(generation) ? generation : null;
+  }
+
+  ownsProcess(agentId: string, pid: number): boolean {
+    return !this.stopped && this.options.agentId === agentId &&
+      this.nativeChild?.childPid === pid && this.nativeChildIsLive?.() === true;
+  }
+
+  private async startInputTurn(resumed: boolean): Promise<void> {
+      await this.options.beforeTurnSubmission?.();
+      if (this.stopped || this.options.resident && !this.nativeChildIsLive?.()) throw new Error('Original native owner closed before turn admission');
       if (
         resumed &&
         isNativeMailboxContinuation(this.options.input.prompt) &&
@@ -255,6 +376,7 @@ export class CodexNativeConversation {
         const started = await this.request('turn/start', {
           threadId: this.threadId,
           input,
+          ...codexAmbientTurnContext(this.options.input.ambientContext),
         });
         this.turnId = started.turn.id;
       }
@@ -264,9 +386,6 @@ export class CodexNativeConversation {
       }, 100);
       this.poll.unref?.();
       await this.deliverFollowUps();
-    } catch (error) {
-      this.fail(error);
-    }
   }
 
   private async reconcilePendingUserHistory(): Promise<void> {
@@ -469,7 +588,7 @@ export class CodexNativeConversation {
   }
 
   async deliverFollowUps(): Promise<void> {
-    if (this.stopped || !this.threadId || this.sending || this.completingTurn) return;
+    if (this.stopped || this.idle || !this.threadId || this.sending || this.completingTurn) return;
     this.sending = true;
     try {
       await this.reconcilePendingUserHistory();
@@ -506,6 +625,7 @@ export class CodexNativeConversation {
             threadId: this.threadId,
             ...(activeTurnId ? { expectedTurnId: activeTurnId } : {}),
             clientUserMessageId: key,
+            ...codexAmbientTurnContext(this.options.input.ambientContext),
             input: [{ type: 'text', text: entry.message, text_elements: [] }],
           });
           // This response acknowledges enqueueing only. Do not remove the outbox record
@@ -531,11 +651,38 @@ export class CodexNativeConversation {
       hook => this.options.emit({ type: 'native.tool_hook', hook }));
   }
 
+  private async refreshDevelopmentAccountTokens(message: RpcMessage): Promise<void> {
+    try {
+      if (!this.developmentAccountId || !usesCustomerDevelopmentCodexAccount() ||
+          !message.params || Object.keys(message.params).sort().join(',') !== 'previousAccountId,reason' ||
+          message.params.reason !== 'unauthorized' || message.params.previousAccountId !== this.developmentAccountId)
+        throw new Error('Original development account required');
+      const tokens = await readCustomerDevelopmentCodexAuthTokens(this.options.sessionId, {
+        expectedAccountId: this.developmentAccountId,
+      });
+      if (tokens.chatgptAccountId !== this.developmentAccountId)
+        throw new Error('Original development account changed');
+      if (!this.stopped) this.options.write({ id: message.id, result: tokens });
+    } catch {
+      if (!this.stopped) this.options.write({ id: message.id, error: {
+        code: -32000, message: 'Original development Codex account tokens unavailable',
+      } });
+    }
+  }
+
   receive(message: RpcMessage): void {
     if (this.stopped) return;
+    if (message.id === undefined && message.method === 'mcpServer/startupStatus/updated') {
+      // Preserve vendor startup timing without server names, thread IDs or errors.
+      const status = message.params?.status;
+      if (typeof status === 'string' && ['starting', 'ready', 'failed', 'cancelled'].includes(status)) {
+        try { this.options.mcpStartupTiming?.(status, Math.round(performance.now() - this.startupObservedAt)); }
+        catch { /* Timing observation cannot change native delivery. */ }
+      }
+    }
     try {
       this.drainLifecycleHooks();
-      if (typeof message.id === 'number' && this.pending.has(message.id)) {
+      if (!message.method && typeof message.id === 'number' && this.pending.has(message.id)) {
         const request = this.pending.get(message.id)!;
         clearTimeout(request.timeout);
         this.pending.delete(message.id);
@@ -544,6 +691,12 @@ export class CodexNativeConversation {
         return;
       }
       if (message.id !== undefined && message.method) {
+        if (message.method === 'account/chatgptAuthTokens/refresh') {
+          void this.refreshDevelopmentAccountTokens(message).catch(() => {
+            this.fail(new Error('Original development Codex account response failed'));
+          });
+          return;
+        }
         // Aglit's MCP server owns approvals and user questions. Unsupported native
         // requests cannot silently grant permission or invent user answers.
         const params = message.params ?? {}, meta = params._meta ?? {};
@@ -710,6 +863,7 @@ export class CodexNativeConversation {
       this.sending ||
       this.completingTurn ||
       this.pendingMcpCalls.size ||
+      (this.options.resident === true && this.turnId !== null) ||
       !this.pendingTurnCompletion
     )
       return;
@@ -750,7 +904,11 @@ export class CodexNativeConversation {
         });
       }
       this.options.emit({ type: 'turn.completed', usage: this.usage });
-      this.stop();
+      if (this.options.resident) {
+        this.idle = true;
+        if (this.poll) clearInterval(this.poll);
+        this.poll = null;
+      } else this.stop();
       this.options.finish(false);
     } catch (error) {
       this.fail(error);
@@ -843,7 +1001,7 @@ export class CodexNativeConversation {
   }
 }
 
-export const spawnCodexNativeInvocation = (options: {
+export interface CodexNativeInvocationOptions {
   command: string;
   args: string[];
   env: NodeJS.ProcessEnv;
@@ -857,45 +1015,93 @@ export const spawnCodexNativeInvocation = (options: {
   cleanupFn: () => Promise<void>;
   terminateFn: (signal?: NodeJS.Signals) => Promise<void>;
   onTurnCompleted?: () => Promise<void>;
-}): ProviderInvocationHandle => {
-  const stdout = new EventEmitter();
-  const stderr = new EventEmitter();
-  const exits = new EventEmitter();
+
+  resident?: boolean;
+  assertResidentTurnAuthorized?: () => Promise<void>;
+  onNativeClosed?: () => void;
+  onResidentIdle?: () => Promise<void>;
+  canCloseResident?: () => Promise<boolean>;
+}
+export interface CodexNativeInvocationHandle extends ProviderInvocationHandle {
+  canRetainNative(): boolean;
+  reattachNative(options: CodexNativeInvocationOptions): Promise<CodexNativeInvocationHandle>;
+  closeNative(): Promise<void>;
+}
+
+function nativeTurnChannels() {
+  const stdout = new EventEmitter(), stderr = new EventEmitter(), exits = new EventEmitter();
   const buffered: string[] = [];
-  let bufferedStderr = '';
-  const maxBufferedStderrChars = 16 * 1024;
-  let failed = false;
-  let closed: { code: number | null; signal: NodeJS.Signals | null } | null = null;
-  let cleaned = false;
-  const cleanup = async () => {
-    if (cleaned) return;
-    cleaned = true;
-    await options.cleanupFn();
-  };
-  const emit = (event: Record<string, unknown>) => {
-    const line = JSON.stringify(event) + '\n';
-    if (stdout.listenerCount('data')) stdout.emit('data', line);
-    else buffered.push(line);
-  };
+  let stderrBuffer = '', completed = false;
+  let completion = Promise.resolve();
+  const turnListeners: Array<() => void | Promise<void>> = [];
+  let failure: Error | null = null;
+  let ended: {code: number | null; signal: NodeJS.Signals | null} | null = null;
   stdout.on('newListener', event => {
     if (event === 'data' && buffered.length) {
-      const lines = buffered.splice(0);
-      setImmediate(() => lines.forEach(line => stdout.emit('data', line)));
+      const lines = buffered.splice(0); setImmediate(() => lines.forEach(line => stdout.emit('data', line)));
     }
   });
   stderr.on('newListener', event => {
-    if (event === 'data' && bufferedStderr) {
-      const chunk = bufferedStderr;
-      bufferedStderr = '';
-      setImmediate(() => stderr.emit('data', chunk));
+    if (event === 'data' && stderrBuffer) {
+      const value = stderrBuffer; stderrBuffer = ''; setImmediate(() => stderr.emit('data', value));
     }
   });
-  exits.on('newListener', event => {
-    if (event === 'exit' && closed) {
-      const value = closed;
-      setImmediate(() => exits.emit('exit', value.code, value.signal));
-    }
-  });
+  return {
+    stdout, stderr,
+    emit(event: Record<string, unknown>) {
+      const line = JSON.stringify(event) + '\n';
+      if (stdout.listenerCount('data')) stdout.emit('data', line); else buffered.push(line);
+    },
+    writeStderr(value: string) {
+      if (stderr.listenerCount('data')) stderr.emit('data', value);
+      else stderrBuffer = (stderrBuffer + value).slice(-16 * 1024);
+    },
+    complete() {
+      completed = true;
+      // Registration order is lifecycle first, request accounting second. Join
+      // both before a different request can adopt this original native owner.
+      for (const listener of turnListeners.splice(0)) completion = completion.then(listener);
+      return completion;
+    },
+    onTurn(listener: () => void | Promise<void>) {
+      if (completed) completion = completion.then(listener); else turnListeners.push(listener);
+    },
+    settled() { return completion; },
+    release() {
+      stdout.removeAllListeners(); stderr.removeAllListeners(); exits.removeAllListeners();
+      buffered.length = 0; stderrBuffer = ''; failure = null;
+    },
+    onExit(listener: (code: number | null, signal: NodeJS.Signals | null) => void) {
+      exits.on('exit', listener); if (ended) { const value = ended; setImmediate(() => listener(value.code, value.signal)); }
+    },
+    error(error: Error) { failure = error; if (exits.listenerCount('error')) exits.emit('error', error); },
+    onError(listener: (error: Error) => void) {
+      exits.on('error', listener); if (failure) { const value = failure; setImmediate(() => listener(value)); }
+    },
+    close(code: number | null, signal: NodeJS.Signals | null) {
+      ended = {code, signal}; exits.emit('exit', code, signal); stdout.emit('close'); stderr.emit('close');
+    },
+  };
+}
+
+export const spawnCodexNativeInvocation = (initialOptions: CodexNativeInvocationOptions): CodexNativeInvocationHandle => {
+  let options = initialOptions;
+  const resident = initialOptions.resident, lifetimeCleanup = initialOptions.cleanupFn, onNativeClosed = initialOptions.onNativeClosed;
+
+  let turn = nativeTurnChannels();
+  let reattached = false, terminating = false;
+  const newAdmission = () => {
+    let resolve!: () => void, reject!: (error: Error) => void;
+    const promise = new Promise<void>((yes, no) => { resolve = yes; reject = no; });
+    void promise.catch(() => {});
+    return {promise, resolve, reject};
+  };
+  let admission = newAdmission();
+  let failed = false;
+  let closed: {code: number | null; signal: NodeJS.Signals | null} | null = null;
+  let cleaned = false;
+  const cleanup = async () => { if (!cleaned) { cleaned = true; await lifetimeCleanup(); } };
+  const emit = (event: Record<string, unknown>) => turn.emit(event);
   const nativeCommand = resolveCodexNativeCommand(options.command, options.args, options.env);
   let child: ReturnType<typeof spawn>;
   try {
@@ -951,8 +1157,18 @@ export const spawnCodexNativeInvocation = (options: {
     nativeControlEnabled: options.env.AGLIT_CODEX_COMPUTER_USE_ENABLED === '1',
     input: options.input,
     mailbox: options.mailbox,
-    onTurnCompleted: options.onTurnCompleted,
+    onTurnCompleted: () => options.onTurnCompleted?.() ?? Promise.resolve(),
+    resident,
+    beforeTurnSubmission: () => resident ? admission.promise : Promise.resolve(),
     startupDiagnostics: () => ({ childPid: child.pid ?? null, stdoutChars, stderrChars, stdoutLines, bufferedStdoutChars: buffer.length, stdinDestroyed: nativeStdin.destroyed, childClosed: closed !== null }),
+    protocolTiming: (method, elapsedMs) => {
+      const line = JSON.stringify({ type: 'native.protocol_timing', timestamp: new Date().toISOString(), method, elapsedMs }) + '\n';
+      turn.writeStderr(line);
+    },
+    mcpStartupTiming: (status, elapsedMs) => {
+      const line = JSON.stringify({ type: 'native.mcp_startup_timing', timestamp: new Date().toISOString(), status, elapsedMs }) + '\n';
+      turn.writeStderr(line);
+    },
     write: message => {
       if (nativeStdin.destroyed) throw new Error('Codex native stdin is closed');
       nativeStdin.write(JSON.stringify(message) + '\n');
@@ -961,6 +1177,12 @@ export const spawnCodexNativeInvocation = (options: {
     finish: isFailed => {
       failed ||= isFailed;
       if (isFailed) terminate();
+      else if (resident && conversation.retainsNativeProcess()) {
+        const completedTurn = turn, completedOptions = options;
+        void completedTurn.complete().then(() => {
+          if (turn === completedTurn && conversation.isResidentIdle()) return completedOptions.onResidentIdle?.();
+        }).catch(error => { failed = true; turn.error(error); conversation.stop(); terminate(); });
+      }
       else nativeStdin.end();
     },
   });
@@ -989,14 +1211,14 @@ export const spawnCodexNativeInvocation = (options: {
   nativeStderr.setEncoding('utf8');
   nativeStderr.on('data', chunk => {
     stderrChars += chunk.length;
-    if (stderr.listenerCount('data')) stderr.emit('data', chunk);
-    else bufferedStderr = (bufferedStderr + chunk).slice(-maxBufferedStderrChars);
+    turn.writeStderr(chunk);
   });
   child.on('error', error => {
     conversation.stop();
-    exits.emit('error', error);
+    turn.error(error);
   });
   child.on('close', (code, signal) => {
+    admission.reject(new Error('Original native process closed before turn admission'));
     conversation.stop();
     try {
       conversation.nativeProcessClosed(code, signal);
@@ -1009,10 +1231,9 @@ export const spawnCodexNativeInvocation = (options: {
     }
     terminate();
     closed = { code: failed ? 1 : code, signal: failed ? null : signal };
-    exits.emit('exit', closed.code, closed.signal);
-    stdout.emit('close');
-    stderr.emit('close');
+    turn.close(closed.code, closed.signal);
     void cleanup();
+    onNativeClosed?.();
   });
   child.once('spawn', () => {
     void (async () => {
@@ -1023,24 +1244,54 @@ export const spawnCodexNativeInvocation = (options: {
     })().catch(error => {
       conversation.stop();
       failed = true;
-      exits.emit('error', error);
+      turn.error(error);
       terminate();
     });
   });
-  return {
-    provider: 'codex',
-    stdout,
-    stderr,
-    onExit: listener => exits.on('exit', listener),
-    onError: listener => exits.on('error', listener),
-    kill: async signal => {
-      conversation.stop();
-      terminate(signal);
-      await options.terminateFn(signal);
-    },
-    cleanup,
-    pid: child.pid,
-    displayCommand: options.displayCommand,
-    requiresContainer: false,
+  const originalClosed = new Promise<void>(resolve => child.once('close', () => resolve()));
+  const makeHandle = (): CodexNativeInvocationHandle => {
+    const channels = turn;
+    return {
+      provider: 'codex', stdout: channels.stdout, stderr: channels.stderr,
+      onExit: listener => channels.onExit(listener), onError: listener => channels.onError(listener),
+      onTurnCompleted: listener => channels.onTurn(listener),
+      isResidentIdle: () => conversation.isResidentIdle(),
+      canRetainNative: () => conversation.canRetain(),
+      kill: async signal => { terminating = true; conversation.stop(); terminate(signal); await options.terminateFn(signal); },
+      activateResidentTurn: resident ? async () => {
+        await options.assertResidentTurnAuthorized?.();
+        admission.resolve();
+        if (reattached) await conversation.activateReattachment();
+      } : undefined,
+      cleanup, pid: child.pid, displayCommand: options.displayCommand, requiresContainer: false,
+      closeNative: async () => {
+        if (!terminating && !closed && options.canCloseResident && !await options.canCloseResident())
+          throw new Error('Original native owner retains active work');
+        terminating = true;
+        conversation.beginResidentClose();
+        await turn.settled();
+        conversation.stop(); terminate();
+        await options.terminateFn();
+        let timer: NodeJS.Timeout | undefined;
+        try { await Promise.race([originalClosed, new Promise<never>((_resolve, reject) => {
+          timer = setTimeout(() => reject(new Error('Original native process closure unconfirmed')), 10_000);
+        })]); } finally { if (timer) clearTimeout(timer); }
+      },
+      reattachNative: async next => {
+        await turn.settled();
+        if (!conversation.canRetain()) throw new Error('Original native owner is not idle');
+        // Rejected proof must retain the previous owner's teardown authority and
+        // completed channels; the next request's handle does not exist yet.
+        await conversation.reattach(next.input);
+        turn.release();
+        options = next;
+        reattached = true;
+        admission = newAdmission();
+        turn = nativeTurnChannels();
+        const handle = makeHandle();
+        return handle;
+      },
+    };
   };
+  return makeHandle();
 };

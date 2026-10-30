@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import releasePolicy from '../../host-setup-shared/src/billing/release-policy.json';
 import { ipcMain, type BrowserWindow, type IpcMainInvokeEvent } from 'electron';
 import { CUSTOMER_HOST_CONSOLE_ORIGIN } from '../../host-setup-shared/src/contracts/customer-host-console';
 import { parseMacStoreBillingRequest, type MacStoreBillingRequest, type MacStoreBillingResult } from '../../host-setup-shared/src/contracts/mac-store-billing';
@@ -39,6 +40,7 @@ export function mountCustomerMacStoreBilling(options: { window: () => BrowserWin
     const request = parseMacStoreBillingRequest(value);
     await allowed(event);
     if (process.platform !== 'darwin' || process.mas !== true) throw new Error('Install Aglit from the Mac App Store to manage this subscription');
+    if (!releasePolicy.paidAccessEnabled && (request.action === 'catalog' || request.action === 'purchase')) throw new Error('This release is free. New purchases are disabled.');
     if (pending) throw new Error('An App Store request is already in progress');
     pending = true;
     try {

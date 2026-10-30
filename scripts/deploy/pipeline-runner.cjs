@@ -25,7 +25,7 @@ const {maintenanceBundle}=require('./pipeline-maintenance-bundle.cjs');
 const {digestPath}=require('./pipeline-artifacts.cjs');
 const {readAdmittedRelease}=require('./pipeline-release-admission.cjs');
 const {buildWorkspace,artifactRoot}=require('./pipeline-build-workspace.cjs');
-const {saveManifest,pinRelease}=require('./pipeline-artifact-retention.cjs');
+const {saveManifest,pinRelease}=require('./pipeline-artifact-state.cjs');
 const {beginResourceLifecycle,recordResourceLane,recordResourceChild,markResourcePublicationPending,acknowledgeResourceCompletion,finishResourceLifecycle}=require('./pipeline-resource-lifecycle.cjs');
 const {publicationSettlement}=require('./pipeline-public-worker-publication.cjs');
 const {boundedLog}=require('./pipeline-bounded-log.cjs');
@@ -797,16 +797,9 @@ async function execute(job,supervision=null){
   }
   if(job.action==='build'&&job.buildMode==='managed-runtime'){await authorize();pinRelease(config,job.baselineReleaseId,job.id,process.pid);useMarker=path.join(artifacts,'uses',job.id+'.json');}
   if(['build','canary','promote'].includes(job.action)){
-   // Run guarded cleanup once for both builds and artifact-only deployments.
-   // Collection precedes the worktree disk-headroom gate and archive dispatch.
-   // Heavy lease + deploy lock protect active source caches, generations and owners.
-   {
-    await authorize();
-    await run(process.execPath,[path.join(__dirname,'with-heavy-deploy-lease.js'),'--disk-mode','maintenance','--label','pipeline-cleanup-'+job.id,'--wait-ms','240000','--',process.execPath,'packages/desktop-app/scripts/deploy.js','--cleanup-only'],{env:{AGLIT_DEPLOY_CONFIG_ROOT:config.operatorConfigRoot||config.repo,AGLIT_DEPLOY_WORK_DIR:buildWorkspace(config,job.id).cache}});
-   }
-   if(job.action==='build')await run(process.execPath,[path.join(__dirname,'pipeline-artifact-retention.cjs'),configPath]);
+   await authorize();
    if(job.action!=='build'&&releaseState(job.releaseId)===artifacts&&!useMarker){
-    await run(process.execPath,[path.join(__dirname,'pipeline-artifact-retention.cjs'),configPath,'--pin',job.releaseId,job.id,String(process.pid)]);
+    pinRelease(config,job.releaseId,job.id,process.pid);
     useMarker=path.join(artifacts,'uses',job.id+'.json');
    }
    const c=await candidate(job);await authorize();
@@ -814,7 +807,7 @@ async function execute(job,supervision=null){
     await installDependencies({lane:c.lane,job,run,runtime:true,deployment:true,authorize,stopped:()=>stopping});
    }
    const args=['packages/desktop-app/scripts/deploy.js','--managed-rollout','--pipeline-standard-archive','--no-pull','--no-bump','--skip-checks','--skip-public-api-remote-access-deploy','--skip-startup-cleanup'];
-   const env={...c.provenance,AGLIT_DEPLOY_CONFIG_ROOT:config.operatorConfigRoot||config.repo,AGLIT_DEPLOY_SOURCE_REVISION:job.sha,AGLIT_PIPELINE_CANDIDATE_DIR:c.payload,AGLIT_DEPLOY_STARTUP_CLEANUP_DONE:'1',AGLIT_DEPLOY_WORK_DIR:c.workspace.cache,NX_CACHE_DIRECTORY:path.join(c.workspace.cache,'nx',process.platform+'-'+process.arch),AGLIT_MANAGED_PREFER_DELTA_TRANSFER:config.preferDeltaTransfers===false?'0':'1'};
+   const env={...c.provenance,AGLIT_DEPLOY_CONFIG_ROOT:config.operatorConfigRoot||config.repo,AGLIT_DEPLOY_SOURCE_REVISION:job.sha,AGLIT_PIPELINE_CANDIDATE_DIR:c.payload,AGLIT_DEPLOY_WORK_DIR:c.workspace.cache,NX_CACHE_DIRECTORY:path.join(c.workspace.cache,'nx',process.platform+'-'+process.arch),AGLIT_MANAGED_PREFER_DELTA_TRANSFER:config.preferDeltaTransfers===false?'0':'1'};
    if(job.action==='build'){
     env.AGLIT_PIPELINE_BUILD_JOB_ID=job.id;
     const platforms=[...new Set(job.deviceIds.map(id=>registered[id].platform))];
@@ -825,10 +818,12 @@ async function execute(job,supervision=null){
     env.AGLIT_DEPLOY_WORK_DIR=pipelineLane.cache;
     // The common executor prepares dependencies under the existing heavy build lease.
     const capacityGrant=consumeEmergencyBuildCapacityGrant(job,c.workspace);
-    // Honor the exact one-use Sev0 grant before the routine retention floor.
-    // Collection still runs; ordinary builds retain their configured floor.
-    if(!capacityGrant)await run(process.execPath,[path.join(__dirname,'pipeline-artifact-retention.cjs'),configPath,'--admission']);
-    else {
+    if(!capacityGrant){
+     const minimum=config.minimumBuildFreeBytes??50*1000**3;
+     if(!Number.isSafeInteger(minimum)||minimum<0)throw Error('Invalid build free-space floor');
+     const disk=fs.statfsSync(artifacts);
+     if(disk.bavail*disk.bsize<minimum)throw Error('Insufficient disk headroom for build');
+    }else {
      const disk=fs.statfsSync(artifacts);
      if(disk.bavail*disk.bsize<EMERGENCY_BUILD_FLOOR_BYTES)throw Error('Insufficient disk headroom for authorized emergency build');
     }
@@ -935,7 +930,6 @@ async function execute(job,supervision=null){
    if(hostBuild)hostInputPublicationRecorded=true;
    if(hostBuild){const finished=JSON.parse(fs.readFileSync(workspace.manifest,'utf8'));finishedHostManifest=finished.jobId===job.id&&finished.source===job.sha&&finished.ownerPid===process.pid&&finished.state==='failed'&&finished.finished===true&&Array.isArray(finished.children)&&finished.children.length===0;}
    // Keep retention out of the listener's event loop after the job lease ends.
-   try{await run(process.execPath,[path.join(__dirname,'pipeline-artifact-retention.cjs'),configPath],{allowStopping:true,timeout:120000});}catch{logger.error('Artifact retention deferred; next startup/admission retries it');}
   }
   }catch{logger.error('Artifact finalization deferred; preserve unknown owners');}
   if(hostInputScope&&hostSettled&&hostNativeCustody?.uncertain===false&&hostNativeCustody.closures.size===0&&hostInputPublicationRecorded){
@@ -1034,23 +1028,6 @@ async function execute(job,supervision=null){
    }
    if(stopping)return;
   }
-  // A build successor acknowledges its original readiness before housekeeping;
-  // both handoffs must then verify before retention, Git observation or claims.
-  if(listeningBuilds)await run(process.execPath,[path.join(__dirname,'pipeline-artifact-retention.cjs'),configPath]);
-  let lastRetentionAt=0,lastRetentionAttemptAt=0,retentionPending=false;
-  const retainIdleCandidates=async()=>{
-   const now=Date.now();
-   if(process.platform!=='darwin'||retentionPending||now-lastRetentionAt<3600000||now-lastRetentionAttemptAt<30000)return;
-   if(!require('./pipeline-retention-cadence.cjs').routineRetentionDue(config.stateDirectory))return;
-   lastRetentionAttemptAt=now;retentionPending=true;
-   try{
-    await run(process.execPath,[path.join(__dirname,'with-heavy-deploy-lease.js'),'--disk-mode','maintenance','--label','pipeline-retention','--wait-ms','0','--',process.execPath,path.join(__dirname,'pipeline-automatic-retention.cjs')],{timeout:1100000});
-    // Only an acquired routine attempt consumes shared hourly cadence; busy
-    // lease acquisition stays retryable without running collector work.
-    lastRetentionAt=Date.now();
-    logger.log(JSON.stringify({pipelineRetention:{state:'finished-pass',finishedAt:lastRetentionAt,...diskBudget.inspect(config)}}));
-   }finally{lastRetentionAttemptAt=Date.now();retentionPending=false;}
-  };
   // Native custody and Git probes may block synchronously. Keep them
   // outside the listener event loop so claims, replies and heartbeats keep moving.
   const reportSource=()=>run(process.execPath,[path.join(__dirname,'pipeline-source-observer.cjs')],{capture:true,timeout:180000});
@@ -1060,10 +1037,10 @@ async function execute(job,supervision=null){
    sourceObservation=reportSource().finally(()=>{sourceObservation=undefined;});
    return sourceObservation;
   };
-  let sourceTimer,retentionTimer,featureTimer,storeWakeTimer;
+  let sourceTimer,featureTimer,storeWakeTimer;
   let runnerBusy=false;const buildWorkers=new Set();
   if(!listeningBuilds&&!watching&&runnerConnection)featureTimer=setInterval(()=>runnerConnection.wake(),30000);
-  if(listeningBuilds){await reportSourceOnce().catch(()=>logger.error('GitHub source observation unavailable'));sourceTimer=setInterval(()=>{if(!sourceObservation)void reportSourceOnce().catch(()=>logger.error('GitHub source observation unavailable'));},60000);retentionTimer=setInterval(()=>{if(!runnerBusy&&!buildWorkers.size)void retainIdleCandidates().catch(()=>logger.error('Automatic retention deferred; original owners preserved'));},30000);}
+  if(listeningBuilds){await reportSourceOnce().catch(()=>logger.error('GitHub source observation unavailable'));sourceTimer=setInterval(()=>{if(!sourceObservation)void reportSourceOnce().catch(()=>logger.error('GitHub source observation unavailable'));},60000);}
   try{
   while(!stopping){
    if(runnerConnection)await runnerConnection.waitForWake();
@@ -1079,7 +1056,6 @@ async function execute(job,supervision=null){
      if(!capacity.admitted){
       logger.log(JSON.stringify({pipelineBuildAdmission:{state:'queued',reason:'insufficient-disk-headroom',...capacity}}));
       if(!storeWakeTimer)storeWakeTimer=setTimeout(()=>{storeWakeTimer=undefined;runnerConnection?.wake();},30000);
-      if(!buildWorkers.size)await retainIdleCandidates().catch(()=>logger.error('Capacity retention deferred; queued work preserved'));
       break;
      }
     }
@@ -1093,12 +1069,11 @@ async function execute(job,supervision=null){
      if(['canary','promote'].includes(job.action)&&!job.listenerUpdateOnly)await run(process.execPath,[__filename,'execute-command'],{input:JSON.stringify(job),superviseLease:job});
      else await execute(job);
     }catch(error){logger.error(error.message);}finally{runnerBusy=false;}}
-    else if(listeningBuilds&&!buildWorkers.size)await retainIdleCandidates().catch(()=>logger.error('Automatic retention deferred; original owners preserved'));
     }while(claimed&&!stopping&&!process.argv.includes('--once'));
    }catch(error){logger.error(String(error.message).slice(0,500));}
    if(!listeningBuilds&&!stopping){runnerBusy=true;try{await observeFeatureAcceptance();await observeHostAcceptance();}catch{logger.error('Feature workflow inspection unavailable; original attempts preserved');}finally{runnerBusy=false;}}
    if(process.argv.includes('--once'))break;
   }
-  }finally{clearInterval(sourceTimer);clearInterval(retentionTimer);clearInterval(featureTimer);clearTimeout(storeWakeTimer);runnerConnection?.close();await Promise.allSettled([...buildWorkers,...(sourceObservation?[sourceObservation]:[])]);}
+  }finally{clearInterval(sourceTimer);clearInterval(featureTimer);clearTimeout(storeWakeTimer);runnerConnection?.close();await Promise.allSettled([...buildWorkers,...(sourceObservation?[sourceObservation]:[])]);}
  }finally{runnerConnection?.close();try{closeTooling();}finally{fs.closeSync(fd);fs.unlinkSync(lock);}}
 })().catch(error=>{logger.error(error.message);process.exitCode=1;});

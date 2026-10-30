@@ -9,6 +9,7 @@ declare module '*?raw' {
 
 declare global {
   interface ElectronAPI {
+    readonly runtimeApiBaseUrl?: string;
     platform?: string;
     invoke?: (channel: string, ...args: any[]) => Promise<any>;
     getDesktopCaptureSourceForStream?: (args: {
@@ -185,6 +186,7 @@ declare global {
     requestMacOSPermission?: (
       permission:
         | 'screen-recording'
+        | 'system-audio'
         | 'accessibility'
         | 'photos'
         | 'camera'
@@ -199,6 +201,7 @@ declare global {
       supported: boolean;
       permission:
         | 'screen-recording'
+        | 'system-audio'
         | 'accessibility'
         | 'photos'
         | 'camera'

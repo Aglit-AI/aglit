@@ -1,3 +1,5 @@
+import type { CodexAmbientContext } from '../provider/codex-native-ambient-context';
+import { isOwnedResidentCodexProcess, idleResidentCodexHookGeneration } from '../provider/codex-native-invocation';
 import { usesCustomerDevelopmentCodexAccount, removeDevelopmentCodexProxyEnvironment } from '../provider/customer-development-codex-account';
 import type { EventEmitter } from 'events';
 import { NATIVE_MAILBOX_RECOVERY_PROMPT } from './native-mailbox-continuation';
@@ -215,6 +217,9 @@ export interface ProviderInvocationRequest {
   prompt?: string;
   /** Runtime instructions kept separate from the user's native conversation. */
   developerInstructions?: string;
+  codexAmbientContext?: CodexAmbientContext;
+  codexColdDeveloperInstructions?: string;
+  retainCodexProcess?: boolean;
   model?: string | null;
   launchInteractiveTerminal?: boolean;
   agentConfig?: AgentConfig | null;
@@ -254,6 +259,9 @@ export interface ProviderInvocationHandle {
   stdout: EventEmitter;
   stderr: EventEmitter;
   onExit: (listener: (code: number | null, signal: NodeJS.Signals | null) => void) => void;
+  onTurnCompleted?: (listener: () => void | Promise<void>) => void;
+  isResidentIdle?: () => boolean;
+  activateResidentTurn?: () => Promise<void>;
   onError: (listener: (error: Error) => void) => void;
   kill: (signal?: NodeJS.Signals) => Promise<void> | void;
   cleanup: () => Promise<void>;
@@ -460,6 +468,8 @@ interface ChatOrchestratorHMRState {
   activeToolCounts: Map<string, number>;
   recoveryDispatchSessionIds: Set<string>;
   inactiveCodexRecoveryTimer?: NodeJS.Timeout;
+  inactiveCodexRecoveryInitialTimer?: NodeJS.Timeout;
+  inactiveCodexRecoveryEnabled?: boolean;
   inactiveCodexRecoveryRunning: boolean;
   persistedInvocationRecordsCache?: Map<string, PersistedInvocationEntry>;
   persistedInvocationRecordsCacheDirectory?: string;
@@ -1046,29 +1056,8 @@ const truncateForNotification = (value: string, maxLength = 96): string => {
   return `${normalized.slice(0, Math.max(0, maxLength - 3)).trimEnd()}...`;
 };
 
-const getAgentDisplayName = (entry?: ProviderInvocationRegistryEntry, fallback = 'Aglit AI') => {
-  const agentLabel = entry?.agentName?.trim();
-  if (agentLabel && agentLabel.length > 0) {
-    return agentLabel;
-  }
-  return fallback;
-};
 
-const buildCompletionBody = (entry?: ProviderInvocationRegistryEntry): string => {
-  const agentLabel = entry?.agentName?.trim();
-  const requestLabel = truncateForNotification(entry?.title ?? '', 120);
-  const agentPrefix = agentLabel && agentLabel.length > 0 ? `Agent ${agentLabel}` : 'The agent';
-  if (requestLabel && requestLabel.length > 0) {
-    return `${agentPrefix} finished user request of "${requestLabel}".`;
-  }
-  return `${agentPrefix} finished the requested task.`;
-};
 
-const buildStartBody = (entry?: ProviderInvocationRegistryEntry): string => {
-  const agentLabel = entry?.agentName?.trim();
-  const agentDisplay = agentLabel && agentLabel.length > 0 ? agentLabel : 'the agent';
-  return `Please avoid using this computer while the ${agentDisplay} agent completes the task.`;
-};
 
 // ---------------------------------------------------------------------------
 // Desktop stream activity helpers
@@ -2137,6 +2126,14 @@ export const hasProviderInvocationOwnerForSession = (sessionId: string): boolean
   const exactRecord = readJsonObjectFile(
     getInvocationPath(sessionId)
   ) as PersistedInvocationEntry | null;
+  const parkedNativeOwner = (record: PersistedInvocationEntry): boolean =>
+    record.sessionId === sessionId && record.provider === 'codex' && record.status === 'stopped' &&
+    record.awaitingUserMessage === true && isProcessAlive(record.pid) &&
+    !(record.ownerProcessPid === process.pid && typeof record.pid === 'number' &&
+      isOwnedResidentCodexProcess(sessionId, record.agentId, record.pid, true));
+  // Only this process can reattach its captured original owner. A different
+  // generation must explicitly release it; a parked row is never a vacant PID.
+  if (exactRecord && parkedNativeOwner(exactRecord)) return true;
   if (
     exactRecord?.sessionId === sessionId &&
     exactRecord.provider !== 'task' &&
@@ -2148,6 +2145,7 @@ export const hasProviderInvocationOwnerForSession = (sessionId: string): boolean
     return true;
   }
   return readPersistedInvocationRecords().some(record => {
+    if (parkedNativeOwner(record)) return true;
     if (
       record.sessionId !== sessionId ||
       record.provider === 'task' ||
@@ -3249,7 +3247,7 @@ export async function recoverStaleCodexProviderInvocations(): Promise<{
 }
 
 const runInactiveCodexRecoverySweep = async (): Promise<void> => {
-  if (hmrState.inactiveCodexRecoveryRunning) {
+  if (!hmrState.inactiveCodexRecoveryEnabled || hmrState.inactiveCodexRecoveryRunning) {
     return;
   }
   // During a managed handoff only the promoted generation may recover a live provider after the
@@ -3276,21 +3274,37 @@ const runInactiveCodexRecoverySweep = async (): Promise<void> => {
   }
 };
 
-if (hmrState.inactiveCodexRecoveryTimer) {
-  clearInterval(hmrState.inactiveCodexRecoveryTimer);
+/** API bootstrap owns recovery; importing registry readers in the runtime
+ * supervisor must not start dispatch work or resolve API-only services. */
+export function stopInactiveCodexRecoveryLoop(): void {
+  hmrState.inactiveCodexRecoveryEnabled = false;
+  if (hmrState.inactiveCodexRecoveryTimer) clearInterval(hmrState.inactiveCodexRecoveryTimer);
+  if (hmrState.inactiveCodexRecoveryInitialTimer) clearTimeout(hmrState.inactiveCodexRecoveryInitialTimer);
   hmrState.inactiveCodexRecoveryTimer = undefined;
+  hmrState.inactiveCodexRecoveryInitialTimer = undefined;
 }
-if (
-  process.env.NODE_ENV !== 'test' &&
-  process.env.AGLIT_DISABLE_INACTIVE_CODEX_RECOVERY_LOOP !== '1'
-) {
+
+export function startInactiveCodexRecoveryLoop(): void {
+  stopInactiveCodexRecoveryLoop();
+  if (process.env.NODE_ENV === 'test' || process.env.AGLIT_DISABLE_INACTIVE_CODEX_RECOVERY_LOOP === '1') return;
+  if (!container.isRegistered('StorageManager')) throw Error('API services must be initialized before Codex recovery');
+  hmrState.inactiveCodexRecoveryEnabled = true;
   hmrState.inactiveCodexRecoveryTimer = setInterval(
     () => void runInactiveCodexRecoverySweep(),
     INACTIVE_CODEX_RECOVERY_SWEEP_INTERVAL_MS
   );
   hmrState.inactiveCodexRecoveryTimer.unref?.();
-  setTimeout(() => void runInactiveCodexRecoverySweep(), 5_000).unref?.();
+  hmrState.inactiveCodexRecoveryInitialTimer = setTimeout(() => {
+    hmrState.inactiveCodexRecoveryInitialTimer = undefined;
+    void runInactiveCodexRecoverySweep();
+  }, 5_000);
+  hmrState.inactiveCodexRecoveryInitialTimer.unref?.();
 }
+
+// Rebind callbacks after API HMR only if bootstrap already owns this loop.
+const resumeInactiveCodexRecovery = hmrState.inactiveCodexRecoveryEnabled === true;
+stopInactiveCodexRecoveryLoop();
+if (resumeInactiveCodexRecovery) startInactiveCodexRecoveryLoop();
 
 // Disabled: Hydrating sessions on app restart causes auto-resume bugs where:
 // 1. Sessions appear "active" in UI but stdout/stderr are not reconnected
@@ -3302,7 +3316,7 @@ if (
 export function registerProviderInvocation(
   streamId: string,
   entry: ProviderInvocationRegistryEntry,
-  options: { persist?: boolean } = {}
+  options: { persist?: boolean; preserveIdleCodex?: boolean } = {}
 ): void {
   if (!streamId) {
     return;
@@ -3310,19 +3324,36 @@ export function registerProviderInvocation(
 
   const existing = activeProviderInvocations.get(streamId);
   const targetSessionId = entry.sessionId ?? existing?.sessionId;
+  const sameKeyOriginalCodex = Boolean(existing && targetSessionId && entry.provider === 'codex' &&
+    existing.provider === 'codex' && existing.agentId === entry.agentId &&
+    existing.sessionId === targetSessionId && typeof existing.pid === 'number' &&
+    isOwnedResidentCodexProcess(targetSessionId, entry.agentId, existing.pid));
+  if (sameKeyOriginalCodex && options.preserveIdleCodex === true && !entry.pid &&
+      existing?.status === 'stopped' && existing.awaitingUserMessage === true &&
+      isOwnedResidentCodexProcess(targetSessionId!, entry.agentId, existing.pid!, true)) {
+    // A request without a separate stream ID shares this key. Keep the original
+    // parked owner intact until the manager proves and returns its next handle.
+    return;
+  }
+  const sameKeyOriginalTransfer = sameKeyOriginalCodex && entry.pid === existing?.pid;
   let inheritedCodexSessionId = existing?.codexSessionId;
   let inheritedGrokSessionId = existing?.grokSessionId;
   // A genuinely new admitted stream starts with explicit lifecycle state. Refreshes
   // retain unknown legacy fields; positive holds always survive replacement/deduplication.
   let inheritedPausedByUser = existing?.pausedByUser === true ||
     Boolean(targetSessionId && userCancelledSessions.has(targetSessionId));
-  let inheritedFinalized = existing?.finalized === true ||
+  let inheritedFinalized = (!sameKeyOriginalTransfer && existing?.finalized === true) ||
     Boolean(targetSessionId && finalizedSessions.has(targetSessionId));
   if (targetSessionId) {
     for (const resident of activeProviderInvocations.values()) {
       if (resident.sessionId !== targetSessionId) continue;
       inheritedPausedByUser ||= resident.pausedByUser === true;
-      inheritedFinalized ||= resident.finalized === true;
+      const originalResident = entry.provider === 'codex' && resident.provider === 'codex' &&
+        resident.agentId === entry.agentId && typeof resident.pid === 'number' &&
+        isOwnedResidentCodexProcess(targetSessionId, entry.agentId, resident.pid) &&
+        (entry.pid === resident.pid || options.preserveIdleCodex === true &&
+          isOwnedResidentCodexProcess(targetSessionId, entry.agentId, resident.pid, true));
+      if (!originalResident) inheritedFinalized ||= resident.finalized === true;
     }
   }
   let inheritedPendingApproval = existing?.hasPendingApproval === true;
@@ -3384,6 +3415,16 @@ export function registerProviderInvocation(
         continue;
       }
       if (existingEntry.sessionId === targetSessionId) {
+        const originalCodex = existingEntry.provider === 'codex' && entry.provider === 'codex' &&
+          existingEntry.agentId === entry.agentId && typeof existingEntry.pid === 'number' &&
+          isOwnedResidentCodexProcess(targetSessionId, entry.agentId, existingEntry.pid);
+        if (originalCodex && options.preserveIdleCodex && !entry.pid && existingEntry.awaitingUserMessage === true &&
+            isOwnedResidentCodexProcess(targetSessionId, entry.agentId, existingEntry.pid!, true)) continue;
+        if (originalCodex && entry.pid === existingEntry.pid) {
+          inheritedCodexSessionId ??= existingEntry.codexSessionId;
+          unregisterProviderInvocation(existingStreamId, {persist: false});
+          continue;
+        }
         inheritedCodexSessionId ??= existingEntry.codexSessionId;
         inheritedGrokSessionId ??= existingEntry.grokSessionId;
         if (existingEntry.hasPendingApproval === true) {
@@ -3417,6 +3458,10 @@ export function registerProviderInvocation(
     } : {}),
     ...(existing ?? {}),
     ...entry,
+    ...(sameKeyOriginalTransfer ? {
+      awaitingUserMessage: entry.awaitingUserMessage ?? false,
+      finalized: inheritedFinalized || entry.finalized === true,
+    } : {}),
     codexSessionId: entry.codexSessionId ?? inheritedCodexSessionId,
     grokSessionId: entry.grokSessionId ?? inheritedGrokSessionId,
     status: entry.status ?? existing?.status ?? 'active',
@@ -4264,8 +4309,10 @@ export function setSessionHiddenUntilUserMessage(sessionId: string, hidden: bool
     updated = true;
     const shouldUnhide = !hidden;
     const shouldClearPrewarm = shouldUnhide && entry.prewarm === true;
-    const shouldClearAwaiting = shouldUnhide && entry.awaitingUserMessage === true;
-    const shouldMarkActive = shouldUnhide && entry.status !== 'active';
+    // Only a prewarm waiter starts work when first revealed. Showing an ordinary
+    // chat must not turn a completed request back into an active invocation.
+    const shouldClearAwaiting = shouldClearPrewarm && entry.awaitingUserMessage === true;
+    const shouldMarkActive = shouldClearPrewarm && entry.status !== 'active';
     if (
       entry.hiddenUntilUserMessage === hidden &&
       !shouldClearPrewarm &&
@@ -6054,34 +6101,6 @@ async function resolvePendingTodoSummary(
   return { hasUnresolvedTodos: false };
 }
 
-function getLatestRenderableAssistantMessage(agentId: string, sessionId: string): string | null {
-  try {
-    const history = loadConversationHistory({ agentId, sessionId, limit: 80 });
-    for (let index = history.length - 1; index >= 0; index -= 1) {
-      const entry = history[index];
-      if (entry.role !== 'assistant') {
-        continue;
-      }
-      const messageType =
-        typeof entry.metadata?.messageType === 'string'
-          ? entry.metadata.messageType.trim().toLowerCase()
-          : '';
-      if (messageType === 'thought') {
-        continue;
-      }
-      const trimmed = typeof entry.content === 'string' ? entry.content.trim() : '';
-      if (trimmed.length > 0) {
-        return trimmed;
-      }
-    }
-  } catch (error) {
-    console.warn(
-      `⚠️ [ChatOrchestratorService] Failed to read fallback assistant output for session ${sessionId}:`,
-      error
-    );
-  }
-  return null;
-}
 
 interface RecoveryUserRequest {
   content: string;
@@ -6626,7 +6645,10 @@ export class ChatOrchestratorService {
     baseEnv.AGLIT_CODEX_NATIVE_IO_ENABLED = codexNativeIoEnabled ? '1' : '0';
     baseEnv.AGLIT_CODEX_NATIVE_LIFECYCLE = '0';
     baseEnv.AGLIT_CODEX_NATIVE_SEARCH_ENABLED = '0';
-    baseEnv.AGLIT_CODEX_HOOK_GENERATION = randomUUID();
+    baseEnv.AGLIT_CODEX_HOOK_GENERATION = provider === 'codex' && process.platform === 'win32' &&
+      process.env.AGLIT_LOCAL_GUEST === '1' && request.isSubInvocation !== true && request.retainCodexProcess === true
+      ? idleResidentCodexHookGeneration(sessionId, agentId, path.join(sessionPath, '.codex-home', '.codex')) ?? randomUUID()
+      : randomUUID();
     let providerArgs = this.computeProviderArgs(provider, normalizedProviderArgs, {
       codexSandboxMode: codexFileWriteEnabled ? 'workspace-write' : 'read-only',
       codexBypassApprovals: autoApproveToolsEnabled,
@@ -6837,7 +6859,7 @@ export class ChatOrchestratorService {
     let codexHomeOverride: { homeDir: string; codexDir: string; codexConfigDir: string } | null =
       null;
     if (provider === 'codex') {
-      codexHomeOverride = this.prepareCodexSessionHome(sessionPath, hostHomeDir);
+      codexHomeOverride = this.prepareCodexSessionHome(sessionPath, hostHomeDir, agentId, sessionId);
       hostEnv.ORIG_HOME = hostHomeDir;
       hostEnv.HOME = hostHomeDir;
       hostEnv.CODEX_HOME = codexHomeOverride.codexDir;
@@ -7065,9 +7087,13 @@ export class ChatOrchestratorService {
     appendProviderStartupStage(sessionPath, 'spawn_invocation_started', { provider });
     if (commandSpec.codexNativeInput) {
       commandSpec.codexNativeInput.developerInstructions = request.developerInstructions ?? '';
+      if (process.platform === 'win32' && process.env.AGLIT_LOCAL_GUEST === '1' && request.isSubInvocation !== true && request.retainCodexProcess === true) {
+        commandSpec.codexNativeInput.ambientContext = request.codexAmbientContext;
+        commandSpec.codexNativeInput.coldDeveloperInstructions = request.codexColdDeveloperInstructions ?? request.developerInstructions ?? '';
+      }
       container.resolve(PendingUserMessageService).setNativeUserInput(sessionId, true);
     }
-    const handle = this.providerProcessManager.spawnInvocation({
+    const handle: ProviderInvocationHandle = await this.providerProcessManager.spawnInvocation({
       provider,
       command: commandExecutable,
       args: commandArgs,
@@ -7081,6 +7107,38 @@ export class ChatOrchestratorService {
             codexNative: {
               sessionId,
               agentId,
+              resident: process.platform === 'win32' && process.env.AGLIT_LOCAL_GUEST === '1' && request.isSubInvocation !== true && request.retainCodexProcess === true,
+              canCloseResident: async () => {
+                const entry = Array.from(activeProviderInvocations.values()).find(value =>
+                  value.sessionId === sessionId && value.agentId === agentId && value.pid === handle.pid);
+                return Boolean(entry && entry.status === 'stopped' && entry.awaitingUserMessage === true &&
+                  !entry.pausedByUser && !entry.hasPendingApproval && (activeToolCounts.get(sessionId) ?? 0) === 0 &&
+                  !listPendingNativeApprovalSessionIds().has(sessionId));
+              },
+              assertResidentTurnAuthorized: async () => {
+                const entry = Array.from(activeProviderInvocations.values()).find(value =>
+                  value.sessionId === sessionId && value.agentId === agentId && value.pid === handle.pid);
+                if (!entry || entry.status !== 'active' || entry.pausedByUser || entry.awaitingUserMessage || entry.hasPendingApproval ||
+                    wasSessionUserCancelled(sessionId) || isSessionProviderExplicitlyReleased(sessionId))
+                  throw new Error('Fresh registered native turn authority required');
+                const config = readSessionConfig(sessionPath);
+                const runId = typeof config?.taskRunId === 'string' ? config.taskRunId : null;
+                const run = runId ? await container.resolve(DurableTaskRuntimeStore).get(runId) : null;
+                // The task lookup yields. Recheck the same registered owner and
+                // current dispatch scope immediately before granting submission.
+                const currentEntry = Array.from(activeProviderInvocations.values()).find(value =>
+                  value.sessionId === sessionId && value.agentId === agentId && value.pid === handle.pid);
+                const currentConfig = readSessionConfig(sessionPath);
+                const currentRunId = typeof currentConfig?.taskRunId === 'string' ? currentConfig.taskRunId : null;
+                if (!currentEntry || currentEntry !== entry || currentEntry.status !== 'active' || currentEntry.pausedByUser ||
+                    currentEntry.awaitingUserMessage || currentEntry.hasPendingApproval ||
+                    wasSessionUserCancelled(sessionId) || isSessionProviderExplicitlyReleased(sessionId) ||
+                    listPendingNativeApprovalSessionIds().has(sessionId) || currentConfig?.pausedByUser === true ||
+                    currentRunId !== runId || runId && (!run || run.sessionId !== sessionId ||
+                    run.state !== 'running' || run.providerPid !== handle.pid ||
+                    run.leaseExpiresAt !== null && run.leaseExpiresAt <= Date.now()))
+                  throw new Error('Current native task owner required before turn submission');
+              },
               input: commandSpec.codexNativeInput,
               mailbox: container.resolve(PendingUserMessageService),
               onTurnCompleted: async () => {
@@ -7132,7 +7190,8 @@ export class ChatOrchestratorService {
     });
     endSpawnInvocation();
 
-    const handleProviderExit = async (code: number | null, signal: NodeJS.Signals | null) => {
+    let nativeTurnCompleted = false;
+    const handleProviderCompletion = async (code: number | null, signal: NodeJS.Signals | null, turnCompletion = false) => {
       // Sub-invocations (e.g., image analysis using a different provider) should NOT
       // emit session_stop or affect session lifecycle. They share the same sessionId
       // as the main invocation but are independent short-lived processes.
@@ -7248,7 +7307,7 @@ export class ChatOrchestratorService {
       const isUnexpectedSigtermTermination = signal === 'SIGTERM' && !userCancelled;
       const isErrorExitForRetry =
         code != null &&
-        code !== 0 &&
+        !turnCompletion && code !== 0 &&
         !isUserInitiatedStop &&
         !isUnexpectedSigtermTermination &&
         signal == null;
@@ -7371,7 +7430,10 @@ export class ChatOrchestratorService {
       const doUnregister = () => {
         for (const [streamId, entry] of activeProviderInvocations.entries()) {
           if (entry.sessionId === sessionId || (handle.pid && entry.pid === handle.pid)) {
-            unregisterProviderInvocation(streamId);
+            if (turnCompletion && handle.isResidentIdle?.()) {
+              entry.status = 'stopped'; entry.awaitingUserMessage = true; entry.lastActivity = Date.now();
+              persistActiveInvocationRecord(streamId, entry);
+            } else unregisterProviderInvocation(streamId);
           }
         }
       };
@@ -7410,6 +7472,11 @@ export class ChatOrchestratorService {
         return;
       }
 
+      if (turnCompletion && shouldRestart) {
+        nativeTurnCompleted = false;
+        await handle.kill();
+        return;
+      }
       if (shouldRestart && durableRun?.sessionId === sessionId) {
         // The durable scheduler owns task recovery, including admission and run ownership.
         // Generic finalization recovery would start an unowned provider and race that scheduler.
@@ -7645,7 +7712,7 @@ export class ChatOrchestratorService {
           },
           nativeCodexSessionId ? 2000 : 0
         );
-      } else if (code === 0 && !hasSafeHandoff && !wasSessionUserCancelled(sessionId)) {
+      } else if ((turnCompletion || code === 0) && !hasSafeHandoff && !wasSessionUserCancelled(sessionId)) {
         // A clean provider yield is a checkpoint, not a failed checklist gate.
         // The manager standup or explicit follow-up owns further progression.
         await persistSessionTerminalState(sessionId, 'completed', { agentId });
@@ -7659,7 +7726,7 @@ export class ChatOrchestratorService {
         });
         clearFinalizationState(sessionId);
         doUnregister();
-      } else if (code === 0 && hasSafeHandoff) {
+      } else if ((turnCompletion || code === 0) && hasSafeHandoff) {
         // Session properly finalized - emit session_stop to close the UI.
         // IMPORTANT: do NOT clear the finalized flag here; the provider may emit multiple exits
         // (e.g., expected SIGTERM after respond_to_user) and we must not restart finalization steering.
@@ -7674,7 +7741,7 @@ export class ChatOrchestratorService {
           ...stopContext,
         });
         doUnregister();
-      } else if (code !== 0 || signal) {
+      } else if ((!turnCompletion && code !== 0) || signal) {
         if (hasSafeHandoff) {
           // Treat post-handoff termination (often SIGTERM) as expected and avoid restarting.
           console.log(
@@ -7713,8 +7780,25 @@ export class ChatOrchestratorService {
       }
     };
 
+    handle.onTurnCompleted?.(() => {
+      if (!handle.isResidentIdle?.()) return;
+      nativeTurnCompleted = true;
+      const entry = Array.from(activeProviderInvocations.entries()).find(([, value]) =>
+        value.sessionId === sessionId && value.agentId === agentId && value.pid === handle.pid);
+      if (entry) {
+        entry[1].status = 'stopped'; entry[1].awaitingUserMessage = true; entry[1].lastActivity = Date.now();
+        persistActiveInvocationRecord(entry[0], entry[1]);
+      }
+      return handleProviderCompletion(null, null, true);
+    });
     handle.onExit((code, signal) => {
-      void handleProviderExit(code, signal);
+      if (nativeTurnCompleted) {
+        // A real later exit retires only the original dead native owner, without
+        // reporting a second task completion or a fabricated process exit.
+        for (const [streamId, entry] of activeProviderInvocations.entries()) {
+          if (entry.pid === handle.pid && entry.sessionId === sessionId) unregisterProviderInvocation(streamId);
+        }
+      } else void handleProviderCompletion(code, signal);
     });
 
     if (interactiveSystemPrefill && handle.write) {
@@ -7745,7 +7829,9 @@ export class ChatOrchestratorService {
 
   private prepareCodexSessionHome(
     sessionPath: string,
-    hostHomeDir: string
+    hostHomeDir: string,
+    agentId: string,
+    sessionId: string
   ): { homeDir: string; codexDir: string; codexConfigDir: string } {
     const root = path.join(sessionPath, '.codex-home');
     const codexDir = path.join(root, '.codex');
@@ -7754,6 +7840,8 @@ export class ChatOrchestratorService {
     fs.mkdirSync(codexDir, { recursive: true, mode: 0o700 });
     fs.mkdirSync(codexConfigDir, { recursive: true, mode: 0o700 });
 
+    const preserveResidentState = process.platform === 'win32' && process.env.AGLIT_LOCAL_GUEST === '1' &&
+      idleResidentCodexHookGeneration(sessionId, agentId, codexDir) !== null;
     const sourceCodexDir = path.join(hostHomeDir, '.codex');
 
     const copyIfExists = (relativePath: string) => {
@@ -7773,13 +7861,17 @@ export class ChatOrchestratorService {
       }
     };
 
-    copyIfExists('auth.json');
-    copyIfExists('version.json');
-    copyIfExists('installation_id');
-    copyIfExists('models_cache.json');
+    // Reuse the account through the provider's credential owner. Recopying its
+    // refresh token here overwrites session refreshes and races the original home.
+    // The Codex adapter owns explicit development-account preparation.
+    if (!preserveResidentState) {
+      copyIfExists('version.json');
+      copyIfExists('installation_id');
+      copyIfExists('models_cache.json');
+    }
     // Do not copy Codex state_*.sqlite files: they contain thread-to-rollout
     // indexes from other sessions and can corrupt native resume in this session.
-    for (const filename of ['state_5.sqlite', 'state_5.sqlite-shm', 'state_5.sqlite-wal']) {
+    for (const filename of preserveResidentState ? [] : ['state_5.sqlite', 'state_5.sqlite-shm', 'state_5.sqlite-wal']) {
       try {
         fs.rmSync(path.join(codexDir, filename), { force: true });
       } catch (error) {

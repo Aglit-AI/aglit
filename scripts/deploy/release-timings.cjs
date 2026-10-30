@@ -6,7 +6,7 @@ const stages=new Set(['compile','package','app-sign','native-provenance-sign','a
 function write(value){
  const file=process.env.AGLIT_GITHUB_RELEASE_TIMINGS;if(!file)return;
  const relative=path.relative(root,file).split(path.sep).join('/');
- if(!path.isAbsolute(file)||!/^release\/github-(?:build|stage)-[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}\/timings\.jsonl$/.test(relative)&&!(process.platform==='darwin'&&process.env.AGLIT_PACKAGE_BUILD_RESERVATION!==undefined&&require('./package-output-allocation.cjs').assertTimingsFile(file,root)))throw Error('Owned release timing destination required');
+ if(!path.isAbsolute(file)||!/^release\/github-(?:build|stage)-[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}\/timings\.jsonl$/.test(relative)&&!require('./package-publication-stage.cjs').assertTimingsFile(file,root)&&!(process.platform==='darwin'&&process.env.AGLIT_PACKAGE_BUILD_RESERVATION!==undefined&&require('./package-output-allocation.cjs').assertTimingsFile(file,root)))throw Error('Owned release timing destination required');
  const parent=path.dirname(file),st=fs.lstatSync(parent);
  if(!st.isDirectory()||st.isSymbolicLink()||fs.realpathSync(parent)!==parent||process.getuid&&(st.uid!==process.getuid()||(st.mode&0o077)))throw Error('Private release timing directory required');
  const fd=fs.openSync(file,fs.constants.O_WRONLY|fs.constants.O_APPEND|fs.constants.O_CREAT|fs.constants.O_NOFOLLOW,0o600);

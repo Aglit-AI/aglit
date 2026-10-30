@@ -152,7 +152,7 @@ def custody(config, source):
     if ('pipeline-share-git-objects.cjs' not in command or owner['family'] != 'build'
             or int(os.environ.get('AGLIT_HEAVY_DEPLOY_LEASE_OWNER_PID', 0)) != owner['pid']):
         raise ValueError('Original heavy lease custody changed')
-    root = Path(config.get('releasePipelineDirectory', str(Path.home() / 'Projects/aglit-ai-release-pipeline')))
+    root = Path(config.get('releasePipelineDirectory', str(Path.home() / '.aglit-ai/pipelines')))
     store = root / 'shared/.package-store-lock/owner.json'
     identity(store, True)
     if json.loads(store.read_text())['pid'] != parent:

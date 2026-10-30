@@ -1,9 +1,10 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "Original local-test Windows Store renderer source request",
+  "title": "Original local-test Windows Store development request",
   "oneOf": [
     { "$ref": "#/$defs/start" },
-    { "$ref": "#/$defs/stop" }
+    { "$ref": "#/$defs/stop" },
+    { "$ref": "#/$defs/reloadRuntime" }
   ],
   "$defs": {
     "uuid": { "type": "string", "pattern": "^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$" },
@@ -26,6 +27,46 @@
         "kind": { "const": "aglit-windows-original-source-request-v1" }, "action": { "const": "stop" },
         "requestId": { "$ref": "#/$defs/uuid" }, "host": { "$ref": "#/$defs/host" },
         "leaseId": { "$ref": "#/$defs/uuid" }
+      }
+    },
+    "reloadRuntime": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "action",
+        "requestId",
+        "host",
+        "archivePath",
+        "archiveSha256",
+        "sourceCommit"
+      ],
+      "properties": {
+        "kind": {
+          "const": "aglit-windows-original-source-request-v1"
+        },
+        "action": {
+          "const": "reload-runtime"
+        },
+        "requestId": {
+          "$ref": "#/$defs/uuid"
+        },
+        "host": {
+          "$ref": "#/$defs/host"
+        },
+        "archivePath": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 1024
+        },
+        "archiveSha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "sourceCommit": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{40}$"
+        }
       }
     }
   }

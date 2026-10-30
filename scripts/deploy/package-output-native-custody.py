@@ -5,7 +5,7 @@ Reader/current/delta policy is supplied by the parent while holding the original
 per-output admission lock. No legacy adoption, generic recursive removal, copy
 fallback or descendant-closure assertion is provided.
 """
-import argparse,ctypes,errno,fcntl,hashlib,json,os,re,selectors,signal,stat,struct,subprocess,sys,time,uuid
+import argparse,ctypes,errno,fcntl,hashlib,json,os,pwd,re,selectors,signal,stat,struct,subprocess,sys,time,uuid
 from pathlib import Path,PurePosixPath
 sys.dont_write_bytecode=True
 LIB=ctypes.CDLL(None,use_errno=True)
@@ -99,13 +99,19 @@ def wait_original_unreaped(pid):
     need(info.code in (1,2,3),'Unknown original child terminal state')
     return info.status if info.code==1 else -info.status
 
-def capture(args,timeout,maximum,env=None):
+def capture(args,timeout,maximum,env=None,pass_fds=(),on_started=None,on_closed=None):
     # Native inventories are exact owned subprocess groups, joined on every path.
+    need(isinstance(pass_fds,tuple)and len(pass_fds)<=4 and len(set(pass_fds))==len(pass_fds)
+         and all(type(fd)is int and fd>2 for fd in pass_fds),'Exact bounded inherited native descriptors required')
+    for fd in pass_fds:os.fstat(fd)
+    need((on_started is None or callable(on_started))and(on_closed is None or callable(on_closed)),
+         'Exact original native observer callbacks required')
     process=subprocess.Popen(args,stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.PIPE,
-                             env=env,start_new_session=True)
+                             env=env,start_new_session=True,pass_fds=pass_fds)
     buffers=[bytearray(),bytearray()];limit=min(DEADLINE,time.monotonic()+timeout)
     selector=selectors.DefaultSelector()
     try:
+        if on_started is not None:on_started(process.pid)
         selector.register(process.stdout,selectors.EVENT_READ,0)
         selector.register(process.stderr,selectors.EVENT_READ,1)
         while selector.get_map():
@@ -127,6 +133,7 @@ def capture(args,timeout,maximum,env=None):
         return subprocess.CompletedProcess(args,status,bytes(buffers[0]),bytes(buffers[1]))
     finally:
         selector.close()
+        group_closed=False
         try:
             for attempt in range(32):
                 probe=subprocess.run(['/bin/ps','-axo','pid=,pgid=,stat='],
@@ -138,7 +145,7 @@ def capture(args,timeout,maximum,env=None):
                     parts=line.strip().split();need(len(parts)==3,'Incomplete owned group inventory')
                     if int(parts[1])==process.pid and not parts[2].startswith('Z'):
                         live.append(int(parts[0]))
-                if not live:break
+                if not live:group_closed=True;break
                 try:os.killpg(process.pid,signal.SIGTERM if attempt<20 else signal.SIGKILL)
                 except ProcessLookupError:pass
                 time.sleep(.1)
@@ -148,6 +155,7 @@ def capture(args,timeout,maximum,env=None):
             # name or adopts a process with a reused PID.
             process.wait(timeout=3)
             process.stdout.close();process.stderr.close()
+            if group_closed and on_closed is not None:on_closed(process.pid,process.returncode)
 
 
 
@@ -194,6 +202,39 @@ def canon(path,private=False):
     need(path.is_absolute() and path.resolve()==path and stat.S_ISDIR(s.st_mode) and s.st_uid==os.getuid() and not s.st_flags and not s.st_mode&(0o077 if private else 0o022),'Original canonical owned directory required')
     return s
 
+_UNSAFE_CUSTODY_ROOTS=None
+
+def durable_claim_destination(path):
+    """New claims belong to durable original-volume custody, never OS scratch.
+
+    This is admission only. Existing claims are not moved or synthetically closed.
+    """
+    global _UNSAFE_CUSTODY_ROOTS
+    path=Path(path)
+    need(path.is_absolute()and '..'not in path.parts,'Absolute native custody destination required')
+    if _UNSAFE_CUSTODY_ROOTS is None:
+        home=Path(pwd.getpwuid(os.getuid()).pw_dir)
+        roots=[Path(p)for p in ['/tmp','/private/tmp','/var/tmp','/private/var/tmp','/Library/Caches','/System/Library/Caches']]
+        roots.extend([home/'Library/Caches',home/'.cache',home/'.npm',home/'.ccache',home/'.gradle/caches',home/'Library/pnpm/store',home/'.pnpm-store'])
+        # Query the original user's OS policy; environment TMPDIR can have been
+        # redirected to an uploader capsule and is not the system-temp authority.
+        for name in ['DARWIN_USER_TEMP_DIR','DARWIN_USER_CACHE_DIR']:
+            value=None
+            try:value=os.confstr('CS_'+name)
+            except (ValueError,KeyError,OSError):pass
+            if not value:
+                result=capture(['/usr/bin/getconf',name],5,4096)
+                need(result.returncode==0 and not result.stderr and 0<len(result.stdout)<4096,'Original user temporary/cache roots unavailable')
+                value=result.stdout.decode('utf8','strict').strip()
+            need(isinstance(value,str)and value.startswith('/')and not any(c in value for c in '\0\r\n'),'Exact original user temporary/cache root required')
+            roots.append(Path(value))
+        _UNSAFE_CUSTODY_ROOTS=tuple(root.resolve()for root in roots)
+    destination=path.resolve()
+    need(not any(destination==root or root in destination.parents for root in _UNSAFE_CUSTODY_ROOTS)
+         and not any(name in ('Cache','Caches','cache','caches','.cache','.ccache','.npm','.pnpm-store')for name in destination.parts),
+         'New native custody must be durable and outside OS temporary/cache roots')
+    return destination
+
 def open_dir(path,private=False):
     s=canon(path,private);fd=os.open(path,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)
     try:need(same_named(fd,s),'Directory changed while opening');return fd
@@ -212,6 +253,7 @@ def private_bytes(path,maximum=64*1024**2):
     finally:os.close(fd)
 
 def write_new(path,value,raw=False):
+    if Path(path).name=='intent.json':durable_claim_destination(Path(path).parent)
     bound();data=value if raw else encode(value);need(len(data)<=64*1024**2,'Evidence bound reached');fd=os.open(path,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600)
     try:
         at=0
@@ -386,11 +428,13 @@ def drain_row(capsule,index,row,j,hook=None):
     claim_value={'source':row['path'],'claimed':str(root),'original':original,'kind':kind,'volumeUUID':VOLUME}
     if claim:need(claim.get('claim')==claim_value,'Original exact claim custody changed')
     else:
+        durable_claim_destination(capsule)
         need(not exists(root),'Unknown private payload protected');authority();parent_guard(row);inspect_row(row);payload_binding(row,Path(row['path']));native_closed(row['path']);j.add('claim-intent',index,claim=claim_value);claim=j.get('claim-intent',index)
         if hook:hook('claim-intent',index,root,None)
     if not exists(root):
         if j.get('remove-intent',index,'.'):
             need(claimed is not None,'Final root unlink lacks original completed claim');remaining_tree(row,j,index,root);return {'path':row['path'],'state':'original-custody-already-retired'}
+        durable_claim_destination(capsule)
         need(claimed is None,'Claimed payload missing without original final intent');source=Path(row['path']);authority();parent_guard(row);source_fd=open_dir(source.parent);target_fd=open_dir(capsule,True);held=os.open(source.name,os.O_RDONLY|os.O_NOFOLLOW|(os.O_DIRECTORY if kind=='directory'else 0),dir_fd=source_fd)
         try:
             node_guard(held,original,category);need(same_named(held,os.stat(source.name,dir_fd=source_fd,follow_symlinks=False)) and volume(held)==VOLUME and os.fstat(source_fd).st_dev==os.fstat(target_fd).st_dev,'Original same-volume payload path changed');native_closed(source,[held]);native_rename(source_fd,source.name,target_fd,root.name)
@@ -558,14 +602,14 @@ def native_context(capsule, allocation_sha):
     created_raw, created = held_record(capsule / 'allocated.json', 65536)
     need(sha(allocation_raw) == allocation_sha
          and allocation.get('kind') == 'aglit-normal-package-output-allocation-v1'
-         and allocation.get('version') == 1 and allocation.get('id') == capsule.name
+         and allocation.get('version') in (1, 2) and allocation.get('id') == capsule.name
          and allocation.get('capsule') == str(capsule)
          and allocation.get('packageName') in ('desktop-app', 'host-app')
          and allocation.get('platform') == 'mac'
          and capsule.parent.name == '.package-operations-' + allocation['packageName'],
          'Only original new Mac package allocations admit custody')
     home = Path(allocation['home'])
-    need(home == Path.home() and capsule.parent.parent == home / '.aglit-ai/release-artifacts',
+    need(home == Path.home() and capsule.parent.parent == home / '.aglit-ai/pipelines/release-artifacts',
          'Original package evidence home changed')
     need(original.get('kind') == 'aglit-native-package-build-operation-v1'
          and original.get('version') == 1 and original.get('outputLifecycleVersion') == 1
@@ -592,9 +636,9 @@ def native_context(capsule, allocation_sha):
     payload = Path(allocation['payloadRoot'])
     need(UUID_RE.fullmatch(allocation.get('outputSuffix', ''))
          and Path(allocation['parent']) == artifact / 'native-packages'
-         and payload == artifact / 'native-packages' / ('github-build-' + allocation['outputSuffix'])
+         and payload == artifact / 'native-packages' / (('github-build-' + allocation['outputSuffix']) if allocation['version'] == 1 else allocation['packageName'] + '-mac-' + ('arm64' if os.uname().machine == 'arm64' else 'x64'))
          and allocation['outputs'] == {
-             'workspace': str(capsule / 'build-logs'),
+             'workspace': str(capsule / 'build-logs') if allocation['version'] == 1 else str(artifact / 'workspaces' / (allocation['packageName'] + '-mac-' + ('arm64' if os.uname().machine == 'arm64' else 'x64'))),
              'outputDirectory': str(payload / 'artifacts'),
              'customerOutput': str(payload / 'customer') if allocation['packageName'] == 'host-app' else None,
              'controllerOutput': str(payload / 'controller') if allocation['packageName'] == 'host-app' else None},
@@ -1265,11 +1309,13 @@ def main():
     authority()
     retirement_parent = args.capsule / 'native-output-retirement'
     if not os.path.lexists(retirement_parent):
+        durable_claim_destination(retirement_parent)
         retirement_parent.mkdir(mode=0o700)
         sync(args.capsule)
     canon(retirement_parent, True)
     retirement = retirement_parent / args.component
     if not os.path.lexists(retirement):
+        durable_claim_destination(retirement)
         retirement.mkdir(mode=0o700)
         sync(retirement_parent)
         write_new(retirement / 'intent.json', {'kind': 'aglit-normal-package-component-retirement-v1',

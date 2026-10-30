@@ -26,6 +26,11 @@
       "import": "./dist/employee-task-delegation.js",
       "require": "./dist/employee-task-delegation.js"
     },
+    "./workspace-configuration": {
+      "types": "./dist/workspace-configuration.d.ts",
+      "import": "./dist/workspace-configuration.js",
+      "require": "./dist/workspace-configuration.js"
+    },
     "./device-registration": {
       "types": "./dist/device-registration.d.ts",
       "import": "./dist/device-registration.js",
@@ -79,7 +84,8 @@
     "@types/react": "^19.1.17",
     "@types/uuid": "^11.0.0",
     "openapi-typescript": "^7.6.1",
-    "typescript": "^5.3.3"
+    "typescript": "^5.3.3",
+    "yaml": "2.9.1"
   },
   "files": [
     "dist",

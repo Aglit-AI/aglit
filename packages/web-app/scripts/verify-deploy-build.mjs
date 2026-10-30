@@ -4,12 +4,14 @@ import { lstatSync, readFileSync, realpathSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { setTimeout as pause } from 'node:timers/promises';
+import outputPaths from './web-output-paths.cjs';
+const { outputDirectory } = outputPaths;
 
 export const packageRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 export const pagesTargets = Object.freeze([
   { project: 'aglit-home', directory: 'dist', origin: 'https://aglit.ai', entry: 'website', assets: '/assets/' },
   { project: 'aglit-app', directory: 'dist-app', origin: 'https://app.aglit.ai', entry: 'app', assets: '/app-assets/' },
-].map(Object.freeze));
+].map(target => Object.freeze({ ...target, directory: outputDirectory(target.entry) })));
 const maximumFileBytes = 32 * 1024 * 1024;
 const maximumBuildBytes = 64 * 1024 * 1024;
 const digest = bytes => createHash('sha256').update(bytes).digest('hex');
@@ -46,8 +48,8 @@ const attribute = (tag, name) => tag.match(new RegExp('(?:^|\\s)' + name + '\\s*
  * references. No HTML rewriting or normalization participates in verification. */
 export function snapshotPagesBuild(target, revision) {
   if (!pagesTargets.includes(target) || !/^[a-f0-9]{40}$/.test(revision)) throw new Error('Unknown Web deployment target.');
-  const root = resolve(packageRoot, target.directory);
-  if (realpathSync(root) !== root) throw new Error('Web output must belong to this checkout.');
+  const root = target.directory;
+  if (root !== outputDirectory(target.entry) || realpathSync(root) !== root) throw new Error('Web output must use its canonical Pipeline directory.');
   const html = readBuiltFile(root, '/index.html');
   const release = readBuiltFile(root, '/release.json');
   if (html.length > 1024 * 1024 || release.length > 4096) throw new Error('Web entry metadata exceeds its verification bound.');

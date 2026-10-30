@@ -18,16 +18,16 @@ export type NativeProviderEvent =
   | { type: 'thread'; threadId: string };
 export type NativeSessionRunner = { run(message: string, signal: AbortSignal): Promise<string | void> };
 export type NativeSessionRunnerFactory = (
-  session: { sessionId: string; threadId?: string; timing?: MobileTurnTiming },
+  session: { sessionId: string; threadId?: string; timing?: MobileTurnTiming; taskId?: string },
   publish: (event: NativeProviderEvent) => Promise<void>,
 ) => NativeSessionRunner;
 
 export type NativeHarnessEvent =
   | { type: 'text_delta'; delta: string; id?: string }
   | { type: 'message'; id: string; text: string }
-  | { type: 'tool_start'; id: string; input: Record<string, unknown> }
-  | { type: 'tool_complete'; id: string; input: Record<string, unknown>; result: unknown }
-  | { type: 'tool_error'; id: string; input?: Record<string, unknown>; error: string }
+  | { type: 'tool_start'; id: string; input: Record<string, unknown>; toolName?: string }
+  | { type: 'tool_complete'; id: string; input: Record<string, unknown>; result: unknown; toolName?: string }
+  | { type: 'tool_error'; id: string; input?: Record<string, unknown>; error: string; toolName?: string }
   | { type: 'thread'; threadId: string };
 
 /** Converts actual harness receipts to the existing Aglit timeline DTOs. */
@@ -45,15 +45,16 @@ export function normalizeNativeHarnessEvents(publish: (event: NativeProviderEven
     const action = typeof input.action === 'string' ? input.action : 'local_tool';
     const previewsDesktop = ['browser_navigate', 'browser_inspect', 'browser_click', 'browser_type', 'browser_back', 'browser_tab_open', 'browser_tab_close', 'browser_tab_select'].includes(action);
     const activity = nativeActivityIdentity(action, typeof input.path === 'string' ? input.path : undefined);
-    const displayName = action.startsWith('files_') ? 'Files' : action.startsWith('browser_') ? 'Browser' : action === 'terminal_execute' ? 'Terminal' : 'Computer';
+    const toolName = event.toolName === 'p1_task' ? 'p1_task' : 'mini_computer.local_tool';
+    const displayName = toolName === 'p1_task' ? 'Tasks' : action.startsWith('files_') ? 'Files' : action.startsWith('browser_') ? 'Browser' : action === 'terminal_execute' ? 'Terminal' : 'Computer';
     const completed = event.type !== 'tool_start', failed = event.type === 'tool_error';
     const record: ToolExecutionRecord = {
-      id: event.id, toolName: 'mini_computer.local_tool', arguments: input,
+      id: event.id, toolName, arguments: input,
       result: event.type === 'tool_complete' ? event.result : failed ? { error: event.error } : null,
       isError: failed, timestamp: previous?.timestamp ?? new Date(), filePath: '',
       ...(completed && previous ? { duration: Date.now() - previous.timestamp.getTime() } : {}),
-      presentation: { resolvedToolId: 'mini_computer.local_tool', displayName, actionLabel: action.replace(/_/g, ' '), ...(previewsDesktop || activity ? { previewKind: 'live_stream' as const } : {}) },
-      toolExecutionContext: { resolvedToolId: 'mini_computer.local_tool', status: completed ? failed ? 'error' : 'completed' : 'executing', source: 'mcp' },
+      presentation: { resolvedToolId: toolName, displayName, actionLabel: action.replace(/_/g, ' '), ...(previewsDesktop || activity ? { previewKind: 'live_stream' as const } : {}) },
+      toolExecutionContext: { resolvedToolId: toolName, status: completed ? failed ? 'error' : 'completed' : 'executing', source: 'mcp' },
       // Browser frames are captured from the actual owned browser window after completion.
       metadata: { isExecuting: !completed, action, ...(activity ?? {}), ...(previewsDesktop ? {
         streamId: 'mobile-browser', appId: 'app.aglit.mobile-browser', appName: 'Browser', windowId: 'mobile-browser', windowName: 'Browser',
@@ -155,6 +156,15 @@ export class NativeSessionStore {
       return restore(conversation);
     });
   }
+  isBusy() { return this.active.size > 0; }
+  async bindTask(sessionId: string, task: { id: string; name: string; ticketId: string }) {
+    await this.mutate(() => {
+      const conversation = this.entry(sessionId).conversation;
+      if (conversation.taskId && conversation.taskId !== task.id) throw new Error('Chat already belongs to another task');
+      conversation.taskId = task.id; conversation.title = task.name;
+      Object.assign(conversation.sessionContext, { taskId: task.id, taskName: task.name, ticketId: task.ticketId, titleSource: 'task' });
+    });
+  }
   conversation(sessionId: string) { return restore(this.entry(sessionId).conversation); }
   summaries() {
     return [...this.sessions.values()].map(({ conversation, interrupted }) => ({
@@ -219,7 +229,7 @@ export class NativeSessionStore {
         const entry = this.entry(sessionId), conversation = entry.conversation;
         entry.interrupted = true;
         conversation.messages.push(message); conversation.lastActivity = message.timestamp;
-        if (conversation.messages.length === 1) { conversation.title = text.slice(0, 100); conversation.sessionContext.titleSource = 'first_message'; }
+        if (conversation.messages.length === 1 && !conversation.taskId) { conversation.title = text.slice(0, 100); conversation.sessionContext.titleSource = 'first_message'; }
       });
       timing.mark('message_saved');
       this.emit(sessionId, 'message_added', { message: clone(message), data: clone(message) });
@@ -228,7 +238,7 @@ export class NativeSessionStore {
       this.emit(sessionId, 'message_start');
       accepted?.();
       let assistantPublished = false;
-      const runner = this.runner({ sessionId, threadId: this.entry(sessionId).threadId, timing }, event => {
+      const runner = this.runner({ sessionId, threadId: this.entry(sessionId).threadId, timing, taskId: this.entry(sessionId).conversation.taskId }, event => {
         if (event.type === 'message_added') assistantPublished = true;
         eventWrites = eventWrites.then(() => this.publish(sessionId, event));
         void eventWrites.catch(() => {});

@@ -98,6 +98,37 @@ def run(command, timeout=15):
     return subprocess.run(command, capture_output=True, text=True, check=True, timeout=timeout)
 
 
+def customer_native_hardware_model():
+    """Read the kernel's bounded hw.model directly, under the current sandbox.
+
+    Native consent services need no shell utility to prove VM hardware. A
+    denied kernel read remains a denial; enrollment or environment cannot
+    substitute for this observation.
+    """
+    import ctypes
+    import errno
+    try:
+        native = ctypes.CDLL('/usr/lib/libSystem.B.dylib', use_errno=True)
+        query = native.sysctlbyname
+        query.argtypes = [ctypes.c_char_p, ctypes.c_void_p, ctypes.POINTER(ctypes.c_size_t), ctypes.c_void_p, ctypes.c_size_t]
+        query.restype = ctypes.c_int
+        capacity = 256
+        data = ctypes.create_string_buffer(capacity)
+        length = ctypes.c_size_t(capacity)
+        if query(b'hw.model', data, ctypes.byref(length), None, 0) != 0:
+            code = ctypes.get_errno()
+            reason = 'denied' if code in (errno.EPERM, errno.EACCES) else 'unavailable'
+            raise RuntimeError('Native customer hardware proof ' + reason)
+        if not 2 <= length.value <= capacity or data.raw[length.value - 1] != 0:
+            raise RuntimeError('Native customer hardware proof malformed')
+        model = data.raw[:length.value - 1].decode('ascii')
+        if not re.fullmatch(r'[A-Za-z0-9,._-]{1,127}', model):
+            raise RuntimeError('Native customer hardware proof malformed')
+        return model
+    except (AttributeError, OSError, UnicodeError):
+        raise RuntimeError('Native customer hardware proof unavailable') from None
+
+
 def bundle_identifier(bundle_path):
     info_path = bundle_path / "Contents" / "Info.plist"
     with info_path.open("rb") as handle:
@@ -320,6 +351,13 @@ def install_native_browser_host():
         '26.1007.71326': {
             'scripts/installManifest.mjs': 'ad99f90b9a50203fe656413546f2050982ab88215b0227ebe53120f1d99d03b6',
             'scripts/browser-client.mjs': 'ce253a7fdaaac7f1845283be71a57510feda7422e7e7b2194a72eb2b2ba1522e',
+        },
+        # Official signed macOS app 26.1027.30824. Installer registers the signed
+        # native host and explicit runtime paths; browser client uses the trusted
+        # REPL browser RPC. No account/config credentials are imported.
+        '26.1027.30824': {
+            'scripts/installManifest.mjs': '2a1daeb3a0de6f66efe13ae757a0ef20f383ef044420b460424d9402c4eb589e',
+            'scripts/browser-client.mjs': '2af7c75a9d7c880fae2a80b6e1da65ab6e002158ff10e4a6bd8fa7b584a8d9b2',
         },
     }
     manifest = json.loads((source / '.codex-plugin/plugin.json').read_text())
@@ -687,14 +725,14 @@ def dismiss_stale_permission_dialogs(ignore_pids=None, settle_seconds=2.0, term_
     }
 
 
-def customer_automation_prompt(texts, button_labels):
+def customer_automation_prompt(texts, button_labels, app_name="Aglit AI"):
     """Recognize only this app's observed, fixed Automation targets."""
     usage = 'Aglit needs to control other apps for desktop automation workflows.'
     if (button_labels not in ({'Allow', "Don't Allow"}, {'Allow', 'Don’t Allow'}) or usage not in texts):
         return None
     for target, prompt in (('System Events', 'automation-system-events'),
                            ('Google Chrome', 'automation-google-chrome')):
-        title = f'“Aglit AI” wants access to control “{target}”.'
+        title = f'“{app_name}” wants access to control “{target}”.'
         body = f'Allowing control will provide access to documents and data in “{target}”, and to perform actions within that app.'
         if ((title in texts and body in texts) or title + ' ' + body in texts or title + '\n' + body in texts):
             return prompt
@@ -704,7 +742,7 @@ def customer_automation_prompt(texts, button_labels):
 def resolve_customer_native_prompts(names, probe_only=False, settle_first_login=False):
     """Use existing AX consent to resolve only enrolled native startup prompts."""
     import ctypes
-    if os.getuid() != 501 or not run(['/usr/sbin/sysctl', '-n', 'hw.model']).stdout.strip().startswith('VirtualMac'):
+    if os.getuid() != 501 or not re.fullmatch(r'VirtualMac[0-9,]+', customer_native_hardware_model()):
         raise RuntimeError('Original customer desktop VM required')
     owner_file = Path.home() / 'Library/Application Support/Aglit Customer Guest/profile/native-local-owner.json'
     info = owner_file.lstat()
@@ -712,6 +750,7 @@ def resolve_customer_native_prompts(names, probe_only=False, settle_first_login=
             info.st_nlink != 1 or not 0 < info.st_size <= 4096 or owner_file.resolve() != owner_file):
         raise RuntimeError('Private customer prompt enrollment required')
     owner_bytes = owner_file.read_bytes()
+    development_scope = None
     def validate_admission():
         checked_owner, checked_bytes, app, capture_requirement = customer_guest_capture_scope()
         if checked_owner != owner_file or checked_bytes != owner_bytes:
@@ -729,6 +768,9 @@ def resolve_customer_native_prompts(names, probe_only=False, settle_first_login=
         else:
             node, _ = customer_development_launcher()
         customer_bootstrap_launcher_ancestor(node)
+        if development_scope is not None:
+            if customer_development_app_scope(owner_file, owner_bytes, required=True) != development_scope:
+                raise RuntimeError('Original development permission scope changed')
         if 'Codex Computer Use' in names:
             verify_native_capture_consent_identity(customer_capture_tcc_database())
     legacy_receipt = owner_file.parent / 'first-login-assistant.json'
@@ -817,6 +859,10 @@ def resolve_customer_native_prompts(names, probe_only=False, settle_first_login=
             return string(value)
         finally:
             core.CFRelease(value)
+    if not settle_first_login:
+        development_scope = customer_development_app_scope(owner_file, owner_bytes)
+        if development_scope is not None:
+            names = list(dict.fromkeys([*names, 'Aglit AI (Dev)']))
     capture_prompts = {f'“{name}” is requesting to bypass the system private window picker and directly access your screen and audio.' for name in names}
     network_prompts = {f'Allow “{name}” to find devices on local networks?' for name in ('node', 'Aglit AI')}
     center = Path('/System/Library/CoreServices/Setup Assistant.app' if settle_first_login else '/System/Library/CoreServices/UserNotificationCenter.app')
@@ -972,6 +1018,8 @@ def resolve_customer_native_prompts(names, probe_only=False, settle_first_login=
                                     matches.append(('apple-account-options', by_label['Other Sign-In Options'][0]))
                             elif not settle_first_login and not secure and not input_present and len(buttons) == 1:
                                 automation = customer_automation_prompt(texts, set(by_label))
+                                if not automation and development_scope is not None:
+                                    automation = customer_automation_prompt(texts, set(by_label), 'Aglit AI (Dev)')
                                 known = sorted(texts & (capture_prompts | network_prompts))
                                 if automation:
                                     prompt = automation
@@ -1079,6 +1127,8 @@ def resolve_customer_native_prompts(names, probe_only=False, settle_first_login=
                     continue
                 if owner_file.read_bytes() != owner_bytes:
                     raise RuntimeError('Customer prompt enrollment changed')
+                if development_scope is not None:
+                    validate_admission()
                 action_name, button = matches[0] if settle_first_login else matches[0][:2]
                 if action_name == 'automation-google-chrome':
                     run(['/usr/bin/codesign', '--verify', '--deep', '--strict', '-R',
@@ -1334,7 +1384,7 @@ def watch_native_capture_prompts(tcc_db, max_wait_seconds):
 
 def ensure_guest_keepawake():
     """Same login agent as managed VM bootstrap; never changes lock policy."""
-    if os.getuid() != 501 or not run(["/usr/sbin/sysctl", "-n", "hw.model"]).stdout.strip().startswith("VirtualMac"):
+    if os.getuid() != 501 or not re.fullmatch(r'VirtualMac[0-9,]+', customer_native_hardware_model()):
         raise RuntimeError("Original VM desktop user required for keep-awake setup")
     directory = Path.home() / "Library/LaunchAgents"
     for candidate in (Path.home(), directory.parent):
@@ -1396,7 +1446,7 @@ def customer_capture_tcc_database():
 
 def customer_guest_capture_scope(home=None, uid=None):
     """The native enrollment, fixed paths and publisher signatures own this scope."""
-    if not run(["/usr/sbin/sysctl", "-n", "hw.model"]).stdout.strip().startswith("VirtualMac"):
+    if not re.fullmatch(r'VirtualMac[0-9,]+', customer_native_hardware_model()):
         raise RuntimeError("Customer permission bootstrap requires the original VM")
     home, uid = home or Path.home(), os.getuid() if uid is None else uid
     profile = home / "Library/Application Support/Aglit Customer Guest/profile"
@@ -1425,6 +1475,129 @@ def customer_guest_capture_scope(home=None, uid=None):
     run(["/usr/bin/codesign", "--verify", "--strict", str(helper)])
     _, requirement = signing_details(helper, HELPER_BUNDLE_ID, "8DVJD3J343")
     return owner_file, owner_bytes, app, requirement
+
+
+def customer_development_app_scope(owner_file, owner_bytes, required=False):
+    try:
+        return _customer_development_app_scope(owner_file, owner_bytes, required)
+    except Exception:
+        if required:
+            raise
+        # An absent/unadmitted source app grants nothing and cannot alter the
+        # installed app's existing permission migration or prompt boundary.
+        return None
+
+
+def _customer_development_app_scope(owner_file, owner_bytes, required=False):
+    """Only the original VM's live, Developer ID signed source shell."""
+    owner = json.loads(owner_bytes)
+    if (set(owner) != {'kind', 'installationId', 'hostBinding', 'vmId', 'guestUid', 'enrollmentRevision'}
+            or owner.get('kind') != 'customer-local-guest-owner-v1' or owner.get('guestUid') != os.getuid()
+            or not re.fullmatch(r'customer-mac:[a-f0-9]{64}', owner.get('hostBinding', ''))
+            or any(not re.fullmatch(r'[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}', owner.get(key, '')) for key in ('installationId', 'enrollmentRevision'))
+            or not re.fullmatch(r'aglit-[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}', owner.get('vmId', ''))):
+        raise RuntimeError('Original development permission owner required')
+    workspace = Path.home() / 'Library/Application Support/Aglit Host Development/sources' / owner['vmId'] / 'workspace'
+    app = workspace / 'packages/desktop-app/.cache/dev-electron-dist/Aglit AI (Dev).app'
+    if not app.exists() and not app.is_symlink():
+        if required:
+            raise RuntimeError('Original signed development app required')
+        return None
+    for directory in (workspace, workspace / 'packages', workspace / 'packages/desktop-app',
+                      workspace / 'packages/desktop-app/.cache', app.parent, app):
+        info = directory.lstat()
+        if (not stat.S_ISDIR(info.st_mode) or info.st_uid != owner['guestUid'] or info.st_mode & 0o022
+                or directory.resolve() != directory):
+            raise RuntimeError('Canonical original development bundle required')
+    bundle = plistlib.loads((app / 'Contents/Info.plist').read_bytes())
+    if (bundle.get('CFBundleIdentifier') != 'ai.aglit-dev.desktop' or bundle.get('CFBundleExecutable') != 'Electron'
+            or bundle.get('CFBundleName') != 'Aglit AI (Dev)'
+            or bundle.get('NSAppleEventsUsageDescription') != 'Aglit needs to control other apps for desktop automation workflows.'):
+        raise RuntimeError('Reviewed development automation usage required')
+    requirement = ('identifier "ai.aglit-dev.desktop" and anchor apple generic and '
+                   'certificate leaf[subject.OU] = "8DVJD3J343" and '
+                   'certificate leaf[field.1.2.840.113635.100.6.1.13] exists')
+    run(['/usr/bin/codesign', '--verify', '--deep', '-R', '=' + requirement, str(app)], timeout=None)
+    executable = app / 'Contents/MacOS/Electron'
+    info = executable.lstat()
+    if (not stat.S_ISREG(info.st_mode) or info.st_uid != owner['guestUid'] or info.st_nlink != 1
+            or info.st_mode & 0o022 or executable.resolve() != executable):
+        raise RuntimeError('Canonical development executable required')
+    import ctypes
+    native = ctypes.CDLL('/usr/lib/libproc.dylib')
+    native.proc_pidpath.argtypes = [ctypes.c_int32, ctypes.c_void_p, ctypes.c_uint32]
+    native.proc_pidpath.restype = ctypes.c_int32
+    observed = subprocess.run(['/usr/bin/pgrep', '-u', str(owner['guestUid']), '-x', 'Electron'],
+                              capture_output=True, text=True, timeout=10)
+    if observed.returncode not in (0, 1) or len(observed.stdout) > 8192 or observed.stderr.strip():
+        raise RuntimeError('Bounded original development process required')
+    live = []
+    for value in observed.stdout.split():
+        if not value.isdigit():
+            raise RuntimeError('Exact development process required')
+        pid = int(value)
+        image = ctypes.create_string_buffer(4096)
+        if native.proc_pidpath(pid, image, len(image)) > 0 and os.fsdecode(image.value) == str(executable):
+            live.append(pid)
+    if not live:
+        if required:
+            raise RuntimeError('Live original development app required')
+        return None
+    core = ctypes.CDLL('/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation')
+    security = ctypes.CDLL('/System/Library/Frameworks/Security.framework/Security')
+    core.CFNumberCreate.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_void_p]; core.CFNumberCreate.restype = ctypes.c_void_p
+    core.CFDictionaryCreate.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_long, ctypes.c_void_p, ctypes.c_void_p]; core.CFDictionaryCreate.restype = ctypes.c_void_p
+    core.CFStringCreateWithCString.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_uint32]; core.CFStringCreateWithCString.restype = ctypes.c_void_p
+    core.CFRelease.argtypes = [ctypes.c_void_p]
+    security.SecCodeCopyGuestWithAttributes.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_uint32, ctypes.POINTER(ctypes.c_void_p)]
+    security.SecRequirementCreateWithString.argtypes = [ctypes.c_void_p, ctypes.c_uint32, ctypes.POINTER(ctypes.c_void_p)]
+    security.SecCodeCheckValidity.argtypes = [ctypes.c_void_p, ctypes.c_uint32, ctypes.c_void_p]
+    for pid in live:
+        number = ctypes.c_int(pid); cf_pid = core.CFNumberCreate(None, 9, ctypes.byref(number))
+        key = ctypes.c_void_p.in_dll(security, 'kSecGuestAttributePid').value
+        keys, values = (ctypes.c_void_p * 1)(key), (ctypes.c_void_p * 1)(cf_pid)
+        attributes = core.CFDictionaryCreate(None, keys, values, 1, None, None)
+        text = core.CFStringCreateWithCString(None, requirement.encode(), 0x08000100)
+        code, rule = ctypes.c_void_p(), ctypes.c_void_p()
+        try:
+            if (not cf_pid or not attributes or not text
+                    or security.SecCodeCopyGuestWithAttributes(None, attributes, 0, ctypes.byref(code))
+                    or security.SecRequirementCreateWithString(text, 0, ctypes.byref(rule))
+                    or security.SecCodeCheckValidity(code, 0, rule)):
+                raise RuntimeError('Live signed development identity required')
+            uid = run(['/bin/ps', '-p', str(pid), '-o', 'uid=']).stdout.strip()
+            image = ctypes.create_string_buffer(4096)
+            if (uid != str(owner['guestUid']) or native.proc_pidpath(pid, image, len(image)) <= 0
+                    or os.fsdecode(image.value) != str(executable)):
+                raise RuntimeError('Original development process changed')
+        finally:
+            for value in (code.value, rule.value, text, attributes, cf_pid):
+                if value:
+                    core.CFRelease(value)
+    fields = ('dev', 'ino', 'uid', 'gid', 'mode', 'nlink', 'size', 'mtime_ns', 'ctime_ns')
+    current = executable.lstat()
+    if owner_file.read_bytes() != owner_bytes or any(getattr(info, 'st_' + key) != getattr(current, 'st_' + key) for key in fields):
+        raise RuntimeError('Development permission owner or executable changed')
+    identity = {key: str(getattr(info, 'st_' + key)) for key in fields}
+    return app, {'bundleId': 'ai.aglit-dev.desktop', 'executable': identity}
+
+
+def customer_development_capture_grants(owner_file, owner_bytes):
+    app, _ = customer_development_app_scope(owner_file, owner_bytes, required=True)
+    _, main = signing_details(app, 'ai.aglit-dev.desktop', '8DVJD3J343')
+    renderer = app / 'Contents/Frameworks/Electron Helper (Renderer).app'
+    if renderer.resolve() != renderer:
+        raise RuntimeError('Canonical development renderer required')
+    run(['/usr/bin/codesign', '--verify', '--deep', '-R',
+         '=anchor apple generic and certificate leaf[subject.OU] = "8DVJD3J343" and certificate leaf[field.1.2.840.113635.100.6.1.13] exists', str(renderer)])
+    _, renderer_requirement = signing_details(renderer, 'com.github.Electron.helper', '8DVJD3J343')
+    executable = renderer / 'Contents/MacOS/Electron Helper (Renderer)'
+    info = executable.lstat()
+    if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_nlink != 1
+            or info.st_mode & 0o022 or executable.resolve() != executable):
+        raise RuntimeError('Canonical development renderer image required')
+    return [(service, client, requirement) for service in (*CAPTURE_SERVICES, *INPUT_CONTROL_SERVICES)
+            for client, requirement in (('ai.aglit-dev.desktop', main), (str(executable), renderer_requirement))]
 
 
 def customer_capture_consent_launcher_grant(app):
@@ -1459,7 +1632,7 @@ def customer_capture_permission_source():
     return globals().get("_customer_admitted_source", None) or Path(__file__).read_bytes()
 
 
-def customer_capture_permission_receipt(owner_file, owner_bytes, app):
+def customer_capture_permission_receipt(owner_file, owner_bytes, app, development=False):
     """Private completion binds exact source and canonical Node; never a new grant."""
     owner = json.loads(owner_bytes)
     if (not isinstance(owner, dict) or set(owner) != {'kind', 'installationId', 'hostBinding', 'vmId', 'guestUid', 'enrollmentRevision'}
@@ -1476,8 +1649,9 @@ def customer_capture_permission_receipt(owner_file, owner_bytes, app):
         raise RuntimeError('Canonical customer capture receipt Node required')
     identity = {key: str(getattr(info, 'st_' + key)) for key in
                 ('dev', 'ino', 'uid', 'gid', 'mode', 'nlink', 'size', 'mtime_ns', 'ctime_ns')}
-    return {'kind': 'customer-native-capture-permissions-v1', 'owner': owner,
-            'resolverSha256': hashlib.sha256(customer_capture_permission_source()).hexdigest(), 'node': identity}
+    extra = customer_development_app_scope(owner_file, owner_bytes, required=True)[1] if development else None
+    return {'kind': 'customer-native-capture-permissions-v2', 'owner': owner,
+            'resolverSha256': hashlib.sha256(customer_capture_permission_source()).hexdigest(), 'node': identity, 'development': extra}
 
 
 def read_customer_capture_permission_receipt(owner_file, owner_bytes):
@@ -1497,20 +1671,27 @@ def read_customer_capture_permission_receipt(owner_file, owner_bytes):
         if any(getattr(info, key) != getattr(after, key) or getattr(info, key) != getattr(target.lstat(), key) for key in fields):
             raise RuntimeError('Customer capture permission receipt changed')
         value = json.loads(data)
-        if (not isinstance(value, dict) or set(value) != {'kind', 'owner', 'resolverSha256', 'node'}
-                or value['kind'] != 'customer-native-capture-permissions-v1' or value['owner'] != json.loads(owner_bytes)
+        if (not isinstance(value, dict) or
+                not ((set(value) == {'kind', 'owner', 'resolverSha256', 'node'} and value.get('kind') == 'customer-native-capture-permissions-v1') or
+                     (set(value) == {'kind', 'owner', 'resolverSha256', 'node', 'development'} and value.get('kind') == 'customer-native-capture-permissions-v2')) or value['owner'] != json.loads(owner_bytes)
                 or not isinstance(value['resolverSha256'], str) or not re.fullmatch(r'[a-f0-9]{64}', value['resolverSha256'])
                 or not isinstance(value['node'], dict) or set(value['node']) != {'dev', 'ino', 'uid', 'gid', 'mode', 'nlink', 'size', 'mtime_ns', 'ctime_ns'}
                 or any(not isinstance(item, str) or not re.fullmatch(r'[0-9]{1,24}', item) for item in value['node'].values())):
             raise RuntimeError('Original customer capture permission receipt required')
+        extra = value.get('development')
+        if extra is not None and (not isinstance(extra, dict) or set(extra) != {'bundleId', 'executable'} or
+                extra['bundleId'] != 'ai.aglit-dev.desktop' or not isinstance(extra['executable'], dict) or
+                set(extra['executable']) != {'dev', 'ino', 'uid', 'gid', 'mode', 'nlink', 'size', 'mtime_ns', 'ctime_ns'} or
+                any(not isinstance(item, str) or not re.fullmatch(r'[0-9]{1,24}', item) for item in extra['executable'].values())):
+            raise RuntimeError('Closed original development permission receipt required')
         return value
     finally:
         os.close(fd)
 
 
-def write_customer_capture_permission_receipt(owner_file, owner_bytes, app):
+def write_customer_capture_permission_receipt(owner_file, owner_bytes, app, development=False):
     previous = read_customer_capture_permission_receipt(owner_file, owner_bytes)
-    expected = customer_capture_permission_receipt(owner_file, owner_bytes, app)
+    expected = customer_capture_permission_receipt(owner_file, owner_bytes, app, development)
     if previous == expected:
         return
     target = owner_file.parent / 'native-capture-permissions-v1.json'
@@ -1521,7 +1702,7 @@ def write_customer_capture_permission_receipt(owner_file, owner_bytes, app):
             handle.write(json.dumps(expected, sort_keys=True).encode())
             handle.flush(); os.fsync(handle.fileno())
         if (owner_file.read_bytes() != owner_bytes or read_customer_capture_permission_receipt(owner_file, owner_bytes) != previous
-                or customer_capture_permission_receipt(owner_file, owner_bytes, app) != expected):
+                or customer_capture_permission_receipt(owner_file, owner_bytes, app, development) != expected):
             raise RuntimeError('Customer capture permission custody changed before commit')
         os.replace(temporary, target)
         directory = os.open(owner_file.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
@@ -1534,29 +1715,89 @@ def write_customer_capture_permission_receipt(owner_file, owner_bytes, app):
             os.unlink(temporary)
 
 
-def upgrade_customer_capture_permissions():
+_customer_capture_phase = 'admission'
+
+
+def run_customer_capture_operation(operation):
+    # Only closed phase/reason values leave this helper. Native stderr,
+    # exception text, paths and tracebacks are never diagnostic payloads.
+    try:
+        operation()
+    except Exception as error:
+        reasons = {
+            'Original customer bootstrap launcher ancestry required': 'node-ancestry',
+            'Original installed customer consent launcher required': 'node-admission',
+            'Customer consent launcher changed during admission': 'node-changed',
+            'Original development permission owner required': 'development-owner',
+            'Live signed development image required': 'development-live-code',
+            'Original customer capture permission receipt required': 'receipt-admission',
+            'Customer capture permission custody changed before commit': 'receipt-changed',
+        }
+        reason = reasons.get(str(error), 'rejected') if isinstance(error, RuntimeError) else (
+            'native-timeout' if isinstance(error, subprocess.TimeoutExpired) else
+            'native-command-rejected' if isinstance(error, subprocess.CalledProcessError) else
+            'native-unavailable' if isinstance(error, OSError) else 'internal')
+        print(json.dumps({'kind': 'aglit-customer-capture-helper-failure-v1',
+                          'phase': _customer_capture_phase, 'reason': reason}), file=sys.stderr)
+        raise SystemExit(1)
+
+
+def inspect_customer_capture_scope():
+    global _customer_capture_phase
+    _customer_capture_phase = 'admission'
+    # This read-only query uses the same original Node ancestry and enrolled
+    # guest proof as migration. A process-local Electron symbol cannot cross
+    # into that Node worker; live signed-code admission supplies the scope.
+    owner_file, owner_bytes, app, _ = customer_guest_capture_scope()
+    customer_capture_consent_launcher_grant(app)  # admission only; no TCC write
+    _customer_capture_phase = 'development-scope'
+    scope = customer_development_app_scope(owner_file, owner_bytes)
+    if owner_file.read_bytes() != owner_bytes:
+        raise RuntimeError('Customer capture enrollment changed during inspection')
+    print(json.dumps({'success': True, 'mode': 'customer-capture-scope',
+                      'development': scope[1] if scope is not None else None}))
+
+
+def upgrade_customer_capture_permissions(development=False):
+    global _customer_capture_phase
+    _customer_capture_phase = 'admission'
     # Called once by the admitted selected worker, never a runtime tool or reopen
     # bootstrap. Only the exact canonical Node AX row and protected resolver change.
     owner_file, owner_bytes, app, _ = customer_guest_capture_scope()
+    _customer_capture_phase = 'receipt-read'
     previous = read_customer_capture_permission_receipt(owner_file, owner_bytes)
-    expected = customer_capture_permission_receipt(owner_file, owner_bytes, app)
+    expected = customer_capture_permission_receipt(owner_file, owner_bytes, app, development)
     source = customer_capture_permission_source()
+    _customer_capture_phase = 'node-admission'
     grant = customer_capture_consent_launcher_grant(app)
+    _customer_capture_phase = 'development-grants'
+    grants = [grant] + (customer_development_capture_grants(owner_file, owner_bytes) if development else [])
     if owner_file.read_bytes() != owner_bytes:
         raise RuntimeError('Customer capture enrollment changed before upgrade')
-    result = grant_system_permissions(Path('/Library/Application Support/com.apple.TCC/TCC.db'), [grant])
-    if result['changed']:
+    system_db = Path('/Library/Application Support/com.apple.TCC/TCC.db')
+    capture_db = customer_capture_tcc_database()
+    capture = [grant for grant in grants if grant[0] in CAPTURE_SERVICES]
+    _customer_capture_phase = 'user-grants'
+    user_changed = grant_permissions(capture_db, capture) if capture and capture_db != system_db else False
+    _customer_capture_phase = 'system-grants'
+    result = grant_system_permissions(system_db, grants)
+    if user_changed or result['changed']:
         subprocess.run(['sudo', '-n', '/usr/bin/pkill', '-TERM', '-x', 'tccd'], capture_output=True, check=False, timeout=10)
         reload_user_tccd()
+    _customer_capture_phase = 'verify-grants'
+    if capture:
+        verify_permissions(capture_db, capture)
+    _customer_capture_phase = 'install-helper'
     install_native_capture_consent_helper(base64.b64encode(source).decode('ascii'))
     if (owner_file.read_bytes() != owner_bytes
-            or customer_capture_permission_receipt(owner_file, owner_bytes, app) != expected):
+            or customer_capture_permission_receipt(owner_file, owner_bytes, app, development) != expected):
         raise RuntimeError('Customer capture enrollment changed during upgrade')
-    write_customer_capture_permission_receipt(owner_file, owner_bytes, app)
+    _customer_capture_phase = 'receipt-write'
+    write_customer_capture_permission_receipt(owner_file, owner_bytes, app, development)
     print(json.dumps({'success': True, 'mode': 'customer-capture-upgrade', 'changed': True}))
 
 
-def bootstrap_customer_guest_permissions():
+def bootstrap_customer_guest_permissions(development=False):
     owner_file, owner_bytes, app, requirement = customer_guest_capture_scope()
     ensure_guest_keepawake()
     # Same guest power policy as bootstrap-remote-mac-vm.sh. Never apply it to
@@ -1579,6 +1820,14 @@ def bootstrap_customer_guest_permissions():
         # TCC attributes children to that launcher, not the requested helper.
         node, node_requirement = customer_development_launcher()
         grants += [(service, str(node), node_requirement) for service in (*CAPTURE_SERVICES, *INPUT_CONTROL_SERVICES)]
+    if development:
+        # The original signed app still owns permission migration while source
+        # runs beside it. Admit the pinned source launcher as an additional client.
+        if not app.is_dir():
+            raise RuntimeError('Original installed customer app required for source migration')
+        node, node_requirement = customer_development_launcher()
+        grants += [(service, str(node), node_requirement) for service in (*CAPTURE_SERVICES, *INPUT_CONTROL_SERVICES)]
+        grants += customer_development_capture_grants(owner_file, owner_bytes)
     grants += native_codex_grants(required=True)
     if owner_file.read_bytes() != owner_bytes:
         raise RuntimeError("Customer enrollment changed before permission bootstrap")
@@ -1604,7 +1853,7 @@ def bootstrap_customer_guest_permissions():
     if owner_file.read_bytes() != owner_bytes:
         raise RuntimeError("Customer enrollment changed during permission bootstrap")
     if app.is_dir():
-        write_customer_capture_permission_receipt(owner_file, owner_bytes, app)
+        write_customer_capture_permission_receipt(owner_file, owner_bytes, app, development)
     print(json.dumps({"success": True, "mode": "customer-guest-bootstrap",
                       "captureHelper": True, "nativeCodex": True, "nativeConsentHelper": installed,
                       "nativeHelperRefresh": helper_refresh}))
@@ -1829,7 +2078,10 @@ def customer_vendor_policy_accessibility(assert_owner, progress=lambda phase: No
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--customer-guest-bootstrap", action="store_true")
+    parser.add_argument("--customer-development-bootstrap", action="store_true")
+    parser.add_argument("--customer-capture-scope", action="store_true")
     parser.add_argument("--customer-capture-upgrade", action="store_true")
+    parser.add_argument("--customer-capture-upgrade-development", action="store_true")
     parser.add_argument("--guest-keepawake-only", action="store_true")
     parser.add_argument("--resolve-customer-capture-prompts-only", action="store_true")
     parser.add_argument("--settle-customer-first-login-only", action="store_true")
@@ -1867,10 +2119,15 @@ def main():
     parser.add_argument("--install-native-consent-helper-source",
                         help="Admin bootstrap only: install this base64-encoded shared helper at the fixed root-owned runtime path after granting native permissions.")
     args = parser.parse_args()
-    if args.customer_capture_upgrade:
+    if args.customer_capture_scope:
+        if len(sys.argv) != 2:
+            parser.error("customer capture inspection requires its own fixed mode")
+        run_customer_capture_operation(inspect_customer_capture_scope)
+        return
+    if args.customer_capture_upgrade or args.customer_capture_upgrade_development:
         if len(sys.argv) != 2:
             parser.error("customer capture upgrade requires its own fixed mode")
-        upgrade_customer_capture_permissions()
+        run_customer_capture_operation(lambda: upgrade_customer_capture_permissions(args.customer_capture_upgrade_development))
         return
     if args.guest_keepawake_only:
         if len(sys.argv) != 2:
@@ -1894,10 +2151,10 @@ def main():
             raise RuntimeError("Customer capture enrollment changed")
         print(json.dumps({"success": True, **result}))
         return
-    if args.customer_guest_bootstrap:
+    if args.customer_guest_bootstrap or args.customer_development_bootstrap:
         if len(sys.argv) != 2:
             parser.error("customer guest bootstrap requires its own fixed mode")
-        bootstrap_customer_guest_permissions()
+        bootstrap_customer_guest_permissions(development=args.customer_development_bootstrap)
         return
     if args.install_native_browser_host_only:
         if any((args.native_codex_only, args.require_native_codex, args.verify_only, args.grant_system_services,

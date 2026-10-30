@@ -2,6 +2,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 
 export type DesktopBuildInfo = {
+  computerUseControlVersion?: number;
   buildId?: string;
   fingerprint?: string;
   supervisorFingerprint?: string;

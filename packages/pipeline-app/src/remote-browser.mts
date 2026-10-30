@@ -7,7 +7,6 @@ type Device = components['schemas']['RemotePipelineDevice'];
 type Catalog = components['schemas']['RemotePipelineCatalog'];
 type Json = Record<string, any>;
 const host = window as unknown as {
-  pipelineRoutes: Record<string, string>;
   aglitPipelineBrowserStart?: () => void;
   aglitPipelineRemote?: { api: typeof api; pageRoutes: typeof pageRoutes };
 };
@@ -185,15 +184,6 @@ function project(device: Device, pipeline: Json, run?: Json, expectedEpoch = epo
     config: { file: pipeline.configPath, sourceCommit: run?.sourceCommit || pipeline.sourceCommit,
       sha256: run?.configRevision || pipeline.configRevision, branch: pipeline.branch || '' } };
 }
-async function legacy(name: string, query = '', signal?: AbortSignal): Promise<Json | null> {
-  const route = host.pipelineRoutes[name];
-  if (!route) return null;
-  const response = await fetch(route + query, { credentials: 'same-origin', cache: 'no-store', signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(15000)]) : AbortSignal.timeout(15000) });
-  // Legacy Aglit releases retain their separate operator policy.
-  if (response.status === 403) return null;
-  if (!response.ok) throw Error('Existing pipeline history is temporarily unavailable.');
-  return response.json();
-}
 type RefreshOptions = { signal?: AbortSignal; onProgress?: (value: unknown) => void };
 async function waitForRefresh<T>(pending: Promise<T>, signal: AbortSignal): Promise<T> {
   signal.throwIfAborted();
@@ -211,9 +201,8 @@ async function aggregate(options?: RefreshOptions) {
   const timeout = setTimeout(() => controller.abort(new DOMException('Pipeline refresh timed out.', 'TimeoutError')), 20000);
   const initialAccount = account;
   let aggregateEpoch = epoch, accepting = true, catalogReady = false, received = false;
-  let prior: Json | null = null;
   const failures: string[] = [];
-  const snapshot = () => ({ readAt: new Date().toISOString(), pipelines: [...(prior?.pipelines || []), ...(catalogReady ? views.values() : [])] });
+  const snapshot = () => ({ readAt: new Date().toISOString(), pipelines: [...(catalogReady ? views.values() : [])] });
   const check = () => {
     signal.throwIfAborted();
     if (!accepting || epoch !== aggregateEpoch) throw Error('Employee access changed. Refresh to read current pipelines.');
@@ -223,15 +212,6 @@ async function aggregate(options?: RefreshOptions) {
     const status = document.getElementById('pipeline-device-status');
     if (status) status.textContent = failures.join(' · ');
     if (received) options?.onProgress?.(snapshot());
-  };
-  const releases = async () => {
-    try {
-      prior = await legacy('pipelines', '', signal);
-      check(); received ||= prior !== null; publish();
-    } catch (error) {
-      if (signal.aborted || !accepting || epoch !== aggregateEpoch) return;
-      failures.push(error instanceof Error ? error.message : 'Existing release status unavailable'); publish();
-    }
   };
   const devices = async () => {
     let current: Catalog;
@@ -285,9 +265,7 @@ async function aggregate(options?: RefreshOptions) {
   };
   try {
     check();
-    // Package reports and device discovery are independent reads. A slow employee
-    // must not hold the selected package or other employees behind its timeout.
-    await waitForRefresh(Promise.all([releases(), devices()]), signal);
+    await waitForRefresh(devices(), signal);
   } catch (error) {
     if (options?.signal?.aborted || epoch !== aggregateEpoch) throw error;
     if (!signal.aborted) throw error;

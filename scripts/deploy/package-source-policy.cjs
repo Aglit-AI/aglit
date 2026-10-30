@@ -67,7 +67,14 @@ function selectBuild({sourceRoot,packageName,capsule,record,builtBytes}){
 }
 function publication(sourceRoot,packageName,platform,source,receipt,ref){
  if(platform!==nativePlatform())return null;
- if(ref!==undefined)need(ref&&Object.keys(ref).sort().join(',')==='file,sha256'&&ref.file===selector(sourceRoot,packageName)&&/^[a-f0-9]{64}$/.test(ref.sha256),'Exact selected build admission reference required');
+ if(ref!==undefined){
+  need(ref&&Object.keys(ref).sort().join(',')==='file,sha256'&&typeof ref.file==='string'&&path.isAbsolute(ref.file)&&/^[a-f0-9]{64}$/.test(ref.sha256),'Exact selected build admission reference required');
+  // Reviewed publication tooling may consume an older completed native build.
+  // Its original selector, operation, source and run remain authoritative.
+  sourceRoot=path.dirname(path.dirname(ref.file));
+  need(ref.file===selector(sourceRoot,packageName),'Exact selected build admission reference required');
+  files.directory(sourceRoot);
+ }
  const file=ref?.file??selector(sourceRoot,packageName),selection=files.read(file);if(!selection){need(ref===undefined,'Frozen publication source proof unavailable');return null;}
  if(ref)need(selection.sha256===ref.sha256,'Frozen publication source proof changed');
  const binding=JSON.parse(selection.bytes);
@@ -75,7 +82,7 @@ function publication(sourceRoot,packageName,platform,source,receipt,ref){
  const selectedReceiptFile=path.join(sourceRoot,'.deploy-state',packageName+'-package.json'),selectedReceipt=files.read(selectedReceiptFile);
  if(selectedReceipt?.sha256!==binding.builtReceiptSha256){need(ref===undefined,'Selected admitted build receipt changed');return null;}
  const op=files.read(binding.operation);need(op?.sha256===binding.operationSha256,'Original admitted build changed');const record=JSON.parse(op.bytes),capsule=path.dirname(binding.operation);
- need(binding.operation===path.join(os.homedir(),'.aglit-ai/release-artifacts','.package-operations-'+packageName,record.id,'operation.json')&&uuid(record.id),'Original private native build capsule required');
+ need(binding.operation===path.join(os.homedir(),'.aglit-ai/pipelines/release-artifacts','.package-operations-'+packageName,record.id,'operation.json')&&uuid(record.id),'Original private native build capsule required');
  // An old selector never qualifies another selected receipt or source.
  if(record.source!==source||record.packageName!==packageName||record.platform!==platform||record.sourceRoot!==sourceRoot)return null;
  const built=files.read(path.join(capsule,'built-package-receipt.json'));need(built?.sha256===binding.builtReceiptSha256&&record.builtReceiptSha256===binding.builtReceiptSha256&&record.state==='built'&&record.selectedReceiptPublished===true&&instant(record.finishedAt),'Original completed selected native build required');

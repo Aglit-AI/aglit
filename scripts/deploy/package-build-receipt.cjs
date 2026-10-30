@@ -62,7 +62,7 @@ async function begin(options) {
   need(resourceJobId === undefined || UUID.test(resourceJobId), 'Original Pipeline resource job identity required');
   const sourceAdmission = sourcePolicy?.buildAdmission(sourceRoot, packageName, platform) ?? null;
   const id = crypto.randomUUID(), outputSuffix = resourceJobId ?? id;
-  const releaseRoot = path.join(home, '.aglit-ai', 'release-artifacts');
+  const releaseRoot = path.join(home, '.aglit-ai', 'pipelines', 'release-artifacts');
   files.canonical(releaseRoot); fs.mkdirSync(releaseRoot, { recursive: true }); files.directory(releaseRoot);
   const root = path.join(releaseRoot, '.package-operations-' + packageName); await files.privateDirectory(root);
   const inventory = fs.opendirSync(root); let entries = 0;
@@ -70,16 +70,18 @@ async function begin(options) {
   const capsule = path.join(root, id); files.exclusiveDirectory(capsule);
   const allocation = platform === 'mac' ? require('./package-output-allocation.cjs').plan({sourceRoot,packageName,platform,id,outputSuffix,capsule,home}) : null;
   const outputs = plannedOutputs(sourceRoot,packageName,platform,outputSuffix,allocation);
-  for (const output of Object.values(outputs).filter(Boolean)) { files.canonical(output); need(!fs.existsSync(output), 'Reserved package output already exists; preserve original build'); }
+  for (const output of Object.values(outputs).filter(Boolean)) { files.canonical(output); if (allocation?.version !== 2) need(!fs.existsSync(output), 'Reserved package output already exists; preserve original build'); }
   const allocationSha256 = allocation ? files.hash(JSON.stringify(allocation)+'\n') : null;
   if (allocation) files.exclusive(path.join(capsule,'allocation.json'),JSON.stringify(allocation)+'\n');
   if (previous) files.exclusive(path.join(capsule, 'previous-package-receipt.json'), previous.bytes);
   const file = path.join(capsule, 'operation.json');
   let record = { kind: 'aglit-native-package-build-operation-v1', version: 1, id, action: 'build', packageName, platform, sourceRoot, source, marketingVersion: version, stateFile, resourceJobId: resourceJobId ?? null, outputSuffix, plannedOutputs: outputs, createdAt: new Date().toISOString(), owner: { pid: process.pid, parentPid: process.ppid, platform: process.platform }, previousReceiptSha256: previous?.sha256 || null, state: 'building', selectReceipt, ...(sourceAdmission ? {sourceAdmission} : {}), ...(allocation ? {outputLifecycleVersion:1,allocationSha256} : {}) };
   files.exclusive(file, `${JSON.stringify(record)}\n`);
-  if (allocation || sourceAdmission) files.exclusive(path.join(capsule,'original-operation.json'), `${JSON.stringify(record)}\n`);
+  if (allocation || sourceAdmission || platform === 'win') files.exclusive(path.join(capsule,'original-operation.json'), `${JSON.stringify(record)}\n`);
+  const windowsOutput = platform === 'win' ? require('./windows-build-output-custody.cjs').begin({capsule,record,originalOperation:files.read(path.join(capsule,'original-operation.json'))}) : null;
   let expected = files.read(file), closed = false, published = false, archived = false, completedBytes;
   const reservation = { id, evidence: file, sha256: expected.sha256 };
+  if (windowsOutput) require('./windows-build-output-custody.cjs').bindReservation(windowsOutput,reservation);
   function update(fields) { const next = { ...record, ...fields }; files.replace(file, `${JSON.stringify(next)}\n`, expected); record = next; expected = files.read(file); }
   return {
     evidence: file, reservation, plannedOutputs: outputs,
@@ -104,10 +106,11 @@ async function begin(options) {
       need(!closed && typeof success === 'boolean' && (!success || published || !selectReceipt && archived), 'Original unfinished package build required');
       update({ state: success ? 'built' : 'build-attention', selectedReceiptPublished: published, finishedAt: new Date().toISOString(), nativeDescendantClosureVerified: false }); closed = true;
       if (success && published && sourceAdmission) sourcePolicy.selectBuild({sourceRoot, packageName, capsule, record, builtBytes:completedBytes});
-      if (allocation) {
-        try { return await require('./package-output-retention.cjs').afterBuild(capsule); }
-        catch { console.warn('[PackageOutput] Original build result is complete; output collection deferred with payload and custody preserved.'); return { disposition: 'preserved' }; }
+      if (success && windowsOutput) {
+        try { return await require('./windows-build-output-custody.cjs').seal(windowsOutput,{record,operation:expected,builtBytes:completedBytes}); }
+        catch { console.warn('[PackageOutput] Original Windows build result is complete; native asset witness deferred with all outputs preserved.'); return {disposition:'preserved',sourceRetirementAuthorized:false,nativeDescendantClosureVerified:false}; }
       }
+
     },
   };
 }

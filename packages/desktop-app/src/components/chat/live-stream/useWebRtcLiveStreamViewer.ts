@@ -1,4 +1,4 @@
-import { requireDirectWebRtcMedia } from '../../../../shared/remote-media-transport-policy';
+import { requireDirectWebRtcMedia } from '../../../../shared/remote-media/remote-media-transport-policy';
 /* eslint-disable max-lines */
 import { useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { VmDisplayVisibilityContext } from './VmDisplayVisibilityContext';
@@ -74,6 +74,7 @@ import {
 import { getContainedMediaContentRect } from './mediaContentRect';
 import { WebRtcViewerReleaseQueue } from './webRtcViewerReleaseQueue';
 import { publishWebRtcQualityDebugState } from './webRtcQualityDebugState';
+import { collectWebRtcAudioQualityStats } from './webRtcAudioQualityStats';
 import { createDefaultCloudflareRealtimeViewerBindings } from './cloudflareRealtimePublicApi';
 import { getRemoteUserEmail } from '../../../config/api-auth-storage';
 import { CLOUDFLARE_REALTIME_CONTROL_PLANE_ENABLED } from './cloudflareRealtimeProtocol';
@@ -251,7 +252,8 @@ const prioritizeScreenContentVideoCodecs = (sdp: string, mobileClient: boolean):
 
 const enhanceScreenContentOfferSdp = (
   sdp: string,
-  streamType: string | null | undefined
+  streamType: string | null | undefined,
+  nativeDevice = false
 ): string => {
   if ((streamType ?? 'desktop') !== 'desktop' || !sdp.trim()) {
     return sdp;
@@ -319,7 +321,7 @@ const enhanceScreenContentOfferSdp = (
     enhanced.push(line);
   }
 
-  return prioritizeScreenContentVideoCodecs(enhanced.join('\r\n'), isMobileWebRtcClient());
+  return prioritizeScreenContentVideoCodecs(enhanced.join('\r\n'), isMobileWebRtcClient() || nativeDevice);
 };
 
 const shouldLogWebRtcViewerDebug = (): boolean =>
@@ -388,7 +390,7 @@ const orderVideoCodecsWithRtx = (
   ];
 };
 
-const preferScreenRenderableVideoCodecs = (transceiver: RTCRtpTransceiver): void => {
+const preferScreenRenderableVideoCodecs = (transceiver: RTCRtpTransceiver, nativeDevice = false): void => {
   const capabilities =
     typeof RTCRtpReceiver !== 'undefined' && typeof RTCRtpReceiver.getCapabilities === 'function'
       ? RTCRtpReceiver.getCapabilities('video')
@@ -404,7 +406,7 @@ const preferScreenRenderableVideoCodecs = (transceiver: RTCRtpTransceiver): void
 
   const preferredCodecs = orderVideoCodecsWithRtx(
     codecs,
-    isMobileWebRtcClient()
+    isMobileWebRtcClient() || nativeDevice
       ? [/^video\/h264$/i]
       : [/^video\/vp9$/i, /^video\/av1$/i, /^video\/h264$/i, /^video\/vp8$/i]
   );
@@ -599,7 +601,7 @@ const connectionSteps = new Set([
   'peer-state-change', 'poll-failure', 'reconnect-request-accepted', 'reconnect-request-skipped-background',
   'reconnect-request-skipped-cooldown', 'remote-ice-candidate', 'remote-track', 'signaling-events',
   'soft-reconnect-scheduled', 'start-requested', 'start-skipped-background', 'start-skipped-prerequisites',
-  'startup-error', 'startup-transient-retry-scheduled', 'stop-viewer', 'viewer-backgrounded-hidden',
+  'startup-error', 'startup-transient-retry-scheduled', 'stop-viewer', 'viewer-backgrounded-hidden', 'host-error',
   'viewer-microphone-capture-failed', 'viewer-microphone-track-added',
 ]);
 const connectionStates = {
@@ -614,6 +616,7 @@ const connectionErrorCodes = new Set([
   'AbortError', 'NotAllowedError', 'NetworkError', 'OperationError', 'SecurityError',
   'InvalidStateError', 'NotSupportedError', 'TimeoutError', 'TypeError',
   'ECONNREFUSED', 'ECONNRESET', 'ETIMEDOUT', 'ENOTFOUND', 'EAI_AGAIN', 'HTTP_ERROR',
+  'registered_native_video_failed',
 ]);
 const connectionHttpStatus = (value: unknown): number | null =>
   typeof value === 'number' && Number.isInteger(value) && value >= 100 && value <= 599 ? value : null;
@@ -636,7 +639,7 @@ export const useWebRtcLiveStreamViewer = ({
   deviceId,
   registeredDeviceId,
   desktopDisplayId,
-  speakerAudioEnabled = false,
+  captureSpeakerAudio = true,
   viewerMicrophoneEnabled = false,
   onAudioWarning,
   onViewerMicrophoneCaptureFailed,
@@ -687,7 +690,7 @@ export const useWebRtcLiveStreamViewer = ({
     !webAuthnEnabled &&
     !registeredDeviceId &&
     shouldUseCloudflareRealtimeDesktopFanout({
-      captureSpeakerAudio: speakerAudioEnabled === true,
+      captureSpeakerAudio: captureSpeakerAudio === true,
       deviceId,
       streamId,
       streamType,
@@ -710,7 +713,7 @@ export const useWebRtcLiveStreamViewer = ({
   >(null);
   const webRtcStartTimerRef = useRef<number | null>(null);
   const viewerBindingKeyRef = useRef<string | null>(null);
-  const viewerAudioOptionsRef = useRef({ speakerAudioEnabled, viewerMicrophoneEnabled });
+  const viewerAudioOptionsRef = useRef({ captureSpeakerAudio, viewerMicrophoneEnabled });
   const viewerReleaseRef = useRef(new WebRtcViewerReleaseQueue());
   const viewerStartAttemptKeyRef = useRef<string | null>(null);
   const transientStartupFailureCountRef = useRef(0);
@@ -886,7 +889,7 @@ export const useWebRtcLiveStreamViewer = ({
         (stopReason === 'viewer-unmount' || stopReason === 'viewer-target-cleared') &&
         options?.terminateRemoteSession !== true &&
         webRtcResolvedChatSessionIdRef.current?.startsWith('stream-only-') === true &&
-        viewerMicrophoneStreamRef.current === null && !speakerAudioEnabled &&
+        viewerMicrophoneStreamRef.current === null && !captureSpeakerAudio &&
         Boolean(getRemoteUserEmail()) &&
         handoffKey?.startsWith(`${getRemoteUserEmail()}:`) === true &&
         typeof document !== 'undefined' && document.visibilityState === 'visible' &&
@@ -1059,7 +1062,7 @@ export const useWebRtcLiveStreamViewer = ({
       setDesktopInputControl,
       onInputSessionBinding,
       isVmDisplayVisible,
-      speakerAudioEnabled,
+      captureSpeakerAudio,
       setWebRtcBootstrapping,
       setWebRtcConnected,
       setWebRtcRemoteStream,
@@ -1246,7 +1249,6 @@ export const useWebRtcLiveStreamViewer = ({
       const createPath = createChatScopedSession
         ? `/chats/${sessionId}/remote-desktop/webrtc/sessions`
         : '/chats/remote-desktop/webrtc/connect';
-      const captureSpeakerAudio = speakerAudioEnabled === true;
       const isStreamOnlyDesktopSession = sessionId.trim().startsWith('stream-only-');
       const normalizedStreamType =
         isStreamOnlyDesktopSession && !streamType ? 'desktop' : streamType;
@@ -2021,7 +2023,7 @@ export const useWebRtcLiveStreamViewer = ({
       };
 
       const videoTransceiver = peer.addTransceiver('video', { direction: 'recvonly' });
-      preferScreenRenderableVideoCodecs(videoTransceiver);
+      preferScreenRenderableVideoCodecs(videoTransceiver, Boolean(registeredDeviceId && registeredDeviceId !== deviceId));
       peer.addTransceiver('audio', { direction: 'recvonly' });
       if (viewerMicrophoneEnabled) {
         let microphoneStream: MediaStream | null = null;
@@ -2352,7 +2354,8 @@ export const useWebRtcLiveStreamViewer = ({
       const offer = await createLocalWebRtcOffer(peer, WEBRTC_CREATE_OFFER_TIMEOUT_MS);
       const enhancedOffer: RTCSessionDescriptionInit = {
         type: offer.type,
-        sdp: enhanceScreenContentOfferSdp(offer.sdp ?? '', normalizedStreamType),
+        sdp: enhanceScreenContentOfferSdp(offer.sdp ?? '', normalizedStreamType,
+          Boolean(registeredDeviceId && registeredDeviceId !== deviceId)),
       };
       recordViewerDebugStep('after-create-offer', {
         webrtcSessionId,
@@ -2410,7 +2413,8 @@ export const useWebRtcLiveStreamViewer = ({
       const localOffer = peer.localDescription;
       const offerSdp = enhanceScreenContentOfferSdp(
         localOffer?.sdp ?? enhancedOffer.sdp ?? '',
-        normalizedStreamType
+        normalizedStreamType,
+        Boolean(registeredDeviceId && registeredDeviceId !== deviceId)
       );
       if (!offerSdp) {
         throw new Error('Failed to create WebRTC offer SDP');
@@ -2683,6 +2687,7 @@ export const useWebRtcLiveStreamViewer = ({
                 typeof payload?.message === 'string' && payload.message.trim().length > 0
                   ? payload.message.trim()
                   : 'Live stream unavailable.';
+              recordViewerDebugStep('host-error', { errorCode: payload?.code });
               console.warn('[WebRTCLiveStreamWindow] Received host WebRTC error event', {
                 sessionId,
                 streamId,
@@ -2935,7 +2940,7 @@ export const useWebRtcLiveStreamViewer = ({
     deviceId,
     registeredDeviceId,
     desktopDisplayId,
-    speakerAudioEnabled,
+    captureSpeakerAudio,
     viewerMicrophoneEnabled,
     onAudioWarning,
     onViewerMicrophoneCaptureFailed,
@@ -3138,9 +3143,9 @@ export const useWebRtcLiveStreamViewer = ({
 
   useEffect(() => {
     const audioOptionsChanged =
-      viewerAudioOptionsRef.current.speakerAudioEnabled !== speakerAudioEnabled ||
+      viewerAudioOptionsRef.current.captureSpeakerAudio !== captureSpeakerAudio ||
       viewerAudioOptionsRef.current.viewerMicrophoneEnabled !== viewerMicrophoneEnabled;
-    viewerAudioOptionsRef.current = { speakerAudioEnabled, viewerMicrophoneEnabled };
+    viewerAudioOptionsRef.current = { captureSpeakerAudio, viewerMicrophoneEnabled };
     const nextTargetKey = buildWebRtcViewerBindingKey({
       webAuthnEnabled,
       webAuthnGeneration,
@@ -3150,7 +3155,7 @@ export const useWebRtcLiveStreamViewer = ({
       deviceId,
       registeredDeviceId,
       desktopDisplayId,
-      speakerAudioEnabled,
+      captureSpeakerAudio,
       viewerMicrophoneEnabled,
       sessionId,
       shouldUseDedicatedWebRtc,
@@ -3192,7 +3197,7 @@ export const useWebRtcLiveStreamViewer = ({
     deviceId,
     registeredDeviceId,
     desktopDisplayId,
-    speakerAudioEnabled,
+    captureSpeakerAudio,
     viewerMicrophoneEnabled,
     sessionId,
     shouldUseDedicatedWebRtc,
@@ -3232,7 +3237,7 @@ export const useWebRtcLiveStreamViewer = ({
       deviceId,
       registeredDeviceId,
       desktopDisplayId,
-      speakerAudioEnabled,
+      captureSpeakerAudio,
       viewerMicrophoneEnabled,
       sessionId,
       shouldUseDedicatedWebRtc,
@@ -3271,7 +3276,7 @@ export const useWebRtcLiveStreamViewer = ({
     deviceId,
     registeredDeviceId,
     desktopDisplayId,
-    speakerAudioEnabled,
+    captureSpeakerAudio,
     viewerMicrophoneEnabled,
     setWebRtcBootstrapping,
     setWebRtcUnavailableMessage,
@@ -3525,6 +3530,8 @@ export const useWebRtcLiveStreamViewer = ({
         });
         return;
       }
+      // A completed sample from a retired peer must not describe its successor.
+      if (webRtcPeerRef.current !== peer || peer.signalingState === 'closed') return;
 
       let inboundVideo: any | null = null;
       let selectedCandidatePair: any | null = null;
@@ -3619,6 +3626,7 @@ export const useWebRtcLiveStreamViewer = ({
         webrtcSessionId: webRtcSessionIdRef.current,
         peerConnectionState: peer.connectionState,
         iceConnectionState: peer.iceConnectionState,
+        audio: collectWebRtcAudioQualityStats(peer, stats),
         inbound: {
           frameWidth: inboundFrameWidth,
           frameHeight: inboundFrameHeight,

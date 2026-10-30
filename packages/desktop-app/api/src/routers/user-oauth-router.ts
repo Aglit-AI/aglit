@@ -10,7 +10,8 @@ import { Request, Response } from 'express';
 import * as path from 'path';
 import { inject, injectable } from 'tsyringe';
 import { FileStorageManager } from '../services/core/file-storage-manager';
-import { ChatHistoryService } from '../services/chat/chat-history-service';
+// Preserve the existing history-module initialization order.
+import '../services/chat/chat-history-service';
 import {
   OAuthStorageHelper,
   UnifiedOAuthStorage,
@@ -23,7 +24,6 @@ import {
 } from '../utils/public-api-client';
 import { BaseRouter, BaseRouterConfig } from '../utils/base-router';
 import { getInternalAdminEmail, isInternalAdminEmail } from '../utils/internal-admin';
-import { normalizePreviewFramePathForRemote } from './remote-preview-frame-path';
 
 // Cache for validated access tokens to avoid repeated Google API calls
 // TTL: 60 seconds (tokens are validated once per minute max)
@@ -64,14 +64,6 @@ const GOOGLE_GMAIL_SEND_WITH_LOGIN_SCOPES = [
   ...GOOGLE_LOGIN_SCOPES,
   ...GOOGLE_GMAIL_SEND_ONLY_SCOPES,
 ];
-const parseNonNegativeIntQuery = (value: Request['query'][string], fallback: number): number => {
-  const rawValue = Array.isArray(value) ? value[0] : value;
-  if (typeof rawValue !== 'string' || rawValue.trim().length === 0) {
-    return fallback;
-  }
-  const parsed = Number.parseInt(rawValue.trim(), 10);
-  return Number.isFinite(parsed) && parsed >= 0 ? parsed : fallback;
-};
 type GoogleOAuthCredentialSource = 'login_explicit' | 'workspace_full_access' | 'gmail_send';
 const GOOGLE_SCOPE_ALIAS_MAP = new Map<string, string>(
   [...GOOGLE_LOGIN_SCOPES, ...GOOGLE_ADDITIONAL_TOOL_SCOPES].flatMap(scope => {
@@ -528,101 +520,9 @@ export class UserOAuthRouter {
       : { ok: false, status: response.status, payload };
   }
 
-  private async buildLocalDevRemoteAgentsPayload(userEmail: string) {
-    const { container } = await import('tsyringe');
-    const agentManagementService = container.resolve<any>('AgentManagementService');
-    const agents = await agentManagementService.getAllAgents();
-    return {
-      success: true,
-      agents: agents.map((agent: any) => ({
-        id: agent.id,
-        name: agent.name,
-        shortDescription: agent.shortDescription,
-        description: agent.description,
-        picture: agent.picture,
-        tags: agent.tags,
-        examplePhrases: agent.examplePhrases,
-        version: agent.version,
-      })),
-      totalCount: agents.length,
-      userEmail,
-    };
-  }
 
-  private async buildLocalDevRemoteChatsPayload(
-    req: Request,
-    userEmail: string
-  ): Promise<Record<string, unknown>> {
-    const { container } = await import('tsyringe');
-    const sessionsService = container.resolve(ChatHistoryService);
-    const query = {
-      agentId: typeof req.query.agentId === 'string' ? req.query.agentId : undefined,
-      limit: parseNonNegativeIntQuery(req.query.limit, 20),
-      offset: parseNonNegativeIntQuery(req.query.offset, 0),
-      sortBy: (req.query.sortBy as any) || 'lastActivity',
-      sortOrder: (req.query.sortOrder as any) || 'desc',
-      includeMessages: false,
-      includeToolExecutions: false,
-      remoteAuthUserEmail:
-        typeof req.query.remoteAuthUserEmail === 'string' &&
-        req.query.remoteAuthUserEmail.trim().length > 0
-          ? req.query.remoteAuthUserEmail.trim()
-          : undefined,
-    };
 
-    const result = await sessionsService.getRecentConversations(query);
-    const conversations = (result.conversations || []).map((conversation: any) => {
-      const sessionContext =
-        typeof conversation.sessionContext === 'object' && conversation.sessionContext !== null
-          ? ({ ...(conversation.sessionContext as Record<string, unknown>) } as Record<
-              string,
-              unknown
-            >)
-          : undefined;
-      const rawRecentPreviewFramePath =
-        typeof sessionContext?.recentPreviewFramePath === 'string' &&
-        sessionContext.recentPreviewFramePath.trim().length > 0
-          ? sessionContext.recentPreviewFramePath.trim()
-          : undefined;
-      if (sessionContext && rawRecentPreviewFramePath) {
-        sessionContext.recentPreviewFramePath = normalizePreviewFramePathForRemote(
-          rawRecentPreviewFramePath,
-          String(conversation.agentId ?? ''),
-          String(conversation.id ?? '')
-        );
-      }
-      return sessionContext ? { ...conversation, sessionContext } : conversation;
-    });
 
-    return {
-      success: true,
-      conversations,
-      totalCount: result.totalCount,
-      lastScanTime: result.lastScanTime,
-      hasMore: result.hasMore,
-      userEmail,
-    };
-  }
-
-  private getRequestedDeviceId(req: Request): string | undefined {
-    const queryDeviceId =
-      typeof req.query.deviceId === 'string'
-        ? req.query.deviceId
-        : typeof req.query.remoteDeviceId === 'string'
-          ? req.query.remoteDeviceId
-          : undefined;
-    const trimmed = queryDeviceId?.trim();
-    return trimmed && trimmed.length > 0 ? trimmed : undefined;
-  }
-
-  private requireRequestedDeviceId(req: Request, res: Response): string | undefined {
-    const deviceId = this.getRequestedDeviceId(req);
-    if (deviceId) {
-      return deviceId;
-    }
-    res.status(400).json({ error: 'deviceId is required' });
-    return undefined;
-  }
 
   /**
    * Generate Google OAuth authorization URL.
@@ -1251,7 +1151,7 @@ export class UserOAuthRouter {
    */
   private async getGoogleAuthUrl(req: Request, res: Response) {
     try {
-      const state = Math.random().toString(36).substring(7);
+      const state = randomBytes(32).toString('base64url');
       const redirectUrl = req.query.redirect as string;
       const requestedScopes = this.withGoogleIdentityScopesForOAuth(
         this.resolveRequestedGoogleScopes(req.query.scopes, GOOGLE_LOGIN_SCOPES)

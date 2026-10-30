@@ -1,3 +1,17 @@
 # Generated build shims; authoritative tool contracts stay in their source files.
 src/tools/**/generated/args.ts
 src/tools/**/generated/runtime.ts
+
+# In-source compiler output; authored TypeScript remains the source of truth.
+/src/**/*.map
+/src/agents/gizmo.d.ts
+/src/agents/myra-personalization.d.ts
+/src/agents/root-agent.d.ts
+/src/archive-builder.d.ts
+/src/index.d.ts
+/src/manifest.d.ts
+/src/prompts/osworld-benchmark-prompts.d.ts
+/src/tasks/index.d.ts
+/src/tasks/myra-personalization-tasks.d.ts
+/src/tools/myra-tools.d.ts
+/src/tools/root-agent-tools.d.ts

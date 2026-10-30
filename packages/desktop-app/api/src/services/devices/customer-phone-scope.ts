@@ -22,7 +22,7 @@ export async function customerPhoneScope(storage: FileStorageManager, agentId: s
       throw Error('Original phone enrollment changed');
   } };
   const registry: RegisteredDeviceCatalog = { devices: [{ workspaceIds: [workspaceId], descriptor: {
-    deviceId: primaryLaptopDeviceId, displayName: 'Computer', platform: 'mac', kind: 'laptop',
+    deviceId: primaryLaptopDeviceId, displayName: 'Computer', platform: process.platform === 'win32' ? 'win' : 'mac', kind: 'laptop',
     capabilities: ['screen_view', 'pointer_input', 'text_input'],
   } }], runtimeRegistrations: [{ deviceId: primaryLaptopDeviceId, availability: 'online',
     connection: { transport: 'desktop', hostDeviceId: primaryLaptopDeviceId } }] };

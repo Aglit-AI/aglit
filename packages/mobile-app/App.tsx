@@ -44,6 +44,7 @@ import { useKeepAwake } from 'expo-keep-awake';
 import { LinearGradient } from 'expo-linear-gradient';
 import * as Linking from 'expo-linking';
 import * as Notifications from 'expo-notifications';
+import { isNativeTaskNotification } from './on-device-computer/taskNotifications';
 import * as SecureStore from 'expo-secure-store';
 import { StatusBar } from 'expo-status-bar';
 
@@ -1244,7 +1245,7 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
     : hasSession && userEmail && !isRestoringSession && remoteAuthBootstrapReady
       ? userEmail.trim().toLowerCase() : null;
   const localComputers = useMobileComputers(mobileComputerAccount, Boolean(remoteAuthBootstrapReady && shouldShowNativeLogin) || Boolean(mobileComputerAccount && remoteDevicesLoaded &&
-    remoteDevicesAccountId === mobileComputerAccount && !remoteDevicesLoading && !remoteDevicesError && remoteDevices.length === 0));
+    remoteDevicesAccountId === mobileComputerAccount && !remoteDevicesLoading && !remoteDevicesError && remoteDevices.length === 0), Boolean(remoteAuthBootstrapReady && !isRestoringSession && (!hasSession || userEmail)));
   const computerToken = useMemo(() => ExpoCrypto.randomUUID(), [mobileComputerAccount]);
   const computerScope = useRef(mobileComputerAccount); computerScope.current = mobileComputerAccount;
   const computerDocument = useMemo(() => localComputers.computers ? createComputerDocumentBridge({
@@ -2436,6 +2437,8 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
     };
 
     const handleResponseOnce = async (response: Notifications.NotificationResponse) => {
+      // The native computer registry accepts local receipts through its own listener.
+      if (isNativeTaskNotification(response.notification.request.content.data)) return;
       const inFlightKey = buildMobileNotificationResponseKey(response) ?? response.notification.request.identifier;
       if (notificationResponsesInFlightRef.current.has(inFlightKey)) return;
       notificationResponsesInFlightRef.current.add(inFlightKey);

@@ -1,7 +1,7 @@
 {
   "watch": [
     "electron/**/*",
-    "src/components/chat/live-stream/**/*",
+    "shared/**/*",
     "./api/src/**/*",
     "../model-proxy-service/src/**/*",
     "../host-setup-shared/src/**/*",
@@ -11,6 +11,9 @@
     "../sdk/dist/**/*",
     "public/models/**/*",
     "scripts/build-electron-main.js",
+    "scripts/customer-development-startup-diagnostics.cjs",
+    "scripts/development-build-session.cjs",
+    "scripts/development-esbuild-context.cjs",
     "scripts/build-mcp-stdio-server.js",
     "scripts/launch-electron.js",
     "scripts/prepare-dev-electron-dist.js",

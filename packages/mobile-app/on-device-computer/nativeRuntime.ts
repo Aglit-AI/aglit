@@ -1,16 +1,18 @@
 import { RUNTIME_API_ROUTE_DEFS } from '@aglit-ai/types/generated/runtime-api-types';
 import type { PrivateNativeRuntimeBridge, PrivateNativeRuntimeRequest, PrivateNativeRuntimeResponse } from '../../host-setup-shared/src/contracts/private-native-runtime';
+import type { NativeTaskStore } from './taskStore';
 import { NativeSessionStore } from './sessionStore';
 
 type Schema = Record<string, unknown>;
 type RuntimeOptions = {
   sessions: NativeSessionStore;
+  tasks?: NativeTaskStore;
   computer?: { state(): unknown; desktopState(): unknown };
   report?(event: { operationId: string; status: number; error?: string }): void;
   state(): { configured: boolean; assistant_name: string; model: string };
   validate(schema: Schema, input: unknown): void;
 };
-const operations = new Set(['getOnDeviceComputer', 'getOnDeviceComputerDesktop', 'listAgents', 'getAgent', 'getAgentChatConfig', 'initSession', 'getChat', 'providerStreamPublic', 'sessionEventsStream', 'listChats', 'activeChatsStream', 'stopChat']);
+const operations = new Set(['executeAgentTool', 'getOnDeviceComputer', 'getOnDeviceComputerDesktop', 'listAgents', 'getAgent', 'getAgentChatConfig', 'initSession', 'getChat', 'providerStreamPublic', 'sessionEventsStream', 'listChats', 'activeChatsStream', 'stopChat']);
 const streams = new Set(['providerStreamPublic', 'sessionEventsStream', 'activeChatsStream']);
 const jsonHeaders = { 'content-type': 'application/json' };
 const streamHeaders = { 'content-type': 'text/event-stream', 'cache-control': 'no-store' };
@@ -68,10 +70,11 @@ export function createMobileNativeRuntime(options: RuntimeOptions): PrivateNativ
         (input.query.deviceId && input.query.deviceId !== sessions.deviceId) || input.query.remoteAuthUserEmail !== undefined) throw new Error('Foreign mobile runtime scope denied');
     if (input.operationId === 'getChat' && input.query.agentId !== sessions.agentId) throw new Error('The mobile chat agent is required');
     if (input.pathParams.sessionId) sessions.conversation(input.pathParams.sessionId);
-    if ('requestBodySchema' in route) options.validate({ ...(route.requestBodySchema as Schema), additionalProperties: false }, input.body);
+    if (input.operationId === 'executeAgentTool') { if (!options.tasks || !object(input.body)) throw new Error('Native task tools unavailable'); }
+    else if ('requestBodySchema' in route) options.validate({ ...(route.requestBodySchema as Schema), additionalProperties: false }, input.body);
     else if (route.method !== 'GET') throw new Error('Generated input schema is unavailable');
     else if (input.body !== undefined) throw new Error('Unexpected native request body');
-    if (object(input.body)) {
+    if (object(input.body) && input.operationId !== 'executeAgentTool') {
       const body = input.body;
       if ((body.agentId !== undefined && body.agentId !== sessions.agentId) || (body.model !== undefined && body.model !== options.state().model) ||
           (body.provider !== undefined && body.provider !== 'codex')) throw new Error('Foreign mobile provider scope denied');
@@ -142,6 +145,24 @@ export function createMobileNativeRuntime(options: RuntimeOptions): PrivateNativ
         }
         if (streams.has(input.operationId)) return response(405, { error: 'Use openStream for this operation' });
         switch (input.operationId) {
+          case 'executeAgentTool': {
+            const body = input.body as Record<string, unknown>, params = body.params, context = body.context, meta = body._meta;
+            const closed = (value: unknown, keys: string[]) => object(value) && Object.keys(value).every(key => keys.includes(key));
+            if (!closed(body, ['jsonrpc', 'id', 'method', 'params', 'context', '_meta']) || body.jsonrpc !== '2.0' || body.method !== 'tools/call' || typeof body.id !== 'string' || body.id.length > 256 ||
+                !closed(params, ['name', 'arguments']) || (params as Record<string, unknown>).name !== 'p1_task' ||
+                !closed(context, ['sessionId', 'agentId', 'userHidden']) || (context as Record<string, unknown>).agentId !== sessions.agentId ||
+                !closed(meta, ['sessionId', 'conversationSessionId', 'stream', 'source', 'persistExecution'])) throw new Error('Unsupported native task envelope');
+            for (const selector of [(context as Record<string, unknown>).sessionId, (meta as Record<string, unknown>).sessionId, (meta as Record<string, unknown>).conversationSessionId]) {
+              if (selector !== undefined && selector !== 'hidden') { if (typeof selector !== 'string') throw new Error('Invalid task session'); sessions.conversation(selector); }
+            }
+            const args = (params as Record<string, unknown>).arguments;
+            if (!object(args)) throw new Error('Task arguments required');
+            const values = { ...args };
+            if (values.x_aglit_ai_tool_reason !== undefined && typeof values.x_aglit_ai_tool_reason !== 'string' || values.x_aglit_ai_risk_score !== undefined && (typeof values.x_aglit_ai_risk_score !== 'number' || !Number.isFinite(values.x_aglit_ai_risk_score)) || values.__userInitiated !== undefined && typeof values.__userInitiated !== 'boolean') throw new Error('Invalid task metadata');
+            delete values.x_aglit_ai_tool_reason; delete values.x_aglit_ai_risk_score; delete values.__userInitiated;
+            const data = await options.tasks!.execute(values);
+            return response(200, { jsonrpc: '2.0', id: body.id, result: { content: [{ type: 'text', text: JSON.stringify(data) }], _meta: { result: data } } });
+          }
           case 'getOnDeviceComputer':
             if (!options.computer) throw new Error('Native computer unavailable');
             return response(200, options.computer.state());
@@ -177,7 +198,10 @@ export function createMobileNativeRuntime(options: RuntimeOptions): PrivateNativ
       const turn = input.operationId === 'providerStreamPublic' ? prepareMessage(input) : undefined;
       let closed = false;
       const send = (value: unknown) => { if (!closed) listener({ type: 'data', bytesBase64: nativeRuntimeBase64(`data: ${JSON.stringify(value)}\n\n`) }); };
+      const tasksOnly = input.operationId === 'activeChatsStream' && bool(input.query.tasksOnly, false);
+      const releaseTasks = tasksOnly ? options.tasks?.subscribe(() => send({ type: 'tasks_changed' })) : undefined;
       const unsubscribe = sessions.subscribe(event => {
+        if (tasksOnly) return;
         if (input.operationId === 'activeChatsStream') {
           if (event.type === 'active_chats_changed') send({ type: 'sessions', sessions: sessions.activeSummaries() });
           else send({ type: 'session_event', sessionId: event.sessionId, agentId: sessions.agentId, event });
@@ -185,13 +209,13 @@ export function createMobileNativeRuntime(options: RuntimeOptions): PrivateNativ
       });
       const close = () => {
         if (closed) return;
-        closed = true; unsubscribe(); openStreams.delete(close);
+        closed = true; unsubscribe(); releaseTasks?.(); openStreams.delete(close);
         if (turn && !turn.duplicate) sessions.stop(turn.sessionId);
       };
       const finish = () => { if (!closed) { listener({ type: 'end' }); close(); } };
       openStreams.add(close);
       listener({ type: 'open', status: 200, headers: streamHeaders });
-      if (input.operationId === 'activeChatsStream') send({ type: 'sessions', sessions: sessions.activeSummaries() });
+      if (input.operationId === 'activeChatsStream') send(tasksOnly ? { type: 'tasks_changed' } : { type: 'sessions', sessions: sessions.activeSummaries() });
       if (turn) {
         if (turn.duplicate) { finish(); return close; }
         void sessions.run(turn.sessionId, turn.message, turn.clientMessageId).then(finish, () => {

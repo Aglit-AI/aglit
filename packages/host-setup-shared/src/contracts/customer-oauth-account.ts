@@ -9,6 +9,13 @@ export const customerOAuthDeviceOnlyProviders = ['muse'] as const;
 // https://antigravity.google/docs/faq/#why-cant-i-use-third-party-software-such-as-claude-code-openclaw-or-opencode-with-my-antigravity-login
 export const customerOAuthUnsupportedProviders = ['antigravity'] as const;
 export type CustomerOAuthAccountRequest = { provider: CustomerOAuthProvider; mode: 'connect' | 'refresh' };
+export type CustomerOAuthCodeRequest = {provider:'grok';code:string};
+export const customerOAuthCodeRequestSchema={type:'object',additionalProperties:false,required:['provider','code'],properties:{provider:{const:'grok'},code:{type:'string',minLength:1,maxLength:8192,pattern:'^[A-Za-z0-9_-]+$'}}} as const;
+export function parseCustomerOAuthCodeRequest(input:unknown):CustomerOAuthCodeRequest{
+  const v=input as CustomerOAuthCodeRequest;
+  if(!v||typeof v!=='object'||Array.isArray(v)||Object.keys(v).sort().join(',')!=='code,provider'||v.provider!=='grok'||typeof v.code!=='string'||! /^[A-Za-z0-9_-]{1,8192}$/.test(v.code))throw Error('Invalid OAuth completion code');
+  return {provider:'grok',code:v.code};
+}
 export type CustomerModelAccountView = {
   provider: CustomerOAuthProvider | 'codex';
   status: 'sign-in-required' | 'connected' | 'unavailable';

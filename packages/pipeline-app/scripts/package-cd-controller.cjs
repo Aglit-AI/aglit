@@ -2,16 +2,17 @@
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { createHash, timingSafeEqual } = require('node:crypto');
+const { createHash, timingSafeEqual, randomUUID, randomBytes } = require('node:crypto');
 const { execFileSync, spawn } = require('node:child_process');
 const { DatabaseSync } = require('node:sqlite');
 const storage = require('./package-cd-storage.cjs');
 const { readCapacityOwnership } = require('./package-cd-capacity-status.cjs');
-const { canonicalPackageOwner } = require('./package-cd-dispatcher.cjs');
+const { canonicalPackageOwner, acquirePackageLane } = require('./package-cd-dispatcher.cjs');
 const root = path.resolve(__dirname, '../../..');
 const script = path.join(__dirname, 'package-cd.cjs');
 const globalRoot = path.join(os.homedir(), '.aglit-ai/deploy/aglit-ai/.deploy-locks');
 const invocationEnv = 'AGLIT_PACKAGE_CD_CONTROLLER_INVOCATION';
+const watcherEnv = 'AGLIT_PACKAGE_CD_INSTALLED_WATCHER';
 const sha = /^[a-f0-9]{40}$/, uuid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/;
 const digest = bytes => createHash('sha256').update(bytes).digest('hex');
 const manifests = ['public-api', 'web-app', 'model-proxy-service', 'mobile-app', 'desktop-app', 'host-app'].map(name => 'packages/' + name + '/package.json');
@@ -47,6 +48,56 @@ function absent(file) { try { fs.lstatSync(file); return false; } catch (error) 
 function birth(pid) {
   if (!Number.isSafeInteger(pid) || pid < 2) throw Error('Actual controller process required');
   return execFileSync('/bin/ps', ['-p', String(pid), '-o', 'lstart='], { encoding: 'utf8', timeout: 5000, maxBuffer: 1024, stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+}
+function occurrence(pid) {
+  const value=JSON.parse(execFileSync('/usr/bin/python3',[path.join(root,'scripts/deploy/package-output-native-occurrence.py'),String(pid)],
+    {encoding:'utf8',timeout:5000,maxBuffer:4096,stdio:['ignore','pipe','pipe'],env:{...process.env,PYTHONDONTWRITEBYTECODE:'1'}}));
+  if(value.pid!==pid||value.uid!==process.getuid()||!Number.isSafeInteger(value.ppid)||!Number.isSafeInteger(value.pgid)||!/^[1-9][0-9]*$/.test(value.startSeconds)||!/^[0-9]{1,6}$/.test(value.startMicroseconds))throw Error('Original native watcher occurrence unavailable');
+  return value;
+}
+const equal=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
+function exclusive(file,value){const fd=fs.openSync(file,'wx',0o600);try{fs.writeFileSync(fd,value);fs.fsyncSync(fd);}finally{fs.closeSync(fd);}const parent=fs.openSync(path.dirname(file),fs.constants.O_RDONLY);try{fs.fsyncSync(parent);}finally{fs.closeSync(parent);}}
+function quiescent(config,owners) {
+  const singleton=lock(path.join(config.stateDirectory,'runner-lock.sqlite'),true),lanes=[];
+  if(!singleton)throw Error('Original watcher runner remains occupied');
+  try{
+    for(const owner of owners){const lane=acquirePackageLane(config.stateDirectory,owner);if(lane.busy)throw Error('Original watcher package lane remains occupied');lanes.push(lane);}
+    if(readCapacityOwnership(config.stateDirectory,owners).size)throw Error('Original watcher native command custody remains held');
+    return {close(){for(const lane of lanes.reverse())lane.close();singleton.close();}};
+  }catch(error){for(const lane of lanes.reverse())lane.close();singleton.close();throw error;}
+}
+/** Only the installed launcher's direct private IPC child can attest a drain.
+ * Business failures retain their exit code; they do not fabricate native holds. */
+function validateInstalledWatcher({config,configPath,args,entryScript}) {
+  const binding=canonical({config,configPath,args:args.slice(0,2),entryScript},false);
+  if(args.length!==3||args[2]!=='--watch'||typeof process.send!=='function'||!process.connected)throw Error('Original direct watcher IPC required');
+  const pool=path.join(config.stateDirectory,'controllers'),file=path.join(pool,'watcher-active.json'),terminal=path.join(pool,'watcher-terminal.json');
+  directory(pool);const original=bytes(file),record=JSON.parse(original),secret=process.env[watcherEnv];delete process.env[watcherEnv];
+  if(Object.keys(record).sort().join(',')!=='configPath,configSha256,createdAt,directory,hostname,id,kind,launcherBirth,launcherNative,launcherPid,node,secretSha256,sourceCommit,uid,version'||record.kind!=='aglit-package-cd-installed-watcher-v2'||record.version!==2||!uuid.test(record.id||'')||record.launcherPid!==process.ppid||record.directory!==root||record.node!==process.execPath||record.configPath!==configPath||record.configSha256!==binding.configSha256||record.hostname!==os.hostname()||record.uid!==process.getuid()||!/^[a-f0-9]{64}$/.test(secret||'')||digest(secret)!==record.secretSha256||!equal(occurrence(process.ppid),record.launcherNative)||git(root,['rev-parse','HEAD'])!==record.sourceCommit||!absent(terminal))throw Error('Original installed watcher source/parent binding differs');
+  const launcher=lock(path.join(pool,'launcher.sqlite'),true);if(launcher){launcher.close();throw Error('Original installed launcher lease required');}
+  const child=occurrence(process.pid);let draining=false,invalid=false;
+  const message=value=>{
+    if(!value||Object.keys(value).sort().join(',')!=='kind,watcherSha256'||value.kind!=='aglit-installed-watcher-drain-v1'||value.watcherSha256!==digest(original)){invalid=true;draining=true;}
+    else draining=true;
+    // Reuse the existing watcher and reservation SIGTERM handlers. This is an
+    // authenticated private parent message, not a signal to arbitrary work.
+    process.emit('SIGTERM');
+  };
+  const disconnected=()=>{invalid=true;draining=true;process.emit('SIGTERM');};
+  process.on('message',message);
+  process.on('disconnect',disconnected);
+  process.send({kind:'aglit-installed-watcher-admitted-v1',watcherSha256:digest(original),child});
+  return {shouldStop:()=>draining||!process.connected,async close(outcome){
+    let held;
+    try{
+      if(!outcome.returned||!draining||invalid||!Number.isInteger(outcome.exitCode)||!process.connected||!equal(occurrence(process.pid),child)||!equal(occurrence(process.ppid),record.launcherNative)||!bytes(file).equals(original))throw Error('Original watcher drain has no positive terminal proof');
+      held=quiescent(config,binding.owners);
+      const value={kind:'aglit-installed-watcher-closed-v1',version:1,watcherSha256:digest(original),child,exitCode:outcome.exitCode,returned:true,drained:true,owners:binding.owners};
+      const encoded=Buffer.from(JSON.stringify(value)+'\n');exclusive(terminal,encoded);
+      await new Promise((resolve,reject)=>process.send({kind:'aglit-installed-watcher-terminal-v1',watcherSha256:digest(original),terminalSha256:digest(encoded)},error=>error?reject(error):resolve()));
+    }catch{console.error('Installed watcher terminal custody unavailable; original intent preserved.');}
+    finally{held?.close();process.off('message',message);process.off('disconnect',disconnected);if(process.connected)process.disconnect();}
+  }};
 }
 function lock(file, existing = false) {
   if (absent(file)) {
@@ -179,19 +230,19 @@ async function runController(options) {
   const { config, configPath, args, entryScript, publishStatus, shouldStop = () => false } = options;
   const binding = canonical({ config, configPath, args, entryScript }, false);
   assertNoInheritedLease();
-  let launcher, singleton, child, closed, completed = false, stopping = false, drain = false, code = 1;
-  const drainChild = () => { if (child && !completed && !drain) { drain = true; child.kill('SIGTERM'); } };
+  let launcher, singleton, child, closed, completed = false, stopping = false, drain = false, code = 1, watcherSha256,admitted,terminalMessage,ipcInvalid=false,childSignal;
+  const drainChild = () => { if (child && !completed && !drain) { drain = true;if(child.connected)child.send({kind:'aglit-installed-watcher-drain-v1',watcherSha256},error=>{if(error)ipcInvalid=true;});else ipcInvalid=true; } };
   const stop = () => { stopping = true; drainChild(); };
   process.on('SIGTERM', stop); process.on('SIGINT', stop);
   try {
-    storage.assertCapacity(storage.configuration(config.targets[0].directory, config.stateDirectory));
     fs.mkdirSync(config.stateDirectory, { recursive: true, mode: 0o700 }); directory(config.stateDirectory);
     const pool = path.join(config.stateDirectory, 'controllers');
     fs.mkdirSync(pool, { mode: 0o700, recursive: true }); directory(pool);
     launcher = lock(path.join(pool, 'launcher.sqlite'));
     if (!launcher) return { exitCode: 0 };
     const watcherFile = path.join(pool, 'watcher-active.json');
-    if (!absent(path.join(pool, 'active.json')) || !absent(watcherFile)) throw Error('Prior controller custody remains unresolved');
+    const terminalFile=path.join(pool,'watcher-terminal.json');
+    if (!absent(path.join(pool, 'active.json')) || !absent(watcherFile)||!absent(terminalFile)) throw Error('Prior controller custody remains unresolved');
     singleton = lock(path.join(config.stateDirectory, 'runner-lock.sqlite'));
     if (!singleton) return { exitCode: 0 };
     if (readCapacityOwnership(config.stateDirectory, binding.owners).size) throw Error('Prior package custody remains unresolved');
@@ -199,12 +250,15 @@ async function runController(options) {
     if (!sha.test(source) || git(root, ['status', '--porcelain', '--untracked-files=normal'])) throw Error('Installed controller entry changed');
     singleton.close(); singleton = undefined;
     if (stopping || shouldStop()) return { exitCode: 0 };
+    storage.assertCapacity(storage.configuration(config.targets[0].directory, config.stateDirectory));
     // Persist before spawning: a launcher crash must never let its surviving
     // watcher be replaced merely because the launcher SQLite lock was released.
     // Unknown/interrupted intents require original-owner reconciliation.
-    const watcherBytes = Buffer.from(JSON.stringify({ kind: 'aglit-package-cd-installed-watcher-v1', version: 1,
+    const secret=randomBytes(32).toString('hex');
+    const watcherBytes = Buffer.from(JSON.stringify({ kind: 'aglit-package-cd-installed-watcher-v2', version: 2,id:randomUUID(),secretSha256:digest(secret),launcherNative:occurrence(process.pid),
       hostname: os.hostname(), uid: process.getuid(), launcherPid: process.pid, launcherBirth: birth(process.pid),
       configPath, configSha256: binding.configSha256, directory: root, sourceCommit: source, node: process.execPath, createdAt: Date.now() }) + '\n');
+    watcherSha256=digest(watcherBytes);
     const intentFd = fs.openSync(watcherFile, 'wx', 0o600);
     try { fs.writeFileSync(intentFd, watcherBytes); fs.fsyncSync(intentFd); } finally { fs.closeSync(intentFd); }
     const poolFd = fs.openSync(pool, fs.constants.O_RDONLY);
@@ -212,10 +266,18 @@ async function runController(options) {
     // --watch uses the existing reservation, package-owner and native-command
     // protocol. It cannot recurse into this exact two-argument launcher.
     child = spawn(process.execPath, [script, '--config', configPath, '--watch'],
-      { cwd: root, stdio: 'inherit', shell: false, env: { ...process.env } });
+      { cwd: root, stdio: ['inherit','inherit','inherit','ipc'], shell: false, env: { ...process.env,[watcherEnv]:secret } });
+    child.on('message',value=>{
+      try{
+        if(!value||JSON.stringify(value).length>4096||value.watcherSha256!==watcherSha256)throw Error('Unknown watcher IPC');
+        if(value.kind==='aglit-installed-watcher-admitted-v1'&&Object.keys(value).sort().join(',')==='child,kind,watcherSha256'&&!admitted){const actual=occurrence(child.pid);if(!equal(actual,value.child)||actual.ppid!==process.pid)throw Error('Original direct child differs');admitted=value.child;}
+        else if(value.kind==='aglit-installed-watcher-terminal-v1'&&Object.keys(value).sort().join(',')==='kind,terminalSha256,watcherSha256'&&admitted&&!terminalMessage&&/^[a-f0-9]{64}$/.test(value.terminalSha256))terminalMessage=value;
+        else throw Error('Unknown watcher IPC');
+      }catch{ipcInvalid=true;drainChild();}
+    });
     closed = new Promise((resolve, reject) => {
       child.once('error', () => { completed = true; reject(Error('Installed controller could not start')); });
-      child.once('close', (exitCode, signal) => { completed = true; code = signal ? 1 : exitCode ?? 1; resolve(); });
+      child.once('close', (exitCode, signal) => { completed = true;childSignal=signal; code = signal ? 1 : exitCode ?? 1; resolve(); });
     });
     while (!completed) {
       if (stopping || shouldStop()) drainChild();
@@ -229,14 +291,17 @@ async function runController(options) {
           git(root, ['rev-parse', 'HEAD']) !== source || git(root, ['status', '--porcelain', '--untracked-files=normal'])) drainChild();
     }
     await closed;
-    if (code !== 0) throw Error('Installed watcher closure remains unresolved');
-    singleton = lock(path.join(config.stateDirectory, 'runner-lock.sqlite'));
-    if (!singleton || readCapacityOwnership(config.stateDirectory, binding.owners).size ||
-        digest(bytes(watcherFile)) !== digest(watcherBytes)) throw Error('Controller package custody remains unresolved');
-    fs.unlinkSync(watcherFile);
+    // The watch loop retains business exit 1 after an ordinary failed build.
+    // Only its private positive drain proof plus this original child join can
+    // distinguish that outcome from unresolved native command custody.
+    if(!drain||ipcInvalid||childSignal||!admitted||!terminalMessage)throw Error('Installed watcher closure remains unresolved');
+    const terminalBytes=bytes(terminalFile),terminal=JSON.parse(terminalBytes);
+    if(digest(terminalBytes)!==terminalMessage.terminalSha256||!equal(terminal,{kind:'aglit-installed-watcher-closed-v1',version:1,watcherSha256,child:admitted,exitCode:code,returned:true,drained:true,owners:binding.owners}))throw Error('Original watcher terminal proof differs');
+    const held=quiescent(config,binding.owners);
+    try{if(!bytes(watcherFile).equals(watcherBytes)||!bytes(terminalFile).equals(terminalBytes))throw Error('Original watcher custody changed');fs.unlinkSync(terminalFile);fs.unlinkSync(watcherFile);}finally{held.close();}
     const closureFd = fs.openSync(pool, fs.constants.O_RDONLY);
     try { fs.fsyncSync(closureFd); } finally { fs.closeSync(closureFd); }
-    return { exitCode: code };
+    return { exitCode: 0,watcherExitCode:code };
   } catch (error) {
     drainChild();
     if (closed) await closed.catch(() => {});
@@ -254,4 +319,4 @@ if (require.main === module) {
   console.error('Controller source preparation is unavailable; update the installed Pipeline entry.');
   process.exitCode = 1;
 }
-module.exports = { runController, validateInvocation };
+module.exports = { runController, validateInvocation,validateInstalledWatcher };

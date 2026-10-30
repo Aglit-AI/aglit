@@ -2,9 +2,21 @@
 
 const fs = require('fs');
 const path = require('path');
+const os = require('os');
+const computerUseRoot = path.join(process.platform === 'darwin' ? path.join(os.homedir(), 'Library/Application Support') :
+  process.platform === 'win32' ? process.env.APPDATA || path.join(os.homedir(), 'AppData/Roaming') : path.join(os.homedir(), '.config'), 'Aglit Computer Use');
+const computerUseRequested = process.argv.includes('--computer-use') || process.execPath.startsWith(path.join(computerUseRoot, 'runtime') + path.sep);
+if (computerUseRequested) {
+  const receiptPath = path.join(computerUseRoot, 'installation.json');
+  if (fs.lstatSync(computerUseRoot).isSymbolicLink() || fs.lstatSync(receiptPath).isSymbolicLink() || fs.statSync(receiptPath).size > 65536)
+    throw new Error('Native Computer Use installation receipt required');
+  const receipt = JSON.parse(fs.readFileSync(receiptPath, 'utf8'));
+  if (receipt.kind !== 'aglit-computer-use-installation-v1' || receipt.root !== computerUseRoot ||
+      fs.realpathSync(receipt.executable) !== fs.realpathSync(process.execPath)) throw new Error('Computer Use installed executable differs');
+}
 
 const bootstrapLogPath =
-  process.env.AGLIT_BOOTSTRAP_LOG_PATH ||
+  (computerUseRequested ? path.join(computerUseRoot, 'bootstrap.log') : process.env.AGLIT_BOOTSTRAP_LOG_PATH) ||
   (process.env.APPDATA ? path.join(process.env.APPDATA, 'Aglit AI', 'bootstrap.log') : null);
 
 function writeBootstrapLog(message) {
@@ -85,7 +97,7 @@ const supervisorCandidates = [
 const packagedDesktop = process.type === 'browser' && require('electron').app.isPackaged &&
   process.env.NODE_ENV !== 'development' && !require('electron').app.getVersion().includes('-local.') &&
   (process.platform === 'darwin' && process.arch === 'arm64' || process.platform === 'win32' && process.arch === 'x64');
-const wantsRuntimeSupervisor = process.env.AGLIT_SUPERVISED_GENERATION !== '1' &&
+const wantsRuntimeSupervisor = !computerUseRequested && process.env.AGLIT_SUPERVISED_GENERATION !== '1' &&
   (process.argv.includes('--aglit-runtime-supervisor') || packagedDesktop);
 const targetCandidates = wantsRuntimeSupervisor ? supervisorCandidates : mainCandidates;
 const target = targetCandidates.find(candidate => fs.existsSync(candidate));
@@ -233,7 +245,33 @@ try {
     Module._initPaths();
     writeBootstrapLog(`nodePath=${process.env.NODE_PATH}`);
   }
-  require(target);
+  // Packaged Windows Electron ignores a positional application root. Resolve
+  // supervised signed generations through installed native verification instead.
+  if (process.platform === 'win32' && process.env.AGLIT_PRODUCTION_RUNTIME_RELEASE !== undefined) {
+    if (computerUseRequested || wantsRuntimeSupervisor) throw new Error('Conflicting signed runtime launch mode');
+    const nativeEntry = path.join(process.resourcesPath, 'app.asar.unpacked',
+      'dist-electron', 'desktop-app', 'electron', 'runtime-native-entry.js');
+    const verified = require(nativeEntry).loadSignedRuntimeEntry();
+    if (Module._cache[verified.entryPath]) throw new Error('Signed runtime entry was already loaded');
+    // Compile the exact signed buffer, retaining ordinary CommonJS filenames,
+    // relative resolution, parent linkage and cycle/cache behavior.
+    const runtimeModule = new Module(verified.entryPath, module);
+    runtimeModule.filename = verified.entryPath;
+    runtimeModule.paths = Module._nodeModulePaths(path.dirname(verified.entryPath));
+    Module._cache[verified.entryPath] = runtimeModule;
+    try {
+      writeBootstrapLog(`signed_runtime_entry=${verified.entryPath}`);
+      runtimeModule._compile(verified.bytes.toString('utf8'), verified.entryPath);
+      runtimeModule.loaded = true;
+    } catch (error) {
+      delete Module._cache[verified.entryPath];
+      const childIndex = module.children.indexOf(runtimeModule);
+      if (childIndex >= 0) module.children.splice(childIndex, 1);
+      throw error;
+    }
+  } else {
+    require(target);
+  }
 } catch (error) {
   writeBootstrapLog(`require failed: ${error?.stack || error?.message || String(error)}`);
   throw error;

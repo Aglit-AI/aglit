@@ -1,0 +1,457 @@
+import { randomUUID } from "node:crypto";
+import type { DesktopService } from "../desktop-automation-service";
+import type {
+  AccessibilityTreeNode,
+  DesktopWindow,
+} from "../../tool/first-party-providers/desktop/types";
+
+export type SystemPromptScope = { agentId: string; sessionId: string };
+export type SystemPromptCredential = { username: string; password: string };
+export type SystemPromptResult = {
+  status: string;
+  challenge_id?: string;
+  expires_at?: string;
+  response?: "allow_once" | "deny";
+  prompt?: {
+    app_id: string;
+    pid: number;
+    window_id: number;
+    text: string;
+    buttons: string[];
+    requires_authentication: boolean;
+    credential_type: "system" | "keychain" | "none";
+    allowed_responses: string[];
+  };
+};
+type Snapshot = {
+  window: DesktopWindow;
+  localUsername?: string;
+  fingerprint: string;
+  prompt: NonNullable<SystemPromptResult["prompt"]>;
+  field?: AccessibilityTreeNode;
+  allow?: AccessibilityTreeNode;
+  deny?: AccessibilityTreeNode;
+};
+type Challenge = {
+  scope: string;
+  snapshot: Snapshot;
+  expires: number;
+  cancelled: boolean;
+  detach(): void;
+};
+const supportedApps = new Set([
+  "com.apple.SecurityAgent",
+  "com.apple.Passwords",
+]);
+const lifetimeMs = 45_000;
+const center = (node: AccessibilityTreeNode) => {
+  const f = node.frame;
+  if (
+    !f ||
+    ![f.x, f.y, f.width, f.height].every(Number.isFinite) ||
+    f.width <= 0 ||
+    f.height <= 0
+  )
+    throw Error("Unsupported system prompt control");
+  return { x: f.x + f.width / 2, y: f.y + f.height / 2 };
+};
+
+/** Orchestrates only DesktopService's existing observation, focus and native input methods. */
+export class DesktopSystemPromptController {
+  private challenges = new Map<string, Challenge>();
+  private inspections = new Map<string, symbol>();
+  private activeResponse?: Challenge;
+  constructor(
+    private readonly desktop: Pick<
+      DesktopService,
+      | "prepareSystemPromptInput"
+      | "getWindows"
+      | "getAccessibilityTree"
+      | "focusWindow"
+      | "clickInProcess"
+      | "typeToProcess"
+      | "sendKeyToProcess"
+    >,
+  ) {}
+  private key(scope: SystemPromptScope) {
+    return JSON.stringify([scope.agentId, scope.sessionId]);
+  }
+  close(scope?: SystemPromptScope): void {
+    if (
+      this.activeResponse &&
+      (!scope || this.activeResponse.scope === this.key(scope))
+    ) {
+      this.activeResponse.cancelled = true;
+    }
+    if (scope) this.inspections.delete(this.key(scope));
+    else this.inspections.clear();
+    for (const [id, entry] of this.challenges) {
+      if (!scope || entry.scope === this.key(scope)) {
+        this.challenges.delete(id);
+        entry.detach();
+      }
+    }
+  }
+
+  private async observe(window: DesktopWindow): Promise<Snapshot | null> {
+    const pid = window.ownerProcessId,
+      id = Number(window.id);
+    if (
+      !supportedApps.has(window.appId) ||
+      !pid ||
+      !Number.isSafeInteger(id) ||
+      id <= 0
+    )
+      return null;
+    const inspect = (maxDepth: number) =>
+      this.desktop.getAccessibilityTree({
+        appId: window.appId,
+        processName: window.ownerName,
+        processId: pid,
+        windowId: id,
+        windowBounds: window.bounds,
+        maxDepth,
+        includeAttributes: true,
+        systemPrompt: true,
+      });
+    // Do not traverse an unlocked password vault or inspect its saved entries.
+    let result = await inspect(window.appId === "com.apple.Passwords" ? 3 : 7);
+    if (
+      window.appId === "com.apple.Passwords" &&
+      result?.success &&
+      result.tree
+    ) {
+      const shallow = [result.tree],
+        names: string[] = [];
+      let secure = false;
+      while (shallow.length) {
+        const node = shallow.shift()!;
+        if (node.title) names.push(node.title);
+        if (node.subrole === "AXSecureTextField") secure = true;
+        shallow.push(...(node.children ?? []));
+      }
+      if (!/Passwords Is Locked/i.test(names.join(" "))) return null;
+      if (!secure) result = await inspect(7);
+    }
+    if (!result?.success || result.windowId !== id || !result.tree)
+      throw Error("System prompt observation unavailable");
+    const nodes: AccessibilityTreeNode[] = [],
+      queue = [result.tree];
+    while (queue.length) {
+      const node = queue.shift()!;
+      nodes.push(node);
+      if (nodes.length > 160) throw Error("System prompt tree is too large");
+      queue.push(...(node.children ?? []));
+    }
+    // Existing AX tree inspection reads names/roles/frames, never editable AXValue.
+    const labels = nodes.flatMap((node) => (node.title ? [node.title] : []));
+    const text = [...new Set(labels)].join("\n");
+    if (text.length > 4096) return null;
+    const fields = nodes.filter((node) => node.subrole === "AXSecureTextField");
+    const buttons = nodes.filter((node) => node.role === "AXButton");
+    const find = (names: string[]) => {
+      const matches = buttons.filter(
+        (node) => names.includes(node.title ?? "") && node.enabled !== false,
+      );
+      return matches.length === 1 ? matches[0] : undefined;
+    };
+    const keychain =
+      window.appId === "com.apple.SecurityAgent" &&
+      /keychain/i.test(text) &&
+      buttons.some((node) => node.title === "Always Allow") &&
+      !!find(["Allow"]) &&
+      !!find(["Deny"]);
+    const requestedUser =
+      /Enter the password for the user [“"]([^”"]+)[”"]/i.exec(text)?.[1];
+    const passwords =
+      window.appId === "com.apple.Passwords" &&
+      fields.length === 1 &&
+      /Passwords Is Locked/i.test(text) &&
+      !!requestedUser &&
+      !!result.localAccount &&
+      [result.localAccount.username, result.localAccount.fullName].includes(
+        requestedUser,
+      );
+    if (!keychain && !passwords) return null;
+    if (
+      fields.length > 1 ||
+      nodes.some(
+        (node) =>
+          ["AXCheckBox", "AXRadioButton", "AXPopUpButton"].includes(
+            node.role ?? "",
+          ) ||
+          node.role === "AXTextArea" ||
+          node.role === "AXComboBox" ||
+          (node.role === "AXTextField" && node.subrole !== "AXSecureTextField"),
+      )
+    )
+      return null;
+    const allow = keychain ? find(["Allow"]) : find(["Unlock", "OK"]);
+    const deny = keychain ? find(["Deny"]) : find(["Cancel"]);
+    const credentialType = !fields.length
+      ? "none"
+      : passwords || /[“"']login[”"'] keychain password/i.test(text)
+        ? "system"
+        : "keychain";
+    const prompt: NonNullable<SystemPromptResult["prompt"]> = {
+      app_id: window.appId,
+      pid,
+      window_id: id,
+      text,
+      buttons: buttons.map((node) => node.title ?? ""),
+      requires_authentication: fields.length === 1,
+      credential_type: credentialType,
+      allowed_responses: ["allow_once", ...(deny ? ["deny"] : [])],
+    };
+    const fingerprint = JSON.stringify({
+      pid,
+      id,
+      appId: window.appId,
+      bounds: window.bounds,
+      tree: nodes.map((node) => ({
+        role: node.role,
+        subrole: node.subrole,
+        title: node.title,
+        identifier: node.identifier,
+        enabled: node.enabled,
+        frame: node.frame,
+      })),
+    });
+    return {
+      window,
+      localUsername: result.localAccount?.username,
+      fingerprint,
+      prompt,
+      field: fields[0],
+      allow,
+      deny,
+    };
+  }
+
+  private async current(original: Snapshot): Promise<Snapshot | null> {
+    const matches = (
+      await this.desktop.getWindows(original.window.appId)
+    ).filter(
+      (window) =>
+        Number(window.id) === original.prompt.window_id &&
+        window.ownerProcessId === original.prompt.pid &&
+        window.appId === original.window.appId,
+    );
+    return matches.length === 1 ? this.observe(matches[0]) : null;
+  }
+
+  async inspect(
+    scope: SystemPromptScope,
+    authorize: () => Promise<void>,
+    signal?: AbortSignal,
+  ): Promise<SystemPromptResult> {
+    await authorize();
+    signal?.throwIfAborted();
+    this.close(scope);
+    if (this.challenges.size + this.inspections.size >= 32)
+      return { status: "native_busy" };
+    const inspection = Symbol(),
+      scopeKey = this.key(scope);
+    this.inspections.set(scopeKey, inspection);
+    try {
+      const windows = (await this.desktop.getWindows()).filter((window) =>
+        supportedApps.has(window.appId),
+      );
+      if (windows.length > 8) return { status: "ambiguous_prompt" };
+      const matches: Snapshot[] = [];
+      for (const window of windows) {
+        signal?.throwIfAborted();
+        const snapshot = await this.observe(window);
+        if (snapshot) matches.push(snapshot);
+      }
+      if (!matches.length)
+        return {
+          status: windows.some(
+            (window) => window.appId === "com.apple.SecurityAgent",
+          )
+            ? "unsupported_prompt"
+            : "no_prompt",
+        };
+      if (matches.length !== 1) return { status: "ambiguous_prompt" };
+      await authorize();
+      signal?.throwIfAborted();
+      if (this.inspections.get(scopeKey) !== inspection)
+        return { status: "execution_cancelled" };
+      const id = randomUUID(),
+        expires = Date.now() + lifetimeMs,
+        abort = () => this.close(scope);
+      const timer = setTimeout(() => {
+        this.challenges.delete(id);
+        detach();
+      }, lifetimeMs);
+      const detach = () => {
+        clearTimeout(timer);
+        signal?.removeEventListener("abort", abort);
+        if (this.inspections.get(scopeKey) === inspection)
+          this.inspections.delete(scopeKey);
+      };
+      timer.unref();
+      signal?.addEventListener("abort", abort, { once: true });
+      this.challenges.set(id, {
+        scope: this.key(scope),
+        snapshot: matches[0],
+        expires,
+        cancelled: false,
+        detach,
+      });
+      return {
+        status: "pending",
+        challenge_id: id,
+        expires_at: new Date(expires).toISOString(),
+        prompt: matches[0].prompt,
+      };
+    } catch {
+      return {
+        status: signal?.aborted ? "execution_cancelled" : "native_unavailable",
+      };
+    } finally {
+      if (this.inspections.get(scopeKey) === inspection)
+        this.inspections.delete(scopeKey);
+    }
+  }
+
+  async respond(
+    scope: SystemPromptScope,
+    id: string,
+    response: "allow_once" | "deny",
+    authorize: () => Promise<void>,
+    credential: () => Promise<SystemPromptCredential | null>,
+    signal?: AbortSignal,
+  ): Promise<SystemPromptResult> {
+    await authorize();
+    signal?.throwIfAborted();
+    if (this.activeResponse) return { status: "native_busy" };
+    const entry = this.challenges.get(id);
+    if (
+      !entry ||
+      entry.scope !== this.key(scope) ||
+      entry.expires <= Date.now()
+    )
+      return { status: "stale_challenge" };
+    this.challenges.delete(id);
+    entry.detach();
+    const original = entry.snapshot;
+    if (!original.prompt.allowed_responses.includes(response))
+      return { status: "unsupported_response" };
+    this.activeResponse = entry;
+    let secret: SystemPromptCredential | null = null,
+      inputStarted = false,
+      submitted = false;
+    const live = async () => {
+      await authorize();
+      signal?.throwIfAborted();
+      if (entry.cancelled || Date.now() >= entry.expires)
+        throw Error("System prompt challenge expired or cancelled");
+    };
+    try {
+      await live();
+      await this.desktop.prepareSystemPromptInput();
+      const before = await this.current(original);
+      if (!before || before.fingerprint !== original.fingerprint)
+        return { status: "stale_challenge" };
+      if (response === "allow_once" && original.field) {
+        if (original.prompt.credential_type !== "system")
+          return { status: "authentication_required" };
+        await live();
+        secret = await credential();
+        if (!secret?.password || secret.username !== original.localUsername)
+          return { status: "credential_not_configured" };
+      }
+      await live();
+      const rechecked = await this.current(original);
+      if (!rechecked || rechecked.fingerprint !== original.fingerprint)
+        return { status: "stale_challenge" };
+      const w = original.window,
+        pid = original.prompt.pid,
+        windowNumber = original.prompt.window_id;
+      await live();
+      // SecurityAgent is an OS background service. Its native scoped AX click
+      // acknowledges the original control without normal-app activation.
+      // Credential HID still requires the exact system-focused secure field.
+      if (
+        w.appId !== "com.apple.SecurityAgent" &&
+        !(await this.desktop.focusWindow(
+          w.appId,
+          windowNumber,
+          w.ownerName,
+          pid,
+        ))
+      )
+        return { status: "native_unavailable" };
+      const focused = await this.current(original);
+      if (!focused || focused.fingerprint !== original.fingerprint)
+        return { status: "stale_challenge" };
+      if (response === "allow_once" && original.field && secret) {
+        const point = center(original.field);
+        await live();
+        inputStarted = true;
+        const clicked = await this.desktop.clickInProcess(
+          pid,
+          point.x,
+          point.y,
+          "left",
+          { windowNumber },
+        );
+        if (!clicked.success) return { status: "response_unconfirmed" };
+        await live();
+        submitted = !original.allow;
+        const typed = await this.desktop.typeToProcess(pid, secret.password, {
+          windowNumber,
+          sensitive: true,
+          pressEnter: submitted,
+        });
+        secret = null;
+        if (!typed.success) return { status: "response_unconfirmed" };
+      }
+      if (!submitted) {
+        await live();
+        const ready = await this.current(original);
+        if (!ready || ready.fingerprint !== original.fingerprint)
+          return { status: "response_unconfirmed" };
+        const button = response === "deny" ? original.deny : original.allow;
+        await live();
+        inputStarted = true;
+        if (button) {
+          const point = center(button);
+          if (
+            !(
+              await this.desktop.clickInProcess(pid, point.x, point.y, "left", {
+                windowNumber,
+              })
+            ).success
+          )
+            return { status: "response_unconfirmed" };
+        } else if (
+          !(await this.desktop.sendKeyToProcess(pid, 36, { windowNumber }))
+            .success
+        ) {
+          return { status: "response_unconfirmed" };
+        }
+      }
+      for (let attempt = 0; attempt < 4; attempt++) {
+        await new Promise((resolve) => setTimeout(resolve, 200));
+        const after = await this.current(original);
+        if (!after) return { status: "responded", response };
+        if (after.fingerprint !== original.fingerprint)
+          return { status: "authentication_failed" };
+      }
+      return { status: "response_unconfirmed" };
+    } catch {
+      return {
+        status: inputStarted
+          ? "response_unconfirmed"
+          : signal?.aborted || entry.cancelled
+            ? "execution_cancelled"
+            : "native_unavailable",
+      };
+    } finally {
+      secret = null;
+      this.activeResponse = undefined;
+    }
+  }
+}

@@ -13,6 +13,7 @@ type OAuthAccountDependencies = {
   assertOwner(): Promise<unknown>;
   assertCredentialOwner?(): Promise<unknown>;
   openOAuthUrl(url: string): Promise<void>;
+  registerCodeCompletion?(complete:(code:string)=>Promise<void>):()=>void;
 };
 export async function customerOAuthAccount(deps:OAuthAccountDependencies & {provider:CustomerOAuthProvider}) {
   if(!customerOAuthProviders.includes(deps.provider))throw new Error('OAuth provider unavailable');return runOAuthAccount(deps);
@@ -42,6 +43,7 @@ async function runOAuthAccount(deps:OAuthAccountDependencies) {
   const credential = deps.mode === 'refresh' && account
     ? deps.vault.credential(deps.ownerId, account.id, deps.provider) : undefined;
   let replaced = false;
+  let unregisterCodeCompletion:(()=>void)|undefined;
   let library: Awaited<ReturnType<typeof startOAuthProxyLibrary>> | undefined;
   const validateCodexCredential = (bytes: Buffer) => {
     try { const projected = projectCustomerCodexOAuthCredential(bytes); projected.fill(0); }
@@ -71,6 +73,7 @@ async function runOAuthAccount(deps:OAuthAccountDependencies) {
       await library.refreshCredential();
     if (deps.mode === 'connect') {
       const login = await library.beginLogin();
+      if(deps.provider==='grok')unregisterCodeCompletion=deps.registerCodeCompletion?.(code=>library!.completeLoginCode(code));
       await deps.assertOwner(); deps.signal.throwIfAborted();
       const deadline = Date.now() + 10 * 60 * 1000;
       await deps.openOAuthUrl(login.url);
@@ -97,6 +100,7 @@ async function runOAuthAccount(deps:OAuthAccountDependencies) {
       ? 'Provider sign-in cancelled' : 'Provider sign-in did not complete');
     throw error;
   } finally {
+    unregisterCodeCompletion?.();
     credential?.fill(0);
     await library?.close();
   }

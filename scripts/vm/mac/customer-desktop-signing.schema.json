@@ -864,7 +864,7 @@
         },
         "packetDirectory": {
           "type": "string",
-          "pattern": "^/Users/admin/\\.aglit-ai/purgeable-artifacts/customer-desktop-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}/packet$"
+          "pattern": "^/Users/admin/\\.aglit-ai/(?:purgeable-artifacts|pipelines/artifacts)/customer-desktop-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}/packet$"
         },
         "reusedBootstrapDirectory": {
           "const": "/Users/admin/.aglit-ai/purgeable-artifacts/customer-bootstrap-a02b74ef-34c1-42e0-82b1-293214a0c47a"
@@ -891,7 +891,7 @@
         },
         "packetDirectory": {
           "type": "string",
-          "pattern": "^/Users/admin/\\.aglit-ai/purgeable-artifacts/customer-desktop-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}/packet$"
+          "pattern": "^/Users/admin/\\.aglit-ai/(?:purgeable-artifacts|pipelines/artifacts)/customer-desktop-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}/packet$"
         },
         "reusedBootstrapDirectory": {
           "const": "/Users/admin/.aglit-ai/purgeable-artifacts/customer-bootstrap-a02b74ef-34c1-42e0-82b1-293214a0c47a"

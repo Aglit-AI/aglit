@@ -1,5 +1,16 @@
 # Pipeline output custody and retention
 
+
+Pipeline and local release output belongs under ~/.aglit-ai/pipelines.
+Reuse fixed target build/output folders. Automatic Pipeline, pnpm-prune,
+mobile-output and guest deploy-cache cleanup jobs have been removed at Allen's
+request; do not restore them or make their retired metadata checks a release
+prerequisite. For an explicitly authorized purge, stop the relevant writers,
+preserve authored source, device data and the running app, remove the exact
+generated paths with ordinary filesystem commands, and verify actual free bytes.
+Older retention case notes are historical evidence, not instructions to recreate
+the removed jobs.
+
 Keep the current reusable source/build trees, compiler/CAS/Nx caches and every
 referenced delta base. Trace actual build, archive and controller input selectors
 before classifying old output as disposable; runtime inactivity alone is not
@@ -120,3 +131,53 @@ retain the small result/hash records. A failed check does not justify permanent
 installer, candidate and expanded-app copies outside Pipeline retention. Existing
 QA payloads stay with their original recovery owner until pins and closure are
 verified; do not blindly adopt or delete them.
+
+Generated-cache recovery must inventory each fixed allowlisted target independently.
+Agle retained 2.9 GB in Gradle 8.14.3 while the absent build-cache-1 made the
+entire original preview fail. Record absence in the reviewed plan, revalidate it
+at apply, and preserve all existing native owner, file, store and cache-tag
+guards. Never create a missing cache just to satisfy cleanup admission.
+
+When all old package components defer with zero matched references, inspect the
+bounded unknown reader families. Agle was held by the selected GitHub publisher
+revision after Windows publication changes; its Mac existing-input first-byte
+registration and helper were unchanged. Review those exact bytes and extend only
+that consumer compatibility set, then verify a real native collection and free
+bytes. Never treat an unrelated code revision as an active artifact reference.
+
+After an Agle guest reboot, closed publication-copy cleanup rejected unchanged
+inodes because st_dev changed from 16777230 to 16777229. The original volume
+UUID, physical binding and every other directory identity field still matched.
+Use that already-verified stable volume UUID while comparing saved identities;
+require all current payload paths to remain on that same current native device,
+and retain exact inode/birth/owner/metadata, byte hashes and native closure checks.
+
+A successful release can be followed by an unrelated Wrangler transport failure.
+Do not purge its pending publication or replay it from `fetch failed` alone. The
+exact native reconciliation may record `unchanged` only after original publisher
+closure and two complete fresh observations matching all four original Worker
+identities. Keep the native output and reconciliation receipt, then use the normal
+new-publication path. This outcome is distinct from provider rejection and success.
+
+On Agle's replacement VM, the admitted iOS compiled-resource cache was absent.
+The device build then failed in actool because no Simulator runtime was available.
+Preserve `~/.aglit-ai/release-artifacts/ios-compiled-resources/current` during
+original-host VM recovery and storage maintenance. The existing
+`scripts/deploy/ios-compiled-resources.cjs` reader supports reuse of unchanged
+image and launch resources. Restore them only from a retained original IPA bound
+to its selected build receipt and full SHA-256, verified distribution signature
+and team, and identical complete source-asset Git/disk hashes. Keep the actual
+original producer SHA and archive hash; do not relabel a build or alter its IPA.
+Verify reader admission and the normal builder's archived-resource hashes.
+This route does not require installing or booting a mobile Simulator.
+
+An isolated pnpm graph can be complete while Metro's old flat lookup fails on a
+transitive dependency such as React Native's `nullthrows`. Exercise the actual
+Metro dependency graph before deleting or reinstalling dependencies. Preserve
+mobile React and its subpath routing when enabling dependency-local lookup.
+A real dependency-admission capacity exit 75 must also survive the mobile CLI
+boundary with its original terminal frame. The outer native runner still verifies
+that frame and command closure before treating the result as a resumable wait.
+
+
+Native pnpm refusal diagnostics report only the fixed `aglit-native-pnpm-refusal-v1` phase/code enums. The original exit, caller/source/lease/native-use predicates and uncertain-owner preservation remain authoritative; a diagnostic is not successful installation, cleanup or permission to retry. Inspect the next genuine registered producer occurrence after source adoption; never substitute an observer invocation or print raw exceptions, arguments, environment or configuration.

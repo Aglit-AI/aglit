@@ -24,10 +24,10 @@ const context = vm.createContext({__dirname:path.join(repo,'scripts/sync'),conso
     if (name === 'fs') return readOnlyFs;
     if (name === 'path') return path;
     if (name === 'yaml') return yaml;
-    if (name === './types-tooling.cjs') return {load: dependency => {
-      if (dependency !== 'yaml') throw new Error('Unexpected canonical tooling dependency');
+    if (name === './types-tooling.cjs') return Object.freeze({load:dependency=>{
+      if(dependency!=='yaml')throw new Error('Unexpected canonical parser dependency');
       return yaml;
-    }};
+    }});
     if (name === './boolean-schema-type') return require(path.join(repo,'scripts/sync/boolean-schema-type.js'));
     if (name === './write-file-if-changed') return {writeFileIfChanged:()=>{throw new Error('Canonical writer unavailable');}};
     throw new Error('Unexpected canonical generator dependency');

@@ -6,7 +6,7 @@ import * as dotenv from 'dotenv';
 import * as fs from 'fs';
 import type { Plugin, ProxyOptions, UserConfig } from 'vite';
 import path from 'path';
-import { defineConfig, loadEnv } from 'vite';
+import { defineConfig, loadEnv, normalizePath } from 'vite';
 import { resolveViteWorktreeConfig } from '../../scripts/dev/vite-worktree-config.cjs';
 import { createOperatorViteEnvironmentPlugin, loadOperatorViteEnvironment } from '../../scripts/dev/vite-operator-env.cjs';
 import { operatorConfigurationRoots, readOperatorFile } from '../../scripts/deploy/pipeline-operator-config.cjs';
@@ -26,6 +26,10 @@ const customerHostSourceRoots = [
   // Isolated checkouts can reuse dependencies through a symlink. Vite
   // resolves asset requests to the real directory before checking access.
   fs.realpathSync(monorepoNodeModulesPath),
+  // Task-local installs can link individual packages instead of this directory.
+  // Vite's own client and React must remain inside the admitted dependency roots.
+  path.dirname(reactPath),
+  path.dirname(reactDomPath),
   ...(fs.existsSync(path.resolve(__dirname, 'node_modules'))
     ? [fs.realpathSync(path.resolve(__dirname, 'node_modules'))]
     : []),
@@ -41,11 +45,113 @@ const sourceHostUi = process.env.AGLIT_SOURCE_HOST_UI === '1';
 // vendor runtime to its real file instead of treating it as authored source.
 function customerHostReactRefreshRuntime(): Plugin {
   const runtime = path.join(path.dirname(createRequire(path.join(__dirname, 'package.json')).resolve('@vitejs/plugin-react-swc')), 'refresh-runtime.js');
+  // Vite import analysis gives component imports this file URL. Its HTML
+  // preamble bypasses import analysis: keep hook injection and registrations
+  // on the same ESM instance (including Windows drive-letter paths).
+  const runtimeUrl = path.posix.join('/@fs/', normalizePath(runtime));
   return {
     name: 'aglit-host-react-refresh-file', enforce: 'pre',
     resolveId(id) { if (id === '/@react-refresh') return runtime; },
     load(id) {
       if (id === runtime) return fs.readFileSync(runtime, 'utf8').replace(/__README_URL__/g, 'https://github.com/vitejs/vite-plugin-react/tree/main/packages/plugin-react-swc');
+    },
+    transformIndexHtml: {
+      order: 'post',
+      handler(html) {
+        return html.replace(
+          /(<script\b[^>]*\btype=["']module["'][^>]*>)([\s\S]*?)(<\/script\s*>)/gi,
+          (_script, open: string, body: string, close: string) => open + body.replace(
+            /(\bimport\s*\{\s*injectIntoGlobalHook\s*\}\s*from\s*)(["'])\/@react-refresh\2/g,
+            (_import: string, prefix: string) => prefix + JSON.stringify(runtimeUrl)
+          ) + close
+        );
+      },
+    },
+  };
+}
+
+// Observation only: these reports grant no source/native authority, and
+// afterUpdate means Vite applied an update, not that React committed a render.
+function customerHostHmrObservation(): Plugin {
+  const event = 'aglit:source-hmr-observation';
+  const stages = ['ready', 'beforeUpdate', 'afterUpdate', 'error'];
+  let remaining = 128;
+  const report = (record: Record<string, unknown>) => {
+    if (remaining <= 0) return;
+    remaining -= 1;
+    console.info(JSON.stringify({ kind: 'aglit-source-hmr-observation-v1', ...record }));
+  };
+  return {
+    name: 'aglit-source-hmr-observation',
+    apply: 'serve',
+    transformIndexHtml() {
+      return [{ tag: 'script', attrs: { type: 'module' }, injectTo: 'head', children: `
+import { createHotContext } from '/@vite/client';
+const hot = createHotContext('/__aglit_source_hmr_observation');
+let sequence = 0;
+const report = stage => {
+  if (sequence < 128) hot.send(${JSON.stringify(event)}, { version: 1, stage, sequence: ++sequence });
+};
+hot.on('vite:beforeUpdate', () => report('beforeUpdate'));
+hot.on('vite:afterUpdate', () => report('afterUpdate'));
+hot.on('vite:error', () => report('error'));
+report('ready');
+` }];
+    },
+    configureServer(server) {
+      const sequences = new WeakMap<object, number>();
+      const clients = new WeakMap<object, number>();
+      let nextClient = 0;
+      let captureReports = 64;
+      server.ws.on('aglit:desktop-capture-observation', (value: unknown) => {
+        if (captureReports <= 0 || !value || typeof value !== 'object' || Array.isArray(value)) return;
+        const payload = value as Record<string, unknown>;
+        if (Object.keys(payload).sort().join(',') !== 'audioTracks,liveAudioTracks,path,reason,requestedAudio,sequence,stage,version' ||
+            payload.version !== 1 || typeof payload.path !== 'string' || !['display-media','source-id','ipc-frame'].includes(payload.path) ||
+            typeof payload.stage !== 'string' || !['ready','skip-api','skip-target','target','request','progress'].includes(payload.stage) ||
+            typeof payload.reason !== 'string' || !['none','not-allowed','not-readable','aborted','timeout','target-rejected','other'].includes(payload.reason) ||
+            typeof payload.requestedAudio !== 'boolean' || !['sequence','audioTracks','liveAudioTracks'].every(key => typeof payload[key] === 'number' && Number.isSafeInteger(payload[key])) ||
+            Number(payload.sequence) < 1 || Number(payload.sequence) > 32 || Number(payload.audioTracks) < 0 || Number(payload.audioTracks) > 16 ||
+            Number(payload.liveAudioTracks) < 0 || Number(payload.liveAudioTracks) > Number(payload.audioTracks)) return;
+        captureReports--;
+        console.info(JSON.stringify({kind:'aglit-desktop-capture-observation-v1', ...payload}));
+      });
+      let previewReports = 64;
+      server.ws.on('aglit:native-preview-observation', (value: unknown) => {
+        if (previewReports <= 0 || !value || typeof value !== 'object' || Array.isArray(value)) return;
+        const payload = value as Record<string, unknown>;
+        if (Object.keys(payload).sort().join(',') !== 'binding,current,decoded,demand,device,frame,keyHash,scope,sequence,stage,version' ||
+            payload.version !== 1 || typeof payload.stage !== 'string' || !['publisher','consumer','sample','stored'].includes(payload.stage) ||
+            typeof payload.device !== 'string' || !['missing','presentation','device'].includes(payload.device) ||
+            !['scope','binding','decoded','demand','current','frame'].every(key => typeof payload[key] === 'boolean') ||
+            payload.keyHash !== null && (typeof payload.keyHash !== 'string' || !/^[a-f0-9]{16}$/.test(payload.keyHash)) ||
+            !Number.isSafeInteger(payload.sequence) || Number(payload.sequence) < 1 || Number(payload.sequence) > 32) return;
+        previewReports--;
+        console.info(JSON.stringify({ kind: 'aglit-native-preview-observation-v1', ...payload }));
+      });
+      server.ws.on(event, (value: unknown, client) => {
+        if (!value || typeof value !== 'object' || Array.isArray(value)) return;
+        const payload = value as Record<string, unknown>;
+        if (Object.keys(payload).sort().join(',') !== 'sequence,stage,version' || payload.version !== 1 ||
+            typeof payload.stage !== 'string' || !stages.includes(payload.stage) ||
+            typeof payload.sequence !== 'number' || !Number.isSafeInteger(payload.sequence) || payload.sequence < 1 || payload.sequence > 128 ||
+            payload.sequence <= (sequences.get(client) ?? 0)) return;
+        let ordinal = clients.get(client);
+        if (ordinal === undefined) {
+          if (nextClient >= 128) return;
+          ordinal = ++nextClient;
+          clients.set(client, ordinal);
+        }
+        sequences.set(client, payload.sequence);
+        report({ stage: payload.stage, sequence: payload.sequence, client: ordinal });
+      });
+    },
+    handleHotUpdate(context) {
+      const file = context.file.replace(/\\/g, '/');
+      const family = file.endsWith('/src/components/setup/CustomerHostConsolePage.tsx') ? 'native-console' :
+        file.endsWith('/src/components/chat/new-chat/NewChatComposer.tsx') ? 'composer' :
+        file.endsWith('/src/components/chat/PastedContentInput.tsx') ? 'content-input' : 'other';
+      report({ stage: 'source-update', family, modules: Math.min(context.modules.length, 1000) });
     },
   };
 }
@@ -247,7 +353,7 @@ export default defineConfig(async ({ mode, command }): Promise<UserConfig> => {
   const baseEnv = sourceHostUi ? {} : loadOperatorViteEnvironment({packageRoot:__dirname,mode,loadEnv,prefixes:'',allowEmptyPrefix:true}) ?? loadEnv(mode, __dirname, '');
   const operatorEnvPlugin = sourceHostUi ? null : createOperatorViteEnvironmentPlugin({packageRoot:__dirname,mode,loadEnv});
   const env: Record<string, string | undefined> = sourceHostUi
-    ? { NODE_ENV: 'development', AGLIT_SOURCE_HOST_UI: '1', AGLIT_LOCAL_DEV_BUILD: '1' }
+    ? { NODE_ENV: 'development', AGLIT_SOURCE_HOST_UI: '1', AGLIT_LOCAL_DEV_BUILD: '1', AGLIT_DEV_WITH_PUBLIC_API: '1', AGLIT_LOCAL_PUBLIC_API_ORIGIN: 'http://127.0.0.1:8787', VITE_DESKTOP_APP_PORT: '5174' }
     : { ...baseEnv, ...monorepoEnv, ...process.env };
 
   // Use bundled env vars for production builds. Local dev runtime is served over HTTP,
@@ -260,7 +366,7 @@ export default defineConfig(async ({ mode, command }): Promise<UserConfig> => {
   // Local Vite must not proxy the renderer at that generation or it stalls production.
   const packagedRuntimePorts = new Set(['49117', '49118', '49119', '49217', '49218']);
   const configuredServerPort = env.SERVER_PORT || '49117';
-  const serverPort =
+  const serverPort = sourceHostUi ? '49117' :
     isLocalDevBuild && packagedRuntimePorts.has(configuredServerPort)
       ? env.AGLIT_DEV_SERVER_PORT || '55217'
       : configuredServerPort;
@@ -385,7 +491,7 @@ export default defineConfig(async ({ mode, command }): Promise<UserConfig> => {
           return cleaned === code ? null : { code: cleaned, map: null };
         },
       },
-      ...(sourceHostUi ? [customerHostReactRefreshRuntime(), {
+      ...(sourceHostUi ? [customerHostReactRefreshRuntime(), customerHostHmrObservation(), {
         name: 'aglit-host-source-dependency-roots',
         // Reuse exactly the ordinary roots even with older installed adapters.
         configResolved(config) { config.server.fs.allow = customerHostSourceRoots.map(root => root.replace(/\\/g, '/')); config.server.fs.strict = true; },
@@ -411,6 +517,10 @@ export default defineConfig(async ({ mode, command }): Promise<UserConfig> => {
     ],
     // Define environment variables that will be injected into the frontend
     define: {
+      ...(sourceHostUi ? {
+        'import.meta.env.VITE_SHOW_WEBRTC_CONNECTION_DETAILS': JSON.stringify(
+          process.env.VITE_SHOW_WEBRTC_CONNECTION_DETAILS === '1' ? '1' : ''),
+      } : {}),
       'import.meta.env.VITE_API_BASE_URL': JSON.stringify(apiBaseUrl),
       'import.meta.env.VITE_API_PORT': JSON.stringify(serverPort),
       'import.meta.env.VITE_PUBLIC_API_BASE_URL': JSON.stringify(publicApiTarget),
@@ -598,7 +708,6 @@ export default defineConfig(async ({ mode, command }): Promise<UserConfig> => {
               'dialog-overlay': path.resolve(__dirname, 'dialog-overlay.html'),
               'screen-overlay': path.resolve(__dirname, 'screen-overlay.html'),
               'stream-dock': path.resolve(__dirname, 'stream-dock.html'),
-              'interactive-learning': path.resolve(__dirname, 'interactive-learning.html'),
             },
         output: {
           // Obfuscate output file names

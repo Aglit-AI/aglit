@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 const { execFileSync } = require('node:child_process');
 const path = require('node:path');
+const fs = require('node:fs');
 
 const captureRoots = [
   'docs/remote-access/screenshots/', '.agents/proofs/', 'proof/', 'AGLE-417/', 'release-proof/',
@@ -8,7 +9,18 @@ const captureRoots = [
 const authoredExtensions = new Set(['.md', '.mdx', '.rst']);
 const mediaExtensions = new Set(['.png', '.jpg', '.jpeg', '.webp', '.gif', '.mp4', '.webm', '.mov']);
 
-function artifactReason(name) {
+function artifactReason(name, repoRoot = process.cwd()) {
+  const sourcePath = /^packages\/[^/]+\/(?:src|electron|shared)\//.test(name);
+  if (sourcePath && /\.(?:js|d\.ts)\.map$/.test(name))
+    return 'in-source compiler map';
+  if (sourcePath && name.endsWith('.d.ts') &&
+      fs.existsSync(path.join(repoRoot, name.slice(0, -5) + '.ts')))
+    return 'declaration beside authoritative TypeScript';
+  if (/^docs\/remote-access\/(?:canary-report-|qa-chat-panel-).*\.html$/.test(name) ||
+      /^docs\/remote-access\/(?:zero-downtime-|mac-bootstrap-deploy-health-|primary-assistant-email-canary-).*\.(?:ndjson|json|stop)$/.test(name))
+    return 'task/session run capture';
+  if (/^packages\/desktop-app\/(?:15|Triggered rebuild|echo|sleep|tail)$/.test(name))
+    return 'shell scratch artifact';
   const extension = path.posix.extname(name).toLowerCase();
   if (captureRoots.some(root => name.startsWith(root)) && !authoredExtensions.has(extension))
     return 'task/session capture';
@@ -30,7 +42,7 @@ function stagedArtifacts(repoRoot = process.cwd()) {
   const names = execFileSync('git', ['diff', '--cached', '--name-only', '--diff-filter=ACMRT', '-z'],
     { cwd: repoRoot, encoding: 'utf8', timeout: 10000 });
   return names.split('\0').filter(Boolean).flatMap(name => {
-    const reason = artifactReason(name);
+    const reason = artifactReason(name, repoRoot);
     return reason ? [{ name, reason }] : [];
   });
 }

@@ -1,4 +1,5 @@
 import { Request, Response, Router } from 'express';
+import { validateHeaderName, validateHeaderValue } from 'node:http';
 import { canUseCustomerVmHostRoute, isCustomerVmOnlyHost } from '../middleware/customer-vm-host-boundary';
 
 // Import ipcMain dynamically to support both Electron and standalone modes
@@ -560,8 +561,32 @@ export class BaseRouter {
     let result: any = null;
     let statusCode = 200;
     let headersSent = false;
+    const headers = new Map<string, number | string | readonly string[]>();
+
+    const assertHeadersWritable = () => {
+      if (headersSent) {
+        throw Object.assign(new Error('Cannot modify headers after they are sent'), {
+          code: 'ERR_HTTP_HEADERS_SENT',
+        });
+      }
+    };
 
     const mockResponse = {
+      setHeader: (name: string, value: number | string | readonly string[]) => {
+        assertHeadersWritable();
+        validateHeaderName(name);
+        validateHeaderValue(name, value);
+        headers.set(name.toLowerCase(), Array.isArray(value) ? [...value] : value);
+        return mockResponse;
+      },
+      getHeader: (name: string) => headers.get(name.toLowerCase()),
+      getHeaders: () => Object.assign(Object.create(null), Object.fromEntries(headers)),
+      getHeaderNames: () => [...headers.keys()],
+      hasHeader: (name: string) => headers.has(name.toLowerCase()),
+      removeHeader: (name: string) => {
+        assertHeadersWritable();
+        headers.delete(name.toLowerCase());
+      },
       status: (code: number) => {
         statusCode = code;
         return mockResponse;
@@ -577,6 +602,7 @@ export class BaseRouter {
         return mockResponse;
       },
       write: (chunk: string) => {
+        headersSent = true;
         if (streaming) {
           // For streaming responses, just log the chunk
           console.log(`[IPC Stream] ${chunk}`);
@@ -584,6 +610,7 @@ export class BaseRouter {
         return mockResponse;
       },
       end: () => {
+        headersSent = true;
         return mockResponse;
       },
       sendFile: (

@@ -128,7 +128,7 @@ export interface GeneratedPublicApiRoutes {
   };
   '/downloads/customer/mac': {
     input: {};
-    output: components['schemas']['PublicCustomerDownload'];
+    output: components['schemas']['PublicCustomerStoreDownload'];
   };
   '/downloads/customer/mac/factories/:archiveName': {
     input: {
@@ -145,7 +145,7 @@ export interface GeneratedPublicApiRoutes {
   };
   '/downloads/customer/windows': {
     input: {};
-    output: components['schemas']['PublicCustomerWindowsDownload'];
+    output: components['schemas']['PublicCustomerStoreDownload'];
   };
   '/downloads/customer/windows/versions/:version/assets/:assetName': {
     input: {
@@ -913,7 +913,7 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
     method: 'GET',
     methods: ["GET"],
     target: 'api',
-    responseKind: 'arrayBuffer',
+    responseKind: 'void',
     requestBodyKeys: null,
   },
   '/downloads/customer/mac/versions/:version/assets/:assetName': {
@@ -921,7 +921,7 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
     method: 'GET',
     methods: ["GET"],
     target: 'api',
-    responseKind: 'arrayBuffer',
+    responseKind: 'void',
     requestBodyKeys: null,
   },
   '/downloads/customer/windows': {
@@ -937,7 +937,7 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
     method: 'GET',
     methods: ["GET"],
     target: 'api',
-    responseKind: 'arrayBuffer',
+    responseKind: 'void',
     requestBodyKeys: null,
   },
   '/models/:proxyPath': {

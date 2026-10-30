@@ -5,6 +5,8 @@ import { resolveCodexNativeCommand } from '../provider/codex-native-command';
 import { selectRuntimeRecoverySeed } from './runtime-recovery-seed';
 import { createGenerationProxyAgent } from './generation-proxy-agent';
 import { readProviderInvocationRegistry } from './provider-invocation-registry';
+import { readWindowsProcessInventory, disposeWindowsProcessInventory } from './windows-process-inventory';
+import { measureCustomerWindowsRuntimeObservation, markCustomerWindowsRuntimeObservation } from '../user/customer-windows-owner-verifier';
 import { CoalescedStateWriter } from './coalesced-state-writer';
 import { createLocalClient, resolveLocalSdkConfigPath } from '@aglit-ai/sdk';
 import {
@@ -34,6 +36,8 @@ import { runtimeReleasePublicKey } from './runtime-release-key';
 const { verifyRuntimeDirectory, stageRuntimeRelease, holdRuntimeCustody } = require('./runtime-release.cjs');
 const { loadHeldCustomerGuestWorker } = require('./customer-guest-worker-loader.cjs');
 const { holdDevelopmentCustomerWorker } = require('./customer-development-worker.cjs');
+import {admittedCustomerDevelopmentSource} from '../../../../electron/customer-development-control';
+import {admittedWindowsDevelopmentSource,windowsDevelopmentGenerationForEntry,type RetainedWindowsDevelopmentGeneration} from '../../../../electron/customer-windows-development-source';
 const { reclaimRuntimeDirectories } = require('./runtime-release-git.cjs');
 
 import { coalescePublisherInput, publisherInputCoalesceKey } from './publisher-input-coalescing';
@@ -309,7 +313,6 @@ const GENERATION_PORT_STRIDE = 20;
 const HEALTH_TIMEOUT_MS = 15_000;
 const SUPERVISOR_HEALTH_REFRESH_MS = 2_000;
 const ACTIVE_ROUTING_HEALTH_MAX_AGE_MS = 2_000;
-const ACTIVE_ROUTING_STALE_HEALTH_GRACE_MS = 60_000;
 const ROUTING_HEALTH_TIMEOUT_MS = 2_500;
 const PROXY_REQUEST_TIMEOUT_MS = 30_000;
 // Node's default Agent.maxSockets is Infinity. One remote tab polling tools, live-stream
@@ -446,7 +449,6 @@ async function prewarmRuntimeBundleForRecovery(appPath: string): Promise<void> {
 }
 const ACTIVE_GENERATION_RESTART_WINDOW_MS = 5 * 60_000;
 const MISSING_ACTIVE_RECOVERY_RETRY_MS = 15_000;
-const PINNED_GENERATION_HEALTH_MAX_AGE_MS = 10_000;
 const ACTIVE_GENERATION_HEALTH_FAILURE_RECOVERY_THRESHOLD = 3;
 const ACTIVE_GENERATION_PARTIAL_HEALTH_FAILURE_RECOVERY_THRESHOLD = 6;
 const ACTIVE_GENERATION_HEALTH_FAILURE_WINDOW_MS = 5 * 60_000;
@@ -824,6 +826,9 @@ const getManagedLaunchEnvValue = (...keys: string[]): string | null => {
       return value;
     }
   }
+  // An isolated source session must not adopt the employee app's LaunchAgent.
+  // Explicit key-bound development assignments above keep their normal checks.
+  if (process.env.AGLIT_RUNTIME_MODE === 'development') return null;
   for (const key of keys) {
     const value = readManagedLaunchAgentEnvValue(key);
     if (value) {
@@ -887,56 +892,7 @@ const readProcessList = async (): Promise<
   if (process.platform === 'win32') {
     // Ownership queries must not block the stable SDK's HTTP event loop.
     // Always query fresh state, and reject failures rather than declaring owners idle.
-    const stdout = await new Promise<string>((resolve, reject) => {
-      execFile(
-        'powershell.exe',
-        [
-          '-NoProfile',
-          '-NonInteractive',
-          '-Command',
-          String.raw`$ErrorActionPreference="Stop"
-Add-Type -TypeDefinition @'
-using System;
-using System.Runtime.InteropServices;
-using System.Text;
-public static class AglitDeploymentOwnershipPaths {
- [DllImport("kernel32.dll",CharSet=CharSet.Unicode,SetLastError=true)]
- private static extern uint GetLongPathName(string path,StringBuilder result,uint size);
- public static string LongPath(string path) {
-  var result=new StringBuilder(32768);
-  var length=GetLongPathName(path,result,(uint)result.Capacity);
-  return length>0 && length<result.Capacity ? result.ToString() : path;
- }
-}
-'@
-@(Get-CimInstance Win32_Process|ForEach-Object {
- $references=@([string]$_.CommandLine)
- if($_.ExecutablePath){$references+=[AglitDeploymentOwnershipPaths]::LongPath([string]$_.ExecutablePath)}
- foreach($argument in [regex]::Matches([string]$_.CommandLine,'"([^"\r\n]+)"|([^\s"]+)')){
-  $value=$argument.Value.Trim('"')
-  if($value -match '^(?:[A-Za-z]:\\|\\\\)'){$references+=[AglitDeploymentOwnershipPaths]::LongPath($value)}
- }
- [pscustomobject]@{ProcessId=$_.ProcessId;ParentProcessId=$_.ParentProcessId;CommandLine=($references -join ' ');NativeCommandLine=[string]$_.CommandLine;CreatedAt=$_.CreationDate.ToUniversalTime().ToFileTimeUtc().ToString();ExecutablePath=$_.ExecutablePath}
-})|ConvertTo-Json -Compress
-`,
-        ],
-        {
-          encoding: 'utf8',
-          windowsHide: true,
-          timeout: 10000,
-          maxBuffer: 16 * 1024 * 1024,
-        },
-        (error, output) => {
-          if (error) {
-            reject(
-              new Error('Cannot inspect Windows process ownership; preserving running generations')
-            );
-          } else {
-            resolve(output);
-          }
-        }
-      );
-    });
+    const stdout = await readWindowsProcessInventory();
     const records = JSON.parse(stdout.trim());
     if (!Array.isArray(records)) throw new Error('Windows process inventory is invalid');
     return records.map(record => ({
@@ -1353,19 +1309,27 @@ const listProcessTreePids = async (
 
 const terminateGenerationAppRoot = async (
   rootPid: number | undefined,
-  options: { forceAfterMs?: number } = {}
+  options: { forceAfterMs?: number; reportPending?: boolean;
+    observeSignal?: (outcome: 'sent' | 'failed', nativeCode: string | null) => void } = {}
 ): Promise<boolean> => {
   if (!rootPid || !isPidAlive(rootPid)) {
     return true;
   }
+  const observe = (outcome: 'sent' | 'failed', error?: unknown) => {
+    const value = error && typeof error === 'object' ? Object.getOwnPropertyDescriptor(error, 'code')?.value : undefined;
+    const code = typeof value === 'string' && ['ESRCH','EPERM','EACCES','EINVAL','ENOSYS'].includes(value) ? value : null;
+    try { options.observeSignal?.(outcome, code); } catch { /* Observation cannot change shutdown. */ }
+  };
   try {
     process.kill(rootPid, 'SIGTERM');
-  } catch {
+    observe('sent');
+  } catch (error) {
+    observe('failed', error);
     return !isPidAlive(rootPid);
   }
   await waitForPidsToExit([rootPid], options.forceAfterMs ?? 1_500);
   if (isPidAlive(rootPid)) {
-    console.warn(
+    if (options.reportPending !== false) console.warn(
       `[DeploySupervisor] Generation Electron pid ${rootPid} did not exit after SIGTERM; leaving descendants running`
     );
     return false;
@@ -2368,6 +2332,7 @@ export class RuntimeGenerationSupervisor {
   private readonly statePath: string;
   private readonly storageManager: FileStorageManager;
   private readonly children = new Map<string, ChildProcess>();
+  private windowsDevelopmentRetirements=new Set<Promise<void>>();
   private readonly server: http.Server;
   private mainServer: http.Server | null = null;
   // Keep the retired controller's own-property layout for preserving service adoption.
@@ -2434,7 +2399,9 @@ export class RuntimeGenerationSupervisor {
     const options = this.options as SupervisorOptions & { [key: symbol]: CustomerGuestSupervisorLifecycle };
     if (!options[key]) Object.defineProperty(options, key, {
       value: new CustomerGuestSupervisorLifecycle(this.options.customerGuestServiceFactory, {
-        observeRuntimeJob: sessionId => this.observeCustomerRuntimeSessionJob(sessionId),
+        observeRuntimeJob: sessionId => process.platform === 'win32'
+          ? measureCustomerWindowsRuntimeObservation(() => this.observeCustomerRuntimeSessionJob(sessionId))
+          : this.observeCustomerRuntimeSessionJob(sessionId),
         getSelectedRuntime: () => {
           const generation = this.getActiveGeneration();
           if (this.isClosing || !generation || (generation.status !== 'ready' && !this.isPendingCustomerSetupGeneration(generation)) || !this.isGenerationRoutable(generation) || !isRuntimeExecutionReady(generation.lastHealth)) return null;
@@ -2462,6 +2429,7 @@ export class RuntimeGenerationSupervisor {
     if (!service) return { state: 'unknown' };
     try {
       const agentId = await service.resolveCanaryAgent();
+      markCustomerWindowsRuntimeObservation('initialCanary');
       const sdkPort = this.options.stableMainPort;
       if (!sdkPort) return { state: 'unknown' };
       const response = await fetch(`http://127.0.0.1:${sdkPort}/customer-guest/session-job-state`, {
@@ -2480,19 +2448,26 @@ export class RuntimeGenerationSupervisor {
           body += Buffer.from(chunk.value).toString('utf8'); }
       } finally { await reader.cancel().catch(() => undefined); }
       const scope = JSON.parse(body);
+      markCustomerWindowsRuntimeObservation('sdkState');
       if (!scope || Object.keys(scope).sort().join(',') !== 'kind,local_installation_id,sessionId,state' ||
           scope.kind !== 'customer-local-session-job-state-v1' || scope.sessionId !== sessionId ||
           !['active', 'held', 'completed', 'cancelled'].includes(scope.state) ||
           typeof scope.local_installation_id !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(scope.local_installation_id)) return { state: 'unknown' };
       if (this.isClosing || await service.resolveCanaryAgent() !== agentId) return { state: 'unknown' };
+      markCustomerWindowsRuntimeObservation('middleCanary');
       if (scope.state === 'completed') return { state: 'inactive' };
       if (scope.state === 'cancelled') return { state: 'revoked' };
       const records = await readProviderInvocationRegistry(PathManager.getActiveProviderInvocationsDir());
+      markCustomerWindowsRuntimeObservation('registry');
       const generations = await Promise.all(Object.values(this.state.generations)
         .filter(generation => generation.pid && isPidAlive(generation.pid))
         .map(async generation => ({ generationId: generation.id, ownerPids: new Set(await listProcessTreePids(generation.pid!)) })));
+      markCustomerWindowsRuntimeObservation('processInventory');
       if (this.isClosing || await service.resolveCanaryAgent() !== agentId) return { state: 'unknown' };
-      return observeCustomerRuntimeJob(records, agentId, sessionId, generations, isPidAlive);
+      markCustomerWindowsRuntimeObservation('finalCanary');
+      const observed = observeCustomerRuntimeJob(records, agentId, sessionId, generations, isPidAlive);
+      markCustomerWindowsRuntimeObservation('jobJoin');
+      return observed;
     } catch { return { state: 'unknown' }; }
   }
 
@@ -2534,7 +2509,11 @@ export class RuntimeGenerationSupervisor {
     const descriptor = fs.openSync(manifest, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
     const stamp = (stat: fs.Stats) => [stat.dev, stat.ino, stat.uid, stat.gid, stat.mode, stat.nlink, stat.size, stat.mtimeMs, stat.ctimeMs].join(':');
     let closed = false;
-    const close = () => { if (!closed) { closed = true; fs.closeSync(descriptor); } };
+    const close = () => { if (!closed) {
+      const current = fs.fstatSync(descriptor);
+      if (current.dev !== before.dev || current.ino !== before.ino) throw new Error('Public native worker descriptor changed before closure');
+      fs.closeSync(descriptor); closed = true;
+    } };
     const assertCurrent = () => {
       if (closed) throw new Error('Public native worker manifest is closed');
       directory(generation.appPath, appStat); directory(root, rootStat);
@@ -2611,7 +2590,7 @@ export class RuntimeGenerationSupervisor {
     let root: string;
     let source: string | undefined;
     let record: { sha256: string; bytes: number } | undefined;
-    let rootCustody: { assertCurrent(): void; close(): void } | undefined;
+    let rootCustody: { assertCurrent(): void; close(): void | Promise<void> } | undefined;
     let assertRootCurrent: () => void;
     let developmentWorkerRoot: string | undefined;
     if (generation.developmentEntryPath && this.options.developmentEntryPath) {
@@ -2634,7 +2613,7 @@ export class RuntimeGenerationSupervisor {
       const native=await holdPublicDesktopWindowsWorker(build,generation.appPath);
       try{if(JSON.stringify(readCustomerGuestLocalOwner(PathManager.getUserDataPath()))!==JSON.stringify(owner))throw Error('Original Windows customer worker owner changed');}
       catch(error){await native.close();throw error;}
-      rootCustody={assertCurrent:native.assertCurrent,close:()=>{void native.close().catch(()=>console.warn('[DeploySupervisor] Public Windows worker custody closure unconfirmed.'));}};
+      rootCustody={assertCurrent:native.assertCurrent,close:()=>native.close()};
       root=native.root;source=native.source;record=native.files.find(file=>file.path===relative);
       assertRootCurrent=()=>{
         native.assertCurrent();
@@ -2674,12 +2653,42 @@ export class RuntimeGenerationSupervisor {
       const leaseKey = {};
       const leases = this.getCustomerWorkerLeases();
       leases.set(leaseKey, { generationId: generation.id, root: generation.runtimeReleasePath });
-      let released = false;
+      let released = false, retiring = false, workerClosed = false, rootClosed = !rootCustody;
+      let releaseAttempt: Promise<void> | undefined;
       return Object.freeze({ generationId: generation.id, source, workerExports: Object.freeze({ ...heldWorker.workerExports }),
-        assertCurrent: () => { if (released || this.isClosing) throw new Error('Customer worker lease unavailable'); heldWorker.assertCurrent(); },
-        release: () => { if (!released) { released = true; leases.delete(leaseKey); heldWorker.close(); rootCustody?.close(); } },
+        assertCurrent: () => { if (retiring || released || this.isClosing) throw new Error('Customer worker lease unavailable'); heldWorker.assertCurrent(); },
+        release: () => {
+          if (released) return Promise.resolve();
+          if (releaseAttempt) return releaseAttempt;
+          retiring = true;
+          const attempt = (async () => {
+            let failure: unknown, failed = false;
+            const close = async (phase: 'worker-file' | 'root-custody', action: () => void | Promise<void>) => {
+              try { await action(); }
+              catch (error) {
+                if (!failed) failure = error;
+                failed = true;
+                const value = error && typeof error === 'object' ? Object.getOwnPropertyDescriptor(error, 'code')?.value : undefined;
+                const code = typeof value === 'string' && ['EBADF', 'EIO', 'EINVAL', 'EBUSY', 'EPERM', 'EACCES'].includes(value) ? value : null;
+                try { console.warn('[DeploySupervisor] Customer worker lease closure unconfirmed', { phase, code }); } catch { /* Preserve closure evidence if diagnostic output is unavailable. */ }
+              }
+            };
+            // Independent custody must each settle. Keep the generation pin and
+            // completed-step state if either close fails; never close twice on retry.
+            if (!workerClosed) await close('worker-file', () => { heldWorker.close(); workerClosed = true; });
+            if (!rootClosed) await close('root-custody', async () => { await rootCustody!.close(); rootClosed = true; });
+            if (failed) throw failure;
+            released = true; leases.delete(leaseKey);
+          })();
+          releaseAttempt = attempt;
+          const settled = () => { if (releaseAttempt === attempt) releaseAttempt = undefined; };
+          // Both outcomes join this attempt; a failed close remains retryable
+          // without spawning an overlapping close or detached rejection.
+          void attempt.then(settled, settled);
+          return attempt;
+        },
       });
-    } catch (error) { held?.close(); rootCustody?.close(); throw error; }
+    } catch (error) { try { held?.close(); } finally { await rootCustody?.close(); } throw error; }
   }
 
   private getGenerationConnections(): Map<string, number> {
@@ -3268,33 +3277,6 @@ export class RuntimeGenerationSupervisor {
     return candidates.filter((_, index) => isAglitRuntimeSupervisorCommand(commands[index]!));
   }
 
-  private async reclaimStaleSupervisorPortOwner(): Promise<boolean> {
-    const stalePids = await this.listRuntimeSupervisorPortOwners();
-    if (stalePids.length === 0) {
-      return false;
-    }
-
-    console.warn(
-      `[DeploySupervisor] Reclaiming stale runtime supervisor on ${this.host}:${this.stableRemotePort} (pids: ${stalePids.join(', ')})`
-    );
-    for (const pid of stalePids) {
-      try {
-        process.kill(pid, 'SIGTERM');
-      } catch {
-        // The process may have exited between discovery and termination.
-      }
-    }
-    await waitForPidsToExit(stalePids, 1500);
-    const remainingPids = stalePids.filter(isPidAlive);
-    if (remainingPids.length > 0) {
-      console.warn(
-        `[DeploySupervisor] Existing runtime supervisor did not exit after SIGTERM; refusing to force-kill pids ${remainingPids.join(', ')}`
-      );
-      return false;
-    }
-    await sleep(250);
-    return true;
-  }
 
   async focusActiveGeneration(): Promise<boolean> {
     const activeGeneration = this.getActiveGeneration();
@@ -3466,6 +3448,7 @@ export class RuntimeGenerationSupervisor {
 
   async close(): Promise<void> {
     this.isClosing = true;
+    try {
     if (!this.isStandby) await closePublicDesktopActivation();
     if (this.mainServer) {
       this.mainServer.close();
@@ -3488,9 +3471,30 @@ export class RuntimeGenerationSupervisor {
       await new Promise<void>(resolve => this.server.close(() => resolve()));
       return;
     }
+    // Capture development children before closing native workers. A worker
+    // cleanup failure must not skip normal Electron shutdown and orphan its
+    // selected generation when the controller exits.
+    const developmentShutdownPids = new Set<number>();
+    const developmentShutdownErrors: unknown[] = [];
+    if (this.options.developmentEntryPath && !this.preserveGenerationsOnClose) {
+      for (const pid of new Set(Array.from(this.children.values())
+        .filter(child=>child.exitCode===null&&child.signalCode===null).map(child=>child.pid))) {
+        if (pid && isPidAlive(pid)) {
+          for (const member of await listProcessTreePids(pid)) developmentShutdownPids.add(member);
+        }
+      }
+    }
     if (!this.preserveGenerationsOnClose) {
-      await this.getCustomerGuestService()?.close();
-      await this.options.persistentPublisherLifecycle?.close();
+      for (const close of [
+        () => this.getCustomerGuestService()?.close(),
+        () => this.options.persistentPublisherLifecycle?.close(),
+      ]) {
+        try { await close(); }
+        catch (error) {
+          if (!this.options.developmentEntryPath) throw error;
+          developmentShutdownErrors.push(error);
+        }
+      }
     }
     if (this.preserveGenerationsOnClose) {
       // The restart endpoint durably commits the final state before calling close(). Freeze any
@@ -3524,19 +3528,43 @@ export class RuntimeGenerationSupervisor {
       await terminateStaleSupervisorCloudflareConnectors({ keepPid: null });
     }
     for (const child of this.children.values()) {
-      await terminateProcessTree(child.pid);
+      if(this.options.developmentEntryPath&&(child.exitCode!==null||child.signalCode!==null))continue;
+      if (this.options.developmentEntryPath) {
+        // Let Electron main join its capture/renderer/native children itself.
+        // A pending root is judged only by the existing final 45s confirmation.
+        await terminateGenerationAppRoot(child.pid, { reportPending: false,
+          // The owning development child is already retained above. Reporting
+          // its fixed signal outcome must survive source admission revocation.
+          observeSignal: (outcome, nativeCode) => {
+            console.info(JSON.stringify({kind:'aglit-development-root-signal-v1',pid:child.pid,outcome,nativeCode}));
+          } });
+      } else await terminateProcessTree(child.pid);
     }
     for (const generation of Object.values(this.state.generations)) {
       if (
         generation.status !== 'failed' &&
         generation.status !== 'stopped' &&
+        !(this.options.developmentEntryPath&&generation.developmentEntryPath) &&
         generation.pid &&
         !Array.from(this.children.values()).some(child => child.pid === generation.pid)
       ) {
         await terminateProcessTree(generation.pid);
       }
     }
+    if (developmentShutdownPids.size) {
+      await waitForPidsToExit([...developmentShutdownPids], 45_000);
+      if ([...developmentShutdownPids].some(isPidAlive)) {
+        developmentShutdownErrors.push(new Error('Original development generation shutdown remains unconfirmed'));
+      }
+    }
     await new Promise<void>(resolve => this.server.close(() => resolve()));
+    await Promise.allSettled([...(this.windowsDevelopmentRetirements??[])]);
+    if (developmentShutdownErrors.length) {
+      throw new Error('Original development runtime cleanup remains unconfirmed', {cause: developmentShutdownErrors[0]});
+    }
+    } finally {
+      if (!this.isStandby) disposeWindowsProcessInventory();
+    }
   }
 
   private async loadState(): Promise<void> {
@@ -4072,6 +4100,8 @@ export class RuntimeGenerationSupervisor {
           productionRuntime ? resolveRuntimeRootForAppPath(appPath) : runtimeRoot
         );
     const externalEntry = productionRuntime?.root || developmentEntryPath;
+    const windowsSource = process.platform==='win32'&&developmentEntryPath&&process.env.AGLIT_LOCAL_GUEST==='1'
+      ? windowsDevelopmentGenerationForEntry(developmentEntryPath) : undefined;
     const args = externalEntry
       ? [executablePath, externalEntry]
       : process.argv.filter(
@@ -4086,6 +4116,7 @@ export class RuntimeGenerationSupervisor {
     // Keep candidate parity with the currently stable managed generation until the heavy
     // application bootstrap is split from the stream host.
     args.push('--js-flags=--max-old-space-size=4096');
+    if(windowsSource)args.push('--aglit-windows-source-session='+windowsSource.admission.sourceSessionId,'--aglit-development-generation='+windowsSource.generation);
     const managedRuntime = !developmentEntryPath && isManagedRuntimeSupervisor();
     const managedDeviceId = getManagedRemoteAccessDeviceId();
     const managedDeviceName = getManagedRemoteAccessDeviceName();
@@ -4112,8 +4143,11 @@ export class RuntimeGenerationSupervisor {
     const generationLogs = getGenerationLogPaths(id);
     fs.mkdirSync(path.dirname(generationLogs.stdoutPath), { recursive: true });
     const runtimeCustody = productionRuntime ? await holdRuntimeCustody(productionRuntime.root, PathManager.getUserDataPath()) : undefined;
+    let runtimeCustodyRetained = false;
+    let windowsSourceLease:RetainedWindowsDevelopmentGeneration|undefined;
     let child: ChildProcess;
     try {
+      if(windowsSource)windowsSourceLease=await windowsSource.admission.prepareGeneration(windowsSource.generation);
       runtimeCustody?.assertCurrent();
       if (this.isClosing || this.ordinaryQuitReserved() || this.liveRuntimeGenerationCount() >= 2) {
         throw Object.assign(new Error('Runtime generation admission changed during launch preparation'), {
@@ -4223,7 +4257,22 @@ export class RuntimeGenerationSupervisor {
       },
       stdio: ['ignore', 'pipe', 'pipe'],
     });
-    } finally { runtimeCustody?.close(); }
+      if (process.platform === 'win32' && runtimeCustody) {
+        // Keep signed entry/dependency bytes held through this exact child and
+        // its lazy imports, including failed spawns; never release from a PID.
+        child.once('close', () => runtimeCustody.close());
+        runtimeCustodyRetained = true;
+      }
+    } catch(error){await windowsSourceLease?.close();throw error;}
+    finally { if (!runtimeCustodyRetained) runtimeCustody?.close(); }
+    if(windowsSourceLease){
+      const retained=windowsSourceLease;
+      // 'close' joins this original ChildProcess and its stdio. Keep source
+      // custody if ordinary scoped Windows helper cleanup cannot prove closure.
+      const retirement=new Promise<void>(resolve=>child.once('close',()=>resolve())).then(()=>reapRetiredGenerationElectronHelpers(id)).then(()=>retained.close());
+      const retirements=this.windowsDevelopmentRetirements??=new Set();retirements.add(retirement);
+      void retirement.catch(()=>console.warn('[DeploySupervisor] Windows development source retirement is unconfirmed.')).finally(()=>retirements.delete(retirement));
+    }
     const stdoutLog = fs.createWriteStream(generationLogs.stdoutPath, {
       flags: 'a',
     });
@@ -4266,7 +4315,12 @@ export class RuntimeGenerationSupervisor {
         generation.lastError = `child spawn error: ${error.message}`;
         this.persistState();
       }
-      this.children.delete(id);
+      if(!developmentEntryPath)this.children.delete(id);
+    });
+    if(developmentEntryPath)child.once('close',()=>{
+      // A timed-out graceful stop still owns this exact ChildProcess. Retire
+      // only after its actual close, never from a historical state PID.
+      if(this.children.get(id)===child)this.children.delete(id);
     });
 
     const generation: RuntimeGeneration = {
@@ -4316,7 +4370,7 @@ export class RuntimeGenerationSupervisor {
       }
       this.persistState();
     }
-    this.children.delete(id);
+    if(!generation?.developmentEntryPath)this.children.delete(id);
 
     this.clearRoutingPinsForGeneration(id);
 
@@ -5433,7 +5487,15 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
       throw new Error('A runtime transition is already in progress');
     }
     const buildRoot = path.resolve(path.dirname(this.options.developmentEntryPath), '../../..');
-    const resolvedEntry = await fs.promises.realpath(entryPath);
+    const signedSource = (process as any)[Symbol.for('aglit.signed-customer-development-v1')];
+    let resolvedEntry: string;
+    if (signedSource || process.platform==='win32'&&process.env.AGLIT_LOCAL_GUEST==='1') {
+      // The native entry admits the original owner's fixed Mac share or private
+      // Windows generation. Preserve its lexical path for the next native child.
+      const held = holdDevelopmentCustomerWorker(entryPath);
+      try { signedSource?.assertCurrent(); held.assertCurrent(); resolvedEntry = entryPath; }
+      finally { held.close(); }
+    } else resolvedEntry = await fs.promises.realpath(entryPath);
     const relative = path.relative(await fs.promises.realpath(buildRoot), resolvedEntry);
     if (
       relative.startsWith('..') ||
@@ -5446,7 +5508,30 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
       throw new Error('A runtime transition started while validating the build');
     }
     const previous = this.getActiveGeneration();
-    if (previous?.initialSetup?.state === 'pending' &&
+    const nativeSource = process.platform==='darwin'?admittedCustomerDevelopmentSource():
+      process.platform==='win32'?admittedWindowsDevelopmentSource():undefined;
+    let warmSource: {assertCurrent():void;close():void}|undefined;
+    let sourceOwnerSnapshot:string|undefined,sourceConfigurationSnapshot:string|undefined;
+    // Initial setup and public/managed admission retain their full canaries.
+    // A configured original source guest rotates or reconnects API code under
+    // retained native custody, including after its prior process closed. Tool,
+    // provider and capture readiness remain separately observable.
+    if(nativeSource&&!isManagedRuntimeSupervisor()&&this.getCustomerGuestService()){
+      const owner=readCustomerGuestLocalOwner(PathManager.getUserDataPath());
+      const configuration=await this.storageManager.get('customer-local-guest-configuration-v1','agent');
+      if(!owner||configuration&&!matchesCustomerGuestLocalConfigurationReceipt(configuration,owner)||
+        ('owner' in nativeSource?JSON.stringify(nativeSource.owner)!==JSON.stringify(owner):
+          owner.kind!=='customer-local-guest-owner-v1'||nativeSource.vmId!==owner.vmId||nativeSource.guestUid!==owner.guestUid))
+        throw Error('Original configured development guest required');
+      if(this.isClosing||this.promotionInFlightGenerationId||this.activeRecoveryPromise||this.getActiveGeneration()!==previous)
+        throw Error('A runtime transition started during source admission');
+      if(configuration){
+        sourceOwnerSnapshot=JSON.stringify(owner);sourceConfigurationSnapshot=JSON.stringify(configuration);
+        warmSource=holdDevelopmentCustomerWorker(resolvedEntry);
+        try{warmSource!.assertCurrent()}catch(error){warmSource!.close();throw error;}
+      }
+    }
+    if (!warmSource && previous?.initialSetup?.state === 'pending' &&
         await this.startInitialCustomerDevelopmentSetup(previous, resolvedEntry)) return;
     const id = `dev-${now().toString(36)}`;
     this.promotionInFlightGenerationId = id;
@@ -5458,11 +5543,17 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
       });
       await this.waitForGenerationReady(id, PROMOTE_TIMEOUT_MS);
       await this.verifyCandidateGenerationRouting(id, CANDIDATE_VERIFY_TIMEOUT_MS);
-      // A fresh ordinary source checkout must be able to serve its setup UI
-      // before an agent is authorized. Agent execution and desktop capture
-      // retain their own authorization; starting dev grants neither capability.
-      // Enrolled guests still prove their real agent and capture before handoff.
-      if (isManagedRuntimeSupervisor() || this.getCustomerGuestService()) {
+      if(warmSource){
+        const currentSource=process.platform==='darwin'?admittedCustomerDevelopmentSource():admittedWindowsDevelopmentSource();
+        warmSource.assertCurrent();nativeSource!.assertCurrent();
+        const candidate=this.state.generations[id],health=candidate?.lastHealth;
+        if(currentSource!==nativeSource||this.getActiveGeneration()!==previous||
+          JSON.stringify(readCustomerGuestLocalOwner(PathManager.getUserDataPath()))!==sourceOwnerSnapshot||
+          JSON.stringify(await this.storageManager.get('customer-local-guest-configuration-v1','agent'))!==sourceConfigurationSnapshot||
+          health?.localGuestSafe!==true||health.mainGenerationId!==id||health.remoteGenerationId!==id)
+          throw Error('Original development API handoff changed');
+        warmSource.assertCurrent();
+      }else if (isManagedRuntimeSupervisor() || this.getCustomerGuestService()) {
         await this.verifyCandidateMcp(id, undefined, 'candidate');
         await this.verifyDesktopCaptureReadyBeforePromotion(id, previous?.id ?? null);
       }
@@ -5485,12 +5576,13 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
       }
       if (this.state.activeGenerationId !== id) {
         this.failGeneration(id, error);
-        await terminateProcessTree(this.children.get(id)?.pid);
-        this.children.delete(id);
+        const child=this.children.get(id);
+        if(child&&child.exitCode===null&&child.signalCode===null)await terminateProcessTree(child.pid);
+        // The original close event owns map retirement, including timeouts.
       }
       throw error;
     } finally {
-      this.promotionInFlightGenerationId = null;
+      try{warmSource?.close()}finally{this.promotionInFlightGenerationId = null;}
     }
   }
 
@@ -5508,7 +5600,7 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
         generation.status = 'failed';
         generation.stoppedAt = now();
         generation.lastError = generation.lastError || 'Generation process exited before health';
-        this.children.delete(id);
+        if(!generation.developmentEntryPath)this.children.delete(id);
         this.persistState();
         throw new Error(generation.lastError);
       }
@@ -5526,8 +5618,12 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
     generation.lastError =
       generation.lastError || 'Generation did not become execution-ready before timeout';
     const child = this.children.get(id);
-    await terminateProcessTree(child?.pid || generation.pid);
-    this.children.delete(id);
+    if(generation.developmentEntryPath){
+      if(child&&child.exitCode===null&&child.signalCode===null)await terminateProcessTree(child.pid);
+    }else{
+      await terminateProcessTree(child?.pid || generation.pid);
+      this.children.delete(id);
+    }
     this.persistState();
     throw new Error(generation.lastError);
   }
@@ -5714,38 +5810,6 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
     );
   }
 
-  private recordLiveDesktopCaptureProbe(generation: RuntimeGeneration, ready: boolean): boolean {
-    if (ready) {
-      const readinessChanged = generation.desktopCaptureReady !== true;
-      const failureCountChanged = Boolean(generation.desktopCaptureProbeFailureCount);
-      generation.desktopCaptureReady = true;
-      generation.desktopCaptureProbeFailureCount = 0;
-      if (readinessChanged || failureCountChanged) {
-        this.persistState();
-      }
-      if (readinessChanged) {
-        console.log(
-          `[DeploySupervisor] Desktop capture readiness recovered from live probe for ${generation.id}`
-        );
-      }
-      return true;
-    }
-    generation.desktopCaptureProbeFailureCount =
-      (generation.desktopCaptureProbeFailureCount ?? 0) + 1;
-    if (generation.desktopCaptureProbeFailureCount < 3) {
-      this.persistState();
-      console.warn(
-        `[DeploySupervisor] Desktop capture readiness probe timed out for ${generation.id} ` +
-          `(${generation.desktopCaptureProbeFailureCount}/3); preserving ready routing state`
-      );
-      return true;
-    }
-    this.clearDesktopCaptureReady(
-      generation,
-      'three consecutive live desktop capture routing probes failed'
-    );
-    return false;
-  }
 
   private async promoteGenerationWithRollback(id: string): Promise<PromotionOutcome> {
     const previousId = this.state.activeGenerationId;
@@ -5887,11 +5951,24 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
       ? path.resolve(path.dirname(generation.developmentEntryPath), '../..')
       : null;
     const codeDist = generation.runtimeReleasePath ? path.join(generation.runtimeReleasePath, 'dist-electron') : developmentDist;
+    // An admitted source generation supplies JavaScript only. Keep the original
+    // native Node envelope separate from that generation's MCP script closure.
+    // Public runtime releases still resolve both from their own sealed release.
+    const developmentCustody = developmentDist && this.options.developmentEntryPath &&
+      process.env.AGLIT_LOCAL_GUEST === '1'
+      ? holdDevelopmentCustomerWorker(generation.developmentEntryPath!) : undefined;
+    try {
+    developmentCustody?.assertCurrent();
+    const nativeRuntimeRoot = developmentCustody ? process.env.AGLIT_RUNTIME_ROOT : undefined;
+    if (developmentCustody && (!nativeRuntimeRoot || !path.isAbsolute(nativeRuntimeRoot))) {
+      throw new Error('Original development native runtime is unavailable');
+    }
+    const nativeDist = nativeRuntimeRoot ? path.join(nativeRuntimeRoot, 'dist-electron') : codeDist;
     const packagedRuntime = codeDist
       ? {
           resourcesRoot: generation.runtimeReleasePath || process.env.AGLIT_RUNTIME_ROOT || developmentDist,
           nodePath: path.join(
-            codeDist,
+            nativeDist!,
             'runtime',
             process.platform === 'win32' ? 'node.exe' : 'node'
           ),
@@ -6039,6 +6116,7 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
         throw new Error('Deployment verification cannot use root agent');
       await assertManagedCanaryScope();
 
+      developmentCustody?.assertCurrent();
       const child = spawn(
         nodePath,
         [
@@ -6207,6 +6285,9 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
       }
     } finally {
       probeConfig.cleanup();
+    }
+    } finally {
+      developmentCustody?.close();
     }
   }
 
@@ -6711,65 +6792,8 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
     return false;
   }
 
-  private async isPinnedGenerationHealthy(generation: RuntimeGeneration): Promise<boolean> {
-    const lastHealth = generation.lastHealth;
-    if (
-      lastHealth &&
-      isRemoteAccessHealthAvailable(lastHealth) &&
-      now() - lastHealth.checkedAt <= PINNED_GENERATION_HEALTH_MAX_AGE_MS
-    ) {
-      return true;
-    }
-    try {
-      const health = await this.checkGenerationHealth(generation, {
-        includePublicAlias: false,
-      });
-      return isRemoteAccessHealthAvailable(health);
-    } catch (error) {
-      generation.lastHealth = {
-        ok: false,
-        mainOk: false,
-        remoteOk: false,
-        checkedAt: now(),
-        error: error instanceof Error ? error.message : String(error),
-      };
-      this.persistState();
-      return false;
-    }
-  }
 
-  private async isCaptureReadyGenerationHealthyForRouting(
-    generation: RuntimeGeneration
-  ): Promise<boolean> {
-    const lastHealth = generation.lastHealth;
-    const healthAgeMs = lastHealth ? now() - lastHealth.checkedAt : Number.POSITIVE_INFINITY;
-    if (
-      lastHealth &&
-      isRemoteAccessHealthAvailable(lastHealth) &&
-      healthAgeMs <= RECENTLY_DEMOTED_GENERATION_MIN_OVERLAP_MS
-    ) {
-      this.refreshGenerationHealthInBackground(generation);
-      return true;
-    }
-    return this.isPinnedGenerationHealthy(generation);
-  }
 
-  private refreshGenerationHealthInBackground(generation: RuntimeGeneration): void {
-    void this.checkGenerationHealth(generation, {
-      includePublicAlias: false,
-      timeoutMs: ROUTING_HEALTH_TIMEOUT_MS,
-      recoveryMode: 'threshold',
-    }).catch(error => {
-      generation.lastHealth = {
-        ok: false,
-        mainOk: false,
-        remoteOk: false,
-        checkedAt: now(),
-        error: error instanceof Error ? error.message : String(error),
-      };
-      this.persistState();
-    });
-  }
 
   private refreshActiveGenerationHealthInBackground(generation: RuntimeGeneration): void {
     void this.checkGenerationHealth(generation, {
@@ -6790,95 +6814,6 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
     });
   }
 
-  private async isActiveGenerationHealthyForRouting(
-    generation: RuntimeGeneration
-  ): Promise<boolean> {
-    const lastHealth = generation.lastHealth;
-    const healthAgeMs = lastHealth ? now() - lastHealth.checkedAt : Number.POSITIVE_INFINITY;
-    if (
-      lastHealth?.mainOk === false &&
-      lastHealth.remoteOk === false &&
-      healthAgeMs <= ACTIVE_ROUTING_STALE_HEALTH_GRACE_MS
-    ) {
-      this.refreshActiveGenerationHealthInBackground(generation);
-      // One overloaded event-loop interval must not make the stable supervisor
-      // reject new chats/streams while the promoted runtime is still alive and
-      // routable. Recovery already requires repeated failures; keep routing the
-      // ready active generation during that same bounded uncertainty window.
-      if (generation.status === 'ready' && this.state.activeGenerationId === generation.id) {
-        console.warn(
-          `[DeploySupervisor] Routing to active generation ${generation.id} during transient dual-surface health failure: ${lastHealth.error || 'health check failed'}`
-        );
-        return true;
-      }
-      return false;
-    }
-    if (lastHealth && isRemoteAccessHealthAvailable(lastHealth)) {
-      if (healthAgeMs <= ACTIVE_ROUTING_HEALTH_MAX_AGE_MS) {
-        return true;
-      }
-      if (healthAgeMs <= ACTIVE_ROUTING_STALE_HEALTH_GRACE_MS) {
-        this.refreshActiveGenerationHealthInBackground(generation);
-        return true;
-      }
-    }
-
-    if (
-      generation.status === 'ready' &&
-      lastHealth &&
-      healthAgeMs <= ACTIVE_ROUTING_STALE_HEALTH_GRACE_MS
-    ) {
-      this.refreshActiveGenerationHealthInBackground(generation);
-      console.warn(
-        `[DeploySupervisor] Routing to active generation ${generation.id} during transient health uncertainty: ${lastHealth.error || 'stale health'}`
-      );
-      return true;
-    }
-
-    if (generation.status === 'ready' && this.state.activeGenerationId === generation.id) {
-      this.refreshActiveGenerationHealthInBackground(generation);
-      console.warn(
-        `[DeploySupervisor] Routing to active generation ${generation.id} without blocking on a fresh health probe; recovery remains threshold-gated`
-      );
-      return true;
-    }
-
-    try {
-      const health = await this.checkGenerationHealth(generation, {
-        includePublicAlias: false,
-        timeoutMs: ROUTING_HEALTH_TIMEOUT_MS,
-        recoveryMode: 'threshold',
-      });
-      if (isRemoteAccessHealthAvailable(health)) {
-        return true;
-      }
-      if (generation.status === 'ready' && this.state.activeGenerationId === generation.id) {
-        console.warn(
-          `[DeploySupervisor] Routing to active generation ${generation.id} after failed routing probe; recovery remains threshold-gated: ${health.error || 'health check failed'}`
-        );
-        return true;
-      }
-      return false;
-    } catch (error) {
-      const health: RuntimeHealth = {
-        ok: false,
-        mainOk: false,
-        remoteOk: false,
-        checkedAt: now(),
-        error: error instanceof Error ? error.message : String(error),
-      };
-      generation.lastHealth = health;
-      this.persistState();
-      void this.recoverActiveGenerationAfterHealthFailure(generation, health);
-      if (generation.status === 'ready' && this.state.activeGenerationId === generation.id) {
-        console.warn(
-          `[DeploySupervisor] Routing to active generation ${generation.id} despite routing health probe error; recovery remains threshold-gated: ${health.error}`
-        );
-        return true;
-      }
-      return false;
-    }
-  }
 
   private async selectHealthyFallbackGeneration(
     excludeId: string | undefined,
@@ -6923,35 +6858,6 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
     return null;
   }
 
-  private async selectCaptureReadyGeneration(
-    excludeId?: string
-  ): Promise<RuntimeGeneration | null> {
-    const candidates = Object.values(this.state.generations)
-      .filter(
-        generation =>
-          generation.id !== excludeId &&
-          generation.desktopCaptureReady === true &&
-          (generation.status === 'draining' || generation.id === this.previousActiveGenerationId) &&
-          generation.status !== 'failed' &&
-          generation.status !== 'stopped' &&
-          this.isGenerationRoutable(generation)
-      )
-      .sort((a, b) => {
-        const aReady = a.status === 'ready' ? 1 : 0;
-        const bReady = b.status === 'ready' ? 1 : 0;
-        if (aReady !== bReady) return bReady - aReady;
-        const aTime = a.promotedAt ?? a.startedAt ?? 0;
-        const bTime = b.promotedAt ?? b.startedAt ?? 0;
-        return bTime - aTime;
-      });
-
-    for (const generation of candidates) {
-      if (await this.isCaptureReadyGenerationHealthyForRouting(generation)) {
-        return generation;
-      }
-    }
-    return null;
-  }
 
   private async selectGeneration(req: http.IncomingMessage): Promise<RuntimeGeneration | null> {
     // A promoted generation owns new work, but an already-running provider remains process-local
@@ -8874,21 +8780,6 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
     await this.persistStateDurably();
   }
 
-  private async reclaimUnusedRuntimeCode(): Promise<void> {
-    const processes = await parseProcessList();
-    if (this.isClosing) return;
-    // Re-read state after the process snapshot yields. Prepared, live, draining,
-    // unverified retirement and rollback owners all retain their exact bytes.
-    const retainedPaths = Object.values(this.state.generations).filter(g =>
-      g.runtimeReleasePath && (g.id === this.state.activeGenerationId || g.id === this.state.rollbackGenerationId ||
-        isPidAlive(g.pid) || g.status !== 'stopped' || !g.retirementVerifiedAt))
-      .map(g => g.runtimeReleasePath!);
-    retainedPaths.push(...[...this.getCustomerWorkerLeases().values()].flatMap(lease => lease.root ? [lease.root] : []));
-    reclaimRuntimeDirectories({ profileRoot: PathManager.getUserDataPath(), directory: path.join(PathManager.getUserDataPath(), 'deploy', 'runtime-github'),
-      publicKey: runtimeReleasePublicKey, baseline: readBuildInfoForAppPath(this.appPath),
-      nativeRoot: resolveRuntimeRootForAppPath(this.appPath), retainedPaths,
-      processReferences: processes.map(entry => entry.command) });
-  }
 
   private async inspectRetiredGenerationNativeClosure(generation: RuntimeGeneration): Promise<{
     profile: string; generationRoot: string; ownsBundle: boolean;

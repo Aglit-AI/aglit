@@ -107,9 +107,6 @@ function sha256Base64Url(value: string): string {
   return base64UrlEncode(createHash('sha256').update(value, 'utf8').digest());
 }
 
-function stripQuery(path: string): string {
-  return path.split('?')[0] || '/';
-}
 
 function isSignedPathAllowed(actualPath: string, signedPath: string | null): boolean {
   return !signedPath || signedPath === actualPath;

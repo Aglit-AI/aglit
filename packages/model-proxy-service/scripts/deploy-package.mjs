@@ -121,6 +121,7 @@ try:
  same=manifest.get('sourceCommit')==expected['sourceCommit']
  for name,digest in expected['files'].items():
   if name.startswith('shared-native/'): name='node_modules/@aglit-ai/host-setup-shared/dist/native/'+name[len('shared-native/'):]
+  elif name.startswith('shared-built-contracts/'): name='node_modules/@aglit-ai/host-setup-shared/dist/contracts/'+name[len('shared-built-contracts/'):]
   elif name.startswith('shared-contracts/'): name='node_modules/@aglit-ai/host-setup-shared/src/contracts/'+name[len('shared-contracts/'):]
   with open(os.path.join(directory,name),'rb') as f: same=same and hashlib.sha256(f.read()).hexdigest()==digest
 except (OSError,ValueError): same=False
@@ -156,6 +157,7 @@ if verify_only:
   finally: os.close(fd)
  for name,digest in expected['files'].items():
   if name.startswith('shared-native/'): name='node_modules/@aglit-ai/host-setup-shared/dist/native/'+name[len('shared-native/'):]
+  elif name.startswith('shared-built-contracts/'): name='node_modules/@aglit-ai/host-setup-shared/dist/contracts/'+name[len('shared-built-contracts/'):]
   elif name.startswith('shared-contracts/'): name='node_modules/@aglit-ai/host-setup-shared/src/contracts/'+name[len('shared-contracts/'):]
   file=os.path.join(release,name)
   if not os.path.realpath(file).startswith(release+'/') or protected_hash(file)!=digest: raise RuntimeError('Saved model runtime bytes changed')

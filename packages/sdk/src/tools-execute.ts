@@ -2,7 +2,7 @@ import type {
   ToolExecutionRequest,
   ToolExecutionResponse,
 } from '@aglit-ai/types/generated/tool-builder-input';
-import type { ToolInput, TypedToolExecutionArguments, TypedToolId } from '@aglit-ai/types';
+import type { ToolInput, TypedToolExecutionArguments, TypedToolId } from '@aglit-ai/types/generated/tool-schemas';
 
 import type { FetchLike } from './http';
 import { callLocalSdk } from './local-client';

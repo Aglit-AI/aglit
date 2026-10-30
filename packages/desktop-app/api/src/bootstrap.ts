@@ -1,3 +1,4 @@
+import {startInactiveCodexRecoveryLoop,stopInactiveCodexRecoveryLoop} from './services/chat/chat-orchestrator-service';
 /**
  * bootstrap.ts
  *
@@ -24,6 +25,9 @@ import { DynamicClientRegistry } from './services/remote/dynamic-client-registry
 import { ApiKeyOAuthProvider } from './services/auth/api-key-oauth-provider';
 
 import { FileStorageManager } from './services/core/file-storage-manager';
+import path from 'node:path';
+import { readCustomerGuestLocalOwner } from './services/user/customer-guest-local-owner';
+import { initializeWindowsSystemPromptRuntime } from './services/core/system-prompt/windows-system-prompt-runtime';
 import { SessionManager } from './services/core/session-manager';
 import { BrowserProfileService } from './services/profile/browser-profile-service';
 import { DesktopAppProfileService } from './services/profile/desktop-app-profile-service';
@@ -141,6 +145,17 @@ export async function bootstrapServices(options: BootstrapOptions = {}): Promise
   container.registerInstance('StorageInterface', storageManager);
   container.registerInstance('FileStorageManager', storageManager);
   console.log('[Bootstrap] StorageManager registered');
+  if (process.platform === 'win32' && process.env.AGLIT_LOCAL_GUEST === '1') {
+    // Native enrollment plus the privileged installer's capability grant admit
+    // the helper. The environment flag merely selects this guest startup path.
+    void Promise.resolve().then(async () => {
+      const owner = readCustomerGuestLocalOwner(storageManager.userDataPath);
+      if (owner?.kind !== 'customer-windows-local-guest-owner-v1') return;
+      const result = await initializeWindowsSystemPromptRuntime(storageManager.userDataPath,
+        path.join(path.dirname(storageManager.userDataPath), 'application', 'resources'));
+      console.log('[Bootstrap] Windows system-prompt runtime:', result.state);
+    }).catch(() => console.warn('[Bootstrap] Windows system-prompt runtime: unavailable'));
+  }
 
   // Initialize SessionManager
   const sessionManager = container.resolve<SessionManager>(SessionManager);
@@ -568,6 +583,7 @@ export async function bootstrapServices(options: BootstrapOptions = {}): Promise
     taskSlackSocketModeService,
   };
 
+  startInactiveCodexRecoveryLoop();
   options.onReady?.();
 
   return bootstrapResult;
@@ -593,6 +609,7 @@ export function isBootstrapped(): boolean {
  * This allows re-initialization when modules are hot-reloaded.
  */
 export function resetBootstrap(): void {
+  stopInactiveCodexRecoveryLoop();
   isInitialized = false;
   bootstrapResult = null;
 }

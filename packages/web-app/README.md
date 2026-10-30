@@ -29,7 +29,10 @@ pnpm run preview:app
 ## Deployment
 
 The package owns both production Cloudflare Pages projects: `aglit-home` serves
-`aglit.ai` from `dist/`, and `aglit-app` serves `app.aglit.ai` from `dist-app/`.
+`aglit.ai`, and `aglit-app` serves `app.aglit.ai`. Both local and Pipeline builds
+overwrite the same real output slots under `~/.aglit-ai/pipelines/web-app/current/`
+(`dist` and `dist-app`). Vite caches also stay under this Web Pipeline directory.
+The builder and publisher reject symlinked or foreign-owned output directories.
 The package CD queue runs the same build and default deployment commands.
 
 The `build` and `build-app` Nx targets run without output caching because each

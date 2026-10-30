@@ -1,6 +1,6 @@
 import {randomUUID} from 'node:crypto';
 import {createCustomerHostChatReadObserver} from './customer-host-chat-read-observer';
-import type {CustomerHostConnectionState} from '../../host-setup-shared/src/contracts/customer-host-sdk';
+import type {CustomerHostConnectionState,CustomerHostMediaReadScope} from '../../host-setup-shared/src/contracts/customer-host-sdk';
 import {createCustomerHostChatReadOwner} from './customer-host-chat-read';
 import type {CustomerHostBridgeIdentity} from '../../host-setup-shared/src/contracts/customer-host-bridge-audit';
 import type {Socket} from 'node:net';
@@ -13,6 +13,7 @@ import { ipcMain, type BrowserWindow, type IpcMainInvokeEvent } from 'electron';
 import { customerHostOperation } from '../src/managed-viewer-route-policy';
 import { CUSTOMER_HOST_CONSOLE_ORIGIN } from '../../host-setup-shared/src/contracts/customer-host-console';
 import { installedCustomerDevelopmentGuestBaseline } from './customer-development-guest-baseline';
+import {getMacDevelopmentSourceCapability} from './customer-mac-development-capability';
 import type { CustomerHostRequest, CustomerHostStreamEvent } from '../../host-setup-shared/src/contracts/customer-host-sdk';
 
 import type {CustomerHostProductConnection} from './customer-host-product-connection';
@@ -33,36 +34,96 @@ function parse(input:unknown):CustomerHostRequest {
   return value as CustomerHostRequest;
 }
 export function mountCustomerHostSdk(deps:{profile:string;window:()=>BrowserWindow;assertOwner:()=>Promise<void>;connection:()=>Promise<CustomerHostProductConnection|null>;state:()=>CustomerHostConnectionState['state'];currentConnection:()=>CustomerHostProductConnection|null;active?:()=>boolean;recover?:()=>Promise<void>;connect?:()=>Promise<void>;identity?:(connection:object)=>Promise<CustomerHostBridgeIdentity>;audit?:ReturnType<typeof createCustomerHostBridgeAudit>;observeResponse?:(method:string,route:string,status:number,bytes:Buffer)=>void}) {
-  let closed=false,updateReserved=false;
+  let closed=false,updateReserved=false,revocationEpoch=0;
+  const signedMacSource=getMacDevelopmentSourceCapability();
   const chatObservations=createCustomerHostChatReadObserver(deps.profile);
   const checkpoint=(stage:'observer-start'|'capability-query'|'scope-query',facts:{supportReply?:boolean;scopePresent?:boolean}={})=>{try{const observation=chatObservations.begin();observation.mark(stage,'none',facts);observation.finish();}catch{/* Passive health/checkpoint failure cannot change an IPC reply. */}};
   checkpoint('observer-start');
   type FrameEvent={sender:Electron.WebContents;senderFrame:Electron.WebFrameMain|null};
   type FrameBinding={origin:string;connection?:CustomerHostProductConnection;url?:string;token?:string};
   const frameBindings=new WeakMap<object,FrameBinding>();
+  type FrameDenial='closed'|'update-reserved'|'inactive'|'window-gone'|'sender-gone'|'wrong-window'|'missing-frame'|'not-main-frame'|'document-origin-changed'|'guest-absent'|'guest-not-ready'|'guest-not-live'|'development-baseline-missing'|'relay-endpoint-invalid'|'relay-origin-mismatch'|'relay-token-invalid'|'binding-changed'|'inspection-failed';
+  const frameDenials=new Map<FrameDenial,number>();
+  const denyFrame=(reason:FrameDenial):false=>{
+    try{
+      if(getMacDevelopmentSourceCapability()){
+        const now=Date.now(),previous=frameDenials.get(reason);
+        if(previous===undefined||now-previous>=30000){frameDenials.set(reason,now);console.error(JSON.stringify({kind:'aglit-source-host-frame-denied-v1',reason}));}
+      }
+    }catch{/* Diagnostics cannot admit a frame or change its denial. */}
+    return false;
+  };
   const ownsFrame=(event:FrameEvent,standbyRead=false)=>{
     const window=deps.window();
-    if(closed||updateReserved||deps.active?.()===false&&!standbyRead||window.isDestroyed()||event.sender.isDestroyed()||event.sender!==window.webContents||!event.senderFrame||event.senderFrame!==event.sender.mainFrame)return false;
+    if(closed)return denyFrame('closed');
+    if(updateReserved)return denyFrame('update-reserved');
+    if(deps.active?.()===false&&!standbyRead)return denyFrame('inactive');
+    if(window.isDestroyed())return denyFrame('window-gone');
+    if(event.sender.isDestroyed())return denyFrame('sender-gone');
+    if(event.sender!==window.webContents)return denyFrame('wrong-window');
+    if(!event.senderFrame)return denyFrame('missing-frame');
+    if(event.senderFrame!==event.sender.mainFrame)return denyFrame('not-main-frame');
     try{
       const origin=new URL(event.senderFrame.url).origin;
-      if(new URL(event.sender.getURL()).origin!==origin)return false;
+      if(new URL(event.sender.getURL()).origin!==origin)return denyFrame('document-origin-changed');
       let binding:FrameBinding={origin};
       if(origin!==CUSTOMER_HOST_CONSOLE_ORIGIN){
         // Only an authenticated, exact-profile Apple Development MAS package
         // may show its sealed guest UI through the original main-owned relay.
         const connection=deps.currentConnection();
-        if(!connection||deps.state()!=='ready'||connection.isLive?.()!==true||!installedCustomerDevelopmentGuestBaseline())return false;
+        if(!connection)return denyFrame('guest-absent');
+        if(deps.state()!=='ready')return denyFrame('guest-not-ready');
+        if(connection.isLive?.()!==true)return denyFrame('guest-not-live');
+        // The sealed source Host admits the official native guest baseline.
+        // Legacy development archives are a separate retained admission path;
+        // their presence is not required by this genuine source capability.
+        if(!(signedMacSource&&getMacDevelopmentSourceCapability()===signedMacSource)&&
+          !installedCustomerDevelopmentGuestBaseline())return denyFrame('development-baseline-missing');
         const endpoint=new URL(connection.url);
-        if(endpoint.protocol!=='http:'||endpoint.hostname!=='127.0.0.1'||!endpoint.port||endpoint.username||endpoint.password||endpoint.pathname!=='/'||endpoint.search||endpoint.hash||endpoint.origin!==origin||!/^[a-f0-9]{64}$/.test(connection.token))return false;
+        if(endpoint.protocol!=='http:'||endpoint.hostname!=='127.0.0.1'||!endpoint.port||endpoint.username||endpoint.password||endpoint.pathname!=='/'||endpoint.search||endpoint.hash)return denyFrame('relay-endpoint-invalid');
+        if(endpoint.origin!==origin)return denyFrame('relay-origin-mismatch');
+        if(!/^[a-f0-9]{64}$/.test(connection.token))return denyFrame('relay-token-invalid');
         binding={origin,connection,url:connection.url,token:connection.token};
       }
       const held=frameBindings.get(event);
-      if(held&&(held.origin!==binding.origin||held.connection!==binding.connection||held.url!==binding.url||held.token!==binding.token))return false;
+      if(held&&(held.origin!==binding.origin||held.connection!==binding.connection||held.url!==binding.url||held.token!==binding.token))return denyFrame('binding-changed');
       if(!held)frameBindings.set(event,binding);
       return true;
-    }catch{return false;}
+    }catch{return denyFrame('inspection-failed');}
   };
   let chatConnection:CustomerHostProductConnection|null=null;
+  let mediaEpoch=0;
+  let mediaBinding:{connection:CustomerHostProductConnection;url:string;token:string;namespace:string;unsubscribe:()=>void}|undefined;
+  const invalidateMedia=()=>{
+    const previous=mediaBinding;mediaBinding=undefined;mediaEpoch++;
+    try{previous?.unsubscribe();}catch{/* Revocation cannot depend on observer cleanup. */}
+    try{const window=deps.window();if(!window.isDestroyed()&&!window.webContents.isDestroyed())
+      window.webContents.send('customer-host-media-read:invalidated');}catch{/* A destroyed frame cannot retain this scope. */}
+  };
+  const readMediaScope=(event:Electron.IpcMainEvent)=>{
+    let reply:CustomerHostMediaReadScope|null=null;
+    try{
+      if(!ownsFrame(event))return;
+      const connection=deps.currentConnection();
+      if(deps.state()!=='ready'||!connection?.isLive?.()||!connection.onInvalidated){if(mediaBinding)invalidateMedia();return;}
+      if(mediaBinding&&(mediaBinding.connection!==connection||mediaBinding.url!==connection.url||mediaBinding.token!==connection.token))invalidateMedia();
+      if(!mediaBinding){
+        const binding={connection,url:connection.url,token:connection.token,namespace:randomUUID(),unsubscribe:()=>{}};
+        mediaBinding=binding;
+        const unsubscribe=connection.onInvalidated(()=>{if(mediaBinding===binding)invalidateMedia();});
+        binding.unsubscribe=unsubscribe;
+        if(mediaBinding!==binding){unsubscribe();return;}
+      }
+      // Recheck the actual selected lease, not renderer IDs or a copied token.
+      const binding=mediaBinding;
+      if(!ownsFrame(event)||deps.state()!=='ready'||deps.currentConnection()!==binding.connection||
+        !binding.connection.isLive?.()||binding.url!==binding.connection.url||binding.token!==binding.connection.token){invalidateMedia();return;}
+      reply={kind:'customer-host-media',namespace:binding.namespace,epoch:mediaEpoch};
+    }catch{if(mediaBinding)invalidateMedia();}
+    // Electron sends the synchronous reply on assignment, including null.
+    finally{event.returnValue=reply;}
+  };
+  ipcMain.on('customer-host-media-read:scope',readMediaScope);
   const chatOwner=createCustomerHostChatReadOwner({
     current:connection=>!closed&&chatConnection===connection&&deps.currentConnection()===connection&&deps.state()==='ready',
     identity:async connection=>{await deps.assertOwner();if(!deps.identity||await deps.connection()!==connection)throw Error('Original enrolled connection required');return deps.identity(connection);},
@@ -244,10 +305,10 @@ export function mountCustomerHostSdk(deps:{profile:string;window:()=>BrowserWind
     }catch(error){observation?.mark('failed','admission-failed');observation?.finish();if((action.request as CustomerHostRequest)?.chatRead)chatOwner.invalidate();throw error;}finally{releaseRequest?.();admissions.delete(admission);}
     }catch(error){observation?.mark('failed','admission-failed');observation?.finish();throw error;}
   });
-  const revoke=()=>{for(const waiter of requestWaiters)waiter.reject(Error('Native connection invalidated while queued'));requestWaiters.clear();chatOwner.invalidate();chatConnection=null;voice.revoke();voiceOwner=undefined;for(const id of streams.keys())stop(id);for(const request of pending)request.destroy();pending.clear();for(const value of ownedTransports)value.agent.destroy();};
+  const revoke=()=>{revocationEpoch++;invalidateMedia();for(const waiter of requestWaiters)waiter.reject(Error('Native connection invalidated while queued'));requestWaiters.clear();chatOwner.invalidate();chatConnection=null;voice.revoke();voiceOwner=undefined;for(const id of streams.keys())stop(id);for(const request of pending)request.destroy();pending.clear();for(const value of ownedTransports)value.agent.destroy();};
   deps.window().webContents.on('did-start-navigation',(_event,_url,_inPlace,isMainFrame)=>{if(isMainFrame)revoke();});
   const updateBusy=()=>closed||updateReserved||pending.size>0||streams.size>0||admissions.size>0||diagnosticInFlight>0||transportMaintenance||voice.busy();
-  const reserveUpdate=()=>{if(updateBusy())throw Error('Original native work remains busy');updateReserved=true;return()=>{updateReserved=false;};};
+  const reserveUpdate=()=>{if(updateBusy())throw Error('Original native work remains busy');updateReserved=true;invalidateMedia();return()=>{updateReserved=false;};};
   const inspectReady=async(binding?:()=>Promise<string>)=>{
     await deps.assertOwner();const connection=await deps.connection();
     if(closed||updateReserved||deps.state()!=='ready'||!connection?.isLive?.()||!deps.identity&&!binding||!connection.onInvalidated)throw Error('Original live native SDK connection required');
@@ -258,5 +319,24 @@ export function mountCustomerHostSdk(deps:{profile:string;window:()=>BrowserWind
     });request.setTimeout(10000,()=>request.destroy(Error('Native SDK readiness timed out')));request.once('error',reject);});
     if(await deps.connection()!==connection||!connection.isLive()||deps.state()!=='ready'||(binding?await binding():JSON.stringify(await deps.identity!(connection)))!==identity)throw Error('Original native SDK connection changed');
   };
-  return {revoke,updateBusy,reserveUpdate,inspectReady,invalidateChat:chatOwner.invalidate,dispose:()=>{closed=true;ipcMain.removeListener('customer-host-chat-read:scope',readChatScope);ipcMain.removeListener('customer-host-chat-read:supported',supportsChatRead);revoke();voice.dispose();ipcMain.removeHandler(channel);}};
+  const admitMicrophoneCapture=async(contents:Electron.WebContents,details:{requestingUrl:string;isMainFrame:boolean})=>{
+    // Electron supplies the real requesting document. No renderer flag, URL
+    // parameter or unrelated frame can turn an SDK connection into media access.
+    const event:FrameEvent={sender:contents,senderFrame:contents.mainFrame};
+    const connection=deps.currentConnection(),url=connection?.url,token=connection?.token,epoch=revocationEpoch;
+    let released=false;
+    const current=()=>!released&&epoch===revocationEpoch&&details.isMainFrame===true&&event.senderFrame!==null&&
+      event.senderFrame===contents.mainFrame&&details.requestingUrl===event.senderFrame.url&&
+      ownsFrame(event)&&deps.state()==='ready'&&connection!==null&&
+      deps.currentConnection()===connection&&connection.url===url&&connection.token===token&&connection.isLive?.()===true;
+    if(!current())throw Error('Original native microphone frame required');
+    const admission=Symbol('microphone');admissions.add(admission);
+    const close=()=>{released=true;admissions.delete(admission);};
+    try{
+      await deps.assertOwner();
+      if(!current()||await deps.connection()!==connection||!current())throw Error('Original native microphone connection changed');
+      return {current,close};
+    }catch(error){close();throw error;}
+  };
+  return {revoke,updateBusy,reserveUpdate,inspectReady,admitMicrophoneCapture,invalidateChat:chatOwner.invalidate,dispose:()=>{closed=true;ipcMain.removeListener('customer-host-media-read:scope',readMediaScope);ipcMain.removeListener('customer-host-chat-read:scope',readChatScope);ipcMain.removeListener('customer-host-chat-read:supported',supportsChatRead);revoke();voice.dispose();ipcMain.removeHandler(channel);}};
 }

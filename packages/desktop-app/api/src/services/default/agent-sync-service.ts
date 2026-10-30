@@ -162,11 +162,6 @@ export class AgentSyncService {
     };
   }
 
-  private async collectAgents(): Promise<any[]> {
-    const storedAgents =
-      (await this.storageManager.get<any[]>('agents', 'list').catch(() => null)) ?? [];
-    return serializeRecord(storedAgents);
-  }
 
   private async copyDirectory(source: string, target: string): Promise<void> {
     await fsPromises.mkdir(target, { recursive: true });

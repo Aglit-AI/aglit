@@ -1,6 +1,6 @@
 import { DesktopCaptureRegistry, withOwnedDesktopCaptureTimeout, type SharedDesktopCapture } from './remoteDesktopCaptureOwnership';
 import { acquireDesktopDisplayMedia, isDesktopDisplayMediaAcquisitionPending } from './desktopDisplayMediaAcquisition';
-import { requireDirectWebRtcMedia } from '../../../shared/remote-media-transport-policy';
+import { requireDirectWebRtcMedia } from '../../../shared/remote-media/remote-media-transport-policy';
 import { useCallback, useEffect, useRef } from 'react';
 
 import { RuntimeApiEndpoint } from '@aglit-ai/types';
@@ -26,6 +26,7 @@ import {
   waitForIceGatheringComplete,
 } from './live-stream/webRtcLiveStreamShared';
 import { publishWebRtcQualityDebugState } from './live-stream/webRtcQualityDebugState';
+import { collectWebRtcAudioQualityStats } from './live-stream/webRtcAudioQualityStats';
 import {
   attachRemoteAudioTrack,
   stopRemoteAudioPlayback,
@@ -44,7 +45,7 @@ import {
   shouldHandlePushedRemoteDesktopWebRtcRequest,
 } from './remoteDesktopWebRtcHostLifecycle';
 import { shouldCollectRemoteDesktopHostStats } from './remoteDesktopWebRtcHostStats';
-import { WEB_AUTHN_CHANNEL_LABEL } from '../../../shared/desktop-webauthn-protocol';
+import { WEB_AUTHN_CHANNEL_LABEL } from '../../../shared/auth/desktop-webauthn-protocol';
 import { attachDesktopWebAuthnHost } from './desktopWebAuthnHost';
 
 type RemoteDesktopWebRtcRequest = {
@@ -253,6 +254,7 @@ type HostWebRtcInputPerfBucket = {
 const DISCONNECTED_GRACE_PERIOD_MS = 60_000;
 const PENDING_WEBRTC_SESSION_RETRY_TTL_MS = 30_000;
 const WARM_DESKTOP_CAPTURE_WEBRTC_SESSION_ID = 'warm-desktop-capture';
+let systemAudioRecoveryRequested = false;
 const DEFAULT_DESKTOP_WEBRTC_STREAM_ID = 'display-1';
 const DEFAULT_DESKTOP_WEBRTC_DISPLAY_ID = 1;
 const WARM_DESKTOP_CAPTURE_RETRY_MS = 60_000;
@@ -283,6 +285,20 @@ const DESKTOP_WEBRTC_CURSOR_METADATA_MAX_FAILURES = 5;
 const WEBRTC_TYPE_BATCH_DELAY_MS = 8;
 const WEBRTC_SCROLL_BATCH_DELAY_MS = 16;
 const WEBRTC_HOST_PERF_LOG_INTERVAL_MS = 15_000;
+let desktopCaptureObservationSequence = 0;
+type DesktopCaptureObservationStage = 'ready' | 'skip-api' | 'skip-target' | 'target' | 'request' | 'progress';
+type DesktopCaptureObservationReason = 'none' | 'not-allowed' | 'not-readable' | 'aborted' | 'timeout' | 'target-rejected' | 'other';
+const observeDesktopCapture = (path: 'display-media' | 'source-id' | 'ipc-frame', requestedAudio: boolean, stream: MediaStream | null,
+  stage: DesktopCaptureObservationStage = 'ready', reason: DesktopCaptureObservationReason = 'none'): void => {
+  try {
+    if (!import.meta.hot || desktopCaptureObservationSequence >= 32) return;
+    const tracks = stream?.getAudioTracks() ?? [];
+    if (tracks.length > 16) return;
+    import.meta.hot.send('aglit:desktop-capture-observation', {version: 1,
+      sequence: ++desktopCaptureObservationSequence, path, requestedAudio, stage, reason,
+      audioTracks: tracks.length, liveAudioTracks: tracks.filter(track => track.readyState === 'live').length});
+  } catch { /* Source observations cannot change capture. */ }
+};
 const WEBRTC_HOST_STALLED_CAPTURE_SAMPLE_LIMIT = 6;
 const WEBRTC_HOST_MUTED_CAPTURE_RECOVERY_DELAY_MS = 20_000;
 
@@ -1247,6 +1263,7 @@ const logWebRtcHostPerfStats = async (connection: ActiveWebRtcHostConnection): P
     webrtcSessionId: connection.request.webrtcSessionId,
     peerConnectionState: connection.peer.connectionState,
     iceConnectionState: connection.peer.iceConnectionState,
+    audio: collectWebRtcAudioQualityStats(connection.peer, stats),
     capture: {
       readyState: captureTrack?.readyState,
       muted: captureTrack?.muted,
@@ -2513,6 +2530,7 @@ export function RemoteDesktopWebRtcHostProvider({
               fps: DESKTOP_WEBRTC_IPC_FRAME_FALLBACK_FPS,
             });
             displayStream = fallbackCapture.mediaStream;
+            observeDesktopCapture('ipc-frame', request.captureSpeakerAudio === true, displayStream);
             mediaCleanup = fallbackCapture.cleanup;
             logWebRtcHostInfo('IPC frame WebRTC fallback ready', {
               sessionId: currentSessionId,
@@ -2636,6 +2654,7 @@ export function RemoteDesktopWebRtcHostProvider({
           ) {
             let targetResult: DesktopCaptureTargetResult | null = null;
             let resolutionHint: Required<DesktopCaptureResolutionHint> | null = null;
+            let captureStage: DesktopCaptureObservationStage = 'target';
             try {
               let getDisplayMediaStartedAt = 0;
               displayStream = await acquireDesktopDisplayMedia(
@@ -2648,6 +2667,7 @@ export function RemoteDesktopWebRtcHostProvider({
                       );
                     }
                     assertActive();
+                    captureStage = 'request';
                     getDisplayMediaStartedAt = Date.now();
                     resolutionHint = getCaptureResolutionHintFromSource(targetResult);
                     return navigator.mediaDevices.getDisplayMedia(
@@ -2663,6 +2683,8 @@ export function RemoteDesktopWebRtcHostProvider({
                 `Timed out waiting for display media capture after ${DESKTOP_WEBRTC_DISPLAY_MEDIA_TIMEOUT_MS}ms`
               );
               const [displayMediaTrack] = displayStream.getVideoTracks();
+              observeDesktopCapture('display-media', request.captureSpeakerAudio === true, displayStream);
+              captureStage = 'progress';
               logWebRtcHostInfo('Display media desktop capture ready', {
                 sessionId: currentSessionId,
                 webrtcSessionId: request.webrtcSessionId,
@@ -2696,6 +2718,11 @@ export function RemoteDesktopWebRtcHostProvider({
                 }
               }
             } catch (error) {
+              const name = error instanceof Error || error instanceof DOMException ? error.name : '';
+              const reason: DesktopCaptureObservationReason = targetResult?.success === false ? 'target-rejected' :
+                name === 'NotAllowedError' ? 'not-allowed' : name === 'NotReadableError' ? 'not-readable' :
+                name === 'AbortError' ? 'aborted' : name === 'TimeoutError' ? 'timeout' : 'other';
+              observeDesktopCapture('display-media', request.captureSpeakerAudio === true, displayStream, captureStage, reason);
               stopMediaStreamTracks(displayStream);
               displayStream = null;
               if (targetResult?.error === 'Original native capture consent unavailable') throw error;
@@ -2739,6 +2766,9 @@ export function RemoteDesktopWebRtcHostProvider({
                 }
               );
             }
+          } else {
+            observeDesktopCapture('display-media', request.captureSpeakerAudio === true, null,
+              !setDisplayMediaTarget ? 'skip-target' : 'skip-api');
           }
         }
 
@@ -2807,6 +2837,7 @@ export function RemoteDesktopWebRtcHostProvider({
                 `Timed out waiting for native desktop capture after ${DESKTOP_WEBRTC_USER_MEDIA_TIMEOUT_MS}ms`
               );
               const [nativeTrack] = displayStream.getVideoTracks();
+              observeDesktopCapture('source-id', request.captureSpeakerAudio === true, displayStream);
               const audioTracks = displayStream.getAudioTracks();
               const nativeProgress = await waitForNativeCaptureProgress(displayStream);
               logWebRtcHostInfo('Native desktop capture ready', {
@@ -2952,10 +2983,21 @@ export function RemoteDesktopWebRtcHostProvider({
           // A concurrent viewer can keep this video-only capture alive. A sound
           // retry must acquire fresh audio while those viewers retain their leases.
           captureRegistryRef.current.retire(captureKey, displayStream);
+          let openedSettings = false;
+          if (/Mac/i.test(navigator.platform) && !systemAudioRecoveryRequested &&
+              window.electronAPI?.requestMacOSPermission) {
+            systemAudioRecoveryRequested = true;
+            try {
+              const recovery = await window.electronAPI.requestMacOSPermission('system-audio');
+              openedSettings = recovery.openedSettings === true;
+            } catch { /* Keep live video and the manual recovery instructions. */ }
+          }
           await reportHostError({
             code: 'speaker-audio-unavailable',
+            permission: 'system-audio',
+            openedSettings,
             recoverable: false,
-            message: 'Remote desktop sound is unavailable. Allow system audio recording on the remote computer, then turn sound off and on to retry.',
+            message: 'Sound is unavailable. Enable Aglit in System Settings > Privacy & Security > Screen & System Audio Recording, then reconnect the stream.',
           });
         }
         if (normalizedRequest.fanoutOnly === true) {
@@ -3138,7 +3180,7 @@ export function RemoteDesktopWebRtcHostProvider({
               void reportHostError({
                 code: 'speaker-audio-unavailable',
                 recoverable: false,
-                message: 'Remote desktop sound stopped. Check system audio recording permission, then turn sound off and on to retry.',
+                message: 'Remote desktop sound stopped. Check system audio recording permission, then reconnect the stream.',
               });
             }
           }, { once: true });

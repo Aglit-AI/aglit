@@ -1,0 +1,30 @@
+'use strict';
+// Copied to the private installation root. It has no npm dependencies and its
+// filename remains fixed while versioned CLI/runtime generations are replaced.
+const fs = require('node:fs'), path = require('node:path'), crypto = require('node:crypto');
+const {spawnSync} = require('node:child_process');
+try {
+  const root = __dirname, record = path.join(root, 'cli-installation.json');
+  const stat = fs.lstatSync(record);
+  if (!stat.isFile() || stat.isSymbolicLink() || stat.size > 65536 || stat.nlink !== 1 || fs.realpathSync(root) !== root ||
+      process.platform !== 'win32' && (stat.uid !== process.getuid() || stat.mode & 0o077)) throw Error();
+  const updating = path.join(root, 'updating.lock');
+  if (fs.existsSync(updating)) {
+    const lock = fs.lstatSync(updating);
+    if (!lock.isFile() || lock.isSymbolicLink() || lock.size > 65536 || process.platform !== 'win32' && (lock.uid !== process.getuid() || lock.mode & 0o077)) throw Error();
+    const owner = JSON.parse(fs.readFileSync(updating, 'utf8'));
+    if (!Number.isSafeInteger(owner.pid) || owner.pid <= 0) throw Error();
+    try { process.kill(owner.pid, 0); process.stdout.write('Aglit update is active; startup is deferred.\n'); process.exit(0); } catch (error) { if (error.code !== 'ESRCH') throw error; }
+  }
+  const value = JSON.parse(fs.readFileSync(record, 'utf8')), current = value.current;
+  if (value.kind !== 'aglit-cli-installation-v1' || !current || typeof current.directory !== 'string' ||
+      !current.directory.startsWith(path.join(root, 'cli') + path.sep) || !/^[a-f0-9]{64}$/.test(current.sha256)) throw Error();
+  const entry = path.join(current.directory, 'node_modules/@aglit-ai/cli/bin/aglit.cjs');
+  const file = fs.lstatSync(entry);
+  if (!file.isFile() || file.isSymbolicLink() || fs.realpathSync(entry) !== entry || file.size > 1024 * 1024 ||
+      crypto.createHash('sha256').update(fs.readFileSync(entry)).digest('hex') !== current.sha256) throw Error();
+  const result = spawnSync(process.execPath, [entry, ...process.argv.slice(2)], {stdio: 'inherit', windowsHide: true});
+  process.exitCode = result.status ?? 1;
+} catch {
+  process.stderr.write('Aglit private CLI launcher is unavailable. Reinstall @aglit-ai/cli to repair it.\n'); process.exitCode = 1;
+}

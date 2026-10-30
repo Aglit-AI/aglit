@@ -48,7 +48,7 @@
     },
     "password": {
       "type": "string",
-      "pattern": "^[A-Za-z0-9_-]{43,128}$",
+      "pattern": "^(admin|[A-Za-z0-9_-]{43,128})$",
       "writeOnly": true
     }
   },
@@ -290,7 +290,7 @@
         },
         "jobDirectory": {
           "type": "string",
-          "pattern": "^/Users/admin/\\.aglit-ai/purgeable-artifacts/customer-vendor-bootstrap-[0-9a-f-]{36}$"
+          "pattern": "^/Users/admin/\\.aglit-ai/(?:purgeable-artifacts|pipelines/artifacts)/customer-vendor-bootstrap-[0-9a-f-]{36}$"
         }
       }
     },

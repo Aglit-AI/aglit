@@ -293,6 +293,8 @@ export type TodoToolId = (typeof TODO_TOOL_IDS)[number];
 /** All always-enabled core tools that cannot be disabled by agent configuration */
 export const ALWAYS_ENABLED_TOOL_IDS = [
   FINALIZE_TOOL_ID,
+  // Capability and execution remain bound to the original enrolled Host.
+  'p1_vm',
   'p1_livestream',
   'p1_android',
   'p1_iphone',

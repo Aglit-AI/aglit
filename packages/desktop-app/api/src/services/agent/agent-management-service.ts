@@ -897,8 +897,6 @@ const managedAgentMatchesLookupId = (
   );
 };
 
-const isPersistedManagedPackageAgent = (agent: AgentConfig | null | undefined): boolean =>
-  Boolean(getManagedOriginKeyFromAgent(agent));
 
 const mergeManagedAgentWithPersistedState = (
   managedAgent: AgentConfig,
@@ -1251,6 +1249,11 @@ export const isSuccessfulFinalizationToolResult = (result: unknown): boolean => 
 
 @singleton()
 export class AgentManagementService {
+  // Object-local provenance: serialized caller fields cannot authorize a custom action.
+  private readonly customInvokeApprovalHints = new WeakMap<object, {
+    readOnly: boolean;
+    approvalPolicy: IntelligentApprovalPolicy | null;
+  }>();
   private userCreatedAgents: Map<string, AgentConfig> = new Map();
   private ephemeralAgents: Map<string, { agent: AgentConfig; expiresAt?: number }> = new Map();
   private agentVersions: Map<string, AgentVersionHistory> = new Map();
@@ -4510,7 +4513,8 @@ export class AgentManagementService {
         stableId === 'p1_chat' &&
         args?.action === 'queue_message' &&
         args?.__userInitiated === true &&
-        _meta?.source === 'user';
+        _meta?.source === 'user' &&
+        Boolean(customerGuestConsoleReceipt(req));
       // The resume handler owns releasing a manual stop. Let only this explicit
       // same-session composer control reach it; ordinary tools remain cancelled.
       const isStoppedSessionResumeControl =
@@ -4809,8 +4813,14 @@ export class AgentManagementService {
         ? !neverRequiresApproval
         : toolApprovalMode === 'intelligent'
           ? !neverRequiresApproval &&
-            (intelligentPolicyRequiresApproval ??
-              (normalizedToolRiskScore !== null && normalizedToolRiskScore > 75))
+            consumerToolRequiresApproval({
+              mode: 'intelligent',
+              readOnly: this.resolveAutoExecuteSetting(tool?.isReadOnly, operation) === true ||
+                this.isCustomInvokeReadOnlyAction(args),
+              riskScore: normalizedToolRiskScore,
+              sensitive: intelligentPolicyRequiresApproval === true,
+              policyRequiresApproval: intelligentPolicyRequiresApproval,
+            })
           : !neverRequiresApproval && (staticRequiresApproval || dynamicRequiresApproval);
       if (consumerMode) {
         const schemaReadOnly = this.resolveAutoExecuteSetting(tool?.isReadOnly, operation) === true;
@@ -4826,6 +4836,7 @@ export class AgentManagementService {
             readOnly: schemaReadOnly || this.isCustomInvokeReadOnlyAction(args),
             riskScore: normalizedToolRiskScore,
             sensitive: actionPolicy === true,
+            policyRequiresApproval: actionPolicy,
           });
       }
 
@@ -4951,11 +4962,11 @@ export class AgentManagementService {
 
       if (consumerMode) sessionAutoApprove = false;
       let pendingToolStartEmitted = false;
-      // User-initiated tools (e.g., user typing in terminal live stream) bypass approval
-      const userInitiated = args.__userInitiated === true;
+      // A claimed argument cannot turn a model tool call into an authenticated UI event.
+      const userInitiated = args.__userInitiated === true && Boolean(customerGuestConsoleReceipt(req));
       const hiddenToolCallRequested =
         this.shouldHideToolExecutionFromConversation(_meta, toolName, args, sessionPath);
-      if (hiddenToolCallRequested && !consumerMode) {
+      if (hiddenToolCallRequested && !consumerMode && toolApprovalMode !== 'intelligent') {
         requiresApproval = false;
       }
       const normalizedToolAction =
@@ -5178,6 +5189,7 @@ export class AgentManagementService {
         consumerApprovalMode: consumerMode ?? undefined,
         authenticatedEmployeeTaskDelegation: Boolean(getAuthenticatedEmployeeTaskDelegation(req)),
         requiresApproval,
+        enforceActionPolicy: toolApprovalMode === 'intelligent',
         enableDesktopApprovals,
         sessionAutoApprove,
         userInitiated,
@@ -7718,21 +7730,16 @@ export class AgentManagementService {
       resolvedCustomToolReference.isReadOnly,
       payloadAction
     );
-    if (customInvokeReadOnly === true) {
-      args.__customToolInvokeReadOnly = true;
-    } else {
-      delete args.__customToolInvokeReadOnly;
-    }
-
     const customInvokeApprovalPolicy = this.resolveInputSchemaActionApprovalPolicy(
       resolvedCustomToolReference.inputSchema,
       payload
     );
-    if (customInvokeApprovalPolicy) {
-      args.__customToolApprovalPolicy = customInvokeApprovalPolicy;
-    } else {
-      delete args.__customToolApprovalPolicy;
-    }
+    delete args.__customToolInvokeReadOnly;
+    delete args.__customToolApprovalPolicy;
+    this.customInvokeApprovalHints.set(args, {
+      readOnly: customInvokeReadOnly === true,
+      approvalPolicy: customInvokeApprovalPolicy,
+    });
 
     const requiredFields = getRequiredSchemaFields(resolvedCustomToolReference.inputSchema);
     if (requiredFields.length === 0) {
@@ -8485,7 +8492,7 @@ export class AgentManagementService {
   }
 
   private isCustomInvokeReadOnlyAction(args?: Record<string, any>): boolean {
-    return args?.__customToolInvokeReadOnly === true;
+    return Boolean(args && this.customInvokeApprovalHints.get(args)?.readOnly);
   }
 
   private resolveInputSchemaActionApprovalPolicy(
@@ -8506,7 +8513,7 @@ export class AgentManagementService {
     requestedToolName: string,
     args?: Record<string, any>
   ): IntelligentApprovalPolicy | null {
-    const wrapperPolicy = coerceIntelligentApprovalPolicy(args?.__customToolApprovalPolicy);
+    const wrapperPolicy = args ? this.customInvokeApprovalHints.get(args)?.approvalPolicy : null;
     if (wrapperPolicy) {
       return wrapperPolicy;
     }
@@ -8999,7 +9006,11 @@ export class AgentManagementService {
       childSessionPath ? readSessionConfig(childSessionPath)?.toolApprovalMode : null
     );
 
-    if (params.sessionId && !consumerMode) {
+    const toolApprovalMode =
+      consumerMode ??
+      (this.systemSettingsService ? await this.systemSettingsService.getToolApprovalMode() : 'all');
+
+    if (params.sessionId && !consumerMode && toolApprovalMode !== 'intelligent') {
       const inMemoryAutoApprove = getSessionAutoApproveTools(params.sessionId);
       if (inMemoryAutoApprove === true) {
         return false;
@@ -9020,9 +9031,6 @@ export class AgentManagementService {
       return true;
     }
 
-    const toolApprovalMode =
-      consumerMode ??
-      (this.systemSettingsService ? await this.systemSettingsService.getToolApprovalMode() : 'all');
 
     let tool: ProviderTool | null = null;
     try {
@@ -9077,6 +9085,11 @@ export class AgentManagementService {
             requestedToolName: toolName,
             args: childArgs,
           }) === true,
+        policyRequiresApproval: this.resolveIntelligentApprovalPolicyRequiresApproval({
+          tool,
+          requestedToolName: toolName,
+          args: childArgs,
+        }),
       });
     }
     return this.toolRequiresApproval(agentConfig, tool, toolName, toolApprovalMode, childArgs, {
@@ -9146,11 +9159,14 @@ export class AgentManagementService {
           requestedToolName,
           args,
         });
-      if (intelligentPolicyRequiresApproval !== null) {
-        return intelligentPolicyRequiresApproval;
-      }
-      const riskScore = this.extractToolRiskScore(args);
-      return riskScore !== null && riskScore > 75;
+      return consumerToolRequiresApproval({
+        mode: 'intelligent',
+        readOnly: this.resolveAutoExecuteSetting(tool.isReadOnly, operation) === true ||
+          this.isCustomInvokeReadOnlyAction(args),
+        riskScore: this.extractToolRiskScore(args),
+        sensitive: intelligentPolicyRequiresApproval === true,
+        policyRequiresApproval: intelligentPolicyRequiresApproval,
+      });
     }
 
     // Explicit approval-required overrides still apply when no per-call intelligent

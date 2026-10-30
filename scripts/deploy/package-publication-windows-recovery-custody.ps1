@@ -59,8 +59,14 @@ try {
   Need ($ref.file-ieq[IO.Path]::Combine($publicationInput.sourceRoot,'.deploy-state\desktop-app-source-admission.json')-and$ref.sha256-cmatch'^[a-f0-9]{64}$')
   $null=Hold-File $ref.file;Need ($hashes[$ref.file]-ceq$ref.sha256)
  }
- Need ($workspace-ieq[IO.Path]::Combine($publicationInput.sourceRoot,'release','github-stage-'+$publicationInput.operationId))
- $stagePath=[IO.Path]::Combine($env:USERPROFILE,'.aglit-ai\release-artifacts\.package-publication-staging',$publicationInput.operationId,'operation.json')
+ Need ($workspace-ieq[IO.Path]::Combine($env:USERPROFILE,'.aglit-ai\pipelines\staging',($publicationInput.package+'-win'),$publicationInput.operationId))
+ if($publicationInput.PSObject.Properties.Name-ccontains'resume'){
+  $ref=$publicationInput.resume.authority;Closed $ref @('file','sha256');$prior=[IO.Path]::GetDirectoryName($ref.file)
+  Need ($ref.sha256-cmatch'^[a-f0-9]{64}$'-and[IO.Path]::GetFileName($ref.file)-ceq'publication-authority.json'-and[IO.Path]::GetDirectoryName($prior)-ieq[IO.Path]::Combine($env:USERPROFILE,'.aglit-ai\pipelines\staging',($publicationInput.package+'-win'))-and[IO.Path]::GetFileName($prior)-cmatch'^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$'-and$ref.file-ine$r.authority)
+  $null=Hold-File $ref.file;Need ($hashes[$ref.file]-ceq$ref.sha256)
+  $null=Hold-File ([IO.Path]::Combine($workspace,'publication-resume-proof.json'))
+ }
+ $stagePath=[IO.Path]::Combine($env:USERPROFILE,'.aglit-ai\pipelines\release-artifacts\.package-publication-staging',$publicationInput.operationId,'operation.json')
  Need ($publicationInput.stageEvidence-ieq$stagePath)
  $stage=Read-Record $stagePath
  $fence=[IO.Path]::Combine($publicationInput.sourceRoot,'scripts\deploy\package-publication-windows-owner.ps1');$null=Hold-File $fence
@@ -94,7 +100,7 @@ try {
  foreach($file in $held.Keys){Need ([AglitRecoveryHeld]::Hash($held[$file])-ceq$hashes[$file])}
  Need ($stdout.Length-le32768-and$stderr.Length-le4096)
  if($child.ExitCode-ne0){
-  $reason=$stderr.Trim();if($reason-cmatch'^package-publication-recovery-(source-admission|parent-custody|native-proof|github|central-inspect|settlement)$'){[Console]::Error.WriteLine($reason);exit 1}
+  $reason=$stderr.Trim();if($reason-cmatch'^package-publication-recovery-(source-admission|parent-custody|native-proof|github|central-inspect(?:-(?:http-[1-5][0-9]{2}|transport|response|active|unauthorized))?|settlement)$'){[Console]::Error.WriteLine($reason);exit 1}
   throw 'package-publication-recovery-child-denied'
  }
  Need ($stderr.Length-eq0)

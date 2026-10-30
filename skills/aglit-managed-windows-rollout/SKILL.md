@@ -67,6 +67,13 @@ packaged Node without changing the employee's global environment.
 - If packaged prod behavior differs from TypeScript source, inspect packaged `app.asar` and `dist-electron` output before changing runtime code.
 - Do not paper over packaged startup failures by creating ad hoc paths like `C:\\tmp`; remove the source write and rebuild cleanly.
 
+An observed pnpm alias failure packaged a current Codex wrapper with an older
+hoisted native platform package. Project actual pnpm descriptors (`from`,
+`version`, `path`) through the existing patched collector, require the selected
+manifest's exact identity, and verify official archive SRI plus whole-file hashes
+for the staged and final ZIP vendor members. Keep mismatches fail closed; do not
+manually overwrite vendor binaries, waive privacy checks or rebuild blindly.
+
 ### Native paired listener handoffs
 
 Count the complete Windows command line before dispatch: one encoded native
@@ -187,6 +194,42 @@ a corrected retry. Diagnose the failed mechanism and pass public-only preflight
 before sending the allocated credential again; missing acknowledgement is not
 permission to replay the handoff.
 
+### Windows runtime paths beyond PowerShell's provider limit
+
+A real signed-runtime prepare wrote its files but native tree verification
+reported `Get-Item` `PathNotFound` on an existing 262-character JavaScript path.
+That result did not establish a missing payload or an ACL violation. Preserve
+the staged tree and inspect the exact failing relative path with the original
+bundled Node filesystem and native handles. Runtime metadata, ACL and enumeration
+checks must support extended Windows paths while retaining every owner/DACL,
+reparse, canonical-path, link-count, handle and tree-bound guard. Do not change
+machine long-path settings, shorten the signed hash directory, skip long files
+or loosen policy to make the probe pass. Qualify the corrected native verifier
+read-only against the original full staged tree, then normal prepare/promote.
+
+### Windows signed runtime staging and the sealed Node executable
+
+An original Windows JS-only runtime prepare linked its staged `node.exe` to the
+sealed baseline. The native file stayed byte-identical but its link count became
+two and its change time changed, so native admission correctly rejected it before
+a candidate generation started. Do not relax the one-link/native identity guard
+or rewrite the executable to make that failure pass. Preserve the failed staged
+root and receipt; any removal of its exact alias needs the original owner's
+verified closure and guarded disposition. Future Windows staging must use an
+exclusive private copy, verify its complete bytes against the original installed
+Node with fresh held identities, and leave the baseline's identity unchanged.
+Compilation or a signed archive alone does not prove this: qualify normal
+prepare/promote, unchanged baseline identity/link count, and one visible changed
+action on the original VM after the stable staging owner is updated.
+
+### Native packaging custody request bounds
+
+The Windows native file-read request limit is 128 MiB, including the caller's declared maximum, even when the actual executable is smaller. A 256 MiB OAuth resource request rejected a verified 73,961,472-byte executable before packaging; use the Windows 128 MiB maximum for both input and copied executable admission while retaining the Mac limit. Prove admission against the preserved failed input without executing it; keep vendor hashes, native ownership/ACL checks and the custody limit unchanged.
+
+### Windows private source preparation
+
+For `native-detach-source: sharing-violation`, keep the canonical source-preparation lease and use the reviewed native helper; do not rewrite shared cache files or bypass the single-link gate. The staged replacement guard needs metadata access, not data-read access, while `ReplaceFile` opens it exclusively. Capture owner, group and DACL explicitly; after replacement compare owner/group, protection and exact ACL bytes while allowing only Windows' informational DACL-auto-inherited marker, then require unchanged bytes and a new single-link identity.
+
 ### Native guest SSH streams
 
 Keep canonical `ProgramData` in the scrubbed native OpenSSH environment. Do not
@@ -206,6 +249,8 @@ user case, current source address and matched enrolled public-key options. Keep
 existing `restrict`, forced recovery commands and `DisableForwarding` protections.
 
 ## Recovery checks
+
+- Native public-asset receipt `failure.elapsedMs` includes discovery and live-pipe checks before the worker runner; a total above its outer timeout does not establish a late timer. A prior prepared receipt does not replace fresh validation on the next tool call: batch redundant read-only ACL checks before mutation/registration, retain full byte and native-owner proofs, and verify an actual native action rather than increasing every timeout or adding a TTL.
 
 - Run Git fetch/rebase as the checkout owner in the existing interactive runtime session. PowerShell Direct under the provisioning account may reject that owner's SSH key ACLs; do not weaken key permissions. Preserve dirty work in a reviewed recovery commit before reconciling a stale branch, and verify ahead/behind counts after synchronization.
 - If a follow-up is queued but no tools follow it, inspect the exact provider error and local signer health/preflight. A running desktop does not prove the model proxy is listening. Recover the existing signer task, preserve active streams, then resume the original authorized task and verify activity newer than the handoff.

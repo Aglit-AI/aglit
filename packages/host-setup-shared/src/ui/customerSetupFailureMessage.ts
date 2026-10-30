@@ -1,3 +1,4 @@
+import {customerGuestAppInstallSteps,customerGuestAppInstallStepMessage} from '../contracts/customer-guest-app-install-failure';
 import { parseCustomerWindowsSetupSaveFailureMessage, type CustomerWindowsSetupSaveFailure, type CustomerWindowsSetupSaveStage } from '../contracts/customer-windows-setup-save-failure';
 type WindowsSaveFailureCode = `SETUP_WINDOWS_SAVE_${Uppercase<CustomerWindowsSetupSaveStage>}_${Uppercase<CustomerWindowsSetupSaveFailure['errorClass']>}_${CustomerWindowsSetupSaveFailure['nativeCode']}`;
 const publicMessages = {
@@ -7,9 +8,12 @@ const publicMessages = {
   SETUP_STORAGE_CHECK_FAILED: 'Aglit couldn’t check storage for your mini computer. Reopen Aglit and try again. Your mini computer is preserved.',
   SETUP_GUEST_STARTUP_FAILED: 'Aglit couldn’t connect to your mini computer’s setup service. Retry setup to reconnect. Your mini computer is preserved.',
   SETUP_GUEST_ISOLATION_CHECK_FAILED: 'Aglit couldn’t verify your mini computer’s private connection. Retry setup to reconnect. Your mini computer is preserved.',
+  SETUP_GUEST_MICROPHONE_APPROVAL_REQUIRED: 'Approve the BlackHole microphone installer inside your mini computer, then retry setup. Your mini computer and accounts are preserved.',
+  SETUP_GUEST_MICROPHONE_UNAVAILABLE: 'The microphone cable is not ready in your mini computer. Restart your mini computer, then retry setup. Your mini computer and accounts are preserved.',
   SETUP_GUEST_PREREQUISITES_FAILED: 'Aglit couldn’t finish preparing apps and permissions in your mini computer. Retry setup to continue. Your mini computer and accounts are preserved.',
   SETUP_GUEST_POWER_SETUP_FAILED: 'Aglit couldn’t prepare your mini computer to stay running. Your mini computer and accounts are preserved.',
   SETUP_GUEST_INSTALLATION_FAILED: 'Aglit couldn’t verify or install its app in your mini computer. Your mini computer and accounts are preserved.',
+  SETUP_GUEST_LOGIN_LOCKED: 'Your mini computer’s desktop is locked. Aglit could not finish its automatic login recovery. Your mini computer and accounts are preserved.',
   SETUP_GUEST_STORAGE_REQUIRED: 'Your mini computer’s disk needs more free space to install its apps. This is separate from free space on your Mac. Your mini computer and accounts are preserved.',
   SETUP_GUEST_DISK_PREPARATION_FAILED: 'Aglit couldn’t prepare the new mini computer’s disk. Retry setup to try again. Existing mini computers are preserved.',
   SETUP_GUEST_BROWSER_SETUP_FAILED: 'Aglit couldn’t connect to the browser in your mini computer. Retry setup. Your mini computer and accounts are preserved.',
@@ -33,6 +37,7 @@ const publicMessages = {
   SETUP_PUBLISHER_VERIFICATION_FAILED: 'Aglit couldn’t verify the mini computer software. Install the latest official Aglit release, then try again.',
   SETUP_SIGNATURE_CHECK_FAILED: 'Aglit couldn’t verify its app signature. Install the latest official Aglit release, then try again.',
   SETUP_MACOS_SECURITY_CHECK_FAILED: 'Aglit couldn’t complete the macOS security check. Install the latest official Aglit release, then try again.',
+  SETUP_GUEST_DOWNLOAD_RECORD_UNAVAILABLE: 'Aglit found a previous app download but couldn’t verify its saved setup record. Your mini computer and downloaded files are preserved.',
   SETUP_GUEST_ARCHIVE_CHANGED: 'The mini computer download changed during setup. Try again to get a verified copy.',
   SETUP_NATIVE_OWNER_CHANGED: 'Setup lost its connection to this Mac. Reopen Aglit and try again. Your mini computer is preserved.',
   SETUP_NATIVE_OPERATION_UNSETTLED: 'A setup verification step hasn’t finished closing. Keep Aglit open and wait before trying again.',
@@ -42,14 +47,30 @@ const publicMessages = {
   SETUP_PROGRESS_UNAVAILABLE: 'Progress could not be refreshed. Reopen local setup to reconnect.',
   SETUP_STOP_FAILED: 'Your mini computer could not stop. Reopen setup and try again.',
   ENOENT: 'A file or program needed for setup couldn’t be found. Install the latest official Aglit release, then try again.',
+  local_customer_guest_required: "Aglit couldn’t verify this mini computer’s local setup connection. Reopen setup and try again.",
+  invalid_guest_configuration: "Choose an available model and check your AI’s setup details, then try again.",
+  guest_owner_login_required: "Sign in inside your mini computer to finish connecting its owner, then retry setup.",
+  guest_configuration_owner_changed: "Aglit couldn’t verify the original owner of this mini computer. Reopen setup to reconnect. Your mini computer and accounts are preserved.",
+  guest_browser_extension_disabled: "Enable the Aglit browser extension inside your mini computer, then retry setup.",
+  guest_browser_file_access_required: "Inside your mini computer, open Chrome’s extensions page (chrome://extensions), select Details for ChatGPT, and enable Allow access to file URLs. Then retry setup. This allows the browser tool to select local files for uploads.",
+  guest_browser_setup_failed: "Aglit couldn’t finish preparing the browser inside your mini computer. Retry setup. Your mini computer and accounts are preserved.",
+  guest_automation_preparation_failed: "Aglit couldn’t prepare control of other apps inside your mini computer. Retry setup. Your mini computer and accounts are preserved.",
+  guest_configuration_pending: "Another AI setup step is still running. Wait for it to finish, then try again.",
+  guest_configuration_grant_unavailable: "The permission to apply your AI’s setup expired. Retry setup to reconnect.",
+  guest_default_tools_unavailable: "Aglit couldn’t load the built-in tools for your AI. Reopen setup and try again.",
+  preserved_root_configuration_mismatch: "Your saved AI settings differ from this mini computer’s existing settings. Reconnect using its existing settings.",
+  guest_configuration_unavailable: "Aglit couldn’t finish configuring your AI inside the mini computer. Retry setup. Your mini computer and accounts are preserved.",
+  unavailable: "Aglit couldn’t read the mini computer’s setup response. Retry setup to reconnect.",
   SETUP_UNKNOWN: 'Setup couldn’t finish. Try again.',
 } as const;
 
-export type CustomerSetupFailureDetails = Readonly<{ code: keyof typeof publicMessages | WindowsSaveFailureCode; message: string }>;
+export type CustomerSetupFailureDetails = Readonly<{ code: string; message: string }>;
 
 /** Only exact known causes cross the renderer boundary, including Electron's wrapper. */
 export function customerSetupFailureDetails(failure: unknown): CustomerSetupFailureDetails {
   const message = failure instanceof Error && typeof failure.message === 'string' ? failure.message : '';
+  const installStep=customerGuestAppInstallSteps.find(step=>message==='Customer guest app install failed: '+step||message.endsWith(': Customer guest app install failed: '+step));
+  if(installStep)return{code:'SETUP_GUEST_INSTALLATION_FAILED',message:customerGuestAppInstallStepMessage(installStep)};
   const windowsSave = parseCustomerWindowsSetupSaveFailureMessage(message);
   if (windowsSave) {
     const messages = {
@@ -71,11 +92,14 @@ export function customerSetupFailureDetails(failure: unknown): CustomerSetupFail
     ['SETUP_MACOS_PREPARATION_INTERRUPTED', ['macOS image preparation was stopped. Retry setup to resume.']],
     ['SETUP_STORAGE_REQUIRED', ['More Mac storage is needed to download and prepare this mini computer', 'More Mac storage is needed to continue setup','Mac disk space is insufficient for installation']],
     ['SETUP_STORAGE_CHECK_FAILED', ['Mini computer storage check failed']],
-    ['SETUP_GUEST_STARTUP_FAILED', ['Mini computer guest startup did not complete', 'Guest API did not become healthy', 'Guest health timed out']],
+    ['SETUP_GUEST_LOGIN_LOCKED', ['Mini computer desktop is still locked after setup recovery']],
+    ['SETUP_GUEST_STARTUP_FAILED', ['Mini computer guest startup did not complete', 'Private native mini computer bootstrap did not complete', 'Guest API did not become healthy', 'Guest health timed out', 'Mini computer setup restart did not complete', 'Original mini computer boot unavailable']],
     ['SETUP_GUEST_ISOLATION_CHECK_FAILED', ['Guest is not an isolated, remote-disabled local guest', 'Guest remote publishing is enabled', 'Guest has a remote access device identity', 'Guest inherited managed device identity']],
+    ['SETUP_GUEST_MICROPHONE_APPROVAL_REQUIRED', ['Approve the BlackHole microphone installer inside your mini computer, then retry setup.']],
+    ['SETUP_GUEST_MICROPHONE_UNAVAILABLE', ['The BlackHole microphone cable is installed but its recording and playback endpoints are unavailable. Restart your mini computer, then retry setup.', 'The microphone cable is still unavailable after restarting your mini computer. Retry setup after checking its audio devices.', 'Mini computer microphone setup restart did not complete']],
     ['SETUP_GUEST_PREREQUISITES_FAILED', ['Guest native prerequisite installation failed; review the VM vendor installer and retry']],
     ['SETUP_GUEST_POWER_SETUP_FAILED', ['Customer guest command failed: keepawake']],
-    ['SETUP_GUEST_INSTALLATION_FAILED', ['Customer guest command failed: prepare-install','Customer guest command failed: install','Guest app transfer failed']],
+    ['SETUP_GUEST_INSTALLATION_FAILED', ['Customer guest command failed: prepare-install','Customer guest command failed: install','Guest app transfer failed','Original admitted incremental guest repair unavailable']],
     ['SETUP_GUEST_STORAGE_REQUIRED', ['Mini computer disk space is insufficient for installation']],
     ['SETUP_GUEST_DISK_PREPARATION_FAILED', ['Mini computer disk expansion failed; original setup is preserved']],
     ['SETUP_GUEST_BROWSER_SETUP_FAILED', ['Guest browser setup verification failed']],
@@ -98,6 +122,7 @@ export function customerSetupFailureDetails(failure: unknown): CustomerSetupFail
     ['SETUP_PUBLISHER_VERIFICATION_FAILED', ['Installed app changed or publisher admission unavailable; restart setup', 'Installed native guest publisher admission failed', 'VM publisher build differs from the installed app', 'Guest release signature rejected', 'Pinned bundled native guest archive required','Customer guest archive identity unavailable']],
     ['SETUP_SIGNATURE_CHECK_FAILED', ['Customer setup command failed: codesign']],
     ['SETUP_MACOS_SECURITY_CHECK_FAILED', ['Customer setup command failed: spctl']],
+    ['SETUP_GUEST_DOWNLOAD_RECORD_UNAVAILABLE', ['Original guest artifact admission is incomplete; existing files are preserved']],
     ['SETUP_GUEST_ARCHIVE_CHANGED', ['Publisher archive changed', 'Original vendor publisher artifact changed', 'Original factory publisher artifact changed', 'Customer VM publisher artifact changed', 'Bundled native guest archive changed']],
     ['SETUP_NATIVE_OWNER_CHANGED', ['Owned native guest publisher required', 'Native guest publisher directory changed', 'Original Mac owner required', 'Original setup owner required', 'Original native process owner required']],
     ['SETUP_NATIVE_OPERATION_UNSETTLED', ['Native guest publisher command did not settle', 'Owned native publisher command needs cleanup']],
@@ -107,6 +132,14 @@ export function customerSetupFailureDetails(failure: unknown): CustomerSetupFail
   // Electron drops native Error.code; accept only its exact first-party wrapper.
   const nativeCode = failure instanceof Error ? Object.getOwnPropertyDescriptor(failure, 'code')?.value : undefined;
   const missingFile = nativeCode === 'ENOENT' || /^Error invoking remote method 'customer-first-party-setup': Error: ENOENT(?:: |$)/.test(message);
+  // Preserve only a bounded display code, never arbitrary exception text or stacks.
+  // Electron serializes the message but drops custom native Error fields.
+  const unwrapped = message.replace(/^Error invoking remote method 'customer-first-party-setup': Error: /, '');
+  const configurationCode = /^(?:Guest employee configuration failed|Guest browser setup verification failed): ([a-z][a-z0-9_]{0,95})$/.exec(unwrapped)?.[1];
+  const displayCode = configurationCode ?? (typeof nativeCode === 'string' && /^[A-Za-z][A-Za-z0-9_.-]{0,95}$/.test(nativeCode) ? nativeCode :
+    /^[A-Za-z][A-Za-z0-9_.-]{0,95}$/.test(unwrapped) ? unwrapped : undefined);
+  if (!knownCause && displayCode) return { code: displayCode, message: Object.prototype.hasOwnProperty.call(publicMessages, displayCode)
+    ? publicMessages[displayCode as keyof typeof publicMessages] : displayCode };
   const code = knownCause ?? (missingFile ? 'ENOENT' : 'SETUP_UNKNOWN');
   return { code, message: publicMessages[code] };
 }

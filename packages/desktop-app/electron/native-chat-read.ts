@@ -1,7 +1,7 @@
 import { randomUUID } from 'crypto';
 import type { IpcMain, WebContents, WebFrameMain } from 'electron';
 import { matchRoute } from '@aglit-ai/types';
-import type { NativeChatReadScope, NativeChatReadReceipt } from '../shared/native-chat-read';
+import type { NativeChatReadScope, NativeChatReadReceipt } from '../shared/native/native-chat-read';
 
 /** Only the original local product main frame can obtain local presentation receipts. */
 export function registerNativeChatReads(options: {

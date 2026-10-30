@@ -1,0 +1,16 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["kind", "electronVersion", "bundleId", "publisherTeamId", "bytes", "expandedBytes", "sha256", "entrySha256"],
+  "properties": {
+    "kind": {"const": "aglit-customer-development-runtime-v1"},
+    "electronVersion": {"const": "43.4.1"},
+    "bundleId": {"const": "ai.aglit-dev.desktop"},
+    "publisherTeamId": {"const": "8DVJD3J343"},
+    "bytes": {"type": "integer", "minimum": 1, "maximum": 536870912},
+    "expandedBytes": {"type": "integer", "minimum": 1, "maximum": 1073741824},
+    "sha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+    "entrySha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"}
+  }
+}

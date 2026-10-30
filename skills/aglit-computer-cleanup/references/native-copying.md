@@ -1,5 +1,23 @@
 # Native app, archive and factory-copy sharing
 
+Native retirement claims and quarantine payloads must stay in durable custody on
+the original volume. Before writing a new intent or renaming any source into a
+claim, reject canonical OS temporary and cache namespaces, including `/tmp`,
+`/private/tmp`, `/var/tmp`, `/private/var/tmp`, the original user's system temporary
+directory and native cache directories. Resolve the original user's OS policy,
+not only an environment `TMPDIR` redirected for upload scratch. Use the admitted
+original producer's durable private capsule; backup/copy success never grants a
+new destination or source-retirement authority.
+
+Renaming a tree preserves its members' old timestamps. An operation-created
+temporary directory therefore does not establish that claimed children will
+remain available for a resumable native journal. A recovery observed missing
+claimed descendants while verified backup custody remained available; a native
+three-day temporary-maintenance policy was also observed, but the unlinking
+actor was not established. Do not assert causation, clear flags/attributes, infer
+completion from missing names or auto-relocate an existing claim. Preserve the
+original claim, journal and backup and use its exact original reconciliation.
+
 Controller copy reuse must be qualified through native private allocation. On Agle,
 Node 26 reported successful FICLONE while allocating full private app copies.
 Use the controller assembly's native `clone-controller-app.py`; CLONE_FORCE

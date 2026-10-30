@@ -108,7 +108,7 @@ async function begin(options) {
   directory(sourceRoot); directory(home);
   need(stateFile === path.join(sourceRoot, '.deploy-state', `mobile-app-${platform}-package.json`), 'Exact selected package receipt required');
   canonical(stateFile); canonical(outputDirectory);
-  const releaseRoot = path.join(home, '.aglit-ai', 'release-artifacts');
+  const releaseRoot = path.join(home, '.aglit-ai', 'pipelines', 'release-artifacts');
   const relative = path.relative(path.join(releaseRoot, platform), outputDirectory);
   need(relative && relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative) && artifact === path.join(outputDirectory, platform === 'ios' ? 'AglitAI.ipa' : 'app-release.aab'), 'Original native release output required');
   const previous = read(stateFile);
@@ -133,14 +133,16 @@ async function begin(options) {
   try { while (inventory.readSync() !== null) need(++entries < 4096, 'Package operation evidence budget reached; reconcile original records'); }
   finally { inventory.closeSync(); }
   const archiveOwner = platform === 'ios' && process.platform === 'darwin'
-    ? require('./package-output-retention.cjs').originalArchiveOwner() : null;
+    ? require('./package-native-output.cjs').originalArchiveOwner() : null;
+  const bundleOwner = platform === 'android' && process.platform === 'darwin'
+    ? require('./android-copied-bundle-custody.cjs').originalOwner() : null;
   const id = crypto.randomUUID(), capsule = path.join(root, id);
   if (process.platform === 'win32') windows().createExclusiveDirectory(capsule);
   else fs.mkdirSync(capsule, { mode: 0o700 });
   syncDirectory(root);
   if (previous) exclusive(path.join(capsule, 'previous-package-receipt.json'), previous.bytes);
   const file = path.join(capsule, 'operation.json');
-  let record = { version: process.platform === 'darwin' ? 2 : 1, ...(process.platform === 'darwin' ? { retentionPolicy: platform === 'ios' ? 'superseded-internal-ipa-v1' : null, nativeChildren: [] } : {}), ...(archiveOwner ? { copiedArchivePolicy: archiveOwner.policy, archiveNativeOwner: archiveOwner.owner } : {}), id, action, platform, sourceRoot, source, marketingVersion: version, outputDirectory, artifact, stateFile, createdAt: new Date().toISOString(), owner: { pid: process.pid, parentPid: process.ppid, platform: process.platform }, previousReceiptSha256: previous?.sha256 || null, state: action === 'build' ? 'building' : 'uploading' };
+  let record = { version: process.platform === 'darwin' ? 2 : 1, ...(process.platform === 'darwin' ? { retentionPolicy: platform === 'ios' ? 'superseded-internal-ipa-v1' : null, nativeChildren: [] } : {}), ...(archiveOwner ? { copiedArchivePolicy: archiveOwner.policy, archiveNativeOwner: archiveOwner.owner } : {}), ...(bundleOwner ? { copiedBundlePolicy: bundleOwner.policy, bundleNativeOwner: bundleOwner.owner } : {}), id, action, platform, sourceRoot, source, marketingVersion: version, outputDirectory, artifact, stateFile, createdAt: new Date().toISOString(), owner: { pid: process.pid, parentPid: process.ppid, platform: process.platform }, previousReceiptSha256: previous?.sha256 || null, state: action === 'build' ? 'building' : 'uploading' };
   exclusive(file, `${JSON.stringify(record)}\n`);
   let expected = read(file), closed = false, published = false;
   function update(fields) {
@@ -160,7 +162,7 @@ async function begin(options) {
       const children = record.nativeChildren || [];
       need(!closed && children.some(child => child.pid === pid && !child.exitedAt), 'Original pending native package command required');
       const child = children.find(item => item.pid === pid);
-      const groupAbsent = process.platform === 'darwin' && child.isolatedProcessGroup && require('./package-output-retention.cjs').groupAbsent(pid);
+      const groupAbsent = process.platform === 'darwin' && child.isolatedProcessGroup && require('./package-native-output.cjs').groupAbsent(pid);
       update({ nativeChildren: children.map(item => item.pid === pid ? { ...item, exitCode, exitedAt: new Date().toISOString(), groupAbsent: Boolean(groupAbsent) } : item) });
       return Boolean(groupAbsent);
     },
@@ -181,7 +183,7 @@ async function begin(options) {
       need(!closed && typeof success === 'boolean', 'Original unfinished package operation required');
       if (success) need(action !== 'build' || published, 'Successful build receipt must be published');
       if (action !== 'build') unchanged(stateFile, previous);
-      const nativeClosed = process.platform === 'darwin' && record.nativeChildren?.length > 0 && record.nativeChildren.every(child => child.isolatedProcessGroup && child.exitCode === 0 && child.groupAbsent && require('./package-output-retention.cjs').groupAbsent(child.pid));
+      const nativeClosed = process.platform === 'darwin' && record.nativeChildren?.length > 0 && record.nativeChildren.every(child => child.isolatedProcessGroup && child.exitCode === 0 && child.groupAbsent && require('./package-native-output.cjs').groupAbsent(child.pid));
       update({ state: success ? action === 'build' ? 'built' : 'upload-succeeded' : action === 'build' ? 'build-attention' : 'upload-attention', selectedReceiptPublished: published, finishedAt: new Date().toISOString(), nativeDescendantClosureVerified: false, ownedNativeCommandGroupsClosed: Boolean(nativeClosed) });
       closed = true;
     },

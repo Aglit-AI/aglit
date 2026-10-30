@@ -1,6 +1,6 @@
 p1_codex_computer:
   displayName: Codex Computer
-  description: Control browsers and native apps through Codex's persistent cua_repl. Execute JavaScript using only the API documentation returned by the first call. On first use call only cua.getState, cua.getBrowser, cua.getTab, cua.createBrowserTab or cua.getApp; read the returned documentation before further actions. Browser and desktop permissions must be unrestricted. Use task ticket and title in browser session names. Original screenshots feed Aglit's live streams and proof. Use capture for final proof. Mark tabs for handoff before close when they must survive; native Stop cleanup can close unmarked automation tabs. The runtime expires after 15 idle minutes; initialize targets again after expiry. inspect_system_prompt and respond_system_prompt share one interface across macOS and Windows. Platform handlers are not yet available; these actions return success false with an explicit unavailable reason and do not interact with OS prompts. Close ends the runtime without closing user apps. Do not retry a failed mutation automatically.
+  description: Control browsers and native apps through Codex's persistent cua_repl. Execute JavaScript using only the API documentation returned by the first call. On first use call only cua.getState, cua.getBrowser, cua.getTab, cua.createBrowserTab or cua.getApp; read the returned documentation before further actions. Browser and desktop permissions must be unrestricted. Use task ticket and title in browser session names. Original screenshots feed Aglit's live streams and proof. Use capture for final proof. Mark tabs for handoff before close when they must survive; native Stop cleanup can close unmarked automation tabs. The runtime expires after 15 idle minutes; initialize targets again after expiry. inspect_system_prompt and respond_system_prompt share one interface across macOS and Windows. Mac uses DesktopService for inspected Keychain permission and Passwords unlock prompts. Allow can enter only the executing device’s configured system credential through the existing exact-window native input service; it never accepts a password argument or changes persistent access. Challenges are single-use and expire. Windows supports credential-free English UAC Yes/No through a process-bound native broker admitted by administrator setup; otherwise secure desktop returns secure_desktop_unavailable. Unknown prompts and persistent grants remain unavailable. Close ends the runtime without closing user apps. Do not retry a failed mutation automatically.
   categories: [Browser, App]
   inputSchema:
     oneOf:
@@ -36,7 +36,7 @@ p1_codex_computer:
           challenge_id:
             type: string
             format: uuid
-            description: Single-use challenge from inspect_system_prompt on this guest and agent session.
+            description: Single-use challenge from inspect_system_prompt on this guest and agent session. Expires after 30 seconds; consumed before any native response attempt, including a failed attempt. Inspect again after a changed or expired prompt.
           response:
             type: string
             enum: [allow_once, deny]
@@ -163,6 +163,46 @@ p1_codex_computer:
     type: object
     additionalProperties: true
     properties:
+      status:
+        type: string
+        enum: [pending, no_prompt, responded, unsupported_prompt, ambiguous_prompt, accessibility_unavailable, stale_challenge, invalid_input, native_unavailable, native_busy, response_unconfirmed, authentication_required, credential_not_configured, authentication_failed, unsupported_response, execution_cancelled]
+      challenge_id:
+        type: string
+        format: uuid
+      expires_at:
+        type: string
+        format: date-time
+      expires_in_seconds:
+        type: integer
+        minimum: 1
+        maximum: 30
+      kind:
+        type: string
+        enum: [elevation]
+      summary:
+        type: string
+        maxLength: 2000
+      responses:
+        type: array
+        items: { type: string, enum: [allow_once, deny] }
+      response:
+        type: string
+        enum: [allow_once, deny]
+      prompt:
+        type: object
+        additionalProperties: false
+        properties:
+          app_id: { type: string }
+          credential_type: { type: string, enum: [system, keychain, none] }
+          pid: { type: integer }
+          window_id: { type: integer }
+          text: { type: string, maxLength: 4096 }
+          buttons: { type: array, items: { type: string } }
+          requires_authentication: { type: boolean }
+          allowed_responses:
+            type: array
+            items: { type: string, enum: [allow_once, deny] }
+        required: [app_id, pid, window_id, text, buttons, requires_authentication, credential_type, allowed_responses]
       success:
         type: boolean
       streamId:

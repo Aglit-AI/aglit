@@ -29,6 +29,16 @@ function projectRtcState(input: any) {
     return {
       webrtcSessionId: uuid(v.webrtcSessionId),
       peerConnectionState: peer(v.peerConnectionState), iceConnectionState: ice(v.iceConnectionState),
+      audio: Object.fromEntries(['inbound','outbound'].map(direction => [direction,
+        (Array.isArray(object(v.audio)[direction]) ? object(v.audio)[direction] : []).slice(0, 4).map((row: any) => {
+          const a = object(row), ordinal = number(a.trackOrdinal), level = number(a.audioLevel);
+          return { ...counters(a, direction === 'inbound'
+            ? ['totalAudioEnergy','totalSamplesDuration','totalSamplesReceived','concealedSamples','silentConcealedSamples','packetsReceived','bytesReceived']
+            : ['totalAudioEnergy','totalSamplesDuration','packetsSent','bytesSent']),
+            trackOrdinal: ordinal !== null && Number.isInteger(ordinal) && ordinal < 4 ? ordinal : null,
+            trackEnabled: bool(a.trackEnabled), trackMuted: bool(a.trackMuted),
+            audioLevel: level !== null && level <= 1 ? level : null };
+        })])),
       capture: { ...counters(capture, ['width','height','frameRate','stalledSampleCount']),
         readyState: choice(capture.readyState, ['live','ended']), muted: bool(capture.muted) },
       outbound: counters(v.outbound, ['frameWidth','frameHeight','framesEncoded','framesSent','bytesSent','packetsSent','framesPerSecond']),
@@ -91,7 +101,7 @@ try{$stream.Write($bytes,0,$bytes.Length);$stream.Flush($true)}finally{$stream.D
 export async function captureCustomerHostStreamDiagnostics(deps: {
   window: BrowserWindow; assertOwner: () => Promise<void>; profile: string;
 }) {
-  if (process.platform !== 'win32') throw Error('Native Windows stream diagnostics required');
+  if (process.platform !== 'win32' && process.platform !== 'darwin') throw Error('Native stream diagnostics required');
   const window = deps.window, contents = window.webContents, id = contents.id, windowId = window.id;
   const originalUrl = contents.getURL();
   const assertOriginal = async () => {
@@ -142,17 +152,56 @@ export async function captureCustomerHostStreamDiagnostics(deps: {
   const receipt = { kind: 'aglit-host-stream-diagnostics-v1', acceptanceClaim: false,
     existingStatsMayBeStale: true, summary, samples: [first, second] };
   const directory = path.join(path.resolve(deps.profile), 'diagnostics');
-  await ensureCustomerWindowsPrivateDirectory(path.resolve(deps.profile));
-  await ensureCustomerWindowsPrivateDirectory(directory);
-  await assertOriginal();
   const file = path.join(directory, 'stream-' + randomUUID() + '.json');
   const bytes = Buffer.from(JSON.stringify(receipt) + '\n');
   if (bytes.length > 65536) throw Error('Bounded stream diagnostic required');
-  if (await runCustomerWindowsVerification(writeReceipt, { file, bytes: bytes.toString('base64') }) !== 'saved')
-    throw Error('Private stream diagnostic unavailable');
-  await assertOriginal();
-  const stat = await fs.promises.lstat(file);
-  if (!stat.isFile() || stat.isSymbolicLink() || stat.nlink !== 1 || stat.size !== bytes.length)
-    throw Error('Original stream diagnostic changed');
+  if (process.platform === 'win32') {
+    await ensureCustomerWindowsPrivateDirectory(path.resolve(deps.profile));
+    await ensureCustomerWindowsPrivateDirectory(directory);
+    await assertOriginal();
+    if (await runCustomerWindowsVerification(writeReceipt, { file, bytes: bytes.toString('base64') }) !== 'saved')
+      throw Error('Private stream diagnostic unavailable');
+    await assertOriginal();
+    const stat = await fs.promises.lstat(file);
+    if (!stat.isFile() || stat.isSymbolicLink() || stat.nlink !== 1 || stat.size !== bytes.length)
+      throw Error('Original stream diagnostic changed');
+  } else {
+    const uid = process.getuid!();
+    const holdDirectory = (target: string) => {
+      const fd = fs.openSync(target, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
+      try {
+        const held = fs.fstatSync(fd);
+        const current = () => {
+          const named = fs.lstatSync(target), actual = fs.fstatSync(fd);
+          if (!actual.isDirectory() || actual.uid !== uid || (actual.mode & 0o777) !== 0o700 ||
+              named.isSymbolicLink() || named.dev !== held.dev || named.ino !== held.ino ||
+              actual.dev !== held.dev || actual.ino !== held.ino || fs.realpathSync(target) !== target)
+            throw Error('Original private diagnostic directory required');
+        };
+        current(); return { current, close: () => fs.closeSync(fd) };
+      } catch (error) { fs.closeSync(fd); throw error; }
+    };
+    const profile = holdDirectory(path.resolve(deps.profile));
+    let destination: ReturnType<typeof holdDirectory> | undefined;
+    let fd: number | undefined;
+    try {
+      try { fs.mkdirSync(directory, { mode: 0o700 }); }
+      catch (error) { if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error; }
+      destination = holdDirectory(directory);
+      await assertOriginal(); profile.current(); destination.current();
+      fd = fs.openSync(file, fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL | fs.constants.O_NOFOLLOW, 0o600);
+      const held = fs.fstatSync(fd);
+      fs.writeFileSync(fd, bytes); fs.fsyncSync(fd);
+      await assertOriginal(); profile.current(); destination.current();
+      const actual = fs.fstatSync(fd), named = fs.lstatSync(file);
+      if (!actual.isFile() || actual.uid !== uid || (actual.mode & 0o777) !== 0o600 || actual.nlink !== 1 ||
+          actual.size !== bytes.length || actual.dev !== held.dev || actual.ino !== held.ino ||
+          named.isSymbolicLink() || named.dev !== held.dev || named.ino !== held.ino)
+        throw Error('Original private stream diagnostic changed');
+    } finally {
+      try { if (fd !== undefined) fs.closeSync(fd); }
+      finally { try { destination?.close(); } finally { profile.close(); bytes.fill(0); } }
+    }
+  }
   return { path: file, summary };
 }

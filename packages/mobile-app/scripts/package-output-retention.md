@@ -13,6 +13,16 @@ alone grants no authority: canonical owned directories, held lease-record identi
 original native owner occurrence, ancestry and unchanged wrapper source remain
 mandatory. Repeated checks bind the same root and native lease directory.
 
+Before iOS output admission, the same normal build also retries up to eight
+instrumented upload-scratch capsules whose original altool uploads have verified
+successful terminal results. This reuses `ios-upload-scratch.cjs`'s original
+admission lock, device/volume identity, native-reference checks, held payload
+hashes and durable per-member intent. It allocates no new upload or scratch
+directory. Failed uploads, legacy temp directories, live owners and changed or
+unknown custody stay protected. A deferral preserves the build's independent
+capacity and output admission checks. Report actual free-byte observations
+separately; a maintenance invocation does not establish recovered capacity.
+
 Admission preserves the canonical 10,000,000,000-byte free-space reserve plus a
 1,000,000,000-byte minimum allowance for new output. Each platform has a conservative
 24 GiB logical output budget and fewer than 64 live or unknown output slots.
@@ -130,6 +140,10 @@ only one superseded `AglitAI.ipa` per pass, after all of these checks:
   `IN_BETA_TESTING` internal availability. There is no App Store version association
   and no beta-review association. Two newer retained internal outputs have their
   own exact successful original receipts and fresh verified later Apple uploads.
+  Their verified marketing-version/native-build pairs must be strictly newer:
+  compare marketing versions first, then native builds within the same version.
+  Native build allocation is scoped to a marketing version, so a later version
+  can legitimately reuse a native build number.
   No Store state, groups, review, expiry or publication is changed.
 - The committed original source and available historical commit match. Complete
   bounded local selection/direct-QA state protects current/rollback and unknown
@@ -179,3 +193,38 @@ observation does. Recorded successful closed command groups are verified through
 the original sealed snapshot, without probing unrelated reused numeric PGIDs.
 Immediate original archive capture still requires actual command-group absence.
 These observations only affect bounded accounting, never deletion authority.
+
+Normal PackageCD also retries instrumented successful upload scratch before
+allocating dispatch. It holds the real runner and configured package SQLite
+lanes, refuses unresolved ownership, and invokes the original heavy maintenance
+mode. A strict private cursor rotates up to eight capsules within the existing
+45-second inventory/cleanup budget. Native closure, device identity, held hashes
+and original per-member deletion intent still decide every unlink. Failed,
+legacy, active and unknown scratch stay protected. The existing outer watch loop
+can revisit this phase below the build floor; status publication stays read-only.
+Deferred or stopped collection uses a separate one-minute retry throttle; it
+does not consume the hourly successful-maintenance cadence. Small scheduling
+records neither prove native closure nor grant retirement authority.
+
+## Android creation-time custody
+
+The original Darwin Android release producer now records a distinct pre-build
+native occurrence and, after successful receipt publication and recorded command
+group closure, seals the exact copied AAB. The witness reuses the qualified
+native tree ABI for held full hashes, persistent volume UUID, inode/birth, mode,
+ownership, flags, ACLs and xattrs. The actual protobuf package/version/build
+manifest is read from the same inherited held descriptor; a pathname replacement
+cannot substitute its contents. Its reader is joined through the existing bounded
+native subprocess-group capture path. Original source, parent occurrence, heavy
+lease, receipt and artifact identity are repeated before immutable publication.
+
+This is `original-android-copied-bundle-custody-v1`, not the iOS archive policy or
+a legacy adoption. The operation, full witness and compact seal retain actual
+creator hashes and explicitly grant no retirement or historical descendant-closure
+authority. Deferred capture preserves the known successful build and all outputs.
+Android admission includes all original Android operation-capsule bytes in the
+existing output budget; these capsules never qualify as retired audit-only output.
+Non-Darwin producers stay on their existing protected path. Android collection
+still needs fresh complete Google Play/current/queued/newest-two/rollback/readers
+protection, independently verified backup custody and a platform-native claim
+engine. No AAB, IPA, archive, dSYM, selector or Store state is deleted here.

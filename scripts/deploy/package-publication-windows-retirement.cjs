@@ -52,7 +52,7 @@ function readonlyPreflight(options){return prepare(options,true);}
 function tokenState(token){const s=tokens.get(token);need(s&&!s.used,'publication-windows-original-token-required');need(source()===s.revision&&same(ownedSources(s.revision),s.owned)&&same(publisherRole(s.options,'deploy'),s.role),'publication-windows-source-changed');return s;}
 function stagePaths(record,evidence){
  need(record?.kind==='aglit-package-publication-stage-v1'&&record.version===1&&UUID.test(record.id)&&record.platform==='win'&&record.sourceRoot===ROOT);
- const workspace=path.join(ROOT,'release','github-stage-'+record.id),output=path.join(workspace,'artifacts'),capsule=path.join(os.homedir(),'.aglit-ai','release-artifacts','.package-publication-staging',record.id);
+ const workspace=require('./pipeline-storage-paths.cjs').publicationWorkspace(record.packageName,record.platform,record.id),output=path.join(workspace,'artifacts'),capsule=path.join(os.homedir(),'.aglit-ai','pipelines','release-artifacts','.package-publication-staging',record.id);
  need(record.workspace===workspace&&record.output===output&&evidence===path.join(capsule,'operation.json'));
  for(const p of [workspace,output,capsule])canonical(p);return{workspace,output,capsule,evidence};
 }

@@ -237,12 +237,6 @@ const playSpotify = (): void => {
   runAppleScript('tell application "Spotify" to play');
 };
 
-/**
- * Pause playback
- */
-const pauseSpotify = (): void => {
-  runAppleScript('tell application "Spotify" to pause');
-};
 
 /**
  * Get current track info

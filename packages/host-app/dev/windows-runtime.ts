@@ -24,6 +24,23 @@ export async function configureWindowsDevelopment() {
   if (!id) await ensureCustomerWindowsPrivateDirectory(root);
   console.log('Host development: private directory verified');
   await configureDevelopmentWindowsAcl(root);
+  // Profile records route source development; the runtime still admits the
+  // original native owner and enrollment before connecting or resuming a VM.
+  if (!id && !create.length) {
+    const existing = customerMiniComputers(root, () => {
+      if (app.isPackaged || process.env.NODE_ENV !== 'development') throw Error('Native development selection required');
+    }).list().filter(computer => {
+      const file = path.join(computer.profile, 'customer-windows-openvmm-v1', 'current.json');
+      let stat: fs.Stats;
+      try { stat = fs.lstatSync(file); }
+      catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false; throw error; }
+      if (!stat.isFile() || stat.isSymbolicLink() || stat.nlink !== 1 || stat.size < 1 || stat.size > 16384 ||
+          fs.realpathSync.native(file).toLowerCase() !== file.toLowerCase()) throw Error('Original development VM record required');
+      return true;
+    });
+    if (existing.length > 1) throw Error('Multiple existing development computers; select one with --aglit-mini-computer=<UUID>');
+    if (existing.length === 1) id = existing[0].id;
+  }
   if(create.length)id=(await customerMiniComputers(root,()=>{if(app.isPackaged||process.env.NODE_ENV!=='development')throw Error('Native development allocation required');}).create()).id;
   selected = id ? customerMiniComputers(root, () => {
     if (app.isPackaged || process.env.NODE_ENV !== 'development') throw Error('Unpackaged development owner required');

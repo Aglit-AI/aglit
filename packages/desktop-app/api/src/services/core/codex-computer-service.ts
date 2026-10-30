@@ -1,4 +1,4 @@
-import { usesCustomerDevelopmentCodexAccount, prepareCustomerDevelopmentCodexAccount, removeDevelopmentCodexProxyEnvironment } from '../provider/customer-development-codex-account';
+import { usesCustomerDevelopmentCodexAccount, readCustomerDevelopmentCodexAuthTokens, removeDevelopmentCodexProxyEnvironment } from '../provider/customer-development-codex-account';
 import { readCustomerGuestLocalOwner } from '../user/customer-guest-local-owner';
 import { execFile, spawn, type ChildProcessWithoutNullStreams } from 'child_process';
 import { randomUUID } from 'crypto';
@@ -14,6 +14,7 @@ import { resolveCustomerNativeBrowserClient, assertCustomerNativeBrowserSession,
 import { resolveCustomerGuestNativePluginAssets } from './browser/customer-native-plugin-assets';
 import { prepareCodexSkyRuntime } from './desktop/codex-sky-diagnostics';
 import type { CustomerWindowsNativeAssetsReceipt } from './browser/customer-windows-native-public-assets';
+import { createNativeCaptureConsentRuntime, type NativeCaptureConsentWatch } from '../../../../../host-setup-shared/src/contracts/native-capture-consent-source';
 
 type Pending = { resolve: (value: any) => void; reject: (error: Error) => void; timer: NodeJS.Timeout };
 type Runtime = {
@@ -24,6 +25,7 @@ type Runtime = {
   customerCaptureConsent?: true;
   customerBrowser?: { assertLive(): Promise<void>; cancellation: AbortController };
   nativeAssetBinding?: string; childDidClose: boolean; childClosed: Promise<void>;
+  developmentAccount?: { sessionId: string; accountId: string };
   deniedRequest?: { method: string; connector?: string; tool?: string };
 };
 class NativeRuntimeClosureUnconfirmed extends Error {
@@ -89,6 +91,7 @@ type ManagedCaptureConsent = {
 type CaptureConsentWatch = { stop: () => Promise<ManagedCaptureConsent>; complete: () => Promise<ManagedCaptureConsent> };
 // Only consent handlers share this queue. Native browser/desktop calls stay concurrent.
 let managedCaptureConsentQueue: Promise<void> = Promise.resolve();
+let customerCaptureConsentRuntime: ReturnType<typeof createNativeCaptureConsentRuntime> | undefined;
 
 function watchManagedCaptureConsent(): CaptureConsentWatch | undefined {
   if (process.platform !== 'darwin' || !(process.env.AGLIT_MANAGED_DEVICE === '1' ||
@@ -346,7 +349,32 @@ export class CodexComputerService {
     });
   }
 
+  private async refreshDevelopmentAccountTokens(runtime: Runtime, message: any): Promise<void> {
+    try {
+      const account = runtime.developmentAccount;
+      if (!account || !usesCustomerDevelopmentCodexAccount() ||
+          !message.params || typeof message.params !== 'object' || Array.isArray(message.params) ||
+          Object.keys(message.params).sort().join(',') !== 'previousAccountId,reason' ||
+          message.params.reason !== 'unauthorized' || message.params.previousAccountId !== account.accountId)
+        throw new Error('Original development account required');
+      const tokens = await readCustomerDevelopmentCodexAuthTokens(account.sessionId, {
+        expectedAccountId: account.accountId,
+      });
+      if (tokens.chatgptAccountId !== account.accountId) throw new Error('Original development account changed');
+      if (!runtime.closed) this.send(runtime, { id: message.id, result: tokens });
+    } catch {
+      if (!runtime.closed) this.send(runtime, { id: message.id, error: {
+        code: -32000, message: 'Original development Codex account tokens unavailable',
+      } });
+    }
+  }
+
   private receive(runtime: Runtime, message: any): void {
+    if (runtime.closed) return;
+    if (message.id !== undefined && message.method === 'account/chatgptAuthTokens/refresh') {
+      void this.refreshDevelopmentAccountTokens(runtime, message).catch(() => this.terminate(runtime));
+      return;
+    }
     if (message.method && message.id !== undefined) {
       const params = message.params ?? {}, meta = params._meta ?? {};
       let turn: any;
@@ -498,12 +526,11 @@ export class CodexComputerService {
       ? prepareCodexBrowserAuthRelay({ source, home, affinityId, proxyBaseUrl: relayBaseUrl,
           ...(customerBrowser ? { customerHeaders: customerBrowser.headers(affinityId) } : {}) })
       : localBrowser ? (developmentAccount ? prepareCustomerDevelopmentBrowserRuntime : prepareCodexBrowserLocalRuntime)({ source, home, affinityId }) : undefined;
-    if (developmentAccount && !this.browserOnly) prepareCustomerDevelopmentCodexAccount(path.join(home, 'auth.json'));
     const preparedPlugin = browserRuntime ?? (windowsCapture || skyDiagnostics || macReadiness
       ? prepareCodexSkyRuntime(source, home, windowsCapture ? 'windows-capture' : macReadiness ? 'mac-readiness' : 'diagnostics') : undefined);
     const pluginConfig = preparedPlugin?.config ?? '[plugins."unified-computer-use@openai-bundled"]\nenabled=true\n';
     fs.writeFileSync(path.join(home, 'config.toml'),
-      `approval_policy="on-request"\nsandbox_mode="read-only"\ncli_auth_credentials_store="${developmentAccount ? 'file' : 'ephemeral'}"\n[marketplaces.openai-bundled]\nsource_type="local"\nsource=${quoted}\n${pluginConfig}`, { mode: 0o600 });
+      `approval_policy="on-request"\nsandbox_mode="read-only"\ncli_auth_credentials_store="ephemeral"\n[marketplaces.openai-bundled]\nsource_type="local"\nsource=${quoted}\n${pluginConfig}`, { mode: 0o600 });
     const cli = PathManager.getCodexCliPath();
     const args = /\.(c?js|mjs)$/.test(cli) ? [cli, 'app-server', '--stdio'] : ['app-server', '--stdio'];
     const nativeEnv: NodeJS.ProcessEnv = { ...process.env, CODEX_HOME: home };
@@ -568,6 +595,18 @@ export class CodexComputerService {
       await this.request(runtime, 'initialize', { clientInfo: { name: 'aglit_codex_computer', version: '1' },
         capabilities: { experimentalApi: true, mcpServerOpenaiFormElicitation: true } });
       this.send(runtime, { method: 'initialized', params: {} });
+      if (developmentAccount) {
+        try {
+          const tokens = await readCustomerDevelopmentCodexAuthTokens(sessionId);
+          const login = await this.request(runtime, 'account/login/start', {
+            type: 'chatgptAuthTokens', ...tokens,
+          });
+          if (login?.type !== 'chatgptAuthTokens') throw new Error('Unexpected login mode');
+          runtime.developmentAccount = { sessionId, accountId: tokens.chatgptAccountId };
+        } catch {
+          throw new Error('Original development Codex account login failed');
+        }
+      }
       if (preparedPlugin) {
         // Native installation materializes this owned plugin into this isolated
         // CODEX_HOME. Marketplace configuration alone does not load MCP tools.
@@ -689,7 +728,7 @@ export class CodexComputerService {
       // Audit/proof invocation IDs remain unique for each approved registry call.
       const invocationId = randomUUID(); runtime.activeTurn = runtime.nativeTurnId; runtime.lastTurn = runtime.nativeTurnId;
       runtime.deniedRequest = undefined;
-      let captureConsent: CaptureConsentWatch | undefined;
+      let captureConsent: CaptureConsentWatch | NativeCaptureConsentWatch | undefined;
       const cancel = () => {
         // A bounded screenshot has no input side effect. Drain it without
         // publishing a late frame; killing it would strand the native debugger.
@@ -698,10 +737,20 @@ export class CodexComputerService {
       };
       signal?.addEventListener('abort', cancel, { once: true });
       try {
-        // Enrolled customer Sky services own the same trusted Node consent caller
-        // inside both registry and selected-provider paths. Physical managed Macs
-        // retain their existing resolver and must not gain customer VM authority.
-        if (!runtime.browserOnly && runtime.customerCaptureConsent !== true) captureConsent = watchManagedCaptureConsent();
+        // This direct registry request owns its consent watcher in Desktop,
+        // independently of the vendor service's own responsibility/AX result.
+        // Provider-owned Sky calls keep their existing separate path.
+        if (!runtime.browserOnly && runtime.customerCaptureConsent === true && process.platform === 'darwin' &&
+            readCustomerGuestLocalOwner()?.kind === 'customer-local-guest-owner-v1') {
+          await assertCustomerNativeBrowserSession(PathManager.getUserDataPath(), sessionId, signal ?? AbortSignal.timeout(8000));
+          if (signal?.aborted || runtime.closed || this.runtimes.get(key) !== entry)
+            throw new Error('Original native computer request changed');
+          captureConsent = await (customerCaptureConsentRuntime ??= createNativeCaptureConsentRuntime()).acquire();
+          // Cancellation can arrive while acquire waits for native admission.
+          // The finally block owns the newly returned watch even in that race.
+          if (signal?.aborted || runtime.closed || this.runtimes.get(key) !== entry)
+            throw new Error('Original native computer request changed');
+        } else if (!runtime.browserOnly && runtime.customerCaptureConsent !== true) captureConsent = watchManagedCaptureConsent();
         const result = await this.request(runtime, 'mcpServer/tool/call', {
           threadId: runtime.threadId, server: 'cua_repl', tool: 'js', arguments: { code, title },
           _meta: { 'x-codex-turn-metadata': JSON.stringify({ session_id: runtime.nativeSessionId, turn_id: runtime.nativeTurnId }) },

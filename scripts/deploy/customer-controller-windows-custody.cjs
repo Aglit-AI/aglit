@@ -16,8 +16,8 @@ try {
 $r=[Console]::In.ReadToEnd()|ConvertFrom-Json
 $keys=if($r.operation -ceq 'write-private-file'){'bytes,file,maximum,operation,pid,private'}else{'file,maximum,operation,pid,private'}
 if(($r.PSObject.Properties.Name|Sort-Object)-join ',' -cne $keys){throw 'Closed native request required'}
-if($r.pid -isnot [int] -or $r.pid -lt 2 -or $r.operation -cnotin @('file','private-child-file','private-child-files','files','artifact-files','empty-files','create-directory','write-private-file','queues','public-git-directories') -or $r.private -isnot [bool] -or $r.maximum -isnot [int] -or $r.maximum -lt 1 -or ($r.operation -ceq 'artifact-files' -and $r.maximum -ne 2147483647) -or ($r.operation -cne 'artifact-files' -and $r.maximum -gt 134217728)){throw 'Typed native request required'}
-if($r.operation -cin @('private-child-files','files','artifact-files','empty-files','public-git-directories')){
+if($r.pid -isnot [int] -or $r.pid -lt 2 -or $r.operation -cnotin @('file','private-child-file','private-child-files','files','artifact-files','empty-files','create-directory','write-private-file','detach-source','source-lease-file','queues','public-git-directories') -or $r.private -isnot [bool] -or $r.maximum -isnot [int] -or $r.maximum -lt 1 -or ($r.operation -ceq 'artifact-files' -and $r.maximum -ne 2147483647) -or ($r.operation -cne 'artifact-files' -and $r.maximum -gt 134217728)){throw 'Typed native request required'}
+if($r.operation -cin @('private-child-files','files','artifact-files','empty-files','public-git-directories','detach-source')){
  if($r.operation -ceq 'empty-files' -and ($r.private -cne $false -or $r.maximum -ne 1)){throw 'Closed empty public files required'}
  if($r.file -isnot [array] -or $r.file.Count -lt 1 -or $r.file.Count -gt 256 -or ($r.operation -ceq 'private-child-files' -and ($r.private -cne $true -or $r.maximum -gt 65536)) -or ($r.operation -ceq 'files' -and $r.maximum -gt 33554432)){throw 'Bounded private files required'}
  if($r.operation -ceq 'public-git-directories' -and ($r.private -cne $false -or $r.maximum -ne 1 -or $r.file.Count -ne 2 -or [IO.Path]::Combine($r.file[0],'.git') -ine $r.file[1])){throw 'Exact public Git directory pair required'}
@@ -49,7 +49,10 @@ public static class AglitControllerBuildCustody {
  [StructLayout(LayoutKind.Sequential)] struct Info {public uint Attributes;public System.Runtime.InteropServices.ComTypes.FILETIME Created,Accessed,Written;public uint Volume,HighSize,LowSize,Links,HighIndex,LowIndex;}
  [StructLayout(LayoutKind.Sequential)] struct AttributeTag {public uint Attributes,Tag;}
  [StructLayout(LayoutKind.Sequential)] struct SecurityAttributes {public uint Length;public IntPtr Descriptor;[MarshalAs(UnmanagedType.Bool)]public bool Inherit;}
- [DefaultDllImportSearchPaths(DllImportSearchPath.System32)] [DllImport("kernel32.dll",CharSet=CharSet.Unicode,SetLastError=true)] static extern SafeFileHandle CreateFile(string file,uint access,uint share,IntPtr security,uint create,uint flags,IntPtr template);
+ [DefaultDllImportSearchPaths(DllImportSearchPath.System32)] [DllImport("kernel32.dll",EntryPoint="CreateFileW",CharSet=CharSet.Unicode,SetLastError=true)] static extern SafeFileHandle CreateFileNative(string file,uint access,uint share,IntPtr security,uint create,uint flags,IntPtr template);
+ // PowerShell's process is not long-path aware. The request still carries its
+ // validated canonical DOS path; compare the opened handle against that path.
+ static SafeFileHandle CreateFile(string file,uint access,uint share,IntPtr security,uint create,uint flags,IntPtr template){if(file==null||file.Length<3||file[1]!=':'||file[2]!='\\')throw new InvalidOperationException();return CreateFileNative(@"\\?\"+file,access,share,security,create,flags,template);}
  [DefaultDllImportSearchPaths(DllImportSearchPath.System32)] [DllImport("kernel32.dll",EntryPoint="CreateFileW",CharSet=CharSet.Unicode,SetLastError=true)] static extern SafeFileHandle CreatePrivateFile(string file,uint access,uint share,ref SecurityAttributes security,uint create,uint flags,IntPtr template);
  [DefaultDllImportSearchPaths(DllImportSearchPath.System32)] [DllImport("kernel32.dll",SetLastError=true)] static extern bool GetFileInformationByHandle(SafeFileHandle handle,out Info info);
  [DefaultDllImportSearchPaths(DllImportSearchPath.System32)] [DllImport("kernel32.dll",SetLastError=true)] static extern bool GetFileInformationByHandleEx(SafeFileHandle handle,int kind,out AttributeTag info,uint size);
@@ -128,6 +131,12 @@ if($r.operation -ceq 'file'){
 }elseif($r.operation -ceq 'create-directory'){
  if($r.file -isnot [string] -or $r.private -cne $true -or $r.maximum -ne 1){throw 'New private directory required'}
  [AglitControllerBuildCustody]::NewDirectory($r.file,$sid)|ConvertTo-Json -Compress
+}elseif($r.operation -ceq 'detach-source'){
+ if($r.private -cne $false){throw 'Public source replacement required'}
+ $proofs=@();foreach($file in $r.file){$proofs+=@([AglitControllerBuildCustody]::DetachSource($file,$sid,[long]$r.maximum))};ConvertTo-Json -InputObject $proofs -Depth 3 -Compress
+}elseif($r.operation -ceq 'source-lease-file'){
+ if($r.private -cne $true -or $r.maximum -ne 65536){throw 'Private source lease required'}
+ [AglitControllerBuildCustody]::SourceLeaseFile($r.file,$sid)|ConvertTo-Json -Compress
 }elseif($r.operation -ceq 'queues'){
  if($parent.ExecutablePath -ine $r.file -or $r.private -cne $false -or $r.maximum -ne 134217728){throw 'Original native interpreter required'}
  $stage='queue-interpreter'
@@ -153,17 +162,89 @@ if($r.operation -ceq 'file'){
  if($rows.Count -ne 2){throw 'Actual queue ancestors required'}
  [pscustomobject]@{kind='aglit-windows-build-queue-proof-v1';sid=$sid;processes=$rows;finiteRoot=(Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Temp');interpreter=$interpreter}|ConvertTo-Json -Depth 4 -Compress
 }else{throw 'Unknown native operation'}
-}catch{[Console]::Error.Write(('Windows build custody denied: '+$stage));exit 1}
+}catch{
+ $category=''
+ if($stage -cin @('native-detach-source','native-source-lease-file')){
+  $cause=$_.Exception;for($depth=0;$depth -lt 4 -and $cause.InnerException;$depth++){$cause=$cause.InnerException}
+  $code=if($cause -is [ComponentModel.Win32Exception]){$cause.NativeErrorCode}else{$cause.HResult -band 0xffff}
+  $category=if($code -eq 32){'sharing-violation'}elseif($code -eq 5){'access-denied'}elseif($code -in @(2,3)){'not-found'}else{'source-validation'}
+ }
+ [Console]::Error.Write(('Windows build custody denied: '+$stage+$(if($category){': '+$category}else{''})));exit 1
+}
+`;
+const sourcePreparationMethods=String.raw`
+ // Only cold source preparation can read a multi-link inode. Ordinary
+ // Metadata/Read admission remains single-link and is mandatory after replace.
+ static Info LinkedSourceMetadata(SafeFileHandle handle){Info value;if(handle.IsInvalid||!GetFileInformationByHandle(handle,out value)||value.Links<2||(value.Attributes&0x410)!=0)throw new InvalidOperationException();return value;}
+ static byte[] OwnerDacl(SafeFileHandle handle,string sid){IntPtr owner,group,dacl,sacl,descriptor;if(GetSecurityInfo(handle,1,7,out owner,out group,out dacl,out sacl,out descriptor)!=0||descriptor==IntPtr.Zero)throw new InvalidOperationException();try{uint length=GetSecurityDescriptorLength(descriptor);if(length<20||length>65536)throw new InvalidOperationException();byte[] bytes=new byte[length];Marshal.Copy(descriptor,bytes,0,(int)length);var acl=new RawSecurityDescriptor(bytes,0);if(acl.Owner==null||acl.Owner.Value!=sid)throw new InvalidOperationException();return bytes;}finally{LocalFree(descriptor);}}
+ static bool EqualBytes(byte[] a,byte[] b){if(a.Length!=b.Length)return false;for(int i=0;i<a.Length;i++)if(a[i]!=b[i])return false;return true;}
+ // ReplaceFile can mark the preserved DACL auto-inherited without changing
+ // its owner, protection or any ACE. Compare every substantive field exactly.
+ static bool EqualReplacedOwnerDacl(byte[] before,byte[] after){
+  var a=new RawSecurityDescriptor(before,0);var b=new RawSecurityDescriptor(after,0);
+  if(a.Owner==null||b.Owner==null||!a.Owner.Equals(b.Owner)||!Object.Equals(a.Group,b.Group)||a.ResourceManagerControl!=b.ResourceManagerControl||
+   (a.ControlFlags&~ControlFlags.DiscretionaryAclAutoInherited)!=(b.ControlFlags&~ControlFlags.DiscretionaryAclAutoInherited)||a.DiscretionaryAcl==null||b.DiscretionaryAcl==null)return false;
+  var first=new byte[a.DiscretionaryAcl.BinaryLength];var second=new byte[b.DiscretionaryAcl.BinaryLength];a.DiscretionaryAcl.GetBinaryForm(first,0);b.DiscretionaryAcl.GetBinaryForm(second,0);return EqualBytes(first,second);
+ }
+ public static Proof SourceLeaseFile(string file,string sid){string parent=Path.GetDirectoryName(file);using(SafeFileHandle held=CreateFile(parent,0x20080,1,IntPtr.Zero,3,0x2200000,IntPtr.Zero)){Info before=Metadata(held);if((before.Attributes&0x10)==0||!String.Equals(NativePath(held),parent,StringComparison.OrdinalIgnoreCase))throw new InvalidOperationException();Access(held,sid,true);using(var database=CreateFile(file,0x20080,7,IntPtr.Zero,3,0x2200000,IntPtr.Zero)){Info info=Metadata(database);long length=((long)info.HighSize<<32)|info.LowSize;if((info.Attributes&0x10)!=0||length<0||length>65536||!String.Equals(NativePath(database),file,StringComparison.OrdinalIgnoreCase))throw new InvalidOperationException();Access(database,sid,true,false,true);if(!Same(before,Metadata(held)))throw new InvalidOperationException();Access(held,sid,true);return new Proof{sid=sid,identity=info.Volume.ToString("x8")+":"+info.HighIndex.ToString("x8")+info.LowIndex.ToString("x8"),bytes=length,sha256=null,@private=true};}}}
+ public static Proof DetachSource(string file,string sid,long maximum){
+  var parents=new System.Collections.Generic.List<SafeFileHandle>();var names=new System.Collections.Generic.List<string>();
+  string temporary=Path.Combine(Path.GetDirectoryName(file),".aglit-source-"+Guid.NewGuid().ToString("N")+".tmp");
+  SafeFileHandle output=null;FileStream target=null;Info outputIdentity=new Info();bool created=false;
+  try{
+   string parent=Path.GetDirectoryName(file);while(!String.IsNullOrEmpty(parent)){
+    var held=CreateFile(parent,0x20080,1,IntPtr.Zero,3,0x2200000,IntPtr.Zero);parents.Add(held);names.Add(parent);Info info=Metadata(held);
+    if((info.Attributes&0x10)==0||!String.Equals(NativePath(held),parent,StringComparison.OrdinalIgnoreCase))throw new InvalidOperationException();Access(held,sid,false,String.Equals(parent,@"C:\",StringComparison.OrdinalIgnoreCase));
+    string next=Path.GetDirectoryName(parent);if(next==parent)break;parent=next;
+   }
+   using(SafeFileHandle original=CreateFile(file,0x20081,ReadAndDeleteShare,IntPtr.Zero,3,0x2200000,IntPtr.Zero)){
+    Info before=LinkedSourceMetadata(original);long size=((long)before.HighSize<<32)|before.LowSize;
+    if(size<0||size>maximum||!String.Equals(NativePath(original),file,StringComparison.OrdinalIgnoreCase))throw new InvalidOperationException();
+    Access(original,sid,false);byte[] security=OwnerDacl(original,sid),digest;
+    IntPtr descriptor;uint length;if(!ConvertStringSecurityDescriptorToSecurityDescriptor("O:"+sid+"D:P(A;OICI;FA;;;"+sid+")(A;OICI;FA;;;SY)",1,out descriptor,out length))throw new InvalidOperationException();
+    try{SecurityAttributes attributes=new SecurityAttributes{Length=(uint)Marshal.SizeOf(typeof(SecurityAttributes)),Descriptor=descriptor,Inherit=false};output=CreatePrivateFile(temporary,0xc0020000,ReadAndDeleteShare,ref attributes,1,0x2200000,IntPtr.Zero);outputIdentity=Metadata(output);created=true;}finally{LocalFree(descriptor);}
+    target=new FileStream(output,FileAccess.ReadWrite,65536,false);output=null;
+    using(var source=new FileStream(original,FileAccess.Read,65536,false)){
+     byte[] buffer=new byte[65536];long copied=0;int count;using(var sha=SHA256.Create()){
+      while((count=source.Read(buffer,0,buffer.Length))>0){copied+=count;if(copied>size)throw new InvalidOperationException();target.Write(buffer,0,count);sha.TransformBlock(buffer,0,count,null,0);}
+      sha.TransformFinalBlock(new byte[0],0,0);digest=sha.Hash;
+     }
+     target.Flush(true);target.Position=0;using(var sha=SHA256.Create()){if(copied!=size||!EqualBytes(digest,sha.ComputeHash(target)))throw new InvalidOperationException();}
+     if(!Same(before,LinkedSourceMetadata(original))||!EqualBytes(security,OwnerDacl(original,sid)))throw new InvalidOperationException();Access(original,sid,false);
+     using(var named=CreateFile(file,0x20081,ReadAndDeleteShare,IntPtr.Zero,3,0x2200000,IntPtr.Zero)){if(!Same(before,LinkedSourceMetadata(named))||!String.Equals(NativePath(named),file,StringComparison.OrdinalIgnoreCase))throw new InvalidOperationException();}
+     // ReplaceFile preserves the original file owner/DACL. Close the staged
+     // stream before replacement; its private canonical sibling is re-admitted.
+     target.Dispose();target=null;
+     // Metadata-only custody avoids conflicting with ReplaceFile's exclusive
+     // replacement open; retain the handle and deny data writes throughout.
+     using(var staged=CreateFile(temporary,0x20080,ReadAndDeleteShare,IntPtr.Zero,3,0x2200000,IntPtr.Zero)){
+      Info value=Metadata(staged);if(value.Volume!=outputIdentity.Volume||value.HighIndex!=outputIdentity.HighIndex||value.LowIndex!=outputIdentity.LowIndex||!String.Equals(NativePath(staged),temporary,StringComparison.OrdinalIgnoreCase))throw new InvalidOperationException();Access(staged,sid,true);
+      if(!Same(before,LinkedSourceMetadata(original)))throw new InvalidOperationException();
+      File.Replace(temporary,file,null);
+      Info installed=Metadata(staged);if(!String.Equals(NativePath(staged),file,StringComparison.OrdinalIgnoreCase)||!EqualReplacedOwnerDacl(security,OwnerDacl(staged,sid)))throw new InvalidOperationException();Access(staged,sid,false);
+     }
+    }
+    Proof proof=Read(file,sid,false,maximum,false,true);if(proof.bytes!=size||proof.sha256!=BitConverter.ToString(digest).Replace("-","").ToLowerInvariant())throw new InvalidOperationException();return proof;
+   }
+  }finally{
+   if(target!=null)target.Dispose();if(output!=null)output.Dispose();
+   if(created&&File.Exists(temporary)){using(var staged=CreateFile(temporary,0x20080,ReadAndDeleteShare,IntPtr.Zero,3,0x2200000,IntPtr.Zero)){Info value=Metadata(staged);if(value.Volume!=outputIdentity.Volume||value.HighIndex!=outputIdentity.HighIndex||value.LowIndex!=outputIdentity.LowIndex)throw new InvalidOperationException();Access(staged,sid,true);File.Delete(temporary);}}
+   foreach(var held in parents)held.Dispose();
+  }
+ }
 `;
 function nativeEnvironment(){const system='C:\\Windows';const env={SystemRoot:system,WINDIR:system,PATH:path.win32.join(system,'System32'),PSModulePath:path.win32.join(system,'System32/WindowsPowerShell/v1.0/Modules')};for(const name of ['TEMP','TMP'])if(process.env[name])env[name]=absolute(process.env[name]);return env;}
 function native(operation,file,maximum,privacy,bytes){need(process.platform==='win32');const system='C:\\Windows';need(process.arch==='x64'&&(process.env.SystemRoot===undefined||process.env.SystemRoot.toLowerCase()===system.toLowerCase()));const program=path.win32.join(system,'System32/WindowsPowerShell/v1.0/powershell.exe');
- const env=nativeEnvironment();
+ const env=nativeEnvironment(),sourceOperation=['detach-source','source-lease-file'].includes(operation);
+ const programScript=sourceOperation?script.replace(' public static string[] Arguments',sourcePreparationMethods+' public static string[] Arguments'):script;
+ const command=sourceOperation?"$code=[Console]::In.ReadLine();&([ScriptBlock]::Create([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($code))))":programScript;
  const request={operation,file,maximum,private:privacy,pid:process.pid};if(operation==='write-private-file'){need(privacy&&Buffer.isBuffer(bytes)&&bytes.length===maximum&&maximum<=4194304);request.bytes=bytes.toString('base64');}else need(bytes===undefined);
- let raw;try{raw=execFileSync(program,['-NoLogo','-NoProfile','-NonInteractive','-WindowStyle','Hidden','-Command',script],{input:JSON.stringify(request),env,encoding:'utf8',stdio:['pipe','pipe','pipe'],windowsHide:true,timeout:operation==='artifact-files'?900000:['queues','private-child-files','files','empty-files'].includes(operation)?120000:30000,maxBuffer:['private-child-files','files','artifact-files','empty-files'].includes(operation)?262144:65536});}catch(error){
+ let raw;try{raw=execFileSync(program,['-NoLogo','-NoProfile','-NonInteractive','-WindowStyle','Hidden','-Command',command],{input:(sourceOperation?Buffer.from(programScript,'utf8').toString('base64')+'\n':'')+JSON.stringify(request),env,encoding:'utf8',stdio:['pipe','pipe','pipe'],windowsHide:true,timeout:operation==='artifact-files'?900000:['queues','private-child-files','files','empty-files','detach-source'].includes(operation)?120000:30000,maxBuffer:['private-child-files','files','artifact-files','empty-files','detach-source'].includes(operation)?262144:65536});}catch(error){
   const code=['ETIMEDOUT','ENOENT','EACCES','EPERM','ENOBUFS'].includes(error.code)?error.code:'native-exit';
   const diagnostic=Buffer.isBuffer(error.stderr)?error.stderr.toString('utf8'):String(error.stderr||'');
-  const stage=/^Windows build custody denied: (request|parent-identity|native-compiler|native-file|native-public-git-directories|native-private-child-file|native-private-child-files|native-files|native-artifact-files|native-empty-files|native-create-directory|native-write-private-file|native-queues|queue-interpreter|queue-ancestor|queue-wrapper|queue-completeness)$/.exec(diagnostic)?.[1];
-  throw Error(`Native Windows build custody unavailable (${code}${stage?': '+stage:''})`);
+  const stage=/^Windows build custody denied: (request|parent-identity|native-compiler|native-file|native-public-git-directories|native-private-child-file|native-private-child-files|native-files|native-artifact-files|native-empty-files|native-create-directory|native-write-private-file|native-detach-source|native-source-lease-file|native-queues|queue-interpreter|queue-ancestor|queue-wrapper|queue-completeness)$/.exec(diagnostic)?.[1];
+  const sourceFailure=/^Windows build custody denied: (native-detach-source|native-source-lease-file): (sharing-violation|access-denied|not-found|source-validation)$/.exec(diagnostic);
+  throw Error(`Native Windows build custody unavailable (${code}${sourceFailure?': '+sourceFailure[1]+': '+sourceFailure[2]:stage?': '+stage:''})`);
  }
  let result;try{result=JSON.parse(raw);}catch{throw Error('Closed native Windows custody proof required');}return result;
 }
@@ -171,11 +252,12 @@ function fileProof(result,privacy){closed(result,schema.$defs.fileProof.required
 function admitWindowsCompilerSnapshot(file,bytes){need(arguments.length===2&&Buffer.isBuffer(bytes)&&bytes.length>=1&&bytes.length<=33554432);absolute(file);const relative=path.win32.relative(repo,file);need(relative&&!relative.startsWith('..')&&!path.win32.isAbsolute(relative));const proof=fileProof(native('file',file,33554432,false),false);need(proof.bytes===bytes.length&&proof.sha256===hash(bytes));return Object.freeze(proof);}
 // One owned compiler child reuses only the C# implementation, never file proofs.
 // Every request repeats the native parent/SID, open-handle ACL/path/hash checks.
-function createWindowsCompilerSnapshotSession(){
- need(arguments.length===0&&process.platform==='win32'&&process.arch==='x64');
+function createWindowsCompilerSnapshotSession(options){
+ const allowEmpty=options?.allowEmpty===true,maxFileBytes=options?.maxFileBytes??33554432;
+ need((arguments.length===0||arguments.length===1&&options&&Object.keys(options).every(key=>['allowEmpty','maxFileBytes'].includes(key))&&(options.allowEmpty===undefined||typeof options.allowEmpty==='boolean'))&&[33554432,134217728].includes(maxFileBytes)&&process.platform==='win32'&&process.arch==='x64');
  const replaceOnce=(value,from,to)=>{need(value.split(from).length===2);return value.replace(from,()=>to);};
  let worker=replaceOnce(script,"$r=[Console]::In.ReadToEnd()|ConvertFrom-Json",`$r=$line|ConvertFrom-Json
-if($r.id -isnot [int] -or $r.id -ne $sequence -or $sequence -gt 8192 -or $r.operation -cne 'file' -or $r.private -cne $false -or $r.maximum -gt 33554432){throw 'Closed compiler request required'}
+if($r.id -isnot [int] -or $r.id -ne $sequence -or $sequence -gt 8192 -or $r.operation -cne 'file' -or $r.private -cne $false -or $r.maximum -gt ${maxFileBytes}){throw 'Closed compiler request required'}
 $sequence++`);
  worker=replaceOnce(worker,"'file,maximum,operation,pid,private'","'file,id,maximum,operation,pid,private'");
  const parentStart=script.indexOf('$self=Get-CimInstance Win32_Process'),parentEnd=script.indexOf("$stage='native-compiler'");need(parentStart>0&&parentEnd>parentStart);
@@ -195,17 +277,20 @@ if(-not ('AglitControllerBuildCustody' -as [type])){\n`+originalParent+"}\n");
 `);
  worker=replaceOnce(worker,"Add-Type -TypeDefinition @'","if(-not ('AglitControllerBuildCustody' -as [type])){\nAdd-Type -TypeDefinition @'");
  worker=replaceOnce(worker,"'@\n$stage='native-'+$r.operation","'@\n}\n[AglitControllerBuildCustody]::CompilerParent([int]$r.pid,$sid)\n$stage='native-'+$r.operation");
- worker=replaceOnce(worker,"[AglitControllerBuildCustody]::Read($r.file,$sid,$r.private,[long]$r.maximum)|ConvertTo-Json -Compress","[pscustomobject]@{id=$r.id;proof=[AglitControllerBuildCustody]::Read($r.file,$sid,$r.private,[long]$r.maximum)}|ConvertTo-Json -Depth 3 -Compress");
+ worker=replaceOnce(worker,"[AglitControllerBuildCustody]::Read($r.file,$sid,$r.private,[long]$r.maximum)|ConvertTo-Json -Compress","[pscustomobject]@{id=$r.id;proof=[AglitControllerBuildCustody]::Read($r.file,$sid,$r.private,[long]$r.maximum,$false,"+(allowEmpty?"$true":"$false")+")}|ConvertTo-Json -Depth 3 -Compress");
  worker="$sequence=1\nwhile($null -ne ($line=[Console]::In.ReadLine())){\n"+worker+"\n}\n";
  const program=path.win32.join('C:\\Windows','System32/WindowsPowerShell/v1.0/powershell.exe');
  need(process.env.SystemRoot===undefined||process.env.SystemRoot.toLowerCase()==='c:\\windows');
  const child=require('node:child_process').spawn(program,['-NoLogo','-NoProfile','-NonInteractive','-WindowStyle','Hidden','-Command',"$code=[Console]::In.ReadLine();&([ScriptBlock]::Create([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($code))))"],{env:nativeEnvironment(),windowsHide:true,stdio:['pipe','pipe','pipe']});
- let failure=null,pending=null,buffer='',stderrBytes=0,sequence=0,closing=false,exit=null,chain=Promise.resolve();
- const unavailable=()=>Error('Native Windows compiler custody session unavailable');
+ let failure=null,pending=null,buffer='',stderrBytes=0,diagnostic='',sequence=0,closing=false,exit=null,chain=Promise.resolve();
+ const unavailable=()=>{
+  const stage=/^Windows build custody denied: (request|parent-identity|native-compiler|native-file)$/.exec(diagnostic.trim())?.[1];
+  return Object.assign(Error('Native Windows compiler custody session unavailable'+(stage?' ('+stage+')':'')),{code:'AGLIT_WINDOWS_COMPILER_CUSTODY_UNAVAILABLE',...(stage?{nativeStage:stage}:{})});
+ };
  const fail=()=>{failure??=unavailable();if(pending){clearTimeout(pending.timer);pending.reject(failure);pending=null;}if(!child.stdin.destroyed)child.stdin.end();};
  const childClosed=new Promise(resolve=>child.once('close',(code,signal)=>{exit={code,signal};if(!closing||pending||code!==0||signal)fail();resolve();}));
  child.once('error',fail);child.stdin.on('error',fail);child.stdout.on('error',fail);child.stderr.on('error',fail);
- child.stderr.on('data',chunk=>{stderrBytes+=chunk.length;if(stderrBytes>4096)fail();});
+ child.stderr.on('data',chunk=>{stderrBytes+=chunk.length;if(stderrBytes>4096)fail();else diagnostic+=chunk.toString('utf8');});
  child.stdout.on('data',chunk=>{
   buffer+=chunk.toString('utf8');if(buffer.length>65536){fail();return;}
   let newline;while((newline=buffer.indexOf('\n'))>=0){const line=buffer.slice(0,newline).trim();buffer=buffer.slice(newline+1);if(!line)continue;
@@ -215,11 +300,11 @@ if(-not ('AglitControllerBuildCustody' -as [type])){\n`+originalParent+"}\n");
  child.stdin.write(Buffer.from(worker,'utf8').toString('base64')+'\n');
  function closedResponse(value){closed(value,['id','proof']);need(Number.isSafeInteger(value.id)&&value.id>0&&value.id<=8192);}
  const admit=(file,bytes)=>{
-  need(!closing&&Buffer.isBuffer(bytes)&&bytes.length>=1&&bytes.length<=33554432);absolute(file);const relative=path.win32.relative(repo,file);need(relative&&!relative.startsWith('..')&&!path.win32.isAbsolute(relative));
+  need(!closing&&Buffer.isBuffer(bytes)&&bytes.length>=(allowEmpty?0:1)&&bytes.length<=maxFileBytes);absolute(file);const relative=path.win32.relative(repo,file);need(relative&&!relative.startsWith('..')&&!path.win32.isAbsolute(relative));
   const expected=hash(bytes),length=bytes.length;
   const result=chain.then(async()=>{
    if(failure||exit)throw failure??unavailable();const id=++sequence;need(id<=8192);
-   const request=JSON.stringify({file,maximum:33554432,operation:'file',pid:process.pid,private:false,id});need(Buffer.byteLength(request)<=8192);
+   const request=JSON.stringify({file,maximum:maxFileBytes,operation:'file',pid:process.pid,private:false,id});need(Buffer.byteLength(request)<=8192);
    const proof=await new Promise((resolve,reject)=>{pending={id,resolve,reject,timer:setTimeout(()=>{fail();child.kill();},30000)};child.stdin.write(request+'\n');});
    fileProof(proof,false);need(proof.bytes===length&&proof.sha256===expected&&hash(bytes)===expected);return Object.freeze(proof);
   });
@@ -320,4 +405,11 @@ function admitCanonicalWindowsQueues(root){need(arguments.length===1&&process.pl
  for(const slot of [0,1]){const file=path.join(finiteRoot,`aglit-low-resource-${os.userInfo().uid}-${slot}.lock/owner.json`);if(!fs.existsSync(file))continue;const fd=fs.openSync(file,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW);let candidate;try{const bytes=Buffer.alloc(64);const count=fs.readSync(fd,bytes,0,64,0);candidate=Number(/^\{\s*"pid"\s*:\s*([1-9]\d*)\s*,/.exec(bytes.subarray(0,count).toString())?.[1]);}finally{fs.closeSync(fd);}if(candidate!==finite.pid)continue;const own=JSON.parse(heldBytes(file));need(own.pid===finite.pid);found=true;break;}need(found);
  const after=native('queues',absolute(process.execPath),134217728,false);need(JSON.stringify(after)===JSON.stringify(before));return Object.freeze({heavyPid:heavy.pid,finitePid:finite.pid});
 }
-module.exports={admitWindowsEmptyFiles,windowsPrivateOutputTypeSource,writePrivateWindowsFile,admitWindowsArtifactFiles,heldPublicWindowsBatch,admitWindowsDirectoryBatch,heldProtectedWindowsFileBytes,createWindowsCompilerSnapshotSession,admitWindowsCompilerSnapshot,admitWindowsDirectory,admitPublicWindowsGitDirectories,createPrivateWindowsDirectory,admitCanonicalWindowsQueues,heldBytes,createPrivateWindowsChild,heldPrivateWindowsBytes,heldPrivateWindowsBatch};
+function privatizeWindowsSourceFiles(files){
+ need(arguments.length===1&&Array.isArray(files)&&files.length>=1&&files.length<=128);const seen=new Set();
+ for(const file of files){absolute(file);const relative=path.win32.relative(repo,file);need(relative&&!relative.startsWith('..')&&!path.win32.isAbsolute(relative)&&!relative.split('\\').some(p=>p==='node_modules'||p.startsWith('.env'))&&!seen.has(file.toLowerCase()));seen.add(file.toLowerCase());const before=fs.lstatSync(file);need(before.isFile()&&!before.isSymbolicLink()&&before.nlink>1&&before.size<=134217728)}
+ const proofs=native('detach-source',files,134217728,false);need(Array.isArray(proofs)&&proofs.length===files.length);
+ return Object.freeze(proofs.map((row,index)=>{const proof=fileProof(row,false),after=fs.lstatSync(files[index]);need(after.nlink===1&&proof.bytes===after.size);return Object.freeze(proof)}));
+}
+function admitWindowsSourceLeaseFile(file){need(arguments.length===1&&file.toLowerCase()===path.join(repo,'packages/desktop-app/.dev/source-preparation/owner.sqlite').toLowerCase());return fileProof(native('source-lease-file',file,65536,true),true);}
+module.exports={privatizeWindowsSourceFiles,admitWindowsSourceLeaseFile,admitWindowsEmptyFiles,windowsPrivateOutputTypeSource,writePrivateWindowsFile,admitWindowsArtifactFiles,heldPublicWindowsBatch,admitWindowsDirectoryBatch,heldProtectedWindowsFileBytes,createWindowsCompilerSnapshotSession,admitWindowsCompilerSnapshot,admitWindowsDirectory,admitPublicWindowsGitDirectories,createPrivateWindowsDirectory,admitCanonicalWindowsQueues,heldBytes,createPrivateWindowsChild,heldPrivateWindowsBytes,heldPrivateWindowsBatch};

@@ -6,6 +6,7 @@ import net from 'net';
 import path from 'path';
 
 import { BaseRouter } from '../../utils/base-router';
+import { COMPUTER_USE_CONTROL_PATH, executeComputerUseControl } from './computer-use-control';
 import { PathManager } from '../../utils/path-manager';
 import { resolveLocalSdkUnixEndpoint } from './local-sdk-endpoint';
 export { publishLocalSdkConfigForGeneration } from './local-sdk-generation-config';
@@ -456,40 +457,7 @@ const sendPayload = (socket: net.Socket, payload: Record<string, unknown>): void
   socket.write(`${JSON.stringify(payload)}\n`);
 };
 
-const canConnectToUnixSocket = (endpoint: string, timeoutMs = 250): Promise<boolean> =>
-  new Promise(resolve => {
-    const socket = net.createConnection(endpoint);
-    let settled = false;
-    const finish = (canConnect: boolean) => {
-      if (settled) {
-        return;
-      }
-      settled = true;
-      clearTimeout(timer);
-      socket.destroy();
-      resolve(canConnect);
-    };
-    const timer = setTimeout(() => finish(false), timeoutMs);
-    timer.unref?.();
-    socket.once('connect', () => finish(true));
-    socket.once('error', () => finish(false));
-  });
 
-const clearStaleUnixSocket = async (endpoint: string): Promise<boolean> => {
-  if (!fs.existsSync(endpoint)) {
-    return true;
-  }
-  if (await canConnectToUnixSocket(endpoint)) {
-    return false;
-  }
-  try {
-    fs.unlinkSync(endpoint);
-    return true;
-  } catch (error) {
-    console.warn('[LocalSDK] Failed to clear stale IPC socket:', error);
-    return false;
-  }
-};
 
 const tokensMatch = (provided: string, expected: string): boolean => {
   const providedBuf = Buffer.from(String(provided || ''), 'utf8');
@@ -683,6 +651,11 @@ const startLocalSdkServerWithConflictRecovery = (
       }
 
       try {
+        if (request.path === COMPUTER_USE_CONTROL_PATH) {
+          const result = await executeComputerUseControl(request);
+          sendPayload(socket, { id: requestId, ok: true, result });
+          return;
+        }
         // Preserve the actual validation response only on this existing authenticated
         // tool route. It is a pre-execution rejection, never a tool audit record.
         const toolRoute = request.method === 'POST' &&

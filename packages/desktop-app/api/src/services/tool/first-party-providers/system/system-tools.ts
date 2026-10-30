@@ -1,4 +1,4 @@
-import { requestCustomerHostVmControl } from '../../../user/customer-host-vm-control';
+import { requestCustomerHostVmControl, requestCustomerVmDiskResize } from '../../../user/customer-host-vm-control';
 import { replaceJsonFileDurably } from '../../../agent/native-mcp-durable-json';
 import { MAX_DURABLE_JSON_BYTES } from '../../../agent/native-mcp-durable-json-limits';
 ﻿/**
@@ -56,12 +56,7 @@ import {
   buildDeferredActionResult,
   isPendingNativeApprovalRecord,
 } from '../../deferred-tool-result-contract';
-import {
-  cropProofImage,
-  isEffectivelyBlackProofImage,
-  normalizeProofBoundingBox,
-  type NormalizedProofBoundingBox,
-} from '../../proof-image-quality';
+import { normalizeProofBoundingBox } from '../../proof-image-quality';
 import { resolveProofMedia, resolveSessionImageAsset } from '../../proof-media-service';
 import { formatReplyMarkupError, validateReplyMarkup } from '../../reply-markup-validation';
 import type { AgentLearningService } from '../../../agent/agent-learning-service';
@@ -71,15 +66,8 @@ import {
   readAgentMemories,
   writeAgentMemories,
 } from '../../../agent/agent-memory-storage';
-import {
-  buildSystemPromptWithAssets,
-  type OpenAppInfo,
-} from '../../../agent/agent-system-prompt-service';
-import {
-  ManualActionChoice,
-  PausedToolService,
-  PendingApprovalEntry,
-} from '../../../agent/paused-tool-service';
+import { buildSystemPromptWithAssets } from '../../../agent/agent-system-prompt-service';
+import { PausedToolService, PendingApprovalEntry } from '../../../agent/paused-tool-service';
 import {
   ChatHistoryService,
   readSessionConfig,
@@ -158,7 +146,6 @@ import type { ToolsProviderService } from '../../tools-provider-service';
 import { filterInputSchemaByAllowedActions } from '../../../../utils/tool-action-allowlist';
 import { filterSchemaActionsForOs } from '../../../../utils/tool-schema-os-filter';
 import { enforceReasonRequirementOnSchema } from '../../../../utils/tool-reason-schema';
-import type { DesktopWindow } from '../desktop/types';
 import { BaseTool } from '../base-tool';
 // Consolidated tools
 // NOTE: AgentTool, McpTool, and ToolTool are registered by AgentBuilderProvider (not here)
@@ -200,74 +187,10 @@ import { ViewAppLogsTool } from './tools/view-app-logs-tool';
 // Voice TTS for approval confirmations
 import { voiceTTSService } from '../../../voice/voice-tts-service';
 const MAX_FOLLOW_UP_SUGGESTIONS = 6;
-const MAX_OPEN_APPS_SUMMARY = 5;
 const RESPOND_TO_USER_RELAY_TIMEOUT_MS = 5_000;
-const OPEN_APPS_OCR_HINT =
-  'Hint: to read on-screen text, use `p1_codex_computer` action="view" (returns screenshotPath). If you need a specific window, first use `p1_codex_computer` (action=list) to get a real windowId, then screenshot it (`p1_codex_computer` action="view" with windowId). Then OCR with `p1_file` (action=image_to_text).';
 
-const formatOpenAppsSummary = (openApps?: OpenAppInfo[] | null): string | null => {
-  if (!openApps || openApps.length === 0) {
-    return null;
-  }
 
-  const truncate = (value: string, maxLength = 80): string => {
-    if (!value || value.length <= maxLength) {
-      return value;
-    }
-    return `${value.slice(0, Math.max(0, maxLength - 3))}...`;
-  };
 
-  const sorted = [...openApps].sort(
-    (a, b) =>
-      (a.zOrderIndex ?? Number.POSITIVE_INFINITY) - (b.zOrderIndex ?? Number.POSITIVE_INFINITY)
-  );
-  const visibleApps = sorted.slice(0, MAX_OPEN_APPS_SUMMARY);
-  const lines = visibleApps.map((app, index) => {
-    const title = app.windowTitle?.trim();
-    const titleSuffix = title ? ` - "${truncate(title)}"` : '';
-    // Include the OS windowId explicitly so the agent can call p1_codex_computer view reliably.
-    return `${index + 1}. ${app.appName}${titleSuffix} (Window Id ${app.windowId})`;
-  });
-  if (sorted.length > MAX_OPEN_APPS_SUMMARY) {
-    lines.push(`...and ${sorted.length - MAX_OPEN_APPS_SUMMARY} more`);
-  }
-  lines.push(OPEN_APPS_OCR_HINT);
-  return lines.join('\n');
-};
-
-const formatFollowUpUserMessage = (userMessage: string, openAppsSummary: string | null): string => {
-  const trimmedMessage = userMessage.trim();
-  const header = '### Important: This is what the user sees in this order';
-  const requestHeader = "### User's Actual Request";
-  if (!openAppsSummary) {
-    return `${requestHeader}\n${trimmedMessage}`;
-  }
-  return `${header}\n${openAppsSummary}\n\n${requestHeader}\n${trimmedMessage}`;
-};
-
-const applyFollowUpMessageTemplate = (
-  nextMessage: string,
-  openAppsSummary: string | null,
-  speakFirstPrefix: string
-): string => {
-  if (nextMessage.startsWith('[INSTRUCTIONS]')) {
-    const marker = '[USER MESSAGE]';
-    const markerIndex = nextMessage.indexOf(marker);
-    if (markerIndex === -1) {
-      const summaryBlock = openAppsSummary
-        ? `\n\n### Important: This is what the user sees in this order\n${openAppsSummary}`
-        : '';
-      return `${nextMessage}${summaryBlock}`;
-    }
-    const head = nextMessage.slice(0, markerIndex + marker.length);
-    const rawUserMessage = nextMessage.slice(markerIndex + marker.length).trim();
-    const formattedUserMessage = formatFollowUpUserMessage(rawUserMessage, openAppsSummary);
-    return `${head} ${formattedUserMessage}`;
-  }
-
-  const formattedUserMessage = formatFollowUpUserMessage(nextMessage, openAppsSummary);
-  return `${speakFirstPrefix}[USER MESSAGE] ${formattedUserMessage}`;
-};
 
 type MemorySearchSource = 'global' | 'app' | 'website' | 'session';
 
@@ -393,10 +316,6 @@ export class SystemToolsProvider {
 
   // ToolsProviderService for list_tools
   private toolsProviderService?: ToolsProviderService;
-  private readonly OPEN_APPS_CACHE_TTL_MS = 10000;
-  private cachedWindows: DesktopWindow[] | null = null;
-  private cachedWindowsAt = 0;
-  private windowsRefreshPromise: Promise<DesktopWindow[]> | null = null;
   private memorySemanticService: SemanticMatchingService | null = null;
   private speechClipMusicAnalysisCache = new Map<string, SpeechClipMusicAnalysis>();
   private speechClipMusicAnalysisCacheLoaded = false;
@@ -580,6 +499,7 @@ export class SystemToolsProvider {
       ...systemRuntimeTools,
       // Core consolidated tool (speak, wait, respond_to_user, approve, reject, stop_session, update)
       coreTool,
+      this.schemaTool('p1_vm'),
       // Remote tool (for remote MCP access)
       remoteTool,
       // Consolidated builder tools
@@ -614,6 +534,12 @@ export class SystemToolsProvider {
 
       case 'p1_photos':
         return this.photosTool.execute(args, context);
+      case 'p1_vm': {
+        try {
+          const result=await requestCustomerVmDiskResize({storage:container.resolve<FileStorageManager>('StorageManager'),chats:this.chatHistoryService,tasks:this.taskService},args,context);
+          return {content:[{type:'text',text:JSON.stringify(result)}],_meta:{result}};
+        }catch{return this.createErrorResult('Original mini computer resize is unavailable or has an unresolved request. Inspect status before retrying.',{action:args?.action});}
+      }
       case 'p1_device':
         return this.deviceTool.execute(args, context);
       case 'p1_livestream': {
@@ -1986,116 +1912,8 @@ export class SystemToolsProvider {
     }
   }
 
-  private async fetchWindows(): Promise<DesktopWindow[]> {
-    if (!this.desktopService) {
-      return [];
-    }
 
-    if (this.windowsRefreshPromise) {
-      return this.windowsRefreshPromise;
-    }
 
-    this.windowsRefreshPromise = this.desktopService
-      .getWindows()
-      .catch(error => {
-        console.warn('âš ï¸ [SystemTools] Failed to get windows:', error);
-        return [];
-      })
-      .then(windows => {
-        this.cachedWindows = windows;
-        this.cachedWindowsAt = Date.now();
-        return windows;
-      })
-      .finally(() => {
-        this.windowsRefreshPromise = null;
-      });
-
-    return this.windowsRefreshPromise;
-  }
-
-  private async getFilteredOpenApps(agentId: string): Promise<OpenAppInfo[]> {
-    if (!agentId || !this.desktopService || !this.desktopAppProfileService) {
-      return [];
-    }
-
-    try {
-      const agent = await this.agentService.getAgent(agentId).catch(() => null);
-      const profileId = agent?.securityConfig?.desktopAppProfileId;
-      const allowedAppIds = await this.desktopAppProfileService.getAllowedAppIds(profileId);
-
-      if (!allowedAppIds || allowedAppIds.length === 0) {
-        return [];
-      }
-
-      const hasWildcard = allowedAppIds.some(id => id === '*');
-      const now = Date.now();
-      let windows: DesktopWindow[] = [];
-
-      if (this.cachedWindows && now - this.cachedWindowsAt < this.OPEN_APPS_CACHE_TTL_MS) {
-        windows = this.cachedWindows;
-      } else if (this.cachedWindows) {
-        windows = this.cachedWindows;
-        void this.fetchWindows();
-      } else {
-        windows = await this.fetchWindows();
-      }
-
-      if (!windows || windows.length === 0) {
-        return [];
-      }
-
-      const filteredApps: OpenAppInfo[] = [];
-      for (const win of windows) {
-        const appId = win.appId;
-        if (!appId) {
-          continue;
-        }
-
-        const normalizedAppId = appId.toLowerCase();
-        const isAllowed =
-          hasWildcard || allowedAppIds.some(allowed => allowed.toLowerCase() === normalizedAppId);
-        if (!isAllowed) {
-          continue;
-        }
-
-        filteredApps.push({
-          appId,
-          appName: win.ownerName || appId,
-          windowId: win.id,
-          windowTitle: win.title,
-          zOrderIndex: win.zOrderIndex,
-        });
-      }
-
-      // Sort by z-order (frontmost first) and return top 10 so the agent
-      // knows which windows the user is currently looking at.
-      filteredApps.sort((a, b) => (a.zOrderIndex ?? Infinity) - (b.zOrderIndex ?? Infinity));
-      return filteredApps.slice(0, 10);
-    } catch (error) {
-      console.warn('âš ï¸ [SystemTools] Failed to get filtered open apps:', error);
-      return [];
-    }
-  }
-
-  private async getOpenAppsSnapshot(agentId: string, timeoutMs: number): Promise<OpenAppInfo[]> {
-    if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) {
-      return this.getFilteredOpenApps(agentId);
-    }
-
-    let timedOut = false;
-    const timeoutPromise = new Promise<OpenAppInfo[]>(resolve => {
-      setTimeout(() => {
-        timedOut = true;
-        resolve([]);
-      }, timeoutMs);
-    });
-
-    const apps = await Promise.race([this.getFilteredOpenApps(agentId), timeoutPromise]);
-    if (timedOut) {
-      console.log(`â±ï¸ [SystemTools] Open apps timed out after ${timeoutMs}ms for ${agentId}`);
-    }
-    return apps;
-  }
 
   private async finalizeTask(
     args: Record<string, any>,
@@ -3065,13 +2883,6 @@ export class SystemToolsProvider {
     }
   }
 
-  private ensurePlainObject(value: unknown): Record<string, any> {
-    if (!value || typeof value !== 'object' || Array.isArray(value)) {
-      return {};
-    }
-
-    return { ...(value as Record<string, any>) };
-  }
 
   private sanitizeFollowUpSuggestions(value: unknown): string[] {
     if (!Array.isArray(value)) {
@@ -3283,11 +3094,6 @@ export class SystemToolsProvider {
     return cached;
   }
 
-  private setSpeechClipMusicAnalysis(entry: SpeechClipMusicAnalysis): void {
-    this.ensureSpeechClipMusicAnalysisCacheLoaded();
-    this.speechClipMusicAnalysisCache.set(entry.audioPath, entry);
-    this.persistSpeechClipMusicAnalysisCache();
-  }
 
   private decorateSpeechClipTagsWithMusicAnalysis(
     tags: string[],
@@ -3947,135 +3753,7 @@ export class SystemToolsProvider {
     };
   }
 
-  private extractToolResultPreview(response: unknown): {
-    previewText: string;
-    assistantMessage: string | null;
-    parsedPayload: Record<string, unknown> | null;
-  } {
-    const maxPreviewLength = 4000;
-    const textChunks: string[] = [];
 
-    if (
-      response &&
-      typeof response === 'object' &&
-      Array.isArray((response as { content?: unknown[] }).content)
-    ) {
-      for (const item of (response as { content: unknown[] }).content) {
-        if (
-          item &&
-          typeof item === 'object' &&
-          (item as { type?: unknown }).type === 'text' &&
-          typeof (item as { text?: unknown }).text === 'string'
-        ) {
-          textChunks.push((item as { text: string }).text);
-        }
-      }
-    } else if (typeof response === 'string') {
-      textChunks.push(response);
-    } else if (response !== null && response !== undefined) {
-      try {
-        textChunks.push(JSON.stringify(response, null, 2));
-      } catch {
-        textChunks.push(String(response));
-      }
-    }
-
-    const combinedText = textChunks.join('\n').trim();
-    let parsedPayload: Record<string, unknown> | null = null;
-    let assistantMessage: string | null = null;
-    const metaResultPayload =
-      response &&
-      typeof response === 'object' &&
-      (response as { _meta?: unknown })._meta &&
-      typeof (response as { _meta?: unknown })._meta === 'object' &&
-      (response as { _meta: { result?: unknown } })._meta.result &&
-      typeof (response as { _meta: { result?: unknown } })._meta.result === 'object' &&
-      !Array.isArray((response as { _meta: { result?: unknown } })._meta.result)
-        ? ((response as { _meta: { result: Record<string, unknown> } })._meta.result as Record<
-            string,
-            unknown
-          >)
-        : null;
-
-    for (const chunk of textChunks) {
-      const trimmed = chunk.trim();
-      if (!trimmed) {
-        continue;
-      }
-      try {
-        const parsed = JSON.parse(trimmed);
-        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-          parsedPayload = parsed as Record<string, unknown>;
-          const nestedData = parsedPayload.data;
-          if (
-            nestedData &&
-            typeof nestedData === 'object' &&
-            typeof (nestedData as Record<string, unknown>).responseText === 'string'
-          ) {
-            assistantMessage = String((nestedData as Record<string, unknown>).responseText).trim();
-            break;
-          }
-          if (typeof parsedPayload.responseText === 'string') {
-            assistantMessage = String(parsedPayload.responseText).trim();
-            break;
-          }
-          if (typeof parsedPayload.message === 'string') {
-            assistantMessage = String(parsedPayload.message).trim();
-            break;
-          }
-        }
-      } catch {
-        // Non-JSON text chunk, continue scanning.
-      }
-    }
-
-    if (!assistantMessage && metaResultPayload) {
-      if (typeof metaResultPayload.responseText === 'string') {
-        assistantMessage = metaResultPayload.responseText.trim();
-      } else if (typeof metaResultPayload.message === 'string') {
-        assistantMessage = metaResultPayload.message.trim();
-      } else if (typeof metaResultPayload.finalMessage === 'string') {
-        assistantMessage = metaResultPayload.finalMessage.trim();
-      }
-    }
-
-    const previewTextSource =
-      assistantMessage ||
-      combinedText ||
-      this.buildToolResultMetaPreview(metaResultPayload) ||
-      'No response text found.';
-    const previewText = previewTextSource.slice(0, maxPreviewLength);
-    return {
-      previewText,
-      assistantMessage,
-      parsedPayload: parsedPayload ?? metaResultPayload,
-    };
-  }
-
-  private buildToolResultMetaPreview(payload: Record<string, unknown> | null): string | null {
-    if (!payload) {
-      return null;
-    }
-
-    if (
-      payload.action === 'launch' &&
-      typeof payload.provider === 'string' &&
-      typeof payload.projectPath === 'string'
-    ) {
-      const mode = typeof payload.mode === 'string' ? payload.mode : 'unknown';
-      const terminalId =
-        typeof payload.terminalId === 'string' || typeof payload.terminalId === 'number'
-          ? ` Terminal ID: ${payload.terminalId}.`
-          : '';
-      return `Started ${payload.provider} code session in ${mode} mode at ${payload.projectPath}.${terminalId}`;
-    }
-
-    if (typeof payload.message === 'string' && payload.message.trim().length > 0) {
-      return payload.message.trim();
-    }
-
-    return null;
-  }
 
   private sanitizeToolResultPayloadForModel(
     payload: Record<string, unknown> | null,
@@ -5922,12 +5600,6 @@ export class SystemToolsProvider {
     return PathManager.getUserDataPath();
   }
 
-  private expandHomeDir(inputPath: string): string {
-    if (inputPath.startsWith('~/')) {
-      return path.join(os.homedir(), inputPath.slice(2));
-    }
-    return inputPath;
-  }
 
   private toTrimmedString(value: unknown): string | null {
     if (typeof value !== 'string') {
@@ -6731,252 +6403,6 @@ export class SystemToolsProvider {
     }
   }
 
-  private async resolveRespondToUserProofImage(options: {
-    targetAgentId: string;
-    sessionId: string;
-    explicitProofImageAssetUri: string;
-    proofBoundingBox?: NormalizedProofBoundingBox;
-  }): Promise<{ path?: string; url?: string }> {
-    const { targetAgentId, sessionId, explicitProofImageAssetUri, proofBoundingBox } = options;
-
-    try {
-      const parseSessionAssetPath = (
-        rawPath: string
-      ): { agentId: string; sessionId: string; restOfPath: string } | null => {
-        if (!rawPath || typeof rawPath !== 'string') {
-          return null;
-        }
-
-        const decodeSegment = (value: string): string => {
-          try {
-            return decodeURIComponent(value);
-          } catch {
-            return value;
-          }
-        };
-
-        const parseSessionAssetsSegment = (
-          candidatePath: string
-        ): { agentId: string; sessionId: string; restOfPath: string } | null => {
-          const normalizedPath = candidatePath.replace(/\\/g, '/');
-          const match = normalizedPath.match(/(?:^|\/)session-assets\/([^/]+)\/([^/]+)\/(.+)$/);
-          if (!match) {
-            return null;
-          }
-          const [, rawAgentId, rawSessionId, rawRestOfPath] = match;
-          const restSegments = rawRestOfPath
-            .split('/')
-            .filter(segment => segment.length > 0)
-            .map(segment => decodeSegment(segment));
-          if (restSegments.length === 0) {
-            return null;
-          }
-          return {
-            agentId: decodeSegment(rawAgentId),
-            sessionId: decodeSegment(rawSessionId),
-            restOfPath: restSegments.join('/'),
-          };
-        };
-
-        if (isAnySessionAssetUri(rawPath)) {
-          const withoutScheme = stripAnySessionAssetScheme(rawPath);
-          if (withoutScheme) {
-            const uriMatch = withoutScheme.match(/^agents\/([^/]+)\/sessions\/([^/]+)\/(.+)$/);
-            if (uriMatch) {
-              const [, rawAgentId, rawSessionId, rawRestOfPath] = uriMatch;
-              const restSegments = rawRestOfPath
-                .split('/')
-                .filter(segment => segment.length > 0)
-                .map(segment => decodeSegment(segment));
-              if (restSegments.length === 0) {
-                return null;
-              }
-              return {
-                agentId: decodeSegment(rawAgentId),
-                sessionId: decodeSegment(rawSessionId),
-                restOfPath: restSegments.join('/'),
-              };
-            }
-          }
-        }
-
-        const withoutFragment = rawPath.split('#', 1)[0] ?? rawPath;
-        const withoutQuery = withoutFragment.split('?', 1)[0] ?? withoutFragment;
-        const directSessionAssetPath = parseSessionAssetsSegment(withoutQuery);
-        if (directSessionAssetPath) {
-          return directSessionAssetPath;
-        }
-
-        try {
-          const parsedUrl = new URL(rawPath);
-          const parsedSessionAssetPath = parseSessionAssetsSegment(parsedUrl.pathname);
-          if (parsedSessionAssetPath) {
-            return parsedSessionAssetPath;
-          }
-        } catch {
-          // Not a URL - continue.
-        }
-
-        const normalizedPath = withoutQuery.replace(/\\/g, '/');
-        const absoluteMatch = normalizedPath.match(/\/agents\/([^/]+)\/sessions\/([^/]+)\/(.+)$/);
-        if (absoluteMatch) {
-          const [, rawAgentId, rawSessionId, rawRestOfPath] = absoluteMatch;
-          const restSegments = rawRestOfPath
-            .split('/')
-            .filter(segment => segment.length > 0)
-            .map(segment => decodeSegment(segment));
-          if (restSegments.length === 0) {
-            return null;
-          }
-          return {
-            agentId: decodeSegment(rawAgentId),
-            sessionId: decodeSegment(rawSessionId),
-            restOfPath: restSegments.join('/'),
-          };
-        }
-
-        const globalSessionMatch = normalizedPath.match(/\/sessions\/([^/]+)\/(.+)$/);
-        if (globalSessionMatch) {
-          const [, rawSessionId, rawRestOfPath] = globalSessionMatch;
-          const restSegments = rawRestOfPath
-            .split('/')
-            .filter(segment => segment.length > 0)
-            .map(segment => decodeSegment(segment));
-          if (restSegments.length > 0) {
-            return {
-              agentId: 'sessions',
-              sessionId: decodeSegment(rawSessionId),
-              restOfPath: restSegments.join('/'),
-            };
-          }
-        }
-
-        return null;
-      };
-
-      // Validate the exact scoped image directly; completion does not depend on tool-use history.
-      const selectedFramePath = explicitProofImageAssetUri;
-
-      if (selectedFramePath) {
-        let parsedPath = parseSessionAssetPath(selectedFramePath);
-        if (parsedPath) {
-          let { agentId, sessionId: proofSessionId, restOfPath } = parsedPath;
-          if (
-            proofSessionId !== sessionId ||
-            (agentId !== targetAgentId && agentId !== 'sessions')
-          ) {
-            console.warn('[SystemTools] Rejecting proof image outside the active agent session');
-            return {};
-          }
-          let proofImagePath =
-            agentId === 'sessions'
-              ? path.join(PathManager.getUserDataPath(), 'sessions', proofSessionId, restOfPath)
-              : path.join(
-                  PathManager.getUserDataPath(),
-                  'agents',
-                  agentId,
-                  'sessions',
-                  proofSessionId,
-                  restOfPath
-                );
-          console.log(`[SystemTools] Found proof image path: ${proofImagePath}`);
-
-          if (!fs.existsSync(proofImagePath) && agentId !== 'sessions') {
-            const globalSessionProofPath = path.join(
-              PathManager.getUserDataPath(),
-              'sessions',
-              proofSessionId,
-              restOfPath
-            );
-            if (fs.existsSync(globalSessionProofPath)) {
-              // Some shared-session producers historically emitted an agent-scoped
-              // alias even though the asset lived in global session storage. The UI
-              // can resolve that alias, but notification relays require the canonical
-              // physical scope to encrypt and attach the exact image.
-              agentId = 'sessions';
-              proofImagePath = globalSessionProofPath;
-            }
-          }
-          if (!fs.existsSync(proofImagePath)) {
-            console.warn(`[SystemTools] Proof image file not found: ${proofImagePath}`);
-            return {};
-          }
-
-          try {
-            if (await isEffectivelyBlackProofImage(proofImagePath)) {
-              console.warn(
-                `[SystemTools] Rejecting effectively black proof image: ${proofImagePath}`
-              );
-              return {};
-            }
-          } catch (error) {
-            console.warn(
-              `[SystemTools] Failed to inspect proof image quality: ${proofImagePath}`,
-              error
-            );
-            return {};
-          }
-
-          if (proofBoundingBox) {
-            try {
-              const proofSessionPath =
-                agentId === 'sessions'
-                  ? path.join(PathManager.getUserDataPath(), 'sessions', proofSessionId)
-                  : path.join(
-                      PathManager.getUserDataPath(),
-                      'agents',
-                      agentId,
-                      'sessions',
-                      proofSessionId
-                    );
-              proofImagePath = await cropProofImage({
-                sourcePath: proofImagePath,
-                sessionPath: proofSessionPath,
-                boundingBox: proofBoundingBox,
-              });
-              parsedPath = parseSessionAssetPath(proofImagePath);
-              if (!parsedPath) {
-                console.warn(
-                  `[SystemTools] Could not scope cropped proof image: ${proofImagePath}`
-                );
-                return {};
-              }
-              ({ agentId, sessionId: proofSessionId, restOfPath } = parsedPath);
-              console.log(
-                `[SystemTools] Cropped proof image to requested bounding box: ${proofImagePath}`
-              );
-            } catch (error) {
-              console.warn(
-                '[SystemTools] Failed to crop proof image to requested bounding box:',
-                error
-              );
-              return {};
-            }
-          }
-
-          const encodedRestPath = restOfPath
-            .split('/')
-            .filter(segment => segment.length > 0)
-            .map(segment => encodeURIComponent(segment))
-            .join('/');
-          // Preserve the canonical agent/session scope so the push service can
-          // encrypt and serve this proof through the stable remote-access route.
-          const proofImageUrl = `/session-assets/${encodeURIComponent(agentId)}/${encodeURIComponent(proofSessionId)}/${encodedRestPath}`;
-          console.log(`[SystemTools] Found proof image URL: ${proofImageUrl}`);
-
-          return { path: proofImagePath, url: proofImageUrl };
-        }
-
-        console.warn(
-          `[SystemTools] Could not parse proof frame path for respond_to_user: ${selectedFramePath}`
-        );
-      }
-    } catch (proofError) {
-      console.warn('[SystemTools] Failed to extract proof image URL:', proofError);
-    }
-
-    return {};
-  }
 
   private buildEmailRelayAttachmentsWithProof(
     attachments: EmailRelayAttachment[],
@@ -7917,39 +7343,6 @@ export class SystemToolsProvider {
     };
   }
 
-  private normalizeManualActions(actionsInput: any): ManualActionChoice[] {
-    const DEFAULT_ACTIONS: ManualActionChoice[] = [
-      { id: 'done', label: 'Done' },
-      { id: 'find_alternative', label: 'Find alternative' },
-    ];
-
-    if (!Array.isArray(actionsInput)) {
-      return DEFAULT_ACTIONS;
-    }
-
-    const normalized: ManualActionChoice[] = [];
-    for (const raw of actionsInput.slice(0, 2)) {
-      if (!raw || typeof raw !== 'object') continue;
-      const labelRaw =
-        typeof (raw as any).label === 'string' ? (raw as any).label.trim() : undefined;
-      if (!labelRaw) continue;
-      const wordLimit = labelRaw.split(/\s+/).slice(0, 3).join(' ');
-      const id =
-        typeof (raw as any).id === 'string' && (raw as any).id.trim()
-          ? (raw as any).id.trim()
-          : randomUUID();
-      normalized.push({
-        id,
-        label: wordLimit,
-        payload:
-          (raw as any).payload && typeof (raw as any).payload === 'object'
-            ? ((raw as any).payload as Record<string, any>)
-            : undefined,
-      });
-    }
-
-    return normalized.length > 0 ? normalized : DEFAULT_ACTIONS;
-  }
 
   // System tools don't need setup - no setup methods implemented
 }

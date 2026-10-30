@@ -31,7 +31,7 @@
 const { spawn } = require('child_process');
 const path = require('path');
 const fs = require('fs');
-const yaml = require('yaml');
+const yaml = require('./types-tooling.cjs').load('yaml');
 const { runOpenApiTypescript } = require('./run-openapi-typescript');
 
 const rootDir = path.resolve(__dirname, '..', '..');

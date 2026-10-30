@@ -1,4 +1,4 @@
-import { DIRECT_WEBRTC_REQUIRED, isProviderMediaFanoutEnabled } from '../shared/remote-media-transport-policy';
+import { DIRECT_WEBRTC_REQUIRED, isProviderMediaFanoutEnabled } from '../shared/remote-media/remote-media-transport-policy';
 import {
   attachPersistentCloudflareRealtimeViewerInput,
   bootstrapPersistentCloudflareRealtimePublisher,
@@ -10,12 +10,12 @@ import {
   prunePersistentCloudflareRealtimeViewerInputs,
   replacePersistentCloudflareRealtimeCapture,
   stopPersistentCloudflareRealtimePublisher,
-} from '../src/components/chat/live-stream/persistentCloudflareRealtimePublisher';
+} from '../shared/remote-media/persistentCloudflareRealtimePublisher';
 import {
   CLOUDFLARE_REALTIME_CONTROL_PLANE_ENABLED,
   CLOUDFLARE_REMOTE_DESKTOP_INPUT_CHANNEL,
-} from '../src/components/chat/live-stream/cloudflareRealtimeProtocol';
-import { buildRemoteDesktopDisplayMediaOptions } from '../src/components/chat/live-stream/remoteDesktopMediaProfile';
+} from '../shared/remote-media/cloudflareRealtimeProtocol';
+import { buildRemoteDesktopDisplayMediaOptions } from '../shared/remote-media/remoteDesktopMediaProfile';
 import type { PersistentDesktopPublisherBridge } from './persistent-desktop-publisher-contract';
 import {
   capturePersistentDesktopWithRetry,

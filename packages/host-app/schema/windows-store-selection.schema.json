@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Selected Windows Store package",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["kind", "sourceCommit", "version", "productId", "originalHostReceiptSha256", "recordRelativePath", "recordSha256"],
+  "properties": {
+    "kind": {"const": "aglit-windows-store-package-selection-v1"},
+    "sourceCommit": {"type": "string", "pattern": "^[a-f0-9]{40}$"},
+    "version": {"type": "string", "pattern": "^\\d+\\.\\d+\\.\\d+$"},
+    "productId": {"type": "string", "pattern": "^[A-Z0-9]{12}$"},
+    "originalHostReceiptSha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+    "recordRelativePath": {"type": "string", "pattern": "^release/windows-store-[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}/store-package\\.json$"},
+    "recordSha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"}
+  }
+}

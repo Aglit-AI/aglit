@@ -66,6 +66,7 @@ import {
   readPreservedWebRtcFrame,
   rememberPreservedWebRtcFrame,
 } from './webRtcPreservedFrameCache';
+import { nativeDesktopPreviewRequested, observeNativeDesktopPreview, rememberNativeDesktopPreview } from './nativeDesktopPreviewFrame';
 
 type WebRTCLiveStreamPlayerProps = {
   deviceSelector?: ReactNode;
@@ -74,6 +75,7 @@ type WebRTCLiveStreamPlayerProps = {
   stream: LiveStream;
   /** Exact owner and registered target of media; independent of the displayed stream ID. */
   mediaScopeKey?: string;
+  nativeDesktopPreviewKey?: string | null;
   floatingRightContent?: ReactNode;
   webAuthnPanel?: ReactNode;
   onBack?: () => void;
@@ -292,6 +294,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
   showControls = true,
   stream,
   mediaScopeKey,
+  nativeDesktopPreviewKey,
   floatingRightContent,
   webAuthnPanel,
   deviceSelector,
@@ -498,6 +501,40 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
   const speakerAudioEnabledRef = useRef(speakerAudioEnabled);
   const mediaPlaySequenceRef = useRef(0);
   const decodedVideoSourceRef = useRef<MediaStream | null>(null);
+  const nativePreviewSourceOwnerRef = useRef<{ source: MediaStream; key: string } | null>(null);
+  useEffect(() => {
+    const key = nativeDesktopPreviewKey, source = webRtcRemoteStream;
+    if (!key || !source || !webRtcConnected || streamType !== 'desktop') return;
+    const previous = nativePreviewSourceOwnerRef.current;
+    // A connection/epoch change cannot relabel a retained old decoded stream.
+    // Wait for the new admitted RTC MediaStream rather than borrowing its pixels.
+    if (previous?.source === source && previous.key !== key) return;
+    if (previous?.source !== source) nativePreviewSourceOwnerRef.current = { source, key };
+    const canvas = document.createElement('canvas');
+    const publish = () => {
+      const video = webRtcVideoRef.current;
+      const demand = nativeDesktopPreviewRequested(key);
+      observeNativeDesktopPreview('sample', key, { binding: true, demand,
+        decoded: decodedVideoSourceRef.current === source,
+        current: Boolean(video?.srcObject === source && videoFrameKeyRef.current === preservedFrameKeyRef.current),
+      });
+      if (document.visibilityState === 'hidden' || !demand ||
+          !video || video.srcObject !== source || decodedVideoSourceRef.current !== source ||
+          videoFrameKeyRef.current !== preservedFrameKeyRef.current ||
+          video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA || !video.videoWidth || !video.videoHeight ||
+          !source.getVideoTracks().some(track => track.readyState === 'live' && !track.muted)) return;
+      try {
+        const scale = Math.min(1, 320 / video.videoWidth, 240 / video.videoHeight);
+        canvas.width = Math.max(1, Math.round(video.videoWidth * scale));
+        canvas.height = Math.max(1, Math.round(video.videoHeight * scale));
+        const context = canvas.getContext('2d'); if (!context) return;
+        context.drawImage(video, 0, 0, canvas.width, canvas.height);
+        rememberNativeDesktopPreview(key, canvas.toDataURL('image/jpeg', 0.75));
+      } catch { /* An unavailable decoded frame never starts another capture. */ }
+    };
+    publish(); const timer = window.setInterval(publish, 2_000);
+    return () => window.clearInterval(timer);
+  }, [nativeDesktopPreviewKey, webRtcConnected, webRtcRemoteStream, webRtcVideoRef, streamType]);
   const foregroundMediaRecoveryInFlightRef = useRef(false);
   const foregroundMediaRecoveryTimerRef = useRef<number | null>(null);
 
@@ -1804,7 +1841,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
     >
       {floatingDesktopControls}
       {webAuthnPanel}
-      {!isPreview && !floatingDesktopControls && (
+      {!isPreview && (!floatingDesktopControls || !onToggleFullscreen) && (
         <button
           type="button"
           onTouchEnd={handleFullscreenButtonEvent}

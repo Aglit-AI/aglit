@@ -136,8 +136,8 @@ try{
   Census '';$script:phase='restart-manager-observation';[AglitPublicationRetirement]::ProbeRestartManagerAvailability($paths)
  }else{
   $script:phase='capture'
-  Need ($r.stageId-cmatch'^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$' -and $r.workspace-ieq(Join-Path $r.sourceRoot ('release\github-stage-'+$r.stageId)) -and $r.output-ieq(Join-Path $r.workspace 'artifacts'))
-  $capsule=Join-Path ([Environment]::GetFolderPath('UserProfile')) ('.aglit-ai\release-artifacts\.package-publication-staging\'+$r.stageId)
+  Need ($r.stageId-cmatch'^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$' -and $r.workspace-ieq(Join-Path ([Environment]::GetFolderPath('UserProfile')) ('.aglit-ai\pipelines\staging\desktop-app-win\'+$r.stageId)) -and $r.output-ieq(Join-Path $r.workspace 'artifacts'))
+  $capsule=Join-Path ([Environment]::GetFolderPath('UserProfile')) ('.aglit-ai\pipelines\release-artifacts\.package-publication-staging\'+$r.stageId)
   Need ($r.evidence-ieq(Join-Path $capsule 'operation.json'))
   $capsuleHeld=Hold $capsule $true $false $true
   $workspace=Hold $r.workspace $true $false $true;$output=Hold $r.output $true $false $true

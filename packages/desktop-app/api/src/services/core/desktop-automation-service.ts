@@ -1,3 +1,4 @@
+import { DesktopSystemPromptController, type SystemPromptScope, type SystemPromptCredential } from './desktop/desktop-system-prompt-controller';
 import { selectFrontmostDesktopWindow } from './desktop-frontmost-window';
 import { exec, spawn } from 'child_process';
 import * as fs from 'fs';
@@ -367,6 +368,7 @@ const deriveStreamIdentity = async (
  */
 @singleton()
 export class DesktopService {
+  private readonly systemPrompts = new DesktopSystemPromptController(this);
   private recordings: Map<string, RecordingState> = sharedRecordingRegistry;
   private persistedRecordings = new Map<string, PersistedRecordingState>();
   private readonly activeDesktopStreams = new Set<string>();
@@ -467,7 +469,8 @@ export class DesktopService {
     liveStreamControllerService?: LiveStreamController,
     @inject(WindowRecordingService) desktopCapturerService?: WindowRecordingService,
     @inject(StreamStateRepository) liveStreamStateService?: StreamStateRepository,
-    @inject(WindowManagementService) windowManagementService?: WindowManagementService
+    @inject(WindowManagementService) windowManagementService?: WindowManagementService,
+    @inject('DesktopServiceBackgroundWork', { isOptional: true }) backgroundWork: boolean = true
   ) {
     desktopServiceInstances.add(this);
     this.storageManager = storageManager;
@@ -492,10 +495,12 @@ export class DesktopService {
     verboseLog(
       `🖥️  [DesktopService] Initialized with ${this.automation.getAutomationMethod()} automation`
     );
-    void this.reconcilePersistedRecordingsOnStartup();
-    void this.cleanupStaleMacScreenRecordingArtifacts();
-    this.startRecordingLivenessSweep();
-    this.startDeviceThumbnailCaptureLoop();
+    if (backgroundWork) {
+      void this.reconcilePersistedRecordingsOnStartup();
+      void this.cleanupStaleMacScreenRecordingArtifacts();
+      this.startRecordingLivenessSweep();
+      this.startDeviceThumbnailCaptureLoop();
+    }
   }
 
   private getRecordingRegistryPath(): string {
@@ -2232,30 +2237,6 @@ export class DesktopService {
     return false;
   }
 
-  private buildMetadataFromTarget(
-    target?: DesktopStreamCaptureTarget | null
-  ): Record<string, unknown> | undefined {
-    if (!target) {
-      return undefined;
-    }
-    if (target.type === 'display') {
-      return { displayId: target.displayId };
-    }
-    const metadata: Record<string, unknown> = {
-      appId: target.appId,
-      windowId: target.windowId,
-    };
-    if (target.tabId) {
-      metadata.tabId = target.tabId;
-    }
-    if (target.tabName) {
-      metadata.tabName = target.tabName;
-    }
-    if (target.appName) {
-      metadata.appName = target.appName;
-    }
-    return metadata;
-  }
 
   private getCaptureCacheKey(target?: DesktopStreamCaptureTarget | null): string | null {
     if (!target) {
@@ -2542,31 +2523,6 @@ export class DesktopService {
     });
   }
 
-  private async getAppTargetFocusState(
-    target: Extract<DesktopStreamCaptureTarget, { type: 'app' }>
-  ): Promise<'focused' | 'not_focused' | 'unknown'> {
-    const numericWindowId = this.resolveWindowNumericId(target.windowId);
-    if (numericWindowId === null) {
-      return 'unknown';
-    }
-
-    try {
-      const windowInfo = await this.getWindowById(numericWindowId, target.appId);
-      if (!windowInfo) {
-        return 'unknown';
-      }
-      if (windowInfo.isFrontmost === true) {
-        return 'focused';
-      }
-      if (windowInfo.isFrontmost === false) {
-        return 'not_focused';
-      }
-      return 'unknown';
-    } catch (error) {
-      console.warn('⚠️  [DesktopService] Failed to determine app stream focus state:', error);
-      return 'unknown';
-    }
-  }
 
   private async runDesktopStreamCaptureLoop(
     params: {
@@ -3234,58 +3190,8 @@ export class DesktopService {
     }
   }
 
-  private getPersistedLiveStreamFramesDir(
-    agentId: string,
-    sessionId: string,
-    streamId: string,
-    streamType: VisualDesktopStreamType
-  ): string | null {
-    const streamIdStr = String(streamId ?? '');
-    const sanitizedStreamId = this.sanitizeFilenameSegment(streamIdStr, 'stream');
-    const resourceId = streamIdStr.split(':').pop();
-    if (!resourceId) {
-      return null;
-    }
 
-    const baseSegments =
-      streamType === 'desktop'
-        ? ['sessions', sessionId, 'desktop', resourceId]
-        : ['sessions', sessionId, 'app', resourceId];
 
-    return this.storageManager.getFullFilePath(
-      [...baseSegments, 'live-stream', streamType, sanitizedStreamId],
-      { ensureParent: false }
-    );
-  }
-
-  private async clearPersistedLiveStreamFrames(
-    agentId: string,
-    sessionId: string,
-    streamId: string,
-    streamType: VisualDesktopStreamType
-  ): Promise<void> {
-    const framesDir = this.getPersistedLiveStreamFramesDir(
-      agentId,
-      sessionId,
-      streamId,
-      streamType
-    );
-    if (!framesDir) {
-      return;
-    }
-
-    try {
-      await fs.promises.rm(framesDir, { recursive: true, force: true });
-    } catch (error) {
-      console.warn('⚠️ [DesktopService] Failed to clear persisted live-stream frames:', error);
-    }
-  }
-
-  private buildImageDataUri(format: 'webp' | 'jpeg' | 'png', buffer: Buffer): string {
-    const mimeType =
-      format === 'jpeg' ? 'image/jpeg' : format === 'png' ? 'image/png' : 'image/webp';
-    return `data:${mimeType};base64,${buffer.toString('base64')}`;
-  }
 
   private async buildWindowCaptureInfo(
     target: Extract<DesktopStreamCaptureTarget, { type: 'app' }>
@@ -3748,6 +3654,7 @@ export class DesktopService {
   disposeForHmr(): void {
     if (this.disposedForHmr) return;
     this.disposedForHmr = true;
+    this.systemPrompts.close();
 
     if (this.recordingLivenessSweepHandle) {
       clearInterval(this.recordingLivenessSweepHandle);
@@ -3919,7 +3826,7 @@ export class DesktopService {
   async typeToProcess(
     pid: number,
     text: string,
-    options?: { charDelayMs?: number; pressEnter?: boolean; windowNumber?: number }
+    options?: { charDelayMs?: number; pressEnter?: boolean; windowNumber?: number; sensitive?: boolean }
   ): Promise<{ success: boolean; error?: string }> {
     if (!automationHasMethod(this.automation, 'typeToProcess')) {
       return {
@@ -4348,6 +4255,24 @@ export class DesktopService {
     }
     return null;
   }
+
+  async prepareSystemPromptInput(): Promise<void> {
+    if (!automationHasMethod(this.automation, 'prepareSystemPromptInput')) {
+      throw Error('Guarded system prompt input is unavailable');
+    }
+    await this.automation.prepareSystemPromptInput();
+  }
+
+  async inspectSystemPrompt(scope: SystemPromptScope, authorize: () => Promise<void>, signal?: AbortSignal) {
+    return this.systemPrompts.inspect(scope, authorize, signal);
+  }
+
+  async respondSystemPrompt(scope: SystemPromptScope, challengeId: string, response: 'allow_once' | 'deny',
+    authorize: () => Promise<void>, credential: () => Promise<SystemPromptCredential | null>, signal?: AbortSignal) {
+    return this.systemPrompts.respond(scope, challengeId, response, authorize, credential, signal);
+  }
+
+  closeSystemPrompts(scope: SystemPromptScope): void { this.systemPrompts.close(scope); }
 
   async getAccessibilityTree(
     request: AccessibilityTreeRequest

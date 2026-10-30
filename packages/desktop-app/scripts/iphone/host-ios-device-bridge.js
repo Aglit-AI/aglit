@@ -1273,33 +1273,14 @@ async function unlockWithoutPasscode(udid, bundleId) {
   const steps = [{ name: 'wake', result: await wakeDevice(udid) }];
   await sleep(350);
 
-  const beforeSource = await runWdaPythonAction(udid, { action: 'source', bundleId }, '').catch(
-    error => ({
-      ok: false,
-      error: error?.message || String(error),
-    })
-  );
-  steps.push({ name: 'source-before-swipe', result: beforeSource });
-  if (beforeSource?.ok === true && !sourceLooksLocked(beforeSource.source)) {
-    return {
-      ok: true,
-      verified: true,
-      alreadyUnlocked: true,
-      passcodeRequired: false,
-      method: 'source-already-unlocked',
-      steps: compactUnlockDiagnostic(steps),
-    };
-  }
-
-  const swipe = await runWdaCliAction(
-    udid,
-    ['swipe', '196', '830', '196', '80', '--duration', '1.0'],
-    WDA_TIMEOUT_MS
-  );
-  steps.push({ name: 'swipe-up-no-passcode', result: swipe });
+  // Use the retained native Appium driver; parallel WDA sessions invalidate it.
+  const unlock = await appiumIphoneBackend.execute(udid, {
+    action: 'unlock', timeoutMs: WDA_TIMEOUT_MS,
+  }).catch(error => ({ ok: false, error: error?.message || String(error) }));
+  steps.push({ name: 'unlock-no-passcode', result: unlock });
   await sleep(1000);
 
-  const afterSource = await runWdaPythonAction(udid, { action: 'source', bundleId }, '').catch(
+  const afterSource = await appiumIphoneBackend.execute(udid, { action: 'source', bundleId, timeoutMs: WDA_TIMEOUT_MS }).catch(
     error => ({
       ok: false,
       error: error?.message || String(error),
@@ -1309,16 +1290,16 @@ async function unlockWithoutPasscode(udid, bundleId) {
   const stillLocked = afterSource?.ok === true && sourceLooksLocked(afterSource.source);
   const verified = afterSource?.ok === true && !stillLocked;
   return {
-    ok: swipe.ok === true && verified,
+    ok: unlock.ok === true && verified,
     verified,
     passcodeRequired: stillLocked,
-    method: 'wda-swipe-up',
+    method: 'appium-unlock',
     steps: compactUnlockDiagnostic(steps),
     ...(!verified
       ? {
           error: stillLocked
-            ? 'The iPhone remained on a passcode screen after swipe-up unlock.'
-            : 'The iPhone swipe-up unlock could not be verified.',
+            ? 'The iPhone remained on a passcode screen after native unlock.'
+            : 'The iPhone native unlock could not be verified.',
         }
       : {}),
   };

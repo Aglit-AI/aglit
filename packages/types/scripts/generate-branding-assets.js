@@ -795,6 +795,13 @@ function main() {
   }
   const hasMagick = hasCommand('command -v magick', 'ImageMagick (magick)');
   if (!hasMagick) {
+    const packageDirectory = process.env.AGLIT_PACKAGE_CD_PACKAGE_DIRECTORY;
+    if (packageDirectory && packageDirectory !== 'packages/mobile-app') {
+      // This fallback only emits mobile assets. A website or service build
+      // must not dirty unrelated tracked inputs and block its next CD update.
+      console.log('Non-mobile package build preserves committed mobile branding assets.');
+      return;
+    }
     console.warn('⚠️  ImageMagick missing; using sharp fallback for mobile/android icons.');
     runSharpFallback().catch(error => {
       console.warn('⚠️  Sharp fallback failed:', error);

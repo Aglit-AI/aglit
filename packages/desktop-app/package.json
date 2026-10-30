@@ -49,6 +49,7 @@
     "clean:all": "node -e \"require('fs').rmSync('dist',{recursive:true,force:true});require('fs').rmSync('dist-dev',{recursive:true,force:true})\"",
     "smart-rebuild": "node scripts/smart-rebuild.js",
     "build:deps": "node ../../scripts/dev/low-resource-run.js -- pnpm run build:deps:raw",
+    "build:deps:source": "node ../../scripts/dev/low-resource-run.js -- pnpm run build:deps:source:raw",
     "build:api": "node ../../scripts/dev/low-resource-run.js -- pnpm run build:api:raw",
     "build:api:raw": "node scripts/build-api.js",
     "build:api:tsc": "tsc -p api/tsconfig.json",
@@ -115,7 +116,8 @@
     "maintenance:managed:access:add-email": "node ../../scripts/deploy/add-managed-remote-access-email.mjs",
     "enterprise:vanity:check": "node scripts/validate-enterprise-vanity-workspaces.mjs",
     "enterprise:share-links": "node scripts/generate-enterprise-share-links.mjs",
-    "build:deps:raw": "pnpm --filter @aglit-ai/types run build && pnpm --filter @aglit-ai/crypto run build && pnpm --filter @aglit-ai/public-api-client run build && pnpm --filter @aglit-ai/sdk run build",
+    "build:deps:raw": "pnpm --filter @aglit-ai/types run build && pnpm --filter @aglit-ai/crypto run build && pnpm --filter @aglit-ai/public-api-client run build && pnpm --filter @aglit-ai/sdk run build && pnpm --filter @aglit-ai/host-setup-shared run build:native",
+    "build:deps:source:raw": "pnpm --filter @aglit-ai/types run generate:interfaces && pnpm --filter @aglit-ai/types run dev && pnpm --filter @aglit-ai/crypto run build && pnpm --filter @aglit-ai/public-api-client run build && pnpm --filter @aglit-ai/sdk run build && pnpm --filter @aglit-ai/host-setup-shared run build:native",
     "build:control-plane": "node scripts/build-electron-main.js --control-plane-only",
     "build:pipeline": "node scripts/build-pipeline.cjs",
     "package:pipeline": "node scripts/load-env.js \"NODE_ENV=production pnpm run build:pipeline && node scripts/run-electron-builder-with-retry.js --config electron-builder.config.cjs\"",
@@ -235,6 +237,7 @@
     "@img/sharp-win32-x64": "0.35.5"
   },
   "devDependencies": {
+    "npm": "11.21.1",
     "@aglit-ai/pipeline-app": "workspace:*",
     "7zip-bin": "^5.2.0",
     "@electron/notarize": "^3.1.1",
@@ -284,7 +287,7 @@
   },
   "build": {
     "appId": "ai.aglit.desktop",
-    "productName": "Aglit Mini Computer",
+    "productName": "Aglit Computer Use",
     "executableName": "Aglit AI",
     "artifactName": "Aglit.AI-${version}-${os}-${arch}.${ext}",
     "icon": "../../assets/icons/icon.png",

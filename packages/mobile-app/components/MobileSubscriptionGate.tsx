@@ -1,16 +1,30 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { AppState, BackHandler, Platform, View } from 'react-native';
-import { StatusBar } from 'expo-status-bar';
+import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
+import { AppState, Platform } from 'react-native';
 import { useIAP, getAvailablePurchases, isEligibleForIntroOfferIOS, type Purchase } from 'expo-iap';
 import type { PublicApiSchema } from '@aglit-ai/types';
 import { PublicApiClientError } from '@aglit-ai/public-api-client';
 import { MobileSubscriptionPage } from './MobileSubscriptionPage';
-import { MobileSubscriptionWelcome } from './MobileSubscriptionWelcome';
+import { MobileAppModal } from './common/MobileAppModal';
 import type { createMobilePublicApiClient } from '../lib/publicApiClient';
+import releasePolicy from '../../host-setup-shared/src/billing/release-policy.json';
 
 type Status = PublicApiSchema.components['schemas']['SubscriptionAccessStatus'];
 type Props = { client: ReturnType<typeof createMobilePublicApiClient>; accountEmail: string | null; onSignOut: () => void; startWithPlans?: boolean; onDismissPlans?: () => void; children: React.ReactNode };
 const PRODUCT_ID = 'ai.aglit.anywhere.monthly';
+const SubscriptionPlansContext = createContext<(() => void) | null>(null);
+export const useMobileSubscriptionPlans = () => useContext(SubscriptionPlansContext);
+
+function trialPeriod(unit: unknown, count: unknown): string | undefined {
+  const value = Number(count);
+  return typeof unit === 'string' && ['day', 'week', 'month', 'year'].includes(unit)
+    && Number.isInteger(value) && value > 0 && value <= 365
+    ? `${value} ${unit}${value === 1 ? '' : 's'}` : undefined;
+}
+function androidTrialPeriod(period: unknown): string | undefined {
+  const match = typeof period === 'string' ? /^P([1-9][0-9]{0,2})([DWMY])$/.exec(period) : null;
+  const units: Record<string, string> = { D: 'day', W: 'week', M: 'month', Y: 'year' };
+  return match ? trialPeriod(units[match[2]], match[1]) : undefined;
+}
 
 // React Native 0.81's AbortSignal has no static timeout method.
 async function withSubscriptionTimeout<T>(timeoutMs: number, request: (signal: AbortSignal) => Promise<T>): Promise<T> {
@@ -23,8 +37,15 @@ async function withSubscriptionTimeout<T>(timeoutMs: number, request: (signal: A
   }
 }
 
-/** Account-scoped gate: the server verifies the account trial and store ownership. */
-export function MobileSubscriptionGate({ client, accountEmail, onSignOut, startWithPlans = false, onDismissPlans, children }: Props) {
+/** Optional Pro purchase coordinator. Personal app use never depends on billing.
+ * Anywhere Access remains authorized by the server, independently of this UI. */
+export function MobileSubscriptionGate(props: Props) {
+  return releasePolicy.paidAccessEnabled
+    ? <PaidMobileSubscriptionGate {...props} />
+    : <SubscriptionPlansContext.Provider value={null}>{props.children}</SubscriptionPlansContext.Provider>;
+}
+
+function PaidMobileSubscriptionGate({ client, accountEmail, onSignOut, startWithPlans = false, onDismissPlans, children }: Props) {
   const mounted = useRef(true);
   const [status, setStatus] = useState<Status | null>(null);
   const [checking, setChecking] = useState(true);
@@ -35,11 +56,6 @@ export function MobileSubscriptionGate({ client, accountEmail, onSignOut, startW
   const purchaseIntent = useRef(0);
   const closePlans = () => { purchaseIntent.current++; dismissedRef.current = true; setDismissed(true); setError(''); onDismissPlans?.(); };
   const openPlans = () => { dismissedRef.current = false; setDismissed(false); setError(''); };
-  useEffect(() => {
-    if (dismissed || status?.entitled) return;
-    const back = BackHandler.addEventListener('hardwareBackPress', () => { closePlans(); return true; });
-    return () => back.remove();
-  }, [dismissed, status?.entitled]);
   const [introEligible, setIntroEligible] = useState(false);
   const [requiresSignIn, setRequiresSignIn] = useState(false);
   const inFlight = useRef<Promise<Status> | null>(null);
@@ -115,10 +131,11 @@ export function MobileSubscriptionGate({ client, accountEmail, onSignOut, startW
   const product = iap.subscriptions.find(item => item.id === PRODUCT_ID);
   const androidTrialOffer = product?.platform === 'android'
     ? product.subscriptionOffers.find(offer => {
-      const phase = offer.pricingPhasesAndroid?.pricingPhaseList[0];
-      return offer.basePlanIdAndroid === 'monthly' && offer.id === 'trial-30-days'
+      const phases = offer.pricingPhasesAndroid?.pricingPhaseList;
+      const phase = phases?.[0];
+      return phases?.length === 2 && offer.basePlanIdAndroid === 'monthly'
         && phase?.priceAmountMicros === '0' && Number(phase.billingCycleCount) === 1
-        && phase.billingPeriod === 'P30D';
+        && Boolean(androidTrialPeriod(phase.billingPeriod));
     })
     : null;
   const androidOffer = androidTrialOffer ?? (product?.platform === 'android'
@@ -133,14 +150,16 @@ export function MobileSubscriptionGate({ client, accountEmail, onSignOut, startW
     void isEligibleForIntroOfferIOS(product.subscriptionGroupIdIOS).then(eligible => {
       const period = product.introductoryPriceSubscriptionPeriodIOS;
       const count = Number(product.introductoryPriceNumberOfPeriodsIOS);
-      const oneMonth = period === 'month' && count === 1;
+      const supportedPeriod = trialPeriod(period, count);
       if (!cancelled) setIntroEligible(eligible && product.introductoryPricePaymentModeIOS === 'free-trial'
         && product.introductoryPriceAsAmountIOS != null
-        && Number(product.introductoryPriceAsAmountIOS) === 0 && oneMonth);
+        && Number(product.introductoryPriceAsAmountIOS) === 0 && Boolean(supportedPeriod));
     }).catch(() => {});
     return () => { cancelled = true; };
   }, [product]);
-  const trial = Platform.OS === 'ios' ? introEligible : hasAndroidTrial;
+  const freePeriod = Platform.OS === 'ios'
+    ? introEligible && product?.platform === 'ios' ? trialPeriod(product.introductoryPriceSubscriptionPeriodIOS, product.introductoryPriceNumberOfPeriodsIOS) : undefined
+    : hasAndroidTrial ? androidTrialPeriod(androidTrialOffer?.pricingPhasesAndroid?.pricingPhaseList[0]?.billingPeriod) : undefined;
   const androidRecurringPhase = androidPhases?.[androidPhases.length - 1];
   const regularPrice = product?.platform === 'ios'
     ? product.subscriptionPeriodUnitIOS === 'month' && Number(product.subscriptionPeriodNumberIOS) === 1
@@ -183,20 +202,14 @@ export function MobileSubscriptionGate({ client, accountEmail, onSignOut, startW
     } catch { if (mounted.current) setError('Unable to restore this purchase. Use the Aglit account that originally subscribed.'); }
     finally { if (mounted.current) setBusy(false); }
   };
-  if (status?.entitled) return <>{children}</>;
-  return <><StatusBar style="dark" /><View style={{ flex: 1 }}>
-    <View style={{ position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, opacity: dismissed ? 1 : 0 }}
-      pointerEvents={dismissed ? 'auto' : 'none'} accessibilityElementsHidden={!dismissed}
-      importantForAccessibility={dismissed ? 'auto' : 'no-hide-descendants'}>
-    <MobileSubscriptionWelcome active={dismissed} accountEmail={accountEmail}
-    busy={busy} canRestore={iap.connected} error={error}
-    onViewPlans={() => { if (dismissedRef.current) openPlans(); }} onRestore={() => void restore()}
-    onSwitchAccounts={onSignOut} />
-    </View>
-    {!dismissed ? <MobileSubscriptionPage accountEmail={accountEmail}
-    onClose={closePlans}
-    checking={checking} busy={busy} requiresSignIn={!accountEmail || requiresSignIn} canRestore={iap.connected && Boolean(accountEmail)} error={error}
-    productTitle={product?.title} price={regularPrice} freePeriod={trial ? (Platform.OS === 'ios' ? '1 month' : '30 days') : undefined}
-    onSubscribe={() => { if (!accountEmail || requiresSignIn) onSignOut(); else void (status && product && regularPrice ? subscribe() : retry()); }} onRestore={() => void restore()} onSwitchAccounts={onSignOut} /> : null}
-  </View></>;
+  return <SubscriptionPlansContext.Provider value={openPlans}>
+    {children}
+    <MobileAppModal visible={!dismissed} animationType="slide" presentationStyle="fullScreen" onRequestClose={closePlans}>
+      <MobileSubscriptionPage accountEmail={accountEmail} accessStatus={status}
+        onClose={closePlans}
+        checking={checking} busy={busy} requiresSignIn={!accountEmail || requiresSignIn} canRestore={iap.connected && Boolean(accountEmail)} error={error}
+        productTitle={product?.title} price={regularPrice} freePeriod={freePeriod}
+        onSubscribe={() => { if (!accountEmail || requiresSignIn) onSignOut(); else void (status && product && regularPrice ? subscribe() : retry()); }} onRestore={() => void restore()} onSwitchAccounts={onSignOut} />
+    </MobileAppModal>
+  </SubscriptionPlansContext.Provider>;
 }

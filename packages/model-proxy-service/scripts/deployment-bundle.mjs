@@ -16,6 +16,7 @@ function builtFiles(root) {
   };
   collect(join(root, 'packages/model-proxy-service/dist/src'), 'src');
   collect(join(root, 'packages/host-setup-shared/dist/native'), 'shared-native');
+  collect(join(root, 'packages/host-setup-shared/dist/contracts'), 'shared-built-contracts');
   for (const name of sharedContractFiles)
     files['shared-contracts/' + name] = createHash('sha256').update(readFileSync(join(root, 'packages/host-setup-shared/src/contracts', name))).digest('hex');
   return files;
@@ -41,6 +42,7 @@ export function copySharedNativeRuntime(root, bundleRoot) {
   const destination = join(bundleRoot, 'dependencies/host-setup-shared');
   mkdirSync(destination, { recursive: true });
   cpSync(join(root, 'packages/host-setup-shared/dist/native'), join(destination, 'dist/native'), { recursive: true });
+  cpSync(join(root, 'packages/host-setup-shared/dist/contracts'), join(destination, 'dist/contracts'), { recursive: true });
   mkdirSync(join(destination, 'src/contracts'), { recursive: true });
   for (const name of sharedContractFiles)
     cpSync(join(root, 'packages/host-setup-shared/src/contracts', name), join(destination, 'src/contracts', name));

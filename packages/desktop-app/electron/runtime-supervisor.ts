@@ -1,5 +1,5 @@
-import { isProviderMediaFanoutEnabled } from '../shared/remote-media-transport-policy';
-import { protectConsoleOutput } from '../shared/console-output';
+import { isProviderMediaFanoutEnabled } from '../shared/remote-media/remote-media-transport-policy';
+import { protectConsoleOutput } from '../shared/runtime/console-output';
 import 'reflect-metadata';
 import path from 'path';
 import fs from 'fs';
@@ -15,6 +15,9 @@ import type { PersistentDesktopPublisherOrchestration } from './persistent-deskt
 import { createElectronPersistentDesktopPublisherLifecycle } from './persistent-desktop-publisher-process';
 import { startCustomerMacGuestService } from './customer-mac-guest-service.native';
 import { startCustomerWindowsGuestService } from './customer-windows-guest-service.native';
+import { admittedCustomerDevelopmentSource, startCustomerDevelopmentControl } from './customer-development-control';
+import {admittedWindowsDevelopmentSource} from './customer-windows-development-source';
+import {startWindowsCustomerDevelopmentControl} from './customer-windows-development-control';
 import {
   buildDesktopDisplayMediaSelection,
   createDisplayMediaReply,
@@ -23,6 +26,8 @@ import {
 } from './runtime-supervisor-capture-source';
 
 protectConsoleOutput();
+
+let closeFailedDevelopmentStartup:(()=>Promise<void>)|undefined;
 
 type CaptureTarget = PersistentDesktopPublisherOrchestration & { requestedAt: number };
 
@@ -208,8 +213,12 @@ app
         })()
       : undefined;
 
-    const developmentEntryPath =
-      !app.isPackaged && process.env.AGLIT_RUNTIME_MODE === 'development' && process.env.NODE_ENV !== 'production'
+    const windowsSourceAdmission=process.platform==='win32'?admittedWindowsDevelopmentSource():undefined;
+    const sourceAdmission = process.platform==='darwin'?admittedCustomerDevelopmentSource():undefined;
+    const nativeSourceAdmission=windowsSourceAdmission??sourceAdmission;
+    const developmentEntryPath = nativeSourceAdmission
+      ? path.join(path.dirname(nativeSourceAdmission.entryPath), 'main.js')
+      : !app.isPackaged && process.env.AGLIT_RUNTIME_MODE === 'development' && process.env.NODE_ENV !== 'production'
         ? path.join(__dirname, 'main.js')
         : undefined;
     // The flag selects composition, not authority. Both native factories require
@@ -235,25 +244,56 @@ app
         : {}),
       ...(persistentPublisherLifecycle ? { persistentPublisherLifecycle } : {}),
     });
+    let sourceControl: {close():Promise<void>} | undefined;
+    const windowsControllerSource=windowsSourceAdmission?.takeInitialGeneration();
     if (developmentEntryPath) {
-      let shuttingDown = false;
-      const shutdown = async () => {
-        if (shuttingDown) return;
-        shuttingDown = true;
-        try {
-          await supervisor!.close();
-        } finally {
-          app.exit(0);
+      let cleanup:Promise<void>|undefined;
+      closeFailedDevelopmentStartup=()=>{
+        if(cleanup)return cleanup;
+        const attempt=cleanup=(async()=>{
+        const errors: unknown[] = [];
+        for (const close of [
+          () => sourceControl?.close(),
+          () => supervisor!.close(),
+          () => windowsControllerSource?.close(),
+        ]) {
+          try { await close(); } catch (error) { errors.push(error); }
         }
+        if(errors.length)throw errors[0];
+        })();
+        void attempt.catch(()=>{if(cleanup===attempt)cleanup=undefined});
+        return attempt;
       };
-      process.once('SIGTERM', () => {
+      let shuttingDown:Promise<void>|undefined;
+      const shutdown = () => shuttingDown??=(async () => {
+        try{await closeFailedDevelopmentStartup!();app.exit(0)}
+        catch(error){
+          // Retain the controller until all original children/native workers
+          // have confirmed closure; startup failure follows the same boundary.
+          console.error('[RuntimeSupervisor] Original development shutdown remains unconfirmed:',error);
+        }
+      })().finally(()=>{shuttingDown=undefined});
+      process.on('SIGTERM', () => {
         void shutdown();
       });
-      process.once('SIGINT', () => {
+      process.on('SIGINT', () => {
         void shutdown();
       });
     }
     await supervisor.start();
+    if (sourceAdmission) {
+      sourceControl = await startCustomerDevelopmentControl(sourceAdmission, entry => supervisor!.replaceDevelopmentGeneration(entry));
+    }else if(windowsSourceAdmission){
+      sourceControl=await startWindowsCustomerDevelopmentControl(async candidate=>{
+        try{candidate.assertCurrent();await supervisor!.replaceDevelopmentGeneration(candidate.entryPath);}
+        finally{
+          // Each spawned Windows child owns an additional registry lease until
+          // its real close and scoped helper cleanup join. Releasing this
+          // request lease cannot drop an active or ambiguously failed child.
+          await candidate.close();
+        }
+      });
+    }
     if (developmentEntryPath && process.send) {
       let controllerHandoffInFlight = false;
       process.on('message', async (message: unknown) => {
@@ -341,12 +381,19 @@ app
       void supervisor?.focusActiveGeneration();
     });
   })
-  .catch((error: unknown) => {
+  .catch(async (error: unknown) => {
     if (error instanceof RuntimeSupervisorAlreadyRunningError) {
       console.warn(`[DeploySupervisor] ${error.message}; exiting duplicate startup.`);
       app.exit(0);
       return;
     }
     console.error('[DeploySupervisor] Failed to start runtime supervisor:', error);
+    if(closeFailedDevelopmentStartup){
+      try{await closeFailedDevelopmentStartup()}
+      catch(cleanupError){
+        console.error('[RuntimeSupervisor] Failed startup cleanup remains unconfirmed; retaining original owner:',cleanupError);
+        return;
+      }
+    }
     app.exit(1);
   });

@@ -33,6 +33,12 @@ try{
  fs.writeFileSync(path.join(directory,'started.json'),JSON.stringify({pid:process.pid}),{flag:'wx'});
  process.env.NODE_ENV='development';delete process.env.ELECTRON_RUN_AS_NODE;
  process.argv=[process.execPath,...request.args];
+ if(request.args.includes('--shared-desktop-development')){
+  if(request.args.filter(value=>value==='--shared-desktop-development').length!==1)throw Error('One native shared development session required');
+  const source=request.args.filter(value=>value.startsWith('--aglit-host-source=')),transport=request.args.filter(value=>value.startsWith('--aglit-host-source-transport='));let capability;
+  if(source.length||transport.length){if(source.length!==1||transport.length!==1||!/^--aglit-host-source=[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(source[0]))throw Error('Native source session required');const match=/^--aglit-host-source-transport=([1-9][0-9]{0,4}):([A-Za-z0-9+/=]+)$/.exec(transport[0]);if(!match||Number(match[1])>65535)throw Error('Native source transport required');const der=Buffer.from(match[2],'base64');if(der.length!==44||der.toString('base64')!==match[2]||crypto.createPublicKey({key:der,format:'der',type:'spki'}).asymmetricKeyType!=='ed25519')throw Error('Desktop source key required');capability=Object.freeze({sessionId:source[0].slice('--aglit-host-source='.length),port:Number(match[1]),publicKey:match[2]});}
+  Object.defineProperty(process,Symbol.for('aglit.native-windows-shared-development-v1'),{value:Object.freeze({kind:'aglit-native-windows-shared-development-v1',source:capability,reportReady:()=>{const ready=path.join(directory,'controller-ready.json');if(!fs.existsSync(ready))fs.writeFileSync(ready,JSON.stringify({kind:'aglit-native-development-host-ready-v1',pid:process.pid,electronVersion:process.versions.electron,nodeModuleVersion:process.versions.modules}),{flag:'wx'});}}),writable:false,configurable:false});
+ }
  const stopFile=path.join(directory,'stop.json');
  const stop=setInterval(()=>{if(!fs.existsSync(stopFile))return;try{const stat=fs.lstatSync(stopFile);if(!stat.isFile()||stat.isSymbolicLink()||stat.nlink!==1||stat.size>256||fs.realpathSync.native(stopFile)!==stopFile)return;const value=JSON.parse(fs.readFileSync(stopFile,'utf8'));if(Object.keys(value).join(',')==='kind'&&value.kind==='aglit-source-development-quit-v1')app.quit();}catch{}},500);stop.unref();
  app.once('will-quit',()=>clearInterval(stop));

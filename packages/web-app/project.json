@@ -21,9 +21,7 @@
           "runtime": "node scripts/build/pipeline-environment-fingerprint.cjs web-app"
         }
       ],
-      "outputs": [
-        "{projectRoot}/dist"
-      ],
+      "outputs": [],
       "options": {
         "cwd": "packages/web-app",
         "command": "pnpm run build:raw",
@@ -42,9 +40,7 @@
           "runtime": "node scripts/build/pipeline-environment-fingerprint.cjs web-app"
         }
       ],
-      "outputs": [
-        "{projectRoot}/dist-app"
-      ],
+      "outputs": [],
       "options": {
         "cwd": "packages/web-app",
         "command": "pnpm run build:app:raw",

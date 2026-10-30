@@ -6,8 +6,10 @@ import path from 'node:path';
 import net from 'node:net';
 import { openManagedViewerAuthorization, closeManagedViewerAuthorization, assertManagedViewerAuthorizationLive } from './customer-managed-viewer-authorization';
 import type { CustomerGuestActivation, CustomerGuestAuthority } from './customer-mac-guest-provisioning';
-import { customerGuestSshOptions } from './customer-mac-guest-provisioning';
+import { customerGuestSshOptions, shellQuote } from './customer-mac-guest-provisioning';
 import { validateLocalMacGuestOptions, type LocalMacGuestOptions } from './local-mac-guest';
+import {managedMacPipelineCustodyReceiver, observeOriginalMacHostInventory, type ManagedMacPipelineCustodySource} from './customer-managed-mac-pipeline-custody';
+const pipelineCustody = require('../../host-setup-shared/src/contracts/original-mac-host-custody.cjs');
 
 // Administrative enrollment is deliberately outside the customer profile and
 // renderer contract. A claimed managed ID or an ambient environment flag cannot
@@ -154,6 +156,64 @@ export class ManagedMacGuestAuthority implements CustomerGuestAuthority {
   }
 
   get options(): Readonly<LocalMacGuestOptions> { return this.enrollment.options; }
+
+  /** Existing root-owned enrollment and SSH key authorize only an original
+   * host census. Neither the guest nor the renderer can supply a command. */
+  pipelineCustodySource(): ManagedMacPipelineCustodySource | undefined {
+    this.assertBinding();
+    const enrolledSigner=native('/usr/bin/ssh-keygen',['-y','-f',this.options.sshIdentityFile]).split(/\s+/).slice(0,2).join(' ');
+    const original = () => {
+      this.assertBinding();
+      const publicKey = native('/usr/bin/ssh-keygen',['-y','-f',this.options.sshIdentityFile]).split(/\s+/).slice(0,2).join(' ');
+      if (publicKey !== enrolledSigner) throw Error('Original host custody signer differs from enrollment');
+    };
+    original();
+    return Object.freeze({
+      assertOriginal: original,
+      devicePublicKey: this.enrollment.devicePublicKey,
+      exchange: async (input: unknown, signal: AbortSignal): Promise<unknown> => {
+        original();
+        if (!input || typeof input !== 'object' || Array.isArray(input)) throw Error('Closed host custody exchange required');
+        const value=input as Record<string,unknown>;
+        if (value.action === 'read') {
+          if (Object.keys(value).join(',') !== 'action') throw Error('Closed host custody read required');
+        } else if (value.action === 'deliver') {
+          if (Object.keys(value).sort().join(',') !== 'action,envelope') throw Error('Closed host custody delivery required');
+          pipelineCustody.parse('envelope',value.envelope);
+        } else throw Error('Unknown host custody exchange');
+        const bytes=Buffer.from(JSON.stringify(value));if(bytes.length>16384)throw Error('Bounded host custody exchange required');
+        const address=native(this.tartExecutable,['ip',this.options.vmId]);
+        if(net.isIP(address)!==4||!(address.startsWith('192.168.')||address.startsWith('10.')))throw Error('Original guest address unavailable');
+        await connectOriginalGuestNetwork(address,signal);original();
+        const output=await new Promise<Buffer>((resolve,reject)=>{
+          const child=spawn('/usr/bin/ssh',[...customerGuestSshOptions(this.options,'bootstrap'),this.options.sshUser+'@'+address,
+            '/usr/bin/python3 -I -B -c '+shellQuote(managedMacPipelineCustodyReceiver)+' '+shellQuote(JSON.stringify({deviceId:this.enrollment.deviceId,
+              deviceFingerprint:digest(createPublicKey(this.enrollment.devicePublicKey).export({type:'spki',format:'der'}))}))],{stdio:['pipe','pipe','pipe'],signal});
+          const chunks:Buffer[]=[];let size=0,failed=false;
+          const timer=setTimeout(()=>child.kill(),15000);
+          child.stdout.on('data',(chunk:Buffer)=>{size+=chunk.length;if(size>24576)child.kill();else chunks.push(Buffer.from(chunk));chunk.fill(0);});
+          child.stderr.on('data',(chunk:Buffer)=>chunk.fill(0));child.stdin.on('error',()=>{});
+          child.once('error',()=>{failed=true;});
+          child.once('close',code=>{clearTimeout(timer);if(failed||code!==0||signal.aborted||size>24576){for(const chunk of chunks)chunk.fill(0);reject(Error('Original guest custody transport unavailable'));return;}resolve(Buffer.concat(chunks));});
+          child.stdin.end(bytes);
+        });
+        try { original();return JSON.parse(output.toString('utf8')); } finally { output.fill(0); }
+      },
+      observe: (input: unknown): unknown => {
+        original();const request=pipelineCustody.parse('request',input);
+        if(request.expiresAt<Date.now()||request.createdAt-Date.now()>2000)throw Error('Fresh original guest challenge required');
+        const inventory=observeOriginalMacHostInventory();original();
+        const proof=pipelineCustody.parse('proof',{kind:'aglit-original-host-custody-proof-v1',deviceId:this.enrollment.deviceId,
+          nonce:request.nonce,bootSession:request.bootSession,physicalHost:'original-enrolled-host',
+          physicalHostUuid:this.enrollment.physicalHostUuid,enrollmentSha256:this.enrollmentSha256,
+          observedAt:Date.now(),...inventory});
+        const signed=spawnSync('/usr/bin/ssh-keygen',['-Y','sign','-f',this.options.sshIdentityFile,'-n',pipelineCustody.namespace],
+          {input:pipelineCustody.canonical('proof',proof),timeout:5000,maxBuffer:16384,stdio:['pipe','pipe','pipe'],env:{PATH:'/usr/bin:/bin'}});
+        if(signed.error||signed.status!==0)throw Error('Original native host custody signature unavailable');
+        original();return pipelineCustody.parse('envelope',{proof,signature:signed.stdout.toString('utf8')});
+      },
+    });
+  }
 
   /** Main-only observation after the signed device challenge; never renderer authority. */
   auditBinding() {

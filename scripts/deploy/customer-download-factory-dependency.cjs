@@ -7,7 +7,7 @@ const inputSchema=require('./customer-mac-factory-publication-input.schema.json'
 const {bindCheckpoint}=require('./customer-mac-factory-checkpoint.cjs');
 const canonical=require('../../packages/host-setup-shared/src/contracts/customer-download-native-acceptance.cjs').canonical;
 function admit(directory,expected){
- c.need(process.platform==='darwin'&&process.arch==='arm64'&&path.dirname(directory)===path.join(os.homedir(),'.aglit-ai/purgeable-artifacts')&&/^customer-factory-qualification-[a-f0-9-]{36}$/.test(path.basename(directory)));
+ c.need(process.platform==='darwin'&&process.arch==='arm64'&&path.dirname(directory)===path.join(os.homedir(),'.aglit-ai/pipelines/artifacts')&&/^customer-factory-qualification-[a-f0-9-]{36}$/.test(path.basename(directory)));
  const custody=new c.Custody();try{
   custody.directory(directory,true);
   const raw=name=>custody.small(custody.file(path.join(directory,name),65536,true));

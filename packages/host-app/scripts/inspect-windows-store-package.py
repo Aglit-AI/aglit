@@ -49,7 +49,10 @@ def main():
                     payload[name[4:]] = (item.file_size, digest(stream))
         need(payload == original, "Store payload differs from the admitted native Host")
         extras = {item.filename for item in entries if not item.filename.startswith("app/")}
-        need(extras == {"AppxManifest.xml", "AppxBlockMap.xml", "[Content_Types].xml", "assets/StoreLogo.png", "assets/Square150x150Logo.png", "assets/Square44x44Logo.png", "assets/Wide310x150Logo.png"}, "Exact unsigned Store package resources required")
+        icon_variants = {f"assets/Square44x44Logo.targetsize-{size}{form}.png"
+                         for size in (16, 20, 24, 30, 32, 36, 40, 48, 60, 64, 72, 80, 96, 256)
+                         for form in ("", "_altform-unplated", "_altform-lightunplated")}
+        need(extras == {"AppxManifest.xml", "AppxBlockMap.xml", "[Content_Types].xml", "resources.pri", "assets/StoreLogo.png", "assets/Square150x150Logo.png", "assets/Square44x44Logo.png", "assets/Wide310x150Logo.png"} | icon_variants, "Exact unsigned Store package resources required")
         raw = package.read("AppxManifest.xml")
         need(len(raw) < 65536 and b"<!DOCTYPE" not in raw and b"<!ENTITY" not in raw, "Plain Store manifest required")
         document = ET.fromstring(raw)
@@ -60,6 +63,8 @@ def main():
         need(properties.find("p:DisplayName", ns).text == expected["displayName"] and properties.find("p:PublisherDisplayName", ns).text == expected["publisherDisplayName"], "Aglit Store branding required")
         applications = document.findall("p:Applications/p:Application", ns)
         need(len(applications) == 2 and applications[0].attrib == {"Id": expected["applicationId"], "Executable": r"app\Aglit AI.exe", "EntryPoint": "Windows.FullTrustApplication"}, "Exact full-trust Host entry required")
+        host_visual = applications[0].find("uap:VisualElements", ns)
+        need(host_visual is not None and host_visual.get("BackgroundColor") == "transparent", "Transparent Host icon background required")
         billing = applications[1]
         need(billing.attrib == {"Id": "StoreBilling", "Executable": r"app\resources\store-billing\AglitStoreBilling.exe", "EntryPoint": "Windows.FullTrustApplication"}, "Exact normal-user Store billing application required")
         visual = billing.find("uap:VisualElements", ns)

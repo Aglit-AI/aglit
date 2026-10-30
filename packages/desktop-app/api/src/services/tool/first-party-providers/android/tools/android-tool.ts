@@ -93,6 +93,13 @@ export class AndroidTool extends BaseTool {
     return ['Device', 'Mobile', 'Android'];
   }
 
+  /** Private discovery on the provisioned original host; never use the default ADB server. */
+  async listRegisteredDevices(connection: { host: string; port: number }): Promise<AdbDevice[]> {
+    const result = await this.runAdb(['-H', connection.host, '-P', String(connection.port), 'devices', '-l'],
+      { timeoutMs: 15000, maxBuffer: 65536 });
+    return parseAdbDevices(result.stdout.toString('utf8'));
+  }
+
   async executeRegisteredAction(
     action: string,
     args: Record<string, unknown>,

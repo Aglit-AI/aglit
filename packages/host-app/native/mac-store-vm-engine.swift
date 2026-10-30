@@ -105,6 +105,20 @@ func parentContext() throws {
           signedBoolean(entitlements["com.apple.security.app-sandbox"]) else { throw EngineFailure.context }
     try require(getppid() == pid,.context)
 }
+// Only the genuine Apple Development parent may publish JS generations in the
+// already configured read-only bootstrap share. Distribution custody is unchanged.
+func developmentParentContext() throws -> Bool {
+    try parentContext()
+    let pid = getppid(); var code: SecCode?, rule: SecRequirement?
+    try require(SecCodeCopyGuestWithAttributes(nil,[kSecGuestAttributePid:pid] as CFDictionary,[],&code) == errSecSuccess,.context)
+    guard let code else { throw EngineFailure.context }
+    let text = "anchor apple generic and identifier \"ai.aglit.desktop.store\" and certificate leaf[field.1.2.840.113635.100.6.1.2] exists and certificate leaf[subject.OU] = \"JXF6MR68Q8\""
+    try require(SecRequirementCreateWithString(text as CFString,[],&rule) == errSecSuccess,.context)
+    guard let rule else { throw EngineFailure.context }
+    let allowed = SecCodeCheckValidity(code,[],rule) == errSecSuccess
+    try require(getppid() == pid,.context)
+    return allowed
+}
 // An inherited sandbox does not redirect Foundation's home directory: it can
 // still return the physical account home. Derive the already-authorized parent
 // app's fixed container from the OS account, never HOME or a request path.
@@ -296,7 +310,9 @@ func imageCapacity(_ request:[String:String]) throws {
     try require(matches(vmId,"^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$") && directory == root + "/" + vmId,.custody)
     var info = stat(); try require(lstat(directory,&info) == 0 && info.st_mode & S_IFMT == S_IFDIR && info.st_uid == getuid() && info.st_mode & 0o077 == 0 && URL(fileURLWithPath:directory).resolvingSymlinksInPath().path == directory,.custody)
     guard let capacity = try URL(fileURLWithPath:directory).resourceValues(forKeys:[.volumeAvailableCapacityForImportantUsageKey]).volumeAvailableCapacityForImportantUsage, capacity >= 0, capacity <= 9_007_199_254_740_991 else { throw EngineFailure.configuration }
-    let value:[String:Any] = ["kind":"aglit-mac-store-image-capacity-v1","pid":getpid(),"importantUsageBytes":capacity,"requiredBytes":image.diskBytes + image.compressedBytes + 10_000_000_000,"imageDigest":image.digest]
+    // ASIF virtual capacity is not its imported physical payload. Raw images
+    // already have diskFileBytes == diskBytes; both retain the same reserve.
+    let value:[String:Any] = ["kind":"aglit-mac-store-image-capacity-v1","pid":getpid(),"importantUsageBytes":capacity,"requiredBytes":image.diskFileBytes + image.compressedBytes + 10_000_000_000,"imageDigest":image.digest]
     FileHandle.standardOutput.write(try JSONSerialization.data(withJSONObject:value,options:[.sortedKeys]) + Data([10]))
 }
 
@@ -380,7 +396,7 @@ func importVendorImage(_ request: [String:String]) throws {
     try require(bytes.count == image.manifestBytes && digest(bytes) == image.digest,.configuration)
     guard let value = try JSONSerialization.jsonObject(with:bytes) as? [String:Any], let layers = value["layers"] as? [[String:Any]], layers.count == image.layerCount else { throw EngineFailure.configuration }
     let capacity = try URL(fileURLWithPath:directory).resourceValues(forKeys:[.volumeAvailableCapacityForImportantUsageKey]).volumeAvailableCapacityForImportantUsage
-    try require((capacity ?? 0) >= image.diskBytes + 10_000_000_000,.storage)
+    try require((capacity ?? 0) >= image.diskFileBytes + 10_000_000_000,.storage)
     for leaf in ["configuration.json","state.json","state.vzvmsave"] {
         var missing = stat(); try require(lstat(directory + "/" + leaf,&missing) != 0 && errno == ENOENT,.custody)
     }
@@ -436,6 +452,7 @@ func importVendorImage(_ request: [String:String]) throws {
 
 final class Engine: NSObject, NSApplicationDelegate, VZVirtualMachineDelegate {
     var vm: VZVirtualMachine?; var held: [Held] = []; var directory = ""; var nonce = ""; var suspending = false
+    var displayWindow: NSWindow?
     var listener: Int32 = -1; var listenerStamp: stat?; var listenerSource: DispatchSourceRead?; var signals: [DispatchSourceSignal] = []
     var configurationDigest = ""; var vmId = ""; var control = Data(); var parent: pid_t = 0; var parentTimer: Timer?
     func launch(_ request: [String:String]) throws {
@@ -469,6 +486,12 @@ final class Engine: NSObject, NSApplicationDelegate, VZVirtualMachineDelegate {
         configValue.cpuCount = Int(try number("cpuCount",2,64)); configValue.memorySize = try number("memoryBytes",4_294_967_296,274_877_906_944)
         let graphics = VZMacGraphicsDeviceConfiguration(); graphics.displays = [VZMacGraphicsDisplayConfiguration(widthInPixels:Int(try number("displayWidth",640,4096)),heightInPixels:Int(try number("displayHeight",480,4096)),pixelsPerInch:80)]
         configValue.graphicsDevices = [graphics]; configValue.keyboards = [VZMacKeyboardConfiguration()]; configValue.pointingDevices = [VZMacTrackpadConfiguration()]
+        // Expose a guest speaker for playback and guest-side loopback capture.
+        // A nil sink keeps playback off the physical host. Viewer microphone
+        // audio is delivered through the guest virtual cable, not the host mic.
+        let sound = VZVirtioSoundDeviceConfiguration()
+        sound.streams = [VZVirtioSoundDeviceOutputStreamConfiguration()]
+        configValue.audioDevices = [sound]
         let storage = VZVirtioBlockDeviceConfiguration(attachment:try VZDiskImageStorageDeviceAttachment(url:URL(fileURLWithPath:disk.path),readOnly:false)); configValue.storageDevices = [storage]
         let network = VZVirtioNetworkDeviceConfiguration(); network.macAddress = address; network.attachment = VZNATNetworkDeviceAttachment(); configValue.networkDevices = [network]
         // The pinned public Tart-layout image's guest agent checks this public
@@ -480,7 +503,13 @@ final class Engine: NSObject, NSApplicationDelegate, VZVirtualMachineDelegate {
         configValue.socketDevices = [VZVirtioSocketDeviceConfiguration()]
         let bootstrapDirectory = directory + "/bootstrap"
         var bootstrapInfo = stat(); try require(URL(fileURLWithPath:bootstrapDirectory).resolvingSymlinksInPath().path == bootstrapDirectory && lstat(bootstrapDirectory,&bootstrapInfo) == 0 && bootstrapInfo.st_mode & S_IFMT == S_IFDIR && bootstrapInfo.st_uid == getuid() && bootstrapInfo.st_mode & 0o077 == 0,.custody)
-        try require(try Set(FileManager.default.contentsOfDirectory(atPath:bootstrapDirectory)) == ["customer-vendor-bootstrap.zip"],.custody)
+        let bootstrapChildren = try Set(FileManager.default.contentsOfDirectory(atPath:bootstrapDirectory))
+        if bootstrapChildren == ["customer-vendor-bootstrap.zip","desktop-development"] {
+            try require(try developmentParentContext(),.context)
+            let developmentDirectory = bootstrapDirectory + "/desktop-development"
+            var developmentInfo = stat()
+            try require(URL(fileURLWithPath:developmentDirectory).resolvingSymlinksInPath().path == developmentDirectory && lstat(developmentDirectory,&developmentInfo) == 0 && developmentInfo.st_mode & S_IFMT == S_IFDIR && developmentInfo.st_uid == getuid() && developmentInfo.st_mode & 0o077 == 0,.custody)
+        } else { try require(bootstrapChildren == ["customer-vendor-bootstrap.zip"],.custody) }
         let bootstrap = try Held(bootstrapDirectory + "/customer-vendor-bootstrap.zip",maximum:1_048_832); held.append(bootstrap)
         guard let expectedBootstrap = value["bootstrapArchiveSha256"] as? String else { throw EngineFailure.configuration }
         try require(matches(expectedBootstrap,"^[a-f0-9]{64}$") && digest(bootstrap.bytes(maximum:1_048_832)) == expectedBootstrap,.custody)
@@ -489,6 +518,14 @@ final class Engine: NSObject, NSApplicationDelegate, VZVirtualMachineDelegate {
         configValue.directorySharingDevices = [share]
         try configValue.validate(); for file in held { try file.stable() }
         let machineValue = VZVirtualMachine(configuration:configValue); machineValue.delegate = self; vm = machineValue
+        // Retain the guest display consumer while the customer app owns its UI.
+        let displayValue = VZVirtualMachineView(frame:NSRect(x:0,y:0,width:CGFloat(try number("displayWidth",640,4096)),height:CGFloat(try number("displayHeight",480,4096))))
+        displayValue.automaticallyReconfiguresDisplay = false
+        displayValue.virtualMachine = machineValue
+        let displayHost = NSWindow(contentRect:displayValue.frame,styleMask:.borderless,backing:.buffered,defer:false)
+        displayHost.isReleasedWhenClosed = false; displayHost.contentView = displayValue
+        // Attach the view to a retained window without presenting a host console.
+        displayWindow = displayHost
         let running = {
             // The customer app owns presentation. This helper runs the VM headlessly.
             emit("running")

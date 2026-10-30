@@ -8,7 +8,7 @@ async function brandUnsignedWindowsApp(context, packageRequire) {
   if (context.electronPlatformName !== 'win32' ||
       context.packager.platformSpecificBuildOptions.signAndEditExecutable !== false) return;
   const { appInfo } = context.packager;
-  if (appInfo.productName !== 'Aglit Mini Computer' || appInfo.productFilename !== 'Aglit AI') {
+  if (!['Aglit Mini Computer', 'Aglit Computer Use'].includes(appInfo.productName) || appInfo.productFilename !== 'Aglit AI') {
     throw new Error('Expected Aglit product and executable required');
   }
   const builderRequire = createRequire(packageRequire.resolve('app-builder-lib'));
@@ -18,8 +18,8 @@ async function brandUnsignedWindowsApp(context, packageRequire) {
   await editWindowsResources({
     file: path.join(context.appOutDir, 'Aglit AI.exe'),
     versionStrings: {
-      ProductName: 'Aglit Mini Computer',
-      FileDescription: 'Aglit Mini Computer',
+      ProductName: appInfo.productName,
+      FileDescription: appInfo.productName,
     },
     fileVersion: appInfo.buildVersion,
     productVersion: appInfo.version,
