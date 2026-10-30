@@ -49,7 +49,10 @@ public static class AglitControllerBuildCustody {
  [StructLayout(LayoutKind.Sequential)] struct Info {public uint Attributes;public System.Runtime.InteropServices.ComTypes.FILETIME Created,Accessed,Written;public uint Volume,HighSize,LowSize,Links,HighIndex,LowIndex;}
  [StructLayout(LayoutKind.Sequential)] struct AttributeTag {public uint Attributes,Tag;}
  [StructLayout(LayoutKind.Sequential)] struct SecurityAttributes {public uint Length;public IntPtr Descriptor;[MarshalAs(UnmanagedType.Bool)]public bool Inherit;}
- [DefaultDllImportSearchPaths(DllImportSearchPath.System32)] [DllImport("kernel32.dll",CharSet=CharSet.Unicode,SetLastError=true)] static extern SafeFileHandle CreateFile(string file,uint access,uint share,IntPtr security,uint create,uint flags,IntPtr template);
+ [DefaultDllImportSearchPaths(DllImportSearchPath.System32)] [DllImport("kernel32.dll",EntryPoint="CreateFileW",CharSet=CharSet.Unicode,SetLastError=true)] static extern SafeFileHandle CreateFileNative(string file,uint access,uint share,IntPtr security,uint create,uint flags,IntPtr template);
+ // PowerShell's process is not long-path aware. The request still carries its
+ // validated canonical DOS path; compare the opened handle against that path.
+ static SafeFileHandle CreateFile(string file,uint access,uint share,IntPtr security,uint create,uint flags,IntPtr template){if(file==null||file.Length<3||file[1]!=':'||file[2]!='\\')throw new InvalidOperationException();return CreateFileNative(@"\\?\"+file,access,share,security,create,flags,template);}
  [DefaultDllImportSearchPaths(DllImportSearchPath.System32)] [DllImport("kernel32.dll",EntryPoint="CreateFileW",CharSet=CharSet.Unicode,SetLastError=true)] static extern SafeFileHandle CreatePrivateFile(string file,uint access,uint share,ref SecurityAttributes security,uint create,uint flags,IntPtr template);
  [DefaultDllImportSearchPaths(DllImportSearchPath.System32)] [DllImport("kernel32.dll",SetLastError=true)] static extern bool GetFileInformationByHandle(SafeFileHandle handle,out Info info);
  [DefaultDllImportSearchPaths(DllImportSearchPath.System32)] [DllImport("kernel32.dll",SetLastError=true)] static extern bool GetFileInformationByHandleEx(SafeFileHandle handle,int kind,out AttributeTag info,uint size);
@@ -279,12 +282,15 @@ if(-not ('AglitControllerBuildCustody' -as [type])){\n`+originalParent+"}\n");
  const program=path.win32.join('C:\\Windows','System32/WindowsPowerShell/v1.0/powershell.exe');
  need(process.env.SystemRoot===undefined||process.env.SystemRoot.toLowerCase()==='c:\\windows');
  const child=require('node:child_process').spawn(program,['-NoLogo','-NoProfile','-NonInteractive','-WindowStyle','Hidden','-Command',"$code=[Console]::In.ReadLine();&([ScriptBlock]::Create([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($code))))"],{env:nativeEnvironment(),windowsHide:true,stdio:['pipe','pipe','pipe']});
- let failure=null,pending=null,buffer='',stderrBytes=0,sequence=0,closing=false,exit=null,chain=Promise.resolve();
- const unavailable=()=>Error('Native Windows compiler custody session unavailable');
+ let failure=null,pending=null,buffer='',stderrBytes=0,diagnostic='',sequence=0,closing=false,exit=null,chain=Promise.resolve();
+ const unavailable=()=>{
+  const stage=/^Windows build custody denied: (request|parent-identity|native-compiler|native-file)$/.exec(diagnostic.trim())?.[1];
+  return Object.assign(Error('Native Windows compiler custody session unavailable'+(stage?' ('+stage+')':'')),{code:'AGLIT_WINDOWS_COMPILER_CUSTODY_UNAVAILABLE',...(stage?{nativeStage:stage}:{})});
+ };
  const fail=()=>{failure??=unavailable();if(pending){clearTimeout(pending.timer);pending.reject(failure);pending=null;}if(!child.stdin.destroyed)child.stdin.end();};
  const childClosed=new Promise(resolve=>child.once('close',(code,signal)=>{exit={code,signal};if(!closing||pending||code!==0||signal)fail();resolve();}));
  child.once('error',fail);child.stdin.on('error',fail);child.stdout.on('error',fail);child.stderr.on('error',fail);
- child.stderr.on('data',chunk=>{stderrBytes+=chunk.length;if(stderrBytes>4096)fail();});
+ child.stderr.on('data',chunk=>{stderrBytes+=chunk.length;if(stderrBytes>4096)fail();else diagnostic+=chunk.toString('utf8');});
  child.stdout.on('data',chunk=>{
   buffer+=chunk.toString('utf8');if(buffer.length>65536){fail();return;}
   let newline;while((newline=buffer.indexOf('\n'))>=0){const line=buffer.slice(0,newline).trim();buffer=buffer.slice(newline+1);if(!line)continue;
