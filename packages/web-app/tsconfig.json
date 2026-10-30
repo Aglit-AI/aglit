@@ -23,6 +23,7 @@
     "noFallthroughCasesInSwitch": true,
     "baseUrl": ".",
     "paths": {
+      "@aglit-ai/host-setup-shared/customer-host-store": ["../host-setup-shared/src/contracts/customer-host-store.d.cts"],
       "@aglit-ai/types": [
         "../types/src/index.ts"
       ],
