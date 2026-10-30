@@ -17,6 +17,7 @@ import type { CustomerGuestConsolePrincipal } from '../../../sdk/customer-guest-
 import {focusWindowsCodexChromeTab} from '../../../provider/adapters/windows-codex-chrome-focus';
 import {resolveNativeWindowsApp} from '../../../core/window/windows-native-app';
 import {ensureCustomerWindowsNativePublicAssets} from '../../../core/browser/customer-windows-native-public-assets';
+import { SystemPromptService } from './system-prompt-service';
 
 const activeProviders = new Set<CodexComputerProvider>();
 export async function disposeAllCodexComputerProviders(): Promise<void> {
@@ -29,6 +30,7 @@ export class CodexComputerProvider implements FirstPartyToolProvider {
   private service = new CodexComputerService();
   private mobileService = new MobileComputerService(context => this.authorize('p1_codex_computer', context));
   private browserService = new CodexBrowserService();
+  private systemPromptService = new SystemPromptService();
   private knownStreams = new Map<string, Set<string>>();
   private scopes = new Set<string>();
   private streams = new Map<string, { abort: AbortController; timer?: NodeJS.Timeout; streamId?: string;
@@ -88,10 +90,13 @@ export class CodexComputerProvider implements FirstPartyToolProvider {
         : args.action === 'start_stream' ? ['action', 'target_variable', 'duration_seconds', 'x_aglit_ai_tool_reason']
         : args.action === 'capture' ? ['action', 'target_variable', 'x_aglit_ai_tool_reason']
         : args.action === 'focus' ? ['action', 'stream_id', 'x_aglit_ai_tool_reason']
+        : args.action === 'respond_system_prompt' ? ['action', 'challenge_id', 'response', 'x_aglit_ai_tool_reason']
         : ['action', 'x_aglit_ai_tool_reason'];
       const approvalMetadata = ['x_aglit_ai_risk_score', 'x_aglit_ai_approval_request', 'x_aglit_ai_tool_approval_image'];
       if (name === 'p1_codex_computer' && ['execute', 'capture', 'close', 'stop_stream'].includes(args.action)) allowed.push('device_id');
-      if (!['execute', 'capture', 'focus', 'start_stream', 'stop_stream', 'close'].includes(args.action) || Object.keys(args).some(key => !allowed.includes(key) && !approvalMetadata.includes(key)) ||
+      if (!['execute', 'capture', 'focus', 'start_stream', 'stop_stream', 'close', 'inspect_system_prompt', 'respond_system_prompt'].includes(args.action) ||
+        (name !== 'p1_codex_computer' && ['inspect_system_prompt', 'respond_system_prompt'].includes(args.action)) ||
+        Object.keys(args).some(key => !allowed.includes(key) && !approvalMetadata.includes(key)) ||
         (args.x_aglit_ai_risk_score !== undefined && (!Number.isInteger(args.x_aglit_ai_risk_score) ||
           args.x_aglit_ai_risk_score < 0 || args.x_aglit_ai_risk_score > 100))) {
         throw new Error('Invalid native computer input.');
@@ -129,6 +134,17 @@ export class CodexComputerProvider implements FirstPartyToolProvider {
         return { content: [{ type: 'text' as const, text: 'Native control stopped.' }], structuredContent: { success: true } };
       }
       await this.authorize(name, context);
+      if (args.action === 'inspect_system_prompt' || args.action === 'respond_system_prompt') {
+        if (args.action === 'respond_system_prompt' &&
+          (typeof args.challenge_id !== 'string' ||
+           !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(args.challenge_id) ||
+           !['allow_once', 'deny'].includes(args.response))) throw Error('Invalid system prompt response.');
+        const result = args.action === 'inspect_system_prompt'
+          ? await this.systemPromptService.inspect(context)
+          : await this.systemPromptService.respond(args.challenge_id, args.response, context,
+            () => this.authorize(name, context));
+        return { content: [{ type: 'text' as const, text: JSON.stringify(result) }], structuredContent: result };
+      }
       if(process.platform==='win32'&&process.env.AGLIT_LOCAL_GUEST==='1'){
         const receipt=await ensureCustomerWindowsNativePublicAssets({agentId:context.agentId,sessionId:context.sessionId,signal:context.abortSignal});
         await service.reconcileCustomerWindowsNativeAssets(context.agentId,context.sessionId,receipt,context.abortSignal);

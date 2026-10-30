@@ -253,7 +253,7 @@ if (
 ) {
   console.error(
     `[mobile-app] Unsupported Node version detected (${NODE_VERSION}). Please run ` +
-      '`nvm use` (the workspace pins Node 20.16.0) before running `pnpm run ios:device`.'
+      '`nvm use` (the workspace pins Node 20.20.2) before running `pnpm run ios:device`.'
   );
   process.exit(1);
 }

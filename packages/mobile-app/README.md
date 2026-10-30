@@ -39,7 +39,17 @@ Use `pnpm --dir packages/mobile-app run ios:device:physical` only when native de
 
 Explicit model turns and standalone terminal commands request a native execution lease while the app is active. Android uses a visible, stoppable data-sync foreground service when notifications are enabled. iOS uses continued processing where admitted, otherwise a finite background task; this is not a 24/7 service. Native expiry interrupts the operation and preserves saved files/messages. If a lease is unavailable, work can continue only while Aglit stays active. Closing the computer, explicit Stop, and account revocation still cancel work. Persisted chat turns interrupted by process termination remain interrupted and are never automatically replayed.
 
-The lease protects existing execution; it does not supply the currently absent Android Codex harness. Mobile OS limits still apply to WebView/browser rendering and interaction in the background. Return to the app for browser work that needs a visible page, approval, login, or other user interaction.
+The lease protects existing execution. Android's native Codex bridge uses the same pinned in-process engine as iOS; it is separate from the foreground service. Mobile OS limits still apply to WebView/browser rendering and interaction in the background. Return to the app for browser work that needs a visible page, approval, login, or other user interaction.
+
+### Android native provider build
+
+Gradle's `prepareMobileCodex` builds the embedded engine for `reactNativeArchitectures` through `scripts/mobile/android-native-inputs.py`. Provision Rust1.95.0, the Android NDK selected by the project, and the matching Rust targets before building (`aarch64-linux-android`, `armv7-linux-androideabi`, `x86_64-linux-android`, `i686-linux-android`). A focused ARM64 development build can use `-PreactNativeArchitectures=arm64-v8a`. The owned external native cache is reused across source revisions; missing archives fail native linking.
+
+Claude, Grok and Muse use the same pinned native OAuth proxy SDK as iOS. The builder also needs the existing Go1.26.10 toolchain and verified CLIProxyAPI source archive under `~/.aglit-ai/toolchains/`. Android embeds the proxy as a shared library with 16KiB page alignment; its Android network-interface dependency requires the documented Go `-checklinkname=0` linker option. OAuth credentials stay in private, backup-excluded native storage, and the ephemeral loopback bearer never crosses into JavaScript. Available models are the intersection of the connected account, SDK registry and text-model definitions.
+
+The React Native module exposes bounded JSON-RPC and browser controls, without exporting provider credentials. Each native account namespace has a private, backup-excluded Codex directory. ChatGPT OAuth uses the upstream engine's PKCE/state validation and temporary loopback callback. Production cleartext access is restricted to localhost/127.0.0.1 for that callback; remote endpoints still require HTTPS. The native event owner and generation are checked across account changes and bridge teardown. Compilation is not OAuth or inference acceptance; verify the account, model response and setup on the installed app.
+
+Android compatibility adapters preserve upstream file ownership: the pinned Rust standard library's unsupported file-lock operations use bionic `flock`, including shared locks, nonblocking contention and interruption handling. The JNI library supplies `syncfs` through its kernel syscall below API28, preserving the app's API24 minimum. These adapters do not admit shell processes or replace the existing encrypted remote transport.
 
 ### Package releases
 
@@ -62,7 +72,7 @@ Store review and publication still follow the existing Play gates.
 
 Signed-out launches open the device-local mobile computer setup. Its files and
 provider session stay in a separate native namespace from computers attached to
-signed-in accounts. The setup and local chat header offer optional Aglit sign-in;
+signed-in accounts. The local chat header offers optional Aglit sign-in after computer setup;
 closing the local computer also exposes cloud login. Signed-out setup never
 adopts a legacy computer from an earlier account.
 
@@ -220,4 +230,4 @@ configuration, rather than computing checksums with standalone `pod ipc spec`.
 
 First launch shows the versioned Aglit Terms of Service and Privacy Policy before provider setup. The user must check acceptance and choose **Agree and continue**. Native code saves a device-only SecureStore receipt before mounting the computer or provider bridge; the host-opening boundary checks that receipt too. Later launches reuse the current receipt, while a terms-version change asks again. This acceptance grants no cloud or account access.
 
-The setup header keeps the account icon for optional sign-in. It does not offer **Open computer** before setup is complete. Desktop access after setup continues through the existing product controls. Mobile terms are defined in `packages/host-setup-shared/src/contracts/mobile-computer-terms.ts`; macOS and Windows VM license agreements remain specific to those platforms.
+Initial setup shows no Back button or account icon that opens Aglit sign-in. Provider-step Back navigation stays within setup. After the computer is configured, the account icon opens optional sign-in and the login screen's Back button returns to the computer. Setup does not offer **Open computer** before completion. Desktop access after setup continues through the existing product controls. Native safe-area insets keep setup clear of the Android status bar and iPhone cutouts. Mobile terms are defined in `packages/host-setup-shared/src/contracts/mobile-computer-terms.ts`; macOS and Windows VM license agreements remain specific to those platforms.

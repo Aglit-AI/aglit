@@ -27,7 +27,7 @@ export async function resolveCustomerWindowsCodexCommand(options:WindowsCodexLog
  try{
  await packaged?.assertCurrent();
  command=await new Promise<string>((resolve,reject)=>{
-  const child=spawn(customerWindowsPowerShell(),['-NoLogo','-NoProfile','-NonInteractive','-WindowStyle','Hidden','-File',helper],{windowsHide:true,env:customerWindowsPowerShellEnvironment(),stdio:['pipe','pipe','ignore'],signal:options.signal});
+  const child=spawn(customerWindowsPowerShell(),['-NoLogo','-NoProfile','-NonInteractive','-WindowStyle','Hidden','-ExecutionPolicy','Bypass','-File',helper],{windowsHide:true,env:customerWindowsPowerShellEnvironment(),stdio:['pipe','pipe','ignore'],signal:options.signal});
   let result='',failed=false;const timeout=setTimeout(()=>{failed=true;child.kill();},300000);
   child.stdout.on('data',bytes=>{result+=bytes.toString();if(result.length>4096){failed=true;child.kill();}});child.stdin.on('error',()=>{});
   child.on('error',()=>{failed=true;});child.once('close',code=>{clearTimeout(timeout);if(failed||code!==0||options.signal.aborted)reject(Error('Official Codex sign-in dependency unavailable'));else resolve(result.trim());});

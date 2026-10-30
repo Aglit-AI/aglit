@@ -103,7 +103,7 @@ async function build(output){
  const policyInputs=managedViewerPolicyInputs(source);
  compileStage='dependencies';
  const esbuild=own('esbuild');own('yaml');
- const alias={'@aglit-ai/types':path.join(repo,'packages/types/src/provider-types.ts'),bufferutil:path.join(controller,'src/customer-ws-native-disabled.ts'),'utf-8-validate':path.join(controller,'src/customer-ws-native-disabled.ts')};
+ const alias={...Object.fromEntries(['account-model-default','customer-oauth-account','customer-mac-store-engine'].map(name=>['@aglit-ai/host-setup-shared/contracts/'+name,path.join(repo,'packages/host-setup-shared/src/contracts',name+'.ts')])),'@aglit-ai/types':path.join(repo,'packages/types/src/provider-types.ts'),bufferutil:path.join(controller,'src/customer-ws-native-disabled.ts'),'utf-8-validate':path.join(controller,'src/customer-ws-native-disabled.ts')};
  for(const name of ['protobufjs','ws']){own(name);alias[name]=path.dirname(fs.realpathSync(require.resolve(name+'/package.json',{paths:[controller]})));}
  const results=[], snapshots=new Map(), snapshotLoads=new Map();
  const compilerCustody=windows?windows.createWindowsCompilerSnapshotSession():null;let created=false,totalInput=0;

@@ -1,6 +1,6 @@
-# Sparse worktree defaults
+# Optional sparse checkout reference
 
-Create new coding checkouts through the repository helper:
+Reuse the existing checkout for ordinary tasks. This reference applies only when a separate checkout has been explicitly requested or selected for a specific isolation need. It does not require a new checkout or dependency install per task. For that optional operation, the repository helper supports:
 
 ```sh
 python3 scripts/dev/create-task-worktree.py /private/tmp/aglit-my-task \
@@ -26,8 +26,7 @@ same checkout-local settings. Existing checkouts are not rewritten or repaired; 
 preflight guards still reject mismatches for their owner to resolve. It never changes
 another worktree's sparse selection.
 If setup fails after creation it retains that exact new checkout for inspection rather
-than deleting data. Plain Git commands can bypass this helper: the mandatory agent rule
-is the repo convention, not a Git-wide interception hook. Do not rely on
+than deleting data. The helper is optional, not a Git-wide interception hook. Do not rely on
 `core.sparseCheckout=true` alone; shared config can report true without a path file.
 
 Keep the initial checkout dependency-free. Do not copy an existing `node_modules` tree or

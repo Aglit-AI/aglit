@@ -17,6 +17,7 @@ type MacWebRtcInputCommand = {
     | 'scroll'
     | 'gesture'
     | 'type'
+    | 'systemPromptPassword'
     | 'replaceText'
     | 'replaceBrowserAddress'
     | 'key';
@@ -404,6 +405,7 @@ export const getMacWebRtcCursorSnapshot = async (): Promise<MacWebRtcCursorSnaps
 export const dispatchMacWebRtcInput = async (
   command: MacWebRtcInputCommand,
   timeoutMs: number = command.type === 'type' ||
+  command.type === 'systemPromptPassword' ||
   command.type === 'replaceText' ||
   command.type === 'replaceBrowserAddress'
     ? MAC_INPUT_WORKER_TYPE_TIMEOUT_MS
@@ -413,7 +415,7 @@ export const dispatchMacWebRtcInput = async (
   if (process.env.AGLIT_MAC_INPUT_DEBUG === '1') {
     console.log('[macos-webrtc-input-worker] dispatch', {
       pid: process.pid,
-      command,
+      command: command.text === undefined ? command : { ...command, text: '[redacted]' },
       waitForResponse: options.waitForResponse !== false,
     });
   }

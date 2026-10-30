@@ -11,7 +11,7 @@ client. Existing mobile Rust Codex remains independent.
 Use a task-local official Go 1.26.10 darwin-arm64 toolchain and the source archive
 from `https://codeload.github.com/router-for-me/CLIProxyAPI/tar.gz/ceb045a129d43f805e93a5e4aef3a59b108f34f7`.
 `build.py` verifies the source archive hash, applies two scoped native adapter
-hooks, and compiles with the installed Apple SDK. Outputs and caches stay outside
+hooks, and compiles with the installed Apple SDK or Android NDK. Outputs and caches stay outside
 Git. It runs no service, user login, inference, tests or formatting.
 
 ```sh
@@ -23,11 +23,13 @@ python3 scripts/mobile/cli-proxy-embed/build.py \
   --target simulator
 ```
 
-Each invocation requires a fresh output directory. The simulator target uses
+Android reuses an output directory only when it carries this builder's matching source ownership marker. Apple targets require a fresh output directory. The simulator target uses
 `arm64-apple-ios15.1-simulator`; `device` selects the iPhoneOS SDK. Link the archive
 with Foundation, CoreFoundation, Security and libresolv. The generated C header
 defines the ABI. The integrating Swift module may use `AGLIT_PROXY_EMBEDDED` to
 make the dependency explicit; this source does not change app build settings.
+
+For Android, pass `--target android --android-abi arm64-v8a --android-ndk /absolute/ndk` (also supports `armeabi-v7a`, `x86`, `x86_64`). The output is `libaglit_mobile_proxy.so` with a fixed SONAME and 16KiB page alignment. Android uses Go's `c-shared` mode. The pinned `anet` Android dependency requires its documented `-ldflags=-checklinkname=0` option with current Go versions. The app's CMake target imports this library and exposes the same C ABI through its private JNI bridge.
 
 Two upstream adaptations are applied with exact-source checks:
 

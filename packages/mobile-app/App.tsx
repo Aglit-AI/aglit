@@ -160,6 +160,7 @@ import { resolveMobileWebViewReloadTarget } from './utils/mobileWebViewRuntimeRe
 import { createMobileVoiceRuntimeUrl } from './voice/mobileVoiceRuntimeUrl';
 import { NativeComputerHostPage } from './on-device-computer/NativeComputerHostPage';
 import { DEVICE_LOCAL_COMPUTER_SCOPE } from './on-device-computer/computerRegistry';
+import releasePolicy from '../host-setup-shared/src/billing/release-policy.json';
 
 const MOBILE_KEEP_AWAKE_TAG = 'aglit-mobile-app-keep-awake';
 const SHOW_WEBVIEW_DEBUG_OVERLAY = false;
@@ -2907,6 +2908,10 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
   }
 
   if (shouldShowNativeLogin) {
+    if (localComputers.error) return <View style={[styles.safeArea, { justifyContent: 'center', padding: 24, gap: 16 }]}>
+      <Text accessibilityRole="alert">Unable to open your mobile computer. {localComputers.error}</Text>
+      <Pressable accessibilityRole="button" onPress={localComputers.retry}><Text>Retry setup</Text></Pressable>
+    </View>;
     if (localComputers.visible && localComputers.active && localComputers.computers) {
       return <NativeComputerHostPage key={localComputers.active.accountNamespace + ':' + localComputers.active.id}
         computerRef={localComputers.active} computers={localComputers.computers} onNamed={localComputers.renamed}
@@ -2919,7 +2924,7 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
         <Text style={styles.mobileWebShellLoadingText}>Opening your mobile computer…</Text>
       </View>;
     }
-    if (showSignedOutPlans) return <MobileSubscriptionGate client={invitationClient} accountEmail={null} startWithPlans onDismissPlans={() => setShowSignedOutPlans(false)} onSignOut={() => setShowSignedOutPlans(false)}>{null}</MobileSubscriptionGate>;
+    if (releasePolicy.paidAccessEnabled && showSignedOutPlans) return <MobileSubscriptionGate client={invitationClient} accountEmail={null} startWithPlans onDismissPlans={() => setShowSignedOutPlans(false)} onSignOut={() => setShowSignedOutPlans(false)}>{null}</MobileSubscriptionGate>;
     return (
       <View style={styles.safeArea}>
         <StatusBar style="dark" backgroundColor="#ffffff" />

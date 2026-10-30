@@ -352,7 +352,12 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
       const controller=new AbortController();continuation=controller;
       const abort=()=>controller.abort();window.webContents.once('destroyed',abort);
       try{const current=await setup.getState();
-        if(current.vm.state==='enrolled'&&await setup.hasCodexLogin(controller.signal))throw Error('Your mini computer keeps its existing Codex login');
+        if(current.vm.state==='enrolled'){
+          if(!current.providerChoicesEditable)throw Error('Keep your mini computer’s existing AI choices');
+          if(current.vm.guestPower==='running'){
+            if(await setup.hasCodexLogin(controller.signal))throw Error('Your mini computer keeps its existing Codex login');
+          }else if(current.vm.guestPower!=='stopped')throw Error('Original mini computer power state unavailable');
+        }
         await accounts.signIn(controller.signal);assertWindow();detectedAccounts=await setup.detectAccounts();modelAccounts=[await accounts.codexModels(controller.signal)];return{success:true};}
       finally{window.webContents.removeListener('destroyed',abort);if(continuation===controller)continuation=undefined;}
     }

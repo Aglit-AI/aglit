@@ -291,12 +291,18 @@ class AppiumIphoneBackend {
     if (options.reuseRunningWda) {
       await this.waitForWda(port, 1_500);
     } else {
-      bootstrap = await this.bootstrapWda(udid, requestedBundleId);
-      if (!bootstrap?.ok || !bootstrap.sessionId) {
-        throw new Error(bootstrap?.error || 'Unable to bootstrap the installed WebDriverAgent');
+      // A bridge runtime reload does not stop the on-device WDA runner. Attach
+      // to that healthy USB endpoint instead of launching a competing runner.
+      let running = false;
+      try { await this.waitForWda(port, 1_500); running = true; } catch {}
+      if (!running) {
+        bootstrap = await this.bootstrapWda(udid, requestedBundleId);
+        if (!bootstrap?.ok || !bootstrap.sessionId) {
+          throw new Error(bootstrap?.error || 'Unable to bootstrap the installed WebDriverAgent');
+        }
+        await this.waitForWda(port);
+        await this.releaseBootstrapSession(port, bootstrap.sessionId);
       }
-      await this.waitForWda(port);
-      await this.releaseBootstrapSession(port, bootstrap.sessionId);
     }
 
     await this.client.start();

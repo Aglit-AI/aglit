@@ -84,7 +84,6 @@ export function CustomerMobileAgentSetup({ adapter, onComplete, onCancel }: {
               return <CustomerSetupProviderButton key={provider} id={provider} label={customerProviderLabels[provider]} selected={provider === selectedProvider} connected={provider === selectedProvider && Boolean(connected)} unsupported={unavailable} accountSetupRequired={provider === selectedProvider && state?.account.issue === 'provider-setup-required'} disabled={busyNow || unavailable} unavailableLabel={unavailable ? 'Unavailable on mobile' : undefined} onSelect={() => { if (mobileOAuthProviders.some(item => item === provider)) void run('Checking account…', async () => { const value = await adapter.getState({ provider: provider as MobileOAuthProvider }); if (generation.current === currentGeneration) apply(value); }); }} />;
             })}
           </div>
-          <p className="text-xs leading-5 text-neutral-500">Only providers available in this installation can be connected.</p>
           {!connected && <button type="button" className={customerSetupButton} disabled={busyNow || !state || !supportsProvider(selectedProvider) || state.account.status === 'unavailable'} onClick={() => void run(`Connecting ${customerProviderLabels[selectedProvider]}…`, async () => {
             await adapter.connectProvider({ provider: selectedProvider, source: 'new-login' });
             const value = await adapter.getState({ provider: selectedProvider }); if (generation.current === currentGeneration) apply(value);
