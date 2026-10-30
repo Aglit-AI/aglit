@@ -1,14 +1,19 @@
 import { desktopCapturer, shell, systemPreferences } from 'electron';
 import { PermissionManager } from '../api/src/utils/permission-manager';
 
-/** Native setup only: request and observe each grant before opening the next pane. */
-export async function requestComputerUsePermissions() {
+export async function getComputerUsePermissionStatus() {
   const supported = process.platform === 'darwin';
-  const status = async () => ({
+  return {
     supported,
     screenRecording: supported ? PermissionManager.getScreenRecordingStatus(systemPreferences) : 'unknown',
     accessibility: supported ? await PermissionManager.checkAccessibilityStatus() : 'unknown',
-  });
+  };
+}
+
+/** Native setup only: request and observe each grant before opening the next pane. */
+export async function requestComputerUsePermissions() {
+  const supported = process.platform === 'darwin';
+  const status = getComputerUsePermissionStatus;
   const requests: Array<{ permission: string; granted: boolean; openedSettings: boolean; error?: string }> = [];
   if (!supported) return { permissions: await status(), requests };
 

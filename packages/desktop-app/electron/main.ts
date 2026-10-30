@@ -3,7 +3,7 @@ import 'reflect-metadata';
 import { registerNativeChatReads } from './native-chat-read';
 import { initializeComputerUse, isComputerUse, isComputerUseHeaded } from './computer-use';
 import { setComputerUseWindowMode } from './computer-use-window';
-import { requestComputerUsePermissions } from './computer-use-permissions';
+import { getComputerUsePermissionStatus, requestComputerUsePermissions } from './computer-use-permissions';
 import { executeComputerUseControl } from '../api/src/services/sdk/computer-use-control';
 import { configureSourceDevelopmentSdkOperator, isSourceDevelopmentSdkRuntime } from '../api/source-development-sdk-operator';
 import { runtimeApiAuthorization } from '../api/src/middleware/local-sdk-http-authorization';
@@ -8233,7 +8233,8 @@ async function initializeServices() {
           app.isReady() && app.hasSingleInstanceLock());
         pipelineRuntime.configureDevicePipelineInstalledRuntimeUpdater(autoUpdaterService.createPipelineControllerUpdateAdapter());
         autoUpdaterService.setPipelineControllerActivationGuard(() => pipelineRuntime.prepareDevicePipelineInstalledPromotion());
-        autoUpdaterService.enableAutoUpdater();
+        // Computer Use updates are coordinated by the private npm CLI updater.
+        if (!isComputerUse()) autoUpdaterService.enableAutoUpdater();
         console.log('✅ Auto-updater service initialized');
       }
 
@@ -12139,7 +12140,7 @@ if (shouldRunRuntimeSupervisor) {
       }
       servicesInitialized = true;
       initializeComputerUse({
-        permissions: getMacOSSetupPermissionStatus,
+        permissions: getComputerUsePermissionStatus,
         windowVisible: () => Boolean(mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible()),
         setWindowMode: mode => setComputerUseWindowMode(mode, {
           getWindow: () => mainWindow,
