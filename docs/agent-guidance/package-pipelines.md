@@ -366,3 +366,11 @@ Install attempts that closed exactly version/store/config discovery without
 starting installation use the same recovery path for the existing frozen Public,
 Web, Desktop and Model producer grammars. Any additional or incomplete command
 record stays protected unless its separate install recovery is explicitly supported.
+
+### Independent builds during original queue adoption
+
+Original adoption fences queue admission, not all native activity on Agle. The retired launcher, exclusive original dispatch leases, active-owner rows and unresolved snapshot records remain mandatory checks. The process inventory holds on original queue controllers, detached pipeline supervisors and host takeover; unrelated finite builds, development shells and browser helpers do not own the whole repository. Each command still uses its original target/source, native resource admission and publisher guards. Existing jobs are neither stopped nor moved by adoption.
+
+The v1 enrolled Host census is deliberately broader: a fresh verified zero is sufficient, while a fresh verified nonzero uses the existing authenticated SSH inventory to distinguish queue admission from independent work. Invalid or stale signed observations still deny admission without fallback. Never clear original journals, gates or receipts to enable concurrency.
+
+A journal build intent marked `active` can outlive a failed command. Adoption may retain that intent as closed history only when the exact source and state digest bind a terminal blocked run, explicit native-command closure, complete terminal attempt timestamps, and a matching original dispatch worker birth/exit with its `workflow-closed` event. Preparing, live, incomplete or unmatched intents remain held. This classification never rewrites the original intent or invents success.

@@ -91,8 +91,8 @@ function scheduleLegacyHistoryArchive(): void {
 
 /** Registration uses the ordinary owner-authorized repository API. Adoption
  * remains held until the old launcher has been deliberately retired and every
- * original owner is positively idle. Each new API generation restores custody
- * from the committed receipt without replacing newer runs or gates.
+ * original queue-admission owner is positively idle. Each new API generation
+ * restores custody from the committed receipt without replacing newer runs or gates.
  */
 async function reconcileLegacyAdoption(service: Service): Promise<void> {
   if (stopped || adoptionReady || !custody || getLocalSessionDeviceId() !== '6274c588cc041450') return;

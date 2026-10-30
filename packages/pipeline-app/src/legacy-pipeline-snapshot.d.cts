@@ -19,6 +19,7 @@ export interface LegacyPipelineSnapshot {
   readonly files: readonly Readonly<{path: string; sha256: string; bytes: number; provenance: string; value: Readonly<Record<string, unknown>>}>[];
   readonly executions: readonly Readonly<{execution: unknown; provenance: Readonly<RecordedExecutionProvenance>}>[];
   readonly unavailableHistoricalStates?: readonly Readonly<{targetId:string;path:string;provenance:string}>[];
+  readonly closedBuildIntents?: readonly Readonly<{targetId:string;requestId:string;sourceCommit:string;stateSha256:string;dispatchAttemptId:string;workerPid:number;workerBirth:string;finishedAt:string}>[];
   readonly blockers: readonly Readonly<Record<string, unknown>>[];
   readonly totals: Readonly<{bytes: number; rows: number; paths: number}>;
 }
