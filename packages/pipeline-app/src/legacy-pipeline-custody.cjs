@@ -126,23 +126,31 @@ function createLegacyPipelineCustody(identity){
   }catch{return {allowed:false,reason:'Waiting for original native ownership and adoption evidence'};}
  }
  async function nativeEnvironment(input){
-  if(!isOriginalRepository(input.repositoryUrl))return {};
   const decision=await policy(input);if(!decision.allowed)throw Error(decision.reason);
+  return readPipelineNativeEnvironment(input,configPath);
+ }
+
+ return {policy,nativeEnvironment,prepareAdoption,commitAdoption,restoreAdoption,close,inspect:()=>({deviceId,physicalHost,config:configuration(configPath),handoffHeld:leases.length>0,certified:Boolean(certificate)})};
+}
+// Native input descriptors and operator files are configuration, not an old
+// scheduler admission. Current registered jobs retain their exact package pins.
+function readPipelineNativeEnvironment(input,configPath=path.join(os.homedir(),'.aglit-ai/package-cd/config.json')){
+  if(!isOriginalRepository(input.repositoryUrl))return {};
+  require('./original-agle-pipeline-identity.cjs').assertOriginalAglePipelineIdentity();
+  const binding=configuration(configPath);
   const target=binding.targets.find(target=>(input.packagePath!=='packages/host-app'||input.node.branch!=='mac-store'||target.id==='host-mac-store')&&target.package===input.packagePath&&(!target.platform||target.platform===(input.node.platform||process.platform))&&(input.packagePath!=='packages/mobile-app'||!input.node.branch||target.buildScript==='build:'+input.node.branch.split('/')[0]));
-  if(!target){if(!binding.targets.some(value=>value.package===input.packagePath))return {};throw Error('Original package native input binding unavailable');}
+  if(!target&&binding.targets.some(value=>value.package===input.packagePath))throw Error('Original package native input binding unavailable');
   const runnerConfig=path.join(os.homedir(),'.aglit-ai/pipeline/config.json'),files=require('../../../scripts/deploy/package-receipt-files.cjs'),held=files.read(runnerConfig);
   if(!held)throw Error('Original private operator configuration unavailable');
   const configuration=JSON.parse(held.bytes),configured=configuration.operatorConfigRoot??configuration.repo;
   if(typeof configured!=='string'||!path.isAbsolute(configured))throw Error('Original operator root binding unavailable');
   const operatorRoot=fs.realpathSync(configured);files.directory(operatorRoot);files.unchanged(runnerConfig,held);
-  return {AGLIT_DEPLOY_CONFIG_ROOT:operatorRoot,AGLIT_PIPELINE_RUNNER_CONFIG:runnerConfig,AGLIT_PACKAGE_CD_SOURCE_COMMIT:input.sourceCommit,AGLIT_PACKAGE_CD_STATE_DIRECTORY:binding.stateDirectory,...(target.nativeBuildInput?{AGLIT_PACKAGE_CD_NATIVE_BUILD_INPUT:target.nativeBuildInput}:{})};
+  return {AGLIT_DEPLOY_CONFIG_ROOT:operatorRoot,AGLIT_PIPELINE_RUNNER_CONFIG:runnerConfig,AGLIT_PACKAGE_CD_SOURCE_COMMIT:input.sourceCommit,AGLIT_PACKAGE_CD_STATE_DIRECTORY:binding.stateDirectory,...(target?.nativeBuildInput?{AGLIT_PACKAGE_CD_NATIVE_BUILD_INPUT:target.nativeBuildInput}:{})};
  }
- return {policy,nativeEnvironment,prepareAdoption,commitAdoption,restoreAdoption,close,inspect:()=>({deviceId,physicalHost,config:configuration(configPath),handoffHeld:leases.length>0,certified:Boolean(certificate)})};
-}
 function originalControllerSourceDirectory(){
  require('./original-agle-pipeline-identity.cjs').assertOriginalAglePipelineIdentity();
  const directory=path.join(os.homedir(),'Projects','aglit-ai');
  if(fs.realpathSync(directory)!==directory)throw Error('Canonical original controller repository required');
  return directory;
 }
-module.exports={originalTargetBindings,createLegacyPipelineCustody,isOriginalRepository,originalControllerSourceDirectory,requiresPrivateSourceParent:false};
+module.exports={readPipelineNativeEnvironment,originalTargetBindings,createLegacyPipelineCustody,isOriginalRepository,originalControllerSourceDirectory,requiresPrivateSourceParent:false};
