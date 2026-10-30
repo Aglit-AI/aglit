@@ -730,10 +730,9 @@
           "maximum": 9007199254740991
         },
         "requiredBytes": {
-          "enum": [
-            86392647081,
-            94132268774
-          ]
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
         },
         "imageDigest": {
           "enum": [
@@ -741,41 +740,7 @@
             "5302a9ea6cd68c059d00fa253fe75c8ebdf4e0dc8c45d4e136ecc6e7a4c02b70"
           ]
         }
-      },
-      "allOf": [
-        {
-          "if": {
-            "properties": {
-              "imageDigest": {
-                "const": "4aaa751fa7538902d73c767f27a066fc87e83f183069da4e4b5022863abd4c77"
-              }
-            }
-          },
-          "then": {
-            "properties": {
-              "requiredBytes": {
-                "const": 86392647081
-              }
-            }
-          }
-        },
-        {
-          "if": {
-            "properties": {
-              "imageDigest": {
-                "const": "5302a9ea6cd68c059d00fa253fe75c8ebdf4e0dc8c45d4e136ecc6e7a4c02b70"
-              }
-            }
-          },
-          "then": {
-            "properties": {
-              "requiredBytes": {
-                "const": 94132268774
-              }
-            }
-          }
-        }
-      ]
+      }
     }
   }
 }
