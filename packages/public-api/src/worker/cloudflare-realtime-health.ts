@@ -16,4 +16,3 @@ export const getCloudflareRealtimeHealth = (env: CloudflareRealtimeConfigEnv) =>
     apiTokenConfigured,
   };
 };
-
