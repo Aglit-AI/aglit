@@ -321,4 +321,21 @@ async function prepare(options) {
   }
   return prepareOriginal(options);
 }
-module.exports = { prepare, LIMIT, tooling };
+function assertTimingsFile(file, sourceRoot, home = os.homedir()) {
+  const workspace = path.dirname(file), id = path.basename(workspace), target = path.basename(path.dirname(workspace));
+  const match = /^(desktop-app|host-app)-(mac|win)$/.exec(target);
+  if (path.basename(file) !== 'timings.jsonl' || !UUID.test(id) || !match) return false;
+  const expected = require('./pipeline-storage-paths.cjs').publicationWorkspace(match[1], match[2], id, home);
+  if (workspace !== expected) return false;
+  const evidence = path.join(home, '.aglit-ai/pipelines/release-artifacts/.package-publication-staging', id, 'operation.json');
+  const held = files.read(evidence); need(held, 'publication-timing-custody-required');
+  const record = JSON.parse(held.bytes);
+  need(record.kind === 'aglit-package-publication-stage-v1' && record.version === 1 && record.id === id &&
+    record.packageName === match[1] && record.platform === match[2] && record.sourceRoot === sourceRoot &&
+    record.workspace === workspace && record.owner?.pid === process.pid &&
+    ['staging', 'sealed', 'publication-pending'].includes(record.state) &&
+    same(record.workspaceIdentity, directoryIdentity(stat(workspace))), 'publication-timing-custody-required');
+  files.unchanged(evidence, held);
+  return true;
+}
+module.exports = { prepare, LIMIT, tooling, assertTimingsFile };

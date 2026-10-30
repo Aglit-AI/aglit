@@ -474,12 +474,13 @@ function parse(argv) {
   need(['desktop-app','host-app'].includes(packageName), 'package');
   while (argv.length) {
     const key = argv.shift();
-    need(['--platform','--release-dir','--source','--version','--mode','--windows-signing-policy','--channel','--resume-authority','--resume-release-id'].includes(key) && !Object.hasOwn(options,key), 'option');
+    need(['--platform','--release-dir','--source','--version','--mode','--windows-signing-policy','--channel','--resume-authority','--resume-release-id','--build-source-root'].includes(key) && !Object.hasOwn(options,key), 'option');
     const value = argv.shift();need(value && !value.startsWith('--'), 'option-value');options[key] = value;
   }
   const platform = options['--platform'];repository(packageName,platform);
   releaseChannel(options['--channel']);
   windowsSigningPolicy(packageName,platform,options['--windows-signing-policy']);
+  need(options['--build-source-root']===undefined||platform==='mac'&&path.isAbsolute(options['--build-source-root'])&&['deploy','publish'].includes(options['--mode']??'deploy'),'original-native-build-source-required');
   return {packageName, platform, options};
 }
 async function stage(packageName, platform, options) {
@@ -495,8 +496,11 @@ async function stage(packageName, platform, options) {
   if(resuming)need(platform==='win'&&packageName==='desktop-app'&&channel==='canary'&&path.isAbsolute(options['--resume-authority']??'')&&/^[1-9][0-9]{0,15}$/.test(options['--resume-release-id']??'')&&Number.isSafeInteger(Number(options['--resume-release-id'])),'package-publication-resume-options');
   const repo = repository(packageName,platform,channel);publicRepository(repo);
   need(typeof directory === 'string' && path.isAbsolute(directory) && fs.realpathSync(directory) === directory, 'absolute-release-directory-required');
-  const builtReceipt=receiptFiles.read(path.join(root,'.deploy-state',packageName+'-package.json'));
-  const policyAdmission=sourcePolicy?.publication(root,packageName,platform,source,builtReceipt?JSON.parse(builtReceipt.bytes):{});
+  const buildSourceRoot=options['--build-source-root']??root;
+  receiptFiles.directory(buildSourceRoot);
+  const builtReceipt=receiptFiles.read(path.join(buildSourceRoot,'.deploy-state',packageName+'-package.json'));
+  const policyAdmission=sourcePolicy?.publication(buildSourceRoot,packageName,platform,source,builtReceipt?JSON.parse(builtReceipt.bytes):{});
+  need(options['--build-source-root']===undefined||policyAdmission,'original-admitted-build-required');
   const existingPlatform = Boolean(publishedAt(repo,version)?.assets?.some(asset=>asset.name===`github-release-${platform}.json`));
   // Presence skips only this early check; the native writer rechecks the full publication.
   if(!existingPlatform){failurePhase='source-admission';latestSourceAdmission(packageName,platform,source,policyAdmission);}
@@ -760,7 +764,7 @@ async function writeAdmittedPublication(admitted,inputPath,authorityPath){
   }finally{nativeWriteAdmission=previousAdmission;nativePublisherRepo=previousPublisherRepo;held?.close();admitted.close();}
 }
 async function main(argv) {
-  if(argv.length===1&&argv[0]==='--help'){console.log('Native Pipeline upload: desktop-app --mode deploy --platform mac|win --release-dir <saved native assets> --source <full reviewed commit> --version <saved version> [--channel canary|stable] [--windows-signing-policy signed|unsigned-user-accepted]. Build and inspect on the original native Pipeline; GitHub only stores verified assets. --mode verify inspects local assets without upload.');return;}
+  if(argv.length===1&&argv[0]==='--help'){console.log('Native Pipeline upload: desktop-app --mode deploy --platform mac|win --release-dir <saved native assets> --source <full reviewed commit> --version <saved version> [--channel canary|stable] [--windows-signing-policy signed|unsigned-user-accepted] [--build-source-root <original admitted Mac build>]. Build and inspect on the original native Pipeline; GitHub only stores verified assets. --mode verify inspects local assets without upload.');return;}
   if(argv[0]==='--native-verify'){need(argv.length===2,'native-publication-input');await verifyNativePublication(argv[1]);return;}
   if(argv[0]==='--native-write'){need(argv.length===3,'native-publication-input');await writeNativePublication(argv[1],argv[2]);return;}
   const {packageName,platform,options} = parse(argv);

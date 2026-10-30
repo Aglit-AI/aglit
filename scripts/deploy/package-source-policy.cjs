@@ -67,7 +67,14 @@ function selectBuild({sourceRoot,packageName,capsule,record,builtBytes}){
 }
 function publication(sourceRoot,packageName,platform,source,receipt,ref){
  if(platform!==nativePlatform())return null;
- if(ref!==undefined)need(ref&&Object.keys(ref).sort().join(',')==='file,sha256'&&ref.file===selector(sourceRoot,packageName)&&/^[a-f0-9]{64}$/.test(ref.sha256),'Exact selected build admission reference required');
+ if(ref!==undefined){
+  need(ref&&Object.keys(ref).sort().join(',')==='file,sha256'&&typeof ref.file==='string'&&path.isAbsolute(ref.file)&&/^[a-f0-9]{64}$/.test(ref.sha256),'Exact selected build admission reference required');
+  // Reviewed publication tooling may consume an older completed native build.
+  // Its original selector, operation, source and run remain authoritative.
+  sourceRoot=path.dirname(path.dirname(ref.file));
+  need(ref.file===selector(sourceRoot,packageName),'Exact selected build admission reference required');
+  files.directory(sourceRoot);
+ }
  const file=ref?.file??selector(sourceRoot,packageName),selection=files.read(file);if(!selection){need(ref===undefined,'Frozen publication source proof unavailable');return null;}
  if(ref)need(selection.sha256===ref.sha256,'Frozen publication source proof changed');
  const binding=JSON.parse(selection.bytes);

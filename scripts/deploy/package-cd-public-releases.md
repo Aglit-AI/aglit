@@ -273,3 +273,18 @@ serial runner and publication owner remain authoritative. Old Windows builds
 without that admission retain the latest-relevant rule. Verify the compatible
 native consumer and backend report parser before enabling a new qualified build
 or emitting its optional queued-source report.
+
+### Recover a completed admitted Mac build with reviewed publication tooling
+
+After a publication-only tooling failure, the native Mac package does not need
+to be rebuilt. Run the reviewed publisher with --build-source-root pointing at
+the original immutable build checkout, plus its unchanged --source, --version
+and --release-dir. The publisher requires that build's committed
+finish-admitted policy, selected receipt, original operation and successful
+native build attempt. Native inspection, signatures, source provenance,
+publication authority and channel verification still apply. This option does
+not qualify legacy, incomplete, edited or newly relabeled packages.
+
+Publication timing logs use the current staging directory under Pipelines.
+Their exact capsule, source tooling root, live owner PID and directory identity
+must match before telemetry can be appended; a closed or foreign stage is refused.
