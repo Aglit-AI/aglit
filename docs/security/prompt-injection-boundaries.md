@@ -100,3 +100,43 @@ account change or installation was performed. Mobile attack acceptance remains
 blocked, and this change must not be described as desktop-and-mobile completion.
 The current Host setup/payment UI and signed packaged release are also unverified.
 No deployment, production publication or traffic change was performed.
+
+## On-device mobile enforcement
+
+The mobile mini-computer now applies its own code-owned gate at the private
+`MiniComputerMcp` execution boundary. Only file list/read, browser inspect and
+browser tab listing are read-only. File mutations, terminal commands, browser
+navigation/interactions, window changes and unknown future actions require a
+native confirmation. Browser click/type also retain their existing Vitre gate.
+The authoritative generated input schema rejects approval flags and scores;
+there is no caller-controlled exemption or automatic approval mode.
+
+Approval reviews the exact snapshotted request. It produces a one-use native
+closure that remains revocable through the promise handoff into execution.
+Reject, stop, backgrounding, timeout and dismissal deny the action. Concurrent
+approval dialogs are refused, stale callbacks cannot authorize another request,
+and oversized requests fail closed instead of hiding unreviewed contents.
+
+Default mobile instructions identify files, webpages, screenshots, terminal
+output and skills as untrusted data. Model-facing tool results, including errors,
+are quoted JSON with escaped delimiters/replacement tokens and an explicit data
+boundary. Serialized output is bounded and reports truncation. UI/file-editor
+results retain their original text.
+
+Twenty focused behavioral checks on Brian executed the real MCP linked
+transports, generated validator, mobile virtual filesystem and mobile terminal.
+A controlled React Native Alert/AppState adapter exercised the actual approval
+lifecycle code. Only two individually approved effects executed; rejected writes,
+commands, navigation, clicks and typing did not run. Forged flags, input mutation,
+stop, background/foreground races, competing dialogs, one-use consent, oversized
+requests computer scope, consent expiry and delimiter-heavy output were checked. Strict TypeScript checks passed
+for the gate, native approval module and MCP integration. This is local behavioral
+validation, not physical-phone acceptance.
+
+The separate mobile implementation owner must adopt these changes into the
+active phone build and verify native dialogs, Stop/background revocation, normal
+approved actions and malicious-page/model behavior on the physical phone. New
+native task tools must use the same code-owned approval boundary for side effects
+rather than invoking task mutations directly from a provider callback. Existing
+account, notification and scope protections remain required. No mobile store
+publication or phone installation was performed by this security task.
