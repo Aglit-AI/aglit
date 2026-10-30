@@ -19,6 +19,17 @@ restricted `rootDir`; a broad focused check can miss cross-package TS6059 errors
 
 ### Browser availability and evidence
 
+Chrome's ChatGPT extension needs its selected profile's **Allow access to file URLs**
+setting for browser file uploads. Desktop setup checks that profile's original
+extension preference record and reports `guest_browser_file_access_required` when
+the setting is off. Open `chrome://extensions` inside that same mini computer,
+select ChatGPT → Details, enable the setting, and retry setup. Readiness rechecks
+the setting; it never edits Chrome preferences or replaces the profile. The
+enterprise `file_url_navigation_allowed` policy permits navigation and does not
+establish file-scheme access. Verify an actual authorized file chooser/upload
+after setup; preference metadata alone is not browser-action acceptance. See
+[Chrome's extension access guidance](https://developer.chrome.com/docs/extensions/develop/concepts/declare-permissions#allow-access).
+
 Browser diagnostics report the authenticated native connection and failure cause without launching Chrome, reinstalling a host, or retrying a failed status request. A running process, historical crash dialog, or extension version is not current browser-operation proof. A native disconnect after tab cleanup can leave Chrome running with no usable extension-bearing window.
 
 When background actions report `no_safe_background_window`, preserve profiles, user tabs and focus. Inspect the scoped desktop target and recover through supported setup only with authorization for the required foreground action. Retry the original operation and inspect `get_state` plus a fresh screenshot. Attach that original result image or recording to the matching todo; label diagnostic captures as blocker evidence and leave visual acceptance unfinished. Do not claim every agent or device is repaired based on one successful attachment or local code tests.
