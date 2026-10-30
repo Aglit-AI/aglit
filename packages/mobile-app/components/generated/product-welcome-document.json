@@ -2,15 +2,16 @@
   "version": 1,
   "inputs": {
     "packages/types/src/product-copy.json": "e9f5849ece857bd095f053872c3b47db056eabd1758bf1f30211243995707ebc",
-    "packages/host-setup-shared/src/ui/ProductIntroduction.tsx": "a836016a510636238b8a7cfbb2aa86dd63cc3bb7649966f933207daed090f3a3",
+    "packages/host-setup-shared/src/billing/release-policy.json": "10ff0fa90a915f12b56e38e79f96da5ff6eb2596a7768149ace603da212af32d",
+    "packages/host-setup-shared/src/ui/ProductIntroduction.tsx": "1cd04f7ebdc8527ee61fe204a9c736a53ce66e7c146ee6e05366be033e2f2c59",
     "packages/host-setup-shared/src/ui/product-intro-assets.ts": "afbef489ea11272df6e0ef943fb7190df04a85f004859e6f02fc683e3e448cd3",
-    "packages/host-setup-shared/src/ui/product-intro-copy.json": "a8a9497f2d6cca41ebeecd17369e125cf3be4bf7faeed49c2bf4e8c454fa79ce",
+    "packages/host-setup-shared/src/ui/product-intro-copy.json": "902d46e11a64028280ebc9af0d0370b7dcbff60a2f1dbb8742302ff709bf19f5",
     "packages/host-setup-shared/src/ui/product-introduction.css": "5f1f3e9a6e6501709c681957636415ac905214dc10dcf2a754ec804e7400aa76",
-    "scripts/mobile/build-product-welcome.cjs": "7ff6a33cef4390201609dbb034522134fc944cad94645d4829d5e8c7d47f2055"
+    "scripts/mobile/build-product-welcome.cjs": "129b9d8fdf8bed6c78353969df2430f831ea929252e0c49c7774e29a69e7c29d"
   },
-  "documentModuleSha256": "b58157c90d24922d808be29d423b1b3cf220735315012a7d4bdd685f7a0b348e",
-  "htmlSha256": "73bd036e44cf30e941893567f017dc2d99b5a67318304213549635d418e8456f",
-  "htmlBytes": 199892,
+  "documentModuleSha256": "a4a72e50c07596295be9cf7047d07098d2eb9695053e4cf2335a83788dc30509",
+  "htmlSha256": "36cdbaf5d43b22ce6f1a10f52369844c4cd75a9a14720710a15c061fe45c1255",
+  "htmlBytes": 199894,
   "dependencies": {
     "esbuild": "0.25.12",
     "react": "19.1.0",
