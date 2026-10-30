@@ -233,7 +233,7 @@ async function main() {
   ui.result(await control(command)); ui.finish('Done');
 }
 
-main().then(() => process.exit(process.exitCode || 0), error => {
+main().catch(error => {
   if (!error.cancelled) process.stderr.write(`aglit: ${error.message}\n`);
-  process.exit(error.cancelled ? 130 : 1);
+  process.exitCode = error.cancelled ? 130 : 1;
 });

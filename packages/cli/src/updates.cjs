@@ -139,6 +139,9 @@ async function manifest(name, selector) {
   if (!channels.includes(selector) && !/^runtime-(?:darwin-arm64|win32-x64)-(?:latest|canary|embedded)$/.test(selector)) compareVersions(selector, selector);
   const url = new URL(encodeURIComponent(name) + '/' + encodeURIComponent(selector), registry);
   const response = await fetch(url, {redirect: 'error', signal: AbortSignal.timeout(30000)});
+  if (!response.ok) {
+    try { await response.body?.cancel(); } catch {}
+  }
   if (response.status === 404) {
     if (/^runtime-(?:darwin-arm64|win32-x64)-/.test(selector)) throw Error('No published signed Desktop runtime is available for ' + process.platform + ' ' + process.arch + ' in npm channel ' + selector);
     if (name === '@aglit-ai/cli') throw Error('The Aglit CLI npm release ' + selector + ' has not been published yet');
