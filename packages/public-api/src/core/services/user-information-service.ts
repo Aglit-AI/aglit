@@ -284,8 +284,14 @@ export class UserInformationService {
       ...(request.microsoftAccessTokenExpiresAt !== undefined && {
         microsoftAccessTokenExpiresAt: request.microsoftAccessTokenExpiresAt || undefined,
       }),
-      updatedAt: new Date().toISOString(),
     };
+
+    // Compare persisted content after a fresh read. Repeated profile/token syncs
+    // must not pay for a write or advance updatedAt when no field changed.
+    if (JSON.stringify(updatedUser) === JSON.stringify(existingUser)) {
+      return { user: existingUser, message: 'User updated successfully' };
+    }
+    updatedUser.updatedAt = new Date().toISOString();
 
     // Persist updated user and adjust email mapping with minimal awaits
     const persistOperations: Promise<unknown>[] = [

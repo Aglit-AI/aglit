@@ -73,7 +73,7 @@ import {
 import { buildManagedDeviceAgentEmailBoxes } from '../managed-device-email-boxes';
 import { createModelProxyAuthToken } from '../model-proxy-auth-token';
 import { createHash, createPrivateKey, createPublicKey } from 'node:crypto';
-import { getCloudflareRealtimeHealth } from '../cloudflare-realtime-sfu';
+import { getCloudflareRealtimeHealth } from '../cloudflare-realtime-health';
 import { type DeviceAuthResult } from '../third-party-api/device-signature-auth';
 import type { AuthenticatedEmployeeRequest } from './employee-task-delegation-auth';
 import {
@@ -6856,25 +6856,9 @@ const handleChatRequest = async (c: HonoRequestContext) => {
 const remoteDesktopRealtimeHandlers = createRemoteDesktopRealtimeHandlers({
   applyCorsHeaders,
   applySecurityHeaders,
-  asRecord,
-  authorizeUserDeviceAccess: async (c, userId, deviceId, viewerEmail) => {
-    const resolution = await resolveTunnelRegistrationForRequestedDevice(
-      c,
-      userId,
-      deviceId,
-      viewerEmail
-    );
-    return Boolean(resolution.tunnelInfo && findDeviceById(resolution.tunnelInfo, deviceId));
-  },
-  createProxiedRequest,
   generateNonce,
-  getRegisteredAuthenticatedUserId,
   getRemoteEnv,
-  managedDeviceRegistryById: MANAGED_DEVICE_REGISTRY_BY_ID,
   parseAllowedOrigins,
-  resolveAuthenticatedUser,
-  resolveWorkspaceTunnelBaseUrl,
-  trimOptionalString,
 });
 
 export function registerRemoteAccessWorkerApp<E extends Env>(
