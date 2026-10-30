@@ -103,3 +103,15 @@ restart. Use `aglit update --check` to inspect available updates, `aglit update`
 to apply one, and `aglit updates off` or `aglit updates on` to change automatic
 checks. New installations follow `latest`; experimental installations can save
 an explicit channel with `aglit init --channel embedded`.
+
+## Current coexistence limitation
+
+Computer Use currently selects the same local ports as ordinary Aglit Desktop.
+When Desktop already owns those ports, browser sign-in can reach that existing
+app instead of Computer Use. Concurrent browser-login setup remains unqualified.
+
+A separate Computer Use port range requires registering
+`http://localhost:49127/oauth/google/callback` on the existing Google OAuth client.
+Google currently rejects this proposed callback with `redirect_uri_mismatch`.
+No port change has shipped; provider registration and native acceptance remain
+required before qualifying coexistence.

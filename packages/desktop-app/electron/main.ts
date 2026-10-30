@@ -12144,7 +12144,9 @@ if (shouldRunRuntimeSupervisor) {
         }),
         requestPermissions: async () => {
           const results = [];
-          for (const permission of SETUP_PERMISSION_KINDS) results.push(await requestMacOSSetupPermission(permission));
+          for (const permission of ['screen-recording', 'accessibility'] as const) {
+            results.push(await requestMacOSSetupPermission(permission));
+          }
           return { permissions: await getMacOSSetupPermissionStatus(), requests: results };
         },
       });
