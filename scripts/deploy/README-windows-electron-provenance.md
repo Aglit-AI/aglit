@@ -85,6 +85,13 @@ patch from Git blobs. Native guest callers read those exact source objects. The
 adapter does not substitute a newer tooling lock or require those files to be
 materialized in the independent sparse publisher checkout.
 
+The current packet pins the 10,884-byte builder patch `e035b1ffcfde39eff24628d1be5fd111552c53b023477cdc46c9bf9daa57a26a`.
+Compared with the previous 8,063-byte patch, only the pnpm dependency collectors
+changed (exact alias identity and pnpm 12 hoisted configuration). All 58 EXE
+transform modules retain their reviewed hashes, including Electron branding and
+ASAR integrity. Older artifact-source patches require their matching retained
+inspection tooling; this packet never substitutes a different patch.
+
 ## Engine API and framing
 
 The engine exports one async function:

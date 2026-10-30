@@ -173,6 +173,7 @@ const WINDOWS_DEPLOY_INPUTS=Object.freeze([
  'scripts/deploy/pipeline-session-environment.cjs',
  'scripts/deploy/pipeline-source-owner.cjs',
  'scripts/deploy/pipeline-source-reuse.cjs',
+ 'scripts/deploy/pipeline-storage-paths.cjs',
  'scripts/deploy/pipeline-web-retained-preparation.cjs',
  'scripts/deploy/pipeline-windows-private.cjs',
  'scripts/deploy/pipeline-windows-runtime-publisher.cjs',

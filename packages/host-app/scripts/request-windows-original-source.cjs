@@ -42,6 +42,7 @@ public static class OriginalSourceSender {
 $sid=[Security.Principal.WindowsIdentity]::GetCurrent().User
 $name=$r.identityName+'.Development'
 $packages=@(Get-AppxPackage -Name $name|Where-Object {$_.Name -ceq $name -and $_.Publisher -ceq $r.publisher -and $_.Architecture -eq 'X64'})
+if($r.request.action -ceq 'inspect' -and $packages.Count -eq 0){[Console]::Write('{"kind":"aglit-windows-original-host-discovery-v1","host":null,"vms":[]}');exit}
 if($packages.Count -ne 1){throw 'One installed original local-test Store package required'}
 $package=$packages[0]
 $expected=[IO.Path]::Combine($package.InstallLocation,'app','Aglit AI.exe')
@@ -50,8 +51,14 @@ $hosts=@(Get-CimInstance Win32_Process -Filter "Name='Aglit AI.exe'"|Where-Objec
  $_.CommandLine -and $_.CommandLine -notmatch '(?:^|\s)--type(?:=|\s)' -and
  [OriginalSourceSender]::Original([uint32]$_.ProcessId,$package.PackageFullName,$sid.Value)
 })
+if($r.request.action -ceq 'inspect' -and $hosts.Count -eq 0){[Console]::Write('{"kind":"aglit-windows-original-host-discovery-v1","host":null,"vms":[]}');exit}
 if($hosts.Count -ne 1){throw 'One running unelevated original local-test Store Host required'}
 $hostProcess=$hosts[0]
+if($r.request.action -ceq 'inspect'){
+ $engine=[IO.Path]::Combine($package.InstallLocation,'app','resources','windows-openvmm','openvmm.exe')
+ $vms=@(Get-CimInstance Win32_Process -Filter "Name='openvmm.exe'"|Where-Object {$_.ParentProcessId -eq $hostProcess.ProcessId -and $_.ExecutablePath -and $_.ExecutablePath.Equals($engine,[StringComparison]::OrdinalIgnoreCase)}|ForEach-Object {[pscustomobject]@{pid=[uint32]$_.ProcessId;createdAt=$_.CreationDate.ToUniversalTime().ToString('o')}})
+ [pscustomobject]@{kind='aglit-windows-original-host-discovery-v1';host=[pscustomobject]@{pid=[uint32]$hostProcess.ProcessId;createdAt=$hostProcess.CreationDate.ToUniversalTime().ToString('o')};vms=$vms}|ConvertTo-Json -Depth 4 -Compress;exit
+}
 $request=$r.request;$request|Add-Member -NotePropertyName host -NotePropertyValue ([pscustomobject]@{pid=[uint32]$hostProcess.ProcessId;createdAt=$hostProcess.CreationDate.ToUniversalTime().ToString('o')})
 $profile=[IO.Path]::Combine([Environment]::GetFolderPath('UserProfile'),'.aglit-ai','customer-host-store-development')
 function Private([string]$p,[bool]$create){
@@ -95,12 +102,13 @@ if(!$again -or $again.CreationDate -ne $hostProcess.CreationDate -or ![OriginalS
 async function main(){
  if(process.platform!=='win32')throw Error('Windows native source request required');
  const args=process.argv.slice(2),requestId=crypto.randomUUID();let request;
- if(args.length===3&&args[0]==='start'&&local(args[1])&&/^[a-f0-9]{40}$/.test(args[2]))
+ if(args.length===1&&args[0]==='inspect')request={action:'inspect'};
+ else if(args.length===3&&args[0]==='start'&&local(args[1])&&/^[a-f0-9]{40}$/.test(args[2]))
   request={kind:'aglit-windows-original-source-request-v1',action:'start',requestId,sourceRoot:args[1],sourceCommit:args[2]};
  else if(args.length===2&&args[0]==='stop'&&uuid(args[1]))request={kind:'aglit-windows-original-source-request-v1',action:'stop',requestId,leaseId:args[1]};
  else if(args.length===4&&args[0]==='reload-runtime'&&local(args[1])&&/^[a-f0-9]{64}$/.test(args[2])&&/^[a-f0-9]{40}$/.test(args[3]))
   request={kind:'aglit-windows-original-source-request-v1',action:'reload-runtime',requestId,archivePath:args[1],archiveSha256:args[2],sourceCommit:args[3]};
- else throw Error('Usage: start <source-root> <HEAD> | stop <lease-UUID> | reload-runtime <archive> <sha256> <source-commit>');
+ else throw Error('Usage: inspect | start <source-root> <HEAD> | stop <lease-UUID> | reload-runtime <archive> <sha256> <source-commit>');
  const systemRoot=process.env.SystemRoot;if(!local(systemRoot))throw Error('Native Windows system directory required');
  const env={SystemRoot:systemRoot,windir:systemRoot,PATH:path.win32.join(systemRoot,'System32'),ComSpec:path.win32.join(systemRoot,'System32','cmd.exe')};
  const selected=await new Promise((resolve,reject)=>{
@@ -112,6 +120,11 @@ async function main(){
   child.once('close',code=>{clearTimeout(timer);if(code||failed)reject(Error('Native original source request rejected'));else try{resolve(JSON.parse(output));}catch{reject(Error('Closed native source request response required'));}});
   child.stdin.on('error',()=>{});child.stdin.end(JSON.stringify({identityName:identity.identityName,publisher:localTestIdentity.publisher,request}));
  });
+ if(request.action==='inspect'){
+  const occurrence=value=>value&&Object.keys(value).sort().join(',')==='createdAt,pid'&&Number.isSafeInteger(value.pid)&&value.pid>0&&typeof value.createdAt==='string'&&Number.isFinite(Date.parse(value.createdAt));
+  if(!selected||Object.keys(selected).sort().join(',')!=='host,kind,vms'||selected.kind!=='aglit-windows-original-host-discovery-v1'||selected.host!==null&&!occurrence(selected.host)||!Array.isArray(selected.vms)||selected.vms.length>16||selected.vms.some(value=>!occurrence(value))||selected.host===null&&selected.vms.length)throw Error('Closed native Host discovery required');
+  process.stdout.write(JSON.stringify(selected)+'\n');return;
+ }
  if(!selected||Object.keys(selected).sort().join(',')!=='requestId,response'||selected.requestId!==requestId||!local(selected.response)||path.win32.basename(selected.response)!=='response.json'||path.win32.basename(path.win32.dirname(selected.response))!==requestId)
   throw Error('Fixed private source response path required');
  process.stderr.write('Original Windows development request '+requestId+' ('+request.action+')\n');
@@ -136,5 +149,5 @@ async function main(){
  process.stdout.write(JSON.stringify({kind:'aglit-windows-original-source-pending-v1',requestId,status:'response-pending',backendReload:'unavailable'})+'\n');process.exitCode=2;
 }
 main().catch(error=>{
- process.stderr.write('Original source request unavailable. Usage: start <canonical-drive-source-root> <40-hex-HEAD> | stop <lease-UUID> | reload-runtime <archive> <sha256> <source-commit>\n');process.exitCode=1;
+ process.stderr.write('Original source request unavailable. Usage: inspect | start <canonical-drive-source-root> <40-hex-HEAD> | stop <lease-UUID> | reload-runtime <archive> <sha256> <source-commit>\n');process.exitCode=1;
 });

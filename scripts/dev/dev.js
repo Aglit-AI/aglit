@@ -133,14 +133,21 @@ function main() {
 
   const child = spawn(isWin ? process.execPath : selection.command, selection.args, {
     cwd: root,
-    stdio: 'inherit',
+    stdio: isWin ? ['inherit', 'inherit', 'inherit', 'ipc'] : 'inherit',
     shell: false,
     windowsHide: true,
   });
 
-  for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) {
-    process.on(signal, () => { if (child.exitCode === null && child.signalCode === null) child.kill(signal); });
-  }
+  const stop = signal => {
+    if (child.exitCode !== null || child.signalCode !== null) return;
+    // Windows kill signals bypass the child's native VM shutdown and join.
+    if (isWin && child.connected) child.send({ kind: 'aglit-development-stop-v1' }, () => {});
+    else child.kill(signal);
+  };
+  for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(signal, () => stop(signal));
+  process.on('message', message => {
+    if (message && Object.keys(message).join(',') === 'kind' && message.kind === 'aglit-development-stop-v1') stop('SIGTERM');
+  });
   child.once('error', error => { console.error(error.message); process.exitCode = 1; });
   child.on('exit', code => {
     process.exit(code ?? 1);

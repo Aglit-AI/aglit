@@ -12,7 +12,7 @@ const OLD = [
   { bytes: 55329336, sha256: '12c7c887f8aaab779aef1dfa9b60673530a5adb88ecc55dd6df8f56e0b70f199' },
 ];
 const CURRENT = { bytes: BYTES, sha256: SHA256 };
-const PACKET_SHA256 = '4560015b8d851a7f1444e55cff84e0708aa455caf984d4005e47851ad7f2ffd0';
+const PACKET_SHA256 = '34f2443dabbdb4ac1765295054321b71fb5d366081c8d46ca4e46c074ee1eaf8';
 const need = value => { if (!value) throw Error('Pinned Windows cloudflared package preparation required'); };
 const hash = bytes => crypto.createHash('sha256').update(bytes).digest('hex');
 const stamp = s => [s.dev, s.ino, s.size, s.mtimeMs, s.ctimeMs, s.mode, s.nlink];
