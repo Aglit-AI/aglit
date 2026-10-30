@@ -20,6 +20,7 @@ import {readCustomerMacStoreEnrollment,stableCustomerMacStoreEnrollment} from '.
 import {admittedCustomerGuestBaseline} from './customer-development-guest-baseline';
 import {customerGuestArchiveIdentity} from './customer-guest-archive-identity';
 import {getMacDevelopmentSourceCapability} from './customer-mac-development-capability';
+import {installCustomerGuestLocalOwner} from './customer-guest-local-owner';
 import type {OriginalDesktopSourceGuest} from './customer-desktop-source-receiver';
 const denied=()=>Error('Original sandboxed mini computer custody required');
 /** App Store custody owns an actual container VM and the original enrolled SSH
@@ -242,6 +243,7 @@ export class CustomerMacStoreCustody implements NativeCustomerGuestCustody {
       try{await runCustomerGuestCommand('ssh',[...ssh,destination,customerGuestExistingAppCommand(enrollment.options.vmId,enrollment.publisherTeamId,identity,enrollment.options.guestApiPort,enrollment.artifact.nativeBaseline,false)],()=>this.assertLive(enrollment),signal,120000,'install')}
       catch(error){if(!(error instanceof Error)||Object.getOwnPropertyDescriptor(error,'guestCommandFailure')?.value?.status!==75)throw error;
         await installCustomerGuestApp(enrollment.options.vmId,enrollment.artifact,enrollment.publisherTeamId,ssh,destination,()=>this.assertLive(enrollment),signal,enrollment.options.guestApiPort)}
+      await installCustomerGuestLocalOwner({enrollment,sshArgs:ssh,destination,signal,assertLive:original.assertLive});
       this.developmentGuest=original;console.info(JSON.stringify({kind:'aglit-host-development-setup-phase-v1',phase:'waiting-for-desktop-source'}));await source.start(enrollment,ssh,destination,signal);console.info(JSON.stringify({kind:'aglit-host-development-setup-phase-v1',phase:'desktop-source-ready'}));await this.assertLive(enrollment);if(!this.sourceDevelopment())throw denied();}
     else if(!await this.deps.configurationComplete(enrollment))await installCustomerGuestApp(enrollment.options.vmId,enrollment.artifact,enrollment.publisherTeamId,ssh,destination,()=>this.assertLive(enrollment),signal,enrollment.options.guestApiPort);
     else await resumeCustomerGuestApp(enrollment.options.vmId,enrollment.artifact,enrollment.publisherTeamId,ssh,destination,()=>this.assertLive(enrollment),signal,enrollment.options.guestApiPort);
