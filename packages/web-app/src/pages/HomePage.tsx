@@ -52,7 +52,7 @@ import {
   useAuth,
 } from '../hooks/useAuth';
 import { useStartupSplash } from '../hooks/useStartupSplash';
-import { customerDownloadCaption, useCustomerDownload } from '../hooks/useCustomerDownload';
+import { useCustomerDownload } from '../hooks/useCustomerDownload';
 import { useWebPushNotifications } from '../hooks/useWebPushNotifications';
 import { useTypedTranslation } from '../i18n';
 import { webPublicApiClient } from '../lib/publicApiClient';
@@ -2478,7 +2478,6 @@ function MarketingHomePage() {
         <ProductIntroduction variant="marketing" details={false} preview={<HomeHeroDepth />} actions={<>
           <CustomerDownloadButton state={customerDownload} className="home-reference-button home-reference-button-primary" />
           <button type="button" onClick={() => { void handleConsoleClick(); }} data-analytics-skip="true" className="home-reference-button">Console</button>
-          {customerDownloadCaption(customerDownload) ? <div className="w-full text-xs text-black/55" role="status">{customerDownloadCaption(customerDownload)}</div> : null}
         </>} />
 
         <section

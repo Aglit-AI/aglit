@@ -7,6 +7,12 @@ type CustomerDownloadButtonProps = {
 
 /** Every enabled control opens the published native app store listing. */
 export function CustomerDownloadButton({ state, className }: CustomerDownloadButtonProps) {
+  if (state.kind === 'store') {
+    return <a href={state.url} className={className}
+      aria-label={state.platform === 'ios' ? 'Download on the App Store' : 'Get it on Google Play'}>
+      Download
+    </a>;
+  }
   if (state.kind === 'ready') {
     return <a href={state.url} className={className}
       aria-label={`Get on the ${state.platform === 'windows' ? 'Microsoft Store' : 'Mac App Store'}`}>
