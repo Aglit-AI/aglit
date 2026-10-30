@@ -1373,7 +1373,7 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
         handleSearchShortcut={handleSearchShortcut}
         handleTypeSubmit={handleTypeSubmit}
         onFillPassword={streamType === 'desktop' ? handlePasswordSubmit : undefined}
-        passwordScopeKey={JSON.stringify([deviceId, sessionId, streamId, webRtcSessionId ?? webRtcSessionIdRef.current])}
+        passwordScopeKey={JSON.stringify([deviceId, registeredDeviceId, sessionId, streamId, webRtcSessionId ?? webRtcSessionIdRef.current])}
         framesVisible={framesVisible}
         isInteractive={isRtcInteractive}
         isPreview={isPreview}

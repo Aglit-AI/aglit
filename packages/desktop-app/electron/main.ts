@@ -6501,7 +6501,9 @@ const registerAppLevelIpcHandlers = () => {
     'app:macos-permissions-request',
     async (_event: IpcMainInvokeEvent, args?: { permission?: SetupPermissionKind }) => {
       const permission = args?.permission;
-      if (!permission || !SETUP_PERMISSION_KINDS.includes(permission)) {
+      if (!args || typeof args !== 'object' || Array.isArray(args) ||
+          Object.keys(args).some(key => key !== 'permission') ||
+          !permission || !SETUP_PERMISSION_KINDS.includes(permission)) {
         return {
           supported: process.platform === 'darwin' && Boolean(systemPreferences),
           permission: permission ?? 'screen-recording',
