@@ -1,5 +1,5 @@
 import type {OriginalLaunchContextReference} from './original-agle-launch-context.cjs';
-export interface PipelineCommandContext {kind:'original-agle'|'original-windows';reference:OriginalLaunchContextReference;reviewedNamesSha256:string}
+export type PipelineCommandContext = {kind:'original-agle'|'original-windows';reference:OriginalLaunchContextReference;reviewedNamesSha256:string}|import('./device-pipeline-local-execution.cjs').LocalPipelineCommandContext;
 export type PipelineExecutionStatus = 'pending' | 'running' | 'succeeded' | 'failed' | 'interrupted' | 'skipped';
 export type PipelineTaskReference = {taskId:string;runId:string;sessionId?:string;status?:string;nativeStatus?:string;agentId?:string;workspaceId?:string;deviceId?:string};
 export type PipelineNode = {key:string;branch:string;stageId:string;command?:string;agent?:string;name:string;needs:string[];platform?:'darwin'|'win32'|'linux';employeeId?:string;workflow?:boolean;retry?:'automatic'|'manual'};

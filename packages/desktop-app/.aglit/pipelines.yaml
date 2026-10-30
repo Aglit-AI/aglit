@@ -11,6 +11,7 @@ inputs:
   - ../model-proxy-service/src
   - ../pipeline-app/data/managed-device-registry.json
   - ../public-api/src/worker
+  - ../public-api/company-assets
 stages:
   - parallel:
       mac:
