@@ -780,4 +780,4 @@ function reportFailure(error) {
   try { console.error('GitHub package release stopped. No unchecked assets may be uploaded or promoted; preserve the native output and publication ownership for inspection.'); } catch {}
 }
 if(require.main===module) main(process.argv.slice(2)).catch(reportFailure);
-module.exports={stage,parsePublicationInput,latestSourceAdmission,nativeOwnerFailure,releaseChannel,candidateChannel,repository,releaseTag,assetNames,updater,parse,inspect,publication,readPublicationInput,verifyNativePublication,writeNativePublication};
+module.exports={failureSummary,stage,parsePublicationInput,latestSourceAdmission,nativeOwnerFailure,releaseChannel,candidateChannel,repository,releaseTag,assetNames,updater,parse,inspect,publication,readPublicationInput,verifyNativePublication,writeNativePublication};
