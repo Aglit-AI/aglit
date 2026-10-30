@@ -1,9 +1,12 @@
+import { AppState } from 'react-native';
+import { NativeTaskStore } from './taskStore';
+import { createNativeTaskNotifications, requestNativeTaskNotificationPermission } from './taskNotifications';
 import { requireMobileComputerTerms } from './mobileComputerTerms';
 import { createNativeActivityStreams } from './nativeActivityStreams';
 import { parseSessionAssetReference } from '../../types/src/session-asset-reference';
 import * as Crypto from 'expo-crypto';
 import { OnDeviceComputer } from './runtime';
-import { openComputerPersistence, openNativeSessionPersistence } from './persistence';
+import { openComputerPersistence, openNativeSessionPersistence, openNativeTaskPersistence } from './persistence';
 import { computerStorageBinding, type LocalComputerRef } from './computerRegistry';
 import { NativeSessionStore, normalizeNativeHarnessEvents } from './sessionStore';
 import { createMobileNativeRuntime, nativeRuntimeBase64 } from './nativeRuntime';
@@ -17,6 +20,8 @@ export type WindowSurface = { app: 'browser' | 'terminal' | 'files'; tag: number
 export type DesktopSurface = { tag: number; width: number; height: number; input(input: MobileStreamInput, signal: AbortSignal): Promise<boolean> };
 
 const computers = new Map<string, Promise<OnDeviceComputer>>();
+const taskStores = new Map<string, Promise<NativeTaskStore>>();
+const taskTools = new Map<string, import('./provider').MobileCodexSession['taskTool']>();
 const sessionStores = new Map<string, Promise<NativeSessionStore>>();
 const browserActions = new Set(['browser_navigate', 'browser_inspect', 'browser_click', 'browser_type', 'browser_back', 'browser_tab_open', 'browser_tab_close', 'browser_tab_select']);
 const cacheKey = (computer?: LocalComputerRef) => computer ? computerStorageBinding(computer).cacheKey : 'legacy-compatibility';
@@ -43,14 +48,28 @@ export async function openLocalHost(report?: (event: NativeRuntimeDiagnostic) =>
     return NativeSessionStore.open({
       agentId: persistence.agentId, deviceId: runtime.state().device_id,
       state: () => runtime.state(), persistence, uuid: Crypto.randomUUID,
-      runner: ({ threadId, timing }, publish) => runtime.createSessionRunner({
-        threadId, timing, instructions: mobileComputerInstructions(runtime.state().assistant_name, runtime.state().system_prompt),
+      runner: ({ threadId, timing, taskId }, publish) => runtime.createSessionRunner({
+        threadId, timing, taskTool: taskTools.get(key), instructions: mobileComputerInstructions(runtime.state().assistant_name, runtime.state().system_prompt) + (taskId ? `\nThis chat belongs to saved local task ${JSON.stringify(taskId)}. Inspect it with p1_task get. A finished response does not complete the task. For a one-time task, use p1_task update with status completed only after verifying the requested work is done. If you need login, approval, or user input, explain that and leave the task open. Keep recurring tasks active.` : ''),
         publish: normalizeNativeHarnessEvents(publish),
       }),
     });
   })().catch(error => { sessionStores.delete(key); throw error; });
   sessionStores.set(key, sessions); }
   const store = await sessions;
+  const notices = computerRef ? createNativeTaskNotifications(computerRef) : { notify: async () => {}, reschedule: async () => {} };
+  const previousTasks = taskStores.get(key);
+  const openingTasks = (async () => { if (previousTasks) await (await previousTasks).close();
+    return NativeTaskStore.open({ sessions: store, persistence: await openNativeTaskPersistence(computerRef), uuid: Crypto.randomUUID,
+    canStart: () => AppState.currentState === 'active' && runtime.state().configured && runtime.state().provider_connected,
+    beforeMutation: async () => { await requestNativeTaskNotificationPermission(); },
+    ...notices, report: error => report?.({ operationId: 'nativeTasks', status: 503, error }),
+  });
+  })();
+  taskStores.set(key, openingTasks);
+  const tasks = await openingTasks;
+  if (taskStores.get(key) !== openingTasks) { await tasks.close(); throw new Error('Mobile task runtime replaced'); }
+  taskTools.set(key, { description: 'Manage tasks saved on this phone. request_json is a JSON object with action: list, get, create, update, delete, run, cancel, list_runs, get_run, get_active_count, or open_project_chat. create requires name; update/get/delete/run/cancel/list_runs/get_run require taskId; get_run also requires runId; open_project_chat requires task_id. create/update accept description, kind (task/project), status (draft/active/paused/completed), priority, parentTaskId, blockedByTaskIds, trigger and sequence. Default sequence sends description or name to this phone assistant. Do not supply sequence overrides, attachments, agent IDs, email/webhook triggers or custom cron. Time triggers only: {type:time,frequency:once|hourly|daily|weekly|monthly,startDate:YYYY-MM-DD,timeOfDay:HH:mm,timezone:IANA,daysOfWeek:[0..6]}. Run saved tasks without overrides. Execution resumes while this computer is open in Aglit; local alerts remind users to open it.', execute: input => tasks.execute(input) });
+  const taskForeground = AppState.addEventListener('change', state => { if (state === 'active') tasks.wake(); });
   let surface: DesktopSurface | null = null;
   let windowSurface: WindowSurface | null = null;
   const ownedStreamBindings = new Set(['stream-only-device', `stream-only-device-${store.agentId}`]);
@@ -141,7 +160,7 @@ export async function openLocalHost(report?: (event: NativeRuntimeDiagnostic) =>
       report?.({ operationId: 'ensureDesktopLiveStream', status: 503, error: error instanceof Error ? error.message : 'Unable to announce the mini desktop' });
     }
   });
-  const base = createMobileNativeRuntime({ computer: runtime, sessions: store, state: () => runtime.state(), validate: validateNativeInput, report });
+  const base = createMobileNativeRuntime({ computer: runtime, sessions: store, tasks, state: () => runtime.state(), validate: validateNativeInput, report });
   const bridge = { ...base,
     async openStream(input: Parameters<typeof base.openStream>[0], listener: Parameters<typeof base.openStream>[1]) {
       try { return await base.openStream(input, listener); }
@@ -176,7 +195,7 @@ export async function openLocalHost(report?: (event: NativeRuntimeDiagnostic) =>
         ...(typeof action === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(action) ? { action } : {}) });
       return result;
     },
-    invalidate() { if (!alive) return; alive = false; previewRevision++; queuedPreview = null; pendingPreview = null; unsubscribeBrowserStreams(); unsubscribeActivity(); activity.invalidate(); base.invalidate(); void streams.invalidate().catch(() => {}); surface = null; windowSurface = null; },
+    invalidate() { if (!alive) return; alive = false; void tasks.close(); if (taskStores.get(key) === openingTasks) { taskStores.delete(key); taskTools.delete(key); } taskForeground.remove(); previewRevision++; queuedPreview = null; pendingPreview = null; unsubscribeBrowserStreams(); unsubscribeActivity(); activity.invalidate(); base.invalidate(); void streams.invalidate().catch(() => {}); surface = null; windowSurface = null; },
   };
   return { computer: runtime, bridge, releaseViewers: () => streams.releaseViewers(),
     setWindowSurface(value: WindowSurface | null) {

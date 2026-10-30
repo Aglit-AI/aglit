@@ -6059,6 +6059,13 @@ paths:
             type: string
             minLength: 1
             maxLength: 256
+        - name: tasksOnly
+          in: query
+          required: false
+          description: Send committed task invalidations instead of session updates; does not change authorization scope.
+          schema:
+            type: boolean
+            default: false
       responses:
         '200':
           description: SSE stream
