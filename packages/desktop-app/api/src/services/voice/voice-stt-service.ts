@@ -22,7 +22,7 @@ import {
   prewarmCartesiaSpeech,
 } from './cartesia-speech-service';
 import { filterGibberish, GibberishFilterResult } from './gibberish-filter';
-import { checkCompleteness } from './voice-intent-classifier';
+import { checkCompleteness } from './voice-utterance-completeness';
 import {
   enhanceAudio,
   isNoiseSuppressionEnabled,
