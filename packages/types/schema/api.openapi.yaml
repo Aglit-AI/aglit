@@ -1015,6 +1015,9 @@ paths:
               properties:
                 enableAnywhereAccess:
                   type: boolean
+                requireTwoFactor:
+                  type: boolean
+                  description: Require a security code for new remote sessions. Defaults to on when unset.
               required: [enableAnywhereAccess]
               additionalProperties: false
       responses:

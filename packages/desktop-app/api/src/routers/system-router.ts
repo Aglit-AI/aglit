@@ -265,7 +265,8 @@ export function createSystemRouter(
 
   const applyAnywhereAccessSetting = async (
     userId: string,
-    enableAnywhereAccess: boolean
+    enableAnywhereAccess: boolean,
+    requireTwoFactor?: boolean
   ): Promise<{ publicUrl?: string; requireTwoFactor: boolean }> => {
     const systemSettingsService = container.resolve(SystemSettingsService);
     const remoteAccessService = container.resolve<RemoteAccessService>('RemoteAccessService');
@@ -279,10 +280,11 @@ export function createSystemRouter(
     }
     await systemSettingsService.updateSettings({
       enableAnywhereAccess,
-      requireAnywhereAccessTwoFactor: false,
+      ...(requireTwoFactor === undefined ? {} : { requireAnywhereAccessTwoFactor: requireTwoFactor }),
     });
 
-    if (!enableAnywhereAccess) await container.resolve(RemoteSessionService).revokeAllSessions();
+    if (!enableAnywhereAccess || requireTwoFactor === true)
+      await container.resolve(RemoteSessionService).revokeAllSessions();
     const updateResult = await remoteAccessService.updateUserRemoteAccessSetting(
       userId,
       enableAnywhereAccess
@@ -1917,9 +1919,11 @@ export function createSystemRouter(
     async (req, res) => {
       try {
         if (!req.body || Array.isArray(req.body) ||
-            Object.keys(req.body).some(key => key !== 'enableAnywhereAccess'))
+            Object.keys(req.body).some(key => key !== 'enableAnywhereAccess' && key !== 'requireTwoFactor'))
           return res.status(400).json({ success: false, error: 'Unknown Anywhere Access setting' });
-        const { enableAnywhereAccess } = req.body as { enableAnywhereAccess: boolean };
+        const { enableAnywhereAccess, requireTwoFactor } = req.body;
+        if (requireTwoFactor !== undefined && typeof requireTwoFactor !== 'boolean')
+          return res.status(400).json({ success: false, error: 'Invalid requireTwoFactor. Must be a boolean' });
 
         if (typeof enableAnywhereAccess !== 'boolean') {
           return res.status(400).json({
@@ -1953,7 +1957,8 @@ export function createSystemRouter(
         }
         const applyResult = await applyAnywhereAccessSetting(
           userId,
-          enableAnywhereAccess
+          enableAnywhereAccess,
+          requireTwoFactor
         );
 
         console.log(

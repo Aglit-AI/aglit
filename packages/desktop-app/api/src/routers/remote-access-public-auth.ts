@@ -592,7 +592,7 @@ const resolveWorkspaceRemoteSessionBootstrap = async (
     throw new Error('Encryption public key is required.');
   }
 
-  // Code-free account and key admission is authoritative; legacy code flags are ignored.
+  // The optional destination code must be verified before enrolling new keys.
   const twoFactorRequired = await getSystemSettingsService().isAnywhereAccessTwoFactorRequired();
   const codeInBody = typeof body?.code === 'string' ? body.code.trim() : '';
   const challengeIdInBody = typeof body?.challengeId === 'string' ? body.challengeId.trim() : '';
@@ -614,18 +614,31 @@ const resolveWorkspaceRemoteSessionBootstrap = async (
     userAgent,
     clientInstanceId
   );
-  const result = await remoteSessionService.createSessionForAuthenticatedDevice({
-    userEmail: normalizedEmail,
-    deviceFingerprint,
-    deviceLabel: getRemoteDeviceLabel(req, body),
-    userAgent,
-    ipAddress: clientIp,
-    signingPublicKey:
-      typeof body?.signingPublicKey === 'string' ? body.signingPublicKey.trim() : null,
-    signingKeyAlgorithm: body?.signingKeyAlgorithm ?? null,
-    encryptionPublicKey,
-    encryptionKeyAlgorithm: body?.encryptionKeyAlgorithm ?? null,
-  });
+  const result = twoFactorRequired
+    ? await remoteSessionService.verifyChallenge({
+        challengeId: challengeIdInBody,
+        code: codeInBody,
+        userEmail: normalizedEmail,
+        userAgent,
+        ipAddress: clientIp,
+        signingPublicKey:
+          typeof body?.signingPublicKey === 'string' ? body.signingPublicKey.trim() : null,
+        signingKeyAlgorithm: body?.signingKeyAlgorithm ?? null,
+        encryptionPublicKey,
+        encryptionKeyAlgorithm: body?.encryptionKeyAlgorithm ?? null,
+      })
+    : await remoteSessionService.createSessionForAuthenticatedDevice({
+        userEmail: normalizedEmail,
+        deviceFingerprint,
+        deviceLabel: getRemoteDeviceLabel(req, body),
+        userAgent,
+        ipAddress: clientIp,
+        signingPublicKey:
+          typeof body?.signingPublicKey === 'string' ? body.signingPublicKey.trim() : null,
+        signingKeyAlgorithm: body?.signingKeyAlgorithm ?? null,
+        encryptionPublicKey,
+        encryptionKeyAlgorithm: body?.encryptionKeyAlgorithm ?? null,
+      });
 
   if (!result.success || !result.session || !result.sessionToken) {
     console.warn('[RemoteAccessAuth] remote-session-bootstrap:create-failed', {
@@ -858,7 +871,7 @@ const handleDeviceRemoteRouteAuthSessionCreate = async (
     return true;
   }
 
-  // Retain the response field for older clients; account and device keys now authorize access.
+  // Account and device keys remain required, with an optional destination code.
   const twoFactorRequired = await getSystemSettingsService().isAnywhereAccessTwoFactorRequired();
 
   const encryptionPublicKey =

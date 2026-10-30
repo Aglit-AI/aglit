@@ -1,4 +1,5 @@
-import { app, shell } from 'electron';
+import { app, dialog, shell } from 'electron';
+import type { RemoteSessionSummary } from '@aglit-ai/types';
 import fs from 'node:fs';
 import path from 'node:path';
 import { container } from 'tsyringe';
@@ -42,6 +43,54 @@ export function initializeComputerUse(setup: NativeSetup): void {
   const settings = container.resolve(SystemSettingsService);
   const remote = container.resolve<RemoteAccessService>('RemoteAccessService');
   const local = (method: string, route: string) => BaseRouter.handleApiRequest({ method, path: route }, { isIpc: true });
+
+  // Headless CLI mode has no App renderer to present local security challenges.
+  // Keep codes in the native desktop prompt, never in CLI output or logs.
+  const sessions = container.resolve(RemoteSessionService);
+  let pending: RemoteSessionSummary['challenges'] = [];
+  const shown = new Set<string>();
+  let activePrompt: { id: string; controller: AbortController } | null = null;
+  let quitting = false;
+  async function showNextCode(): Promise<void> {
+    if (quitting || headed || activePrompt) return;
+    const challenge = pending.find(item => !shown.has(item.challengeId) && item.code &&
+      item.status === 'pending' && Date.parse(item.expiresAt) > Date.now());
+    if (!challenge) return;
+    shown.add(challenge.challengeId);
+    const controller = new AbortController();
+    activePrompt = { id: challenge.challengeId, controller };
+    const expiry = setTimeout(() => controller.abort(), Date.parse(challenge.expiresAt) - Date.now());
+    try {
+      await dialog.showMessageBox({
+        type: 'info', title: 'Anywhere Access security code',
+        message: `Security code: ${challenge.code}`,
+        detail: `Enter this code only on the device you are connecting.
+Request from: ${challenge.deviceLabel}
+Account: ${challenge.userEmail}
+Expires: ${new Date(challenge.expiresAt).toLocaleTimeString()}`,
+        buttons: ['Close'], defaultId: 0, cancelId: 0, noLink: true,
+        signal: controller.signal,
+      });
+    } catch {
+      if (!controller.signal.aborted) console.warn('[ComputerUse] Unable to display the Anywhere Access security code window. A graphical desktop session is required.');
+    } finally {
+      clearTimeout(expiry);
+      activePrompt = null;
+      void showNextCode();
+    }
+  }
+  const unsubscribeCodes = sessions.subscribe(summary => {
+    pending = summary.challenges;
+    const pendingIds = new Set(pending.map(item => item.challengeId));
+    for (const id of shown) if (!pendingIds.has(id)) shown.delete(id);
+    if (activePrompt && !pendingIds.has(activePrompt.id)) activePrompt.controller.abort();
+    void showNextCode();
+  });
+  app.once('before-quit', () => {
+    quitting = true;
+    unsubscribeCodes();
+    activePrompt?.controller.abort();
+  });
 
   // Read the explicit current session again after refresh. Never select an account
   // by caller ID/email or use impersonation to register devices or invite people.
@@ -123,6 +172,8 @@ export function initializeComputerUse(setup: NativeSetup): void {
         headed = input.mode === 'headed';
         try {
           await setup.setWindowMode(headed ? 'headed' : 'headless');
+          if (headed) activePrompt?.controller.abort();
+          else void showNextCode();
           return { mode: headed ? 'headed' : 'headless', windowVisible: setup.windowVisible() };
         } catch (error) { headed = previous; throw error; }
       }
