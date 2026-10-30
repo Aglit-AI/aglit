@@ -14,4 +14,4 @@ Local notification content is not end-to-end encrypted. Native receipt validatio
 
 ## Validation recorded for this change
 
-Direct local actions exercised task creation, the shared editor payload, manual run admission, cancellation, persistence, reopened history and native bridge validation. The full development-signed iPhone build succeeded. Physical installation stalled in the installation service; actual provider execution, notification delivery/taps and Back navigation remain unverified on the changed app. No production release was performed.
+Direct local actions exercised task creation, the shared editor payload, manual run admission, cancellation, persistence, reopened history and native bridge validation. The full development-signed iPhone build succeeded. The initial physical installation attempts stalled; a bounded, data-preserving in-place upgrade completed after explicitly backgrounding the old app. Actual provider execution, notification delivery/taps, Allen sign-in and Back navigation remain unverified on the changed app. No production release was performed.
