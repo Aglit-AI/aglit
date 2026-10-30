@@ -500,3 +500,10 @@ changed guards, other members and other privacy categories receive no exemption.
 The guard and its native setup behavior remain unchanged. The retained 5.0.14263
 Mac bundle exposed this missing source role; release acceptance still requires
 normal native inspection of the next signed build.
+The Windows Electron transform packet binds the reviewed 8,063-byte
+app-builder-lib patch (`44928407a4728592d5e4bd11d9f0b3ca2225c70e87215faddff13290210d8147`),
+including the exact pnpm alias-path repair. Both framing and native proof require
+that complete patch and the same hash in every matching lockfile snapshot. The
+official Electron archive, module closure, icon and byte-for-byte resource replay
+remain mandatory; an updated patch pin alone does not qualify an executable.
+
