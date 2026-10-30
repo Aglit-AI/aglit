@@ -8,12 +8,6 @@ watch:
   - images
 inputs:
   - ../../skills/aglit-store-screenshots
-  - ../../scripts/deploy/apple-reviewed-version.cjs
-  - ../../scripts/deploy/apple-subscription-review.cjs
-  - ../../scripts/dev/deployer-secrets.cjs
-  - ../../scripts/dev/deployer-keychain.py
-  - ../../scripts/dev/google-service-account.cjs
-  - ../host-setup-shared/src/billing/release-policy.json
 stages:
   - id: images
     name: Prepare changed images
@@ -42,39 +36,6 @@ stages:
           skills/aglit-store-screenshots/SKILL.md with its store-delivery reference.
           Run node scripts/prepare.cjs from the admitted package directory. It
           validates every image and returns ordered target digests and captions.
-
-          Use store APIs as the normal path, not remote-desktop file pickers.
-          Apple: use App Asset Library reservation, returned upload operations,
-          commit, processing readback, placements and group ordering. Keep signed
-          upload URLs and tokens only in memory. Retain original library images;
-          remove only superseded placements after replacements are processed.
-          Google Play: use one Publisher edit for the app/locale, preserve tracks
-          and artwork declarations, verify returned hashes, and commit with
-          changesInReviewBehavior=ERROR_IF_IN_REVIEW. If review or a required
-          artwork declaration is console-only, record that exact blocker and
-          use one focused console step; do not repeat successful API uploads.
-          scripts/google-play-media.cjs supplies the guarded API path. Its closed
-          plan has version=1, appId=ai.aglit.mobile, locale=en-US,
-          artworkDeclarationsComplete, and groups of type plus ordered images
-          (file and sha256 from preparation). Pass --save or --submit, --plan,
-          --image-root and --receipt with absolute paths. --save requests a save
-          without review; if the app rejects that, retain the exact edit and
-          return requires-console. Do not silently submit it. --submit requires
-          completed artwork declarations and reuses the exact uploaded gallery.
-          The receipt retains exact edit and commit outcomes. Reconcile an
-          uncertain write before continuing; never create a replacement edit
-          simply because a request timed out. Read back committed groups and
-          unchanged tracks before reporting delivery.
-          Apple app-only submission of an already prepared version uses
-          scripts/deploy/apple-reviewed-version.cjs from the repository root:
-          --inspect then --submit --plan <absolute JSON path> --journal <absolute
-          receipt directory>, with the existing operator ASC credentials.
-          Construct the closed plan from the exact approved build and audited
-          image IDs in catalog order. It verifies saved placements and preserves
-          release settings. This command never cancels reviews or changes builds.
-          Existing binary builds/uploads continue through their registered
-          package Pipelines; this image workflow does not authorize new binaries.
-
 
           The human authorized automatic screenshot-only store updates when this
           images directory changes. The catalog contains approved edited artwork;
