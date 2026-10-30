@@ -1,3 +1,4 @@
+import releasePolicy from '../../../host-setup-shared/src/billing/release-policy.json';
 /** Native stores own billing. All routes inherit the parent consolidated human authentication. */
 import { Hono } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
@@ -37,6 +38,7 @@ app.get('/windows/session', async c => {
   if (Object.keys(query).some(key => key !== 'plan') || query.plan && query.plan.length !== 1) return c.json({ error: 'invalid_plan' }, 400);
   const plan = query.plan?.[0] ?? 'monthly';
   if (plan !== 'monthly' && plan !== 'yearly') return c.json({ error: 'invalid_plan' }, 400);
+  if (!releasePolicy.paidAccessEnabled) return c.json({ error: 'paid_access_disabled' }, 409);
   const auth = c.get('authContext') as { subject: { id: string } };
   return c.json(await windowsSubscriptionSession(c.env, auth.subject.id, plan));
 });
@@ -77,7 +79,7 @@ app.get('/status', async c => {
   const actor = getTeamManagementActor(c)!;
   const auth = c.get('authContext') as { subject: { id: string } };
   const status = await mobileSubscriptionStatus(c.env, { id: auth.subject.id, email: actor.email });
-  return c.json({ subscription: { userID: auth.subject.id, subscriptionID: '', plan: status.entitled ? 'Pro' : 'Free',
+  return c.json({ subscription: { userID: auth.subject.id, subscriptionID: '', plan: releasePolicy.paidAccessEnabled && status.entitled ? 'Pro' : 'Free',
     planExpirationDate: status.expiresAt, isActive: status.entitled, status: status.entitled ? 'active' : 'expired', isExpired: !status.entitled,
     isAutomaticRenewalDisabled: false, ...status } });
 });

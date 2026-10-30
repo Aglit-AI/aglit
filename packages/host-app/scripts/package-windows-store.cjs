@@ -10,7 +10,50 @@ const custody=require('../../../scripts/deploy/customer-controller-windows-custo
 const receipts=require('../../../scripts/deploy/package-build-receipt.cjs');
 const native=require('../../../scripts/deploy/package-cd-windows-native-input.cjs');
 const {options}=require('./windows-store-options.cjs');
-const ICON_SCRIPT="$ErrorActionPreference='Stop'\n$r=[Console]::In.ReadToEnd()|ConvertFrom-Json\nAdd-Type -AssemblyName System.Drawing\n$image=[Drawing.Image]::FromFile($r.source)\ntry {\n foreach($spec in @(@('StoreLogo.png',50,50),@('Square150x150Logo.png',150,150),@('Square44x44Logo.png',44,44),@('Wide310x150Logo.png',310,150))){\n  $file=Join-Path $r.destination $spec[0]\n  if(Test-Path -LiteralPath $file){throw 'New Store asset required'}\n  $bitmap=New-Object Drawing.Bitmap ([int]$spec[1]),([int]$spec[2])\n  $graphics=[Drawing.Graphics]::FromImage($bitmap)\n  try {\n   $graphics.Clear([Drawing.Color]::Transparent)\n   $graphics.InterpolationMode=[Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic\n   $size=[Math]::Min([int]$spec[1],[int]$spec[2])\n   $graphics.DrawImage($image,[int](($spec[1]-$size)/2),[int](($spec[2]-$size)/2),$size,$size)\n   $bitmap.Save($file,[Drawing.Imaging.ImageFormat]::Png)\n  } finally {$graphics.Dispose();$bitmap.Dispose()}\n }\n} finally {$image.Dispose()}\n[Console]::Write('icons-ready')\n";
+const ICON_SCRIPT=String.raw`
+$ErrorActionPreference='Stop'
+$r=[Console]::In.ReadToEnd()|ConvertFrom-Json
+Add-Type -AssemblyName System.Drawing
+$image=[Drawing.Bitmap]::FromFile($r.source)
+try {
+ # Remove baked-in transparent margins, preserving the cutout and its proportions.
+ $left=$image.Width;$top=$image.Height;$right=-1;$bottom=-1
+ for($y=0;$y -lt $image.Height;$y++){
+  for($x=0;$x -lt $image.Width;$x++){
+   if($image.GetPixel($x,$y).A -gt 0){
+    $left=[Math]::Min($left,$x);$top=[Math]::Min($top,$y)
+    $right=[Math]::Max($right,$x);$bottom=[Math]::Max($bottom,$y)
+   }
+  }
+ }
+ if($right -lt 0){throw 'Visible Store icon required'}
+ $sourceRect=New-Object Drawing.Rectangle $left,$top,($right-$left+1),($bottom-$top+1)
+ $specs=@(@('StoreLogo.png',50,50),@('Square150x150Logo.png',150,150),@('Square44x44Logo.png',44,44),@('Wide310x150Logo.png',310,150))
+ # All three forms prevent Windows from adding a backplate in either theme.
+ foreach($size in @(16,20,24,30,32,36,40,48,60,64,72,80,96,256)){
+  foreach($form in @('','_altform-unplated','_altform-lightunplated')){
+   $specs+=,@("Square44x44Logo.targetsize-$size$form.png",$size,$size)
+  }
+ }
+ foreach($spec in $specs){
+  $file=Join-Path $r.destination $spec[0]
+  if(Test-Path -LiteralPath $file){throw 'New Store asset required'}
+  $bitmap=New-Object Drawing.Bitmap ([int]$spec[1]),([int]$spec[2])
+  $graphics=[Drawing.Graphics]::FromImage($bitmap)
+  try {
+   $graphics.Clear([Drawing.Color]::Transparent)
+   $graphics.InterpolationMode=[Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
+   $graphics.PixelOffsetMode=[Drawing.Drawing2D.PixelOffsetMode]::HighQuality
+   $scale=0.94*[Math]::Min([int]$spec[1]/$sourceRect.Width,[int]$spec[2]/$sourceRect.Height)
+   $width=[int][Math]::Round($sourceRect.Width*$scale);$height=[int][Math]::Round($sourceRect.Height*$scale)
+   $destinationRect=New-Object Drawing.Rectangle ([int](($spec[1]-$width)/2)),([int](($spec[2]-$height)/2)),$width,$height
+   $graphics.DrawImage($image,$destinationRect,$sourceRect,[Drawing.GraphicsUnit]::Pixel)
+   $bitmap.Save($file,[Drawing.Imaging.ImageFormat]::Png)
+  } finally {$graphics.Dispose();$bitmap.Dispose()}
+ }
+} finally {$image.Dispose()}
+[Console]::Write('icons-ready')
+`;
 const git=args=>execFileSync('git',args,{cwd:root,encoding:'utf8',windowsHide:true,timeout:30000}).trim();
 function run(file,args,env){const result=spawnSync(file,args,{cwd:root,env,stdio:'inherit',windowsHide:true});if(result.error)throw result.error;need(result.status===0&&!result.signal,'Original Store packaging command failed');}
 async function build(mode){

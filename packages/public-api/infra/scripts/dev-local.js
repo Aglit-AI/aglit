@@ -1373,19 +1373,9 @@ function ensureWorkspacePackageLinks() {
 ensureWorkspacePackageLinks();
 ensureOpenApiGeneratedTypesAreCurrent();
 
-// Wrangler consumes compiled package entries. Rebuild this small dependency chain
-// in order on direct API startup; the workspace supervisor owns continuous watches.
-for (const [name, script, output] of [
-  ['shared-ui', 'build:management', 'dist/management/index.js'],
-  ['pipeline-app', 'build:ui', 'dist/index.js'],
-  ['team-app', 'build:module', 'dist/index.js'],
-]) {
-  const packageRoot = path.join(REPO_ROOT, 'packages', name);
-  if (getLatestMtimeMs(path.join(packageRoot, 'src')) > getLatestMtimeMs(path.join(packageRoot, output))) {
-    execSync('pnpm --filter @aglit-ai/' + name + ' run ' + script, { cwd: REPO_ROOT, stdio: 'inherit' });
-  }
-}
-
+// Share canonical cold-package preparation; a failed compiler's partial index
+// never counts as a completed build.
+require('../../../../scripts/dev/shared-stack-prerequisites.cjs').prepareSharedStack({publicApi: true});
 
 function clearPublicApiDevLock() {
   const current = readJsonFile(PUBLIC_API_DEV_LOCK_PATH);
@@ -1940,15 +1930,16 @@ function startLocalSubdomainHostProxy() {
       req.headers[':authority'] ||
       `${DEFAULT_LOCAL_APP_HOST}:${LOCAL_SUBDOMAIN_PROXY_PORT}`;
     const originalHostname = originalHost.replace(/:\d+$/, '').trim().toLowerCase();
-    const canonicalAppOrigin = `${LOCAL_APP_PUBLIC_PROTOCOL}://${DEFAULT_LOCAL_APP_HOST}`;
+    const canonicalAppOrigin = `${LOCAL_APP_PUBLIC_PROTOCOL}://${DEFAULT_LOCAL_APP_HOST}${isLoopbackHost(DEFAULT_LOCAL_APP_HOST) ? ':' + LOCAL_SUBDOMAIN_PROXY_PORT : ''}`;
     if (
+      originalHostname !== DEFAULT_LOCAL_APP_HOST && (
       originalHostname === '127.0.0.1' ||
       originalHostname === 'localhost' ||
       originalHostname === 'aglit.app' ||
       originalHostname === 'www.aglit.app' ||
       originalHostname === 'aglit.test' ||
       originalHostname === 'www.aglit.test' ||
-      originalHostname === 'console.aglit.test'
+      originalHostname === 'console.aglit.test')
     ) {
       const redirectLocation = `${canonicalAppOrigin}${req.url || '/'}`;
       res.writeHead(307, {

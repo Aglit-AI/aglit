@@ -1,4 +1,4 @@
-import { requestCustomerHostVmControl } from '../../../user/customer-host-vm-control';
+import { requestCustomerHostVmControl, requestCustomerVmDiskResize } from '../../../user/customer-host-vm-control';
 import { replaceJsonFileDurably } from '../../../agent/native-mcp-durable-json';
 import { MAX_DURABLE_JSON_BYTES } from '../../../agent/native-mcp-durable-json-limits';
 ﻿/**
@@ -580,6 +580,7 @@ export class SystemToolsProvider {
       ...systemRuntimeTools,
       // Core consolidated tool (speak, wait, respond_to_user, approve, reject, stop_session, update)
       coreTool,
+      this.schemaTool('p1_vm'),
       // Remote tool (for remote MCP access)
       remoteTool,
       // Consolidated builder tools
@@ -614,6 +615,12 @@ export class SystemToolsProvider {
 
       case 'p1_photos':
         return this.photosTool.execute(args, context);
+      case 'p1_vm': {
+        try {
+          const result=await requestCustomerVmDiskResize({storage:container.resolve<FileStorageManager>('StorageManager'),chats:this.chatHistoryService,tasks:this.taskService},args,context);
+          return {content:[{type:'text',text:JSON.stringify(result)}],_meta:{result}};
+        }catch{return this.createErrorResult('Original mini computer resize is unavailable or has an unresolved request. Inspect status before retrying.',{action:args?.action});}
+      }
       case 'p1_device':
         return this.deviceTool.execute(args, context);
       case 'p1_livestream': {

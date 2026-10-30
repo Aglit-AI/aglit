@@ -57,10 +57,12 @@ MAX_ENTRIES = 150000
 RULES = (
     ('email-address', rb"[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]{1,128}@[A-Za-z0-9][A-Za-z0-9.-]{0,190}\.[A-Za-z]{2,63}\b"),
     ('private-key', rb'-----BEGIN (?:[A-Z0-9 ]+ )?PRIVATE KEY-----'),
-    ('access-token', rb'\b(?:gh[pousr]_[A-Za-z0-9]{30,255}|github_pat_[A-Za-z0-9_]{30,255}|sk-(?:proj-|ant-)?[A-Za-z0-9_-]{32,255}|AKIA[A-Z0-9]{16})\b'),
+    # Stateless GitHub tokens include an App ID, underscores and JWT separators.
+    ('access-token', rb'\b(?:gh[pousr]_[A-Za-z0-9._-]{30,8192}|github_pat_[A-Za-z0-9_]{30,255}|sk-(?:proj-|ant-)?[A-Za-z0-9_-]{32,255}|(?:AKIA|ASIA)[A-Z0-9]{16}|npm_[A-Za-z0-9_]{30,255}|glpat-[A-Za-z0-9_-]{20,255}|AIza[A-Za-z0-9_-]{30,100}|eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,})\b'),
     ('credential-url', rb'\b(?:https?|ssh)://[^\s/"\'<>:@]{1,128}:[^\s/"\'<>@]{1,512}@'),
     ('private-network', rb'\b[a-z0-9.-]{1,128}\.tail[0-9a-z]+\.ts\.net\b'),
-    ('developer-profile', rb'(?:/Users/|[A-Z]:\\Users\\)[^\s/\\"\'<>]{1,128}[\\/]'),
+    ('developer-profile', rb'(?:/Users/|/home/|[A-Z]:\\Users\\)[^\s/\\"\'<>]{1,128}[\\/]'),
+    ('private-identity', rb'(?!)'),
 )
 RULES = tuple((name, re.compile(pattern, re.I)) for name, pattern in RULES)
 FORBIDDEN = re.compile(r'(^|/)(?:\.env(?:\.[^/]*)?|\.git|credentials\.json|app-rsa-key\.pem|id_rsa|id_ed25519|managed-device-data\.json|managed-device-registry\.json|generated-enterprise-workspaces\.json|registered-device-catalog\.json|managed-vm-images\.json|.*\.(?:sqlite|sqlite3|db|p12|pfx|key))($|/)|(^|/)(?:enterprise-workspaces|company-assets)(/|$)|/workspaces/enterprise(/|$)', re.I)
@@ -76,6 +78,7 @@ PRIVATE_STATE_NAMES = {
 count = 0
 total = 0
 TARGET_PLATFORM = None
+PRIVATE_LITERALS = ()
 # Private structural observations; public release receipt remains its closed schema.
 # Header pre-sign metadata is never used as final unpacked-byte authority.
 ASAR_METADATA_OBSERVATIONS = []
@@ -120,6 +123,7 @@ OWNED_SOURCE_PATHS = (
     'packages/pipeline-app/src/pipeline-controller-manifest.cjs',
     'packages/pipeline-app/src/pipeline-controller-source.cjs',
     'packages/host-app/electron/customer-mac-vendor-consumer.ts',
+    'packages/types/schema/runtime-api.openapi.yaml',
 ) + public_renderer.SOURCE_PATHS + public_sdk.SOURCE_PATHS + public_dotnet.SOURCE_PATHS
 SDK_SOURCE_PATHS = ('packages/sdk/LICENSE', 'packages/sdk/package.json')
 ICON_SOURCE_PATH = 'assets/icons/icon.icns'
@@ -195,7 +199,7 @@ def print_member_rejection(error):
 
 
 def print_inspection_failure(error):
-    """Best-effort fixed boundary/class only; never exception text or trace."""
+    """Fixed class and owned scanner coordinate; never exception text or trace."""
     try:
         classes = {OSError: 'OSError', FileNotFoundError: 'FileNotFoundError',
                    PermissionError: 'PermissionError', ValueError: 'ValueError',
@@ -207,7 +211,9 @@ def print_inspection_failure(error):
                    struct.error: 'StructError', zipfile.BadZipFile: 'BadZipFile',
                    gzip.BadGzipFile: 'BadGzipFile', json.JSONDecodeError: 'JSONDecodeError',
                    subprocess.TimeoutExpired: 'TimeoutExpired',
-                   subprocess.CalledProcessError: 'CalledProcessError'}
+                   subprocess.CalledProcessError: 'CalledProcessError',
+                   AttributeError: 'AttributeError', AssertionError: 'AssertionError',
+                   NameError: 'NameError', UnboundLocalError: 'UnboundLocalError'}
         phases = {'arguments', 'source-configuration', 'zip-inspection', 'package-binding',
                   'installer-inspection', 'native-elicitation', 'asset-hash',
                   'blockmap-inspection', 'receipt'}
@@ -215,6 +221,13 @@ def print_inspection_failure(error):
             return
         row = {'kind': 'aglit-release-inspection-failure-v1', 'operation': 'python-scanner',
                'phase': INSPECTION_PHASE, 'errorClass': classes.get(type(error), 'Other')}
+        frame, scanner_line, walked = error.__traceback__, None, 0
+        while frame is not None and walked < 64:
+            if frame.tb_frame.f_code.co_filename == __file__:
+                scanner_line = frame.tb_lineno
+            frame, walked = frame.tb_next, walked + 1
+        if frame is None and type(scanner_line) is int and 0 < scanner_line <= 1000000:
+            row['scannerLine'] = scanner_line
         line = 'Release inspection failure: ' + json.dumps(row, separators=(',', ':'))
         if len(line.encode('utf-8')) + 1 <= 1024:
             print(line, file=sys.stderr)
@@ -251,11 +264,12 @@ def read_source_input(raw, source):
         value = json.loads(raw, object_pairs_hook=unique)
         expected = set(owned_source_paths())
         optional = set(public_renderer.OPTIONAL_SOURCE_PATHS)
-        if TARGET_PLATFORM == 'mac':
+        if TARGET_PLATFORM in ('mac', 'win'):
             optional.update(oauth_proxy().SOURCE_PATHS)
-        need(type(value) is dict and set(value) == {'kind', 'sourceCommit', 'lock', 'builderPatch', 'owned'} and
-             value['kind'] == 'aglit-release-inspection-sources-v2' and value['sourceCommit'] == source and
+        need(type(value) is dict and set(value) == {'kind', 'sourceCommit', 'lock', 'builderPatch', 'owned', 'privacy'} and
+             value['kind'] == 'aglit-release-inspection-sources-v3' and value['sourceCommit'] == source and
              type(value['owned']) is dict and expected <= set(value['owned']) <= expected | optional, 'source-blob-proof')
+        configure_privacy(value['privacy'])
         def decode(text, maximum):
             need(type(text) is str and 0 < len(text) <= (maximum + 2) // 3 * 4, 'source-blob-proof')
             data = base64.b64decode(text, validate=True)
@@ -304,7 +318,7 @@ def configure_source(source, lock_bytes=None, owned_blobs=None, builder_patch=No
             need(found.returncode == 0, 'source-blob-proof')
             if found.stdout:
                 owned_blobs[name] = release_source_blob(source, name, 2 * 1024**2)
-        if TARGET_PLATFORM == 'mac':
+        if TARGET_PLATFORM in ('mac', 'win'):
             repo = pathlib.Path(__file__).resolve().parents[2]
             for name in oauth_proxy().SOURCE_PATHS:
                 found = subprocess.run(['git', '--no-replace-objects', '-C', str(repo),
@@ -363,13 +377,13 @@ def configure_source(source, lock_bytes=None, owned_blobs=None, builder_patch=No
         need(type(owned_blobs.get(TRAY_SOURCE_PATH)) is bytes and 0 < len(owned_blobs[TRAY_SOURCE_PATH]) <= 2 * 1024**2 and
              owned_blobs[TRAY_SOURCE_PATH].startswith(b'\x89PNG\r\n\x1a\n'), 'source-tray-proof')
         TRAY_SOURCE_BLOB = owned_blobs[TRAY_SOURCE_PATH]
+    OAUTH_PROXY_SOURCE_BLOBS = {name: owned_blobs[name] for name in oauth_proxy().SOURCE_PATHS
+                              if owned_blobs is not None and name in owned_blobs}
     if TARGET_PLATFORM == 'mac':
         need(type(owned_blobs) is dict and type(owned_blobs.get(ICON_SOURCE_PATH)) is bytes, 'source-icon-proof')
         ICON_SOURCE_BLOB = owned_blobs[ICON_SOURCE_PATH]
         need(type(owned_blobs.get(TRAY_SOURCE_PATH)) is bytes, 'source-tray-proof')
         TRAY_SOURCE_BLOB = owned_blobs[TRAY_SOURCE_PATH]
-        OAUTH_PROXY_SOURCE_BLOBS = {name: owned_blobs[name] for name in oauth_proxy().SOURCE_PATHS
-                                  if owned_blobs is not None and name in owned_blobs}
         try:
             need(type(owned_blobs) is dict and all(name in owned_blobs for name in SDK_SOURCE_PATHS),
                  'public-sdk-proof-unavailable')
@@ -594,7 +608,14 @@ def inspect_owned_entry(name, stream, length):
                 continue
             for category, pattern in RULES:
                 if category != 'email-address':
-                    need(pattern.search(view) is None, category)
+                    for found in pattern.finditer(view):
+                        # Require the complete source-bound virtual URI description.
+                        # Every other original non-email finding still rejects.
+                        proof = (TECHNICAL_LITERAL_PROVENANCE.prove(
+                            logical, view, found.start(), found.end(), category, TARGET_PLATFORM)
+                            if category == 'developer-profile' and
+                            TECHNICAL_LITERAL_PROVENANCE is not None else None)
+                        need(proof is not None and proof['role'] == 'mobile-workspace-preview-uri', category)
     ranges, matches = [], 0
     for category, pattern in RULES:
         if category not in ('email-address', 'private-key', 'developer-profile', 'access-token'):
@@ -852,7 +873,26 @@ def run(args, timeout=120, input_bytes=None):
     need(result.returncode == 0, 'native-verification')
     return result.stdout
 
+def configure_privacy(value):
+    global PRIVATE_LITERALS, RULES
+    need(type(value) is dict and set(value) == {'version', 'privateLiterals'}
+         and value['version'] == 1 and type(value['privateLiterals']) is list
+         and 1 <= len(value['privateLiterals']) <= 128
+         and all(type(text) is str and 4 <= len(text) <= 256
+                 and not any(ord(c) < 32 for c in text) for text in value['privateLiterals'])
+         and len({text.casefold() for text in value['privateLiterals']}) == len(value['privateLiterals']),
+         'privacy-policy-required')
+    PRIVATE_LITERALS = tuple(text.casefold().encode('utf8') for text in value['privateLiterals'])
+    RULES = tuple((name, pattern) for name, pattern in RULES if name != 'private-identity') + (
+        ('private-identity', re.compile(b'|'.join(re.escape(text.encode('utf8'))
+                                               for text in value['privateLiterals']), re.I)),)
+
+
 def matches_private_data(view):
+    if PRIVATE_LITERALS:
+        normalized = view.decode('utf8', 'replace').casefold().encode('utf8')
+        if any(literal in normalized for literal in PRIVATE_LITERALS):
+            return 'private-identity'
     # An email regex over every position in megabytes of minified JavaScript is
     # needlessly expensive. Its bounded match must contain a literal @, so inspect
     # only those candidate windows while preserving the exact same rule.
@@ -865,10 +905,11 @@ def matches_private_data(view):
     lower = view.lower()
     markers = {
         'private-key': b'private key',
-        'access-token': (b'gh', b'github_pat_', b'sk-', b'akia'),
+        'access-token': (b'gh', b'github_pat_', b'sk-', b'akia', b'asia', b'npm_', b'glpat-', b'aiza', b'eyj'),
         'credential-url': b'://',
         'private-network': b'.ts.net',
-        'developer-profile': (b'/users/', b':\\users\\'),
+        'developer-profile': (b'/users/', b'/home/', b':\\users\\'),
+        'private-identity': PRIVATE_LITERALS,
     }
     for reason, pattern in RULES[1:]:
         candidates = markers[reason]
@@ -1092,7 +1133,7 @@ def _inspect_entry(name, stream, length, depth, asar_context=None):
             need(copied == length, 'entry-size')
             saved.seek(0)
             return scan_stream(saved, length)
-    if TARGET_PLATFORM == 'mac' and oauth_proxy().applies(name, TARGET_PLATFORM):
+    if oauth_proxy().applies(name, TARGET_PLATFORM):
         return inspect_oauth_proxy_entry(name, stream, length)
     if public_vendor.applies(name, TARGET_PLATFORM):
         need(count < MAX_ENTRIES and 0 < length <= MAX_FILE and total + length <= MAX_TOTAL, 'inspection-budget')
@@ -1501,7 +1542,7 @@ def main():
         lock_bytes, builder_patch, owned_blobs = read_source_input(source_input, source)
         configure_source(source, lock_bytes, owned_blobs, builder_patch)
     else:
-        configure_source(source)
+        raise Rejected('privacy-policy-required')
     root = pathlib.Path(directory)
     need(root.is_absolute() and root.is_dir() and not root.is_symlink(), 'canonical-release-directory')
     names = asset_names(version, platform, package)

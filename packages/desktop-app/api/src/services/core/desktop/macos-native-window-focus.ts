@@ -2,7 +2,7 @@
  * System Events is not involved in bringing an already captured window forward. */
 export function macNativeWindowFocusScript(target: {
   windowId: number; processId: number; appId: string;
-}): string {
+}, diagnostics = false): string {
   if (!Number.isSafeInteger(target.windowId) || target.windowId <= 0 || target.windowId > 0xffffffff ||
       !Number.isSafeInteger(target.processId) || target.processId <= 0 || target.processId > 0x7fffffff ||
       !/^[A-Za-z0-9_.-]{1,180}$/.test(target.appId)) {
@@ -12,6 +12,7 @@ export function macNativeWindowFocusScript(target: {
 ObjC.import('ApplicationServices');
 ObjC.bindFunction('_AXUIElementGetWindow', ['int', ['id', 'unsigned int *']]);
 const target = ${JSON.stringify(target)};
+let phase = 'identity';
 function focusExactWindow() {
   function ownsWindow() {
     const info = $.CGWindowListCopyWindowInfo($.kCGWindowListOptionIncludingWindow, target.windowId);
@@ -33,6 +34,7 @@ function focusExactWindow() {
       Number(actual.launchDate.timeIntervalSince1970) === birth &&
       ObjC.unwrap(actual.bundleIdentifier) === target.appId && ownsWindow();
   }
+  phase = 'window_lookup';
   const ax = $.AXUIElementCreateApplication(target.processId);
   if ($.AXUIElementSetMessagingTimeout(ax, 0.25) !== 0) return false;
   const values = Ref();
@@ -49,11 +51,18 @@ function focusExactWindow() {
       selected = candidate;
     }
   }
+  phase = 'exact_window';
   if (!selected || !current() || $.AXUIElementSetMessagingTimeout(selected, 0.25) !== 0) return false;
   const selectedPid = Ref();
   if ($.AXUIElementGetPid(selected, selectedPid) !== 0 || Number(selectedPid[0]) !== target.processId) return false;
-  if ($.AXUIElementPerformAction(selected, $('AXRaise')) !== 0) return false;
-  if (!current() || !app.activateWithOptions($.NSApplicationActivateIgnoringOtherApps)) return false;
+  phase = 'raise';
+  // AXRaise/activation receipts can be false for an already focused protected window.
+  // Only the exact OS focused-window observation below establishes success.
+  $.AXUIElementPerformAction(selected, $('AXRaise'));
+  phase = 'activate';
+  if (!current()) return false;
+  app.activateWithOptions($.NSApplicationActivateIgnoringOtherApps);
+  phase = 'verify_focused_window';
   while (Date.now() < deadline) {
     if (!current()) return false;
     const front = $.NSWorkspace.sharedWorkspace.frontmostApplication;
@@ -68,5 +77,6 @@ function focusExactWindow() {
   }
   return false;
 }
-focusExactWindow();`;
+const focused = focusExactWindow();
+${diagnostics ? "JSON.stringify({ focused, phase });" : "focused;"}`;
 }

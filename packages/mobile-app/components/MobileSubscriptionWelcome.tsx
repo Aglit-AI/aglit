@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { Linking, Platform, SafeAreaView, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import productCopy from '../../types/src/product-copy.json';
 import productIntro from '../../host-setup-shared/src/ui/product-intro-copy.json';
 import { MobilePublicWelcomeWebView } from './MobilePublicWelcomeWebView';
 
@@ -26,10 +27,10 @@ export function MobileSubscriptionWelcome({ active, accountEmail, busy, canResto
     <MobilePublicWelcomeWebView active={active} onViewPlans={onViewPlans} onContactEnterprise={() => void open(`mailto:${productIntro.enterpriseEmail}`)}>
     <ScrollView contentContainerStyle={s.content}>
     <View style={s.hero}>
-      <Text accessibilityRole="header" style={s.title}>{productIntro.titleLead}{"\n"}{productIntro.titleEnd}</Text>
+      <Text accessibilityRole="header" style={s.title}>{productCopy.headline}</Text>
       <Text style={s.description}>{productIntro.description}</Text>
       <Text style={s.details}>{productIntro.personalPlanNotice}</Text>
-      <TouchableOpacity accessibilityRole="button" style={s.primary} onPress={onViewPlans}><Text style={s.primaryText}>View plans</Text></TouchableOpacity>
+      <TouchableOpacity accessibilityRole="button" style={s.primary} onPress={onViewPlans}><Text style={s.primaryText}>View Pro plans</Text></TouchableOpacity>
       <Text style={s.details}>{productIntro.enterpriseLabel} <Text accessibilityRole="link" style={s.footerText} onPress={() => void open(`mailto:${productIntro.enterpriseEmail}`)}>{productIntro.enterpriseEmail}</Text>.</Text>
       <TouchableOpacity accessibilityRole="button" accessibilityState={{ expanded: showGuide }} style={s.action} onPress={() => setShowGuide(value => !value)}><Text style={s.actionText}>How it works</Text></TouchableOpacity>
       {showGuide ? <View style={s.guide}>
@@ -42,7 +43,7 @@ export function MobileSubscriptionWelcome({ active, accountEmail, busy, canResto
     </ScrollView>
     </MobilePublicWelcomeWebView>
     <View style={s.account}>
-      <Text style={s.requirement}>Anywhere Access requires an active subscription after your 30-day account trial.</Text>
+      <Text style={s.requirement}>{subscriptionCopy.requiredAccess}</Text>
       {accountEmail ? <Text style={s.details}>{accountEmail}</Text> : null}
       <View style={s.accountActions}>
         <TouchableOpacity accessibilityRole="button" disabled={busy} style={[s.action, busy && s.disabled]} onPress={onSwitchAccounts}><Text style={s.actionText}>Switch accounts</Text></TouchableOpacity>

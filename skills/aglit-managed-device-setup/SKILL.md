@@ -7,9 +7,36 @@ description: Use when bootstrapping, hardening, or repairing Aglit managed devic
 
 Use this skill for device setup and development access. Use the platform rollout skill for deployment.
 
+## Development fleet
+
+Local source development is authorized on Agle, Eglit, Milly, Iris, Mike and
+Brian, using separate development profiles on their original physical hosts.
+Preserve the existing demo/employee accounts and access lists. Miki and Joe are
+reserved installer canaries; do not install or run development Hosts, source or
+dev services on either physical device or its guests.
+
+Locate the actual prepared source before declaring a device unprepared. Mike's
+active source session used a separate checkout while his primary checkout lacked
+the current entry. Iris's registered development package identified a prepared
+checkout outside `Projects/monorepo`. Inspect the owning process's cwd, the
+registered development package's `InstallLocation`, and that repository's Git
+worktree list. Preserve existing active owners and dirty work.
+
+Verify the actual native capacity check and original guest filesystem separately.
+A signed shell and passing source compilation do not prove VM onboarding or a
+working source handoff. Keep capacity, account, renderer/backend reload, native
+tools and audio failures explicit per device.
+
+On Windows, an SSH administrator session can activate the registered source app
+with an elevated token. Use the existing Limited interactive-user workflow and
+verify native context admission; preserve UAC and PowerShell execution policy.
+Identify the original VM engine and profile before choosing a resume command.
+An enrolled guest with no configured model account or saved model is not ready
+for inference, even when the source shell launches and exits successfully.
+
 ## Squad development access
 
-Mike, Agle, Eglit and Miki use `allen@aglit.ai` for development.
+Mike, Agle and Eglit use `allen@aglit.ai` for development.
 Preserve existing `allen@aglit.ai` sessions. Employee aliases are not login
 accounts. Keep Squad credentials off Demo devices and Demo credentials off Squad devices.
 
@@ -39,6 +66,14 @@ Keep the original recovery source until native validation succeeds; deleting
 cloud credentials requires its own explicit authorization.
 
 ## Setup Contract
+
+For authorized Apple silicon Mac development provisioning, use
+`provisioning_UDID` from `system_profiler SPHardwareDataType -json`, not
+`IOPlatformUUID` ([Apple’s registration guidance](https://developer.apple.com/help/account/devices/register-a-single-device)).
+Reuse the existing signing key, wait for the exact registered device to become
+`ENABLED`, and bind its development profile to that provisioning UDID. Verify
+the signed Host actually starts its source session on that Mac; a valid signature
+alone does not prove device admission.
 
 - Treat `deviceId` as the stable managed desktop identity.
 - Follow the registered `runtimeTarget`. Native Windows devices use the logged-in host account; guest-backed devices keep runtime work inside their registered guest.

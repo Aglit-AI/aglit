@@ -291,12 +291,18 @@ class AppiumIphoneBackend {
     if (options.reuseRunningWda) {
       await this.waitForWda(port, 1_500);
     } else {
-      bootstrap = await this.bootstrapWda(udid, requestedBundleId);
-      if (!bootstrap?.ok || !bootstrap.sessionId) {
-        throw new Error(bootstrap?.error || 'Unable to bootstrap the installed WebDriverAgent');
+      // A bridge runtime reload does not stop the on-device WDA runner. Attach
+      // to that healthy USB endpoint instead of launching a competing runner.
+      let running = false;
+      try { await this.waitForWda(port, 1_500); running = true; } catch {}
+      if (!running) {
+        bootstrap = await this.bootstrapWda(udid, requestedBundleId);
+        if (!bootstrap?.ok || !bootstrap.sessionId) {
+          throw new Error(bootstrap?.error || 'Unable to bootstrap the installed WebDriverAgent');
+        }
+        await this.waitForWda(port);
+        await this.releaseBootstrapSession(port, bootstrap.sessionId);
       }
-      await this.waitForWda(port);
-      await this.releaseBootstrapSession(port, bootstrap.sessionId);
     }
 
     await this.client.start();
@@ -543,9 +549,9 @@ class AppiumIphoneBackend {
       const selectorStrategy = payload.using || 'accessibility id';
       if (
         payload.selector &&
-        (selectorStrategy === 'accessibility id' ||
-          selectorStrategy === 'css selector' ||
-          selectorStrategy === 'xpath')
+        // Accessibility IDs belong to the native hierarchy. Enumerating
+        // WebViews first can hang WebKit inspection and starve native input.
+        (selectorStrategy === 'css selector' || selectorStrategy === 'xpath')
       ) {
         const listedContexts = await callTool('appium_context', {
           action: 'list',
@@ -667,9 +673,8 @@ class AppiumIphoneBackend {
       const selectorStrategy = payload.using || 'accessibility id';
       if (
         payload.selector &&
-        (selectorStrategy === 'accessibility id' ||
-          selectorStrategy === 'css selector' ||
-          selectorStrategy === 'xpath')
+        // Native fields must not wait for WebKit context discovery either.
+        (selectorStrategy === 'css selector' || selectorStrategy === 'xpath')
       ) {
         const listedContexts = await callTool('appium_context', {
           action: 'list',
@@ -735,6 +740,10 @@ class AppiumIphoneBackend {
           sessionId: session.sessionId,
         });
       }
+    } else if (payload.action === 'unlock') {
+      result = await callTool('appium_mobile_device_control', {
+        action: payload.action, sessionId: session.sessionId,
+      });
     } else if (payload.action === 'source') {
       result = await callTool('appium_get_page_source', {
         sessionId: session.sessionId,

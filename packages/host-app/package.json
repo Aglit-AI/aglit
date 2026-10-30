@@ -5,12 +5,6 @@
   "description": "Native VM setup and authenticated local guest display; no host AI/runtime",
   "type": "commonjs",
   "main": "src/main.ts",
-  "aglitPipeline": {
-    "retryScripts": [
-      "deploy:verify-canary",
-      "deploy:verify-production"
-    ]
-  },
   "scripts": {
     "prepare:windows-application": "node scripts/prepare-windows-development-application.cjs",
     "dev": "node scripts/dev.cjs",
@@ -38,12 +32,7 @@
     "vm:backup:windows": "node scripts/vm-images.mjs stage --device windows",
     "vm:clear": "bash scripts/clear-managed-vm.sh",
     "package:windows": "electron-builder --publish never --config electron-builder.windows-controller.config.cjs --win --x64",
-    "release:github": "node ../../scripts/deploy/github-package-release.cjs host-app",
     "build:controller": "node scripts/build.cjs",
-    "deploy": "node scripts/package-commands.cjs deploy",
-    "deploy:canary": "node scripts/package-commands.cjs deploy --channel canary",
-    "deploy:verify-canary": "node scripts/package-commands.cjs verify-canary",
-    "deploy:verify-production": "node scripts/package-commands.cjs verify-production",
     "build:mac-app-store": "node scripts/package-commands.cjs mac-app-store-build",
     "deploy:mac-app-store": "node scripts/package-commands.cjs mac-app-store",
     "build:managed": "node scripts/managed-package.cjs build",

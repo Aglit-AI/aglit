@@ -1,10 +1,34 @@
 # Shared Aglit subscriptions
 
+## Current release: free access
+
+The current Mini Computer release is free, including Anywhere Access. It requires no checkout or active trial. Existing enterprise licensing and explicit account/device/workspace authorization remain unchanged.
+
+`packages/host-setup-shared/src/billing/release-policy.json` is the source-controlled release policy shared by clients and Public API. With `paidAccessEnabled: false`, authenticated account access reports `entitled: true` and `expiresAt: null`; store ownership and existing account-trial fields remain factual and unchanged. This policy does not grant access to another account, device or workspace: the consolidated authorization checks still run before the Anywhere Access billing check.
+
+Free access does not depend on store verification or the expiry scheduler. Existing expiry alarms cancel themselves without changing tunnel/device state, account settings, enterprise licensing or purchase records. New Microsoft checkout tickets are unavailable; verification/restoration of an existing purchase remains strict and account-bound. Re-enabling paid access requires a reviewed bundled source change and release; no environment or remote switch changes this policy.
+
+## Dormant paid-access configuration
+
+The following configuration is retained for existing purchases and a future reviewed paid release. It is not an active purchase requirement in the current bundled free release.
+
+Mini Computer desktop and mobile are free for personal use. Pro enables Anywhere Access; enterprise use requires a license (support@aglit.ai). Subscription state must not gate the entire app, provider setup or local-computer use. Existing verified authorization still protects every remote target and Anywhere Access operation.
+
+New accounts receive a thirty-day account-funded Anywhere Access trial from immutable account creation, with no automatic subscription or charge. Existing accounts retain their granted expiry, including the previous seven-day policy and legacy thirty-day grants; protected operator overrides retain their existing semantics. This account trial is distinct from an eligible store introductory offer, which starts only after explicit checkout and may auto-renew. The store configuration described below is a recorded state, not changed by UI copy or account-trial source.
+
 Anywhere Access uses `ai.aglit.anywhere.monthly` on iOS and Android. The US base price is $4.99 per month, localized by each store, with one calendar month free on Apple and 30 days free on Google Play for eligible new subscribers. The paywall reads the actual localized renewal price and trial eligibility from the store; source copy alone does not change store billing. Users enroll in the store subscription before the trial begins. The store determines trial eligibility and renews automatically unless the user cancels.
+
+The first subscription and app binary must be submitted together through the App Store Connect website. Automated review admission requires positive prior subscription approval for this app and stops before replacing an existing review when approval is absent or unknown. Later subscription API submission retains its existing product/version checks. Mac build/upload remains upload-only (`submittedForReview: false`); its first subscription review is a manual website step. Native screenshots/evidence and exact joint-submission readback remain required.
+
+## Trial duration and mobile sign-in copy
+
+Confirmed by Allen on October 29, 2026: **new accounts receive 30 days**. This explicitly supersedes the new-account seven-day default from PR #2766. New accounts use `thirty-days-v2`; existing `seven-days-v1` accounts and legacy records retain their original durations. Do not describe the new-account offer as a one-week trial. The shared login disclosure lives in `packages/host-setup-shared/src/ui/subscription-copy.json`. Local mobile computer setup does not require Aglit login or an Anywhere Access subscription. Sign in to control other computers, and use **View Anywhere Access plans** to open the existing native purchase page.
+
+The account trial starts at account creation. Any separately eligible store introductory offer is shown from the actual store catalog (currently one calendar month on Apple and 30 days on Google Play). Viewing plans starts no subscription or trial checkout.
 
 ## One subscription across platforms
 
-A verified subscription belongs to the signed-in Aglit account, not a device or operating system. The canonical `GET /api/subscriptions/access` returns that one entitlement for Mac, Windows, Android and iOS; `/mobile` remains compatible with already released clients. Desktop and mobile consume the same status and existing device authorization still applies. The mobile gate checks this account entitlement on launch, foreground and its existing refresh interval, and skips the paywall when the account is entitled. Sign in with the same Aglit account on every platform; matching emails, platform identities and claimed purchase fields never grant access.
+A verified subscription belongs to the signed-in Aglit account, not a device or operating system. The canonical `GET /api/subscriptions/access` returns that one entitlement for Mac, Windows, Android and iOS; `/mobile` remains compatible with already released clients. Desktop and mobile consume the same status and existing device authorization still applies. The mobile billing coordinator refreshes this entitlement on launch, foreground and its existing interval without gating personal app use. Users explicitly open Pro plans; the existing remote boundary separately checks Anywhere Access entitlement. Sign in with the same Aglit account on every platform; matching emails, platform identities and claimed purchase fields never grant access.
 
 Purchasing and renewal stay with the original store. An existing Apple or Google Play subscription does not require a separate Windows or Mac subscription. Cross-store simultaneous checkouts cannot be atomically cancelled by Aglit; users manage and cancel each store purchase in that store.
 
@@ -14,31 +38,30 @@ The existing USER_REGISTRY user object owns billing state. `mobileSubscriptions.
 
 Apple's Server API verifies transactions for the app bundle and product and the signed-in user's `appAccountToken`. Google Play's Developer API verifies product, state, expiry and `obfuscatedExternalAccountId`. Account identifiers derive from the immutable internal user ID. Server requests go directly to the fixed store API origins; client-supplied URLs and decoded client JWS are never trusted. Apple JWS is decoded only after fetching it directly from Apple's authenticated Server API over TLS.
 
-Accepted team membership is the subscription exemption. It is read from the same TEAM_ACCESS_STATE records used by Teams, including revocation and legacy-grant retirement. Pending invitations and user-supplied emails/roles grant no exemption. This exemption supplies billing eligibility only; existing device and workspace authorization remains required.
+Enterprise use requires an explicit license; membership, invitations, email domains and roles do not establish one. The current subscription response retains deprecated `teamExempt: false`, so do not restore an obsolete team-membership billing exemption. Existing device/workspace authorization and managed-fleet boundaries remain separate from personal Pro purchasing.
 
 ```mermaid
 flowchart LR
   Mobile --> Store[App Store or Google Play]
   Store --> Verification[Server verifies purchase ownership]
   Verification --> User[Existing user object]
-  Teams[Existing Teams membership records] --> Entitlement[Subscription or accepted team membership]
-  User --> Entitlement
+  User --> Entitlement[Verified Pro subscription or active account trial]
   Entitlement --> Remote[Existing remote authorization boundary]
   User --> Expiry[Per-user expiry alarm]
   Expiry --> Cleanup[Revoke user tunnels and retire owned connector]
 ```
 
-`GET /api/subscriptions/access` resolves current eligibility on every platform. `POST /api/subscriptions/mobile/verify` accepts only `store` and `purchaseId`. Store state is refreshed at most once per minute, and expiry is enforced on every access check. Missing store or team verification fails closed. Team members retain their exemption during a store outage.
+`GET /api/subscriptions/access` resolves current eligibility on every platform. `POST /api/subscriptions/mobile/verify` accepts only `store` and `purchaseId`. Store state is refreshed at most once per minute, and expiry is enforced on every access check. Unavailable required store verification fails closed for Anywhere Access; it does not block free personal/local app use.
 
 The native gate supports purchasing, restoring, managing the store subscription, foreground refresh and expiry. It shows trial copy only when the store reports an eligible trial offer, and shows the localized renewal price. A transaction is finished only after server verification succeeds. A pending purchase, cancellation or unverified transaction cannot unlock access.
 
 ## Tunnel expiry
 
-MOBILE_SUBSCRIPTION_EXPIRY stores scheduling metadata, not the subscription record. Each account is scheduled at its verified store expiry, with hourly renewal/refund checks and hourly team-exemption checks. An alarm re-verifies renewal and team access before revoking an expired account. It disables user tunnel registration and the user's Anywhere Access toggle, then retires exact per-device Cloudflare named tunnels. The public-key device binding is preserved. Fleet/employee connectors from the managed team catalog are excluded.
+MOBILE_SUBSCRIPTION_EXPIRY stores scheduling metadata, not the subscription record. Each account is scheduled at its verified store expiry, with hourly renewal/refund checks. An alarm re-verifies current entitlement before revoking an expired account. It disables user tunnel registration and the user's Anywhere Access toggle, then retires exact per-device Cloudflare named tunnels. The public-key device binding is preserved. Fleet/employee connectors from the managed team catalog are excluded.
 
 The desktop checks eligibility before creating a personal tunnel and during its existing heartbeat. It stops and forgets its connector when eligibility is denied or cannot be verified. The public remote authorization boundary checks eligibility after resolving and authorizing the actual personal target, before dispatching the request. Pipeline catalog management retains its existing authorization.
 
-Provider cleanup failures retain a five-minute retry alarm. Requests remain denied while cleanup retries. Apple uses its store-defined calendar-month expiry, which can differ from 30 days. Renewed subscriptions and accepted team members keep access.
+Provider cleanup failures retain a five-minute retry alarm. Requests remain denied while cleanup retries. Apple uses its store-defined calendar-month expiry, which can differ from 30 days. Renewed verified subscriptions and unexpired account trials keep Anywhere Access.
 
 ## Configuration and release gates
 

@@ -2206,6 +2206,8 @@ paths:
                 required:
                   - success
                   - agents
+  /system/model-endpoints:
+    $ref: './runtime-api.openapi.yaml#/paths/~1system~1model-endpoints'
   /agents/{agentId}/model-catalog:
     $ref: './runtime-api.openapi.yaml#/paths/~1agents~1{agentId}~1model-catalog'
   /agents/{agentId}:

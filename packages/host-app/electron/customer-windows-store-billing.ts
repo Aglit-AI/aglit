@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import releasePolicy from '../../host-setup-shared/src/billing/release-policy.json';
 import net from 'node:net';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { execFile } from 'node:child_process';
@@ -31,6 +32,7 @@ export function mountCustomerWindowsStoreBilling(options: { window: () => Browse
     const request = parseWindowsStoreBillingRequest(value);
     await allowed(event);
     if (customerWindowsStoreMode() !== 'store') throw new Error('Install Aglit from Microsoft Store to purchase or restore a Windows subscription');
+    if (!releasePolicy.paidAccessEnabled && (request.action === 'catalog' || request.action === 'purchase')) throw new Error('This release is free. New purchases are disabled.');
     if (pending) throw new Error('A Store request is already in progress');
     pending = true;
     try {

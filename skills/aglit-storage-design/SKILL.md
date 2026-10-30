@@ -16,6 +16,10 @@ Read the relevant product architecture and development validation skills. Inspec
 5. Run SQL in the existing storage worker. Use transactions for related state and uniqueness constraints for idempotency. Preserve compatibility with overlapping runtime generations and legacy import/tombstone behavior.
 6. Version persistent read projections and migrate their triggers atomically. Derive execution ownership from the canonical Task record: a manager's delegation mirror is not a second employee execution. Keep owner/device/chat/run enrichment bounded, and report offline or stale owners as partial results rather than empty boards.
 
+## Retire duplicate persistence
+
+Before adding another cache or write guard, trace live callers. Delete unreachable stores, mirrors, migration scanners and their retry/cache machinery once the replacement is active and the compatibility window has elapsed. Verify the retired request behavior locally. Preserve shared runtime classes and stored-state cleanup still used by other features; do not treat deleting code as permission to delete live data.
+
 ## Realtime and caches
 
 - Prefer the storage manager's committed namespace subscription to browser full-list polling. Share a stream per authenticated principal/device/workspace and reference count consumers.

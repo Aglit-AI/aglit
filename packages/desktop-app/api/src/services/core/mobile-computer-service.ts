@@ -16,6 +16,7 @@ import { resolveAssignedDeviceConnection } from '../devices/registered-device-se
 import { getManagedWorkspaceDeviceAssignments } from '../workspace/workspace-service';
 import { rewriteTartGuestBridgeUrl } from '../tool/first-party-providers/common/tart-guest-gateway';
 import { registerIphoneToolStream } from '../devices/iphone-tool-stream';
+import { getBridgeToken } from '../tool/first-party-providers/iphone/tools/iphone-bridge-request';
 import { assertCanonicalChatScope } from '../../middleware/canonical-chat-scope';
 import type { ToolExecutionContext } from '../tool/tool-provider-types';
 
@@ -89,7 +90,7 @@ export class MobileComputerService {
       };
       const phone = createPhoneController({ device_id: connection.udid,
         bridge_url: rewriteTartGuestBridgeUrl(connection.bridgeUrl) }, {
-        signal: abort.signal, bridgeToken: process.env.AGLIT_HOST_IOS_BRIDGE_TOKEN,
+        signal: abort.signal, bridgeToken: getBridgeToken(),
         assertCurrent: () => assertCurrent(currentInput),
       });
       runtime = { abort, connection: binding, run: createComputer(async input => {

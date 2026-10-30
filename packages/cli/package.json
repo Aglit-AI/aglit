@@ -1,12 +1,13 @@
 {
   "name": "@aglit-ai/cli",
-  "version": "0.1.0",
+  "version": "0.1.2",
   "description": "Install and manage Aglit Computer Use",
   "license": "UNLICENSED",
   "type": "commonjs",
   "bin": { "aglit": "bin/aglit.cjs" },
   "files": ["bin", "src", "README.md"],
+  "scripts": { "release": "node ../../scripts/deploy/npm-package-release.cjs" },
   "engines": { "node": ">=22" },
-  "dependencies": { "yauzl": "3.4.0" },
+  "dependencies": { "@clack/prompts": "1.8.1", "yauzl": "3.4.0" },
   "publishConfig": { "access": "public" }
 }

@@ -5,7 +5,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const vm = require('node:vm');
-const PACKET_SHA256 = '533b84583b85b46391aeed923e1361fc7f72fbe91cb3969fc49d1d46e6ab9db3';
+const PACKET_SHA256 = '8b7887328b45c0722a3c14b2222c46505e869bb747a4c15caef251a006639cfd';
 const MAX_HEADER = 32 * 1024 ** 2;
 const MAX_LOCK = 4 * 1024 ** 2;
 const sha = bytes => crypto.createHash('sha256').update(bytes).digest('hex');
@@ -34,8 +34,8 @@ function sourceBinding(lock, patch) {
       ':\\r?\\n    resolution: \\{integrity: ' + escape(source.integrity) + '\\}\\r?$', 'gm');
     need([...text.matchAll(expression)].length === 1);
   }
-  need([...text.matchAll(/^  app-builder-lib@26\.15\.3: e82b8e4d463c6d1eaa9b92a1bb747be55f011b1e133b487351f66d381b9dca95\r?$/gm)].length === 1);
-  const snapshot = /^  app-builder-lib@26\.15\.3\(patch_hash=e82b8e4d463c6d1eaa9b92a1bb747be55f011b1e133b487351f66d381b9dca95\)[^\r\n]*:\r?\n((?:    [^\r\n]*\r?\n|\r?\n)*)/gm;
+  need([...text.matchAll(/^  app-builder-lib@26\.15\.3: 44928407a4728592d5e4bd11d9f0b3ca2225c70e87215faddff13290210d8147\r?$/gm)].length === 1);
+  const snapshot = /^  app-builder-lib@26\.15\.3\(patch_hash=44928407a4728592d5e4bd11d9f0b3ca2225c70e87215faddff13290210d8147\)[^\r\n]*:\r?\n((?:    [^\r\n]*\r?\n|\r?\n)*)/gm;
   const snapshots = [...text.matchAll(snapshot)];
   // pnpm creates separate snapshots for peer dependency contexts. Every
   // context must retain the reviewed patch and the same single resedit edge.
@@ -153,13 +153,16 @@ async function proveWindowsElectronInternal(input) {
   await builder.addWinAsarIntegrity(sentinel, integrity);
   need(reads === 1 && writes === 1 && Buffer.isBuffer(generated));
   if (!generated.equals(input.candidate)) {
-    // Read only the public release number; generate every resource again from
-    // official bytes, the exact upstream editor and the fixed source icon.
+    // Select only a reviewed public product identity and release number; generate
+    // every resource again from official bytes, the pinned editor and source icon.
     const resedit = load('resedit/dist/index.js');
     const candidateResources = resedit.NtExecutableResource.from(resedit.NtExecutable.from(input.candidate));
     const versions = resedit.Resource.VersionInfo.fromEntries(candidateResources.entries);
     need(versions.length === 1);
     const values = versions[0].getStringValues({ lang: 1033, codepage: 1200 });
+    const productName = values.ProductName;
+    need(typeof productName === 'string' && packet.branding.productNames.includes(productName) &&
+      values.FileDescription === productName);
     const release = values.FileVersion;
     need(typeof release === 'string' && /^(0|[1-9][0-9]{0,4})\.(0|[1-9][0-9]{0,4})\.(0|[1-9][0-9]{0,4})$/.test(release));
     const numbers = release.split('.').map(Number);
@@ -167,7 +170,7 @@ async function proveWindowsElectronInternal(input) {
     const editor = load(editorId);
     need(Object.keys(editor).join(',') === 'editWindowsResources' && typeof editor.editWindowsResources === 'function');
     await editor.editWindowsResources({ file: sentinel,
-      versionStrings: { ProductName: packet.branding.productName, FileDescription: packet.branding.productName },
+      versionStrings: { ProductName: productName, FileDescription: productName },
       fileVersion: release, productVersion: release, iconPath: 'aglit-fixed-public-icon.ico' });
     need(reads === 2 && writes === 2 && iconReads === 1);
   }

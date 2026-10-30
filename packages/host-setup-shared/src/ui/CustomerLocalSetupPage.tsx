@@ -7,14 +7,11 @@ import { CustomerSetupStateHeader } from './CustomerSetupStateHeader';
 import { CustomerVmControls } from './CustomerVmControls';
 import { CustomerVmResourceSettings } from './CustomerVmResourceSettings';
 import { useEffect, useRef, useState } from 'react';
-import { canOpenCustomerHostProduct, customerDefaultEmployeeName, customerLocalProviders, customerMacLocalProviders, type CustomerLocalProvider } from '../contracts/customer-local-setup-contract';
+import { canOpenCustomerHostProduct, customerDefaultEmployeeName, customerWindowsLocalProviders, customerMacLocalProviders, type CustomerLocalProvider } from '../contracts/customer-local-setup-contract';
 import { getCustomerLocalSetupBridge, type CustomerLocalDraft, type CustomerLocalSetupState } from './customerSetupBridge';
 import { customerSetupFailureDetails, type CustomerSetupFailureDetails } from './customerSetupFailureMessage';
 import { computerSetupTerms } from '../contracts/customer-computer-setup';
 import { customerOAuthDeviceOnlyProviders, customerOAuthUnsupportedProviders, type CustomerModelAccountView, type CustomerOAuthProvider } from '../contracts/customer-oauth-account';
-import productIntro from './product-intro-copy.json';
-import subscriptionCopy from './subscription-copy.json';
-import { ProductIntroduction, productIntroductionButton } from './ProductIntroduction';
 
 const initialDraft: CustomerLocalDraft = { employeeName: customerDefaultEmployeeName, providers: [],
   primaryProvider: null, model: null, systemPrompt: '' };
@@ -37,9 +34,12 @@ export function CustomerLocalSetupPage({ embedded = false, accountsOnly = false 
   const [state, setState] = useState<CustomerLocalSetupState | null>(null);
   const [draft, setDraft] = useState<CustomerLocalDraft>(initialDraft);
   const [savedAccountDraft, setSavedAccountDraft] = useState<string | null>(null);
+  const [grokConnecting,setGrokConnecting]=useState(false);
+  const [grokCode,setGrokCode]=useState('');
+  const [grokSubmitting,setGrokSubmitting]=useState(false);
   const [oauthAccounts, setOAuthAccounts] = useState<Partial<Record<CustomerLocalProvider, CustomerModelAccountView>>>({});
   const defaultModelFor = (provider: CustomerLocalProvider | null) => provider && oauthAccounts[provider]?.status === 'connected' ? oauthAccounts[provider]?.defaultModel ?? null : null;
-  const providers = (state?.platform.os === 'mac' ? customerMacLocalProviders : customerLocalProviders).map(id => ({ id, label: providerLabels[id] }));
+  const providers = (state?.platform.os === 'mac' ? customerMacLocalProviders : customerWindowsLocalProviders).map(id => ({ id, label: providerLabels[id] }));
   const [pending, setPending] = useState<string | null>(null);
   const [stopping, setStopping] = useState(false);
   const [error, setError] = useState<CustomerSetupFailureDetails | null>(null);
@@ -50,7 +50,6 @@ export function CustomerLocalSetupPage({ embedded = false, accountsOnly = false 
   const [loadAttempt, setLoadAttempt] = useState(0);
   const [downloadedFactorySelected, setDownloadedFactorySelected] = useState(false);
   const [termsAccepted, setTermsAccepted] = useState(false);
-  const [introDismissed, setIntroDismissed] = useState(false);
   const [creationResources, setCreationResources] = useState<ComputerSetupResources | null>(null);
   const creationAllocation = creationResources ?? state?.resourceOffer?.defaults;
   const allocationValid = (() => { try { if(creationAllocation) parseComputerSetupResources(creationAllocation,state?.resourceOffer); return true; } catch { return false; } })();
@@ -199,7 +198,8 @@ export function CustomerLocalSetupPage({ embedded = false, accountsOnly = false 
   const savedSelection = state?.vm.selectionLocked === true &&
     state.draft?.primaryProvider === draft.primaryProvider && state.draft?.model === draft.model &&
     state.draft?.providers.join('\0') === draft.providers.join('\0');
-  const draftComplete = draft.providers.length > 0 && draft.model !== null &&
+  const windowsBrowserAccountReady=savedSelection||state?.platform.os!=='windows'||draft.primaryProvider==='codex'||draft.providers.includes('codex');
+  const draftComplete = windowsBrowserAccountReady && draft.providers.length > 0 && draft.model !== null &&
     draft.primaryProvider !== null && draft.providers.includes(draft.primaryProvider) &&
     (savedSelection || modelsFor(draft.primaryProvider).some(model => model === draft.model));
   const accountAvailable = (provider: CustomerLocalProvider) => !providerUnsupported(provider) && state?.detectedAccounts.some(account => account.provider === provider && account.status === 'available') === true;
@@ -219,7 +219,9 @@ export function CustomerLocalSetupPage({ embedded = false, accountsOnly = false 
     const label = oauthLabels[provider];
     void run(mode === 'connect' ? `Connecting ${label}…` : `Checking ${label}…`, async () => {
       setOAuthAccounts(current => ({ ...current, [provider]: undefined }));
-      const view = await bridge.oauthProvider!({ provider, mode });
+      let view:Awaited<ReturnType<NonNullable<typeof bridge.oauthProvider>>>;
+      if(provider==='grok'&&mode==='connect')setGrokConnecting(true);
+      try{view=await bridge.oauthProvider!({ provider, mode });}finally{setGrokConnecting(false);setGrokCode('');}
       if (live.current) {
         setOAuthAccounts(current => ({ ...current, [provider]: view }));
         if (view.status === 'connected' && view.models.length)
@@ -277,7 +279,7 @@ export function CustomerLocalSetupPage({ embedded = false, accountsOnly = false 
     void run(reconnecting ? 'Connecting to your mini computer…' : 'Preparing your mini computer…', () => bridge.activateVm());
   }, [embedded, initializing, bridge, step, busy, error, draftComplete, requiresConfigurationSave, state, reconnecting]);
   const steps = ['Set up your mini computer', 'Name your AI', 'Choose an AI provider', 'Getting your mini computer ready'];
-  const descriptions = [productIntro.description, 'Choose how your agent appears in Aglit.', 'Connect the account your agent will use.', 'Your mini computer will appear here when the connection is ready.'];
+  const descriptions = ["Set up a private mini computer for your agent's browser, files, and apps.", 'Choose how your agent appears in Aglit.', 'Connect the account your agent will use.', 'Your mini computer will appear here when the connection is ready.'];
   const nativeSetupFailed=state?.vm.configuration?.state==='error'||state?.vm.runtime?.state==='error';
   const centeredProgress=!embedded&&!nativeSetupFailed&&(progressing||step===3&&!error)&&(step===0||step===3);
   const nativePhase=state?.vm.phase;
@@ -294,9 +296,6 @@ export function CustomerLocalSetupPage({ embedded = false, accountsOnly = false 
     disabled={busy} onClick={() => setSelectedStep(step - 1)}>
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" className="h-5 w-5" aria-hidden="true"><path d="M19 12H5m7 7-7-7 7-7" strokeLinecap="round" strokeLinejoin="round" /></svg>
   </button>;
-  if (!embedded && !accountsOnly && !initializing && !busy && !error && state?.vm.state === 'new' && !introDismissed) return <main className="min-h-screen bg-white text-neutral-950">
-    <ProductIntroduction actions={<div className="space-y-3"><button type="button" className={productIntroductionButton} onClick={() => setIntroDismissed(true)}>Continue setup</button><p className="max-w-prose text-xs leading-5 text-neutral-600">{subscriptionCopy.accountTrial} Nothing is charged unless you choose to purchase. Local mini computer use remains available.</p></div>} />
-  </main>;
   if (!embedded && !accountsOnly && state?.vm.manuallyStopped === true) return <main className="flex min-h-screen items-center justify-center bg-white px-6 py-16 text-neutral-950">
     <div className="w-full max-w-sm space-y-6 text-center">
       <CustomerSetupStateHeader active={busy} title={<>{draft.employeeName || customerDefaultEmployeeName} is stopped</>}
@@ -334,14 +333,13 @@ export function CustomerLocalSetupPage({ embedded = false, accountsOnly = false 
   return (
     <main className={embedded ? `relative ${accountsOnly ? "w-full max-w-xl " : step > 0 ? "pt-16 " : ""}text-neutral-950` : "relative flex min-h-screen items-center justify-center bg-white px-6 py-16 text-neutral-950"}>
       {backNavigation}
-      {!embedded && !accountsOnly && step === 0 && state?.vm.state === 'new' && introDismissed ? <button type="button" aria-label="Back to introduction" className="absolute left-5 top-5 inline-flex h-11 w-11 items-center justify-center rounded-full text-2xl text-neutral-700 hover:bg-neutral-100" disabled={busy} onClick={() => setIntroDismissed(false)}><span aria-hidden="true">‹</span></button> : null}
       <style>{`
         @keyframes aglit-setup-enter { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: translateY(0); } }
         @media (prefers-reduced-motion: no-preference) { .aglit-setup-step:not([hidden]) { animation: aglit-setup-enter 240ms ease-out both; } }
       `}</style>
       <div className={embedded ? "space-y-6 text-center" : `w-full ${step === 2 ? "max-w-xl" : "max-w-[420px]"} space-y-8 text-center`}>
       {!embedded && <CustomerSetupStateHeader active={initializing || centeredProgress || busy || progressing && step !== 1}
-        title={centeredProgress?(step===0?'Setting up your mini computer':'Getting your mini computer ready'):step===0?`${productIntro.titleLead} ${productIntro.titleEnd}`:steps[step]}
+        title={centeredProgress?(step===0?'Setting up your mini computer':'Getting your mini computer ready'):steps[step]}
         titleClassName={step===0&&!centeredProgress?'text-4xl font-semibold leading-tight tracking-[-0.035em]':'text-[28px] font-semibold leading-tight tracking-[-0.035em]'}
         description={centeredProgress?progressLabel:descriptions[step]} descriptionRole={centeredProgress?'status':undefined}
         descriptionClassName="mx-auto max-w-[340px] text-[15px] leading-6 text-neutral-500" />}
@@ -353,8 +351,8 @@ export function CustomerLocalSetupPage({ embedded = false, accountsOnly = false 
       {embedded && !accountsOnly && state?.vm.state === 'enrolled' && <CustomerVmResourceSettings />}
 
       <section hidden={embedded || step !== 0} className="space-y-4" aria-label="Mini computer setup">
-        <h2 className={embedded ? "text-lg font-semibold" : "sr-only"}>{productIntro.titleLead} {productIntro.titleEnd}</h2>
-        {state && state.platform.supported === false && <p role="alert">{state.platform.reason === 'windows-11-pro-required' ? 'This existing mini computer requires its original Windows 11 Pro host.' : state.platform.reason === 'windows-hypervisor-unavailable' ? 'Windows virtualization could not be verified. Restart Windows and try again.' : 'Mini computer setup requires an Apple silicon Mac or a supported Windows 11 computer.'}</p>}
+        <h2 className={embedded ? "text-lg font-semibold" : "sr-only"}>{steps[0]}</h2>
+        {state && state.platform.supported === false && <p role="alert">{state.platform.reason === 'windows-hypervisor-unavailable' ? 'Windows virtualization could not be verified. Restart Windows and try again.' : 'Mini computer setup requires an Apple silicon Mac or a supported Windows 11 computer.'}</p>}
         {state?.platform.supported && state.platform.os === 'windows' && state.platform.preparation !== 'ready' && <div className="space-y-3">
           <p>{state.platform.preparation === 'enable-virtualization' ? 'Turn on virtualization in your computer’s startup settings, then reopen Aglit.' : state.platform.preparation === 'restart-windows' ? 'Restart Windows to finish preparing your mini computer, then reopen Aglit.' : state.platform.vmEngine === 'openvmm' ? 'Open Windows settings, choose More Windows features, and turn on Windows Hypervisor Platform. Windows may ask for administrator approval and a restart.' : 'Restore the Windows features required by this existing mini computer on its original host.'}</p>
           {state.platform.preparation === 'enable-windows-feature' && <button className={button} disabled={busy} onClick={() => bridge && void run('Opening Windows settings…', () => bridge.prepareWindows())}>Open Windows settings</button>}
@@ -456,7 +454,7 @@ export function CustomerLocalSetupPage({ embedded = false, accountsOnly = false 
       <section hidden={step !== 2} className="aglit-setup-step space-y-8 text-center" aria-label="AI provider">
         {embedded && <h2 className="text-[28px] font-semibold tracking-[-0.035em]">Choose an AI provider</h2>}
         {requiresConfigurationSave && <p role="status" className="text-sm text-neutral-600">Review your account and model, then choose Continue to update your saved setup.</p>}
-        <fieldset disabled={!editable} className="space-y-7">
+        <fieldset disabled={!editable&&!grokConnecting} className="space-y-7">
           <div className="space-y-2">
             <div className="flex items-center justify-between gap-3">
               <span id="customer-provider-label" className="sr-only">AI provider</span>
@@ -488,6 +486,12 @@ export function CustomerLocalSetupPage({ embedded = false, accountsOnly = false 
                 <span className="font-medium">Custom</span><span className="h-4" aria-hidden="true" />
               </button>
             </div>
+            {state?.platform.os==='windows'&&draft.primaryProvider&&draft.primaryProvider!=='codex'&&!windowsBrowserAccountReady&&<p role="status" className="pt-3 text-center text-xs text-neutral-500">Also connect OpenAI for browser access, then select your preferred AI provider.</p>}
+            {state?.platform.os==='windows'&&grokConnecting&&bridge?.completeOAuthCode&&<form className="space-y-2 pt-3" onSubmit={event=>{event.preventDefault();if(grokSubmitting||!grokCode.trim())return;setGrokSubmitting(true);void bridge.completeOAuthCode!({provider:'grok',code:grokCode.trim()}).catch(failure=>setError(customerSetupFailureDetails(failure))).finally(()=>setGrokSubmitting(false));}}>
+              <label className="block text-sm" htmlFor="grok-sign-in-code">If Grok shows a completion code, paste it here.</label>
+              <input id="grok-sign-in-code" disabled={grokSubmitting||stopping} className="w-full rounded-lg border p-2" type="password" autoComplete="off" value={grokCode} maxLength={8192} onChange={event=>setGrokCode(event.target.value)} />
+              <button className={button} disabled={stopping||grokSubmitting||!grokCode.trim()} type="submit">Finish Grok sign-in</button>
+            </form>}
             {draft.primaryProvider && !selectedAvailable && <div className="flex min-h-10 flex-col items-center justify-center gap-3 pt-3 text-xs text-neutral-500">
               {(providerUnsupported(draft.primaryProvider) || providerDeviceOnly(draft.primaryProvider) || selectedOAuth?.issue === 'provider-setup-required') && <p role="status">{providerUnsupported(draft.primaryProvider) ? 'Antigravity does not allow its account login in other AI apps.' : providerDeviceOnly(draft.primaryProvider) ? 'Browser sign-in is unavailable for this provider. Choose another provider.' : `Finish setting up your ${providerLabels[draft.primaryProvider]} account to continue.`}</p>}
               {!providerUnsupported(draft.primaryProvider) && !providerDeviceOnly(draft.primaryProvider) && (draft.primaryProvider === 'codex' ? bridge?.connectProvider ?
@@ -518,7 +522,7 @@ export function CustomerLocalSetupPage({ embedded = false, accountsOnly = false 
       {pending && !stopping && !centeredProgress && <p role="status">{pending}</p>}
       {pending && !stopping && state?.platform.os === 'windows' && ['new', 'creating', 'setup'].includes(state.vm.state) && <button className={button} onClick={() => void stop()}>Cancel setup</button>}
 
-      {(pending === 'Signing in to Codex…' || pending === 'Signing in with ChatGPT…') && !stopping && <button className={button} onClick={() => void stop()}>Cancel sign-in</button>}
+      {(pending === 'Signing in to Codex…' || pending === 'Signing in with ChatGPT…' || ['Grok', 'Claude', 'Muse'].some(label => pending === `Connecting ${label}…`)) && !stopping && <button className={button} onClick={() => void stop()}>Cancel sign-in</button>}
       {stopping && !centeredProgress && <p role="status">Stopping setup…</p>}
       {embedded && error && <SetupFailureAlert failure={error} />}
       {step === 2 && error?.code === 'SETUP_PROVIDER_REFRESH_FAILED' && !guestCodexPreserved && <div className="flex justify-center">

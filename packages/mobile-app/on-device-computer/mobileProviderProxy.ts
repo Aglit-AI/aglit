@@ -8,7 +8,7 @@ type ProxyModule = {
   authorize(): Promise<void>;
   stop(): Promise<void>;
 };
-const native: ProxyModule | undefined = Platform.OS === 'ios' ? NativeModules.MobileProviderProxyModule : undefined;
+const native: ProxyModule | undefined = Platform.OS === 'ios' || Platform.OS === 'android' ? NativeModules.MobileProviderProxyModule : undefined;
 let binding: { key: string; opening: Promise<void> } | null = null;
 export const mobileProxyAvailable = Boolean(native?.available);
 export async function stopMobileProviderProxy() {

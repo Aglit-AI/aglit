@@ -8,16 +8,13 @@ export function consumerToolRequiresApproval(input: {
   readOnly: boolean;
   riskScore: number | null;
   sensitive: boolean;
+  /** Decision from the code-owned action policy; never from the agent score. */
+  policyRequiresApproval?: boolean | null;
 }): boolean {
   if (input.mode === 'all') return true;
   if (input.sensitive) return true;
   if (input.mode === 'read_only') return !input.readOnly;
-  // Missing or malformed agent-supplied scores cannot authorize a mutation.
-  const validRiskScore =
-    typeof input.riskScore === 'number' &&
-    Number.isInteger(input.riskScore) &&
-    input.riskScore >= 0 &&
-    input.riskScore <= 100;
-  if (!validRiskScore) return !input.readOnly;
-  return input.riskScore! > 75;
+  // An agent-supplied score may increase caution, never authorize a write.
+  if (input.riskScore !== null && input.riskScore > 75) return true;
+  return !input.readOnly && input.policyRequiresApproval !== false;
 }

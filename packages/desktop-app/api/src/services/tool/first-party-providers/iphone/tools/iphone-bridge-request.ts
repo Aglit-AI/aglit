@@ -1,3 +1,5 @@
+import { hostPhoneBridgeConfiguration } from '../../../../devices/host-phone-bridge';
+
 export const normalizeBridgeUrl = (value: unknown): string => {
   if (typeof value !== 'string' || value.trim().length === 0) {
     throw new Error(
@@ -49,7 +51,8 @@ export type BridgePayload = {
 // execution id and must wait before issuing another device action.
 const DEFAULT_REQUEST_TIMEOUT_MS = 120000;
 
-export const getBridgeToken = (): string => process.env.AGLIT_HOST_IOS_BRIDGE_TOKEN || '';
+export const getBridgeToken = (): string => hostPhoneBridgeConfiguration().token;
+export const getConfiguredBridgeUrl = (): string | undefined => hostPhoneBridgeConfiguration().bridgeUrl;
 
 export async function requestIphoneBridge(
   bridgeUrl: string,

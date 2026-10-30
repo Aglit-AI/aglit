@@ -309,6 +309,18 @@ export class CustomerMacStoreVm {
         if(createHash('sha256').update(archive).digest('hex')!==value.bootstrapArchiveSha256)throw denied();
       },macStoreRelay:{nonce:this.nonce,vmId:this.identity.vmId,configurationSha256:this.identity.configurationSha256}};
   }
+  /** Cold source reloads must observe guestDidStop, not a saved RAM image. */
+  async waitForGuestShutdown():Promise<void> {
+    let timer:ReturnType<typeof setTimeout>|undefined;
+    try {
+      await Promise.race([this.closed,new Promise<never>((_,reject)=>{timer=setTimeout(()=>reject(Error('Mini computer shutdown remains unconfirmed')),120000)})]);
+      if(this.phase!=='stopped')throw Error('Mini computer must shut down before reopening development source');
+      for(const name of ['state.json','state.vzvmsave']){
+        try{fs.lstatSync(path.join(this.directory,name));throw Error('Saved mini computer state was preserved; cold shutdown is unconfirmed')}
+        catch(error){if((error as NodeJS.ErrnoException).code!=='ENOENT')throw error}
+      }
+    }finally{clearTimeout(timer)}
+  }
   async suspend():Promise<void> {
     this.control('suspend');let timer:ReturnType<typeof setTimeout>|undefined;
     try {await Promise.race([this.closed,new Promise<never>((_,reject)=>{timer=setTimeout(()=>reject(denied()),120000)})])}

@@ -71,3 +71,19 @@ strictly greater than 75,000,000,000 bytes (75 decimal GB) per employee desktop.
 staging floors are separate gates. An unavailable device, an old sample or a queued
 cleanup is not a pass. Notify completion only when every required device is verified;
 otherwise report each below-target/unknown device, netfree and protected cause.
+
+For native pnpm preclaim deferrals with sufficient free disk, inspect the
+original executable and native request closure before purging more dependencies.
+On original Agle, pnpm 12.6.0's frontend was the installer's hard link to its
+vendor image, while the strict native guard required a single-link executable.
+Qualification used the installer's supported copy layout with no native
+readers, preserving the original path, version, bytes, ACLs, extended attributes
+and vendor image, and retaining the original frontend for recovery. The actual
+filtered dependency prepare then passed. This incident does not authorize
+unknown hard links or a different store/graph.
+
+Known idempotent service builds can opt into the existing bounded retry policy
+in both the authored pipeline and legacy package metadata. A package-manager
+preclaim may yield to another original package's work; native closure, source,
+backoff and fresh progression checks still apply before retry. Keep uncertain
+publication recovery separate from build retry.

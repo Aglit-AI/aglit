@@ -7,9 +7,7 @@ const root = path.join(__dirname, '..', '..');
 
 function selectDevCommands({ platform = process.platform, args = [] } = {}) {
   const hostOnly = args.includes('--preset=lean') || args.includes('--compile-only');
-  const combinedStack = args.some(value => ['--preset=default', '--preset=all', '--preset=web'].includes(value)) ||
-    ['AGLIT_DEV_WITH_PUBLIC_API', 'AGLIT_DEV_WITH_WEB', 'AGLIT_DEV_WITH_MOBILE'].some(name => process.env[name] === '1');
-  if (platform === 'darwin' && (hostOnly || !combinedStack)) {
+  if (platform === 'darwin' && hostOnly) {
     return {
       command: process.execPath,
       args: [
@@ -91,6 +89,15 @@ function main() {
   if (process.argv.includes('--print-command-selection')) {
     process.stdout.write(`${JSON.stringify({ ...selection, environment: Object.fromEntries(['AGLIT_DEV_LEAN', 'AGLIT_DEV_WITH_PUBLIC_API', 'AGLIT_DEV_WITH_WEB', 'AGLIT_DEV_WITH_ELECTRON', 'AGLIT_DEV_WITH_MOBILE', 'AGLIT_DEV_WATCH_WORKSPACES', 'AGLIT_DEV_WATCH_INTERFACES', 'AGLIT_DEV_WATCH_PUBLIC_CHAT', 'AGLIT_DEV_BUILD_NATIVE_HELPERS', 'AGLIT_DEV_BOOT_MOBILE_SIMULATOR', 'AGLIT_MAC_STORE_DEVELOPMENT_APP', 'AGLIT_MAC_STORE_DEVELOPMENT_PROFILE_ID'].map(name => [name, process.env[name]])) }, null, 2)}\n`);
     return;
+  }
+
+  // Hold source ownership across cold preparation and the existing shared stack.
+  if (process.env.AGLIT_DEV_WITH_ELECTRON === '1') require('./source-preparation.cjs').prepareDevelopmentSourceFiles();
+
+  if (process.env.AGLIT_DEV_WITH_PUBLIC_API === '1' || process.env.AGLIT_DEV_WITH_WEB === '1') {
+    require('./shared-stack-prerequisites.cjs').prepareSharedStack({
+      publicApi: process.env.AGLIT_DEV_WITH_PUBLIC_API === '1', web: process.env.AGLIT_DEV_WITH_WEB === '1',
+    });
   }
 
   const isWin = process.platform === 'win32';

@@ -11,6 +11,8 @@ class SharedKeychainPackage : ReactPackage {
       MobileVoiceSessionModule(reactContext),
       MobileComputerExecutionModule(reactContext),
       MobileKeyboardModule(reactContext),
+      MobileCodexModule(reactContext),
+      MobileProviderProxyModule(reactContext),
       MobileWebAuthnModule(reactContext)
     )
 

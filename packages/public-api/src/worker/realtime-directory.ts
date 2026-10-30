@@ -1,6 +1,7 @@
 import type { DurableObjectState } from '@cloudflare/workers-types';
-import type { CloudflareRealtimeScope, CloudflareRealtimeSessionRecord, CloudflareRealtimeSourceScope } from './cloudflare-realtime-sfu';
-import type { RealtimeSessionStateEnv } from './realtime-session-state';
+import type { CloudflareRealtimeSessionRecord } from './realtime-session-state';
+type CloudflareRealtimeSourceScope = Pick<CloudflareRealtimeSessionRecord, 'deviceId' | 'streamId'>;
+type CloudflareRealtimeScope = CloudflareRealtimeSourceScope & Partial<Pick<CloudflareRealtimeSessionRecord, 'agentId' | 'chatSessionId'>>;
 const DAY = 86_400_000;
 const stream = (scope: CloudflareRealtimeSourceScope) => scope.streamId || 'display-1';
 const migrationKey = (scope: CloudflareRealtimeScope, source: boolean) =>
@@ -59,21 +60,6 @@ export async function handleRealtimeDirectory(ctx: DurableObjectState, request: 
   const records=[...ctx.storage.sql.exec<{data:string}>(`SELECT data FROM realtime_directory WHERE ${filters.join(' AND ')} ORDER BY created_at DESC LIMIT 32`,...args)].map(row=>JSON.parse(row.data));
   return Response.json({initialized,records});
 }
-export async function requestRealtimeDirectory(env: RealtimeSessionStateEnv, scope: CloudflareRealtimeScope,
-  operation: {action:'read';source?:boolean}|{action:'upsert'|'import';source?:boolean;records:CloudflareRealtimeSessionRecord[]}|{action:'close';sessionId:string}
-): Promise<{initialized:boolean;records:CloudflareRealtimeSessionRecord[]}|null> {
-  if(!env.REALTIME_SESSION_STATE)return null;
-  const response=await env.REALTIME_SESSION_STATE.get(env.REALTIME_SESSION_STATE.idFromName('realtime-directory:v1:'+scope.deviceId))
-    .fetch('https://realtime-session.internal/directory',{method:'POST',body:JSON.stringify({scope,...operation}),signal:AbortSignal.timeout(5000) as never});
-  if(!response.ok)throw Error('Realtime directory storage failed ('+response.status+')');
-  if(response.status===204)return null;
-  const result=await response.json() as {initialized:boolean;records:CloudflareRealtimeSessionRecord[]};
-  const source='source' in operation && operation.source;
-  if(typeof result.initialized!=='boolean'||!Array.isArray(result.records)||result.records.length>32||result.records.some(record=>record.deviceId!==scope.deviceId||stream(record)!==stream(scope)||
-      source && record.participantRole!=='publisher'||!source&&(scope.chatSessionId&&record.chatSessionId!==scope.chatSessionId||scope.agentId&&record.agentId!==scope.agentId)))throw Error('Mismatched realtime directory response');
-  return result;
-}
-
 export async function pruneRealtimeDirectory(ctx:DurableObjectState):Promise<void>{
   const now=Date.now();
   ctx.storage.sql.exec('DELETE FROM realtime_directory WHERE expires_at<=?',now);

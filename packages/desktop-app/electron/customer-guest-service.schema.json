@@ -37,6 +37,72 @@
         "brokerReady": {"const": true}, "ok": {"const": false},
         "authMode": {"const": "customer-local-owner"}, "nativeBrowser": {"const": false}
       }
+    },
+    "developmentCodexAuthRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "refresh",
+        "expectedAccountId"
+      ],
+      "properties": {
+        "refresh": {
+          "type": "boolean"
+        },
+        "expectedAccountId": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "minLength": 1,
+          "maxLength": 256,
+          "pattern": "^[^\\u0000-\\u0020\\u007f]+$"
+        }
+      },
+      "oneOf": [
+        {
+          "properties": {
+            "refresh": {
+              "const": false
+            },
+            "expectedAccountId": {
+              "type": "null"
+            }
+          }
+        },
+        {
+          "properties": {
+            "refresh": {
+              "const": true
+            },
+            "expectedAccountId": {
+              "type": "string"
+            }
+          }
+        }
+      ]
+    },
+    "developmentCodexAuthTokens": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "accessToken",
+        "chatgptAccountId"
+      ],
+      "properties": {
+        "accessToken": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 65536,
+          "pattern": "^[^\\u0000-\\u0020\\u007f]+$"
+        },
+        "chatgptAccountId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256,
+          "pattern": "^[^\\u0000-\\u0020\\u007f]+$"
+        }
+      }
     }
   }
 }

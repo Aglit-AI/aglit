@@ -89,6 +89,17 @@ completed tools and HTTP 200 alone do not prove a completed reply.
 
 ### Native Host VM development
 
+For a source-backed macOS guest permission change, choose **Later** in the OS
+restart dialog and use the existing Desktop generation reload. This retained the
+VM/profile and picked up the microphone grant on Mike. macOS **Quit & Reopen**
+launched the signed development shell without its required source-session argument;
+that failed launch then vetoed guarded Host cleanup. If this already happened,
+verify the exact task-owned executable, UID, parent and missing source-session/
+guest-profile environment before normally closing that failed launch, then recover
+through the original source launcher. Preserve valid source processes, native idle
+checks, VM identity and existing grants. A new permission switch alone is not
+audio proof: verify decoded speaker samples and the exact virtual microphone input.
+
 For physical-iPhone mini-computer QA, `run-ios-device.js` and store builds use
 the same `scripts/mobile/device-native-inputs.cjs` preparation for the pinned
 Codex, Vitre and OAuth libraries. A native app built without those flags cannot
@@ -125,16 +136,21 @@ check on the native app before accepting browser or purchase workflows.
 - Continuous iPhone syslog collection is off by default. Start `idevicesyslog` only for a specific active debugging need, with a bounded duration and cleanup of the exact owned process on timeout, interruption, and completion. Do not detach collectors or leave them behind after QA.
 - Lean dev preflight stops current-user orphaned `idevicesyslog` processes; it preserves collectors whose parent is still alive. When physical-host cleanup is needed for the authorized task, run `node scripts/dev/stop-orphaned-iphone-logs.js` on the verified registered host (`--dry-run` previews the targets). VM cleanup cannot reclaim host processes, and the full VM preflight should not be run on the physical host just to stop collectors.
 
-- Create task checkouts with `python3 scripts/dev/create-task-worktree.py <path> --branch <branch> --base <reviewed-ref> --include <needed-path>`. The versioned profile applies sparse rules before checkout and verifies that excluded proof/media and generated files are absent. Avoid broad `docs`/`packages` selections when a source/test leaf is enough. Archived media requires explicit `--with-proof-media`.
-- Put durable task worktrees outside OS temporary directories, for example `~/Projects/aglit-task-worktrees/<task>`. The macOS temporary-file cleaner was observed scanning old checkout files under `/private/tmp`; Git registration does not exclude them from that cleaner. Preserve existing active worktrees rather than moving or deleting them during performance cleanup.
+- Reuse an existing checkout. Only for a user-requested worktree, use `python3 scripts/dev/create-task-worktree.py <path> --branch <branch> --base <reviewed-ref> --include <needed-path>`. The versioned profile applies sparse rules before checkout and verifies that excluded proof/media and generated files are absent. Avoid broad `docs`/`packages` selections when a source/test leaf is enough. Archived media requires explicit `--with-proof-media`.
+- When a worktree was explicitly requested, keep it outside OS temporary directories, for example `~/Projects/aglit-task-worktrees/<task>`. The macOS temporary-file cleaner was observed scanning old checkout files under `/private/tmp`; Git registration does not exclude them from that cleaner. Preserve existing active worktrees rather than moving or deleting them during performance cleanup.
 - Start dependency-free and install only the required package closure when a focused check needs it. Never copy or share writable `node_modules` across checkouts. Sparse checkout does not limit untracked dependency installs; inspect their scope and headroom separately.
 
 - In the managed macOS VM, use `pnpm run dev:lean-vm` before long local dev, mobile QA, or deploy loops to stop stale simulator/log-stream probes and booted simulators while keeping the packaged managed supervisor/tunnel running.
 - The expected VM steady state is Chrome plus local Aglit dev. Keep iOS Simulator shut down; mobile QA uses the attached physical phone through its registered host bridge.
+- Employee-device policy forbids installing or downloading Simulator components as well as booting them, including inside managed guests. A native asset compiler or component-preflight error is not authorization to install a runtime. Restore the source- and hash-validated original compiled-resource cache used by the mobile device build, then verify the actual archived resource hashes. Keep the selected device SDK and normal signing gates.
+- Attribute sudden capacity loss before purging a warm compiler lane. On October 29 an unrelated iOS runtime download and its generated data consumed the build reserve while native work was running. Non-Pipeline writers can exhaust that reserve even when Pipeline stops its own work. Preserve live owners; any authorized component retirement must use the exact native runtime identity and native uninstall tooling, with a fresh check for booted devices. Do not delete system asset directories by hand or disable the reserve guard.
+
 - Never stop, kill, or restart Chrome from lean-VM/dev tooling. Preserve the existing Chrome process, authenticated profiles, tabs, and extension state. Use `pnpm run dev:lean-vm -- --stop-screen-sharing` when CUA/screenshots are enough and VNC is not needed.
 - Do not stop packaged `/Applications/Aglit AI.app` on managed remote devices unless you are deliberately debugging packaged startup; the managed supervisor keeps the remote tunnel alive while local dev runs.
 
 ## HMR Notes
+
+For signed source guests, qualify both the API and MCP bundles from the selected immutable generation. A successful API catalog read does not prove that a chat can call the tool. Resolve an admitted absolute development dist independently of the launcher's workspace discovery; a signed app can start outside the source workspace and otherwise fall back to an older packaged MCP. Mike's actual chat called the new VM status action only after its matching MCP sidecar was selected. Preserve backend authorization and verify the persisted tool execution, rather than treating a model's availability claim as catalog evidence.
 
 - HMR supported:
   - Desktop API (`packages/desktop-app/api/src/*`)
@@ -357,3 +373,13 @@ Nx API and Electron outputs are scoped separately so restoring API build artifac
 A fresh Chrome installation has no Preferences file. Initialize the real profile with the shared Windows Chrome initializer before running the official extension checker. Host and managed bootstrap own machine policy; the ordinary Desktop runtime verifies that policy and waits for the official extension instead of writing the protected Policies registry. Keep Chrome launches within the original VM and reuse its existing browser process.
 
 Exercise durable tool-result writes under the actual guest limited token. A 219-character receipt target passed path normalization but its longer temporary sibling failed in Windows FileStream, leaving tools executed without readable result files. Compact target-bound staging names passed both direct replacement and the normal write fence under elevated and limited guest tokens. Preserve atomic replacement, original ACLs, mutation fences and failed-write evidence; a successful host-side write or GetFullPath check does not prove the guest write path. Use a fresh product chat after repair and verify actual result reads and browser/computer behavior.
+
+
+For original Mac disk resizing, qualify the file operation inside the actual
+signed App Sandbox Host before touching the employee disk. Validate the result
+with Apple's independent native reader and full Recovery/volume identity
+comparison. A 1 GB increase overlaps the old Recovery extent; read from the
+original immutable ASIF directory while appending new chunks. The ASIF metadata
+chunk in the admitted image is `0xffffffff`, not an all-ones 64-bit sentinel.
+Fixture success is separate from the canonical tool request, real guest APFS
+growth, positive OS shutdown and subsequent normal application reopen.

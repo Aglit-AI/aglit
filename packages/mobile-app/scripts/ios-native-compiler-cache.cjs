@@ -19,10 +19,62 @@ function ownedDirectory(directory) {
     throw Error('Original owned native compiler directory required');
   }
 }
-function acquireCompilerCache(iosRoot, env = process.env) {
+function requiredNativeComponents(env, compiledResources) {
+  const read = args => execFileSync('/usr/bin/xcrun', args, { env, encoding: 'utf8', timeout: 20000, maxBuffer: 4 * 1024 * 1024 });
+  let xcodebuild, xcodeVersion, sdkVersion, sdkBuild, runtimes, images = {};
+  try {
+    xcodebuild = fs.realpathSync(read(['--find', 'xcodebuild']).trim());
+    xcodeVersion = execFileSync(xcodebuild, ['-version'], { env, encoding: 'utf8', timeout: 10000, maxBuffer: 65536 }).trim();
+    sdkVersion = read(['--sdk', 'iphoneos', '--show-sdk-version']).trim();
+    sdkBuild = read(['--sdk', 'iphoneos', '--show-sdk-build-version']).trim();
+    if (!compiledResources) {
+      runtimes = JSON.parse(read(['simctl', 'list', 'runtimes', '--json']));
+      if (!Array.isArray(runtimes.runtimes) || runtimes.runtimes.length > 256) throw Error('Invalid native component inventory');
+    }
+  } catch {
+    throw Error('Selected Xcode component inventory unavailable; no compiler reservation created');
+  }
+  // This device build copies already compiled resources. The caller's receipt
+  // was revalidated against the exact checkout and cache before component admission.
+  if (compiledResources) return { kind: 'aglit-ios-required-components-v1', xcodebuild, xcodeVersion, deviceSdk: { version: sdkVersion, build: sdkBuild }, compiledResources };
+  // Bundled runtimes need not have a separately registered disk image. Retain
+  // matching image metadata when available without making it an admission rule.
+  try {
+    const value = JSON.parse(read(['simctl', 'runtime', 'list', '--json']));
+    if (value && typeof value === 'object' && !Array.isArray(value) && Object.keys(value).length <= 256) images = value;
+  } catch { /* The available runtime inventory remains authoritative. */ }
+  const availableIosRuntimes = [];
+  for (const runtime of runtimes.runtimes) {
+    if (runtime?.isAvailable !== true || !/^com\.apple\.CoreSimulator\.SimRuntime\.iOS-[0-9-]+$/.test(runtime.identifier || '')) continue;
+    if (!/^\d+(?:\.\d+){1,2}$/.test(runtime.version || '') || !/^[A-Za-z0-9]{1,32}$/.test(runtime.buildversion || '')) continue;
+    const image = Object.values(images).find(value => value?.state === 'Ready' && value.platformIdentifier === 'com.apple.platform.iphonesimulator' && value.runtimeIdentifier === runtime.identifier && value.build === runtime.buildversion);
+    if (typeof runtime.bundlePath !== 'string' || typeof runtime.runtimeRoot !== 'string' || !path.isAbsolute(runtime.bundlePath) || !path.isAbsolute(runtime.runtimeRoot)) continue;
+    let bundlePath, runtimeRoot;
+    try {
+      bundlePath = fs.realpathSync(runtime.bundlePath); runtimeRoot = fs.realpathSync(runtime.runtimeRoot);
+      if (!fs.statSync(bundlePath).isDirectory() || !fs.statSync(runtimeRoot).isDirectory()) continue;
+    } catch { continue; }
+    const imageMetadata = image && /^[A-Fa-f0-9]{8}(?:-[A-Fa-f0-9]{4}){3}-[A-Fa-f0-9]{12}$/.test(image.identifier || '') ? { imageIdentifier: image.identifier } : {};
+    availableIosRuntimes.push({ identifier: runtime.identifier, ...imageMetadata, version: runtime.version, build: runtime.buildversion, bundlePath, runtimeRoot });
+  }
+  // CoreSimulator availability is a necessary component check, not proof that
+  // actool or a product build succeeded. Do not impose SDK/runtime equality.
+  if (!availableIosRuntimes.length) throw Error('An available iOS Simulator runtime is required for native asset compilation; install compatible platform support in the selected Xcode before building');
+  return { kind: 'aglit-ios-required-components-v1', xcodebuild, xcodeVersion, deviceSdk: { version: sdkVersion, build: sdkBuild }, availableIosRuntimes };
+}
+function acquireCompilerCache(iosRoot, env = process.env, compiledResources = null) {
   if (process.platform !== 'darwin') throw Error('Native macOS compiler cache required');
-  const source = fs.realpathSync(iosRoot), directory = compilerDirectory(source, env);
+  const source = fs.realpathSync(iosRoot);
   ownedDirectory(source);
+  if (compiledResources) {
+    const root = execFileSync('git', ['rev-parse', '--show-toplevel'], { cwd: source, encoding: 'utf8' }).trim();
+    if (source !== path.join(root, 'packages/mobile-app/ios')) throw Error('Original iOS source required for compiled resources');
+    const revision = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim();
+    const admitted = require('../../../scripts/deploy/ios-compiled-resources.cjs').readCompiledResources(root, revision, compiledResources.manifest);
+    if (!admitted || JSON.stringify(admitted) !== JSON.stringify(compiledResources)) throw Error('Compiled resource admission changed');
+  }
+  const requiredComponents = requiredNativeComponents(env, compiledResources);
+  const directory = compilerDirectory(source, env);
   const root = path.dirname(directory);
   for (const current of [path.dirname(root), root]) {
     if (!fs.existsSync(current)) fs.mkdirSync(current, { mode: 0o700 });
@@ -62,7 +114,7 @@ function acquireCompilerCache(iosRoot, env = process.env) {
     requireOriginalOwner();
     fs.unlinkSync(owner); fs.rmdirSync(lock); closed = true;
   };
-  return { directory, close, closeAfterFailure() {
+  return { directory, requiredComponents, close, closeAfterFailure() {
     // A reported compiler failure is not proof that all native children stopped.
     // Release only our unchanged lock after complete process/open-file checks.
     const pattern = directory.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');

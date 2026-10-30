@@ -1,3 +1,5 @@
+import {customerGuestSshOptions,shellQuote} from './customer-guest-ssh-options';
+export {customerGuestSshOptions,shellQuote} from './customer-guest-ssh-options';
 import type { NativeCustomerGuestEnrollment } from './customer-mac-guest-authority';
 import type { CustomerHostVmCloseIntent } from '../../host-setup-shared/src/contracts/customer-host-vm-lifecycle';
 import { customerMacGuestAwakeCommand } from './customer-mac-guest-awake';
@@ -57,26 +59,9 @@ export interface CustomerGuestArtifact {
 }
 
 /** Fixed SSH policy, shared by controller and native activation validation. */
-export function customerGuestSshOptions(options: Readonly<LocalMacGuestOptions>, phase: 'control' | 'bootstrap' = 'control'): string[] {
-  return [
-    '-F', '/dev/null', '-T', '-o', 'GlobalKnownHostsFile=/dev/null', '-o', 'IdentityAgent=none',
-    '-o', 'PasswordAuthentication=no', '-o', 'KbdInteractiveAuthentication=no',
-    // No ambient forwarding configuration is read. Source-owned callers may add
-    // their fixed -L/-R tunnel, so do not clear command-line forwarding here.
-    '-o', 'ForwardAgent=no',
-    // Bootstrap remains cancellable by its native owner; a slow cold guest
-    // must not fail the installer at an arbitrary eight-second SSH handshake.
-    '-o', 'BatchMode=yes', '-o', phase === 'bootstrap' ? 'ConnectTimeout=0' : 'ConnectTimeout=8', '-o', 'StrictHostKeyChecking=yes',
-    // -o values use ssh_config parsing even when passed as one argv item.
-    // Quote the known-hosts path and pass the identity as its own -i argument.
-    '-o', `UserKnownHostsFile="${options.sshKnownHostsFile.replace(/["\\]/g, '\\$&')}"`,
-    '-i', options.sshIdentityFile, '-o', 'IdentitiesOnly=yes',
-    '-o', `HostKeyAlias=aglit-guest-${options.vmId}`,
-  ];
-}
 
 const name = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/;
-export const shellQuote = (value: string): string => "'" + value.replace(/'/g, "'\\''") + "'";
+
 
 export async function runCustomerGuestCommand(
   executable: string,
@@ -250,11 +235,19 @@ if idle:
  override=subprocess.run(['/bin/launchctl','getenv','AGLIT_ACTIVE_PROVIDER_INVOCATIONS_DIR'],capture_output=True,timeout=5)
  if override.returncode not in [0,1] or override.stdout.strip() or os.environ.get('AGLIT_ACTIVE_PROVIDER_INVOCATIONS_DIR'): raise RuntimeError('Original guest invocation registry required')
  jobs=os.path.join(root,'runtime/active-provider-invocations')
- try:
+ if os.path.lexists(jobs):
   directory(os.path.dirname(jobs));directory(jobs)
+  identity=lambda s:(s.st_dev,s.st_ino,s.st_uid,s.st_gid,s.st_mode,s.st_nlink,s.st_mtime_ns,s.st_ctime_ns)
+  before=identity(os.lstat(jobs))
   with os.scandir(jobs) as entries:
-   if next(entries,None) is not None: raise RuntimeError('Guest provider work must finish before repair')
- except FileNotFoundError: pass
+   for entry in entries:
+    # Released provider claims leave this fixed directory, never claim files.
+    if entry.name!='launch-claims': raise RuntimeError('Guest provider work must finish before repair')
+    directory(entry.path);claim=identity(os.lstat(entry.path))
+    with os.scandir(entry.path) as claims:
+     if next(claims,None) is not None: raise RuntimeError('Guest provider work must finish before repair')
+    if identity(os.lstat(entry.path))!=claim: raise RuntimeError('Original invocation registry changed')
+  if identity(os.lstat(jobs))!=before: raise RuntimeError('Original invocation registry changed')
  if json.loads(read('native-local-owner.json',4096))!=owner: raise RuntimeError('Original guest owner changed')
  print(' '.join(str(pid) for pid in pids))
 `;

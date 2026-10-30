@@ -16,6 +16,8 @@ import {parseCustomerLocalDraft} from './customer-local-setup-storage';
 import {isCustomerWindowsConfiguredAgentId,customerWindowsPreservedRootAgentId} from '../../host-setup-shared/src/contracts/customer-windows-configured-agent';
 import {customerHostStartupAction,closeCustomerHostVm,CustomerHostStartupRecoveryError,type CustomerHostVmCloseIntent,type CustomerHostVmLifecycleState} from '../../host-setup-shared/src/contracts/customer-host-vm-lifecycle';
 import type { CustomerNativeVmControls } from './customer-host-vm-control';
+import type {CustomerHostVmControlState} from '../../host-setup-shared/src/contracts/customer-host-vm-control';
+import {createCustomerWindowsDiskGrowth} from './customer-windows-disk-growth';
 
 export interface CustomerWindowsSetupState {
   platform: CustomerHostPlatform;
@@ -85,6 +87,10 @@ export function createCustomerWindowsSetup(deps:CustomerWindowsSetupDependencies
       return file ? {path:file,sha256:CUSTOMER_WINDOWS_ISO_SHA256} : null;
     }});
   const runtime=new CustomerWindowsGuestRuntime({developmentApplication:deps.developmentApplication,developmentSource:deps.developmentSource,custody,storage:deps.protectedStorage,assertRuntime:() => {deps.assertRuntime();if(nativeVmControl)deps.assertControlActive?.();if(operation?.signal.aborted)throw new Error('Mini computer setup cancelled');}});
+  const diskGrowth=vmEngine==='openvmm'?createCustomerWindowsDiskGrowth(deps.profile,custody,()=>runtime.readHostControlOwner()):undefined;
+  let diskLayoutCapability:Promise<boolean>|undefined;
+  const openOriginal=custody.open.bind(custody);
+  custody.open=async(display,signal)=>{diskLayoutCapability=undefined;await diskGrowth?.apply(signal);await openOriginal(display,signal);};
   let configuration:CustomerWindowsSetupState['vm']['configuration'];
   const engineState = async ():Promise<CustomerWindowsSetupState['engine']> => {
     try {const facts=await live();return customerWindowsEngineReady(facts,vmEngine)?'ready':'missing';}
@@ -109,6 +115,7 @@ export function createCustomerWindowsSetup(deps:CustomerWindowsSetupDependencies
   };
   const powerState=()=>custody.powerState?custody.powerState():custody.readControlState();
   const stopOriginal = async (signal: AbortSignal, disconnect?: () => Promise<unknown>) => {
+    diskLayoutCapability=undefined;
     await runtime.closeDevelopmentSource();
     await custody.stop(disconnect);
     const deadline = Date.now() + 75000;
@@ -138,11 +145,26 @@ export function createCustomerWindowsSetup(deps:CustomerWindowsSetupDependencies
       await live();
       const power = await custody.readControlState();
       const ready = await configured();
+      let disk:CustomerHostVmControlState['disk'];
+      if(ready&&diskGrowth){try{
+        disk=await diskGrowth.state();
+        if(disk.canResize&&!operation&&power==='running'){
+          diskLayoutCapability??=runtime.diskGeometry(false).then(geometry=>geometry.expandable,()=>false);
+          disk={...disk,canResize:await diskLayoutCapability};
+        }
+        if(operation||power!=='running')disk={...disk,canResize:false};
+      }catch{/* Missing or uncertain native capacity stays unavailable. */}}
       return { state: operation ? 'starting' : power,
         canStart: !operation && power === 'stopped' && ready,
         canStop: !operation && power === 'running' && ready,
-        canRestart: !operation && power === 'running' && ready };
+        canRestart: !operation && power === 'running' && ready,...(disk?{disk}:{}) };
     },
+    resizeDisk:(diskGB,requestId)=>exclusive(async signal=>{
+      deps.assertControlActive?.();if(!diskGrowth||!await configured()||await custody.readControlState()!=='running')throw Error('Original running configured OpenVMM guest required');
+      nativeVmControl=true;
+      try{await diskGrowth.queue(diskGB,requestId,await runtime.diskGeometry(false,signal));}
+      finally{nativeVmControl=false;}
+    }),
     execute: (command, expiresAt) => exclusive(async signal => {
       deps.assertControlActive?.();
       if (!await configured()) throw Error('Existing configured native guest required');
@@ -154,6 +176,7 @@ export function createCustomerWindowsSetup(deps:CustomerWindowsSetupDependencies
           const original=await custody.ownerRecord();
           await custody.open(deps.backgroundVm?'headless':'separate',signal);
           await runtime.waitForEnrollment(signal);
+          await diskGrowth?.complete((expand,expected)=>runtime.diskGeometry(expand,signal,expected));
           // Windows/Desktop owns its installed software startup and recovery.
           // Reconnect only: no original Desktop inventory or guest tool checks.
           const reconnectDeadline=Date.now()+60000;
@@ -190,11 +213,18 @@ export function createCustomerWindowsSetup(deps:CustomerWindowsSetupDependencies
       }
   })().finally(() => { stopping = undefined; });
   const lifecycleState=async():Promise<CustomerHostVmLifecycleState>=>{
-    await live();const supported=vmEngine==='hyper-v'&&typeof custody.save==='function';
-    return{state:await powerState(),suspend:supported?'supported':'unsupported',limitation:supported?null:'unverified-saved-state'};
+    await live();
+    return{state:await powerState(),suspend:'unsupported',limitation:'unverified-saved-state'};
+  };
+  const assertHostCloseAvailable=async()=>{
+    await live();
+    if(custody.save)return;
+    const saved=await custody.savedState();
+    if(saved.state==='new'&&saved.vmId===undefined&&custody.assertNeverCreated){await custody.assertNeverCreated();return;}
+    if(await powerState()!=='stopped')throw Object.assign(Error('Suspend is unavailable for this mini computer. Stop it before closing Aglit.'),{code:'AGLIT_GUEST_SUSPEND_UNAVAILABLE'});
   };
   const closeOriginalVm=(intent:CustomerHostVmCloseIntent)=>closeCustomerHostVm(intent,{
-    save:async()=>{operation?.abort();await runtime.closeDevelopmentSource();await operationSettled;await live();
+    save:async()=>{await assertHostCloseAvailable();operation?.abort();await runtime.closeDevelopmentSource();await operationSettled;await live();
       const saved=await custody.savedState();
       if(saved.state==='new'&&saved.vmId===undefined&&custody.assertNeverCreated){
         // Missing metadata alone cannot prove that no disk or engine exists.
@@ -207,7 +237,7 @@ export function createCustomerWindowsSetup(deps:CustomerWindowsSetupDependencies
     stop:cancelAndStop,
   });
   return {
-    vmControls,vmEngine,closeOriginalVm,startupCheckpoint,
+    vmControls,vmEngine,closeOriginalVm,startupCheckpoint,assertHostCloseAvailable,
     lifecycle:{readState:lifecycleState,prepareSuspendMode:lifecycleState,
       suspendComputer:async()=>{await closeOriginalVm('host-close');return lifecycleState();},
       resumeComputer:async()=>{await vmControls.execute('start');return lifecycleState();}},
@@ -311,6 +341,7 @@ export function createCustomerWindowsSetup(deps:CustomerWindowsSetupDependencies
       // users do not need to guess when Windows is ready and click Connect.
       progress('waiting for Windows guest enrollment');
       await runtime.waitForEnrollment(signal);
+      await diskGrowth?.complete((expand,expected)=>runtime.diskGeometry(expand,signal,expected));
       progress('Windows guest enrolled');
       return {vmId:created.vmId,state:'enrolled' as const};
     }),
@@ -324,7 +355,7 @@ export function createCustomerWindowsSetup(deps:CustomerWindowsSetupDependencies
     restartDevelopmentObserver:()=>exclusive(()=>runtime.restartDevelopmentObserver()),
     resumeDevelopmentDesktop:() => exclusive(async signal=>{
       if(!deps.developmentApplication||process.env.NODE_ENV!=='development')throw Error('Original development Desktop required');
-      await custody.open(deps.backgroundVm?'headless':'separate',signal);await runtime.waitForEnrollment(signal);return {state:'resumed' as const};
+      await custody.open(deps.backgroundVm?'headless':'separate',signal);await runtime.waitForEnrollment(signal);await diskGrowth?.complete((expand,expected)=>runtime.diskGeometry(expand,signal,expected));return {state:'resumed' as const};
     }),
     refreshDevelopmentApplication:(detach:()=>Promise<void>) => exclusive(async signal=>{
       if(!await runtime.needsDevelopmentApplicationRefresh(signal))return false;
@@ -397,6 +428,7 @@ export function createCustomerWindowsSetup(deps:CustomerWindowsSetupDependencies
       if(!await custody.hasPreparedInstallation()){reportActivation('Preparing Windows…');await runtime.resumeUnattendedPreparation(signal);}
       reportActivation('Starting your mini computer…');await custody.open(deps.backgroundVm?'headless':'separate',signal);
       await runtime.waitForEnrollment(signal);
+      await diskGrowth?.complete((expand,expected)=>runtime.diskGeometry(expand,signal,expected));
       if(await configured())reportActivation('Connecting your mini computer…');
     }),
     retireDevelopmentSoftware:(apply=false) => exclusive(signal => runtime.retireDevelopmentSoftware(signal,apply)),

@@ -2,7 +2,7 @@
  * User Information Service - CRUD operations for user data using Cloudflare KV storage
  */
 
-import {
+import type {
   User,
   CreateUserRequest,
   UpdateUserRequest,
@@ -18,7 +18,7 @@ import type { KVNamespace } from '@cloudflare/workers-types';
 
 import { parsePublicUserProfileUpdate } from './public-user-profile';
 
-const FREE_TRIAL_DURATION_MS = 30 * 24 * 60 * 60 * 1000;
+import { NEW_ACCOUNT_TRIAL_POLICY, NEW_ACCOUNT_TRIAL_DURATION_MS } from './account-trial-policy';
 
 export class UserInformationService {
   private kv: KVNamespace;
@@ -82,11 +82,12 @@ export class UserInformationService {
       firstName,
       lastName,
       createdAt: now,
+      accountTrialPolicy: NEW_ACCOUNT_TRIAL_POLICY,
       updatedAt: now,
       provider, // Store the OAuth provider
       // Initialize with Free plan
       plan: 'Free',
-      planExpirationDate: Date.now() + FREE_TRIAL_DURATION_MS,
+      planExpirationDate: Date.parse(now) + NEW_ACCOUNT_TRIAL_DURATION_MS,
       isAutomaticRenewalDisabled: false,
     };
 
@@ -283,8 +284,14 @@ export class UserInformationService {
       ...(request.microsoftAccessTokenExpiresAt !== undefined && {
         microsoftAccessTokenExpiresAt: request.microsoftAccessTokenExpiresAt || undefined,
       }),
-      updatedAt: new Date().toISOString(),
     };
+
+    // Compare persisted content after a fresh read. Repeated profile/token syncs
+    // must not pay for a write or advance updatedAt when no field changed.
+    if (JSON.stringify(updatedUser) === JSON.stringify(existingUser)) {
+      return { user: existingUser, message: 'User updated successfully' };
+    }
+    updatedUser.updatedAt = new Date().toISOString();
 
     // Persist updated user and adjust email mapping with minimal awaits
     const persistOperations: Promise<unknown>[] = [

@@ -151,6 +151,7 @@ struct InputCommand: Decodable {
     let gestureType: String?
     let clickType: String?
     let forceHid: Bool?
+    let credentialInput: Bool?
     let clickAuthorized: Bool?
     let globalSeatAuthorized: Bool?
     let pressEnter: Bool?
@@ -198,6 +199,7 @@ struct CursorResponse: Encodable {
 struct ReadyResponse: Encodable {
     let type: String = "ready"
     let heldAppKeysVersion: Int = 1
+    let credentialInputVersion: Int = 1
 }
 
 struct ErrorResponse: Encodable {
@@ -1113,6 +1115,14 @@ private func isRecentlyAuthorizedFocusedEditableInputTarget(
         return false
     }
     return copyAXWindowNumber(focusedElement) == windowNumber
+}
+
+// Protected SecurityAgent dialogs can own the system-focused secure field while
+// NSWorkspace still reports the requesting application as frontmost.
+private func isOriginalSecurityAgent(pid: Int32?) -> Bool {
+    guard let pid, let app = NSRunningApplication(processIdentifier: pid) else { return false }
+    return app.bundleIdentifier == "com.apple.SecurityAgent" &&
+        app.executableURL?.path == "/System/Library/Frameworks/Security.framework/Versions/A/MachServices/SecurityAgent.bundle/Contents/MacOS/SecurityAgent"
 }
 
 private func isFrontmostExactInputWindow(pid: Int32?, windowNumber: UInt32?) -> Bool {
@@ -2087,6 +2097,33 @@ private func dispatchInput(_ command: InputCommand) throws {
         try gestureInput(command)
     case "type":
         let text = command.text ?? ""
+        if command.credentialInput == true {
+            // Passwords never use background AX replacement or broad HID fallbacks.
+            // Recheck the exact globally focused secure field before each key event.
+            func requireCredentialTarget() throws {
+                guard command.pid != nil, command.windowNumber != nil,
+                      isSecureTextInputTarget(pid: command.pid, windowNumber: command.windowNumber),
+                      (isFrontmostExactInputWindow(pid: command.pid, windowNumber: command.windowNumber) ||
+                       isOriginalSecurityAgent(pid: command.pid)) else {
+                    throw HelperError.inputFailed("Credential delivery requires the exact focused secure field")
+                }
+            }
+            try requireCredentialTarget()
+            let selectAll = InputModifiers(shift: false, control: false, option: false, command: true)
+            try postKey("a", keyDown: true, modifiers: selectAll, forceHid: true)
+            // Release pressed keys even if focus changes; never leave a modifier chord held.
+            try postKey("a", keyDown: false, modifiers: selectAll, forceHid: true)
+            for scalar in text.unicodeScalars {
+                try requireCredentialTarget()
+                typeText(String(scalar), forceHid: true)
+            }
+            if command.pressEnter == true {
+                try requireCredentialTarget()
+                try postKey("return", keyDown: true, modifiers: nil, forceHid: true)
+                try postKey("return", keyDown: false, modifiers: nil, forceHid: true)
+            }
+            break
+        }
         let secureTarget = isSecureTextInputTarget(
             pid: command.pid,
             windowNumber: command.windowNumber

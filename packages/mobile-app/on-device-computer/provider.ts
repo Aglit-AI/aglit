@@ -48,7 +48,7 @@ type NativeCodex = {
   available: boolean; start(namespace: string): Promise<void>; send(message: string): Promise<void>; stop(): void;
   addListener(name: string): void; removeListeners(count: number): void;
 };
-const native: NativeCodex | undefined = Platform.OS === 'ios' ? NativeModules.MobileCodexModule : undefined;
+const native: NativeCodex | undefined = Platform.OS === 'ios' || Platform.OS === 'android' ? NativeModules.MobileCodexModule : undefined;
 
 /** JSON-RPC transport only. The embedded upstream Rust app-server owns OAuth and the agent loop. */
 class MobileCodexConnection {

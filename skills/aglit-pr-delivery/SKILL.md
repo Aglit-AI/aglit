@@ -5,7 +5,7 @@ description: Review and integrate an Aglit task PR with focused evidence and exi
 
 # Aglit PR delivery
 
-Keep work in the existing task and PR. Use an isolated owned branch/worktree, inspect the current base and remote state, preserve other owners’ edits and avoid rewriting shared history. Follow AGENTS.md and the relevant validation skill. Verify author identity and authenticated push authority; never transfer credentials.
+Keep work in the existing task and PR. Reuse the existing checkout and owned task branch; create a worktree only when explicitly requested. Inspect the current base and remote state, preserve other owners’ edits and avoid rewriting shared history. Follow AGENTS.md and the relevant validation skill. Verify author identity and authenticated push authority; never transfer credentials.
 
 Publish coherent owned changes with focused checks and original evidence. Managers own review assignments. Author self-review is allowed and a separate reviewer is optional unless repository protections require one. Review the current diff, relevant behavior, access boundaries, checks and product evidence; record the checked commit, verdict and concrete remaining findings in the task or PR. Renew relevant checks and review after changes. Ordinary review steps need no separate task, evidence transfer, receiving task or acknowledgment gate.
 

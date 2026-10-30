@@ -66,6 +66,25 @@ installed revision:
 
 ## Onboarding
 
+The terminal wizard installs the signed runtime, names the computer, signs in,
+shows account team memberships and the authorized pipeline-device catalog, and
+selects a locally authenticated AI provider. Headless is the default for setup,
+`aglit start`, and login startup. `aglit start --headed` opens the same runtime's
+Desktop window; `aglit start --headless` hides it without disabling access.
+Window changes use the same serialized, owner-authenticated native socket.
+`aglit pipelines --open` opens the existing encrypted viewer; the CLI does not
+substitute a plaintext endpoint for device pipeline contents. `--json` preserves
+unattended use, and `init --account` verifies the real signed-in email before
+enabling access.
+
+For native shell development, run `node scripts/dev/computer-use-window.cjs`
+with the existing toolchain installed, or pass its existing absolute root as
+the only argument. This opens a temporary development window using the same
+window-mode component: `h` shows it, `b` hides it, and `q` exits. It starts
+headless, exits after 60 seconds, and removes its temporary profile after the
+native process closes. It never signs in, enrolls a device or starts remote
+access. Full signed-installer and account acceptance remain separate checks.
+
 Discover the authorized tailnet desktop hosts through Tailscale; exclude mobile
 devices from a desktop installer. Resolve the original physical host and logged-in
 runtime user for each target. Preserve guest enrollment and its existing work.

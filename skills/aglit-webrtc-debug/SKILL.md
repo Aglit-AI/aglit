@@ -44,7 +44,7 @@ Use this skill when desktop streams are frozen, black, delayed, not interactive,
 
 ## Audio checks
 
-- Speaker preference must participate in both viewer negotiation and local capture keys, including the registered primary laptop. Unmuting a video-only stream cannot add sound.
+- Request available system audio when a supported stream connects. Speaker playback defaults on; its button only mutes or unmutes the viewing client. Keep that local preference out of negotiation and capture keys, and verify mute/unmute preserves the peer, media stream and live video. Microphone sharing stays explicit opt-in.
 - Use native system loopback for speakers. An input named BlackHole may contain another viewer's forwarded microphone; neither a virtual label nor the default microphone proves system output.
 - A viewer mic must feed an explicit installed virtual cable output, with the remote app recording its paired input. Default speaker playback does not provide microphone redirection. Reject foreign-device targets before touching the primary laptop's output.
 - Keep media detached and muted until output routing succeeds. Recheck session ownership after async capture/routing and stop late captures. Audio warnings must preserve live video; if audible autoplay is denied, retry muted and require a user speaker retry.

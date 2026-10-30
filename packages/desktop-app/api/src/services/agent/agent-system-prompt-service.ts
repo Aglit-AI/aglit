@@ -1,3 +1,4 @@
+import type { CodexAmbientContext } from '../provider/codex-native-ambient-context';
 ﻿import type {
   AgentAsset,
   AgentConfig,
@@ -319,10 +320,15 @@ function formatTerminalHintForSystemPrompt(active?: boolean): string | null {
   ].join(' ');
 }
 
+type CodexPromptParts = Partial<CodexAmbientContext> & {
+  clockLine?: {index: number; value: string}; fullUserInfo?: string;
+  userInfoPart?: number; coldDeveloperInstructions?: string;
+};
+
 /**
  * Format user info for inclusion in system prompt
  */
-function formatUserInfoForSystemPrompt(userInfo?: UserInfo | null): string | null {
+function formatUserInfoForSystemPrompt(userInfo?: UserInfo | null, ambient?: CodexPromptParts): string | null {
   if (!userInfo) {
     return null;
   }
@@ -354,7 +360,10 @@ function formatUserInfoForSystemPrompt(userInfo?: UserInfo | null): string | nul
         minute: '2-digit',
         hour12: true,
       });
-      lines.push(`  Local Time: ${localTime}`);
+      if (ambient) {
+        ambient.localTimeZone = userInfo.timezone;
+        ambient.clockLine = {index: lines.length, value: `  Local Time: ${localTime}`};
+      } else lines.push(`  Local Time: ${localTime}`);
     } catch {
       // Ignore invalid timezone
     }
@@ -394,6 +403,11 @@ function formatUserInfoForSystemPrompt(userInfo?: UserInfo | null): string | nul
     'Use ${knowledge:key} in p1_system action=speak (e.g., ${knowledge:firstName}). firstName comes from the user name or email local-part; never hardcode a person name.'
   );
 
+  if (ambient?.clockLine) {
+    const fullLines = [...lines];
+    fullLines.splice(ambient.clockLine.index, 0, ambient.clockLine.value);
+    ambient.fullUserInfo = fullLines.join('\n');
+  }
   return lines.join('\n');
 }
 
@@ -912,6 +926,23 @@ export function buildSystemPromptWithAssets(
   agent: AgentConfig,
   memoriesOrOptions?: string | null | BuildSystemPromptOptions
 ): string | undefined {
+  return buildSystemPromptWithAssetsInternal(agent, memoriesOrOptions);
+}
+
+/** The caller selects the Windows customer Codex scope. All policy stays verbatim. */
+export function buildCodexPromptComposition(agent: AgentConfig, options: BuildSystemPromptOptions): {
+  developerInstructions: string | undefined; coldDeveloperInstructions: string | undefined; ambientContext?: CodexAmbientContext;
+} {
+  const ambient: CodexPromptParts = {};
+  const developerInstructions = buildSystemPromptWithAssetsInternal(agent, options, ambient);
+  return {developerInstructions, coldDeveloperInstructions: ambient.coldDeveloperInstructions, ...(ambient.localTimeZone ? {ambientContext: {localTimeZone: ambient.localTimeZone}} : {})};
+}
+
+function buildSystemPromptWithAssetsInternal(
+  agent: AgentConfig,
+  memoriesOrOptions?: string | null | BuildSystemPromptOptions,
+  ambient?: CodexPromptParts
+): string | undefined {
   // Support both legacy string signature and new options object
   let memories: string | null | undefined;
   let currentTodos: SessionTodoItem[] | null | undefined;
@@ -964,7 +995,7 @@ export function buildSystemPromptWithAssets(
   const todosSection = formatTodosForSystemPrompt(currentTodos);
   const openAppsSection = formatOpenAppsForSystemPrompt(openApps);
   const terminalHintSection = formatTerminalHintForSystemPrompt(terminalSessionActive);
-  const userInfoSection = formatUserInfoForSystemPrompt(userInfo);
+  const userInfoSection = formatUserInfoForSystemPrompt(userInfo, ambient);
   const avatarTraitsSection = formatAvatarTraitsForSystemPrompt(agent);
 
   // Substitute ${knowledge:recommendedCustomTools} macro in base prompt if present
@@ -1144,6 +1175,7 @@ export function buildSystemPromptWithAssets(
 
   // Add user info early so the agent knows who it's talking to
   if (userInfoSection) {
+    if (ambient) ambient.userInfoPart = parts.length;
     parts.push(userInfoSection);
   }
 
@@ -1227,6 +1259,11 @@ export function buildSystemPromptWithAssets(
     parts.push(buildVoiceModePromptCompact(voicePersonality));
   }
 
+  if (ambient) {
+    const fullParts = [...parts];
+    if (ambient.userInfoPart !== undefined && ambient.fullUserInfo) fullParts[ambient.userInfoPart] = ambient.fullUserInfo;
+    ambient.coldDeveloperInstructions = fullParts.join('\n\n');
+  }
   return parts.join('\n\n');
 }
 

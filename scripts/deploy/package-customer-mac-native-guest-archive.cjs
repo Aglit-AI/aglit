@@ -76,7 +76,7 @@ async function packageReleaseArchive(input){
   const descriptor={kind:'aglit-customer-native-guest-archive-v2',platform:'darwin',arch:'arm64',sourceCommit:built.source,version:built.version,url:'https://github.com/'+repository+'/releases/download/'+release.releaseTag('desktop-app',built.version)+'/'+asset.name,bytes:archive.bytes,sha256:archive.sha256,publisherTeamId:'8DVJD3J343',bundleId:'ai.aglit.desktop',baselineFingerprint:info.fingerprint};
   require('./package-customer-mac.cjs').validate(require('./customer-guest-archive.schema.json'),descriptor);
   saved.assertCurrent();archive.assertCurrent();assertProducer();outputLock?.assertHeld();native.frozen(value.toolingSourceCommit);
-  const central=path.join(os.userInfo().homedir,'.aglit-ai/purgeable-artifacts');native.directory(central);
+  const central=path.join(os.userInfo().homedir,'.aglit-ai/pipelines/artifacts');native.directory(central);
   const output=path.join(central,'customer-package-guest-archive-'+value.outputId);need(!fs.existsSync(output));fs.mkdirSync(output,{mode:0o700});
   writeJson(output,'inspection-receipt.json',inspected);writeJson(output,'customer-guest-baseline.json',descriptor);
   writeJson(output,'artifact-receipt.json',{kind:'aglit-customer-mac-package-guest-archive-receipt-v1',sourceCommit:built.source,toolingSourceCommit:value.toolingSourceCommit,buildReceipt:value.buildReceipt,buildReceiptSha256:crypto.createHash('sha256').update(saved.bytes).digest('hex'),archive:file,sha256:archive.sha256,bytes:archive.bytes,baselineFingerprint:info.fingerprint,publicationUrl:publication.url,rebuilt:false,publishedByThisOperation:false,installationVerified:false});
@@ -94,7 +94,7 @@ async function packageArchive(input){
  const version=native.command('/usr/libexec/PlistBuddy',['-c','Print :CFBundleShortVersionString',path.join(value.appPath,'Contents/Info.plist')]);
  need(version===require('../../packages/desktop-app/package.json').version);
  const admitted=native.buildArchiveInfo(value.appPath,value.sourceCommit),before=nativeGuestTree(value.appPath,value.sourceCommit);
- const central=path.join(os.userInfo().homedir,'.aglit-ai/purgeable-artifacts');native.directory(central);
+ const central=path.join(os.userInfo().homedir,'.aglit-ai/pipelines/artifacts');native.directory(central);
  const output=path.join(central,'customer-native-guest-archive-'+value.outputId);need(!fs.existsSync(output));fs.mkdirSync(output,{mode:0o700});
  const archive=path.join(output,path.posix.basename(new URL(value.url).pathname));
  native.command('/usr/bin/ditto',['-c','-k','--norsrc','--noextattr','--noqtn','--keepParent',value.appPath,archive],1048576,900000);

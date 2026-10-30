@@ -161,3 +161,63 @@ is used. A stalled native shutdown must be investigated through its original Hos
 controls; do not start a second owner. Local service readiness alone does not prove
 source admission, guest activation, authenticated API routing or audio. Those
 require the same-app acceptance actions above.
+
+## Cold shared-stack preparation
+
+Create one source checkout with the maintained shared source closure:
+
+```sh
+python3 scripts/dev/create-task-worktree.py ../task-worktrees/native-stack \
+  --branch codex/native-stack --base <reviewed-master-commit> \
+  --source-profile shared-native-development
+```
+
+Use the platform's existing Python interpreter on Windows. This profile adds the
+normal Host/Desktop and local-service source, the Pipeline catalog package
+metadata, the tracked Aglit workspace parser/JSON, and the exact Console preview
+images. It contains no employee VM/profile, generated dist or dependency tree.
+Install the frozen filtered development dependencies through the existing
+workspace preparation workflow, then run the same root `pnpm dev` entry.
+
+Before starting Vite, that entry prepares the shared types, crypto, Public API
+client, shared UI, Pipeline UI and team module through their existing build
+commands. Direct local Public API startup uses the same helper. Successful
+receipts bind each package's input metadata, lockfile/build rule and required
+output identities. An emitted partial `dist/index.js` from a failed compiler is
+insufficient. Unchanged package receipts are reused; ordinary Desktop backend
+edits do not depend on the repository HEAD and do not rebuild this package chain.
+Authored inputs must remain stable across generation and compilation. Only the
+explicit generator-owned outputs are excluded from the authored snapshot; their
+actual bytes become compiler inputs and must remain stable during compilation.
+Receipts record that precompile snapshot, never a new after-build source label.
+This cache is a compilation optimization, not source/native admission.
+
+Public API bundles the pure tracked workspace-config parser and its original
+workspace.json directly. Booting local services does not require exporting the
+employee workspace, enrolling public keys or publishing a package.
+
+Current qualification: the Windows immutable Desktop compiler completed a real
+source compilation on Iris in 15.5 seconds. The canonical shared entry then
+prepared the package chain, started Console/renderer/local Public API and reached
+native Host registration. Iris loose development package registration currently
+fails with Windows access denied; guest setup, HMR and authenticated actions are
+still separate acceptance gates. The canonical root Desktop entry now prepares
+pnpm injected workspace hardlinks (666 selected files observed on Iris) before
+compilation or services start. It selects the same bounded Git source closure as
+Desktop's immutable manifest, copies only linked checkout files, verifies stable
+held bytes and publishes only that checkout name. Other link targets and dependency
+trees remain intact. Windows uses native owner/DACL checks and replacement that
+preserves the original security descriptor; ordinary single-link capture remains
+mandatory afterward. Warm single-link preparation does not copy files.
+
+This concurrency guard requires Node 22.23 or newer with built-in SQLite, not a
+new package. A private checkout database holds an exclusive OS lock only during
+normalization, then readers retain source ownership through compiler shutdown.
+Warm invocations can join readers; conflicting normalization refuses without
+stopping another owner. OS locks release on process exit, including crashes;
+there is no age-based lease stealing or operator stale-directory deletion.
+Native Windows compilation/replacement, crash/competing-owner behavior and the
+actual corrected cold/warm entry still need product qualification after the Mike
+gate. Cache stability refinements currently have bounded syntax
+validation; the corrected cold/warm entry still needs actual acceptance after the
+Mike gate. These results do not establish TestFlight or whole-journey success.

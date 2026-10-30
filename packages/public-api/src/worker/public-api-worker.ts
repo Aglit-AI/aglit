@@ -78,7 +78,7 @@ import type { DatadogLogsEnv } from '../core/datadog-logs';
 import type { DatadogMetricsEnv } from '../core/datadog-metrics';
 import { createRequestObservabilityMiddleware } from './middleware/request-observability';
 import { getGmailSendFromEmail, sendGmailRawMessage } from './gmail-send-service';
-import { getCloudflareRealtimeHealth } from './cloudflare-realtime-sfu';
+import { getCloudflareRealtimeHealth } from './cloudflare-realtime-health';
 import {
   buildRouteMatcher,
   createDefaultDenyAuthMiddleware,

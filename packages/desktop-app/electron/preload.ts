@@ -316,6 +316,9 @@ ipcRenderer.on('remote-desktop:webrtc-request', (_event, payload: Record<string,
 
 // Expose as electronAPI to match your working implementation
 contextBridge.exposeInMainWorld('electronAPI', {
+  // The isolated preload owns the runtime address; plain window assignments
+  // above are not visible to the renderer with context isolation enabled.
+  runtimeApiBaseUrl: apiBaseUrl,
   // Platform info for platform-specific UI adjustments (e.g., title bar, drag regions)
   platform: process.platform,
 
@@ -583,6 +586,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   requestMacOSPermission: (
     permission:
       | 'screen-recording'
+      | 'system-audio'
       | 'accessibility'
       | 'photos'
       | 'camera'

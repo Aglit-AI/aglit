@@ -1,12 +1,32 @@
 import { handleRealtimeDirectory, pruneRealtimeDirectory } from './realtime-directory';
-import type { DurableObjectNamespace, DurableObjectState, KVNamespace } from '@cloudflare/workers-types';
+import type { DurableObjectState, KVNamespace } from '@cloudflare/workers-types';
 import { handleDeviceTelemetryState } from './device-telemetry-state';
-import type { CloudflareRealtimeSessionRecord } from './cloudflare-realtime-sfu';
 import { mergeCloudflareRealtimeDataChannels } from './remote-access/realtime-datachannel-ids';
 
 const SESSION_TTL_MS = 86_400_000;
 const RETENTION_MS = 2 * SESSION_TTL_MS;
 const STATE_KEY = 'session';
+
+export type CloudflareRealtimeSessionRecord = {
+  realtimeSessionId: string;
+  /** Monotonic authoritative revision, used only to order directory projections. */
+  stateRevision?: number;
+  participantId: string;
+  participantRole: 'publisher' | 'viewer';
+  participantSubject: string;
+  participantEmail?: string;
+  deviceId: string;
+  chatSessionId: string;
+  agentId: string;
+  streamId?: string;
+  sessionPurpose?: 'control';
+  inputChannelMode?: 'per-viewer';
+  createdAt: string;
+  publisherLeaseRequired?: boolean;
+  publisherLeaseExpiresAt?: string;
+  tracks?: Array<Record<string, unknown>>;
+  dataChannels?: Array<Record<string, unknown>>;
+};
 
 type SessionState = {
   record: CloudflareRealtimeSessionRecord | null;
@@ -16,10 +36,6 @@ type SessionState = {
 export type RealtimeDataChannelMutation = {
   add?: Array<Record<string, unknown>>;
   removeIds?: number[];
-};
-
-export type RealtimeSessionStateEnv = {
-  REALTIME_SESSION_STATE?: DurableObjectNamespace;
 };
 
 /** Private binding only; public authentication and scope checks remain in the worker. */
@@ -105,71 +121,3 @@ export class RealtimeSessionState {
     else await this.ctx.storage.deleteAll();
   }
 }
-
-const requestSessionState = async (
-  env: RealtimeSessionStateEnv,
-  sessionId: string,
-  method: 'GET' | 'PUT' | 'PATCH' | 'DELETE',
-  body?: unknown
-): Promise<Response | null> => {
-  const namespace = env.REALTIME_SESSION_STATE;
-  if (!namespace) return null;
-  const response = await namespace
-    .get(namespace.idFromName(sessionId))
-    .fetch('https://realtime-session.internal/session', {
-      method,
-      ...(body ? { body: JSON.stringify(body) } : {}),
-      signal: AbortSignal.timeout(
-        5_000
-      ) as unknown as import('@cloudflare/workers-types').AbortSignal,
-    });
-  // Fail closed on storage errors. KV fallback here would restore the same race.
-  if (!response.ok) throw new Error(`Realtime session storage failed (${response.status})`);
-  return response as unknown as Response;
-};
-
-export const readRealtimeSessionState = async (
-  env: RealtimeSessionStateEnv,
-  sessionId: string
-): Promise<{ found: boolean; record: CloudflareRealtimeSessionRecord | null } | null> => {
-  const response = await requestSessionState(env, sessionId, 'GET');
-  if (!response) return null;
-  const state = (await response.json()) as {
-    found: boolean;
-    record: CloudflareRealtimeSessionRecord | null;
-  };
-  if (state.record && state.record.realtimeSessionId !== sessionId) {
-    throw new Error('Realtime session storage returned a mismatched session');
-  }
-  return state;
-};
-
-export const writeRealtimeSessionState = async (
-  env: RealtimeSessionStateEnv,
-  record: CloudflareRealtimeSessionRecord,
-  dataChannelMutation?: RealtimeDataChannelMutation
-): Promise<CloudflareRealtimeSessionRecord> => {
-  const response = await requestSessionState(
-    env,
-    record.realtimeSessionId,
-    dataChannelMutation ? 'PATCH' : 'PUT',
-    dataChannelMutation ? { record, dataChannelMutation } : record
-  );
-  if (response) return (await response.json()) as CloudflareRealtimeSessionRecord;
-  if (!dataChannelMutation) return record;
-  const removedIds = new Set(dataChannelMutation.removeIds ?? []);
-  return {
-    ...record,
-    dataChannels: mergeCloudflareRealtimeDataChannels(
-      record.dataChannels,
-      dataChannelMutation.add ?? []
-    ).filter(channel => typeof channel.id !== 'number' || !removedIds.has(channel.id)),
-  };
-};
-
-export const closeRealtimeSessionState = async (
-  env: RealtimeSessionStateEnv,
-  sessionId: string
-): Promise<void> => {
-  await requestSessionState(env, sessionId, 'DELETE');
-};

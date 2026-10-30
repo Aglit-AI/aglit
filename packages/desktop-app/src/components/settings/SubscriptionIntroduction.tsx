@@ -4,9 +4,14 @@ import { SharedSubscriptionSettings } from './SharedSubscriptionSettings';
 import '../../../../host-setup-shared/src/ui/product-introduction.css';
 import './subscription-introduction.css';
 import subscriptionCopy from '../../../../host-setup-shared/src/ui/subscription-copy.json';
+import releasePolicy from '../../../../host-setup-shared/src/billing/release-policy.json';
 
 /** The existing Settings dialog remains the owner of workspace dismissal. */
 export function SubscriptionIntroduction(props: Parameters<typeof SharedSubscriptionSettings>[0]) {
+  return releasePolicy.paidAccessEnabled ? <PaidSubscriptionIntroduction {...props} /> : <SharedSubscriptionSettings {...props} />;
+}
+
+function PaidSubscriptionIntroduction(props: Parameters<typeof SharedSubscriptionSettings>[0]) {
   const [showPlans, setShowPlans] = useState(false);
   const [openedPlans, setOpenedPlans] = useState(false);
   // Back invalidates consent to start a store sheet synchronously, even if a
@@ -25,11 +30,11 @@ export function SubscriptionIntroduction(props: Parameters<typeof SharedSubscrip
   };
   return <div className="aglit-subscription-introduction">
     <div hidden={showPlans} aria-hidden={showPlans}>
-      <ProductIntroduction actions={<div className="space-y-3"><button type="button" className={productIntroductionButton} onClick={openPlans}>View plans</button><p className="max-w-prose text-xs leading-5 text-neutral-600">{subscriptionCopy.requiredAccess}</p></div>} />
+      <ProductIntroduction actions={<div className="space-y-3"><button type="button" className={productIntroductionButton} onClick={openPlans}>View Pro plans</button><p className="max-w-prose text-xs leading-5 text-neutral-600">{subscriptionCopy.requiredAccess}</p></div>} />
     </div>
     {openedPlans ? <div hidden={!showPlans} aria-hidden={!showPlans}>
       <div className="space-y-4">
-        <div className="sticky top-0 z-10 bg-white py-1"><button type="button" aria-label="Back to welcome" className="inline-flex h-11 w-11 items-center justify-center rounded-full text-2xl text-neutral-800 hover:bg-neutral-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-neutral-950" onClick={backToWelcome}><span aria-hidden="true">‹</span></button></div>
+        <div className="sticky top-0 z-10 bg-white py-1"><button type="button" aria-label="Back to Pro overview" className="inline-flex h-11 w-11 items-center justify-center rounded-full text-2xl text-neutral-800 hover:bg-neutral-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-neutral-950" onClick={backToWelcome}><span aria-hidden="true">‹</span></button></div>
         <SharedSubscriptionSettings {...props} checkoutIntent={checkoutIntent} />
       </div>
     </div> : null}

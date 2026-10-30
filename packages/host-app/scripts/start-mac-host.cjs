@@ -47,22 +47,25 @@ async function main(args=process.argv.slice(2)){
  fs.mkdirSync(base,{recursive:true,mode:0o700});const bs=fs.lstatSync(base);if(bs.isSymbolicLink()||bs.uid!==process.getuid()||(bs.mode&0o077)||fs.realpathSync(base)!==base)throw Error('Private Host source directory required');
  const id=randomUUID(),output=path.join(base,id),built=await compileHostSource(root,output,{watch:true});
  const executable=path.join(app,'Contents/MacOS',native('/usr/bin/plutil',['-extract','CFBundleExecutable','raw','-o','-',path.join(app,'Contents/Info.plist')]));
- let stopping=false,closed=false,timer,monitor,hostPid,restartAt,launchDeadline,observing=false,transport,desktopWatcher,started,launchSequence=0;
+ let stopping=false,closed=false,timer,monitor,hostPid,restartAt,restartHeld=false,launchDeadline,observing=false,transport,desktopWatcher,started,launchSequence=0;
  const initialStarted=new Promise(resolve=>{started=resolve});
  const alive=pid=>{try{process.kill(pid,0);return true}catch(error){if(error.code==='ESRCH')return false;throw error}};
  const close=async()=>{if(closed)return;closed=true;clearTimeout(timer);clearInterval(monitor);for(const sig of ['SIGINT','SIGTERM','SIGHUP'])process.removeListener(sig,stop);try{await transport?.close();await desktopWatcher?.close()}finally{await built.close()}};
  const fail=error=>{console.error(error.message);process.exitCode=1;void close()};
- const stop=()=>{if(stopping)return;stopping=true;transport.requestStop();timer=setTimeout(()=>fail(Error('Host has not finished its normal shutdown; preserving the VM and source files')),45000)};
- try{
-  transport=await require('./host-source-transport.cjs').createHostSourceTransport({output,id,
-   validateHostPid:pid=>{
+ const stop=()=>{if(stopping)return;stopping=true;transport.requestStop();timer=setTimeout(()=>{
+  console.error('Host is still joining its original guest shutdown; keeping its source transport and compiler available.');
+ },45000)};
+ const validateHostPid=pid=>{
     const row=native('/bin/ps',['-ww','-p',String(pid),'-o','uid=,comm=']),match=/^(\d+)\s+(.+)$/.exec(row);
     if(!match||Number(match[1])!==process.getuid()||match[2]!==executable)throw Error('Original development Host process required');
     const args=native('/bin/ps',['-ww','-p',String(pid),'-o','args=']).split(/\s+/);
     if(!args.includes('--aglit-host-source='+id)||!args.includes('--aglit-host-source-transport='+transport.port+':'+transport.publicKey))throw Error('Original development source session required');
-   },
-   onStarted:pid=>{if(hostPid&&hostPid!==pid&&alive(hostPid))throw Error('Development Host already owns this source session');hostPid=pid;restartAt=undefined;launchDeadline=undefined;started();console.info(JSON.stringify({kind:'aglit-native-host-source-started-v1',pid,source}));},
-   onRestartRequested:pid=>{if(pid!==hostPid||stopping)throw Error('Original live development Host required');restartAt=Date.now();}
+ };
+ try{
+  transport=await require('./host-source-transport.cjs').createHostSourceTransport({output,id,validateHostPid,
+   onStarted:pid=>{if(hostPid&&hostPid!==pid&&alive(hostPid))throw Error('Development Host already owns this source session');hostPid=pid;restartAt=undefined;restartHeld=false;launchDeadline=undefined;started();console.info(JSON.stringify({kind:'aglit-native-host-source-started-v1',pid,source}));},
+   onRestartRequested:pid=>{if(pid!==hostPid||stopping||restartAt)throw Error('Original live development Host required');restartAt=Date.now();restartHeld=false;},
+   onRestartRejected:pid=>{if(pid!==hostPid||stopping||!restartAt)throw Error('Original pending development Host restart required');restartAt=undefined;restartHeld=false;console.info(JSON.stringify({kind:'aglit-native-host-source-restart-vetoed-v1',pid}));}
   });
   const developmentEnv={...process.env,NODE_ENV:'development'};
   delete developmentEnv.AGLIT_DEV_AUTO_RESTART;
@@ -79,7 +82,9 @@ async function main(args=process.argv.slice(2)){
   };
   monitor=setInterval(()=>{if(observing||closed)return;observing=true;void(async()=>{
    if(hostPid&&!alive(hostPid)){hostPid=undefined;if(restartAt&&!stopping){restartAt=undefined;await launch()}else{await close();return}}
-   if(restartAt&&Date.now()-restartAt>45000)throw Error('Development Host has not finished its normal restart; preserving its VM');
+   // The original Host owns bounded guest transaction/shutdown joins. A slow
+   // join is not permission to close its source transport or compiler beneath it.
+   if(restartAt&&!stopping&&!restartHeld&&Date.now()-restartAt>45000){validateHostPid(hostPid);restartHeld=true;console.error(JSON.stringify({kind:'aglit-native-host-source-restart-held-v1',pid:hostPid,phase:'original-host-cleanup'}));}
    if(launchDeadline&&Date.now()>launchDeadline)throw Error('Host did not start its source session; preserve any already running Host and inspect its startup error');
   })().catch(fail).finally(()=>{observing=false})},200);
   for(const sig of ['SIGINT','SIGTERM','SIGHUP'])process.once(sig,stop);

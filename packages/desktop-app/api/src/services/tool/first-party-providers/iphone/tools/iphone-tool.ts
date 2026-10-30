@@ -19,6 +19,7 @@ import {
   type BridgeDevice,
   type BridgePayload,
   getBridgeToken,
+  getConfiguredBridgeUrl,
   normalizeBridgeUrl,
   appendQueryParam,
   prepareDevClientUrl,
@@ -731,9 +732,10 @@ export class IphoneTool extends BaseTool {
     if (typeof requestedBridgeUrl === 'string' && requestedBridgeUrl.trim().length > 0) {
       return rewriteTartGuestBridgeUrl(normalizeBridgeUrl(requestedBridgeUrl));
     }
-    if (process.env.AGLIT_HOST_IOS_DEVICE_BRIDGE_URL?.trim()) {
+    const configuredBridgeUrl = getConfiguredBridgeUrl();
+    if (configuredBridgeUrl) {
       return rewriteTartGuestBridgeUrl(
-        normalizeBridgeUrl(process.env.AGLIT_HOST_IOS_DEVICE_BRIDGE_URL)
+        normalizeBridgeUrl(configuredBridgeUrl)
       );
     }
     const bridgeUrls = [...new Set(this.getRegisteredIosDevices().map(device => device.bridgeUrl))];
@@ -783,7 +785,7 @@ export class IphoneTool extends BaseTool {
         {
           name: process.env.AGLIT_IOS_DEVICE_NAME?.trim() || 'iPhone',
           udid,
-          bridgeUrl: process.env.AGLIT_HOST_IOS_DEVICE_BRIDGE_URL?.trim() || bridgeUrl,
+          bridgeUrl: getConfiguredBridgeUrl() || bridgeUrl,
           bundleId: process.env.AGLIT_IOS_BUNDLE_ID?.trim() || DEFAULT_IOS_BUNDLE_ID,
         },
       ];

@@ -1,0 +1,105 @@
+'use strict';
+// Publish a closed source snapshot as a DIRECTORY. Passing npm an absolute
+// tarball path adds that private path to the public _from/_resolved metadata.
+const fs = require('node:fs'), os = require('node:os'), path = require('node:path');
+const {spawnSync} = require('node:child_process');
+const root = path.resolve(__dirname, '../..');
+const files = ['README.md', 'bin/aglit.cjs', 'package.json', 'src/control.cjs', 'src/extract.cjs', 'src/installation.cjs', 'src/ui.cjs'];
+const registry = 'https://registry.npmjs.org/';
+const privacy = require('./release-privacy-policy.cjs');
+function need(value, code) { if (!value) throw Object.assign(Error(code), {code}); }
+function run(program, args, options = {}) {
+  const result = spawnSync(program, args, {encoding: 'utf8', timeout: 60000, maxBuffer: 4 * 1024**2, stdio: 'pipe', ...options});
+  need(!result.error && !result.signal && result.status === 0, 'RELEASE_COMMAND_FAILED');
+  return result.stdout;
+}
+function prepare(directory, {revision} = {}) {
+  need(revision === undefined || /^[a-f0-9]{40}$/.test(revision), 'RELEASE_SOURCE_REVISION');
+  const source = path.join(root, 'packages/cli');
+  for (const name of files) {
+    const file = path.join(source, name), stat = fs.lstatSync(file);
+    need(stat.isFile() && !stat.isSymbolicLink() && stat.nlink === 1 && stat.size <= 1024**2, 'RELEASE_SOURCE_FILE');
+    const output = path.join(directory, name);
+    fs.mkdirSync(path.dirname(output), {recursive: true});
+    const bytes = revision ? run('git', ['show', revision + ':packages/cli/' + name], {cwd: root, encoding: null}) : fs.readFileSync(file);
+    fs.writeFileSync(output, bytes, {flag: 'wx', mode: name.startsWith('bin/') ? 0o755 : 0o644});
+  }
+  const manifestFile = path.join(directory, 'package.json');
+  const manifest = JSON.parse(fs.readFileSync(manifestFile));
+  const allowed = ['name', 'version', 'description', 'license', 'type', 'bin', 'files', 'engines', 'dependencies', 'publishConfig', 'scripts'];
+  need(Object.keys(manifest).every(key => allowed.includes(key)) && manifest.name === '@aglit-ai/cli' && /^\d+\.\d+\.\d+$/.test(manifest.version), 'RELEASE_SOURCE_MANIFEST');
+  delete manifest.scripts;
+  fs.writeFileSync(manifestFile, JSON.stringify(manifest, null, 2) + '\n');
+  return manifest;
+}
+function registryMetadata(value, manifest, receipt) {
+  const version = value?.versions?.[manifest.version];
+  need(version?.dist?.integrity === receipt.integrity && value['dist-tags']?.latest === manifest.version, 'RELEASE_REGISTRY_INTEGRITY');
+  need(!('_from' in version) && !('_resolved' in version), 'RELEASE_PRIVATE_REGISTRY_PATH');
+  need(version._npmUser && Object.keys(version._npmUser).sort().join(',') === 'email,name' && version._npmUser.name === 'aglit-ai-dev' && version._npmUser.email === 'developers@aglit.ai', 'RELEASE_PUBLISHER_IDENTITY');
+  for (const person of [...(value.maintainers || []), ...(version.maintainers || [])]) {
+    need(person && Object.keys(person).sort().join(',') === 'email,name' && person.name === 'aglit-ai-dev' && person.email === 'developers@aglit.ai', 'RELEASE_PUBLISHER_IDENTITY');
+  }
+  privacy.assertPrivateIdentityAbsent(JSON.stringify({version, maintainers: value.maintainers, readme: value.readme}));
+  const publicVersion = {...version}; delete publicVersion._npmUser; delete publicVersion.maintainers;
+  require('./host-release-privacy.cjs').assertPublicHostBytes(Buffer.from(JSON.stringify({version: publicVersion, readme: value.readme})));
+}
+async function main() {
+  const args = process.argv.slice(2).filter(value => value !== '--');
+  need(args.length === 0 || args.length === 1 && args[0] === '--check', 'RELEASE_ARGUMENTS');
+  const check = args[0] === '--check';
+  const revision = run('git', ['rev-parse', 'HEAD'], {cwd: root}).trim();
+  need(/^[a-f0-9]{40}$/.test(revision), 'RELEASE_SOURCE_REVISION');
+  if (!check) {
+    need(!run('git', ['status', '--porcelain', '--untracked-files=no'], {cwd: root}).trim(), 'RELEASE_CLEAN_SOURCE_REQUIRED');
+    for (const name of ['npm-package-release.cjs', 'scan-npm-release.py', 'release-privacy-policy.cjs', 'release.cjs']) {
+      run('git', ['ls-files', '--error-unmatch', 'scripts/deploy/' + name], {cwd: root});
+    }
+  }
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-public-package-'));
+  fs.chmodSync(directory, 0o700);
+  const stage = path.join(directory, 'package'); fs.mkdirSync(stage);
+  const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^npm_config_|^node_auth_token$|^npm_token$/i.test(key)));
+  const config = path.join(directory, 'npmrc');
+  try {
+    const manifest = prepare(stage, check ? {} : {revision});
+    fs.writeFileSync(config, 'registry=' + registry + '\n', {flag: 'wx', mode: 0o600});
+    const options = {cwd: stage, env: {...env, NPM_CONFIG_USERCONFIG: config}};
+    const packed = JSON.parse(run('npm', ['pack', '--ignore-scripts', '--json', '--logs-max=0', '--pack-destination', directory], options));
+    need(packed.length === 1 && /^[a-z0-9.-]+\.tgz$/.test(packed[0].filename), 'RELEASE_PACK_INVENTORY');
+    const artifact = path.join(directory, packed[0].filename);
+    const receipt = JSON.parse(run(process.platform === 'win32' ? 'python' : 'python3', [path.join(__dirname, 'scan-npm-release.py'), artifact], {input: JSON.stringify(privacy.readPolicy())}));
+    need(receipt.name === manifest.name && receipt.version === manifest.version && receipt.integrity === packed[0].integrity, 'RELEASE_PACK_BINDING');
+    if (check) { console.log(JSON.stringify({...receipt, published: false})); return; }
+    need(run('git', ['rev-parse', 'HEAD'], {cwd: root}).trim() === revision, 'RELEASE_SOURCE_CHANGED');
+    const existing = await fetch(registry + '@aglit-ai%2fcli', {signal: AbortSignal.timeout(15000)});
+    if (existing.ok) {
+      const value = await existing.json();
+      if (value.versions?.[manifest.version]) {
+        registryMetadata(value, manifest, receipt);
+        console.log(JSON.stringify({...receipt, verifiedSourceCommit: revision, published: true, reused: true})); return;
+      }
+    } else need(existing.status === 404, 'RELEASE_REGISTRY_READBACK');
+    const token = require('../dev/deployer-secrets.cjs').readSecretText('npm-publish-token');
+    need(/^npm_[A-Za-z0-9_]{20,1000}$/.test(token), 'RELEASE_PUBLISHING_CREDENTIAL');
+    fs.appendFileSync(config, '//registry.npmjs.org/:_authToken=' + token + '\n');
+    run('npm', ['publish', '.', '--ignore-scripts', '--access', 'public', '--registry', registry, '--logs-max=0', '--json'], options);
+    console.log(JSON.stringify({...receipt, sourceCommit: revision, accepted: true, published: false, availability: 'registry scan pending'}));
+    // npm can delay availability while its own scanner runs. Never republish
+    // after an accepted upload, or treat acceptance as a passing public check.
+    for (let attempt = 0; attempt < 60; attempt++) {
+      const response = await fetch(registry + '@aglit-ai%2fcli', {signal: AbortSignal.timeout(15000)});
+      if (response.ok) {
+        const value = await response.json();
+        if (value.versions?.[manifest.version]) {
+          registryMetadata(value, manifest, receipt);
+          console.log(JSON.stringify({...receipt, sourceCommit: revision, accepted: true, published: true})); return;
+        }
+      } else need(response.status === 404, 'RELEASE_REGISTRY_READBACK');
+      await new Promise(resolve => setTimeout(resolve, 15000));
+    }
+    throw Object.assign(Error('RELEASE_REGISTRY_SCAN_PENDING'), {code: 'RELEASE_REGISTRY_SCAN_PENDING'});
+  } finally { fs.rmSync(directory, {recursive: true, force: true}); }
+}
+module.exports = {prepare, registryMetadata};
+if (require.main === module) main().catch(error => { console.error('npm release stopped: ' + (/^RELEASE_[A-Z_]+$/.test(error.code || '') ? error.code : 'RELEASE_INSPECTION_INCOMPLETE')); process.exitCode = 1; });

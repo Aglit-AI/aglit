@@ -235,7 +235,6 @@ async function runController(options) {
   const stop = () => { stopping = true; drainChild(); };
   process.on('SIGTERM', stop); process.on('SIGINT', stop);
   try {
-    storage.assertCapacity(storage.configuration(config.targets[0].directory, config.stateDirectory));
     fs.mkdirSync(config.stateDirectory, { recursive: true, mode: 0o700 }); directory(config.stateDirectory);
     const pool = path.join(config.stateDirectory, 'controllers');
     fs.mkdirSync(pool, { mode: 0o700, recursive: true }); directory(pool);
@@ -251,6 +250,7 @@ async function runController(options) {
     if (!sha.test(source) || git(root, ['status', '--porcelain', '--untracked-files=normal'])) throw Error('Installed controller entry changed');
     singleton.close(); singleton = undefined;
     if (stopping || shouldStop()) return { exitCode: 0 };
+    storage.assertCapacity(storage.configuration(config.targets[0].directory, config.stateDirectory));
     // Persist before spawning: a launcher crash must never let its surviving
     // watcher be replaced merely because the launcher SQLite lock was released.
     // Unknown/interrupted intents require original-owner reconciliation.

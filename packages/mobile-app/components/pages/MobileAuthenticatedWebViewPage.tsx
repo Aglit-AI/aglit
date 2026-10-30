@@ -21,6 +21,7 @@ import {
   isMobileWebViewDocumentHttpError,
 } from '../../utils/mobileWebViewRuntimeRecovery';
 
+import { useMobileSubscriptionPlans } from '../MobileSubscriptionGate';
 import { TRUSTED_MOBILE_WEB_ORIGIN } from '../../config/mobileWebViewSecurity';
 import { externalMobileWebUrl, guardMobileWebViewScript, isTrustedMobileWebUrl, mobileWebNavigationDecision } from '../../utils/mobileWebViewSecurity';
 
@@ -82,6 +83,7 @@ export function MobileAuthenticatedWebViewPage({
   onError,
   onHttpError,
 }: MobileAuthenticatedWebViewPageProps): React.JSX.Element {
+  const openSubscriptionPlans = useMobileSubscriptionPlans();
   const documentUrlRef = useRef<string | undefined>(
     source && 'uri' in source ? source.uri : undefined
   );
@@ -236,6 +238,9 @@ export function MobileAuthenticatedWebViewPage({
       >
         <Text style={{ color: '#ffffff', fontWeight: '600' }}>Open aglit.ai</Text>
       </Pressable>
+      {openSubscriptionPlans ? <Pressable accessibilityRole="button" onPress={openSubscriptionPlans} style={{ padding: 12 }}>
+        <Text style={{ color: '#0369a1' }}>Pro · Anywhere Access</Text>
+      </Pressable> : null}
       <Pressable accessibilityRole="button" onPress={onRetry} style={{ padding: 12 }}>
         <Text style={{ color: '#0369a1' }}>Check again</Text>
       </Pressable>
@@ -248,6 +253,15 @@ export function MobileAuthenticatedWebViewPage({
       <Text accessibilityRole="alert" style={styles.mobileWebShellLoadingText}>
         {failureMessage}
       </Text>
+      {onOpenMobileEmployee ? <Pressable accessibilityRole="button" onPress={onOpenMobileEmployee} style={{ padding: 16 }}>
+        <Text style={{ color: '#0369a1', fontWeight: '600' }}>Open mobile employee</Text>
+      </Pressable> : null}
+      {onCreateMobileEmployee ? <Pressable accessibilityRole="button" onPress={onCreateMobileEmployee} style={{ padding: 16 }}>
+        <Text style={{ color: '#0369a1' }}>New mobile employee</Text>
+      </Pressable> : null}
+      {openSubscriptionPlans ? <Pressable accessibilityRole="button" onPress={openSubscriptionPlans} style={{ padding: 16 }}>
+        <Text style={{ color: '#0369a1' }}>Pro · Anywhere Access</Text>
+      </Pressable> : null}
       <Pressable accessibilityRole="button" onPress={onRetry} style={{ padding: 16 }}>
         <Text style={{ color: '#0369a1', fontWeight: '600' }}>Try again</Text>
       </Pressable>
@@ -266,6 +280,10 @@ export function MobileAuthenticatedWebViewPage({
           token?: unknown;
           hasEmployeeSelector?: unknown;
         };
+        if (message.type === 'aglit:open-subscription-plans' && Object.keys(message).length === 1) {
+          openSubscriptionPlans?.();
+          return;
+        }
         if (message.type === 'webViewDocumentState' && message.hasEmployeeSelector === true) {
           // Only reveal the shell; the shared handler still gates chat/voice readiness.
           setShellVisible(true);

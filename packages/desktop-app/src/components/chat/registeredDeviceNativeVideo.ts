@@ -31,6 +31,7 @@ function createOutputTrack(
   }
   let stream: MediaStream | null = null;
   let track: (MediaStreamTrack & { requestFrame?: () => void }) | null = null;
+  let lastPublishedAt = -Infinity;
   const ensureStream = () => {
     if (stream) return stream;
     stream = canvas.captureStream(0);
@@ -47,9 +48,14 @@ function createOutputTrack(
       return ensureStream();
     },
     push: async frame => {
+      // requestFrame bypasses captureStream's frame-rate limit. Bound canvas
+      // copies and WebRTC encoding too, especially in the sandbox's small VM.
+      const now = performance.now();
+      if (now - lastPublishedAt < 1000 / NATIVE_VIDEO_CAPTURE_FPS) return;
       context.drawImage(frame, 0, 0, canvas.width, canvas.height);
       ensureStream();
       track?.requestFrame?.();
+      lastPublishedAt = now;
     },
     stop: () => {
       track?.stop();
@@ -70,6 +76,7 @@ export async function createRegisteredNativeVideo(
   let stopped = false;
   let configured = false;
   let needsKey = true;
+  let firstFrame = true;
   let resolveReady!: (mediaStream: MediaStream) => void;
   let rejectReady!: (error: unknown) => void;
   const ready = new Promise<MediaStream>((resolve, reject) => {
@@ -87,6 +94,14 @@ export async function createRegisteredNativeVideo(
   };
   const fail = (error: unknown) => {
     if (stopped) return;
+    console.warn('[RegisteredDeviceCapture] Native decoder stopped', {
+      name: error instanceof Error ? error.name : 'unknown',
+      reason: error instanceof DOMException ? error.message.slice(0, 240) :
+        error instanceof Error && /^(Native video|Native H\.264|Invalid native)/.test(error.message)
+          ? error.message : 'unavailable',
+      state: decoder.state,
+      queued: decoder.state === 'closed' ? 0 : decoder.decodeQueueSize,
+    });
     rejectReady(error);
     cleanup();
     publisher?.mediaStream.getVideoTracks()[0]?.dispatchEvent(new Event('ended'));
@@ -101,6 +116,12 @@ export async function createRegisteredNativeVideo(
       void currentPublisher
         .push(frame)
         .then(() => {
+          if (firstFrame) {
+            firstFrame = false;
+            console.info('[RegisteredDeviceCapture] Decoded native H.264 frame', {
+              width: frame.displayWidth, height: frame.displayHeight,
+            });
+          }
           clearTimeout(startupTimer);
           resolveReady(currentPublisher.mediaStream);
         }, fail)

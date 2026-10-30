@@ -1,7 +1,8 @@
 import './computer-use-environment';
 import 'reflect-metadata';
 import { registerNativeChatReads } from './native-chat-read';
-import { initializeComputerUse, isComputerUse } from './computer-use';
+import { initializeComputerUse, isComputerUse, isComputerUseHeaded } from './computer-use';
+import { setComputerUseWindowMode } from './computer-use-window';
 import { executeComputerUseControl } from '../api/src/services/sdk/computer-use-control';
 import { runtimeApiAuthorization } from '../api/src/middleware/local-sdk-http-authorization';
 import { admitLocalSdkVoiceUpgrade } from '../api/src/middleware/local-sdk-voice-authorization';
@@ -2366,25 +2367,13 @@ const pendingDisplayMediaTargetsByWebContentsId = new Map<number, PendingDisplay
 let displayMediaRequestHandlerConfigured = false;
 
 const getDisplayMediaRequestWebContentsId = (request: any): number | null => {
-  const frame = request?.frame;
-  const candidates = [
-    frame?.top?.hostWebContents,
-    frame?.hostWebContents,
-    frame?.webContents,
-    request?.webContents,
-  ];
-  for (const candidate of candidates) {
-    const id =
-      typeof candidate?.id === 'number'
-        ? candidate.id
-        : typeof candidate?.id === 'function'
-          ? candidate.id()
-          : null;
-    if (typeof id === 'number' && Number.isFinite(id)) {
-      return id;
-    }
-  }
-  return null;
+  try {
+    const frame = request?.frame;
+    if (!frame || frame.detached) return null;
+    const contents = require('electron').webContents.fromFrame(frame);
+    return contents && !contents.isDestroyed() && Number.isSafeInteger(contents.id) && contents.id > 0
+      ? contents.id : null;
+  } catch { return null; }
 };
 
 const cleanupPendingDisplayMediaTargets = (): void => {
@@ -3586,7 +3575,7 @@ if (process.env.AGLIT_LOCAL_GUEST === '1' && process.platform === 'darwin') {
 const hasProcessFlag = (flag: string): boolean => process.argv.includes(flag);
 
 const shouldStartHiddenForManagedRuntime = (): boolean => {
-  if (isComputerUse()) return true;
+  if (isComputerUse()) return !isComputerUseHeaded();
   // The desktop app is a bridge/runtime, so local development should not steal focus
   // merely because the dev stack restarted. Developers can opt into the local shell
   // explicitly when they are working on it.
@@ -4507,6 +4496,15 @@ let emergencyKillSwitchInFlight = false;
 let quitForUpdateInProgress = false;
 
 const buildRemoteDesktopHostUrl = (baseUrl: string): string => {
+  // The source guest API already proxies Vite assets. Keep its publisher and
+  // credentialed raw capture on one origin; the renderer-only Vite server
+  // cannot authorize capture or answer the supervisor's CORS preflight.
+  if (isDev && process.env.AGLIT_LOCAL_GUEST === '1') {
+    const apiPort = Number(process.env.SERVER_PORT || 49117);
+    if (!Number.isInteger(apiPort) || apiPort < 1 || apiPort > 65535)
+      throw new Error('Original guest publisher API port required');
+    baseUrl = `http://127.0.0.1:${apiPort}`;
+  }
   const normalizedBase = baseUrl.endsWith('/') ? baseUrl.slice(0, -1) : baseUrl;
   // The dev Vite proxy reserves `/remote-desktop-host` for remote-access API routing.
   // Keep the hidden renderer on the SPA root and select its dedicated surface by query.
@@ -5725,6 +5723,7 @@ const ensureProviderInvocationDestroyHandler = (webContents: WebContents | undef
 
 type SetupPermissionKind =
   | 'screen-recording'
+  | 'system-audio'
   | 'accessibility'
   | 'photos'
   | 'camera'
@@ -5740,6 +5739,7 @@ type SetupPermissionStatus = 'not-determined' | 'granted' | 'denied' | 'restrict
 
 const SETUP_PERMISSION_KINDS: readonly SetupPermissionKind[] = [
   'screen-recording',
+  'system-audio',
   'accessibility',
   'photos',
   'camera',
@@ -5754,6 +5754,7 @@ const SETUP_PERMISSION_KINDS: readonly SetupPermissionKind[] = [
 
 const SETUP_PERMISSION_PRIVACY_ANCHORS: Partial<Record<SetupPermissionKind, string>> = {
   'screen-recording': 'Privacy_ScreenCapture',
+  'system-audio': 'Privacy_ScreenCapture',
   accessibility: 'Privacy_Accessibility',
   photos: 'Privacy_Photos',
   camera: 'Privacy_Camera',
@@ -5938,6 +5939,17 @@ const requestMacOSSetupPermission = async (
   }
 
   try {
+    if (permission === 'system-audio') {
+      // Screen Recording does not prove the separate CoreAudio Tap grant.
+      // The capture request owns the OS prompt; denied audio needs this pane.
+      return {
+        supported: true,
+        permission,
+        granted: false,
+        openedSettings: await openSetupPermissionSettings(permission),
+        status: 'unknown',
+      };
+    }
     if (permission === 'screen-recording') {
       if (process.env.AGLIT_MANAGED_DEVICE === '1') {
         return {
@@ -6499,7 +6511,9 @@ const registerAppLevelIpcHandlers = () => {
     'app:macos-permissions-request',
     async (_event: IpcMainInvokeEvent, args?: { permission?: SetupPermissionKind }) => {
       const permission = args?.permission;
-      if (!permission || !SETUP_PERMISSION_KINDS.includes(permission)) {
+      if (!args || typeof args !== 'object' || Array.isArray(args) ||
+          Object.keys(args).some(key => key !== 'permission') ||
+          !permission || !SETUP_PERMISSION_KINDS.includes(permission)) {
         return {
           supported: process.platform === 'darwin' && Boolean(systemPreferences),
           permission: permission ?? 'screen-recording',
@@ -7533,6 +7547,31 @@ const allowMultipleInstances = parseBoolEnv(
   allowMultipleInstancesDefault
 );
 const isSupervisedRuntimeGeneration = process.env.AGLIT_SUPERVISED_GENERATION === '1';
+// Retain only diagnostic eligibility from genuine startup admission. Shutdown
+// revokes that admission before signaling this process; rechecking it then
+// would hide the fixed cleanup phase that the owner needs to diagnose a hold.
+const sourceShutdownDiagnostics = (() => {
+  try { return Boolean(admittedCustomerDevelopmentSource()); }
+  catch { return false; }
+})();
+let sourceQuitObservationCount = 0;
+const observeSourceQuitLifecycle = (
+  phase: 'before-quit' | 'main-window-close' | 'main-window-closed' | 'will-prevent-unload' | 'will-quit',
+  event?: { defaultPrevented?: boolean }
+): void => {
+  if (!sourceShutdownDiagnostics || sourceQuitObservationCount >= 32) return;
+  try {
+    fs.writeSync(2, JSON.stringify({
+      kind: 'aglit-development-quit-lifecycle-v1', sequence: ++sourceQuitObservationCount,
+      pid: process.pid, phase, supervised: isSupervisedRuntimeGeneration,
+      signalRequested: gracefulQuitRequestedFromSignal, updateRequested: quitForUpdateInProgress,
+      installingUpdate: Boolean((app as any).isInstallingUpdate),
+      cleanupStarted: beforeQuitCleanupPromise !== null, cleanupCompleted: beforeQuitCleanupCompleted,
+      isQuitting: Boolean((app as any).isQuitting),
+      ...(event ? { defaultPrevented: Boolean(event.defaultPrevented) } : {}),
+    }) + '\n');
+  } catch { /* Observation cannot change window or quit policy. */ }
+};
 
 let staleCodexRecoveryScheduled = false;
 
@@ -10974,7 +11013,7 @@ function getWindowsIconPath(): string | undefined {
 async function createWindow(options?: { mode?: 'local' | 'remote'; remoteUrl?: string }) {
   const mode = options?.mode ?? 'local';
   const preloadPath = mode === 'remote' ? undefined : path.join(__dirname, isCustomerVmOnlyHost() ? 'customer-setup-preload.js' : 'preload.js');
-  const windowTitle = isDev ? 'Aglit Mini Computer (Dev)' : 'Aglit Mini Computer';
+  const windowTitle = isComputerUse() ? 'Aglit Computer Use' : isDev ? 'Aglit Mini Computer (Dev)' : 'Aglit Mini Computer';
   const disableBackgroundThrottling =
     parseBoolEnv(process.env.AGLIT_DISABLE_BACKGROUND_THROTTLING, false) ||
     shouldKeepManagedRendererHotWhenHidden();
@@ -11674,6 +11713,7 @@ async function createWindow(options?: { mode?: 'local' | 'remote'; remoteUrl?: s
   // Hide to tray on close instead of quitting (macOS background mode)
   // User can still quit via Cmd+Q or tray menu
   mainWindow.on('close', (event: any) => {
+    observeSourceQuitLifecycle('main-window-close', event);
     if (
       (process.platform === 'darwin' || (process.platform === 'win32' && statusTray !== null)) &&
       !app.isQuitting
@@ -11696,7 +11736,11 @@ async function createWindow(options?: { mode?: 'local' | 'remote'; remoteUrl?: s
   });
 
   const createdMainWindow = mainWindow;
+  createdMainWindow.webContents.on('will-prevent-unload', (event: any) => {
+    observeSourceQuitLifecycle('will-prevent-unload', event);
+  });
   createdMainWindow.on('closed', () => {
+    observeSourceQuitLifecycle('main-window-closed');
     if (managedDesktopHostWindow === createdMainWindow) {
       managedDesktopHostWindow = null;
       managedDesktopHostDocumentUrl = null;
@@ -12179,6 +12223,12 @@ if (shouldRunRuntimeSupervisor) {
       servicesInitialized = true;
       initializeComputerUse({
         permissions: getMacOSSetupPermissionStatus,
+        windowVisible: () => Boolean(mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible()),
+        setWindowMode: mode => setComputerUseWindowMode(mode, {
+          getWindow: () => mainWindow,
+          createWindow: () => createWindow({ mode: 'local' }),
+          focusWindow: () => focusMainApplicationWindow({ forceReveal: true }),
+        }),
         requestPermissions: async () => {
           const results = [];
           for (const permission of SETUP_PERMISSION_KINDS) results.push(await requestMacOSSetupPermission(permission));
@@ -12201,7 +12251,7 @@ if (shouldRunRuntimeSupervisor) {
         {
           const start = Date.now();
           logStartupMilestone('createWindow_start', { mode: 'local' });
-          await createWindow({ mode: 'local' });
+          if (!isComputerUse() || !mainWindow || mainWindow.isDestroyed()) await createWindow({ mode: 'local' });
           logStartupMilestone('createWindow_end', { durationMs: Date.now() - start });
         }
         if (process.platform === 'darwin' && !isComputerUse() && !isCustomerHostPackage() && !isCustomerVmOnlyHost()) {
@@ -13086,6 +13136,10 @@ if (shouldStartElectronApp) {
       return;
     }
     gracefulQuitRequestedFromSignal = true;
+    if (sourceShutdownDiagnostics) {
+      try { fs.writeSync(2, JSON.stringify({kind: 'aglit-development-main-signal-v1', pid: process.pid, signal}) + '\n'); }
+      catch { /* Observation cannot change quit policy. */ }
+    }
     console.warn(`🛑 [DesktopApp] Received ${signal}; requesting graceful app quit`);
     try {
       (app as any).isQuitting = true;
@@ -13104,8 +13158,15 @@ if (shouldStartElectronApp) {
     }
   };
 
-  process.on('SIGTERM', () => requestGracefulQuitFromSignal('SIGTERM'));
-  process.on('SIGINT', () => requestGracefulQuitFromSignal('SIGINT'));
+  const installGracefulQuitSignals = (): void => {
+    process.on('SIGTERM', () => requestGracefulQuitFromSignal('SIGTERM'));
+    process.on('SIGINT', () => requestGracefulQuitFromSignal('SIGINT'));
+  };
+  // Electron installs native POSIX signal handlers after loading main.js. Those
+  // call app.quit() without setting our supervised signal intent. Register after
+  // ready so Node receives the signal and cleanup follows the existing guard.
+  if (process.platform === 'win32' || app.isReady()) installGracefulQuitSignals();
+  else app.once('ready', installGracefulQuitSignals);
 
   let ordinaryQuitAttempt: { requestId: string; sent: boolean } | null = null;
   let ordinaryQuitInFlight = false;
@@ -13179,7 +13240,10 @@ if (shouldStartElectronApp) {
     } finally { ordinaryQuitInFlight = false; }
   };
 
+  app.on('will-quit', (event: Event) => observeSourceQuitLifecycle('will-quit', event));
+
   app.on('before-quit', (event: Event) => {
+    observeSourceQuitLifecycle('before-quit', event);
     if (
       isSupervisedRuntimeGeneration &&
       !gracefulQuitRequestedFromSignal &&
@@ -13216,8 +13280,6 @@ if (shouldStartElectronApp) {
       const isInstallingUpdate = Boolean((app as any).isInstallingUpdate);
       // Source-only, closed diagnostics bypass the logger so an awaited cleanup
       // cannot conceal its last reached phase. This never changes quit policy.
-      let sourceShutdownDiagnostics = false;
-      try { sourceShutdownDiagnostics = Boolean(admittedCustomerDevelopmentSource()); } catch { /* No diagnostics without genuine admission. */ }
       type ShutdownPhase = 'begin' | 'native-automation' | 'display-media-starts' |
         'display-media-close' | 'local-servers' | 'window-recordings' |
         'desktop-recordings' | 'provider-invocations' | 'orphan-children' | 'resume-quit';

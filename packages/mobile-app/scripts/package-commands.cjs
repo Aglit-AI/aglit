@@ -7,7 +7,7 @@ const os = require('node:os');
 const crypto = require('node:crypto');
 const { execFileSync, spawnSync, spawn } = require('node:child_process');
 const custody = require('./package-receipt-custody.cjs');
-const retention = require('./package-output-retention.cjs');
+const retention = require('./package-native-output.cjs');
 const { nativePackageManager } = require('../../../scripts/deploy/native-package-manager.cjs');
 const {admittedMobileVersion,mobileVersion}=require('../../../scripts/deploy/mobile-release-version.cjs');
 const {allocateMobileVersion}=require('../../../scripts/deploy/mobile-version-allocation.cjs');
@@ -113,17 +113,7 @@ async function main() {
           if(compare(version,built.version)<0)throw Error('Mobile marketing version is behind the retained package; preserve its original source policy');
         }
       }
-      // Release builds run the same one-item collector before allocating output.
-      // Failed/unknown retention never creates a substitute deletion path.
-      if(releaseBuild){
-        if(platform==='ios'){
-          try { console.log(JSON.stringify({ iosUploadScratchMaintenance: require('../../../scripts/deploy/ios-upload-scratch.cjs').collectUploadScratch() })); }
-          catch (error) { console.error(`iOS upload scratch maintenance deferred; original custody preserved: ${error.message}`); }
-        }
-        try { console.log(JSON.stringify(await retention.collect({ sourceRoot: root, platform, apply: true }))); }
-        catch (error) { console.error(`Mobile package retention deferred; original artifacts and custody preserved: ${error.message}`); }
-      }
-      console.log(JSON.stringify(retention.admission({ platform, requireLease: true })));
+
     }
     // Metro consumes shared source exports, including generated runtime contracts.
     // Allocation preflight above can fail without preparing any dependencies.
@@ -158,8 +148,8 @@ async function main() {
     const state = path.join(stateDir, `mobile-app-${platform}-package.json`);
     if (action === 'build') {
       if (git('status', '--porcelain', '--untracked-files=no')) throw Error('A committed source checkout is required.');
-      retention.admission({ platform, requireLease: true });
-      const directory = path.join(os.homedir(), '.aglit-ai/release-artifacts', platform, crypto.randomUUID());
+      const directory = path.join(os.homedir(), '.aglit-ai/pipelines/release-artifacts', platform, 'current');
+      require('./release-output.cjs').replaceFixedReleaseOutput(directory);
       const artifact = path.join(directory, platform === 'ios' ? 'AglitAI.ipa' : 'app-release.aab');
       const operation = await custody.begin({ action, platform, sourceRoot: root, source, version, outputDirectory: directory, artifact, stateFile: state });
       try {

@@ -21,6 +21,7 @@
       "@aglit-ai/types/task-email-template": [
         "../types/dist/task-email-template"
       ],
+      "@aglit-ai/types/workspace-configuration": ["../types/dist/workspace-configuration"],
       "@aglit-ai/types/device-registration": ["../types/dist/device-registration"],
       "@aglit-ai/types/employee-task-delegation": ["../types/dist/employee-task-delegation"],
       "@aglit-ai/types/generated/*": ["../types/dist/generated/*"]

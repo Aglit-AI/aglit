@@ -14,6 +14,8 @@ import {customerGuestAccountRotation} from './customer-guest-account-rotation';
 import {parseOAuthProxyCredential} from '../../model-proxy-service/src/oauth-proxy-library';
 import {ensureCustomerGuestCapturePermissions} from './customer-guest-capture-permission-migration';
 import { createCustomerNativeBrowserAuthority } from './customer-native-browser-authority';
+import { usesCustomerDevelopmentCodexAccount } from '../api/src/services/provider/customer-development-codex-account';
+import { customerDevelopmentCodexAuthPath, parseCustomerDevelopmentCodexAuthRequest, parseCustomerDevelopmentCodexAuthTokens } from './customer-guest-service-contract';
 
 /** Updateable, verified guest worker ABI. The installed native supervisor admits
  * this code from its exact signed runtime generation, keeps one fixed broker,
@@ -137,6 +139,46 @@ export async function createCustomerMacGuestModelWorker(deps: {
           typeof req.headers['x-aglit-session-id'] !== 'string' || typeof req.headers['x-aglit-guest-session-id'] !== 'string') { res.writeHead(403); res.end(); return; }
       const result = await browser.dispatch(req.url!, req.headers['x-aglit-guest-session-id'], req.headers['x-aglit-session-id'], caller.signal);
       res.writeHead(result.status, Object.fromEntries(result.headers)); if (result.body) await pipeline(Readable.fromWeb(result.body as any), res); else res.end(); return;
+    }
+    if (req.method === 'POST' && req.url === customerDevelopmentCodexAuthPath) {
+      // This request has the stable broker's original active-job permit. Source
+      // mode alone grants nothing: recheck the selected owner/account and SDK
+      // session before touching the sole native refresh owner.
+      if (!usesCustomerDevelopmentCodexAccount() || selection.provider !== 'codex' || !codexSession || !codexAccount ||
+          count('x-aglit-session-id') !== 1 || typeof req.headers['x-aglit-session-id'] !== 'string') {
+        res.writeHead(403); res.end(); return;
+      }
+      const chunks: Buffer[] = []; let size = 0;
+      let request: ReturnType<typeof parseCustomerDevelopmentCodexAuthRequest>;
+      try {
+        for await (const chunk of req) {
+          size += chunk.length; if (size > 4096) throw new Error('Development credential request budget exceeded');
+          chunks.push(Buffer.from(chunk));
+        }
+        const bytes = Buffer.concat(chunks);
+        try { request = parseCustomerDevelopmentCodexAuthRequest(JSON.parse(bytes.toString('utf8'))); }
+        finally { bytes.fill(0); }
+      } finally { for (const chunk of chunks) chunk.fill(0); }
+      const sessionId = req.headers['x-aglit-session-id'];
+      await authorize(sessionId); await deps.admitBrokerRequest(req); await live();
+      if (caller.signal.aborted) throw new Error('Original development request revoked');
+      const original = codexAccount.credential();
+      try {
+        const tokens = parseCustomerCodexSessionCredential(original, request.expectedAccountId ?? undefined);
+        // The account slot comes from the native selection; an expected ID only
+        // detects a changed conversation account and never admits credentials.
+        if (request.refresh && tokens.account_id !== request.expectedAccountId) throw new Error('Original development account changed');
+      } finally { original.fill(0); }
+      if (request.refresh && !await codexSession.refresh()) throw new Error('Original development account refresh unavailable');
+      const bytes = await codexSession.credential();
+      try {
+        const tokens = parseCustomerCodexSessionCredential(bytes, request.expectedAccountId ?? undefined);
+        await authorize(sessionId); await deps.admitBrokerRequest(req); await live();
+        if (caller.signal.aborted || !usesCustomerDevelopmentCodexAccount()) throw new Error('Original development request revoked');
+        const result = parseCustomerDevelopmentCodexAuthTokens({ accessToken: tokens.access_token, chatgptAccountId: tokens.account_id });
+        res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' });
+        res.end(JSON.stringify(result)); return;
+      } finally { bytes.fill(0); }
     }
     if (!inference) { res.writeHead(403); res.end(); return; }
     if (req.method === 'GET' && ['/v1/models', '/backend-api/codex/models'].includes(req.url ?? '')) {

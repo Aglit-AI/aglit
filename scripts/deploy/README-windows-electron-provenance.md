@@ -17,6 +17,16 @@ The packet itself has a fixed digest in both helpers. Its branding policy pins
 official executable size plus 64 KiB. The actual source icon crosses the closed
 source envelope and binary frame; it is never read from a candidate or caller path.
 
+The branded resource template admits exactly the reviewed public product names
+`Aglit Mini Computer` and `Aglit Computer Use`, with `FileDescription` equal to
+the selected name. The latter is the source-approved Desktop product identity
+introduced by the Computer Use packaging change. A real frozen 5.0.16355 ZIP
+contained that identity while the proof template still regenerated only the
+historical name. The packet now retains both identities; the engine reads no
+arbitrary branding from source paths, environment or caller fields. Every PE
+resource is still regenerated from the pinned official bytes/editor/icon before
+the complete generated executable must equal the candidate byte for byte.
+
 ## Integration ownership and required joins
 
 The containing canonical inspector must retain its existing archive budgets,
@@ -127,6 +137,17 @@ allow roughly 2 GiB of transient interpreter memory under the normal native
 resource queues. No watches, servers, App launches or persistent processes exist.
 
 ## Source evidence and validation limit
+
+The repaired two-name template reproduced the frozen 5.0.16355 executable from
+source `286c37fc668c13fc54f7c93081035a6b1edbd88c`: all 235,566,592 bytes equaled
+the candidate, SHA-256
+`ef4e1bc591200bf738698db1cad6ee791bd12a0e47ff8b980a4c91566e77273a`, using its
+actual same-ZIP ASAR header, SHA-256
+`036106521c999e25920e5b3ee0e38f713f7f99c180a0920770383e2cb39832ed`.
+The canonical content engine ran with full official archive/member, tarball/SRI,
+module and source-blob checks, without executing or changing the candidate.
+This content qualification is not the full guardian/privacy inspector or runtime
+acceptance; those gates remain required.
 
 The retained original Windows proof reproduced source
 `029825d4f4d2378e28c54d31429b3228fb2c33cb` in memory with its actual sibling header:

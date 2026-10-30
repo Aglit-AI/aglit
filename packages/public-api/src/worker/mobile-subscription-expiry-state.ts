@@ -1,3 +1,4 @@
+import releasePolicy from '../../../host-setup-shared/src/billing/release-policy.json';
 import { DurableObject } from 'cloudflare:workers';
 import type { KVNamespace } from '@cloudflare/workers-types';
 import { mobileSubscriptionStatus, type MobileBillingEnv } from './mobile-subscription-service';
@@ -30,6 +31,8 @@ export class MobileSubscriptionExpiryState extends DurableObject<Env> {
   async alarm() {
     const userId = await this.ctx.storage.get<string>('userId');
     if (!userId) return;
+    // Free-release eligibility must never retire an authorized owner's tunnels.
+    if (!releasePolicy.paidAccessEnabled) { await this.ctx.storage.deleteAlarm(); return; }
     // Retain a retry alarm before external work, including failed store/Cloudflare requests.
     await this.ctx.storage.setAlarm(Date.now() + 5 * 60 * 1000);
     const users = new UserInformationService(this.env.USER_REGISTRY, this.env.EMAIL_TO_USER_ID);
