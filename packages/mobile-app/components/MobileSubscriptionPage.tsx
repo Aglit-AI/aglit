@@ -1,5 +1,6 @@
 import type { PublicApiSchema } from '@aglit-ai/types';
 import { useState } from 'react';
+import { useMobileLegalDocuments } from './MobileLegalDocuments';
 import { ActivityIndicator, Linking, Platform, SafeAreaView, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import subscriptionCopy from '../../host-setup-shared/src/ui/subscription-copy.json';
 import productIntro from '../../host-setup-shared/src/ui/product-intro-copy.json';
@@ -23,8 +24,10 @@ type Props = {
 
 /** One presentation for iOS and Android; billing and account access stay in the gate. */
 export function MobileSubscriptionPage({ accountEmail, accessStatus, checking, busy, requiresSignIn, canRestore, error, productTitle, price, freePeriod, onClose, onSubscribe, onRestore, onSwitchAccounts }: Props) {
+  const openLegalDocument = useMobileLegalDocuments();
   const [linkError, setLinkError] = useState('');
   const open = async (url: string) => {
+    if (openLegalDocument(url)) { setLinkError(''); return; }
     try { await Linking.openURL(url); setLinkError(''); }
     catch { setLinkError('Unable to open this page. Please try again.'); }
   };

@@ -1,4 +1,5 @@
 import { useMobileComputers } from './on-device-computer/useMobileComputers';
+import { MobileLegalDocuments, useMobileLegalDocuments } from './components/MobileLegalDocuments';
 import { createComputerDocumentBridge } from './on-device-computer/computerDocumentBridge';
 import { TRUSTED_MOBILE_WEB_ORIGIN } from './config/mobileWebViewSecurity';
 import { MobileSubscriptionGate } from './components/MobileSubscriptionGate';
@@ -337,6 +338,7 @@ async function requestRemoteAuthenticate(
 }
 
 function AppContent({ orientationViewTag }: { orientationViewTag: number | null }): React.JSX.Element {
+  const openLegalDocument = useMobileLegalDocuments();
   const nativeWindow = useWindowDimensions();
   const [authenticatedSafeAreaLayout, setAuthenticatedSafeAreaLayout] = useState({
     frameWidth: 0,
@@ -1076,10 +1078,10 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
       onFacebookSignIn: handleFacebookSignIn,
       onAppleSignIn: handleAppleSignIn,
       onOpenTerms: () => {
-        void Linking.openURL('https://aglit.ai/terms');
+        openLegalDocument('https://aglit.ai/terms');
       },
       onOpenPrivacy: () => {
-        void Linking.openURL('https://aglit.ai/privacy');
+        openLegalDocument('https://aglit.ai/privacy');
       },
     },
     { enabled: shouldShowNativeLogin }
@@ -3120,7 +3122,7 @@ export default function App(): React.JSX.Element {
       {Platform.OS === 'ios' || Platform.OS === 'android' ? <MobileKeepAwake /> : null}
       <View ref={orientationViewRef} collapsable={false} onLayout={handleRootLayout} style={{ flex: 1 }}>
         <MobileAdaptiveViewport>
-          <AppContent orientationViewTag={orientationViewTag} />
+          <MobileLegalDocuments><AppContent orientationViewTag={orientationViewTag} /></MobileLegalDocuments>
         </MobileAdaptiveViewport>
       </View>
     </>

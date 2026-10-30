@@ -5,7 +5,7 @@ import type { LocalComputerRef } from './computerRegistry';
 import type { MobileComputersBridge } from '../../host-setup-shared/src/contracts/mobile-computers';
 import { createMobileAgentSetup } from './mobileSetup';
 import { useEffect, useRef, useState } from 'react';
-import { findNodeHandle, Platform, Pressable, SafeAreaView, StatusBar, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, findNodeHandle, Platform, Pressable, SafeAreaView, StatusBar, StyleSheet, Text, View } from 'react-native';
 import { ComputerDesktop } from './OnDeviceComputerPage';
 import { openLocalHost, type NativeRuntimeDiagnostic } from './localHost';
 import { NativeRuntimeWebView } from './NativeRuntimeWebView';
@@ -19,10 +19,11 @@ type Host = Awaited<ReturnType<typeof openLocalHost>>;
 type Props = { sourceUrl: string; onClose(): void; onSignIn?(): void; computerRef?: LocalComputerRef; computers?: MobileComputersBridge; onNamed?(name: string): Promise<void>; onDiagnostic?(event: NativeRuntimeDiagnostic): void };
 
 export function NativeComputerHostPage(props: Props) {
-  return <MobileComputerTermsGate><ReadyNativeComputerHostPage {...props} /></MobileComputerTermsGate>;
+  const [reviewTerms, setReviewTerms] = useState(false);
+  return <MobileComputerTermsGate review={reviewTerms} onContinue={() => setReviewTerms(false)}><ReadyNativeComputerHostPage {...props} onReviewTerms={() => setReviewTerms(true)} /></MobileComputerTermsGate>;
 }
 
-function ReadyNativeComputerHostPage({ sourceUrl, onClose, onSignIn, onDiagnostic, computerRef, computers, onNamed }: Props) {
+function ReadyNativeComputerHostPage({ sourceUrl, onClose, onSignIn, onDiagnostic, computerRef, computers, onNamed, onReviewTerms }: Props & { onReviewTerms(): void }) {
   const [taskRoute, setTaskRoute] = useState<string | null>(null);
   useEffect(() => {
     setTaskRoute(null);
@@ -52,7 +53,7 @@ function ReadyNativeComputerHostPage({ sourceUrl, onClose, onSignIn, onDiagnosti
       const setup = createMobileAgentSetup(value.computer, {
         editing: () => editing.current,
         async saved(name) { if (cancelled) throw new Error('Computer closed'); await onNamed?.(name); editing.current = false; setConfigured(value.computer.state().configured); },
-        cancelled() { linuxPreviewDiagnostic('setup-cancelled'); if (!cancelled && value.computer.state().configured) onClose(); },
+        cancelled() { linuxPreviewDiagnostic('setup-cancelled'); if (!cancelled) { if (value.computer.state().configured) onClose(); else onReviewTerms(); } },
       });
       disposeSetup = setup.dispose;
       const readState = value.bridge.getConnectionState;
@@ -68,6 +69,7 @@ function ReadyNativeComputerHostPage({ sourceUrl, onClose, onSignIn, onDiagnosti
     return () => { linuxPreviewDiagnostic('host-disposed'); cancelled = true; disposeSetup?.(); opened?.bridge.invalidate(); opened?.computer.stop(); };
   }, [attempt, computerRef]);
   const showDesktop = desktop;
+  const back = () => { if (configured) onClose(); else onReviewTerms(); };
   return <View style={[s.root, { backgroundColor: showDesktop ? '#143448' : fullscreen ? '#000' : '#fff' }]}>
     {showDesktop && <View pointerEvents="none" style={[StyleSheet.absoluteFill, { bottom: '50%', backgroundColor: '#24485e' }]} />}
     <SafeAreaView style={[s.flex, Platform.OS === 'android' && { paddingTop: StatusBar.currentHeight ?? 0 }]}>
@@ -98,13 +100,14 @@ function ReadyNativeComputerHostPage({ sourceUrl, onClose, onSignIn, onDiagnosti
         </DesktopInputSurface>
       </View>
       {<View style={showDesktop ? s.hidden : [s.flex, { backgroundColor: '#fff' }]} pointerEvents={showDesktop ? 'none' : 'auto'}>
-        <NativeRuntimeWebView active={!showDesktop} onFullscreenChange={setFullscreen} onViewerDiagnostic={onDiagnostic ? stage => onDiagnostic({ operationId: 'viewer', status: 0, error: stage }) : undefined} onDocumentReset={() => { void host.releaseViewers(); }} nativeRuntime={host.bridge} computers={computers} sourceUrl={taskRoute ?? sourceUrl} onOpenComputer={() => { if (!host.computer.state().configured) throw new Error('Finish setup first'); setDesktop(true); }} />
+        <NativeRuntimeWebView onClose={back} active={!showDesktop} onFullscreenChange={setFullscreen} onViewerDiagnostic={onDiagnostic ? stage => onDiagnostic({ operationId: 'viewer', status: 0, error: stage }) : undefined} onDocumentReset={() => { void host.releaseViewers(); }} nativeRuntime={host.bridge} computers={computers} sourceUrl={taskRoute ?? sourceUrl} onOpenComputer={() => { if (!host.computer.state().configured) throw new Error('Finish setup first'); setDesktop(true); }} />
       </View>}
-    </> : <View style={s.content}>
-      <Text style={s.title}>{error ? 'Unable to open computer' : 'Opening your computer…'}</Text>
+    </> : <View style={[s.content, { flex: 1, justifyContent: 'center', alignItems: 'center' }]}>
+      {!error && <ActivityIndicator color="#171717" accessibilityLabel="Opening computer" />}
+      <Text style={{ color: '#525252', fontSize: 15, lineHeight: 22, textAlign: 'center' }}>{error ? 'Unable to open computer' : 'Opening your computer…'}</Text>
       {!!error && <Text accessibilityRole="alert" style={s.error}>{error}</Text>}
       {!!error && <Pressable accessibilityRole="button" style={s.button} onPress={() => setAttempt(value => value + 1)}><Text style={s.buttonText}>Retry</Text></Pressable>}
-      {configured && <Pressable accessibilityRole="button" style={s.link} onPress={onClose}><Text style={s.linkText}>Back</Text></Pressable>}
+      <Pressable accessibilityRole="button" style={s.link} onPress={back}><Text style={[s.linkText, { color: '#171717' }]}>Back</Text></Pressable>
     </View>}
   </View></SafeAreaView></View>;
 }
