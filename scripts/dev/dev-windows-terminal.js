@@ -27,7 +27,16 @@ async function stopOwnedServices(code) {
   }
   if(nativeHost&&nativeHost.exitCode===null){
     const closed=await new Promise(resolve=>{const timer=setTimeout(()=>resolve(false),90000);nativeHost.once('exit',()=>{clearTimeout(timer);resolve(true)})});
-    if(!closed){console.error('[dev] Native Host has not confirmed owned shutdown; preserving it for its native controls.');process.exitCode=1;return;}
+    if(!closed){
+      console.error('[dev] Native Host has not confirmed owned shutdown; preserving it for its native controls.');
+      process.exitCode=1;
+      // Native controls may finish later (for example after a cleanup dialog is
+      // acknowledged). Services are already closed; retain the failed result
+      // but do not leave this launcher holding the source session indefinitely.
+      nativeHost.once('exit',()=>process.exit(1));
+      if(nativeHost.exitCode!==null||nativeHost.signalCode!==null)process.exit(1);
+      return;
+    }
   }
   process.exit(code);
 }
