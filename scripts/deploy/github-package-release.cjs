@@ -394,6 +394,25 @@ function publication(release,receipt,draft=false,prerelease=false) {
   for(const [name,asset] of Object.entries(expected))need(assets.get(name)?.size===asset.size && assets.get(name)?.digest==='sha256:'+asset.sha256,'publication-unverified');
   return {published:!draft,url:release.html_url,package:receipt.package,platform:receipt.platform,version:receipt.version,sourceCommit:receipt.sourceCommit};
 }
+// A closed native inspection can finish an already-public platform append
+// without retransmitting its immutable payloads. Unknown or unfinished bytes
+// remain a hard stop; this never deletes, replaces or accepts a partial payload.
+function publicAppendAssets(release,receipt,admittedAssets) {
+  assertPublicReleaseMetadata(release);
+  const names=releaseAssetNames(receipt.version,receipt.platform,receipt.package);
+  const other=releaseAssetNames(receipt.version,receipt.platform==='mac'?'win':'mac',receipt.package);
+  need(release.tag_name===releaseTag(receipt.package,receipt.version)&&release.draft===false&&release.prerelease===false&&Array.isArray(admittedAssets)&&JSON.stringify(admittedAssets.map(a=>a.name))===JSON.stringify(names),'version-platform-already-exists-or-incomplete');
+  const expected=new Map(admittedAssets.map(a=>[a.name,a])),assets=new Map(release.assets.map(a=>[a.name,a]));
+  need(assets.size===release.assets.length&&new Set(release.assets.map(a=>a.id)).size===assets.size&&release.assets.every(a=>Number.isSafeInteger(a.id)&&a.id>0&&a.state==='uploaded')&&[...assets.keys()].every(name=>expected.has(name)||other.includes(name)),'version-platform-already-exists-or-incomplete');
+  const otherCount=other.filter(name=>assets.has(name)).length;
+  need(otherCount===0||otherCount===other.length,'version-platform-already-exists-or-incomplete');
+  const present=names.filter(name=>assets.has(name));
+  // Retain the pre-existing complete-other-platform append. For our platform,
+  // all inspected native payloads must already be complete before metadata.
+  need(present.length===0?otherCount===other.length:receipt.assets.every(a=>assets.has(a.name))&&present.every((name,index)=>name===names[index]),'version-platform-already-exists-or-incomplete');
+  for(const name of present){const a=assets.get(name),e=expected.get(name);need(a.size===e.size&&a.digest==='sha256:'+e.sha256,'version-platform-already-exists-or-incomplete');}
+  return new Set(present);
+}
 function pointerVersionCompare(left,right) {
   const a=left.split('.').map(BigInt),b=right.split('.').map(BigInt);
   for(let i=0;i<3;i++)if(a[i]!==b[i])return a[i]>b[i]?1:-1;
@@ -708,11 +727,10 @@ async function writeAdmittedPublication(admitted,inputPath,authorityPath){
     failurePhase='publication';
     if(alreadyPublished)publication(final,receipt);
     else{
-      let previous;
+      let previous,existingAssets=new Set();
       if(resumed){need(final?.id===resumed.releaseId&&final.draft===true,'package-publication-resume-draft-changed');}
       else if(final!==null){
-        const otherNames=releaseAssetNames(version,platform==='mac'?'win':'mac',packageName);
-        need(!final.draft&&!final.prerelease&&Array.isArray(final.assets)&&JSON.stringify(final.assets.map(a=>a.name).sort())===JSON.stringify(otherNames.sort()),'version-platform-already-exists-or-incomplete');
+        existingAssets=publicAppendAssets(final,receipt,held.assets);
         previous=candidateSnapshot(final);
       }
       const tag=releaseTag(packageName,version);
@@ -723,13 +741,25 @@ async function writeAdmittedPublication(admitted,inputPath,authorityPath){
       for(const [index,name]of names.entries()){
         assetRole=roles[index];writerPhase='asset-verification';admitted.assertUnchanged();held.assertUnchanged();await assertAssets(directory,receipt);
         if(resuming){checkPrefix(prefix.length);if(index<prefix.length)continue;}
+        if(previous){
+          need(candidateSnapshot(releaseAt(repo,tag))===previous,'existing-version-changed');
+          if(existingAssets.has(name))continue;
+        }
         if(name===`github-release-${platform}.json`){writerPhase='source-check';latestSourceAdmission(packageName,platform,source,admitted.policyAdmission);}
         // Admission hooks can report their own phase; restore asset-upload
         // immediately before the actual native upload command.
         nativeWriteAdmission();writerPhase='asset-upload';
         if(previous)assertPublicUploadActor();
         gh(['release','upload',tag,path.join(directory,name),'--repo',repo],{timeout:uploadBudget.uploads.get(name)});
-        assertPublicReleaseMetadata(releaseAt(repo,tag));
+        const afterUpload=releaseAt(repo,tag);
+        assertPublicReleaseMetadata(afterUpload);
+        if(previous){
+          const prior=JSON.parse(previous),current=JSON.parse(candidateSnapshot(afterUpload)),beforeAssets=new Map(prior.assets.map(a=>[a.name,a]));
+          const expected=held.assets.find(a=>a.name===name),added=current.assets.find(a=>a.name===name);
+          need(afterUpload.tag_name===tag&&current.id===prior.id&&current.draft===prior.draft&&current.prerelease===prior.prerelease&&current.assets.length===prior.assets.length+1&&added&&!beforeAssets.has(name)&&!prior.assets.some(a=>a.id===added.id)&&added.size===expected.size&&added.digest==='sha256:'+expected.sha256&&current.assets.every(a=>a.name===name||JSON.stringify(a)===JSON.stringify(beforeAssets.get(a.name))),'existing-version-changed');
+          existingAssets.add(name);
+          previous=candidateSnapshot(afterUpload);
+        }
         if(resuming)prefix=checkPrefix(index+1);
       }
       assetRole=null;
