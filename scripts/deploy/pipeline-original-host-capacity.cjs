@@ -1,8 +1,12 @@
 'use strict';
 // Guest free blocks do not establish free blocks on its enrolled Host volume.
 const {spawnSync}=require('node:child_process');
+const path=require('node:path');
 const bridge=require('./pipeline-host-capacity-sdk.cjs');
-const helper=require.resolve('./pipeline-host-capacity-sdk.cjs');
+const compiledRoot=path.basename(path.dirname(__dirname))==='desktop-app'
+ ? path.basename(__dirname)==='electron'?__dirname:path.basename(__dirname)==='api'?path.join(__dirname,'..','electron'):null
+ : null;
+const helper=path.join(compiledRoot||__dirname,...(compiledRoot?['pipeline-resources']:[]),'pipeline-host-capacity-sdk.cjs');
 function capacityError(reason='inventory'){
  return Object.assign(Error('Original physical Host disk reserve reached or unavailable ['+reason+']; stopping owned build work'),{capacityReason:reason});
 }

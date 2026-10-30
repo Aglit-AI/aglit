@@ -98,6 +98,12 @@ Use the signed source entry described in
 [native Mac development](../../docs/agent-guidance/native-mac-development.md).
 Prepare tools once with `node packages/host-app/scripts/prepare-mac-host.cjs`,
 then start `pnpm dev` or `node packages/host-app/scripts/start-mac-host.cjs`.
+Use `--desktop-source-root /absolute/existing/checkout` to compile Desktop from
+a separate owned checkout while retaining this Host checkout's original native
+shell and VM. The selected checkout owns its watcher, source manifest and actual
+build-info; a clean checkout can qualify its Pipeline worker through the ordinary
+writer, while dirty development sources remain dirty. This does not publish a
+release or change the Host's native admission.
 The selected signed Development Host ingests compiled source and uses its normal
 setup flow. Subsequent runs reuse the same development profile and original VM.
 Fresh development setup does not require installing Tart or attaching an

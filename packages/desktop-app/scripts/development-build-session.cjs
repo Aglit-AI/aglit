@@ -243,6 +243,15 @@ async function runWorker() {
       delete require.cache[sync];
       fs.rmSync(path.join(compiled, 'desktop-app/scripts'), { recursive: true, force: true });
       require(sync).main();
+      // Stamp these actual final bytes. Development source is allowed to be
+      // dirty, but only a genuinely clean checkout can admit its Pipeline worker.
+      const identityEnv={...process.env,AGLIT_ELECTRON_DIST_DIR:compiled};
+      delete identityEnv.AGLIT_DEPLOY_SOURCE_COMMIT;
+      delete identityEnv.AGLIT_CONTROLLER_SERVICE_REVISION_BASELINE;
+      for(const key of Object.keys(identityEnv))if(key.startsWith('GIT_'))delete identityEnv[key];
+      cp.execFileSync(process.execPath,[path.join(__dirname,'write-build-info.js')],{
+        cwd:path.resolve(__dirname,'..'),env:identityEnv,stdio:'inherit',timeout:30000,
+      });
       if (!manifestBytes(message.sourceManifest).equals(bytes))
         throw Error('Development source snapshot changed during compilation');
       privateDirectory(path.dirname(message.directory));

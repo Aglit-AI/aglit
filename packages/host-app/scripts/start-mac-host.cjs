@@ -7,17 +7,19 @@ const fs=require('node:fs'),os=require('node:os'),path=require('node:path');
 const {spawn,execFileSync}=require('node:child_process');
 const root=path.resolve(__dirname,'../../..');
 function options(args,env=process.env){
- const value={app:env.AGLIT_MAC_STORE_DEVELOPMENT_APP||path.join(os.homedir(),'Applications/Aglit Host Local Dev.app'),profileId:env.AGLIT_MAC_STORE_DEVELOPMENT_PROFILE_ID||undefined,compileOnly:false};
+ const value={app:env.AGLIT_MAC_STORE_DEVELOPMENT_APP||path.join(os.homedir(),'Applications/Aglit Host Local Dev.app'),profileId:env.AGLIT_MAC_STORE_DEVELOPMENT_PROFILE_ID||undefined,compileOnly:false,desktopSourceRoot:env.AGLIT_MAC_STORE_DESKTOP_SOURCE_ROOT||root};
  const seen=new Set();
  for(let i=0;i<args.length;i++){
   const flag=args[i];if(seen.has(flag))throw Error('Duplicate Host development option');seen.add(flag);
   if(flag==='--compile-only')value.compileOnly=true;
   else if(flag==='--app'&&args[i+1])value.app=args[++i];
   else if(flag==='--profile-id'&&args[i+1])value.profileId=args[++i];
-  else throw Error('Use Host development [--app /absolute/Aglit.app] [--profile-id UUID] [--compile-only]. VM request files are not used.');
+  else if(flag==='--desktop-source-root'&&args[i+1])value.desktopSourceRoot=args[++i];
+  else throw Error('Use Host development [--app /absolute/Aglit.app] [--profile-id UUID] [--desktop-source-root /absolute/checkout] [--compile-only]. VM request files are not used.');
  }
  if(!path.isAbsolute(value.app)||path.resolve(value.app)!==value.app||!value.app.endsWith('.app'))throw Error('An absolute development Host app path is required');
  if(value.profileId&&!/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(value.profileId))throw Error('A development profile UUID is required');
+ if(!path.isAbsolute(value.desktopSourceRoot)||path.resolve(value.desktopSourceRoot)!==value.desktopSourceRoot||value.desktopSourceRoot.length>4096||/[\0\r\n]/.test(value.desktopSourceRoot))throw Error('An absolute Desktop source checkout is required');
  return value;
 }
 const native=(exe,args)=>execFileSync(exe,args,{encoding:'utf8',stdio:['ignore','pipe','pipe'],timeout:30000,maxBuffer:1024*1024}).trim();
@@ -25,6 +27,13 @@ async function main(args=process.argv.slice(2)){
  if(process.platform!=='darwin'||process.arch!=='arm64')throw Error('Native Apple silicon Host development required');
  const selected=options(args);
  if(selected.compileOnly){const output=path.join(root,'packages/host-app/.dev/live-host-compile');const built=await require('./watch-mac-host.cjs').compileHostSource(root,output);await built.close();console.info('Live Host source compilation passed; no Host or VM was started');return;}
+ const desktopScripts=path.join(selected.desktopSourceRoot,'packages/desktop-app/scripts');
+ for(const [file,isDirectory]of [[selected.desktopSourceRoot,true],...['dev-electron-watcher.js','customer-development-guest-adapter.cjs'].map(name=>[path.join(desktopScripts,name),false])]){
+  const s=fs.lstatSync(file);
+  if(s.isSymbolicLink()||fs.realpathSync(file)!==file||s.uid!==process.getuid()||(s.mode&0o022)||(isDirectory?!s.isDirectory():!s.isFile()||s.nlink!==1))throw Error('Owned canonical Desktop compiler source required');
+ }
+ const sourceEnvironment={...process.env};for(const key of Object.keys(sourceEnvironment))if(key.startsWith('GIT_'))delete sourceEnvironment[key];
+ if(execFileSync('/usr/bin/git',['-C',selected.desktopSourceRoot,'rev-parse','--show-toplevel'],{env:sourceEnvironment,encoding:'utf8',stdio:['ignore','pipe','pipe'],timeout:5000,maxBuffer:4096}).trim()!==selected.desktopSourceRoot)throw Error('Original Desktop checkout root required');
  const app=selected.app;
  if(!fs.existsSync(app))throw Error('Build the signed development Host through the existing Mac Store development workflow, then run Host development with --app. The Host creates its VM on first setup.');
  const stat=fs.lstatSync(app);if(!stat.isDirectory()||stat.isSymbolicLink()||stat.uid!==process.getuid()||fs.realpathSync(app)!==app)throw Error('An owned canonical development Host app is required');
@@ -69,8 +78,8 @@ async function main(args=process.argv.slice(2)){
   });
   const developmentEnv={...process.env,NODE_ENV:'development'};
   delete developmentEnv.AGLIT_DEV_AUTO_RESTART;
-  desktopWatcher=require('../../desktop-app/scripts/dev-electron-watcher.js').runDevElectronWatcher(developmentEnv,{
-   guestAdapter:require('../../desktop-app/scripts/customer-development-guest-adapter.cjs').createCustomerDevelopmentGuestAdapter({sourceTransport:transport}),
+  desktopWatcher=require(path.join(desktopScripts,'dev-electron-watcher.js')).runDevElectronWatcher(developmentEnv,{
+   guestAdapter:require(path.join(desktopScripts,'customer-development-guest-adapter.cjs')).createCustomerDevelopmentGuestAdapter({sourceTransport:transport}),
   });
   // LaunchServices starts a clean process. Never inherit the running Host's
   // private profile/SDK environment into its replacement.
@@ -88,7 +97,7 @@ async function main(args=process.argv.slice(2)){
    if(launchDeadline&&Date.now()>launchDeadline)throw Error('Host did not start its source session; preserve any already running Host and inspect its startup error');
   })().catch(fail).finally(()=>{observing=false})},200);
   for(const sig of ['SIGINT','SIGTERM','SIGHUP'])process.once(sig,stop);
-  console.info(JSON.stringify({kind:'aglit-native-host-development-v1',source,nativeShellSource:entry.sourceCommit,vmLifecycleOwner:'Aglit Host',rendererReload:true,controllerRestart:true}));
+  console.info(JSON.stringify({kind:'aglit-native-host-development-v1',source,nativeShellSource:entry.sourceCommit,desktopSourceRoot:selected.desktopSourceRoot,vmLifecycleOwner:'Aglit Host',rendererReload:true,controllerRestart:true}));
   await launch();
   let timeout;try{await Promise.race([initialStarted,new Promise((_,reject)=>{timeout=setTimeout(()=>reject(Error('Host source session did not start; preserve the existing Host')),30000)})])}finally{clearTimeout(timeout)}
  }catch(error){await close();throw error;}

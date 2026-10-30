@@ -111,6 +111,7 @@ function stageMainRuntimeResources(outputDir) {
   assertWindowsReleaseInputCoverage(packageDir, [
     ...rootSkillRuntimeResources.map(relative => path.resolve(packageDir, '../root-workspace', relative)),
     path.resolve(packageDir, '../../scripts/deploy/original-launch-context.py'),
+    path.resolve(packageDir, '../../scripts/deploy/pipeline-host-capacity-sdk.cjs'),
     ...['create-task-worktree.py', 'task-worktree-profile.json'].map(name => path.resolve(packageDir, '../../scripts/dev', name)),
   ]);
   // root-workspace is inlined by esbuild, so its __dirname becomes the directory
@@ -126,6 +127,7 @@ function stageMainRuntimeResources(outputDir) {
   const contextTarget=path.join(outputDir,'pipeline-resources','original-launch-context.py');
   fs.mkdirSync(path.dirname(contextTarget),{recursive:true});
   fs.copyFileSync(path.resolve(packageDir,'../../scripts/deploy/original-launch-context.py'),contextTarget);
+  fs.copyFileSync(path.resolve(packageDir,'../../scripts/deploy/pipeline-host-capacity-sdk.cjs'),path.join(outputDir,'pipeline-resources','pipeline-host-capacity-sdk.cjs'));
   // The canonical Python helper applies source-only sparse rules before any
   // checkout. A packaged runtime cannot assume a source checkout around main.js.
   for (const filename of ['create-task-worktree.py', 'task-worktree-profile.json']) {
@@ -170,6 +172,7 @@ function stagePipelineControllerManifest(outputDir) {
     'pipeline-controller-worker.js','device-pipeline-command.js',
     'pipeline-resources/create-task-worktree.py','pipeline-resources/task-worktree-profile.json',
     'pipeline-resources/original-launch-context.py',
+    'pipeline-resources/pipeline-host-capacity-sdk.cjs',
   ]});
   fs.writeFileSync(path.join(outputDir,'pipeline-controller-manifest.json'),JSON.stringify(manifest),{mode:0o600});
 }
