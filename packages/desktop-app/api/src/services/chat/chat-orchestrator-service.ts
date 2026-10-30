@@ -4330,8 +4330,10 @@ export function setSessionHiddenUntilUserMessage(sessionId: string, hidden: bool
     updated = true;
     const shouldUnhide = !hidden;
     const shouldClearPrewarm = shouldUnhide && entry.prewarm === true;
-    const shouldClearAwaiting = shouldUnhide && entry.awaitingUserMessage === true;
-    const shouldMarkActive = shouldUnhide && entry.status !== 'active';
+    // Only a prewarm waiter starts work when first revealed. Showing an ordinary
+    // chat must not turn a completed request back into an active invocation.
+    const shouldClearAwaiting = shouldClearPrewarm && entry.awaitingUserMessage === true;
+    const shouldMarkActive = shouldClearPrewarm && entry.status !== 'active';
     if (
       entry.hiddenUntilUserMessage === hidden &&
       !shouldClearPrewarm &&
