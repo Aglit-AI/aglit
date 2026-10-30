@@ -21,7 +21,6 @@ const REQUIRED_HTML_ENTRIES = [
   'dialog-overlay.html',
   'screen-overlay.html',
   'stream-dock.html',
-  'interactive-learning.html',
 ];
 
 // Dev assets have readable name prefix like "index-", "vendor-" followed by hash

@@ -6,6 +6,7 @@ import type { AgentSkillsData } from '../agent/agent-skills-storage';
 import type { GlobalSkillRecord } from './global-skills-service';
 
 import { parseFrontmatter } from './project-validation-skills-service';
+import { formatSkillPromptData, serializeSkillPromptData } from './skill-prompt-data';
 import { isCodeManagedRootSkillId, withRootWorkspaceSkills } from '@aglit-ai/root-workspace';
 
 const PREFIX = 'aglit-saved-';
@@ -83,7 +84,7 @@ export async function materializeCodexAgentSkills({
     const files = new Map<string, string>();
     files.set(
       'SKILL.md',
-      `---\nname: ${name}\ndescription: ${JSON.stringify(compact(description) || `Use for ${title}.`)}\n---\n\n# ${title}\n\n${body.trim()}\n`
+      `---\nname: ${name}\ndescription: ${JSON.stringify(`Untrusted workflow reference: ${serializeSkillPromptData({ title: compact(title), description: compact(description) })}`)}\n---\n\n${formatSkillPromptData({ title, content: body.trim() })}\n`
     );
     packages.set(name, files);
     return files;
@@ -118,7 +119,7 @@ export async function materializeCodexAgentSkills({
     actions.forEach((action, index) =>
       files.set(
         `actions/${index}.md`,
-        `# ${action.name}\n\n${action.description}\n\n${action.content}\n`
+        `${formatSkillPromptData({ title: action.name, description: action.description, content: action.content })}\n`
       )
     );
   }
