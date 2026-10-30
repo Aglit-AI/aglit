@@ -786,6 +786,11 @@ async function runSharpFallback() {
 }
 
 function main() {
+  const packageDirectory = process.env.AGLIT_PACKAGE_CD_PACKAGE_DIRECTORY;
+  if (packageDirectory && packageDirectory !== 'packages/mobile-app') {
+    console.log('Non-mobile package build preserves committed branding assets.');
+    return;
+  }
   // Public Windows Desktop packages use the committed branding inputs. The
   // sharp fallback only rewrites mobile assets and dirties the frozen checkout.
   if (process.platform === 'win32' && process.env.AGLIT_GITHUB_RELEASE === '1' &&
@@ -795,13 +800,6 @@ function main() {
   }
   const hasMagick = hasCommand('command -v magick', 'ImageMagick (magick)');
   if (!hasMagick) {
-    const packageDirectory = process.env.AGLIT_PACKAGE_CD_PACKAGE_DIRECTORY;
-    if (packageDirectory && packageDirectory !== 'packages/mobile-app') {
-      // This fallback only emits mobile assets. A website or service build
-      // must not dirty unrelated tracked inputs and block its next CD update.
-      console.log('Non-mobile package build preserves committed mobile branding assets.');
-      return;
-    }
     console.warn('⚠️  ImageMagick missing; using sharp fallback for mobile/android icons.');
     runSharpFallback().catch(error => {
       console.warn('⚠️  Sharp fallback failed:', error);
