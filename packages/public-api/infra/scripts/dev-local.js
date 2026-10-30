@@ -79,6 +79,9 @@ const useRemoteKv = isProdMode;
 
 // Load env before deriving any host/port constants used by the local proxy.
 loadEnvironment();
+if (!isProdMode && process.platform === 'darwin') {
+  require('./local-session-signing-key.cjs').prepareMacLocalSessionSigningKey(process.env);
+}
 if (!isProdMode) {
   reconcileLegacyLocalRouting(process.env, key =>
     readEnvValue(`.env.development.${PLATFORM_SUFFIX}`, key) ||
@@ -97,7 +100,7 @@ if (
     `${YELLOW}Inherited remote-access origin conflicted with packaged development data. Using the development env file so local dev can start.${RESET}`
   );
 }
-warnIfEmailDeliveryUnavailable();
+noteLocalEmailDelivery();
 warnIfGmailDelegatedUserLooksLikeSenderAlias();
 
 // Worker configurations - use production wrangler.toml files but with local/remote mode
@@ -322,6 +325,8 @@ const LOCAL_OVERRIDES = {
   DEV_ALLOWED_ORIGINS:
     process.env.DEV_ALLOWED_ORIGINS ||
     [
+      process.env.AGLIT_LOCAL_APP_PUBLIC_ORIGIN ||
+        `https://${process.env.AGLIT_LOCAL_APP_HOSTNAME || 'console.aglit.app'}`,
       `http://localhost:${process.env.AGLIT_LOCAL_PUBLIC_API_PORT || process.env.PUBLIC_API_PORT || '8787'}`,
       `http://localhost:${process.env.AGLIT_LOCAL_WEB_VITE_PORT || process.env.VITE_WEB_APP_PORT || '5173'}`,
       `http://localhost:${process.env.AGLIT_LOCAL_APP_VITE_PORT || process.env.VITE_APP_PORT || '6173'}`,
@@ -400,7 +405,7 @@ function warnIfGmailDelegatedUserLooksLikeSenderAlias() {
   );
 }
 
-function warnIfEmailDeliveryUnavailable() {
+function noteLocalEmailDelivery() {
   if (isProdMode) {
     return;
   }
@@ -408,16 +413,7 @@ function warnIfEmailDeliveryUnavailable() {
     return;
   }
 
-  console.warn(
-    [
-      `${YELLOW}⚠️  Local email-code delivery is not configured for Gmail service-account sending.${RESET}`,
-      '   Required: GOOGLE_GMAIL_SEND_DELEGATED_USER_EMAIL plus either',
-      '   GOOGLE_GMAIL_SEND_SERVICE_ACCOUNT_JSON or both',
-      '   GOOGLE_GMAIL_SEND_SERVICE_ACCOUNT_CLIENT_EMAIL and GOOGLE_GMAIL_SEND_SERVICE_ACCOUNT_PRIVATE_KEY.',
-      '   Without these, POST /auth/email/request-code will return email_login_delivery_unavailable.',
-      '   Use `pnpm --filter @aglit-ai/public-api run dev:prod` when you need local code with remote service-account secrets.',
-    ].join('\n')
-  );
+  console.info('Local email sign-in uses a generated code printed in the Public API Worker log.');
 }
 const STABLE_REMOTE_ACCESS_DIST_DIR = 'remote-access-dist';
 const DEV_REMOTE_ACCESS_DIST_DIR = 'remote-access-dev-dist';
@@ -1777,7 +1773,8 @@ function startWorker(worker) {
   const wranglerArgs = [
     'dev',
     '--log-level',
-    process.env.AGLIT_DEV_VERBOSE_LOGS === '1' ? 'log' : 'warn',
+    process.env.AGLIT_DEV_VERBOSE_LOGS === '1' || (!isProdMode && worker.name === 'public-api')
+      ? 'log' : 'warn',
     '--config',
     workerConfigPath,
     '--port',

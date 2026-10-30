@@ -826,6 +826,9 @@ const getManagedLaunchEnvValue = (...keys: string[]): string | null => {
       return value;
     }
   }
+  // An isolated source session must not adopt the employee app's LaunchAgent.
+  // Explicit key-bound development assignments above keep their normal checks.
+  if (process.env.AGLIT_RUNTIME_MODE === 'development') return null;
   for (const key of keys) {
     const value = readManagedLaunchAgentEnvValue(key);
     if (value) {

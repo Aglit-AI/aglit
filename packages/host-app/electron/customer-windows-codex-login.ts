@@ -1,8 +1,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import {spawn} from 'node:child_process';
-import {createHash} from 'node:crypto';
-import {app} from 'electron';
+import {createHash,randomUUID} from 'node:crypto';
+import {app,shell} from 'electron';
 import {customerWindowsCodexRelease} from '../../host-setup-shared/src/contracts/customer-native-public-assets';
 import {customerWindowsCodexDependencyProgram} from './customer-windows-codex-dependency-program';
 import {customerWindowsPowerShell,customerWindowsPowerShellEnvironment} from './customer-windows-native';
@@ -27,7 +27,10 @@ export async function resolveCustomerWindowsCodexCommand(options:WindowsCodexLog
  try{
  await packaged?.assertCurrent();
  command=await new Promise<string>((resolve,reject)=>{
-  const child=spawn(customerWindowsPowerShell(),['-NoLogo','-NoProfile','-NonInteractive','-WindowStyle','Hidden','-ExecutionPolicy','Bypass','-File',helper],{windowsHide:true,env:customerWindowsPowerShellEnvironment(),stdio:['pipe','pipe','ignore'],signal:options.signal});
+  // Windows PowerShell cannot open a -File path longer than MAX_PATH. Execute
+  // the same closed, byte-verified worker without resolving its long filename.
+  const program=Buffer.from(customerWindowsCodexDependencyProgram,'utf16le').toString('base64');
+  const child=spawn(customerWindowsPowerShell(),['-NoLogo','-NoProfile','-NonInteractive','-WindowStyle','Hidden','-EncodedCommand',program],{windowsHide:true,env:customerWindowsPowerShellEnvironment(),stdio:['pipe','pipe','ignore'],signal:options.signal});
   let result='',failed=false;const timeout=setTimeout(()=>{failed=true;child.kill();},300000);
   child.stdout.on('data',bytes=>{result+=bytes.toString();if(result.length>4096){failed=true;child.kill();}});child.stdin.on('error',()=>{});
   child.on('error',()=>{failed=true;});child.once('close',code=>{clearTimeout(timeout);if(failed||code!==0||options.signal.aborted)reject(Error('Official Codex sign-in dependency unavailable'));else resolve(result.trim());});
@@ -45,8 +48,8 @@ export async function loginCustomerWindowsCodex(options:{profile:string;assertOw
  await options.assertOwner();options.signal.throwIfAborted();
  const command=await resolveCustomerWindowsCodexCommand(options,'dependency');
  await options.assertOwner();options.signal.throwIfAborted();
- const directory=await fs.promises.mkdtemp(path.join(options.profile,'codex-login-'));
- await ensureCustomerWindowsPrivateDirectory(directory);
+ const directory=path.join(options.profile,'codex-login-'+randomUUID());
+ await ensureCustomerWindowsPrivateDirectory(directory,true);
  const home=path.join(directory,'home'),codex=path.join(home,'.codex');
  await ensureCustomerWindowsPrivateDirectory(home);await ensureCustomerWindowsPrivateDirectory(codex);
  const controller=new AbortController();const abort=()=>controller.abort();options.signal.addEventListener('abort',abort,{once:true});
@@ -56,8 +59,28 @@ export async function loginCustomerWindowsCodex(options:{profile:string;assertOw
   USERPROFILE:home,HOME:home,CODEX_HOME:codex,APPDATA:home,LOCALAPPDATA:home,TEMP:directory,TMP:directory,
   PATH:path.win32.join(process.env.SystemRoot!,'System32')};
  const run=(args:string[])=>new Promise<void>((resolve,reject)=>{
-  const child=spawn(command,['--config','cli_auth_credentials_store="file"','--config','forced_login_method="chatgpt"',...args],{cwd:home,env,windowsHide:true,shell:false,stdio:'ignore',signal:controller.signal});
-  let failed=false;child.on('error',()=>{failed=true;});child.once('close',code=>{if(failed||code!==0||controller.signal.aborted)reject(Error('Codex sign-in did not finish'));else resolve();});
+  const child=spawn(command,['--config','cli_auth_credentials_store="file"','--config','forced_login_method="chatgpt"',...args],{cwd:home,env,windowsHide:true,shell:false,stdio:['ignore','pipe','pipe'],signal:controller.signal});
+  let failed=false,output='',opening:Promise<void>|undefined;
+  const observe=(bytes:Buffer)=>{
+   if(args.length!==1||args[0]!=='login'||opening){bytes.fill(0);return;}
+   if(output.length+bytes.length>16384){bytes.fill(0);failed=true;controller.abort();return;}
+   output+=bytes.toString();bytes.fill(0);
+   const match=output.match(/(?:^|\s)(https:\/\/auth\.openai\.com\/oauth\/authorize\?[^\s]+)(?=\s)/);
+   if(!match)return;
+   try{
+    const url=new URL(match[1]);
+    if(url.protocol!=='https:'||url.hostname!=='auth.openai.com'||url.port||url.username||url.password||url.hash||url.pathname!=='/oauth/authorize'||
+      url.searchParams.get('response_type')!=='code'||url.searchParams.get('redirect_uri')!=='http://127.0.0.1:1455/auth/callback'||
+      url.searchParams.get('code_challenge_method')!=='S256'||! /^[A-Za-z0-9_-]{43}$/.test(url.searchParams.get('code_challenge')??'')||
+      !/^[A-Za-z0-9_-]{1,256}$/.test(url.searchParams.get('state')??''))throw Error('Closed native OAuth URL required');
+    // The isolated CLI HOME must not choose the user's browser. Let the native
+    // Host open only the signed CLI's validated OAuth URL; never log that URL.
+    opening=(async()=>{await options.assertOwner();controller.signal.throwIfAborted();await shell.openExternal(url.toString());})();
+    void opening.catch(()=>{failed=true;controller.abort();});output='';
+   }catch{failed=true;output='';controller.abort();}
+  };
+  child.stdout.on('data',observe);child.stderr.on('data',observe);
+  child.on('error',()=>{failed=true;});child.once('close',code=>{output='';void Promise.resolve(opening).then(()=>{if(failed||code!==0||controller.signal.aborted)reject(Error('Codex sign-in did not finish'));else resolve();},()=>reject(Error('Codex sign-in did not finish')));});
  });
  let bytes:Buffer|undefined;
  try{

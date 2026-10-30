@@ -11,7 +11,6 @@ import type { Plugin } from 'vite';
 import type { ProxyOptions } from 'vite';
 import {
   LOCAL_APP_HOSTNAME,
-  LOCAL_APP_PUBLIC_PORT,
   LOCAL_APP_VITE_PORT,
   getLocalAppPublicOrigin,
 } from '@aglit-ai/types';
@@ -59,6 +58,7 @@ const localDesktopRuntimeTarget =
 const localAppPublicOrigin =
   process.env.AGLIT_LOCAL_APP_PUBLIC_ORIGIN ||
   getLocalAppPublicOrigin(process.env.AGLIT_LOCAL_APP_HOSTNAME || LOCAL_APP_HOSTNAME);
+const localAppPublicUrl = new URL(localAppPublicOrigin);
 const localAppBindHost =
   process.env.VITE_APP_BIND_HOST || process.env.AGLIT_LOCAL_APP_BIND_HOST || '127.0.0.1';
 
@@ -221,7 +221,8 @@ export default defineConfig(({ mode, command }) => {
       clientPort: parseInt(
         process.env.VITE_APP_HMR_PORT ||
           process.env.AGLIT_LOCAL_APP_PUBLIC_PORT ||
-          LOCAL_APP_PUBLIC_PORT
+          localAppPublicUrl.port ||
+          (localAppPublicUrl.protocol === 'https:' ? '443' : '80')
       ),
       protocol: localAppPublicOrigin.startsWith('https://') ? 'wss' : 'ws',
       path: '/__vite_hmr_app',
@@ -411,6 +412,8 @@ export default defineConfig(({ mode, command }) => {
   },
 
   optimizeDeps: {
+    // This shared contract is CommonJS source outside node_modules. Serve its
+    // optimized ESM wrapper so the browser receives the named export.
     include: ['@aglit-ai/host-setup-shared/customer-host-store'],
     exclude: [
       '@aglit-ai/types',

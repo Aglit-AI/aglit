@@ -32,6 +32,13 @@ access, not a reason to grant employees deployer credential access.
 Use local KV
 development when production-backed configuration is unavailable. Production
 settings, device identities and signing secrets require separate authorization.
+
+For the loopback shared stack, keep sign-in redirects and Vite HMR on its actual
+public origin, normally `http://localhost:8788/`. A blank sign-in page can be a
+browser module error: inspect the console before changing authentication.
+Shared CommonJS contracts need a declared workspace export and Vite dependency
+optimization when a web surface imports them.
+
 Keep SFU application/token pairs together and verify the actual hosted journey;
 presence checks alone do not establish credential validity.
 
