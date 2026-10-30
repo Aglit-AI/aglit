@@ -35,7 +35,7 @@ import '../../../host-setup-shared/src/ui/product-introduction.css';
 import productIntro from '../../../host-setup-shared/src/ui/product-intro-copy.json';
 import { HomeSectionDepth } from './HomeSectionDepth';
 import { COMPUTER_PREVIEW, PRODUCT_SCENES, ProductPreview, type ProductScene } from './HomeProductPreviews';
-import { CustomerDownloadButton } from '../components/CustomerDownloadButton';
+import { HomeHeroActions } from '../components/HomeHeroActions';
 import {
   APP_CHAT_BASE_URL,
   LOCAL_DEV_APP_HOSTNAME,
@@ -53,7 +53,6 @@ import {
   useAuth,
 } from '../hooks/useAuth';
 import { useStartupSplash } from '../hooks/useStartupSplash';
-import { useCustomerDownload } from '../hooks/useCustomerDownload';
 import { useWebPushNotifications } from '../hooks/useWebPushNotifications';
 import { useTypedTranslation } from '../i18n';
 import { webPublicApiClient } from '../lib/publicApiClient';
@@ -940,7 +939,6 @@ function CapabilityMachine({ visual }: { visual: ProductScene['visual'] }) {
 
 function MarketingHomePage() {
   const { t } = useTypedTranslation();
-  const customerDownload = useCustomerDownload();
   const {
     user,
     isAuthenticated,
@@ -2478,10 +2476,7 @@ function MarketingHomePage() {
           </section>
         ) : null}
 
-        <ProductIntroduction variant="marketing" details={false} preview={<HomeHeroDepth />} actions={<>
-          <CustomerDownloadButton state={customerDownload} className="home-reference-button home-reference-button-primary" />
-          <button type="button" onClick={() => { void handleConsoleClick(); }} data-analytics-skip="true" className="home-reference-button">Console</button>
-        </>} />
+        <ProductIntroduction variant="marketing" details={false} preview={<HomeHeroDepth />} actions={<HomeHeroActions onConsoleClick={() => { void handleConsoleClick(); }} />} />
 
         <section
           id="product-showcase"
