@@ -200,7 +200,8 @@ async function runWorker() {
   const scratch = process.argv[2];
   privateDirectory(scratch);
   const compiled = path.join(scratch, 'compiled');
-  fs.mkdirSync(compiled, { mode: 0o700 });
+  ensurePrivateDirectory(compiled);
+  ensurePrivateDirectory(path.join(compiled, 'desktop-app'));
   const main = require('./build-electron-main.js');
   const mcp = require('./build-mcp-stdio-server.js');
   const contexts = require('./development-esbuild-context.cjs');
