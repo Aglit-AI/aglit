@@ -75,7 +75,9 @@ async function dispatch(request: ControlRequest): Promise<unknown> {
   };
   // Reuse the exact desktop-settings handler: current OAuth session, entitlement,
   // persistent device identity, session revocation and tunnel lifecycle.
-  await accessControl({ body: { enableAnywhereAccess: input.action === 'enable' } } as Request, response as unknown as Response);
+  // Computer Use is a physical-host installation. Secure re-enablement also
+  // migrates older profiles that persisted the former false default.
+  await accessControl({ body: { enableAnywhereAccess: true, requireTwoFactor: true } } as Request, response as unknown as Response);
   if (status >= 400) throw new Error(`Anywhere Access rejected (${status}): ${(result as { error?: string })?.error || 'unavailable'}`);
   return result;
 }
