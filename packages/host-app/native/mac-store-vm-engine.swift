@@ -503,7 +503,14 @@ final class Engine: NSObject, NSApplicationDelegate, VZVirtualMachineDelegate {
         configValue.socketDevices = [VZVirtioSocketDeviceConfiguration()]
         let bootstrapDirectory = directory + "/bootstrap"
         var bootstrapInfo = stat(); try require(URL(fileURLWithPath:bootstrapDirectory).resolvingSymlinksInPath().path == bootstrapDirectory && lstat(bootstrapDirectory,&bootstrapInfo) == 0 && bootstrapInfo.st_mode & S_IFMT == S_IFDIR && bootstrapInfo.st_uid == getuid() && bootstrapInfo.st_mode & 0o077 == 0,.custody)
-        let bootstrapChildren = try Set(FileManager.default.contentsOfDirectory(atPath:bootstrapDirectory))
+        var bootstrapChildren = try Set(FileManager.default.contentsOfDirectory(atPath:bootstrapDirectory))
+        // Finder metadata is not a bootstrap input. Its contents grant no
+        // authority; retain the private parent and reject aliases/other owners.
+        if bootstrapChildren.contains(".DS_Store") {
+            var metadata = stat()
+            try require(lstat(bootstrapDirectory + "/.DS_Store",&metadata) == 0 && metadata.st_mode & S_IFMT == S_IFREG && metadata.st_uid == getuid() && metadata.st_nlink == 1 && metadata.st_mode & 0o022 == 0,.custody)
+            bootstrapChildren.remove(".DS_Store")
+        }
         if bootstrapChildren == ["customer-vendor-bootstrap.zip","desktop-development"] {
             try require(try developmentParentContext(),.context)
             let developmentDirectory = bootstrapDirectory + "/desktop-development"

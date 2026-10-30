@@ -376,6 +376,7 @@ export function mountCustomerSetup(deps: {
   const legacyCustody=()=>{if(!(custody instanceof CustomerMacGuestCustody))throw Error('App Store updates are managed by the App Store');return custody};
   const authority = new NativeCustomerMacGuestAuthority(custody);
   const vmControls: CustomerNativeVmControls = {
+    ...(custody instanceof CustomerMacStoreCustody?{physicalCapacity:()=>custody.physicalCapacity()}:{}),
     async owner() {
       assertRuntime();
       const current = await custody.current();

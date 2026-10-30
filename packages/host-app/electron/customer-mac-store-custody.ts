@@ -276,6 +276,8 @@ export class CustomerMacStoreCustody implements NativeCustomerGuestCustody {
   async readResources(){this.live();return this.consumer.readResources()}
   get diskOperationPending(){return this.consumer.diskOperationPending}
   async diskState(){this.live();return this.consumer.diskState()}
+  async physicalCapacity(){this.live();const enrollment=await this.current();if(enrollment.state!=='enrolled'||!enrollment.vmId)throw denied();
+    const original=await this.resolve(enrollment.vmId);await this.assertLive(original);const value=await this.consumer.physicalCapacity();await this.assertLive(original);return value}
   async queueDiskGrowth(diskGB:number,operationId:string){this.live();return this.consumer.queueDiskGrowth(diskGB,operationId)}
   async dispose(){if(this.closed)return;this.closed=true;this.developmentGuest=undefined;this.cancellation.abort();for(const item of this.subscriptions)item.revoke();this.subscriptions.clear();
     await this.issuing?.catch(()=>undefined);

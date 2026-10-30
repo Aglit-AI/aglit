@@ -318,6 +318,10 @@ export function CustomerLocalSetupPage({ embedded = false, accountsOnly = false 
         ? <button className={primaryButton} onClick={() => setSelectedStep(2)}>Review AI account</button>
         : <button className={primaryButton} disabled={!bridge}
             onClick={() => bridge && void run(reconnecting ? 'Connecting to your mini computer…' : 'Preparing your mini computer…', () => bridge.activateVm())}>Try again</button>}
+      {!accountsOnly && state?.vm.state === 'enrolled' && <details className="space-y-3 text-left">
+        <summary className="cursor-pointer text-sm text-neutral-600">Mini computer settings</summary>
+        <CustomerVmControls />
+      </details>}
     </div>
   </main>;
   if (loadingOnly || reconnecting && !finishingFailed) return <main className="relative flex min-h-screen items-center justify-center bg-white px-6 py-16 text-neutral-950">

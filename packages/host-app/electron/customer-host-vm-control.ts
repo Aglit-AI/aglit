@@ -8,12 +8,15 @@ import {
   type CustomerHostVmControlOwner,
   type CustomerHostVmControlState,
   type CustomerHostVmControlExchangeInput,
+  type CustomerHostPhysicalCapacity,
+  parseCustomerHostPhysicalCapacity,
 } from '../../host-setup-shared/src/contracts/customer-host-vm-control';
 
 /** Native custody supplies every target; neither UI nor guest input selects a VM. */
 export interface CustomerNativeVmControls {
   owner(): Promise<CustomerHostVmControlOwner>;
   state(): Promise<CustomerHostVmControlState>;
+  physicalCapacity?(): Promise<CustomerHostPhysicalCapacity>;
   resizeDisk?(diskGB:number,requestId:string):Promise<unknown>;
   execute(operation: 'start' | 'stop' | 'restart', expiresAt?: number): Promise<void>;
 }
@@ -28,6 +31,7 @@ export function startCustomerHostVmControl(deps: {
 }) {
   const lease = randomUUID();
   const diskPeers=new WeakSet<CustomerHostProductConnection>();
+  const capacityPeers=new WeakSet<CustomerHostProductConnection>();
   let closed = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let pending: Promise<void> | undefined;
@@ -47,6 +51,7 @@ export function startCustomerHostVmControl(deps: {
           'content-type': 'application/json', 'content-length': body.length,
           'x-aglit-local-guest-token': connection.token,
           'x-aglit-vm-disk-control':'resize-queued-v1',
+          'x-aglit-host-capacity':'raw-v1',
         } }, response => {
           response.on('data', (chunk: Buffer) => {
             length += chunk.length;
@@ -63,6 +68,7 @@ export function startCustomerHostVmControl(deps: {
                   input.action === 'ack' && (result.action !== 'ack' || result.request_id !== input.request_id || result.outcome !== input.outcome))
                 throw Error('Original VM control exchange required');
               if(response.headers['x-aglit-vm-disk-control']==='resize-queued-v1')diskPeers.add(connection);
+              if(response.headers['x-aglit-host-capacity']==='raw-v1')capacityPeers.add(connection);
               resolve(result);
             } catch (error) { reject(error); }
           });
@@ -89,7 +95,14 @@ export function startCustomerHostVmControl(deps: {
     // Older signed guests reject unknown state fields. Capability is negotiated
     // on a normal authenticated poll before advertising the optional disk state.
     const {disk:_,...legacyState}=state;
-    const result = await exchange(connection, { version: 1, action: 'poll', owner, lease_id: lease, state:diskPeers.has(connection)?state:legacyState });
+    let physicalCapacity:CustomerHostPhysicalCapacity|null=null;
+    if(capacityPeers.has(connection)&&controls.physicalCapacity){
+      try{physicalCapacity=parseCustomerHostPhysicalCapacity(await controls.physicalCapacity());}
+      catch{/* Missing native inventory clears the observation; it never admits a build. */}
+      await assertOriginal();
+    }
+    const result = await exchange(connection, { version: 1, action: 'poll', owner, lease_id: lease, state:diskPeers.has(connection)?state:legacyState,
+      ...(capacityPeers.has(connection)?{physicalCapacity}:{}) });
     if (result.action !== 'poll' || !result.request) return;
     const intent = result.request;
     try {

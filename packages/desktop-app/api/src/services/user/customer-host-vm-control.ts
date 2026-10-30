@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type { CustomerHostVmControlExchangeInput, CustomerHostVmControlExchangeResult,
-  CustomerHostVmControlOwner, CustomerHostVmControlState } from '../../../../../host-setup-shared/src/contracts/customer-host-vm-control';
+  CustomerHostVmControlOwner, CustomerHostVmControlState, CustomerHostPhysicalCapacity } from '../../../../../host-setup-shared/src/contracts/customer-host-vm-control';
 import type { FileStorageManager } from '../core/file-storage-manager';
 import type { ToolExecutionContext } from '../tool/tool-provider-types';
 import { readCustomerGuestLocalOwner, matchesCustomerGuestLocalConfigurationReceipt } from './customer-guest-local-owner';
@@ -15,7 +15,7 @@ const unavailable: CustomerHostVmControlState = Object.freeze({ state: 'unavaila
 type Status = 'queued' | 'accepted' | 'failed' | 'expired';
 type Intent = { request_id: string; operation: 'stop' | 'restart' | 'resize'; disk_gb?:number; status: Status; expires_at: number;
   actor: string; session: string; execution: string; lease: string; delivered: boolean; created: number };
-type Lease = { id: string; seen: number; state: CustomerHostVmControlState };
+type Lease = { id: string; seen: number; state: CustomerHostVmControlState; physicalCapacity?:CustomerHostPhysicalCapacity };
 type Mailbox = { scope: string; lease?: Lease; records: Map<string, Intent> };
 const mailboxes = new WeakMap<FileStorageManager, Mailbox>();
 const denied = () => new LocalHostTargetError(403, 'original_local_host_vm_scope_required');
@@ -69,14 +69,24 @@ async function assertIntentSession(deps: Parameters<typeof authorizeCustomerGues
 export async function exchangeCustomerHostVmControl(deps: Parameters<typeof authorizeCustomerGuestSession>[0],
   input: CustomerHostVmControlExchangeInput): Promise<CustomerHostVmControlExchangeResult> {
   const current = await scope(deps.storage), { mailbox } = current;
-  if (key(current.owner) !== key(input.owner)) throw denied();
   const now = Date.now();
+  if(input.action==='read-capacity'){
+    const lease=mailbox.lease,capacity=lease?.physicalCapacity;
+    if(!lease||lease.seen+heartbeatMs<=now||!capacity||now-capacity.observedAt>5000||capacity.observedAt-now>2000)
+      throw new LocalHostTargetError(503,'original_host_capacity_unavailable');
+    const {installationId,hostBinding,vmId,enrollmentRevision}=current.owner;
+    return {version:1,action:'read-capacity',nonce:input.nonce,owner:{installationId,hostBinding,vmId,enrollmentRevision},lease_id:lease.id,capacity};
+  }
+  if (key(current.owner) !== key(input.owner)) throw denied();
   if (input.action === 'poll') {
     if (mailbox.lease && mailbox.lease.id !== input.lease_id) {
       if (mailbox.lease.seen + heartbeatMs > now) throw conflict();
       for (const intent of mailbox.records.values()) if (intent.status === 'queued') intent.status = 'expired';
     }
-    mailbox.lease = { id: input.lease_id, seen: now, state: input.state };
+    const capacity=input.physicalCapacity;
+    if(capacity&&(now-capacity.observedAt>5000||capacity.observedAt-now>2000))
+      throw new LocalHostTargetError(503,'original_host_capacity_unavailable');
+    mailbox.lease = { id: input.lease_id, seen: now, state: input.state, ...(capacity?{physicalCapacity:capacity}:{}) };
     const pending = [...mailbox.records.values()].find(intent => intent.status === 'queued' && !intent.delivered && intent.lease === input.lease_id);
     if (!pending) return { version: 1, action: 'poll', lease_id: input.lease_id, request: null };
     if (pending.operation === 'resize' ? !input.state.disk?.canResize : pending.operation === 'stop' ? !input.state.canStop : !input.state.canRestart) {
