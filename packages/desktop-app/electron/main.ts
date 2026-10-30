@@ -5713,6 +5713,7 @@ const ensureProviderInvocationDestroyHandler = (webContents: WebContents | undef
 
 type SetupPermissionKind =
   | 'screen-recording'
+  | 'system-audio'
   | 'accessibility'
   | 'photos'
   | 'camera'
@@ -5728,6 +5729,7 @@ type SetupPermissionStatus = 'not-determined' | 'granted' | 'denied' | 'restrict
 
 const SETUP_PERMISSION_KINDS: readonly SetupPermissionKind[] = [
   'screen-recording',
+  'system-audio',
   'accessibility',
   'photos',
   'camera',
@@ -5742,6 +5744,7 @@ const SETUP_PERMISSION_KINDS: readonly SetupPermissionKind[] = [
 
 const SETUP_PERMISSION_PRIVACY_ANCHORS: Partial<Record<SetupPermissionKind, string>> = {
   'screen-recording': 'Privacy_ScreenCapture',
+  'system-audio': 'Privacy_ScreenCapture',
   accessibility: 'Privacy_Accessibility',
   photos: 'Privacy_Photos',
   camera: 'Privacy_Camera',
@@ -5926,6 +5929,17 @@ const requestMacOSSetupPermission = async (
   }
 
   try {
+    if (permission === 'system-audio') {
+      // Screen Recording does not prove the separate CoreAudio Tap grant.
+      // The capture request owns the OS prompt; denied audio needs this pane.
+      return {
+        supported: true,
+        permission,
+        granted: false,
+        openedSettings: await openSetupPermissionSettings(permission),
+        status: 'unknown',
+      };
+    }
     if (permission === 'screen-recording') {
       if (process.env.AGLIT_MANAGED_DEVICE === '1') {
         return {

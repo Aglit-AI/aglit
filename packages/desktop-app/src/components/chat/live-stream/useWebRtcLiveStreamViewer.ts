@@ -637,7 +637,7 @@ export const useWebRtcLiveStreamViewer = ({
   deviceId,
   registeredDeviceId,
   desktopDisplayId,
-  speakerAudioEnabled = false,
+  captureSpeakerAudio = true,
   viewerMicrophoneEnabled = false,
   onAudioWarning,
   onViewerMicrophoneCaptureFailed,
@@ -688,7 +688,7 @@ export const useWebRtcLiveStreamViewer = ({
     !webAuthnEnabled &&
     !registeredDeviceId &&
     shouldUseCloudflareRealtimeDesktopFanout({
-      captureSpeakerAudio: speakerAudioEnabled === true,
+      captureSpeakerAudio: captureSpeakerAudio === true,
       deviceId,
       streamId,
       streamType,
@@ -711,7 +711,7 @@ export const useWebRtcLiveStreamViewer = ({
   >(null);
   const webRtcStartTimerRef = useRef<number | null>(null);
   const viewerBindingKeyRef = useRef<string | null>(null);
-  const viewerAudioOptionsRef = useRef({ speakerAudioEnabled, viewerMicrophoneEnabled });
+  const viewerAudioOptionsRef = useRef({ captureSpeakerAudio, viewerMicrophoneEnabled });
   const viewerReleaseRef = useRef(new WebRtcViewerReleaseQueue());
   const viewerStartAttemptKeyRef = useRef<string | null>(null);
   const transientStartupFailureCountRef = useRef(0);
@@ -887,7 +887,7 @@ export const useWebRtcLiveStreamViewer = ({
         (stopReason === 'viewer-unmount' || stopReason === 'viewer-target-cleared') &&
         options?.terminateRemoteSession !== true &&
         webRtcResolvedChatSessionIdRef.current?.startsWith('stream-only-') === true &&
-        viewerMicrophoneStreamRef.current === null && !speakerAudioEnabled &&
+        viewerMicrophoneStreamRef.current === null && !captureSpeakerAudio &&
         Boolean(getRemoteUserEmail()) &&
         handoffKey?.startsWith(`${getRemoteUserEmail()}:`) === true &&
         typeof document !== 'undefined' && document.visibilityState === 'visible' &&
@@ -1060,7 +1060,7 @@ export const useWebRtcLiveStreamViewer = ({
       setDesktopInputControl,
       onInputSessionBinding,
       isVmDisplayVisible,
-      speakerAudioEnabled,
+      captureSpeakerAudio,
       setWebRtcBootstrapping,
       setWebRtcConnected,
       setWebRtcRemoteStream,
@@ -1247,7 +1247,6 @@ export const useWebRtcLiveStreamViewer = ({
       const createPath = createChatScopedSession
         ? `/chats/${sessionId}/remote-desktop/webrtc/sessions`
         : '/chats/remote-desktop/webrtc/connect';
-      const captureSpeakerAudio = speakerAudioEnabled === true;
       const isStreamOnlyDesktopSession = sessionId.trim().startsWith('stream-only-');
       const normalizedStreamType =
         isStreamOnlyDesktopSession && !streamType ? 'desktop' : streamType;
@@ -2936,7 +2935,7 @@ export const useWebRtcLiveStreamViewer = ({
     deviceId,
     registeredDeviceId,
     desktopDisplayId,
-    speakerAudioEnabled,
+    captureSpeakerAudio,
     viewerMicrophoneEnabled,
     onAudioWarning,
     onViewerMicrophoneCaptureFailed,
@@ -3139,9 +3138,9 @@ export const useWebRtcLiveStreamViewer = ({
 
   useEffect(() => {
     const audioOptionsChanged =
-      viewerAudioOptionsRef.current.speakerAudioEnabled !== speakerAudioEnabled ||
+      viewerAudioOptionsRef.current.captureSpeakerAudio !== captureSpeakerAudio ||
       viewerAudioOptionsRef.current.viewerMicrophoneEnabled !== viewerMicrophoneEnabled;
-    viewerAudioOptionsRef.current = { speakerAudioEnabled, viewerMicrophoneEnabled };
+    viewerAudioOptionsRef.current = { captureSpeakerAudio, viewerMicrophoneEnabled };
     const nextTargetKey = buildWebRtcViewerBindingKey({
       webAuthnEnabled,
       webAuthnGeneration,
@@ -3151,7 +3150,7 @@ export const useWebRtcLiveStreamViewer = ({
       deviceId,
       registeredDeviceId,
       desktopDisplayId,
-      speakerAudioEnabled,
+      captureSpeakerAudio,
       viewerMicrophoneEnabled,
       sessionId,
       shouldUseDedicatedWebRtc,
@@ -3193,7 +3192,7 @@ export const useWebRtcLiveStreamViewer = ({
     deviceId,
     registeredDeviceId,
     desktopDisplayId,
-    speakerAudioEnabled,
+    captureSpeakerAudio,
     viewerMicrophoneEnabled,
     sessionId,
     shouldUseDedicatedWebRtc,
@@ -3233,7 +3232,7 @@ export const useWebRtcLiveStreamViewer = ({
       deviceId,
       registeredDeviceId,
       desktopDisplayId,
-      speakerAudioEnabled,
+      captureSpeakerAudio,
       viewerMicrophoneEnabled,
       sessionId,
       shouldUseDedicatedWebRtc,
@@ -3272,7 +3271,7 @@ export const useWebRtcLiveStreamViewer = ({
     deviceId,
     registeredDeviceId,
     desktopDisplayId,
-    speakerAudioEnabled,
+    captureSpeakerAudio,
     viewerMicrophoneEnabled,
     setWebRtcBootstrapping,
     setWebRtcUnavailableMessage,

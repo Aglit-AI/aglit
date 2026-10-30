@@ -254,6 +254,7 @@ type HostWebRtcInputPerfBucket = {
 const DISCONNECTED_GRACE_PERIOD_MS = 60_000;
 const PENDING_WEBRTC_SESSION_RETRY_TTL_MS = 30_000;
 const WARM_DESKTOP_CAPTURE_WEBRTC_SESSION_ID = 'warm-desktop-capture';
+let systemAudioRecoveryRequested = false;
 const DEFAULT_DESKTOP_WEBRTC_STREAM_ID = 'display-1';
 const DEFAULT_DESKTOP_WEBRTC_DISPLAY_ID = 1;
 const WARM_DESKTOP_CAPTURE_RETRY_MS = 60_000;
@@ -2982,10 +2983,21 @@ export function RemoteDesktopWebRtcHostProvider({
           // A concurrent viewer can keep this video-only capture alive. A sound
           // retry must acquire fresh audio while those viewers retain their leases.
           captureRegistryRef.current.retire(captureKey, displayStream);
+          let openedSettings = false;
+          if (/Mac/i.test(navigator.platform) && !systemAudioRecoveryRequested &&
+              window.electronAPI?.requestMacOSPermission) {
+            systemAudioRecoveryRequested = true;
+            try {
+              const recovery = await window.electronAPI.requestMacOSPermission('system-audio');
+              openedSettings = recovery.openedSettings === true;
+            } catch { /* Keep live video and the manual recovery instructions. */ }
+          }
           await reportHostError({
             code: 'speaker-audio-unavailable',
+            permission: 'system-audio',
+            openedSettings,
             recoverable: false,
-            message: 'Remote desktop sound is unavailable. Allow system audio recording on the remote computer, then turn sound off and on to retry.',
+            message: 'Sound is unavailable. Enable Aglit in System Settings > Privacy & Security > Screen & System Audio Recording, then reconnect the stream.',
           });
         }
         if (normalizedRequest.fanoutOnly === true) {
@@ -3168,7 +3180,7 @@ export function RemoteDesktopWebRtcHostProvider({
               void reportHostError({
                 code: 'speaker-audio-unavailable',
                 recoverable: false,
-                message: 'Remote desktop sound stopped. Check system audio recording permission, then turn sound off and on to retry.',
+                message: 'Remote desktop sound stopped. Check system audio recording permission, then reconnect the stream.',
               });
             }
           }, { once: true });

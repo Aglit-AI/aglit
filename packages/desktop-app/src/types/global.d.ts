@@ -185,6 +185,7 @@ declare global {
     requestMacOSPermission?: (
       permission:
         | 'screen-recording'
+        | 'system-audio'
         | 'accessibility'
         | 'photos'
         | 'camera'
@@ -199,6 +200,7 @@ declare global {
       supported: boolean;
       permission:
         | 'screen-recording'
+        | 'system-audio'
         | 'accessibility'
         | 'photos'
         | 'camera'

@@ -583,6 +583,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   requestMacOSPermission: (
     permission:
       | 'screen-recording'
+      | 'system-audio'
       | 'accessibility'
       | 'photos'
       | 'camera'

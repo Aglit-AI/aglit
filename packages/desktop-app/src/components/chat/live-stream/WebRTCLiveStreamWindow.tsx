@@ -229,7 +229,7 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
   const isPreview = variant === 'preview';
   const [framesVisible, setFramesVisible] = useState(showAuditFramesByDefault);
   const [appControlPickerOpen, setAppControlPickerOpen] = useState(false);
-  const [speakerAudioEnabled, setSpeakerAudioEnabled] = useState(false);
+  const [speakerAudioEnabled, setSpeakerAudioEnabled] = useState(true);
   const [viewerMicrophoneEnabled, setViewerMicrophoneEnabled] = useState(false);
   const [webRtcAudioWarnings, setWebRtcAudioWarnings] = useState<
     Partial<Record<WebRtcAudioWarningKind, string>>
@@ -617,7 +617,9 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
   const takeDesktopInputControlRef = useRef<(() => void) | null>(null);
   const handleToggleSpeakerAudio = useCallback(() => {
     const nextValue = !speakerAudioEnabled;
-    handleAudioWarning('speaker', null);
+    setWebRtcAudioWarnings(previous => previous.speaker ===
+      'Audio playback was blocked. Turn speaker audio on to try again.'
+      ? { ...previous, speaker: undefined } : previous);
     const video = webRtcVideoRef.current;
     if (video) {
       video.muted = !nextValue;
@@ -626,7 +628,7 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
     }
     if (nextValue && video) {
       // Unlock audible playback while this click still has browser activation.
-      // Capture/transport negotiation continues asynchronously below.
+      // Playback changes here do not renegotiate capture or reconnect the peer.
       try {
         void video.play().catch(error => {
           if (!video.muted && error instanceof Error && error.name === 'NotAllowedError') {
@@ -638,7 +640,7 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
       }
     }
     setSpeakerAudioEnabled(nextValue);
-  }, [handleAudioPlaybackBlocked, handleAudioWarning, speakerAudioEnabled, webRtcVideoRef]);
+  }, [handleAudioPlaybackBlocked, speakerAudioEnabled, webRtcVideoRef]);
   const handleToggleViewerMicrophone = useCallback(() => {
     handleAudioWarning('microphone', null);
     setViewerMicrophoneEnabled(value => !value);
@@ -865,7 +867,7 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
     browserTabId,
     deviceId,
     desktopDisplayId,
-    speakerAudioEnabled: selectedPeripheral ? false : speakerAudioEnabled,
+    captureSpeakerAudio: !selectedPeripheral,
     viewerMicrophoneEnabled: selectedPeripheral ? false : viewerMicrophoneEnabled,
     onAudioWarning: handleAudioWarning,
     onViewerMicrophoneCaptureFailed: handleViewerMicrophoneCaptureFailed,
@@ -1370,7 +1372,7 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
         handleReturnKeySubmit={handleReturnKeySubmit}
         handleSearchShortcut={handleSearchShortcut}
         handleTypeSubmit={handleTypeSubmit}
-        onFillPassword={streamType === 'desktop' && !registeredDeviceId ? handlePasswordSubmit : undefined}
+        onFillPassword={streamType === 'desktop' ? handlePasswordSubmit : undefined}
         passwordScopeKey={JSON.stringify([deviceId, sessionId, streamId, webRtcSessionId ?? webRtcSessionIdRef.current])}
         framesVisible={framesVisible}
         isInteractive={isRtcInteractive}
