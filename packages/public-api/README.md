@@ -139,6 +139,15 @@ Additional overrides (worker names, compatibility dates, etc.) are documented in
 
 ### Deploying
 
+Enroll `GOOGLE_LOGIN_CLIENT_SECRET` as an opaque secret on `aglit-public-api`
+before code deployment. It must match the committed `GOOGLE_LOGIN_CLIENT_ID`;
+login requests keep their explicit credential source even when the workspace
+client ID is identical. A `GOOGLE_CLIENT_SECRET` binding alone does not configure
+login. Code CD preserves provider secrets and rejects a missing login binding;
+the explicit environment-manager secret sync includes `GOOGLE_LOGIN_CLIENT_SECRET`.
+Provision credentials through the original deployer's protected credential store,
+separately from code CD, without putting secret values in source or release logs.
+
 ```bash
 cd packages/public-api
 
