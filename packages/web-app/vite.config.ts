@@ -176,6 +176,7 @@ export default defineConfig(({ mode, command }) => {
     sourcemap: false, // Don't generate source maps in production
   },
   optimizeDeps: {
+    include: ['@aglit-ai/host-setup-shared/customer-host-store'],
     // Exclude workspace packages from pre-bundling to enable HMR
     exclude: [
       '@aglit-ai/types',

@@ -42,6 +42,7 @@
     "build:app:raw": "tsc && pnpm exec cross-env NODE_ENV=production vite build --config vite.config.app.ts"
   },
   "dependencies": {
+    "@aglit-ai/host-setup-shared": "workspace:*",
     "@aglit-ai/public-api-client": "workspace:*",
     "@aglit-ai/shared-ui": "workspace:*",
     "@aglit-ai/types": "workspace:*",

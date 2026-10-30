@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import type { components } from '@aglit-ai/types/generated/public-api-types';
-import { customerHostStore } from '../../../host-setup-shared/src/contracts/customer-host-store.cjs';
+import { customerHostStore } from '@aglit-ai/host-setup-shared/customer-host-store';
 import { API_BASE_URL } from '../config';
 import { detectCustomerDownloadPlatform } from '../lib/customerPlatform';
 
