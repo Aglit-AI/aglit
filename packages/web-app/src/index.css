@@ -3513,6 +3513,15 @@ h6 {
   border-left: 0;
 }
 
+.home-page .aglit-intro-actions .home-reference-button {
+  border-left: 1px solid #111;
+  text-decoration: none;
+}
+
+.home-page .aglit-intro-actions .home-reference-button-primary {
+  color: white;
+}
+
 .home-reference-micro {
   gap: 0;
   margin-top: 54px;

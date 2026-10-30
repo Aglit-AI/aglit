@@ -174,6 +174,10 @@ async function ownedBuild(packageName,platform,policy,reservation){
   }catch(error){failure??=error;if(!nativeExited&&!nativeClosed)child.kill('SIGTERM');}
   const result=await completion;closeCapacity();closeCapacity=()=>{};if(cancelled&&!failure)failure=Error('Native package build cancelled after original child close');result.stdout=stdout;result.stderr=stderr;result.error=failure;
   let closure;try{if(child.pid)closure=execution.complete(result);}catch(error){if(!failure)failure=error;}
+  if(failure||result.signal||result.status!==0){
+   try{fs.writeFileSync(path.join(context.capsule,'native-command-output.json'),JSON.stringify({exitCode:result.status,signal:result.signal,stdout,stderr})+'\n',{flag:'wx',mode:0o600});}
+   catch{console.error('Native package command output unavailable; original custody is unchanged.');}
+  }
   if(runningCapacity.frame(failure))throw failure;
   const capacity=terminalCapacityFailure(result);if(capacity)throw Object.assign(Error(JSON.stringify(capacity)),{capacityReason:capacity.capacityReason});
   need(!failure&&!result.error&&!result.signal&&result.status===0&&closure?.closed===true);

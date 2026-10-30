@@ -345,13 +345,14 @@ function runDevElectronWatcher(env, { strict = false, guestAdapter = null } = {}
   function shutdown(){
     if(shutdownPromise)return shutdownPromise;
     closing=true;clearTimeout(timer);input?.close();
-    process.off('SIGINT',onSignal);process.off('SIGTERM',onSignal);
     shutdownPromise=(async()=>{
       await watcher.close();
       const closed=await Promise.allSettled([stop(builder),stop(launcher),stop(cleaner),buildSession?.close(),guestAdapter?.close()]);
       await activeRebuild?.catch(()=>{});
       const failed=closed.find(value=>value.status==='rejected');if(failed)throw failed.reason;
-    })();return shutdownPromise;
+    })().finally(()=>{
+      process.off('SIGINT',onSignal);process.off('SIGTERM',onSignal);
+    });return shutdownPromise;
   }
   function onSignal(){void shutdown().then(()=>process.exit(0),error=>{console.error(error.message);process.exitCode=1})}
   // A Host-owned watcher returns a close handle; the Host owns its own signals.

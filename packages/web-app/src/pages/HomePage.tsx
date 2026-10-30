@@ -24,6 +24,7 @@ import {
   REMOTE_ACCESS_SESSION_SYNC_PATH,
   getLocalAppPublicOrigin,
   getLocalDesktopRuntimeOrigin,
+  isLoopbackHostname,
 } from '@aglit-ai/types';
 
 import { Footer } from '../components/Footer';
@@ -303,7 +304,9 @@ const inferCompanyIdFromEmail = (value: string | null | undefined): string => {
 
 const getRemoteAccessAppOrigin = (): string => {
   if (typeof window !== 'undefined' && isLocalWebHost(window.location.hostname)) {
-    return getLocalAppPublicOrigin();
+    return APP_CHAT_BASE_URL || getLocalAppPublicOrigin(
+      isLoopbackHostname(window.location.hostname) ? 'localhost' : LOCAL_DEV_APP_HOSTNAME || undefined
+    );
   }
 
   return APP_CHAT_BASE_URL || window.location.origin;
@@ -316,7 +319,7 @@ const getAppEntryUrl = (): string => {
 
   const hostname = window.location.hostname.trim().toLowerCase();
   if (isLocalWebDevHost(hostname)) {
-    return `${getLocalAppPublicOrigin()}/`;
+    return `${getRemoteAccessAppOrigin()}/`;
   }
 
   return APP_CHAT_BASE_URL || 'https://console.aglit.ai/';

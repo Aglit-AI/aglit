@@ -1,4 +1,4 @@
-import { requireProviderMediaFanout } from '../shared/remote-media-transport-policy';
+import { requireProviderMediaFanout } from '../shared/remote-media/remote-media-transport-policy';
 import * as path from 'path';
 import * as fs from 'fs';
 import type { BrowserWindow as ElectronBrowserWindow, IpcMain } from 'electron';

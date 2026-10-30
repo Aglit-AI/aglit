@@ -199,8 +199,6 @@ const verboseLog: (...args: Parameters<typeof console.log>) => void = VERBOSE_PR
   ? (...args) => console.log(...args)
   : () => {};
 
-const toFiniteNumber = (value: unknown): number | null =>
-  typeof value === 'number' && Number.isFinite(value) ? value : null;
 
 const toTrimmedString = (value: unknown): string | null =>
   typeof value === 'string' && value.trim().length > 0 ? value.trim() : null;

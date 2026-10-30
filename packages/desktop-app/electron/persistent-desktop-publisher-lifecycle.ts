@@ -1,5 +1,5 @@
-import { DIRECT_WEBRTC_REQUIRED, isProviderMediaFanoutEnabled } from '../shared/remote-media-transport-policy';
-import { normalizePrimaryDesktopStreamId } from '../shared/remote-desktop-stream-identity';
+import { DIRECT_WEBRTC_REQUIRED, isProviderMediaFanoutEnabled } from '../shared/remote-media/remote-media-transport-policy';
+import { normalizePrimaryDesktopStreamId } from '../shared/remote-media/remote-desktop-stream-identity';
 
 export type PersistentDesktopPublisherRelease = {
   appPath: string;

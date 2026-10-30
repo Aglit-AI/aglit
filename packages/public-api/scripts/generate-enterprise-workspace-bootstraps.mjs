@@ -512,13 +512,6 @@ const buildStandaloneWorkspaceEntry = async config => {
   };
 };
 
-const withBundledCompanyLogo = async entry => {
-  const companyLogoUrl = await resolveBundledCompanyAssetUrl(entry.vanitySubdomains);
-  return {
-    ...entry,
-    ...(companyLogoUrl ? { companyLogoUrl } : {}),
-  };
-};
 
 const main = async () => {
   const workspaceDirNames = (await fs.readdir(ENTERPRISE_WORKSPACES_ROOT, { withFileTypes: true }))

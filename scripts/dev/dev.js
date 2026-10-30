@@ -5,7 +5,10 @@ const path = require('path');
 
 const root = path.join(__dirname, '..', '..');
 
-function selectDevCommands({ platform = process.platform, args = [] } = {}) {
+function selectDevCommands({ platform = process.platform, args = [], macGuest = false } = {}) {
+  if (platform === 'darwin' && macGuest && !args.includes('--compile-only')) {
+    return {command: process.execPath, args: [path.join('scripts', 'dev', 'dev-mac-native-stack.cjs')]};
+  }
   const hostOnly = args.includes('--preset=lean') || args.includes('--compile-only');
   if (platform === 'darwin' && hostOnly) {
     return {
@@ -31,6 +34,16 @@ function selectDevCommands({ platform = process.platform, args = [] } = {}) {
 }
 
 function main() {
+  // Resolve the native app/profile from the same local configuration as the
+  // shared stack before forwarding those selectors to its children.
+  const fs = require('node:fs');
+  const environmentFile = path.join(root, '.env.development');
+  if (process.platform === 'darwin' && fs.existsSync(environmentFile)) {
+    const configured = require('node:util').parseEnv(fs.readFileSync(environmentFile, 'utf8'));
+    for (const [name, value] of Object.entries(configured)) {
+      if (process.env[name] === undefined) process.env[name] = value;
+    }
+  }
   const presetArgument = process.argv.find(argument => argument.startsWith('--preset='));
   if (presetArgument) {
     const presets = {
@@ -78,8 +91,9 @@ function main() {
   // Combined/mobile stacks retain their existing services, but Desktop now
   // starts the Host app and never needs a separate VM preflight.
   if (process.platform === 'darwin') process.env.AGLIT_SKIP_LEAN_VM = '1';
-  const selection = selectDevCommands({ args: process.argv.slice(2) });
-  if (process.platform === 'darwin' && (selection.command === 'bash' || selection.args[0] === path.join('scripts', 'dev', 'dev-mac-native-stack.cjs'))) {
+  const macGuest = require('./mac-development-environment.cjs').isMacVirtualMachine();
+  const selection = selectDevCommands({ args: process.argv.slice(2), macGuest });
+  if (process.platform === 'darwin' && !macGuest && (selection.command === 'bash' || selection.args[0] === path.join('scripts', 'dev', 'dev-mac-native-stack.cjs'))) {
     const hostArguments = process.argv.slice(2).filter(value => !value.startsWith('--preset=') &&
       value !== '--print-command-selection' && value !== '--headless' && value !== '--');
     const selected = require('../../packages/host-app/scripts/start-mac-host.cjs').options(hostArguments);
@@ -94,7 +108,8 @@ function main() {
   // Hold source ownership across cold preparation and the existing shared stack.
   if (process.env.AGLIT_DEV_WITH_ELECTRON === '1') require('./source-preparation.cjs').prepareDevelopmentSourceFiles();
 
-  if (process.env.AGLIT_DEV_WITH_PUBLIC_API === '1' || process.env.AGLIT_DEV_WITH_WEB === '1') {
+  if (process.env.AGLIT_DEV_WITH_PUBLIC_API === '1' || process.env.AGLIT_DEV_WITH_WEB === '1' ||
+      macGuest && process.env.AGLIT_DEV_WITH_ELECTRON === '1') {
     require('./shared-stack-prerequisites.cjs').prepareSharedStack({
       publicApi: process.env.AGLIT_DEV_WITH_PUBLIC_API === '1', web: process.env.AGLIT_DEV_WITH_WEB === '1',
     });

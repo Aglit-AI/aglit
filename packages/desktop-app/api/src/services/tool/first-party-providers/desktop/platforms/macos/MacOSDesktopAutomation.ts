@@ -2379,39 +2379,6 @@ function resolveMacVirtualKeyCode(rawKey: string): number {
   return keyCode;
 }
 
-function buildMouseClickStatements(
-  x: number,
-  y: number,
-  clickType: ClickType,
-  holdMs: number = 0
-): SwiftStatement[] {
-  const button = clickType === 'right' ? 'CGMouseButton.right' : 'CGMouseButton.left';
-  const downEvent =
-    clickType === 'right' ? 'CGEventType.rightMouseDown' : 'CGEventType.leftMouseDown';
-  const upEvent = clickType === 'right' ? 'CGEventType.rightMouseUp' : 'CGEventType.leftMouseUp';
-  const clickCount = clickType === 'double' ? 2 : 1;
-  const holdMicros = Math.max(0, Math.round(holdMs * 1000));
-
-  return [
-    `let targetPoint = CGPoint(x: ${formatPoint(x)}, y: ${formatPoint(y)})`,
-    'guard let source = CGEventSource(stateID: .combinedSessionState) else { fatalError("Unable to create mouse event source") }',
-    `if let moveEvent = CGEvent(mouseEventSource: source, mouseType: .mouseMoved, mouseCursorPosition: targetPoint, mouseButton: ${button}) {`,
-    '  moveEvent.post(tap: CGEventTapLocation.cghidEventTap)',
-    '}',
-    `for clickIndex in 1...${clickCount} {`,
-    `  if let downEvent = CGEvent(mouseEventSource: source, mouseType: ${downEvent}, mouseCursorPosition: targetPoint, mouseButton: ${button}) {`,
-    '    downEvent.setIntegerValueField(.mouseEventClickState, value: Int64(clickIndex))',
-    '    downEvent.post(tap: CGEventTapLocation.cghidEventTap)',
-    '  }',
-    `  if ${holdMicros} > 0 { usleep(${holdMicros}) }`,
-    `  if let upEvent = CGEvent(mouseEventSource: source, mouseType: ${upEvent}, mouseCursorPosition: targetPoint, mouseButton: ${button}) {`,
-    '    upEvent.setIntegerValueField(.mouseEventClickState, value: Int64(clickIndex))',
-    '    upEvent.post(tap: CGEventTapLocation.cghidEventTap)',
-    '  }',
-    `  if clickIndex < ${clickCount} { usleep(50000) }`,
-    '}',
-  ];
-}
 
 function buildTouchpadExpandStatements(x: number, y: number): SwiftStatement[] {
   return [
@@ -2427,15 +2394,6 @@ function buildTouchpadExpandStatements(x: number, y: number): SwiftStatement[] {
   ];
 }
 
-function buildMouseMoveStatements(x: number, y: number): SwiftStatement[] {
-  return [
-    `let point = CGPoint(x: ${formatPoint(x)}, y: ${formatPoint(y)})`,
-    'guard let source = CGEventSource(stateID: .combinedSessionState) else { fatalError("Unable to create mouse event source") }',
-    'if let moveEvent = CGEvent(mouseEventSource: source, mouseType: .mouseMoved, mouseCursorPosition: point, mouseButton: .left) {',
-    '  moveEvent.post(tap: CGEventTapLocation.cghidEventTap)',
-    '}',
-  ];
-}
 
 function buildMouseButtonStatements(
   x: number,
@@ -3144,13 +3102,6 @@ function escapeAppleScriptList(values: string[]): string {
   return values.map(value => `"${escapeAppleScriptString(value)}"`).join(', ');
 }
 
-function parseWindowIdentifier(identifier: string): number {
-  const match = /window:(\d+)/.exec(identifier);
-  if (!match) {
-    return Math.floor(Math.random() * 1_000_000);
-  }
-  return parseInt(match[1], 10);
-}
 
 function normalizeBoolean(value: string): boolean {
   const normalized = value.trim().toLowerCase();

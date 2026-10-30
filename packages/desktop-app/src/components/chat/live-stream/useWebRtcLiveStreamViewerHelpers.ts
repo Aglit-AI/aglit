@@ -1,4 +1,4 @@
-import { isProviderMediaFanoutEnabled } from '../../../../shared/remote-media-transport-policy';
+import { isProviderMediaFanoutEnabled } from '../../../../shared/remote-media/remote-media-transport-policy';
 import { isDeviceScopedRemoteDesktopStream } from '../remoteDesktopSessionIds';
 import type { VisualStreamType } from './useVisualStreamInteraction';
 import type { LocalCursorOverlayState } from './useWebRtcLiveStreamInteractions';
@@ -8,7 +8,7 @@ import type { WebRtcHostCursorMessage } from './webRtcLiveStreamShared';
 
 export const WEBRTC_IDLE_STOP_GRACE_MS = 90_000;
 
-export { normalizePrimaryDesktopStreamId as normalizePrimaryDesktopViewerStreamId } from '../../../../shared/remote-desktop-stream-identity';
+export { normalizePrimaryDesktopStreamId as normalizePrimaryDesktopViewerStreamId } from '../../../../shared/remote-media/remote-desktop-stream-identity';
 
 /** A canceled deferred start must remain eligible on the next effect pass. */
 export const scheduleWebRtcViewerStart = (

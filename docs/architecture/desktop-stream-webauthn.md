@@ -54,7 +54,7 @@ sequenceDiagram
     Main->>Extension: Detach; resume ordinary local authentication
 ```
 
-The shared wire contract is `shared/desktop-webauthn-protocol.ts`; no HTTP API or
+The shared wire contract is `shared/auth/desktop-webauthn-protocol.ts`; no HTTP API or
 tool schema is added. Remote authorization uses the existing stream signaling
 boundary. Local IPC verifies the exact app-owned host WebContents, top-level
 document, active desktop session and matching stream/chat identifiers. Identifiers

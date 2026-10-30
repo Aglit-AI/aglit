@@ -1,5 +1,5 @@
 import { Router, type Request, type Response, type NextFunction } from 'express';
-import { getDevicePipelineRuntime, startDevicePipelineRuntime, waitForDevicePipelineStartup } from '../services/core/device-pipeline-runtime';
+import { getDevicePipelineRuntime, waitForDevicePipelineStartup } from '../services/core/device-pipeline-runtime';
 import type { RemoteAccessRequest } from '../middleware/remote-api-access-security-middleware';
 import { getLocalSessionDeviceId } from '../services/chat/session-config-utils';
 
@@ -11,7 +11,6 @@ const exactBody = (value: unknown, keys: string[]): value is Record<string, unkn
     Object.keys(value).every(key => keys.includes(key)));
 
 export function createRemotePipelinesRouter(): Router {
-  startDevicePipelineRuntime();
   const router = Router();
   router.use((request: Request, res: Response, next: NextFunction) => {
     const req = request as RemoteAccessRequest;

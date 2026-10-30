@@ -84,15 +84,6 @@ export const resolvePlatformEnv = (key: PublicRuntimeEnvironmentKey, fallback?: 
 
 const stripTrailingSlashes = (value: string): string => value.replace(/\/+$/, '');
 
-const replaceUrlPort = (value: string, port: string): string => {
-  try {
-    const parsed = new URL(value);
-    parsed.port = port;
-    return parsed.toString();
-  } catch {
-    return value;
-  }
-};
 
 const forceLocalhostForAndroidDev = (value: string): string => {
   try {

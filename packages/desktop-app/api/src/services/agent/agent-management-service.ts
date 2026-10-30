@@ -897,8 +897,6 @@ const managedAgentMatchesLookupId = (
   );
 };
 
-const isPersistedManagedPackageAgent = (agent: AgentConfig | null | undefined): boolean =>
-  Boolean(getManagedOriginKeyFromAgent(agent));
 
 const mergeManagedAgentWithPersistedState = (
   managedAgent: AgentConfig,

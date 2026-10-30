@@ -209,3 +209,9 @@ input. It contains only the admitted binding, a fixed writer phase/asset role an
 the existing closed diagnostic fields. The original owner reads it only after
 positive native closure; no raw messages, tool output, commands or credentials
 are retained. Missing diagnostics never authorize retry or release ownership.
+
+Programmatic callers of the supported `inspect(...)` entry may pass its caught
+error to the exported `failureSummary(error)` to obtain the same closed record
+as the CLI. This retains the original internal phase and operation without
+forwarding messages, raw stderr, provider responses, source bytes or credentials.
+The record diagnoses failure and never supplies an inspection receipt.

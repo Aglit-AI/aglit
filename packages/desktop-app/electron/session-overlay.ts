@@ -351,16 +351,6 @@ function getPreloadPath(): string {
   return path.join(__dirname, 'preload-session-overlay.js');
 }
 
-/**
- * Get the HTML path for avatar overlay
- */
-function getAvatarHtmlPath(): string {
-  const isDev = !app.isPackaged;
-  if (isDev) {
-    return path.join(__dirname, '..', 'session-overlay.html');
-  }
-  return path.join(__dirname, '..', 'session-overlay.html');
-}
 
 /**
  * Calculate position for a new avatar window (bottom right corner)
@@ -1296,16 +1286,6 @@ export function resizeOverlayWindow(
   return { success: true };
 }
 
-/**
- * Get HTML path for stream dock
- */
-function getStreamDockHtmlPath(): string {
-  const isDev = !app.isPackaged;
-  if (isDev) {
-    return path.join(__dirname, '..', 'stream-dock.html');
-  }
-  return path.join(__dirname, '..', 'stream-dock.html');
-}
 
 /**
  * Create or show the stream dock window for an overlay
@@ -1498,16 +1478,6 @@ export function closeStreamDock(sessionIdOrKey: string): { success: boolean } {
   return { success: true };
 }
 
-/**
- * Get HTML path for dialog panel
- */
-function getDialogPanelHtmlPath(): string {
-  const isDev = !app.isPackaged;
-  if (isDev) {
-    return path.join(__dirname, '..', 'dialog-overlay.html');
-  }
-  return path.join(__dirname, '..', 'dialog-overlay.html');
-}
 
 /**
  * Show the dialog panel for an overlay window
