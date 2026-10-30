@@ -1,0 +1,32 @@
+'use strict';
+// Public data only. Authority remains with the original native producer.
+const schema = require('./npm-desktop-runtime.schema.json');
+const release = require('./github-package-contract.cjs');
+const need = (value, message) => { if (!value) throw Error(message); };
+function rule(value) {
+  if (value.$ref?.startsWith('#/$defs/')) return rule(schema.$defs[value.$ref.slice(8)]);
+  if (value.$ref === 'github-package-release.schema.json') return require('./github-package-release.schema.json');
+  return {...value, ...(value.properties ? {properties: Object.fromEntries(Object.entries(value.properties).map(([key, item]) => [key, rule(item)]))} : {}), ...(value.items ? {items: rule(value.items)} : {})};
+}
+const descriptorRule = rule(schema), qualificationRule = rule(schema.$defs.qualification);
+const platformKey = platform => { need(['mac', 'win'].includes(platform), 'NPM_RUNTIME_PLATFORM'); return platform === 'mac' ? 'darwin-arm64' : 'win32-x64'; };
+const runtimeVersion = (version, platform) => { need(/^\d+\.\d+\.\d+$/.test(version), 'NPM_RUNTIME_VERSION'); return version + '-runtime.' + platformKey(platform); };
+const runtimeTag = (platform, channel) => { need(['canary', 'stable'].includes(channel), 'NPM_RUNTIME_CHANNEL'); return 'runtime-' + platformKey(platform) + '-' + (channel === 'stable' ? 'latest' : 'canary'); };
+function descriptor(value) {
+  need(release.fields(value, descriptorRule), 'NPM_RUNTIME_DESCRIPTOR');
+  const base = runtimeVersion(value.version, value.platform), name = '@aglit-ai/desktop-runtime-' + platformKey(value.platform);
+  need(value.chunks.reduce((sum, item) => sum + item.size, 0) === value.archive.size, 'NPM_RUNTIME_ARCHIVE_LENGTH');
+  for (const [index, item] of value.chunks.entries()) need(item.version === base + '.part-' + String(index).padStart(2, '0') && item.installName === name + '-part-' + String(index).padStart(2, '0'), 'NPM_RUNTIME_PART_SEQUENCE');
+  return value;
+}
+function qualification(value) {
+  need(release.fields(value, qualificationRule), 'NPM_RUNTIME_QUALIFICATION');
+  const receipt = release.parseReceipt(value.inspection);
+  need(receipt.package === 'desktop-app' && receipt.platform === value.platform && receipt.sourceCommit === value.sourceCommit && value.runtimeVersion === runtimeVersion(receipt.version, receipt.platform) && !receipt.windowsSigningPolicy, 'NPM_RUNTIME_NATIVE_INSPECTION');
+  const zip = receipt.assets.find(item => item.name.endsWith('.zip'));
+  need(zip && value.archive.name === 'desktop.zip' && ['size', 'sha256', 'sha512'].every(key => value.archive[key] === zip[key]), 'NPM_RUNTIME_INSPECTED_ARCHIVE');
+  need(value.packages.at(-1).version === value.runtimeVersion && new Set(value.packages.map(item => item.version)).size === value.packages.length, 'NPM_RUNTIME_QUALIFIED_PACKAGES');
+  for (const [index, item] of value.packages.slice(0, -1).entries()) need(item.version === value.runtimeVersion + '.part-' + String(index).padStart(2, '0'), 'NPM_RUNTIME_QUALIFIED_PARTS');
+  return value;
+}
+module.exports = {descriptor, qualification, platformKey, runtimeVersion, runtimeTag};

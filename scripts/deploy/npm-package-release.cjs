@@ -10,7 +10,10 @@ const privacy = require('./release-privacy-policy.cjs');
 function need(value, code) { if (!value) throw Object.assign(Error(code), {code}); }
 function run(program, args, options = {}) {
   if (program === 'npm' && process.platform === 'win32') {
-    args = [path.join(path.dirname(process.execPath), 'node_modules/npm/bin/npm-cli.js'), ...args];
+    args = [require('./npm-publishing-client.cjs').entry(path.join(root, 'packages/cli')), ...args];
+    program = process.execPath;
+  } else if (program === 'npm') {
+    args = [require('./npm-publishing-client.cjs').entry(path.join(root, 'packages/cli')), ...args];
     program = process.execPath;
   }
   const result = spawnSync(program, args, {encoding: 'utf8', timeout: 60000, maxBuffer: 4 * 1024**2, stdio: 'pipe', ...options});
@@ -30,9 +33,10 @@ function prepare(directory, {revision} = {}) {
   }
   const manifestFile = path.join(directory, 'package.json');
   const manifest = JSON.parse(fs.readFileSync(manifestFile));
-  const allowed = ['name', 'version', 'description', 'license', 'type', 'bin', 'files', 'engines', 'dependencies', 'publishConfig', 'scripts'];
+  const allowed = ['name', 'version', 'description', 'license', 'type', 'bin', 'files', 'engines', 'dependencies', 'devDependencies', 'publishConfig', 'scripts'];
   need(Object.keys(manifest).every(key => allowed.includes(key)) && manifest.name === '@aglit-ai/cli' && /^\d+\.\d+\.\d+$/.test(manifest.version), 'RELEASE_SOURCE_MANIFEST');
   delete manifest.scripts;
+  delete manifest.devDependencies;
   fs.writeFileSync(manifestFile, JSON.stringify(manifest, null, 2) + '\n');
   return manifest;
 }
@@ -81,6 +85,7 @@ async function main() {
     fs.writeFileSync(path.join(directory, 'checked-package.json'), JSON.stringify(checked) + '\n', {flag: 'wx', mode: 0o600});
     if (check) { console.log(JSON.stringify({...receipt, published: false})); return; }
     need(run('git', ['rev-parse', 'HEAD'], {cwd: root}).trim() === revision, 'RELEASE_SOURCE_CHANGED');
+    await require('./npm-runtime-readiness.cjs').assertLatestReady();
     const existing = await fetch(registry + '@aglit-ai%2fcli', {signal: AbortSignal.timeout(15000)});
     if (existing.ok) {
       const value = await existing.json();

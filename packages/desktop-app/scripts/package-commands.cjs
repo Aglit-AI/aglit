@@ -85,8 +85,13 @@ async function main() {
     const verification = spawnSync(process.execPath, [path.join(root, 'scripts/deploy/verify-package-release-cohort.cjs'), '--package', 'desktop-app', '--channel', verificationChannel, '--build-receipt', state], { cwd: root, stdio: 'inherit', env: process.env });
     if (verification.error || verification.status !== 0) throw Error(`Required Desktop ${verificationChannel} cohort verification failed; saved build is retained.`);
     receiptFiles.unchanged(state,originalReceipt);acceptance?.verify();
+    await require('../../../scripts/deploy/npm-desktop-runtime-release.cjs').verify(verificationChannel);
     return;
   }
+  // Publish the same signed native bytes to npm first. A slow GitHub upload
+  // cannot prevent npm consumers receiving this already-admitted canary/release.
+  await require('../../../scripts/deploy/npm-desktop-runtime-release.cjs').publish(channel);
+  receiptFiles.unchanged(state,originalReceipt);acceptance?.verify();
   const result = spawnSync(process.execPath, [path.join(root, 'scripts/deploy/github-package-release.cjs'), 'desktop-app', '--mode', 'deploy', '--channel', channel, '--platform', platform, '--release-dir', built.directory, '--source', built.source, '--version', built.version, '--windows-signing-policy', windowsSigningPolicy], { cwd: root, stdio: 'inherit', env: process.env });
   if (result.error || result.status !== 0) throw Error(`Desktop publication failed (${result.status ?? 'start failure'}); retained build is available for inspection.`);
   receiptFiles.unchanged(state,originalReceipt);acceptance?.verify();

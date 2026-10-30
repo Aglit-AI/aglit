@@ -1,6 +1,6 @@
 {
   "name": "@aglit-ai/sdk",
-  "version": "0.1.10",
+  "version": "0.1.11",
   "private": false,
   "description": "Aglit AI SDK helpers + OpenAPI-driven client generation entrypoints",
   "author": "Aglit AI <support@aglit.ai>",
@@ -19,6 +19,7 @@
     "examples/site-game.ts"
   ],
   "scripts": {
+    "prebuild": "node ../../scripts/sync/sync-api-types.js && node ../../scripts/sync/sync-tool-interface.js",
     "build": "node scripts/build-production.js",
     "build:dev": "tsc",
     "dev": "tsc --watch",
@@ -28,6 +29,7 @@
     "generate:all": "node scripts/generate-all-clients.js",
     "generate:languages": "node scripts/generate-clients.js",
     "deploy": "node scripts/deploy.js",
+    "deploy:verify-production": "node scripts/deploy.js --verify",
     "publish:go": "node scripts/publish-go.js"
   },
   "dependencies": {
@@ -37,10 +39,12 @@
     "undici": "7.30.1"
   },
   "devDependencies": {
+    "npm": "11.21.1",
     "@openapitools/openapi-generator-cli": "^2.25.2",
     "@types/node": "^20.19.39",
     "@types/uuid": "^11.0.0",
     "esbuild": "^0.23.0",
+    "dts-bundle-generator": "9.5.1",
     "javascript-obfuscator": "^4.1.1",
     "openai": "^4.104.0",
     "typescript": "^5.5.4"

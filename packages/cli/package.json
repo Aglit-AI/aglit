@@ -19,6 +19,7 @@
     "@clack/prompts": "1.8.1",
     "yauzl": "3.4.0"
   },
+  "devDependencies": { "npm": "11.21.1" },
   "publishConfig": {
     "access": "public"
   },

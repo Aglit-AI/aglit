@@ -331,8 +331,14 @@ function inspectOriginal(directory, packageName, platform, version, source, poli
   need(receipt.kind === 'aglit-github-release-v1' && receipt.package === packageName && receipt.platform === platform && receipt.sourceCommit === source && receipt.version === version && JSON.stringify(receipt.assets.map(a => a.name)) === JSON.stringify(assetNames(version, platform, packageName)), 'closed-inspection-receipt');
   return receipt;
 }
-function inspect(directory, packageName, platform, version, source, policy='signed') {
-  const inspectInput = () => inspectOriginal(directory,packageName,platform,version,source,policy);
+function inspect(directory, packageName, platform, version, source, policy='signed', consume) {
+  need(consume === undefined || typeof consume === 'function', 'release-inspection-consumer');
+  const inspectInput = () => {
+    const receipt = inspectOriginal(directory,packageName,platform,version,source,policy);
+    const result = consume ? consume(receipt) : receipt;
+    need(!result || typeof result.then !== 'function', 'synchronous-release-inspection-consumer');
+    return result;
+  };
   if (process.platform === 'darwin' && platform === 'mac' && typeof directory === 'string' && path.isAbsolute(directory) && fs.existsSync(path.join(path.dirname(directory),'allocation-owner.json'))) {
     return require('./package-output-use.cjs').withReadSync(directory,'github-existing-publication-input',inspectInput);
   }
