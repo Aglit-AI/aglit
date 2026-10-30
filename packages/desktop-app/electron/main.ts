@@ -3,6 +3,7 @@ import 'reflect-metadata';
 import { registerNativeChatReads } from './native-chat-read';
 import { initializeComputerUse, isComputerUse, isComputerUseHeaded } from './computer-use';
 import { setComputerUseWindowMode } from './computer-use-window';
+import { requestComputerUsePermissions } from './computer-use-permissions';
 import { executeComputerUseControl } from '../api/src/services/sdk/computer-use-control';
 import { configureSourceDevelopmentSdkOperator, isSourceDevelopmentSdkRuntime } from '../api/source-development-sdk-operator';
 import { runtimeApiAuthorization } from '../api/src/middleware/local-sdk-http-authorization';
@@ -5915,7 +5916,7 @@ const requestMacOSSetupPermission = async (
       }
 
       const requestResult =
-        await PermissionManager.requestScreenRecordingPermission(systemPreferences);
+        await PermissionManager.requestScreenRecordingPermission(systemPreferences, electronDesktopCapturer);
       let nextStatus = PermissionManager.getScreenRecordingStatus(systemPreferences);
       let openedSettings = false;
 
@@ -5949,6 +5950,9 @@ const requestMacOSSetupPermission = async (
         };
       }
 
+      // Register the actual Electron application and show the native consent
+      // prompt before falling back to the pane for a previously denied grant.
+      systemPreferences.isTrustedAccessibilityClient(true);
       const openedSettings = await openSetupPermissionSettings(permission);
       const nextStatus = normalizeSetupPermissionStatus(
         await PermissionManager.checkAccessibilityStatus()
@@ -12142,13 +12146,7 @@ if (shouldRunRuntimeSupervisor) {
           createWindow: () => createWindow({ mode: 'local' }),
           focusWindow: () => focusMainApplicationWindow({ forceReveal: true }),
         }),
-        requestPermissions: async () => {
-          const results = [];
-          for (const permission of ['screen-recording', 'accessibility'] as const) {
-            results.push(await requestMacOSSetupPermission(permission));
-          }
-          return { permissions: await getMacOSSetupPermissionStatus(), requests: results };
-        },
+        requestPermissions: requestComputerUsePermissions,
       });
       ensureSupervisedGenerationKeepAlive();
       startStaleRestartResourceReaper();

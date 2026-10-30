@@ -202,7 +202,8 @@ async function main() {
     if (!provider || !available.includes(provider)) throw Error('Sign in to Codex or Claude on this computer, then rerun aglit init --provider codex|claude.');
     ui.info(`AI provider: ${provider}`);
     await ui.step('Save computer settings', () => control('configure', { name, provider, ...(teamId ? { teamId } : {}) }));
-    const permissions = await ui.step('Check screen recording and input permissions', () => control('permissions'));
+    if (process.platform === 'darwin') ui.info('Approve the macOS screen recording and input-control requests. Setup waits for each permission before continuing. Previously denied permissions must be enabled in System Settings.');
+    const permissions = await ui.step('Waiting for screen recording and input permissions', () => control('permissions'));
     if (!interactive) ui.result(permissions);
     if (permissions.permissions?.supported && (permissions.permissions.screenRecording !== 'granted' || permissions.permissions.accessibility !== 'granted'))
       throw Error('Grant Screen Recording and Accessibility in System Settings, then rerun aglit init. Anywhere Access has not been enabled.');
@@ -218,7 +219,9 @@ async function main() {
     });
     if (values.invite) ui.result(await control('invite', { teamId: values.team, email: values.invite }));
     updates.rememberStatus(state);
-    ui.result(state); ui.finish('Computer ready · https://console.aglit.ai/'); return;
+    if (typeof state.deviceId !== 'string' || !state.deviceId) throw Error('Registration returned no device ID. Check aglit status before retrying.');
+    state = { ...state, employeeUrl: `https://console.aglit.ai/employees/${encodeURIComponent(state.deviceId)}` };
+    ui.result(state); ui.finish(`Computer ready · ${state.employeeUrl}`); return;
   }
   if (command === 'invite') { ui.result(await control('invite', { teamId: values.team, email })); ui.finish('Invitation sent'); return; }
   if (command === 'uninstall') {

@@ -272,22 +272,28 @@ export class PermissionManager {
    * @param systemPreferences - Electron systemPreferences object
    * @returns Promise resolving to whether permission was granted
    */
-  static async requestScreenRecordingPermission(systemPreferences: any): Promise<{
+  static async requestScreenRecordingPermission(systemPreferences: any, desktopCapturer: any): Promise<{
     granted: boolean;
     attempted: boolean;
     error?: string;
   }> {
-    if (!this.isAskForMediaAccessSupported(systemPreferences)) {
+    if (typeof desktopCapturer?.getSources !== 'function') {
       return {
         granted: false,
         attempted: false,
-        error: 'askForMediaAccess not supported in this Electron version',
+        error: 'Desktop screen capture is unavailable in this Electron process',
       };
     }
 
     try {
       console.log(`🖥️ [PermissionManager] Requesting screen recording permission...`);
-      const granted = await systemPreferences.askForMediaAccess('screen');
+      // askForMediaAccess accepts only camera/microphone. A real capture
+      // request registers this app with TCC and presents macOS screen consent.
+      // Discard the tiny thumbnails; setup does not retain screen contents.
+      await desktopCapturer.getSources({
+        types: ['screen'], thumbnailSize: { width: 1, height: 1 }, fetchWindowIcons: false,
+      });
+      const granted = this.getScreenRecordingStatus(systemPreferences) === 'granted';
       console.log(`🔍 [PermissionManager] Permission request result: ${granted}`);
 
       // Add a delay after permission is granted to allow macOS to fully process the change
@@ -302,15 +308,6 @@ export class PermissionManager {
       return { granted, attempted: true };
     } catch (error: any) {
       const errorMessage = error instanceof Error ? error.message : String(error);
-
-      if (errorMessage.toLowerCase().includes('invalid media type')) {
-        return {
-          granted: false,
-          attempted: false,
-          error:
-            'Screen Recording permission must be granted in macOS System Settings for Aglit AI.',
-        };
-      }
 
       console.warn('⚠️ [PermissionManager] Failed to request permission:', error);
       return {
