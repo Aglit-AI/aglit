@@ -1308,30 +1308,6 @@ export class WindowRecordingService {
     }
   }
 
-  private isDesktopCapturerDownscaled(
-    expected: { width: number; height: number },
-    actual: { width: number; height: number },
-    scaleFactor: number
-  ): boolean {
-    if (!(scaleFactor > 1)) {
-      return false;
-    }
-
-    const expectedWidth = Math.max(1, Math.round(expected.width));
-    const expectedHeight = Math.max(1, Math.round(expected.height));
-    const actualWidth = Math.max(0, Math.round(actual.width));
-    const actualHeight = Math.max(0, Math.round(actual.height));
-
-    if (!actualWidth || !actualHeight) {
-      return false;
-    }
-
-    const widthRatio = actualWidth / expectedWidth;
-    const heightRatio = actualHeight / expectedHeight;
-    const threshold = 0.8; // treat anything below 80% of the requested dimension as downscaled
-
-    return widthRatio < threshold || heightRatio < threshold;
-  }
 
   /**
    * Start the frame capture loop for a session
@@ -2606,26 +2582,6 @@ export class WindowRecordingService {
     return null;
   }
 
-  private resolveDisplayIndex(displayId: number | string | undefined): number | null {
-    if (typeof displayId === 'number' && Number.isFinite(displayId)) {
-      return Math.max(1, Math.trunc(displayId));
-    }
-    if (typeof displayId === 'string' && displayId.trim().length > 0) {
-      const trimmed = displayId.trim();
-      const direct = Number.parseInt(trimmed, 10);
-      if (Number.isFinite(direct)) {
-        return Math.max(1, direct);
-      }
-      const match = trimmed.match(/display:(\d+)/i);
-      if (match && match[1]) {
-        const parsed = Number.parseInt(match[1], 10);
-        if (Number.isFinite(parsed)) {
-          return Math.max(1, parsed);
-        }
-      }
-    }
-    return 1;
-  }
 
   getPrimaryDisplayIndex(): number {
     if (!this.screen) {
@@ -2701,20 +2657,6 @@ export class WindowRecordingService {
     );
   }
 
-  private throwPermissionAwareCaptureError(context: string, error: unknown): void {
-    const status = this.getScreenRecordingStatus();
-    const message = error instanceof Error ? error.message : String(error);
-    if (
-      status !== 'unknown' &&
-      status !== 'granted' &&
-      /screen capture.*denied|capture timed out|desktopcapturer|permission/i.test(message)
-    ) {
-      throw new Error(
-        `Screen recording permission is "${status}" (required for ${context}). ` +
-          'Open System Settings > Privacy & Security > Screen Recording, enable "Aglit AI", then restart the desktop app.'
-      );
-    }
-  }
 
   /**
    * Build a descriptive error for empty thumbnails and hint at permission issues when detected

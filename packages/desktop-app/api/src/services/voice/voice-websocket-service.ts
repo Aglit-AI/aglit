@@ -60,11 +60,9 @@ import {
   substituteVariables,
 } from '../tool/first-party-providers/system/tools/avatar-tool';
 import { container } from 'tsyringe';
-import type { VoiceIntentClassifier } from './voice-intent-classifier';
 import { checkCompleteness } from './voice-intent-classifier';
 import {
   ROOT_AGENT_FILLER_PHRASES,
-  ROOT_AGENT_QUEUED_MESSAGE_PHRASES,
 } from '../agent/system/root-agent';
 import { emitEventToSession } from '../chat/chat-orchestrator-service';
 import { AgentManagementService } from '../agent/agent-management-service';
@@ -615,13 +613,6 @@ class VoiceWebSocketService {
   private recentWakeWordSignals = new Map<string, { signature: string; timestamp: number }>();
   /** Dedupe noisy duplicate voice-learning frames (same clip logged twice). */
   private recentLearningFrameSignatures = new Map<string, number>();
-  private speakerIdentityCache = new Map<
-    string,
-    {
-      nextIndex: number;
-      speakers: Map<string, { embedding: number[]; lastSeen: number }>;
-    }
-  >();
 
   private normalizeRequestScopedAccessToken(value: unknown): string | null {
     const raw = Array.isArray(value) ? value[0] : value;
@@ -866,29 +857,7 @@ class VoiceWebSocketService {
     return { success: false };
   }
 
-  private _voiceIntentClassifier: VoiceIntentClassifier | null = null;
 
-  /**
-   * Lazily resolve the voice intent classifier.
-   * Used for continuous listening mode to filter noise/background speech.
-   */
-  private getVoiceIntentClassifier(): VoiceIntentClassifier | null {
-    if (this._voiceIntentClassifier) {
-      return this._voiceIntentClassifier;
-    }
-
-    try {
-      const { VoiceIntentClassifier: Classifier } = require('./voice-intent-classifier');
-      const AgentManagementService = container.resolve('AgentManagementService') as any;
-      const ToolsProviderService = container.resolve('ToolsProviderService') as any;
-
-      this._voiceIntentClassifier = new Classifier(AgentManagementService, ToolsProviderService);
-      return this._voiceIntentClassifier;
-    } catch (error) {
-      voiceLog('⚠️ [VoiceWS] Voice intent classifier not available yet:', error);
-      return null;
-    }
-  }
 
   /**
    * Initialize WebSocket server
@@ -931,119 +900,8 @@ class VoiceWebSocketService {
     voiceConsoleLog('🎤 [VoiceWS] WebSocket service initialized');
   }
 
-  private getSpeakerCache(sessionId: string): {
-    nextIndex: number;
-    speakers: Map<string, { embedding: number[]; lastSeen: number }>;
-  } {
-    const existing = this.speakerIdentityCache.get(sessionId);
-    if (existing) {
-      return existing;
-    }
-    const created = { nextIndex: 0, speakers: new Map() };
-    this.speakerIdentityCache.set(sessionId, created);
-    return created;
-  }
 
-  private cosineSimilarity(a: number[], b: number[]): number {
-    if (a.length !== b.length || a.length === 0) {
-      return -1;
-    }
-    let dot = 0;
-    let normA = 0;
-    let normB = 0;
-    for (let i = 0; i < a.length; i += 1) {
-      dot += a[i] * b[i];
-      normA += a[i] * a[i];
-      normB += b[i] * b[i];
-    }
-    if (normA === 0 || normB === 0) {
-      return -1;
-    }
-    return dot / (Math.sqrt(normA) * Math.sqrt(normB));
-  }
 
-  private mapSpeakersToPersistentIds(
-    sessionId: string,
-    speakerEmbeddings: Record<string, number[]> | undefined
-  ): Record<string, string> {
-    if (!speakerEmbeddings || Object.keys(speakerEmbeddings).length === 0) {
-      return {};
-    }
-
-    const cache = this.getSpeakerCache(sessionId);
-    const threshold = Number(process.env.AGLIT_DIARIZE_SPEAKER_MATCH_THRESHOLD) || 0.75;
-    const maxSpeakers = Number(process.env.AGLIT_DIARIZE_SPEAKER_CACHE_MAX) || 8;
-    const speakerPool = Array.from(
-      { length: maxSpeakers },
-      (_v, idx) => `SPEAKER_${String(idx).padStart(2, '0')}`
-    );
-    const now = Date.now();
-    const mapping: Record<string, string> = {};
-    let reusedIds = 0;
-    let allocatedIds = 0;
-
-    // Drop any cached speakers outside the pool to keep labels bounded.
-    for (const cachedId of cache.speakers.keys()) {
-      if (!speakerPool.includes(cachedId)) {
-        cache.speakers.delete(cachedId);
-      }
-    }
-
-    for (const [localSpeaker, embedding] of Object.entries(speakerEmbeddings)) {
-      let bestId: string | null = null;
-      let bestScore = -1;
-
-      for (const [cachedId, cached] of cache.speakers.entries()) {
-        const score = this.cosineSimilarity(embedding, cached.embedding);
-        if (score > bestScore) {
-          bestScore = score;
-          bestId = cachedId;
-        }
-      }
-
-      if (bestId && bestScore >= threshold) {
-        mapping[localSpeaker] = bestId;
-        reusedIds += 1;
-        const cached = cache.speakers.get(bestId);
-        if (cached) {
-          const averaged = cached.embedding.map((value, idx) => (value + embedding[idx]) / 2);
-          cache.speakers.set(bestId, { embedding: averaged, lastSeen: now });
-        }
-      } else {
-        // Prefer unused IDs, otherwise reuse the least-recently-seen speaker.
-        const usedIds = new Set(cache.speakers.keys());
-        const availableIds = speakerPool.filter(id => !usedIds.has(id));
-        let nextId: string;
-        if (availableIds.length > 0) {
-          nextId = availableIds[cache.nextIndex % availableIds.length];
-        } else {
-          const oldest = Array.from(cache.speakers.entries()).sort(
-            (a, b) => a[1].lastSeen - b[1].lastSeen
-          )[0];
-          nextId = oldest?.[0] ?? speakerPool[0];
-        }
-        cache.nextIndex += 1;
-        mapping[localSpeaker] = nextId;
-        allocatedIds += 1;
-        cache.speakers.set(nextId, { embedding: [...embedding], lastSeen: now });
-      }
-    }
-
-    if (cache.speakers.size > maxSpeakers) {
-      const entries = Array.from(cache.speakers.entries()).sort(
-        (a, b) => a[1].lastSeen - b[1].lastSeen
-      );
-      const overflow = entries.length - maxSpeakers;
-      for (let i = 0; i < overflow; i += 1) {
-        cache.speakers.delete(entries[i][0]);
-      }
-    }
-
-    voiceLog(
-      `🎤 [VoiceWS] Speaker map: incoming=${Object.keys(speakerEmbeddings).length}, reused=${reusedIds}, new=${allocatedIds}, cache=${cache.speakers.size}`
-    );
-    return mapping;
-  }
 
   private getUtteranceTimeoutMs(session: VoiceSession): number {
     if (!session.config.diarize) {
@@ -3783,24 +3641,6 @@ class VoiceWebSocketService {
     return true;
   }
 
-  /**
-   * Get queued message phrases for an agent - used when user sends a message while session is active.
-   */
-  private async getQueuedMessagePhrases(agentId: string): Promise<string[]> {
-    try {
-      const AgentManagementService = container.resolve('AgentManagementService') as {
-        getAgent: (id: string) => Promise<{ queuedMessagePhrases?: string[] } | null>;
-      };
-      const agent = await AgentManagementService.getAgent(agentId);
-      if (agent?.queuedMessagePhrases && agent.queuedMessagePhrases.length > 0) {
-        return agent.queuedMessagePhrases;
-      }
-    } catch (error) {
-      voiceLog(`⚠️ [VoiceWS] Failed to get agent queued message phrases: ${error}`);
-    }
-    // Fall back to root agent queued message phrases
-    return ROOT_AGENT_QUEUED_MESSAGE_PHRASES;
-  }
 
   /**
    * Speak a filler phrase via TTS - uses the consolidated speech queue.
@@ -4180,21 +4020,7 @@ class VoiceWebSocketService {
     };
   }
 
-  private pickRandom<T>(options: T[]): T {
-    return options[Math.floor(Math.random() * options.length)];
-  }
 
-  private buildQueuedAck(): string {
-    const variants = [
-      'Got it, adding that now.',
-      'Okay, I will include that.',
-      'Understood. I will add it in.',
-      'Got it. I will keep that in mind.',
-      'Noted. I will add that to the request.',
-      'Thanks, adding that now.',
-    ];
-    return this.pickRandom(variants);
-  }
 
   private shouldForceLiveAudioCaptureFlow(text: string): boolean {
     const normalized = text.trim().toLowerCase();
@@ -5881,12 +5707,6 @@ class VoiceWebSocketService {
     }
   }
 
-  private expandUserPath(inputPath: string): string {
-    if (inputPath.startsWith('~/')) {
-      return path.join(os.homedir(), inputPath.slice(2));
-    }
-    return inputPath;
-  }
 
   private resolveLogsRoot(): string {
     return path.join(PathManager.getUserDataPath(), 'logs');

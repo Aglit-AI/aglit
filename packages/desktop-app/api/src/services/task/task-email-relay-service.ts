@@ -3836,16 +3836,6 @@ export class TaskEmailRelayService {
     }
   }
 
-  private createAuditRefreshToken(payload: AuditRefreshTokenPayload): string | null {
-    const secret = this.getAuditSigningSecret();
-    if (!secret) {
-      return null;
-    }
-
-    const encodedPayload = toBase64UrlBuffer(Buffer.from(JSON.stringify(payload), 'utf8'));
-    const signature = crypto.createHmac('sha256', secret).update(encodedPayload).digest();
-    return `${encodedPayload}.${toBase64UrlBuffer(signature)}`;
-  }
 
   private getAuditSigningSecret(): Buffer | null {
     const secretPath = this.resolveAuditSecretPath();

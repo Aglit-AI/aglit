@@ -26,10 +26,6 @@ import {
   getProviderInvocationEntry,
   notifyActiveSessionsChanged,
 } from '../chat/chat-orchestrator-service';
-import {
-  getSessionTimelineLastModified,
-  readSessionUserTurnTimestamps,
-} from '../chat/session-timeline-log';
 import { readSessionAgentIdFromPath } from '../chat/session-path-resolver';
 import { isBrowserAppIcon } from '../core/browser/browser-app-icons';
 import type { WindowRecordingService } from '../core/window/window-recording-service';
@@ -278,10 +274,6 @@ export class LiveStreamControllerService implements LiveStreamController {
   private static readonly WINDOW_IDENTITY_CACHE_TTL_MS = 5_000;
 
   private readonly controllers = new Map<ManagedStreamType, StreamController>();
-  private readonly turnCache = new Map<
-    string,
-    { mtime: number; turns: Array<{ timestamp: number }> }
-  >();
   private readonly finalizedSessions = new Set<string>();
   private readonly backgroundFinalizationJobs = new Map<string, Promise<void>>();
 
@@ -2832,69 +2824,7 @@ export class LiveStreamControllerService implements LiveStreamController {
     return `/session-assets/sessions/${encodedSession}/${encodedSegments.join('/')}`;
   }
 
-  private resolveTurnIndex(agentId: string, sessionId: string, timestampMs: number): number | null {
-    try {
-      const sessionPath = this.storageManager.getFullFilePath(['sessions', sessionId], {
-        ensureDirectory: false,
-      });
 
-      if (!fs.existsSync(sessionPath)) {
-        return null;
-      }
-
-      const timelineMtime = getSessionTimelineLastModified(sessionPath);
-      const cacheKey = `${agentId}:${sessionId}`;
-      let cache = this.turnCache.get(cacheKey);
-
-      if (!cache || cache.mtime !== timelineMtime) {
-        const turns = readSessionUserTurnTimestamps(sessionPath).map(timestamp => ({ timestamp }));
-        cache = { mtime: timelineMtime, turns };
-        this.turnCache.set(cacheKey, cache);
-      }
-
-      if (!cache || cache.turns.length === 0) {
-        return null;
-      }
-
-      let candidateIndex = -1;
-      for (let index = 0; index < cache.turns.length; index++) {
-        const turn = cache.turns[index];
-        if (turn.timestamp <= timestampMs) {
-          candidateIndex = index;
-        } else {
-          break;
-        }
-      }
-
-      if (candidateIndex < 0) {
-        return 0;
-      }
-      return candidateIndex;
-    } catch (error) {
-      console.warn('⚠️ [LiveStreamControllerService] Failed to resolve turn index:', error);
-      return null;
-    }
-  }
-
-  private static normalizeReplayStreamType(streamType: ReplayStreamType): ReplayStreamType {
-    // Exhaustive check - all LiveStreamType values must be handled
-    switch (streamType) {
-      case 'browser':
-      case 'app':
-      case 'desktop':
-      case 'terminal':
-      case 'file':
-      case 'image':
-      case 'video':
-        return streamType;
-      default: {
-        // TypeScript will error if we miss any LiveStreamType value
-        const _exhaustiveCheck: never = streamType;
-        console.error(`[LiveStreamControllerService] Invalid streamType: ${_exhaustiveCheck}`);
-        return 'file'; // Safe fallback
-      }
-    }
-  }
 
   private resolveAgentIdForSession(
     sessionId: string,
