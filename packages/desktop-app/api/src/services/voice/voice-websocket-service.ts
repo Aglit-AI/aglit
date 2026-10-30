@@ -60,7 +60,7 @@ import {
   substituteVariables,
 } from '../tool/first-party-providers/system/tools/avatar-tool';
 import { container } from 'tsyringe';
-import { checkCompleteness } from './voice-intent-classifier';
+import { checkCompleteness } from './voice-utterance-completeness';
 import {
   ROOT_AGENT_FILLER_PHRASES,
 } from '../agent/system/root-agent';
