@@ -2913,9 +2913,15 @@ function buildNxRunCommand({ project, target }) {
 }
 
 function runManagedWorkspacePackageBuilds({ projects, env = process.env }) {
-  const filters = [...new Set(projects)].map(project => `--filter ${quote(`${project}...`)}`).join(' ');
-  run(`pnpm ${filters} --workspace-concurrency=1 run build`, { env, cwd: REPO_ROOT });
-
+  const selected = [...new Set(projects)];
+  const filters = selected.map(project => `--filter ${quote(`${project}...`)}`).join(' ');
+  // These packages' generic build aliases build whole Host/Public API apps.
+  // Desktop needs their native contracts and bundled workspaces, respectively.
+  run('pnpm --filter @aglit-ai/host-setup-shared run build:native', { env, cwd: REPO_ROOT });
+  run(`pnpm ${filters} --filter ${quote('!@aglit-ai/host-setup-shared')} --filter ${quote('!@aglit-ai/pipeline-app')} --workspace-concurrency=1 run build`, { env, cwd: REPO_ROOT });
+  if (selected.includes('@aglit-ai/pipeline-app')) {
+    run('pnpm --filter @aglit-ai/pipeline-app run build:managed-workspaces', { env, cwd: REPO_ROOT });
+  }
 }
 
 function runManagedWorkspaceBuilds({ files = null, env = process.env }) {
