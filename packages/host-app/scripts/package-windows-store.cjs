@@ -66,6 +66,7 @@ async function build(mode){
  const suffix=path.basename(built.directory).match(/^customer-([a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12})$/)?.[1];
  need(suffix&&path.dirname(built.directory)===path.join(root,'release'),'Original Host build namespace required');
  const admission=await native.admit({sourceRoot:root,source,packageName:'host-app',selector:process.env.AGLIT_PACKAGE_CD_NATIVE_BUILD_INPUT});
+ let completed;
  try{
  native.verifyBuild({sourceRoot:root,source,packageName:'host-app',buildReceiptPath:receiptPath,identity:admission.identity});
  const actual=await receipts.assets(built.directory,built.version,'host-app','win');
@@ -104,9 +105,12 @@ async function build(mode){
  need(custody.heldPrivateWindowsBytes(receiptPath,65536).equals(receiptBytes)&&receipts.sourceHead(root)===source,'Original Host source or build selector changed');
  await admission.verify();
  const record={kind:'aglit-windows-store-upload-build-v1',mode,sourceCommit:source,version:built.version,productId:identity.productId,identity:expected,file:artifact,bytes:proof.bytes,sha256:proof.sha256,billing:{sha256:billing.sha256,bytes:billing.bytes,inputs:billing.inputs,msvc:billing.msvc,sdk:billing.sdk},originalHostReceiptSha256:crypto.createHash('sha256').update(receiptBytes).digest('hex'),inspection,...(upload?{upload}:{}),storeSigned:false,published:false,installationVerified:false};
- custody.writePrivateWindowsFile(path.join(work,'store-package.json'),Buffer.from(JSON.stringify(record,null,2)+'\n'));
- console.log(JSON.stringify({output,artifact,...(upload?{uploadArtifact:upload.file}:{}),record:path.join(work,'store-package.json'),storeSigned:false,published:false,installationVerified:false}));
+ const recordFile=path.join(work,'store-package.json'),recordBytes=Buffer.from(JSON.stringify(record,null,2)+'\n');
+ custody.writePrivateWindowsFile(recordFile,recordBytes);
+ completed={recordFile,recordBytes,result:{output,artifact,...(upload?{uploadArtifact:upload.file}:{}),record:recordFile,storeSigned:false,published:false,installationVerified:false}};
  }finally{await admission.verify();}
+ if(mode==='store')require('./windows-store-selection.cjs').select(root,completed.recordFile,completed.recordBytes,receiptBytes);
+ console.log(JSON.stringify(completed.result));
 }
 async function main(){
  const args=process.argv.slice(2);

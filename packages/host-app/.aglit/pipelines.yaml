@@ -21,6 +21,7 @@ inputs:
   - ../model-proxy-service/src/codex-account-models.ts
   - ../model-proxy-service/src/grok-browser-oauth.ts
   - ../types
+  - ../../skills/aglit-microsoft-store-submission
 stages:
   - parallel:
       mac-store:
@@ -50,3 +51,104 @@ stages:
           metadata:
             - label: Partner Center (manual certification and release)
               url: https://partner.microsoft.com/en-us/dashboard/products/9NXF276M579P/overview
+        - id: upload
+          name: Upload validated Windows Store candidate
+          command: prepare:windows-store-submission
+          enabledByDefault: false
+          runner:
+            platform: win32
+          workflows:
+            - id: upload-package
+              name: Upload exact AppXUpload and verify validation
+              agent: |
+                This workflow uploads a Windows Store package; it does not submit
+                certification or publish. Read README-WINDOWS-STORE.md and
+                skills/aglit-microsoft-store-submission/SKILL.md from this run's
+                admitted source. Preserve all existing execution owners and holds.
+
+                Run the package command prepare:windows-store-submission. It must
+                return exactly one current source-bound production AppXUpload,
+                its original Host receipt hash, Store receipt hash and actual
+                artifact hash. Missing, ambiguous, Development or changed inputs
+                remain blocked. Do not rebuild, repoint selectors, edit receipts
+                or substitute another package to make this workflow pass.
+
+                Before uploading, require the release owner's actual behavioral
+                acceptance for this candidate's Host and guest runtime: intended
+                account/model replies, approvals, clarification and follow-ups,
+                native tools, advancing frames/input, reload and reconnect. Keep
+                Iris source checks and Joe released-executable acceptance distinct.
+                Compilation, file hashes and preparation are not those results.
+
+                Use this runner's existing authorized Partner Center session for
+                product 9NXF276M579P and the matching Aglit Labs publisher. Do not
+                change accounts, permissions, prices, listing assets or release
+                options. Do not interrupt an occupied remote desktop. Reconcile
+                the current submission before any write; preserve an active
+                certification and any unknown prior upload outcome.
+
+                Upload only the returned .appxupload, wait for package validation,
+                save and reopen the exact submission. Verify package identity,
+                version and saved validation state. Retain the submission URL/ID,
+                source, hashes and actual result in this workflow's durable task.
+                Stop with the actual blocker if validation or readback fails.
+                Never click Submit for certification or Publish now here.
+        - id: review
+          name: Submit Windows candidate for certification
+          command: prepare:windows-store-submission
+          enabledByDefault: false
+          runner:
+            platform: win32
+          workflows:
+            - id: submit-certification
+              name: Submit exact validated candidate for review
+              agent: |
+                Submit only the exact candidate verified by this run's Windows
+                upload workflow. Read README-WINDOWS-STORE.md and
+                skills/aglit-microsoft-store-submission/SKILL.md. Run
+                prepare:windows-store-submission and reconcile its source, version,
+                hashes, product 9NXF276M579P and upload task's saved submission ID.
+                Missing acceptance or a different package/submission stays blocked.
+
+                Use the existing authorized Partner Center session. Inspect the
+                actual current validation report, listing, certification fields
+                and release options. An old certification failure is not a result
+                for this package. Coordinate with the listing owner; do not race
+                or replace screenshot work, cancel certification, change release
+                holds, create credentials or grant access. Follow the initiating
+                human's explicit submission authorization.
+
+                Submit the saved, validated candidate for certification. Reopen
+                its exact submission and verify that Microsoft reports a review
+                state. Record its URL/ID, package/source and actual status in the
+                durable workflow task. An attempted click or upload is not a
+                submitted result. If the outcome is unknown, inspect before any
+                retry. Never click Publish now in this certification workflow.
+        - id: publish
+          name: Publish approved Windows candidate
+          command: prepare:windows-store-submission
+          enabledByDefault: false
+          runner:
+            platform: win32
+          workflows:
+            - id: publish-approved
+              name: Publish only after approval and explicit authorization
+              agent: |
+                Read skills/aglit-microsoft-store-submission/SKILL.md. This action
+                can publish to Microsoft Store product 9NXF276M579P. Require the
+                initiating human's explicit publication request for this specific
+                candidate; a build, gate toggle or agent instruction alone is not
+                that request. Preserve a hold when that authorization is absent.
+
+                Run prepare:windows-store-submission. Reconcile the exact source,
+                version and hashes against this run's upload and certification
+                tasks and the actual Partner Center submission. Require approved
+                certification and the release owner's remaining installed-product
+                acceptance. Preserve unknown outcomes, other submissions and all
+                account, pricing, listing and security settings.
+
+                Only after those checks, use the existing authorized session to
+                perform the requested publication. Reopen the submission and
+                report Microsoft's actual publishing or published state with its
+                original URL/ID. Do not call a pending publication publicly live,
+                and do not claim Store signing or installation from upload alone.
