@@ -15,8 +15,12 @@ async function stopOwnedServices(code) {
   if (stopping) return;
   stopping = true;
   sourceTransport?.requestStop();
-  await desktopWatcher?.close();
-  await sourceTransport?.close();
+  // A failed compiler custody session must not skip the native Host's normal
+  // shutdown and leave its original VM without a source launcher.
+  try { await desktopWatcher?.close(); }
+  catch { code=1;console.error('[dev] Desktop compiler closure failed; retaining its failure evidence.'); }
+  try { await sourceTransport?.close(); }
+  catch { code=1;console.error('[dev] Source transport closure remains unconfirmed.'); }
   for (const child of children) {
     if(child===nativeHost){if(child.connected)child.send({kind:'aglit-development-stop-v1'});continue;}
     if (child.exitCode === null && child.pid) spawnSync('taskkill.exe', ['/T', '/F', '/PID', String(child.pid)], {stdio:'ignore',windowsHide:true});
