@@ -33,15 +33,15 @@
 .home-hero-depth-window-1 {
   left: 2.6%; width: 31.05%; --window-x: -20px; --window-y: 17px; --window-z: 28px; --window-turn: 9deg; --stagger: 0ms; --launch-x: 105%; --launch-turn: -72deg;
 }
-.home-hero-depth-window-1 img { width: 322.06%; left: -8.37%; }
+.home-hero-depth-window-1 .home-hero-depth-window-face img { width: 322.06%; left: -8.37%; }
 .home-hero-depth-window-2 {
   left: 35.4%; width: 29.1%; --window-x: 0px; --window-y: -24px; --window-z: 135px; --window-turn: -3deg; --stagger: 160ms; --launch-x: 0%; --launch-turn: -95deg;
 }
-.home-hero-depth-window-2 img { width: 343.64%; left: -121.65%; }
+.home-hero-depth-window-2 .home-hero-depth-window-face img { width: 343.64%; left: -121.65%; }
 .home-hero-depth-window-3 {
   left: 66.4%; width: 31%; --window-x: 20px; --window-y: 35px; --window-z: 70px; --window-turn: -12deg; --stagger: 340ms; --launch-x: -105%; --launch-turn: -115deg;
 }
-.home-hero-depth-window-3 img { width: 322.58%; left: -214.19%; }
+.home-hero-depth-window-3 .home-hero-depth-window-face img { width: 322.58%; left: -214.19%; }
 @keyframes home-workspace-unfold {
   0% { opacity: 0; transform: translate3d(var(--launch-x), 35%, -480px) rotateY(var(--launch-turn)) rotateZ(-16deg) scale(.65); box-shadow: 0 0 0 transparent; }
   16% { opacity: 1; }
