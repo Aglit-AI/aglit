@@ -19,7 +19,7 @@ const assets = (directory, version) => receiptCustody.assets(directory, version,
 async function main() {
   const [action, ...args] = process.argv.slice(2).filter(arg => arg !== '--');
   if (args.includes('--help') || action === '--help') {
-    console.log('build: native installers once (unsigned Windows, signed Mac); deploy: publish that exact saved build to public Aglit-AI/desktop-app-release and wait for independent inspection/publication verification. Required stages: deploy:canary, deploy:verify-canary, deploy, deploy:verify-production, without rebuilding. Verify stages require actual cohort/runtime/tool proof. Use deploy --channel canary|stable (default stable). No device rollout. CD uses the shared source-derived numeric version; manual builds retain the committed version. Windows builds default to unsigned-user-accepted; signed Windows builds require an explicit policy and a configured signer. Native Mac ARM64 or Windows x64, same persistent clean checkout for build and deploy.');
+    console.log('build: create signed native installers once; deploy: publish the inspected runtime to npm; verify-canary and verify-production: verify npm publication and actual cohort tools. No GitHub release uploads. Builds and publication reuse the original native source, signing and custody guards.');
     return;
   }
   if (!platform || !['build', 'deploy', 'verify-canary', 'verify-production'].includes(action) || !(args.length===0 || args.length===2 && args[0]==='--channel')) throw Error('Use build, deploy, verify-canary or verify-production with optional --channel canary|stable.');
@@ -88,13 +88,9 @@ async function main() {
     await require('../../../scripts/deploy/npm-desktop-runtime-release.cjs').verify(verificationChannel);
     return;
   }
-  // Publish the same signed native bytes to npm first. A slow GitHub upload
-  // cannot prevent npm consumers receiving this already-admitted canary/release.
   await require('../../../scripts/deploy/npm-desktop-runtime-release.cjs').publish(channel);
   receiptFiles.unchanged(state,originalReceipt);acceptance?.verify();
-  const result = spawnSync(process.execPath, [path.join(root, 'scripts/deploy/github-package-release.cjs'), 'desktop-app', '--mode', 'deploy', '--channel', channel, '--platform', platform, '--release-dir', built.directory, '--source', built.source, '--version', built.version, '--windows-signing-policy', windowsSigningPolicy], { cwd: root, stdio: 'inherit', env: process.env });
-  if (result.error || result.status !== 0) throw Error(`Desktop publication failed (${result.status ?? 'start failure'}); retained build is available for inspection.`);
-  receiptFiles.unchanged(state,originalReceipt);acceptance?.verify();
+  console.log('Signed Desktop runtime published to npm.');
   } finally { acceptance?.close(); }
 }
 main().catch(error => { console.error(error.message); process.exitCode = 1; });

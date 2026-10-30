@@ -35,9 +35,17 @@ async function qualifiedVersion(platform, selector) {
   return {platform, version: proof.inspection.version, sourceCommit: proof.sourceCommit, runtimeVersion: selected.version, archiveSha256: proof.archive.sha256, qualificationIntegrity: attestation.dist.integrity};
 }
 async function ready(platform, channel) { return {...await qualifiedVersion(platform, contract.runtimeTag(platform, channel)), channel}; }
+async function publishedInspection(platform, channel) {
+  const selected = await ready(platform, channel);
+  const attestation = await manifest(selected.runtimeVersion + '.qualification');
+  need(attestation?.dist.integrity === selected.qualificationIntegrity, 'NPM_RUNTIME_QUALIFICATION_CHANGED');
+  const proof = contract.qualification(attestation.aglitRuntimeQualification);
+  need(proof.platform === platform && proof.sourceCommit === selected.sourceCommit && proof.runtimeVersion === selected.runtimeVersion, 'NPM_RUNTIME_INSPECTION_DIFFERS');
+  return proof.inspection;
+}
 async function assertLatestReady() {
   const results = await Promise.allSettled(['mac', 'win'].map(platform => ready(platform, 'stable')));
   for (const result of results) need(result.status === 'fulfilled', 'RELEASE_RUNTIME_LATEST_NOT_QUALIFIED');
   return results.map(result => result.value);
 }
-module.exports = {manifest, qualifiedVersion, ready, assertLatestReady};
+module.exports = {manifest, qualifiedVersion, ready, publishedInspection, assertLatestReady};

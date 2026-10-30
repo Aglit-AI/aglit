@@ -121,7 +121,6 @@
     "build:control-plane": "node scripts/build-electron-main.js --control-plane-only",
     "build:pipeline": "node scripts/build-pipeline.cjs",
     "package:pipeline": "node scripts/load-env.js \"NODE_ENV=production pnpm run build:pipeline && node scripts/run-electron-builder-with-retry.js --config electron-builder.config.cjs\"",
-    "release:github": "node ../../scripts/deploy/github-package-release.cjs desktop-app",
     "prebuild:app": "node ../../scripts/dev/low-resource-run.js -- node scripts/run-prebuild.js",
     "build:app": "pnpm run build:ui && pnpm run build:api && pnpm run build:electron && pnpm run prepare:runtime && node scripts/write-build-info.js",
     "repair:dev-native": "node scripts/postdeploy.js"

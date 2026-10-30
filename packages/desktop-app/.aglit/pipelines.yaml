@@ -24,8 +24,8 @@ stages:
           name: Canary
           command: deploy:canary
           metadata:
-            - label: Release repository
-              url: https://github.com/Aglit-AI/desktop-app-release-canary
+            - label: npm
+              url: https://www.npmjs.com/package/@aglit-ai/cli
           workflows:
             - id: verify-canary
               name: Canary verification
@@ -34,8 +34,8 @@ stages:
           name: Production
           command: deploy
           metadata:
-            - label: Release repository
-              url: https://github.com/Aglit-AI/desktop-app-release
+            - label: npm
+              url: https://www.npmjs.com/package/@aglit-ai/cli
           workflows:
             - id: verify-production
               name: Production verification
@@ -50,8 +50,8 @@ stages:
           name: Canary
           command: deploy:canary
           metadata:
-            - label: Release repository
-              url: https://github.com/Aglit-AI/desktop-app-release-canary
+            - label: npm
+              url: https://www.npmjs.com/package/@aglit-ai/cli
           workflows:
             - id: verify-canary
               name: Canary verification
@@ -60,8 +60,8 @@ stages:
           name: Production
           command: deploy
           metadata:
-            - label: Release repository
-              url: https://github.com/Aglit-AI/desktop-app-release
+            - label: npm
+              url: https://www.npmjs.com/package/@aglit-ai/cli
           workflows:
             - id: verify-production
               name: Production verification

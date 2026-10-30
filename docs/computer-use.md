@@ -99,3 +99,5 @@ the account registration and remote viewer behavior above. Record the installed
 revision and outstanding acceptance in the existing task/chat.
 
 Anywhere Access requires a two-factor security code by default; an explicit off preference is preserved. In CLI headless mode, incoming connection requests display the code in a native window without opening the full app. This requires a logged-in graphical desktop session; an SSH-only/server environment cannot display the prompt. Codes are not printed to the terminal.
+
+The CLI and its signed Desktop runtime are published through npm. Desktop Pipeline publication and public native-inspection readback use npm; they do not create or upload GitHub releases. Native signing, artifact privacy inspection and cohort tool verification remain required.
