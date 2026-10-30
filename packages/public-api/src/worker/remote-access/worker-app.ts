@@ -335,31 +335,6 @@ const asRecord = (value: unknown): Record<string, unknown> | null =>
     ? (value as Record<string, unknown>)
     : null;
 
-/**
- * Find a specific device by ID from a TunnelRegistration.
- */
-const findDeviceById = (
-  record: TunnelRegistration,
-  deviceId: string
-): DeviceRegistration | undefined => {
-  const candidateDeviceIds = getRemoteDeviceIdAliases(deviceId);
-  if (candidateDeviceIds.length === 0) {
-    return undefined;
-  }
-  if (record.devices) {
-    for (const candidateDeviceId of candidateDeviceIds) {
-      const exactMatches = record.devices.filter(
-        d => remoteDeviceIdsMatch(d.deviceId, candidateDeviceId) && d.enabled !== false
-      );
-      const selectedExactMatch = selectPrimaryDevice(exactMatches);
-      if (selectedExactMatch) {
-        return selectedExactMatch;
-      }
-    }
-    return undefined;
-  }
-  return undefined;
-};
 
 type Variables = {
   authService: AuthorizationService;
@@ -3395,7 +3370,6 @@ const handleSessionSync = async (c: HonoRequestContext) => {
   }
 };
 
-const resolveAuthenticatedUser = async (c: HonoRequestContext): Promise<AuthenticatedUser | null> => remoteHuman(c);
 
 const getRegisteredAuthenticatedUserId = (user: AuthenticatedUser): string | null => {
   const userId = user.registeredUserId?.trim();
