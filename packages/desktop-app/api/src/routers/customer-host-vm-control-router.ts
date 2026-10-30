@@ -23,6 +23,7 @@ export function createCustomerHostVmControlRouter(deps: Parameters<typeof exchan
         res.setHeader('cache-control', 'no-store');
         const result=await exchangeCustomerHostVmControl(deps,input);
         if(req.headers['x-aglit-vm-disk-control']==='resize-queued-v1')res.setHeader('x-aglit-vm-disk-control','resize-queued-v1');
+        if(req.headers['x-aglit-host-capacity']==='raw-v1')res.setHeader('x-aglit-host-capacity','raw-v1');
         return res.json(result);
       } catch (error) {
         if (error instanceof LocalHostTargetError) return res.status(error.status).json({ error: error.message });

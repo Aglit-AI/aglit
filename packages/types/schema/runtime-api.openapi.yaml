@@ -327,6 +327,15 @@ components:
         status: { type: integer, minimum: 200, maximum: 599 }
         headers: { type: object, additionalProperties: { type: string } }
         bodyBase64: { type: string, maxLength: 22369624 }
+    CustomerHostPhysicalCapacity:
+      type: object
+      additionalProperties: false
+      required: [kind, observedAt, freeBytes, diskIdentity]
+      properties:
+        kind: { const: aglit-enrolled-host-capacity-v1 }
+        observedAt: { type: integer, minimum: 1, maximum: 9007199254740991 }
+        freeBytes: { type: integer, minimum: 0, maximum: 9007199254740991 }
+        diskIdentity: { type: string, pattern: '^[a-f0-9]{64}$' }
     CustomerHostVmControlState:
       type: object
       additionalProperties: false
@@ -375,6 +384,13 @@ components:
       oneOf:
         - type: object
           additionalProperties: false
+          required: [version, action, nonce]
+          properties:
+            version: { const: 1 }
+            action: { const: read-capacity }
+            nonce: { type: string, format: uuid }
+        - type: object
+          additionalProperties: false
           required: [version, action, owner, lease_id, state]
           properties:
             version: { const: 1 }
@@ -382,6 +398,10 @@ components:
             owner: { $ref: '#/components/schemas/CustomerHostVmControlOwner' }
             lease_id: { type: string, format: uuid }
             state: { $ref: '#/components/schemas/CustomerHostVmControlState' }
+            physicalCapacity:
+              oneOf:
+                - { $ref: '#/components/schemas/CustomerHostPhysicalCapacity' }
+                - { type: 'null' }
         - type: object
           additionalProperties: false
           required: [version, action, owner, lease_id, request_id, outcome]
@@ -394,6 +414,16 @@ components:
             outcome: { type: string, enum: [accepted, failed] }
     CustomerHostVmControlExchangeResult:
       oneOf:
+        - type: object
+          additionalProperties: false
+          required: [version, action, nonce, owner, lease_id, capacity]
+          properties:
+            version: { const: 1 }
+            action: { const: read-capacity }
+            nonce: { type: string, format: uuid }
+            owner: { $ref: '#/components/schemas/CustomerHostVmControlOwner' }
+            lease_id: { type: string, format: uuid }
+            capacity: { $ref: '#/components/schemas/CustomerHostPhysicalCapacity' }
         - type: object
           additionalProperties: false
           required: [version, action, lease_id, request]
@@ -2155,6 +2185,9 @@ paths:
         Each intent is delivered at most once; uncertain delivery expires without replay.
         Accepted acknowledges admission, never completed shutdown or restart. Host identity,
         VM selectors, arbitrary commands and new access grants are not accepted.
+        A negotiated native poll can also publish raw backing-volume capacity. The read-capacity
+        action returns only the current enrolled owner/lease sample, rejects observations older
+        than five seconds or more than two seconds in the future, and admits no lifecycle action.
       security: [{ localSdk: [] }]
       x-aglit-reject-unknown-query: true
       requestBody:
