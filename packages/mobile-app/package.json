@@ -1,6 +1,6 @@
 {
   "name": "@aglit-ai/mobile-app",
-  "version": "1.4.0",
+  "version": "1.4.16331",
   "private": true,
   "main": "./index.js",
   "aglitPipeline": { "retryScripts": ["build:ios", "build:android", "deploy:verify-production"], "retryScriptsByBuild": { "build:android": ["deploy:production"] } },
