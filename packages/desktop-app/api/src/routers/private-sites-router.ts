@@ -1,7 +1,7 @@
 import { Router, type Request } from 'express';
 import { container } from 'tsyringe';
 import { findDeviceHostedSite, type DeviceHostedSiteRoute, type PrivateSiteRequest } from '@aglit-ai/types';
-import { getLocalSessionDeviceId } from '../services/chat/session-config-utils';
+import { getLocalSessionDeviceId } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
 import { getAuthenticatedRemoteChannel } from '../middleware/remote-channel-principal';
 import { requireAuthenticatedRemoteChannel } from '../middleware/remote-channel-admission';
 import type { RemoteAccessRequest } from '../middleware/remote-api-access-security-middleware';

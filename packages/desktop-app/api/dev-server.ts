@@ -18,6 +18,7 @@ import http from 'http';
 import path from 'path';
 import fs from 'fs';
 import os from 'os';
+import { spawn, type ChildProcess } from 'child_process';
 import { WebSocketServer } from 'ws';
 import express, { type Express } from 'express';
 import chokidar from 'chokidar';
@@ -35,6 +36,7 @@ import {
   isSharedDelegationContractPath,
   isSharedRuntimeApiPath,
   isDesktopRuntimePlatformPath,
+  getSharedRuntimeNodeDirectory,
 } from './hmr-cache';
 import { installHotSwappableHttpHandler } from './hmr-http-handler';
 
@@ -284,6 +286,12 @@ wrapperApp.use((req, res, next) => {
   }
 });
 
+let sharedRuntimeCompiler: ChildProcess | undefined;
+function stopSharedRuntimeCompiler(): void {
+  sharedRuntimeCompiler?.kill('SIGTERM');
+  sharedRuntimeCompiler = undefined;
+}
+
 async function startDevServer() {
   console.log('[HMR Dev] Starting...');
 
@@ -321,6 +329,16 @@ async function startDevServer() {
     return;
   }
 
+  // One owned compiler keeps typed runtime services in the normal API HMR loop.
+  const runtimePackage = path.resolve(__dirname, '../../runtime-api');
+  sharedRuntimeCompiler = spawn(process.execPath, [
+    require.resolve('typescript/bin/tsc'), '-p', path.join(runtimePackage, 'tsconfig.node.json'),
+    '--watch', '--preserveWatchOutput',
+  ], { cwd: runtimePackage, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
+  sharedRuntimeCompiler.stdout?.on('data', chunk => process.stdout.write(`[RuntimeApi] ${chunk}`));
+  sharedRuntimeCompiler.stderr?.on('data', chunk => process.stderr.write(`[RuntimeApi] ${chunk}`));
+  sharedRuntimeCompiler.on('error', error => console.error('[RuntimeApi] Compiler could not start:', error));
+
   const isWindows = process.platform === 'win32';
   const watcher = chokidar.watch([API_SRC_DIR], {
     ignored: [/node_modules/, /\.test\.ts$/, /\.e2e\.test\.ts$/, /dist\//, /generated\//],
@@ -356,9 +374,10 @@ async function startDevServer() {
     [
       path.resolve(__dirname, '../../types/dist/employee-task-delegation.js'),
       path.resolve(__dirname, '../../runtime-api/provider'),
+      getSharedRuntimeNodeDirectory(),
     ],
     {
-      ignored: [/\.d\.cts$/],
+      ignored: [/\.d\.(?:cts|ts)$/],
       ignoreInitial: true,
       awaitWriteFinish: { stabilityThreshold: 250, pollInterval: 100 },
       usePolling: isWindows,
@@ -755,6 +774,7 @@ async function reloadFromChanges(changedFiles: string[]) {
 // Graceful shutdown
 async function shutdown() {
   console.log('[HMR Dev] Shutting down...');
+  stopSharedRuntimeCompiler();
   await disposeNativeControl('dev server shutdown');
   if (cachedServices?.taskScheduler) {
     cachedServices.taskScheduler.stop();
@@ -782,6 +802,7 @@ process.on('unhandledRejection', error => {
   console.error('[HMR Dev] ❌ Unhandled rejection:', error);
 });
 process.on('exit', code => {
+  stopSharedRuntimeCompiler();
   console.log(`[HMR Dev] 🧹 Process exit (${code ?? 0})`);
 });
 

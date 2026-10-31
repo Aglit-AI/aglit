@@ -2,7 +2,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 
 import type { FileStorageManager } from '../core/file-storage-manager';
-import { hasSessionTimelineEntries } from './session-timeline-log';
+import { hasSessionTimelineEntries } from '@aglit-ai/runtime-api/node/conversations/session-timeline-log';
 
 type SessionPathCacheEntry = { path: string; found: boolean; expiresAt: number };
 const sessionPathCache = new Map<string, SessionPathCacheEntry>();

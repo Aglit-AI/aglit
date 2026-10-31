@@ -9,7 +9,7 @@ import {
   getSessionTimelineLastModified,
   hasSessionTimelineEntries,
   readRecentSessionTimelineEntries,
-} from './session-timeline-log';
+} from '@aglit-ai/runtime-api/node/conversations/session-timeline-log';
 import { readSessionAgentIdFromPath } from './session-path-resolver';
 
 const VERBOSE_SEARCH_LOGS = process.env.AGLIT_VERBOSE_SEARCH_LOGS === 'true';

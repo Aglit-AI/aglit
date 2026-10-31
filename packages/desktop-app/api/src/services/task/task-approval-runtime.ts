@@ -4,11 +4,11 @@ import type { ToolExecutionContext } from '../tool/tool-provider-types';
 import { validateGeneratedToolInput } from '../tool/tool-input-schema-validation';
 import { FileStorageManager } from '../core/file-storage-manager';
 import { TaskService } from './task-service';
-import { PausedToolService } from '../agent/paused-tool-service';
+import { PausedToolService } from '../../runtime/desktop-approvals';
 import { AgentManagementService } from '../agent/agent-management-service';
 import { readSessionConfig } from '../chat/chat-history-service';
 import { wasSessionUserCancelled } from '../chat/chat-orchestrator-service';
-import { readSessionTerminalReason } from '../chat/session-lifecycle-state-service';
+import { readSessionTerminalReason } from '../../runtime/desktop-conversation-lifecycle';
 import { RemoteAccessService } from '../remote/remote-access-service';
 import { getTaskDefinitionAgentId } from './task-definition-contract';
 import { assertEmployeeTaskBinding } from '../devices/employee-task-binding';
@@ -123,7 +123,7 @@ export async function handleTaskApprovalAction(
     return result;
   };
   const beforeDecision = async (
-    entry: import('../agent/paused-tool-service').PendingApprovalEntry
+    entry: import('../../runtime/desktop-approvals').PendingApprovalEntry
   ) => {
     const scope = await authorize(args.task_id as string);
     const session = (await sessions(scope, entry.sessionId))[0];

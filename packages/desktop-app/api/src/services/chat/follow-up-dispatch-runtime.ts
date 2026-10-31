@@ -5,8 +5,8 @@ import { FileStorageManager } from '../core/file-storage-manager';
 import { PendingUserMessageService } from './pending-user-message-service';
 import { FollowUpDispatcher } from './follow-up-dispatcher';
 import { readSessionConfig } from './chat-history-service';
-import { writeSessionConfigFile } from './session-config-utils';
-import { clearCompletedSessionTerminalState } from './session-lifecycle-state-service';
+import { writeSessionConfigFile } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
+import { clearCompletedSessionTerminalState } from '../../runtime/desktop-conversation-lifecycle';
 import {
   hasProviderInvocationOwnerForSession,
   wasSessionUserCancelled,

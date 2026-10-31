@@ -6,7 +6,7 @@ import type { RemoteAccessRequest } from '../middleware/remote-api-access-securi
 import { createHash, createPublicKey } from 'node:crypto';
 import { readManagedDeviceIdentity } from '@aglit-ai/crypto/managed-device-request';
 import { employeeTeamPublicKeys } from '@aglit-ai/types/employee-task-delegation';
-import { getLocalSessionDeviceId } from '../services/chat/session-config-utils';
+import { getLocalSessionDeviceId } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
 import { resolveWorkspaceScope } from '../services/tool/first-party-providers/system/tools/workspace-scope';
 import { resolveLocalAttentionOwner } from '../services/remote/notification-session-scope';
 import { getManagedWorkspaceDeviceAssignments } from '../services/workspace/workspace-service';

@@ -16,7 +16,7 @@ import { SessionHistoryQuery } from '@aglit-ai/types';
 import { container } from 'tsyringe';
 import { AgentManagementService } from '../services/agent/agent-management-service';
 import { getActiveProviderInvocations } from '../services/chat/chat-orchestrator-service';
-import { DurableTaskRuntimeStore } from '../services/task/durable-task-runtime-store';
+import { DurableTaskRuntimeStore } from '../runtime/desktop-task-runtime';
 import { ChatHistoryService } from '../services/chat/chat-history-service';
 import {
   buildActiveSessionStateMap,

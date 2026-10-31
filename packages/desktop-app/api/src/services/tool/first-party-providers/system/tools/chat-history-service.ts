@@ -2,7 +2,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 
 import { PathManager } from '../../../../../utils/path-manager';
-import { readRecentSessionTimelineEntries } from '../../../../chat/session-timeline-log';
+import { readRecentSessionTimelineEntries } from '@aglit-ai/runtime-api/node/conversations/session-timeline-log';
 
 export const TOOL_RESPONSE_PREVIEW_LIMIT = 500;
 

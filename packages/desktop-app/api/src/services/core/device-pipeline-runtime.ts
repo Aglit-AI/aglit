@@ -4,7 +4,7 @@ import { performance } from 'node:perf_hooks';
 import { PathManager } from '../../utils/path-manager';
 import type { createDevicePipelineService } from '@aglit-ai/pipeline-app/device-service';
 import { createLegacyPipelineCustody, isOriginalRepository, requiresPrivateSourceParent } from '@aglit-ai/pipeline-app/legacy-custody';
-import { getLocalSessionDeviceId } from '../chat/session-config-utils';
+import { getLocalSessionDeviceId } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
 import { createDevicePipelineAgentAdapter } from './device-pipeline-agent-adapter';
 import { createNativePipelineExecutionAdapter } from './native-pipeline-execution-adapter';
 import { createLegacyPipelineRemoteEvidenceReader } from '@aglit-ai/pipeline-app/legacy-remote-evidence';

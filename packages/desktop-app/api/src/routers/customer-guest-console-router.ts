@@ -1,13 +1,13 @@
 import { Router } from 'express';
 import { container } from 'tsyringe';
 import { customerGuestConsoleReceipt } from '../services/sdk/customer-guest-console-principal';
-import { PausedToolService, type PendingApprovalEntry } from '../services/agent/paused-tool-service';
+import { PausedToolService, type PendingApprovalEntry } from '../runtime/desktop-approvals';
 import { AgentManagementService } from '../services/agent/agent-management-service';
 import { FileStorageManager } from '../services/core/file-storage-manager';
 import { SystemSettingsService } from '../services/system-settings-service';
 import { TaskService } from '../services/task/task-service';
 import { wasSessionUserCancelled } from '../services/chat/chat-orchestrator-service';
-import { readSessionTerminalReason } from '../services/chat/session-lifecycle-state-service';
+import { readSessionTerminalReason } from '../runtime/desktop-conversation-lifecycle';
 import { PendingUserMessageService } from '../services/chat/pending-user-message-service';
 import { readSessionConfig } from '../services/chat/chat-history-service';
 import { resolveSessionPath } from '../services/chat/session-path-resolver';

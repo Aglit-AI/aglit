@@ -3,14 +3,30 @@ import fs from 'fs';
 import path from 'path';
 import { isDeepStrictEqual } from 'node:util';
 import type { SessionPausedAction, ToolPresentation } from '@aglit-ai/types';
-import { inject, singleton } from 'tsyringe';
-import { setSessionPendingApproval, wasSessionFinalized } from '../chat/chat-orchestrator-service';
-import { resolveSessionPath } from '../chat/session-path-resolver';
 import { findOriginalApprovalRecord, isDeliveredClarificationRecord } from './original-approval-record';
-import { readRecentSessionTimelineEntries } from '../chat/session-timeline-log';
-import { FileStorageManager } from '../core/file-storage-manager';
+import { readRecentSessionTimelineEntries } from '../conversations/session-timeline-log';
 import { inspectDurableRecoveryApprovals, inspectRecoverySession, type NativeMcpRecoveryGate } from './native-mcp-recovery-gate';
 import { inspectApprovalRecordStatus, fenceToolUseWrite, fenceToolUseWriteSync, withApprovalMutationFence } from './native-mcp-approval-projection';
+
+export interface ApprovalStorage {
+  get<T>(namespace: string, key: string): Promise<T | null>;
+  put<T>(namespace: string, key: string, value: T): Promise<void>;
+  delete(namespace: string, key: string): Promise<void>;
+  list(namespace: string, prefix?: string): Promise<string[]>;
+  getFullFilePath?(segments: string[], options?: { ensureDirectory?: boolean; ensureParent?: boolean }): string;
+  getToolApprovalRecoveryStore(): import('./native-mcp-recovery-gate').RecoveryApprovalStore;
+}
+export interface ApprovalRuntimeBindings {
+  resolveSessionPath(options: { sessionId: string; agentId?: string }): string;
+  wasSessionFinalized(sessionId: string): boolean;
+  setSessionPendingApproval(sessionId: string, pending: boolean, options: {
+    pausedAction: SessionPausedAction | null;
+    agentId?: string | null;
+    startTime?: number;
+    lastActivity?: number;
+    title?: string | null;
+  }): boolean;
+}
 
 export type PausedActionType = 'tool' | 'manual';
 export type ApprovalDecisionActor = {
@@ -95,7 +111,6 @@ interface ExactIdToolUseResolution {
 
 type ApprovalPollerKind = 'execution_owner' | 'dependency_waiter';
 
-@singleton()
 /**
  * PausedToolService
  *
@@ -124,7 +139,8 @@ export class PausedToolService {
   private storageLoadedPromise: Promise<void>;
 
   constructor(
-    @inject('StorageManager') private storageManager: FileStorageManager,
+    private storageManager: ApprovalStorage,
+    private bindings: ApprovalRuntimeBindings,
     private approvalNotifier?: PendingApprovalNotifier
   ) {
     this.storageLoadedPromise = this.loadFromStorage();
@@ -305,7 +321,7 @@ export class PausedToolService {
         entry => entry.sessionId === sessionId && entry.status === 'pending'
       );
       if (!remaining) {
-        setSessionPendingApproval(sessionId, false, { pausedAction: null });
+        this.bindings.setSessionPendingApproval(sessionId, false, { pausedAction: null });
       }
     }
     return pruned;
@@ -402,7 +418,7 @@ export class PausedToolService {
         .sort((left, right) => Date.parse(right.requestedAt) - Date.parse(left.requestedAt))[0] ??
       null;
     const hasPending = latestPendingEntry !== null;
-    setSessionPendingApproval(sessionId, hasPending, {
+    this.bindings.setSessionPendingApproval(sessionId, hasPending, {
       pausedAction: latestPendingEntry ? this.toSessionPausedAction(latestPendingEntry) : null,
       agentId: latestPendingEntry?.agentId ?? null,
       startTime: latestPendingEntry ? Date.parse(latestPendingEntry.requestedAt) : undefined,
@@ -597,7 +613,7 @@ export class PausedToolService {
       let canonicalSessionPath: string | null = null;
       try {
         if (entry.sessionId && typeof this.storageManager.getFullFilePath === 'function') {
-          canonicalSessionPath = resolveSessionPath(this.storageManager, {
+          canonicalSessionPath = this.bindings.resolveSessionPath({
             sessionId: entry.sessionId, agentId: entry.agentId,
           });
         }
@@ -865,7 +881,7 @@ export class PausedToolService {
       return null;
     }
     try {
-      const resolvedPath = resolveSessionPath(this.storageManager, { sessionId: entry.sessionId, agentId: entry.agentId });
+      const resolvedPath = this.bindings.resolveSessionPath({ sessionId: entry.sessionId, agentId: entry.agentId });
       return typeof resolvedPath === 'string' && resolvedPath.trim().length > 0
         ? resolvedPath
         : null;
@@ -1097,7 +1113,7 @@ export class PausedToolService {
     if (sessionPath && afterRequestedAt) {
       return this.hasPersistedRespondToUser(sessionPath, afterRequestedAt);
     }
-    if (wasSessionFinalized(sessionId)) {
+    if (this.bindings.wasSessionFinalized(sessionId)) {
       return true;
     }
     return sessionPath ? this.hasPersistedRespondToUser(sessionPath) : false;
@@ -1533,7 +1549,7 @@ export class PausedToolService {
       return [];
     }
     const toolUseDirs = [
-      path.join(resolveSessionPath(this.storageManager, { sessionId, agentId }), 'tool-use'),
+      path.join(this.bindings.resolveSessionPath({ sessionId, agentId }), 'tool-use'),
     ];
     const restored: PendingApprovalEntry[] = [];
     try {
@@ -1669,7 +1685,7 @@ export class PausedToolService {
     this.pruneFinalizedSessionApprovals(sessionId);
     const all = Array.from(this.pendingApprovals.values());
     let filtered = all.filter(entry => entry.sessionId === sessionId && entry.status === 'pending');
-    if (wasSessionFinalized(sessionId)) {
+    if (this.bindings.wasSessionFinalized(sessionId)) {
       filtered = filtered.filter(entry => entry.pausedType === 'manual');
     }
     if (process.env.AGLIT_DEBUG_APPROVALS === '1') {
@@ -1704,7 +1720,7 @@ export class PausedToolService {
           entry =>
             entry.sessionId === sessionId &&
             entry.status === 'pending' &&
-            (!wasSessionFinalized(sessionId) || entry.pausedType === 'manual')
+            (!this.bindings.wasSessionFinalized(sessionId) || entry.pausedType === 'manual')
         )
         .sort((left, right) => Date.parse(right.requestedAt) - Date.parse(left.requestedAt))[0] ??
       null;
@@ -2012,7 +2028,7 @@ export class PausedToolService {
     try {
       const matches: string[] = [];
       const toolUseDirs = sessionId
-        ? [path.join(resolveSessionPath(this.storageManager, { sessionId, agentId }), 'tool-use')]
+        ? [path.join(this.bindings.resolveSessionPath({ sessionId, agentId }), 'tool-use')]
         : [];
       for (const toolUseDir of toolUseDirs) {
         if (!fs.existsSync(toolUseDir)) {

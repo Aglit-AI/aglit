@@ -1,7 +1,7 @@
 import { Router, type Request, type Response, type NextFunction } from 'express';
 import { getDevicePipelineRuntime, waitForDevicePipelineStartup } from '../services/core/device-pipeline-runtime';
 import type { RemoteAccessRequest } from '../middleware/remote-api-access-security-middleware';
-import { getLocalSessionDeviceId } from '../services/chat/session-config-utils';
+import { getLocalSessionDeviceId } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
 
 // One service per runtime; durable admission leases protect controller-generation overlaps.
 const pipelines = getDevicePipelineRuntime;

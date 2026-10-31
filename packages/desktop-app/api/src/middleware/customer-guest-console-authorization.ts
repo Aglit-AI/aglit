@@ -5,7 +5,7 @@ import { assertManagedCustomToolScope } from './managed-custom-tool-scope';
 import { bindCustomerGuestConsoleReceipt } from '../services/sdk/customer-guest-console-principal';
 import { readCustomerGuestAideEvidence, type CustomerGuestAideEvidence } from './customer-guest-aide-evidence';
 export { customerGuestConsoleReceipt } from '../services/sdk/customer-guest-console-principal';
-import { PausedToolService } from '../services/agent/paused-tool-service';
+import { PausedToolService } from '../runtime/desktop-approvals';
 import { TaskService } from '../services/task/task-service';
 import { getTaskDefinitionAgentId } from '../services/task/task-definition-contract';
 import type { Request, Response } from 'express';
@@ -24,7 +24,7 @@ import { RemoteCameraService } from '../services/core/camera/remote-camera-servi
 import { RemoteDesktopWebRtcService } from '../services/core/desktop/remote-desktop-webrtc-service';
 import { nativeDesktopSessionId } from '../services/core/desktop/remote-desktop-host-service';
 import type { TerminalService } from '../services/core/terminal/terminal-automation-service';
-import { getLocalSessionDeviceId } from '../services/chat/session-config-utils';
+import { getLocalSessionDeviceId } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
 import { RUNTIME_API_ROUTE_DEFS, TOOL_SCHEMAS, parseSessionAssetReference, type Task } from '@aglit-ai/types';
 
 // These operations are explicitly declared localSdk in runtime-api.openapi.yaml.

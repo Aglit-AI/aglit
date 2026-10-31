@@ -54,6 +54,10 @@
     "./provider/account-model": {
       "types": "./provider/account-model.d.cts",
       "default": "./provider/account-model.cjs"
+    },
+    "./node/*": {
+      "types": "./dist/node/*.d.ts",
+      "default": "./dist/node/*.js"
     }
   },
   "typesVersions": {
@@ -96,10 +100,25 @@
       ],
       "provider/account-model": [
         "provider/account-model.d.cts"
+      ],
+      "node/*": [
+        "dist/node/*.d.ts"
       ]
     }
   },
   "dependencies": {
     "@aglit-ai/types": "workspace:*"
-  }
+  },
+  "scripts": {
+    "build:node": "tsc -p tsconfig.node.json",
+    "dev:node": "tsc -p tsconfig.node.json --watch --preserveWatchOutput"
+  },
+  "devDependencies": {
+    "@types/node": "^20.19.39",
+    "typescript": "^5.9.3"
+  },
+  "files": [
+    "provider",
+    "dist/node"
+  ]
 }

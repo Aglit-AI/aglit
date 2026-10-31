@@ -1,6 +1,6 @@
 import { requestCustomerHostVmControl } from '../../../user/customer-host-vm-control';
-import { replaceJsonFileDurably } from '../../../agent/native-mcp-durable-json';
-import { MAX_DURABLE_JSON_BYTES } from '../../../agent/native-mcp-durable-json-limits';
+import { replaceJsonFileDurably } from '@aglit-ai/runtime-api/node/approvals/native-mcp-durable-json';
+import { MAX_DURABLE_JSON_BYTES } from '@aglit-ai/runtime-api/node/approvals/native-mcp-durable-json-limits';
 ﻿/**
  * System Tools Provider
  * Provides core system functionality for agent operations
@@ -11,7 +11,7 @@ import { isDeepStrictEqual } from 'node:util';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { advanceApprovalCoverage, fenceToolUseWrite, inspectApprovalProjection, inspectApprovalRecordStatus, withApprovalCoverageFence } from '../../../agent/native-mcp-approval-projection';
+import { advanceApprovalCoverage, fenceToolUseWrite, inspectApprovalProjection, inspectApprovalRecordStatus, withApprovalCoverageFence } from '@aglit-ai/runtime-api/node/approvals/native-mcp-approval-projection';
 
 import {
   AppMemoryUpdate,
@@ -79,7 +79,7 @@ import {
   ManualActionChoice,
   PausedToolService,
   PendingApprovalEntry,
-} from '../../../agent/paused-tool-service';
+} from '../../../../runtime/desktop-approvals';
 import {
   ChatHistoryService,
   readSessionConfig,
@@ -90,14 +90,14 @@ import {
   updateSessionPrewarmState,
   updateSessionTitle,
 } from '../../../chat/chat-history-service';
-import { patchSessionConfigFile, writeSessionConfigFile } from '../../../chat/session-config-utils';
+import { patchSessionConfigFile, writeSessionConfigFile } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
 import { saveChatCoverImage } from './chat-cover-image';
 import {
   appendSessionTimelineEntry,
   ensureSessionTimeline,
   hasSessionTimelineEntries,
   readRecentSessionTimelineEntries,
-} from '../../../chat/session-timeline-log';
+} from '@aglit-ai/runtime-api/node/conversations/session-timeline-log';
 import {
   ChatOrchestratorService,
   deferNativePendingTodoReply,
@@ -118,7 +118,7 @@ import { reconcileNativeMcpGeneration } from '../../../provider/codex-pending-mc
 import { nativeMcpLegacyCancel } from '../../../provider/native-mcp-legacy-cancel';
 import { coldStopResidentProviderProcessesForSession } from '../../../chat/provider-process-tree-service';
 import { isInternalQueuedMessageSource } from '../../../chat/hidden-user-message-projection';
-import { persistSessionTerminalState } from '../../../chat/session-lifecycle-state-service';
+import { persistSessionTerminalState } from '../../../../runtime/desktop-conversation-lifecycle';
 import { ConversationSearchService } from '../../../chat/conversation-search-service';
 import { SessionTodoService } from '../../../chat/session-todo-service';
 import {
@@ -131,7 +131,7 @@ import { resolveSessionPath, getAgentSessionPath } from '../../../chat/session-p
 import { WindowRecordingService } from '../../../core/window/window-recording-service';
 import { AgentSyncService } from '../../../default/agent-sync-service';
 import { LiveStreamControllerService } from '../../../live-stream/live-stream-controller-service';
-import { StreamStateRepository } from '../../../live-stream/stream-state-repository';
+import { StreamStateRepository } from '../../../../runtime/desktop-streams';
 import type { DesktopAppProfileService } from '../../../profile/desktop-app-profile-service';
 import { AudioRecordingService } from '../../../core/audio-recording-service';
 import { ComputerMetricsService } from '../../../core/computer-metrics-service';

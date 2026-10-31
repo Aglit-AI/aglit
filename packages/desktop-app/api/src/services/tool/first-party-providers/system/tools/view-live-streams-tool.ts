@@ -1,4 +1,4 @@
-import { StreamStateRepository } from '../../../../live-stream/stream-state-repository';
+import { StreamStateRepository } from '../../../../../runtime/desktop-streams';
 import { BaseTool } from '../../base-tool';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 

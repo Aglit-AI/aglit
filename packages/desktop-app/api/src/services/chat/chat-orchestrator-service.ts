@@ -23,7 +23,7 @@ import {
   isSessionPersistentlyTerminal,
   persistSessionTerminalState,
   readSessionTerminalReason,
-} from './session-lifecycle-state-service';
+} from '../../runtime/desktop-conversation-lifecycle';
 
 // Performance timing helper for provider invocation debugging
 const TIMING_ENABLED = process.env.AGLIT_PROVIDER_TIMING === '1';
@@ -139,7 +139,7 @@ import {
   TimelineUserMessageIntegrityError,
   readRecentSessionTimelineEntries,
   type SessionTimelineLogEntry,
-} from './session-timeline-log';
+} from '@aglit-ai/runtime-api/node/conversations/session-timeline-log';
 import { SessionTodoService } from './session-todo-service';
 import { canQueuePendingTodoFollowUp, queuePendingTodoFollowUp, readPendingTodoFollowUpState } from './pending-todo-follow-up';
 import { ProviderDispatchResourceGuard } from './provider-dispatch-resource-guard';
@@ -172,7 +172,7 @@ import type { AgentManagementService } from '../agent/agent-management-service';
 import { readAgentMemories } from '../agent/agent-memory-storage';
 import { buildSystemPromptWithAssets } from '../agent/agent-system-prompt-service';
 import { readTaskProviderLimitCooldown } from '../task/task-provider-limit-cooldown';
-import { DurableTaskRuntimeStore } from '../task/durable-task-runtime-store';
+import { DurableTaskRuntimeStore } from '../../runtime/desktop-task-runtime';
 import { EvaluationStorageService } from '../agent/evaluation-storage-service';
 import type {
   ProviderAdapter,
@@ -1797,7 +1797,7 @@ export const deferNativePendingTodoReply = async (
   sessionId: string,
   agentId: string
 ): Promise<boolean> => {
-  const { PausedToolService } = await import('../agent/paused-tool-service');
+  const { PausedToolService } = await import('../../runtime/desktop-approvals');
   // Read current ownership and holds after the asynchronous dependency load.
   const entry = Array.from(activeProviderInvocations.values()).find(value =>
     value.agentId === agentId && value.sessionId === sessionId && value.status === 'active');
@@ -1863,7 +1863,7 @@ export const releaseProviderInvocationsForSession = async (
       entry => entry.sessionId === normalizedSessionId && entry.hasPendingApproval === true
     )) pendingApprovalSources.push('resident_invocation');
     if (pendingApprovalSources.length === 0) {
-      const { PausedToolService } = await import('../agent/paused-tool-service');
+      const { PausedToolService } = await import('../../runtime/desktop-approvals');
       if (container.resolve(PausedToolService).listPendingApprovalsForSession(normalizedSessionId).length > 0)
         pendingApprovalSources.push('paused_tool_service');
     }
@@ -2719,7 +2719,7 @@ const listRecentInactiveSessionDirectories = (
 const listPendingNativeApprovalSessionIds = (): Set<string> => {
   try {
     const { PausedToolService } =
-      require('../agent/paused-tool-service') as typeof import('../agent/paused-tool-service');
+      require('../../runtime/desktop-approvals') as typeof import('../../runtime/desktop-approvals');
     const service = container.resolve(PausedToolService);
     return new Set(service.listPendingApprovalSessionIds());
   } catch {
@@ -7105,7 +7105,7 @@ export class ChatOrchestratorService {
                 const initialConfig = readSessionConfig(sessionPath);
                 const runId = typeof initialConfig?.taskRunId === 'string' ? initialConfig.taskRunId : null;
                 const run = runId ? await container.resolve(DurableTaskRuntimeStore).get(runId) : null;
-                const { PausedToolService } = await import('../agent/paused-tool-service');
+                const { PausedToolService } = await import('../../runtime/desktop-approvals');
                 // Re-read stop/pause state after asynchronous inspection, immediately before queueing.
                 const config = readSessionConfig(sessionPath);
                 const entry = Array.from(activeProviderInvocations.values()).find(value =>

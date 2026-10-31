@@ -1,5 +1,5 @@
 import type { ConversationSummary, SessionConversation } from '@aglit-ai/types';
-import type { DurableTaskRun, DurableTaskRunState } from '../task/durable-task-runtime-store';
+import type { DurableTaskRun, DurableTaskRunState } from '../../runtime/desktop-task-runtime';
 
 export type ConversationExecutionStatus =
   | 'running'

@@ -7,7 +7,7 @@ import { DesktopService } from '../../../../core/desktop-automation-service';
 import { getAppIconBase64 } from '../../../../core/window';
 import { LiveStreamControllerService } from '../../../../live-stream/live-stream-controller-service';
 import * as appMemoryService from '../../../../memory/app-memory-service';
-import { StreamStateRepository } from '../../../../live-stream/stream-state-repository';
+import { StreamStateRepository } from '../../../../../runtime/desktop-streams';
 import { deriveDesktopStreamId } from '../../../../provider/support/tool-event-service';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { perfLog } from '../../../../../utils/perf-log';

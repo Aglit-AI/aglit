@@ -55,14 +55,14 @@ import {
   getSessionAgentFilePath,
   persistSessionAgentSnapshot,
 } from '../chat/session-agent-snapshot';
-import { writeSessionConfigFile } from '../chat/session-config-utils';
+import { writeSessionConfigFile } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
 import {
   clearSessionTerminalState,
   isSessionPersistentlyTerminal,
-} from '../chat/session-lifecycle-state-service';
+} from '../../runtime/desktop-conversation-lifecycle';
 import { stampDeferredToolSoftTimeout } from '../tool/deferred-tool-execution-hints';
 import { buildDeferredPendingReceipt } from '../tool/deferred-tool-result-contract';
-import { appendSessionTimelineEntry, ensureSessionTimeline } from '../chat/session-timeline-log';
+import { appendSessionTimelineEntry, ensureSessionTimeline } from '@aglit-ai/runtime-api/node/conversations/session-timeline-log';
 import { PendingUserMessageService } from '../chat/pending-user-message-service';
 import {
   clearUserCancelledFlag,
@@ -92,7 +92,7 @@ import { TaskService } from '../task/task-service';
 import { requireBiometricToolApproval } from '../tool/first-party-providers/system/tools/biometric-approval';
 import { validateToolInputArgs } from '../tool/first-party-providers/system/tools/execute-tools';
 import type { AgentLearningService } from './agent-learning-service';
-import { PausedToolService, PendingApprovalEntry } from './paused-tool-service';
+import { PausedToolService, PendingApprovalEntry } from '../../runtime/desktop-approvals';
 
 import { LiveStreamControllerService } from '../live-stream/live-stream-controller-service';
 import { BrowserProfileService } from '../profile/browser-profile-service';
@@ -10728,10 +10728,10 @@ export class AgentManagementService {
     },
     manualActionId?: string,
     decisionOptions?: {
-      decisionActor?: import('./paused-tool-service').ApprovalDecisionActor;
-      validate: (entry: import('./paused-tool-service').PendingApprovalEntry) => void;
+      decisionActor?: import('../../runtime/desktop-approvals').ApprovalDecisionActor;
+      validate: (entry: import('../../runtime/desktop-approvals').PendingApprovalEntry) => void;
       beforeDecision: (
-        entry: import('./paused-tool-service').PendingApprovalEntry
+        entry: import('../../runtime/desktop-approvals').PendingApprovalEntry
       ) => Promise<void>;
     },
     decisionGuard?: () => Promise<void>
@@ -11465,10 +11465,10 @@ export class AgentManagementService {
     options?: {
       hideReasonFromConversation?: boolean;
       decisionGuard?: () => Promise<void>;
-      decisionActor?: import('./paused-tool-service').ApprovalDecisionActor;
-      validate?: (entry: import('./paused-tool-service').PendingApprovalEntry) => void;
+      decisionActor?: import('../../runtime/desktop-approvals').ApprovalDecisionActor;
+      validate?: (entry: import('../../runtime/desktop-approvals').PendingApprovalEntry) => void;
       beforeDecision?: (
-        entry: import('./paused-tool-service').PendingApprovalEntry
+        entry: import('../../runtime/desktop-approvals').PendingApprovalEntry
       ) => Promise<void>;
       fallbackToolInfo?: {
         toolName: string;

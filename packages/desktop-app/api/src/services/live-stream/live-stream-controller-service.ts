@@ -29,7 +29,7 @@ import {
 import {
   getSessionTimelineLastModified,
   readSessionUserTurnTimestamps,
-} from '../chat/session-timeline-log';
+} from '@aglit-ai/runtime-api/node/conversations/session-timeline-log';
 import { readSessionAgentIdFromPath } from '../chat/session-path-resolver';
 import { isBrowserAppIcon } from '../core/browser/browser-app-icons';
 import type { WindowRecordingService } from '../core/window/window-recording-service';
@@ -38,8 +38,8 @@ import { WindowManagementService } from '../core/window';
 import { FileStorageManager } from '../core/file-storage-manager';
 import type { TerminalService } from '../core/terminal/terminal-automation-service';
 import type { RemoteAccessService } from '../remote/remote-access-service';
-import { LiveStreamEventStore } from './live-stream-event-store';
-import { StreamStateRepository } from './stream-state-repository';
+import { LiveStreamEventStore } from '../../runtime/desktop-streams';
+import { StreamStateRepository } from '../../runtime/desktop-streams';
 
 type StreamStatus = 'running' | 'ended' | 'error';
 import { buildDefaultToolReason } from '../tool/tool-reason';

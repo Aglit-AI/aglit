@@ -62,8 +62,8 @@ import { voiceWebSocketService } from './services/voice/voice-websocket-service'
 import { startDevLogJanitor } from './services/dev/dev-log-janitor';
 import { getDesktopBuildInfoSummary } from './build-info';
 import { container } from 'tsyringe';
-import { LiveStreamEventStore } from './services/live-stream/live-stream-event-store';
-import { StreamStateRepository } from './services/live-stream/stream-state-repository';
+import { LiveStreamEventStore } from './runtime/desktop-streams';
+import { StreamStateRepository } from './runtime/desktop-streams';
 import { BugReportService } from './services/bug/bug-report-service';
 import { getTelemetryProxyService } from './services/core/telemetry-proxy-service';
 import { LocalToolsProviderService } from './services/tool/local-tools-provider-service';

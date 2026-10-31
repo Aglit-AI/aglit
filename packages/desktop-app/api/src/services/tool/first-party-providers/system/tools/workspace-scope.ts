@@ -6,7 +6,7 @@ import { normalizeRegisteredDeviceCatalog } from '@aglit-ai/types/device-registr
 
 import type { FileStorageManager } from '../../../../core/file-storage-manager';
 import { managedRuntimeCatalog } from '../../../../core/managed-runtime-data';
-import { getLocalSessionDeviceId } from '../../../../chat/session-config-utils';
+import { getLocalSessionDeviceId } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
 import {
   getManagedWorkspaceDeviceAssignments,
   listPackageReferences,

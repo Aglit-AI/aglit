@@ -5,7 +5,10 @@ portable CommonJS entries run in React Native and desktop without Node, Electron
 or React Native runtime dependencies. The explicit `provider/codex-node-adapter`
 entry owns the file-backed CLI adapter and requires Node; native mobile does not
 import it. Shared declarations reference the canonical `@aglit-ai/types` contracts.
-All entries are source-only and require no package build.
+Portable provider entries are source-only. The Node backend entries are typed
+TypeScript and require `pnpm --filter @aglit-ai/runtime-api build:node` after the
+canonical types build. Desktop dependency and Pipeline builds run this step; the
+standalone Desktop API owns one compiler watcher and reloads emitted changes.
 
 ## Current extraction
 
@@ -58,6 +61,31 @@ consumed as responses: approval and authentication requests remain visible to th
 platform's existing policy owner. Timeouts do not authorize a retry or cancel a
 provider operation; callers retain their existing cancellation and late-result
 recovery semantics.
+
+## Shared Node backend ownership
+
+The following implementations now live under `src/node/`; their original desktop
+files are deleted, and consumers import this package or small desktop composition
+modules. These entries require a Node backend. They are suitable for a hosted
+mobile backend, not for import into the React Native bundle.
+
+- `approvals/`: the full paused-tool service, original execution matching, durable
+  JSON writes, native MCP projection and recovery gates. Storage, session paths,
+  lifecycle callbacks and optional notifications are initialized by the platform.
+- `conversations/`: timeline chunks, codec, manifest, config writes and lifecycle.
+  The lifecycle factory owns listeners; desktop initializes one instance with its
+  user-data root. Existing schemas, write fences and current-turn readers remain.
+- `tasks/`: durable task runtime store, initialized with a storage command port.
+  Desktop retains the SQLite implementation, task scheduler and device admission.
+- `streams/`: stream state repository and event store, including in-memory caches,
+  subscriptions, batching, bounded frame/event retention and disk replay. Platform
+  bindings supply paths, URI scheme and optional remote snapshot transport.
+
+Desktop composition is in `api/src/runtime/desktop-{approvals,conversation-lifecycle,
+task-runtime,streams}.ts`. There are no imports from this package into desktop.
+Moving storage ownership does not remove transcript writes or replace them with
+raw Codex files. The mobile provider loop uses the portable shared entries; its
+native approval implementation has not yet adopted these Node services.
 
 ## Remaining migration
 

@@ -2,13 +2,23 @@
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { container, inject, singleton } from 'tsyringe';
 
 import type { LiveStream, LiveStreamType, ToolAnnotation, VisualFrame } from '@aglit-ai/types';
 import { WELL_KNOWN_APP_IDS, getDefaultAppName, getStreamTypeFromAppId } from '@aglit-ai/types';
-import { APP_SCHEME } from '../../config/app-scheme';
-import { FileStorageManager } from '../core/file-storage-manager';
-import type { RemoteAccessService, StreamSnapshotUpdates } from '../remote/remote-access-service';
+export interface StreamSnapshotUpdates {
+  sessionId?: string | null;
+  browserSnapshots?: Record<string, LiveStream | null | undefined>;
+  terminalSnapshots?: Record<string, LiveStream | null | undefined>;
+}
+
+export interface StreamRuntimeBindings {
+  appScheme: string;
+  remoteSnapshots(): { updateStreamSnapshots(agentId: string, updates: StreamSnapshotUpdates): Promise<unknown> } | null;
+}
+
+export interface StreamStorage {
+  getFullFilePath(segments: string[], options?: { ensureDirectory?: boolean; ensureParent?: boolean }): string;
+}
 
 interface FileStreamHistoryEntry {
   id: string;
@@ -57,7 +67,6 @@ const ALLOWED_STREAM_TYPES = new Set<LiveStreamType>([
   'video',
 ] as const satisfies readonly LiveStreamType[]);
 
-@singleton()
 export class StreamStateRepository {
   private static readonly MAX_FRAMES_PER_STREAM = 120;
   private static readonly MAX_ANNOTATIONS_PER_STREAM = 200;
@@ -90,7 +99,8 @@ export class StreamStateRepository {
   private readonly processStartedAt: number;
 
   constructor(
-    @inject('StorageManager') private readonly storageManager: FileStorageManager,
+    private readonly storageManager: StreamStorage,
+    private readonly bindings: StreamRuntimeBindings,
     options: StreamStateRepositoryOptions = {}
   ) {
     this.processStartedAt = options.processStartedAt ?? Date.now();
@@ -194,7 +204,7 @@ export class StreamStateRepository {
   private normalizeSessionScopedFramePath(value: string, sessionId: string): string {
     if (
       !value ||
-      value.startsWith(APP_SCHEME + '://session/') ||
+      value.startsWith(this.bindings.appScheme + '://session/') ||
       value.startsWith('/session-assets/')
     ) {
       return value;
@@ -212,7 +222,7 @@ export class StreamStateRepository {
       .split('/')
       .map(segment => encodeURIComponent(segment))
       .join('/');
-    return APP_SCHEME + '://session/' + relativePath;
+    return this.bindings.appScheme + '://session/' + relativePath;
   }
 
   private normalizeSessionScopedVisualFramePaths<T extends Record<string, any>>(
@@ -806,7 +816,7 @@ export class StreamStateRepository {
           ],
           { ensureDirectory: false, ensureParent: false }
         );
-        uriBase = `${APP_SCHEME}://session/sessions/${session}/browsers/${encodeURIComponent(
+        uriBase = `${this.bindings.appScheme}://session/sessions/${session}/browsers/${encodeURIComponent(
           sanitizedStreamId
         )}/live-stream/browser/${encodeURIComponent(sanitizedStreamId)}`;
       } else if (streamType === 'desktop' || streamType === 'app') {
@@ -837,7 +847,7 @@ export class StreamStateRepository {
           );
           if (fs.existsSync(candidateDir)) {
             resolvedFramesDir = candidateDir;
-            resolvedUriBase = `${APP_SCHEME}://session/sessions/${session}/${streamType}/${resourceId}/live-stream/${streamType}/${encodeURIComponent(
+            resolvedUriBase = `${this.bindings.appScheme}://session/sessions/${session}/${streamType}/${resourceId}/live-stream/${streamType}/${encodeURIComponent(
               sanitizedStreamId
             )}`;
             break;
@@ -854,7 +864,7 @@ export class StreamStateRepository {
         const { baseDir } = this.getStatePaths(agent, session);
         const sanitizedStreamId = this.sanitizeBrowserStreamIdForPath(streamId);
         framesDir = path.join(baseDir, sanitizedStreamId, 'frames');
-        uriBase = `${APP_SCHEME}://session/sessions/${session}/live-streams/${encodeURIComponent(
+        uriBase = `${this.bindings.appScheme}://session/sessions/${session}/live-streams/${encodeURIComponent(
           sanitizedStreamId
         )}/frames`;
       }
@@ -898,7 +908,7 @@ export class StreamStateRepository {
           ],
           { ensureDirectory: false, ensureParent: false }
         );
-        uriBase = `${APP_SCHEME}://session/sessions/${session}/browsers/${encodeURIComponent(
+        uriBase = `${this.bindings.appScheme}://session/sessions/${session}/browsers/${encodeURIComponent(
           sanitizedStreamId
         )}/live-stream/browser/${encodeURIComponent(sanitizedStreamId)}`;
       } else if (streamType === 'desktop' || streamType === 'app') {
@@ -927,7 +937,7 @@ export class StreamStateRepository {
           );
           if (fs.existsSync(candidateDir)) {
             framesDir = candidateDir;
-            uriBase = `${APP_SCHEME}://session/sessions/${session}/${streamType}/${resourceId}/live-stream/${streamType}/${encodeURIComponent(
+            uriBase = `${this.bindings.appScheme}://session/sessions/${session}/${streamType}/${resourceId}/live-stream/${streamType}/${encodeURIComponent(
               sanitizedStreamId
             )}`;
             break;
@@ -1001,7 +1011,7 @@ export class StreamStateRepository {
           ],
           { ensureDirectory: false, ensureParent: false }
         );
-        uriBase = `${APP_SCHEME}://session/sessions/${session}/browsers/${encodeURIComponent(
+        uriBase = `${this.bindings.appScheme}://session/sessions/${session}/browsers/${encodeURIComponent(
           sanitizedStreamId
         )}/live-stream/browser/${encodeURIComponent(sanitizedStreamId)}`;
       } else if (streamType === 'desktop' || streamType === 'app') {
@@ -1037,7 +1047,7 @@ export class StreamStateRepository {
             )
           ) {
             resolvedFramesDir = candidateDir;
-            resolvedUriBase = `${APP_SCHEME}://session/sessions/${session}/${streamType}/${resourceId}/live-stream/${streamType}/${encodeURIComponent(
+            resolvedUriBase = `${this.bindings.appScheme}://session/sessions/${session}/${streamType}/${resourceId}/live-stream/${streamType}/${encodeURIComponent(
               sanitizedStreamId
             )}`;
             break;
@@ -1054,7 +1064,7 @@ export class StreamStateRepository {
         const { baseDir } = this.getStatePaths(agent, session, false);
         const sanitizedStreamId = this.sanitizeBrowserStreamIdForPath(streamId);
         framesDir = path.join(baseDir, sanitizedStreamId, 'frames');
-        uriBase = `${APP_SCHEME}://session/sessions/${session}/live-streams/${encodeURIComponent(
+        uriBase = `${this.bindings.appScheme}://session/sessions/${session}/live-streams/${encodeURIComponent(
           sanitizedStreamId
         )}/frames`;
       }
@@ -1104,7 +1114,7 @@ export class StreamStateRepository {
           ],
           { ensureDirectory: false, ensureParent: false }
         );
-        uriBase = `${APP_SCHEME}://session/sessions/${session}/browsers/${encodeURIComponent(
+        uriBase = `${this.bindings.appScheme}://session/sessions/${session}/browsers/${encodeURIComponent(
           sanitizedStreamId
         )}/live-stream/browser/${encodeURIComponent(sanitizedStreamId)}`;
       } else if (streamType === 'desktop' || streamType === 'app') {
@@ -1138,7 +1148,7 @@ export class StreamStateRepository {
             )
           ) {
             framesDir = candidateDir;
-            uriBase = `${APP_SCHEME}://session/sessions/${session}/${streamType}/${resourceId}/live-stream/${streamType}/${encodeURIComponent(
+            uriBase = `${this.bindings.appScheme}://session/sessions/${session}/${streamType}/${resourceId}/live-stream/${streamType}/${encodeURIComponent(
               sanitizedStreamId
             )}`;
             break;
@@ -2066,7 +2076,7 @@ export class StreamStateRepository {
           );
         }
       );
-      const sessionUri = `${APP_SCHEME}://session/sessions/${session}/live-streams/${encodeURIComponent(
+      const sessionUri = `${this.bindings.appScheme}://session/sessions/${session}/live-streams/${encodeURIComponent(
         sanitizedStreamId
       )}/frames/${frameFileName}`;
       return { path: sessionUri, mimeType, localPath: assetPath };
@@ -2261,7 +2271,7 @@ export class StreamStateRepository {
           const match = entry.name.match(/frame-(\d+)\./);
           const index = match ? Number.parseInt(match[1], 10) : -1;
           const localPath = path.join(framesDir, entry.name);
-          const sessionUri = `${APP_SCHEME}://session/sessions/${session}/live-streams/${encodeURIComponent(
+          const sessionUri = `${this.bindings.appScheme}://session/sessions/${session}/live-streams/${encodeURIComponent(
             sanitizedStreamId
           )}/frames/${entry.name}`;
 
@@ -2384,11 +2394,9 @@ export class StreamStateRepository {
     return { baseDir, statePath };
   }
 
-  private tryResolveRemoteAccessService(): RemoteAccessService | null {
+  private tryResolveRemoteAccessService(): ReturnType<StreamRuntimeBindings['remoteSnapshots']> {
     try {
-      if (container.isRegistered('RemoteAccessService')) {
-        return container.resolve<RemoteAccessService>('RemoteAccessService');
-      }
+      return this.bindings.remoteSnapshots();
     } catch (error) {
       console.warn('⚠️ [StreamStateRepository] Failed to resolve RemoteAccessService:', error);
     }

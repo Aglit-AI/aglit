@@ -12,7 +12,7 @@ import { perfLog } from '../../utils/perf-log';
 import { runWithLoggingContext } from '../../utils/logging-context';
 import { attachSessionResourceLink } from './session-resource-links';
 import { buildPendingUserMessageNotice } from './pending-user-message-notice';
-import { StreamStateRepository } from '../live-stream/stream-state-repository';
+import { StreamStateRepository } from '../../runtime/desktop-streams';
 import {
   ProviderDescriptor,
   ProviderTool,

@@ -10,7 +10,7 @@ import {
   isSessionActive,
   shouldCaptureSessionLiveStreams,
 } from '../chat/chat-orchestrator-service';
-import { StreamStateRepository } from '../live-stream/stream-state-repository';
+import { StreamStateRepository } from '../../runtime/desktop-streams';
 import { ERROR_MESSAGES } from '../tool/first-party-providers/desktop/constants';
 import {
   IDesktopAutomation,

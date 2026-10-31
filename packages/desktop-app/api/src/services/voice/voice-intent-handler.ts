@@ -9,7 +9,7 @@
  */
 
 import type { AgentManagementService } from '../agent/agent-management-service';
-import type { PausedToolService, PendingApprovalEntry } from '../agent/paused-tool-service';
+import type { PausedToolService, PendingApprovalEntry } from '../../runtime/desktop-approvals';
 import type { ToolsProviderService } from '../tool/tools-provider-service';
 import type { SystemSettingsService } from '../system-settings-service';
 import { ApprovalsTool } from '../tool/first-party-providers/system/tools/approvals-tool';

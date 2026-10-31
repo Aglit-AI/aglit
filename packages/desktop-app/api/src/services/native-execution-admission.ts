@@ -4,7 +4,7 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import type { FileStorageManager } from './core/file-storage-manager';
 import { NativeExecutionAdmissionError, type SystemSettingsService } from './system-settings-service';
-import { getLocalSessionDeviceId } from './chat/session-config-utils';
+import { getLocalSessionDeviceId } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
 import { resolveKeyBoundEmployeeScope } from './devices/employee-device-scope';
 import { readCustomerGuestLocalOwner, matchesCustomerGuestLocalConfigurationReceipt } from './user/customer-guest-local-owner';
 import { isCustomerVmOnlyHost } from '../middleware/customer-vm-host-boundary';

@@ -2,7 +2,7 @@ import * as path from 'path';
 
 import type { AgentConfig } from '@aglit-ai/types';
 
-import { writeSessionConfigFile } from './session-config-utils';
+import { writeSessionConfigFile } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
 
 export const SESSION_AGENT_FILENAME = 'agent.json';
 

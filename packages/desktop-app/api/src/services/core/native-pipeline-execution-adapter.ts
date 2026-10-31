@@ -10,7 +10,7 @@ import { resolveKeyBoundEmployeeScope } from '../devices/employee-device-scope';
 import { getManagedWorkspaceDeviceAssignments } from '../workspace/workspace-service';
 import { resolveWorkspaceScope } from '../tool/first-party-providers/system/tools/workspace-scope';
 import { resolveLocalAttentionOwner } from '../remote/notification-session-scope';
-import { getLocalSessionDeviceId } from '../chat/session-config-utils';
+import { getLocalSessionDeviceId } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
 
 type Context = {
   pipelineId: string; runId: string; sourceCommit: string; configRevision: string;

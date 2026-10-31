@@ -1,14 +1,14 @@
 import * as fs from 'fs';
 import * as path from 'path';
 
-import { inject, singleton } from 'tsyringe';
 
 import type { LiveStream } from '@aglit-ai/types';
 
-import { getCanonicalSessionPath } from '../chat/session-path-resolver';
-import { FileStorageManager } from '../core/file-storage-manager';
+export type StreamSessionPath = (
+  sessionId: string,
+  options: { agentId: string; ensureDirectory: boolean; ensureParent: boolean }
+) => string;
 
-@singleton()
 export class LiveStreamEventStore {
   private static readonly MAX_CACHED_EVENTS_PER_SESSION = 500;
   private static readonly MAX_EVENT_SERIALIZED_BYTES = 64 * 1024;
@@ -20,7 +20,7 @@ export class LiveStreamEventStore {
   private readonly eventCache = new Map<string, LiveStream[]>();
   private readonly writeQueues = new Map<string, Promise<void>>();
 
-  constructor(@inject('StorageManager') private readonly storageManager: FileStorageManager) {}
+  constructor(private readonly getSessionPath: StreamSessionPath) {}
 
   async appendEvent(agentId: string, sessionId: string, event: LiveStream): Promise<void> {
     const key = this.cacheKey(agentId, sessionId);
@@ -105,7 +105,7 @@ export class LiveStreamEventStore {
   ): string {
     const ensureParent = options.ensureParent !== false;
     const fullPath = path.join(
-      getCanonicalSessionPath(this.storageManager, sessionId, {
+      this.getSessionPath(sessionId, {
         agentId,
         ensureDirectory: ensureParent,
         ensureParent,

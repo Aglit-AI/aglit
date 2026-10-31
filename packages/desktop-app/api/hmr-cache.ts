@@ -1,3 +1,5 @@
+import path from 'node:path';
+
 /**
  * hmr-cache.ts
  *
@@ -12,14 +14,22 @@ const normalizePath = (p: string): string => p.replace(/\\/g, '/');
 export const isSharedDelegationContractPath = (filePath: string): boolean =>
   normalizePath(filePath).endsWith('/packages/types/dist/employee-task-delegation.js');
 
-/** Shared provider code is loaded through the workspace package's real path. */
-export const isSharedRuntimeApiPath = (filePath: string): boolean =>
-  normalizePath(filePath).includes('/packages/runtime-api/provider/') &&
-  /\.(?:cjs|js)$/.test(filePath);
+/** Resolve the built package, including task-local outputs outside the checkout. */
+export const getSharedRuntimeNodeDirectory = (): string => path.dirname(path.dirname(
+  require.resolve('@aglit-ai/runtime-api/node/approvals/paused-tool-service')
+));
+
+/** Portable provider code and compiled backend services share the same reload. */
+export const isSharedRuntimeApiPath = (filePath: string): boolean => {
+  const normalized = normalizePath(filePath);
+  return (normalized.includes('/packages/runtime-api/provider/') ||
+    normalized.startsWith(normalizePath(getSharedRuntimeNodeDirectory()) + '/')) &&
+    /\.(?:cjs|js)$/.test(filePath);
+};
 
 /** Desktop runtime composition participates in service reloads. */
 export const isDesktopRuntimePlatformPath = (filePath: string): boolean =>
-  normalizePath(filePath).endsWith('/api/src/runtime/desktop-codex-platform.ts');
+  /\/api\/src\/runtime\/desktop-[^/]+\.ts$/.test(normalizePath(filePath));
 
 const HMR_PERSISTENT_MODULE_MATCHES = [
   '/api/src/services/stt-bridge',

@@ -5,7 +5,7 @@ import { BaseTool } from '../../base-tool';
 import type {
   PausedToolService,
   PendingApprovalEntry,
-} from '../../../../agent/paused-tool-service';
+} from '../../../../../runtime/desktop-approvals';
 import type { AgentManagementService } from '../../../../agent/agent-management-service';
 import type { SystemSettingsService } from '../../../../system-settings-service';
 import { requireBiometricToolApproval } from './biometric-approval';

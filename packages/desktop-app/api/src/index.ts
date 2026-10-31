@@ -79,8 +79,8 @@ export { PerformanceMetricsService } from './services/core/performance-metrics-s
 export { SessionManager } from './services/core/session-manager';
 export { TerminalService } from './services/core/terminal/terminal-automation-service';
 export { LiveStreamControllerService } from './services/live-stream/live-stream-controller-service';
-export { LiveStreamEventStore } from './services/live-stream/live-stream-event-store';
-export { StreamStateRepository } from './services/live-stream/stream-state-repository';
+export { LiveStreamEventStore } from './runtime/desktop-streams';
+export { StreamStateRepository } from './runtime/desktop-streams';
 export { BrowserProfileService } from './services/profile/browser-profile-service';
 export { DesktopAppProfileService } from './services/profile/desktop-app-profile-service';
 export { OAuthCredentialService } from './services/remote/oauth-credential-service';

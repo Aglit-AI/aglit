@@ -1,5 +1,5 @@
 import { customerPhoneScope } from './customer-phone-scope';
-import { getLocalSessionDeviceId } from '../chat/session-config-utils';
+import { getLocalSessionDeviceId } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
 import type { LiveStream } from '@aglit-ai/types';
 import {
   normalizeRegisteredDeviceCatalog,

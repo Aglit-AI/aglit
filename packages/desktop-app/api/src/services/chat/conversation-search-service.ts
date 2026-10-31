@@ -7,7 +7,7 @@ import {
   resolveBetterSqlitePath,
   resolveBetterSqliteNativePath,
 } from '../core/sqlite-storage-backend';
-import { subscribeToSessionTimelineChanges } from './session-timeline-log';
+import { subscribeToSessionTimelineChanges } from '@aglit-ai/runtime-api/node/conversations/session-timeline-log';
 import type { SearchResult } from './conversation-search-index';
 
 export type { SearchResult } from './conversation-search-index';

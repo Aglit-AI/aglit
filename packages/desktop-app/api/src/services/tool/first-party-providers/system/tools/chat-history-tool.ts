@@ -17,7 +17,7 @@ import {
   buildActiveSessionStateMap,
   type ConversationExecutionStatus,
 } from '../../../../chat/recent-conversation-summary';
-import { DurableTaskRuntimeStore } from '../../../../task/durable-task-runtime-store';
+import { DurableTaskRuntimeStore } from '../../../../../runtime/desktop-task-runtime';
 import { stripPastedTags } from '../../../../../utils/text-utils';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseTool } from '../../base-tool';

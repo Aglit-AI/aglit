@@ -1,7 +1,7 @@
-import { replaceJsonFileDurably } from '../agent/native-mcp-durable-json';
+import { replaceJsonFileDurably } from '@aglit-ai/runtime-api/node/approvals/native-mcp-durable-json';
 import * as fs from 'fs';
 import * as path from 'path';
-import { fenceToolUseWrite } from '../agent/native-mcp-approval-projection';
+import { fenceToolUseWrite } from '@aglit-ai/runtime-api/node/approvals/native-mcp-approval-projection';
 
 type DeferredToolStatus = 'executing' | 'completed' | 'failed';
 

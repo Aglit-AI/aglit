@@ -1,5 +1,5 @@
 import type { Task } from '@aglit-ai/types';
-import type { DurableTaskExecutionEvidence } from './durable-task-runtime-store';
+import type { DurableTaskExecutionEvidence } from '../../runtime/desktop-task-runtime';
 
 /** Keep lifecycle/history intact. Only exact current durable evidence describes execution. */
 export function projectTaskExecution(

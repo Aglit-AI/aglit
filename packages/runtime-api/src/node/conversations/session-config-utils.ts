@@ -1,9 +1,9 @@
-import { replaceJsonFileDurably, replaceJsonFileDurablySync } from '../agent/native-mcp-durable-json';
+import { replaceJsonFileDurably, replaceJsonFileDurablySync } from '../approvals/native-mcp-durable-json';
 import { createHash } from 'crypto';
 import * as os from 'os';
 import * as fs from 'fs';
 import * as path from 'path';
-import { fenceToolUseWrite, fenceToolUseWriteSync } from '../agent/native-mcp-approval-projection';
+import { fenceToolUseWrite, fenceToolUseWriteSync } from '../approvals/native-mcp-approval-projection';
 
 export const getLocalSessionDeviceId = (): string =>
   process.env.AGLIT_REMOTE_ACCESS_DEVICE_ID?.trim() ||

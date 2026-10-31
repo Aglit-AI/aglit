@@ -1,10 +1,10 @@
-import { replaceJsonFileDurably } from '../../../../agent/native-mcp-durable-json';
+import { replaceJsonFileDurably } from '@aglit-ai/runtime-api/node/approvals/native-mcp-durable-json';
 import type { CallToolResult } from '@aglit-ai/types';
 
 import { container } from 'tsyringe';
 import * as fs from 'fs';
 import * as path from 'path';
-import { fenceToolUseWrite, inspectApprovalRecordStatus } from '../../../../agent/native-mcp-approval-projection';
+import { fenceToolUseWrite, inspectApprovalRecordStatus } from '@aglit-ai/runtime-api/node/approvals/native-mcp-approval-projection';
 
 import { BaseTool } from '../../base-tool';
 import type { ToolExecutionContext } from '../../../tool-provider-types';

@@ -1,5 +1,5 @@
 import type { ToolExecutionContext } from '../tool/tool-provider-types';
-import { DurableTaskRuntimeStore } from './durable-task-runtime-store';
+import { DurableTaskRuntimeStore } from '../../runtime/desktop-task-runtime';
 import { createHash } from 'node:crypto';
 
 const DEFAULT_TASK_PROGRESS_INTERVAL_MS = 15 * 60 * 1000;

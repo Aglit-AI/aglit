@@ -3,7 +3,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import * as readline from 'readline';
-import { readAllSessionTimelineEntries } from '../services/chat/session-timeline-log';
+import { readAllSessionTimelineEntries } from '@aglit-ai/runtime-api/node/conversations/session-timeline-log';
 
 // A script that mocks an LLM provider by replaying a session from a log file.
 

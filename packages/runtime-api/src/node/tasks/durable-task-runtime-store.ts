@@ -1,7 +1,9 @@
 import { randomUUID } from 'node:crypto';
-import { inject, singleton } from 'tsyringe';
-import { FileStorageManager } from '../core/file-storage-manager';
 import type { TaskRunDetail, P1TaskListRunsOutput } from '@aglit-ai/types';
+
+export interface TaskRuntimeStorage {
+  taskRuntime<T>(action: string, payload?: Record<string, unknown>): Promise<T>;
+}
 
 export type TaskRunSummaryPage = Pick<
   P1TaskListRunsOutput, 'runs' | 'has_more' | 'next_cursor' | 'detail_read_required'
@@ -139,9 +141,8 @@ function mapEvent(
  * Durable task/run/event ownership. Trigger adapters may only call enqueue;
  * provider execution and completion are owned by the worker that claims a run.
  */
-@singleton()
 export class DurableTaskRuntimeStore {
-  constructor(@inject(FileStorageManager) private readonly storage: FileStorageManager) {}
+  constructor(private readonly storage: TaskRuntimeStorage) {}
 
   async acquireLease(
     resourceKey: string,

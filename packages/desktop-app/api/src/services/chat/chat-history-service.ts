@@ -52,7 +52,7 @@ import {
   isSlugDerivedAgentDisplayName,
   resolveEnterpriseAgentDisplayName,
 } from '../agent/enterprise-agent-display-name';
-import { PausedToolService } from '../agent/paused-tool-service';
+import { PausedToolService } from '../../runtime/desktop-approvals';
 import { FileStorageManager } from '../core/file-storage-manager';
 import { PerformanceMetricsService } from '../core/performance-metrics-service';
 import { TaskService } from '../task/task-service';
@@ -67,7 +67,7 @@ import {
   parseSessionConfigPayload,
   repairSessionConfigFileSync,
   writeSessionConfigFile,
-} from './session-config-utils';
+} from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
 import {
   appendSessionTimelineEntry,
   ensureSessionTimeline,
@@ -79,7 +79,7 @@ import {
   readFirstSessionTimelineMatchesAsync,
   readRecentSessionTimelineEntriesAsync,
   type SessionTimelineLogEntry,
-} from './session-timeline-log';
+} from '@aglit-ai/runtime-api/node/conversations/session-timeline-log';
 import { readSessionAgentIdFromPath, resolveSessionPath } from './session-path-resolver';
 import {
   emitEventToSession,

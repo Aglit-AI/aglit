@@ -13,7 +13,7 @@ import {
   readSessionAgentIdFromPath,
   resolveSessionPath,
 } from '../services/chat/session-path-resolver';
-import type { StreamStateRepository } from '../services/live-stream/stream-state-repository';
+import type { StreamStateRepository } from '../runtime/desktop-streams';
 import { BaseRouter, BaseRouterConfig } from '../utils/base-router';
 import { PathManager } from '../utils/path-manager';
 

@@ -135,8 +135,8 @@ import {
 import { PathManager } from '../../utils/path-manager';
 import { resolveWorkspaceModelPolicy } from './workspace-model-policy';
 
-import type { LiveStreamEventStore } from '../live-stream/live-stream-event-store';
-import type { StreamStateRepository } from '../live-stream/stream-state-repository';
+import type { LiveStreamEventStore } from '../../runtime/desktop-streams';
+import type { StreamStateRepository } from '../../runtime/desktop-streams';
 import type { AdapterInvocationContext, ProviderEventPayload } from '@aglit-ai/runtime-api/provider/contracts';
 import { applyGrokAglitProxyProcessEnv } from './adapters/grok-adapter';
 import { normalizeCodexCompatibleModel } from './codex-model-compat';
@@ -176,7 +176,7 @@ import {
   resolveOsLabel,
 } from '../agent/agent-system-prompt-service';
 import { resolveUserGivenName } from '../agent/user-display-name';
-import type { PausedToolService } from '../agent/paused-tool-service';
+import type { PausedToolService } from '../../runtime/desktop-approvals';
 import type { ApiKeyService } from '../auth/api-key-service';
 import { ConversationSearchService } from '../chat/conversation-search-service';
 import { ChatContextBuilder } from '../chat/chat-context-builder';
@@ -189,13 +189,13 @@ import {
   ChatHistoryService,
   updateSessionPrewarmState,
 } from '../chat/chat-history-service';
-import { writeSessionConfigFile } from '../chat/session-config-utils';
+import { writeSessionConfigFile } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
 import { resolveSessionPath } from '../chat/session-path-resolver';
 import {
   appendSessionTimelineEntry,
   hasSessionTimelineEntries,
   readRecentSessionTimelineEntries,
-} from '../chat/session-timeline-log';
+} from '@aglit-ai/runtime-api/node/conversations/session-timeline-log';
 import type { ChatOrchestratorService } from '../chat/chat-orchestrator-service';
 import {
   broadcastToSubscribers,
@@ -234,11 +234,11 @@ import {
   shouldPromoteCompletedProviderMessage,
   shouldPublishCompletedProviderProgress,
 } from '../chat/provider-finalization-policy';
-import { clearSessionTerminalState } from '../chat/session-lifecycle-state-service';
+import { clearSessionTerminalState } from '../../runtime/desktop-conversation-lifecycle';
 
 import type { PendingUserMessageService } from '../chat/pending-user-message-service';
 import type { SessionTodoService } from '../chat/session-todo-service';
-import { DurableTaskRuntimeStore, type DurableTaskRun } from '../task/durable-task-runtime-store';
+import { DurableTaskRuntimeStore, type DurableTaskRun } from '../../runtime/desktop-task-runtime';
 import { TaskService } from '../task/task-service';
 import type { DesktopService } from '../core/desktop-automation-service';
 import type { FileStorageManager } from '../core/file-storage-manager';
@@ -6498,7 +6498,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
                 }
                 try {
                   const { PausedToolService } =
-                    require('../agent/paused-tool-service') as typeof import('../agent/paused-tool-service');
+                    require('../../runtime/desktop-approvals') as typeof import('../../runtime/desktop-approvals');
                   return (
                     container
                       .resolve(PausedToolService)

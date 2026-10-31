@@ -46,17 +46,17 @@ import {
   readProviderProcessRows,
 } from '../chat/provider-process-tree-service';
 import { updateSessionAgentMode } from '../chat/chat-history-service';
-import { writeSessionConfigFile } from '../chat/session-config-utils';
+import { writeSessionConfigFile } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
 import {
   clearSessionTerminalState,
   isSessionPersistentlyTerminal,
   persistSessionTerminalState,
   readSessionTerminalReason,
-} from '../chat/session-lifecycle-state-service';
+} from '../../runtime/desktop-conversation-lifecycle';
 import {
   hasSessionTimelineEntries,
   readRecentSessionTimelineEntries,
-} from '../chat/session-timeline-log';
+} from '@aglit-ai/runtime-api/node/conversations/session-timeline-log';
 import { PendingUserMessageService } from '../chat/pending-user-message-service';
 import { withScheduledTaskDispatch } from '../chat/scheduled-task-dispatch';
 import {
@@ -86,7 +86,7 @@ import {
   DurableTaskRuntimeStore,
   type DurableTaskPriority,
   type DurableTaskRun,
-} from './durable-task-runtime-store';
+} from '../../runtime/desktop-task-runtime';
 import { TaskRunEnqueueService } from './task-run-enqueue-service';
 import { getTaskProgressIntervalMs } from './task-progress-update-contract';
 import { resolveTaskChatFocusRequest } from './task-chat-focus-policy';

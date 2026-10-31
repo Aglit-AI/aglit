@@ -30,14 +30,14 @@ import {
 import {
   hasSessionTimelineEntries,
   readRecentSessionTimelineEntries,
-} from '../../../../chat/session-timeline-log';
+} from '@aglit-ai/runtime-api/node/conversations/session-timeline-log';
 import { resolveAgentProviderSettings } from '../../../../agent/agent-provider-settings';
 import { TaskEmailRelayService } from '../../../../task/task-email-relay-service';
-import { clearSessionTerminalState } from '../../../../chat/session-lifecycle-state-service';
+import { clearSessionTerminalState } from '../../../../../runtime/desktop-conversation-lifecycle';
 import { randomUUID } from 'crypto';
 import { getFollowUpDispatcher } from '../../../../chat/follow-up-dispatch-runtime';
 import { resolveChatTaskInput } from '../../../../chat/chat-task-target';
-import { getLocalSessionDeviceId } from '../../../../chat/session-config-utils';
+import { getLocalSessionDeviceId } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
 
 // Extract variant types from discriminated union
 type SendMessageInput = Extract<P1ChatInput, { action: 'send_message' }>;
@@ -266,7 +266,7 @@ import {
   updateSessionProviderSettings,
   updateSessionVoiceMode,
 } from '../../../../chat/chat-history-service';
-import { writeSessionConfigFile } from '../../../../chat/session-config-utils';
+import { writeSessionConfigFile } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
 import { SystemSettingsService } from '../../../../system-settings-service';
 import { SessionTodoService } from '../../../../chat/session-todo-service';
 import { writeWavFile } from '../../../../voice/voice-stt-service';

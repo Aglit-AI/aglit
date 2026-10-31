@@ -25,6 +25,7 @@ function nx(project, target) { run(['exec', 'nx', 'run', project + ':' + target,
 // Generated source is needed even if remote Nx restores a dependency's dist.
 run(['--filter', '@aglit-ai/types', 'run', 'generate:interfaces'], 'contracts');
 for (const project of ['types', 'crypto', 'public-api-client', 'sdk']) nx('@aglit-ai/' + project, 'build');
+run(['--filter', '@aglit-ai/runtime-api', 'run', 'build:node'], 'dependency-runtime-api');
 // Pipeline's UI imports the compiled management module and its declarations.
 run(['--filter', '@aglit-ai/shared-ui', 'run', 'build:management'], 'dependency-shared-ui-management');
 nx(pipelineProject, 'build');

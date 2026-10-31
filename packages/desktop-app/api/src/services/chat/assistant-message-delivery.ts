@@ -6,7 +6,7 @@ import {
   ensureSessionTimeline,
   readRecentSessionTimelineEntries,
   type SessionTimelineLogEntry,
-} from './session-timeline-log';
+} from '@aglit-ai/runtime-api/node/conversations/session-timeline-log';
 
 type AssistantTimelineProof = {
   assetUri: string;

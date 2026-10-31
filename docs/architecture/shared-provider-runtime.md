@@ -28,6 +28,35 @@ need desktop compatibility re-exports. RPC request correlation and start/resume,
 start/steer and interruption commands also live in the runtime package, while the
 remaining platform orchestration stays with its original owner.
 
+## Backend services moved in the larger extraction
+
+Fourteen additional implementation files (about 8,000 lines) have moved from
+`desktop-app/api/src/services` into `runtime-api/src/node`:
+
+| Deleted desktop paths | New runtime directory |
+| --- | --- |
+| `agent/{paused-tool-service,native-mcp-durable-json,native-mcp-durable-json-limits,native-mcp-approval-projection,native-mcp-recovery-gate,original-approval-record}.ts` | `node/approvals/` |
+| `chat/{session-timeline-log,session-timeline-entry-codec,session-timeline-manifest,session-config-utils,session-lifecycle-state-service}.ts` | `node/conversations/` |
+| `task/durable-task-runtime-store.ts` | `node/tasks/` |
+| `live-stream/{stream-state-repository,live-stream-event-store}.ts` | `node/streams/` |
+
+Desktop retains four small composition modules in `api/src/runtime/`, supplying
+concrete storage, session lifecycle/path callbacks, the app URI scheme, remote
+snapshot transport and dependency injection. Platform tool implementations,
+OAuth custody, native authorization and task scheduling remain desktop-owned.
+Node entries can serve a hosted mobile runtime; they are not React Native code,
+and native mobile approval parity remains an outstanding migration.
+
+The move preserves existing persisted formats and stream/cache semantics. It
+removes the desktop implementations, not the underlying application records.
+Local checks exercised approved/rejected decisions with simultaneous waiters,
+original-record ownership denial and pending rehydration; bounded timeline reads
+and synchronous notifications; Stop invalidation; cached stream publication and
+replay; actual SQLite task claim/pause/resume/completion; and source compilation
+through the running API HMR path. Protected approval cleanup intentionally stays
+closed when a diagnostic lacks full execution coverage. Native mobile UI,
+real-provider signup and packaged cross-platform acceptance are not proven here.
+
 ## Further candidates, conditional on migration
 
 | Desktop path under `api/src/services/` | Retirement opportunity | What must survive |
@@ -36,12 +65,13 @@ remaining platform orchestration stays with its original owner.
 | `provider/provider-request-handler.ts` | Remove duplicated provider orchestration as runtime callers converge | Admission, task/run binding, attachments, exactly one recovery owner and delivery guarantees |
 | `provider/provider-process-manager-service.ts` | Shrink to platform process and provider selection adapters | Process custody, cancellation and account isolation |
 | `chat/chat-history-service.ts` | Retire provider-history reconstruction and legacy interpretation after native-history projection lands | Aglit authorship, task/participant metadata, scoped proof, legacy history and bounded pagination |
-| `chat/session-timeline-log.ts`, `session-timeline-entry-codec.ts`, `session-timeline-manifest.ts` | Retire duplicate provider transcript storage for new native-backed conversations | Durable accepted-but-undelivered inputs, application-only events, causal order and old history |
+| Timeline modules now under `runtime-api/src/node/conversations/` | Retire duplicate provider transcript storage for new native-backed conversations | Durable accepted-but-undelivered inputs, application-only events, causal order and old history |
 | `chat/session-init-service.ts` | Replace provider setup with shared runtime conversation creation | Authorized conversation binding, task preallocation and account/model selection |
-| `agent/paused-tool-service.ts` and native-MCP recovery/projection helpers | Move approval state behind one shared store/state machine; remove desktop persistence only after recovery parity | Exact request and execution identity, durable decisions, expiry, replay rejection and original execution ownership |
+| Approval modules now under `runtime-api/src/node/approvals/` | Shared state machine is moved; remove duplicate provider persistence only after recovery parity | Exact request and execution identity, durable decisions, expiry, replay rejection and original execution ownership |
 
 These are responsibility migrations, not permission to delete every listed file.
-The current native RPC helper extraction alone does not retire them. The provider
+The shared Node extraction moves their storage/state ownership; it does not yet
+retire provider history reconstruction or application lifecycle records. The provider
 request handler and chat-history service are each roughly 8,000 lines in this
 checkpoint; that indicates where to investigate, not a promised deletion count.
 

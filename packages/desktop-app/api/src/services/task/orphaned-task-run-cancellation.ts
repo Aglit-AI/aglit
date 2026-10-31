@@ -1,4 +1,4 @@
-import type { DurableTaskRuntimeStore } from './durable-task-runtime-store';
+import type { DurableTaskRuntimeStore } from '../../runtime/desktop-task-runtime';
 
 /** Call only after the scheduler has proved that the original run has no live provider. */
 export async function cancelOrphanedDurableTaskRun(
