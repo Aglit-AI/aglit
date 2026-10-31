@@ -242,7 +242,7 @@ import {
   clearClarificationFlag,
   clearFinalizedFlag,
   emitEventToSession,
-  extractLatestCodexSessionIdFromLog,
+  readCodexNativeSessionId,
   getActiveProviderInvocations,
   hasProviderInvocationOwnerForSession,
   clearUserCancelledFlag,
@@ -290,7 +290,6 @@ import { TaskSchedulerService } from '../../../../task/task-scheduler-service';
 import { getConfiguredTeamId } from './workspace-scope';
 import { runIdempotentQueuedChatMessage } from './chat-queue-idempotency';
 import { shouldReleaseManualStopForFollowUp } from './chat-inactive-resume-policy';
-import { extractLatestGrokSessionId } from '../../../../provider/adapters/grok-adapter';
 import { COMPLETION_REVIEWER_AUTHOR } from '../../../../chat/message-author';
 
 const getTaskDispatchOriginMetadata = (
@@ -1837,10 +1836,8 @@ export class ChatTool extends ChatInvocationTool {
     }
     const codexResumeSessionId =
       provider === 'codex' || provider === 'aglit'
-        ? extractLatestCodexSessionIdFromLog(path.join(sessionPath, 'codex-cli.log'))
+        ? readCodexNativeSessionId(sessionPath)
         : null;
-    const grokResumeSessionId =
-      provider === 'grok' ? extractLatestGrokSessionId(sessionPath) : null;
     // Provider runtimes own their native conversation state. Replaying a synthesized transcript
     // here both duplicates user-visible messages and can grow each follow-up exponentially. A
     // missing provider-native session is an invocation error to diagnose, never a reason to inject
@@ -1991,7 +1988,7 @@ export class ChatTool extends ChatInvocationTool {
             recordUserMessage: false,
             imageAttachment,
             codexResumeSessionId,
-            grokResumeSessionId,
+
             taskRunIdentity: taskRunIdentity ?? undefined,
             signal,
           });
@@ -2073,7 +2070,7 @@ export class ChatTool extends ChatInvocationTool {
           imageAttachment,
           reasoningEffort: requestReasoningEffort,
           codexResumeSessionId,
-          grokResumeSessionId,
+
         });
       }
 
@@ -2130,7 +2127,7 @@ export class ChatTool extends ChatInvocationTool {
           recordUserMessage: false,
           imageAttachment,
           codexResumeSessionId,
-          grokResumeSessionId,
+
           taskRunIdentity: taskRunIdentity ?? undefined,
           signal,
         });
@@ -4274,7 +4271,6 @@ export class ChatTool extends ChatInvocationTool {
     taskRunIdentity?: { taskId: string; runId: string; ownerId: string } | null;
     imageAttachment?: { path: string; mimeType: string };
     codexResumeSessionId?: string | null;
-    grokResumeSessionId?: string | null;
   }): void {
     void (async () => {
       try {
@@ -4290,7 +4286,6 @@ export class ChatTool extends ChatInvocationTool {
           recordUserMessage: false,
           imageAttachment: params.imageAttachment,
           codexResumeSessionId: params.codexResumeSessionId,
-          grokResumeSessionId: params.grokResumeSessionId,
           // A dispatched message is new work in the existing native session. Task ownership
           // does not make it unattended recovery, which must honor prior release markers.
           taskRunIdentity:

@@ -1,3 +1,4 @@
+const { recordCodexFailureEvent } = require('../dist/node/conversations/codex-failure-state.js');
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.computeArgumentsHash = exports.stableSerialize = exports.resolveCodexOpenAiCompatibleBaseUrl = void 0;
@@ -281,16 +282,11 @@ function createCodexSystemAdapter(bindings) {
             if (!runtime) {
                 runtime = new codex_invocation_cjs_1.CodexInvocationRuntime(context, {
                     randomUUID: () => crypto.randomUUID(),
-                    diagnosticLevel: process.env.CODEX_LOG_LEVEL ?? process.env.AGLIT_FORCE_CODEX_DIAGNOSTICS,
-                    openProviderLog: prompt => {
-                        const stream = fs.createWriteStream(path.join(context.sessionPath, 'codex-cli.log'), { flags: 'a' });
-                        stream.write(`\n=== Codex invocation started ${new Date().toISOString()} ===\n`);
-                        if (prompt)
-                            stream.write(`[PROMPT PREVIEW] ${prompt.slice(0, 4000)}\n`);
-                        return stream;
-                    },
                     observeLifecycleHook: hook => observeCodexLifecycleHook(context, hook),
-                    recordProviderEvent: event => recordDelegatedRepairProviderEvent(context.sessionId, 'codex', event),
+                    recordProviderEvent: event => {
+                        recordCodexFailureEvent(context.sessionPath, event);
+                        return recordDelegatedRepairProviderEvent(context.sessionId, 'codex', event);
+                    },
                     recordQuotaFailure: () => { recordDelegatedRepairQuotaFailure(context.sessionId, 'codex'); },
                     replaceGeneratedImageAttachmentLinks,
                     buildGeneratedImageAssistantResponse,
@@ -558,7 +554,6 @@ function createCodexSystemAdapter(bindings) {
             console.log(`   Node executable: ${nodeExecutable}`);
             console.log(`   Codex CLI path: ${cliPath}`);
             // console.log(`   CLI args: ${sanitized.cliArgs.join(' ')}`);
-            if (!sanitized.isInteractive) {
                 const configArgs = [];
                 for (let index = 0; index < sanitized.cliArgs.length; index += 1) {
                     const arg = sanitized.cliArgs[index];
@@ -591,17 +586,7 @@ function createCodexSystemAdapter(bindings) {
                         ...(sanitized.imageAttachment ? { imagePath: sanitized.imageAttachment.path } : {}),
                     },
                 };
-            }
-            if (!shouldRunWithNode) {
-                return {
-                    commandExecutable: cliPath,
-                    commandArgs: sanitized.cliArgs,
-                };
-            }
-            return {
-                commandExecutable: nodeExecutable,
-                commandArgs: [cliPath, ...sanitized.cliArgs],
-            };
+
         }
         buildConfig(params) {
             const serverName = this.generateServerName(params.agentId);
@@ -1253,15 +1238,6 @@ ${aglitModelProviderConfig}`;
         }
         handleInvocationStart(payload, context) {
             this.getRuntime(context).handleInvocationStart(payload);
-        }
-        shouldFilterPlainTextLine(line, context) {
-            return this.getRuntime(context).shouldFilterPlainTextLine(line);
-        }
-        handleStdoutChunk(payload, context) {
-            this.getRuntime(context).handleStdoutChunk(payload);
-        }
-        handleStderrChunk(payload, context) {
-            this.getRuntime(context).handleStderrChunk(payload);
         }
         handleInvocationEvent(event, context) {
             return this.getRuntime(context).handleInvocationEvent(event);

@@ -81,7 +81,7 @@ type NativeStartupDiagnostics = {
   childClosed: boolean;
 };
 
-const activeCustomerNativeConversations = new Map<string, CodexNativeConversation>();
+const activeNativeConversations = new Map<string, CodexNativeConversation>();
 export interface ActiveCustomerNativeCatalog {
   sessionId: string; invocationId: string; threadId: string; codexHome: string;
   executableSha256: string; server: 'cua_repl'; available: boolean; tools: string[];
@@ -93,13 +93,25 @@ export async function inspectActiveCustomerCodexNativeRuntime(
   if (process.env.AGLIT_LOCAL_GUEST !== '1' || !/^[A-Za-z0-9._-]{1,128}$/.test(sessionId))
     throw new Error('Actual customer guest native session required');
   await assertAuthorized();
-  const conversation = activeCustomerNativeConversations.get(sessionId);
+  const conversation = activeNativeConversations.get(sessionId);
   if (!conversation) throw new Error('Start a Codex chat in this VM before validating native tools');
   const result = await conversation.inspectNativeCatalog();
   await assertAuthorized();
-  if (activeCustomerNativeConversations.get(sessionId) !== conversation)
+  if (activeNativeConversations.get(sessionId) !== conversation)
     throw new Error('Actual native invocation changed during inspection');
   return result;
+}
+
+/** Internal stop coordination uses the live native item lifecycle, not transcript logs. */
+export async function waitForCodexToolBoundary(sessionId: string, timeoutMs = 15000): Promise<boolean> {
+  const deadline = Date.now() + timeoutMs;
+  do {
+    const conversation = activeNativeConversations.get(sessionId);
+    if (!conversation) return false;
+    if (conversation.atToolBoundary()) return true;
+    await new Promise(resolve => setTimeout(resolve, 50));
+  } while (Date.now() < deadline);
+  return false;
 }
 
 /** Codex's native conversation protocol owns user input, independently of tool execution. */
@@ -210,7 +222,7 @@ export class CodexNativeConversation {
         },
       });
       this.threadId = response.thread.id;
-      if (process.env.AGLIT_LOCAL_GUEST === '1') activeCustomerNativeConversations.set(this.options.sessionId, this);
+      activeNativeConversations.set(this.options.sessionId, this);
       this.pendingMcpGeneration?.bindThread(this.threadId!);
       this.rolloutPath = response.thread.path ?? null;
       this.options.emit({ type: 'thread.started', thread_id: this.threadId });
@@ -240,7 +252,7 @@ export class CodexNativeConversation {
         await this.deliverFollowUps();
         if (this.stopped) return;
         if (!this.turnId) throw new Error('Pending native user input did not start a turn');
-      } else {
+      } else if (this.options.input.prompt || this.options.input.imagePath) {
         // Initial requests and explicit image input still need their own prompt.
         const input: any[] = [codexTextInput(this.options.input.prompt)];
         if (this.options.input.imagePath) {
@@ -840,6 +852,10 @@ export class CodexNativeConversation {
     if (originalChildIsLive()) { this.nativeChild = binding; this.nativeChildIsLive = originalChildIsLive; }
   }
 
+  atToolBoundary(): boolean {
+    return !this.stopped && this.threadId !== null && this.pendingMcpCalls.size === 0;
+  }
+
   async inspectNativeCatalog(): Promise<ActiveCustomerNativeCatalog> {
     if (this.stopped || !this.nativeChildIsLive?.() || !this.threadId || !this.nativeChild || !this.options.codexHome || !path.isAbsolute(this.options.codexHome))
       throw new Error('Original live native Codex process is unavailable');
@@ -862,8 +878,8 @@ export class CodexNativeConversation {
       this.options.emit({ type: 'native.hook_evidence_failed' });
     }
     this.stopped = true;
-    if (activeCustomerNativeConversations.get(this.options.sessionId) === this)
-      activeCustomerNativeConversations.delete(this.options.sessionId);
+    if (activeNativeConversations.get(this.options.sessionId) === this)
+      activeNativeConversations.delete(this.options.sessionId);
     this.historyAbort.abort();
     if (this.poll) clearInterval(this.poll);
     this.rpc.reset(new Error('Native conversation closed before acknowledgement'));

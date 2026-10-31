@@ -2,7 +2,6 @@
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.CodexInvocationRuntime = void 0;
 const policy_rejection_cjs_1 = require("./policy-rejection.cjs");
-const codex_diagnostics_cjs_1 = require("./codex-diagnostics.cjs");
 const codex_reply_cjs_1 = require("./codex-reply.cjs");
 const ANSI_REGEX = /[\u001B\u009B][[\]()#;?]*(?:[0-9]{1,4}(?:;[0-9]{0,4})*)?[0-9A-ORZcf-nqry=><]/g;
 const stripAnsi = (value) => value.replace(ANSI_REGEX, '');
@@ -10,9 +9,6 @@ class CodexInvocationRuntime {
     constructor(context, ports) {
         this.context = context;
         this.ports = ports;
-        this.codexLineBuffer = '';
-        this.codexStderrLineBuffer = '';
-        this.codexStderrLineOmitted = false;
         this.hasEmittedAssistantMessage = false;
         this.terminalTurnFailure = null;
         this.terminalResponseDelivered = false;
@@ -24,7 +20,6 @@ class CodexInvocationRuntime {
         this.reasoningSegments = [];
         this.invocationStartedAtMs = Date.now();
         this.messageIdentityScope = ports.randomUUID();
-        this.diagnosticFilter = (0, codex_diagnostics_cjs_1.createCodexDiagnosticFilter)(ports.diagnosticLevel);
     }
     hasDeliveredTerminalResponse() {
         return this.terminalResponseDelivered ||
@@ -45,96 +40,7 @@ class CodexInvocationRuntime {
         this.appendedOutputLength = 0;
         this.reasoningSegments = [];
         verboseLog(`📝 [CodexAdapter] Final prompt (${combinedPrompt.length} chars) prepared for Codex`);
-        this.closeProviderLogStream();
-        try {
-            runtimeState.providerLogStream = this.ports.openProviderLog(combinedPrompt);
-        }
-        catch (error) {
-            console.warn('⚠️ [CodexAdapter] Failed to open Codex log file:', error);
-            runtimeState.providerLogStream = null;
-        }
-    }
-    shouldFilterPlainTextLine(line) {
-        return this.diagnosticFilter.shouldSkip(line);
-    }
-    handleStdoutChunk(payload) {
-        const chunk = payload.stripped;
-        if (!chunk) {
-            return;
-        }
-        this.codexLineBuffer += chunk;
-        let newlineIndex = this.codexLineBuffer.indexOf('\n');
-        while (newlineIndex !== -1) {
-            const line = this.codexLineBuffer.slice(0, newlineIndex);
-            this.codexLineBuffer = this.codexLineBuffer.slice(newlineIndex + 1);
-            // Log complete provider events rather than arbitrary stdout chunks. Tool results can contain
-            // data-URL images that span many process chunks; redacting each chunk independently leaks the
-            // middle of the payload and turns resumable session logs into multi-megabyte image stores.
-            // Parsing still receives the original line, while the diagnostic log keeps only metadata and
-            // the session-scoped proof paths returned alongside the image.
-            this.writeProviderLog('[STDOUT]', line);
-            newlineIndex = this.codexLineBuffer.indexOf('\n');
-        }
-    }
-    handleStderrChunk(payload) {
-        const chunk = payload.stripped || payload.raw;
-        if (!chunk)
-            return;
-        const parts = chunk.split('\n');
-        for (let index = 0; index < parts.length; index += 1) {
-            const part = parts[index];
-            if (!this.codexStderrLineOmitted) {
-                if (this.codexStderrLineBuffer.length + part.length > 64 * 1024) {
-                    // Never persist prefixes/tails of an oversized error: they can contain
-                    // prompt text before the policy marker or tokens after it.
-                    this.codexStderrLineBuffer = '';
-                    this.codexStderrLineOmitted = true;
-                }
-                else {
-                    this.codexStderrLineBuffer += part;
-                }
-            }
-            if (index < parts.length - 1) {
-                this.writeProviderLog('[STDERR]', this.codexStderrLineOmitted
-                    ? '[omitted oversized Codex stderr line]'
-                    : this.codexStderrLineBuffer);
-                this.codexStderrLineBuffer = '';
-                this.codexStderrLineOmitted = false;
-            }
-        }
-    }
-    writeProviderLog(prefix, value) {
-        const stream = this.context.runtimeState.providerLogStream;
-        if (!stream || typeof stream.write !== 'function') {
-            return;
-        }
-        try {
-            const redacted = (0, policy_rejection_cjs_1.classifyProviderPolicyRejection)(this.terminalTurnFailure)
-                ? JSON.stringify(this.terminalTurnFailure)
-                : (0, codex_diagnostics_cjs_1.redactCodexDiagnostic)(value);
-            stream.write(`${prefix} ${redacted.endsWith('\n') ? redacted : `${redacted}\n`}`);
-        }
-        catch (error) {
-            console.warn('⚠️ [CodexAdapter] Failed to write provider diagnostic log:', error);
-        }
-    }
-    closeProviderLogStream() {
-        const stream = this.context.runtimeState.providerLogStream;
-        this.context.runtimeState.providerLogStream = null;
-        if (!stream) {
-            return;
-        }
-        try {
-            if (typeof stream.end === 'function') {
-                stream.end();
-            }
-            else if (typeof stream.destroy === 'function') {
-                stream.destroy();
-            }
-        }
-        catch (error) {
-            console.warn('⚠️ [CodexAdapter] Failed to close provider diagnostic log:', error);
-        }
+
     }
     handleInvocationEvent(event) {
         if ((0, policy_rejection_cjs_1.classifyProviderPolicyRejection)(this.terminalTurnFailure))
@@ -457,19 +363,6 @@ class CodexInvocationRuntime {
         return null;
     }
     handleProcessExit() {
-        if (this.codexLineBuffer.trim()) {
-            this.writeProviderLog('[STDOUT]', this.codexLineBuffer);
-            this.codexLineBuffer = '';
-        }
-        if (this.codexStderrLineBuffer || this.codexStderrLineOmitted) {
-            this.writeProviderLog('[STDERR]', this.codexStderrLineOmitted
-                ? '[omitted oversized Codex stderr line]'
-                : this.codexStderrLineBuffer);
-            this.codexStderrLineBuffer = '';
-            this.codexStderrLineOmitted = false;
-        }
-        this.writeProviderLog('[EXIT]', `Codex process exited ${new Date().toISOString()}`);
-        this.closeProviderLogStream();
         if (this.terminalTurnFailure) {
             return { providerEvent: this.terminalTurnFailure };
         }

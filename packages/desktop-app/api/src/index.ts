@@ -32,7 +32,7 @@ export { createBugReportRouter } from './routers/bug-report-router';
 export { createDesktopSessionRouter } from './routers/desktop-session-router';
 export { createChatsRouter } from './routers/chats-router';
 export { createRemoteAccessMCPHttpRouter as createMCPHttpRouter } from './routers/remote-access-mcp-http-router';
-export { killProviderInvocation } from './services/provider/provider-process-manager-service';
+export { killProviderInvocation } from './services/chat/chat-orchestrator-service';
 // MCP SDK OAuth integration completed - files removed
 export { createRemoteAccessServer, startRemoteAccessServer } from './remote-access-server';
 export { createRemoteChatServer, startRemoteChatServer } from './remote-chat-server';

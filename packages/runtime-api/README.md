@@ -39,13 +39,12 @@ standalone Desktop API owns one compiler watcher and reloads emitted changes.
   incremental text publication, server-request handoff, cancellation and ordered
   publication drain. Tool validation/execution and native approval remain supplied
   by mobile. An unhandled server request is denied.
-- `provider/contracts`, `provider/policy-rejection`, `provider/codex-reply` and
-  `provider/codex-diagnostics`: shared adapter contracts and provider output policy.
+- `provider/contracts`, `provider/policy-rejection`, `provider/codex-reply`: shared adapter contracts and provider output policy.
   Their original desktop implementations have been removed.
 - `provider/account-model`: selects an exact model from an already admitted
   account catalog and returns the Codex harness independently of its account
   provider. No model prefix is treated as entitlement. Desktop uses fresh
-  owner-verified catalog reads; legacy non-Codex conversation locks remain intact.
+  owner-verified catalog reads. No non-Codex execution/resume adapter remains.
 - `provider/approval-policy`: existing desktop consumer and runtime approval
   decisions, unchanged. Native mobile browser approvals have not migrated yet.
 - `provider/prompt`: existing provider input composition, moved unchanged from
@@ -212,25 +211,48 @@ The mobile-pinned server's storage and portable streaming path also passed;
 these checks do not establish native mobile UI acceptance. A bounded diagnostic
 measured 100 warm timeline reads at approximately 12–14 ms total on Agle.
 
-## Provider account versus harness routing
+## Codex-only execution and context
 
-New catalog-backed account selections resolve to the Codex harness while keeping
-the exact entitled model. Automatic routing with a bound customer catalog also
-uses only Codex; it cannot drop a Grok model to a default GPT model or escape the
-catalog through a legacy CLI/GLM fallback. Explicit mismatched, unavailable or
-revoked models fail before provider dispatch. Owner revocation remains denied by
-the catalog's native admission boundary.
+The desktop runtime now launches only Codex app-server sessions. Six non-Codex
+adapters (`claude`, `grok`, `qwen`, `copilot`, `ollama`, `mock`), their read-tool
+mirror, the mock CLI responder and Grok orphan-process recovery were deleted.
+The generic CLI spawning/buffering/cursor-response path is gone. Stream reconnect
+consumers import their canonical registry directly instead of process-manager
+compatibility re-exports; process custody stays in a small desktop bridge.
 
-OAuth/signup connectors, model catalogs and plan metadata are separate services.
-Plan lookup now calls provider-plan-status directly rather than reaching through
-an execution adapter. Existing non-Codex conversation locks and installations
-without a customer catalog keep their current execution routes. The unused
-`glm-codex-policy.ts` and `provider-native-search-mirror.ts` helpers were deleted;
-the remaining legacy harness adapters are not removed by this routing change.
+Codex owns prior provider context. Transcript-prefill construction, continuity
+recaps, conversation-derived provider locks and Grok resume state were removed.
+New turn input contains the user's message and attachments; configured agent
+instructions use the native developer-instruction channel. An empty native
+session waits for input rather than launching an interactive legacy CLI.
 
-Focused local checks exercised fresh model-catalog HTTP reads, all four non-Codex
-account labels, denied/cross-provider/revoked models, owner revocation, locked
-legacy conversations and no-catalog behavior. Real pinned Codex app-server checks
-used controlled Responses fixtures with exact Grok/Claude model IDs and verified
-streaming, tools, native history, resume and cancellation. These checks do not
-establish a live provider OAuth signup journey.
+Native thread discovery reads Codex's session-owned `state_5.sqlite` directly.
+There is no `codex-cli.log` parsing fallback, and session preparation preserves
+Codex's database instead of deleting it on each launch. The duplicate CLI transcript writer, chunk-log hooks and diagnostic-filter
+module were deleted. Structured native events are the only provider event path.
+Stop waits on the live native MCP item lifecycle; task activity reads native state
+metadata instead of a second CLI log. A small structured auth/quota failure marker preserves automatic-recovery
+cooldowns without storing provider text, and successful native turns clear it.
+
+Provider accounts, OAuth, entitled models and plan listing remain separate from
+the harness. Catalog-backed Grok, Claude, Muse and Antigravity choices resolve to
+Codex with the exact entitled model. Automatic routing selects only Codex and
+has no legacy CLI/GLM fallback. Revoked ownership and unavailable/cross-provider
+models remain denied. Non-Codex accounts without an admitted model catalog must
+connect through that catalog; their old CLIs are no longer execution fallbacks.
+Old non-Codex native sessions do not retain their former resume protocol.
+
+Application timeline receipts, authenticated input/outbox records, tool/approval
+audits, proof and task ownership remain for the existing UI and authorization.
+They are not reconstructed into provider prompts. Plain application-generated
+text and transformed output remain application records; eligible provider bodies
+use the native references described above. Existing files are not bulk-deleted.
+
+Local validation exercised real adapter-to-process-manager guarded start and
+same-thread resume against pinned Codex, retained native SQLite identity through
+session setup, native thread lookup and rejection of legacy execution. Catalog
+checks passed exact model selection and revocation denial. Actual chat API history
+and tool records matched the inline baseline; the UI grouping model passed.
+Portable desktop/mobile checks retained deltas, tool records, pagination, resume
+and cancellation. Source API/Node compilation has no new diagnostics. Real OAuth
+signup and rendered native mobile/packaged Windows acceptance remain unverified.

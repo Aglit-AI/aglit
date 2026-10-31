@@ -95,14 +95,15 @@ export async function assertCustomerModelSelection(provider: unknown, model: unk
     throw new Error('Selected model is unavailable for the connected account');
 }
 
-/** Preserve old conversation protocols; new proxy-backed account selections use Codex. */
+/** Account labels select models; every execution uses the Codex harness. */
 export async function resolveCustomerHarnessSelection(options: {
   provider: string;
   model?: string | null;
-  retainLegacyHarness: boolean;
 }): Promise<{ provider: 'codex'; model: string } | null> {
-  if (options.provider !== 'codex' && options.retainLegacyHarness) return null;
-  if (!hasCustomerModelCatalog()) return null;
+  if (!hasCustomerModelCatalog()) {
+    if (options.provider === 'codex' || options.provider === 'aglit') return null;
+    throw new Error('Connect an account with a verified model catalog to use this provider through Codex');
+  }
   const catalog = await readCustomerModelCatalog();
   // Automatic routing reads the same fresh catalog before building Codex candidates.
   if (options.provider === 'aglit') return null;

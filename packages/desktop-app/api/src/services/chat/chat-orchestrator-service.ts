@@ -1,10 +1,8 @@
+import { resolveSessionPath } from './session-path-resolver';
+import { hasRecentCodexFailure } from '@aglit-ai/runtime-api/node/conversations/codex-failure-state';
 import { usesCustomerDevelopmentCodexAccount, removeDevelopmentCodexProxyEnvironment } from '../provider/customer-development-codex-account';
 import type { EventEmitter } from 'events';
 import { NATIVE_MAILBOX_RECOVERY_PROMPT } from './native-mailbox-continuation';
-import {
-  findOrphanedProviderReplacements,
-  isBoundOrphanGrokProcess,
-} from './orphan-provider-replacement';
 import { randomUUID } from 'crypto';
 import {
   INTERNAL_PROVIDER_DISPATCH_HEADER,
@@ -175,12 +173,10 @@ import { readTaskProviderLimitCooldown } from '../task/task-provider-limit-coold
 import { DurableTaskRuntimeStore } from '../../runtime/desktop-task-runtime';
 import { EvaluationStorageService } from '../agent/evaluation-storage-service';
 import type {
-  ProviderAdapter,
+  HarnessAdapter,
   StreamEventContext,
   StreamEventResult,
 } from '@aglit-ai/runtime-api/provider/contracts';
-import { ClaudeAdapter } from '../provider/adapters/claude-adapter';
-import { CopilotAdapter } from '../provider/adapters/copilot-adapter';
 import { DesktopCodexAdapter as CodexAdapter } from '../../runtime/desktop-codex-platform';
 import { resolveCodexNativeSearchBinary } from '../provider/adapters/codex-native-search';
 import {
@@ -188,15 +184,6 @@ import {
   isSuccessfulTerminalSystemToolResult,
   resolveProviderFinalizationRecoveryStrategy,
 } from './provider-finalization-policy';
-import {
-  applyGrokAglitProxyProcessEnv,
-  extractLatestGrokSessionId,
-  GrokAdapter,
-  resolveGrokAglitProxyConfig,
-} from '../provider/adapters/grok-adapter';
-import { MockAdapter } from '../provider/adapters/mock-adapter';
-import { OllamaAdapter } from '../provider/adapters/ollama-adapter';
-import { QwenAdapter } from '../provider/adapters/qwen-adapter';
 import { ProviderProcessManagerService } from '../provider/provider-process-manager-service';
 import { ToolExecutionStreamingInterceptor } from '../tool/tool-execution-streaming-interceptor';
 import {
@@ -246,7 +233,6 @@ export interface ProviderInvocationRequest {
    */
   isSubInvocation?: boolean;
   codexResumeSessionId?: string | null;
-  grokResumeSessionId?: string | null;
 }
 
 export interface ProviderInvocationHandle {
@@ -284,7 +270,6 @@ interface ProviderInvocationRegistryEntry {
   provider?: string;
   model?: string;
   codexSessionId?: string;
-  grokSessionId?: string;
   /** True if p1_system respond_to_user was called during this session */
   finalized?: boolean;
   /** True when session is waiting for user approval (tool or permission) */
@@ -1195,7 +1180,6 @@ interface PersistedInvocationEntry {
   provider?: string;
   model?: string;
   codexSessionId?: string;
-  grokSessionId?: string;
   lastActivity?: number;
   prewarm?: boolean;
   hiddenUntilUserMessage?: boolean;
@@ -1306,7 +1290,6 @@ const persistActiveInvocationRecord = (
       provider: entry.provider,
       model: entry.model,
       codexSessionId: entry.codexSessionId,
-      grokSessionId: entry.grokSessionId,
       lastActivity: entry.lastActivity,
       prewarm: entry.prewarm,
       hiddenUntilUserMessage: entry.hiddenUntilUserMessage,
@@ -1849,7 +1832,6 @@ export const releaseProviderInvocationsForSession = async (
       provider: entry.provider,
       model: entry.model,
       codexSessionId: entry.codexSessionId,
-      grokSessionId: entry.grokSessionId,
     });
   }
 
@@ -2058,7 +2040,6 @@ export const coldStopPersistedProviderInvocation = (
           provider: current.provider,
           model: current.model,
           codexSessionId: current.codexSessionId,
-          grokSessionId: current.grokSessionId,
         } satisfies PersistedInvocationEntry)
       : null);
   if (!record) return false;
@@ -2254,119 +2235,16 @@ const readJsonObjectFile = (filePath: string): Record<string, unknown> | null =>
   }
 };
 
-const CODEX_RECOVERY_ONLY_PROMPT = /^(?:continue|resume|keep going|proceed)[.!\s]*$/i;
-
-export const selectLatestSubstantiveCodexThread = (
-  candidates: Array<{ id?: unknown; first_user_message?: unknown; created_at?: unknown }>
-): string | null => {
-  const ordered = [...candidates].sort((left, right) => {
-    const leftCreatedAt = Number(left.created_at);
-    const rightCreatedAt = Number(right.created_at);
-    return (
-      (Number.isFinite(rightCreatedAt) ? rightCreatedAt : 0) -
-        (Number.isFinite(leftCreatedAt) ? leftCreatedAt : 0) ||
-      String(right.id ?? '').localeCompare(String(left.id ?? ''))
-    );
-  });
-  for (const candidate of ordered) {
-    const { id, first_user_message: prompt } = candidate;
-    if (
-      typeof id === 'string' &&
-      id.trim() &&
-      typeof prompt === 'string' &&
-      !CODEX_RECOVERY_ONLY_PROMPT.test(prompt.trim())
-    ) {
-      return id.trim();
-    }
-  }
-  return null;
-};
-
-const extractOriginalSubstantiveCodexSessionId = (logPath: string): string | null => {
-  const sessionPath = path.dirname(logPath);
+/** Native Codex owns its session index; no transcript or CLI-log reconstruction. */
+export const readCodexNativeSessionId = (sessionPath: string): string | null => {
   const statePath = path.join(sessionPath, '.codex-home', '.codex', 'state_5.sqlite');
-  if (!fs.existsSync(statePath)) {
-    return null;
-  }
-
+  if (!fs.existsSync(statePath)) return null;
   let database: Database.Database | null = null;
   try {
     database = new Database(statePath, { readonly: true, fileMustExist: true, timeout: 100 });
-    const candidates = database
-      .prepare(
-        `SELECT id, first_user_message, created_at
-           FROM threads
-          WHERE archived = 0
-            AND length(trim(first_user_message)) > 0
-          ORDER BY created_at DESC, id DESC
-          LIMIT 256`
-      )
-      .all() as Array<{ id?: unknown; first_user_message?: unknown; created_at?: unknown }>;
-    // A durable Aglit session can contain several native Codex threads after earlier recovery
-    // attempts. Resuming the oldest thread replays stale task state and can fail before
-    // registration even though a newer, fully persisted thread is available.
-    return selectLatestSubstantiveCodexThread(candidates);
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'SQLITE_BUSY') {
-      console.warn(
-        `⚠️ [ChatOrchestratorService] Failed to inspect native Codex thread state ${statePath}:`,
-        error
-      );
-    }
-    return null;
-  } finally {
-    database?.close();
-  }
-};
-
-export const extractLatestCodexSessionIdFromLog = (logPath: string): string | null => {
-  const originalSubstantiveThreadId = extractOriginalSubstantiveCodexSessionId(logPath);
-  if (originalSubstantiveThreadId) {
-    return originalSubstantiveThreadId;
-  }
-  try {
-    const stats = fs.statSync(logPath);
-    if (!stats.isFile() || stats.size <= 0) {
-      return null;
-    }
-    const maxBytes = CODEX_RECOVERY_LOG_TAIL_MAX_BYTES;
-    const fd = fs.openSync(logPath, 'r');
-    try {
-      const bytesToRead = Math.min(stats.size, maxBytes);
-      const buffer = Buffer.alloc(bytesToRead);
-      fs.readSync(fd, buffer, 0, bytesToRead, stats.size - bytesToRead);
-      const text = buffer.toString('utf8');
-      const threadMatches = Array.from(
-        text.matchAll(/\{"type":"thread\.started","thread_id":"([^"]+)"\}/g)
-      );
-      for (let index = threadMatches.length - 1; index >= 0; index -= 1) {
-        const match = threadMatches[index];
-        const threadId = match?.[1]?.trim();
-        if (!threadId || match?.index == null) {
-          continue;
-        }
-        const nextMatch = threadMatches[index + 1];
-        const segment = text.slice(match.index, nextMatch?.index ?? text.length);
-        if (/"type":"item\.(?:started|completed)"/.test(segment)) {
-          return threadId;
-        }
-      }
-
-      const matches = Array.from(text.matchAll(/"thread_id"\s*:\s*"([^"]+)"/g));
-      const latest = matches.at(-1)?.[1]?.trim();
-      return latest && latest.length > 0 ? latest : null;
-    } finally {
-      fs.closeSync(fd);
-    }
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
-      console.warn(
-        `⚠️ [ChatOrchestratorService] Failed to read Codex recovery log ${logPath}:`,
-        error
-      );
-    }
-    return null;
-  }
+    const row = database.prepare('SELECT id FROM threads WHERE archived = 0 ORDER BY created_at DESC, id DESC LIMIT 1').get() as { id?: unknown } | undefined;
+    return typeof row?.id === 'string' && row.id.trim() ? row.id : null;
+  } finally { database?.close(); }
 };
 
 export const resolveCodexNativeSessionIdAtExit = (input: {
@@ -2383,7 +2261,7 @@ export const resolveCodexNativeSessionIdAtExit = (input: {
   return (
     requestedSessionId ??
     registeredSessionId ??
-    extractLatestCodexSessionIdFromLog(path.join(input.sessionPath, 'codex-cli.log'))
+    readCodexNativeSessionId(input.sessionPath)
   );
 };
 
@@ -2416,7 +2294,6 @@ const getSessionRecoveryActivityMs = (
   const candidates = [
     getConfigTimestampMs(config),
     getFileMtimeMs(path.join(sessionPath, 'todo-list.json')),
-    getFileMtimeMs(path.join(sessionPath, 'codex-cli.log')),
     getFileMtimeMs(path.join(sessionPath, 'session-config.json')),
   ].filter((value): value is number => typeof value === 'number' && Number.isFinite(value));
   return candidates.length > 0 ? Math.max(...candidates) : 0;
@@ -2802,9 +2679,7 @@ const discoverRecoverableInactiveCodexSessions = (
       if (!hasUnfinishedUserRequest && !todoSummary.hasUnresolvedTodos) {
         continue;
       }
-      const codexSessionId = extractLatestCodexSessionIdFromLog(
-        path.join(sessionPath, 'codex-cli.log')
-      );
+      const codexSessionId = readCodexNativeSessionId(sessionPath);
       const taskIds = readAutomaticProviderTaskIds([sessionId], sessionPath);
       const taskRunId = typeof config?.taskRunId === 'string' ? config.taskRunId.trim() : '';
       // Durable task scheduling owns recovery only when this session belongs to an actual durable
@@ -2897,6 +2772,7 @@ export async function recoverStaleCodexProviderInvocations(): Promise<{
     }
     const provider =
       typeof record.provider === 'string' ? record.provider.trim().toLowerCase() : '';
+    if (provider !== 'codex') continue;
     let codexSessionId =
       typeof record.codexSessionId === 'string' && record.codexSessionId.trim().length > 0
         ? record.codexSessionId.trim()
@@ -2984,7 +2860,7 @@ export async function recoverStaleCodexProviderInvocations(): Promise<{
       }
     }
 
-    if ((provider !== 'codex' && provider !== 'grok') || !recordSessionId || !record.agentId) {
+    if (!recordSessionId || !record.agentId) {
       continue;
     }
 
@@ -3018,17 +2894,10 @@ export async function recoverStaleCodexProviderInvocations(): Promise<{
       inactiveRecoverySkippedSessionIds.add(recordSessionId);
       continue;
     }
-
-    const grokSessionId =
-      provider === 'grok'
-        ? typeof record.grokSessionId === 'string' && record.grokSessionId.trim().length > 0
-          ? record.grokSessionId.trim()
-          : extractLatestGrokSessionId(sessionPath)
-        : null;
-    if (provider === 'codex') {
+    {
       codexSessionId =
         codexSessionId ??
-        extractLatestCodexSessionIdFromLog(path.join(sessionPath, 'codex-cli.log'));
+        readCodexNativeSessionId(sessionPath);
       if (!codexSessionId) {
         removePersistedInvocationRecord(record.streamId);
         console.warn(
@@ -3036,12 +2905,6 @@ export async function recoverStaleCodexProviderInvocations(): Promise<{
         );
         continue;
       }
-    } else if (!grokSessionId) {
-      removePersistedInvocationRecord(record.streamId);
-      console.warn(
-        `⚠️ [ProviderInvocationRegistry] Removed stale Grok invocation without native session id; follow-up resume may restart it if it has no explicit user handoff session=${recordSessionId}`
-      );
-      continue;
     }
 
     if (isPersistedInvocationOwnerStale(record)) {
@@ -3067,14 +2930,14 @@ export async function recoverStaleCodexProviderInvocations(): Promise<{
       continue;
     }
 
-    if (provider === 'codex' && hasRecentCodexQuotaFailure(recordSessionId, sessionPath)) {
+    if (hasRecentCodexQuotaFailure(recordSessionId, sessionPath)) {
       inactiveRecoverySkippedSessionIds.add(recordSessionId);
       console.log(
         `[ProviderInvocationRegistry] Skipping stale Codex recovery for ${recordSessionId}; provider quota/rate-limit cooldown is active`
       );
       continue;
     }
-    if (provider === 'codex' && hasRecentCodexAuthFailure(recordSessionId, sessionPath)) {
+    if (hasRecentCodexAuthFailure(recordSessionId, sessionPath)) {
       inactiveRecoverySkippedSessionIds.add(recordSessionId);
       console.warn(
         `[ProviderInvocationRegistry] Skipping stale Codex recovery for ${recordSessionId}; Codex authentication is expired`
@@ -3112,17 +2975,13 @@ export async function recoverStaleCodexProviderInvocations(): Promise<{
     attempted += 1;
     inactiveRecoverySkippedSessionIds.add(recordSessionId);
 
-    const nativeSessionId = provider === 'grok' ? grokSessionId : codexSessionId;
+    const nativeSessionId = codexSessionId;
     console.log(
       `🔄 [ProviderInvocationRegistry] Recovering stale ${provider} invocation session=${recordSessionId} nativeSession=${nativeSessionId}`
     );
     const recoveryModel =
-      provider === 'codex'
-        ? normalizeCodexRecoveryModel(typeof record.model === 'string' ? record.model : null)
-        : typeof record.model === 'string'
-          ? record.model
-          : null;
-    if (provider === 'codex') {
+      normalizeCodexRecoveryModel(typeof record.model === 'string' ? record.model : null);
+    {
       persistCodexRecoveryProviderSettings(sessionPath, recoveryModel);
     }
 
@@ -3133,14 +2992,14 @@ export async function recoverStaleCodexProviderInvocations(): Promise<{
     const nativeStartedOk = await invokeSession({
       agentId: record.agentId,
       sessionId: recordSessionId,
-      query: `Resume this same native ${provider === 'grok' ? 'Grok' : 'Codex'} thread from its persisted state. Continue only unfinished work and preserve the existing session identity.`,
+      query: `Resume this same native ${'Codex'} thread from its persisted state. Continue only unfinished work and preserve the existing session identity.`,
       model: recoveryModel,
       provider,
       suppressUserMessageLog: true,
       recordUserMessage: false,
       isRecoverySession: true,
-      ...(provider === 'codex' ? { codexResumeSessionId: nativeSessionId } : {}),
-      ...(provider === 'grok' ? { grokResumeSessionId: nativeSessionId } : {}),
+      ...({ codexResumeSessionId: nativeSessionId }),
+      ...({}),
     }).finally(() => {
       endRecoveryDispatch(recordSessionId);
       admission.reservation.release();
@@ -3329,7 +3188,6 @@ export function registerProviderInvocation(
   const existing = activeProviderInvocations.get(streamId);
   const targetSessionId = entry.sessionId ?? existing?.sessionId;
   let inheritedCodexSessionId = existing?.codexSessionId;
-  let inheritedGrokSessionId = existing?.grokSessionId;
   // A genuinely new admitted stream starts with explicit lifecycle state. Refreshes
   // retain unknown legacy fields; positive holds always survive replacement/deduplication.
   let inheritedPausedByUser = existing?.pausedByUser === true ||
@@ -3350,49 +3208,6 @@ export function registerProviderInvocation(
       ? sessionAutoApproveOverrides.get(targetSessionId)
       : undefined;
 
-  if (options.persist !== false && targetSessionId && entry.agentId) {
-    // A dead app can leave its detached CLI alive across restart. The directory
-    // cache can lag the exact record, and a startup placeholder must not erase
-    // that PID before the replacement has a chance to release it.
-    const exact = readJsonObjectFile(
-      getInvocationPath(streamId)
-    ) as PersistedInvocationEntry | null;
-    const records = readPersistedInvocationRecords();
-    if (exact) records.push(exact);
-    const releasedPids = new Set<number>();
-    for (const orphan of findOrphanedProviderReplacements({
-      records,
-      agentId: entry.agentId,
-      sessionId: targetSessionId,
-      provider: entry.provider ?? existing?.provider,
-      replacementPid: entry.pid ?? existing?.pid,
-      ownerPid: process.pid,
-      isAlive: pid => isProcessAlive(pid),
-    })) {
-      if (!releasedPids.has(orphan.pid!)) {
-        if (!isBoundOrphanGrokProcess(orphan)) {
-          throw new Error(
-            'The prior Grok process identity could not be verified; replacement was not admitted.'
-          );
-        }
-        if (!terminatePersistedInvocationPid(orphan.pid, 'SIGTERM', true)) {
-          throw new Error(
-            'The prior provider owner could not be released; replacement was not admitted.'
-          );
-        }
-        if (isProcessAlive(orphan.pid!)) {
-          throw new Error('The prior Grok process is still exiting; replacement was not admitted.');
-        }
-        releasedPids.add(orphan.pid!);
-      }
-      inheritedCodexSessionId ??= orphan.codexSessionId;
-      inheritedGrokSessionId ??= orphan.grokSessionId;
-      inheritedPendingApproval ||= orphan.hasPendingApproval === true;
-      inheritedPausedByUser ||= orphan.pausedByUser === true;
-      inheritedFinalized ||= orphan.finalized === true;
-      removePersistedInvocationRecord(orphan.streamId);
-    }
-  }
 
   // Deduplicate: ensure only one resident process tree per sessionId. Unregistering alone
   // orphaned the old tree, so cold-reap it while carrying native Codex resume ownership forward.
@@ -3403,7 +3218,6 @@ export function registerProviderInvocation(
       }
       if (existingEntry.sessionId === targetSessionId) {
         inheritedCodexSessionId ??= existingEntry.codexSessionId;
-        inheritedGrokSessionId ??= existingEntry.grokSessionId;
         if (existingEntry.hasPendingApproval === true) {
           inheritedPendingApproval = true;
           inheritedPausedAction ??= existingEntry.pausedAction ?? null;
@@ -3436,7 +3250,6 @@ export function registerProviderInvocation(
     ...(existing ?? {}),
     ...entry,
     codexSessionId: entry.codexSessionId ?? inheritedCodexSessionId,
-    grokSessionId: entry.grokSessionId ?? inheritedGrokSessionId,
     status: entry.status ?? existing?.status ?? 'active',
   };
   if (inheritedPausedByUser) entryWithStatus.pausedByUser = true;
@@ -3494,25 +3307,9 @@ export function unregisterProviderInvocation(
   }
 }
 
-export function getGrokSessionIdForChatSession(sessionId: string): string | null {
-  const normalizedSessionId = sessionId.trim();
-  if (!normalizedSessionId) {
-    return null;
-  }
-  for (const entry of activeProviderInvocations.values()) {
-    if (entry.sessionId !== normalizedSessionId) {
-      continue;
-    }
-    if (typeof entry.grokSessionId === 'string' && entry.grokSessionId.trim()) {
-      return entry.grokSessionId.trim();
-    }
-  }
-  return null;
-}
-
 export function setProviderNativeSessionId(params: {
   sessionId: string;
-  provider: 'codex' | 'grok';
+  provider: 'codex';
   nativeSessionId: string;
 }): boolean {
   const sessionId = params.sessionId.trim();
@@ -3525,7 +3322,7 @@ export function setProviderNativeSessionId(params: {
     if (entry.sessionId !== sessionId) {
       continue;
     }
-    if (params.provider === 'codex') {
+    {
       // A single Aglit session owns one native Codex thread. Recovery processes may emit a
       // different thread.started id if native resume fails and Codex creates a shell thread.
       // Never let that recovery artifact replace the durable original thread identity.
@@ -3537,15 +3334,6 @@ export function setProviderNativeSessionId(params: {
       } else {
         entry.codexSessionId = nativeSessionId;
       }
-    } else if (params.provider === 'grok') {
-      if (entry.grokSessionId && entry.grokSessionId !== nativeSessionId) {
-        console.warn(
-          `[ProviderInvocationRegistry] Ignoring replacement Grok session id for ${sessionId}; ` +
-            `preserving ${entry.grokSessionId} instead of ${nativeSessionId}`
-        );
-      } else {
-        entry.grokSessionId = nativeSessionId;
-      }
     }
     entry.provider = params.provider;
     entry.lastActivity = Date.now();
@@ -3554,22 +3342,17 @@ export function setProviderNativeSessionId(params: {
   }
 
   // turn_started can arrive before the in-memory registry entry exists. Persist onto the
-  // durable session records so later Grok follow-ups can native-resume after process exit.
+  // durable session records so later Codex follow-ups can native-resume after process exit.
   let persisted = false;
   for (const record of readPersistedInvocationRecords()) {
     if (record.sessionId !== sessionId) {
       continue;
     }
-    if (params.provider === 'codex') {
+    {
       if (record.codexSessionId && record.codexSessionId !== nativeSessionId) {
         continue;
       }
       record.codexSessionId = nativeSessionId;
-    } else if (params.provider === 'grok') {
-      if (record.grokSessionId && record.grokSessionId !== nativeSessionId) {
-        continue;
-      }
-      record.grokSessionId = nativeSessionId;
     }
     record.provider = params.provider;
     record.lastActivity = Date.now();
@@ -5314,7 +5097,6 @@ export interface InvokeSessionOptions {
   requestScopedModelProxyToken?: string | null;
   requestScopedUserToken?: string | null;
   codexResumeSessionId?: string | null;
-  grokResumeSessionId?: string | null;
   /** Durable task ownership supplied by the scheduler for an exact recovery launch. */
   taskRunIdentity?: {
     taskId: string;
@@ -5585,7 +5367,7 @@ export async function invokeSession(options: InvokeSessionOptions): Promise<bool
     requestScopedModelProxyToken = null,
     requestScopedUserToken = null,
     codexResumeSessionId = null,
-    grokResumeSessionId = null,
+
     taskRunIdentity,
     signal,
     returnAfterStart = false,
@@ -5624,7 +5406,6 @@ export async function invokeSession(options: InvokeSessionOptions): Promise<bool
       isSubInvocation,
       isRecoverySession,
       hasCodexResumeSessionId: Boolean(codexResumeSessionId),
-      hasGrokResumeSessionId: Boolean(grokResumeSessionId),
       hasTaskRunIdentity: Boolean(taskRunIdentity),
     });
     const requestBody = {
@@ -5642,7 +5423,7 @@ export async function invokeSession(options: InvokeSessionOptions): Promise<bool
       voiceMode,
       prewarm,
       codexResumeSessionId,
-      grokResumeSessionId,
+
       taskRunIdentity,
       imageAttachment: imageAttachment
         ? {
@@ -5906,20 +5687,14 @@ export function shouldRetryOnError(sessionId: string): boolean {
   return attempts < MAX_ERROR_RETRY_ATTEMPTS;
 }
 
-const PROVIDER_QUOTA_FAILURE_PATTERN =
-  /(?:\b429\b|too many requests|rate limit|quota|usage limit|purchase more credits|try again at|exceeded retry limit)/i;
-const CODEX_AUTH_FAILURE_PATTERN =
-  /(?:provided authentication token is expired|token_expired|access token could not be refreshed|please try signing in again|device is not enabled for aglit model proxy|device_not_allowed)/i;
 const CODEX_QUOTA_RECOVERY_COOLDOWN_MS = parsePositiveIntOrFallback(
-  process.env.AGLIT_CODEX_QUOTA_RECOVERY_COOLDOWN_MS,
-  30 * 60 * 1000
+  process.env.AGLIT_CODEX_QUOTA_RECOVERY_COOLDOWN_MS, 30 * 60 * 1000
 );
 function hasRecentCodexQuotaFailure(sessionId: string, sessionPath?: string | null): boolean {
-  return hasRecentCodexLogMatch(sessionId, PROVIDER_QUOTA_FAILURE_PATTERN, sessionPath);
+  return hasRecentCodexFailure(sessionPath ?? resolveSessionPath(container.resolve<FileStorageManager>('StorageManager'), { sessionId }), 'quota', CODEX_QUOTA_RECOVERY_COOLDOWN_MS);
 }
-
 export function hasRecentCodexAuthFailure(sessionId: string, sessionPath?: string | null): boolean {
-  return hasRecentCodexLogMatch(sessionId, CODEX_AUTH_FAILURE_PATTERN, sessionPath);
+  return hasRecentCodexFailure(sessionPath ?? resolveSessionPath(container.resolve<FileStorageManager>('StorageManager'), { sessionId }), 'auth', CODEX_QUOTA_RECOVERY_COOLDOWN_MS);
 }
 
 export function hasExplicitSessionFinishToolCall(sessionPath: string): boolean {
@@ -5947,82 +5722,6 @@ function hasStructuredCodexTerminalCompletion(sessionId: string, sessionPath: st
     degradedFinalizationSessions.has(sessionId) ||
     hasExplicitSessionFinishToolCall(sessionPath)
   );
-}
-
-function readRecentCodexLogTexts(
-  sessionId: string,
-  sessionPath?: string | null,
-  options?: { ignoreCooldown?: boolean }
-): string[] {
-  if (!sessionId) {
-    return [];
-  }
-  const logPaths = Array.from(
-    new Set(
-      [
-        sessionPath ? path.join(sessionPath, 'codex-cli.log') : null,
-        path.join(PathManager.getUserDataPath(), 'sessions', sessionId, 'codex-cli.log'),
-      ].filter((value): value is string => typeof value === 'string' && value.length > 0)
-    )
-  );
-  const texts: string[] = [];
-  for (const logPath of logPaths) {
-    try {
-      const stat = fs.statSync(logPath);
-      if (
-        options?.ignoreCooldown !== true &&
-        Date.now() - stat.mtimeMs > CODEX_QUOTA_RECOVERY_COOLDOWN_MS
-      ) {
-        continue;
-      }
-      const readLength = Math.min(stat.size, 128 * 1024);
-      const fd = fs.openSync(logPath, 'r');
-      try {
-        const buffer = Buffer.alloc(readLength);
-        fs.readSync(fd, buffer, 0, readLength, stat.size - readLength);
-        texts.push(buffer.toString('utf8'));
-      } finally {
-        fs.closeSync(fd);
-      }
-    } catch {
-      // Optional session artifacts may not exist in both root and agent-scoped layouts.
-    }
-  }
-  return texts;
-}
-
-function hasRecentCodexLogMatch(
-  sessionId: string,
-  pattern: RegExp,
-  sessionPath?: string | null
-): boolean {
-  return readRecentCodexLogTexts(sessionId, sessionPath).some(text => {
-    const invocationStart = text.lastIndexOf('=== Codex invocation started ');
-    const currentInvocation = invocationStart >= 0 ? text.slice(invocationStart) : text;
-    let failed = false;
-    for (const line of currentInvocation.split('\n')) {
-      if (line.startsWith('[STDERR] ')) {
-        failed ||= pattern.test(line.slice('[STDERR] '.length));
-        continue;
-      }
-      if (!line.startsWith('[STDOUT] ')) continue;
-      try {
-        const event = JSON.parse(line.slice('[STDOUT] '.length));
-        if (event.type === 'turn.completed') {
-          // A successful turn supersedes transient failures that it recovered from.
-          failed = false;
-        } else if (event.type === 'turn.failed' || event.type === 'error') {
-          failed ||= pattern.test(JSON.stringify(event.error ?? event.message ?? ''));
-        } else if (event.type === 'item.completed' && event.item?.type === 'error') {
-          failed ||= pattern.test(JSON.stringify(event.item.message ?? ''));
-        }
-      } catch {
-        // The bounded log tail may begin with a partial event. Tool results and prose
-        // are never provider failures, even when they discuss quota or authentication.
-      }
-    }
-    return failed;
-  });
 }
 
 async function resolvePendingTodoSummary(
@@ -6265,12 +5964,6 @@ export async function waitForSessionCompletion(
 @singleton()
 export class ChatOrchestratorService {
   private readonly codexAdapter: CodexAdapter;
-  private readonly claudeAdapter: ClaudeAdapter;
-  private readonly grokAdapter: GrokAdapter;
-  private readonly qwenAdapter: QwenAdapter;
-  private readonly copilotAdapter: CopilotAdapter;
-  private readonly mockAdapter: MockAdapter;
-  private readonly ollamaAdapter: OllamaAdapter;
 
   constructor(
     @inject('AgentManagementService')
@@ -6279,40 +5972,14 @@ export class ChatOrchestratorService {
     private readonly providerProcessManager: ProviderProcessManagerService
   ) {
     this.codexAdapter = new CodexAdapter();
-    this.claudeAdapter = new ClaudeAdapter();
-    this.grokAdapter = new GrokAdapter();
-    this.qwenAdapter = new QwenAdapter();
-    this.copilotAdapter = new CopilotAdapter();
-    this.mockAdapter = new MockAdapter();
-    this.ollamaAdapter = new OllamaAdapter();
   }
 
-  private getProviderAdapter(provider: ProviderIdentifier): ProviderAdapter {
-    switch (provider) {
-      case 'claude':
-        return this.claudeAdapter;
-      case 'codex':
-        return this.codexAdapter;
-      case 'gemini':
-        throw new Error('Gemini CLI has been retired. Select a supported provider.');
-      case 'grok':
-        return this.grokAdapter;
-      case 'qwen':
-        return this.qwenAdapter;
-      case 'copilot':
-        return this.copilotAdapter;
-      case 'ollama':
-        return this.ollamaAdapter;
-      case 'mock':
-        return this.mockAdapter;
-      case 'custom':
-        return this.ollamaAdapter;
-      default:
-        throw new Error(`Unsupported provider: ${provider}`);
-    }
+  private getProviderAdapter(provider: ProviderIdentifier): HarnessAdapter {
+    if (provider !== 'codex') throw new Error('Only the Codex execution harness is supported');
+    return this.codexAdapter;
   }
 
-  getAdapter(provider: ProviderIdentifier): ProviderAdapter {
+  getAdapter(provider: ProviderIdentifier): HarnessAdapter {
     return this.getProviderAdapter(provider);
   }
 
@@ -6355,6 +6022,7 @@ export class ChatOrchestratorService {
    * If you must use this directly, call registerProviderInvocation() afterward!
    */
   async startInvocation(request: ProviderInvocationRequest): Promise<ProviderInvocationHandle> {
+    this.getProviderAdapter(request.provider);
     const endTotalTiming = timeStart(`startInvocation (${request.provider})`);
     const { agentId, sessionId, sessionPath, workingDirectory, additionalEnv } = request;
     PathManager.assertRuntimeOwnedSessionPath(sessionPath);
@@ -6521,8 +6189,7 @@ export class ChatOrchestratorService {
 
       const containsSelfAutomation =
         rawSystemPrompt?.includes('aglit-self') ||
-        rawSystemPrompt?.includes('electron-automation') ||
-        false;
+        rawSystemPrompt?.includes('electron-automation');
       const versionLabel = effectiveAgentConfig.version ? `v${effectiveAgentConfig.version}` : 'v?';
       console.log(
         `📋 [ChatOrchestratorService] Built system prompt for agent ${effectiveAgentConfig.id} (${versionLabel}) — self-automation hint: ${containsSelfAutomation ? 'present' : 'absent'}`
@@ -6572,13 +6239,6 @@ export class ChatOrchestratorService {
       }
     }
 
-    let interactiveSystemPrefill: string | null = null;
-    if (!prompt && rawSystemPrompt && rawSystemPrompt.trim().length > 0) {
-      const systemMessage = `System: ${rawSystemPrompt.trim()}`;
-      interactiveSystemPrefill =
-        systemMessage;
-    }
-
     const baseProviderArgs = request.providerArgs ?? [];
     const normalizedProviderArgs =
       requestedModel && !this.argsContainModel(baseProviderArgs)
@@ -6589,7 +6249,6 @@ export class ChatOrchestratorService {
     // Direct native tools stay disabled until their approval integration is qualified.
     const codexRegistryControlEnabled = true;
     const codexFileWriteEnabled =
-      provider === 'codex' &&
       this.hasWritableP1FileAccess(effectiveAgentConfig, request.disableTools === true);
     const requestedCodexNativeSearchWorkspacePath = request.nativeSearchWorkspacePath?.trim();
     let codexNativeSearchWorkspacePath: string | undefined;
@@ -6629,7 +6288,6 @@ export class ChatOrchestratorService {
     }
     const codexComputerUseEnabled =
       !codexRegistryControlEnabled &&
-      provider === 'codex' &&
       process.env.AGLIT_ENABLE_CODEX_CUA !== '0' &&
       autoApproveToolsEnabled &&
       this.hasUnrestrictedNativeControlAccess(effectiveAgentConfig, request.disableTools === true) &&
@@ -6637,7 +6295,7 @@ export class ChatOrchestratorService {
       await this.hasNativeControlProfiles(effectiveAgentConfig);
     // Registry wrappers retain the existing approval and original-result stream path.
     baseEnv.AGLIT_CODEX_COMPUTER_USE_ENABLED = codexComputerUseEnabled ? '1' : '0';
-    const codexNativeIoEnabled = !codexRegistryControlEnabled && provider === 'codex' && autoApproveToolsEnabled &&
+    const codexNativeIoEnabled = !codexRegistryControlEnabled && autoApproveToolsEnabled &&
       request.disableTools !== true && ['p1_terminal', 'p1_file'].every(
       id => this.hasToolAccess(effectiveAgentConfig, id, request.disableTools === true) &&
         this.hasUnrestrictedNativeToolContext(effectiveAgentConfig, id));
@@ -6651,7 +6309,7 @@ export class ChatOrchestratorService {
       codexComputerUseEnabled,
       codexNativeSearchEnabled,
     });
-    if (provider === 'codex') {
+    {
       providerArgs = providerArgs.filter(arg => arg !== '--aglit-enable-native-edit-tools');
       providerArgs = providerArgs.filter(arg => arg !== '--aglit-enable-native-search-tools');
       if (!codexRegistryControlEnabled && codexFileWriteEnabled && process.env.AGLIT_ENABLE_CODEX_NATIVE_EDIT_TOOLS !== '0') {
@@ -6675,7 +6333,7 @@ export class ChatOrchestratorService {
       sessionId,
       mode: prompt ? 'one-shot' : 'interactive',
       prompt: effectivePrompt,
-      systemPrefill: interactiveSystemPrefill,
+      systemPrefill: null,
     });
     endWritePromptDebug();
 
@@ -6684,56 +6342,22 @@ export class ChatOrchestratorService {
     let finalProviderArgs = providerArgs;
     if (request.disableTools) {
       finalProviderArgs = [...providerArgs];
-      switch (provider) {
-        case 'claude':
-          // Disable all tools except none for Claude
-          // Remove any existing allowed-tools and add empty one
-          finalProviderArgs = finalProviderArgs.filter(
-            arg => !arg.startsWith('--allowed-tools') && !arg.startsWith('--allowedTools')
-          );
-          finalProviderArgs.push('--allowed-tools=');
-          break;
-        case 'codex':
-          // Internal marker consumed by CodexAdapter.sanitizeArgs to force
-          // unified_exec/view_image off for strict no-tool hidden invocations.
-          finalProviderArgs = finalProviderArgs.filter(arg => arg !== '--aglit-disable-tools');
-          finalProviderArgs.push('--aglit-disable-tools');
-          break;
-        case 'copilot':
-          finalProviderArgs = finalProviderArgs.filter(arg => arg !== '--aglit-disable-tools');
-          finalProviderArgs.push('--aglit-disable-tools');
-          break;
-        case 'grok':
-          finalProviderArgs = finalProviderArgs.filter(arg => arg !== '--aglit-disable-tools');
-          finalProviderArgs.push('--aglit-disable-tools');
-          break;
-        // Gemini is handled separately below with --allowed-mcp-server-names
-        default:
-          break;
-      }
+      finalProviderArgs = finalProviderArgs.filter(arg => arg !== '--aglit-disable-tools');
+      finalProviderArgs.push('--aglit-disable-tools');
     }
 
     const endSanitizeArgs = timeStart(`adapter.sanitizeArgs (${provider})`);
-    // Prefer stdin for Codex prompts so `codex exec -` receives the prompt body and
-    // large task continuations do not travel through argv.
+    // Keep user text out of command arguments; app-server receives native turn input.
     const useStdinForPrompt =
       typeof prompt === 'string' &&
-      prompt.length > 0 &&
-      (provider === 'codex' || process.platform === 'win32');
+      prompt.length > 0;
     let sanitized = adapter.sanitizeArgs(finalProviderArgs, prompt, {
       codexNativeIoEnabled,
       codexComputerUseEnabled,
       reasoningEffort: request.additionalEnv?.AGLIT_REASONING_EFFORT,
       useStdinForPrompt,
-      codexResumeSessionId: provider === 'codex' ? request.codexResumeSessionId : null,
-      grokResumeSessionId: provider === 'grok' ? request.grokResumeSessionId : null,
-      grokSessionPath: provider === 'grok' ? sessionPath : null,
-      developerInstructions: provider === 'grok' ? request.developerInstructions : null,
+      codexResumeSessionId: request.codexResumeSessionId,
     });
-    let promptStdinContent: string | null = null;
-    if (useStdinForPrompt) {
-      promptStdinContent = sanitized.promptText ?? prompt ?? null;
-    }
     endSanitizeArgs();
 
     // Handle image attachment if provided
@@ -6751,10 +6375,8 @@ export class ChatOrchestratorService {
     const commandSpec = await adapter.getCommandSpec(nodeExecutable, sanitized);
     endGetCommandSpec();
     const { commandExecutable, commandArgs } = commandSpec;
-
-    if (!sanitized.isInteractive) {
-      interactiveSystemPrefill = null;
-    }
+    const nativeInput = commandSpec.codexNativeInput;
+    if (!nativeInput) throw new Error('Codex app-server input is required');
 
     const invocationEnv: NodeJS.ProcessEnv = {
       ...baseEnv,
@@ -6769,26 +6391,9 @@ export class ChatOrchestratorService {
 
     if (requestedModel) {
       invocationEnv.AGLIT_MODEL = requestedModel;
-      switch (provider) {
-        case 'claude':
-          invocationEnv.ANTHROPIC_MODEL = requestedModel;
-          break;
-        case 'codex':
-          invocationEnv.OPENAI_MODEL = requestedModel;
-          break;
-        case 'qwen':
-          invocationEnv.QWEN_MODEL = requestedModel;
-          break;
-        case 'copilot':
-          invocationEnv.COPILOT_MODEL = requestedModel;
-          break;
-        case 'grok':
-          invocationEnv.XAI_MODEL = requestedModel;
-          invocationEnv.GROK_MODEL = requestedModel;
-          break;
-        default:
-          break;
-      }
+      {
+invocationEnv.OPENAI_MODEL = requestedModel;
+}
     }
 
     const displayCommand = `${commandExecutable} ${this.stringifyArgs(commandArgs)}`;
@@ -6840,21 +6445,12 @@ export class ChatOrchestratorService {
     providerEnv.AGLIT_SDK_ALLOW_SOCKET_FALLBACK = '0';
     providerEnv.AGLIT_SDK_HTTP_BASE_URL = `http://${getInternalServerHost()}:${stableSupervisorPort}`;
     Object.assign(hostEnv, providerEnv);
-    if (provider === 'grok') {
-      delete hostEnv.AGLIT_PROXY_DUMMY_TOKEN;
-      delete hostEnv.AGLIT_LOCAL_MODEL_PROXY_BASE_URL;
-      if (resolveGrokAglitProxyConfig(hostEnv)) {
-        applyGrokAglitProxyProcessEnv(hostEnv as Record<string, string>);
-      } else {
-        delete hostEnv.GROK_MODELS_BASE_URL;
-        delete hostEnv.GROK_CODE_XAI_API_KEY;
-      }
-    }
+
     endBuildEnv();
 
     let codexHomeOverride: { homeDir: string; codexDir: string; codexConfigDir: string } | null =
       null;
-    if (provider === 'codex') {
+    {
       codexHomeOverride = this.prepareCodexSessionHome(sessionPath, hostHomeDir);
       hostEnv.ORIG_HOME = hostHomeDir;
       hostEnv.HOME = hostHomeDir;
@@ -6865,30 +6461,7 @@ export class ChatOrchestratorService {
       hostEnv.XDG_CONFIG_HOME = path.dirname(codexHomeOverride.codexConfigDir);
     }
 
-    if (provider === 'claude') {
-      let claudeConfigDir = hostEnv.CLAUDE_CONFIG_DIR;
-      if (!claudeConfigDir || claudeConfigDir.trim().length === 0) {
-        claudeConfigDir = path.join(hostHomeDir, '.claude');
-        hostEnv.CLAUDE_CONFIG_DIR = claudeConfigDir;
-      }
-      console.log(`[ChatOrchestratorService] Claude will use config directory: ${claudeConfigDir}`);
 
-      try {
-        fs.mkdirSync(claudeConfigDir, { recursive: true, mode: 0o700 });
-      } catch (error) {
-        console.warn('⚠️ [ChatOrchestratorService] Failed to ensure Claude config dir:', error);
-      }
-
-      const projectConfigPath = path.join(
-        claudeConfigDir,
-        'projects',
-        agentId,
-        `${sessionId}.jsonl`
-      );
-      hostEnv.CLAUDE_PROJECT_LOG_PATH = projectConfigPath;
-
-      hostEnv.HOME = hostEnv.HOME || hostHomeDir;
-    }
 
     hostEnv.CI = hostEnv.CI || '1';
     hostEnv.CLAUDE_DISABLE_TUI = '1';
@@ -6925,18 +6498,8 @@ export class ChatOrchestratorService {
       delete configEnv.AGLIT_PUBLIC_API_ACCESS_TOKEN;
       delete configEnv.AGLIT_PUBLIC_MODEL_PROXY_BASE_URL;
     }
-    if (request.disableTools && provider === 'grok') {
-      configEnv.AGLIT_GROK_DISABLE_TOOLS = '1';
-    }
-    if (provider === 'grok') {
-      if (resolveGrokAglitProxyConfig(configEnv)) {
-        applyGrokAglitProxyProcessEnv(configEnv);
-      } else {
-        delete configEnv.GROK_MODELS_BASE_URL;
-        delete configEnv.GROK_CODE_XAI_API_KEY;
-      }
-    }
-    if (provider === 'codex') {
+
+    {
       configEnv.AGLIT_CODEX_NATIVE_IO_ENABLED = baseEnv.AGLIT_CODEX_NATIVE_IO_ENABLED!;
       configEnv.AGLIT_CODEX_NATIVE_LIFECYCLE = baseEnv.AGLIT_CODEX_NATIVE_LIFECYCLE!;
       configEnv.AGLIT_CODEX_HOOK_GENERATION = baseEnv.AGLIT_CODEX_HOOK_GENERATION!;
@@ -6972,46 +6535,22 @@ export class ChatOrchestratorService {
     }
     if (requestedModel) {
       configEnv.AGLIT_MODEL = requestedModel;
-      switch (provider) {
-        case 'claude':
-          configEnv.ANTHROPIC_MODEL = requestedModel;
-          break;
-        case 'codex':
-          configEnv.OPENAI_MODEL = requestedModel;
-          break;
-        case 'qwen':
-          configEnv.QWEN_MODEL = requestedModel;
-          break;
-        case 'copilot':
-          configEnv.COPILOT_MODEL = requestedModel;
-          break;
-        case 'grok':
-          configEnv.XAI_MODEL = requestedModel;
-          configEnv.GROK_MODEL = requestedModel;
-          break;
-        default:
-          break;
-      }
+      {
+configEnv.OPENAI_MODEL = requestedModel;
+}
     }
     if (autoApproveToolsEnabled) {
       configEnv.AGLIT_AUTO_APPROVE_TOOLS = '1';
     }
 
     const configHomeDirs =
-      provider === 'codex'
-        ? new Set<string>([
+      new Set<string>([
             codexHomeOverride?.homeDir ||
               (typeof hostEnv.HOME === 'string' && hostEnv.HOME.trim().length > 0
                 ? hostEnv.HOME.trim()
                 : hostHomeDir),
-          ])
-        : new Set<string>([hostHomeDir]);
-    if (provider !== 'codex' && hostEnv.HOME && typeof hostEnv.HOME === 'string') {
-      const trimmed = hostEnv.HOME.trim();
-      if (trimmed.length > 0) {
-        configHomeDirs.add(trimmed);
-      }
-    }
+          ]);
+
 
     const endWriteConfigLoop = timeStart(
       `adapter.writeConfigToHost loop (${provider}, ${configHomeDirs.size} dirs)`
@@ -7025,7 +6564,7 @@ export class ChatOrchestratorService {
         continue;
       }
       adapter.writeConfigToHost({
-        developerInstructions: request.developerInstructions,
+        developerInstructions: request.developerInstructions ?? rawSystemPrompt,
         agentId,
         sessionId,
         sessionPath,
@@ -7062,23 +6601,6 @@ export class ChatOrchestratorService {
       }
     }
 
-    // Build stdin content if image attachment is present
-    const stdinContent = sanitized.imageAttachment
-      ? adapter.buildStdinContent({
-          ...sanitized.imageAttachment,
-          prompt: sanitized.imageAttachment.prompt || effectivePrompt || undefined,
-        })
-      : promptStdinContent;
-
-    const normalizedProvider = provider.toLowerCase();
-    const keepStdinOpenForProvider =
-      normalizedProvider.includes('gemini') ||
-      normalizedProvider.includes('google') ||
-      normalizedProvider.includes('copilot') ||
-      normalizedProvider.includes('ollama') ||
-      normalizedProvider.includes('custom');
-    const closeStdinImmediately = keepStdinOpenForProvider ? false : !sanitized.isInteractive;
-
     const endSpawnInvocation = timeStart(`providerProcessManager.spawnInvocation (${provider})`);
     appendProviderStartupStage(sessionPath, 'spawn_invocation_started', { provider });
     if (commandSpec.codexNativeInput) {
@@ -7092,14 +6614,10 @@ export class ChatOrchestratorService {
       env: hostEnv,
       cwd,
       displayCommand,
-      stdinContent,
-      closeStdinImmediately,
-      ...(commandSpec.codexNativeInput
-        ? {
-            codexNative: {
+      codexNative: {
               sessionId,
               agentId,
-              input: commandSpec.codexNativeInput,
+              input: nativeInput,
               mailbox: container.resolve(PendingUserMessageService),
               onTurnCompleted: async () => {
                 const initialConfig = readSessionConfig(sessionPath);
@@ -7134,9 +6652,7 @@ export class ChatOrchestratorService {
                   emit: event => emitEventToSession(sessionId, event),
                 });
               },
-            },
-          }
-        : {}),
+      },
       cleanupFn: async () => {},
       terminateFn: async (signal?: NodeJS.Signals) => {
         for (const terminateCallback of terminateCallbacks) {
@@ -7271,45 +6787,26 @@ export class ChatOrchestratorService {
         !isUnexpectedSigtermTermination &&
         signal == null;
       const originalCodexResumeSessionId =
-        request.provider === 'codex' &&
         typeof request.codexResumeSessionId === 'string' &&
         request.codexResumeSessionId.trim().length > 0
           ? request.codexResumeSessionId.trim()
           : null;
       const activeCodexSessionId =
-        request.provider === 'codex' &&
         typeof exitEntry?.[1]?.codexSessionId === 'string' &&
         exitEntry[1].codexSessionId.trim().length > 0
           ? exitEntry[1].codexSessionId.trim()
           : null;
-      // The native thread event can arrive before the invocation registry entry is installed.
-      // In that race, setProviderNativeSessionId cannot attach the id even though Codex has
-      // already durably written thread.started to codex-cli.log. Use the same bounded log
-      // recovery path as the inactive-provider sweep so a clean one-shot exit cannot strand an
-      // otherwise recoverable chat-backed task.
+      // A native thread can persist before registration; recover its identity from Codex's index.
       const nativeCodexSessionId = resolveCodexNativeSessionIdAtExit({
         provider: request.provider,
         requestedSessionId: originalCodexResumeSessionId,
         registeredSessionId: activeCodexSessionId,
         sessionPath,
       });
-      const originalGrokResumeSessionId =
-        request.provider === 'grok' &&
-        typeof request.grokResumeSessionId === 'string' &&
-        request.grokResumeSessionId.trim().length > 0
-          ? request.grokResumeSessionId.trim()
-          : null;
-      const activeGrokSessionId =
-        request.provider === 'grok' &&
-        typeof exitEntry?.[1]?.grokSessionId === 'string' &&
-        exitEntry[1].grokSessionId.trim().length > 0
-          ? exitEntry[1].grokSessionId.trim()
-          : null;
-      const nativeGrokSessionId = originalGrokResumeSessionId ?? activeGrokSessionId;
       const recoveryStrategy = resolveProviderFinalizationRecoveryStrategy({
         provider: request.provider,
         nativeCodexSessionId,
-        nativeSessionId: nativeCodexSessionId ?? nativeGrokSessionId,
+        nativeSessionId: nativeCodexSessionId ?? null,
       });
       const hasPendingNativeApproval = listPendingNativeApprovalSessionIds().has(sessionId);
       const shouldResumeAfterPendingApproval =
@@ -7331,10 +6828,9 @@ export class ChatOrchestratorService {
         hasUnresolvedTodos,
       });
       const hasProviderQuotaFailure =
-        request.provider === 'codex' &&
         hasRecentCodexQuotaFailure(sessionId, sessionPath || exitEntry?.[1]?.sessionPath);
       const hasProviderAuthFailure =
-        request.provider === 'codex' && hasRecentCodexAuthFailure(sessionId);
+        hasRecentCodexAuthFailure(sessionId);
       const shouldRetryErrorOnce =
         isErrorExitForRetry &&
         !hasProviderQuotaFailure &&
@@ -7592,12 +7088,8 @@ export class ChatOrchestratorService {
                     suppressUserMessageLog: true,
                     recordUserMessage: false,
                     isRecoverySession: true,
-                    ...(request.provider === 'codex'
-                      ? { codexResumeSessionId: recoveryStrategy.nativeSessionId }
-                      : {}),
-                    ...(request.provider === 'grok'
-                      ? { grokResumeSessionId: recoveryStrategy.nativeSessionId }
-                      : {}),
+                    ...({ codexResumeSessionId: recoveryStrategy.nativeSessionId }),
+                    ...({}),
                     requestScopedPublicApiToken,
                   });
                   if (nativeResumeStarted) {
@@ -7735,28 +7227,7 @@ export class ChatOrchestratorService {
       void handleProviderExit(code, signal);
     });
 
-    if (interactiveSystemPrefill && handle.write) {
-      const payload = `${interactiveSystemPrefill.trimEnd()}\n\n`;
-      try {
-        const preview =
-          interactiveSystemPrefill.length > 120
-            ? `${interactiveSystemPrefill.slice(0, 120)}…`
-            : interactiveSystemPrefill;
-        const versionLabel = agentConfig?.version ? `v${agentConfig.version}` : 'v?';
-        console.log(
-          `📝 [ChatOrchestratorService] Prefilling system prompt for session ${sessionId} (agent ${agentId} ${versionLabel}, ${interactiveSystemPrefill.length} chars)`
-        );
-        if (process.env.AGLIT_DEBUG_CLI === '1') {
-          console.log(`[ChatOrchestratorService] System prompt preview: ${preview}`);
-        }
-        handle.write?.(payload);
-      } catch (error) {
-        console.warn(
-          '⚠️ [ChatOrchestratorService] Failed to prefill system prompt for interactive session:',
-          error
-        );
-      }
-    }
+
 
     return handle;
   }
@@ -7797,18 +7268,7 @@ export class ChatOrchestratorService {
     copyIfExists('version.json');
     copyIfExists('installation_id');
     copyIfExists('models_cache.json');
-    // Do not copy Codex state_*.sqlite files: they contain thread-to-rollout
-    // indexes from other sessions and can corrupt native resume in this session.
-    for (const filename of ['state_5.sqlite', 'state_5.sqlite-shm', 'state_5.sqlite-wal']) {
-      try {
-        fs.rmSync(path.join(codexDir, filename), { force: true });
-      } catch (error) {
-        console.warn(
-          `⚠️ [ChatOrchestratorService] Failed to remove session Codex state ${filename}:`,
-          error
-        );
-      }
-    }
+    // Preserve the session-owned Codex index across launches and native resumes.
 
     return {
       homeDir: root,
@@ -7987,7 +7447,7 @@ export class ChatOrchestratorService {
     const args = [...baseArgs];
     const enforceMcpOnly = options?.codexNativeSearchEnabled !== true;
 
-    if (provider === 'codex') {
+    {
       const ensureConfigOverride = (key: string, value: string) => {
         const directMatch = args.some(arg => arg.startsWith('--config=') || arg.startsWith('-c='));
         if (directMatch) {

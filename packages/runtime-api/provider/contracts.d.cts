@@ -128,17 +128,6 @@ export interface AdapterInvocationContext {
 
 export interface InvocationStartPayload {
   prompt?: string;
-  conversationPrefill?: string | null;
-}
-
-export interface StdoutChunkPayload {
-  raw: string;
-  stripped: string;
-}
-
-export interface StderrChunkPayload {
-  raw: string;
-  stripped: string;
 }
 
 export type ProviderEventType = 'provider_error' | 'provider_quota_exceeded';
@@ -174,8 +163,8 @@ export interface ProviderPlanInfo {
 }
 
 /**
- * Agent-loop adapter (Codex CLI, Grok CLI, Claude, Hermes, …).
- * Pick a harness and a model; inference stays on the Aglit signed proxy.
+ * Codex harness boundary. Account/model admission and platform capabilities
+ * are initialized separately from the native conversation protocol.
  */
 export interface HarnessAdapter {
   readonly provider: ProviderIdentifier;
@@ -279,21 +268,6 @@ export interface HarnessAdapter {
   handleInvocationStart?(payload: InvocationStartPayload, context: AdapterInvocationContext): void;
 
   /**
-   * Optional hook to decide whether to drop a plain text line from stdout
-   */
-  shouldFilterPlainTextLine?(line: string, context: AdapterInvocationContext): boolean;
-
-  /**
-   * Optional hook invoked for each stdout chunk
-   */
-  handleStdoutChunk?(payload: StdoutChunkPayload, context: AdapterInvocationContext): void;
-
-  /**
-   * Optional hook invoked for each stderr chunk
-   */
-  handleStderrChunk?(payload: StderrChunkPayload, context: AdapterInvocationContext): void;
-
-  /**
    * Optional hook invoked for provider-emitted JSON events
    */
   handleInvocationEvent?(event: any, context: AdapterInvocationContext): StreamEventResult | null;
@@ -305,6 +279,3 @@ export interface HarnessAdapter {
   /** Drain provider-native evidence before session finalization. Does not rerun native actions. */
   flushPostToolResults?(context: AdapterInvocationContext): Promise<void>;
 }
-
-/** @deprecated Use HarnessAdapter. */
-export type ProviderAdapter = HarnessAdapter;

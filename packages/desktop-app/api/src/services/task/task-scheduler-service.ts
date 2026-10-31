@@ -28,7 +28,7 @@ import {
   clearReleasedProviderInvocationsForSession,
   coldStopPersistedProviderInvocationsForSession,
   broadcastSessionEventGlobally,
-  extractLatestCodexSessionIdFromLog,
+  readCodexNativeSessionId,
   getResidentProviderInvocations,
   invokeSession,
   isSessionProviderExplicitlyReleased,
@@ -2376,9 +2376,7 @@ export class TaskSchedulerService {
           runId: run.id,
           ownerId: this.leaseOwnerId,
         },
-        codexResumeSessionId: extractLatestCodexSessionIdFromLog(
-          path.join(sessionPath, 'codex-cli.log')
-        ),
+        codexResumeSessionId: readCodexNativeSessionId(sessionPath),
       })
         .then(started => {
           if (!started) {
@@ -7880,7 +7878,8 @@ export class TaskSchedulerService {
         // is intended to prevent.
         for (const activityPath of [
           path.join(sessionPath, 'timeline', 'manifest.json'),
-          path.join(sessionPath, 'codex-cli.log'),
+          path.join(sessionPath, '.codex-home', '.codex', 'state_5.sqlite'),
+          path.join(sessionPath, '.codex-home', '.codex', 'state_5.sqlite-wal'),
           path.join(sessionPath, 'provider-routing-debug.jsonl'),
           path.join(sessionPath, 'todo-list.json'),
         ]) {

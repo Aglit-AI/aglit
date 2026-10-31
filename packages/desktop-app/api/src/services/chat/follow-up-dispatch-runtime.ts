@@ -10,11 +10,10 @@ import { clearCompletedSessionTerminalState } from '../../runtime/desktop-conver
 import {
   hasProviderInvocationOwnerForSession,
   wasSessionUserCancelled,
-  extractLatestCodexSessionIdFromLog,
+  readCodexNativeSessionId,
   invokeSession,
   isCurrentManagedGenerationProcess,
 } from './chat-orchestrator-service';
-import { extractLatestGrokSessionId } from '../provider/adapters/grok-adapter';
 
 export function getFollowUpDispatcher(): FollowUpDispatcher {
   const mailbox = container.resolve(PendingUserMessageService);
@@ -67,10 +66,7 @@ export function getFollowUpDispatcher(): FollowUpDispatcher {
         recordUserMessage: false,
         isSubInvocation: false,
         taskRunIdentity: taskRunIdentity ?? undefined,
-        codexResumeSessionId: extractLatestCodexSessionIdFromLog(
-          path.join(intent.sessionPath, 'codex-cli.log')
-        ),
-        grokResumeSessionId: extractLatestGrokSessionId(intent.sessionPath),
+        codexResumeSessionId: readCodexNativeSessionId(intent.sessionPath),
         returnAfterStart: true,
       });
     },

@@ -1354,9 +1354,9 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
         (activeProvider?.provider === 'codex' || activeProvider?.provider === 'aglit')
       ) {
         const { waitForCodexToolBoundary } =
-          await import('../services/provider/codex-tool-boundary');
+          await import('../services/provider/codex-native-invocation');
         await waitForCodexToolBoundary(
-          storageManager.getFullFilePath(['agents', resolvedAgentId, 'sessions', sessionId]),
+          sessionId,
           2000
         );
       }

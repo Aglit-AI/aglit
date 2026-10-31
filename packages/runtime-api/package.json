@@ -35,10 +35,6 @@
       "types": "./provider/codex-reply.d.cts",
       "default": "./provider/codex-reply.cjs"
     },
-    "./provider/codex-diagnostics": {
-      "types": "./provider/codex-diagnostics.d.cts",
-      "default": "./provider/codex-diagnostics.cjs"
-    },
     "./provider/codex-invocation": {
       "types": "./provider/codex-invocation.d.cts",
       "default": "./provider/codex-invocation.cjs"
@@ -85,9 +81,6 @@
       ],
       "provider/codex-reply": [
         "provider/codex-reply.d.cts"
-      ],
-      "provider/codex-diagnostics": [
-        "provider/codex-diagnostics.d.cts"
       ],
       "provider/codex-invocation": [
         "provider/codex-invocation.d.cts"

@@ -50,8 +50,7 @@ export interface CodexSystemBindings<Guard extends { manifestPath: string }> {
 }
 
 export type CodexSystemAdapter = HarnessAdapter & Required<Pick<HarnessAdapter,
-  'handleInvocationStart' | 'shouldFilterPlainTextLine' | 'handleStdoutChunk' |
-  'handleStderrChunk' | 'handleInvocationEvent' | 'handleProcessExit' |
+  'handleInvocationStart' | 'handleInvocationEvent' | 'handleProcessExit' |
   'flushPostToolResults' | 'handleStreamEvent'
 >>;
 export function createCodexSystemAdapter<Guard extends { manifestPath: string }>(bindings: CodexSystemBindings<Guard>): new () => CodexSystemAdapter;

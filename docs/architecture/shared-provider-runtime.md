@@ -87,6 +87,39 @@ metadata and cache reads. The actual UI card-grouping model also passed. Portabl
 desktop/mobile streaming, supplied tools, resume and cancellation still passed;
 rendered native mobile UI and live provider signup remain unverified.
 
+## Legacy execution and transcript replay deleted
+
+The execution runtime is now Codex app-server only. Deleted desktop modules:
+
+- `provider/adapters/{claude,grok,qwen,copilot,ollama,mock}-adapter.ts`
+- `provider/adapters/provider-read-tool-mirror.ts`
+- `chat/orphan-provider-replacement.ts` (Grok-only ownership recovery)
+- `api/src/scripts/mock-llm-responder.ts`
+
+`provider-process-manager-service.ts` now bridges only native Codex process
+custody. Its generic CLI spawning, output buffering and terminal probe handling
+are removed, along with compatibility re-exports. Reconnect uses the canonical
+stream registry directly.
+
+Provider context now comes only from Codex sessions. Removed transcript-prefill
+construction, bounded continuity recaps, history-derived provider locking, Grok
+resume state and CLI-log thread discovery. Native discovery reads the owning
+Codex SQLite index; session setup preserves it across launches. The duplicate CLI transcript writer, stdout/stderr chunk-log hooks, generic
+CLI JSON reconstruction and obsolete diagnostic-filter module were deleted.
+Execution no longer writes `codex-cli.log`. Stop uses the live native MCP item
+lifecycle, and task activity uses the native SQLite index metadata. A bounded structured failure marker replaces
+quota/auth log reconstruction, retaining recovery cooldowns without provider text.
+
+OAuth/signup, account catalogs and model/plan metadata remain separate. Every
+catalog-backed account executes with Codex, preserving its exact entitled model.
+No-catalog non-Codex CLI execution and old non-Codex native resumes are retired;
+a missing admitted catalog fails explicitly. This intentionally drops legacy
+execution compatibility rather than maintaining adapters alongside Codex.
+
+Application messages/outbox entries, presentation and approval receipts, task
+bindings and proof remain because the UI/security contracts need them. They are
+not replayed as provider history. Existing saved files are not bulk-deleted.
+
 ## Further candidates, conditional on migration
 
 | Desktop path under `api/src/services/` | Retirement opportunity | What must survive |
@@ -107,8 +140,8 @@ checkpoint; that indicates where to investigate, not a promised deletion count.
 
 ## Folders that cannot be deleted wholesale
 
-- `services/provider/`: still owns platform adapters, non-Codex providers, native
-  guards, account admission and delivery/recovery integration.
+- `services/provider/`: still owns native guards, account admission, platform
+  process custody and application delivery/recovery integration.
 - `services/chat/`: still owns accepted input, attribution, task bindings and
   application lifecycle that is distinct from a native provider turn.
 - `services/agent/`: still owns tool execution, notifications and approval audit.
@@ -184,24 +217,20 @@ approval/stop recovery before removing the old producers.
 
 ## Provider routing and retired code launcher
 
-A provider account is distinct from its harness. Customer guest setup configures
-Grok, Muse and Antigravity accounts with `chatProvider: codex`; catalog-backed
-Claude accounts also use that path. Claude without the catalog retains its own
-adapter. See `customer-guest-configuration-service.ts` for the setup decision.
-The legacy/explicit `grok` dispatcher still launches the Grok CLI; its presence
-does not mean a customer Grok account uses that CLI.
+Provider accounts are distinct from the single Codex harness. Catalog-backed
+Grok, Muse, Antigravity and Claude accounts use Codex. Their OAuth and entitled
+model listing do not depend on the deleted execution adapters. Accounts without
+an admitted catalog cannot fall back to their legacy CLI.
 
 The `p1_code` launcher has been retired. Its implementation and system-provider
 registration were deleted. The canonical schema remains marked retired so saved
 records retain their identity. Active discovery excludes it, and direct, legacy
 alias and wrapped requests are rejected before session/execution side effects.
 This removes the separate code-tool entry point that constructed Claude/Codex
-CLI adapters; it does not remove either provider's main-chat routing.
+CLI adapters; main chat now uses the single Codex runtime.
 
-New catalog-backed requests now resolve account provider/model choices to Codex
-before static provider-prefix filtering. Automatic catalog-backed routes also
-stay on Codex and preserve the exact model. Entitlement and owner checks remain
-with the fresh native model catalog; no CLI adapter is needed to list those
-models. Existing non-Codex conversations retain their original harness for
-resume, and no-catalog legacy routes remain unchanged. Plan lookup no longer
-constructs/queries adapters: it calls provider-plan-status directly.
+Catalog-backed requests resolve account/model choices to Codex before static
+provider-prefix filtering. Automatic routing also stays on Codex and preserves
+exact models. Fresh native catalog ownership and entitlement checks remain;
+plan lookup calls provider-plan-status directly. Non-Codex native resume and
+no-catalog legacy execution are no longer supported.

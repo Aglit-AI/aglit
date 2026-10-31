@@ -739,18 +739,8 @@ export async function startServer(options: ServerOptions = {}): Promise<ServerIn
 
     // Load warmup modules in parallel, then kick off their async warmup functions.
     Promise.allSettled([
-      import('./services/provider/adapters/claude-adapter'),
       import('./services/core/window/window-management-service'),
-    ]).then(([claudeResult, windowResult]) => {
-      // Claude adapter cache warmup
-      if (claudeResult.status === 'fulfilled') {
-        claudeResult.value.initializeClaudeAdapterCache?.().catch((err: any) => {
-          console.warn('[API Server] Claude adapter cache warmup failed:', err.message);
-        });
-      } else {
-        console.warn('[API Server] Failed to import Claude adapter:', claudeResult.reason);
-      }
-
+    ]).then(([windowResult]) => {
       // Window enumeration warmup
       if (windowResult.status === 'fulfilled') {
         const prewarmWindowEnumerationOnStartup =

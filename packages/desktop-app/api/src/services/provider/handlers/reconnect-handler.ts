@@ -4,7 +4,7 @@ import {
   addSubscriber,
   getActiveProviderInvocations,
   removeSubscriber,
-} from '../provider-process-manager-service';
+} from '../../chat/chat-orchestrator-service';
 import type { ActiveSessionSnapshot } from '../../chat/chat-orchestrator-service';
 
 interface ReconnectHandlerParams {
