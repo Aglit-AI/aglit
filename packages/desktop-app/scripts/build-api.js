@@ -158,7 +158,8 @@ try {
   fs.copyFileSync(path.join(srcDir, refreshResource), refreshOutput);
 } catch (error) {
   console.error('[build-api] ❌ swc transpilation failed');
-  process.exit(1);
+  // Throw through finally so a failed build cannot leave an untracked compiler config.
+  throw error;
 } finally {
   // Clean up temp config
   if (fs.existsSync(swcConfigPath)) {
