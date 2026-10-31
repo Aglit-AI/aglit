@@ -17,6 +17,10 @@ export const isSharedRuntimeApiPath = (filePath: string): boolean =>
   normalizePath(filePath).includes('/packages/runtime-api/provider/') &&
   /\.(?:cjs|js)$/.test(filePath);
 
+/** Desktop runtime composition participates in service reloads. */
+export const isDesktopRuntimePlatformPath = (filePath: string): boolean =>
+  normalizePath(filePath).endsWith('/api/src/runtime/desktop-codex-platform.ts');
+
 const HMR_PERSISTENT_MODULE_MATCHES = [
   '/api/src/services/stt-bridge',
 ];

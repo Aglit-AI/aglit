@@ -52,7 +52,6 @@
   "api/src/services/profile/terminal-profile-service.ts",
   "api/src/services/provider/adapters/claude-adapter.ts",
   "api/src/services/provider/adapters/codex-adapter.prepare-session.test.ts",
-  "api/src/services/provider/adapters/codex-adapter.ts",
   "api/src/services/provider/adapters/gemini-adapter.ts",
   "api/src/services/provider/adapters/grok-adapter.ts",
   "api/src/services/provider/adapters/qwen-adapter.ts",

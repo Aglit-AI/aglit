@@ -6,7 +6,7 @@ and identity-based history reconciliation. Native Codex history can replace
 provider record reconstruction; it does not replace Aglit authorization, task
 ownership, approval audit or proof ownership.
 
-## Removed in the first consolidation
+## Removed from desktop
 
 Paths below are relative to `packages/desktop-app/api/src/services/`.
 
@@ -19,6 +19,7 @@ Paths below are relative to `packages/desktop-app/api/src/services/`.
 | `provider/adapters/base-adapter.ts` | `@aglit-ai/runtime-api/provider/contracts` |
 | `provider/provider-policy-rejection.ts` | `@aglit-ai/runtime-api/provider/policy-rejection` |
 | `provider/codex-native-reply.ts` | `@aglit-ai/runtime-api/provider/codex-reply` |
+| `provider/adapters/codex-adapter.ts` | `@aglit-ai/runtime-api/provider/codex-node-adapter`; desktop retains capability wiring in `api/src/runtime/desktop-codex-platform.ts` |
 
 The direct consumers import the shared implementation. These files no longer
 need desktop compatibility re-exports. RPC request correlation and start/resume,
@@ -29,7 +30,6 @@ remaining platform orchestration stays with its original owner.
 
 | Desktop path under `api/src/services/` | Retirement opportunity | What must survive |
 | --- | --- | --- |
-| `provider/adapters/codex-adapter.ts` | Move portable config, instruction and event handling; retain a small desktop adapter | Native plugin/bootstrap custody, environment policy and audited completion semantics |
 | `provider/codex-native-invocation.ts` | Replace duplicate native protocol/lifecycle translation with the shared harness | Durable input acknowledgement, mailbox recovery, native process ownership and native tool guards |
 | `provider/provider-request-handler.ts` | Remove duplicated provider orchestration as runtime callers converge | Admission, task/run binding, attachments, exactly one recovery owner and delivery guarantees |
 | `provider/provider-process-manager-service.ts` | Shrink to platform process and provider selection adapters | Process custody, cancellation and account isolation |

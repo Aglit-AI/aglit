@@ -17,7 +17,7 @@ import type {
   ProviderAdapter,
 } from '@aglit-ai/runtime-api/provider/contracts';
 import { ClaudeAdapter } from '../../../../provider/adapters/claude-adapter';
-import { CodexAdapter } from '../../../../provider/adapters/codex-adapter';
+import { DesktopCodexAdapter as CodexAdapter } from '../../../../../runtime/desktop-codex-platform';
 import { mirrorCodexNativeSearchJsonl } from '../../../../provider/adapters/provider-native-search-mirror';
 import { resolveAglitPublicModelProxyAccessToken } from '../../../../provider/model-proxy-token';
 import type { ToolExecutionContext } from '../../../tool-provider-types';

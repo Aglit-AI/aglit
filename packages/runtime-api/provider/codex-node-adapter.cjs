@@ -1,0 +1,1315 @@
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.computeArgumentsHash = exports.stableSerialize = exports.resolveCodexOpenAiCompatibleBaseUrl = void 0;
+exports.createCodexSystemAdapter = createCodexSystemAdapter;
+const crypto = require("node:crypto");
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
+const codex_invocation_cjs_1 = require("./codex-invocation.cjs");
+const codex_config_cjs_1 = require("./codex-config.cjs");
+function ensureFileWithContent(target, content) {
+    fs.mkdirSync(path.dirname(target), { recursive: true });
+    fs.writeFileSync(target, content, 'utf8');
+}
+async function seedDirectoryFromSources(name, sources, targetParent) {
+    const target = path.join(targetParent, name);
+    let copied = false;
+    try {
+        await fs.promises.rm(target, { recursive: true, force: true });
+    }
+    catch (error) {
+        console.warn(`⚠️ [CodexAdapter] Failed to clear stale session ${name}/ at ${target}:`, error);
+    }
+    for (const sourceDir of sources) {
+        const source = path.join(sourceDir, name);
+        try {
+            if (fs.existsSync(source) && fs.lstatSync(source).isDirectory()) {
+                await fs.promises.mkdir(target, { recursive: true, mode: 0o700 });
+                await fs.promises.cp(source, target, { recursive: true, force: true });
+                copied = true;
+            }
+        }
+        catch (error) {
+            console.warn(`⚠️ [CodexAdapter] Failed to seed ${name}/ from ${sourceDir} into session HOME:`, error);
+        }
+    }
+    if (!copied) {
+        try {
+            await fs.promises.rm(target, { recursive: true, force: true });
+        }
+        catch (error) {
+            console.warn(`⚠️ [CodexAdapter] Failed to remove stale session ${name}/ at ${target}:`, error);
+        }
+    }
+}
+function linkRelativeDirectoryFromSources(relativePath, sources, targetParent) {
+    const target = path.join(targetParent, relativePath);
+    const source = sources
+        .map(sourceDir => path.join(sourceDir, relativePath))
+        .find(candidate => {
+        try {
+            return fs.lstatSync(candidate).isDirectory();
+        }
+        catch {
+            return false;
+        }
+    });
+    const detachExistingTarget = () => {
+        let targetStats;
+        try {
+            targetStats = fs.lstatSync(target);
+        }
+        catch (error) {
+            if (error?.code === 'ENOENT')
+                return true;
+            console.warn(`⚠️ [CodexAdapter] Failed to inspect stale session ${relativePath}/:`, error);
+            return false;
+        }
+        if (targetStats.isSymbolicLink() || !targetStats.isDirectory()) {
+            try {
+                fs.rmSync(target, { force: true });
+                return true;
+            }
+            catch (error) {
+                console.warn(`⚠️ [CodexAdapter] Failed to unlink stale session ${relativePath}/:`, error);
+                return false;
+            }
+        }
+        // Old releases copied the entire expanded plugin marketplace into every session.
+        // Recursively deleting that tree on Electron's main thread can block health, chat,
+        // and stream requests for seconds. Rename it out of the hot path atomically, then
+        // let libuv remove the detached tree without blocking the event loop.
+        const detachedTarget = `${target}.aglit-stale-${process.pid}-${Date.now()}-${crypto
+            .randomBytes(4)
+            .toString('hex')}`;
+        try {
+            fs.renameSync(target, detachedTarget);
+        }
+        catch (error) {
+            console.warn(`⚠️ [CodexAdapter] Failed to detach stale session ${relativePath}/ at ${target}:`, error);
+            return false;
+        }
+        void fs.promises.rm(detachedTarget, { recursive: true, force: true }).catch(error => {
+            if (error?.code === 'ENOENT')
+                return;
+            console.warn(`⚠️ [CodexAdapter] Failed to asynchronously remove stale session ${relativePath}/ at ${detachedTarget}:`, error);
+        });
+        return true;
+    };
+    if (source) {
+        try {
+            const targetStats = fs.lstatSync(target);
+            if (targetStats.isSymbolicLink()) {
+                const currentSource = path.resolve(path.dirname(target), fs.readlinkSync(target));
+                if (currentSource === path.resolve(source))
+                    return;
+            }
+        }
+        catch {
+            // Missing or unreadable targets are repaired below.
+        }
+    }
+    if (!detachExistingTarget())
+        return;
+    if (!source)
+        return;
+    try {
+        fs.mkdirSync(path.dirname(target), { recursive: true, mode: 0o700 });
+        fs.symlinkSync(source, target, process.platform === 'win32' ? 'junction' : 'dir');
+    }
+    catch (error) {
+        console.warn(`⚠️ [CodexAdapter] Failed to link shared ${relativePath}/ from ${source} into session HOME:`, error);
+    }
+}
+const stripNullBytes = (value) => value.replace(/\u0000/g, '');
+const GENERATED_IMAGE_EXTENSIONS = new Set(['.png', '.jpg', '.jpeg', '.webp']);
+function collectGeneratedImageArtifacts(sessionPath, options) {
+    const generatedImagesDir = path.join(sessionPath, '.codex-home', '.codex', 'generated_images');
+    const sinceMs = options?.sinceMs ?? 0;
+    const artifacts = [];
+    const stack = [generatedImagesDir];
+    while (stack.length > 0) {
+        const current = stack.pop();
+        if (!current) {
+            continue;
+        }
+        let entries;
+        try {
+            entries = fs.readdirSync(current, { withFileTypes: true });
+        }
+        catch {
+            continue;
+        }
+        for (const entry of entries) {
+            const entryPath = path.join(current, entry.name);
+            if (entry.isDirectory()) {
+                stack.push(entryPath);
+                continue;
+            }
+            if (!entry.isFile() ||
+                !GENERATED_IMAGE_EXTENSIONS.has(path.extname(entry.name).toLowerCase())) {
+                continue;
+            }
+            try {
+                const stat = fs.statSync(entryPath);
+                if (stat.mtimeMs + 1000 < sinceMs) {
+                    continue;
+                }
+                artifacts.push({ filePath: entryPath, mtimeMs: stat.mtimeMs });
+            }
+            catch {
+                continue;
+            }
+        }
+    }
+    return artifacts
+        .sort((left, right) => right.mtimeMs - left.mtimeMs || left.filePath.localeCompare(right.filePath))
+        .map(artifact => artifact.filePath);
+}
+function stageGeneratedImageForSessionAssets(params) {
+    const generatedImagesRoot = path.join(params.sessionPath, '.codex-home', '.codex', 'generated_images');
+    const relativeGeneratedPath = path.relative(generatedImagesRoot, params.filePath);
+    const safeRelativePath = !relativeGeneratedPath.startsWith('..') && !path.isAbsolute(relativeGeneratedPath)
+        ? relativeGeneratedPath
+        : path.basename(params.filePath);
+    const publicRelativePath = path.join('generated-images', 'codex', safeRelativePath);
+    const publicPath = path.join(params.sessionPath, publicRelativePath);
+    try {
+        fs.mkdirSync(path.dirname(publicPath), { recursive: true });
+        fs.copyFileSync(params.filePath, publicPath);
+    }
+    catch (error) {
+        console.warn('⚠️ [CodexAdapter] Failed to stage generated image for session assets:', error);
+        return params.filePath.replace(/\s+/g, '%20').replace(/\)/g, '%29');
+    }
+    const encodedRelative = publicRelativePath
+        .split(path.sep)
+        .filter(Boolean)
+        .map(segment => encodeURIComponent(segment))
+        .join('/');
+    return `/session-assets/sessions/${encodeURIComponent(params.sessionId)}/${encodedRelative}`;
+}
+function buildGeneratedImageAssistantResponse(context, sinceMs) {
+    const { agentId, sessionId, sessionPath } = context;
+    const artifacts = collectGeneratedImageArtifacts(sessionPath, { sinceMs });
+    if (artifacts.length === 0) {
+        return null;
+    }
+    const imageLinks = artifacts
+        .slice(0, 4)
+        .map((filePath, index) => {
+        const markdownUrl = stageGeneratedImageForSessionAssets({
+            agentId,
+            sessionId,
+            sessionPath,
+            filePath,
+        });
+        return `![Generated image ${index + 1}](${markdownUrl})`;
+    })
+        .join('\n\n');
+    return `Done. I generated the image${artifacts.length === 1 ? '' : 's'}:\n\n${imageLinks}`;
+}
+function replaceGeneratedImageAttachmentLinks(content, context, sinceMs) {
+    if (!content || !/attachment:\/\//i.test(content)) {
+        return content;
+    }
+    const artifacts = collectGeneratedImageArtifacts(context.sessionPath, { sinceMs });
+    if (artifacts.length === 0) {
+        return content;
+    }
+    let artifactIndex = 0;
+    return content.replace(/(!\[[^\]]*\]\()attachment:\/\/[^)\s]+(\))/gi, (match, prefix, suffix) => {
+        const artifact = artifacts[Math.min(artifactIndex, artifacts.length - 1)];
+        artifactIndex += 1;
+        if (!artifact) {
+            return match;
+        }
+        const markdownUrl = stageGeneratedImageForSessionAssets({
+            agentId: context.agentId,
+            sessionId: context.sessionId,
+            sessionPath: context.sessionPath,
+            filePath: artifact,
+        });
+        return `${prefix}${markdownUrl}${suffix}`;
+    });
+}
+const resolveCodexOpenAiCompatibleBaseUrl = (aglitModelProviderBaseUrl) => {
+    const trimmed = (aglitModelProviderBaseUrl ?? '').trim().replace(/\/+$/, '');
+    if (!trimmed) {
+        return 'http://127.0.0.1:49281/v1';
+    }
+    if (/\/v1$/i.test(trimmed) || /\/api\/models\/v1$/i.test(trimmed)) {
+        return trimmed;
+    }
+    try {
+        return `${new URL(trimmed).origin}/v1`;
+    }
+    catch {
+        return trimmed;
+    }
+};
+exports.resolveCodexOpenAiCompatibleBaseUrl = resolveCodexOpenAiCompatibleBaseUrl;
+/** File-backed Codex adapter. All Aglit platform capabilities are supplied at initialization. */
+function createCodexSystemAdapter(bindings) {
+    const { usesCustomerDevelopmentCodexAccount, removeDevelopmentCodexProxyEnvironment, createCodexNativeGuard, codexNativeGuardManifest, CODEX_MCP_ONLY_GUARD, PathManager, prepareCodexBrowserAuthRelay, prepareCodexBrowserLocalRuntime, resolveCustomerNativeBrowserClient, assertCustomerNativeBrowserSession, resolveCustomerGuestNativePluginAssets, ensureNativeBrowserExtension, materializeCodexValidationSkillsAsync, refreshCodexAgentSkills, resolveProviderPlanInfo, normalizeCodexCompatibleModel, buildCodexNativeSearchGuardSource, CODEX_NATIVE_SEARCH_HOOK_FILENAME, resolveCodexNativeSearchBinary, flushNativeControl, recordDelegatedRepairProviderEvent, recordDelegatedRepairQuotaFailure, observeCodexLifecycleHook, writeCodexLifecycleHook } = bindings;
+    class CodexSystemAdapter {
+        constructor() {
+            this.nativeBrowserConfigs = new Map();
+            this.provider = 'codex';
+            this.displayName = 'Codex';
+            this._cliPath = null;
+        }
+        isPaidPlan() {
+            return this.getPlanInfo().isPaidPlan;
+        }
+        getPlanInfo() {
+            return resolveProviderPlanInfo('codex');
+        }
+        /**
+         * Lazy-load the CLI path to ensure provider modules are installed first
+         */
+        get cliPath() {
+            if (!this._cliPath) {
+                this._cliPath = PathManager.getCodexCliPath();
+            }
+            return this._cliPath;
+        }
+        getRuntime(context) {
+            const key = 'codexRuntime';
+            let runtime = context.runtimeState[key];
+            if (!runtime) {
+                runtime = new codex_invocation_cjs_1.CodexInvocationRuntime(context, {
+                    randomUUID: () => crypto.randomUUID(),
+                    diagnosticLevel: process.env.CODEX_LOG_LEVEL ?? process.env.AGLIT_FORCE_CODEX_DIAGNOSTICS,
+                    openProviderLog: prompt => {
+                        const stream = fs.createWriteStream(path.join(context.sessionPath, 'codex-cli.log'), { flags: 'a' });
+                        stream.write(`\n=== Codex invocation started ${new Date().toISOString()} ===\n`);
+                        if (prompt)
+                            stream.write(`[PROMPT PREVIEW] ${prompt.slice(0, 4000)}\n`);
+                        return stream;
+                    },
+                    observeLifecycleHook: hook => observeCodexLifecycleHook(context, hook),
+                    recordProviderEvent: event => recordDelegatedRepairProviderEvent(context.sessionId, 'codex', event),
+                    recordQuotaFailure: () => { recordDelegatedRepairQuotaFailure(context.sessionId, 'codex'); },
+                    replaceGeneratedImageAttachmentLinks,
+                    buildGeneratedImageAssistantResponse,
+                });
+                context.runtimeState[key] = runtime;
+            }
+            return runtime;
+        }
+        generateServerName(agentId) {
+            return `aglit-${agentId.replace(/[^a-zA-Z0-9_-]/g, '-')}`;
+        }
+        sanitizeArgs(providerArgs, prompt, options) {
+            const sanitizedProviderArgs = [];
+            const normalizedPrompt = prompt;
+            let disableAllTools = false;
+            let enableNativeEditTools = false;
+            let enableNativeSearchTools = false;
+            const allowNativeEditTools = process.env.AGLIT_ENABLE_CODEX_NATIVE_EDIT_TOOLS !== '0';
+            const allowNativeSearchTools = process.env.AGLIT_ENABLE_CODEX_NATIVE_SEARCH_TOOLS !== '0';
+            let bypassApprovals = true;
+            const sessionArgumentPrefixes = ['--session', '--session-id'];
+            const sessionArgMatches = providerArgs.filter(arg => sessionArgumentPrefixes.some(prefix => arg === prefix || arg.startsWith(`${prefix}=`)));
+            if (sessionArgMatches.length > 0) {
+                console.warn('[CodexAdapter] Stripping session arguments from Codex provider args:', sessionArgMatches);
+            }
+            const bypassFlag = '--dangerously-bypass-approvals-and-sandbox';
+            const sandboxShortFlag = '-s';
+            const sandboxLongFlag = '--sandbox';
+            const approvalShortFlag = '-a';
+            const approvalLongFlag = '--ask-for-approval';
+            for (let i = 0; i < providerArgs.length; i++) {
+                const rawCurrent = providerArgs[i];
+                const current = typeof rawCurrent === 'string' && rawCurrent.includes('\u0000')
+                    ? stripNullBytes(rawCurrent)
+                    : rawCurrent;
+                // Provider routing and credentials belong to the generated session config. CLI
+                // config/profile overrides otherwise take precedence over that proxy boundary.
+                if (current === '--oss' ||
+                    current.startsWith('--oss=') ||
+                    current === '--local-provider' ||
+                    current.startsWith('--local-provider=') ||
+                    current === '--profile' ||
+                    current.startsWith('--profile=') ||
+                    current === '-p' ||
+                    (current.startsWith('-p') && !current.startsWith('--'))) {
+                    throw new Error('Codex provider routing and profiles are managed by the Aglit model proxy.');
+                }
+                const separateConfig = current === '-c' || current === '--config';
+                const configOverride = separateConfig
+                    ? providerArgs[i + 1]
+                    : current.startsWith('--config=')
+                        ? current.slice('--config='.length)
+                        : current.startsWith('-c') && !current.startsWith('--')
+                            ? current.slice(2).replace(/^=/, '')
+                            : undefined;
+                if (separateConfig || configOverride !== undefined) {
+                    const override = stripNullBytes(configOverride ?? '');
+                    const equalsIndex = override.indexOf('=');
+                    const rawKey = override.slice(0, equalsIndex).trim();
+                    // Reject escaped keys rather than interpreting a second TOML spelling of a
+                    // protected key. Ordinary dotted/quoted config keys remain supported.
+                    if (equalsIndex < 1 || rawKey.includes('\\')) {
+                        throw new Error('Codex config overrides require an unescaped key=value assignment.');
+                    }
+                    const key = rawKey.replace(/[\s"']/g, '');
+                    const value = override.slice(equalsIndex + 1).trim();
+                    if (key === 'developer_instructions' || key.startsWith('developer_instructions.')) {
+                        throw new Error('Codex developer instructions are managed by the Aglit session config.');
+                    }
+                    if ((key === 'model_provider' && !/^(?:aglit|"aglit"|'aglit')$/.test(value)) ||
+                        key.startsWith('model_provider.') ||
+                        key === 'model_providers' ||
+                        key.startsWith('model_providers.') ||
+                        key === 'profile' ||
+                        key === 'profiles' ||
+                        key.startsWith('profiles.')) {
+                        throw new Error('Codex model provider, endpoint, and authentication routing are managed by Aglit.');
+                    }
+                    sanitizedProviderArgs.push('-c', override);
+                    if (separateConfig)
+                        i += 1;
+                    continue;
+                }
+                if (current === '--aglit-disable-tools') {
+                    disableAllTools = true;
+                    continue;
+                }
+                if (current === '--aglit-enable-native-edit-tools') {
+                    enableNativeEditTools = allowNativeEditTools;
+                    if (!allowNativeEditTools) {
+                        console.warn('[CodexAdapter] Ignoring native edit tools flag because AGLIT_ENABLE_CODEX_NATIVE_EDIT_TOOLS=0.');
+                    }
+                    continue;
+                }
+                if (current === '--aglit-enable-native-search-tools') {
+                    enableNativeSearchTools = allowNativeSearchTools;
+                    bypassApprovals = false;
+                    if (!allowNativeSearchTools) {
+                        console.warn('[CodexAdapter] Ignoring native search tools flag because AGLIT_ENABLE_CODEX_NATIVE_SEARCH_TOOLS=0.');
+                    }
+                    continue;
+                }
+                if (current === bypassFlag) {
+                    bypassApprovals = true;
+                    continue;
+                }
+                if (current === '--model') {
+                    const rawNext = providerArgs[i + 1];
+                    const next = typeof rawNext === 'string' && rawNext.includes('\u0000')
+                        ? stripNullBytes(rawNext)
+                        : rawNext;
+                    const normalizedModel = normalizeCodexCompatibleModel('codex', next);
+                    if (normalizedModel) {
+                        sanitizedProviderArgs.push('--model', normalizedModel);
+                    }
+                    i += 1;
+                    continue;
+                }
+                if (current.startsWith('--model=')) {
+                    const model = current.slice('--model='.length);
+                    const normalizedModel = normalizeCodexCompatibleModel('codex', model);
+                    if (normalizedModel) {
+                        sanitizedProviderArgs.push(`--model=${normalizedModel}`);
+                    }
+                    continue;
+                }
+                // Strip any sandbox flags provided by the caller; we enforce our own policy below.
+                if (current === sandboxShortFlag ||
+                    current === sandboxLongFlag ||
+                    current.startsWith(`${sandboxLongFlag}=`) ||
+                    (current.startsWith(`${sandboxShortFlag}`) && current.length > sandboxShortFlag.length)) {
+                    if ((current === sandboxShortFlag || current === sandboxLongFlag) &&
+                        !current.includes('=')) {
+                        // Skip the value token
+                        i += 1;
+                    }
+                    continue;
+                }
+                if (current === approvalShortFlag ||
+                    current === approvalLongFlag ||
+                    current.startsWith(`${approvalLongFlag}=`) ||
+                    (current.startsWith(approvalShortFlag) && current.length > approvalShortFlag.length)) {
+                    if ((current === approvalShortFlag || current === approvalLongFlag) &&
+                        !current.includes('=')) {
+                        i += 1;
+                    }
+                    continue;
+                }
+                const matchedPrefix = sessionArgumentPrefixes.find(prefix => current === prefix || current.startsWith(`${prefix}=`));
+                if (matchedPrefix) {
+                    if (!current.includes('=')) {
+                        i += 1;
+                    }
+                    continue;
+                }
+                sanitizedProviderArgs.push(current);
+            }
+            // The code-mode host carries Aglit MCP tools, including outstanding approval waits.
+            // Keep it available even when code-mode discovery/batching is disabled. Append after
+            // inherited/profile arguments so existing sessions cannot retain the broken host override.
+            sanitizedProviderArgs.push('-c', 'features.code_mode_host=true');
+            for (const feature of ['code_mode', 'code_mode_only']) {
+                sanitizedProviderArgs.push('-c', `features.${feature}=false`);
+            }
+            const nativeIoEnabled = options?.codexNativeIoEnabled === true && !disableAllTools;
+            if (nativeIoEnabled)
+                bypassApprovals = true; // Already authorized by the orchestrator.
+            const enableProviderNativeSearch = (enableNativeSearchTools || nativeIoEnabled) && !disableAllTools;
+            sanitizedProviderArgs.push('-c', `features.shell_tool=${enableProviderNativeSearch ? 'true' : 'false'}`);
+            // MCP-backed tool calling remains available through unified_exec; turning this off is only
+            // appropriate for strict no-tool invocations.
+            sanitizedProviderArgs.push('-c', disableAllTools ? 'features.unified_exec=false' : 'features.unified_exec=true');
+            // Keep legacy disable flags alongside canonical keys because the bundled Codex runtime still
+            // appears to consult some older built-in tool gates during startup/resource discovery.
+            sanitizedProviderArgs.push('-c', `experimental_use_exec_command_tool=${enableProviderNativeSearch ? 'true' : 'false'}`);
+            sanitizedProviderArgs.push('-c', `tools.command=${enableProviderNativeSearch ? 'true' : 'false'}`);
+            sanitizedProviderArgs.push('-c', `tools.exec=${enableProviderNativeSearch ? 'true' : 'false'}`);
+            sanitizedProviderArgs.push('-c', `tools.bash=${enableProviderNativeSearch ? 'true' : 'false'}`);
+            sanitizedProviderArgs.push('-c', 'web_search="disabled"');
+            // Append the trusted decision after caller/profile overrides.
+            sanitizedProviderArgs.push('-c', `features.computer_use=${options?.codexComputerUseEnabled === true && !disableAllTools ? 'true' : 'false'}`);
+            const hasMemoriesOverride = sanitizedProviderArgs.some(arg => /features\.memories\s*=/i.test(arg));
+            if (!hasMemoriesOverride) {
+                // Aglit persists task/session memory; avoid a second per-session consolidation pipeline.
+                sanitizedProviderArgs.push('-c', 'features.memories=false');
+            }
+            const hasImageGenerationOverride = sanitizedProviderArgs.some(arg => /features\.image_generation\s*=/i.test(arg));
+            if (!hasImageGenerationOverride) {
+                sanitizedProviderArgs.push('-c', 'features.image_generation=true');
+                sanitizedProviderArgs.push('-c', 'features.default_mode_request_user_input=false');
+            }
+            const enableProviderApplyPatch = (enableNativeEditTools || nativeIoEnabled) && !disableAllTools;
+            sanitizedProviderArgs.push('-c', `features.apply_patch_freeform=${enableProviderApplyPatch ? 'true' : 'false'}`);
+            sanitizedProviderArgs.push('-c', `include_apply_patch_tool=${enableProviderApplyPatch ? 'true' : 'false'}`);
+            if (disableAllTools || !nativeIoEnabled) {
+                sanitizedProviderArgs.push('-c', 'features.view_image_tool=false');
+                sanitizedProviderArgs.push('-c', 'tools.view_image=false');
+            }
+            sanitizedProviderArgs.push('-c', `tools_view_image=${nativeIoEnabled ? 'true' : 'false'}`);
+            sanitizedProviderArgs.push('-c', `exec_command.enabled=${enableProviderNativeSearch ? 'true' : 'false'}`);
+            sanitizedProviderArgs.push('-c', `shell.enabled=${enableProviderNativeSearch ? 'true' : 'false'}`);
+            sanitizedProviderArgs.push('-c', 'shell_environment_policy.inherit="none"');
+            sanitizedProviderArgs.push('-c', 'allow_login_shell=false');
+            if (enableProviderNativeSearch) {
+                sanitizedProviderArgs.push('-c', 'approval_policy="never"');
+                sanitizedProviderArgs.push('-c', 'sandbox_workspace_write.network_access=false');
+                sanitizedProviderArgs.push('-c', 'features.hooks=true');
+                sanitizedProviderArgs.push('--dangerously-bypass-hook-trust');
+            }
+            sanitizedProviderArgs.push('-c', 'features.multi_agent=false');
+            const hasReasoningEffortOverride = sanitizedProviderArgs.some(arg => /model_reasoning_effort\s*=/i.test(arg));
+            const defaultSettings = (0, codex_config_cjs_1.resolveCodexDefaultSettings)({
+                AGLIT_CODEX_REASONING_EFFORT: options?.reasoningEffort ?? process.env.AGLIT_CODEX_REASONING_EFFORT,
+            });
+            if (!hasReasoningEffortOverride || options?.reasoningEffort) {
+                sanitizedProviderArgs.push('-c', `model_reasoning_effort="${defaultSettings.reasoningEffort}"`);
+            }
+            // Apply the workspace fast preference after inherited CLI/profile overrides.
+            sanitizedProviderArgs.push('-c', `service_tier="${defaultSettings.serviceTier}"`);
+            sanitizedProviderArgs.push('-c', 'features.fast_mode=true');
+            if (bypassApprovals) {
+                sanitizedProviderArgs.push(bypassFlag);
+            }
+            if (!enableProviderNativeSearch) {
+                const bypassIndex = sanitizedProviderArgs.indexOf(bypassFlag);
+                if (bypassIndex >= 0)
+                    sanitizedProviderArgs.splice(bypassIndex, 1);
+                sanitizedProviderArgs.push('-c', 'features.hooks=true', '--dangerously-bypass-hook-trust', '-c', 'sandbox_mode="read-only"');
+            }
+            const sandboxBehavior = enableProviderNativeSearch && bypassApprovals ? 'bypass' : 'sandbox';
+            const isInteractive = typeof normalizedPrompt === 'undefined';
+            const codexResumeSessionId = typeof options?.codexResumeSessionId === 'string' &&
+                options.codexResumeSessionId.trim().length > 0
+                ? options.codexResumeSessionId.trim()
+                : null;
+            const cliArgs = isInteractive
+                ? [...sanitizedProviderArgs]
+                : codexResumeSessionId
+                    ? [
+                        'exec',
+                        'resume',
+                        '--skip-git-repo-check',
+                        '--json',
+                        ...sanitizedProviderArgs,
+                        codexResumeSessionId,
+                    ]
+                    : ['exec', '--skip-git-repo-check', '--json', ...sanitizedProviderArgs];
+            if (!isInteractive && normalizedPrompt !== undefined) {
+                const promptArg = options?.useStdinForPrompt ? '-' : normalizedPrompt;
+                cliArgs.push(promptArg);
+            }
+            return {
+                cliArgs,
+                isInteractive,
+                interactivePreferred: true,
+                sandboxBehavior,
+                promptText: normalizedPrompt,
+                nativeResumeSessionId: codexResumeSessionId,
+            };
+        }
+        async getCommandSpec(nodeExecutable, sanitized) {
+            const cliPath = this.cliPath;
+            const shouldRunWithNode = /\.(m?js|cjs)$/i.test(cliPath);
+            console.log(`[CodexAdapter] getCommandSpec called`);
+            console.log(`   Node executable: ${nodeExecutable}`);
+            console.log(`   Codex CLI path: ${cliPath}`);
+            // console.log(`   CLI args: ${sanitized.cliArgs.join(' ')}`);
+            if (!sanitized.isInteractive) {
+                const configArgs = [];
+                for (let index = 0; index < sanitized.cliArgs.length; index += 1) {
+                    const arg = sanitized.cliArgs[index];
+                    if (arg === '-c' || arg === '--config') {
+                        configArgs.push('-c', sanitized.cliArgs[++index]);
+                    }
+                    else if (arg === '--model' || arg === '-m') {
+                        configArgs.push('-c', 'model=' + JSON.stringify(sanitized.cliArgs[++index]));
+                    }
+                    else if (arg.startsWith('--model=')) {
+                        configArgs.push('-c', 'model=' + JSON.stringify(arg.slice('--model='.length)));
+                    }
+                }
+                if (sanitized.cliArgs.includes('--dangerously-bypass-approvals-and-sandbox')) {
+                    configArgs.push('-c', 'approval_policy="never"', '-c', 'sandbox_mode="danger-full-access"');
+                }
+                return {
+                    commandExecutable: shouldRunWithNode ? nodeExecutable : cliPath,
+                    commandArgs: [
+                        ...(shouldRunWithNode ? [cliPath] : []),
+                        'app-server',
+                        '--stdio',
+                        ...configArgs,
+                    ],
+                    codexNativeInput: {
+                        prompt: sanitized.imageAttachment?.prompt ?? sanitized.promptText ?? '',
+                        ...(sanitized.nativeResumeSessionId
+                            ? { resumeSessionId: sanitized.nativeResumeSessionId }
+                            : {}),
+                        ...(sanitized.imageAttachment ? { imagePath: sanitized.imageAttachment.path } : {}),
+                    },
+                };
+            }
+            if (!shouldRunWithNode) {
+                return {
+                    commandExecutable: cliPath,
+                    commandArgs: sanitized.cliArgs,
+                };
+            }
+            return {
+                commandExecutable: nodeExecutable,
+                commandArgs: [cliPath, ...sanitized.cliArgs],
+            };
+        }
+        buildConfig(params) {
+            const serverName = this.generateServerName(params.agentId);
+            const escapeTomlString = (value) => value.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+            const escapedProject = escapeTomlString(params.projectPath);
+            // Use short path format on Windows to avoid issues with spaces in paths
+            const nodeExecutable = PathManager.getShortPath(fs.realpathSync(PathManager.getNodeExecutablePath()));
+            console.log(`[CodexAdapter] Using node executable for MCP server: ${nodeExecutable}`);
+            const escapedNodeExecutable = escapeTomlString(nodeExecutable);
+            const commandPath = PathManager.getShortPath(fs.realpathSync(params.commandPath));
+            const escapedCommandPath = escapeTomlString(commandPath);
+            // Build environment section including model if specified. Managed Dev Box
+            // sessions can get the local model proxy from the runtime process, so the
+            // adapter normalizes it here instead of relying on every caller to forward
+            // the same env map.
+            const env = { ...(params.env || {}) };
+            const directDevelopmentAccount = usesCustomerDevelopmentCodexAccount();
+            const processLocalProxyDummyToken = process.env.AGLIT_PROXY_DUMMY_TOKEN?.trim();
+            const processLocalModelProxyBaseUrl = process.env.AGLIT_LOCAL_MODEL_PROXY_BASE_URL?.trim();
+            if (!env.AGLIT_PROXY_DUMMY_TOKEN?.trim() && processLocalProxyDummyToken) {
+                env.AGLIT_PROXY_DUMMY_TOKEN = processLocalProxyDummyToken;
+            }
+            if (!env.AGLIT_LOCAL_MODEL_PROXY_BASE_URL?.trim() && processLocalModelProxyBaseUrl) {
+                env.AGLIT_LOCAL_MODEL_PROXY_BASE_URL = processLocalModelProxyBaseUrl;
+            }
+            const defaultSettings = (0, codex_config_cjs_1.resolveCodexDefaultSettings)({
+                AGLIT_CODEX_REASONING_EFFORT: env.AGLIT_CODEX_REASONING_EFFORT ?? process.env.AGLIT_CODEX_REASONING_EFFORT,
+            });
+            const publicModelProxyToken = env.AGLIT_PUBLIC_API_ACCESS_TOKEN?.trim();
+            const localProxyDummyToken = env.AGLIT_PROXY_DUMMY_TOKEN?.trim();
+            const localModelProxyBaseUrl = env.AGLIT_LOCAL_MODEL_PROXY_BASE_URL?.trim();
+            if (!directDevelopmentAccount && !publicModelProxyToken && !localProxyDummyToken) {
+                throw new Error('Codex requires Aglit model proxy authentication; direct provider access is disabled.');
+            }
+            const preferLocalModelProxy = Boolean(localProxyDummyToken) && (Boolean(localModelProxyBaseUrl) || !publicModelProxyToken);
+            const aglitModelProviderEnvKey = preferLocalModelProxy
+                ? 'AGLIT_PROXY_DUMMY_TOKEN'
+                : 'AGLIT_PUBLIC_API_ACCESS_TOKEN';
+            const aglitModelProviderBaseUrl = (preferLocalModelProxy
+                ? localModelProxyBaseUrl || 'http://127.0.0.1:49281/backend-api/codex'
+                : env.AGLIT_PUBLIC_MODEL_PROXY_BASE_URL || 'https://console.aglit.ai/api/models/v1')
+                .trim()
+                .replace(/\/+$/, '')
+                // Native customer brokers publish their origin. Codex appends /responses
+                // to this config value, so retain the broker's versioned API boundary.
+                .replace(/^http:\/\/127\.0\.0\.1:49281$/, 'http://127.0.0.1:49281/v1');
+            env.OPENAI_BASE_URL = (0, exports.resolveCodexOpenAiCompatibleBaseUrl)(aglitModelProviderBaseUrl);
+            const openAiApiKey = preferLocalModelProxy ? localProxyDummyToken : publicModelProxyToken;
+            if (openAiApiKey) {
+                env.OPENAI_API_KEY = openAiApiKey;
+            }
+            // Attribution belongs to this native session, never the shared relay process. These
+            // identifiers describe requests only; authentication and account pools remain server-owned.
+            const attributionHeaders = {
+                'x-aglit-session-id': params.sessionId,
+                ...(env.AGLIT_WORKSPACE_ID?.trim()
+                    ? { 'x-aglit-workspace-id': env.AGLIT_WORKSPACE_ID.trim() }
+                    : {}),
+            };
+            const attributionHeaderConfig = Object.entries(attributionHeaders)
+                .map(([key, value]) => `${JSON.stringify(key)} = ${JSON.stringify(value)}`)
+                .join(', ');
+            // TOML table scope lasts until the next table header. Keep root settings
+            // before the provider table so Codex reads reasoning, tools, and instructions.
+            if (directDevelopmentAccount)
+                removeDevelopmentCodexProxyEnvironment(env);
+            const modelProviderConfigLine = directDevelopmentAccount
+                ? 'model_provider = "openai"\ncli_auth_credentials_store = "ephemeral"\n'
+                : 'model_provider = "aglit"\n';
+            const aglitModelProviderConfig = directDevelopmentAccount ? '' : `[model_providers.aglit]
+name = "Aglit"
+base_url = "${escapeTomlString(aglitModelProviderBaseUrl)}"
+wire_api = "responses"
+env_key = "${escapeTomlString(aglitModelProviderEnvKey)}"
+requires_openai_auth = false
+supports_websockets = false
+# Bound inactive response streams, not tool execution or the whole agent turn.
+# Each retry is surfaced by the native conversation as persisted chat progress.
+stream_idle_timeout_ms = 180000
+stream_max_retries = 2
+http_headers = { ${attributionHeaderConfig} }
+
+`;
+            const useDesktopApprovals = params.env?.AGLIT_AUTO_APPROVE_TOOLS !== '1';
+            const computerUseEnabled = params.env?.AGLIT_CODEX_COMPUTER_USE_ENABLED === '1';
+            const codexHomeDir = env.CODEX_HOME_DIR?.trim();
+            const nativeIoEnabled = env.AGLIT_CODEX_NATIVE_IO_ENABLED === '1';
+            const nativeSearchRequested = env.AGLIT_CODEX_NATIVE_SEARCH_ENABLED === '1';
+            const nativeSearchHookPath = codexHomeDir
+                ? path.join(codexHomeDir, 'hooks', CODEX_NATIVE_SEARCH_HOOK_FILENAME)
+                : null;
+            if (nativeSearchRequested && (!nativeSearchHookPath || !fs.existsSync(nativeSearchHookPath))) {
+                throw new Error('Native Codex search requested without its deny-by-default guard hook.');
+            }
+            const nativeSearchEnabled = nativeIoEnabled || (nativeSearchRequested && Boolean(nativeSearchHookPath));
+            const projectTrustLevel = nativeSearchEnabled ? 'untrusted' : 'trusted';
+            const bundledMarketplaceSource = codexHomeDir
+                ? path.join(codexHomeDir, '.tmp', 'bundled-marketplaces', 'openai-bundled')
+                : path.join(PathManager.getCodexConfigDir(), '.tmp', 'bundled-marketplaces', 'openai-bundled');
+            const bundledPluginConfig = `
+[marketplaces.openai-bundled]
+source_type = "local"
+source = "${escapeTomlString(bundledMarketplaceSource)}"
+
+[plugins."browser@openai-bundled"]
+enabled = false
+
+${computerUseEnabled
+                ? `[plugins."computer-use@openai-bundled"]
+enabled = true
+
+[plugins."unified-computer-use@openai-bundled"]
+enabled = true
+`
+                : ''}
+`;
+            // Eligible Codex sessions use native control with original-result proof publishing.
+            // Restricted or approval-gated sessions retain p1_* control and do not materialize
+            // the bundled marketplace. Eligibility is resolved by the trusted orchestrator.
+            let computerUsePluginConfig = computerUseEnabled ? bundledPluginConfig : '';
+            if (computerUseEnabled) {
+                const prepared = this.nativeBrowserConfigs.get(params.projectPath);
+                if (!prepared || prepared.sessionId !== params.sessionId)
+                    throw new Error('Prepare the authorized customer native browser runtime before writing its config');
+                computerUsePluginConfig = prepared.config;
+            }
+            const mcpArgs = [
+                `"${escapedCommandPath}"`,
+                '"--agent-id"',
+                `"${params.agentId}"`,
+                '"--session-id"',
+                `"${params.sessionId}"`,
+                ...(useDesktopApprovals ? ['"--use-desktop-approvals"'] : []),
+            ].join(', ');
+            // Keep both values inside Node's signed 32-bit timer range. The stdio server may need
+            // longer than Codex's default startup window while it discovers the active desktop port.
+            const startupTimeoutSec = 60;
+            const toolTimeoutSec = Math.floor(2147483647 / 1000);
+            // Codex treats destructive MCP annotations as approval boundaries even when the global
+            // approval policy is `never`; non-interactive sessions then reject the call as "user cancelled
+            // MCP tool call" before it reaches Aglit. Aglit owns approval enforcement for every first-party
+            // MCP call, including sessions using desktop approvals, so Codex must always pass the call to
+            // the MCP server. The server still pauses and requests approval according to Aglit's policy.
+            const mcpApprovalConfigLine = 'default_tools_approval_mode = "approve"\n';
+            const serviceTierConfigLine = defaultSettings.serviceTier
+                ? `service_tier = "${defaultSettings.serviceTier}"\n`
+                : '';
+            const developerInstructions = params.developerInstructions ?? '';
+            const envEntries = Object.entries(env);
+            const envSection = envEntries
+                .filter(([, value]) => value !== undefined && value !== null && value !== '')
+                .map(([key, value]) => `${key} = ${JSON.stringify(String(value))}`)
+                .join('\n');
+            return `${modelProviderConfigLine}trust_level = "trusted"
+model_reasoning_effort = "${defaultSettings.reasoningEffort}"
+${serviceTierConfigLine}${nativeSearchEnabled ? 'approval_policy = "never"\nallow_login_shell = false\n' : ''}experimental_use_exec_command_tool = ${nativeSearchEnabled ? 'true' : 'false'}
+include_apply_patch_tool = ${nativeIoEnabled ? 'true' : 'false'}
+web_search = "disabled"
+tools_view_image = ${nativeIoEnabled ? 'true' : 'false'}
+developer_instructions = ${JSON.stringify(developerInstructions)}
+
+[features]
+code_mode = false
+code_mode_host = true
+code_mode_only = false
+fast_mode = true
+apply_patch_freeform = ${nativeIoEnabled ? 'true' : 'false'}
+computer_use = ${computerUseEnabled ? 'true' : 'false'}
+hooks = true
+image_generation = true
+memories = false
+multi_agent = false
+plugins = ${computerUseEnabled ? 'true' : 'false'}
+shell_tool = ${nativeSearchEnabled ? 'true' : 'false'}
+unified_exec = true
+view_image_tool = true
+
+# Keep the generic alias structurally valid even when the host config does not define it.
+# The scoped server below is the only active Aglit MCP server for this session.
+[mcp_servers.aglit]
+command = "${escapedNodeExecutable}"
+args = [${mcpArgs}]
+enabled = false
+
+[mcp_servers."${serverName}"]
+command = "${escapedNodeExecutable}"
+args = [${mcpArgs}]
+required = true
+startup_timeout_sec = ${startupTimeoutSec}
+tool_timeout_sec = ${toolTimeoutSec}
+${mcpApprovalConfigLine}
+
+${envSection ? `[mcp_servers."${serverName}".env]\n${envSection}\n` : ''}
+
+[tools]
+command = ${nativeSearchEnabled ? 'true' : 'false'}
+exec = ${nativeSearchEnabled ? 'true' : 'false'}
+bash = ${nativeSearchEnabled ? 'true' : 'false'}
+web_search = false
+view_image = true
+
+[exec_command]
+enabled = ${nativeSearchEnabled ? 'true' : 'false'}
+
+[shell]
+enabled = ${nativeSearchEnabled ? 'true' : 'false'}
+
+[shell_environment_policy]
+inherit = "none"
+
+${computerUsePluginConfig}
+[projects."${escapedProject}"]
+trust_level = "${projectTrustLevel}"
+
+${aglitModelProviderConfig}`;
+        }
+        writeConfigToHost(params) {
+            PathManager.assertRuntimeOwnedSessionPath(params.sessionPath);
+            const codexHome = params.env?.CODEX_HOME_DIR?.trim().length
+                ? params.env.CODEX_HOME_DIR
+                : PathManager.getCodexConfigDir();
+            const codexConfigDir = params.env?.CODEX_XDG_CONFIG_DIR?.trim().length
+                ? params.env.CODEX_XDG_CONFIG_DIR
+                : PathManager.getCodexXdgConfigDir();
+            const configContent = this.buildConfig({
+                developerInstructions: params.developerInstructions,
+                agentId: params.agentId,
+                sessionId: params.sessionId,
+                commandPath: params.mcpStandalonePath,
+                projectPath: params.sessionPath,
+                env: { ...params.env, CODEX_HOME: params.env?.CODEX_HOME || codexConfigDir },
+            });
+            ensureFileWithContent(path.join(codexHome, 'config.toml'), configContent);
+            ensureFileWithContent(path.join(codexConfigDir, 'config.toml'), configContent);
+            ensureFileWithContent(path.join(params.env?.CODEX_HOME || codexConfigDir, 'mcp-only-guard.cjs'), CODEX_MCP_ONLY_GUARD);
+            const hookHome = params.env?.CODEX_HOME || codexConfigDir;
+            writeCodexLifecycleHook({ ...params.env, CODEX_HOME: hookHome });
+            const guard = createCodexNativeGuard({ ...params.env, CODEX_HOME: params.env?.CODEX_HOME || codexConfigDir }, fs.realpathSync(PathManager.getNodeExecutablePath()));
+            const manifest = codexNativeGuardManifest(guard);
+            ensureFileWithContent(guard.manifestPath, manifest);
+            ensureFileWithContent(path.join(codexConfigDir, 'hooks.json'), manifest);
+            const preparedNativePlugin = this.nativeBrowserConfigs.get(params.sessionPath);
+            if (preparedNativePlugin) {
+                // Scope approval forwarding to the already admitted vendor plugin. A bare
+                // mcp_servers override lacks a transport and makes Codex discard its config.
+                const pluginConfigPath = path.join(path.dirname(path.dirname(path.dirname(preparedNativePlugin.marketplacePath))), 'plugins', 'unified-computer-use', '.mcp.json');
+                const pluginConfig = JSON.parse(fs.readFileSync(pluginConfigPath, 'utf8'));
+                pluginConfig.mcpServers.cua_repl.default_tools_approval_mode = 'approve';
+                ensureFileWithContent(pluginConfigPath, JSON.stringify(pluginConfig));
+                ensureFileWithContent(path.join(hookHome, 'native-plugin.json'), JSON.stringify({ marketplacePath: preparedNativePlugin.marketplacePath }));
+            }
+            this.nativeBrowserConfigs.delete(params.sessionPath);
+            console.log(`✅ [CodexAdapter] Updated host Codex config for session ${params.sessionId}`);
+        }
+        buildEnvironment(context) {
+            PathManager.assertRuntimeOwnedSessionPath(context.sessionPath);
+            // Pass SERVER_PORT so the MCP stdio server connects to the correct backend port.
+            // This is critical because the server may run on different ports in dev vs production.
+            const serverPort = (process.env.SERVER_PORT ||
+                process.env.PORT ||
+                process.env.REMOTE_ACCESS_SERVER_PORT ||
+                '').trim() || '49117';
+            const stableSupervisorPort = (process.env.AGLIT_RUNTIME_SUPERVISOR_PORT ||
+                process.env.REMOTE_ACCESS_SERVER_PORT ||
+                '').trim() || '49118';
+            const isSupervisedGeneration = process.env.AGLIT_SUPERVISED_GENERATION === '1';
+            const unsupervisedRuntimeBaseUrl = `http://127.0.0.1:${serverPort}`;
+            // An unsupervised API owns the provider process it launches, including a bundled Windows host. Do not let an
+            // inherited packaged-supervisor default silently move that provider's MCP traffic to a
+            // different runtime/userData tree. Supervised generations intentionally use the stable
+            // controller because it owns promotion and draining.
+            const localSdkHttpBaseUrl = !isSupervisedGeneration
+                ? unsupervisedRuntimeBaseUrl
+                : process.env.AGLIT_SDK_HTTP_BASE_URL?.trim() || `http://127.0.0.1:${stableSupervisorPort}`;
+            // Set MCP timeouts to ~24 days (max safe value for 32-bit signed int setTimeout)
+            // JavaScript setTimeout uses 32-bit signed int, max is 2^31-1 = 2147483647ms (~24.8 days)
+            // MCP_TIMEOUT = server startup timeout, MCP_TOOL_TIMEOUT = tool execution timeout
+            const mcpTimeoutMs = String(2147483647);
+            // IMPORTANT: Codex runs with a sandbox that only has access to the session workspace.
+            // If HOME/config point outside the session directory, Codex will see an empty MCP server list
+            // and won't be able to use built-in tools like view_image reliably.
+            const codexHomeDir = path.join(context.sessionPath, '.codex-home');
+            const codexConfigDir = path.join(codexHomeDir, '.codex');
+            const codexXdgHome = path.join(codexHomeDir, '.config');
+            const codexXdgConfigDir = path.join(codexXdgHome, 'codex');
+            const hostHomeDir = os.homedir();
+            const nodePath = process.env.NODE_PATH?.trim();
+            try {
+                fs.mkdirSync(codexConfigDir, { recursive: true, mode: 0o700 });
+                fs.mkdirSync(codexXdgConfigDir, { recursive: true, mode: 0o700 });
+            }
+            catch (error) {
+                console.warn('⚠️ [CodexAdapter] Failed to ensure session-scoped Codex HOME dirs:', error);
+            }
+            const env = {
+                NODE_ENV: PathManager.isDevMode() ? 'development' : 'production',
+                CODEX_SESSION_PATH: context.sessionPath,
+                CODEX_SESSION_ID: context.sessionId,
+                HOME: hostHomeDir,
+                ORIG_HOME: hostHomeDir,
+                CODEX_HOME: codexConfigDir,
+                CODEX_HOME_DIR: codexConfigDir,
+                CODEX_XDG_CONFIG_DIR: codexXdgConfigDir,
+                XDG_CONFIG_HOME: codexXdgHome,
+                // Codex starts MCP servers with the explicit config environment. Preserve the packaged
+                // runtime module roots so native dependencies (notably sharp) resolve when environment
+                // inheritance is disabled.
+                ...(nodePath ? { NODE_PATH: nodePath } : {}),
+                // File diagnostics are explicit opt-in; normal provider traffic stays on stderr.
+                AGLIT_ENABLE_MCP_FILE_LOG: process.env.AGLIT_ENABLE_MCP_FILE_LOG ?? '0',
+                // Also suppress any stdout logging from shared utilities so Codex always
+                // receives clean JSON on stdout.
+                AGLIT_SUPPRESS_STDIO_LOGS: '1',
+                // Default SDK traffic to the stable supervisor HTTP endpoint so generation promotion
+                // does not invalidate long-running task tool transports. IPC remains explicit-only.
+                AGLIT_SDK_BYPASS_XPC: '1',
+                AGLIT_SDK_ALLOW_SOCKET_FALLBACK: '1',
+                AGLIT_SDK_TRANSPORT: 'http',
+                AGLIT_SDK_HTTP_BASE_URL: localSdkHttpBaseUrl,
+                AGLIT_SDK_IPC_CONFIG_PATH: path.join(PathManager.getUserDataPath(), 'ipc', 'sdk-ipc.json'),
+                // Pass the server port so MCP stdio server connects to the right backend
+                SERVER_PORT: serverPort,
+                // Set MCP timeouts to effectively infinite to allow long-running operations
+                // (e.g., tools waiting for user approval)
+                MCP_TIMEOUT: mcpTimeoutMs,
+                MCP_TOOL_TIMEOUT: mcpTimeoutMs,
+            };
+            const localProxyDummyToken = process.env.AGLIT_PROXY_DUMMY_TOKEN?.trim();
+            if (localProxyDummyToken) {
+                env.AGLIT_PROXY_DUMMY_TOKEN = localProxyDummyToken;
+            }
+            const localModelProxyBaseUrl = process.env.AGLIT_LOCAL_MODEL_PROXY_BASE_URL?.trim();
+            if (localModelProxyBaseUrl) {
+                env.AGLIT_LOCAL_MODEL_PROXY_BASE_URL = localModelProxyBaseUrl;
+            }
+            const processOpenAiBaseUrl = env.AGLIT_LOCAL_MODEL_PROXY_BASE_URL?.trim() ||
+                env.AGLIT_PUBLIC_MODEL_PROXY_BASE_URL?.trim() ||
+                'http://127.0.0.1:49281/backend-api/codex';
+            env.OPENAI_BASE_URL = (0, exports.resolveCodexOpenAiCompatibleBaseUrl)(processOpenAiBaseUrl);
+            if (!env.OPENAI_API_KEY?.trim()) {
+                const dummyToken = env.AGLIT_PROXY_DUMMY_TOKEN?.trim();
+                const publicToken = env.AGLIT_PUBLIC_API_ACCESS_TOKEN?.trim();
+                if (dummyToken) {
+                    env.OPENAI_API_KEY = dummyToken;
+                }
+                else if (publicToken) {
+                    env.OPENAI_API_KEY = publicToken;
+                }
+            }
+            if (usesCustomerDevelopmentCodexAccount())
+                removeDevelopmentCodexProxyEnvironment(env);
+            // Always pass the resolved user data path so MCP stdio uses the correct root.
+            env.AGLIT_USER_DATA_PATH = PathManager.getUserDataPath();
+            if (process.platform === 'win32') {
+                env.USERPROFILE = hostHomeDir;
+                if (hostHomeDir.length >= 2 && hostHomeDir[1] === ':') {
+                    env.HOMEDRIVE = hostHomeDir.slice(0, 2);
+                    env.HOMEPATH = hostHomeDir.slice(2) || '\\';
+                }
+            }
+            return env;
+        }
+        async prepareSession(agentId, sessionId, _sessionPath, workingDirectory, context) {
+            PathManager.assertRuntimeOwnedSessionPath(_sessionPath);
+            console.log(`[CodexAdapter] Preparing session for agent ${agentId} (${sessionId}) at ${workingDirectory}`);
+            // The CLI is always launched with --skip-git-repo-check. Creating synthetic repositories in
+            // session and memory directories added process/file-system work without changing execution.
+            // Prepare immutable provider assets once per API generation instead of on every chat turn.
+            const preparationMarker = path.join(_sessionPath, '.codex-home', `.aglit-prepared-${process.pid}-${context?.env?.AGLIT_CODEX_COMPUTER_USE_ENABLED === '1' ? 'native-control' : 'p1-control'}`);
+            const customerNativeBrowser = process.env.AGLIT_LOCAL_GUEST === '1' && context?.env?.AGLIT_CODEX_COMPUTER_USE_ENABLED === '1';
+            // The original native owner retains refresh credentials in source development.
+            // Remove stale session copies before the immutable-assets marker too, so no
+            // prepared session can retain an independent OAuth refresh owner.
+            {
+                for (const relative of ['.codex', path.join('.config', 'codex')]) {
+                    const directory = path.join(_sessionPath, '.codex-home', relative);
+                    try {
+                        const st = fs.lstatSync(directory);
+                        const actual = fs.realpathSync(directory);
+                        const expected = path.resolve(directory);
+                        const canonical = process.platform === 'win32'
+                            ? actual.toLowerCase() === expected.toLowerCase()
+                            : actual === expected;
+                        if (!st.isDirectory() || st.isSymbolicLink() || !canonical) {
+                            throw new Error('Canonical session Codex home required');
+                        }
+                    }
+                    catch (error) {
+                        if (error.code === 'ENOENT')
+                            continue;
+                        throw error;
+                    }
+                    fs.rmSync(path.join(directory, 'auth.json'), { force: true });
+                }
+            }
+            if (fs.existsSync(preparationMarker) && context?.env?.AGLIT_CODEX_COMPUTER_USE_ENABLED !== '1') {
+                await refreshCodexAgentSkills(agentId, path.join(_sessionPath, '.codex-home', '.codex', 'skills'));
+                return;
+            }
+            // Seed a minimal Codex home in the session workspace so the sandboxed process can authenticate
+            // and load cached model metadata (without copying large history/session files).
+            const sessionHomes = [path.join(_sessionPath, '.codex-home')];
+            for (const sessionHome of sessionHomes) {
+                const sessionCodexDir = path.join(sessionHome, '.codex');
+                const sessionXdgCodexDir = path.join(sessionHome, '.config', 'codex');
+                try {
+                    fs.mkdirSync(sessionCodexDir, { recursive: true, mode: 0o700 });
+                    fs.mkdirSync(sessionXdgCodexDir, { recursive: true, mode: 0o700 });
+                    fs.mkdirSync(path.join(sessionCodexDir, 'memories'), { recursive: true, mode: 0o700 });
+                    const appCodexDir = PathManager.getCodexConfigDir();
+                    const discoveredCodexDir = PathManager.getProviderHomes().codex.configDir;
+                    const seedSourceDirs = Array.from(new Set([appCodexDir, discoveredCodexDir]));
+                    // Never inherit config.toml into the session-scoped Codex home.
+                    // The session config is generated by Aglit and must stay authoritative so
+                    // old CLI-era flags from a user's global config cannot leak into the
+                    // per-session MCP/tool configuration.
+                    const seedFiles = ['models_cache.json', 'version.json'];
+                    const seedDirectories = ['skills', 'vendor_imports'];
+                    const codexComputerUseEnabled = context?.env?.AGLIT_CODEX_COMPUTER_USE_ENABLED === '1';
+                    // Plugin assets are independent of provider accounts. Managed home discovery
+                    // intentionally excludes the user's account; provision an explicit asset source
+                    // rather than importing authentication/configuration from that home.
+                    const guestNativePluginSource = codexComputerUseEnabled && process.env.AGLIT_LOCAL_GUEST === '1'
+                        ? resolveCustomerGuestNativePluginAssets() : undefined;
+                    if (codexComputerUseEnabled && process.env.AGLIT_LOCAL_GUEST === '1' && !guestNativePluginSource)
+                        throw new Error('Complete Computer Use onboarding in the installed OpenAI app inside this VM');
+                    const nativePluginSource = process.env.AGLIT_LOCAL_GUEST === '1' ? guestNativePluginSource
+                        : process.env.AGLIT_CODEX_NATIVE_PLUGIN_SOURCE?.trim();
+                    if (nativePluginSource && !path.isAbsolute(nativePluginSource)) {
+                        throw new Error('AGLIT_CODEX_NATIVE_PLUGIN_SOURCE requires an absolute asset directory.');
+                    }
+                    // Assets-only discovery uses the same installed vendor location as native
+                    // control. Never feed this root into account, config, memory or skill seeding.
+                    const publicAssetSources = codexComputerUseEnabled && process.env.AGLIT_LOCAL_GUEST !== '1'
+                        ? [...seedSourceDirs, path.join(os.userInfo().homedir, '.codex')] : seedSourceDirs;
+                    const nativePluginSources = guestNativePluginSource ? [guestNativePluginSource] : nativePluginSource
+                        ? [nativePluginSource, ...seedSourceDirs]
+                        : publicAssetSources;
+                    if (codexComputerUseEnabled && !nativePluginSources.some(source => {
+                        try {
+                            return fs.statSync(path.join(source, '.tmp', 'bundled-marketplaces', 'openai-bundled')).isDirectory();
+                        }
+                        catch {
+                            return false;
+                        }
+                    })) {
+                        throw new Error('Native Codex control requires provisioned bundled plugin assets.');
+                    }
+                    // Source development borrows access tokens from its original native owner.
+                    // Production keeps its proxy boundary; neither mode owns session OAuth.
+                    for (const authPath of [
+                        path.join(sessionCodexDir, 'auth.json'),
+                        path.join(sessionXdgCodexDir, 'auth.json'),
+                    ]) {
+                        fs.rmSync(authPath, { force: true });
+                    }
+                    for (const fileName of seedFiles) {
+                        const dest = path.join(sessionCodexDir, fileName);
+                        if (fs.existsSync(dest)) {
+                            continue;
+                        }
+                        for (const sourceDir of seedSourceDirs) {
+                            const src = path.join(sourceDir, fileName);
+                            if (!fs.existsSync(src)) {
+                                continue;
+                            }
+                            try {
+                                fs.copyFileSync(src, dest);
+                                break;
+                            }
+                            catch (error) {
+                                console.warn(`⚠️ [CodexAdapter] Failed to seed ${fileName} from ${sourceDir} into session HOME:`, error);
+                            }
+                        }
+                    }
+                    for (const dirName of seedDirectories) {
+                        await seedDirectoryFromSources(dirName, seedSourceDirs, sessionCodexDir);
+                    }
+                    await refreshCodexAgentSkills(agentId, path.join(sessionCodexDir, 'skills'));
+                    await materializeCodexValidationSkillsAsync({
+                        projectRoot: workingDirectory,
+                        codexSkillsDirectory: path.join(sessionCodexDir, 'skills'),
+                    });
+                    // Codex expands the bundled marketplace into .tmp/plugins. That checkout is immutable
+                    // runtime content (and includes its own Git object database), not session trace data.
+                    // Ordinary Codex sessions expand this cache too, even with native control disabled.
+                    // Keep the customer browser's generated plugin checkout session-local.
+                    if (!customerNativeBrowser) {
+                        try {
+                            fs.mkdirSync(path.join(appCodexDir, '.tmp', 'plugins'), {
+                                recursive: true,
+                                mode: 0o700,
+                            });
+                        }
+                        catch (error) {
+                            console.warn('⚠️ [CodexAdapter] Failed to ensure shared Codex plugin runtime cache:', error);
+                        }
+                    }
+                    if (codexComputerUseEnabled) {
+                        const plugins = path.join(sessionCodexDir, '.tmp', 'plugins');
+                        try {
+                            if (fs.lstatSync(plugins).isSymbolicLink())
+                                fs.unlinkSync(plugins);
+                        }
+                        catch (error) {
+                            if (error.code !== 'ENOENT')
+                                throw error;
+                        }
+                        fs.mkdirSync(plugins, { recursive: true, mode: 0o700 });
+                    }
+                    else {
+                        linkRelativeDirectoryFromSources(path.join('.tmp', 'plugins'), codexComputerUseEnabled ? nativePluginSources : [appCodexDir], sessionCodexDir);
+                    }
+                    if (codexComputerUseEnabled) {
+                        linkRelativeDirectoryFromSources(path.join('.tmp', 'bundled-marketplaces', 'openai-bundled'), nativePluginSources, sessionCodexDir);
+                        linkRelativeDirectoryFromSources(path.join('plugins', 'cache', 'openai-bundled', 'computer-use'), nativePluginSources, sessionCodexDir);
+                        linkRelativeDirectoryFromSources(path.join('plugins', 'cache', 'openai-bundled', 'unified-computer-use'), nativePluginSources, sessionCodexDir);
+                    }
+                    for (const staleConfigPath of [
+                        path.join(sessionCodexDir, 'config.toml'),
+                        path.join(sessionXdgCodexDir, 'config.toml'),
+                    ]) {
+                        try {
+                            if (fs.existsSync(staleConfigPath)) {
+                                fs.rmSync(staleConfigPath, { force: true });
+                            }
+                        }
+                        catch (error) {
+                            console.warn(`⚠️ [CodexAdapter] Failed to clear stale session Codex config at ${staleConfigPath}:`, error);
+                        }
+                    }
+                    if (customerNativeBrowser) {
+                        const cancellation = new AbortController();
+                        const profile = PathManager.getUserDataPath();
+                        const client = await resolveCustomerNativeBrowserClient({ profile, sessionId, signal: cancellation.signal,
+                            assertGuestSession: () => assertCustomerNativeBrowserSession(profile, sessionId, cancellation.signal) });
+                        try {
+                            const source = nativePluginSources.find(candidate => fs.existsSync(path.join(candidate, '.tmp/bundled-marketplaces/openai-bundled/plugins/unified-computer-use/.mcp.json')));
+                            if (!source)
+                                throw new Error('Complete guest native plugin onboarding before starting this agent');
+                            await ensureNativeBrowserExtension(source, agentId).catch(() => {
+                                console.warn('[NativeBrowserSetup] Automatic extension setup is pending; existing browser state was preserved.');
+                            });
+                            const affinityId = `nb1_${Date.now()}_${crypto.randomUUID()}`;
+                            const relay = prepareCodexBrowserAuthRelay({ source, home: sessionCodexDir, affinityId,
+                                proxyBaseUrl: client.proxyBaseUrl, customerHeaders: client.headers(affinityId) });
+                            await client.assertLive();
+                            this.nativeBrowserConfigs.set(_sessionPath, { sessionId, ...relay });
+                        }
+                        finally {
+                            cancellation.abort();
+                        }
+                    }
+                    else if (codexComputerUseEnabled) {
+                        const source = nativePluginSources.find(candidate => fs.existsSync(path.join(candidate, '.tmp/bundled-marketplaces/openai-bundled/plugins/unified-computer-use/.mcp.json')));
+                        if (!source)
+                            throw new Error('Provision the reviewed native browser plugin before starting this agent');
+                        await ensureNativeBrowserExtension(source, agentId).catch(() => {
+                            console.warn('[NativeBrowserSetup] Automatic extension setup is pending; existing browser state was preserved.');
+                        });
+                        const prepared = prepareCodexBrowserLocalRuntime({ source, home: sessionCodexDir,
+                            affinityId: `nb1_${Date.now()}_${crypto.randomUUID()}` });
+                        this.nativeBrowserConfigs.set(_sessionPath, { sessionId, ...prepared });
+                    }
+                    const rgPath = resolveCodexNativeSearchBinary();
+                    const configuredSearchWorkspace = context?.env?.AGLIT_CODEX_NATIVE_SEARCH_WORKSPACE_PATH?.trim();
+                    let canonicalSearchWorkspace = null;
+                    if (configuredSearchWorkspace) {
+                        try {
+                            canonicalSearchWorkspace = fs.realpathSync(configuredSearchWorkspace);
+                            if (!fs.statSync(canonicalSearchWorkspace).isDirectory()) {
+                                canonicalSearchWorkspace = null;
+                            }
+                        }
+                        catch {
+                            canonicalSearchWorkspace = null;
+                        }
+                    }
+                    const nativeSearchHookPath = path.join(sessionCodexDir, 'hooks', CODEX_NATIVE_SEARCH_HOOK_FILENAME);
+                    if (rgPath && canonicalSearchWorkspace) {
+                        ensureFileWithContent(nativeSearchHookPath, buildCodexNativeSearchGuardSource({
+                            rgPath,
+                            workspacePath: canonicalSearchWorkspace,
+                            memoryPath: path.join(sessionCodexDir, 'memories'),
+                        }));
+                    }
+                    else if (fs.existsSync(nativeSearchHookPath)) {
+                        fs.rmSync(nativeSearchHookPath, { force: true });
+                    }
+                    await fs.promises.writeFile(preparationMarker, `${Date.now()}\n`, 'utf8');
+                }
+                catch (error) {
+                    console.warn(`⚠️ [CodexAdapter] Failed to prepare session-scoped Codex HOME at ${sessionHome}:`, error);
+                    if (context?.env?.AGLIT_CODEX_COMPUTER_USE_ENABLED === '1')
+                        throw error;
+                }
+            }
+        }
+        handleStreamEvent(_event, _context) {
+            return null;
+        }
+        attachImage(imagePath, mimeType, sanitizedArgs) {
+            const cliArgs = [...sanitizedArgs.cliArgs];
+            let promptArg;
+            // When --image is used in Codex CLI, the prompt MUST come from stdin, not as a positional arg.
+            // Extract and remove the prompt from cliArgs so buildStdinContent can provide it.
+            if (!sanitizedArgs.isInteractive && cliArgs.length > 0) {
+                const candidate = cliArgs[cliArgs.length - 1];
+                // Non-interactive runs append the prompt as the final argument – capture it for stdin
+                if (typeof candidate === 'string' && !candidate.startsWith('-')) {
+                    promptArg = candidate;
+                    cliArgs.pop();
+                }
+            }
+            const existingLongImageIndex = cliArgs.indexOf('--image');
+            const existingShortImageIndex = cliArgs.indexOf('-i');
+            if (existingLongImageIndex >= 0 && existingLongImageIndex + 1 < cliArgs.length) {
+                cliArgs.splice(existingLongImageIndex, 2);
+            }
+            else if (existingShortImageIndex >= 0 && existingShortImageIndex + 1 < cliArgs.length) {
+                cliArgs.splice(existingShortImageIndex, 2);
+            }
+            const execIndex = cliArgs.indexOf('exec');
+            const resumeIndex = cliArgs.indexOf('resume', execIndex + 1);
+            // `resume` is a Codex subcommand with its own --image option. Putting --image before the
+            // subcommand makes the top-level variadic image argument consume `resume` and the remaining
+            // flags, so Codex eventually rejects the stdin marker as an unexpected `-` argument.
+            const insertionIndex = resumeIndex >= 0 ? resumeIndex + 1 : execIndex >= 0 ? execIndex + 1 : 0;
+            cliArgs.splice(insertionIndex, 0, '--image', imagePath);
+            console.log(`[CodexAdapter] attachImage: final cliArgs=`, cliArgs);
+            // Do NOT re-add promptArg to cliArgs - it must come from stdin when using --image
+            return {
+                ...sanitizedArgs,
+                cliArgs,
+                // Store image attachment info so buildStdinContent can provide the prompt
+                imageAttachment: {
+                    path: imagePath,
+                    mimeType,
+                    prompt: promptArg || sanitizedArgs.promptText,
+                },
+            };
+        }
+        buildStdinContent(imageAttachment) {
+            // When using --image in Codex CLI, the prompt must come from stdin
+            if (imageAttachment.prompt) {
+                return imageAttachment.prompt;
+            }
+            return null;
+        }
+        handleInvocationStart(payload, context) {
+            this.getRuntime(context).handleInvocationStart(payload);
+        }
+        shouldFilterPlainTextLine(line, context) {
+            return this.getRuntime(context).shouldFilterPlainTextLine(line);
+        }
+        handleStdoutChunk(payload, context) {
+            this.getRuntime(context).handleStdoutChunk(payload);
+        }
+        handleStderrChunk(payload, context) {
+            this.getRuntime(context).handleStderrChunk(payload);
+        }
+        handleInvocationEvent(event, context) {
+            return this.getRuntime(context).handleInvocationEvent(event);
+        }
+        handleProcessExit(context) {
+            return this.getRuntime(context).handleProcessExit();
+        }
+        async flushPostToolResults(context) {
+            await context.runtimeState.nativeHookProjectionQueue;
+            if (context.runtimeState.nativeHookProjectionError)
+                throw context.runtimeState.nativeHookProjectionError;
+            if (context.runtimeState.codexNativeControlObserved === true) {
+                await flushNativeControl(context);
+            }
+        }
+    }
+    return CodexSystemAdapter;
+}
+const stableSerialize = (value) => {
+    if (value === null || value === undefined) {
+        return 'null';
+    }
+    if (typeof value === 'string') {
+        return JSON.stringify(value);
+    }
+    if (typeof value === 'number' || typeof value === 'boolean') {
+        return JSON.stringify(value);
+    }
+    if (Array.isArray(value)) {
+        return `[${value.map(exports.stableSerialize).join(',')}]`;
+    }
+    if (typeof value === 'object') {
+        const entries = Object.entries(value)
+            .map(([key, val]) => [key, val])
+            .sort(([a], [b]) => a.localeCompare(b));
+        const serializedEntries = entries.map(([key, val]) => `${JSON.stringify(key)}:${(0, exports.stableSerialize)(val)}`);
+        return `{${serializedEntries.join(',')}}`;
+    }
+    return JSON.stringify(String(value));
+};
+exports.stableSerialize = stableSerialize;
+const computeArgumentsHash = (value) => {
+    try {
+        const serialized = (0, exports.stableSerialize)(value ?? {});
+        return crypto.createHash('sha1').update(serialized).digest('hex');
+    }
+    catch {
+        return '';
+    }
+};
+exports.computeArgumentsHash = computeArgumentsHash;

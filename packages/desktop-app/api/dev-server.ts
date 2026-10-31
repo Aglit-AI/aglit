@@ -34,6 +34,7 @@ import {
   clearApiCacheForProviderDirs,
   isSharedDelegationContractPath,
   isSharedRuntimeApiPath,
+  isDesktopRuntimePlatformPath,
 } from './hmr-cache';
 import { installHotSwappableHttpHandler } from './hmr-http-handler';
 
@@ -617,7 +618,7 @@ async function reloadFirstPartyTools(changedFiles: string[]): Promise<boolean> {
 
 async function reloadServices(changedFiles: string[]): Promise<boolean> {
   const serviceFiles = changedFiles.filter(
-    file => isSharedDelegationContractPath(file) || isSharedRuntimeApiPath(file) ||
+    file => isSharedDelegationContractPath(file) || isSharedRuntimeApiPath(file) || isDesktopRuntimePlatformPath(file) ||
       (file.includes('/services/') && !file.includes('/services/tool/first-party-providers/'))
   );
   if (!serviceFiles.length) {
@@ -733,7 +734,7 @@ async function reloadFromChanges(changedFiles: string[]) {
   const unhandled = changedFiles.filter(file => {
     const isRouter = file.includes('/routers/');
     const isTool = file.includes('/services/tool/first-party-providers/');
-    const isService = file.includes('/services/');
+    const isService = file.includes('/services/') || isDesktopRuntimePlatformPath(file);
     return !isRouter && !isTool && !isService;
   });
 

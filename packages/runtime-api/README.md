@@ -1,11 +1,11 @@
 # Shared provider runtime
 
-`@aglit-ai/runtime-api` contains provider code that can execute in both React Native
-and the desktop Node runtime. Its source-only CommonJS entries and declarations
-require no package build and have no Node, Electron or React Native runtime dependencies.
-Shared adapter declarations reference the canonical `@aglit-ai/types` contracts.
-Consumers use exported package paths so compiled desktop output does not depend
-on the source checkout layout.
+`@aglit-ai/runtime-api` owns provider adapters and invocation lifecycle. Its
+portable CommonJS entries run in React Native and desktop without Node, Electron
+or React Native runtime dependencies. The explicit `provider/codex-node-adapter`
+entry owns the file-backed CLI adapter and requires Node; native mobile does not
+import it. Shared declarations reference the canonical `@aglit-ai/types` contracts.
+All entries are source-only and require no package build.
 
 ## Current extraction
 
@@ -18,6 +18,14 @@ on the source checkout layout.
   Also exposes metadata-only reads, bounded turns/items, list, rename, archive,
   unarchive and deletion. Both pinned servers support `thread/items/list`;
   full-history hydration is unnecessary for a bounded current-turn view.
+- `provider/codex-node-adapter`: the entire former desktop Codex adapter:
+  argument sanitization, command specs, TOML configuration, environment/session
+  preparation, generated-image handling and invocation hooks. Initialized with
+  platform capabilities through `createCodexSystemAdapter(bindings)`. The desktop
+  `runtime/desktop-codex-platform.ts` module wires paths, account admission, native
+  guards/browser services, skills and task observers; it has no adapter methods.
+  This Node entry has no imports back into desktop-app. Embedded mobile uses the
+  portable protocol/turn entries instead of filesystem-based CLI preparation.
 - `provider/codex-invocation`: desktop's actual message/final-answer lifecycle,
   reasoning, stable UI/persistence identity, audited-reply suppression and failure
   handling. Desktop injects diagnostics, proof assets, native lifecycle hooks and
