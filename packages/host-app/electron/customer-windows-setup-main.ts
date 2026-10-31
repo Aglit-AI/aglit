@@ -294,7 +294,7 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
     if (fields.action === 'save') parseCustomerLocalDraft(fields.input);
     if(fields.action==='oauth-provider')parseCustomerOAuthAccountRequest(fields.input);
     if(fields.action==='complete-oauth-code'){const input=parseCustomerOAuthCodeRequest(fields.input);await oauthAccounts.complete(input);assertWindow();return{success:true};}
-    if (fields.action === 'create-vm') { const input=parseComputerSetupInput(fields.input, 'windows'); await admitComputerSetupResources(profile,input.resources); }
+    if (fields.action === 'create-vm') parseComputerSetupInput(fields.input, 'windows');
     if (fields.action === 'open-setup-terms') { const url = computerSetupTermUrl(fields.input, 'windows'); assertWindow(); await shell.openExternal(url); return { opened: true }; }
     const resize=fields.action==='resize-vm-disk'?parseCustomerVmDiskResize(fields.input):fields.action==='save-resources'&&fields.input&&typeof fields.input==='object'&&(fields.input as Record<string,unknown>).operation==='resize_disk'?parseCustomerVmDiskResizeResourceWrite(fields.input):undefined;
     if (fields.action === 'save-resources'&&!resize) parseCustomerVmResources(fields.input, customerVmResourceLimits(os.cpus().length, os.totalmem()));
@@ -312,7 +312,7 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
       // Progress is a read-only snapshot while this Host owns an action. Do not
       // compete with its native transaction by reopening all native state on each poll.
       // Every mutating action still independently proves its live native owner.
-      if(fields.action==='state'&&continuation&&visibleState)return {...visibleState,vm:{...visibleState.vm,...(setup.progress()?{phase:setup.progress()}:{}),nativeValidation:undefined}};
+      if(fields.action==='state'&&(continuation||creationController)&&visibleState)return {...visibleState,vm:{...visibleState.vm,...setup.progress(),nativeValidation:undefined}};
       if(fields.action==='state'&&stateReading)return stateReading;
       const reading=(async()=>{
       let state = await setup.getState();
@@ -435,7 +435,14 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
       if (creationInput !== undefined) throw Error('Mini computer creation is already active');
       const controller = new AbortController(); creationController = controller; creationInput = fields.input;
       const abort = () => controller.abort(); window.webContents.once('destroyed', abort);
-      try { await platformSetup.adapter.createComputer(controller.signal); return creationResult; }
+      try {
+        const input=parseComputerSetupInput(fields.input,'windows'),state=await setup.getState();
+        controller.signal.throwIfAborted();
+        // Recovery keeps the stopped VM's existing disk and resource allocation.
+        if(!(state.vm.state==='setup'&&state.vm.creationRetryAvailable))await admitComputerSetupResources(profile,input.resources);
+        controller.signal.throwIfAborted();
+        await platformSetup.adapter.createComputer(controller.signal); return creationResult;
+      }
       finally { window.webContents.removeListener('destroyed', abort); creationController = undefined; creationInput = undefined; creationResult = undefined; }
     }
     if (fields.action === 'create-vm-native') {

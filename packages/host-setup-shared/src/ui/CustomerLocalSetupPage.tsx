@@ -52,8 +52,9 @@ export function CustomerLocalSetupPage({ embedded = false, accountsOnly = false 
   const [termsAccepted, setTermsAccepted] = useState(false);
   const [creationResources, setCreationResources] = useState<ComputerSetupResources | null>(null);
   const creationAllocation = creationResources ?? state?.resourceOffer?.defaults;
-  const allocationValid = (() => { try { if(creationAllocation) parseComputerSetupResources(creationAllocation,state?.resourceOffer); return true; } catch { return false; } })();
-  const creationInput = (media: 'automatic' | 'downloaded') => ({ accepted: true as const, termsVersion: terms.version, media, ...(creationAllocation ? { resources: creationAllocation } : {}) });
+  const recoveringWindowsCreation = state?.platform.os === 'windows' && state.vm.state === 'setup' && state.vm.creationRetryAvailable === true;
+  const allocationValid = recoveringWindowsCreation || (() => { try { if(creationAllocation) parseComputerSetupResources(creationAllocation,state?.resourceOffer); return true; } catch { return false; } })();
+  const creationInput = (media: 'automatic' | 'downloaded') => ({ accepted: true as const, termsVersion: terms.version, media, ...(!recoveringWindowsCreation && creationAllocation ? { resources: creationAllocation } : {}) });
   const terms = state?.setupTerms ?? (state?.platform.os === 'windows' ? computerSetupTerms.windows :
     state?.platform.supported && state.platform.vmEngine === 'apple-virtualization' ? computerSetupTerms.macStore : computerSetupTerms.mac);
   useEffect(() => setTermsAccepted(false), [terms.version]);
@@ -132,7 +133,7 @@ export function CustomerLocalSetupPage({ embedded = false, accountsOnly = false 
     let timer: ReturnType<typeof setTimeout>;
     async function poll() {
       try { if (!cancelled) await readState(); }
-      catch { if (!cancelled && live.current) setError(customerSetupFailureDetails(new Error('Progress could not be refreshed. Reopen local setup to reconnect.'))); }
+      catch { if (!cancelled && live.current && !stopBusy.current && !(actionBusy.current && actionCancelled.current)) setError(customerSetupFailureDetails(new Error('Progress could not be refreshed. Reopen local setup to reconnect.'))); }
       if (!cancelled) timer = setTimeout(() => void poll(), 2000);
     }
     timer = setTimeout(() => void poll(), 2000);
@@ -151,7 +152,7 @@ export function CustomerLocalSetupPage({ embedded = false, accountsOnly = false 
     } finally {
       if (live.current) {
         try { await readState(); }
-        catch { if (!failed) setError(customerSetupFailureDetails(new Error('Progress could not be refreshed. Reopen local setup to reconnect.'))); }
+        catch { if (!failed && !actionCancelled.current) setError(customerSetupFailureDetails(new Error('Progress could not be refreshed. Reopen local setup to reconnect.'))); }
       }
       actionBusy.current = false;
       if (live.current) setPending(null);
@@ -289,7 +290,7 @@ export function CustomerLocalSetupPage({ embedded = false, accountsOnly = false 
   // Active setup owns this view. Legacy recovery instructions remain available
   // only when work settles, including an idle login requirement or actual error.
   const loadingOnly = !embedded && !error && state?.vm.configuration?.state !== 'error' &&
-    state?.vm.runtime?.state !== 'error' && (busy || state?.vm.state === 'creating' || factoryPending ||
+    state?.vm.runtime?.state !== 'error' && (busy || state?.vm.state === 'creating' && !state.vm.creationRetryAvailable || factoryPending ||
     state?.vm.configuration?.state === 'installed' && draftComplete && !requiresConfigurationSave);
   const backNavigation = !accountsOnly && !reconnecting && step > 0 && <button type="button" aria-label="Back" title="Back"
     className="absolute left-5 top-5 flex h-10 w-10 items-center justify-center rounded-full text-neutral-500 transition-colors hover:bg-neutral-100 hover:text-neutral-950 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-500 focus-visible:ring-offset-2 disabled:opacity-40"
@@ -369,7 +370,8 @@ export function CustomerLocalSetupPage({ embedded = false, accountsOnly = false 
           <p className="text-sm leading-6 text-[#475467]">We’ll download Windows from Microsoft and prepare your mini computer. Each one needs a valid Windows license.</p>
         </div>}
         {(state?.vm.state === 'new' || state?.vm.creationRetryAvailable || vendorSetup && state?.vm.state === 'setup') && <div className="space-y-3">
-          {state?.resourceOffer && creationAllocation && (state.vm.state === 'new' || state.vm.creationRetryAvailable) && <ComputerSetupAdvancedSettings offer={state.resourceOffer} value={creationAllocation} disabled={busy} onChange={setCreationResources} />}
+          {state?.platform.os === 'windows' && state.vm.creationRetryAvailable && <p role="alert">Setup was interrupted. Retry setup to continue with your saved mini computer.</p>}
+          {!recoveringWindowsCreation && state?.resourceOffer && creationAllocation && (state.vm.state === 'new' || state.vm.creationRetryAvailable) && <ComputerSetupAdvancedSettings offer={state.resourceOffer} value={creationAllocation} disabled={busy} onChange={setCreationResources} />}
           <div className="space-y-4 rounded-2xl bg-[#f7f8fa] p-5 text-left text-sm text-[#475467]">
             <p className="font-medium text-[#182230]">Software license terms</p>
             <ul className="space-y-2.5">{terms.documents.map(document => <li key={document.id}>
@@ -411,7 +413,7 @@ export function CustomerLocalSetupPage({ embedded = false, accountsOnly = false 
             onClick={() => bridge && void run('Opening your mini computer…', () => bridge.openVmSetup())}>Open mini computer</button>}
         </div>}
         {state?.vm.state === 'setup' && vendorSetup && !progressing && <p role="alert">{state.vm.phase || 'Setup was interrupted. Your mini computer is preserved.'}</p>}
-        {state?.vm.state === 'setup' && !factorySetup && !vendorSetup && <>
+        {state?.vm.state === 'setup' && !state.vm.creationRetryAvailable && !factorySetup && !vendorSetup && <>
           {state.platform.os !== 'windows' && <p>Follow the welcome screens inside your mini computer, then connect it to Aglit.</p>}
           {state.platform.os === 'windows' && <p role="status">{state.vm.phase === 'windows-installation-stopped' ? 'Your mini computer is stopped. Open it to continue Windows setup.' : 'Getting your mini computer ready. Windows setup runs inside it.'}</p>}
           <button className={button} disabled={busy} onClick={() => bridge && void run('Opening your mini computer…', () => bridge.openVmSetup())}>Open mini computer</button>
