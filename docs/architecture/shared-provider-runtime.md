@@ -120,6 +120,31 @@ Application messages/outbox entries, presentation and approval receipts, task
 bindings and proof remain because the UI/security contracts need them. They are
 not replayed as provider history. Existing saved files are not bulk-deleted.
 
+## Native-only lifecycle deletion
+
+The generic desktop recovery loop has been removed, including inactive session disk
+scans, restart budgets, transcript-derived continuation prompts, attachment replay,
+and process-exit finalization relaunches. An ordinary chat process crash now surfaces
+its failure; the next explicit input resumes the original native Codex thread. The
+durable task scheduler continues to own task recovery and leases. Queued follow-ups
+are reconciled at bootstrap and when invocation ownership is released.
+
+Invalid native resume no longer forks a fresh thread as an automatic fallback. Its
+native error remains visible. Missing or corrupt native context requires an explicit
+new conversation rather than silently discarding context.
+
+Native item events in the shared invocation own assistant persistence and
+finalization. The request handler no longer scans transcript/todo/approval state at
+process exit to manufacture a duplicate final/progress message. Approval decisions
+and native tool gates remain authoritative; process exit cannot approve a tool or
+complete an Aglit task. Terminal stream publication precedes owner removal, and a
+replacement invocation or durable paused task retains its ownership protections.
+
+History no longer recognizes synthetic transcript-replay wrappers or projects those
+old wrappers into fabricated user cards. New authored inputs, task messages, tool
+presentation, native message identities, pagination and caching keep their current
+projection. Old saved files are not migrated or deleted.
+
 ## Further candidates, conditional on migration
 
 | Desktop path under `api/src/services/` | Retirement opportunity | What must survive |
@@ -127,16 +152,16 @@ not replayed as provider history. Existing saved files are not bulk-deleted.
 | `provider/codex-native-invocation.ts` | Replace duplicate native protocol/lifecycle translation with the shared harness | Durable input acknowledgement, mailbox recovery, native process ownership and native tool guards |
 | `provider/provider-request-handler.ts` | Remove duplicated provider orchestration as runtime callers converge | Admission, task/run binding, attachments, exactly one recovery owner and delivery guarantees |
 | `provider/provider-process-manager-service.ts` | Shrink to platform process and provider selection adapters | Process custody, cancellation and account isolation |
-| `chat/chat-history-service.ts` | Retire provider-history reconstruction and legacy interpretation after native-history projection lands | Aglit authorship, task/participant metadata, scoped proof, legacy history and bounded pagination |
-| Timeline modules now under `runtime-api/src/node/conversations/` | Verified assistant bodies now reference native storage; retire remaining provider copies only after consumer migration | Durable accepted-but-undelivered inputs, application-only events, causal order and old history |
+| `chat/chat-history-service.ts` | Retire provider-history reconstruction and legacy interpretation after native-history projection lands | Aglit authorship, task/participant metadata, scoped proof and bounded pagination |
+| Timeline modules now under `runtime-api/src/node/conversations/` | Verified assistant bodies now reference native storage; retire remaining provider copies only after consumer migration | Durable accepted-but-undelivered inputs, application-only events and causal order |
 | `chat/session-init-service.ts` | Replace provider setup with shared runtime conversation creation | Authorized conversation binding, task preallocation and account/model selection |
 | Approval modules now under `runtime-api/src/node/approvals/` | Shared state machine is moved; remove duplicate provider persistence only after recovery parity | Exact request and execution identity, durable decisions, expiry, replay rejection and original execution ownership |
 
 These are responsibility migrations, not permission to delete every listed file.
 The shared Node extraction moves their storage/state ownership; it does not yet
 retire provider history reconstruction or application lifecycle records. The provider
-request handler and chat-history service are each roughly 8,000 lines in this
-checkpoint; that indicates where to investigate, not a promised deletion count.
+request handler and chat-history service still contain application projection and
+admission logic; their presence does not imply a second provider execution loop.
 
 ## Folders that cannot be deleted wholesale
 
