@@ -62,6 +62,7 @@ public static class AglitWindowsPackageBuildJob {
  public sealed class Result{public uint ExitCode,ChildPid;public string ChildBirth,CompletionReason;public bool JobEmptyVerified,AssignedBeforeResume;}
  static void Need(bool v){if(!v)throw new InvalidOperationException("Original Windows package job unavailable");}
  static bool Valid(IntPtr h){return h!=IntPtr.Zero&&h!=new IntPtr(-1);}
+ static void ReleaseChild(ref PI child){if(Valid(child.Thread)){Need(CloseHandle(child.Thread));child.Thread=IntPtr.Zero;}if(Valid(child.Process)){Need(CloseHandle(child.Process));child.Process=IntPtr.Zero;}}
  static uint Active(IntPtr job){ACCOUNTING a;Need(QueryInformationJobObject(job,1,out a,(uint)Marshal.SizeOf(typeof(ACCOUNTING)),IntPtr.Zero));return a.Active;}
  static bool Drain(IntPtr job,int ms){var timer=Stopwatch.StartNew();do{if(Active(job)==0)return true;Thread.Sleep(25);}while(timer.ElapsedMilliseconds<ms);return false;}
  static long Birth(IntPtr p){long c,e,k,u;Need(GetProcessTimes(p,out c,out e,out k,out u)&&e==0);return c;}
@@ -84,11 +85,13 @@ public static class AglitWindowsPackageBuildJob {
    Need(Birth(parent)==ownerBirth&&ResumeThread(child.Thread)==1);
    var timer=Stopwatch.StartNew();string reason="natural";uint code=1;
    for(;;){uint state=WaitForSingleObject(child.Process,100);Need(state==0||state==258);if(state==0){Need(GetExitCodeProcess(child.Process,out code));if(code!=0)reason="command-failure";break;}if(WaitForSingleObject(parent,0)==0){reason="owner-exited";break;}long a=0,b=0;Need(GetFileSizeEx(outFile,out a)&&GetFileSizeEx(errFile,out b));if(a+b>65536){reason="output-budget";break;}if(timer.ElapsedMilliseconds>=21600000){reason="timeout";break;}}
-   if(reason=="natural"||reason=="command-failure"){drained=Drain(job,10000);if(!drained)reason="descendants-held";}
-   if(!drained){Need(TerminateJobObject(job,1)&&Drain(job,10000));drained=true;if(reason=="natural")reason="native-error";code=1;}
+   // After the exit witness and code are saved, release our process references
+   // before requiring job accounting to reach zero. Keep the job handle held.
+   if(reason=="natural"||reason=="command-failure"){ReleaseChild(ref child);drained=Drain(job,10000);if(!drained)reason="descendants-held";}
+   if(!drained){Need(TerminateJobObject(job,1));if(Valid(child.Process))Need(WaitForSingleObject(child.Process,10000)==0);ReleaseChild(ref child);Need(Drain(job,10000));drained=true;if(reason=="natural")reason="native-error";code=1;}
    Need(Active(job)==0);return new Result{ExitCode=code,ChildPid=child.Pid,ChildBirth=childBirth.ToString(),CompletionReason=reason,JobEmptyVerified=true,AssignedBeforeResume=true};
   }finally{
-   bool failed=false;try{if(Valid(child.Process)&&!assigned){if(!TerminateProcess(child.Process,1)||WaitForSingleObject(child.Process,10000)!=0)failed=true;}if(Valid(job)&&assigned&&!drained){if(!TerminateJobObject(job,1)||!Drain(job,10000))failed=true;}}catch{failed=true;}
+   bool failed=false;try{if(Valid(child.Process)&&!assigned){Need(TerminateProcess(child.Process,1)&&WaitForSingleObject(child.Process,10000)==0);ReleaseChild(ref child);}if(Valid(job)&&assigned&&!drained){Need(TerminateJobObject(job,1));if(Valid(child.Process))Need(WaitForSingleObject(child.Process,10000)==0);ReleaseChild(ref child);if(!Drain(job,10000))failed=true;}}catch{failed=true;}
    foreach(IntPtr h in new[]{child.Thread,child.Process,input,outFile,errFile,job,parent})if(Valid(h)&&!CloseHandle(h))failed=true;
    if(initialized)DeleteProcThreadAttributeList(attributes);if(attributes!=IntPtr.Zero)Marshal.FreeHGlobal(attributes);if(handles!=IntPtr.Zero)Marshal.FreeHGlobal(handles);if(env!=IntPtr.Zero)Marshal.FreeHGlobal(env);if(failed)throw new InvalidOperationException("Owned original Windows job closure unconfirmed");
   }
