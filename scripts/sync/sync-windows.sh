@@ -125,7 +125,7 @@ RSYNC_EXCLUDES=(
   --exclude='*.pid'
 
   # Generated files (rebuilt on Windows side)
-  --exclude='packages/desktop-app/src/generated/'
+  --exclude='packages/runtime-ui/src/generated/'
   --exclude='packages/desktop-app/api/src/generated/'
   --exclude='packages/types/src/generated/'
 

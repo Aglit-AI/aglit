@@ -1,6 +1,6 @@
 import type { components } from '@aglit-ai/types/generated/public-api-types';
 import { GENERATED_PUBLIC_API_ROUTE_SPECS } from '@aglit-ai/public-api-client/generated-routes';
-import { createScopedRemoteTransport } from '../../desktop-app/src/api/scoped-remote-transport';
+import { createScopedRemoteTransport } from '../../runtime-ui/src/api/scoped-remote-transport';
 import { compilePipelineConfig } from './pipeline-config.cjs';
 
 type Device = components['schemas']['RemotePipelineDevice'];

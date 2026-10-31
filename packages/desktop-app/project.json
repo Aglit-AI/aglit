@@ -8,6 +8,7 @@
   "namedInputs": {
     "uiInputs": [
       "sharedGlobals",
+      "{workspaceRoot}/packages/runtime-ui/**/*",
       "{projectRoot}/src/**/*",
       "{projectRoot}/*.html",
       "{projectRoot}/public/**/*",
@@ -115,7 +116,7 @@
       "{workspaceRoot}/scripts/sync/**/*",
       "{workspaceRoot}/packages/pipeline-app/workspaces/defaults/src/tools/**/*",
       "{workspaceRoot}/packages/desktop-app/api/src/**/*",
-      "{workspaceRoot}/packages/desktop-app/src/generated/**/*",
+      "{workspaceRoot}/packages/runtime-ui/src/generated/**/*",
       "{workspaceRoot}/packages/desktop-app/api/src/generated/**/*",
       "{workspaceRoot}/packages/root-workspace/src/**/*",
       "{workspaceRoot}/packages/types/schema/**/*",

@@ -23,11 +23,11 @@
     "electron",
     "shared/**/*.ts",
     "api/src/types/**/*.d.ts",
-    "src/components/chat/live-stream/cloudflareRealtimePeer.ts",
-    "src/components/chat/live-stream/cloudflareRealtimeProtocol.ts",
-    "src/components/chat/live-stream/cloudflareRealtimePublisher.ts",
-    "src/components/chat/live-stream/cloudflareRealtimeSessionApi.ts",
-    "src/components/chat/live-stream/persistentCloudflareRealtimePublisher.ts"
+    "../runtime-ui/src/components/chat/live-stream/cloudflareRealtimePeer.ts",
+    "../runtime-ui/src/components/chat/live-stream/cloudflareRealtimeProtocol.ts",
+    "../runtime-ui/src/components/chat/live-stream/cloudflareRealtimePublisher.ts",
+    "../runtime-ui/src/components/chat/live-stream/cloudflareRealtimeSessionApi.ts",
+    "../runtime-ui/src/components/chat/live-stream/persistentCloudflareRealtimePublisher.ts"
   ],
   "exclude": ["dist-electron", "**/*.test.ts", "**/*.spec.ts"]
 }

@@ -1,5 +1,5 @@
 import type { IncomingMessage, ServerResponse } from 'http';
-import { devChatDocumentRequest } from './src/utils/devChatDocumentRequest';
+import { devChatDocumentRequest } from '../runtime-ui/src/utils/devChatDocumentRequest';
 import { createRequire } from 'node:module';
 import react from '@vitejs/plugin-react-swc';
 import * as dotenv from 'dotenv';
@@ -656,13 +656,13 @@ export default defineConfig(async ({ mode, command }): Promise<UserConfig> => {
         '@aglit-ai/types': path.resolve(__dirname, '../types/src/index.ts'),
         // Local aliases
         '@/shared': path.resolve(__dirname, 'shared'),
-        '@/components': path.resolve(__dirname, 'src/components'),
-        '@/hooks': path.resolve(__dirname, 'src/hooks'),
-        '@/pages': path.resolve(__dirname, 'src/pages'),
-        '@/services': path.resolve(__dirname, 'src/services'),
-        '@/stores': path.resolve(__dirname, 'src/stores'),
-        '@/types': path.resolve(__dirname, 'src/types'),
-        '@': path.resolve(__dirname, 'src'),
+        '@/components': path.resolve(__dirname, '../runtime-ui/src/components'),
+        '@/hooks': path.resolve(__dirname, '../runtime-ui/src/hooks'),
+        '@/pages': path.resolve(__dirname, '../runtime-ui/src/pages'),
+        '@/services': path.resolve(__dirname, '../runtime-ui/src/services'),
+        '@/stores': path.resolve(__dirname, '../runtime-ui/src/stores'),
+        '@/types': path.resolve(__dirname, '../runtime-ui/src/types'),
+        '@': path.resolve(__dirname, '../runtime-ui/src'),
       },
     },
     optimizeDeps: {

@@ -14,7 +14,7 @@ import { resolveRuntimeEnvValue } from '../shared/runtime-env';
 log.transports.ipc.level = 'info';
 Object.assign(console, log.functions);
 
-import type { ApiAgent } from '../src/types/api';
+import type { ApiAgent } from '../../runtime-ui/src/types/api';
 
 type AgentConfig = ApiAgent & {
   greetingPhrases?: string[];

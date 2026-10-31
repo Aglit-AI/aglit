@@ -130,6 +130,7 @@
     "@aglit-ai/crypto": "workspace:*",
     "@aglit-ai/public-api-client": "workspace:*",
     "@aglit-ai/runtime-api": "workspace:*",
+    "@aglit-ai/runtime-ui": "workspace:*",
     "@aglit-ai/sdk": "workspace:*",
     "@aglit-ai/shared-ui": "workspace:*",
     "@aglit-ai/types": "workspace:*",

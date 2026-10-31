@@ -727,6 +727,7 @@ const PUBLIC_API_REMOTE_ACCESS_DEPLOY_PREFIXES = [
 ];
 const MANAGED_DESKTOP_TARGET_RULES = {
   'typecheck-ui': [
+    'packages/runtime-ui/',
     'packages/desktop-app/src/',
     'packages/desktop-app/index.html',
     'packages/desktop-app/preview-capture.html',
@@ -738,6 +739,7 @@ const MANAGED_DESKTOP_TARGET_RULES = {
     'packages/types/',
   ],
   'build-ui': [
+    'packages/runtime-ui/',
     'packages/desktop-app/src/',
     'packages/desktop-app/index.html',
     'packages/desktop-app/preview-capture.html',
@@ -803,7 +805,8 @@ const MANAGED_FAST_PATH_ALLOWED_PREFIXES = [
   'packages/pipeline-app/workspaces/defaults/',
   'packages/root-workspace/',
   'scripts/tools/generate-action-tool-types.ts',
-  'packages/desktop-app/src/',
+  'packages/runtime-ui/',
+    'packages/desktop-app/src/',
   'packages/desktop-app/api/src/',
   'packages/desktop-app/api/',
   'packages/desktop-app/electron/',
@@ -839,7 +842,8 @@ const MANAGED_RUNTIME_ONLY_TRACKED_PREFIXES = [
   'packages/pipeline-app/workspaces/defaults/',
   'packages/root-workspace/',
   'scripts/tools/generate-action-tool-types.ts',
-  'packages/desktop-app/src/',
+  'packages/runtime-ui/',
+    'packages/desktop-app/src/',
   'packages/desktop-app/api/',
   'packages/desktop-app/electron/',
   'packages/desktop-app/shared/',
