@@ -44,6 +44,8 @@ public static class AglitWindowsPackageBuildJob {
  [DefaultDllImportSearchPaths(DllImportSearchPath.System32)] [DllImport("kernel32.dll",CharSet=CharSet.Unicode,SetLastError=true)] static extern IntPtr CreateJobObject(IntPtr attributes,string name);
  [DefaultDllImportSearchPaths(DllImportSearchPath.System32)] [DllImport("kernel32.dll",SetLastError=true)] static extern bool SetInformationJobObject(IntPtr job,int type,ref EXTENDED data,uint length);
  [DefaultDllImportSearchPaths(DllImportSearchPath.System32)] [DllImport("kernel32.dll",SetLastError=true)] static extern bool QueryInformationJobObject(IntPtr job,int type,out ACCOUNTING data,uint length,IntPtr returned);
+ [DefaultDllImportSearchPaths(DllImportSearchPath.System32)] [DllImport("kernel32.dll",SetLastError=true)] static extern bool QueryInformationJobObject(IntPtr job,int type,IntPtr data,uint length,IntPtr returned);
+ [DefaultDllImportSearchPaths(DllImportSearchPath.System32)] [DllImport("kernel32.dll",SetLastError=true)] static extern bool WriteFile(IntPtr file,byte[] bytes,uint count,out uint written,IntPtr overlapped);
  [DefaultDllImportSearchPaths(DllImportSearchPath.System32)] [DllImport("kernel32.dll",SetLastError=true)] static extern bool AssignProcessToJobObject(IntPtr job,IntPtr process);
  [DefaultDllImportSearchPaths(DllImportSearchPath.System32)] [DllImport("kernel32.dll",SetLastError=true)] static extern bool TerminateJobObject(IntPtr job,uint exit);
  [DefaultDllImportSearchPaths(DllImportSearchPath.System32)] [DllImport("kernel32.dll",SetLastError=true)] static extern bool TerminateProcess(IntPtr process,uint exit);
@@ -65,6 +67,11 @@ public static class AglitWindowsPackageBuildJob {
  static void ReleaseChild(ref PI child){if(Valid(child.Thread)){Need(CloseHandle(child.Thread));child.Thread=IntPtr.Zero;}if(Valid(child.Process)){Need(CloseHandle(child.Process));child.Process=IntPtr.Zero;}}
  static uint Active(IntPtr job){ACCOUNTING a;Need(QueryInformationJobObject(job,1,out a,(uint)Marshal.SizeOf(typeof(ACCOUNTING)),IntPtr.Zero));return a.Active;}
  static bool Drain(IntPtr job,int ms){var timer=Stopwatch.StartNew();do{if(Active(job)==0)return true;Thread.Sleep(25);}while(timer.ElapsedMilliseconds<ms);return false;}
+ static void ObserveDrain(IntPtr job,IntPtr error){
+  IntPtr buffer=Marshal.AllocHGlobal(65536);try{uint assigned=0,queryError=0;var members=new List<string>();if(QueryInformationJobObject(job,3,buffer,65536,IntPtr.Zero)){assigned=unchecked((uint)Marshal.ReadInt32(buffer));uint count=unchecked((uint)Marshal.ReadInt32(buffer,4));Need(count<=8191);for(int i=0;i<count;i++){long pid=Marshal.ReadIntPtr(buffer,8+i*IntPtr.Size).ToInt64();Need(pid>=0&&pid<=UInt32.MaxValue);members.Add(pid.ToString());}}else queryError=unchecked((uint)Marshal.GetLastWin32Error());
+   byte[] bytes=new UTF8Encoding(false).GetBytes("{\"kind\":\"aglit-native-job-drain-observation-v1\",\"active\":"+Active(job)+",\"assigned\":"+assigned+",\"members\":["+String.Join(",",members)+"],\"queryError\":"+queryError+"}\n");long length;Need(GetFileSizeEx(error,out length));if(length+bytes.Length<=65536){uint written;Need(WriteFile(error,bytes,(uint)bytes.Length,out written,IntPtr.Zero)&&written==bytes.Length);}
+  }finally{Marshal.FreeHGlobal(buffer);}
+ }
  static long Birth(IntPtr p){long c,e,k,u;Need(GetProcessTimes(p,out c,out e,out k,out u)&&e==0);return c;}
  static void Write(string path,string value){using(var f=new FileStream(path,FileMode.CreateNew,FileAccess.Write,FileShare.None,4096,FileOptions.WriteThrough)){byte[] b=new UTF8Encoding(false).GetBytes(value+"\n");f.Write(b,0,b.Length);f.Flush(true);}}
  public static Result Run(string app,string[] args,string directory,string capsule,Dictionary<string,string> environment,int ownerPid,long ownerBirth,string operationId,string originSha){
@@ -87,7 +94,7 @@ public static class AglitWindowsPackageBuildJob {
    for(;;){uint state=WaitForSingleObject(child.Process,100);Need(state==0||state==258);if(state==0){Need(GetExitCodeProcess(child.Process,out code));if(code!=0)reason="command-failure";break;}if(WaitForSingleObject(parent,0)==0){reason="owner-exited";break;}long a=0,b=0;Need(GetFileSizeEx(outFile,out a)&&GetFileSizeEx(errFile,out b));if(a+b>65536){reason="output-budget";break;}if(timer.ElapsedMilliseconds>=21600000){reason="timeout";break;}}
    // After the exit witness and code are saved, release our process references
    // before requiring job accounting to reach zero. Keep the job handle held.
-   if(reason=="natural"||reason=="command-failure"){ReleaseChild(ref child);drained=Drain(job,10000);if(!drained)reason="descendants-held";}
+   if(reason=="natural"||reason=="command-failure"){ReleaseChild(ref child);drained=Drain(job,10000);if(!drained){ObserveDrain(job,errFile);reason="descendants-held";}}
    if(!drained){Need(TerminateJobObject(job,1));if(Valid(child.Process))Need(WaitForSingleObject(child.Process,10000)==0);ReleaseChild(ref child);Need(Drain(job,10000));drained=true;if(reason=="natural")reason="native-error";code=1;}
    Need(Active(job)==0);return new Result{ExitCode=code,ChildPid=child.Pid,ChildBirth=childBirth.ToString(),CompletionReason=reason,JobEmptyVerified=true,AssignedBeforeResume=true};
   }finally{
