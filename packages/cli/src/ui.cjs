@@ -20,6 +20,8 @@ async function createUi(interactive) {
     step: (_label, action) => action(),
     result: value => process.stdout.write(JSON.stringify(value, null, 2) + '\n'),
     info: message => process.stderr.write(message + '\n'),
+    selection: (label, value) => process.stderr.write(label + ': ' + clean(value) + '\n'),
+    permissions: () => process.stderr.write('In System Settings → Privacy & Security, enable Aglit AI in Screen Recording and Accessibility. Keep each pane open until its permission is granted. Previously denied permissions must be enabled there manually.\n'),
     finish() {},
   };
   const p = await import('@clack/prompts');
@@ -38,6 +40,8 @@ async function createUi(interactive) {
       validate: value => value && (!value.trim() || value.length > 100 || /[\x00-\x1f\x7f-\x9f]/.test(value)) ? 'Use 1–100 printable characters.' : undefined })),
     provider: (providers, preferred) => answer(p.select({ message: 'Choose your AI provider', initialValue: preferred,
       options: providers.map(value => ({ value, label: value === 'codex' ? 'Codex' : 'Claude' })) })),
+    selection: (label, value) => p.log.step(clean(label) + '\n' + clean(value)),
+    permissions: () => p.note('Enable Aglit AI in System Settings → Privacy & Security:\n1. Screen Recording (Screen & System Audio Recording on newer macOS)\n2. Accessibility\n\nSetup waits for each grant before opening the next pane.\nPreviously denied permissions must be enabled there manually.\nIf macOS asks you to quit and reopen Aglit AI, do so and rerun aglit init.', 'Allow screen sharing and input'),
     teams(value) {
       const teams = teamsFromRoles(value);
       p.note(teams.length ? teams.map(team => `${clean(team.id)}  ${team.roles.map(clean).join(', ')}`).join('\n') : 'No team memberships.', 'Your teams');

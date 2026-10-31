@@ -193,9 +193,9 @@ async function main() {
         ['codex', 'claude'].find(candidate => available.includes(candidate)) : available.length === 1 ? available[0] : null;
     if ((!values.provider || !provider) && available.length && interactive) provider = await ui.provider(available, provider || detected.preferred);
     if (!provider || !available.includes(provider)) throw Error('Sign in to Codex or Claude on this computer, then rerun aglit init --provider codex|claude.');
-    ui.info(`AI provider: ${provider}`);
+    ui.selection('AI provider', provider === 'codex' ? 'Codex' : 'Claude');
     await ui.step('Save computer settings', () => control('configure', { name, provider }));
-    if (process.platform === 'darwin') ui.info('Approve the macOS screen recording and input-control requests. Setup waits for each permission before continuing. Previously denied permissions must be enabled in System Settings.');
+    if (process.platform === 'darwin') ui.permissions();
     const permissions = await ui.step('Waiting for screen recording and input permissions', () => control('permissions'));
     if (!interactive) ui.result(permissions);
     if (permissions.permissions?.supported && (permissions.permissions.screenRecording !== 'granted' || permissions.permissions.accessibility !== 'granted'))
