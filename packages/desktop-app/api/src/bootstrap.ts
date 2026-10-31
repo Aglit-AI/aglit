@@ -351,7 +351,7 @@ export async function bootstrapServices(options: BootstrapOptions = {}): Promise
   container.registerInstance('ToolsProviderService', toolsProviderService);
   agentManagementService.setToolsProviderService(toolsProviderService);
 
-  // Register the approval classifier and managed system agents
+  // Register managed system agents
   const { getSystemAgents } = await import('./services/agent/system-agents');
   const systemAgents = getSystemAgents();
   for (const agent of systemAgents) {

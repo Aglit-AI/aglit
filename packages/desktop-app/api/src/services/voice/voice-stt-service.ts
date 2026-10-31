@@ -30,17 +30,6 @@ import {
   isNoiseSuppressionAvailable,
   stopNoiseSuppression,
 } from '../noise-suppression-bridge';
-export {
-  VAD_SEGMENT_CONFIG,
-  VADSpeechSegmenterService,
-  FixedWindowSpeechSegmenterService,
-  type VADSpeechSegmenterConfig,
-  type FixedWindowSegmenterConfig,
-  type SpeechSegment,
-  type SpeechSegmenter,
-  type SpeechSegmenterState,
-} from './segmenters';
-
 // ─── Logging ──────────────────────────────────────────────────────────────────
 
 const VOICE_DEBUG_ENABLED = false;

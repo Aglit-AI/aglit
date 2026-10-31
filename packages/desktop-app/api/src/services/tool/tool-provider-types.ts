@@ -5,7 +5,7 @@ import {
   MCPTool,
   Provider,
 } from '@aglit-ai/types';
-import type { SampleUtteranceConfig } from './sample-utterance-matching-service';
+import type { SampleUtteranceConfig } from './sample-utterances';
 
 /**
  * Standard tool representation returned by provider services.

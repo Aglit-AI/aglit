@@ -23,7 +23,7 @@ import {
   buildToolId,
   parseToolId,
 } from './tool-provider-types';
-import { normalizeSampleUtterances } from './sample-utterance-matching-service';
+import { normalizeSampleUtterances } from './sample-utterances';
 import { DEFAULT_MAX_TOOL_RESPONSE_SIZE } from './tool-response-size';
 import { buildPresentationToolReason } from './tool-reason';
 import { FirstPartyToolsProviderService } from './first-party-tools-provider-service';
