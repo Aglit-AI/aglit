@@ -276,3 +276,12 @@ the returned binding with `--apply <launch.json> <bindingSha256>`; it archives t
 original receipt, records failure without execution or publication, and allows the
 ordinary service to reconcile. A changed module, configuration or existing command
 log prevents this repair; preserve that uncertain attempt for further inspection.
+
+When a shared worker catalog becomes asynchronous or moves to account-owned
+storage, exercise Desktop's actual API and Electron production compilers before
+another native build. Remove obsolete generated catalog adapters rather than
+restoring deployment inventory as server authorization. Desktop invitation target
+checks can retain their additional identity-bound local profile check after worker
+verification; keep it separate from the server directory, project no administrator
+grants, and reject unknown, retired, ambiguous and wrong-key targets. Verify the
+normal packaged runtime closure includes any newly imported shared helper.

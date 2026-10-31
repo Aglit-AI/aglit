@@ -228,7 +228,7 @@ if (buildApiDirectToDistElectron) {
 // copying TypeScript source would leave packaged Node unable to load them.
 try {
   const sharedWorkerEntries = [
-    'team-access-catalog',
+    'managed-device-registry-types',
     'team-invitation-scope-shared',
     'team-welcome-email',
     'third-party-api/device-signature-auth',

@@ -1,6 +1,6 @@
 import type { FileStorageManager } from '../core/file-storage-manager';
 import type { InvitationRuntimeInput } from './invitation-conversation-runtime';
-import { teamDefinition } from '../../../../../public-api/src/worker/team-access-catalog';
+import { managedInvitationTeam as teamDefinition } from './managed-invitation-team';
 import { buildTeamWelcomeEmail } from '../../../../../public-api/src/worker/team-welcome-email';
 import { UserOAuthRouter } from '../../routers/user-oauth-router';
 import type { components } from '../../../../../types/src/generated/invitation-runtime-api';
