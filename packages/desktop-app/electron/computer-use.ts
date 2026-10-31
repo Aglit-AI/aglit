@@ -1,3 +1,5 @@
+import { randomUUID } from 'node:crypto';
+import { listPackageReferences, resolveManagedWorkspacePrimaryAgentId } from '../api/src/services/workspace/workspace-service';
 import { app, dialog, shell } from 'electron';
 import type { RemoteSessionSummary } from '@aglit-ai/types';
 import fs from 'node:fs';
@@ -120,7 +122,7 @@ Expires: ${new Date(challenge.expiresAt).toLocaleTimeString()}`,
     }
     const client = createDesktopPublicApiClient();
     const url = client.resolveUrl(route as never, input as never);
-    const body = Object.fromEntries(Object.entries(input).filter(([key]) => key !== 'teamId' && key !== 'deviceId'));
+    const body = Object.fromEntries(Object.entries(input).filter(([key]) => !route.includes(':' + key)));
     const response = await fetch(url, {
       method, headers: { ...headers, Origin: new URL(url).origin, ...(method === 'POST' ? { 'Content-Type': 'application/json' } : {}) },
       ...(method === 'POST' ? { body: JSON.stringify(body) } : {}),
@@ -216,7 +218,37 @@ Expires: ${new Date(challenge.expiresAt).toLocaleTimeString()}`,
         setComputerUseStartup(true);
         return status();
       }
-      case 'teams': return publicRequest('/companies/me/roles', {});
+      case 'open-teams': {
+        await account();
+        await shell.openExternal('https://teams.aglit.ai/');
+        return { opened: true, url: 'https://teams.aglit.ai/' };
+      }
+      case 'teams': return publicRequest('/team/access', {});
+      case 'setup-team': {
+        const actor = await account();
+        const config = await settings.getSettings();
+        if (!config.remoteAccessDeviceId || !config.enableAnywhereAccess)
+          throw new Error('Run aglit init and enable Anywhere Access first');
+        const references = (await listPackageReferences(storage)).filter(reference =>
+          reference.enabled !== false && (!input.workspaceId || reference.id === input.workspaceId));
+        if (references.length !== 1) throw new Error('Select one installed workspace with --workspace; team setup does not create workspace records');
+        const workspaceId = references[0].id;
+        const managerAgentId = await resolveManagedWorkspacePrimaryAgentId(storage, workspaceId);
+        if (!managerAgentId) throw new Error('The selected local workspace needs a primary assistant');
+        const payload = {
+          teamName: input.name.trim(), workspaceId, managerAgentId,
+          managerDeviceId: config.remoteAccessDeviceId, deviceIds: [config.remoteAccessDeviceId],
+          ...(input.teamId ? { teamId: input.teamId } : {}),
+        };
+        const signature = JSON.stringify([actor.userId, payload]);
+        const pending = await storage.get<{ signature: string; requestId: string }>('computer-use', 'pending-team-setup');
+        const requestId = pending?.signature === signature ? pending.requestId : randomUUID();
+        await storage.put('computer-use', 'pending-team-setup', { signature, requestId });
+        const team = await publicRequest('/team/setup', { ...payload, requestId }, 'POST') as { teamId: string };
+        await storage.put('computer-use', 'team', { teamId: team.teamId });
+        await storage.delete('computer-use', 'pending-team-setup');
+        return { ...team, managementUrl: 'https://teams.aglit.ai/' };
+      }
       case 'pipelines': {
         const current = await account();
         const catalog = await publicRequest('/remote-access/api/pipelines', {}) as { authenticatedEmail?: string; transport?: string; devices?: unknown[] };

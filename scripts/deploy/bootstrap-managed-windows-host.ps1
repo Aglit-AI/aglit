@@ -3,7 +3,6 @@ param(
   [string]$WifiProfileName = '',
   [Parameter(Mandatory = $true)][string]$ManagedDeviceId,
   [Parameter(Mandatory = $true)][string]$ManagedDeviceName,
-  [Parameter(Mandatory = $true)][string]$ManagedDevicePrivateKeyBase64,
   [Parameter(Mandatory = $true)][string]$ManagedModelProviderConfigurationBase64,
   [Parameter(Mandatory = $true)][string]$ManagedModelProviderScriptBase64,
   [Parameter(Mandatory = $true)][string]$GithubCliInstallerScriptBase64,
@@ -18,18 +17,10 @@ if ($env:USERNAME -ine $HostUser) {
 . ([ScriptBlock]::Create([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($ManagedModelProviderScriptBase64))))
 $modelPreset = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($ManagedModelProviderConfigurationBase64)) | ConvertFrom-Json
 Assert-ManagedModelProviderPreset -DeviceId $ManagedDeviceId -Preset $modelPreset
-$keyBytes = [Convert]::FromBase64String($ManagedDevicePrivateKeyBase64)
-$keyPem = [Text.Encoding]::UTF8.GetString($keyBytes)
-if ($keyPem -notmatch '-----BEGIN (RSA )?PRIVATE KEY-----') {
-  throw 'Managed identity is not a PEM private key.'
-}
 $userData = Join-Path $env:APPDATA 'Aglit AI'
 $keyPath = Join-Path $userData 'app-rsa-key.pem'
-if (Test-Path -LiteralPath $keyPath) {
-  $existing = (Get-Content -LiteralPath $keyPath -Raw).Replace("`r`n", "`n").Trim()
-  if ($existing -cne $keyPem.Replace("`r`n", "`n").Trim()) {
-    throw 'Existing runtime identity differs from the registered identity; it was preserved.'
-  }
+if (-not (Test-Path -LiteralPath $keyPath -PathType Leaf)) {
+  throw 'Sign in and initialize Aglit on this original computer first; controller identity provisioning is retired.'
 }
 
 $hardening = [ScriptBlock]::Create([Text.Encoding]::UTF8.GetString(
@@ -72,7 +63,6 @@ if (-not $chrome) {
 }
 
 New-Item -ItemType Directory -Path $userData -Force | Out-Null
-if (-not (Test-Path -LiteralPath $keyPath)) { [IO.File]::WriteAllBytes($keyPath, $keyBytes) }
 Set-ManagedModelProviderProfile -ProfilePath $userData -DeviceId $ManagedDeviceId -Preset $modelPreset -DeviceName $ManagedDeviceName
 
 foreach ($name in @('sshd', 'Tailscale')) {

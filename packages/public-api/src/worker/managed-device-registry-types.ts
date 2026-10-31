@@ -17,7 +17,6 @@ export type ManagedRegistryWorkspace = {
   primaryAssistantShortDescription?: string;
   primaryAssistantExamplePhrases?: string[];
   runtimeConfig?: Record<string, unknown>;
-  remoteAccessAllowedEmailPatterns?: string[];
 };
 
 export type ManagedRegistryRemoteAccess = {
@@ -27,11 +26,6 @@ export type ManagedRegistryRemoteAccess = {
   companyId?: string;
   organizationId?: string;
   teamId?: string;
-  ownerUserId?: string;
-  ownerEmail?: string;
-  registeredByUserId?: string;
-  registeredByEmail?: string;
-  registeredByRole?: string;
 };
 
 export type ManagedRegistryDeviceIdentity = {
@@ -108,7 +102,6 @@ export type ManagedDeviceRegistryEntry = {
   iosDevices?: ManagedRegistryIosDevice[];
   vmName?: string;
   macosVmOptimizations?: ManagedRegistryMacosVmOptimizations;
-  remoteAccessAllowedEmailPatterns?: string[];
   workspaces?: ManagedRegistryWorkspace[];
   deviceIdentity?: ManagedRegistryDeviceIdentity;
 };
@@ -255,7 +248,6 @@ const normalizeFlatDevice = (value: unknown): ManagedDeviceRegistryEntry | null 
           },
         }
       : {}),
-    remoteAccessAllowedEmailPatterns: normalizeStringArray(record.remoteAccessAllowedEmailPatterns),
     workspaces: Array.isArray(record.workspaces)
       ? record.workspaces.filter(
           (workspace): workspace is ManagedRegistryWorkspace =>

@@ -2,17 +2,7 @@
 
 const clean = value => String(value ?? '').replace(/[\x00-\x1f\x7f-\x9f]/g, '');
 function teamsFromRoles(value) {
-  const teams = new Map();
-  for (const company of value?.companies || []) {
-    for (const team of [...(company.teams || []), ...(company.organizations || []).flatMap(organization => organization.teams || [])]) {
-      if (typeof team.teamId === 'string') teams.set(team.teamId, { id: team.teamId, roles: team.roles || [] });
-    }
-  }
-  for (const role of value?.roles || []) {
-    const id = role.teamId || (role.scopeType === 'team' ? role.scopeId : null);
-    if (typeof id === 'string' && !teams.has(id)) teams.set(id, { id, roles: [role.roleLabel || role.role].filter(Boolean) });
-  }
-  return [...teams.values()];
+  return (value?.teams || []).map(team => ({ id: team.teamId, roles: [team.canManage ? 'Administrator' : 'Member'] }));
 }
 async function createUi(interactive) {
   if (!interactive) return {

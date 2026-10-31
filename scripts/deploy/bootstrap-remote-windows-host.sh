@@ -44,8 +44,8 @@ resolved="$(node --experimental-strip-types "$ROOT_DIR/scripts/deploy/managed-de
 ssh_host="$(printf '%s' "$resolved" | node -e '
 let input=""; process.stdin.on("data", d => input += d); process.stdin.on("end", () => {
   const target=JSON.parse(input);
-  if (target.runtimeTarget !== "host" || !target.sshHost || !target.managedDeviceId || !target.managedDevicePrivateKeyBase64) {
-    console.error("Native Windows bootstrap requires a registered host runtime and its seeded identity."); process.exit(1);
+  if (target.runtimeTarget !== "host" || !target.sshHost || !target.managedDeviceId) {
+    console.error("Native Windows bootstrap requires a registered host runtime with local account setup."); process.exit(1);
   }
   process.stdout.write(target.sshHost);
 });')"
@@ -55,7 +55,6 @@ let input=""; process.stdin.on("data", d => input += d); process.stdin.on("end",
   const target=JSON.parse(input), root=process.argv[1];
   const config={HostUser:target.hostUser,WifiProfileName:process.argv[2],
     ManagedDeviceId:target.managedDeviceId,ManagedDeviceName:target.managedDeviceName,
-    ManagedDevicePrivateKeyBase64:target.managedDevicePrivateKeyBase64,
     ManagedModelProviderConfigurationBase64:fs.readFileSync(path.join(root,"scripts/deploy/managed-model-provider.json")).toString("base64"),
     ManagedModelProviderScriptBase64:fs.readFileSync(path.join(root,"scripts/deploy/managed-model-provider.ps1")).toString("base64"),
     GithubCliInstallerScriptBase64:fs.readFileSync(path.join(root,"scripts/deploy/install-managed-github-cli.ps1")).toString("base64"),

@@ -6871,6 +6871,9 @@ export class RemoteAccessService extends EventEmitter {
     if (!dependenciesReady) {
       throw new Error('Tunnel provider dependencies are unavailable');
     }
+    // Enroll the public key through the signed-in owner before asking for a connector.
+    // Existing unattended runtimes renew with their already-enrolled device proof.
+    if (!this.isManagedRemoteAccessRuntime()) await this.refreshUserRemoteAccessDevice(userId, registeredDevice);
     const deviceTunnel = await this.requestUserRemoteAccessTunnelToken(registeredDevice);
 
     const localPort = this.tunnelConfig.localPort;
@@ -7919,7 +7922,9 @@ export class RemoteAccessService extends EventEmitter {
     const appVersion =
       (process.env.AGLIT_APP_VERSION || process.env.npm_package_version || '').trim() || undefined;
 
+    const appKey = await this.getOrGenerateAppRSAKeypair();
     const registrationPayload = {
+      publicKey: appKey.publicKey,
       deviceId,
       deviceName,
       ...(appVersion ? { appVersion } : {}),
@@ -7929,7 +7934,7 @@ export class RemoteAccessService extends EventEmitter {
     };
 
     const managedRuntime = this.isManagedRemoteAccessRuntime();
-    const signature = JSON.stringify([userId, remoteDeviceRegistrationSignature(registrationPayload)]);
+    const signature = JSON.stringify([userId, appKey.fingerprint, remoteDeviceRegistrationSignature(registrationPayload)]);
     const needsRegistration = !managedRuntime && this.userRemoteAccessRegistrationSignature !== signature;
     if (needsRegistration) {
       this.log(`📡 Registering device with API: deviceId=${deviceId}, deviceName=${deviceName}`);

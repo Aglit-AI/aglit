@@ -1,13 +1,12 @@
 import type { Context } from 'hono';
-import { hasTeamDirectoryMonitoringPermission } from './team-directory-permissions';
 
 export function isTeamManagementRequest(url: URL, path: string): boolean {
-  return url.hostname === 'teams.aglit.ai' || path === '/team' || path === '/team/login' || path === '/api/team/access';
+  return url.hostname === 'teams.aglit.ai' || path === '/team' || path === '/team/login' || ['/api/team/access', '/api/team/setup'].includes(path);
 }
 export function isTeamManagementPage(url: URL, path: string): boolean {
   return path === '/team' || url.hostname === 'teams.aglit.ai' && ['/', '/access'].includes(path);
 }
-type TeamManagementActor = { email: string; canMonitorAllTeams: boolean };
+type TeamManagementActor = { userId: string; email: string };
 /** Reads only server-verified human auth context; request emails, roles and headers are not identities. */
 export function getTeamManagementActor(c: Context): TeamManagementActor | undefined {
   const auth = c.get('authContext') as {
@@ -20,7 +19,7 @@ export function getTeamManagementActor(c: Context): TeamManagementActor | undefi
       !auth.actor?.id || !auth.actor.email || auth.actor.id !== auth.subject?.id ||
       auth.actor.email.trim().toLowerCase() !== auth.subject?.email?.trim().toLowerCase()) return;
   const email = auth.actor.email.trim().toLowerCase();
-  return { email, canMonitorAllTeams: hasTeamDirectoryMonitoringPermission(email) };
+  return { userId: (c.get('authenticatedUser') as { registeredUserId?: string } | undefined)?.registeredUserId || auth.actor.id, email };
 }
 /** Must run after consolidated requireAuth; a role, host or claimed email never authenticates a user. */
 export function authorizeTeamManagementActor(c: Context): Response | undefined {

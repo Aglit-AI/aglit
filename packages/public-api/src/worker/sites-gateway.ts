@@ -81,10 +81,10 @@ function exactQuery(url: URL, allowed: readonly string[], required: readonly str
   return [...url.searchParams.keys()].every(key => allowed.includes(key) && url.searchParams.getAll(key).length === 1) &&
     required.every(key => url.searchParams.has(key));
 }
-function authorizedSite(host: string, sites: readonly PrivateSite[]): AuthorizedPrivateSite | undefined {
+async function authorizedSite(env: SitesEnv, host: string, sites: readonly PrivateSite[]): Promise<AuthorizedPrivateSite | undefined> {
   const site = resolvePrivateSite(host, sites);
   if (!site) return;
-  const team = teamForDevice(site.deviceId);
+  const team = await teamForDevice(env, site.deviceId);
   const agentId = team ? privateSiteAgentId(site, team.workspaceId) : undefined;
   return team && agentId ? { ...site, team, hostname: host, agentId } : undefined;
 }
@@ -138,7 +138,7 @@ export function createSitesGateway(deps: SitesGatewayDependencies, sites: readon
         const target = url.searchParams.get('target');
         const challenge = url.searchParams.get('challenge');
         const destination = returnPath(url.searchParams.get('return_to'));
-        const site = target ? authorizedSite(target, sites) : undefined;
+        const site = target ? await authorizedSite(c.env as SitesEnv, target, sites) : undefined;
         // Validate redirect inputs before authentication, without disclosing site metadata.
         if (isLogin && target && (!site || !challenge || !TOKEN.test(challenge) || !destination)) return error(400);
         if (isLogin && !target && (url.searchParams.has('target') || challenge || url.searchParams.has('return_to'))) return error(400);
@@ -157,7 +157,7 @@ export function createSitesGateway(deps: SitesGatewayDependencies, sites: readon
         const links: string[] = [];
         if (sites.length > 64) return error(503);
         for (const entry of sites) {
-          const candidate = authorizedSite(privateSiteHostname(entry), sites);
+          const candidate = await authorizedSite(c.env as SitesEnv, privateSiteHostname(entry), sites);
           if (candidate && await member(c, candidate, principal))
             links.push(`<li><a href="https://${html(candidate.hostname)}/_sites/auth/start">${html(candidate.displayName)}</a><p>${html(candidate.description)}</p></li>`);
         }
@@ -166,7 +166,7 @@ export function createSitesGateway(deps: SitesGatewayDependencies, sites: readon
         return secureResponse(new Response(`<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Aglit Sites</title><main><h1>Sites</h1>${links.length ? `<ul>${links.join('')}</ul>` : '<p>No sites are available for your team.</p>'}</main></html>`, { headers }));
       }
 
-      const site = authorizedSite(url.hostname, sites);
+      const site = await authorizedSite(c.env as SitesEnv, url.hostname, sites);
       if (!site) return error(404);
       if (url.pathname === '/_sites/auth/start') {
         if (c.req.method !== 'GET' || !exactQuery(url, ['return_to'])) return error(400);

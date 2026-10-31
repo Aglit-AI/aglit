@@ -11,7 +11,6 @@ import type { DeviceAuthResult } from './third-party-api/device-signature-auth';
 
 import type { KVNamespace } from '@cloudflare/workers-types';
 import type { Context, MiddlewareHandler } from 'hono';
-import generatedEnterpriseWorkspaces from '../../../pipeline-app/data/generated-enterprise-workspaces.json';
 
 type AuthenticatedUser = {
   id?: string;
@@ -20,7 +19,7 @@ type AuthenticatedUser = {
   deviceId?: string;
 };
 
-type ModelCompanyAllowlistRecord = {
+type ModelAccountSettings = {
   company: {
     id: string;
     name: string;
@@ -30,27 +29,8 @@ type ModelCompanyAllowlistRecord = {
   localModelAccountRequired?: boolean;
 };
 
-type ModelDemoAccountAllowlistRecord = ModelCompanyAllowlistRecord & {
-  email: string;
-  allowedCompanyIds?: string[];
-  deviceIds?: string[];
-};
-
-type ModelUserAccountAllowlistRecord = ModelCompanyAllowlistRecord & {
+type ModelUserAccountRecord = ModelAccountSettings & {
   userId: string;
-  email: string;
-  enabled?: boolean;
-};
-
-type ModelDeviceAllowlistRecord = {
-  deviceId: string;
-  platform?: string;
-  tags?: string[];
-  companies?: ModelCompanyAllowlistRecord['company'][];
-  demoAccounts?: string[];
-  emailPatterns?: string[];
-  modelAccountPoolId?: string;
-  localModelAccountRequired?: boolean;
   enabled?: boolean;
 };
 
@@ -87,32 +67,6 @@ const MODEL_WORKER_MAX_ATTEMPTS = 5;
 // accepted the POST, and replaying it can duplicate generation work and quota.
 const TRANSIENT_MODEL_WORKER_STATUSES = new Set([502, 503, 521, 522, 523]);
 const MODEL_WORKER_RETRY_DELAYS_MS = [1_000, 2_000, 4_000, 8_000] as const;
-const MODEL_ALLOWLIST_CACHE_TTL_MS = 60_000;
-const MODEL_ALLOWLIST_CACHE_MAX_ENTRIES = 256;
-
-type ModelAllowlistCacheEntry = { value: unknown; cachedAt: number };
-const modelAllowlistCache = new Map<string, ModelAllowlistCacheEntry>();
-
-const readCachedAllowlistJson = async <T>(
-  kv: KVNamespace | undefined,
-  key: string
-): Promise<T | null> => {
-  const now = Date.now();
-  const cached = modelAllowlistCache.get(key);
-  if (cached && now - cached.cachedAt <= MODEL_ALLOWLIST_CACHE_TTL_MS) {
-    return cached.value as T | null;
-  }
-  const value = kv ? await kv.get<T>(key, { type: 'json' }) : null;
-  modelAllowlistCache.delete(key);
-  modelAllowlistCache.set(key, { value, cachedAt: now });
-  while (modelAllowlistCache.size > MODEL_ALLOWLIST_CACHE_MAX_ENTRIES) {
-    const oldestKey = modelAllowlistCache.keys().next().value as string | undefined;
-    if (!oldestKey) break;
-    modelAllowlistCache.delete(oldestKey);
-  }
-  return value;
-};
-
 export const shouldRetryTransientModelWorkerAttempt = (
   method: string,
   attempt: number,
@@ -123,16 +77,6 @@ export const shouldRetryTransientModelWorkerAttempt = (
 
 let workerIdentityPrivateKeyPromise: Promise<CryptoKey> | null = null;
 let workerIdentityPrivateKeyMaterial: string | null = null;
-type GeneratedWorkspaceCompany = {
-  companyId?: string;
-  companyName?: string;
-};
-
-type GeneratedWorkspaceEntry = {
-  companyId?: string;
-  isDemoComputer?: boolean;
-};
-
 export const isTransientModelWorkerResponse = async (response: Response): Promise<boolean> => {
   if (TRANSIENT_MODEL_WORKER_STATUSES.has(response.status)) return true;
   // Never consume a successful model stream before forwarding it. Waiting for
@@ -149,42 +93,6 @@ export const isTransientModelWorkerResponse = async (response: Response): Promis
     return false;
   }
 };
-
-const GENERATED_MODEL_ALLOWLIST = (() => {
-  const companies = Array.isArray((generatedEnterpriseWorkspaces as any)?.companies)
-    ? ((generatedEnterpriseWorkspaces as any).companies as GeneratedWorkspaceCompany[])
-    : [];
-  const workspaces = Array.isArray((generatedEnterpriseWorkspaces as any)?.workspaces)
-    ? ((generatedEnterpriseWorkspaces as any).workspaces as GeneratedWorkspaceEntry[])
-    : [];
-  const demoCompanyIds = new Set(
-    workspaces
-      .filter(workspace => workspace && workspace.isDemoComputer)
-      .map(workspace =>
-        typeof workspace.companyId === 'string' ? workspace.companyId.trim().toLowerCase() : ''
-      )
-      .filter(Boolean)
-  );
-  const records = new Map<string, ModelCompanyAllowlistRecord>();
-  for (const company of companies) {
-    const companyId =
-      typeof company?.companyId === 'string' ? company.companyId.trim().toLowerCase() : '';
-    if (!companyId) {
-      continue;
-    }
-    records.set(companyId, {
-      company: {
-        id: companyId,
-        name:
-          typeof company?.companyName === 'string' && company.companyName.trim().length > 0
-            ? company.companyName.trim()
-            : companyId,
-      },
-      tier: demoCompanyIds.has(companyId) ? 'demo' : 'business',
-    });
-  }
-  return records;
-})();
 
 const base64Url = (buffer: ArrayBuffer): string => {
   let binary = '';
@@ -277,168 +185,29 @@ const proxyError = (
   });
 };
 
-const getEmailDomain = (email: string | undefined): string | null => {
-  const normalized = email?.trim().toLowerCase();
-  const at = normalized?.lastIndexOf('@') ?? -1;
-  if (!normalized || at < 0 || at === normalized.length - 1) {
-    return null;
-  }
-  return normalized.slice(at + 1);
-};
-
 const normalizeModelAccountPoolId = (value: unknown): string | null =>
   typeof value === 'string' && value.trim().length > 0 ? value.trim().toLowerCase() : null;
 
-const resolveUserLocalAllowlist = async (
-  c: Context<ModelsWorkerContext>,
-  user: AuthenticatedUser
-): Promise<ModelUserAccountAllowlistRecord | Response | null> => {
-  const userId = user.userId ?? user.id;
-  if (!userId || !user.email) return null;
-  const record = await readCachedAllowlistJson<ModelUserAccountAllowlistRecord>(
-    c.env.MODEL_COMPANY_ALLOWLIST,
-    `model-user:${userId}`
-  );
-  if (!record) return null;
-  if (
-    record.enabled === false ||
-    record.userId !== userId ||
-    typeof record.email !== 'string' ||
-    record.email.trim().toLowerCase() !== user.email.trim().toLowerCase() ||
-    !record.company?.id ||
-    !record.tier ||
-    !record.localModelAccountRequired ||
-    normalizeModelAccountPoolId(record.modelAccountPoolId) !== `local:${userId.toLowerCase()}`
-  ) {
-    return proxyError(
-      403,
-      'local_model_owner_unavailable',
-      'Owner-scoped model access is unavailable.'
-    );
-  }
-  return record;
-};
-
-const resolveAllowlistRecord = async (
+/** Model-provider access belongs to the verified account, without domain/email/device grants. */
+const resolveAccountModelAccess = async (
   c: Context<ModelsWorkerContext>
-): Promise<
-  | {
-      user: AuthenticatedUser;
-      record: ModelCompanyAllowlistRecord;
-      modelAccountPoolId: string;
-    }
-  | Response
-> => {
+): Promise<{ user: AuthenticatedUser; record: ModelUserAccountRecord; modelAccountPoolId: string } | Response> => {
   const user = c.get('authenticatedUser');
-  if (!user) {
-    return proxyError(
-      401,
-      'missing_authenticated_user',
-      'Authenticated user identity is required.'
-    );
+  const userId = user?.userId ?? user?.id;
+  if (!user || !userId || !user.email) return proxyError(401, 'missing_authenticated_user', 'Authenticated account required.');
+  if (user.deviceId) {
+    const proof = c.get('managedDeviceAuth');
+    if (!proof?.ok || proof.deviceId !== user.deviceId || proof.ownerUserId !== userId)
+      return proxyError(403, 'verified_computer_required', 'An account-enrolled computer is required.');
   }
-  const modelProxyDeviceId = user?.deviceId?.trim().toLowerCase();
-  if (modelProxyDeviceId) {
-    const deviceRecord = await readCachedAllowlistJson<ModelDeviceAllowlistRecord>(
-      c.env.MODEL_COMPANY_ALLOWLIST,
-      `device:${modelProxyDeviceId}`
-    );
-    const firstCompany = Array.isArray(deviceRecord?.companies)
-      ? deviceRecord.companies.find(company => company?.id)
-      : null;
-    if (deviceRecord && deviceRecord.enabled !== false && firstCompany?.id) {
-      const userLocalRecord = await resolveUserLocalAllowlist(c, user);
-      if (userLocalRecord instanceof Response) return userLocalRecord;
-      if (userLocalRecord) {
-        if (!deviceRecord.companies?.some(company => company.id === userLocalRecord.company.id)) {
-          return proxyError(
-            403,
-            'local_model_device_unavailable',
-            'Device is not enabled for this owner.'
-          );
-        }
-        return {
-          user,
-          record: userLocalRecord,
-          modelAccountPoolId: normalizeModelAccountPoolId(userLocalRecord.modelAccountPoolId)!,
-        };
-      }
-      const modelAccountPoolId =
-        normalizeModelAccountPoolId(deviceRecord?.modelAccountPoolId) || 'default';
-      return {
-        user,
-        modelAccountPoolId,
-        record: {
-          company: firstCompany,
-          tier: 'demo',
-          modelAccountPoolId,
-          localModelAccountRequired: deviceRecord.localModelAccountRequired,
-        },
-      };
-    }
-    return proxyError(403, 'device_not_allowed', 'Device is not enabled for Aglit model proxy.');
-  }
-  if (!user?.email) {
-    return proxyError(
-      401,
-      'missing_authenticated_user',
-      'Authenticated user identity is required.'
-    );
-  }
-
-  const domain = getEmailDomain(user.email);
-  if (!domain) {
-    return proxyError(403, 'invalid_company_domain', 'Authenticated user email is invalid.');
-  }
-
-  const normalizedEmail = user.email.trim().toLowerCase();
-
-  const userLocalRecord = await resolveUserLocalAllowlist(c, user);
-  if (userLocalRecord instanceof Response) return userLocalRecord;
-  if (userLocalRecord) {
-    return {
-      user,
-      record: userLocalRecord,
-      modelAccountPoolId: normalizeModelAccountPoolId(userLocalRecord.modelAccountPoolId)!,
-    };
-  }
-
-  const demoAccountRecord = await readCachedAllowlistJson<ModelDemoAccountAllowlistRecord>(
-    c.env.MODEL_COMPANY_ALLOWLIST,
-    `demo-account:${normalizedEmail}`
-  );
-  if (demoAccountRecord?.company?.id && demoAccountRecord?.tier) {
-    return {
-      user,
-      record: demoAccountRecord,
-      modelAccountPoolId:
-        normalizeModelAccountPoolId(demoAccountRecord.modelAccountPoolId) || 'default',
-    };
-  }
-
-  const record = await readCachedAllowlistJson<ModelCompanyAllowlistRecord>(
-    c.env.MODEL_COMPANY_ALLOWLIST,
-    `company:${domain}`
-  );
-  if (record?.company?.id && record?.tier) {
-    return {
-      user,
-      record,
-      modelAccountPoolId: normalizeModelAccountPoolId(record.modelAccountPoolId) || 'default',
-    };
-  }
-
-  const generatedRecord = GENERATED_MODEL_ALLOWLIST.get(domain);
-  if (generatedRecord) {
-    console.log('[ModelsWorker] Using generated workspace allowlist fallback', {
-      email: normalizedEmail,
-      domain,
-      tier: generatedRecord.tier,
-    });
-    return { user, record: generatedRecord, modelAccountPoolId: 'default' };
-  }
-
-  return proxyError(403, 'company_not_allowed', 'Company is not enabled for Aglit model proxy.');
+  const record = await c.env.MODEL_COMPANY_ALLOWLIST?.get<ModelUserAccountRecord>(
+    `model-user:${userId}`, { type: 'json', cacheTtlBypass: true } as any);
+  const modelAccountPoolId = normalizeModelAccountPoolId(record?.modelAccountPoolId);
+  if (!record || record.enabled === false || record.userId !== userId || !record.company?.id ||
+      !['demo', 'business'].includes(record.tier) || typeof record.localModelAccountRequired !== 'boolean' ||
+      !modelAccountPoolId || (record.localModelAccountRequired && modelAccountPoolId !== `local:${userId.toLowerCase()}`))
+    return proxyError(403, 'local_model_owner_unavailable', 'Connect a model account for this Aglit account.');
+  return { user, record, modelAccountPoolId };
 };
 
 const buildCanonicalDispatch = (params: {
@@ -506,7 +275,7 @@ export const resolveProxyPath = (requestUrl: string, method: string): string => 
 
 
 const proxyModelRequest = async (c: Context<ModelsWorkerContext>) => {
-  const allowlist = await resolveAllowlistRecord(c);
+  const allowlist = await resolveAccountModelAccess(c);
   if (allowlist instanceof Response) {
     return allowlist;
   }

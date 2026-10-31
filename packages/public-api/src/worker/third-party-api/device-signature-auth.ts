@@ -1,9 +1,5 @@
 import type { KVNamespace } from '@cloudflare/workers-types';
-import managedDeviceRegistryRaw from '../../../../pipeline-app/data/managed-device-registry.json';
-import {
-  normalizeManagedDeviceRegistry,
-  type ManagedDeviceRegistryEntry,
-} from '../managed-device-registry-types';
+import { enrolledComputerIdentity } from '../computer-identity';
 
 export type ThirdPartyDeviceAuthEnv = {
   ENVIRONMENT?: string;
@@ -25,12 +21,6 @@ const SIGNATURE_VERSION = 'v1';
 const SIGNATURE_ALGORITHM = 'RSA-SHA256';
 const MAX_CLOCK_SKEW_MS = 5 * 60 * 1000;
 const encoder = new TextEncoder();
-
-const MANAGED_DEVICE_REGISTRY_BY_ID = new Map<string, ManagedDeviceRegistryEntry>(
-  normalizeManagedDeviceRegistry(managedDeviceRegistryRaw)
-    .filter(entry => typeof entry.deviceId === 'string' && entry.deviceId.trim().length > 0)
-    .map(entry => [entry.deviceId!.trim(), entry])
-);
 
 const base64Decode = (input: string): Uint8Array => {
   const normalized = input.trim().replace(/-/g, '+').replace(/_/g, '/');
@@ -86,12 +76,6 @@ const buildCanonicalDeviceRequest = (params: {
 const readHeader = (headers: Headers, name: string): string =>
   headers.get(name)?.trim() || headers.get(name.toLowerCase())?.trim() || '';
 
-const resolveManagedDevicePublicKey = (deviceId: string): string | null => {
-  const registryEntry = MANAGED_DEVICE_REGISTRY_BY_ID.get(deviceId);
-  const publicKey = registryEntry?.deviceIdentity?.publicKey?.trim();
-  return publicKey || null;
-};
-
 const unauthorized = (code: string, message: string): DeviceAuthResult => ({
   ok: false,
   status: 401,
@@ -141,9 +125,10 @@ export const verifyThirdPartyDeviceRequest = async (input: {
     return unauthorized('signature_expired', 'Device request signature timestamp is expired.');
   }
 
+  const identity = input.trustedPublicKeys ? undefined : await enrolledComputerIdentity(input.env, deviceId);
   const publicKeyPem = input.trustedPublicKeys
     ? input.trustedPublicKeys.get(deviceId)?.trim()
-    : resolveManagedDevicePublicKey(deviceId);
+    : identity?.publicKey;
   if (!publicKeyPem) {
     return unauthorized('unknown_device', 'Device identity is not registered for 3P API access.');
   }
@@ -171,24 +156,8 @@ export const verifyThirdPartyDeviceRequest = async (input: {
     ok: true,
     deviceId,
     signedPath,
-    ...(input.trustedPublicKeys
-      ? {}
-      : {
-          publicKeyFingerprint:
-            MANAGED_DEVICE_REGISTRY_BY_ID.get(deviceId)?.deviceIdentity?.publicKeyFingerprint,
-          ownerUserId:
-            MANAGED_DEVICE_REGISTRY_BY_ID.get(deviceId)?.remoteAccess?.ownerUserId?.trim() ||
-            MANAGED_DEVICE_REGISTRY_BY_ID.get(deviceId)?.remoteAccess?.registeredByUserId?.trim() ||
-            undefined,
-          ownerEmail:
-            MANAGED_DEVICE_REGISTRY_BY_ID.get(deviceId)
-              ?.remoteAccess?.ownerEmail?.trim()
-              .toLowerCase() ||
-            MANAGED_DEVICE_REGISTRY_BY_ID.get(deviceId)
-              ?.remoteAccess?.registeredByEmail?.trim()
-              .toLowerCase() ||
-            undefined,
-        }),
+    ...(identity ? { publicKeyFingerprint: identity.publicKeyFingerprint,
+      ownerUserId: identity.ownerUserId, ownerEmail: identity.ownerEmail } : {}),
   };
 };
 

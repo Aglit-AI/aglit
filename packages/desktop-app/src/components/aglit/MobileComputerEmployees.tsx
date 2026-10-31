@@ -24,7 +24,8 @@ export function MobileComputerEmployees({ onClose }: { onClose(): void }) {
     };
     if (!bridge.listRemote || !bridge.selectRemote) return [local];
     const remote: ComputerEmployeeSource = {
-      label: 'Other computers',
+      label: 'Computers',
+      grouped: true,
       async list() {
         const page = await bridge.listRemote!();
         if (!page || Object.keys(page).join(',') !== 'employees' || !Array.isArray(page.employees) || page.employees.length > 1000 ||
@@ -32,7 +33,7 @@ export function MobileComputerEmployees({ onClose }: { onClose(): void }) {
               try { parseMobileRemoteEmployeeSelection({ id: item.id }); } catch { return true; }
               return Object.keys(item).some(key => !['id', 'name', 'team'].includes(key)) || typeof item.name !== 'string' || item.name.length > 256 || (item.team !== undefined && (typeof item.team !== 'string' || item.team.length > 256));
             })) throw new Error('Remote employee list unavailable');
-        return { computers: page.employees.map(employee => ({ id: employee.id, name: employee.name, description: employee.team })) };
+        return { computers: page.employees.map(employee => ({ id: employee.id, name: employee.name, group: employee.team })) };
       },
       select: id => bridge.selectRemote!({ id }),
     };

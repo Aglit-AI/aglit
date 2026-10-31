@@ -4,7 +4,6 @@ param(
   [string]$ManagedDeviceId = '',
   [string]$ManagedDeviceName = '',
   [string]$ManagedWorkspaceIds = '',
-  [string]$ManagedDevicePrivateKeyBase64 = '',
   [switch]$UnpackedRuntimeOnly,
   [switch]$FullAppBundle,
   [string]$FullAppReceiptSha256 = '',
@@ -410,13 +409,6 @@ if ([string]`$desktopPrincipal.RunLevel -ne 'Limited' -or [string]`$desktopPrinc
 & '$($runtimeNode.Replace("'", "''"))' '$($installedReadinessScript.Replace("'", "''"))' runtime '$($resourcesRoot.Replace("'", "''"))' '$ManagedRuntimeConfigurationBase64'
 exit `$LASTEXITCODE
 "@, (New-Object Text.UTF8Encoding($false)))
-
-if (-not [string]::IsNullOrWhiteSpace($ManagedDevicePrivateKeyBase64)) {
-  [IO.File]::WriteAllBytes(
-    (Join-Path $userDataRoot 'app-rsa-key.pem'),
-    [Convert]::FromBase64String($ManagedDevicePrivateKeyBase64)
-  )
-}
 
 Clear-WindowsSdkIpcHelperPath -UserDataRoot $userDataRoot
 

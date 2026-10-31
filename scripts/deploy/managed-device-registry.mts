@@ -1,14 +1,8 @@
 #!/usr/bin/env node
 
-import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 
-import {
-  resolveIdentityRoot,
-  restorePrivateKeyFromGuest,
-  restorePrivateKeyFromSecret,
-} from './managed-device-identity-secrets.mjs';
 
 type Platform = 'mac' | 'win' | 'linux';
 type RuntimeTarget = 'vm' | 'host';
@@ -18,8 +12,6 @@ type ManagedRegistryWorkspace = {
   workspaceId?: string;
   companyId?: string;
   companyName?: string;
-  remoteAccessAllowedEmailPatterns?: string[];
-  remoteAccessAllowedEmailPatternsOverride?: string[];
 };
 
 type ManagedRegistryDeviceIdentity = {
@@ -54,7 +46,6 @@ type ManagedRegistryDevice = {
     enabled?: boolean;
   };
   vmName?: string;
-  remoteAccessAllowedEmailPatterns?: string[];
   remoteAccess?: {
     requireTwoFactor?: boolean;
   };
@@ -159,7 +150,6 @@ const normalizeDevice = (value: unknown): ManagedRegistryDevice | null => {
           }
         : undefined,
     vmName: vmName || undefined,
-    remoteAccessAllowedEmailPatterns: normalizeStringArray(record.remoteAccessAllowedEmailPatterns),
     workspaces: Array.isArray(record.workspaces)
       ? (record.workspaces as ManagedRegistryWorkspace[])
       : [],
@@ -204,90 +194,6 @@ const readRegistry = (registryPath: string): ManagedRegistryDevice[] => {
   }
 
   return registry;
-};
-
-const allowSecretRestore = (): boolean =>
-  process.env.AGLIT_MANAGED_DEVICE_IDENTITY_SECRET_RESTORE !== '0';
-
-const derivePublicKeyFingerprint = (publicKeyPem: string): string => {
-  const der = crypto.createPublicKey(publicKeyPem).export({ type: 'spki', format: 'der' });
-  return crypto.createHash('sha256').update(der).digest('hex');
-};
-
-const loadPrivateKeyBase64 = (device: ManagedRegistryDevice): string => {
-  const deviceId = normalizeString(device.deviceId);
-  const publicKey = normalizeString(device.deviceIdentity?.publicKey);
-  const publicKeyFingerprint = normalizeString(device.deviceIdentity?.publicKeyFingerprint);
-  if (!deviceId) {
-    return '';
-  }
-  const privateKeyPath = path.join(resolveIdentityRoot(), deviceId, 'app-rsa-key.pem');
-  let guestRestoreError = '';
-  if (
-    !fs.existsSync(privateKeyPath) &&
-    (publicKey || publicKeyFingerprint) &&
-    device.platform === 'mac' &&
-    device.vmName
-  ) {
-    try {
-      restorePrivateKeyFromGuest({
-        deviceId,
-        host: `${resolveHostUser(device)}@${resolveRolloutHostDns(device)}`,
-        vmName: device.vmName,
-        expectedPublicKey: publicKey,
-        expectedPublicKeyFingerprint: publicKeyFingerprint,
-        identityRoot: resolveIdentityRoot(),
-      });
-    } catch (error) {
-      guestRestoreError = error instanceof Error ? error.message : String(error);
-    }
-  }
-  let secretRestoreError = '';
-  if (!fs.existsSync(privateKeyPath) && allowSecretRestore()) {
-    try {
-      restorePrivateKeyFromSecret({
-        deviceId,
-        expectedPublicKey: publicKey,
-        expectedPublicKeyFingerprint: publicKeyFingerprint,
-        identityRoot: resolveIdentityRoot(),
-      });
-    } catch (error) {
-      secretRestoreError = error instanceof Error ? error.message : String(error);
-    }
-  }
-  if (!fs.existsSync(privateKeyPath)) {
-    if (publicKey || publicKeyFingerprint) {
-      throw new Error(
-        `Managed device "${deviceId}" has no verified local identity at ${privateKeyPath}. ` +
-          [guestRestoreError, secretRestoreError].filter(Boolean).join(' ')
-      );
-    }
-    return '';
-  }
-
-  const privateKeyPem = fs.readFileSync(privateKeyPath, 'utf8');
-  const derivedPublicKey = crypto
-    .createPublicKey(privateKeyPem)
-    .export({ type: 'spki', format: 'pem' })
-    .toString();
-  const derivedFingerprint = derivePublicKeyFingerprint(derivedPublicKey);
-  const registryPublicKeyFingerprint = publicKey ? derivePublicKeyFingerprint(publicKey) : '';
-  const expectedFingerprint = publicKeyFingerprint || registryPublicKeyFingerprint;
-  if (
-    publicKeyFingerprint &&
-    registryPublicKeyFingerprint &&
-    publicKeyFingerprint !== registryPublicKeyFingerprint
-  ) {
-    throw new Error(
-      `Managed device identity registry metadata mismatch for "${deviceId}". Regenerate with scripts/deploy/seed-managed-device-identities.mjs.`
-    );
-  }
-  if (expectedFingerprint && expectedFingerprint !== derivedFingerprint) {
-    throw new Error(
-      `Managed device identity fingerprint mismatch for "${deviceId}". Regenerate with scripts/deploy/seed-managed-device-identities.mjs.`
-    );
-  }
-  return Buffer.from(privateKeyPem, 'utf8').toString('base64');
 };
 
 const findRolloutDevice = (
@@ -363,7 +269,6 @@ if (command === 'resolve-windows') {
       managedDeviceId: device.deviceId ?? '',
       managedDeviceName: device.deviceName,
       managedWorkspaceIds: normalizeWorkspaceIds(device),
-      managedDevicePrivateKeyBase64: loadPrivateKeyBase64(device),
     })
   );
 } else if (command === 'resolve-mac') {
@@ -397,9 +302,8 @@ if (command === 'resolve-windows') {
         (!normalizedDeviceId || device.deviceId === normalizedDeviceId)
     )
     .map(device => {
-      const privateKeyBase64 = loadPrivateKeyBase64(device);
       const identity =
-        device.deviceIdentity || privateKeyBase64
+        device.deviceIdentity
           ? {
               ...(device.deviceIdentity?.publicKey
                 ? { publicKey: device.deviceIdentity.publicKey }
@@ -407,7 +311,6 @@ if (command === 'resolve-windows') {
               ...(device.deviceIdentity?.publicKeyFingerprint
                 ? { publicKeyFingerprint: device.deviceIdentity.publicKeyFingerprint }
                 : {}),
-              ...(privateKeyBase64 ? { privateKeyBase64 } : {}),
             }
           : null;
       return {
@@ -450,9 +353,8 @@ if (command === 'resolve-windows') {
               resolveRolloutHostDns(device) === normalizedHostId)))
     )
     .map(device => {
-      const privateKeyBase64 = loadPrivateKeyBase64(device);
       const identity =
-        device.deviceIdentity || privateKeyBase64
+        device.deviceIdentity
           ? {
               ...(device.deviceIdentity?.publicKey
                 ? { publicKey: device.deviceIdentity.publicKey }
@@ -460,7 +362,6 @@ if (command === 'resolve-windows') {
               ...(device.deviceIdentity?.publicKeyFingerprint
                 ? { publicKeyFingerprint: device.deviceIdentity.publicKeyFingerprint }
                 : {}),
-              ...(privateKeyBase64 ? { privateKeyBase64 } : {}),
             }
           : null;
       return {
@@ -509,7 +410,6 @@ if (command === 'resolve-windows') {
       managedDeviceId: device.deviceId ?? '',
       managedDeviceName: device.deviceName,
       managedWorkspaceIds: normalizeWorkspaceIds(device),
-      managedDevicePrivateKeyBase64: loadPrivateKeyBase64(device),
     })
   );
 } else if (command === 'resolve-ssh') {

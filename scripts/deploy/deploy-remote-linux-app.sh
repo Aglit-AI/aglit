@@ -209,13 +209,7 @@ const data = JSON.parse(fs.readFileSync(0, "utf8"));
 process.stdout.write(Array.isArray(data.managedWorkspaceIds) ? data.managedWorkspaceIds.filter(Boolean).join(",") : "");
 '
 )"
-MANAGED_PRIVATE_KEY_B64="$(
-  printf '%s' "$resolved_host_json" | node -e '
-const fs = require("fs");
-const data = JSON.parse(fs.readFileSync(0, "utf8"));
-process.stdout.write(data.managedDevicePrivateKeyBase64 || "");
-'
-)"
+
 MANAGED_ACCOUNT_PATH="$ROOT_DIR/packages/managed-devices/secrets/accounts/$MANAGED_DEVICE_ID/accounts.json"
 
 if [[ -z "$SSH_HOST" || -z "$MANAGED_DEVICE_ID" ]]; then
@@ -433,10 +427,6 @@ host_app_path_q="$(shell_quote "$host_app_path")"
 host_delta_path="${HOST_PROJECT_DIR%/}/artifacts/managed-linux-delta.tar"
 host_delta_path_q="$(shell_quote "$host_delta_path")"
 host_delta_dir_q="$(shell_quote "$(dirname "$host_delta_path")")"
-host_identity_dir="${HOST_PROJECT_DIR%/}/artifacts/managed-device-identity"
-host_identity_path="$host_identity_dir/app-rsa-key.pem"
-host_identity_dir_q="$(shell_quote "$host_identity_dir")"
-host_identity_path_q="$(shell_quote "$host_identity_path")"
 host_guest_key_path_q="$(shell_quote "$HOST_GUEST_SSH_KEY_PATH")"
 host_guest_key_dir_q="$(shell_quote "$(dirname "$HOST_GUEST_SSH_KEY_PATH")")"
 
@@ -502,17 +492,6 @@ esac
 "
 fi
 
-if [[ -n "$MANAGED_PRIVATE_KEY_B64" ]]; then
-  echo "Installing managed device identity on host for guest launch..."
-  printf '%s' "$MANAGED_PRIVATE_KEY_B64" | run_host_shell "
-set -e
-umask 077
-mkdir -p $host_identity_dir_q
-python3 -c 'import base64,sys; sys.stdout.buffer.write(base64.b64decode(sys.stdin.read()))' > $host_identity_path_q
-chmod 600 $host_identity_path_q
-"
-fi
-
 echo "Ensuring Linux VM is running..."
 run_host_shell "
 set -e
@@ -568,60 +547,6 @@ rm -f $host_managed_account_path_q
 "
 fi
 
-if [[ -n "$MANAGED_PRIVATE_KEY_B64" ]]; then
-  echo "Installing managed Linux Codex proxy wrapper inside guest..."
-  codex_setup_tar="${HOST_PROJECT_DIR%/}/artifacts/aglit-codex-proxy-setup.tar"
-  codex_setup_tar_q="$(shell_quote "$codex_setup_tar")"
-  managed_private_key_b64_q="$(shell_quote "$MANAGED_PRIVATE_KEY_B64")"
-  managed_device_id_q="$(shell_quote "$MANAGED_DEVICE_ID")"
-  managed_device_name_q="$(shell_quote "$MANAGED_DEVICE_NAME")"
-  managed_device_name_b64_q="$(shell_quote "$(printf '%s' "$MANAGED_DEVICE_NAME" | base64 | tr -d '\n')")"
-  managed_workspace_ids_q="$(shell_quote "$MANAGED_WORKSPACE_IDS")"
-  COPYFILE_DISABLE=1 tar -C "$ROOT_DIR" -cf - \
-    scripts/install/install-codex-proxy-wrapper.sh \
-    scripts/tools/codex-proxy-wrapper.zsh \
-    scripts/tools/aglit-codex-signed-proxy.js \
-    packages/model-proxy-service/package.json | run_host_shell "
-set -e
-mkdir -p $host_delta_dir_q
-cat > $codex_setup_tar_q
-"
-  run_host_shell "
-set -e
-cd $host_project_q
-scp -i $host_guest_key_path_q -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -o ConnectTimeout='$SSH_CONNECT_TIMEOUT' -o ConnectionAttempts=1 -o ServerAliveInterval=5 -o ServerAliveCountMax=3 -P '$SSH_PORT' $codex_setup_tar_q aglit@127.0.0.1:/tmp/aglit-codex-proxy-setup.tar
-ssh -i $host_guest_key_path_q -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -o ConnectTimeout='$SSH_CONNECT_TIMEOUT' -o ConnectionAttempts=1 -o ServerAliveInterval=5 -o ServerAliveCountMax=3 -p '$SSH_PORT' aglit@127.0.0.1 \
-  AGLIT_MANAGED_CODEX_DEVICE_ID=$managed_device_id_q \
-  AGLIT_MANAGED_CODEX_DEVICE_NAME_B64=$managed_device_name_b64_q \
-  AGLIT_MANAGED_CODEX_WORKSPACE_IDS=$managed_workspace_ids_q \
-  AGLIT_MANAGED_CODEX_PRIVATE_KEY_B64=$managed_private_key_b64_q \
-  bash <<'EOF'
-set -euo pipefail
-AGLIT_MANAGED_CODEX_DEVICE_NAME=\"\$(printf '%s' \"\$AGLIT_MANAGED_CODEX_DEVICE_NAME_B64\" | base64 -d)\"
-setup_root=\"\$HOME/.aglit-ai/codex-proxy-setup\"
-env_file=\"\$HOME/.aglit-ai/codex-proxy-managed.env\"
-workspace_id=\"\${AGLIT_MANAGED_CODEX_WORKSPACE_IDS%%,*}\"
-rm -rf \"\$setup_root\"
-mkdir -p \"\$setup_root\" \"\$HOME/.aglit-ai\"
-tar -C \"\$setup_root\" -xf /tmp/aglit-codex-proxy-setup.tar
-cat >\"\$env_file\" <<ENV
-AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY=\$AGLIT_MANAGED_CODEX_PRIVATE_KEY_B64
-MODEL_WORKER_BASE_URL=https://models.aglit.ai
-AGLIT_MANAGED_DEVICE_ID=\$AGLIT_MANAGED_CODEX_DEVICE_ID
-AGLIT_REMOTE_ACCESS_DEVICE_ID=\$AGLIT_MANAGED_CODEX_DEVICE_ID
-AGLIT_CODEX_SIGNED_PROXY_DEVICE_ID=\$AGLIT_MANAGED_CODEX_DEVICE_ID
-AGLIT_CODEX_SIGNED_PROXY_DEVICE_HOST=\$(hostname)
-AGLIT_CODEX_SIGNED_PROXY_USER_EMAIL=managed-codex@aglit.ai
-AGLIT_CODEX_SIGNED_PROXY_COMPANY_ID=aglit.ai
-AGLIT_CODEX_SIGNED_PROXY_COMPANY_TIER=business
-AGLIT_CODEX_SIGNED_PROXY_WORKSPACE_ID=\$workspace_id
-ENV
-chmod 600 \"\$env_file\"
-AGLIT_CODEX_SIGNED_PROXY_ENV_FILE=\"\$env_file\" \"\$setup_root/scripts/install/install-codex-proxy-wrapper.sh\"
-EOF
-"
-fi
-
 echo "Installing and launching managed Linux app inside guest..."
 managed_device_name_q="$(shell_quote "$MANAGED_DEVICE_NAME")"
 managed_device_id_q="$(shell_quote "$MANAGED_DEVICE_ID")"
@@ -642,7 +567,6 @@ env \
   AGLIT_MANAGED_DEVICE_ID=$managed_device_id_q \
   AGLIT_MANAGED_DEVICE_NAME=$managed_device_name_q \
   AGLIT_MANAGED_WORKSPACE_IDS=$managed_workspace_ids_q \
-  AGLIT_MANAGED_PRIVATE_KEY_PATH=$host_identity_path_q \
   AGLIT_LINUX_GUEST_SSH_KEY_PATH=$host_guest_key_path_q \
   AGLIT_LINUX_INSTALL_RUNTIME_DEPS=$install_runtime_deps_q \
   AGLIT_LINUX_ENSURE_CHROMIUM_EXTENSION=1 \
@@ -706,7 +630,6 @@ else
     AGLIT_LINUX_DEVICE_NAME=$managed_device_name_q \
     AGLIT_LINUX_HOST_APP_PATH=$host_app_path_q \
     AGLIT_LINUX_GUEST_SSH_KEY_PATH=$host_guest_key_path_q \
-    AGLIT_MANAGED_PRIVATE_KEY_PATH=$host_identity_path_q \
     QEMU_ENABLE_GPU=1 \
     SSH_PORT=$ssh_port_q \
     scripts/vm/linux/managed-watchdog.sh >> artifacts/managed-watchdog.log 2>&1 &
