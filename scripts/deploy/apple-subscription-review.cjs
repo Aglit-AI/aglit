@@ -93,7 +93,9 @@ async function includeSubscriptions(request, submissionId, versionId, required) 
   if (required.some(reference => !observed.some(row => row.relationships?.[reference.relationship]?.data?.id === reference.id))) throw Error('Subscription review attachment was not confirmed');
 }
 async function updateSubscriptionLegalMetadata(request, versionId) {
-  const app = (await request(`/appStoreVersions/${versionId}/app`)).data;
+  const version = await request(`/appStoreVersions/${versionId}?include=app`);
+  const appId = version.data?.relationships?.app?.data?.id;
+  const app = version.included?.find(row => row.type === 'apps' && row.id === appId);
   if (!products[app?.id]) throw Error('Configured Aglit app required for legal metadata');
   const infos = await list(request, `/apps/${app.id}/appInfos?limit=200`);
   const editable = infos.filter(row => ['PREPARE_FOR_SUBMISSION','READY_FOR_REVIEW','DEVELOPER_REJECTED','REJECTED','METADATA_REJECTED'].includes(row.attributes?.appStoreState));
