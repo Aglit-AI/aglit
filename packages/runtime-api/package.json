@@ -1,0 +1,40 @@
+{
+  "name": "@aglit-ai/runtime-api",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Platform-neutral provider runtime; native transport and authorization stay with the host",
+  "exports": {
+    "./provider/rpc": {
+      "types": "./provider/rpc.d.cts",
+      "default": "./provider/rpc.cjs"
+    },
+    "./provider/codex-config": {
+      "types": "./provider/codex-config.d.cts",
+      "default": "./provider/codex-config.cjs"
+    },
+    "./provider/codex-adapter": {
+      "types": "./provider/codex-adapter.d.cts",
+      "default": "./provider/codex-adapter.cjs"
+    },
+    "./provider/approval-policy": {
+      "types": "./provider/approval-policy.d.cts",
+      "default": "./provider/approval-policy.cjs"
+    }
+  },
+  "typesVersions": {
+    "*": {
+      "provider/rpc": [
+        "provider/rpc.d.cts"
+      ],
+      "provider/codex-config": [
+        "provider/codex-config.d.cts"
+      ],
+      "provider/codex-adapter": [
+        "provider/codex-adapter.d.cts"
+      ],
+      "provider/approval-policy": [
+        "provider/approval-policy.d.cts"
+      ]
+    }
+  }
+}

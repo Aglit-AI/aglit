@@ -1,3 +1,5 @@
+import { CodexAdapter, codexTextInput } from '@aglit-ai/runtime-api/provider/codex-adapter';
+import { ProviderRpc, type ProviderRpcMessage as RpcMessage } from '@aglit-ai/runtime-api/provider/rpc';
 import { startMobileTurnTiming, type MobileTurnTiming } from './mobileTurnTiming';
 import { MOBILE_PROVIDER_SIGN_IN_TIMEOUT_MS, type MobileOAuthProvider } from '../../host-setup-shared/src/contracts/mobile-agent-setup';
 import { accountModelDefault } from '../../host-setup-shared/src/contracts/account-model-default';
@@ -42,7 +44,6 @@ export async function completeCodexSignIn(address: string) {
   await native!.finishSignIn(address);
 }
 
-type RpcMessage = { id?: string | number; method?: string; params?: any; result?: any; error?: { message: string } };
 type NativeCodex = {
   openSignIn(url: string): Promise<void>; closeSignIn(): void; finishSignIn(url: string): Promise<void>;
   available: boolean; start(namespace: string): Promise<void>; send(message: string): Promise<void>; stop(): void;
@@ -75,20 +76,15 @@ class MobileCodexConnection {
     this.proxyBinding = prepareMobileProviderProxy(namespace, provider);
     void this.proxyBinding.catch(() => {});
   }
-  private sequence = 0;
   generation = 0;
-  private pending = new Map<number, { resolve(value: any): void; reject(error: Error): void; timer: ReturnType<typeof setTimeout> }>();
-  private late = new Map<number, { receive(value: any): void; timer: ReturnType<typeof setTimeout> }>();
+  private readonly rpc = new ProviderRpc(message => native!.send(JSON.stringify(message)));
   private listeners = new Set<(message: RpcMessage) => void>();
   private subscription: { remove(): void } | null = null;
 
   get available() { return Boolean(native?.available); }
   subscribe(listener: (message: RpcMessage) => void) { this.listeners.add(listener); return () => { this.listeners.delete(listener); }; }
   private fail(error: Error) {
-    for (const request of this.pending.values()) { clearTimeout(request.timer); request.reject(error); }
-    this.pending.clear();
-    for (const request of this.late.values()) clearTimeout(request.timer);
-    this.late.clear();
+    this.rpc.reset(error);
   }
   async open() {
     const bindingEpoch = this.bindingEpoch;
@@ -111,13 +107,7 @@ class MobileCodexConnection {
           this.ready = null; this.verifiedProxy = false; this.subscription?.remove(); this.subscription = null; native.stop();
         }
         if (typeof message.id === 'number' && !message.method) {
-          const request = this.pending.get(message.id);
-          const late = this.late.get(message.id);
-          if (late) { clearTimeout(late.timer); this.late.delete(message.id); if (!message.error) late.receive(message.result); }
-          if (request) {
-            clearTimeout(request.timer); this.pending.delete(message.id);
-            if (message.error) request.reject(new Error(message.error.message)); else request.resolve(message.result);
-          }
+          this.rpc.receive(message);
           return;
         }
         for (const listener of this.listeners) listener(message);
@@ -135,21 +125,9 @@ class MobileCodexConnection {
     const bindingEpoch = this.bindingEpoch;
     await this.open();
     if (bindingEpoch !== this.bindingEpoch) throw new Error('Provider account changed');
-    const id = ++this.sequence;
-    return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => {
-        this.pending.delete(id);
-        if (onLateResult) this.late.set(id, { receive: onLateResult, timer: setTimeout(() => { this.late.delete(id); }, 60000) });
-        reject(new Error(`${method} timed out`));
-      }, 60000);
-      this.pending.set(id, { resolve, reject, timer });
-      native!.send(JSON.stringify({ id, method, params })).catch(error => {
-        clearTimeout(timer); this.pending.delete(id);
-        const late = this.late.get(id); if (late) { clearTimeout(late.timer); this.late.delete(id); }
-        reject(error);
-      });
-    });
+    return this.rpc.request(method, params, { timeoutMs: 60000, onLateResult });
   }
+
   async reply(id: string | number, result?: unknown) {
     await native!.send(JSON.stringify(result === undefined ? { id, error: { code: -32601, message: 'Unavailable mobile operation' } } : { id, result }));
   }
@@ -158,6 +136,7 @@ const connection = new MobileCodexConnection();
 export const bindNativeCodexAccount = (namespace?: string, provider?: MobileOAuthProvider) => connection.bind(namespace, provider);
 
 export class MobileCodexAdapter {
+  private readonly harness = new CodexAdapter((method, params, onLateResult) => connection.request(method, params, onLateResult));
   private thread: { id: string; model: string; assistant: string; tools: boolean; generation: number } | null = null;
   constructor(
     private readonly execute: (input: ExecuteOnDeviceComputerToolInput, signal: AbortSignal, execution?: MobileComputerExecution) => Promise<{ text: string }>,
@@ -318,10 +297,11 @@ export class MobileCodexAdapter {
           inputSchema: { type: 'object', additionalProperties: false, required: ['request_json'], properties: { request_json: { type: 'string' } } },
         }] }] : [],
       };
-      const result = this.session?.threadId
-        ? await connection.request('thread/resume', { threadId: this.session.threadId, model, approvalPolicy: 'never', baseInstructions: startParams.baseInstructions, excludeTurns: true })
-        : await connection.request('thread/start', startParams);
-      if (typeof result.thread?.id !== 'string') throw new Error('Codex did not create a thread');
+      const result = await this.harness.openThread({
+        threadId: this.session?.threadId,
+        start: startParams,
+        resume: { model, approvalPolicy: 'never', baseInstructions: startParams.baseInstructions },
+      });
       this.thread = { id: result.thread.id, model, assistant, tools: visible, generation: connection.generation };
       if (this.session) { this.session.threadId = result.thread.id; await this.session.publish({ type: 'thread', threadId: result.thread.id }); }
     }
@@ -413,7 +393,7 @@ export class MobileCodexAdapter {
     const unsubscribe = connection.subscribe(receive);
     const abort = () => {
       toolController.abort();
-      if (turnId) void connection.request('turn/interrupt', { threadId, turnId }).catch(() => {});
+      if (turnId) void this.harness.interrupt(threadId, turnId).catch(() => {});
       finish(new Error('Stopped. Your files are saved.'));
     };
     const timer = setTimeout(abort, 180000);
@@ -421,11 +401,10 @@ export class MobileCodexAdapter {
     try {
       if (signal.aborted) throw new Error('Stopped. Your files are saved.');
       if (visible) this.event({ role: 'user', text: message });
-      const result = await connection.request('turn/start', { threadId, input: [{ type: 'text', text: message, text_elements: [] }] }, late => {
-        if (typeof late?.turn?.id === 'string') void connection.request('turn/interrupt', { threadId, turnId: late.turn.id }).catch(() => {});
+      const result = await this.harness.submit({ threadId, input: [codexTextInput(message)] }, late => {
+        if (typeof late?.turn?.id === 'string') void this.harness.interrupt(threadId, late.turn.id).catch(() => {});
       });
       turnId = result.turn?.id;
-      if (typeof turnId !== 'string') throw new Error('Codex did not start a turn');
       timing?.mark('turn_started');
       if (signal.aborted) abort();
       const buffered = early.splice(0); earlySize = 0;
@@ -446,7 +425,7 @@ export class MobileCodexAdapter {
         await Promise.race([publications.catch(() => {}), new Promise<void>(resolve => { drainTimer = setTimeout(resolve, 5000); })]);
       } finally { clearTimeout(drainTimer); }
       if (!completedNormally) {
-        if (turnId) void connection.request('turn/interrupt', { threadId, turnId }).catch(() => {});
+        if (turnId) void this.harness.interrupt(threadId, turnId).catch(() => {});
         this.clear();
       }
     }

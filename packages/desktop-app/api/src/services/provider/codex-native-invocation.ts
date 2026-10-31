@@ -1,3 +1,5 @@
+import { CodexAdapter, codexTextInput } from '@aglit-ai/runtime-api/provider/codex-adapter';
+import { ProviderRpc, type ProviderRpcMessage as RpcMessage } from '@aglit-ai/runtime-api/provider/rpc';
 import { isSuccessfulCodexReplyToolCall } from './codex-native-reply';
 import { drainCodexLifecycleHooks } from './codex-native-lifecycle-hooks';
 import { spawn } from 'child_process';
@@ -79,13 +81,6 @@ type NativeStartupDiagnostics = {
   childClosed: boolean;
 };
 
-type RpcMessage = {
-  id?: number | string;
-  method?: string;
-  params?: any;
-  result?: any;
-  error?: { code?: number; message: string };
-};
 const activeCustomerNativeConversations = new Map<string, CodexNativeConversation>();
 export interface ActiveCustomerNativeCatalog {
   sessionId: string; invocationId: string; threadId: string; codexHome: string;
@@ -109,17 +104,10 @@ export async function inspectActiveCustomerCodexNativeRuntime(
 
 /** Codex's native conversation protocol owns user input, independently of tool execution. */
 export class CodexNativeConversation {
+  private readonly harness = new CodexAdapter((method, params) => this.request(method, params));
   private developmentAccountId: string | null = null;
   private readonly startupObservedAt = performance.now();
-  private nextId = 0;
-  private pending = new Map<
-    number,
-    {
-      resolve: (result: any) => void;
-      reject: (error: Error) => void;
-      timeout: NodeJS.Timeout;
-    }
-  >();
+  private readonly rpc = new ProviderRpc(message => this.options.write(message));
   private threadId: string | null = null;
   private rolloutPath: string | null = null;
   private turnId: string | null = null;
@@ -164,26 +152,11 @@ export class CodexNativeConversation {
 
   private request(method: string, params: unknown, timeoutMs?: number): Promise<any> {
     if (this.stopped) return Promise.reject(new Error('Native conversation closed'));
-    const id = ++this.nextId;
     const startedAt = performance.now();
-    return new Promise((resolve, reject) => {
-      // Startup and resume can backfill/replay native storage under device pressure.
-      // They need a bounded loading deadline longer than ordinary control RPCs.
-      const timeout = setTimeout(
-        () => {
-          this.pending.delete(id);
-          reject(new Error('Codex native request timed out: ' + method));
-        },
-        timeoutMs ?? (method === 'initialize' || method === 'thread/resume' ? 120_000 : 30_000)
-      );
-      this.pending.set(id, { resolve, reject, timeout });
-      try {
-        this.options.write({ id, method, params });
-      } catch (error) {
-        clearTimeout(timeout);
-        this.pending.delete(id);
-        reject(error);
-      }
+    // Preserve native startup deadlines and platform timing observation.
+    return this.rpc.request(method, params, {
+      timeoutMs: timeoutMs ?? (method === 'initialize' || method === 'thread/resume' ? 120_000 : 30_000),
+      timeoutMessage: 'Codex native request timed out: ' + method,
     }).finally(() => {
       try { this.options.protocolTiming?.(method, Math.round(performance.now() - startedAt)); }
       catch { /* Timing observation cannot change native delivery. */ }
@@ -226,22 +199,15 @@ export class CodexNativeConversation {
         }
       }
       const resumed = Boolean(this.options.input.resumeSessionId);
-      const response = await this.request(
-        resumed ? 'thread/resume' : 'thread/start',
-        resumed
-          ? {
-              threadId: this.options.input.resumeSessionId,
-              // Compaction reduces model context, not the persisted audit history.
-              // Do not hydrate every old tool result into one enormous RPC response.
-              excludeTurns: true,
-              ...(this.options.input.developerInstructions !== undefined
-                ? {
-                    developerInstructions: this.options.input.developerInstructions,
-                  }
-                : {}),
-            }
-          : { experimentalRawEvents: true }
-      );
+      const response = await this.harness.openThread({
+        threadId: this.options.input.resumeSessionId,
+        start: { experimentalRawEvents: true },
+        resume: {
+          ...(this.options.input.developerInstructions !== undefined
+            ? { developerInstructions: this.options.input.developerInstructions }
+            : {}),
+        },
+      });
       this.threadId = response.thread.id;
       if (process.env.AGLIT_LOCAL_GUEST === '1') activeCustomerNativeConversations.set(this.options.sessionId, this);
       this.pendingMcpGeneration?.bindThread(this.threadId!);
@@ -274,12 +240,12 @@ export class CodexNativeConversation {
         if (!this.turnId) throw new Error('Pending native user input did not start a turn');
       } else {
         // Initial requests and explicit image input still need their own prompt.
-        const input: any[] = [{ type: 'text', text: this.options.input.prompt, text_elements: [] }];
+        const input: any[] = [codexTextInput(this.options.input.prompt)];
         if (this.options.input.imagePath) {
           input.push({ type: 'localImage', path: this.options.input.imagePath });
         }
-        const started = await this.request('turn/start', {
-          threadId: this.threadId,
+        const started = await this.harness.submit({
+          threadId: this.threadId!,
           input,
         });
         this.turnId = started.turn.id;
@@ -528,11 +494,11 @@ export class CodexNativeConversation {
         }
         this.submitted.set(key, entry.message);
         try {
-          const response = await this.request(activeTurnId ? 'turn/steer' : 'turn/start', {
-            threadId: this.threadId,
-            ...(activeTurnId ? { expectedTurnId: activeTurnId } : {}),
+          const response = await this.harness.submit({
+            threadId: this.threadId!,
+            turnId: activeTurnId,
             clientUserMessageId: key,
-            input: [{ type: 'text', text: entry.message, text_elements: [] }],
+            input: [codexTextInput(entry.message)],
           });
           // This response acknowledges enqueueing only. Do not remove the outbox record
           // until item/completed confirms the exact native user message.
@@ -588,14 +554,7 @@ export class CodexNativeConversation {
     }
     try {
       this.drainLifecycleHooks();
-      if (!message.method && typeof message.id === 'number' && this.pending.has(message.id)) {
-        const request = this.pending.get(message.id)!;
-        clearTimeout(request.timeout);
-        this.pending.delete(message.id);
-        if (message.error) request.reject(new Error(message.error.message));
-        else request.resolve(message.result);
-        return;
-      }
+      if (this.rpc.receive(message)) return;
       if (message.id !== undefined && message.method) {
         if (message.method === 'account/chatgptAuthTokens/refresh') {
           void this.refreshDevelopmentAccountTokens(message).catch(() => {
@@ -894,11 +853,7 @@ export class CodexNativeConversation {
       activeCustomerNativeConversations.delete(this.options.sessionId);
     this.historyAbort.abort();
     if (this.poll) clearInterval(this.poll);
-    for (const request of this.pending.values()) {
-      clearTimeout(request.timeout);
-      request.reject(new Error('Native conversation closed before acknowledgement'));
-    }
-    this.pending.clear();
+    this.rpc.reset(new Error('Native conversation closed before acknowledgement'));
   }
 }
 
