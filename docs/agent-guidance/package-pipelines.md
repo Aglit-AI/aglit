@@ -21,6 +21,9 @@ package/branch/platform input descriptors. The detached command revalidates the
 frozen configuration hash and exact environment. No running legacy controller,
 original launch receipt or source-owned private parent is required. Existing
 native descriptor and artifact qualification still belongs to each package.
+On macOS, optional `macNotaryProfile` selects an existing local Keychain profile
+for native children. Only the public profile name enters the frozen configuration;
+passwords and Apple credentials remain in Keychain. Unknown settings are rejected.
 
 The npm native publisher accepts the current selected signed build receipt and
 performs the full native inspection without requiring the retired controller's

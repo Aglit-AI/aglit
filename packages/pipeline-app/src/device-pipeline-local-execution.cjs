@@ -17,8 +17,9 @@ function relative(value,empty=false){return typeof value==='string'&&value.lengt
 function configuration(){
  const file=configPath(),saved=files.read(file);if(!saved)return null;
  const value=JSON.parse(saved.bytes);
- need(exact(value,configSchema.required)&&value.version===1&&typeof value.repositoryUrl==='string'&&value.repositoryUrl.length<=2048&&
+ need(exact(value,[...configSchema.required,...(Object.hasOwn(value,'macNotaryProfile')?['macNotaryProfile']:[])])&&value.version===1&&typeof value.repositoryUrl==='string'&&value.repositoryUrl.length<=2048&&
   [value.nodeExecutable,value.operatorConfigRoot,value.stateDirectory].every(absolute)&&Array.isArray(value.nativeInputs)&&value.nativeInputs.length<=64,'Invalid private Pipeline execution configuration');
+ need(value.macNotaryProfile===undefined||process.platform==='darwin'&&typeof value.macNotaryProfile==='string'&&!/[\r\n\0]/.test(value.macNotaryProfile)&&new RegExp(configSchema.properties.macNotaryProfile.pattern).test(value.macNotaryProfile),'Invalid local Mac notarization profile');
  repositoryIdentity(value.repositoryUrl);
  const seen=new Set();
  for(const input of value.nativeInputs){
@@ -59,6 +60,6 @@ function resolveLocalPipelineContext(context,nativeEnvironment){
  const actual=JSON.parse(execFileSync(config.value.nodeExecutable,['-p','JSON.stringify({executable:process.execPath,node:process.versions.node,electron:Boolean(process.versions.electron)})'],
   {env:session,stdio:['ignore','pipe','pipe'],timeout:10000,maxBuffer:4096,windowsHide:true}));
  need(!actual.electron&&fs.realpathSync(actual.executable)===config.value.nodeExecutable&&/^\d+\.\d+\.\d+$/.test(actual.node||'')&&Number(actual.node.split('.')[0])>=22,'Standalone supported Pipeline Node required');
- return {executable:config.value.nodeExecutable,environment:session,context};
+ return {executable:config.value.nodeExecutable,environment:Object.freeze({...session,...(config.value.macNotaryProfile?{APPLE_NOTARY_PROFILE:config.value.macNotaryProfile}:{})}),context};
 }
 module.exports={readLocalPipelineExecution,resolveLocalPipelineContext};
