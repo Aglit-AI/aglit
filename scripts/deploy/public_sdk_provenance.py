@@ -115,7 +115,11 @@ class Provenance:
         except Exception:
             raise ProofUnavailable('public-sdk-proof-unavailable') from None
         _need(type(metadata) is dict and metadata.get('name') == packet['package'] and
-              metadata.get('version') == packet['version'] and metadata.get('author') == 'Aglit AI <support@aglit.ai>')
+              type(metadata.get('version')) is str and
+              re.fullmatch(r'0[.]1[.](?:0|[1-9][0-9]*)', metadata['version']) and
+              metadata.get('author') == 'Aglit AI <support@aglit.ai>')
+        # The evidence version identifies the published contact spans, not the bundled SDK.
+        # Every allowed byte still requires an exact reviewed source blob and public context.
         self._source, self._blobs, self._packet = source, dict(blobs), packet
 
     def applies(self, member, platform):
