@@ -12,6 +12,11 @@ const normalizePath = (p: string): string => p.replace(/\\/g, '/');
 export const isSharedDelegationContractPath = (filePath: string): boolean =>
   normalizePath(filePath).endsWith('/packages/types/dist/employee-task-delegation.js');
 
+/** Shared provider code is loaded through the workspace package's real path. */
+export const isSharedRuntimeApiPath = (filePath: string): boolean =>
+  normalizePath(filePath).includes('/packages/runtime-api/provider/') &&
+  /\.(?:cjs|js)$/.test(filePath);
+
 const HMR_PERSISTENT_MODULE_MATCHES = [
   '/api/src/services/stt-bridge',
 ];
@@ -28,7 +33,7 @@ export function clearApiCache(): number {
 
   for (const key of Object.keys(require.cache)) {
     const nk = normalizePath(key);
-    if (isSharedDelegationContractPath(nk)) {
+    if (isSharedDelegationContractPath(nk) || isSharedRuntimeApiPath(nk)) {
       toDelete.push(key);
     }
     if (nk.includes('/api/src/') && !nk.includes('node_modules') && !shouldPersistModule(key)) {

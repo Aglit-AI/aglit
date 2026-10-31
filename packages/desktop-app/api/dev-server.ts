@@ -28,7 +28,13 @@ import {
   type LocalSdkServerHandle,
 } from './src/services/sdk/local-sdk-server';
 import { PathManager } from './src/utils/path-manager';
-import { clearApiCache, clearApiCacheForPaths, clearApiCacheForProviderDirs, isSharedDelegationContractPath } from './hmr-cache';
+import {
+  clearApiCache,
+  clearApiCacheForPaths,
+  clearApiCacheForProviderDirs,
+  isSharedDelegationContractPath,
+  isSharedRuntimeApiPath,
+} from './hmr-cache';
 import { installHotSwappableHttpHandler } from './hmr-http-handler';
 
 // Source services import the same script assets as the bundled API.
@@ -343,19 +349,23 @@ async function startDevServer() {
   };
   watcher.on('change', queueReload);
 
-  // This stateless contract lives outside api/src. Rebuilding it must refresh
-  // authorization and dispatch together, including their CommonJS imports.
-  const delegationContractWatcher = chokidar.watch(
-    path.resolve(__dirname, '../../types/dist/employee-task-delegation.js'),
+  // Shared contracts and provider code live outside api/src. Refresh their
+  // CommonJS imports together with the services that consume them.
+  const sharedRuntimeWatcher = chokidar.watch(
+    [
+      path.resolve(__dirname, '../../types/dist/employee-task-delegation.js'),
+      path.resolve(__dirname, '../../runtime-api/provider'),
+    ],
     {
+      ignored: [/\.d\.cts$/],
       ignoreInitial: true,
       awaitWriteFinish: { stabilityThreshold: 250, pollInterval: 100 },
       usePolling: isWindows,
       interval: isWindows ? 250 : undefined,
     }
   );
-  delegationContractWatcher.on('change', queueReload);
-  delegationContractWatcher.on('add', queueReload);
+  sharedRuntimeWatcher.on('change', queueReload);
+  sharedRuntimeWatcher.on('add', queueReload);
 
   console.log('[HMR Dev] ✅ Ready - edit api/src/* for fast reload');
 }
@@ -607,7 +617,7 @@ async function reloadFirstPartyTools(changedFiles: string[]): Promise<boolean> {
 
 async function reloadServices(changedFiles: string[]): Promise<boolean> {
   const serviceFiles = changedFiles.filter(
-    file => isSharedDelegationContractPath(file) ||
+    file => isSharedDelegationContractPath(file) || isSharedRuntimeApiPath(file) ||
       (file.includes('/services/') && !file.includes('/services/tool/first-party-providers/'))
   );
   if (!serviceFiles.length) {
