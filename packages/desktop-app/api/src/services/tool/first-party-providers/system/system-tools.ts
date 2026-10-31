@@ -167,8 +167,6 @@ import { ApprovalsTool } from './tools/approvals-tool';
 import { AvatarTool } from './tools/avatar-tool';
 import { DeviceTool } from './tools/device-tool';
 import { AnywhereAccessTool } from './tools/anywhere-access-tool';
-import { EmitLiveStreamTool } from './tools/emit-live-stream-tool';
-import { PhotosTool } from './tools/photos-tool';
 import { TranscribeAudioTool } from './tools/transcribe-audio-tool';
 import { PasswordsTool } from './tools/passwords-tool';
 import { ProfileTool } from './tools/profile-tool';
@@ -288,10 +286,8 @@ export class SystemToolsProvider {
   private waitTool: WaitTool;
   private updateSystemTool: UpdateSystemTool;
   private viewLiveStreamsTool: ViewLiveStreamsTool;
-  private emitLiveStreamTool: EmitLiveStreamTool;
   private cameraTool: CameraTool;
   private transcribeAudioTool: TranscribeAudioTool;
-  private photosTool: PhotosTool;
   private passwordsTool: PasswordsTool;
   private profileTool: ProfileTool;
   private deviceTool: DeviceTool;
@@ -359,11 +355,9 @@ export class SystemToolsProvider {
     this.avatarTool = new AvatarTool();
     this.waitTool = new WaitTool();
     this.viewLiveStreamsTool = new ViewLiveStreamsTool(this.streamStateRepository);
-    this.emitLiveStreamTool = new EmitLiveStreamTool(this.liveStreamService);
     this.updateSystemTool = new UpdateSystemTool();
     this.cameraTool = new CameraTool(this.cameraCaptureService, this.remoteCameraService);
     this.transcribeAudioTool = new TranscribeAudioTool();
-    this.photosTool = new PhotosTool();
     this.passwordsTool = new PasswordsTool();
     this.profileTool = new ProfileTool();
     this.deviceTool = new DeviceTool();
@@ -461,7 +455,6 @@ export class SystemToolsProvider {
     // System runtime tools (only those with schemas)
     const systemRuntimeTools = [
       this.cameraTool,
-      this.photosTool,
       this.passwordsTool,
       this.deviceTool,
       this.viewLiveStreamsTool,
@@ -530,8 +523,6 @@ export class SystemToolsProvider {
       case 'p1_system_camera':
         return this.cameraTool.execute(args, context);
 
-      case 'p1_photos':
-        return this.photosTool.execute(args, context);
       case 'p1_vm': {
         try {
           const result=await requestCustomerVmDiskResize({storage:container.resolve<FileStorageManager>('StorageManager'),chats:this.chatHistoryService,tasks:this.taskService},args,context);
@@ -543,10 +534,6 @@ export class SystemToolsProvider {
       case 'p1_livestream': {
         const action = typeof args?.action === 'string' ? args.action : 'view';
         switch (action) {
-          case 'emit_frame': {
-            const { action: _action, ...emitArgs } = args ?? {};
-            return this.emitLiveStreamTool.execute(emitArgs as any, context);
-          }
           case 'expand':
             return this.handleExpandLiveStream(args, context);
           case 'focus':

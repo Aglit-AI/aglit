@@ -19,9 +19,6 @@ import { OAuthManager } from './services/tool/auth/oauth-manager';
 import { FacebookOAuthProvider } from './services/tool/auth/facebook-oauth-provider';
 import { LinkedInOAuthProvider } from './services/tool/auth/linkedin-oauth-provider';
 import { MicrosoftOAuthProvider } from './services/tool/auth/microsoft-oauth-provider';
-import { OAuthCredentialService } from './services/remote/oauth-credential-service';
-import { DynamicClientRegistry } from './services/remote/dynamic-client-registry';
-import { ApiKeyOAuthProvider } from './services/auth/api-key-oauth-provider';
 
 import { FileStorageManager } from './services/core/file-storage-manager';
 import path from 'node:path';
@@ -60,7 +57,6 @@ import { ProviderProcessManagerService } from './services/provider/provider-proc
 
 import { RemoteAccessService } from './services/remote/remote-access-service';
 import { RemoteSessionService } from './services/remote/remote-session-service';
-import { RSAKeyManagerService } from './services/remote/rsa-key-manager-service';
 
 import { UserInformationService } from './services/user/user-information-service';
 import { PushNotificationService } from './services/remote/push-notification-service';
@@ -72,11 +68,6 @@ import { TaskService } from './services/task/task-service';
 import { TaskSchedulerService } from './services/task/task-scheduler-service';
 import { TaskSlackSocketModeService } from './services/task/task-slack-socket-mode-service';
 import { WorkspaceStartStreamHeartbeatService } from './services/workspace/workspace-start-stream-heartbeat-service';
-import {
-  prewarmRandomPhotoRailAssets,
-  prewarmRandomPhotoSampler,
-} from './services/tool/first-party-providers/app/shared/random-photo-sampler';
-
 export interface BootstrapOptions {
   /**
    * URL for the Electron bridge server (for calling Electron-only APIs)
@@ -292,19 +283,6 @@ export async function bootstrapServices(options: BootstrapOptions = {}): Promise
   container.registerInstance('PausedToolService', toolApprovalService);
   container.registerInstance(PausedToolService, toolApprovalService);
 
-  // Initialize dynamic client registry
-  const dynamicClientRegistry = container.resolve<DynamicClientRegistry>(DynamicClientRegistry);
-  container.registerInstance('DynamicClientRegistry', dynamicClientRegistry);
-
-  // Initialize OAuth provider
-  const oauthProvider = new ApiKeyOAuthProvider(
-    apiKeyService,
-    dynamicClientRegistry,
-    storageManager
-  );
-  await oauthProvider.initialize();
-  container.registerInstance('ApiKeyOAuthProvider', oauthProvider);
-
   // Initialize remote access services
   const remoteAccessService = container.resolve<RemoteAccessService>(RemoteAccessService);
   container.registerInstance('RemoteAccessService', remoteAccessService);
@@ -368,41 +346,6 @@ export async function bootstrapServices(options: BootstrapOptions = {}): Promise
   }
   console.log(`[Bootstrap] Registered ${systemAgents.length} system agent(s)`);
 
-  if (!options.skipWarmup) {
-    const prewarmPhotosOnStartup =
-      String(process.env.AGLIT_PREWARM_PHOTOS_ON_STARTUP ?? '').trim() === '1';
-    if (prewarmPhotosOnStartup) {
-      setTimeout(() => {
-        void prewarmRandomPhotoSampler({
-          discoveryMaxDirectories: 240,
-          discoveryMaxCandidates: 120,
-        })
-          .then(() => {
-            console.log('[Bootstrap] Photo sampler cache prewarmed');
-          })
-          .catch(error => {
-            console.warn('[Bootstrap] Photo sampler prewarm failed:', error);
-          });
-
-        void prewarmRandomPhotoRailAssets({
-          count: 8,
-          discoveryMaxDirectories: 240,
-          discoveryMaxCandidates: 120,
-        })
-          .then(() => {
-            console.log('[Bootstrap] Photo rail assets prewarmed');
-          })
-          .catch(error => {
-            console.warn('[Bootstrap] Photo rail asset prewarm failed:', error);
-          });
-      }, 1500);
-    } else {
-      console.log(
-        '[Bootstrap] Skipping startup photo prewarm; p1_photos will initialize lazily on first use'
-      );
-    }
-  }
-
   // Initialize evaluation and PDF services
   const evaluationStorageService = new EvaluationStorageService(storageManager);
   container.registerInstance('EvaluationStorageService', evaluationStorageService);
@@ -411,8 +354,6 @@ export async function bootstrapServices(options: BootstrapOptions = {}): Promise
   container.registerInstance('PdfConversionService', pdfConversionService);
 
   // Initialize RSA key manager
-  const rsaKeyManager = new RSAKeyManagerService(storageManager as any);
-  container.registerInstance('RSAKeyManagerService', rsaKeyManager);
 
   // Configure remote access worker mode
   try {
@@ -429,8 +370,6 @@ export async function bootstrapServices(options: BootstrapOptions = {}): Promise
   }
 
   // Initialize OAuth credential service
-  const oauthCredentialService = container.resolve<OAuthCredentialService>(OAuthCredentialService);
-  container.registerInstance('OAuthCredentialService', oauthCredentialService);
 
   const toolMetricsService = container.resolve<ToolMetricsService>(ToolMetricsService);
   container.registerInstance('ToolMetricsService', toolMetricsService);

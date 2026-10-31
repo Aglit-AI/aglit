@@ -1,6 +1,6 @@
 p1_livestream:
   displayName: Live Streams
-  description: List, inspect, label, emit frames for, expand, and focus live stream proof surfaces.
+  description: List, inspect, label, expand, and focus live stream proof surfaces.
   x_aglit_ai_autoexecute:
     - view
     - get
@@ -13,7 +13,6 @@ p1_livestream:
       - $ref: ./get.yaml#/$defs/P1LivestreamGetInput
       - $ref: ./update.yaml#/$defs/P1LivestreamUpdateInput
       - $ref: ./create.yaml#/$defs/P1LivestreamCreateInput
-      - $ref: ./emit_frame.yaml#/$defs/P1LivestreamEmitFrameInput
       - $ref: ./expand.yaml#/$defs/P1LivestreamExpandInput
       - $ref: ./focus.yaml#/$defs/P1LivestreamFocusInput
     discriminator:
@@ -24,7 +23,6 @@ p1_livestream:
         update: ./update.yaml#/$defs/P1LivestreamUpdateInput
         create: ./create.yaml#/$defs/P1LivestreamCreateInput
         upsert: ./create.yaml#/$defs/P1LivestreamCreateInput
-        emit_frame: ./emit_frame.yaml#/$defs/P1LivestreamEmitFrameInput
         expand: ./expand.yaml#/$defs/P1LivestreamExpandInput
         focus: ./focus.yaml#/$defs/P1LivestreamFocusInput
   outputSchema:
@@ -33,6 +31,5 @@ p1_livestream:
       - $ref: ./get.yaml#/$defs/P1LivestreamGetOutput
       - $ref: ./update.yaml#/$defs/P1LivestreamUpdateOutput
       - $ref: ./create.yaml#/$defs/P1LivestreamCreateOutput
-      - $ref: ./emit_frame.yaml#/$defs/P1LivestreamEmitFrameOutput
       - $ref: ./expand.yaml#/$defs/P1LivestreamExpandOutput
       - $ref: ./focus.yaml#/$defs/P1LivestreamFocusOutput

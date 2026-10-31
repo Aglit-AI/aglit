@@ -15,7 +15,6 @@ import {
 } from '../services/remote/remote-access-service';
 import { BaseRouter, BaseRouterConfig } from '../utils/base-router';
 import { RemoteAccessAssetsServer } from './remote-access-assets-server';
-import { getMCPRouterManager } from './remote-access-mcp-router';
 import {
   compactRemoteSnapshot,
   isRemoteSnapshotFresh,
@@ -422,7 +421,6 @@ export function createRemoteAccessManagementRouter(
 
       await remoteAccessService.disableRemoteAccess(agentId, false, accessToken);
       console.log('Destroying?!?!?');
-      await getMCPRouterManager().destroyMCPRouter(agentId);
       clearAgentConfigCache(agentId);
 
       if (subdomainHash) {

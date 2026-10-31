@@ -3,14 +3,9 @@ import { DEFAULT_BROWSER_PROFILE_IDS, MANAGED_BROWSER_PROFILE_DEFINITIONS } from
 
 import { GIZMO_AGENT } from './agents/gizmo';
 import { GROK_AGENT } from './agents/grok';
-import {
-  MYRA_PERSONALIZATION_AGENT,
-  MYRA_PERSONALIZATION_PROFILES,
-} from './agents/myra-personalization';
 import { ROOT_AGENT, ROOT_AGENT_ID, ROOT_AGENT_PROFILES } from './agents/root-agent';
 import { TASK_RUNNER_AGENT, TASK_RUNNER_PROFILES } from './agents/task-runner';
 import { DEFAULT_WORKSPACE_TASKS } from './tasks/index';
-import { MYRA_CUSTOM_TOOLS } from './tools/myra-tools';
 import { ROOT_AGENT_CUSTOM_TOOLS } from './tools/root-agent-tools';
 
 type ResourceWithId = {
@@ -58,21 +53,19 @@ export const DEFAULT_WORKSPACE_PACKAGE = {
           'When a task needs a password or passcode and p1_passwords is available, first use it to look up the credential configured for the exact account on this workspace\'s assigned device. Use website="system" only for the executing VM account. Follow the tool\'s scope and native approval rules; if the credential is absent or the tool is unavailable, ask for that specific missing access. Never copy a secret into workspace memory, chat, logs, or task evidence.',
       },
     ],
-    agents: [ROOT_AGENT, GIZMO_AGENT, GROK_AGENT, MYRA_PERSONALIZATION_AGENT, TASK_RUNNER_AGENT],
+    agents: [ROOT_AGENT, GIZMO_AGENT, GROK_AGENT, TASK_RUNNER_AGENT],
     tasks: DEFAULT_WORKSPACE_TASKS,
-    customTools: [...ROOT_AGENT_CUSTOM_TOOLS, ...MYRA_CUSTOM_TOOLS],
+    customTools: ROOT_AGENT_CUSTOM_TOOLS,
     widgets: [],
     skills: ROOT_GENERAL_SKILLS,
     browserProfiles: dedupeById([
       resolveManagedBrowserProfile(DEFAULT_BROWSER_PROFILE_IDS.NO_SANDBOX),
       ROOT_AGENT_PROFILES.browserProfile,
-      MYRA_PERSONALIZATION_PROFILES.browserProfile,
       TASK_RUNNER_PROFILES.browserProfile,
     ]),
     containerProfiles: [],
     desktopAppProfiles: dedupeById([
       ROOT_AGENT_PROFILES.desktopAppProfile,
-      MYRA_PERSONALIZATION_PROFILES.desktopAppProfile,
       TASK_RUNNER_PROFILES.desktopAppProfile,
     ]),
   },
