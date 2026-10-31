@@ -124,7 +124,6 @@ export {
   FileStorageManager,
   FileStorageManager as StorageManager,
 } from './services/core/file-storage-manager';
-export { StorageFactory } from './services/core/storage-factory';
 // Storage interfaces now exported from @aglit-ai/types package
 
 // Export tools and utilities
