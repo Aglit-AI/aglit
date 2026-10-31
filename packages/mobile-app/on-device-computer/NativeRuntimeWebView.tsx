@@ -155,6 +155,14 @@ export function NativeRuntimeWebView({ nativeRuntime, sourceUrl, computers, acti
     send: script => ref.current?.injectJavaScript(script),
   }) : null, [computers, origin, secret]);
 
+  const computerBootstrap = computerDocument
+    ? `if(window===window.top&&location.origin===${JSON.stringify(origin)}){${computerDocument.script}}true;` : '';
+  useEffect(() => {
+    // Account restoration can replace the catalog while this document stays open.
+    if (host.current.document && computerBootstrap) ref.current?.injectJavaScript(computerBootstrap);
+    return () => computerDocument?.reset();
+  }, [computerDocument, computerBootstrap]);
+
   function inject(value: Record<string, unknown>, document = host.current.document) {
     if (!host.current.live || !document) return;
     const serialized = JSON.stringify({ ...value, token: secret, document });
@@ -314,7 +322,7 @@ export function NativeRuntimeWebView({ nativeRuntime, sourceUrl, computers, acti
   }
 
   const documentBootstrap = bootstrap(origin, secret, Boolean(onOpenComputer), Boolean(nativeRuntime.connect), Boolean(onViewerDiagnostic), Boolean(nativeRuntime.setup)) +
-    (computerDocument ? `if(window===window.top&&location.origin===${JSON.stringify(origin)}&&!window.aglitMobileComputers){${computerDocument.script}}true;` : '');
+    computerBootstrap;
   return <WebView key={secret} ref={ref} style={styles.webview} source={{ uri: sourceUrl }}
     originWhitelist={['*']} injectedJavaScriptBeforeContentLoaded={documentBootstrap}
     injectedJavaScriptBeforeContentLoadedForMainFrameOnly injectedJavaScriptForMainFrameOnly
