@@ -28,7 +28,7 @@ import { refreshActionToolsContent } from './action-tools-content-refresh.cjs';
 import {
   normalizeSampleUtterances,
   SampleUtteranceConfig,
-} from './sample-utterance-matching-service';
+} from './sample-utterances';
 import {
   ensureToolDirectory,
   getToolIndexEntry,

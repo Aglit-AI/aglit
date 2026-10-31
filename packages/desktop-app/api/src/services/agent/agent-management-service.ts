@@ -130,7 +130,7 @@ class DuplicateToolExecutionIdError extends Error {
   }
 }
 import {
-  ApprovalIntentClassifier,
+  classifyApprovalIntent,
   type ApprovalIntentClassification,
 } from '../voice/approval-intent-classifier';
 import { DefaultAgentService } from './default-agent-service';
@@ -1239,7 +1239,6 @@ export class AgentManagementService {
   private userInformationService?: UserInformationService;
   private pushNotificationService?: PushNotificationService;
   private liveStreamControllerService: LiveStreamControllerService | null;
-  private approvalIntentClassifier: ApprovalIntentClassifier;
   constructor(
     private toolsProviderService: ToolsProviderService | null,
     @inject(delay(() => LocalToolsProviderService))
@@ -1259,7 +1258,6 @@ export class AgentManagementService {
       cleanupInterval: 600000, // 10 minutes cleanup interval
     });
     this.liveStreamControllerService = liveStreamController ?? null;
-    this.approvalIntentClassifier = new ApprovalIntentClassifier(this.toolsProviderService);
     this.resolvePendingApprovalFromUserMessage =
       this.resolvePendingApprovalFromUserMessage.bind(this);
 
@@ -11809,13 +11807,7 @@ export class AgentManagementService {
       return { handled: false, success: false };
     }
 
-    const intentClassification = await this.approvalIntentClassifier.classify({
-      sessionId,
-      message,
-      language: options.language,
-      pendingToolName: fallbackToolName,
-      pendingToolArgs: latest.arguments as Record<string, unknown>,
-    });
+    const intentClassification = classifyApprovalIntent({ message, language: options.language });
     if (intentClassification.action === 'unknown') {
       // Voice approval flow contract: explicit approve -> approve, otherwise reject.
       // Text chat can opt into "ignore" so ambiguous follow-ups do not auto-reject

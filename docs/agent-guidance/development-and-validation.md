@@ -145,6 +145,11 @@ embeddings. Semantic memory search initializes its model only when requested.
 The retired Aglit Chrome native-host copier and extension-ensure watcher are
 removed; Codex owns the current browser bridge.
 
+Legacy local Screen Vision/OCR and experimental speech segmenters are retired.
+Use the existing image-view path for image inputs. Voice/email approval replies
+use deterministic keyword rules; ambiguous replies cannot grant approval and do
+not invoke a hidden classifier chat.
+
 ### Standalone source SDK authorization
 
 The standalone `dev:api` entry enables an OS-local operator for its isolated
