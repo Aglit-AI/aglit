@@ -88,7 +88,7 @@ if(storeMode){
  const directory=path.join(path.dirname(storeResources),'native-billing'),file=path.join(directory,'AglitStoreBilling.exe');
  const proof=JSON.parse(read(path.join(directory,'billing-build.json'),16384)),bytes=read(file,2*1024**2);
  if(proof.kind!=='aglit-windows-store-billing-build-v1'||proof.sourceCommit!==entry.sourceCommit||proof.executable!==file||proof.sha256!==hash(bytes)||proof.bytes!==bytes.length||proof.storeSigned!==false)throw Error('Original native billing bytes required');
- for(const name of ['packages/host-app/native/windows-store-billing.cpp','packages/host-app/native/windows-store-billing.manifest']){
+ for(const name of ['packages/host-app/native/windows-store-billing.cpp','packages/host-app/native/windows-store-billing.manifest',...require('./scripts/run-windows-native-compiler.cjs').sourceNames]){
   const source=read(path.join(repo,name),1048576),frozen=require('node:child_process').execFileSync('git',['-C',repo,'show',entry.sourceCommit+':'+name],{windowsHide:true,maxBuffer:1048576});
   if(!source.equals(frozen)||!proof.inputs.some(input=>input.path===name&&input.sha256===hash(source)))throw Error('Original native billing source required');
  }
