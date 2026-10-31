@@ -8,7 +8,7 @@ const object = (value: unknown): value is Record<string, unknown> => !!value && 
 const keys = (value: Record<string, unknown>, required: string[], optional: string[] = []) =>
   required.every(key => Object.prototype.hasOwnProperty.call(value, key)) && Object.keys(value).every(key => required.includes(key) || optional.includes(key));
 const text = (value: unknown): value is string => typeof value === 'string' && value === value.trim() && value.length > 0 && value.length <= 128;
-const deviceId = (value: unknown): value is string => typeof value === 'string' && /^[a-f0-9]{16}$/.test(value);
+const deviceId = (value: unknown): value is string => typeof value === 'string' && /^(?:[a-f0-9]{16}|[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12})$/.test(value);
 
 /** Plain JSON is shared by workspace export and the access catalog. It contains no human grants. */
 export function parseWorkspaceConfiguration(value: unknown): WorkspaceConfiguration {
