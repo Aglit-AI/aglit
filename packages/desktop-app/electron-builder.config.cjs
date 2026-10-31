@@ -568,4 +568,6 @@ if (['darwin','win32'].includes(process.platform) && process.env.AGLIT_GITHUB_RE
   config.afterSign = async context => { oauth.verifyCopied(resources(context), true); await signed(context); oauth.verifyCopied(resources(context), true); };
 }
 
+require('./scripts/utils/codex-computer-use-bundle.cjs').configure(config, __dirname);
+
 module.exports = config;

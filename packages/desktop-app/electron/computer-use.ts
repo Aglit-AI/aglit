@@ -14,6 +14,7 @@ import { createDesktopPublicApiClient, createBearerAuthHeaders } from '../api/sr
 import { registerComputerUseNativeControl } from '../api/src/services/sdk/computer-use-control';
 import { detectComputerUseProviders } from './computer-use-providers';
 import { setComputerUseStartup } from './computer-use-startup';
+import { configureBundledComputerUseHelper } from './computer-use-bundled-helper';
 
 export const isComputerUse = (): boolean => process.argv.includes('--computer-use');
 let headed = false;
@@ -40,6 +41,7 @@ export function initializeComputerUse(setup: NativeSetup): void {
   if (installation.kind !== 'aglit-computer-use-installation-v1' ||
       fs.realpathSync(installation.executable) !== fs.realpathSync(app.getPath('exe')))
     throw new Error('Computer Use installed executable differs');
+  configureBundledComputerUseHelper(process.resourcesPath);
   const settings = container.resolve(SystemSettingsService);
   const remote = container.resolve<RemoteAccessService>('RemoteAccessService');
   const local = (method: string, route: string) => BaseRouter.handleApiRequest({ method, path: route }, { isIpc: true });
