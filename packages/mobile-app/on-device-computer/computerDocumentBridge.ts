@@ -1,6 +1,8 @@
 import type { MobileComputersBridge } from '../../host-setup-shared/src/contracts/mobile-computers';
 import { parseMobileComputerPageInput, parseMobileComputerSelection, parseMobileRemoteEmployeeSelection } from '../../host-setup-shared/src/contracts/mobile-computers';
 
+let bindingSequence = 0;
+
 /** Separate from runtime transport: selecting a local employee never redirects
  * an existing remote computer's API requests to the phone. */
 export function createComputerDocumentBridge(options: {
@@ -8,7 +10,10 @@ export function createComputerDocumentBridge(options: {
 }) {
   let document: string | null = null, generation = 0;
   const pending = new Set<string>();
+  const binding = JSON.stringify([options.token, ++bindingSequence]);
   const script = `(() => {
+    const binding=${JSON.stringify(binding)};
+    if(window.__aglitMobileComputersBinding===binding){window.__aglitMobileComputersHello?.();return;}
     const token=${JSON.stringify(options.token)},documentId=crypto.randomUUID();let sequence=0,alive=true;const pending=new Map();
     window.__aglitMobileComputersInvalidate?.();
     window.__aglitMobileComputersInvalidate=()=>{alive=false;for(const item of pending.values()){clearTimeout(item.timer);item.reject(new Error('Mobile account changed'));}pending.clear();};
@@ -16,7 +21,9 @@ export function createComputerDocumentBridge(options: {
     function call(method,payload){return new Promise((resolve,reject)=>{if(!alive){reject(new Error('Mobile account changed'));return;}const id='computer-'+(++sequence),timer=setTimeout(()=>{pending.delete(id);reject(new Error('Computer request timed out'));},60000);pending.set(id,{resolve,reject,timer});post(id,method,payload);});}
     window.__aglitMobileComputersReceive=frame=>{if(!alive||frame.token!==token||frame.document!==documentId)return;const item=pending.get(frame.id);if(!item)return;pending.delete(frame.id);clearTimeout(item.timer);if(frame.error)item.reject(new Error(frame.error));else item.resolve(frame.result);};
     Object.defineProperty(window,'aglitMobileComputers',{configurable:true,value:Object.freeze({version:1,kind:'mobile-computers',list:input=>call('list',input),create:()=>call('create'),select:input=>call('select',input)${options.computers.listRemote && options.computers.selectRemote ? ",listRemote:()=>call('listRemote'),selectRemote:input=>call('selectRemote',input)" : ''}})});
-    post('bootstrap','hello');
+    window.__aglitMobileComputersBinding=binding;
+    window.__aglitMobileComputersHello=()=>post('bootstrap','hello');
+    window.__aglitMobileComputersHello();
     window.dispatchEvent(new Event('aglit-mobile-computers-changed'));
   })();true;`;
   return {
