@@ -227,6 +227,7 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
   const { t } = useTypedTranslation();
 
   const isPreview = variant === 'preview';
+  const supportsAudio = !isMobileNativeRuntimeView();
   const [framesVisible, setFramesVisible] = useState(showAuditFramesByDefault);
   const [appControlPickerOpen, setAppControlPickerOpen] = useState(false);
   const [speakerAudioEnabled, setSpeakerAudioEnabled] = useState(true);
@@ -1583,7 +1584,7 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
         attachmentSessionId={attachmentSessionId}
         webRtcConnected={webRtcConnected}
         webRtcRemoteStream={webRtcRemoteStream}
-        speakerAudioEnabled={speakerAudioEnabled}
+        speakerAudioEnabled={supportsAudio && speakerAudioEnabled}
         onAudioPlaybackBlocked={handleAudioPlaybackBlocked}
         webRtcAudioWarnings={
           selectedPeripheral

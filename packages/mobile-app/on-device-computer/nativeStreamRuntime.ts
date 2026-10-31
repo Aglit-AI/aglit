@@ -236,7 +236,8 @@ export function createMobileNativeStreamRuntime(options: NativeStreamRuntimeOpti
   }
   async function create(sessionId: string, body: Record<string, unknown>) {
     if (body.registeredDeviceId !== undefined) failure(403, 'This private phone is not an enrolled peripheral');
-    if (body.captureSpeakerAudio === true || body.sendViewerMicrophoneAudio === true) failure(400, 'Audio publishing is unavailable on the mini computer');
+    // Audio is optional. The phone publishes video and reports both audio
+    // capabilities as false in its negotiated target instead of rejecting it.
     if ((body.streamType !== undefined && body.streamType !== 'desktop') ||
       (body.streamId !== undefined && body.streamId !== 'display-1') ||
       (body.appId !== undefined && body.appId !== 'desktop') ||

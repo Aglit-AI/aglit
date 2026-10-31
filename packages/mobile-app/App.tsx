@@ -1,3 +1,4 @@
+import { withRemoteComputerDirectory, type RemoteComputerInventory } from './on-device-computer/remoteComputerDirectory';
 import { useMobileComputers } from './on-device-computer/useMobileComputers';
 import { MobileLegalDocuments, useMobileLegalDocuments } from './components/MobileLegalDocuments';
 import { createComputerDocumentBridge } from './on-device-computer/computerDocumentBridge';
@@ -1248,6 +1249,24 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
       ? userEmail.trim().toLowerCase() : null;
   const localComputers = useMobileComputers(mobileComputerAccount, Boolean(remoteAuthBootstrapReady && shouldShowNativeLogin) || Boolean(mobileComputerAccount && remoteDevicesLoaded &&
     remoteDevicesAccountId === mobileComputerAccount && !remoteDevicesLoading && !remoteDevicesError && remoteDevices.length === 0), Boolean(remoteAuthBootstrapReady && !isRestoringSession && (!hasSession || userEmail)));
+  const remoteComputerInventory = useRef<RemoteComputerInventory>({ accountId: null, loaded: false, error: null, devices: [] });
+  const remoteComputerAccount = hasSession && !shouldShowNativeLogin && !isRestoringSession && remoteAuthBootstrapReady
+    ? userEmail?.trim().toLowerCase() ?? null : null;
+  remoteComputerInventory.current = {
+    accountId: remoteComputerAccount,
+    loaded: remoteDevicesLoaded && remoteDevicesAccountId === remoteComputerAccount, error: remoteDevicesError,
+    devices: remoteDevicesAccountId === remoteComputerAccount ? remoteDevices : [],
+  };
+  const employeeComputers = useMemo(() => {
+    if (!localComputers.computers || !remoteComputerAccount) return localComputers.computers;
+    return withRemoteComputerDirectory(localComputers.computers, remoteComputerAccount, {
+      inventory: () => remoteComputerInventory.current,
+      select(deviceId) {
+        applyRemoteSessionForDevice(deviceId, remoteSessionByDeviceRef.current[deviceId] ?? null, { reloadWebView: true });
+        localComputers.close();
+      },
+    });
+  }, [localComputers.computers, remoteComputerAccount, applyRemoteSessionForDevice]);
   const computerToken = useMemo(() => ExpoCrypto.randomUUID(), [mobileComputerAccount]);
   const computerScope = useRef(mobileComputerAccount); computerScope.current = mobileComputerAccount;
   const computerDocument = useMemo(() => localComputers.computers ? createComputerDocumentBridge({
@@ -2919,7 +2938,7 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
     </View>;
     if (localComputers.visible && localComputers.active && localComputers.computers) {
       return <NativeComputerHostPage key={localComputers.active.accountNamespace + ':' + localComputers.active.id}
-        computerRef={localComputers.active} computers={localComputers.computers} onNamed={localComputers.renamed}
+        computerRef={localComputers.active} computers={employeeComputers} onNamed={localComputers.renamed}
         sourceUrl={`${REMOTE_SURFACE_HOST_URL.replace(/\/+$/, '')}/setup/local-employee?client=mobile`}
         onClose={localComputers.close} onSignIn={localComputers.close} />;
     }
@@ -2996,7 +3015,7 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
       </SafeAreaView>
       <MobileAppModal visible={Boolean(mobileComputerAccount && localComputers.visible)} animationType="slide" presentationStyle="fullScreen" onRequestClose={localComputers.close}>
         {mobileComputerAccount && localComputers.visible && localComputers.active && <NativeComputerHostPage key={localComputers.active.accountNamespace + ':' + localComputers.active.id}
-          computerRef={localComputers.active} computers={localComputers.computers} onNamed={localComputers.renamed}
+          computerRef={localComputers.active} computers={employeeComputers} onNamed={localComputers.renamed}
           sourceUrl={`${REMOTE_SURFACE_HOST_URL.replace(/\/+$/, '')}/setup/local-employee?client=mobile`} onClose={localComputers.close} />}
       </MobileAppModal>
       <MobileAuthenticatedWebViewPage

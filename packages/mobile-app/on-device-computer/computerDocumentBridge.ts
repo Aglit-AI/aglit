@@ -1,5 +1,5 @@
 import type { MobileComputersBridge } from '../../host-setup-shared/src/contracts/mobile-computers';
-import { parseMobileComputerPageInput, parseMobileComputerSelection } from '../../host-setup-shared/src/contracts/mobile-computers';
+import { parseMobileComputerPageInput, parseMobileComputerSelection, parseRemoteMobileComputerSelection } from '../../host-setup-shared/src/contracts/mobile-computers';
 
 /** Separate from runtime transport: selecting a local employee never redirects
  * an existing remote computer's API requests to the phone. */
@@ -15,7 +15,7 @@ export function createComputerDocumentBridge(options: {
     function post(id,method,payload){window.ReactNativeWebView.postMessage(JSON.stringify({type:'aglit-mobile-computers',version:1,token,document:documentId,id,method,...(payload===undefined?{}:{payload})}));}
     function call(method,payload){return new Promise((resolve,reject)=>{if(!alive){reject(new Error('Mobile account changed'));return;}const id='computer-'+(++sequence),timer=setTimeout(()=>{pending.delete(id);reject(new Error('Computer request timed out'));},60000);pending.set(id,{resolve,reject,timer});post(id,method,payload);});}
     window.__aglitMobileComputersReceive=frame=>{if(!alive||frame.token!==token||frame.document!==documentId)return;const item=pending.get(frame.id);if(!item)return;pending.delete(frame.id);clearTimeout(item.timer);if(frame.error)item.reject(new Error(frame.error));else item.resolve(frame.result);};
-    Object.defineProperty(window,'aglitMobileComputers',{configurable:true,value:Object.freeze({version:1,kind:'mobile-computers',list:input=>call('list',input),create:()=>call('create'),select:input=>call('select',input)})});
+    Object.defineProperty(window,'aglitMobileComputers',{configurable:true,value:Object.freeze({version:1,kind:'mobile-computers',list:input=>call('list',input),create:()=>call('create'),select:input=>call('select',input)${options.computers.listRemote && options.computers.selectRemote ? ",listRemote:()=>call('listRemote'),selectRemote:input=>call('selectRemote',input)" : ''}})});
     post('bootstrap','hello');
   })();true;`;
   return {
@@ -38,6 +38,8 @@ export function createComputerDocumentBridge(options: {
         try {
           if (frame.method === 'list') result = await options.computers.list(parseMobileComputerPageInput(frame.payload));
           else if (frame.method === 'select') result = await options.computers.select(parseMobileComputerSelection(frame.payload));
+          else if (frame.method === 'listRemote' && frame.payload === undefined && options.computers.listRemote) result = await options.computers.listRemote();
+          else if (frame.method === 'selectRemote' && options.computers.selectRemote) result = await options.computers.selectRemote(parseRemoteMobileComputerSelection(frame.payload));
           else if (frame.method === 'create' && frame.payload === undefined) result = await options.computers.create();
           else throw new Error('Closed computer operation required');
         } catch (failure) { error = failure instanceof Error ? failure.message.slice(0, 512) : 'Computer operation failed'; }
