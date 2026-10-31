@@ -8,7 +8,6 @@ import {
 import { singleton } from 'tsyringe';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseTool } from '../../base-tool';
-import { WindowsPhotosTool } from './tools/photos';
 
 type WindowsToolCtor = new () => BaseTool;
 @singleton()
@@ -18,7 +17,6 @@ export class WindowsProvider {
   private tools: Map<string, BaseTool> = new Map();
   constructor() {
     // Keep Photos available even if optional tools fail to load in this environment.
-    this.registerTools([WindowsPhotosTool], true);
   }
 
   hasTool(toolId: string): boolean {

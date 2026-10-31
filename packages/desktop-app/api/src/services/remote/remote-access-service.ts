@@ -32,7 +32,13 @@ import {
   UserOAuthSession,
 } from '../core/oauth-storage-schema';
 import { SystemSettingsService, type SystemSettings } from '../system-settings-service';
-import { RSAKeypair as RSAKeypairType } from './rsa-key-manager-service';
+interface RSAKeypairType {
+  publicKey: string;
+  privateKey: string;
+  fingerprint: string;
+  createdAt: string;
+  keySize: number;
+}
 import { computeApiKeyHint, SymmetricSessionCrypto } from './session-crypto';
 
 const PUBLIC_API_REMOTE_AUTH_SESSION_COOKIE = 'aglit_public_chat_session';
@@ -181,7 +187,6 @@ type RegisteredRemoteAccessDeviceInfo = {
 
 export interface AgentRouterInfo {
   agentId: string;
-  oauthRouter: any; // OAuth router for MCP authentication
   mounted: boolean;
   // Note: MCP router is now managed by the unified remote-access-router
   // and created on-demand with proper security validation
@@ -3081,92 +3086,6 @@ export class RemoteAccessService extends EventEmitter {
   }
 
   /**
-   * Get OAuth router for a specific agent (used by dynamic routing)
-   */
-  private getAgentOAuthRouter(agentId: string): any {
-    const routerInfo = this.agentExpressApps.get(agentId);
-    return routerInfo?.oauthRouter || null;
-  }
-
-  /**
-   * Handle OAuth request for resolved agent (public method for main.ts)
-   * Also handles MCP discovery endpoints at root level
-   */
-  public async handleOAuthRequest(
-    agentId: string,
-    req: any,
-    res: any,
-    next: any
-  ): Promise<boolean> {
-    let oauthRouter = this.getAgentOAuthRouter(agentId);
-    if (!oauthRouter) {
-      try {
-        const baseUrl = await this.getStableSubdomainUrl(req);
-        await this.registerAgentRouting(agentId, baseUrl);
-        oauthRouter = this.getAgentOAuthRouter(agentId);
-      } catch (error) {
-        console.error(
-          `❌ [MCP OAuth] Failed to initialize OAuth router for agent ${agentId}:`,
-          error
-        );
-        return false;
-      }
-    }
-
-    if (!oauthRouter) {
-      console.warn(`⚠️ [MCP OAuth] OAuth router unavailable for agent: ${agentId}`);
-      return false;
-    }
-
-    const path = req.path || '';
-    const isDiscovery = path.startsWith('/.well-known/');
-    const normalizedPath = path.startsWith('/') ? path : `/${path}`;
-    const oauthEndpoints = new Set([
-      '/authorize',
-      '/token',
-      '/register',
-      '/revoke',
-      '/oauth',
-      '/oauth/authorize',
-      '/oauth/token',
-      '/oauth/register',
-      '/oauth/revoke',
-    ]);
-    const isOAuth = oauthEndpoints.has(normalizedPath);
-
-    if (!isDiscovery && !isOAuth) {
-      return false;
-    }
-
-    verboseLog(`🔍 [MCP OAuth] Handling ${path} for agent: ${agentId}`);
-
-    // 🔍 DEBUG: Log OAuth request details before passing to MCP SDK router
-    if (req.path === '/token' && req.method === 'POST') {
-      verboseLog('🔍 [OAuth Request Debug] Token exchange request for agent:', agentId);
-      verboseLog('🔍 [OAuth Request Debug] Request details:', {
-        method: req.method,
-        path: req.path,
-        contentType: req.get('content-type'),
-        bodyKeys: req.body ? Object.keys(req.body) : [],
-        bodyGrantType: req.body?.grant_type,
-        bodyCode: req.body?.code ? `${req.body.code.substring(0, 10)}...` : undefined,
-        bodyClientId: req.body?.client_id,
-        bodyRedirectUri: req.body?.redirect_uri,
-        bodyCodeVerifier: req.body?.code_verifier
-          ? `${req.body.code_verifier.substring(0, 10)}... (length: ${req.body.code_verifier.length})`
-          : undefined,
-        bodyCodeChallenge: req.body?.code_challenge
-          ? `${req.body.code_challenge.substring(0, 10)}...`
-          : undefined,
-        bodyChallengeMethod: req.body?.code_challenge_method,
-      });
-    }
-
-    oauthRouter(req, res, next);
-    return true;
-  }
-
-  /**
    * Set access token for authentication
    */
   setAccessToken(accessToken: string): void {
@@ -4295,97 +4214,10 @@ export class RemoteAccessService extends EventEmitter {
   /**
    * Register agent-specific OAuth and MCP configurations for dynamic routing
    */
-  private async registerAgentRouting(agentId: string, subdomainUrl: string): Promise<boolean> {
-    try {
-      verboseLog(
-        `🚀 [Agent Router] Registering dynamic routing for agent: ${agentId} (subdomain: ${subdomainUrl})`
-      );
-
-      // Check if agent already registered
-      if (this.agentExpressApps.has(agentId)) {
-        verboseLog(`⚠️ [Agent Router] Routing already registered for agent: ${agentId}`);
-        return true;
-      }
-
-      const { container } = await import('tsyringe');
-      const { ApiKeyOAuthProvider } = await import('../auth/api-key-oauth-provider');
-      const { mcpAuthRouter } = await import('@modelcontextprotocol/sdk/server/auth/router.js');
-
-      // Ensure required OAuth dependencies are registered before proceeding
-      const apiKeyService = container.resolve('ApiKeyService') as any;
-
-      // 🔑 Ensure OAuthCredentialService is registered before resolving DynamicClientRegistry
-      if (!container.isRegistered('OAuthCredentialService')) {
-        const { OAuthCredentialService } = await import('../remote/oauth-credential-service');
-        container.registerSingleton('OAuthCredentialService', OAuthCredentialService);
-      }
-
-      let dynamicClientRegistry: any;
-      if (container.isRegistered('DynamicClientRegistry')) {
-        dynamicClientRegistry = container.resolve('DynamicClientRegistry');
-      } else {
-        const { DynamicClientRegistry } = await import('./dynamic-client-registry');
-        dynamicClientRegistry = container.resolve(DynamicClientRegistry);
-        container.registerInstance('DynamicClientRegistry', dynamicClientRegistry);
-        verboseLog('✅ [Agent Router] Registered DynamicClientRegistry singleton on demand');
-      }
-
-      let oauthProvider: any;
-      if (container.isRegistered('ApiKeyOAuthProvider')) {
-        oauthProvider = container.resolve('ApiKeyOAuthProvider');
-      } else {
-        oauthProvider = new ApiKeyOAuthProvider(
-          apiKeyService,
-          dynamicClientRegistry,
-          this.storageManager
-        );
-        await oauthProvider.initialize();
-        container.registerInstance('ApiKeyOAuthProvider', oauthProvider);
-        verboseLog('✅ [Agent Router] Registered ApiKeyOAuthProvider singleton on demand');
-      }
-      await oauthProvider.initialize();
-
-      // Create OAuth router with agent's specific subdomain URL
-      // The baseUrl should be the subdomain root (OAuth router mounted at root)
-      const authHandler = mcpAuthRouter({
-        provider: oauthProvider,
-        issuerUrl: new URL(subdomainUrl),
-        baseUrl: new URL(subdomainUrl),
-        scopesSupported: ['mcp:read', 'mcp:execute'],
-        resourceName: `${agentId} MCP Server`,
-        authorizationOptions: { rateLimit: false },
-        tokenOptions: { rateLimit: false },
-        revocationOptions: { rateLimit: false },
-        clientRegistrationOptions: { rateLimit: false },
-      });
-
-      // Note: MCP router is now created on-demand by the unified remote-access-router
-      // with proper security validation on every request
-
-      // Store the OAuth router configuration for dynamic routing
-      const routerInfo: AgentRouterInfo = {
-        agentId: agentId,
-        oauthRouter: authHandler, // OAuth router for MCP authentication
-        mounted: true,
-      };
-      this.agentExpressApps.set(agentId, routerInfo);
-
-      verboseLog(`✅ [Agent Router] Dynamic routing registered for agent: ${agentId}`);
-
-      // Update the mapping (no separate port needed)
-      const mapping = await this.getRemoteAccessMapping(agentId);
-      if (mapping) {
-        delete mapping.expressPort; // Remove separate port since we're using main port
-        mapping.updatedAt = new Date().toISOString();
-        await this.saveMapping(mapping);
-        verboseLog(`💾 [Agent Router] Updated mapping for ${agentId} - using dynamic routing`);
-      }
-
-      return true;
-    } catch (error) {
-      console.error(`❌ [Agent Router] Failed to register routing for agent ${agentId}:`, error);
-      throw error;
-    }
+  private async registerAgentRouting(agentId: string, _subdomainUrl: string): Promise<boolean> {
+    // App routing remains available; public MCP/OAuth registration is retired.
+    this.agentExpressApps.set(agentId, { agentId, mounted: true });
+    return true;
   }
 
   /**

@@ -75,7 +75,6 @@
   "api/src/services/task/task-service.ts",
   "api/src/services/tool/action-tools-bundle-auto-update-service.ts",
   "api/src/services/tool/first-party-providers/app/apple/tools/photos.ts",
-  "api/src/services/tool/first-party-providers/app/shared/random-photo-sampler.ts",
   "api/src/services/tool/first-party-providers/browser/base-browser-tool.ts",
   "api/src/services/tool/first-party-providers/browser/browser-provider.ts",
   "api/src/services/tool/first-party-providers/browser/browser-provider.unit.test.ts",

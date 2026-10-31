@@ -2285,9 +2285,6 @@ export class LiveStreamControllerService implements LiveStreamController {
     if (normalizedAppId === WELL_KNOWN_APP_IDS.TERMINAL || hints.streamType === 'terminal') {
       return 'p1_terminal_view_application';
     }
-    if (normalizedAppId === 'com.apple.photos' || normalizedAppId === 'microsoft.windows.photos') {
-      return 'p1_photos';
-    }
     // Any bundle ID (including browsers like com.google.Chrome) is controlled through desktop.
     if (normalizedAppId && normalizedAppId !== WELL_KNOWN_APP_IDS.DESKTOP) {
       return hints.streamType === 'browser' ? 'p1_codex_browser' : 'p1_codex_computer';

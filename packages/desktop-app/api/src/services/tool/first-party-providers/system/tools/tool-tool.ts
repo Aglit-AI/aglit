@@ -1831,7 +1831,6 @@ const termResult = await invokeTool('p1_terminal', {
 | \`p1_terminal\` | Run terminal commands |
 | \`p1_codex_computer\` | Mouse/keyboard input and window management |
 | \`p1_file\` | Read/write/update/search files |
-| \`p1_photos\` | Native Photos library browsing/search/export |
 
 ## Environment Variables
 

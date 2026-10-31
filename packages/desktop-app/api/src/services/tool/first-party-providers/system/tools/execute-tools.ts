@@ -302,7 +302,7 @@ export class ExecuteToolsTool extends BaseAgentBuilderTool {
   }
 
   get description(): string {
-    return 'Execute multiple tools in parallel with one wrapper approval, then return ordered child results (plus child toolExecutionIds). In calls[].name, use canonical tool ids from list_tools (for example p1_photos or custom_web_gmail) and omit provider-prefixed ids like mcp__aglit...';
+    return 'Execute multiple tools in parallel with one wrapper approval, then return ordered child results (plus child toolExecutionIds). In calls[].name, use canonical tool ids from list_tools (for example p1_file or custom_web_gmail) and omit provider-prefixed ids like mcp__aglit...';
   }
 
   get shortDescription(): string {
@@ -923,7 +923,7 @@ export class ExecuteToolsTool extends BaseAgentBuilderTool {
           toolName: requestedToolName,
           requestedToolName,
           error: `Tool not found: ${requestedToolName}.`,
-          hint: 'Call p1_system action="list_tools" and use one canonical registered tool id exactly (for example p1_photos or custom_web_gmail). Do not pass provider-prefixed names like mcp__aglit...',
+          hint: 'Call p1_system action="list_tools" and use one canonical registered tool id exactly (for example p1_file or custom_web_gmail). Do not pass provider-prefixed names like mcp__aglit...',
         });
         continue;
       }

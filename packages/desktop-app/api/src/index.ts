@@ -31,7 +31,6 @@ export { createAgentRouter } from './routers/agent-router';
 export { createBugReportRouter } from './routers/bug-report-router';
 export { createDesktopSessionRouter } from './routers/desktop-session-router';
 export { createChatsRouter } from './routers/chats-router';
-export { createRemoteAccessMCPHttpRouter as createMCPHttpRouter } from './routers/remote-access-mcp-http-router';
 export { killProviderInvocation } from './services/chat/chat-orchestrator-service';
 // MCP SDK OAuth integration completed - files removed
 export { createRemoteAccessServer, startRemoteAccessServer } from './remote-access-server';
@@ -40,7 +39,6 @@ export { createRemoteWebhookServer, startRemoteWebhookServer } from './remote-we
 export { createRemoteAccessManagementRouter } from './routers/remote-access-management-router';
 export {
   createRemoteAccessMcpRouter,
-  getMCPRouterManager,
 } from './routers/remote-access-mcp-router';
 export { createRemoteAccessRouter } from './routers/remote-access-router';
 export { createPerformanceMetricsRouter } from './routers/performance-metrics-router';
@@ -66,7 +64,6 @@ export { ChatGPTDesktopAgentManager as ChatGPTDesktopManager } from './services/
 export { ClaudeDesktopAgentManager as ClaudeDesktopManager } from './services/agent/claude-desktop-agent-manager';
 export { EvaluationStorageService } from './services/agent/evaluation-storage-service';
 export { PdfConversionService } from './services/asset/pdf-conversion-service';
-export { ApiKeyOAuthProvider } from './services/auth/api-key-oauth-provider';
 export { ApiKeyService } from './services/auth/api-key-service';
 export { AutoUpdaterService } from './services/core/auto-updater-service';
 export { BugReportService } from './services/bug/bug-report-service';
@@ -83,7 +80,6 @@ export { LiveStreamEventStore } from './runtime/desktop-streams';
 export { StreamStateRepository } from './runtime/desktop-streams';
 export { BrowserProfileService } from './services/profile/browser-profile-service';
 export { DesktopAppProfileService } from './services/profile/desktop-app-profile-service';
-export { OAuthCredentialService } from './services/remote/oauth-credential-service';
 export {
   ChatOrchestratorService,
 } from './services/chat/chat-orchestrator-service';
@@ -106,18 +102,9 @@ export {
   type GlobalSkillKind,
 } from './services/skills/global-skills-service';
 // RSA services
-export { DynamicClientRegistry } from './services/remote/dynamic-client-registry';
 export { PushNotificationService } from './services/remote/push-notification-service';
 export { RemoteAccessService } from './services/remote/remote-access-service';
 export { RemoteSessionService } from './services/remote/remote-session-service';
-export {
-  RSAKeyManagerService,
-  type LoadPrivateKeyResult,
-  type RSAKeypair,
-  type SecureStoreResult,
-  type SignatureResult,
-  type VerificationResult,
-} from './services/remote/rsa-key-manager-service';
 
 // Export storage services
 export {

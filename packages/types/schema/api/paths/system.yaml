@@ -964,22 +964,25 @@
   /system/enable-remote-mcp:
     post:
       operationId: enableRemoteMcp
-      summary: Enable remote MCP access
+      summary: Remote MCP access is retired
+      deprecated: true
       tags: [System]
       responses:
-        '200':
-          description: Enable result
+        '410':
+          description: Remote MCP access has been retired
           content:
             application/json:
               schema:
                 type: object
-                required: [success, timestamp]
+                required: [success, error, timestamp]
                 properties:
                   success:
                     type: boolean
+                  error:
+                    type: string
                   timestamp:
                     type: string
-  
+
   /system/disable-remote-mcp:
     post:
       operationId: disableRemoteMcp

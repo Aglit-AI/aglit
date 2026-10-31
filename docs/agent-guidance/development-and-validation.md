@@ -145,6 +145,11 @@ embeddings. Semantic memory search initializes its model only when requested.
 The retired Aglit Chrome native-host copier and extension-ensure watcher are
 removed; Codex owns the current browser bridge.
 
+Public remote MCP serving and external OAuth client registration are retired.
+The Codex provider still requires its session-scoped local MCP bridge for app tools.
+Myra, Photos tools, Bambu and external frame emission are retired; Myra task
+definitions are removed during catalogue loading while historical runs remain.
+
 Legacy local Screen Vision/OCR and experimental speech segmenters are retired.
 Use the existing image-view path for image inputs. Voice/email approval replies
 use deterministic keyword rules; ambiguous replies cannot grant approval and do

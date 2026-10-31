@@ -2733,33 +2733,11 @@ export function createSystemRouter(
   // Enable remote MCP access (SECURITY SENSITIVE) - converted to BaseRouter
   const enableRemoteMcpHandler = createTypedHandler<'/system/enable-remote-mcp', 'post'>(
     async (_req, res) => {
-      try {
-        console.log('🔐 [System] Remote MCP enable requested');
-
-        if (!remoteMCPControlCallbacks.enable) {
-          return res.status(503).json({
-            success: false,
-            error: 'Remote MCP control not available',
-            timestamp: new Date().toISOString(),
-          });
-        }
-
-        const result = await remoteMCPControlCallbacks.enable();
-
-        console.log('🔐 [System] Remote MCP enable result:', result.success ? 'SUCCESS' : 'FAILED');
-
-        res.json({
-          ...result,
-          timestamp: new Date().toISOString(),
-        });
-      } catch (error) {
-        console.error('❌ [System] Remote MCP enable failed:', error);
-        res.status(500).json({
-          success: false,
-          error: error instanceof Error ? error.message : 'Failed to enable remote MCP',
-          timestamp: new Date().toISOString(),
-        });
-      }
+      res.status(410).json({
+        success: false,
+        error: 'Remote MCP access is retired.',
+        timestamp: new Date().toISOString(),
+      });
     }
   );
 

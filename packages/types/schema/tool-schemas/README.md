@@ -14,7 +14,6 @@ Each tool now lives in its own folder:
 | `browser/p1_browser.yaml` | p1_browser | Browser automation tools |
 | `desktop/p1_desktop.yaml` | p1_desktop | Desktop automation tools |
 | `file/p1_file.yaml` | p1_file | File operation tools |
-| `photos/p1_photos.yaml` | p1_photos | Native Photos library actions |
 | `system/p1_system.yaml` | p1_system | Core system actions |
 
 ## Action-Based Tool Convention

@@ -21,12 +21,6 @@ export {
   OSWORLD_STATS,
 } from './agents/root-agent';
 export {
-  MYRA_PERSONALIZATION_AGENT,
-  MYRA_PERSONALIZATION_AGENT_ID,
-  MYRA_LINKED_GLOBAL_SKILL_IDS,
-  MYRA_PERSONALIZATION_PROFILES,
-} from './agents/myra-personalization';
-export {
   TASK_RUNNER_AGENT,
   TASK_RUNNER_AGENT_ID,
   TASK_RUNNER_PROFILES,
@@ -53,18 +47,12 @@ export {
 
 // Export list of all default workspace agents
 import type { AgentConfig, AgentScenario } from '@aglit-ai/types';
-import { MYRA_CUSTOM_TOOLS } from './tools/myra-tools';
 import {
   ROOT_PUBLISHED_AGENT,
   ROOT_PUBLISHED_SCENARIOS,
   ROOT_PUBLISHED_AGENT_ID,
   ROOT_AGENT_PROFILES,
 } from './agents/root-agent';
-import {
-  MYRA_PERSONALIZATION_AGENT,
-  MYRA_PERSONALIZATION_AGENT_ID,
-  MYRA_PERSONALIZATION_PROFILES,
-} from './agents/myra-personalization';
 import {
   TASK_RUNNER_AGENT,
   TASK_RUNNER_AGENT_ID,
@@ -74,7 +62,6 @@ import { GIZMO_AGENT, GIZMO_AGENT_ID } from './agents/gizmo';
 import { GROK_AGENT, GROK_AGENT_ID } from './agents/grok';
 import { ROOT_AGENT_CUSTOM_TOOLS } from './tools/root-agent-tools';
 
-export { MYRA_CUSTOM_TOOLS, MYRA_RANDOM_ART_STYLE_TOOL } from './tools/myra-tools';
 
 type ProfileSecuritySettings = {
   allowedOrigins?: string[];
@@ -111,11 +98,6 @@ export const DEFAULT_WORKSPACE_AGENTS: Record<string, DefaultWorkspaceAgent> = {
     profiles: ROOT_AGENT_PROFILES,
     customTools: ROOT_AGENT_CUSTOM_TOOLS,
     scenarios: ROOT_PUBLISHED_SCENARIOS,
-  },
-  [MYRA_PERSONALIZATION_AGENT_ID]: {
-    agent: MYRA_PERSONALIZATION_AGENT,
-    profiles: MYRA_PERSONALIZATION_PROFILES,
-    customTools: MYRA_CUSTOM_TOOLS,
   },
   [TASK_RUNNER_AGENT_ID]: {
     agent: TASK_RUNNER_AGENT,

@@ -150,7 +150,6 @@ import {
   shouldRequireRuntimeToolApproval,
 } from '@aglit-ai/runtime-api/provider/approval-policy';
 import { getEffectiveScopedToolExecutionAgentId } from '../../routers/remote-access-scoped-tool-execution';
-import { addGlobalSkillsToAgent } from '../skills/global-skills-service';
 import {
   buildApprovalRejectionFollowUpMessage,
   buildApprovalRejectionFollowUpResult,
@@ -460,57 +459,6 @@ const coerceActionPresentationOverride = (
   };
 };
 
-const getPhotosActionPresentation = (
-  args: Record<string, any>,
-  platform: NodeJS.Platform
-): ToolActionPresentationOverride | null => {
-  const normalizedToolName = 'p1_photos';
-  const action = normalizeOptionalString(args.action);
-  if (!action) {
-    return null;
-  }
-
-  const inputSchema = getToolSchema(normalizedToolName)?.inputSchema as
-    | Record<string, unknown>
-    | undefined;
-  if (!isRecord(inputSchema)) {
-    return null;
-  }
-
-  const properties = isRecord(inputSchema.properties) ? inputSchema.properties : null;
-  const actionSchema =
-    properties && isRecord(properties.action)
-      ? (properties.action as Record<string, unknown>)
-      : null;
-  if (!actionSchema) {
-    return null;
-  }
-
-  const presentationMapRaw = actionSchema[ACTION_PRESENTATION_EXTENSION];
-  if (!isRecord(presentationMapRaw)) {
-    return null;
-  }
-
-  const actionEntry = getCaseInsensitiveRecordValue(presentationMapRaw, action);
-  if (!actionEntry) {
-    return null;
-  }
-
-  const platformKey = platform.toLowerCase();
-  if (isRecord(actionEntry)) {
-    const platformEntry =
-      getCaseInsensitiveRecordValue(actionEntry, platformKey) ??
-      getCaseInsensitiveRecordValue(actionEntry, 'default') ??
-      getCaseInsensitiveRecordValue(actionEntry, 'all');
-    if (platformEntry && isRecord(platformEntry)) {
-      return coerceActionPresentationOverride(platformEntry);
-    }
-    return coerceActionPresentationOverride(actionEntry);
-  }
-
-  return null;
-};
-
 const getActionPresentationFromInputSchema = (
   inputSchema: Record<string, unknown> | undefined,
   args: Record<string, any>,
@@ -586,34 +534,7 @@ const getSchemaActionPresentation = (
   args: Record<string, any>,
   platform: NodeJS.Platform
 ): ToolActionPresentationOverride | null => {
-  if (toolName === 'p1_photos') {
-    return getPhotosActionPresentation(args, platform);
-  }
   return getGenericActionPresentation(toolName, args, platform);
-};
-
-const getDefaultToolPresentation = async (
-  toolName: string
-): Promise<ToolActionPresentationOverride | null> => {
-  if (toolName !== 'p1_photos') {
-    return null;
-  }
-
-  const appId = process.platform === 'win32' ? 'Microsoft.Windows.Photos' : 'com.apple.Photos';
-  let appIcon: string | undefined;
-  try {
-    appIcon = normalizeOptionalString(await getAppIconBase64(appId)) ?? undefined;
-  } catch {
-    appIcon = undefined;
-  }
-
-  return {
-    displayName: 'Photos',
-    resolvedToolId: 'p1_photos',
-    ...(appIcon ? { appIcon } : {}),
-    appId,
-    ...(process.platform === 'darwin' ? { desktopAppleBundleId: appId } : {}),
-  };
 };
 
 const toolListIncludesIdentifier = (
@@ -1543,7 +1464,7 @@ export class AgentManagementService {
         args: params.args,
       }));
     const fallbackPresentation =
-      customSchemaPresentation ?? (await getDefaultToolPresentation(normalizedToolName));
+      customSchemaPresentation;
     if (!fallbackPresentation) {
       return {
         displayName: params.displayName,
@@ -2254,7 +2175,7 @@ export class AgentManagementService {
   }
 
   private async ensureNonRootSystemAgentsUpToDate(): Promise<void> {
-    const { getSystemAgents, MYRA_LINKED_GLOBAL_SKILL_IDS } = await import('./system-agents');
+    const { getSystemAgents } = await import('./system-agents');
     const systemAgents = getSystemAgents().filter(agent => agent.id !== ROOT_AGENT_ID);
     let changed = false;
 
@@ -2306,24 +2227,6 @@ export class AgentManagementService {
       resolvedAgentCache.clear();
     }
 
-    const linkedSkillMap: Record<string, readonly string[]> = {
-      'myra-personalization': MYRA_LINKED_GLOBAL_SKILL_IDS,
-    };
-
-    for (const packagedAgent of systemAgents) {
-      const skillIds = linkedSkillMap[packagedAgent.id];
-      if (!Array.isArray(skillIds) || skillIds.length === 0) {
-        continue;
-      }
-      try {
-        await addGlobalSkillsToAgent(packagedAgent.id, [...skillIds]);
-      } catch (error) {
-        console.warn(
-          `⚠️ [AgentManagement] Failed to attach linked skills for system agent ${packagedAgent.id}:`,
-          error
-        );
-      }
-    }
   }
 
   /** Invalidate derived agents when the code base changes; never rewrite saved base copies. */
