@@ -32,45 +32,58 @@ async function supervise(file) {
     !path.isAbsolute(plan.buildDirectory) || !(plan.cwd===plan.buildDirectory||plan.cwd.startsWith(plan.buildDirectory+path.sep))) throw Error('Invalid admitted command');
   const receipt = {token:plan.token, supervisorPid:process.pid, supervisorIdentity:nativeProcessIdentity(), startedAt:new Date().toISOString(), status:'running'};
   atomic(plan.receiptPath, receipt);
-  const inherited={...resolveCommandContext(plan.commandContext,plan.nativeEnvironment).environment};delete inherited.ELECTRON_RUN_AS_NODE;
-  for(const key of ['AGLIT_PACKAGE_CD_SOURCE_COMMIT','AGLIT_PACKAGE_CD_STATE_DIRECTORY','AGLIT_PACKAGE_CD_NATIVE_BUILD_INPUT','AGLIT_DEPLOY_CONFIG_ROOT','AGLIT_PIPELINE_RUNNER_CONFIG'])delete inherited[key];
-  const toolCache=path.join(plan.cacheDirectory,'tool-cache'),outputs=path.join(plan.cacheDirectory,'outputs');
-  cacheDirectory(outputs);
-  const compilerEnvironment=buildCacheEnvironment(toolCache,plan.buildDirectory,outputs);
-  const runtimeCache=path.join(toolCache,'runtime-v1',`${process.platform}-${process.arch}-node${process.versions.node.split('.')[0]}`);
-  for(const name of ['nx','nx-workspace','node'])cacheDirectory(path.join(runtimeCache,name));
-  const resultFile=path.join(path.dirname(plan.receiptPath),'command-result.json');
-  const environment={...inherited,...plan.nativeEnvironment,...compilerEnvironment, AGLIT_PIPELINE_RUN_ID:plan.runId,
-    AGLIT_PIPELINE_SOURCE_COMMIT:plan.sourceCommit, AGLIT_PIPELINE_CONFIG_REVISION:plan.configRevision,
-    AGLIT_PIPELINE_CACHE_DIRECTORY:plan.cacheDirectory,AGLIT_PIPELINE_RESULT_FILE:resultFile,AGLIT_PIPELINE_PENDING_RESULT_VERSION:'1', NX_DAEMON:'false',
-    npm_config_store_dir:path.join(plan.cacheDirectory,'pnpm-store'),
-    NX_CACHE_DIRECTORY:path.join(runtimeCache,'nx'),NX_WORKSPACE_DATA_DIRECTORY:path.join(runtimeCache,'nx-workspace'),
-    NODE_COMPILE_CACHE:path.join(runtimeCache,'node'),NX_SKIP_NX_CACHE:'false'};
-  let flush,progress;
-  const logger=commandLog({environment,onChange:()=>{
-    if(!flush){flush=setTimeout(()=>{flush=undefined;atomic(plan.logPath,logger.snapshot());},250);flush.unref();}
-  }});
-  function finish(status,extra={}){
-    clearInterval(progress);logger.finish(status!=='interrupted');clearTimeout(flush);
-    atomic(plan.logPath,logger.snapshot());
-    if(status==='succeeded'||status==='failed'){try{const state=readCommandState(resultFile,environment);if(state){extra.result=state.result;if(status==='succeeded'&&extra.exitCode===0&&state.pending){status='waiting';extra.executionStarted=true;extra.error='Waiting for external progress';}}}catch{extra.resultUnavailable=true;if(status==='succeeded'){status='failed';extra.error='Command result could not be validated';}}}
-    atomic(plan.receiptPath,{...receipt,...extra,status,closureConfirmed:status!=='interrupted',completedAt:new Date().toISOString()});
-  }
-  progress=setInterval(()=>{try{const state=readCommandState(resultFile,environment);if(state)atomic(plan.receiptPath,{...receipt,result:state.result});}catch{/* Writers publish messages atomically; an incomplete update never changes execution state. */}},2000);progress.unref();
+  let commandAdmissionStarted=false;
   try {
-    const manager=nativePackageManager('pnpm',{env:environment});
-    const config=storage.configuration(plan.buildDirectory,plan.nativeEnvironment?.AGLIT_PACKAGE_CD_STATE_DIRECTORY||plan.stateDirectory);
-    const outcome=await storage.run(manager.executable,[...manager.args,'--dir',plan.cwd,'run',plan.script],
-      {cwd:plan.cwd,env:environment,stdio:'inherit',shell:false,windowsHide:true},config,undefined,
-      (name,data)=>logger.feed(name,data));
-    finish('succeeded',{exitCode:outcome.exitCode});
-  } catch(error) {
-    const status=error.capacityReason&&error.packageCommandStarted===false?'waiting':error.packageCommandClosed===true?'failed':'interrupted';
-    finish(status,{...(status==='waiting'?{executionStarted:false}:{}),...(Number.isInteger(error.packageCommandExitCode)?{exitCode:error.packageCommandExitCode}:{}),
-      ...(error.capacityReason?{capacityReason:error.capacityReason}:{}),
-      // Error output is deliberately generic; stdout/stderr go through the
-      // established redaction boundary before they become visible logs.
-      error:status==='waiting'?'Native disk admission is waiting':status==='interrupted'?'Native command closure is unconfirmed; inspect before retry':'Package command failed'});
+    const inherited={...resolveCommandContext(plan.commandContext,plan.nativeEnvironment).environment};delete inherited.ELECTRON_RUN_AS_NODE;
+    for(const key of ['AGLIT_PACKAGE_CD_SOURCE_COMMIT','AGLIT_PACKAGE_CD_STATE_DIRECTORY','AGLIT_PACKAGE_CD_NATIVE_BUILD_INPUT','AGLIT_DEPLOY_CONFIG_ROOT','AGLIT_PIPELINE_RUNNER_CONFIG'])delete inherited[key];
+    const toolCache=path.join(plan.cacheDirectory,'tool-cache'),outputs=path.join(plan.cacheDirectory,'outputs');
+    cacheDirectory(outputs);
+    const compilerEnvironment=buildCacheEnvironment(toolCache,plan.buildDirectory,outputs);
+    const runtimeCache=path.join(toolCache,'runtime-v1',`${process.platform}-${process.arch}-node${process.versions.node.split('.')[0]}`);
+    for(const name of ['nx','nx-workspace','node'])cacheDirectory(path.join(runtimeCache,name));
+    const resultFile=path.join(path.dirname(plan.receiptPath),'command-result.json');
+    const environment={...inherited,...plan.nativeEnvironment,...compilerEnvironment, AGLIT_PIPELINE_RUN_ID:plan.runId,
+      AGLIT_PIPELINE_SOURCE_COMMIT:plan.sourceCommit, AGLIT_PIPELINE_CONFIG_REVISION:plan.configRevision,
+      AGLIT_PIPELINE_CACHE_DIRECTORY:plan.cacheDirectory,AGLIT_PIPELINE_RESULT_FILE:resultFile,AGLIT_PIPELINE_PENDING_RESULT_VERSION:'1', NX_DAEMON:'false',
+      npm_config_store_dir:path.join(plan.cacheDirectory,'pnpm-store'),
+      NX_CACHE_DIRECTORY:path.join(runtimeCache,'nx'),NX_WORKSPACE_DATA_DIRECTORY:path.join(runtimeCache,'nx-workspace'),
+      NODE_COMPILE_CACHE:path.join(runtimeCache,'node'),NX_SKIP_NX_CACHE:'false'};
+    let flush,progress;
+    const logger=commandLog({environment,onChange:()=>{
+      if(!flush){flush=setTimeout(()=>{flush=undefined;atomic(plan.logPath,logger.snapshot());},250);flush.unref();}
+    }});
+    function finish(status,extra={}){
+      clearInterval(progress);logger.finish(status!=='interrupted');clearTimeout(flush);
+      atomic(plan.logPath,logger.snapshot());
+      if(status==='succeeded'||status==='failed'){try{const state=readCommandState(resultFile,environment);if(state){extra.result=state.result;if(status==='succeeded'&&extra.exitCode===0&&state.pending){status='waiting';extra.executionStarted=true;extra.error='Waiting for external progress';}}}catch{extra.resultUnavailable=true;if(status==='succeeded'){status='failed';extra.error='Command result could not be validated';}}}
+      atomic(plan.receiptPath,{...receipt,...extra,status,closureConfirmed:status!=='interrupted',completedAt:new Date().toISOString()});
+    }
+    progress=setInterval(()=>{try{const state=readCommandState(resultFile,environment);if(state)atomic(plan.receiptPath,{...receipt,result:state.result});}catch{/* Writers publish messages atomically; an incomplete update never changes execution state. */}},2000);progress.unref();
+    try {
+      const manager=nativePackageManager('pnpm',{env:environment});
+      const config=storage.configuration(plan.buildDirectory,plan.nativeEnvironment?.AGLIT_PACKAGE_CD_STATE_DIRECTORY||plan.stateDirectory);
+      commandAdmissionStarted=true;
+      const outcome=await storage.run(manager.executable,[...manager.args,'--dir',plan.cwd,'run',plan.script],
+        {cwd:plan.cwd,env:environment,stdio:'inherit',shell:false,windowsHide:true},config,undefined,
+        (name,data)=>logger.feed(name,data));
+      finish('succeeded',{exitCode:outcome.exitCode});
+    } catch(error) {
+      const status=error.capacityReason&&error.packageCommandStarted===false?'waiting':!commandAdmissionStarted||error.packageCommandStarted===false||error.packageCommandClosed===true?'failed':'interrupted';
+      finish(status,{...(status==='waiting'?{executionStarted:false}:{}),...(Number.isInteger(error.packageCommandExitCode)?{exitCode:error.packageCommandExitCode}:{}),
+        ...(error.capacityReason?{capacityReason:error.capacityReason}:{}),
+        // Error output is deliberately generic; stdout/stderr go through the
+        // established redaction boundary before they become visible logs.
+        error:status==='waiting'?'Native disk admission is waiting':status==='interrupted'?'Native command closure is unconfirmed; inspect before retry':'Package command failed'});
+    }
+  } catch {
+    // Configuration and cache checks happen before any child admission. Persist
+    // that failure rather than leaving a running receipt after an early exit.
+    atomic(plan.receiptPath,{...receipt,status:commandAdmissionStarted?'interrupted':'failed',
+      closureConfirmed:!commandAdmissionStarted,executionStarted:commandAdmissionStarted,
+      completedAt:new Date().toISOString(),error:commandAdmissionStarted?
+        'Command receipt failed after package admission; inspect original custody':
+        'Command preflight failed before package command admission'});
+    process.exitCode=1;
   }
 }
 if (require.main === module) supervise(process.argv[2]).catch(()=>{process.exitCode=1;});
