@@ -26,7 +26,7 @@
     "access": "public"
   },
   "scripts": {
-    "build": "node ../../scripts/deploy/npm-package-release.cjs --check",
+    "build": "node ../../scripts/deploy/package-build-dependencies.cjs && node ../../scripts/deploy/npm-package-release.cjs --check",
     "deploy": "node ../../scripts/deploy/npm-package-release.cjs",
     "deploy:verify-production": "node ../../scripts/deploy/npm-package-release.cjs --verify",
     "release": "node ../../scripts/deploy/npm-package-release.cjs"
