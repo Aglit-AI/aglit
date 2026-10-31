@@ -7,10 +7,7 @@ import {
   projectTaskAssignmentPresentation,
   readTaskAssignmentPresentation,
 } from './task-assignment-presentation';
-import {
-  canProjectHiddenTaskLaunch,
-  isOriginalBackgroundTaskRequest,
-} from './hidden-user-message-projection';
+
 import {
   AgentConfig,
   ConversationLogEntry,
@@ -220,14 +217,6 @@ const RECOVERY_SCAFFOLD_MARKERS = [
   'TASK TO COMPLETE:',
   'When responding to the user, do not mention recovery, retries, or internal scaffolding.',
 ];
-
-const SYNTHETIC_CHAT_HISTORY_REPLAY_PREFIX =
-  'You are continuing an existing chat triggered via `p1_system_chat`. Use the history below to stay consistent with prior context.';
-
-const isSyntheticChatHistoryReplay = (entry: ConversationLogEntry): boolean =>
-  entry.role === 'user' &&
-  typeof entry.content === 'string' &&
-  entry.content.trimStart().startsWith(SYNTHETIC_CHAT_HISTORY_REPLAY_PREFIX);
 
 const readTodoSummaryContext = async (
   sessionPath: string
@@ -2921,9 +2910,6 @@ export class ChatHistoryService {
         ...(lastDialogKind ? { lastDialogKind } : {}),
         ...(lastDialogUpdatedAt !== undefined ? { lastDialogUpdatedAt } : {}),
         ...(recentPreviewFramePath ? { recentPreviewFramePath } : {}),
-        ...(logScan.hasHiddenPrewarmGreeting && !logScan.hasUserMessage
-          ? { hiddenUntilUserMessage: true }
-          : {}),
         ...(hiddenUntilUserMessage ? { hiddenUntilUserMessage: true } : {}),
         ...(awaitingUserMessage ? { awaitingUserMessage: true } : {}),
         ...(extractedInfo.prewarmGreeting
@@ -4017,27 +4003,11 @@ ${toolsList}
       recordWithMeta._meta = { ...meta, ...recordWithMeta._meta };
     };
 
-    const isUserFacingSystemResponse = (entry: ConversationLogEntry): boolean => {
-      const toolName =
-        entry.tool_name ||
-        entry.toolName ||
-        (entry.metadata as Record<string, unknown> | undefined)?.resolvedToolId;
-      const args = entry.arguments as Record<string, unknown> | undefined;
-      const action = typeof args?.action === 'string' ? args.action.trim() : '';
-      return (
-        toolName === 'p1_system' &&
-        (action === 'request_clarification' || action === 'respond_to_user' || action === 'speak')
-      );
-    };
-
     const timelineEntries =
       options.readLimit !== undefined
         ? await readRecentSessionTimelineEntriesAsync(sessionPath, {
             limit: options.readLimit,
-            predicate: entry =>
-              entry.role === 'tool' &&
-              (!this.isDuplicateHistoryReplay(entry) ||
-                isUserFacingSystemResponse(entry as ConversationLogEntry)),
+            predicate: entry => entry.role === 'tool',
           })
         : await this.readSessionTimelineEntries(sessionPath);
     if (timelineEntries.length === 0) {
@@ -4634,20 +4604,9 @@ ${toolsList}
       const receipt = entry.tool_use_id ? messageReceipts.get(entry.tool_use_id) : undefined;
       return receipt ? { ...entry, metadata: { ...entry.metadata, ...receipt } } : entry;
     };
-    const isDisplayableHiddenUserEntry = (entry: ConversationLogEntry): boolean =>
-      entry.role === 'user' &&
-      this.isDuplicateHistoryReplay(entry) &&
-      this.resolveDisplayHiddenUserRequestText(entry).trim().length > 0;
-
     const isVisibleProjectedMessageEntry = (entry: ConversationLogEntry): boolean => {
-      if (isSyntheticChatHistoryReplay(entry)) {
-        return false;
-      }
       if (this.extractCompletedSpeakText(entry) !== null) {
         return true;
-      }
-      if (this.isDuplicateHistoryReplay(entry)) {
-        return isDisplayableHiddenUserEntry(entry);
       }
       if (entry.role === 'tool') {
         return Boolean(projectTaskMessageTimelineEntry(messageEntry(entry), sessionId, agentId));
@@ -4662,7 +4621,6 @@ ${toolsList}
     };
     const isPrimaryTimelineLogEntry = (entry: ConversationLogEntry): boolean => {
       if (
-        !this.isDuplicateHistoryReplay(entry) &&
         projectTaskMessageTimelineEntry(messageEntry(entry), sessionId, agentId)
       ) {
         return true;
@@ -4726,21 +4684,12 @@ ${toolsList}
         ? timelineRoleCounts.user > 0
         : timelineEntries.some(
             entry =>
-              entry.role === 'user' &&
-              (!this.isDuplicateHistoryReplay(entry) || isDisplayableHiddenUserEntry(entry))
+              entry.role === 'user'
           );
 
     for (const entry of timelineEntries) {
       try {
-        // Older follow-up dispatches persisted an internal transcript wrapper as a user message.
-        // Keep the append-only source intact, but never project that orchestration prompt into UI.
-        // The actual follow-up was persisted separately and remains visible.
-        if (isSyntheticChatHistoryReplay(entry)) {
-          continue;
-        }
-        const taskMessage = !this.isDuplicateHistoryReplay(entry)
-          ? projectTaskMessageTimelineEntry(messageEntry(entry), sessionId, agentId)
-          : undefined;
+        const taskMessage = projectTaskMessageTimelineEntry(messageEntry(entry), sessionId, agentId);
         if (taskMessage) {
           messages.push(taskMessage);
           continue;
@@ -4777,28 +4726,7 @@ ${toolsList}
           });
           continue;
         }
-        if (this.isDuplicateHistoryReplay(entry) && entry.role === 'user') {
-          const displayContent = this.resolveDisplayHiddenUserRequestText(entry);
-          if (!displayContent) {
-            continue;
-          }
-          messages.push({
-            id: this.buildMessageId(sessionId, agentId, entry),
-            sessionId,
-            role: 'user',
-            content: displayContent,
-            timestamp: new Date(entry.timestamp),
-            hidden: false,
-            metadata: {
-              source: 'display_user_request',
-              // Project the display text without dropping the authenticated sender.
-              // Never copy hidden prompt metadata or infer authorship from the requester.
-              ...(entry.metadata?.author ? { author: entry.metadata.author } : {}),
-            },
-          });
-          continue;
-        }
-        if (entry.role === 'tool' || this.isDuplicateHistoryReplay(entry)) {
+        if (entry.role === 'tool') {
           continue;
         }
         const content =
@@ -5447,61 +5375,6 @@ ${toolsList}
     return candidate.length > 96 ? `${candidate.slice(0, 93).trim()}...` : candidate;
   }
 
-  private resolveDisplayHiddenUserRequestText(entry: ConversationLogEntry): string {
-    if (!canProjectHiddenTaskLaunch(entry)) return '';
-    // A plain first task objective is the original request, not a preview snippet.
-    // Preserve its full text and paragraph structure when hydrating older history.
-    return isOriginalBackgroundTaskRequest(entry)
-      ? sanitizeInternalTaskUserMessage(entry.content ?? '')
-      : this.resolveDisplayUserRequestText(entry.content ?? '');
-  }
-
-  private resolveDisplayUserRequestText(content: string | null | undefined): string {
-    const raw = typeof content === 'string' ? content.trim() : '';
-    if (!raw) {
-      return '';
-    }
-    const userRequestMatch = raw.match(
-      /(?:^|\n)User Request:\s*\n([\s\S]+?)(?:\n\n(?:Respond with|Task title:|Continue the conversation|Use a clear title)|$)/i
-    );
-    const requestFromSection = truncateDisplayUserRequestText(userRequestMatch?.[1] ?? '');
-    const taskTitle = this.extractTaskTitleFromMessage(raw) ?? '';
-    const looksLikeTaskLaunch = /(?:^|\n)(?:Task title:|User Request:)/i.test(raw);
-    const leading = truncateDisplayUserRequestText(
-      (
-        raw
-          .replace(INTERNAL_TASK_INSTRUCTION_LINE, '')
-          .split(/\n(?:Task title:|Task tags:|User Request:)/i)[0] ?? ''
-      )
-        .split(/\r?\n/)
-        .map(line => line.trim())
-        .filter(line => line && !TASK_LAUNCH_BOILERPLATE_LINE.test(line))
-        .join('\n')
-    );
-    const request = requestFromSection || leading;
-    if (request && /^ui:/i.test(request) && !looksLikeTaskLaunch) {
-      return '';
-    }
-    if (request && taskTitle && !request.toLowerCase().includes(taskTitle.toLowerCase())) {
-      return truncateDisplayUserRequestText(`${taskTitle}\n\n${request}`);
-    }
-    if (request) {
-      return request;
-    }
-    if (taskTitle) {
-      return taskTitle;
-    }
-    if (
-      /^you are being invoked/i.test(raw) ||
-      /^background task execution/i.test(raw) ||
-      /^you are continuing an existing chat/i.test(raw) ||
-      /^ui:/i.test(raw)
-    ) {
-      return '';
-    }
-    return truncateDisplayUserRequestText(raw);
-  }
-
   private buildTitleFromUserMessage(content: string | null | undefined): string | null {
     if (!content) {
       return null;
@@ -5633,7 +5506,6 @@ ${toolsList}
     firstUserMessage: string | null;
     taskTitle: string | null;
     hasUserMessage: boolean;
-    hasHiddenPrewarmGreeting: boolean;
     messageCount: number;
     totalToolCalls: number;
     hasToolError: boolean;
@@ -5648,7 +5520,6 @@ ${toolsList}
         firstUserMessage: null,
         taskTitle: null,
         hasUserMessage: false,
-        hasHiddenPrewarmGreeting: false,
         messageCount: 0,
         totalToolCalls: 0,
         hasToolError: false,
@@ -5662,7 +5533,6 @@ ${toolsList}
       let firstUserMessage: string | null = null;
       let taskTitle: string | null = null;
       let hasUserMessage = false;
-      let hasHiddenPrewarmGreeting = false;
       let messageCount = 0;
       const visibleToolsById = new Map<string, { timestampMs: number; isError: boolean }>();
       let visibleToolLineCountWithoutId = 0;
@@ -5687,9 +5557,8 @@ ${toolsList}
 
       for (const entry of timelineEntries) {
         try {
-          const entryHidden = this.isDuplicateHistoryReplay(entry);
           const timestampMs = Date.parse(entry.timestamp);
-          if ((entry.role === 'user' || entry.role === 'assistant') && !entryHidden) {
+          if (entry.role === 'user' || entry.role === 'assistant') {
             if (
               Number.isFinite(timestampMs) &&
               (lastMessageActivityMs === null || timestampMs > lastMessageActivityMs)
@@ -5698,19 +5567,9 @@ ${toolsList}
             }
           }
           if (entry.role === 'user') {
-            if (entryHidden && !canProjectHiddenTaskLaunch(entry)) continue;
             const canUseForTitle = entry.metadata?.source !== 'tool_rejection_reason';
             if (!taskTitle && !firstUserMessage && canUseForTitle) {
               taskTitle = this.extractTaskTitleFromMessage(entry.content);
-            }
-            if (entryHidden) {
-              if (!firstUserMessage && canUseForTitle) {
-                const displayText = this.resolveDisplayHiddenUserRequestText(entry);
-                if (displayText && this.buildTitleFromUserMessage(displayText)) {
-                  firstUserMessage = this.normalizePreviewSnippet(displayText);
-                }
-              }
-              continue;
             }
             messageCount += 1;
             hasUserMessage = true;
@@ -5724,9 +5583,6 @@ ${toolsList}
             continue;
           }
           if (entry.role === 'assistant') {
-            if (entryHidden) {
-              continue;
-            }
             const assistantContent = sanitizeRecoveryScaffoldContent(entry.content ?? '');
             if (!assistantContent || !assistantContent.trim()) {
               continue;
@@ -5768,9 +5624,7 @@ ${toolsList}
             continue;
           }
           if (entry.role === 'system') {
-            if (!entryHidden) {
-              messageCount += 1;
-            }
+            messageCount += 1;
             continue;
           }
           if (entry.role === 'tool') {
@@ -5783,14 +5637,6 @@ ${toolsList}
             const respondToUserText = this.normalizePreviewSnippet(
               this.extractCompletedRespondToUserText(entry)
             );
-            if (
-              entry.tool_name === 'p1_system' &&
-              action === 'respond_to_user' &&
-              entryHidden &&
-              !respondToUserText
-            ) {
-              hasHiddenPrewarmGreeting = true;
-            }
             if (respondToUserText && hasUserMessage) {
               messageCount += 1;
               if (
@@ -5806,9 +5652,6 @@ ${toolsList}
                 isReasoning: false,
               });
               suppressAssistantPostscript = true;
-            }
-            if (entryHidden) {
-              continue;
             }
             const toolUseId = typeof entry.tool_use_id === 'string' ? entry.tool_use_id : '';
             const normalizedToolUseId = toolUseId.trim();
@@ -5869,7 +5712,6 @@ ${toolsList}
         firstUserMessage,
         taskTitle,
         hasUserMessage,
-        hasHiddenPrewarmGreeting,
         messageCount,
         totalToolCalls,
         hasToolError,
@@ -5887,7 +5729,6 @@ ${toolsList}
       firstUserMessage: null,
       taskTitle: null,
       hasUserMessage: false,
-      hasHiddenPrewarmGreeting: false,
       messageCount: 0,
       totalToolCalls: 0,
       hasToolError: false,
@@ -6840,10 +6681,6 @@ ${toolsList}
         });
     }
     return persistedMessage;
-  }
-
-  private isDuplicateHistoryReplay(entry: ConversationLogEntry): boolean {
-    return isSyntheticChatHistoryReplay(entry);
   }
 
   private extractCompletedRespondToUserText(entry: ConversationLogEntry): string | null {

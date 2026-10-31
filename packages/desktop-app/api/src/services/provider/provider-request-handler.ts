@@ -212,12 +212,10 @@ import {
   getProviderInvocationEntry,
   markAglitProviderFailoverInProgress,
   clearAglitProviderFailoverInProgress,
-  markSessionAsDegradedFinalized,
   markSessionAsFinalized,
   ProviderInvocationHandle,
   resumePausedSession,
   registerProviderInvocation,
-  resetSessionRecoveryAttempts,
   setProviderNativeSessionId,
   setSessionHiddenUntilUserMessage,
   setSessionAutoApproveTools,
@@ -226,13 +224,7 @@ import {
   wasSessionFinalized,
   wasSessionUserCancelled,
 } from '../chat/chat-orchestrator-service';
-import {
-  classifyInvalidCodexNativeResume,
-  hasDurableVisibleAssistantReplyAfterLatestUserMessage,
-  isVisibleAssistantReplyEntry,
-  shouldPromoteCompletedProviderMessage,
-  shouldPublishCompletedProviderProgress,
-} from '../chat/provider-finalization-policy';
+
 import { clearSessionTerminalState } from '../../runtime/desktop-conversation-lifecycle';
 
 import type { PendingUserMessageService } from '../chat/pending-user-message-service';
@@ -2573,9 +2565,6 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         suppressUserMessageLog !== true &&
         !hiddenInvocation &&
         !isRecoverySession;
-      if (sessionId && isExplicitUserFollowUp) {
-        resetSessionRecoveryAttempts(sessionId);
-      }
       if (sessionId && wasSessionUserCancelled(sessionId) && !requiresChatAideAdmission) {
         if (isExplicitUserFollowUp) {
           clearUserCancelledFlag(sessionId);
@@ -3630,7 +3619,6 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       let observedProviderSessionFinalized = false;
       let auditedReplyRevision = 0;
       let observedProviderClarificationRequested = false;
-      let observedProviderVisibleAssistantReply = false;
       let recordedFirstTextDelta = false;
       let recordedFirstAssistantMessage = false;
 
@@ -3734,13 +3722,6 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
             typeof messagePayload === 'object' &&
             (messagePayload as Record<string, unknown>).role === 'assistant'
           ) {
-            if (
-              isVisibleAssistantReplyEntry(
-                messagePayload as Parameters<typeof isVisibleAssistantReplyEntry>[0]
-              )
-            ) {
-              observedProviderVisibleAssistantReply = true;
-            }
             const assistantContent = (messagePayload as Record<string, unknown>).content;
             const assistantText =
               typeof assistantContent === 'string'
@@ -5522,7 +5503,6 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       // Codex owns all prior context; current input and attachments are the entire turn.
       const buildAttemptPrompt = (): string => buildProviderInvocationPrompt({ attachmentPromptSection, userQuery });
       const effectivePrompt = buildAttemptPrompt();
-      const boundedFreshRecoveryPrompt = effectivePrompt;
 
       if (!effectiveProviderForAgent) {
         throw new Error('No provider configured for agent or request.');
@@ -5548,11 +5528,6 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         effectiveCodexResumeSessionId || null
           ? nativeResumePrompt
           : effectivePrompt;
-      let codexInvalidNativeResumeObserved = false;
-      let codexInvalidNativeResumeReason: ReturnType<typeof classifyInvalidCodexNativeResume> =
-        null;
-      let codexInvalidNativeResumeTerminationRequested = false;
-      let codexFreshRecoveryAttempted = false;
       appendSessionProviderDebugLog(sessionPath, 'provider_dispatch_prepared', {
         agentId,
         sessionId: actualSessionId,
@@ -5874,8 +5849,6 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
             clearAglitProviderFailoverInProgress(actualSessionId);
           }
           resetAglitAttemptState();
-          codexInvalidNativeResumeObserved = false;
-          codexInvalidNativeResumeTerminationRequested = false;
           perfLog(
             `[PERF] startInvocation dispatch after ${(performance.now() - requestReceivedAt).toFixed(1)}ms`
           );
@@ -6121,54 +6094,6 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
                   );
                 }
               };
-              const sessionHasPendingNativeApproval = (): boolean => {
-                if (
-                  getActiveProviderInvocations(true).some(
-                    invocation =>
-                      invocation.sessionId === actualSessionId &&
-                      invocation.hasPendingApproval === true
-                  )
-                ) {
-                  return true;
-                }
-                try {
-                  const { PausedToolService } =
-                    require('../../runtime/desktop-approvals') as typeof import('../../runtime/desktop-approvals');
-                  return (
-                    container
-                      .resolve(PausedToolService)
-                      .listPendingApprovalsForSession(actualSessionId).length > 0
-                  );
-                } catch {
-                  return false;
-                }
-              };
-              const detectInvalidCodexNativeResume = (text: string): void => {
-                if (!codexResumeSessionIdForAttempt) {
-                  return;
-                }
-                const invalidReason = classifyInvalidCodexNativeResume(text);
-                if (!invalidReason) {
-                  return;
-                }
-                if (sessionHasPendingNativeApproval()) {
-                  console.warn(
-                    `⚠️ [ProviderInvocationRouter] Codex native resume is missing tool output because session ${actualSessionId} still has a pending native approval; keeping the original thread instead of forking recovery`
-                  );
-                  return;
-                }
-                codexInvalidNativeResumeObserved = true;
-                codexInvalidNativeResumeReason = invalidReason;
-                if (codexInvalidNativeResumeTerminationRequested) {
-                  return;
-                }
-                codexInvalidNativeResumeTerminationRequested = true;
-                console.warn(
-                  `⚠️ [ProviderInvocationRouter] Stopping corrupt Codex native resume ${codexResumeSessionIdForAttempt} before bounded recovery`
-                );
-                terminateChild('SIGTERM');
-              };
-
               const maybeRecoverTransientProviderFailure = (options: {
                 providerEventType?: string | null;
                 details?: Record<string, unknown> | null;
@@ -6615,7 +6540,6 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
                     safeWrite({ type: 'output', data: output });
                   }
                 }
-                detectInvalidCodexNativeResume(JSON.stringify(event));
                 const codexNativeSessionId =
                   effectiveProviderForAgent === 'codex' &&
                   event.type === 'session.created' &&
@@ -6755,7 +6679,6 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
                 const chunk = data.toString();
                 const stripped = stripAnsi(chunk);
                 appendStderrDetailHints(chunk);
-                detectInvalidCodexNativeResume(stripped);
                 if (chunk.trim()) {
                   verboseLog(
                     `âš ï¸ [ProviderInvocationRouter][stderr:${effectiveProviderForAgent}]`,
@@ -6831,58 +6754,6 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
                   wasSessionFinalized(actualSessionId) ||
                   observedProviderClarificationRequested ||
                   wasSessionClarificationRequested(actualSessionId);
-                if (
-                  !policyFailure &&
-                  codexResumeSessionIdForAttempt &&
-                  codexInvalidNativeResumeObserved &&
-                  !codexFreshRecoveryAttempted &&
-                  !providerAlreadyHandedOff &&
-                  !sessionHasPendingNativeApproval()
-                ) {
-                  const invalidCodexSessionId = codexResumeSessionIdForAttempt;
-                  codexFreshRecoveryAttempted = true;
-                  codexResumeSessionIdForAttempt = null;
-                  // Keep recovery bounded even if an ordinary follow-up (rather than a task-run
-                  // recovery) encountered the corrupt native thread.
-                  invocationPromptForAttempt = boundedFreshRecoveryPrompt;
-                  providerErrorWithSpecificMessageObserved = false;
-                  providerErrorDetailHint = null;
-                  stderrLineBuffer = '';
-                  stderrLineOmitted = false;
-                  try {
-                    fs.writeFileSync(
-                      path.join(sessionPath, 'codex-resume-disposition.json'),
-                      JSON.stringify(
-                        {
-                          disposition: 'fresh_recovery_after_invalid_native_state',
-                          reason:
-                            codexInvalidNativeResumeReason ??
-                            'native_resume_missing_custom_tool_output',
-                          invalidCodexSessionId,
-                          historyReplay: false,
-                          toolsReattached: disableToolsRequested !== true,
-                          updatedAt: new Date().toISOString(),
-                        },
-                        null,
-                        2
-                      ),
-                      'utf8'
-                    );
-                  } catch (error) {
-                    console.warn(
-                      '[ProviderInvocationRouter] Failed to persist fresh Codex recovery disposition:',
-                      error
-                    );
-                  }
-                  console.warn(
-                    `⚠️ [ProviderInvocationRouter] Codex native session ${invalidCodexSessionId} is unavailable (${codexInvalidNativeResumeReason ?? 'invalid_native_state'}); retrying session ${actualSessionId} once with bounded fresh recovery`
-                  );
-                  setTimeout(() => {
-                    startInvocationAttempt(capacityRetryAttempt, transientProviderRetryAttempt);
-                  }, 150);
-                  return;
-                }
-
                 if (assistantResponse && assistantResponse.trim()) {
                   trimmedAssistantResponse = sanitizeRecoveryScaffoldContent(assistantResponse);
                   if (trimmedAssistantResponse) {
@@ -6896,7 +6767,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
                   !providerAlreadyHandedOff
                 ) {
                   verboseLog(
-                    `⏳ [ProviderInvocationRouter] Provider exited with assistant output before an audited handoff for session ${actualSessionId}; deferring delivery to finalization recovery`
+                    `⏳ [ProviderInvocationRouter] Provider exited with assistant output before an audited handoff for session ${actualSessionId}; native item events own delivery`
                   );
                 } else if (
                   trimmedAssistantResponse &&
@@ -7102,163 +6973,8 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
                   }
                 }
 
-                let hasUnresolvedTodos = currentTodos.some(todo => {
-                  const status =
-                    typeof todo.status === 'string' ? todo.status.trim().toLowerCase() : '';
-                  return status !== 'completed' && status !== 'cancelled';
-                });
-                try {
-                  hasUnresolvedTodos =
-                    hasUnresolvedTodos ||
-                    sessionTodoService.hasUnresolvedTodosSync(agentId, actualSessionId);
-                } catch (error) {
-                  verboseLog(
-                    '⚠️ [ProviderInvocationRouter] Failed to refresh todo finalization state at provider exit:',
-                    error
-                  );
-                }
-
-                let hasPendingApproval = true;
-                try {
-                  hasPendingApproval =
-                    toolApprovalService.listPendingApprovalsForSession(actualSessionId).length > 0;
-                } catch (error) {
-                  console.warn(
-                    '⚠️ [ProviderInvocationRouter] Failed to inspect approval state during provider finalization; refusing automatic reply promotion:',
-                    error
-                  );
-                }
-                const invocationState = getProviderInvocationEntry(registryStreamId);
-                const hasPendingInputRequest =
-                  observedProviderClarificationRequested ||
-                  wasSessionClarificationRequested(actualSessionId) ||
-                  invocationState?.awaitingUserMessage === true;
-                let hasDurableVisibleAssistantReply = false;
-                try {
-                  hasDurableVisibleAssistantReply =
-                    hasDurableVisibleAssistantReplyAfterLatestUserMessage(
-                      readRecentSessionTimelineEntries(sessionPath, {
-                        limit: 512,
-                        newestFirst: false,
-                      })
-                    );
-                } catch (error) {
-                  hasDurableVisibleAssistantReply = true;
-                  console.warn(
-                    '⚠️ [ProviderInvocationRouter] Failed to inspect durable reply state; refusing automatic reply promotion:',
-                    error
-                  );
-                }
-                // A cleanly completed provider turn with a usable final answer must not trigger a
-                // second paid model invocation merely because the provider omitted the preferred
-                // respond_to_user tool. Promote it only when there is no unfinished work, pending
-                // approval/input, or existing durable reply. The promoted timeline entry becomes
-                // the single explicit terminal event consumed by history, refresh, and recovery.
-                const shouldPromoteFinalMessage = shouldPromoteCompletedProviderMessage({
-                  providerTurnCompleted: success,
-                  finalMessage: trimmedAssistantResponse,
-                  hasUnresolvedTodos,
-                  hasCompletedTerminalHandoff:
-                    observedProviderSessionFinalized ||
-                    observedProviderVisibleAssistantReply ||
-                    hasDurableVisibleAssistantReply,
-                  hasPendingApproval,
-                  hasPendingInputRequest:
-                    hasPendingInputRequest || pendingUserMessageService.hasPending(actualSessionId),
-                });
-                const shouldPublishProgressMessage = shouldPublishCompletedProviderProgress({
-                  providerTurnCompleted: success,
-                  finalMessage: trimmedAssistantResponse,
-                  hasUnresolvedTodos,
-                  hasCompletedTerminalHandoff:
-                    observedProviderSessionFinalized ||
-                    observedProviderVisibleAssistantReply ||
-                    hasDurableVisibleAssistantReply,
-                  hasPendingApproval,
-                  hasPendingInputRequest:
-                    hasPendingInputRequest || pendingUserMessageService.hasPending(actualSessionId),
-                });
-
-                if (!shouldPromoteFinalMessage && !observedProviderSessionFinalized) {
-                  const finalizationBlockers = [
-                    !success ? 'provider_turn_incomplete' : null,
-                    !trimmedAssistantResponse ? 'missing_final_message' : null,
-                    hasUnresolvedTodos ? 'unresolved_todos' : null,
-                    hasDurableVisibleAssistantReply ? 'durable_reply_already_exists' : null,
-                    observedProviderVisibleAssistantReply ? 'visible_reply_already_observed' : null,
-                    hasPendingApproval ? 'pending_approval' : null,
-                    hasPendingInputRequest ? 'pending_input_request' : null,
-                  ].filter((value): value is string => value !== null);
-                  console.warn(
-                    '⚠️ [ProviderInvocationRouter] Provider exit did not produce an automatic terminal handoff',
-                    {
-                      sessionId: actualSessionId,
-                      agentId,
-                      exitCode: code,
-                      signal,
-                      finalizationBlockers,
-                      hasFinalMessage: Boolean(trimmedAssistantResponse),
-                      hasUnresolvedTodos,
-                      hasDurableVisibleAssistantReply,
-                      hasPendingApproval,
-                      hasPendingInputRequest,
-                    }
-                  );
-                }
-
-                if (shouldPromoteFinalMessage && trimmedAssistantResponse) {
-                  const promotedMessage = trimmedAssistantResponse.trim();
-                  adapterContext.logAssistantMessage(promotedMessage, {
-                    metadata: {
-                      messageType: 'message',
-                      providerExitAutoFinalized: true,
-                    },
-                  });
-                  safeWrite({
-                    type: 'session_finalized',
-                    sessionId: actualSessionId,
-                    agentId,
-                    finalMessage: promotedMessage,
-                    auditedHandoff: false,
-                    providerExitAutoFinalized: true,
-                    timestamp: new Date().toISOString(),
-                  });
-                  markSessionAsDegradedFinalized(actualSessionId);
-                  observedProviderSessionFinalized = true;
-                  console.warn(
-                    `⚠️ [ProviderInvocationRouter] Promoted completed provider final message into durable reply for session ${actualSessionId} after terminal reply delivery was missing`
-                  );
-                } else if (shouldPublishProgressMessage && trimmedAssistantResponse) {
-                  const progressMessage = trimmedAssistantResponse.trim();
-                  adapterContext.logAssistantMessage(progressMessage, {
-                    metadata: {
-                      messageType: 'message',
-                      providerExitProgressFallback: true,
-                    },
-                  });
-                  safeWrite({
-                    type: 'message_added',
-                    message: {
-                      role: 'assistant',
-                      content: progressMessage,
-                      timestamp: new Date(),
-                      messageType: 'message',
-                      metadata: {
-                        messageType: 'message',
-                        providerExitProgressFallback: true,
-                      },
-                    },
-                  });
-                  console.warn(
-                    `⚠️ [ProviderInvocationRouter] Published provider final text as a non-terminal progress reply for session ${actualSessionId}; unresolved todos remain`
-                  );
-                }
-                // NOTE: We no longer emit session_stop here. A completed p1_system
-                // respond_to_user call, or the narrowly guarded provider-exit promotion above,
-                // emits session_finalized. Otherwise ChatOrchestratorService restarts the provider
-                // to steer it toward proper finalization (up to 3 attempts).
-                // The ChatOrchestratorService onExit handler will emit session_stop when appropriate.
-
+                // Native item completion owns message persistence and finalization.
+                // Process exit only settles delivery and closes the transport.
                 const queuedMessageStatus = shouldCompleteQueuedMessageOnProviderExit({
                   success,
                   alreadyFinalized:

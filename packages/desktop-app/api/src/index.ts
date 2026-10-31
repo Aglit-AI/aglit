@@ -86,7 +86,6 @@ export { DesktopAppProfileService } from './services/profile/desktop-app-profile
 export { OAuthCredentialService } from './services/remote/oauth-credential-service';
 export {
   ChatOrchestratorService,
-  recoverStaleCodexProviderInvocations,
 } from './services/chat/chat-orchestrator-service';
 export { ChatHistoryService } from './services/chat/chat-history-service';
 export { ConversationSearchService } from './services/chat/conversation-search-service';

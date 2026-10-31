@@ -2,7 +2,7 @@ import { resolveSessionPath } from './session-path-resolver';
 import { hasRecentCodexFailure } from '@aglit-ai/runtime-api/node/conversations/codex-failure-state';
 import { usesCustomerDevelopmentCodexAccount, removeDevelopmentCodexProxyEnvironment } from '../provider/customer-development-codex-account';
 import type { EventEmitter } from 'events';
-import { NATIVE_MAILBOX_RECOVERY_PROMPT } from './native-mailbox-continuation';
+
 import { randomUUID } from 'crypto';
 import {
   INTERNAL_PROVIDER_DISPATCH_HEADER,
@@ -121,7 +121,6 @@ import {
   isHiddenSessionId,
   Provider,
   ProviderReasoningEffort,
-  SessionMessageAttachment,
   SessionPausedAction,
   resolveProviderModelSelection,
 } from '@aglit-ai/types';
@@ -133,12 +132,10 @@ import {
 } from '../tool/first-party-providers/system/tools/chat-history-service';
 import { appendSessionContext, readSessionConfig } from './chat-history-service';
 import {
-  getSessionTimelineRoleCounts,
-  TimelineUserMessageIntegrityError,
   readRecentSessionTimelineEntries,
   type SessionTimelineLogEntry,
 } from '@aglit-ai/runtime-api/node/conversations/session-timeline-log';
-import { SessionTodoService } from './session-todo-service';
+
 import { canQueuePendingTodoFollowUp, queuePendingTodoFollowUp, readPendingTodoFollowUpState } from './pending-todo-follow-up';
 import { ProviderDispatchResourceGuard } from './provider-dispatch-resource-guard';
 type AutomaticProviderOwnership = {
@@ -169,7 +166,7 @@ import {
 import type { AgentManagementService } from '../agent/agent-management-service';
 import { readAgentMemories } from '../agent/agent-memory-storage';
 import { buildSystemPromptWithAssets } from '../agent/agent-system-prompt-service';
-import { readTaskProviderLimitCooldown } from '../task/task-provider-limit-cooldown';
+
 import { DurableTaskRuntimeStore } from '../../runtime/desktop-task-runtime';
 import { EvaluationStorageService } from '../agent/evaluation-storage-service';
 import type {
@@ -180,16 +177,11 @@ import type {
 import { DesktopCodexAdapter as CodexAdapter } from '../../runtime/desktop-codex-platform';
 import { resolveCodexNativeSearchBinary } from '../provider/adapters/codex-native-search';
 import {
-  hasAuditedSessionHandoff,
   isSuccessfulTerminalSystemToolResult,
-  resolveProviderFinalizationRecoveryStrategy,
 } from './provider-finalization-policy';
 import { ProviderProcessManagerService } from '../provider/provider-process-manager-service';
 import { ToolExecutionStreamingInterceptor } from '../tool/tool-execution-streaming-interceptor';
-import {
-  buildDeferredToolExecutionRecoveryHint,
-  findDeferredToolExecutionHints,
-} from '../tool/deferred-tool-execution-hints';
+
 
 export type ProviderIdentifier = Provider;
 export type { ActiveSessionSnapshot };
@@ -437,17 +429,9 @@ interface ChatOrchestratorHMRState {
   userCancelledSessions: Set<string>;
   finalizedSessions: Set<string>;
   naturallyYieldedSessions: Set<string>;
-  degradedFinalizationSessions: Set<string>;
   clarificationSessions: Set<string>;
-  sessionRestartAttempts: Map<string, number>;
-  sessionErrorRetryAttempts: Map<string, number>;
   pauseTimeouts: Map<string, NodeJS.Timeout>;
   activeToolCounts: Map<string, number>;
-  recoveryDispatchSessionIds: Set<string>;
-  inactiveCodexRecoveryTimer?: NodeJS.Timeout;
-  inactiveCodexRecoveryInitialTimer?: NodeJS.Timeout;
-  inactiveCodexRecoveryEnabled?: boolean;
-  inactiveCodexRecoveryRunning: boolean;
   persistedInvocationRecordsCache?: Map<string, PersistedInvocationEntry>;
   persistedInvocationRecordsCacheDirectory?: string;
   persistedInvocationRecordsCacheReady?: boolean;
@@ -472,14 +456,9 @@ if (!globalAny[HMR_STATE_KEY]) {
     userCancelledSessions: new Set<string>(),
     finalizedSessions: new Set<string>(),
     naturallyYieldedSessions: new Set<string>(),
-    degradedFinalizationSessions: new Set<string>(),
     clarificationSessions: new Set<string>(),
-    sessionRestartAttempts: new Map<string, number>(),
-    sessionErrorRetryAttempts: new Map<string, number>(),
     pauseTimeouts: new Map<string, NodeJS.Timeout>(),
     activeToolCounts: new Map<string, number>(),
-    recoveryDispatchSessionIds: new Set<string>(),
-    inactiveCodexRecoveryRunning: false,
     persistedInvocationRecordsCache: new Map<string, PersistedInvocationEntry>(),
     persistedInvocationRecordsCacheDirectory: undefined,
     persistedInvocationRecordsCacheReady: false,
@@ -505,7 +484,6 @@ const userCancelledSessions = hmrState.userCancelledSessions;
 const finalizedSessions = hmrState.finalizedSessions;
 hmrState.naturallyYieldedSessions ??= new Set<string>();
 const naturallyYieldedSessions = hmrState.naturallyYieldedSessions;
-const degradedFinalizationSessions = hmrState.degradedFinalizationSessions;
 const clarificationSessions = hmrState.clarificationSessions;
 
 // Older HMR state objects do not contain the persisted-registry cache fields.
@@ -516,16 +494,8 @@ hmrState.persistedInvocationRecordsFullRefreshNeeded ??= true;
 hmrState.persistedInvocationRecordsLastIncrementalRefreshAt ??= 0;
 hmrState.persistedInvocationRecordsLastFullRefreshAt ??= 0;
 
-// Track how many times we've restarted a session to steer it to finalize.
-// Multi-step sessions may legitimately need several recovery passes because
-// each pass can complete only the next unresolved todo before the provider exits.
-const sessionRestartAttempts = hmrState.sessionRestartAttempts;
-// Track how many times we've retried a session after an abnormal provider exit.
-// Allow one automatic retry on error before surfacing failure.
-const sessionErrorRetryAttempts = hmrState.sessionErrorRetryAttempts;
 const pauseTimeouts = hmrState.pauseTimeouts;
 const activeToolCounts = hmrState.activeToolCounts;
-const recoveryDispatchSessionIds = hmrState.recoveryDispatchSessionIds;
 
 const readAutomaticProviderTaskIds = (
   sessionIds: readonly string[],
@@ -658,15 +628,6 @@ export const reserveAutomaticProviderStart = (options: {
   activeCount: getAutomaticProviderCapacity().activeCount,
   reservation: { id: options.reservationId, release: () => undefined },
 });
-const MAX_FINALIZE_RESTART_ATTEMPTS = parsePositiveIntOrFallback(
-  process.env.AGLIT_MAX_FINALIZE_RESTART_ATTEMPTS,
-  3
-);
-const MAX_UNRESOLVED_TODO_RESTART_ATTEMPTS = parsePositiveIntOrFallback(
-  process.env.AGLIT_MAX_UNRESOLVED_TODO_RESTART_ATTEMPTS,
-  5
-);
-const MAX_ERROR_RETRY_ATTEMPTS = 1;
 const PAUSED_SESSION_TTL_MS = 4 * 60 * 60 * 1000; // 4 hours
 
 // Maximum entries to keep in userCancelledSessions to prevent memory leaks
@@ -674,7 +635,6 @@ const MAX_CANCELLED_SESSIONS = 1000;
 
 // Maximum entries to keep in finalizedSessions to prevent memory leaks
 const MAX_FINALIZED_SESSIONS = 1000;
-const MAX_DEGRADED_FINALIZED_SESSIONS = 1000;
 const MAX_CLARIFICATION_SESSIONS = 1000;
 
 const INTERNAL_FETCH_DISPATCHER = new Agent({ bodyTimeout: 0 });
@@ -727,18 +687,6 @@ function parsePositiveIntOrFallback(rawValue: string | undefined, fallbackValue:
   return parsed;
 }
 
-const INACTIVE_CODEX_RECOVERY_SWEEP_INTERVAL_MS = parsePositiveIntOrFallback(
-  process.env.AGLIT_INACTIVE_CODEX_RECOVERY_SWEEP_INTERVAL_MS,
-  60 * 1000
-); // default 1 minute
-const INACTIVE_CODEX_RECOVERY_SCAN_LIMIT = parsePositiveIntOrFallback(
-  process.env.AGLIT_INACTIVE_CODEX_RECOVERY_SCAN_LIMIT,
-  100
-);
-const CODEX_RECOVERY_LOG_TAIL_MAX_BYTES = parsePositiveIntOrFallback(
-  process.env.AGLIT_CODEX_RECOVERY_LOG_TAIL_MAX_BYTES,
-  512 * 1024
-);
 const ACTIVE_INVOCATION_ACTIVITY_PERSIST_INTERVAL_MS = parsePositiveIntOrFallback(
   process.env.AGLIT_ACTIVE_INVOCATION_ACTIVITY_PERSIST_INTERVAL_MS,
   5 * 1000
@@ -1190,42 +1138,6 @@ interface PersistedInvocationEntry {
   releasedAt?: string;
   releaseReason?: string;
 }
-
-interface UnresolvedTodoSummary {
-  hasUnresolvedTodos: boolean;
-  unresolvedMessage?: string;
-}
-
-interface RecoverableInactiveCodexSession {
-  agentId: string;
-  sessionId: string;
-  sessionPath: string;
-  taskIds: string[];
-  model: string | null;
-  codexSessionId: string | null;
-  resumeMessage: string;
-}
-
-interface InactiveCodexSessionRoot {
-  sessionsRoot: string;
-  agentId?: string;
-}
-
-const DEFAULT_INACTIVE_SESSION_RECOVERY_MAX_AGE_MS = 24 * 60 * 60 * 1000;
-const RECOVERY_TIMELINE_ENTRY_LIMIT = 512;
-
-const getInactiveSessionRecoveryMaxAgeMs = (): number => {
-  const raw =
-    process.env.AGLIT_INACTIVE_SESSION_RECOVERY_MAX_AGE_MS ??
-    process.env.AGLIT_INACTIVE_TODO_RECOVERY_MAX_AGE_MS;
-  if (typeof raw !== 'string' || raw.trim().length === 0) {
-    return DEFAULT_INACTIVE_SESSION_RECOVERY_MAX_AGE_MS;
-  }
-  const parsed = Number(raw.trim());
-  return Number.isFinite(parsed) && parsed > 0
-    ? parsed
-    : DEFAULT_INACTIVE_SESSION_RECOVERY_MAX_AGE_MS;
-};
 
 const sanitizeStreamIdForFilename = (streamId: string): string =>
   streamId.replace(/[^a-zA-Z0-9_-]+/g, '_');
@@ -2079,16 +1991,6 @@ export const coldStopPersistedProviderInvocationsForSession = (
   return stopped;
 };
 
-const isPersistedInvocationOwnerStale = (record: PersistedInvocationEntry): boolean => {
-  const ownerProcessPid =
-    typeof record.ownerProcessPid === 'number' && Number.isFinite(record.ownerProcessPid)
-      ? record.ownerProcessPid
-      : null;
-  return (
-    ownerProcessPid !== null && ownerProcessPid !== process.pid && !isProcessAlive(ownerProcessPid)
-  );
-};
-
 export const hasLiveInvocationForSession = (sessionId: string): boolean => {
   pruneDeadActiveProviderInvocations();
   return Array.from(activeProviderInvocations.values()).some(
@@ -2247,221 +2149,6 @@ export const readCodexNativeSessionId = (sessionPath: string): string | null => 
   } finally { database?.close(); }
 };
 
-export const resolveCodexNativeSessionIdAtExit = (input: {
-  provider: string;
-  requestedSessionId?: string | null;
-  registeredSessionId?: string | null;
-  sessionPath: string;
-}): string | null => {
-  const requestedSessionId = input.requestedSessionId?.trim() || null;
-  const registeredSessionId = input.registeredSessionId?.trim() || null;
-  if (input.provider !== 'codex') {
-    return null;
-  }
-  return (
-    requestedSessionId ??
-    registeredSessionId ??
-    readCodexNativeSessionId(input.sessionPath)
-  );
-};
-
-const getFileMtimeMs = (filePath: string): number | null => {
-  try {
-    return fs.statSync(filePath).mtimeMs;
-  } catch {
-    return null;
-  }
-};
-
-const getConfigTimestampMs = (config: Record<string, unknown> | null): number | null => {
-  const candidates = [config?.updatedAt, config?.lastActivity, config?.createdAt];
-  for (const candidate of candidates) {
-    if (typeof candidate !== 'string') {
-      continue;
-    }
-    const parsed = Date.parse(candidate);
-    if (Number.isFinite(parsed)) {
-      return parsed;
-    }
-  }
-  return null;
-};
-
-const getSessionRecoveryActivityMs = (
-  sessionPath: string,
-  config: Record<string, unknown> | null
-): number => {
-  const candidates = [
-    getConfigTimestampMs(config),
-    getFileMtimeMs(path.join(sessionPath, 'todo-list.json')),
-    getFileMtimeMs(path.join(sessionPath, 'session-config.json')),
-  ].filter((value): value is number => typeof value === 'number' && Number.isFinite(value));
-  return candidates.length > 0 ? Math.max(...candidates) : 0;
-};
-
-const resolveSessionConfigAgentId = (config: Record<string, unknown> | null): string | null => {
-  const agentId = typeof config?.agentId === 'string' ? config.agentId.trim() : '';
-  return agentId.length > 0 ? agentId : null;
-};
-
-const resolveSessionConfigModel = (config: Record<string, unknown> | null): string | null => {
-  const providerSettings =
-    config?.providerSettings &&
-    typeof config.providerSettings === 'object' &&
-    !Array.isArray(config.providerSettings)
-      ? (config.providerSettings as Record<string, unknown>)
-      : null;
-  const candidate =
-    typeof providerSettings?.chatModel === 'string'
-      ? providerSettings.chatModel
-      : typeof config?.model === 'string'
-        ? config.model
-        : null;
-  const trimmed = typeof candidate === 'string' ? candidate.trim() : '';
-  return trimmed.length > 0 ? trimmed : null;
-};
-
-const normalizeCodexRecoveryModel = (model: string | null): string => {
-  const normalized = typeof model === 'string' ? model.trim() : '';
-  if (
-    !normalized ||
-    normalized.toLowerCase() === 'smart-auto' ||
-    normalized.toLowerCase() === 'aglit'
-  ) {
-    return 'gpt-5.6';
-  }
-  return normalized;
-};
-
-const persistCodexRecoveryProviderSettings = (sessionPath: string, model: string | null): void => {
-  const configPath = path.join(sessionPath, 'session-config.json');
-  try {
-    const raw = fs.readFileSync(configPath, 'utf8');
-    const parsed = JSON.parse(raw) as Record<string, unknown>;
-    const providerSettings =
-      parsed.providerSettings &&
-      typeof parsed.providerSettings === 'object' &&
-      !Array.isArray(parsed.providerSettings)
-        ? { ...(parsed.providerSettings as Record<string, unknown>) }
-        : {};
-    const chatProvider =
-      typeof providerSettings.chatProvider === 'string'
-        ? providerSettings.chatProvider.trim().toLowerCase()
-        : '';
-    const chatModel =
-      typeof providerSettings.chatModel === 'string'
-        ? providerSettings.chatModel.trim().toLowerCase()
-        : '';
-    const normalizedModel = normalizeCodexRecoveryModel(model);
-
-    if (
-      chatProvider === 'codex' &&
-      chatModel &&
-      chatModel !== 'smart-auto' &&
-      chatModel !== 'aglit'
-    ) {
-      return;
-    }
-
-    fs.writeFileSync(
-      configPath,
-      JSON.stringify(
-        {
-          ...parsed,
-          providerSettings: {
-            ...providerSettings,
-            chatProvider: 'codex',
-            chatModel: normalizedModel,
-          },
-          providerSource: 'session',
-          updatedAt: new Date().toISOString(),
-        },
-        null,
-        2
-      ),
-      'utf8'
-    );
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
-      console.warn(
-        `⚠️ [ProviderInvocationRegistry] Failed to persist Codex recovery provider settings for ${sessionPath}:`,
-        error
-      );
-    }
-  }
-};
-
-function readPersistedUnresolvedTodoSummary(
-  sessionId: string,
-  sessionPath = path.join(PathManager.getUserDataPath(), 'sessions', sessionId)
-): UnresolvedTodoSummary {
-  const todoPath = path.join(sessionPath, 'todo-list.json');
-  try {
-    const data = fs.readFileSync(todoPath, 'utf8');
-    const parsed = JSON.parse(data) as
-      | { items?: Array<{ type?: string; status?: string; content?: string }> }
-      | Array<{ type?: string; status?: string; content?: string }>;
-    const rawItems = Array.isArray(parsed)
-      ? parsed
-      : Array.isArray(parsed.items)
-        ? parsed.items
-        : [];
-    const unresolved = rawItems.filter(item => {
-      if (!item || (item.type && item.type !== 'todo')) {
-        return false;
-      }
-      return (
-        item.status === 'pending' || item.status === 'in_progress' || item.status === 'processing'
-      );
-    });
-    if (unresolved.length === 0) {
-      return { hasUnresolvedTodos: false };
-    }
-    const unresolvedMessage = unresolved
-      .map(
-        (item, index) =>
-          String(index + 1) +
-          '. ' +
-          (typeof item.content === 'string' ? item.content : '(untitled todo)')
-      )
-      .join('\n');
-    return { hasUnresolvedTodos: true, unresolvedMessage };
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
-      console.warn(
-        `⚠️ [ChatOrchestratorService] Failed to read persisted todo fallback for session ${sessionId}:`,
-        error
-      );
-    }
-    return { hasUnresolvedTodos: false };
-  }
-}
-
-const listInactiveCodexSessionRoots = (): InactiveCodexSessionRoot[] => {
-  const userDataPath = PathManager.getUserDataPath();
-  const roots: InactiveCodexSessionRoot[] = [{ sessionsRoot: path.join(userDataPath, 'sessions') }];
-  const agentsRoot = path.join(userDataPath, 'agents');
-  try {
-    for (const entry of fs.readdirSync(agentsRoot, { withFileTypes: true })) {
-      if (!entry.isDirectory()) {
-        continue;
-      }
-      roots.push({
-        sessionsRoot: path.join(agentsRoot, entry.name, 'sessions'),
-        agentId: entry.name,
-      });
-    }
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
-      console.warn(
-        `⚠️ [ProviderInvocationRegistry] Failed to scan agent session roots for recovery:`,
-        error
-      );
-    }
-  }
-  return roots;
-};
-
 const getTimelineToolName = (entry: SessionTimelineLogEntry): string => {
   const raw =
     entry.toolName ??
@@ -2484,14 +2171,6 @@ const isVisibleUserRequestEntry = (entry: SessionTimelineLogEntry): boolean =>
   entry.content.trim().length > 0;
 
 const isExplicitChatFinishEntry = (entry: SessionTimelineLogEntry): boolean => {
-  if (
-    entry.role === 'assistant' &&
-    (entry.metadata as Record<string, unknown> | undefined)?.providerExitAutoFinalized === true &&
-    typeof entry.content === 'string' &&
-    entry.content.trim().length > 0
-  ) {
-    return true;
-  }
   if (entry.role !== 'tool' || getTimelineToolName(entry) !== 'p1_system') {
     return false;
   }
@@ -2507,674 +2186,6 @@ const isExplicitChatFinishEntry = (entry: SessionTimelineLogEntry): boolean => {
   });
 };
 
-const hasCompletedClarificationHandoff = (sessionPath: string): boolean =>
-  readRecentSessionTimelineEntries(sessionPath, {
-    limit: RECOVERY_TIMELINE_ENTRY_LIMIT,
-    newestFirst: true,
-  }).some(
-    entry =>
-      isExplicitChatFinishEntry(entry) && getTimelineToolAction(entry) === 'request_clarification'
-  );
-
-const hasUnfinishedUserRequestInTimeline = (
-  sessionPath: string,
-  entries: SessionTimelineLogEntry[]
-): boolean => {
-  try {
-    if (getSessionTimelineRoleCounts(sessionPath).user <= 0) {
-      return false;
-    }
-  } catch {
-    // Fall back to the bounded entries below.
-  }
-
-  let latestUserSequence = -1;
-  let latestFinishSequence = -1;
-  for (const entry of entries) {
-    const sequence = Number.isFinite(entry.sequence) ? entry.sequence : 0;
-    if (isVisibleUserRequestEntry(entry)) {
-      latestUserSequence = Math.max(latestUserSequence, sequence);
-    }
-    if (isExplicitChatFinishEntry(entry)) {
-      latestFinishSequence = Math.max(latestFinishSequence, sequence);
-    }
-  }
-
-  return latestUserSequence > latestFinishSequence;
-};
-
-const buildInactiveSessionResumeMessage = (
-  agentId: string,
-  sessionId: string,
-  todoSummary: UnresolvedTodoSummary
-): string => {
-  const latestUserRequest = getLatestUserRequestForRecovery(agentId, sessionId);
-  const latestUserRequestReminder = latestUserRequest
-    ? `\n\nLatest user request from this session:\n\n${latestUserRequest.content}\n\nResume that request now. Do not ask what to work on unless this request is genuinely impossible to understand.`
-    : '';
-  const todoReminder = todoSummary.hasUnresolvedTodos
-    ? `\n\nPending todos from the interrupted session:\n${todoSummary.unresolvedMessage ?? '(details unavailable)'}`
-    : '';
-
-  return (
-    'The previous app process stopped before this session reached p1_system respond_to_user or p1_system request_clarification. ' +
-    'Continue the pending user request from the existing conversation context. ' +
-    'When finished, call p1_system respond_to_user. If blocked on user input, call p1_system request_clarification.' +
-    latestUserRequestReminder +
-    todoReminder
-  );
-};
-
-const listRecentInactiveSessionDirectories = (
-  sessionsRoot: string,
-  entries: fs.Dirent[],
-  limit: number,
-  maxAgeMs: number
-): fs.Dirent[] => {
-  const now = Date.now();
-  const scored: Array<{ entry: fs.Dirent; mtimeMs: number }> = [];
-  for (const entry of entries) {
-    if (!entry.isDirectory()) {
-      continue;
-    }
-    const configPath = path.join(sessionsRoot, entry.name, 'session-config.json');
-    let mtimeMs = 0;
-    try {
-      mtimeMs = fs.statSync(configPath).mtimeMs;
-    } catch {
-      continue;
-    }
-    if (mtimeMs <= 0 || now - mtimeMs > maxAgeMs) {
-      continue;
-    }
-    scored.push({ entry, mtimeMs });
-  }
-  scored.sort((left, right) => right.mtimeMs - left.mtimeMs);
-  return scored.slice(0, Math.max(1, limit)).map(item => item.entry);
-};
-
-const listPendingNativeApprovalSessionIds = (): Set<string> => {
-  try {
-    const { PausedToolService } =
-      require('../../runtime/desktop-approvals') as typeof import('../../runtime/desktop-approvals');
-    const service = container.resolve(PausedToolService);
-    return new Set(service.listPendingApprovalSessionIds());
-  } catch {
-    return new Set();
-  }
-};
-
-const discoverRecoverableInactiveCodexSessions = (
-  skippedSessionIds: Set<string>
-): RecoverableInactiveCodexSession[] => {
-  const maxAgeMs = getInactiveSessionRecoveryMaxAgeMs();
-  const now = Date.now();
-  const candidates: RecoverableInactiveCodexSession[] = [];
-  const seenSessionIds = new Set(skippedSessionIds);
-  const pendingApprovalSessionIds = listPendingNativeApprovalSessionIds();
-  const selectedOwnerships = getActiveAutomaticProviderOwnerships(new Set());
-  for (const root of listInactiveCodexSessionRoots()) {
-    let entries: fs.Dirent[];
-    try {
-      entries = fs.readdirSync(root.sessionsRoot, { withFileTypes: true });
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
-        console.warn(
-          `⚠️ [ProviderInvocationRegistry] Failed to scan inactive sessions for recovery root ${root.sessionsRoot}:`,
-          error
-        );
-      }
-      continue;
-    }
-
-    // Session roots can contain thousands of historical runs. Do not use directory insertion
-    // order: a long-running unfinished chat is often much older than the newest session folders
-    // and would otherwise fall out of the bounded tail forever. Rank by session-config mtime
-    // among sessions that were active inside the recovery window.
-    const boundedEntries = listRecentInactiveSessionDirectories(
-      root.sessionsRoot,
-      entries,
-      INACTIVE_CODEX_RECOVERY_SCAN_LIMIT,
-      maxAgeMs
-    );
-    for (const entry of boundedEntries) {
-      if (!entry.isDirectory()) {
-        continue;
-      }
-      const sessionId = entry.name;
-      if (
-        seenSessionIds.has(sessionId) ||
-        hasLiveInvocationForSession(sessionId) ||
-        pendingApprovalSessionIds.has(sessionId)
-      ) {
-        continue;
-      }
-      const sessionPath = path.join(root.sessionsRoot, sessionId);
-      const config = readJsonObjectFile(path.join(sessionPath, 'session-config.json'));
-      if (
-        config?.prewarm === true ||
-        config?.hiddenUntilUserMessage === true ||
-        config?.awaitingUserMessage === true ||
-        config?.pausedByUser === true
-      ) {
-        continue;
-      }
-      const lastActivityMs = getSessionRecoveryActivityMs(sessionPath, config);
-      if (lastActivityMs <= 0 || now - lastActivityMs > maxAgeMs) {
-        continue;
-      }
-      const agentId = resolveSessionConfigAgentId(config) || root.agentId;
-      if (!agentId) {
-        continue;
-      }
-      const recentTimelineEntries = readRecentSessionTimelineEntries(sessionPath, {
-        limit: RECOVERY_TIMELINE_ENTRY_LIMIT,
-        newestFirst: true,
-      });
-      const todoSummary = readPersistedUnresolvedTodoSummary(sessionId, sessionPath);
-      const hasUnfinishedUserRequest = hasUnfinishedUserRequestInTimeline(
-        sessionPath,
-        recentTimelineEntries
-      );
-      if (!hasUnfinishedUserRequest && !todoSummary.hasUnresolvedTodos) {
-        continue;
-      }
-      const codexSessionId = readCodexNativeSessionId(sessionPath);
-      const taskIds = readAutomaticProviderTaskIds([sessionId], sessionPath);
-      const taskRunId = typeof config?.taskRunId === 'string' ? config.taskRunId.trim() : '';
-      // Durable task scheduling owns recovery only when this session belongs to an actual durable
-      // run. Ordinary chats also receive a taskId when they are tracked on the Tasks page; treating
-      // that tracking identity as a durable owner leaves interrupted chats orphaned forever.
-      if (taskRunId) {
-        seenSessionIds.add(sessionId);
-        continue;
-      }
-      const candidateOwnership = { sessionIds: [sessionId], taskIds };
-      const candidateKeys = new Set(
-        [...candidateOwnership.sessionIds, ...candidateOwnership.taskIds].map(value =>
-          value
-            .trim()
-            .toLowerCase()
-            .replace(/^task:/, '')
-        )
-      );
-      if (
-        selectedOwnerships.some(ownership =>
-          [...(ownership.sessionIds ?? []), ...(ownership.taskIds ?? [])].some(value =>
-            candidateKeys.has(
-              value
-                .trim()
-                .toLowerCase()
-                .replace(/^task:/, '')
-            )
-          )
-        )
-      ) {
-        console.log(
-          `[ProviderInvocationRegistry] Skipping inactive Codex candidate ${sessionId}; task/session ownership overlaps an active or selected candidate`
-        );
-        continue;
-      }
-      seenSessionIds.add(sessionId);
-      selectedOwnerships.push(candidateOwnership);
-      candidates.push({
-        agentId,
-        sessionId,
-        sessionPath,
-        taskIds,
-        model: resolveSessionConfigModel(config),
-        codexSessionId,
-        resumeMessage: buildInactiveSessionResumeMessage(agentId, sessionId, todoSummary),
-      });
-    }
-  }
-
-  return candidates;
-};
-
-export async function recoverStaleCodexProviderInvocations(): Promise<{
-  attempted: number;
-  nativeStarted: number;
-  fallbackStarted: number;
-  failed: number;
-}> {
-  if (!(await isCurrentManagedGenerationProcess())) {
-    return { attempted: 0, nativeStarted: 0, fallbackStarted: 0, failed: 0 };
-  }
-
-  const providerLimitCooldown = await readTaskProviderLimitCooldown();
-  if (providerLimitCooldown.active) {
-    console.warn(
-      `[ProviderInvocationRegistry] Skipping automatic Codex recovery until ${new Date(providerLimitCooldown.untilMs).toISOString()}; provider-wide quota/rate-limit cooldown is active`
-    );
-    return { attempted: 0, nativeStarted: 0, fallbackStarted: 0, failed: 0 };
-  }
-
-  // Recovery is ownership-sensitive and runs infrequently. Wait for the first asynchronous
-  // directory snapshot instead of treating an empty warming cache as authoritative; subsequent
-  // synchronous callers can still use the last complete snapshot without blocking the UI.
-  await refreshAllPersistedInvocationRecords();
-  const records = readPersistedInvocationRecords();
-  console.log(`[ProviderInvocationRegistry] Codex recovery scan started records=${records.length}`);
-  let attempted = 0;
-  let nativeStarted = 0;
-  const fallbackStarted = 0;
-  let failed = 0;
-  const inactiveRecoverySkippedSessionIds = new Set<string>();
-  const pendingApprovalSessionIds = listPendingNativeApprovalSessionIds();
-
-  for (const record of records) {
-    // Explicit release parks a resumable session. Its unfinished todos and native thread are
-    // not permission to restart it; a new user/task dispatch replaces the released owner.
-    if (record.status === 'released' || record.status === 'releasing') {
-      if (record.sessionId) inactiveRecoverySkippedSessionIds.add(record.sessionId);
-      continue;
-    }
-    const provider =
-      typeof record.provider === 'string' ? record.provider.trim().toLowerCase() : '';
-    if (provider !== 'codex') continue;
-    let codexSessionId =
-      typeof record.codexSessionId === 'string' && record.codexSessionId.trim().length > 0
-        ? record.codexSessionId.trim()
-        : null;
-    const recordSessionId =
-      typeof record.sessionId === 'string' && record.sessionId.trim().length > 0
-        ? record.sessionId.trim()
-        : null;
-    const persistedSessionPath = recordSessionId
-      ? resolvePersistedInvocationSessionPath(record)
-      : null;
-    // Ownership must be checked before consulting this runtime's task store or changing
-    // persisted session state. A missing local run never proves another live owner is stale.
-    if (
-      (record.ownerProcessPid !== process.pid && isProcessAlive(record.ownerProcessPid)) ||
-      isProcessAlive(record.pid) ||
-      (recordSessionId !== null && hasLiveInvocationForSession(recordSessionId))
-    ) {
-      if (recordSessionId) inactiveRecoverySkippedSessionIds.add(recordSessionId);
-      continue;
-    }
-    if (persistedSessionPath) {
-      try {
-        PathManager.assertRuntimeOwnedSessionPath(persistedSessionPath);
-      } catch {
-        // Foreign or unverifiable session ownership is not permission to remove its record.
-        if (recordSessionId) inactiveRecoverySkippedSessionIds.add(recordSessionId);
-        continue;
-      }
-    }
-    const protectedTodoState = recordSessionId
-      ? readPersistedUnresolvedTodoSummary(
-          recordSessionId,
-          persistedSessionPath ??
-            path.join(PathManager.getUserDataPath(), 'sessions', recordSessionId)
-        )
-      : { hasUnresolvedTodos: false };
-    const hasPendingNativeApproval =
-      record.hasPendingApproval === true ||
-      (recordSessionId !== null && pendingApprovalSessionIds.has(recordSessionId));
-    const hasAwaitingUserState = record.awaitingUserMessage === true;
-    const hasValidAwaitingUserState =
-      hasAwaitingUserState &&
-      !hasPendingNativeApproval &&
-      (!protectedTodoState.hasUnresolvedTodos ||
-        (persistedSessionPath !== null && hasCompletedClarificationHandoff(persistedSessionPath)));
-    if (
-      record.prewarm === true ||
-      record.hiddenUntilUserMessage === true ||
-      record.pausedByUser === true ||
-      hasPendingNativeApproval ||
-      hasValidAwaitingUserState
-    ) {
-      if (recordSessionId) {
-        inactiveRecoverySkippedSessionIds.add(recordSessionId);
-      }
-      continue;
-    }
-
-    if (hasAwaitingUserState && protectedTodoState.hasUnresolvedTodos && recordSessionId) {
-      console.warn(
-        `[ProviderInvocationRegistry] Clearing invalid awaiting-user handoff with autonomous todos before Codex recovery session=${recordSessionId}`
-      );
-      record.awaitingUserMessage = false;
-      record.hiddenUntilUserMessage = false;
-      record.status = 'ended';
-      writeJsonFileAtomicallySync(getInvocationPath(record.streamId), record);
-      hmrState.persistedInvocationRecordsCache?.set(
-        path.basename(getInvocationPath(record.streamId)),
-        {
-          ...record,
-        }
-      );
-      if (persistedSessionPath) {
-        const configPath = path.join(persistedSessionPath, 'session-config.json');
-        const config = readJsonObjectFile(configPath);
-        if (config) {
-          writeJsonFileAtomicallySync(configPath, {
-            ...config,
-            awaitingUserMessage: false,
-            hiddenUntilUserMessage: false,
-            updatedAt: new Date().toISOString(),
-          });
-        }
-      }
-    }
-
-    if (!recordSessionId || !record.agentId) {
-      continue;
-    }
-
-    const sessionPath = resolvePersistedInvocationSessionPath(record);
-    if (!sessionPath) {
-      continue;
-    }
-    if (!fs.existsSync(sessionPath)) {
-      cleanupMissingSessionProviderInvocation(record);
-      continue;
-    }
-
-    const sessionConfig = readJsonObjectFile(path.join(sessionPath, 'session-config.json'));
-    const taskRunId =
-      typeof sessionConfig?.taskRunId === 'string' ? sessionConfig.taskRunId.trim() : '';
-    if (taskRunId) {
-      const durableRun = await container.resolve(DurableTaskRuntimeStore).get(taskRunId);
-      const durableRunIsRecoverable =
-        durableRun !== null &&
-        durableRun.sessionId === recordSessionId &&
-        (durableRun.state === 'starting' || durableRun.state === 'running');
-      if (!durableRunIsRecoverable) {
-        removePersistedInvocationRecord(record.streamId);
-        console.log(
-          `[ProviderInvocationRegistry] Skipping provider recovery for terminal or unowned task run session=${recordSessionId} run=${taskRunId} state=${durableRun?.state ?? 'missing'}`
-        );
-        continue;
-      }
-      // There must be exactly one recovery owner. Durable task scheduling owns task providers;
-      // the generic inactive-Codex sweep must not race it with a second native resume.
-      inactiveRecoverySkippedSessionIds.add(recordSessionId);
-      continue;
-    }
-    {
-      codexSessionId =
-        codexSessionId ??
-        readCodexNativeSessionId(sessionPath);
-      if (!codexSessionId) {
-        removePersistedInvocationRecord(record.streamId);
-        console.warn(
-          `⚠️ [ProviderInvocationRegistry] Removed stale Codex invocation without native session id; inactive-session recovery may restart it if it has no explicit user handoff session=${recordSessionId}`
-        );
-        continue;
-      }
-    }
-
-    if (isPersistedInvocationOwnerStale(record)) {
-      if (isProcessAlive(record.pid)) {
-        // The app owner may have restarted while the detached provider process remains healthy.
-        // Preserve it; a future provider event or durable task adoption can reclaim ownership.
-        inactiveRecoverySkippedSessionIds.add(recordSessionId);
-        continue;
-      }
-      console.warn(
-        `⚠️ [ProviderInvocationRegistry] Removing exited ${provider} invocation before native resume session=${recordSessionId} pid=${record.pid ?? 'none'} owner=${record.ownerProcessPid ?? 'none'}`
-      );
-      removePersistedInvocationRecord(record.streamId);
-    } else if (
-      record.ownerProcessPid &&
-      record.ownerProcessPid !== process.pid &&
-      isProcessAlive(record.ownerProcessPid)
-    ) {
-      inactiveRecoverySkippedSessionIds.add(recordSessionId);
-      continue;
-    } else if (hasLiveInvocationForSession(recordSessionId)) {
-      inactiveRecoverySkippedSessionIds.add(recordSessionId);
-      continue;
-    }
-
-    if (hasRecentCodexQuotaFailure(recordSessionId, sessionPath)) {
-      inactiveRecoverySkippedSessionIds.add(recordSessionId);
-      console.log(
-        `[ProviderInvocationRegistry] Skipping stale Codex recovery for ${recordSessionId}; provider quota/rate-limit cooldown is active`
-      );
-      continue;
-    }
-    if (hasRecentCodexAuthFailure(recordSessionId, sessionPath)) {
-      inactiveRecoverySkippedSessionIds.add(recordSessionId);
-      console.warn(
-        `[ProviderInvocationRegistry] Skipping stale Codex recovery for ${recordSessionId}; Codex authentication is expired`
-      );
-      continue;
-    }
-    if (hasStructuredCodexTerminalCompletion(recordSessionId, sessionPath)) {
-      inactiveRecoverySkippedSessionIds.add(recordSessionId);
-      markSessionAsFinalized(recordSessionId);
-      removePersistedInvocationRecord(record.streamId);
-      console.log(
-        `[ProviderInvocationRegistry] Skipping stale ${provider} recovery for ${recordSessionId}; session has structured terminal evidence`
-      );
-      continue;
-    }
-    if (hasRecoveryDispatchInFlight(recordSessionId)) {
-      inactiveRecoverySkippedSessionIds.add(recordSessionId);
-      console.log(
-        `[ProviderInvocationRegistry] Skipping stale ${provider} recovery for ${recordSessionId}; recovery dispatch is already in flight`
-      );
-      continue;
-    }
-
-    const admission = reserveAutomaticProviderStart({
-      source: 'stale-recovery',
-      reservationId: `stale-recovery:${recordSessionId}`,
-      sessionIds: [recordSessionId],
-      taskIds: readAutomaticProviderTaskIds([recordSessionId], sessionPath),
-    });
-    if (!admission.accepted) {
-      inactiveRecoverySkippedSessionIds.add(recordSessionId);
-      continue;
-    }
-
-    attempted += 1;
-    inactiveRecoverySkippedSessionIds.add(recordSessionId);
-
-    const nativeSessionId = codexSessionId;
-    console.log(
-      `🔄 [ProviderInvocationRegistry] Recovering stale ${provider} invocation session=${recordSessionId} nativeSession=${nativeSessionId}`
-    );
-    const recoveryModel =
-      normalizeCodexRecoveryModel(typeof record.model === 'string' ? record.model : null);
-    {
-      persistCodexRecoveryProviderSettings(sessionPath, recoveryModel);
-    }
-
-    if (!beginRecoveryDispatch(recordSessionId, `stale-${provider}-invocation`)) {
-      admission.reservation.release();
-      continue;
-    }
-    const nativeStartedOk = await invokeSession({
-      agentId: record.agentId,
-      sessionId: recordSessionId,
-      query: `Resume this same native ${'Codex'} thread from its persisted state. Continue only unfinished work and preserve the existing session identity.`,
-      model: recoveryModel,
-      provider,
-      suppressUserMessageLog: true,
-      recordUserMessage: false,
-      isRecoverySession: true,
-      ...({ codexResumeSessionId: nativeSessionId }),
-      ...({}),
-    }).finally(() => {
-      endRecoveryDispatch(recordSessionId);
-      admission.reservation.release();
-    });
-
-    if (nativeStartedOk) {
-      nativeStarted += 1;
-      continue;
-    }
-
-    console.warn(
-      `⚠️ [ProviderInvocationRegistry] Native ${provider} resume failed for ${record.sessionId}; not falling back to transcript recovery because a native thread id exists`
-    );
-    failed += 1;
-  }
-
-  // Broad session-directory discovery is intentionally opt-in. Normal deploy recovery
-  // is driven only by persisted live invocation ownership records; merely having an
-  // unfinished transcript/todo list must never restart an old task.
-  const inactiveSessions =
-    process.env.AGLIT_ENABLE_INACTIVE_CODEX_SESSION_DISCOVERY === '1'
-      ? discoverRecoverableInactiveCodexSessions(inactiveRecoverySkippedSessionIds)
-      : [];
-  if (inactiveSessions.length > 0) {
-    console.log(
-      `[ProviderInvocationRegistry] Found ${inactiveSessions.length} inactive unfinished Codex session(s) for recovery: ${inactiveSessions
-        .map(session => session.sessionId)
-        .join(', ')}`
-    );
-  }
-  for (const session of inactiveSessions) {
-    if (hasRecentCodexQuotaFailure(session.sessionId, session.sessionPath)) {
-      console.log(
-        `[ProviderInvocationRegistry] Skipping inactive Codex recovery for ${session.sessionId}; provider quota/rate-limit cooldown is active`
-      );
-      continue;
-    }
-    if (hasRecentCodexAuthFailure(session.sessionId, session.sessionPath)) {
-      console.warn(
-        `[ProviderInvocationRegistry] Skipping inactive Codex recovery for ${session.sessionId}; Codex authentication is expired`
-      );
-      continue;
-    }
-    if (hasRecoveryDispatchInFlight(session.sessionId)) {
-      console.log(
-        `[ProviderInvocationRegistry] Skipping inactive Codex recovery for ${session.sessionId}; recovery dispatch is already in flight`
-      );
-      continue;
-    }
-
-    if (!session.codexSessionId) {
-      console.warn(
-        `⚠️ [ProviderInvocationRegistry] Skipping inactive Codex recovery for ${session.sessionId}; no native thread id is available and fresh fallback would replay the expanded prompt`
-      );
-      continue;
-    }
-
-    const admission = reserveAutomaticProviderStart({
-      source: 'inactive-recovery',
-      reservationId: `inactive-recovery:${session.sessionId}`,
-      sessionIds: [session.sessionId],
-      taskIds: session.taskIds,
-    });
-    if (!admission.accepted) {
-      continue;
-    }
-
-    attempted += 1;
-    console.log(
-      `🔄 [ProviderInvocationRegistry] Recovering inactive unfinished Codex session session=${session.sessionId} codexSession=${session.codexSessionId}`
-    );
-    persistCodexRecoveryProviderSettings(session.sessionPath, session.model);
-
-    if (!beginRecoveryDispatch(session.sessionId, 'inactive-codex-native')) {
-      admission.reservation.release();
-      continue;
-    }
-    const nativeStartedOk = await invokeSession({
-      agentId: session.agentId,
-      sessionId: session.sessionId,
-      query: session.resumeMessage,
-      model: session.model,
-      provider: 'codex',
-      suppressUserMessageLog: true,
-      recordUserMessage: false,
-      isRecoverySession: true,
-      codexResumeSessionId: session.codexSessionId,
-    }).finally(() => {
-      endRecoveryDispatch(session.sessionId);
-      admission.reservation.release();
-    });
-
-    if (nativeStartedOk) {
-      nativeStarted += 1;
-      continue;
-    }
-
-    console.warn(
-      `⚠️ [ProviderInvocationRegistry] Native inactive Codex resume failed for ${session.sessionId}; not falling back to transcript recovery because a native thread id exists`
-    );
-    failed += 1;
-  }
-
-  console.log(
-    `[ProviderInvocationRegistry] Codex recovery scan finished attempted=${attempted} nativeStarted=${nativeStarted} fallbackStarted=${fallbackStarted} failed=${failed}`
-  );
-  return { attempted, nativeStarted, fallbackStarted, failed };
-}
-
-const runInactiveCodexRecoverySweep = async (): Promise<void> => {
-  if (!hmrState.inactiveCodexRecoveryEnabled || hmrState.inactiveCodexRecoveryRunning) {
-    return;
-  }
-  // During a managed handoff only the promoted generation may recover a live provider after the
-  // previous owner exits; otherwise both runtimes can race to resume the same native Codex
-  // thread and bind competing MCP stdio transports.
-  hmrState.inactiveCodexRecoveryRunning = true;
-  try {
-    if (
-      process.env.AGLIT_SUPERVISED_GENERATION === '1' &&
-      !(await isCurrentManagedGenerationProcess())
-    ) {
-      return;
-    }
-    const { reconcilePendingFollowUps } = await import('./follow-up-dispatch-runtime');
-    await reconcilePendingFollowUps();
-    const result = await recoverStaleCodexProviderInvocations();
-    if (result.attempted > 0) {
-      console.log('[ProviderInvocationRegistry] Periodic Codex recovery result:', result);
-    }
-  } catch (error) {
-    console.warn('⚠️ [ProviderInvocationRegistry] Periodic Codex recovery failed:', error);
-  } finally {
-    hmrState.inactiveCodexRecoveryRunning = false;
-  }
-};
-
-/** API bootstrap owns recovery; importing registry readers in the runtime
- * supervisor must not start dispatch work or resolve API-only services. */
-export function stopInactiveCodexRecoveryLoop(): void {
-  hmrState.inactiveCodexRecoveryEnabled = false;
-  if (hmrState.inactiveCodexRecoveryTimer) clearInterval(hmrState.inactiveCodexRecoveryTimer);
-  if (hmrState.inactiveCodexRecoveryInitialTimer) clearTimeout(hmrState.inactiveCodexRecoveryInitialTimer);
-  hmrState.inactiveCodexRecoveryTimer = undefined;
-  hmrState.inactiveCodexRecoveryInitialTimer = undefined;
-}
-
-export function startInactiveCodexRecoveryLoop(): void {
-  stopInactiveCodexRecoveryLoop();
-  if (process.env.NODE_ENV === 'test' || process.env.AGLIT_DISABLE_INACTIVE_CODEX_RECOVERY_LOOP === '1') return;
-  if (!container.isRegistered('StorageManager')) throw Error('API services must be initialized before Codex recovery');
-  hmrState.inactiveCodexRecoveryEnabled = true;
-  hmrState.inactiveCodexRecoveryTimer = setInterval(
-    () => void runInactiveCodexRecoverySweep(),
-    INACTIVE_CODEX_RECOVERY_SWEEP_INTERVAL_MS
-  );
-  hmrState.inactiveCodexRecoveryTimer.unref?.();
-  hmrState.inactiveCodexRecoveryInitialTimer = setTimeout(() => {
-    hmrState.inactiveCodexRecoveryInitialTimer = undefined;
-    void runInactiveCodexRecoverySweep();
-  }, 5_000);
-  hmrState.inactiveCodexRecoveryInitialTimer.unref?.();
-}
-
-// Rebind callbacks after API HMR only if bootstrap already owns this loop.
-const resumeInactiveCodexRecovery = hmrState.inactiveCodexRecoveryEnabled === true;
-stopInactiveCodexRecoveryLoop();
-if (resumeInactiveCodexRecovery) startInactiveCodexRecoveryLoop();
-
-// Disabled: Hydrating sessions on app restart causes auto-resume bugs where:
-// 1. Sessions appear "active" in UI but stdout/stderr are not reconnected
-// 2. Frontend polls /provider-invocations/active and shows zombie sessions
-// 3. Users see incomplete sessions that can't be interacted with
-// Instead, sessions should only be tracked while the app is running.
-// hydrateActiveInvocationsFromDisk();
 
 export function registerProviderInvocation(
   streamId: string,
@@ -4892,40 +3903,6 @@ export function clearUserCancelledFlag(sessionId: string): void {
   userCancelledSessions.delete(sessionId);
 }
 
-export function skipScheduledRecoveryRestartIfUserCancelled(
-  sessionId: string,
-  onSkip?: () => void
-): boolean {
-  if (!wasSessionUserCancelled(sessionId)) {
-    return false;
-  }
-
-  console.log(
-    `🛑 [ChatOrchestratorService] Skipping scheduled recovery restart for user-stopped session ${sessionId}`
-  );
-  onSkip?.();
-  clearFinalizedFlag(sessionId);
-  return true;
-}
-
-export function skipScheduledRecoveryRestartIfFinalized(
-  sessionId: string,
-  onSkip?: () => void
-): boolean {
-  if (!wasSessionFinalized(sessionId)) {
-    return false;
-  }
-
-  console.log(
-    `✅ [ChatOrchestratorService] Skipping scheduled recovery restart for finalized session ${sessionId}`
-  );
-  onSkip?.();
-  return true;
-}
-
-/**
- * Mark a session as properly finalized (p1_system respond_to_user was called).
- */
 export function markSessionAsFinalized(sessionId: string): void {
   // Prevent memory leaks by limiting the set size
   if (finalizedSessions.size >= MAX_FINALIZED_SESSIONS) {
@@ -4939,10 +3916,7 @@ export function markSessionAsFinalized(sessionId: string): void {
   }
   finalizedSessions.add(sessionId);
   // Clean up restart attempts since finalization was successful
-  sessionRestartAttempts.delete(sessionId);
-  sessionErrorRetryAttempts.delete(sessionId);
   activeToolCounts.delete(sessionId);
-  degradedFinalizationSessions.delete(sessionId);
 }
 
 /**
@@ -4956,42 +3930,13 @@ export function wasSessionNaturallyYielded(sessionId: string): boolean {
   return naturallyYieldedSessions.has(sessionId);
 }
 
-/**
- * Mark a session as finalized from fallback assistant output rather than an
- * explicit respond_to_user tool call.
- */
-export function markSessionAsDegradedFinalized(sessionId: string): void {
-  if (!sessionId) {
-    return;
-  }
-  if (degradedFinalizationSessions.size >= MAX_DEGRADED_FINALIZED_SESSIONS) {
-    const iterator = degradedFinalizationSessions.values();
-    for (let i = 0; i < 100; i += 1) {
-      const next = iterator.next();
-      if (next.done) break;
-      degradedFinalizationSessions.delete(next.value);
-    }
-  }
-  markSessionAsFinalized(sessionId);
-  degradedFinalizationSessions.add(sessionId);
-}
-
-export function wasSessionDegradedFinalized(sessionId: string): boolean {
-  return degradedFinalizationSessions.has(sessionId);
-}
-
-/**
- * Clear finalization tracking for a session.
- */
 function clearFinalizationState(sessionId: string): void {
   finalizedSessions.delete(sessionId);
   naturallyYieldedSessions.delete(sessionId);
-  degradedFinalizationSessions.delete(sessionId);
 }
 
 export function clearFinalizedFlag(sessionId: string): void {
   clearFinalizationState(sessionId);
-  sessionRestartAttempts.delete(sessionId);
 }
 
 /**
@@ -5011,7 +3956,6 @@ export function markSessionAsClarificationRequested(sessionId: string): void {
     }
   }
   clarificationSessions.add(sessionId);
-  sessionErrorRetryAttempts.delete(sessionId);
   activeToolCounts.delete(sessionId);
 }
 
@@ -5576,86 +4520,6 @@ export async function invokeSession(options: InvokeSessionOptions): Promise<bool
   }
 }
 
-/**
- * Get and increment the restart attempt count for a session.
- * Returns the current attempt number (1-indexed).
- */
-export function getAndIncrementRestartAttempts(sessionId: string): number {
-  const current = sessionRestartAttempts.get(sessionId) || 0;
-  const next = current + 1;
-  sessionRestartAttempts.set(sessionId, next);
-  return next;
-}
-
-/** A new identified user turn starts a new recovery budget for the same durable chat. */
-export function resetSessionRecoveryAttempts(sessionId: string): void {
-  sessionRestartAttempts.delete(sessionId);
-  sessionErrorRetryAttempts.delete(sessionId);
-  recoveryDispatchSessionIds.delete(sessionId);
-}
-
-/**
- * Get and increment the abnormal-exit retry attempt count for a session.
- * Returns the current attempt number (1-indexed).
- */
-export function getAndIncrementErrorRetryAttempts(sessionId: string): number {
-  const current = sessionErrorRetryAttempts.get(sessionId) || 0;
-  const next = current + 1;
-  sessionErrorRetryAttempts.set(sessionId, next);
-  return next;
-}
-
-/**
- * Check if we should attempt to restart a session that exited without finalizing.
- */
-export function shouldRestartForFinalization(
-  sessionId: string,
-  options?: { hasUnresolvedTodos?: boolean }
-): boolean {
-  const attempts = sessionRestartAttempts.get(sessionId) || 0;
-  const maxAttempts = options?.hasUnresolvedTodos
-    ? MAX_UNRESOLVED_TODO_RESTART_ATTEMPTS
-    : MAX_FINALIZE_RESTART_ATTEMPTS;
-  return attempts < maxAttempts;
-}
-
-export function shouldRestartProviderExitForFinalization(input: {
-  sessionId: string;
-  code: number | null;
-  isUnexpectedSigtermTermination: boolean;
-  hasSafeHandoff: boolean;
-  userCancelled: boolean;
-  hasUnresolvedTodos: boolean;
-}): boolean {
-  return (
-    input.isUnexpectedSigtermTermination &&
-    !input.hasSafeHandoff &&
-    !input.userCancelled &&
-    shouldRestartForFinalization(input.sessionId, {
-      hasUnresolvedTodos: input.hasUnresolvedTodos,
-    })
-  );
-}
-
-function hasRecoveryDispatchInFlight(sessionId: string): boolean {
-  return recoveryDispatchSessionIds.has(sessionId);
-}
-
-function beginRecoveryDispatch(sessionId: string, reason: string): boolean {
-  if (recoveryDispatchSessionIds.has(sessionId)) {
-    console.log(
-      `[ChatOrchestratorService] Skipping duplicate recovery dispatch for ${sessionId}; already in flight (${reason})`
-    );
-    return false;
-  }
-  recoveryDispatchSessionIds.add(sessionId);
-  return true;
-}
-
-function endRecoveryDispatch(sessionId: string): void {
-  recoveryDispatchSessionIds.delete(sessionId);
-}
-
 const aglitProviderFailoverSessionIds = new Set<string>();
 
 export function markAglitProviderFailoverInProgress(sessionId: string): void {
@@ -5677,14 +4541,6 @@ export function clearAglitProviderFailoverInProgress(sessionId: string): void {
 
 export function isAglitProviderFailoverInProgress(sessionId: string): boolean {
   return aglitProviderFailoverSessionIds.has(sessionId.trim());
-}
-
-/**
- * Check if we should retry after an abnormal provider exit.
- */
-export function shouldRetryOnError(sessionId: string): boolean {
-  const attempts = sessionErrorRetryAttempts.get(sessionId) || 0;
-  return attempts < MAX_ERROR_RETRY_ATTEMPTS;
 }
 
 const CODEX_QUOTA_RECOVERY_COOLDOWN_MS = parsePositiveIntOrFallback(
@@ -5719,173 +4575,8 @@ export function hasExplicitSessionFinishToolCall(sessionPath: string): boolean {
 function hasStructuredCodexTerminalCompletion(sessionId: string, sessionPath: string): boolean {
   return (
     wasSessionFinalized(sessionId) ||
-    degradedFinalizationSessions.has(sessionId) ||
     hasExplicitSessionFinishToolCall(sessionPath)
   );
-}
-
-async function resolvePendingTodoSummary(
-  agentId: string,
-  sessionId: string
-): Promise<{
-  hasUnresolvedTodos: boolean;
-  unresolvedMessage?: string;
-  deferredToolHint?: string;
-}> {
-  if (!agentId || !sessionId) {
-    return { hasUnresolvedTodos: false };
-  }
-  try {
-    const todoService = container.resolve(SessionTodoService);
-    const todoCheck = await todoService.checkCanFinalize(agentId, sessionId);
-    const sessionPath = path.join(
-      PathManager.getUserDataPath(),
-      'agents',
-      agentId,
-      'sessions',
-      sessionId
-    );
-    const deferredToolHint = buildDeferredToolExecutionRecoveryHint(
-      await findDeferredToolExecutionHints(sessionPath)
-    );
-    if (!todoCheck.canFinalize) {
-      return {
-        hasUnresolvedTodos: true,
-        unresolvedMessage: todoCheck.unresolvedMessage || todoCheck.error || undefined,
-        ...(deferredToolHint ? { deferredToolHint } : {}),
-      };
-    }
-    if (deferredToolHint) {
-      return { hasUnresolvedTodos: false, deferredToolHint };
-    }
-  } catch (error) {
-    console.warn('⚠️ [ChatOrchestratorService] Failed to check session todos:', error);
-  }
-  const persistedTodoSummary = readPersistedUnresolvedTodoSummary(sessionId);
-  if (persistedTodoSummary.hasUnresolvedTodos) {
-    return {
-      hasUnresolvedTodos: true,
-      unresolvedMessage: persistedTodoSummary.unresolvedMessage,
-    };
-  }
-  return { hasUnresolvedTodos: false };
-}
-
-function getLatestRenderableAssistantMessage(agentId: string, sessionId: string): string | null {
-  try {
-    const history = loadConversationHistory({ agentId, sessionId, limit: 80 });
-    for (let index = history.length - 1; index >= 0; index -= 1) {
-      const entry = history[index];
-      if (entry.role !== 'assistant') {
-        continue;
-      }
-      const messageType =
-        typeof entry.metadata?.messageType === 'string'
-          ? entry.metadata.messageType.trim().toLowerCase()
-          : '';
-      if (messageType === 'thought') {
-        continue;
-      }
-      const trimmed = typeof entry.content === 'string' ? entry.content.trim() : '';
-      if (trimmed.length > 0) {
-        return trimmed;
-      }
-    }
-  } catch (error) {
-    console.warn(
-      `⚠️ [ChatOrchestratorService] Failed to read fallback assistant output for session ${sessionId}:`,
-      error
-    );
-  }
-  return null;
-}
-
-interface RecoveryUserRequest {
-  content: string;
-  imageAttachment?: {
-    path: string;
-    mimeType: string;
-  };
-}
-
-function resolveRecoveryImageAttachment(
-  agentId: string,
-  sessionId: string,
-  entryMetadata: Record<string, unknown> | undefined
-): RecoveryUserRequest['imageAttachment'] {
-  const rawAttachments = entryMetadata?.attachments;
-  if (!Array.isArray(rawAttachments)) {
-    return undefined;
-  }
-  const sessionPath = path.join(
-    PathManager.getUserDataPath(),
-    'agents',
-    agentId,
-    'sessions',
-    sessionId
-  );
-
-  for (const raw of rawAttachments) {
-    if (!raw || typeof raw !== 'object') {
-      continue;
-    }
-    const attachment = raw as Partial<SessionMessageAttachment> & { path?: unknown };
-    const mimeType =
-      typeof attachment.mimeType === 'string' && attachment.mimeType.trim().length > 0
-        ? attachment.mimeType.trim()
-        : '';
-    if (!mimeType.toLowerCase().startsWith('image/')) {
-      continue;
-    }
-    const rawPath =
-      typeof attachment.path === 'string' && attachment.path.trim().length > 0
-        ? attachment.path.trim()
-        : typeof attachment.relativePath === 'string' && attachment.relativePath.trim().length > 0
-          ? attachment.relativePath.trim()
-          : '';
-    if (!rawPath) {
-      continue;
-    }
-    const absolutePath = path.isAbsolute(rawPath) ? rawPath : path.join(sessionPath, rawPath);
-    try {
-      const stats = fs.statSync(absolutePath);
-      if (stats.isFile() && stats.size > 0) {
-        return { path: absolutePath, mimeType };
-      }
-    } catch {
-      continue;
-    }
-  }
-
-  return undefined;
-}
-
-function getLatestUserRequestForRecovery(
-  agentId: string,
-  sessionId: string
-): RecoveryUserRequest | null {
-  try {
-    const history = loadConversationHistory({ agentId, sessionId, limit: 40 });
-    for (let index = history.length - 1; index >= 0; index -= 1) {
-      const entry = history[index];
-      if (entry.role !== 'user') {
-        continue;
-      }
-      const trimmed = typeof entry.content === 'string' ? entry.content.trim() : '';
-      if (!trimmed) {
-        continue;
-      }
-      const imageAttachment = resolveRecoveryImageAttachment(agentId, sessionId, entry.metadata);
-      return { content: entry.content, ...(imageAttachment ? { imageAttachment } : {}) };
-    }
-  } catch (error) {
-    if (error instanceof TimelineUserMessageIntegrityError) throw error;
-    console.warn(
-      `⚠️ [ChatOrchestratorService] Failed to read recovery user request for session ${sessionId}:`,
-      error
-    );
-  }
-  return null;
 }
 
 export async function waitForSessionCompletion(
@@ -6628,8 +5319,7 @@ configEnv.OPENAI_MODEL = requestedModel;
                 const config = readSessionConfig(sessionPath);
                 const entry = Array.from(activeProviderInvocations.values()).find(value =>
                   value.agentId === agentId && value.sessionId === sessionId && value.pid === handle.pid);
-                // Inspect approvals directly: inspection failures must fail closed. The recovery
-                // sweep's best-effort helper is deliberately not sufficient for a new input turn.
+                // Inspect approvals directly before queueing a new native input turn.
                 const pendingApproval = container.resolve(PausedToolService)
                   .listPendingApprovalSessionIds().includes(sessionId);
                 if (!canQueuePendingTodoFollowUp({
@@ -6740,9 +5430,6 @@ configEnv.OPENAI_MODEL = requestedModel;
         return;
       }
 
-      const { hasUnresolvedTodos, unresolvedMessage, deferredToolHint } =
-        await resolvePendingTodoSummary(agentId, sessionId);
-
       const hasStructuredTerminalCompletion = hasStructuredCodexTerminalCompletion(
         sessionId,
         sessionPath
@@ -6756,132 +5443,21 @@ configEnv.OPENAI_MODEL = requestedModel;
       // Only a completed respond_to_user or an explicit clarification can close the run.
       const hasQueuedFollowUps = container.resolve(PendingUserMessageService).hasPending(sessionId);
       if (hasQueuedFollowUps) {
-        // Preserve the recovery attempt budget until real new input is accepted. A stuck
-        // mailbox must not reset the budget on every failed process exit.
+        // A queued authored message keeps this conversation open for its next native turn.
         finalizedSessions.delete(sessionId);
         naturallyYieldedSessions.delete(sessionId);
-        degradedFinalizationSessions.delete(sessionId);
         clearClarificationFlag(sessionId);
       }
-      const hasSafeHandoff =
-        !hasQueuedFollowUps &&
-        hasAuditedSessionHandoff({
-          hasStructuredTerminalCompletion: isFinalized,
-          clarificationRequested,
-          hasUnresolvedTodos,
-        });
-      const stopContext = hasUnresolvedTodos
-        ? { hasUnresolvedTodos: true, unresolvedMessage: unresolvedMessage ?? undefined }
-        : {};
+      const hasSafeHandoff = !hasQueuedFollowUps && (isFinalized || clarificationRequested);
       const terminalReason = readSessionTerminalReason(sessionId, agentId, sessionPath);
       const userCancelled =
         wasSessionUserCancelled(sessionId) ||
         terminalReason === 'stopped' ||
         terminalReason === 'cancelled';
-      const isUserInitiatedStop = code === 143 || userCancelled;
-      const isUnexpectedSigtermTermination = signal === 'SIGTERM' && !userCancelled;
-      const isErrorExitForRetry =
-        code != null &&
-        code !== 0 &&
-        !isUserInitiatedStop &&
-        !isUnexpectedSigtermTermination &&
-        signal == null;
-      const originalCodexResumeSessionId =
-        typeof request.codexResumeSessionId === 'string' &&
-        request.codexResumeSessionId.trim().length > 0
-          ? request.codexResumeSessionId.trim()
-          : null;
-      const activeCodexSessionId =
-        typeof exitEntry?.[1]?.codexSessionId === 'string' &&
-        exitEntry[1].codexSessionId.trim().length > 0
-          ? exitEntry[1].codexSessionId.trim()
-          : null;
-      // A native thread can persist before registration; recover its identity from Codex's index.
-      const nativeCodexSessionId = resolveCodexNativeSessionIdAtExit({
-        provider: request.provider,
-        requestedSessionId: originalCodexResumeSessionId,
-        registeredSessionId: activeCodexSessionId,
-        sessionPath,
-      });
-      const recoveryStrategy = resolveProviderFinalizationRecoveryStrategy({
-        provider: request.provider,
-        nativeCodexSessionId,
-        nativeSessionId: nativeCodexSessionId ?? null,
-      });
-      const hasPendingNativeApproval = listPendingNativeApprovalSessionIds().has(sessionId);
-      const shouldResumeAfterPendingApproval =
-        hasPendingNativeApproval && !userCancelled && recoveryStrategy.kind !== 'none';
+      const hasProviderQuotaFailure = hasRecentCodexQuotaFailure(sessionId, sessionPath);
+      const hasProviderAuthFailure = hasRecentCodexAuthFailure(sessionId, sessionPath);
 
-      // Check if session exited cleanly (code 0) but without a safe handoff to the user
-      // (missing respond_to_user OR unresolved todos), or if it was terminated by an
-      // unexpected SIGTERM mid-run (non-user cancel).
-      // If so, restart to steer the agent to respond properly (max 3 attempts).
-      // A native Codex thread changes how recovery resumes; it does not grant an unlimited
-      // recovery budget. Bypassing the attempt gate whenever a native id existed turned a
-      // durable-owner rejection into an unbounded provider restart storm.
-      const shouldRestartForFinalizationFlow = shouldRestartProviderExitForFinalization({
-        sessionId,
-        code,
-        isUnexpectedSigtermTermination,
-        hasSafeHandoff,
-        userCancelled,
-        hasUnresolvedTodos,
-      });
-      const hasProviderQuotaFailure =
-        hasRecentCodexQuotaFailure(sessionId, sessionPath || exitEntry?.[1]?.sessionPath);
-      const hasProviderAuthFailure =
-        hasRecentCodexAuthFailure(sessionId);
-      const shouldRetryErrorOnce =
-        isErrorExitForRetry &&
-        !hasProviderQuotaFailure &&
-        !hasProviderAuthFailure &&
-        !hasSafeHandoff &&
-        !userCancelled &&
-        shouldRetryOnError(sessionId);
-      // A live Codex process must never be killed merely for inactivity, but this callback only
-      // runs after the provider has exited. When its native thread id is available, resume that
-      // exact thread so a plain provider final answer cannot bypass respond_to_user delivery.
-      const shouldRestart =
-        recoveryStrategy.kind !== 'none' &&
-        !hasProviderQuotaFailure &&
-        !hasProviderAuthFailure &&
-        (shouldResumeAfterPendingApproval ||
-          shouldRestartForFinalizationFlow ||
-          shouldRetryErrorOnce);
-
-      const finalizationBlockers = [
-        !hasStructuredTerminalCompletion ? 'missing_structured_terminal_completion' : null,
-        hasUnresolvedTodos ? 'unresolved_todos' : null,
-        clarificationRequested ? null : 'no_clarification_request',
-        isUnexpectedSigtermTermination ? 'unexpected_sigterm' : null,
-        isErrorExitForRetry ? 'provider_error_exit' : null,
-        recoveryStrategy.kind === 'none' ? 'recovery_unavailable' : null,
-        hasProviderQuotaFailure ? 'provider_quota_failure' : null,
-        hasProviderAuthFailure ? 'provider_auth_failure' : null,
-      ].filter((value): value is string => value !== null);
-      console.info('ℹ️ [ChatOrchestratorService] Provider exit finalization decision', {
-        sessionId,
-        agentId,
-        provider: request.provider,
-        exitCode: code,
-        signal,
-        finalizationBlockers,
-        hasStructuredTerminalCompletion,
-        clarificationRequested,
-        hasUnresolvedTodos,
-        hasSafeHandoff,
-        userCancelled,
-        recoveryStrategy: recoveryStrategy.kind,
-        shouldRestartForFinalizationFlow,
-        hasPendingNativeApproval,
-        shouldResumeAfterPendingApproval,
-        shouldRetryErrorOnce,
-        shouldRestart,
-      });
-
-      // Helper to unregister the session from activeProviderInvocations
-      // For recovery: called BEFORE invokeSession so /chats/stream accepts the new invocation
-      // For non-recovery: called AFTER emitting session_stop so the global broadcast works
+      // Publish the terminal event before unregistering the live stream.
       const doUnregister = () => {
         for (const [streamId, entry] of activeProviderInvocations.entries()) {
           if (entry.sessionId === sessionId || (handle.pid && entry.pid === handle.pid)) {
@@ -6901,7 +5477,6 @@ configEnv.OPENAI_MODEL = requestedModel;
           providerEventType: 'provider_quota_exceeded',
           sessionId,
           agentId,
-          ...stopContext,
         });
         doUnregister();
         return;
@@ -6918,309 +5493,28 @@ configEnv.OPENAI_MODEL = requestedModel;
           providerEventType: 'provider_auth_expired',
           sessionId,
           agentId,
-          ...stopContext,
         });
         doUnregister();
         return;
       }
 
-      if (shouldRestart && durableRun?.sessionId === sessionId) {
-        // The durable scheduler owns task recovery, including admission and run ownership.
-        // Generic finalization recovery would start an unowned provider and race that scheduler.
-        // Remove only this exited invocation; a concurrent continuation may already own the chat.
-        if (exitEntry && activeProviderInvocations.get(exitEntry[0])?.pid === handle.pid) {
-          unregisterProviderInvocation(exitEntry[0], { persist: false });
-        }
-        appendAglitProxyDebugLog('durable_task_exit_recovery_deferred', {
-          sessionId,
-          taskId: durableRun.taskId,
-          runId: durableRun.id,
-          state: durableRun.state,
-        });
-        return;
-      }
-
-      if (shouldRestart) {
-        if (!beginRecoveryDispatch(sessionId, 'provider-exit-finalization')) {
-          if (exitEntry) {
-            unregisterProviderInvocation(exitEntry[0]);
-          }
-          return;
-        }
-        const isErrorRetry = shouldRetryErrorOnce;
-        const attemptNumber = shouldResumeAfterPendingApproval
-          ? 1
-          : isErrorRetry
-            ? getAndIncrementErrorRetryAttempts(sessionId)
-            : getAndIncrementRestartAttempts(sessionId);
-        const maxAttempts = isErrorRetry
-          ? MAX_ERROR_RETRY_ATTEMPTS
-          : hasUnresolvedTodos
-            ? MAX_UNRESOLVED_TODO_RESTART_ATTEMPTS
-            : MAX_FINALIZE_RESTART_ATTEMPTS;
-        if (isErrorRetry) {
-          console.warn(
-            `⚠️ [ChatOrchestratorService] Session ${sessionId} exited with error; retrying for recovery (attempt ${attemptNumber}/${maxAttempts})`
-          );
-        } else if (isUnexpectedSigtermTermination) {
-          console.warn(
-            `⚠️ [ChatOrchestratorService] Session ${sessionId} received unexpected SIGTERM; restarting for recovery (attempt ${attemptNumber}/${maxAttempts})`
-          );
-        }
-        if (hasUnresolvedTodos) {
-          // Clearing handoff state during recovery must not erase the attempt just consumed.
-          clearFinalizationState(sessionId);
-        }
-
-        const todoReminder = hasUnresolvedTodos
-          ? `\n\nIMPORTANT: There are unresolved todos in this session. ` +
-            `Resolve or cancel them before calling respond_to_user. ` +
-            `If you need more information, use p1_system request_clarification.\n` +
-            `${[unresolvedMessage, deferredToolHint].filter(Boolean).join('\n\n')}`.trim()
-          : '';
-        const deferredToolReminder =
-          !hasUnresolvedTodos && deferredToolHint ? `\n\n${deferredToolHint}` : '';
-        const latestUserRequest = getLatestUserRequestForRecovery(agentId, sessionId);
-        const latestUserAttachmentReminder = latestUserRequest?.imageAttachment
-          ? `\n\nThe latest user request included an image attachment, and it has been reattached to this run. Use it as primary visual context.`
-          : '';
-        const latestUserRequestReminder = latestUserRequest
-          ? `\n\nLatest user request from this session:\n\n${latestUserRequest.content}\n\n` +
-            `Resume that request now. Do not ask what to work on unless this request is genuinely impossible to understand.` +
-            latestUserAttachmentReminder
-          : '';
-
-        // Restart with a continuation prompt that includes conversation history
-        // This is critical for Gemini which doesn't have a --resume flag like Claude
-        const continuationMessage = hasQueuedFollowUps
-          ? NATIVE_MAILBOX_RECOVERY_PROMPT
-          : `The previous provider process was interrupted. Recovery attempt ${attemptNumber} of ${maxAttempts}. ` +
-            `Continue the existing request from its latest checkpoint and preserve completed work. ` +
-            `Use tools to advance the next useful outcome, or report a concrete blocker. ` +
-            `Keep intermediate audit steps current; they do not prevent a reply.` +
-            latestUserRequestReminder +
-            todoReminder +
-            deferredToolReminder;
-
-        // Restart the invocation asynchronously
-        // Avoid a tight provider-exit loop while keeping a natively resumable
-        // session active until it explicitly hands off or the user cancels.
-        setTimeout(
-          async () => {
-            try {
-              // A release can arrive after the exit callback scheduled this timer. Preserve its
-              // durable owner record and let explicit new work resume the session instead.
-              if (isSessionProviderExplicitlyReleased(sessionId)) return;
-              // Codex can emit turn.completed while its MCP call is still awaiting approval.
-              // Keep the durable invocation owner parked until the identified approval resolves;
-              // restarting earlier creates an incomplete native tool-call state and consumes the
-              // bounded recovery budget before the user can click Approve or Reject.
-              while (listPendingNativeApprovalSessionIds().has(sessionId)) {
-                if (isSessionProviderExplicitlyReleased(sessionId)) return;
-                if (skipScheduledRecoveryRestartIfUserCancelled(sessionId, doUnregister)) {
-                  return;
-                }
-                await new Promise(resolve => setTimeout(resolve, 250));
-              }
-              if (isSessionProviderExplicitlyReleased(sessionId)) return;
-              if (skipScheduledRecoveryRestartIfUserCancelled(sessionId, doUnregister)) {
-                return;
-              }
-              if (skipScheduledRecoveryRestartIfFinalized(sessionId, doUnregister)) {
-                emitEventToSession(sessionId, {
-                  type: 'session_stop',
-                  success: true,
-                  sessionId,
-                  agentId,
-                  ...stopContext,
-                });
-                return;
-              }
-
-              // Drop the old invocation entry immediately before recovery restart so
-              // the new stream can register cleanly for the same session.
-              doUnregister();
-
-              const requestScopedPublicApiToken =
-                typeof request.additionalEnv?.AGLIT_PUBLIC_API_ACCESS_TOKEN === 'string'
-                  ? request.additionalEnv.AGLIT_PUBLIC_API_ACCESS_TOKEN
-                  : null;
-              const recoveryDispatchAttempts = Math.max(
-                1,
-                Number.parseInt(process.env.AGLIT_RECOVERY_DISPATCH_ATTEMPTS ?? '3', 10) || 3
-              );
-              const recoveryDispatchDelayMs = Math.max(
-                250,
-                Number.parseInt(process.env.AGLIT_RECOVERY_DISPATCH_DELAY_MS ?? '1500', 10) || 1500
-              );
-
-              for (
-                let dispatchAttempt = 1;
-                dispatchAttempt <= recoveryDispatchAttempts;
-                dispatchAttempt += 1
-              ) {
-                if (dispatchAttempt > 1) {
-                  await new Promise(resolve => setTimeout(resolve, recoveryDispatchDelayMs));
-                  if (skipScheduledRecoveryRestartIfUserCancelled(sessionId, doUnregister)) {
-                    return;
-                  }
-                  if (skipScheduledRecoveryRestartIfFinalized(sessionId, doUnregister)) {
-                    emitEventToSession(sessionId, {
-                      type: 'session_stop',
-                      success: true,
-                      sessionId,
-                      agentId,
-                      ...stopContext,
-                    });
-                    return;
-                  }
-                }
-
-                if (recoveryStrategy.kind === 'native_resume') {
-                  const nativeResumeStarted = await invokeSession({
-                    agentId,
-                    sessionId,
-                    query:
-                      `${continuationMessage}\n\n` +
-                      `Do not mention recovery, retries, or internal scaffolding to the user.`,
-                    model: request.model ?? null,
-                    provider: request.provider,
-                    suppressUserMessageLog: true,
-                    recordUserMessage: false,
-                    isRecoverySession: true,
-                    ...({ codexResumeSessionId: recoveryStrategy.nativeSessionId }),
-                    ...({}),
-                    requestScopedPublicApiToken,
-                  });
-                  if (nativeResumeStarted) {
-                    console.log(
-                      `✅ [ChatOrchestratorService] Restarted ${request.provider} session ${sessionId} via native resume`
-                    );
-                    return;
-                  }
-                  console.warn(
-                    `⚠️ [ChatOrchestratorService] ${request.provider} native resume failed for ${sessionId} (dispatch attempt ${dispatchAttempt}/${recoveryDispatchAttempts}); retrying native resume only because a native thread id exists`
-                  );
-                  continue;
-                }
-
-                // Use invokeSession helper which goes through provider-request-handler.
-                // This ensures proper registration in activeProviderInvocations.
-                const success = await invokeSession({
-                  agentId,
-                  sessionId,
-                  query:
-                    `${continuationMessage}\n\n` +
-                    `Do not mention recovery, retries, or internal scaffolding to the user.`,
-                  model: request.model ?? null,
-                  provider: request.provider,
-                  suppressUserMessageLog: true,
-                  recordUserMessage: false,
-                  isRecoverySession: true,
-                  imageAttachment: latestUserRequest?.imageAttachment,
-                  requestScopedPublicApiToken,
-                });
-
-                if (success) {
-                  console.log(
-                    `✅ [ChatOrchestratorService] Restarted session ${sessionId} for finalization steering`
-                  );
-                  return;
-                }
-
-                console.warn(
-                  `⚠️ [ChatOrchestratorService] Recovery dispatch failed for ${sessionId} (attempt ${dispatchAttempt}/${recoveryDispatchAttempts})`
-                );
-              }
-
-              throw new Error('Recovery invocation failed');
-            } catch (error) {
-              console.error(
-                `❌ [ChatOrchestratorService] Failed to restart session ${sessionId} for finalization:`,
-                error
-              );
-              emitEventToSession(sessionId, {
-                type: 'session_stop',
-                success: false,
-                reason: 'Failed to restart for finalization',
-                sessionId,
-                agentId,
-                ...stopContext,
-              });
-              clearFinalizationState(sessionId);
-              doUnregister();
-            } finally {
-              endRecoveryDispatch(sessionId);
-            }
-          },
-          nativeCodexSessionId ? 2000 : 0
-        );
-      } else if (code === 0 && !hasSafeHandoff && !wasSessionUserCancelled(sessionId)) {
-        // A clean provider yield is a checkpoint, not a failed checklist gate.
-        // The manager standup or explicit follow-up owns further progression.
+      const success = hasSafeHandoff || (code === 0 && signal === null && !userCancelled);
+      if (success && !hasSafeHandoff) {
+        // A native yield closes this invocation, not the owning Aglit task.
         await persistSessionTerminalState(sessionId, 'completed', { agentId });
-        emitEventToSession(sessionId, {
-          type: 'session_stop',
-          success: true,
-          reason: 'Provider turn ended',
-          sessionId,
-          agentId,
-          ...stopContext,
-        });
-        clearFinalizationState(sessionId);
-        doUnregister();
-      } else if (code === 0 && hasSafeHandoff) {
-        // Session properly finalized - emit session_stop to close the UI.
-        // IMPORTANT: do NOT clear the finalized flag here; the provider may emit multiple exits
-        // (e.g., expected SIGTERM after respond_to_user) and we must not restart finalization steering.
-        console.log(`✅ [ChatOrchestratorService] Session ${sessionId} properly finalized`);
-        sessionErrorRetryAttempts.delete(sessionId);
-        // Emit session_stop BEFORE unregistering so global broadcast works
-        emitEventToSession(sessionId, {
-          type: 'session_stop',
-          success: true,
-          sessionId,
-          agentId,
-          ...stopContext,
-        });
-        doUnregister();
-      } else if (code !== 0 || signal) {
-        if (hasSafeHandoff) {
-          // Treat post-handoff termination (often SIGTERM) as expected and avoid restarting.
-          console.log(
-            `✅ [ChatOrchestratorService] Session ${sessionId} already handed off; ignoring exit (code=${code}, signal=${signal})`
-          );
-          sessionErrorRetryAttempts.delete(sessionId);
-          // Emit session_stop BEFORE unregistering so global broadcast works
-          emitEventToSession(sessionId, {
-            type: 'session_stop',
-            success: true,
-            sessionId,
-            agentId,
-            ...stopContext,
-          });
-          doUnregister();
-        } else {
-          // Abnormal exit (non-zero code or killed by signal) - emit session_stop
-          console.warn(
-            `⚠️ [ChatOrchestratorService] Session ${sessionId} exited abnormally ` +
-              `(code=${code}, signal=${signal})`
-          );
-          // Emit session_stop BEFORE unregistering so global broadcast works
-          emitEventToSession(sessionId, {
-            type: 'session_stop',
-            success: false,
-            exitCode: code,
-            signal,
-            sessionId,
-            agentId,
-            reason: signal ? `Terminated by signal: ${signal}` : `Exited with code: ${code}`,
-            ...stopContext,
-          });
-          doUnregister();
-          clearFinalizationState(sessionId);
-        }
       }
+      emitEventToSession(sessionId, {
+        type: 'session_stop',
+        success,
+        sessionId,
+        agentId,
+        exitCode: code,
+        signal,
+        reason: hasSafeHandoff ? undefined : userCancelled ? 'Cancelled by user' :
+          success ? 'Provider turn ended' : signal ? `Terminated by signal: ${signal}` : `Exited with code: ${code}`,
+      });
+      if (!hasSafeHandoff) clearFinalizationState(sessionId);
+      doUnregister();
     };
 
     handle.onExit((code, signal) => {

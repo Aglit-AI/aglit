@@ -1,4 +1,3 @@
-import {startInactiveCodexRecoveryLoop,stopInactiveCodexRecoveryLoop} from './services/chat/chat-orchestrator-service';
 /**
  * bootstrap.ts
  *
@@ -569,7 +568,10 @@ export async function bootstrapServices(options: BootstrapOptions = {}): Promise
     taskSlackSocketModeService,
   };
 
-  startInactiveCodexRecoveryLoop();
+  const { reconcilePendingFollowUps } = await import('./services/chat/follow-up-dispatch-runtime');
+  void reconcilePendingFollowUps().catch(error => {
+    console.warn('[Bootstrap] Failed to reconcile accepted follow-ups:', error);
+  });
   options.onReady?.();
 
   return bootstrapResult;
@@ -595,7 +597,6 @@ export function isBootstrapped(): boolean {
  * This allows re-initialization when modules are hot-reloaded.
  */
 export function resetBootstrap(): void {
-  stopInactiveCodexRecoveryLoop();
   isInitialized = false;
   bootstrapResult = null;
 }
