@@ -6761,9 +6761,7 @@ export interface SessionConfigPayload {
   userInitiated?: boolean;
   remotelyInitiated?: boolean;
   remoteLaunched?: boolean;
-  learningQueuedAt?: string | null;
   respondedAt?: string | null;
-  pendingLearningPayload?: PendingLearningPayload | null;
   profiles?: SessionConfigProfiles;
   toolIds?: string[];
   securitySnapshot?: SessionSecuritySnapshot;
@@ -6973,22 +6971,9 @@ export interface SessionAgentModePayload {
   toolApprovalMode?: 'intelligent' | 'read_only' | 'all';
 }
 
-export interface SessionLearningStatePayload {
+export interface SessionActivityStatePayload {
   userInitiated?: boolean;
-  learningQueuedAt?: string | null;
   respondedAt?: string | null;
-}
-
-export interface PendingLearningPayload {
-  summary?: string;
-  finalMessage?: string;
-  feedback?: string;
-  overallScore?: number;
-  subscores?: Record<string, unknown>;
-  followUpSuggestions?: string[];
-  bugs?: SessionBugReport[];
-  suggestedExamplePhrases?: Array<{ phrase: string; tags?: string[] }>;
-  suggestedIntroductionPhrase?: string;
 }
 
 export async function updateSessionAgentMode(
@@ -7044,16 +7029,16 @@ export async function updateSessionAgentMode(
   }
 }
 
-export async function updateSessionLearningState(
+export async function updateSessionActivityState(
   sessionPath: string,
-  updates: SessionLearningStatePayload
+  updates: SessionActivityStatePayload
 ): Promise<void> {
   if (!sessionPath) {
     return;
   }
 
-  const { userInitiated, learningQueuedAt, respondedAt } = updates;
-  if (userInitiated === undefined && learningQueuedAt === undefined && respondedAt === undefined) {
+  const { userInitiated, respondedAt } = updates;
+  if (userInitiated === undefined && respondedAt === undefined) {
     return;
   }
 
@@ -7075,10 +7060,6 @@ export async function updateSessionLearningState(
       config.userInitiated = userInitiated;
       changed = true;
     }
-    if (learningQueuedAt !== undefined && config.learningQueuedAt !== learningQueuedAt) {
-      config.learningQueuedAt = learningQueuedAt;
-      changed = true;
-    }
     if (respondedAt !== undefined && config.respondedAt !== respondedAt) {
       config.respondedAt = respondedAt;
       changed = true;
@@ -7096,49 +7077,9 @@ export async function updateSessionLearningState(
 
     await fs.promises.mkdir(sessionPath, { recursive: true });
     await writeSessionConfigFile(configPath, config);
-    console.log(`✅ [SessionConfig] Updated learning state for ${sessionPath}`);
+    console.log(`✅ [SessionConfig] Updated activity state for ${sessionPath}`);
   } catch (error) {
-    console.warn('⚠️ [SessionConfig] Failed to update learning state:', error);
-  }
-}
-
-export async function updateSessionPendingLearningPayload(
-  sessionPath: string,
-  payload: PendingLearningPayload | null
-): Promise<void> {
-  if (!sessionPath) {
-    return;
-  }
-
-  try {
-    const configPath = path.join(sessionPath, SESSION_CONFIG_FILENAME);
-    let config: SessionConfigPayload = {};
-
-    try {
-      const raw = await fs.promises.readFile(configPath, 'utf-8');
-      config = JSON.parse(raw) as SessionConfigPayload;
-    } catch (error) {
-      config = {};
-      const timestamp = new Date().toISOString();
-      config.createdAt = timestamp;
-    }
-
-    const nextPayload = payload ?? null;
-    if (config.pendingLearningPayload === nextPayload) {
-      return;
-    }
-    config.pendingLearningPayload = nextPayload;
-
-    const now = new Date().toISOString();
-    config.updatedAt = now;
-    if (!config.createdAt) {
-      config.createdAt = now;
-    }
-
-    await fs.promises.mkdir(sessionPath, { recursive: true });
-    await fs.promises.writeFile(configPath, JSON.stringify(config, null, 2), 'utf-8');
-  } catch (error) {
-    console.warn('⚠️ [SessionConfig] Failed to update pending learning payload:', error);
+    console.warn('⚠️ [SessionConfig] Failed to update activity state:', error);
   }
 }
 

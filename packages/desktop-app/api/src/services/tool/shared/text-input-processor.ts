@@ -6,7 +6,6 @@
  * This module provides consistent escape sequence processing across:
  * - Terminal (PTY)
  * - Desktop (AppleScript)
- * - Browser (Playwright)
  * - Mobile (iOS/Android)
  */
 
@@ -226,66 +225,6 @@ export class AppleScriptTextProcessor extends TextInputProcessor {
     // For AppleScript, we handle \r, \n, \t at execution time
     // This method is used for <Key> notation only
     return text;
-  }
-}
-
-/**
- * Playwright text processor (for browser automation)
- * - \r mapped to "Enter" key press
- * - Delegates to Playwright keyboard API
- */
-export class PlaywrightTextProcessor extends TextInputProcessor {
-  /**
-   * Expand special key notation to Playwright key names
-   */
-  expandSpecialKeys(text: string): string {
-    return text
-      .replace(/<Enter>/gi, '\r')
-      .replace(/<Return>/gi, '\r')
-      .replace(/<Tab>/gi, '\t')
-      .replace(/<Escape>/gi, '\x1b')
-      .replace(/<Esc>/gi, '\x1b');
-  }
-
-  /**
-   * Split text into segments for Playwright type/press API
-   * Returns segments of regular text and special keys
-   */
-  splitForPlaywright(text: string): Array<{ type: 'text' | 'key'; value: string }> {
-    const processed = this.process(text);
-    const segments: Array<{ type: 'text' | 'key'; value: string }> = [];
-
-    let buffer = '';
-
-    for (const char of processed) {
-      if (char === '\r') {
-        if (buffer) {
-          segments.push({ type: 'text', value: buffer });
-          buffer = '';
-        }
-        segments.push({ type: 'key', value: 'Enter' });
-      } else if (char === '\t') {
-        if (buffer) {
-          segments.push({ type: 'text', value: buffer });
-          buffer = '';
-        }
-        segments.push({ type: 'key', value: 'Tab' });
-      } else if (char === '\x1b') {
-        if (buffer) {
-          segments.push({ type: 'text', value: buffer });
-          buffer = '';
-        }
-        segments.push({ type: 'key', value: 'Escape' });
-      } else {
-        buffer += char;
-      }
-    }
-
-    if (buffer) {
-      segments.push({ type: 'text', value: buffer });
-    }
-
-    return segments;
   }
 }
 

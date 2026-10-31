@@ -616,7 +616,6 @@ async function startSetupTerminalSession(params: {
     systemSettingsService: container.resolve<any>('SystemSettingsService'),
 
     pendingUserMessageService: container.resolve(PendingUserMessageService),
-    agentLearningService: container.resolve<any>('AgentLearningService'),
 
   });
   if (initialized.status !== 200 || typeof initialized.body.sessionId !== 'string') {

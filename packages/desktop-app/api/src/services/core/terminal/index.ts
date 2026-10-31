@@ -13,33 +13,6 @@ export {
   CommandHistoryEntry,
 } from './terminal-automation-service';
 
-// Provider interfaces and types
-export {
-  ITerminalProvider,
-  IExternalTerminalProvider,
-  TerminalProviderCapabilities,
-  TerminalSessionInfo,
-  TerminalCreateOptions,
-  TerminalTypeResult,
-  TerminalTypeOptions,
-  TerminalReadResult,
-  TerminalReadOptions,
-  TerminalScreenshotResult,
-  TerminalScreenshotOptions,
-  ExternalTerminalWindow,
-  ExternalTerminalApp,
-  getTerminalBundleId,
-  getTerminalAppName,
-  detectTerminalApp,
-} from './terminal-provider-interface';
-
-// Provider implementations (internal use - prefer TerminalService for external access)
-export { DesktopAutomationTerminalProvider } from './desktop-automation-terminal-provider';
-/** @deprecated Use DesktopAutomationTerminalProvider instead */
-export { DesktopAutomationTerminalProvider as JXATerminalProvider } from './desktop-automation-terminal-provider';
-/** @deprecated Use DesktopAutomationTerminalProvider instead */
-export { DesktopAutomationTerminalProvider as OSATerminalProvider } from './desktop-automation-terminal-provider';
-
 // Support services
 export { TerminalSecurityService } from './terminal-security-service';
 export { TerminalBacklogService } from './terminal-backlog-service';

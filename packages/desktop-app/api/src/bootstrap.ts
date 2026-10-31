@@ -352,17 +352,6 @@ export async function bootstrapServices(options: BootstrapOptions = {}): Promise
   container.registerInstance('ToolsProviderService', toolsProviderService);
   agentManagementService.setToolsProviderService(toolsProviderService);
 
-  // Register AgentLearningService before agent validation or tool-cache construction.
-  // System agent registration validates tool ids, which can resolve SystemToolsProvider.
-  const { AgentLearningService } = await import('./services/agent/agent-learning-service');
-  const agentLearningService =
-    container.resolve<InstanceType<typeof AgentLearningService>>(AgentLearningService);
-  container.registerInstance('AgentLearningService', agentLearningService);
-  agentLearningService.start();
-  if (agentManagementService?.setAgentLearningService) {
-    agentManagementService.setAgentLearningService(agentLearningService);
-  }
-
   // Register system agents (voice intent classifier, vision analysis)
   const { getSystemAgents } = await import('./services/agent/system-agents');
   const systemAgents = getSystemAgents();

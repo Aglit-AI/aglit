@@ -8251,16 +8251,6 @@ async function initializeServices() {
         }
       }, 5000); // Delay 5 seconds to let window show first
 
-      const agentLearningService = container.resolve<
-        import('../api/src/services/agent/agent-learning-service').AgentLearningService
-      >(require('../api/src/services/agent/agent-learning-service').AgentLearningService);
-      container.registerInstance('AgentLearningService', agentLearningService);
-      agentLearningService.start();
-      if (agentManagementService?.setAgentLearningService) {
-        agentManagementService.setAgentLearningService(agentLearningService);
-      }
-      console.log('✅ AgentLearningService initialized');
-
       // StorageInterface already registered above with StorageManager
 
       // Initialize and register UserInformationService
