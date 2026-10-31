@@ -35,6 +35,7 @@ import {
   DEFAULT_TTS_PROVIDER,
   DEFAULT_TTS_VOICE,
   getToolSchema,
+  isRetiredCustomTool,
   JSONRPCResponse,
   normalizeProviderInput,
   createToolPresentation,
@@ -239,15 +240,6 @@ const NEVER_APPROVAL_SYSTEM_ACTIONS = new Set([
   'list_tools',
   'list_tool_names',
 ]);
-type LocalCodingProvider = 'codex' | 'claude';
-const LOCAL_CODING_PROVIDER_ACTION_LABELS: Record<LocalCodingProvider, string> = {
-  codex: 'Codex',
-  claude: 'Claude',
-};
-const LOCAL_CODING_PROVIDER_APP_ICONS: Record<LocalCodingProvider, string> = {
-  codex: '/openai-favicon.png',
-  claude: '/claude.png',
-};
 const safeStringifyForToolLog = (value: unknown, maxLength = MAX_UNKNOWN_TOOL_LOG_LENGTH) => {
   try {
     const serialized = JSON.stringify(value);
@@ -351,14 +343,6 @@ const resolveWebsiteFaviconUrl = (website: string | null | undefined): string | 
   } catch {
     return null;
   }
-};
-
-const normalizeLocalCodingProvider = (value: unknown): LocalCodingProvider | null => {
-  const normalized = normalizeOptionalString(value)?.toLowerCase();
-  if (normalized === 'codex' || normalized === 'claude') {
-    return normalized;
-  }
-  return null;
 };
 
 type ToolActionPresentationOverride = {
@@ -598,35 +582,11 @@ const getGenericActionPresentation = (
   return getActionPresentationFromInputSchema(inputSchema, args, platform);
 };
 
-const getCodeActionPresentation = (
-  args: Record<string, any>
-): ToolActionPresentationOverride | null => {
-  const action = normalizeOptionalString(args.action)?.toLowerCase();
-  if (action && action !== 'launch' && action !== 'run' && action !== 'start') {
-    return null;
-  }
-
-  const provider = normalizeLocalCodingProvider(args.provider);
-  const providerLabel = provider ? LOCAL_CODING_PROVIDER_ACTION_LABELS[provider] : null;
-  const appIcon = provider ? LOCAL_CODING_PROVIDER_APP_ICONS[provider] : undefined;
-
-  return {
-    displayName: 'Code',
-    resolvedToolId: 'p1_code',
-    actionLabel: providerLabel ? `Launch ${providerLabel} CLI` : 'Launch CLI',
-    ...(provider ? { appId: provider } : {}),
-    ...(appIcon ? { appIcon } : {}),
-  };
-};
-
 const getSchemaActionPresentation = (
   toolName: string,
   args: Record<string, any>,
   platform: NodeJS.Platform
 ): ToolActionPresentationOverride | null => {
-  if (toolName === 'p1_code') {
-    return getCodeActionPresentation(args);
-  }
   if (toolName === 'p1_photos') {
     return getPhotosActionPresentation(args, platform);
   }
@@ -4218,6 +4178,16 @@ export class AgentManagementService {
 
       const rawToolName = params?.name;
       args = params?.arguments ?? {};
+      // Retired tools never resolve providers, initialize sessions or emit execution events.
+      const retiredToolName = typeof rawToolName === 'string' &&
+        (isRetiredCustomTool(rawToolName) || getToolSchema(rawToolName)?.isRetired)
+        ? rawToolName
+        : rawToolName === 'p1_custom' && typeof args?.x_aglit_tool_name === 'string' &&
+            isRetiredCustomTool(args.x_aglit_tool_name) ? args.x_aglit_tool_name : null;
+      if (retiredToolName) {
+        return res.status(410).json({ jsonrpc: '2.0', id: req.body.id || null,
+          error: { code: -32003, message: `Tool is retired: ${retiredToolName}` } });
+      }
       if (!params.arguments || typeof params.arguments !== 'object') {
         params.arguments = args;
       }

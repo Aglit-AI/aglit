@@ -615,8 +615,6 @@ export class FirstPartyToolsProviderService implements ToolProviderAdapter {
     args: Record<string, any>,
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
-    await this.ensureInitialized();
-
     if (!toolName.startsWith('p1_')) {
       throw new Error(`Unsupported first-party tool id: ${toolName}`);
     }
@@ -624,6 +622,8 @@ export class FirstPartyToolsProviderService implements ToolProviderAdapter {
     if (FirstPartyToolsProviderService.DISABLED_FIRST_PARTY_TOOL_IDS.has(toolName) || getToolSchema(toolName)?.isRetired) {
       throw new Error(`Tool ${toolName} is retired. Use p1_codex_browser for Chrome or p1_codex_computer for native apps.`);
     }
+
+    await this.ensureInitialized();
 
     const tool = this.tools.get(toolName);
     if (!tool) {

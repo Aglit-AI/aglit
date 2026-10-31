@@ -119,3 +119,19 @@ See the [runtime package notes](../../packages/runtime-api/README.md#native-hist
 services remain in use at this checkpoint. Native APIs cover provider records;
 their integration must retain Aglit authorship, tool presentation, proof and
 approval/stop recovery before removing the old producers.
+
+## Provider routing and retired code launcher
+
+A provider account is distinct from its harness. Customer guest setup configures
+Grok, Muse and Antigravity accounts with `chatProvider: codex`; catalog-backed
+Claude accounts also use that path. Claude without the catalog retains its own
+adapter. See `customer-guest-configuration-service.ts` for the setup decision.
+The legacy/explicit `grok` dispatcher still launches the Grok CLI; its presence
+does not mean a customer Grok account uses that CLI.
+
+The `p1_code` launcher has been retired. Its implementation and system-provider
+registration were deleted. The canonical schema remains marked retired so saved
+records retain their identity. Active discovery excludes it, and direct, legacy
+alias and wrapped requests are rejected before session/execution side effects.
+This removes the separate code-tool entry point that constructed Claude/Codex
+CLI adapters; it does not remove either provider's main-chat routing.

@@ -1,5 +1,5 @@
 import { isCustomerVmOnlyHost } from '../../middleware/customer-vm-host-boundary';
-import { CallToolResult, getToolSchema, isRetiredCustomTool, isRetiredWebsiteTool } from '@aglit-ai/types';
+import { CallToolResult, getToolSchema, isRetiredCustomTool, retiredCustomToolMessage } from '@aglit-ai/types';
 import {
   withTaskLifecycleActor,
   resolveTaskLifecycleActor,
@@ -564,9 +564,7 @@ export class ToolsProviderService {
         } catch { /* Invalid aliases continue through ordinary input validation. */ }
       }
     }
-    if (retiredToolId) return { isError: true, content: [{ type: 'text', text: isRetiredWebsiteTool(retiredToolId)
-      ? 'This website wrapper is retired. Use p1_codex_browser for website interaction.'
-      : 'This legacy VM tool is retired. Use the Host app controls or p1_system host_vm_control.' }] };
+    if (retiredToolId) return { isError: true, content: [{ type: 'text', text: retiredCustomToolMessage(retiredToolId) }] };
     this.ensureDependencyInjection();
     if (getToolSchema(toolId)?.isRetired) {
       return { isError: true, content: [{ type: 'text', text: `Tool ${toolId} is retired. Use p1_codex_browser for Chrome or p1_codex_computer for native apps.` }] };
