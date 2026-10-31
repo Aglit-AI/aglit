@@ -1,0 +1,45 @@
+# Provider transport behind the Codex harness
+
+Codex is the agent harness for every admitted account model. A provider label
+identifies account custody and model entitlement, not another execution adapter.
+Desktop and mobile use `provider/account-model` to select the exact model from a
+fresh platform-authorized account catalog. Do not infer access from model names,
+substitute another provider, or reconstruct provider history into a second loop.
+
+`litellm-account-transport` is an optional Node backend adapter for LiteLLM's
+Responses endpoint. Native composition supplies an authorized owner/account
+binding, a fresh catalog mapping exact application model IDs to gateway model
+aliases, and an account-scoped gateway key. The transport rejects credential,
+endpoint and fallback overrides in generation requests. OAuth login, protected
+credential storage, account enrollment, provider entitlement and pool membership
+remain backend/native responsibilities. This entry does not start or install a
+gateway, provision accounts, mount an HTTP route, or enable a gateway globally.
+
+The same Codex harness can use the current native OAuth proxy or LiteLLM as its
+Responses transport. A LiteLLM model group may contain several separately
+credentialed deployments; only group aliases authorized by the supplied account
+binding may be selected. A gateway key must independently enforce those aliases.
+Do not use an unrestricted gateway master key for customer inference.
+
+A host using this adapter calls `dispatch(body, signal)` only after its existing
+session authorization. Consume `response` as a stream and call `release()` in a
+`finally` block. Abort the account lifetime signal on logout/revocation to stop
+active requests; call `close()` when disposing the account. The connection and
+catalog are reread before publishing the response. Never put the binding or its
+key in renderer state, a guest workspace, a prompt, logs or persisted history.
+
+## Local implementation evidence
+
+LiteLLM 1.106.6's real gateway, a controlled Chat Completions provider, the actual
+pinned Codex app-server and shared runtime entries completed a namespaced tool
+call, tool-result round trip, incremental text, thread resume and cancellation.
+Unknown request fields, unentitled models and revoked owners were denied before
+provider dispatch. This is protocol evidence, not real-provider OAuth, physical
+phone UI or packaged acceptance.
+
+The full Python gateway measured approximately 300–320 MiB resident memory and
+4–6 seconds of startup on the development Mac. These measurements are not a
+phone benchmark. The mobile Linux preview currently uses one emulated CPU and
+768 MiB RAM, while Codex itself runs natively. Do not make that VM or the full
+LiteLLM gateway a prerequisite for mobile chat without physical-phone resource
+and lifecycle validation. The shared harness contract does not require either.

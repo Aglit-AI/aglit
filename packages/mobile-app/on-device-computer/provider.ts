@@ -1,5 +1,6 @@
 import { runCodexTurn } from '@aglit-ai/runtime-api/provider/codex-turn';
 import { CodexAdapter } from '@aglit-ai/runtime-api/provider/codex-adapter';
+import { selectCodexAccountModel } from '@aglit-ai/runtime-api/provider/account-model';
 import { ProviderRpc, type ProviderRpcMessage as RpcMessage } from '@aglit-ai/runtime-api/provider/rpc';
 import { startMobileTurnTiming, type MobileTurnTiming } from './mobileTurnTiming';
 import { MOBILE_PROVIDER_SIGN_IN_TIMEOUT_MS, type MobileOAuthProvider } from '../../host-setup-shared/src/contracts/mobile-agent-setup';
@@ -151,10 +152,16 @@ export class MobileCodexAdapter {
   clear() { this.thread = null; }
   async models(): Promise<Array<{ id: string; name: string }>> {
     this.bindSelection(); await connection.open();
-    if (connection.provider !== 'codex') return mobileProxyModels();
-    const result = await connection.request('model/list', { limit: 100 });
-    return (Array.isArray(result.data) ? result.data : []).filter((entry: any) => typeof entry.model === 'string' && !entry.hidden)
-      .map((entry: any) => ({ id: String(entry.model), name: typeof entry.displayName === 'string' ? entry.displayName : String(entry.model) }));
+    const generation = connection.generation, provider = connection.provider;
+    let models: Array<{ id: string; name: string }>;
+    if (provider !== 'codex') models = await mobileProxyModels();
+    else {
+      const result = await connection.request('model/list', { limit: 100 });
+      models = (Array.isArray(result.data) ? result.data : []).filter((entry: any) => typeof entry.model === 'string' && !entry.hidden)
+        .map((entry: any) => ({ id: String(entry.model), name: typeof entry.displayName === 'string' ? entry.displayName : String(entry.model) }));
+    }
+    if (generation !== connection.generation || provider !== connection.provider) throw new Error('Provider account changed');
+    return models;
   }
   async connected(timing?: MobileTurnTiming) {
     this.bindSelection();
@@ -287,6 +294,14 @@ export class MobileCodexAdapter {
 
   private async turn(message: string, model: string, assistant: string, signal: AbortSignal, visible: boolean, systemPrompt = '', timing?: MobileTurnTiming, execution?: MobileComputerExecution): Promise<string> {
     await connection.open();
+    const generation = connection.generation, provider = connection.provider;
+    const models = await this.models();
+    if (generation !== connection.generation || provider !== connection.provider) throw new Error('Provider account changed');
+    // Both platforms use the same exact account catalog selection. Provider
+    // labels select credentials/models; execution always stays on Codex.
+    model = selectCodexAccountModel({ provider, model, catalog: {
+      models: models.map(entry => ({ ...entry, provider })), defaultModel: null,
+    } }).model;
     if (signal.aborted) throw new Error('Stopped. Your files are saved.');
     if (!this.thread || this.thread.model !== model || this.thread.assistant !== assistant || this.thread.tools !== visible || this.thread.generation !== connection.generation) {
       const schema = RUNTIME_API_ROUTE_DEFS.executeOnDeviceComputerTool.requestBodySchema!;
@@ -303,11 +318,13 @@ export class MobileCodexAdapter {
         start: startParams,
         resume: { model, approvalPolicy: 'never', baseInstructions: startParams.baseInstructions },
       });
+      if (generation !== connection.generation || provider !== connection.provider) throw new Error('Provider account changed');
       this.thread = { id: result.thread.id, model, assistant, tools: visible, generation: connection.generation };
       if (this.session) { this.session.threadId = result.thread.id; await this.session.publish({ type: 'thread', threadId: result.thread.id }); }
     }
     timing?.mark('thread_ready');
     execution?.progress();
+    if (generation !== connection.generation || provider !== connection.provider) throw new Error('Provider account changed');
     const threadId = this.thread.id;
     if (visible) this.event({ role: 'user', text: message });
     return runCodexTurn<MobileProviderEvent>({
