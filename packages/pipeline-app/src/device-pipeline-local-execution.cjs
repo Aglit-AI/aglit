@@ -34,7 +34,7 @@ function configuration(){
 }
 function environment(config,context){
  const input=config.nativeInputs.find(value=>value.packagePath===context.packagePath&&value.branch===context.branch&&value.platform===process.platform);
- return {AGLIT_DEPLOY_CONFIG_ROOT:config.operatorConfigRoot,AGLIT_PIPELINE_RUNNER_CONFIG:path.join(os.homedir(),'.aglit-ai/pipeline/config.json'),
+ return {AGLIT_DEPLOY_CONFIG_ROOT:config.operatorConfigRoot,AGLIT_PIPELINE_RUNNER_CONFIG:configPath(),
   AGLIT_PACKAGE_CD_SOURCE_COMMIT:context.sourceCommit,AGLIT_PACKAGE_CD_STATE_DIRECTORY:config.stateDirectory,
   ...(input?{AGLIT_PACKAGE_CD_NATIVE_BUILD_INPUT:input.file}:{})};
 }

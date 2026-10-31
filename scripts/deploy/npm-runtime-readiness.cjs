@@ -43,10 +43,11 @@ async function publishedInspection(platform, channel) {
   need(proof.platform === platform && proof.sourceCommit === selected.sourceCommit && proof.runtimeVersion === selected.runtimeVersion, 'NPM_RUNTIME_INSPECTION_DIFFERS');
   return proof.inspection;
 }
-async function assertLatestReady() {
-  const results = await Promise.allSettled(['mac', 'win'].map(platform => ready(platform, 'stable')));
+async function assertLatestReady(platforms = ['mac', 'win']) {
+  need(Array.isArray(platforms) && platforms.length > 0 && platforms.length <= 2 && new Set(platforms).size === platforms.length && platforms.every(platform => ['mac', 'win'].includes(platform)), 'NPM_RUNTIME_REQUIRED_PLATFORMS');
+  const results = await Promise.allSettled(platforms.map(platform => ready(platform, 'stable')));
   const failures = results.flatMap((result, index) => result.status === 'fulfilled' ? [] : [{
-    platform: index === 0 ? 'mac' : 'win',
+    platform: platforms[index],
     reason: /^NPM_RUNTIME_[A-Z_]+$/.test(result.reason?.code || result.reason?.message || '') ? (result.reason.code || result.reason.message) : 'NPM_RUNTIME_UNAVAILABLE',
   }]);
   if (failures.length) throw Object.assign(Error('RELEASE_RUNTIME_LATEST_NOT_QUALIFIED'), {code:'RELEASE_RUNTIME_LATEST_NOT_QUALIFIED', runtimeFailures:failures});
