@@ -112,7 +112,7 @@ const resolveTaskIdFromTaskSessionId = (sessionId: string): string | undefined =
   TASK_SESSION_ID_PATTERN.exec(sessionId)?.[1];
 
 import { perfLog } from '../../utils/perf-log';
-import { buildProviderInvocationPrompt } from './provider-invocation-prompt';
+import { buildProviderInvocationPrompt } from '@aglit-ai/runtime-api/provider/prompt';
 import { takeProviderFollowUps } from './provider-follow-up-delivery';
 import type {
   AgentConfig,

@@ -19,6 +19,10 @@
     "./provider/approval-policy": {
       "types": "./provider/approval-policy.d.cts",
       "default": "./provider/approval-policy.cjs"
+    },
+    "./provider/prompt": {
+      "types": "./provider/prompt.d.cts",
+      "default": "./provider/prompt.cjs"
     }
   },
   "typesVersions": {
@@ -34,6 +38,9 @@
       ],
       "provider/approval-policy": [
         "provider/approval-policy.d.cts"
+      ],
+      "provider/prompt": [
+        "provider/prompt.d.cts"
       ]
     }
   }
