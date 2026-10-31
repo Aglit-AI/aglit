@@ -1,6 +1,6 @@
 'use strict';
 const contract = require('./npm-runtime-contract.cjs');
-const need = (value, message) => { if (!value) throw Error(message); };
+const need = (value, message) => { if (!value) throw Object.assign(Error(message), {code:message}); };
 const registry = 'https://registry.npmjs.org/';
 async function manifest(selector) {
   need(typeof selector === 'string' && /^[a-zA-Z0-9.-]{1,180}$/.test(selector), 'NPM_RUNTIME_SELECTOR');
@@ -45,7 +45,11 @@ async function publishedInspection(platform, channel) {
 }
 async function assertLatestReady() {
   const results = await Promise.allSettled(['mac', 'win'].map(platform => ready(platform, 'stable')));
-  for (const result of results) need(result.status === 'fulfilled', 'RELEASE_RUNTIME_LATEST_NOT_QUALIFIED');
+  const failures = results.flatMap((result, index) => result.status === 'fulfilled' ? [] : [{
+    platform: index === 0 ? 'mac' : 'win',
+    reason: /^NPM_RUNTIME_[A-Z_]+$/.test(result.reason?.code || result.reason?.message || '') ? (result.reason.code || result.reason.message) : 'NPM_RUNTIME_UNAVAILABLE',
+  }]);
+  if (failures.length) throw Object.assign(Error('RELEASE_RUNTIME_LATEST_NOT_QUALIFIED'), {code:'RELEASE_RUNTIME_LATEST_NOT_QUALIFIED', runtimeFailures:failures});
   return results.map(result => result.value);
 }
 module.exports = {manifest, qualifiedVersion, ready, publishedInspection, assertLatestReady};

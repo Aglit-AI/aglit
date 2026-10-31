@@ -138,7 +138,7 @@ Expires: ${new Date(challenge.expiresAt).toLocaleTimeString()}`,
     let email: string | null = null;
     try { email = (await account()).email; } catch { /* Signed out is a real status. */ }
     return {
-      product: 'Aglit Computer Use', version: app.getVersion(), running: true, pid: process.pid,
+      product: 'Aglit Computer Use', setupVersion: 2, version: app.getVersion(), running: true, pid: process.pid,
       mode: headed ? 'headed' : 'headless', windowVisible: setup.windowVisible(),
       email, name: config.remoteAccessDeviceName || null, deviceId: config.remoteAccessDeviceId || null,
       teamId: (await storage.get<{ teamId?: string }>('computer-use', 'team'))?.teamId || null,

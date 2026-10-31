@@ -8,6 +8,10 @@ const installation = require('../src/installation.cjs');
 const updates = require('../src/updates.cjs');
 const { createUi } = require('../src/ui.cjs');
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
+function assertSetupRuntime(state) {
+  if (!Number.isSafeInteger(state.setupVersion) || state.setupVersion < 2)
+    throw Error('This CLI requires a newer Aglit Computer Use runtime. Run aglit update, then rerun aglit init.');
+}
 const help = `Aglit Computer Use
 
   aglit                         Interactive setup
@@ -168,6 +172,7 @@ async function main() {
     if (command === 'start' || command === 'ui') { ui.result(state); ui.finish(mode === 'headed' ? 'Desktop window opened' : 'Running in the background'); return; }
   }
   if (command === 'init') {
+    assertSetupRuntime(state);
     if (!state.email) {
       state = await ui.step('Complete sign-in in your browser', async () => {
         await control('login');
@@ -242,7 +247,8 @@ async function main() {
   ui.result(await control(command)); ui.finish('Done');
 }
 
-main().catch(error => {
+module.exports = {assertSetupRuntime};
+if (require.main === module) main().catch(error => {
   if (!error.cancelled) process.stderr.write(`aglit: ${error.message}\n`);
   process.exitCode = error.cancelled ? 130 : 1;
 });
