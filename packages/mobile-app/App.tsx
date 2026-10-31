@@ -1248,15 +1248,17 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
       ? userEmail.trim().toLowerCase() : null;
   const localComputers = useMobileComputers(mobileComputerAccount, Boolean(remoteAuthBootstrapReady && shouldShowNativeLogin) || Boolean(mobileComputerAccount && remoteDevicesLoaded &&
     remoteDevicesAccountId === mobileComputerAccount && !remoteDevicesLoading && !remoteDevicesError && remoteDevices.length === 0), Boolean(remoteAuthBootstrapReady && !isRestoringSession && (!hasSession || userEmail)));
+  const remoteEmployeeAccount = hasSession && !shouldShowNativeLogin && !isRestoringSession && remoteAuthBootstrapReady
+    ? userEmail?.trim().toLowerCase() ?? null : null;
   // The native local-computer document has no public-auth transport. Supply its
   // selector from the same authenticated roster used by the remote WebView.
-  const mobileRosterRef = useRef({ account: mobileComputerAccount, devices: remoteDevices, owner: remoteDevicesAccountId, loaded: remoteDevicesLoaded, error: remoteDevicesError });
-  mobileRosterRef.current = { account: mobileComputerAccount, devices: remoteDevices, owner: remoteDevicesAccountId, loaded: remoteDevicesLoaded, error: remoteDevicesError };
+  const mobileRosterRef = useRef({ account: remoteEmployeeAccount, devices: remoteDevices, owner: remoteDevicesAccountId, loaded: remoteDevicesLoaded, error: remoteDevicesError });
+  mobileRosterRef.current = { account: remoteEmployeeAccount, devices: remoteDevices, owner: remoteDevicesAccountId, loaded: remoteDevicesLoaded, error: remoteDevicesError };
   const mobileEmployeeComputers = useMemo(() => {
-    if (!localComputers.computers || !mobileComputerAccount) return localComputers.computers;
+    if (!localComputers.computers || !remoteEmployeeAccount) return localComputers.computers;
     const roster = () => {
       const value = mobileRosterRef.current;
-      if (value.account !== mobileComputerAccount || value.owner !== mobileComputerAccount || !value.loaded || value.error) throw new Error('Employee list unavailable');
+      if (value.account !== remoteEmployeeAccount || value.owner !== remoteEmployeeAccount || !value.loaded || value.error) throw new Error('Employee list unavailable');
       return value.devices;
     };
     return { ...localComputers.computers,
@@ -1272,11 +1274,11 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
         setNotificationChatTarget(null);
         setLaunchScopedChatTarget(target);
         setExternalLaunchRevision(value => value + 1);
-        persistScopedMobileChatTarget(target, mobileComputerAccount);
+        persistScopedMobileChatTarget(target, remoteEmployeeAccount);
         localComputers.close();
       },
     };
-  }, [localComputers.computers, mobileComputerAccount, applyRemoteSessionForDevice]);
+  }, [localComputers.computers, remoteEmployeeAccount, applyRemoteSessionForDevice]);
   const computerToken = useMemo(() => ExpoCrypto.randomUUID(), [mobileComputerAccount]);
   const computerScope = useRef(mobileComputerAccount); computerScope.current = mobileComputerAccount;
   const computerDocument = useMemo(() => localComputers.computers ? createComputerDocumentBridge({

@@ -15,7 +15,7 @@ import {
 } from '@aglit-ai/types';
 
 import { customerHostConfiguredAgentId, isCustomerHostGuestView } from '../../../api/customer-host-transport';
-import { isPrivateNativeRuntimeView } from '../../../api/private-native-runtime';
+import { isMobileNativeRuntimeView, isPrivateNativeRuntimeView } from '../../../api/private-native-runtime';
 import { getRuntimeAPI } from '../../../api/runtime-api';
 import { getRemoteRuntime } from '../../../config/remote-runtime';
 
@@ -227,6 +227,7 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
   const { t } = useTypedTranslation();
 
   const isPreview = variant === 'preview';
+  const supportsAudio = !isMobileNativeRuntimeView();
   const [framesVisible, setFramesVisible] = useState(showAuditFramesByDefault);
   const [appControlPickerOpen, setAppControlPickerOpen] = useState(false);
   const [speakerAudioEnabled, setSpeakerAudioEnabled] = useState(true);
@@ -867,8 +868,8 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
     browserTabId,
     deviceId,
     desktopDisplayId,
-    captureSpeakerAudio: !selectedPeripheral,
-    viewerMicrophoneEnabled: selectedPeripheral ? false : viewerMicrophoneEnabled,
+    captureSpeakerAudio: !selectedPeripheral && supportsAudio,
+    viewerMicrophoneEnabled: selectedPeripheral || !supportsAudio ? false : viewerMicrophoneEnabled,
     onAudioWarning: handleAudioWarning,
     onViewerMicrophoneCaptureFailed: handleViewerMicrophoneCaptureFailed,
     webAuthnEnabled: streamType === 'desktop' && !registeredDeviceId && desktopWebAuthn.enabled,
@@ -1392,9 +1393,9 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
         onToggleFullscreen={onToggleFullscreen}
         onToggleStreamRotation={() => setStreamRotationEnabled(value => !value)}
         onToggleMicrophone={
-          selectedPeripheral ? undefined : handleToggleViewerMicrophone
+          selectedPeripheral || !supportsAudio ? undefined : handleToggleViewerMicrophone
         }
-        onToggleSpeaker={selectedPeripheral ? undefined : handleToggleSpeakerAudio}
+        onToggleSpeaker={selectedPeripheral || !supportsAudio ? undefined : handleToggleSpeakerAudio}
         onToggleFramesVisible={
           canToggleFramesVisible ? () => setFramesVisible(value => !value) : undefined
         }
@@ -1417,8 +1418,8 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
         deviceHardwareButtons={phoneHardwareButtons}
         onDeviceHardwareButton={handlePhoneHardwareButton}
         onCaptureScreenshot={selectedPeripheral ? handleCaptureScreenshot : undefined}
-        microphoneEnabled={!selectedPeripheral && viewerMicrophoneEnabled}
-        speakerEnabled={!selectedPeripheral && speakerAudioEnabled}
+        microphoneEnabled={supportsAudio && !selectedPeripheral && viewerMicrophoneEnabled}
+        speakerEnabled={supportsAudio && !selectedPeripheral && speakerAudioEnabled}
         typeInput={typeInput}
         typeInputRef={typeInputRef}
       />
@@ -1583,7 +1584,7 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
         attachmentSessionId={attachmentSessionId}
         webRtcConnected={webRtcConnected}
         webRtcRemoteStream={webRtcRemoteStream}
-        speakerAudioEnabled={speakerAudioEnabled}
+        speakerAudioEnabled={supportsAudio && speakerAudioEnabled}
         onAudioPlaybackBlocked={handleAudioPlaybackBlocked}
         webRtcAudioWarnings={
           selectedPeripheral
