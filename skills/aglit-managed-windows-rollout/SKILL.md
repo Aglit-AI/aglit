@@ -293,6 +293,13 @@ Retain the job handle, kill-on-close containment and bounded empty-job check.
 Retained process references can delay Windows job accounting even after the
 process disappears from inventory; inventory alone never proves job closure.
 
+MSVC's `vctip` can outlive compilation even with the scoped CI environment.
+Profile ACL and Store billing builds use the source-bound finite compiler job:
+save the real compiler exit code, close only that invocation's remaining helpers,
+and verify its empty job before accepting the binary. The whole-package job
+retains its independent empty-job gate. Compiler cleanup is not proof that
+helpers exited naturally.
+
 Qualify the actual original Limited interactive session before replacing its idle
 Package CD registration. Preserve the original task XML, profile and failed outputs.
 A large inline installer repeatedly timed out; the fixed authored PowerShell file
