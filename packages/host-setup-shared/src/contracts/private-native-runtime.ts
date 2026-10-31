@@ -39,4 +39,6 @@ export interface PrivateNativeRuntimeBridge {
   connect?(): Promise<void>;
   setup?: MobileAgentSetupAdapter;
   openComputer?(): Promise<void>;
+  /** Opens the app-owned account flow from the existing shared account control. */
+  signIn?(): Promise<void>;
 }

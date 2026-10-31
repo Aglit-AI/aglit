@@ -1,3 +1,4 @@
+import { mobileNativeRuntimeBridge } from '@/api/private-native-runtime';
 import { customerHostEnvironmentLabel } from '@/api/customer-host-transport';
 import { useEscapeToClose } from '@/hooks/useEscapeToClose';
 import { useAgentConfigStore } from '@/stores/agentConfigStore';
@@ -226,7 +227,11 @@ export function RemoteWorkspaceHeader({
           ) : null}
           <button
             type="button"
-            onClick={() => openSettings('account')}
+            onClick={() => {
+              const signIn = mobileNativeRuntimeBridge()?.signIn;
+              if (signIn) void signIn().catch(error => console.warn('[account] Unable to open sign-in', error));
+              else openSettings('account');
+            }}
             className="aglit-new-chat-account-button"
             aria-label="Account"
             title="Account"
