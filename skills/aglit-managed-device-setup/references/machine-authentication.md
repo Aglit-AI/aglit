@@ -67,8 +67,6 @@ unlock alone does not establish GUI-session unlock. Preserve existing key-item
 ACLs and partition lists, and verify the subsequent signing operation before
 reporting recovery. The temporary GUI unlock job must be removed afterward.
 
-## Notarization profile diagnosis
-
 ## Unattended iOS distribution signing
 
 Agle's October 22 restored distribution key trusted only the one-off identity
