@@ -36,16 +36,8 @@ async function createUi(interactive) {
     interactive: true,
     name: initialValue => answer(p.text({ message: 'Name this computer', placeholder: initialValue, defaultValue: initialValue,
       validate: value => value && (!value.trim() || value.length > 100 || /[\x00-\x1f\x7f-\x9f]/.test(value)) ? 'Use 1–100 printable characters.' : undefined })),
-    mode: () => answer(p.select({ message: 'How should Aglit run?', initialValue: 'headless', options: [
-      { value: 'headless', label: 'Headless', hint: 'default · background' },
-      { value: 'headed', label: 'Open Desktop window', hint: 'headed' },
-    ] })),
     provider: (providers, preferred) => answer(p.select({ message: 'Choose your AI provider', initialValue: preferred,
       options: providers.map(value => ({ value, label: value === 'codex' ? 'Codex' : 'Claude' })) })),
-    team: teams => answer(p.select({ message: 'Team for invitations', initialValue: '', options: [
-      { value: '', label: 'Personal computer', hint: 'access stays with your account' },
-      ...teams.map(team => ({ value: team.id, label: clean(team.id), hint: team.roles.map(clean).join(', ') })),
-    ] })),
     teams(value) {
       const teams = teamsFromRoles(value);
       p.note(teams.length ? teams.map(team => `${clean(team.id)}  ${team.roles.map(clean).join(', ')}`).join('\n') : 'No team memberships.', 'Your teams');

@@ -6,18 +6,20 @@ const os = require('node:os');
 const { parseArgs } = require('node:util');
 const installation = require('../src/installation.cjs');
 const updates = require('../src/updates.cjs');
-const { createUi, teamsFromRoles } = require('../src/ui.cjs');
+const { createUi } = require('../src/ui.cjs');
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
 const help = `Aglit Computer Use
 
   aglit                         Interactive setup
   aglit init                    Install and register this computer
     [--name "Computer name"] [--provider codex|claude|auto]
-    [--account EMAIL] [--headed | --headless] [--channel latest|canary|embedded]
-    [--team TEAM_ID] [--invite EMAIL]
+    [--account EMAIL] [--channel latest|canary|embedded]
   aglit install                 Install the signed Desktop runtime
-  aglit start [--headed | --headless]
+  aglit start
+  aglit ui
   aglit status [--json]
+  aglit rename --name "Computer name"
+  aglit console
   aglit update [--check] [--channel latest|canary|embedded] [--json]
   aglit updates on|off|status [--json]
   aglit enable | disable
@@ -27,11 +29,11 @@ const help = `Aglit Computer Use
   aglit invite EMAIL --team TEAM_ID
   aglit uninstall
 
-Aglit runs in the background by default. --headed opens the Desktop window.
+Aglit runs in the background. Use aglit ui to open the Desktop window.
 Use --json with install, init, start or status for non-interactive JSON output.
 Uninstall revokes access and purges only this installation. Mini Computer,
 VMs, shared browser profiles and original provider logins remain separate.
-Team selection does not grant access to this personal computer.
+Setup registers a Personal computer. Team invitations are separate commands.
 `;
 
 async function finishUninstall(receipt) {
@@ -51,27 +53,25 @@ async function main() {
   const delegated = updates.delegate(__filename); if (delegated !== null) { process.exitCode = delegated; return; }
   const { values, positionals } = parseArgs({ options: {
     name: { type: 'string' }, provider: { type: 'string' }, account: { type: 'string' },
-    team: { type: 'string' }, invite: { type: 'string' }, headed: { type: 'boolean' },
-    headless: { type: 'boolean' }, check: { type: 'boolean' }, channel: { type: 'string' }, open: { type: 'boolean' }, json: { type: 'boolean' }, help: { type: 'boolean', short: 'h' },
+    team: { type: 'string' }, check: { type: 'boolean' }, channel: { type: 'string' }, open: { type: 'boolean' }, json: { type: 'boolean' }, help: { type: 'boolean', short: 'h' },
   }, allowPositionals: true, strict: true });
   const interactive = Boolean(process.stdin.isTTY && process.stderr.isTTY && !values.json && !process.env.CI);
   if (values.help || !positionals.length && !interactive) { process.stdout.write(help); return; }
   const [command = 'init', email] = positionals;
   const options = {
-    install: ['json', 'channel'], init: ['name', 'provider', 'account', 'team', 'invite', 'headed', 'headless', 'json', 'channel'],
-    start: ['headed', 'headless', 'json', 'channel'], status: ['json'], update: ['check', 'channel', 'json'], updates: ['json'], enable: [], disable: [], teams: ['json'], pipelines: ['open', 'json'], providers: ['json'], invite: ['team'], uninstall: [],
+    install: ['json', 'channel'], init: ['name', 'provider', 'account', 'json', 'channel'],
+    start: ['json', 'channel'], ui: ['json'], status: ['json'], update: ['check', 'channel', 'json'], updates: ['json'], enable: [], disable: [], rename: ['name', 'json'], console: ['json'], teams: ['json'], pipelines: ['open', 'json'], providers: ['json'], invite: ['team'], uninstall: [],
   };
   if (!Object.hasOwn(options, command) || Object.keys(values).some(key => !options[command].includes(key)) || positionals.length > (['invite', 'updates'].includes(command) ? 2 : 1)) throw Error('Invalid command or options. Run aglit --help.');
   if (command === 'updates' && !['on', 'off', 'status'].includes(email)) throw Error('Use aglit updates on|off|status');
   if (values.channel !== undefined && !['latest', 'canary', 'embedded'].includes(values.channel)) throw Error('Update channel must be latest, canary or embedded');
-  if (values.headed && values.headless) throw Error('Choose either --headed or --headless');
   if (values.team && !/^[A-Za-z0-9._:-]{1,128}$/.test(values.team)) throw Error('Invalid team ID');
   if (values.provider && !['auto', 'codex', 'claude'].includes(values.provider)) throw Error('Provider must be auto, codex or claude');
   const validEmail = value => value.length <= 254 && /^[^\s@*]+@[^\s@*]+\.[^\s@*]+$/.test(value);
-  const recipient = command === 'invite' ? email : values.invite;
+  const recipient = command === 'invite' ? email : undefined;
   if (recipient && !validEmail(recipient)) throw Error('An individual invitation email address is required');
   if (values.account !== undefined && !validEmail(values.account)) throw Error('An individual account email address is required');
-  if ((command === 'invite' || values.invite) && (!recipient || !values.team)) throw Error('Invitations require an email address and --team TEAM_ID');
+  if (command === 'invite' && (!recipient || !values.team)) throw Error('Invitations require an email address and --team TEAM_ID');
   if (values.name !== undefined && (!values.name.trim() || values.name.length > 100 || /[\x00-\x1f\x7f-\x9f]/.test(values.name))) throw Error('Computer name must contain 1–100 printable characters');
   const ui = await createUi(interactive);
   const installed = () => fs.existsSync(path.join(installation.root, 'installation.json'));
@@ -108,10 +108,8 @@ async function main() {
     }
   }
   let name = values.name;
-  let mode = values.headed ? 'headed' : 'headless';
+  const mode = command === 'ui' ? 'headed' : 'headless';
   if (command === 'init') {
-    if (!name && interactive && !installed()) name = await ui.name(os.hostname());
-    if (interactive && values.headed === undefined && values.headless === undefined) mode = await ui.mode();
     if (!installed()) {
       if (!interactive && !name) throw Error('Provide --name for unattended setup');
       await ui.step('Download and verify Desktop', () => installation.install(values.channel));
@@ -119,11 +117,11 @@ async function main() {
   }
   if (!installed()) throw Error('Run aglit init to install and register this computer first.');
   installation.readInstallation();
-  if (['start', 'init'].includes(command)) {
+  if (['start', 'ui', 'init'].includes(command)) {
     const recovered = await updates.recoverActivation();
     if (recovered.updating) { ui.result(recovered); ui.finish('Update in progress'); return; }
   }
-  if (['start', 'init'].includes(command)) updates.initialize(values.channel);
+  if (['start', 'ui', 'init'].includes(command)) updates.initialize(values.channel);
   const configPath = path.join(installation.profile, 'ipc/sdk-ipc.json');
   const control = (action, fields = {}) => require('../src/control.cjs').control(configPath, action, fields);
   let state;
@@ -150,19 +148,24 @@ async function main() {
       throw Error('Computer Use did not become ready. See runtime.log in its installation directory.');
     });
   }
-  if (state.running && ['status', 'start', 'init'].includes(command)) updates.rememberStatus(state);
-  if (['start', 'init'].includes(command) && state.running) updates.ensureWorker(state.pid);
+  if (state.running && ['status', 'start', 'ui', 'init'].includes(command)) updates.rememberStatus(state);
+  if (['start', 'ui', 'init'].includes(command) && state.running) updates.ensureWorker(state.pid);
   if (command === 'status') { ui.result(state); ui.finish('Computer status'); return; }
+  if (command === 'console') { ui.result({ url: state.consoleUrl }); ui.finish('Console'); return; }
+  if (command === 'rename') {
+    if (!values.name) throw Error('Provide --name to rename this computer');
+    ui.result(await control('configure', { name: values.name })); ui.finish('Computer renamed'); return;
+  }
   if (command === 'teams' || command === 'pipelines') {
     const result = await ui.step(command === 'teams' ? 'Load your teams' : 'Load authorized pipeline devices', () => control(command));
     if (interactive) ui[command](result); else ui.result(result);
     if (command === 'pipelines' && values.open) await control('open-pipelines');
     ui.finish(command === 'teams' ? 'Your teams' : 'Your pipelines'); return;
   }
-  if (command === 'start' || command === 'init') {
+  if (command === 'start' || command === 'ui' || command === 'init') {
     const window = await control('window', { mode });
     state = { ...state, ...window };
-    if (command === 'start') { ui.result(state); ui.finish(mode === 'headed' ? 'Desktop window opened' : 'Running in the background'); return; }
+    if (command === 'start' || command === 'ui') { ui.result(state); ui.finish(mode === 'headed' ? 'Desktop window opened' : 'Running in the background'); return; }
   }
   if (command === 'init') {
     if (!state.email) {
@@ -180,28 +183,18 @@ async function main() {
     if (interactive && !values.account && !await ui.confirmAccount(state.email))
       throw Object.assign(Error('Setup cancelled before enabling remote access.'), { cancelled: true });
     ui.info(`Signed in as ${state.email}`);
-    let teamId = values.team;
-    if (interactive) {
-      const discovery = await ui.step('Load your teams and pipelines', () => Promise.allSettled([control('teams'), control('pipelines')]));
-      let teams = [];
-      if (discovery[0].status === 'fulfilled') { ui.teams(discovery[0].value); teams = teamsFromRoles(discovery[0].value); }
-      else ui.info('Teams are unavailable. You can retry with aglit teams.');
-      if (discovery[1].status === 'fulfilled') ui.pipelines(discovery[1].value);
-      else ui.info('Pipeline devices are unavailable. You can retry with aglit pipelines.');
-      if (!teamId && teams.length) teamId = await ui.team(teams);
-    }
+    if (!values.name && interactive) name = await ui.name(state.name || os.hostname());
     name ||= state.name;
-    if (!name && interactive) name = await ui.name(os.hostname());
     if (!name) throw Error('Provide --name for unattended setup');
     const detected = await ui.step('Find signed-in AI providers', () => control('providers'));
     const available = detected.providers.filter(provider => provider.authenticated).map(provider => provider.provider);
     let provider = values.provider && values.provider !== 'auto' ? values.provider :
       available.includes(detected.preferred) ? detected.preferred : values.provider === 'auto' ?
         ['codex', 'claude'].find(candidate => available.includes(candidate)) : available.length === 1 ? available[0] : null;
-    if (!provider && available.length && interactive) provider = await ui.provider(available, detected.preferred);
+    if ((!values.provider || !provider) && available.length && interactive) provider = await ui.provider(available, provider || detected.preferred);
     if (!provider || !available.includes(provider)) throw Error('Sign in to Codex or Claude on this computer, then rerun aglit init --provider codex|claude.');
     ui.info(`AI provider: ${provider}`);
-    await ui.step('Save computer settings', () => control('configure', { name, provider, ...(teamId ? { teamId } : {}) }));
+    await ui.step('Save computer settings', () => control('configure', { name, provider }));
     if (process.platform === 'darwin') ui.info('Approve the macOS screen recording and input-control requests. Setup waits for each permission before continuing. Previously denied permissions must be enabled in System Settings.');
     const permissions = await ui.step('Waiting for screen recording and input permissions', () => control('permissions'));
     if (!interactive) ui.result(permissions);
@@ -217,11 +210,10 @@ async function main() {
       } while (Date.now() < deadline);
       throw Error('Anywhere Access is enabled but its connection is not ready. Check aglit status before retrying.');
     });
-    if (values.invite) ui.result(await control('invite', { teamId: values.team, email: values.invite }));
     updates.rememberStatus(state);
     if (typeof state.deviceId !== 'string' || !state.deviceId) throw Error('Registration returned no device ID. Check aglit status before retrying.');
     state = { ...state, employeeUrl: `https://console.aglit.ai/employees/${encodeURIComponent(state.deviceId)}` };
-    ui.result(state); ui.finish(`Computer ready · ${state.employeeUrl}`); return;
+    ui.result(state); ui.finish('Anywhere Access enabled'); return;
   }
   if (command === 'invite') { ui.result(await control('invite', { teamId: values.team, email })); ui.finish('Invitation sent'); return; }
   if (command === 'uninstall') {
