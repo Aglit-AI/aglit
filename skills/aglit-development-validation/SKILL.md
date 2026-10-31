@@ -9,7 +9,7 @@ For missing development settings or a fresh checkout, read [development configur
 
 Keep reusable executable helpers under the appropriate `scripts/` directory and authored reference material under `docs/`. Keep temporary task files and generated output in the owning session or outside-Git task workspace. Store acceptance evidence and handoff context in the canonical task/chat; do not create loose proof, evidence, handoff, `.agle*`, or agent-named artifacts in the repository root.
 
-On the managed VM, the repository is /Users/admin/Projects/aglit-ai (SSH: agle.tailnet.ts.net). Resolve current device registration when targeting other devices; this host is a source checkout, not a universal rollout target.
+Before selecting a checkout or SSH target, follow [development environment identity](../../docs/agent-guidance/development-environment.md). Agle currently runs locally as `allen` on `Agle-2.local`, with Git source at `/Users/allen/Projects/monorepo`; the older `/Users/admin` managed-guest path is historical. Verify the current shell and device registration rather than SSHing to the old guest by default.
 
 Normal production delivery after an authorized merge to master is handled by the registered [package Pipelines](../../docs/agent-guidance/package-pipelines.md#production-delivery-after-merge). Existing automatic progression does not need a separate manual deployment. Verify the live run's source and actual release outcome when reporting status; a merge or simulator build does not establish TestFlight or production availability. Preserve configured gates and holds.
 

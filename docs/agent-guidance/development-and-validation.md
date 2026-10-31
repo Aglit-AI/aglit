@@ -1,5 +1,7 @@
 # Aglit guidance
 
+Before choosing a local checkout or SSH destination, verify [development environment identity](development-environment.md). Agle’s current local account is `allen`; the previous `/Users/admin` guest setup is historical.
+
 This guide now lives in the [aglit-development-validation skill](../../skills/aglit-development-validation/SKILL.md). Its [maintained reference](../../skills/aglit-development-validation/references/guidance.md) preserves the detailed guidance.
 
 ## Fast Desktop iteration
