@@ -15,6 +15,7 @@ import { registerComputerUseNativeControl } from '../api/src/services/sdk/comput
 import { detectComputerUseProviders } from './computer-use-providers';
 import { setComputerUseStartup } from './computer-use-startup';
 import { configureBundledComputerUseHelper } from './computer-use-bundled-helper';
+import { setupComputerUseBrowser, getComputerUseBrowserStatus } from './computer-use-browser-setup';
 
 export const isComputerUse = (): boolean => process.argv.includes('--computer-use');
 let headed = false;
@@ -188,6 +189,14 @@ Expires: ${new Date(challenge.expiresAt).toLocaleTimeString()}`,
         return { opened: true };
       }
       case 'permissions': return setup.requestPermissions();
+      case 'browser-setup': {
+        await account();
+        return setupComputerUseBrowser();
+      }
+      case 'browser-status': {
+        await account();
+        return getComputerUseBrowserStatus();
+      }
       case 'enable': {
         await account();
         const config = await settings.getSettings();
