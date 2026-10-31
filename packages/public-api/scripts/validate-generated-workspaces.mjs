@@ -1,3 +1,4 @@
+import aglitWorkspaceDefinition from '../../pipeline-app/workspaces/aglit/src/workspace.json' with { type: 'json' };
 import generatedEnterpriseWorkspaces from '../../pipeline-app/data/generated-enterprise-workspaces.json' with { type: 'json' };
 import managedDeviceRegistry from '../../pipeline-app/data/managed-device-registry.json' with { type: 'json' };
 
@@ -45,11 +46,11 @@ for (const device of managedDeviceRegistry) {
   }
 }
 
-const millyDevice = managedDeviceRegistry.find(device => device?.deviceName === 'Milly');
+const millyDevice = managedDeviceRegistry.find(device => device?.deviceId === '6ff440cb793a8849');
 if (millyDevice?.emailTaskTriggers?.enabled !== true) {
   fail('Milly must retain default email-task triggers.');
 }
-const irisDevice = managedDeviceRegistry.find(device => device?.deviceName === 'Iris');
+const irisDevice = managedDeviceRegistry.find(device => device?.deviceId === '7ff0961a4b103a28');
 if (irisDevice?.workspaces?.[0]?.slug !== 'aglit-workspace') {
   fail('Iris must use Milly’s general-purpose Aglit Demo Team workspace.');
 }
@@ -70,13 +71,16 @@ if (!aglitWorkspace) {
   fail('Missing generated workspace entry for aglit.');
 }
 
-if (aglitWorkspace.primaryAssistantName !== 'Mike') {
+const managerName = aglitWorkspaceDefinition.teams.find(team => team.id === 'aglit-squad')?.manager;
+const managerAgentId = aglitWorkspaceDefinition.employees[managerName]?.agentId;
+if (!managerName || !managerAgentId) fail('Aglit Squad must have a configured manager.');
+if (aglitWorkspace.primaryAssistantName !== managerName) {
   fail(
-    `Aglit workspace primaryAssistantName must be Mike, got ${JSON.stringify(aglitWorkspace.primaryAssistantName)}.`
+    `Aglit workspace primaryAssistantName must be ${managerName}, got ${JSON.stringify(aglitWorkspace.primaryAssistantName)}.`
   );
 }
 
-if (aglitWorkspace.primaryAssistantAgentId !== 'aglit-mike-agent') {
+if (aglitWorkspace.primaryAssistantAgentId !== managerAgentId) {
   fail(
     `Aglit workspace primaryAssistantAgentId must be aglit-mike-agent, got ${JSON.stringify(aglitWorkspace.primaryAssistantAgentId)}.`
   );
@@ -104,16 +108,9 @@ const agentEntries = Array.isArray(bootstrapResources.agents) ? bootstrapResourc
 const agentIds = new Set(agentEntries.map(agent => agent.id));
 if (
   agentIds.size !== agentEntries.length ||
-  ![
-    'aglit-mike-agent',
-    'aglit-agle-agent',
-    'aglit-miki-agent',
-    'aglit-brian-agent',
-    'aglit-eglit-agent',
-    'aglit-iris-agent',
-  ].every(id => agentIds.has(id))
+  !Object.values(aglitWorkspaceDefinition.employees).every(employee => agentIds.has(employee.agentId))
 ) {
-  fail('Aglit workspace bootstrap must contain Mike and each employee with unique agent IDs.');
+  fail('Aglit workspace bootstrap must contain its configured manager and employees with unique agent IDs.');
 }
 
 for (const resourceType of [
