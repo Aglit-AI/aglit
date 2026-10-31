@@ -200,6 +200,20 @@ async function main() {
     if (!interactive) ui.result(permissions);
     if (permissions.permissions?.supported && (permissions.permissions.screenRecording !== 'granted' || permissions.permissions.accessibility !== 'granted'))
       throw Error('Grant Screen Recording and Accessibility in System Settings, then rerun aglit init. Anywhere Access has not been enabled.');
+    let browser = await ui.step('Check Aglit AI browser extension', () => control('browser-status'));
+    if (!browser.enabled) {
+      const prepared = await ui.step('Set up Aglit AI browser extension', () => control('browser-setup'));
+      ui.browserExtension(prepared);
+      browser = await ui.step('Waiting for Chrome extension installation', async () => {
+        const deadline = Date.now() + 180000;
+        do {
+          const current = await control('browser-status');
+          if (current.installed && current.enabled) return current;
+          await delay(1500);
+        } while (Date.now() < deadline);
+        throw Error('Add or enable the Aglit AI Chrome extension, then rerun aglit init.');
+      });
+    }
     state = await ui.step('Connect this computer to your account', async () => {
       await control('enable');
       const deadline = Date.now() + 30000;
