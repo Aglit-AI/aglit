@@ -132,3 +132,5 @@ listing. Choose Add to Chrome and approve Chrome’s prompt. Setup waits until t
 Store extension is installed and enabled in Chrome’s selected profile; it never
 changes a disabled extension setting or browser policy. Installation detection is
 separate from browser-control connectivity.
+
+This release supports Apple Silicon Macs. Windows publication is deferred until its signed native runtime is available.

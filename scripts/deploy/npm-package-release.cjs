@@ -33,8 +33,9 @@ function prepare(directory, {revision} = {}) {
   }
   const manifestFile = path.join(directory, 'package.json');
   const manifest = JSON.parse(fs.readFileSync(manifestFile));
-  const allowed = ['name', 'version', 'description', 'license', 'type', 'bin', 'files', 'engines', 'dependencies', 'devDependencies', 'publishConfig', 'scripts'];
+  const allowed = ['name', 'version', 'description', 'license', 'type', 'bin', 'files', 'engines', 'os', 'cpu', 'dependencies', 'devDependencies', 'publishConfig', 'scripts'];
   need(Object.keys(manifest).every(key => allowed.includes(key)) && manifest.name === '@aglit-ai/cli' && /^\d+\.\d+\.\d+$/.test(manifest.version), 'RELEASE_SOURCE_MANIFEST');
+  need(manifest.os === undefined && manifest.cpu === undefined || JSON.stringify(manifest.os) === '["darwin"]' && JSON.stringify(manifest.cpu) === '["arm64"]', 'RELEASE_SUPPORTED_PLATFORMS');
   delete manifest.scripts;
   delete manifest.devDependencies;
   fs.writeFileSync(manifestFile, JSON.stringify(manifest, null, 2) + '\n');
@@ -85,7 +86,7 @@ async function main() {
     fs.writeFileSync(path.join(directory, 'checked-package.json'), JSON.stringify(checked) + '\n', {flag: 'wx', mode: 0o600});
     if (check) { console.log(JSON.stringify({...receipt, published: false})); return; }
     need(run('git', ['rev-parse', 'HEAD'], {cwd: root}).trim() === revision, 'RELEASE_SOURCE_CHANGED');
-    await require('./npm-runtime-readiness.cjs').assertLatestReady();
+    await require('./npm-runtime-readiness.cjs').assertLatestReady(manifest.os ? ['mac'] : ['mac', 'win']);
     const existing = await fetch(registry + '@aglit-ai%2fcli', {signal: AbortSignal.timeout(15000)});
     if (existing.ok) {
       const value = await existing.json();
