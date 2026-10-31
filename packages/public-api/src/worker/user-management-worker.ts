@@ -5650,6 +5650,7 @@ app.post('/me/devices', requireAuth, async c => {
     }
 
     if (!getTeamManagementActor(c)) return c.json({ error: 'Verified owner account required' }, 403);
+    if (!c.env.SCOPED_REMOTE_DEVICES) return c.json({ error: 'Device identity enrollment unavailable' }, 503);
     const body = (await c.req.json()) as Record<string, unknown>;
     if (!body || Array.isArray(body) || Object.keys(body).some(key =>
       !['deviceId', 'deviceName', 'publicKey', 'appVersion', 'platform', 'specs', 'agentEmailBoxes', 'enabled'].includes(key)))
@@ -5736,8 +5737,9 @@ app.post('/me/devices', requireAuth, async c => {
       normalizeRegisteredDeviceSpecs(existingDevice?.specs);
     const managedWorkspaces = existingDevice?.managedWorkspaces;
 
+    const enrolled = await enrolledComputerIdentity(c.env, deviceId);
     const pinned = await c.env.SUBDOMAIN_REGISTRY?.get<{ publicKeyFingerprint?: string }>(`device-tunnel-binding:${deviceId}`, 'json');
-    if (publicKeyFingerprint && [existingDevice?.publicKeyFingerprint, pinned?.publicKeyFingerprint, (await enrolledComputerIdentity(c.env, deviceId))?.publicKeyFingerprint].some(pin => pin && pin !== publicKeyFingerprint))
+    if (publicKeyFingerprint && [existingDevice?.publicKeyFingerprint, pinned?.publicKeyFingerprint, enrolled?.publicKeyFingerprint].some(pin => pin && pin !== publicKeyFingerprint))
       return c.json({ error: 'Computer key differs; existing identity preserved' }, 409);
     const newDevice: DeviceRegistration = {
       ...(existingDevice ?? {}),
@@ -5759,7 +5761,8 @@ app.post('/me/devices', requireAuth, async c => {
 
     // Old clients and process restarts may repeat registration. Preserve live
     // presence without rewriting the owner list, device row or either index.
-    if (existingDevice?.publicKeyFingerprint === newDevice.publicKeyFingerprint && existingDevice?.enabled === true && newDevice.enabled && normalizedPlatform && normalizedSpecs &&
+    if (enrolled?.publicKeyFingerprint === newDevice.publicKeyFingerprint && enrolled?.ownerUserId === authenticatedUser.id &&
+        existingDevice?.publicKeyFingerprint === newDevice.publicKeyFingerprint && existingDevice?.enabled === true && newDevice.enabled && normalizedPlatform && normalizedSpecs &&
         remoteDeviceRegistrationSignature(existingDevice) === remoteDeviceRegistrationSignature(newDevice) &&
         await writeCurrentDeviceTelemetry(c.env, { deviceId, platform: normalizedPlatform,
           specs: normalizedSpecs, lastSeen: now })) {
@@ -5782,6 +5785,7 @@ app.post('/me/devices', requireAuth, async c => {
         deviceId,
         error: error instanceof Error ? error.message : String(error),
       });
+      return c.json({ error: 'Device identity enrollment unavailable. Retry registration.' }, 503);
     }
 
     try {
