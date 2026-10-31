@@ -33,6 +33,11 @@ An explicit New build with the observed run ID can retire an idle failed run
 only after every prior attempt has confirmed closure. Unstarted branches are
 recorded as skipped; executing or uncertain work is preserved.
 
+Native Mac dependency preparation uses the pinned standalone pnpm executable
+from the official `@pnpm/exe` platform package, selected on the runner PATH. A
+Corepack JavaScript shim does not satisfy the native package-manager image check.
+Keep this tool installation under the Pipeline tools directory.
+
 Build leases are per invocation. Separate packages can build concurrently;
 compiler worker limits such as `buildMaxProcs: 1` apply within each build.
 Destructive maintenance retains its separate mutex. A missing ownership receipt
