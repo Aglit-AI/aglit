@@ -22,6 +22,14 @@ frozen configuration hash and exact environment. No running legacy controller,
 original launch receipt or source-owned private parent is required. Existing
 native descriptor and artifact qualification still belongs to each package.
 
+The npm native publisher accepts the current selected signed build receipt and
+performs the full native inspection without requiring the retired controller's
+source-admission record. If an existing admission is present it is still checked;
+without one, publication must pass normal latest-source relevance checks.
+An explicit New build with the observed run ID can retire an idle failed run
+only after every prior attempt has confirmed closure. Unstarted branches are
+recorded as skipped; executing or uncertain work is preserved.
+
 Build leases are per invocation. Separate packages can build concurrently;
 compiler worker limits such as `buildMaxProcs: 1` apply within each build.
 Destructive maintenance retains its separate mutex. A missing ownership receipt
