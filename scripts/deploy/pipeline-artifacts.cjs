@@ -33,7 +33,7 @@ function digestPath(root) {
 }
 function writeCandidate(directory, sha, payloads) {
   if (!/^[a-f0-9]{40}$/.test(sha)) throw Error('Candidate requires exact source SHA');
-  fs.mkdirSync(directory,{recursive:true});
+  fs.mkdirSync(directory,{recursive:true,mode:0o700});
   const receiptPath=path.join(directory,'receipt.json');
   if(fs.existsSync(receiptPath))throw Error('Candidate already sealed; never overwrite it');
   const sealed={};
