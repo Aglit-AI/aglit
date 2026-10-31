@@ -59,7 +59,6 @@ import {
 import { normalizeProofBoundingBox } from '../../proof-image-quality';
 import { resolveProofMedia, resolveSessionImageAsset } from '../../proof-media-service';
 import { formatReplyMarkupError, validateReplyMarkup } from '../../reply-markup-validation';
-import type { AgentLearningService } from '../../../agent/agent-learning-service';
 import { AgentManagementService } from '../../../agent/agent-management-service';
 import {
   applyAgentGlobalMemoryUpdates,
@@ -78,10 +77,8 @@ import {
 import {
   ChatHistoryService,
   readSessionConfig,
-  type SessionConfigPayload,
   updateSessionAgentMode,
-  updateSessionLearningState,
-  updateSessionPendingLearningPayload,
+  updateSessionActivityState,
   updateSessionPrewarmState,
   updateSessionTitle,
 } from '../../../chat/chat-history-service';
@@ -355,8 +352,6 @@ export class SystemToolsProvider {
     private readonly computerMetricsService: ComputerMetricsService,
     @inject(PausedToolService) private readonly toolApprovalService: PausedToolService,
     @inject('SystemSettingsService') private readonly systemSettingsService: SystemSettingsService,
-    @inject('AgentLearningService')
-    private readonly agentLearningService?: AgentLearningService
   ) {
     // System runtime tools
     this.listToolsTool = new ListToolNamesTool();
@@ -899,9 +894,6 @@ export class SystemToolsProvider {
       case 'p1_memory': {
         // Unified memory tool - routes based on type
         const action = args.action as string | undefined;
-        if (action === 'get_learning_proposals') {
-          return this.getLearningProposals();
-        }
         if (action === 'search') {
           return this.searchMemories(args);
         }
@@ -2002,8 +1994,6 @@ export class SystemToolsProvider {
         follow_up_suggestions: legacyFollowUpInput,
         attachments: attachmentsInput,
         bugs: bugsInput,
-        suggestedExamplePhrases: suggestedExamplePhrasesInput,
-        suggestedIntroductionPhrase: suggestedIntroductionPhraseInput,
       } = args;
 
       // Guard against stale finalization: if the user sent a follow-up while tools were
@@ -2138,32 +2128,18 @@ export class SystemToolsProvider {
         camelGlobalMemoryUpdatesInput ?? (legacyGlobalMemoryUpdatesInput as unknown);
       const normalizedGlobalMemoryUpdates =
         this.normalizeGlobalMemoryUpdates(globalMemoryUpdatesInput);
-      let resolvedGlobalMemoryText: string | undefined;
 
       if (targetAgentId !== 'unknown') {
         try {
           if (targetAgent?.memoryEnabled !== false) {
             if (normalizedGlobalMemoryUpdates.length > 0) {
-              const globalMemoryResult = await applyAgentGlobalMemoryUpdates(
-                targetAgentId,
-                normalizedGlobalMemoryUpdates
-              );
-              resolvedGlobalMemoryText = globalMemoryResult.text ?? undefined;
-            } else if (typeof memoriesInput === 'string') {
+              await applyAgentGlobalMemoryUpdates(targetAgentId, normalizedGlobalMemoryUpdates);
+            } else if (typeof memoriesInput === 'string' && memoriesInput.trim()) {
               const trimmedMemory = memoriesInput.trim();
-              if (trimmedMemory.length > 0) {
-                const existingMemory = await readAgentMemories(targetAgentId).catch(() => null);
-                if ((existingMemory || '').trim() !== trimmedMemory) {
-                  await writeAgentMemories(targetAgentId, trimmedMemory);
-                }
-                resolvedGlobalMemoryText = trimmedMemory;
-              } else {
-                resolvedGlobalMemoryText =
-                  (await readAgentMemories(targetAgentId).catch(() => null)) ?? undefined;
+              const existingMemory = await readAgentMemories(targetAgentId).catch(() => null);
+              if ((existingMemory || '').trim() !== trimmedMemory) {
+                await writeAgentMemories(targetAgentId, trimmedMemory);
               }
-            } else {
-              resolvedGlobalMemoryText =
-                (await readAgentMemories(targetAgentId).catch(() => null)) ?? undefined;
             }
           }
 
@@ -2542,23 +2518,13 @@ export class SystemToolsProvider {
           awaitingUserMessage: false,
           hiddenUntilUserMessage: false,
         });
-        await updateSessionLearningState(sessionPath, {
+        await updateSessionActivityState(sessionPath, {
           respondedAt: new Date().toISOString(),
         });
         setSessionAutoApproveTools(context.sessionId, false);
         console.log(
           `ðŸ›‘ [SystemTools] Autopilot disabled after respond_to_user for session ${context.sessionId}`
         );
-      }
-
-      let sessionConfigForNotifications: SessionConfigPayload | null = null;
-      if (context?.sessionId && targetAgentId !== 'unknown') {
-        try {
-          const { sessionPath } = this.ensureSessionPaths(targetAgentId, context.sessionId);
-          sessionConfigForNotifications = readSessionConfig(sessionPath);
-        } catch (error) {
-          console.warn('[SystemTools] Failed to read session config for notifications:', error);
-        }
       }
 
       const isHiddenAgentId =
@@ -2661,112 +2627,6 @@ export class SystemToolsProvider {
         bugCount: Array.isArray(bugs) ? bugs.length : 0,
       });
 
-      // Queue agent learning updates (shortcuts, phrases, scenarios) for async processing
-      let suggestedPhrasesUpdated = false;
-      if (
-        !hideFinalMessageInConversation &&
-        targetAgentId !== 'unknown' &&
-        context?.sessionId &&
-        this.agentLearningService &&
-        !shouldSkipNotifications
-      ) {
-        let learningConfig: SessionConfigPayload | null = null;
-        try {
-          const sessionPath = path.join(
-            PathManager.getUserDataPath(),
-            'agents',
-            targetAgentId,
-            'sessions',
-            context.sessionId
-          );
-          learningConfig = await readSessionConfig(sessionPath);
-        } catch (error) {
-          console.warn('[SystemTools] Failed to load session config for learning:', error);
-        }
-        let agentLearningEnabled = false;
-        try {
-          agentLearningEnabled = await this.systemSettingsService.isAgentLearningEnabled();
-        } catch (error) {
-          console.warn('[SystemTools] Failed to read agent learning setting:', error);
-        }
-        const shouldQueueLearning =
-          agentLearningEnabled &&
-          learningConfig?.userInitiated === true &&
-          !learningConfig?.learningQueuedAt &&
-          learningConfig?.hiddenUntilUserMessage !== true;
-        if (shouldQueueLearning) {
-          try {
-            await this.agentLearningService.recordFinalizedSession({
-              agentId: targetAgentId,
-              sessionId: context.sessionId,
-              summary: typeof summary === 'string' ? summary : undefined,
-              finalMessage:
-                typeof resolvedFinalMessage === 'string' ? resolvedFinalMessage.trim() : undefined,
-              memories: resolvedGlobalMemoryText,
-              feedback: typeof feedback === 'string' ? feedback : undefined,
-              overallScore: overallScore ?? undefined,
-              subscores: resolvedSubscores ?? undefined,
-              followUpSuggestions: followUpSuggestions.length > 0 ? followUpSuggestions : undefined,
-              bugs,
-              suggestedExamplePhrases: Array.isArray(suggestedExamplePhrasesInput)
-                ? suggestedExamplePhrasesInput
-                : undefined,
-              suggestedIntroductionPhrase:
-                typeof suggestedIntroductionPhraseInput === 'string'
-                  ? suggestedIntroductionPhraseInput.trim()
-                  : undefined,
-            });
-            const sessionPath = path.join(
-              PathManager.getUserDataPath(),
-              'agents',
-              targetAgentId,
-              'sessions',
-              context.sessionId
-            );
-            await updateSessionLearningState(sessionPath, {
-              learningQueuedAt: new Date().toISOString(),
-            });
-            await updateSessionPendingLearningPayload(sessionPath, null);
-            suggestedPhrasesUpdated = true;
-          } catch (error) {
-            console.warn('[SystemTools] Failed to enqueue agent learning:', error);
-          }
-        } else if (
-          agentLearningEnabled &&
-          (learningConfig?.hiddenUntilUserMessage === true ||
-            learningConfig?.userInitiated !== true)
-        ) {
-          try {
-            const sessionPath = path.join(
-              PathManager.getUserDataPath(),
-              'agents',
-              targetAgentId,
-              'sessions',
-              context.sessionId
-            );
-            await updateSessionPendingLearningPayload(sessionPath, {
-              summary: typeof summary === 'string' ? summary : undefined,
-              finalMessage:
-                typeof resolvedFinalMessage === 'string' ? resolvedFinalMessage.trim() : undefined,
-              feedback: typeof feedback === 'string' ? feedback : undefined,
-              overallScore: overallScore ?? undefined,
-              subscores: resolvedSubscores ?? undefined,
-              followUpSuggestions: followUpSuggestions.length > 0 ? followUpSuggestions : undefined,
-              bugs,
-              suggestedExamplePhrases: Array.isArray(suggestedExamplePhrasesInput)
-                ? suggestedExamplePhrasesInput
-                : undefined,
-              suggestedIntroductionPhrase:
-                typeof suggestedIntroductionPhraseInput === 'string'
-                  ? suggestedIntroductionPhraseInput.trim()
-                  : undefined,
-            });
-          } catch (error) {
-            console.warn('[SystemTools] Failed to store pending learning payload:', error);
-          }
-        }
-      }
-
       const responseResultMetadata = {
         toolName: 'p1_system',
         responseIntent,
@@ -2783,7 +2643,6 @@ export class SystemToolsProvider {
             typeof explicitProof?.caption === 'string' ? explicitProof.caption.trim() : undefined,
           boundingBox: proofBoundingBox,
         },
-        suggestedPhrasesUpdated,
         followUpSuggestions: followUpSuggestions.length > 0 ? followUpSuggestions : undefined,
         bugs,
       };
@@ -5511,95 +5370,6 @@ export class SystemToolsProvider {
   // â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
   // ENTITY MEMORY HANDLERS
   // â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
-
-  private async getLearningProposals(): Promise<CallToolResult> {
-    try {
-      const proposals = this.readLearningProposalsFile();
-      return {
-        content: [
-          {
-            type: 'text',
-            text: JSON.stringify({ success: true, proposals }),
-          },
-        ],
-        _meta: { result: { success: true, proposals } },
-      };
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      return {
-        content: [
-          {
-            type: 'text',
-            text: JSON.stringify({
-              success: false,
-              proposals: { agents: [], tools: [] },
-              error: message,
-            }),
-          },
-        ],
-        isError: true,
-        _meta: {
-          result: { success: false, proposals: { agents: [], tools: [] }, error: message },
-        },
-      };
-    }
-  }
-
-  private readLearningProposalsFile(): { agents: any[]; tools: any[]; updatedAt?: string } {
-    const proposalsPath = this.getLearningProposalsPath();
-    if (!fs.existsSync(proposalsPath)) {
-      const empty = { agents: [], tools: [], updatedAt: new Date().toISOString() };
-      this.writeLearningProposalsFile(empty);
-      return empty;
-    }
-
-    const raw = fs.readFileSync(proposalsPath, 'utf8');
-    try {
-      const parsed = JSON.parse(raw) as { agents?: any[]; tools?: any[]; updatedAt?: string };
-      const normalized = {
-        agents: Array.isArray(parsed.agents) ? parsed.agents : [],
-        tools: Array.isArray(parsed.tools) ? parsed.tools : [],
-        updatedAt: parsed.updatedAt,
-      };
-      return normalized;
-    } catch {
-      const fallback = { agents: [], tools: [], updatedAt: new Date().toISOString() };
-      this.writeLearningProposalsFile(fallback);
-      return fallback;
-    }
-  }
-
-  private writeLearningProposalsFile(data: {
-    agents: any[];
-    tools: any[];
-    updatedAt?: string;
-  }): void {
-    const proposalsPath = this.getLearningProposalsPath();
-    fs.mkdirSync(path.dirname(proposalsPath), { recursive: true });
-    fs.writeFileSync(
-      proposalsPath,
-      JSON.stringify(
-        {
-          agents: Array.isArray(data.agents) ? data.agents : [],
-          tools: Array.isArray(data.tools) ? data.tools : [],
-          updatedAt: data.updatedAt,
-        },
-        null,
-        2
-      ),
-      'utf8'
-    );
-  }
-
-  private getLearningProposalsPath(): string {
-    const baseDir = this.resolveUserDataPath();
-    return path.join(baseDir, 'learning', 'proposals.json');
-  }
-
-  private resolveUserDataPath(): string {
-    return PathManager.getUserDataPath();
-  }
-
 
   private toTrimmedString(value: unknown): string | null {
     if (typeof value !== 'string') {

@@ -66,7 +66,6 @@ import {
 } from '../agent/system/root-agent';
 import { emitEventToSession } from '../chat/chat-orchestrator-service';
 import { AgentManagementService } from '../agent/agent-management-service';
-import { AgentLearningService } from '../agent/agent-learning-service';
 import { PendingUserMessageService } from '../chat/pending-user-message-service';
 import { ChatHistoryService, updateSessionPrewarmState } from '../chat/chat-history-service';
 import { readRecentSessionTimelineEntries } from '@aglit-ai/runtime-api/node/conversations/session-timeline-log';
@@ -1222,7 +1221,6 @@ class VoiceWebSocketService {
             const systemSettingsService = container.resolve(SystemSettingsService);
             const storageManager = container.resolve<FileStorageManager>('StorageManager');
             const pendingUserMessageService = container.resolve(PendingUserMessageService);
-            const agentLearningService = container.resolve(AgentLearningService);
             const initResult = await initializeAgentSession(
               { agentId: msg.agentId, userInitiated: true },
               {
@@ -1231,7 +1229,6 @@ class VoiceWebSocketService {
                 storageManager,
 
                 pendingUserMessageService,
-                agentLearningService,
               }
             );
             const createdSessionId =

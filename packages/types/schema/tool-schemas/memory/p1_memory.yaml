@@ -672,7 +672,6 @@ p1_memory:
     oneOf:
       - $ref: ./input_1.yaml#/$defs/P1MemoryInput1Input
       - $ref: ./search.yaml#/$defs/P1MemorySearchInput
-      - $ref: ./get_learning_proposals.yaml#/$defs/P1MemoryGetLearningProposalsInput
   outputSchema:
     type: object
     properties:
@@ -685,9 +684,6 @@ p1_memory:
           - app
           - website
         description: Memory type that was operated on.
-      proposals:
-        type: object
-        description: Learning proposals data.
       memories:
         type: object
         description: Map of entityId (appId or domain).

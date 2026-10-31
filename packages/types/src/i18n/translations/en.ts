@@ -1002,10 +1002,6 @@ export const en = {
       voiceMode: 'Voice',
       textMode: 'Text',
       shareFrontmostAppContext: 'Share frontmost app context',
-      agentLearningTitle: 'Agent learning',
-      agentLearningDescription:
-        'Allow Aglit to generate learning proposals based on your workflows.',
-      enableLearningProposals: 'Enable learning proposals',
       biometricAuthentication: 'Biometric authentication',
       biometricRequireTouchId: 'Require Touch ID before sensitive settings actions.',
       biometricVerifyIdentity: 'Verify identity for protected actions',
@@ -1724,9 +1720,6 @@ export const en = {
           moreWebsites: '+{{count}} more websites',
         },
         dialogTitle: 'Memory',
-        proposals: {
-          loading: 'Loading proposals...',
-        },
         facts: {
           description: 'Facts the agent will always remember.',
           contentPlaceholder: "e.g., My dog's name is Max",
@@ -5490,10 +5483,6 @@ export const en = {
             title: 'Tool Approval',
             description:
               'Read-only mode allows file viewing without prompts and may expose sensitive local files to the LLM/provider.',
-          },
-          agentLearning: {
-            title: 'Agent Learning',
-            description: 'Let completed sessions generate learning proposals.',
           },
           options: {
             on: 'On',

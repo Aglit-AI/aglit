@@ -46,9 +46,6 @@ interface ProviderSettingsState {
   // On macOS, hide the Dock icon and all Aglit windows until Escape is pressed 10 times
   demoModeEnabled: boolean;
 
-  // Proactive UI learning (capture desktop actions for tool building)
-  proactiveUILearningEnabled: boolean;
-
   // Wake word summon (listen globally for wake words to open voice window)
   wakeWordSummonEnabled: boolean;
   // Wake word summon mode (voice or text)
@@ -57,8 +54,6 @@ interface ProviderSettingsState {
   // Interactive learning (voice annotation window)
   interactiveLearningEnabled: boolean;
   interactiveLearningDiarizationEnabled: boolean;
-  // Agent learning service (session-derived proposals)
-  agentLearningEnabled: boolean;
   // Show hidden chats in history (developer)
   showHiddenChats: boolean;
   // Enterprise Chrome extension setup dialog
@@ -100,9 +95,6 @@ interface ProviderSettingsState {
   /** Update demo mode setting */
   setDemoModeEnabled: (enabled: boolean) => Promise<void>;
 
-  /** Update proactive UI learning setting */
-  setProactiveUILearningEnabled: (enabled: boolean) => Promise<void>;
-
   /** Update wake word summon setting */
   setWakeWordSummonEnabled: (enabled: boolean) => Promise<void>;
   /** Update wake word summon mode */
@@ -112,8 +104,6 @@ interface ProviderSettingsState {
   setInteractiveLearningEnabled: (enabled: boolean) => Promise<void>;
   /** Update interactive learning diarization setting */
   setInteractiveLearningDiarizationEnabled: (enabled: boolean) => Promise<void>;
-  /** Update agent learning setting */
-  setAgentLearningEnabled: (enabled: boolean) => Promise<void>;
   /** Update hidden chats visibility */
   setShowHiddenChats: (enabled: boolean) => Promise<void>;
   /** Update enterprise extension setup visibility */
@@ -162,11 +152,9 @@ export const useProviderSettingsStore = create<ProviderSettingsState>()(
       'setDeveloperModeEnabled',
       'setIsDemoComputer',
       'setDemoModeEnabled',
-      'setProactiveUILearningEnabled',
       'setWakeWordSummonEnabled',
       'setInteractiveLearningEnabled',
       'setInteractiveLearningDiarizationEnabled',
-      'setAgentLearningEnabled',
       'setShowHiddenChats',
       'setShowEnterpriseExtensionSetup',
       'setBiometricToolApprovalEnabled',
@@ -209,9 +197,6 @@ export const useProviderSettingsStore = create<ProviderSettingsState>()(
     isDemoComputer: false,
     demoModeEnabled: false,
 
-    // Proactive UI learning - default off
-    proactiveUILearningEnabled: false,
-
     // Wake word summon - default off, mode default to voice
     wakeWordSummonEnabled: false,
     wakeWordSummonMode: 'voice',
@@ -219,7 +204,6 @@ export const useProviderSettingsStore = create<ProviderSettingsState>()(
     // Interactive learning - default off
     interactiveLearningEnabled: false,
     interactiveLearningDiarizationEnabled: false,
-    agentLearningEnabled: false,
     showHiddenChats: false,
     showEnterpriseExtensionSetup: false,
 
@@ -276,7 +260,6 @@ export const useProviderSettingsStore = create<ProviderSettingsState>()(
           developerModeEnabled: (settings as any).developerModeEnabled === true,
           isDemoComputer: (settings as any).isDemoComputer === true,
           demoModeEnabled: (settings as any).demoModeEnabled === true,
-          proactiveUILearningEnabled: (settings as any).proactiveUILearningEnabled ?? false,
           // Wake word summon setting
           wakeWordSummonEnabled: (settings as any).wakeWordSummonEnabled ?? false,
           wakeWordSummonMode: (settings as any).wakeWordSummonMode ?? 'voice',
@@ -284,7 +267,6 @@ export const useProviderSettingsStore = create<ProviderSettingsState>()(
           interactiveLearningEnabled: (settings as any).interactiveLearningEnabled ?? false,
           interactiveLearningDiarizationEnabled:
             (settings as any).interactiveLearningDiarizationEnabled ?? false,
-          agentLearningEnabled: (settings as any).agentLearningEnabled ?? false,
           showHiddenChats: (settings as any).showHiddenChats ?? false,
           showEnterpriseExtensionSetup: (settings as any).showEnterpriseExtensionSetup ?? false,
           biometricToolApprovalEnabled,
@@ -417,24 +399,6 @@ export const useProviderSettingsStore = create<ProviderSettingsState>()(
       }
     },
 
-    setProactiveUILearningEnabled: async (enabled: boolean) => {
-      try {
-        set({ proactiveUILearningEnabled: enabled });
-        const response = await typedApi.put('/system/user-settings', {
-          proactiveUILearningEnabled: enabled,
-        });
-        if (!response.success) {
-          throw new Error('Failed to save proactive UI learning setting');
-        }
-      } catch (err) {
-        console.error(
-          '[ProviderSettingsStore] Failed to update proactive UI learning setting:',
-          err
-        );
-        set({ proactiveUILearningEnabled: !enabled });
-      }
-    },
-
     setWakeWordSummonEnabled: async (enabled: boolean) => {
       try {
         // Update local state immediately for responsiveness
@@ -504,21 +468,6 @@ export const useProviderSettingsStore = create<ProviderSettingsState>()(
           err
         );
         set({ interactiveLearningDiarizationEnabled: !enabled });
-      }
-    },
-
-    setAgentLearningEnabled: async (enabled: boolean) => {
-      try {
-        set({ agentLearningEnabled: enabled });
-        const response = await typedApi.put('/system/user-settings', {
-          agentLearningEnabled: enabled,
-        });
-        if (!response.success) {
-          throw new Error('Failed to save agent learning setting');
-        }
-      } catch (err) {
-        console.error('[ProviderSettingsStore] Failed to update agent learning setting:', err);
-        set({ agentLearningEnabled: !enabled });
       }
     },
 

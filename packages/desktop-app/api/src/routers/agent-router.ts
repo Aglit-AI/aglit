@@ -9,7 +9,6 @@ import { container } from 'tsyringe';
 
 import type { AgentFact } from '@aglit-ai/types';
 import { AgentManagementService } from '../services/agent/agent-management-service';
-import { AgentLearningService } from '../services/agent/agent-learning-service';
 import { PendingUserMessageService } from '../services/chat/pending-user-message-service';
 import { initializeAgentSession } from '../services/chat/session-init-service';
 import {
@@ -59,7 +58,6 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
   const storageManager = container.resolve<FileStorageManager>('FileStorageManager');
   const systemSettingsService = container.resolve(SystemSettingsService);
   const pendingUserMessageService = container.resolve(PendingUserMessageService);
-  const agentLearningService = container.resolve(AgentLearningService);
   let desktopService: DesktopService | undefined;
   try {
     desktopService = container.resolve(DesktopService);

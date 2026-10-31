@@ -1810,37 +1810,6 @@ components:
           items:
             type: string
 
-    ProactiveExamplePhrasesResponse:
-      type: object
-      properties:
-        success:
-          type: boolean
-        sessionId:
-          type: string
-        agentId:
-          $ref: '#/components/schemas/AgentId'
-        phrases:
-          type: array
-          items:
-            type: string
-        generatedAt:
-          type: string
-          format: date-time
-        contextSummary:
-          type: object
-          properties:
-            applications:
-              type: integer
-            windows:
-              type: integer
-            tabs:
-              type: integer
-            historyEntries:
-              type: integer
-        error:
-          type: string
-      required: [success, sessionId, agentId, phrases]
-
     RailFeedTaskItem:
       type: object
       properties:
@@ -3185,43 +3154,6 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
 
-  /chats/proactive-example-phrases:
-    post:
-      operationId: getProactiveExamplePhrases
-      summary: Generate proactive example phrases for a hidden or pre-session context
-      tags: [Session]
-      parameters:
-        - name: agentId
-          in: query
-          required: false
-          schema:
-            $ref: '#/components/schemas/AgentId'
-        - name: sessionId
-          in: query
-          required: false
-          schema:
-            $ref: '#/components/schemas/SessionId'
-        - name: limit
-          in: query
-          required: false
-          schema:
-            type: integer
-            minimum: 1
-            maximum: 6
-      responses:
-        '200':
-          description: Example phrases generated
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ProactiveExamplePhrasesResponse'
-        '400':
-          description: Invalid request
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-
   /workspaces/{workspaceId}/rail-feed:
     get:
       operationId: getWorkspaceRailFeed
@@ -3325,44 +3257,6 @@ paths:
                 $ref: '#/components/schemas/GetChatResponse'
         '404':
           description: Session not found
-
-  /chats/{sessionId}/proactive-example-phrases:
-    post:
-      operationId: getSessionProactiveExamplePhrases
-      x-aglit-local-sdk-alternative: true
-      summary: Generate proactive example phrases for an existing session
-      tags: [Session]
-      parameters:
-        - name: sessionId
-          in: path
-          required: true
-          schema:
-            $ref: '#/components/schemas/SessionId'
-        - name: agentId
-          in: query
-          required: false
-          schema:
-            $ref: '#/components/schemas/AgentId'
-        - name: limit
-          in: query
-          required: false
-          schema:
-            type: integer
-            minimum: 1
-            maximum: 6
-      responses:
-        '200':
-          description: Example phrases generated
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ProactiveExamplePhrasesResponse'
-        '400':
-          description: Invalid request
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
 
   /chats/{sessionId}/stop:
     post:

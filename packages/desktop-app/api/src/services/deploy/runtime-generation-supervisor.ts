@@ -537,11 +537,7 @@ export const shouldHonorGenerationPinForRequest = (
   if (method === 'GET' && /^\/chats\/[^/]+$/.test(apiPath)) {
     return false;
   }
-  if (
-    method === 'POST' &&
-    (/^\/chats\/[^/]+\/voice-mode$/.test(apiPath) ||
-      /^\/chats\/[^/]+\/proactive-example-phrases$/.test(apiPath))
-  ) {
+  if (method === 'POST' && /^\/chats\/[^/]+\/voice-mode$/.test(apiPath)) {
     return false;
   }
   return true;

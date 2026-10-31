@@ -1,5 +1,4 @@
 import { CallToolResult } from '@aglit-ai/types';
-import type { DesktopAutomationTerminalProvider } from '../../../../core/terminal/desktop-automation-terminal-provider';
 import type {
   CommandHistoryEntry,
   TerminalSession,
@@ -17,14 +16,6 @@ import {
   formatWorkingDirectoryForDisplay,
   TERMINAL_SESSION_TOOL_ID,
 } from './terminal-tool-utils';
-
-/**
- * Extended context that includes OSA terminal provider
- */
-interface ExtendedToolContext extends ToolExecutionContext {
-  osaTerminalProvider?: DesktopAutomationTerminalProvider;
-  isOsaTerminal?: boolean;
-}
 
 const formatTerminalEvent = (event: TerminalEvent): string | null => {
   if (!event || !event.text) {
@@ -107,10 +98,8 @@ export class ViewTerminalTool {
         windowId = terminalService.getLatestTerminalId(conversationSessionId);
       }
 
-      let allowExternalTerminalListing = false;
       if (context && context.persistExecution !== false) {
         await terminalService.admitRegistryTerminal(context);
-        allowExternalTerminalListing = true;
       }
 
       if (!windowId) {
@@ -134,23 +123,6 @@ export class ViewTerminalTool {
           toolId: TERMINAL_SESSION_TOOL_ID,
         });
         return missingTerminalResult;
-      }
-
-      // Check if this is an OSA (external) terminal session
-      const extContext = context as ExtendedToolContext | undefined;
-      const isOsaTerminal =
-        extContext?.isOsaTerminal ||
-        windowId.startsWith('osa-terminal-') ||
-        windowId.startsWith('external-');
-
-      if (isOsaTerminal && extContext?.osaTerminalProvider) {
-        return this.viewOsaTerminal(
-          extContext.osaTerminalProvider,
-          windowId,
-          reason,
-          allowExternalTerminalListing,
-          context
-        );
       }
 
       const resolvedSessionId = conversationSessionId ?? windowId;
@@ -758,159 +730,7 @@ Run another command or wait for more output before calling \`p1_terminal\` with 
     );
   }
 
-  /**
-   * View an OSA (external) terminal session
-   */
-  private async viewOsaTerminal(
-    osaProvider: DesktopAutomationTerminalProvider,
-    terminalIdOrSessionId: string,
-    reason: string,
-    allowExternalTerminalListing: boolean,
-    context?: ToolExecutionContext
-  ): Promise<CallToolResult> {
-    // Find the session - could be sessionId or windowId
-    let sessionInfo = osaProvider.getSessionInfo(terminalIdOrSessionId);
 
-    // If not found by sessionId, try to find by windowId
-    if (!sessionInfo) {
-      const sessions = osaProvider.listSessions();
-      sessionInfo = sessions.find(s => s.windowId === terminalIdOrSessionId) || null;
-    }
-
-    if (!sessionInfo) {
-      // Terminal not found - list available OSA terminals
-      let availableText = '';
-
-      if (allowExternalTerminalListing) {
-        const openTerminals = await osaProvider.listOpenTerminals();
-        const osaSessions = osaProvider.listSessions();
-
-        if (osaSessions.length > 0) {
-          availableText = `\n\n**Attached OSA Sessions:**\n${osaSessions
-            .map(s => `- \`${s.sessionId}\` (${s.terminalApp}: ${s.title || 'Untitled'})`)
-            .join('\n')}`;
-        }
-        if (openTerminals.length > 0) {
-          availableText += `\n\n**Open Terminal Windows (not attached):**\n${openTerminals
-            .map(t => `- ${t.appName}: ${t.title || 'Untitled'} (window ${t.windowId})`)
-            .join('\n')}`;
-        }
-      } else if (process.platform === 'darwin') {
-        availableText =
-          '\n\nExternal terminal listings require a registry-authorized executable context.';
-      }
-
-      const result: CallToolResult = {
-        content: [
-          {
-            type: 'text',
-            text: `**OSA Terminal Not Found**
-
-Terminal \`${terminalIdOrSessionId}\` is not an active OSA terminal session.
-
-Use \`p1_terminal\` with \`{"action":"list"}\` to find available terminal window IDs, then attach with the appropriate tool.${availableText}`,
-          },
-        ],
-        isError: true,
-        _meta: {
-          toolName: 'terminal_session',
-          windowId: terminalIdOrSessionId,
-          action: 'view',
-          reason,
-          toolReason: reason,
-          toolId: TERMINAL_SESSION_TOOL_ID,
-          providerType: 'osa',
-        },
-      };
-      applyTerminalReasonMetadata(result, reason, 'view', {
-        toolId: TERMINAL_SESSION_TOOL_ID,
-      });
-      return result;
-    }
-
-    // Read terminal content
-    const readResult = await osaProvider.readContent(sessionInfo.sessionId, {
-      maxLines: 200,
-    });
-
-    if (!readResult.success) {
-      const errorResult: CallToolResult = {
-        content: [
-          {
-            type: 'text',
-            text: `**OSA Terminal Read Error**
-
-Failed to read content from ${sessionInfo.terminalApp || 'terminal'} window.
-
-**Error:** ${readResult.error}
-
-**Possible causes:**
-- Terminal window may have been closed
-- Accessibility permissions may be required
-- AppleScript may have timed out`,
-          },
-        ],
-        isError: true,
-        _meta: {
-          toolName: 'terminal_session',
-          sessionId: sessionInfo.sessionId,
-          windowId: sessionInfo.windowId,
-          action: 'view',
-          reason,
-          toolReason: reason,
-          toolId: TERMINAL_SESSION_TOOL_ID,
-          providerType: 'osa',
-        },
-      };
-      applyTerminalReasonMetadata(errorResult, reason, 'view', {
-        toolId: TERMINAL_SESSION_TOOL_ID,
-      });
-      return errorResult;
-    }
-
-    const content = readResult.content || '';
-    const lineCount = readResult.lineCount || content.split('\n').length;
-    const displayContent = content;
-
-    const successResult: CallToolResult = {
-      content: [
-        {
-          type: 'text',
-          text: `**External Terminal (OSA)**
-
-**App:** ${sessionInfo.terminalApp || 'Terminal'} | **Window:** ${sessionInfo.title || 'Untitled'}
-**Session ID:** \`${sessionInfo.sessionId}\` | **Terminal ID:** \`${sessionInfo.windowId}\`
-
-**Terminal Content** _(${lineCount} lines)_:
-
-\`\`\`
-${displayContent || '(terminal is empty)'}
-\`\`\`
-
-**Note:** This is a live external terminal. Use \`p1_terminal\` with \`{"action":"type"}\` to send keystrokes.`,
-        },
-      ],
-      isError: false,
-      _meta: {
-        toolName: 'terminal_session',
-        sessionId: sessionInfo.sessionId,
-        windowId: sessionInfo.windowId,
-        terminalApp: sessionInfo.terminalApp,
-        windowTitle: sessionInfo.title,
-        lineCount,
-        contentSize: content.length,
-        action: 'view',
-        reason,
-        toolReason: reason,
-        toolId: TERMINAL_SESSION_TOOL_ID,
-        providerType: 'osa',
-      },
-    };
-    applyTerminalReasonMetadata(successResult, reason, 'view', {
-      toolId: TERMINAL_SESSION_TOOL_ID,
-    });
-    return successResult;
-  }
 
   private async finalizeTerminalResult(
     baseResult: CallToolResult,

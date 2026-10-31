@@ -63,10 +63,10 @@ Windows PowerShell’s legacy native argument passing can alter raw multiline Ja
 - `terminal-profiles.json`
 - `tools/`
 - `security/`
-- `learning/proposals.json`
 
-## Agent Learning Proposals
+## Retired agent learning and proactive recording
 
-- Learning produces proposals (not auto-applied changes).
-- Stored in `learning/proposals.json`.
-- Visible in Memory dialog under `Proposals` with manual refresh.
+Agent learning, automatic tool-failure proposals, proactive desktop recording and
+their settings and proposal UI are retired. Do not start a learning queue or
+recommend enabling an old saved opt-in. Existing learning data is preserved as
+legacy data; explicit agent/app/website memory tools remain available.

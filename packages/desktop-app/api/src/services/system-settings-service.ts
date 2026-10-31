@@ -1,4 +1,4 @@
-import { delay, inject, singleton } from 'tsyringe';
+import { inject, singleton } from 'tsyringe';
 import { FileStorageManager } from './core/file-storage-manager';
 import {
   sanitizeAglitRouteTargets,
@@ -70,16 +70,6 @@ export interface SystemSettings {
    */
   toolApprovalMode?: 'all' | 'read_only' | 'intelligent' | 'none';
   /**
-   * @deprecated Proactive Autopilot is retired. Retained for settings compatibility; always false.
-   */
-  proactiveAgentModeEnabled?: boolean;
-  /**
-   * When enabled, the agent proactively learns from UI interactions (screen
-   * captures, activity analysis) to propose shortcuts and automations.
-   * Default: false
-   */
-  proactiveUILearningEnabled?: boolean;
-  /**
    * When enabled, wake words can summon agents into a new voice window.
    * Default: false
    */
@@ -99,11 +89,6 @@ export interface SystemSettings {
    * Default: false
    */
   interactiveLearningDiarizationEnabled?: boolean;
-  /**
-   * When enabled, agent learning service can generate proposals from completed sessions.
-   * Default: false
-   */
-  agentLearningEnabled?: boolean;
   /**
    * When enabled, hidden/ephemeral chats appear in session history.
    * Default: false
@@ -134,10 +119,16 @@ export interface SystemSettings {
   installedAt?: string;
   updatedAt?: string;
   mockSessionId?: string;
-  agentLearningToolFixResponse?: string;
-  agentLearningSessionResponse?: string;
   [key: string]: any;
 }
+
+const RETIRED_LEARNING_SETTINGS = [
+  'agentLearningEnabled', 'proactiveAgentModeEnabled', 'proactiveUILearningEnabled',
+  'agentLearningToolFixResponse', 'agentLearningSessionResponse',
+] as const;
+
+export const hasRetiredLearningSettings = (settings: object): boolean =>
+  RETIRED_LEARNING_SETTINGS.some(key => Object.prototype.hasOwnProperty.call(settings, key));
 
 /**
  * Service for managing system-level settings (user-agnostic)
@@ -216,7 +207,8 @@ export class SystemSettingsService {
       this.settingsRead = this.storageManager
         .get<SystemSettings>(SystemSettingsService.SETTINGS_DATABASE, 'settings')
         .then(settings => {
-          const resolved = { ...(settings || {}), proactiveAgentModeEnabled: false };
+          const resolved = { ...(settings || {}) };
+          for (const key of RETIRED_LEARNING_SETTINGS) delete resolved[key];
           // A read started before a write must not replace the committed cache.
           if (readGeneration !== this.committedSettingsGeneration && this.cachedSettings) return this.cachedSettings;
           if (this.cachedSettings && JSON.stringify([
@@ -271,6 +263,9 @@ export class SystemSettingsService {
   async updateSettings(updates: Partial<SystemSettings>): Promise<SystemSettings> {
     if (Object.prototype.hasOwnProperty.call(updates, 'runInVirtualMachine')) throw new Error('VM preference is retired; use native VM setup');
     if (Object.prototype.hasOwnProperty.call(updates, 'selectedVmId')) throw new Error('Legacy VM selection is retired');
+    if (hasRetiredLearningSettings(updates)) {
+      throw new Error('Agent learning and proactive recording settings are retired');
+    }
     // Fence before the first await; no receipt may be issued across a pending write.
     this.localChatWrites++;
     this.invalidateLocalChatRouting();
@@ -413,22 +408,6 @@ export class SystemSettingsService {
   }
 
   /**
-   * @deprecated Proactive Autopilot is retired, including existing saved opt-ins.
-   */
-  async isProactiveAgentModeEnabled(): Promise<boolean> {
-    return false;
-  }
-
-  /**
-   * Check if proactive UI learning is enabled (screen analysis, activity learning).
-   * Default: false
-   */
-  async isProactiveUILearningEnabled(): Promise<boolean> {
-    const setting = await this.getSetting<boolean>('proactiveUILearningEnabled');
-    return setting === true;
-  }
-
-  /**
    * Check if wake word summon is enabled (wake word opens a new voice window).
    * Default: false
    */
@@ -452,15 +431,6 @@ export class SystemSettingsService {
    */
   async isInteractiveLearningDiarizationEnabled(): Promise<boolean> {
     const setting = await this.getSetting<boolean>('interactiveLearningDiarizationEnabled');
-    return setting === true;
-  }
-
-  /**
-   * Check if agent learning service is enabled.
-   * Default: false
-   */
-  async isAgentLearningEnabled(): Promise<boolean> {
-    const setting = await this.getSetting<boolean>('agentLearningEnabled');
     return setting === true;
   }
 
@@ -650,11 +620,6 @@ export class SystemSettingsService {
       result.interactiveLearningDiarizationEnabled = typeof val === 'boolean' ? val : undefined;
     }
 
-    if ('agentLearningEnabled' in updates) {
-      const val = updates.agentLearningEnabled;
-      result.agentLearningEnabled = typeof val === 'boolean' ? val : undefined;
-    }
-
     if ('wakeWordSummonEnabled' in updates) {
       const val = updates.wakeWordSummonEnabled;
       result.wakeWordSummonEnabled = typeof val === 'boolean' ? val : undefined;
@@ -663,11 +628,6 @@ export class SystemSettingsService {
     if ('wakeWordSummonMode' in updates) {
       const val = updates.wakeWordSummonMode;
       result.wakeWordSummonMode = val === 'voice' || val === 'text' ? val : undefined;
-    }
-
-    if ('proactiveUILearningEnabled' in updates) {
-      const val = updates.proactiveUILearningEnabled;
-      result.proactiveUILearningEnabled = typeof val === 'boolean' ? val : undefined;
     }
 
     if ('biometricToolApprovalEnabled' in updates) {
@@ -746,17 +706,6 @@ export class SystemSettingsService {
         // Valid value, keep it
       } else {
         result.toolApprovalMode = undefined;
-      }
-    }
-
-    // Legacy clients and stored opt-ins cannot reactivate the retired feature.
-    result.proactiveAgentModeEnabled = false;
-
-    if ('proactiveUILearningEnabled' in result) {
-      if (typeof result.proactiveUILearningEnabled === 'boolean') {
-        result.proactiveUILearningEnabled = result.proactiveUILearningEnabled === true;
-      } else {
-        result.proactiveUILearningEnabled = undefined;
       }
     }
 

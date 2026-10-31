@@ -29,7 +29,6 @@ import { resolveToolIcon, type SessionActivitySnapshotEvent } from '@aglit-ai/ty
 import { container } from 'tsyringe';
 
 import { AgentManagementService } from '../services/agent/agent-management-service';
-import { AgentLearningService } from '../services/agent/agent-learning-service';
 import { PausedToolService } from '../runtime/desktop-approvals';
 import { ApiKeyService } from '../services/auth/api-key-service';
 import {
@@ -436,7 +435,6 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
   const sessionTodoService = container.resolve(SessionTodoService);
   const systemSettingsService = container.resolve(SystemSettingsService);
   const pendingUserMessageService = container.resolve(PendingUserMessageService);
-  const agentLearningService = container.resolve(AgentLearningService);
   const taskService = container.resolve(TaskService);
 
   const chatHistoryService = container.resolve(ChatHistoryService);
@@ -1839,7 +1837,6 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
         storageManager,
 
         pendingUserMessageService,
-        agentLearningService,
 
         taskService,
       }
@@ -1879,52 +1876,6 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
     }
 
     res.status(result.status).json(result.body);
-  };
-
-  const proactiveExamplePhrasesHandler = async (req: Request, res: Response) => {
-    const sessionIdParam =
-      typeof req.params?.sessionId === 'string' ? req.params.sessionId : undefined;
-    const querySessionId =
-      typeof req.query?.sessionId === 'string' && req.query.sessionId.trim().length > 0
-        ? req.query.sessionId.trim()
-        : undefined;
-    const bodySessionId =
-      typeof req.body?.sessionId === 'string' && req.body.sessionId.trim().length > 0
-        ? req.body.sessionId.trim()
-        : undefined;
-    const sessionId =
-      (typeof sessionIdParam === 'string' && sessionIdParam.trim().length > 0
-        ? sessionIdParam.trim()
-        : undefined) ??
-      bodySessionId ??
-      querySessionId ??
-      'hidden';
-
-    const queryAgentId = typeof req.query?.agentId === 'string' ? req.query.agentId : undefined;
-    const bodyAgentId = typeof req.body?.agentId === 'string' ? req.body.agentId : undefined;
-    const explicitAgentId = bodyAgentId ?? queryAgentId;
-    const resolvedAgentId =
-      (sessionId !== 'hidden'
-        ? resolveAgentIdForSession(sessionId, explicitAgentId, storageManager)
-        : null) ??
-      explicitAgentId ??
-      null;
-
-    if (!resolvedAgentId || resolvedAgentId.trim().length === 0) {
-      return res.status(400).json({
-        success: false,
-        error: 'agentId is required (or inferable from sessionId)',
-      });
-    }
-
-    // Keep the existing authenticated contract for older clients during rollout.
-    // Proactive generation is retired; this endpoint performs no background work.
-    return res.status(200).json({
-      success: true,
-      sessionId,
-      agentId: resolvedAgentId.trim(),
-      phrases: [],
-    });
   };
 
   const readOversight = async (scope: NonNullable<RemoteAccessRequest['authorizedApprovalOversight']>) => {
@@ -2014,16 +1965,6 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
       path: '/init',
       method: 'POST',
       handler: initSessionHandler,
-    },
-    {
-      path: '/proactive-example-phrases',
-      method: 'POST',
-      handler: proactiveExamplePhrasesHandler,
-    },
-    {
-      path: '/:sessionId/proactive-example-phrases',
-      method: 'POST',
-      handler: proactiveExamplePhrasesHandler,
     },
     {
       path: '/',

@@ -14,7 +14,6 @@ import {
 } from '@aglit-ai/types';
 
 import type { AgentManagementService } from '../agent/agent-management-service';
-import type { AgentLearningService } from '../agent/agent-learning-service';
 import { resolveAgentProviderSettings } from '../agent/agent-provider-settings';
 import type { FileStorageManager } from '../core/file-storage-manager';
 import type { SystemSettingsService } from '../system-settings-service';
@@ -36,7 +35,6 @@ export interface InitSessionDeps {
 
   systemSettingsService: SystemSettingsService;
   pendingUserMessageService: PendingUserMessageService;
-  agentLearningService: AgentLearningService;
   taskService?: TaskService;
 }
 
