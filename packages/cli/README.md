@@ -8,8 +8,8 @@ After the CLI and a compatible signed desktop release have been published:
 ```sh
 pnpm add -g @aglit-ai/cli
 aglit
-aglit start --headed
-aglit start --headless
+aglit ui
+aglit start
 aglit status
 aglit disable
 aglit enable
@@ -18,10 +18,9 @@ aglit uninstall
 
 Run `aglit` in an interactive terminal to open the guided setup. `aglit init`
 also runs this flow and installs the signed runtime if it is missing. Setup asks
-for a computer name and whether to keep the app in the background or open its
-Desktop window. **Headless is the default**, including login startup. Headed
-mode is an explicit choice; it shows the same app and profile. `aglit start
---headless` hides its window without disabling its connection.
+for a computer name and AI provider, then enables Anywhere Access. It runs in
+the background without a window-mode prompt. After setup, `aglit ui`
+opens the Desktop window using the same app and profile. `aglit start` hides its window without disabling its connection.
 
 Setup opens Aglit's Google login in the browser,
 detects existing Codex/Claude logins, and uses a configured authenticated provider
@@ -32,21 +31,22 @@ accounts remain owned by the user; uninstall does not delete their original logi
 ```sh
 aglit init --name "Office Mac" --provider codex
 aglit providers
+aglit rename --name "Office Mac"
+aglit console
 aglit teams
 aglit pipelines
 aglit pipelines --open
-aglit init --name "Office Mac" --provider auto --team TEAM_ID
 aglit invite USER_EMAIL --team TEAM_ID
 ```
 
-The terminal shows the current account's team memberships and authorized
-pipeline devices. `aglit pipelines --open` opens the existing encrypted pipeline
-viewer for pipeline contents and controls. A device listed in the catalog is not
-proof that its pipelines are connected. Team selection remains invitation
-context; it does not share the newly registered computer.
+Setup registers a Personal computer with your signed-in account. It asks for its
+name and AI provider, requests the required OS permissions, and enables Anywhere
+Access. Team selection and pipeline discovery are separate from setup.
+Use `aglit teams` to inspect memberships and `aglit pipelines --open` to open the
+encrypted pipeline viewer. A listed device does not prove its pipelines are connected.
 
 For unattended setup, use `aglit init --json --name "Office Mac" --provider codex
---account YOUR_EMAIL --headless`. `--account` checks the actual signed-in
+--account YOUR_EMAIL`. `--account` checks the actual signed-in
 account before configuration or remote access is enabled; it never selects or
 impersonates an account. JSON mode and redirected input skip interactive prompts.
 Provide an explicit `--provider` when detection
@@ -65,7 +65,7 @@ Successful registration prints the direct employee link at
 `https://console.aglit.ai/employees/<device-id>` and includes it as `employeeUrl`
 in JSON output.
 
-`--team` selects the existing backend team/invitation scope. It does not grant team
+`aglit invite EMAIL --team TEAM_ID` uses the existing backend invitation scope. It does not grant team
 members access to a separately registered personal computer. The backend requires
 current accepted membership/admin authority for its operations; a pending
 invitation is not access. Shared computer enrollment needs an authoritative team

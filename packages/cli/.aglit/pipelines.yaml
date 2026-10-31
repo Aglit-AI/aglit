@@ -8,6 +8,11 @@ inputs:
   - ../../scripts/dev/deployer-secrets.cjs
   - ../../scripts/dev/low-resource-run.js
 stages:
+  - id: check
+    name: Validate CLI
+    command: check
+    runner:
+      platform: darwin
   - id: build
     name: Pack and inspect
     command: build
