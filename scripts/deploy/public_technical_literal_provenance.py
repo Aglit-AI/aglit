@@ -12,9 +12,11 @@ import json
 import pathlib
 import re
 
-_PACKET_SHA256 = '23cd73af32b744f28b3e3722b3e07ff65a5260af55e6851f2809c8c283339c40'
+_PACKET_SHA256 = 'ba0f7c8fb7f82c1587762a32415bbc47f3d7fd17a82e077b3dc075b5163b07b8'
 SOURCE_PATHS = ('packages/desktop-app/api/src/middleware/remote-api-access-security-middleware.ts', 'packages/desktop-app/api/src/remote-access-server.ts', 'packages/desktop-app/api/src/routers/workspaces-router.ts', 'packages/desktop-app/api/src/services/chat/invitation-email-sender.ts', 'packages/desktop-app/api/src/services/core/auto-updater-service.ts', 'packages/desktop-app/api/src/services/core/telemetry-proxy-service.ts', 'packages/desktop-app/api/src/services/provider/model-proxy-token.ts', 'packages/desktop-app/api/src/services/task/task-email-relay-service.ts', 'packages/desktop-app/api/src/services/tool/shared/tool-git.ts', 'packages/desktop-app/electron/main.ts', 'packages/public-api/src/worker/team-access-catalog-shared.ts', 'packages/types/schema/api.openapi.yaml', 'packages/types/schema/runtime-api.openapi.yaml', 'packages/types/src/i18n/translations/en.ts', 'packages/types/src/social-links.ts', 'packages/pipeline-app/src/pipeline-controller-manifest.cjs', 'packages/pipeline-app/src/pipeline-controller-source.cjs', 'packages/host-app/electron/customer-mac-vendor-consumer.ts')
-_ROLES = frozenset(('tool-git-author', 'reserved-websocket-fallback', 'telemetry-template-boundary', 'startup-log-template-boundary', 'schema-sender-email-pattern-example', 'schema-recipient-email-pattern-example', 'checkout-email-placeholder', 'public-support-question', 'public-support-billing', 'public-support-seat-upgrade', 'public-support-subscription-status', 'public-support-plan-change', 'public-tiktok-link', 'inline-message-content-id', 'synthetic-intro-message-id', 'public-github-ssh-host', 'default-local-user-sentinel', 'worker-api-key-identity-sentinel', 'gmail-send-as-endpoint', 'gmail-send-endpoint', 'local-provider-models-get-route', 'local-computer-metrics-get-route', 'legacy-release-api-path-check', 'runtime-manager-alias-template', 'pipeline-controller-public-repository', 'pipeline-controller-public-source-repository', 'customer-vendor-existing-profile-guard', 'mobile-workspace-preview-uri'))
+OPTIONAL_SOURCE_PATHS = ('packages/desktop-app/api/src/services/chat/managed-invitation-team.ts',)
+
+_ROLES = frozenset(('tool-git-author', 'reserved-websocket-fallback', 'telemetry-template-boundary', 'startup-log-template-boundary', 'schema-sender-email-pattern-example', 'schema-recipient-email-pattern-example', 'checkout-email-placeholder', 'public-support-question', 'public-support-billing', 'public-support-seat-upgrade', 'public-support-subscription-status', 'public-support-plan-change', 'public-tiktok-link', 'inline-message-content-id', 'synthetic-intro-message-id', 'public-github-ssh-host', 'default-local-user-sentinel', 'worker-api-key-identity-sentinel', 'gmail-send-as-endpoint', 'gmail-send-endpoint', 'local-provider-models-get-route', 'local-computer-metrics-get-route', 'legacy-release-api-path-check', 'runtime-manager-alias-template', 'managed-invitation-manager-alias-template', 'pipeline-controller-public-repository', 'pipeline-controller-public-source-repository', 'customer-vendor-existing-profile-guard', 'mobile-workspace-preview-uri'))
 _WINDOWS_SCHEMA_SUPPORT_ROLES = frozenset((
     'schema-sender-email-pattern-example', 'schema-recipient-email-pattern-example',
     'checkout-email-placeholder', 'public-support-question', 'public-support-billing',
@@ -30,7 +32,7 @@ _WINDOWS_MEMBER_ROLES = {
             'public-tiktok-link', 'tool-git-author', 'inline-message-content-id',
             'synthetic-intro-message-id', 'default-local-user-sentinel',
             'worker-api-key-identity-sentinel', 'public-github-ssh-host',
-            'runtime-manager-alias-template', 'telemetry-template-boundary',
+            'runtime-manager-alias-template', 'managed-invitation-manager-alias-template', 'telemetry-template-boundary',
             'gmail-send-as-endpoint', 'gmail-send-endpoint',
         )),
 }
@@ -70,7 +72,7 @@ def _packet():
         if (set(rule) != {'role', 'category', 'sourcePath', 'sourceSnippet',
                          'sourceSnippetSha256', 'context', 'contextSha256',
                          'matchOffset', 'matchBytes', 'matchSha256'}
-                or rule['sourcePath'] not in SOURCE_PATHS
+                or rule['sourcePath'] not in SOURCE_PATHS + OPTIONAL_SOURCE_PATHS
                 or rule['category'] not in ('email-address', 'developer-profile')):
             raise ValueError('Fixed technical proof rule required')
         snippet, context = rule['sourceSnippet'].encode(), rule['context'].encode()
@@ -201,7 +203,7 @@ _MAC_MEMBER_ROLES = {
         _MAC_MCP_ROLES | frozenset((
             'tool-git-author', 'inline-message-content-id', 'synthetic-intro-message-id',
             'default-local-user-sentinel', 'worker-api-key-identity-sentinel',
-            'public-github-ssh-host', 'runtime-manager-alias-template',
+            'public-github-ssh-host', 'runtime-manager-alias-template', 'managed-invitation-manager-alias-template',
             'telemetry-template-boundary', 'gmail-send-as-endpoint', 'gmail-send-endpoint',
         )),
 }
@@ -262,14 +264,15 @@ def _member_matches(source_path, member, platform, role=None):
 class Provenance:
     def __init__(self, source, blobs):
         if (type(source) is not str or not re.fullmatch('[a-f0-9]{40}', source)
-                or type(blobs) is not dict or set(blobs) != set(SOURCE_PATHS)
+                or type(blobs) is not dict or not set(SOURCE_PATHS) <= set(blobs)
+                or not set(blobs) <= set(SOURCE_PATHS + OPTIONAL_SOURCE_PATHS)
                 or any(type(body) is not bytes or not 0 < len(body) <= 2 * 1024**2
                        for body in blobs.values())):
             raise ValueError('Exact immutable release source blobs required')
         self._source = source
         self._hashes = {name: _sha(body) for name, body in blobs.items()}
         self._rules = tuple(rule for rule in _packet()
-                            if rule['_snippet'] in blobs[rule['sourcePath']])
+                            if rule['sourcePath'] in blobs and rule['_snippet'] in blobs[rule['sourcePath']])
 
     def applies(self, member, platform):
         return any(_member_matches(rule['sourcePath'], member, platform, rule['role'])

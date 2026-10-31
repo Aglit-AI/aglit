@@ -51,6 +51,10 @@ _native_spec = importlib.util.spec_from_file_location('native_elicitation_contra
 native_elicitation = importlib.util.module_from_spec(_native_spec)
 _native_spec.loader.exec_module(native_elicitation)
 
+_technical_spec = importlib.util.spec_from_file_location('release_technical_literals', pathlib.Path(__file__).with_name('public_technical_literal_provenance.py'))
+public_technical = importlib.util.module_from_spec(_technical_spec)
+_technical_spec.loader.exec_module(public_technical)
+
 _cua_spec = importlib.util.spec_from_file_location('release_codex_computer_use', pathlib.Path(__file__).with_name('public_codex_computer_use_provenance.py'))
 public_cua = importlib.util.module_from_spec(_cua_spec)
 _cua_spec.loader.exec_module(public_cua)
@@ -268,7 +272,7 @@ def read_source_input(raw, source):
     try:
         value = json.loads(raw, object_pairs_hook=unique)
         expected = set(owned_source_paths())
-        optional = set(public_renderer.OPTIONAL_SOURCE_PATHS)
+        optional = set(public_renderer.OPTIONAL_SOURCE_PATHS + public_technical.OPTIONAL_SOURCE_PATHS)
         if TARGET_PLATFORM == 'mac':
             optional.add(public_cua.SOURCE_PATH)
         if TARGET_PLATFORM in ('mac', 'win'):
@@ -320,7 +324,7 @@ def configure_source(source, lock_bytes=None, owned_blobs=None, builder_patch=No
         owned_blobs = {name: release_source_blob(source, name, 2 * 1024**2)
                        for name in owned_source_paths()}
         repo = pathlib.Path(__file__).resolve().parents[2]
-        for name in (*public_renderer.OPTIONAL_SOURCE_PATHS, *((public_cua.SOURCE_PATH,) if TARGET_PLATFORM == 'mac' else ())):
+        for name in (*public_renderer.OPTIONAL_SOURCE_PATHS, *public_technical.OPTIONAL_SOURCE_PATHS, *((public_cua.SOURCE_PATH,) if TARGET_PLATFORM == 'mac' else ())):
             found = subprocess.run(['git', '--no-replace-objects', '-C', str(repo),
                 'ls-tree', '-z', source, '--', name], stdin=subprocess.DEVNULL,
                 stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=30)
@@ -370,7 +374,8 @@ def configure_source(source, lock_bytes=None, owned_blobs=None, builder_patch=No
                 pathlib.Path(__file__).with_name('public_technical_literal_provenance.py'))
             module = importlib.util.module_from_spec(spec)
             spec.loader.exec_module(module)
-            technical_provenance = module.Provenance(source, {name: owned_blobs[name] for name in module.SOURCE_PATHS})
+            technical_provenance = module.Provenance(source, {name: owned_blobs[name] for name in
+                module.SOURCE_PATHS + module.OPTIONAL_SOURCE_PATHS if name in owned_blobs})
         except Exception:
             raise Rejected('source-technical-literal-proof') from None
     if owned_blobs is not None and all(name in owned_blobs for name in public_renderer.SOURCE_PATHS):
