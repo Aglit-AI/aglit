@@ -72,7 +72,6 @@ import { TaskService } from './services/task/task-service';
 import { TaskSchedulerService } from './services/task/task-scheduler-service';
 import { TaskSlackSocketModeService } from './services/task/task-slack-socket-mode-service';
 import { WorkspaceStartStreamHeartbeatService } from './services/workspace/workspace-start-stream-heartbeat-service';
-import { SemanticMatchingService } from './services/tool/semantic-matching-service';
 import {
   prewarmRandomPhotoRailAssets,
   prewarmRandomPhotoSampler,
@@ -352,18 +351,7 @@ export async function bootstrapServices(options: BootstrapOptions = {}): Promise
   container.registerInstance('ToolsProviderService', toolsProviderService);
   agentManagementService.setToolsProviderService(toolsProviderService);
 
-  // Register AgentLearningService before agent validation or tool-cache construction.
-  // System agent registration validates tool ids, which can resolve SystemToolsProvider.
-  const { AgentLearningService } = await import('./services/agent/agent-learning-service');
-  const agentLearningService =
-    container.resolve<InstanceType<typeof AgentLearningService>>(AgentLearningService);
-  container.registerInstance('AgentLearningService', agentLearningService);
-  agentLearningService.start();
-  if (agentManagementService?.setAgentLearningService) {
-    agentManagementService.setAgentLearningService(agentLearningService);
-  }
-
-  // Register system agents (voice intent classifier, vision analysis)
+  // Register the approval classifier and managed system agents
   const { getSystemAgents } = await import('./services/agent/system-agents');
   const systemAgents = getSystemAgents();
   for (const agent of systemAgents) {
@@ -453,19 +441,6 @@ export async function bootstrapServices(options: BootstrapOptions = {}): Promise
   container.registerInstance('ProviderProcessManagerService', providerProcessManager);
   container.registerInstance('ProviderInvocationService', providerProcessManager);
   container.registerInstance(ProviderProcessManagerService, providerProcessManager);
-
-  // Pre-initialize semantic matching service (8+ seconds on first use)
-  // This moves the heavy model loading to startup rather than first request
-  if (!options.skipWarmup) {
-    console.log('[Bootstrap] Pre-initializing semantic matching service...');
-    const semanticService = container.resolve<SemanticMatchingService>(SemanticMatchingService);
-    try {
-      await semanticService.initialize();
-      console.log('[Bootstrap] Semantic matching service initialized');
-    } catch (err) {
-      console.warn('[Bootstrap] Semantic service initialization failed:', err);
-    }
-  }
 
   // Refresh tool cache (can be slow)
   if (!options.skipWarmup) {

@@ -36,7 +36,6 @@ import path from 'node:path';
 import { container } from 'tsyringe';
 
 import { PathManager } from '../../../../../utils/path-manager';
-import { AgentLearningService } from '../../../../agent/agent-learning-service';
 import { AgentManagementService } from '../../../../agent/agent-management-service';
 import { ChatHistoryService, readSessionConfig } from '../../../../chat/chat-history-service';
 import {
@@ -3397,7 +3396,6 @@ export class TaskTool extends BaseTool {
 
           systemSettingsService: container.resolve(SystemSettingsService),
           pendingUserMessageService: container.resolve(PendingUserMessageService),
-          agentLearningService: container.resolve(AgentLearningService),
 
           taskService: this.taskService,
         }

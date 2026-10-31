@@ -127,27 +127,6 @@ $defs:
       subscores:
         type: object
         description: Subscores.
-      suggestedExamplePhrases:
-        type: array
-        items:
-          type: object
-          properties:
-            phrase:
-              type: string
-              description: The example phrase text.
-            tags:
-              type: array
-              items:
-                type: string
-              description: Optional tags for categorization (e.g., ["suggested"]).
-          required:
-            - phrase
-          additionalProperties: false
-        description: 3 suggested example phrases for the.
-        maxItems: 3
-      suggestedIntroductionPhrase:
-        type: string
-        description: A personalized introduction phrase for the.
   P1SystemRespondToUserOutput:
     type: object
     properties:

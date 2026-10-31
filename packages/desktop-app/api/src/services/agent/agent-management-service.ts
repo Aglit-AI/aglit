@@ -91,7 +91,6 @@ import {
 import { TaskService } from '../task/task-service';
 import { requireBiometricToolApproval } from '../tool/first-party-providers/system/tools/biometric-approval';
 import { validateToolInputArgs } from '../tool/first-party-providers/system/tools/execute-tools';
-import type { AgentLearningService } from './agent-learning-service';
 import { PausedToolService, PendingApprovalEntry } from '../../runtime/desktop-approvals';
 
 import { LiveStreamControllerService } from '../live-stream/live-stream-controller-service';
@@ -1252,8 +1251,6 @@ export class AgentManagementService {
     @inject(delay(() => SessionManager)) private sessionManager?: SessionManager,
     @inject('SystemSettingsService')
     private systemSettingsService?: SystemSettingsServiceLike,
-    @inject('AgentLearningService')
-    private agentLearningService?: AgentLearningService
   ) {
     // Initialize background execution manager
     this.backgroundManager = new BackgroundExecutionManager({
@@ -1275,10 +1272,6 @@ export class AgentManagementService {
 
   public setPushNotificationService(service: PushNotificationService): void {
     this.pushNotificationService = service;
-  }
-
-  public setAgentLearningService(service: AgentLearningService): void {
-    this.agentLearningService = service;
   }
 
   private resolveNotificationSessionScope(
@@ -6074,29 +6067,6 @@ export class AgentManagementService {
             });
         }
 
-        if (persistToolExecution && deferredResult?.isError && this.agentLearningService) {
-          const deferredErrorMessage = (() => {
-            const contentArray = Array.isArray(deferredResult.content)
-              ? deferredResult.content
-              : [];
-            const textBlock = contentArray.find(
-              item => item && typeof item === 'object' && (item as any).type === 'text'
-            ) as { text?: string } | undefined;
-            return textBlock?.text?.trim() || 'Tool execution failed';
-          })();
-          void this.agentLearningService.handleToolFailure({
-            agentId,
-            sessionId: requestSessionId,
-            toolId: tool?.id || toolName,
-            toolName,
-            toolDisplayName: toolDisplayName,
-            toolDescription: tool?.description,
-            toolArgs: args.sensitive_text === true ? sanitizeToolResponseForStorage(args) : args,
-            errorMessage: deferredErrorMessage,
-            toolReason: normalizedToolReason,
-          });
-        }
-
         if (
           (shouldAutoResumeAfterDirectToolExecution ||
             (pendingToolExecutionIdFromApproval && approvalResultPersisted)) &&
@@ -6119,20 +6089,6 @@ export class AgentManagementService {
         console.error('Execute tool error (deferred):', deferredError);
         const deferredErrorMessage =
           deferredError instanceof Error ? deferredError.message : 'Failed to execute tool';
-
-        if (persistToolExecution && this.agentLearningService && tool) {
-          void this.agentLearningService.handleToolFailure({
-            agentId,
-            sessionId: requestSessionId,
-            toolId: tool.id || toolName,
-            toolName,
-            toolDisplayName: toolDisplayName,
-            toolDescription: tool.description,
-            toolArgs: args.sensitive_text === true ? sanitizeToolResponseForStorage(args) : args,
-            errorMessage: deferredErrorMessage,
-            toolReason: normalizedToolReason,
-          });
-        }
 
         if (requestSessionId) {
           const errorMetadata: Record<string, unknown> = {
@@ -6628,27 +6584,6 @@ export class AgentManagementService {
       // Result should already be in MCP format
       const mcpResult: CallToolResult = result;
 
-      if (persistToolExecution && mcpResult?.isError && this.agentLearningService) {
-        const errorMessage = (() => {
-          const contentArray = Array.isArray(mcpResult.content) ? mcpResult.content : [];
-          const textBlock = contentArray.find(
-            item => item && typeof item === 'object' && (item as any).type === 'text'
-          ) as { text?: string } | undefined;
-          return textBlock?.text?.trim() || 'Tool execution failed';
-        })();
-        void this.agentLearningService.handleToolFailure({
-          agentId,
-          sessionId: requestSessionId,
-          toolId: tool?.id || toolName,
-          toolName,
-          toolDisplayName: toolDisplayName,
-          toolDescription: tool?.description,
-          toolArgs: args.sensitive_text === true ? sanitizeToolResponseForStorage(args) : args,
-          errorMessage,
-          toolReason: normalizedToolReason,
-        });
-      }
-
       verboseLog(`🔍 [AgentManagementService] Tool execution logging:`, {
         toolName,
         hasMeta: !!_meta,
@@ -6776,20 +6711,6 @@ export class AgentManagementService {
         baseMetadataForNonStreaming && typeof baseMetadataForNonStreaming === 'object'
           ? ({ ...baseMetadataForNonStreaming } as Record<string, unknown>)
           : undefined;
-
-      if (persistToolExecutionForNonStreaming && this.agentLearningService && tool) {
-        void this.agentLearningService.handleToolFailure({
-          agentId,
-          sessionId: requestSessionId,
-          toolId: tool.id || toolName,
-          toolName,
-          toolDisplayName: toolDisplayNameForError,
-          toolDescription: tool.description,
-          toolArgs: args.sensitive_text === true ? sanitizeToolResponseForStorage(args) : args,
-          errorMessage,
-          toolReason: normalizedToolReason,
-        });
-      }
 
       const toolExecutionId = toolExecutionIdForNonStreaming;
       if (

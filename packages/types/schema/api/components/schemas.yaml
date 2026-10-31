@@ -3237,10 +3237,6 @@ components:
         toolApprovalMode:
           type: string
           enum: [all, read_only, intelligent, none]
-        proactiveAgentModeEnabled:
-          type: boolean
-        proactiveUILearningEnabled:
-          type: boolean
         wakeWordSummonEnabled:
           type: boolean
         wakeWordSummonMode:
@@ -3249,8 +3245,6 @@ components:
         interactiveLearningEnabled:
           type: boolean
         interactiveLearningDiarizationEnabled:
-          type: boolean
-        agentLearningEnabled:
           type: boolean
         showHiddenChats:
           type: boolean

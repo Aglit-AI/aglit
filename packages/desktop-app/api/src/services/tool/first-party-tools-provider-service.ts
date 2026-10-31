@@ -46,50 +46,6 @@ export type RegisteredTool = ProviderTool & {
   execute: (args: Record<string, any>, context: ToolExecutionContext) => Promise<CallToolResult>;
 };
 
-const hasOwn = (value: Record<string, any>, key: string): boolean =>
-  Object.prototype.hasOwnProperty.call(value, key);
-
-export const applyRemoteBackgroundDefaults = (
-  toolId: string,
-  args: Record<string, any>,
-  context?: ToolExecutionContext
-): Record<string, any> => {
-  if (!context?.isRemoteSession) {
-    return args;
-  }
-
-  const action = typeof args.action === 'string' ? args.action.trim().toLowerCase() : undefined;
-  const isBrowserLaunch =
-    (toolId === 'p1_browser' && (action === 'navigate' || action === 'open_tab')) ||
-    toolId === 'p1_browser_navigate' ||
-    toolId === 'p1_browser_open_tab';
-  if (isBrowserLaunch) {
-    const hasBrowserFocusPreference =
-      hasOwn(args, 'openInBackground') || hasOwn(args, 'background') || hasOwn(args, 'active');
-    if (!hasBrowserFocusPreference) {
-      return {
-        ...args,
-        openInBackground: true,
-      };
-    }
-  }
-
-  const isDesktopOpen =
-    (toolId === 'p1_desktop' && action === 'open') || toolId === 'p1_desktop_open';
-  if (isDesktopOpen) {
-    const hasDesktopFocusPreference =
-      hasOwn(args, 'activateApp') || hasOwn(args, 'activate') || hasOwn(args, 'background');
-    if (!hasDesktopFocusPreference) {
-      return {
-        ...args,
-        activateApp: false,
-      };
-    }
-  }
-
-  return args;
-};
-
 @singleton()
 export class FirstPartyToolsProviderService implements ToolProviderAdapter {
   private static readonly DISABLED_FIRST_PARTY_TOOL_IDS = new Set<string>([]);
@@ -532,8 +488,6 @@ export class FirstPartyToolsProviderService implements ToolProviderAdapter {
               );
             }
           }
-
-          finalArgs = applyRemoteBackgroundDefaults(toolId, finalArgs, context);
 
           if (tool.validateArgs) {
             tool.validateArgs(finalArgs);

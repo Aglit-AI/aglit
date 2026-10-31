@@ -604,8 +604,6 @@ export const SettingsDialog = memo(function SettingsDialog({
     setWakeWordSummonMode,
     interactiveLearningDiarizationEnabled,
     setInteractiveLearningDiarizationEnabled,
-    agentLearningEnabled,
-    setAgentLearningEnabled,
     showHiddenChats,
     setShowHiddenChats,
     biometricToolApprovalEnabled,
@@ -1424,13 +1422,6 @@ export const SettingsDialog = memo(function SettingsDialog({
             label: 'Smart Summons',
             description: t('settings.wakeWordSummonDescription'),
             Icon: Mic,
-          },
-          {
-            id: 'preferences-learning',
-            label: t('settingsDialog.agentLearningTitle'),
-            description: t('settingsDialog.agentLearningDescription'),
-            Icon: BrainCircuit,
-            status: agentLearningEnabled ? 'On' : 'Off',
           },
           {
             id: 'preferences-stt-corrections',
@@ -2744,42 +2735,6 @@ export const SettingsDialog = memo(function SettingsDialog({
                 </div>
               </div>
             ) : null}
-          </div>
-        );
-      case 'preferences-learning':
-        return (
-          <div className={settingsCardClassName}>
-            <div className="flex items-start gap-3">
-              <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-emerald-500/10">
-                <BrainCircuit size={18} className="text-emerald-400" />
-              </div>
-              <div className="min-w-0 flex-1">
-                <p className="text-sm font-medium text-slate-100">
-                  {t('settingsDialog.agentLearningTitle')}
-                </p>
-                <p className="mt-1 text-[11px] leading-5 text-slate-400">
-                  {t('settingsDialog.agentLearningDescription')}
-                </p>
-              </div>
-            </div>
-            <div className="mt-5 flex items-center justify-between">
-              <span className="text-xs text-slate-400">
-                {t('settingsDialog.enableLearningProposals')}
-              </span>
-              <button
-                type="button"
-                onClick={() => setAgentLearningEnabled(!agentLearningEnabled)}
-                className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full transition ${
-                  agentLearningEnabled ? 'bg-emerald-500' : 'bg-slate-600/50'
-                }`}
-              >
-                <span
-                  className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition ${
-                    agentLearningEnabled ? 'translate-x-4' : 'translate-x-0.5'
-                  }`}
-                />
-              </button>
-            </div>
           </div>
         );
       case 'preferences-stt-corrections':

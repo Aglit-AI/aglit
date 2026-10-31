@@ -27,7 +27,6 @@ import { PathManager } from '../utils/path-manager';
 import { findClaudeCredentialsInKeychain } from '../utils/claude-keychain';
 import { formatShellInvocation } from '../services/core/terminal/terminal-shell-command';
 import { normalizeProviderInput } from '@aglit-ai/types';
-import { AgentLearningService } from '../services/agent/agent-learning-service';
 import { ComputerMetricsService } from '../services/core/computer-metrics-service';
 import { FileStorageManager } from '../services/core/file-storage-manager';
 import { OAuthStorageHelper, UnifiedOAuthStorage } from '../services/core/oauth-storage-schema';
@@ -46,7 +45,7 @@ import {
 import { buildPersistentPublisherSupervisorUrl } from '../services/remote/persistent-publisher-supervisor';
 import { getLocalSdkAuthorizationHeaders } from '../services/sdk/local-sdk-authorization';
 import { RemoteSessionService } from '../services/remote/remote-session-service';
-import { SystemSettings, SystemSettingsService } from '../services/system-settings-service';
+import { hasRetiredLearningSettings, SystemSettings, SystemSettingsService } from '../services/system-settings-service';
 import { resolveToolDirectory, touchToolIndexEntry } from '../services/tool/shared/tool-filesystem';
 import {
   CARTESIA_DEFAULT_VOICE_ID,
@@ -1385,13 +1384,11 @@ export function createSystemRouter(
         const isDemoComputer = await systemSettingsService.isDemoComputer();
         const demoModeEnabled = await systemSettingsService.isDemoModeEnabled();
         const toolApprovalMode = await systemSettingsService.getToolApprovalMode();
-        const proactiveAgentModeEnabled = await systemSettingsService.isProactiveAgentModeEnabled();
         const wakeWordSummonEnabled = await systemSettingsService.isWakeWordSummonEnabled();
         const interactiveLearningEnabled =
           await systemSettingsService.isInteractiveLearningEnabled();
         const interactiveLearningDiarizationEnabled =
           await systemSettingsService.isInteractiveLearningDiarizationEnabled();
-        const agentLearningEnabled = await systemSettingsService.isAgentLearningEnabled();
         const showHiddenChats = await systemSettingsService.isShowHiddenChatsEnabled();
         const showEnterpriseExtensionSetup =
           await systemSettingsService.isShowEnterpriseExtensionSetupEnabled();
@@ -1439,11 +1436,9 @@ export function createSystemRouter(
               isDemoComputer,
               demoModeEnabled,
               toolApprovalMode,
-              proactiveAgentModeEnabled,
               wakeWordSummonEnabled,
               interactiveLearningEnabled,
               interactiveLearningDiarizationEnabled,
-              agentLearningEnabled,
               showHiddenChats,
               showEnterpriseExtensionSetup,
               biometricToolApprovalEnabled,
@@ -1467,11 +1462,9 @@ export function createSystemRouter(
               isDemoComputer,
               demoModeEnabled,
               toolApprovalMode,
-              proactiveAgentModeEnabled,
               wakeWordSummonEnabled,
               interactiveLearningEnabled,
               interactiveLearningDiarizationEnabled,
-              agentLearningEnabled,
               showHiddenChats,
               showEnterpriseExtensionSetup,
               biometricToolApprovalEnabled,
@@ -1494,6 +1487,12 @@ export function createSystemRouter(
   const updateUserSettingsHandler = createTypedHandler<'/system/user-settings', 'put'>(
     async (req, res) => {
       try {
+        if (hasRetiredLearningSettings(req.body ?? {})) {
+          return res.status(400).json({
+            success: false,
+            error: 'Agent learning and proactive recording settings are retired',
+          });
+        }
         if (Object.prototype.hasOwnProperty.call(req.body ?? {}, 'enableAnywhereAccess') ||
             Object.prototype.hasOwnProperty.call(req.body ?? {}, 'requireTwoFactor') ||
             Object.prototype.hasOwnProperty.call(req.body ?? {}, 'requireAnywhereAccessTwoFactor'))
@@ -1506,11 +1505,9 @@ export function createSystemRouter(
           isDemoComputer,
           demoModeEnabled,
           toolApprovalMode,
-          proactiveAgentModeEnabled,
           wakeWordSummonEnabled,
           interactiveLearningEnabled,
           interactiveLearningDiarizationEnabled,
-          agentLearningEnabled,
           showHiddenChats,
           showEnterpriseExtensionSetup,
           biometricToolApprovalEnabled,
@@ -1638,9 +1635,6 @@ export function createSystemRouter(
         ) {
           settingsUpdate.toolApprovalMode = toolApprovalMode;
         }
-        if (typeof proactiveAgentModeEnabled === 'boolean') {
-          settingsUpdate.proactiveAgentModeEnabled = proactiveAgentModeEnabled;
-        }
         if (typeof wakeWordSummonEnabled === 'boolean') {
           settingsUpdate.wakeWordSummonEnabled = wakeWordSummonEnabled;
         }
@@ -1650,9 +1644,6 @@ export function createSystemRouter(
         if (typeof interactiveLearningDiarizationEnabled === 'boolean') {
           settingsUpdate.interactiveLearningDiarizationEnabled =
             interactiveLearningDiarizationEnabled;
-        }
-        if (typeof agentLearningEnabled === 'boolean') {
-          settingsUpdate.agentLearningEnabled = agentLearningEnabled;
         }
         if (typeof showHiddenChats === 'boolean') {
           settingsUpdate.showHiddenChats = showHiddenChats;
@@ -1687,14 +1678,11 @@ export function createSystemRouter(
             isDemoComputer: systemSettings.isDemoComputer === true,
             demoModeEnabled: systemSettings.demoModeEnabled === true,
             toolApprovalMode: effectiveToolApprovalMode,
-            proactiveAgentModeEnabled: false,
-            proactiveUILearningEnabled: systemSettings.proactiveUILearningEnabled ?? false,
             wakeWordSummonEnabled: systemSettings.wakeWordSummonEnabled ?? false,
             wakeWordSummonMode: systemSettings.wakeWordSummonMode ?? 'voice',
             interactiveLearningEnabled: systemSettings.interactiveLearningEnabled ?? false,
             interactiveLearningDiarizationEnabled:
               systemSettings.interactiveLearningDiarizationEnabled ?? false,
-            agentLearningEnabled: systemSettings.agentLearningEnabled === true,
             showHiddenChats: systemSettings.showHiddenChats ?? false,
             showEnterpriseExtensionSetup: systemSettings.showEnterpriseExtensionSetup ?? false,
             biometricToolApprovalEnabled: systemSettings.biometricToolApprovalEnabled === true,
@@ -1761,7 +1749,7 @@ export function createSystemRouter(
     method: 'PUT',
     handler: async (req, res) => {
       try {
-        const { sessionId, agentLearningToolFixResponse, agentLearningSessionResponse } =
+        const { sessionId,} =
           req.body || {};
         const updates: Record<string, string> = {};
 
@@ -1769,20 +1757,10 @@ export function createSystemRouter(
           updates.mockSessionId = sessionId;
         }
 
-        if (Object.prototype.hasOwnProperty.call(req.body || {}, 'agentLearningToolFixResponse')) {
-          updates.agentLearningToolFixResponse =
-            typeof agentLearningToolFixResponse === 'string' ? agentLearningToolFixResponse : '';
-        }
-
-        if (Object.prototype.hasOwnProperty.call(req.body || {}, 'agentLearningSessionResponse')) {
-          updates.agentLearningSessionResponse =
-            typeof agentLearningSessionResponse === 'string' ? agentLearningSessionResponse : '';
-        }
-
         if (Object.keys(updates).length === 0) {
           return res.status(400).json({
             success: false,
-            error: 'Provide sessionId or mock learning responses to update',
+            error: 'Provide sessionId to update',
           });
         }
 
@@ -1796,27 +1774,6 @@ export function createSystemRouter(
     },
   });
 
-  baseRouter.registerRoute({
-    path: '/agent-learning/process',
-    method: 'POST',
-    handler: async (_req, res) => {
-      if (process.env.NODE_ENV === 'production') {
-        return res.status(404).json({ success: false, error: 'Not available' });
-      }
-
-      try {
-        const agentLearningService = container.resolve(AgentLearningService);
-        await agentLearningService.processPendingSessions();
-        return res.json({ success: true });
-      } catch (error) {
-        console.error('Failed to process agent learning queue:', error);
-        return res
-          .status(500)
-          .json({ success: false, error: 'Failed to process agent learning queue' });
-      }
-    },
-  });
-
   // Settings endpoints (for local desktop access without OAuth)
   const getSettingsHandler = createTypedHandler<'/system/settings', 'get'>(async (_req, res) => {
     try {
@@ -1826,12 +1783,10 @@ export function createSystemRouter(
 
       const twoFactorRequired = await systemSettingsService.isAnywhereAccessTwoFactorRequired();
       const toolApprovalMode = await systemSettingsService.getToolApprovalMode();
-      const proactiveAgentModeEnabled = await systemSettingsService.isProactiveAgentModeEnabled();
       const wakeWordSummonEnabled = await systemSettingsService.isWakeWordSummonEnabled();
       const interactiveLearningEnabled = await systemSettingsService.isInteractiveLearningEnabled();
       const interactiveLearningDiarizationEnabled =
         await systemSettingsService.isInteractiveLearningDiarizationEnabled();
-      const agentLearningEnabled = await systemSettingsService.isAgentLearningEnabled();
 
       res.json({
         success: true,
@@ -1842,11 +1797,9 @@ export function createSystemRouter(
           remoteAccessDeviceName: systemSettings.remoteAccessDeviceName,
           requireTwoFactor: twoFactorRequired,
           toolApprovalMode,
-          proactiveAgentModeEnabled,
           wakeWordSummonEnabled,
           interactiveLearningEnabled,
           interactiveLearningDiarizationEnabled,
-          agentLearningEnabled,
         },
       } as any);
     } catch (error: any) {
@@ -2371,23 +2324,22 @@ export function createSystemRouter(
   // General settings update handler (for toolApprovalMode, providerSettings, etc.)
   const updateSettingsHandler = createTypedHandler<'/system/settings', 'put'>(async (req, res) => {
     try {
+      if (hasRetiredLearningSettings(req.body ?? {})) {
+        return res.status(400).json({ success: false, error: 'Agent learning and proactive recording settings are retired' });
+      }
       const {
         toolApprovalMode,
-        proactiveAgentModeEnabled,
         wakeWordSummonEnabled,
         wakeWordSummonMode,
         interactiveLearningEnabled,
         interactiveLearningDiarizationEnabled,
-        agentLearningEnabled,
         providerSettings,
       } = req.body as {
         toolApprovalMode?: 'all' | 'read_only' | 'intelligent' | 'none';
-        proactiveAgentModeEnabled?: boolean;
         wakeWordSummonEnabled?: boolean;
         wakeWordSummonMode?: 'voice' | 'text';
         interactiveLearningEnabled?: boolean;
         interactiveLearningDiarizationEnabled?: boolean;
-        agentLearningEnabled?: boolean;
         providerSettings?: ProviderModelSettings;
       };
       const systemSettingsService = container.resolve(SystemSettingsService);
@@ -2401,9 +2353,6 @@ export function createSystemRouter(
       ) {
         updates.toolApprovalMode = toolApprovalMode;
       }
-      if (typeof proactiveAgentModeEnabled === 'boolean') {
-        updates.proactiveAgentModeEnabled = proactiveAgentModeEnabled;
-      }
       if (typeof wakeWordSummonEnabled === 'boolean') {
         updates.wakeWordSummonEnabled = wakeWordSummonEnabled;
       }
@@ -2415,9 +2364,6 @@ export function createSystemRouter(
       }
       if (typeof interactiveLearningDiarizationEnabled === 'boolean') {
         updates.interactiveLearningDiarizationEnabled = interactiveLearningDiarizationEnabled;
-      }
-      if (typeof agentLearningEnabled === 'boolean') {
-        updates.agentLearningEnabled = agentLearningEnabled;
       }
       if (providerSettings && typeof providerSettings === 'object') {
         updates.providerSettings = providerSettings;
@@ -2446,14 +2392,11 @@ export function createSystemRouter(
         success: true,
         settings: {
           toolApprovalMode: effectiveToolApprovalMode,
-          proactiveAgentModeEnabled: false,
-          proactiveUILearningEnabled: settings.proactiveUILearningEnabled ?? false,
           wakeWordSummonEnabled: settings.wakeWordSummonEnabled ?? false,
           wakeWordSummonMode: settings.wakeWordSummonMode ?? 'voice',
           interactiveLearningEnabled: settings.interactiveLearningEnabled ?? false,
           interactiveLearningDiarizationEnabled:
             settings.interactiveLearningDiarizationEnabled ?? false,
-          agentLearningEnabled: settings.agentLearningEnabled === true,
           providerSettings: settings.providerSettings ?? {},
         },
       } as any);

@@ -42,7 +42,6 @@ import { ComputerMetricsService } from '../core/computer-metrics-service';
 import { authorizeEmployeeTaskControl } from '../devices/employee-task-dispatch';
 import { isTaskPauseAction } from './first-party-providers/system/tools/task-action-authorization';
 import { assertEmployeeChatDispatch } from './employee-chat-target';
-import { SemanticMatchingService } from './semantic-matching-service';
 import { areCustomToolsEnabled, isCustomToolIdentifier } from './custom-tools-feature-flag';
 const RECOMMENDED_TOOL_STOPWORDS = new Set([
   'about',
@@ -229,8 +228,6 @@ export class ToolsProviderService {
     private readonly pendingUserMessageService?: PendingUserMessageService,
     @inject(delay(() => ComputerMetricsService))
     private readonly computerMetricsService?: ComputerMetricsService,
-    @inject(SemanticMatchingService)
-    private readonly semanticService?: SemanticMatchingService,
     @inject(delay(() => SessionTodoService))
     private readonly sessionTodoService?: SessionTodoService,
     @inject(delay(() => StreamStateRepository))
@@ -1352,34 +1349,6 @@ export class ToolsProviderService {
     perfLog(
       `[PERF] refreshToolCache: ${(performance.now() - totalStart).toFixed(1)}ms total, ${newCache.size} tools [${adapterTimings.join(', ')}]`
     );
-
-    // Warm up semantic embeddings for all tool samples
-    if (this.semanticService) {
-      try {
-        const allSamples: string[] = [];
-        for (const tool of this.toolCache.values()) {
-          if (tool.sampleUtterances && Array.isArray(tool.sampleUtterances)) {
-            const configs = normalizeSampleUtterances(tool.sampleUtterances);
-            for (const config of configs) {
-              if (config.utterance && !config.utterance.includes('{')) {
-                // Only cache static samples, not patterns
-                allSamples.push(config.utterance);
-              }
-            }
-          }
-        }
-
-        if (allSamples.length > 0) {
-          // Fire and forget - don't block tool cache refresh on embedding generation
-          // But log errors
-          this.semanticService.cacheEmbeddings(allSamples).catch(err => {
-            console.warn('[ToolsProviderService] Background embedding cache failed:', err);
-          });
-        }
-      } catch (err) {
-        console.warn('[ToolsProviderService] Failed to queue embedding cache:', err);
-      }
-    }
   }
 
   async getToolsByCategory(category: string): Promise<ProviderTool[]> {

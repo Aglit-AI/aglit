@@ -785,8 +785,6 @@ paths:
                     type: string
                 required:
                   - error
-  /chats/proactive-example-phrases:
-    $ref: runtime-api.openapi.yaml#/paths/~1chats~1proactive-example-phrases
   /chats/{sessionId}:
     get:
       operationId: getChat
@@ -931,8 +929,6 @@ paths:
                     type: boolean
   /chats/{sessionId}/viewed-update:
     $ref: runtime-api.openapi.yaml#/paths/~1chats~1{sessionId}~1viewed-update
-  /chats/{sessionId}/proactive-example-phrases:
-    $ref: runtime-api.openapi.yaml#/paths/~1chats~1{sessionId}~1proactive-example-phrases
   /chats/{sessionId}/stop:
     post:
       operationId: stopChat
