@@ -145,6 +145,22 @@ old wrappers into fabricated user cards. New authored inputs, task messages, too
 presentation, native message identities, pagination and caching keep their current
 projection. Old saved files are not migrated or deleted.
 
+For the method-level replacement map, shared-home constraints and verified native
+protocol capabilities, see [Thin Codex runtime cutover](codex-native-runtime-cutover.md).
+
+## Unreachable old backend deleted
+
+The audit removed 29 unreachable files (about 13,900 lines), including the old
+desktop tool classes/base, their dead scripting helpers, and unregistered image,
+asset and voice helpers. Live platform automation remains; Apple tools retain the
+same stream-label function through a small shared support module. Runtime entry
+points loaded by Electron/build scripts or storage workers were checked separately
+from ordinary static references.
+
+The target is now explicitly one shared Aglit MCP provider/catalog for every chat,
+with authorization, approvals and hints applied at execution. No chat-specific MCP
+registration/configuration should be carried into the native proxy replacement.
+
 ## Further candidates, conditional on migration
 
 | Desktop path under `api/src/services/` | Retirement opportunity | What must survive |
