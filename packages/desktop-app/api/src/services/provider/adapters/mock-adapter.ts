@@ -16,7 +16,7 @@ import type {
   StdoutChunkPayload,
   StreamEventContext,
   StreamEventResult,
-} from './base-adapter';
+} from '@aglit-ai/runtime-api/provider/contracts';
 
 export class MockAdapter implements ProviderAdapter {
   readonly provider: ProviderIdentifier = 'mock';

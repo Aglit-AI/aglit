@@ -178,7 +178,7 @@ import type {
   ProviderAdapter,
   StreamEventContext,
   StreamEventResult,
-} from '../provider/adapters/base-adapter';
+} from '@aglit-ai/runtime-api/provider/contracts';
 import { ClaudeAdapter } from '../provider/adapters/claude-adapter';
 import { CopilotAdapter } from '../provider/adapters/copilot-adapter';
 import { CodexAdapter } from '../provider/adapters/codex-adapter';

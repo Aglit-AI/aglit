@@ -4,7 +4,7 @@ import * as path from 'path';
 
 import type { AglitRouteTarget } from '@aglit-ai/types';
 
-import type { ProviderPlanInfo } from './adapters/base-adapter';
+import type { ProviderPlanInfo } from '@aglit-ai/runtime-api/provider/contracts';
 import { PathManager } from '../../utils/path-manager';
 
 const FREE_PLAN_INFO: ProviderPlanInfo = {

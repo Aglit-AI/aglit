@@ -19,7 +19,7 @@ import type {
   StderrChunkPayload,
   StreamEventContext,
   StreamEventResult,
-} from './base-adapter';
+} from '@aglit-ai/runtime-api/provider/contracts';
 import { mirrorProviderReadTool } from './provider-read-tool-mirror';
 import { resolveProviderPlanInfo } from '../provider-plan-status';
 

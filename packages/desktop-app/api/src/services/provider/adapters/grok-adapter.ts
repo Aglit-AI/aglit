@@ -22,7 +22,7 @@ import type {
   StdoutChunkPayload,
   StreamEventContext,
   StreamEventResult,
-} from './base-adapter';
+} from '@aglit-ai/runtime-api/provider/contracts';
 import { mirrorProviderReadTool } from './provider-read-tool-mirror';
 
 const VERBOSE_PROVIDER_LOGS = process.env.AGLIT_VERBOSE_PROVIDER_LOGS === 'true';

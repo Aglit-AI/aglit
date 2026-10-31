@@ -1,6 +1,6 @@
 import { CodexAdapter, codexTextInput } from '@aglit-ai/runtime-api/provider/codex-adapter';
 import { ProviderRpc, type ProviderRpcMessage as RpcMessage } from '@aglit-ai/runtime-api/provider/rpc';
-import { isSuccessfulCodexReplyToolCall } from './codex-native-reply';
+import { isSuccessfulCodexReplyToolCall } from '@aglit-ai/runtime-api/provider/codex-reply';
 import { drainCodexLifecycleHooks } from './codex-native-lifecycle-hooks';
 import { spawn } from 'child_process';
 import { EventEmitter } from 'events';

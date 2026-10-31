@@ -16,6 +16,9 @@ Paths below are relative to `packages/desktop-app/api/src/services/`.
 | `agent/consumer-tool-approval.ts` | `@aglit-ai/runtime-api/provider/approval-policy` |
 | `agent/approval-runtime-policy.ts` | `@aglit-ai/runtime-api/provider/approval-policy` |
 | `provider/provider-invocation-prompt.ts` | `@aglit-ai/runtime-api/provider/prompt` |
+| `provider/adapters/base-adapter.ts` | `@aglit-ai/runtime-api/provider/contracts` |
+| `provider/provider-policy-rejection.ts` | `@aglit-ai/runtime-api/provider/policy-rejection` |
+| `provider/codex-native-reply.ts` | `@aglit-ai/runtime-api/provider/codex-reply` |
 
 The direct consumers import the shared implementation. These files no longer
 need desktop compatibility re-exports. RPC request correlation and start/resume,
@@ -26,7 +29,6 @@ remaining platform orchestration stays with its original owner.
 
 | Desktop path under `api/src/services/` | Retirement opportunity | What must survive |
 | --- | --- | --- |
-| `provider/adapters/base-adapter.ts` | Move portable adapter contracts; remove the desktop definition after callers migrate | Native process and platform execution interfaces |
 | `provider/adapters/codex-adapter.ts` | Move portable config, instruction and event handling; retain a small desktop adapter | Native plugin/bootstrap custody, environment policy and audited completion semantics |
 | `provider/codex-native-invocation.ts` | Replace duplicate native protocol/lifecycle translation with the shared harness | Durable input acknowledgement, mailbox recovery, native process ownership and native tool guards |
 | `provider/provider-request-handler.ts` | Remove duplicated provider orchestration as runtime callers converge | Admission, task/run binding, attachments, exactly one recovery owner and delivery guarantees |
@@ -102,3 +104,18 @@ the first adapter extraction has not done that.
 Use native history through an authorized runtime adapter. UI components should
 consume the same cached projection whether durable records come from native
 storage or the legacy store; they should not gain direct filesystem access.
+
+## Current native-history qualification
+
+The adapter now provides history and thread-management commands, and the actual
+Codex event/completion runtime has moved out of the desktop adapter. Mobile's
+turn loop also delegates to runtime-api; platform tools remain in mobile.
+
+Both pinned CLIs (desktop 0.159.2 and mobile 0.155.1) returned the supplied
+dynamic-tool record and supported item pagination in local real-server checks.
+See the [runtime package notes](../../packages/runtime-api/README.md#native-history-validation-october-31-2026).
+
+`chat-history-service.ts`, the old transcript writers and request-handler/lifecycle
+services remain in use at this checkpoint. Native APIs cover provider records;
+their integration must retain Aglit authorship, tool presentation, proof and
+approval/stop recovery before removing the old producers.

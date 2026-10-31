@@ -1,4 +1,5 @@
-import { CodexAdapter, codexTextInput } from '@aglit-ai/runtime-api/provider/codex-adapter';
+import { runCodexTurn } from '@aglit-ai/runtime-api/provider/codex-turn';
+import { CodexAdapter } from '@aglit-ai/runtime-api/provider/codex-adapter';
 import { ProviderRpc, type ProviderRpcMessage as RpcMessage } from '@aglit-ai/runtime-api/provider/rpc';
 import { startMobileTurnTiming, type MobileTurnTiming } from './mobileTurnTiming';
 import { MOBILE_PROVIDER_SIGN_IN_TIMEOUT_MS, type MobileOAuthProvider } from '../../host-setup-shared/src/contracts/mobile-agent-setup';
@@ -308,126 +309,39 @@ export class MobileCodexAdapter {
     timing?.mark('thread_ready');
     execution?.progress();
     const threadId = this.thread.id;
-    const toolController = new AbortController();
-    const stopTools = () => toolController.abort();
-    signal.addEventListener('abort', stopTools, { once: true });
-    if (signal.aborted) stopTools();
-    let turnId: string | null = null, output = '';
-    let completedNormally = false, settled = false;
-    const early: RpcMessage[] = [];
-    let earlySize = 0;
-    const rejectCall = (envelope: RpcMessage) => {
-      if (envelope.id !== undefined && envelope.method) void connection.reply(envelope.id).catch(() => {});
-    };
-    let finish: (error?: Error) => void = () => {};
-    const done = new Promise<void>((resolve, reject) => { finish = error => { if (settled) return; settled = true; error ? reject(error) : resolve(); }; });
-    void done.catch(() => {});
-    let publications = Promise.resolve();
-    const publish = (event: MobileProviderEvent) => {
-      if (!this.session) return Promise.resolve();
-      publications = publications.then(() => this.session!.publish(event));
-      void publications.catch(error => finish(error));
-      return publications;
-    };
-    const receive = (envelope: RpcMessage) => {
-      const params = envelope.params;
-      if (envelope.method === 'bridge/failed') { finish(new Error('Codex disconnected')); return; }
-      if (settled) { rejectCall(envelope); return; }
-      const serverCall = envelope.id !== undefined && Boolean(envelope.method);
-      if (params?.threadId !== threadId || (serverCall && (!visible || envelope.method !== 'item/tool/call'))) { rejectCall(envelope); return; }
-      if (!serverCall && !['item/agentMessage/delta', 'item/completed', 'turn/completed'].includes(envelope.method ?? '')) return;
-      const eventTurnId = envelope.method === 'turn/completed' ? params.turn?.id : params.turnId;
-      if (typeof eventTurnId !== 'string') { rejectCall(envelope); return; }
-      if (!turnId) {
-        const size = JSON.stringify(envelope).length;
-        if (early.length >= 128 || earlySize + size > 1_000_000) {
-          rejectCall(envelope); toolController.abort(); finish(new Error('Codex sent too many events before starting the turn'));
-        } else { early.push(envelope); earlySize += size; }
-        return;
-      }
-      if (eventTurnId !== turnId) { rejectCall(envelope); return; }
-      execution?.progress();
-      if (serverCall || (envelope.method === 'item/agentMessage/delta' && typeof params.delta === 'string' && params.delta) ||
-          (envelope.method === 'item/completed' && params.item?.type === 'agentMessage' && params.item.text)) timing?.mark('first_response');
-      if (envelope.id !== undefined && envelope.method) {
-        if (!visible || envelope.method !== 'item/tool/call' || params?.threadId !== threadId) {
-          void connection.reply(envelope.id).catch(error => finish(error)); return;
-        }
-        const id = envelope.id;
-        void (async () => {
-          let text: string, success = true;
-          let input: ExecuteOnDeviceComputerToolInput | undefined;
-          const callId = typeof params.callId === 'string' ? params.callId : String(id);
-          try {
-            if (signal.aborted) throw new Error('Stopped');
-            if (params.tool !== 'local_tool' || params.namespace !== 'mini_computer' ||
-                !params.arguments || Object.keys(params.arguments).length !== 1 ||
-                typeof params.arguments.request_json !== 'string' || params.arguments.request_json.length > 300000) throw new Error('Invalid mobile tool call');
-            input = JSON.parse(params.arguments.request_json) as ExecuteOnDeviceComputerToolInput;
-            await publish({ type: 'tool_start', id: callId, input });
-            if (visible) this.event({ role: 'tool', text: `Running ${input.action}` });
-            const result = await this.execute(input, toolController.signal, execution);
-            text = result.text;
-            await publish({ type: 'tool_complete', id: callId, input, result });
-          } catch (error) { text = error instanceof Error ? error.message : 'Mobile tool failed'; success = false; }
-          if (!success) await publish({ type: 'tool_error', id: callId, input, error: text });
-          if (visible) this.event({ role: 'tool', text: text.slice(0, 4000) });
-          await connection.reply(id, { contentItems: [{ type: 'inputText', text: text.slice(0, 32000) }], success });
-        })().catch(error => finish(error));
-        return;
-      }
-      if (params?.threadId !== threadId) return;
-      if (this.session && envelope.method === 'item/agentMessage/delta' && typeof params.delta === 'string') {
-        void publish({ type: 'text_delta', delta: params.delta, id: params.itemId });
-      }
-      if (envelope.method === 'item/completed' && params.item?.type === 'agentMessage') {
-        const text = params.item.text;
-        if (typeof text === 'string' && text && this.session) void publish({ type: 'message', id: params.item.id, text });
-        if (typeof text === 'string' && text) { output += (output ? '\n' : '') + text; if (visible) this.event({ role: 'assistant', text }); }
-      }
-      if (envelope.method === 'turn/completed') {
-        if (params.turn?.status === 'completed') { completedNormally = true; finish(); }
-        else finish(new Error(params.turn?.error?.message || (signal.aborted ? 'Stopped. Your files are saved.' : 'Codex could not complete this turn')));
-      }
-    };
-    const unsubscribe = connection.subscribe(receive);
-    const abort = () => {
-      toolController.abort();
-      if (turnId) void this.harness.interrupt(threadId, turnId).catch(() => {});
-      finish(new Error('Stopped. Your files are saved.'));
-    };
-    const timer = setTimeout(abort, 180000);
-    signal.addEventListener('abort', abort, { once: true });
-    try {
-      if (signal.aborted) throw new Error('Stopped. Your files are saved.');
-      if (visible) this.event({ role: 'user', text: message });
-      const result = await this.harness.submit({ threadId, input: [codexTextInput(message)] }, late => {
-        if (typeof late?.turn?.id === 'string') void this.harness.interrupt(threadId, late.turn.id).catch(() => {});
-      });
-      turnId = result.turn?.id;
-      timing?.mark('turn_started');
-      if (signal.aborted) abort();
-      const buffered = early.splice(0); earlySize = 0;
-      for (const envelope of buffered) receive(envelope);
-      await done;
-      let publicationTimer: ReturnType<typeof setTimeout> | undefined;
-      try {
-        await Promise.race([publications, new Promise<never>((_, reject) => {
-          publicationTimer = setTimeout(() => reject(new Error('Saving the completed mobile messages timed out. The task remains interrupted; check saved messages before starting again.')), 5000);
-        })]);
-      } finally { clearTimeout(publicationTimer); }
-      return output;
-    } finally {
-      for (const envelope of early.splice(0)) rejectCall(envelope);
-      clearTimeout(timer); signal.removeEventListener('abort', abort); signal.removeEventListener('abort', stopTools); toolController.abort(); unsubscribe();
-      let drainTimer: ReturnType<typeof setTimeout> | undefined;
-      try {
-        await Promise.race([publications.catch(() => {}), new Promise<void>(resolve => { drainTimer = setTimeout(resolve, 5000); })]);
-      } finally { clearTimeout(drainTimer); }
-      if (!completedNormally) {
-        if (turnId) void this.harness.interrupt(threadId, turnId).catch(() => {});
-        this.clear();
-      }
-    }
+    if (visible) this.event({ role: 'user', text: message });
+    return runCodexTurn<MobileProviderEvent>({
+      harness: this.harness, threadId, text: message, signal,
+      subscribe: receive => connection.subscribe(receive),
+      reply: (id, result) => connection.reply(id, result),
+      publish: event => this.session?.publish(event) ?? Promise.resolve(),
+      progress: () => execution?.progress(),
+      firstResponse: () => timing?.mark('first_response'),
+      started: () => timing?.mark('turn_started'),
+      message: text => { if (visible) this.event({ role: 'assistant', text }); },
+      interrupted: () => this.clear(),
+      handleServerRequest: visible ? async (envelope, toolSignal, publish) => {
+        if (envelope.method !== 'item/tool/call') return undefined;
+        const params = envelope.params;
+        let text: string, success = true;
+        let input: ExecuteOnDeviceComputerToolInput | undefined;
+        const callId = typeof params.callId === 'string' ? params.callId : String(envelope.id);
+        try {
+          if (toolSignal.aborted) throw new Error('Stopped');
+          if (params.tool !== 'local_tool' || params.namespace !== 'mini_computer' ||
+              !params.arguments || Object.keys(params.arguments).length !== 1 ||
+              typeof params.arguments.request_json !== 'string' || params.arguments.request_json.length > 300000) throw new Error('Invalid mobile tool call');
+          input = JSON.parse(params.arguments.request_json) as ExecuteOnDeviceComputerToolInput;
+          await publish({ type: 'tool_start', id: callId, input });
+          this.event({ role: 'tool', text: `Running ${input.action}` });
+          const result = await this.execute(input, toolSignal, execution);
+          text = result.text;
+          await publish({ type: 'tool_complete', id: callId, input, result });
+        } catch (error) { text = error instanceof Error ? error.message : 'Mobile tool failed'; success = false; }
+        if (!success) await publish({ type: 'tool_error', id: callId, input, error: text });
+        this.event({ role: 'tool', text: text.slice(0, 4000) });
+        return { contentItems: [{ type: 'inputText', text: text.slice(0, 32000) }], success };
+      } : undefined,
+    });
   }
 }

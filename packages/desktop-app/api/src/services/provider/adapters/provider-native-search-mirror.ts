@@ -1,7 +1,7 @@
 import path from 'path';
 
 import { BaseRouter } from '../../../utils/base-router';
-import type { AdapterInvocationContext } from './base-adapter';
+import type { AdapterInvocationContext } from '@aglit-ai/runtime-api/provider/contracts';
 import { parseCodexNativeSearchCommand } from './codex-native-search';
 
 const MIRROR_STATE_KEY = 'providerNativeSearchMirror';

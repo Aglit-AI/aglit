@@ -23,6 +23,29 @@
     "./provider/prompt": {
       "types": "./provider/prompt.d.cts",
       "default": "./provider/prompt.cjs"
+    },
+    "./provider/contracts": {
+      "types": "./provider/contracts.d.cts"
+    },
+    "./provider/policy-rejection": {
+      "types": "./provider/policy-rejection.d.cts",
+      "default": "./provider/policy-rejection.cjs"
+    },
+    "./provider/codex-reply": {
+      "types": "./provider/codex-reply.d.cts",
+      "default": "./provider/codex-reply.cjs"
+    },
+    "./provider/codex-diagnostics": {
+      "types": "./provider/codex-diagnostics.d.cts",
+      "default": "./provider/codex-diagnostics.cjs"
+    },
+    "./provider/codex-invocation": {
+      "types": "./provider/codex-invocation.d.cts",
+      "default": "./provider/codex-invocation.cjs"
+    },
+    "./provider/codex-turn": {
+      "types": "./provider/codex-turn.d.cts",
+      "default": "./provider/codex-turn.cjs"
     }
   },
   "typesVersions": {
@@ -41,7 +64,28 @@
       ],
       "provider/prompt": [
         "provider/prompt.d.cts"
+      ],
+      "provider/contracts": [
+        "provider/contracts.d.cts"
+      ],
+      "provider/policy-rejection": [
+        "provider/policy-rejection.d.cts"
+      ],
+      "provider/codex-reply": [
+        "provider/codex-reply.d.cts"
+      ],
+      "provider/codex-diagnostics": [
+        "provider/codex-diagnostics.d.cts"
+      ],
+      "provider/codex-invocation": [
+        "provider/codex-invocation.d.cts"
+      ],
+      "provider/codex-turn": [
+        "provider/codex-turn.d.cts"
       ]
     }
+  },
+  "dependencies": {
+    "@aglit-ai/types": "workspace:*"
   }
 }

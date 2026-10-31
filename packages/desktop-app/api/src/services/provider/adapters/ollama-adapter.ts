@@ -18,7 +18,7 @@ import type {
   StdoutChunkPayload,
   StreamEventContext,
   StreamEventResult,
-} from './base-adapter';
+} from '@aglit-ai/runtime-api/provider/contracts';
 import { resolveProviderPlanInfo } from '../provider-plan-status';
 
 /**

@@ -7,7 +7,7 @@ import {
   classifyProviderPolicyRejection,
   sanitizeProviderPolicyFailure,
   serializeCodexProtocolOutput,
-} from './provider-policy-rejection';
+} from '@aglit-ai/runtime-api/provider/policy-rejection';
 import {
   BACKGROUND_MESSAGE_AUTHOR_HEADER,
   consumeBackgroundMessageAuthor,
@@ -137,7 +137,7 @@ import { resolveWorkspaceModelPolicy } from './workspace-model-policy';
 
 import type { LiveStreamEventStore } from '../live-stream/live-stream-event-store';
 import type { StreamStateRepository } from '../live-stream/stream-state-repository';
-import type { AdapterInvocationContext, ProviderEventPayload } from './adapters/base-adapter';
+import type { AdapterInvocationContext, ProviderEventPayload } from '@aglit-ai/runtime-api/provider/contracts';
 import { applyGrokAglitProxyProcessEnv } from './adapters/grok-adapter';
 import { normalizeCodexCompatibleModel } from './codex-model-compat';
 import { readCustomerModelCatalog } from './customer-model-catalog';
@@ -271,7 +271,7 @@ import {
   claimProviderSessionLaunch,
   releaseProviderSessionLaunch,
 } from './provider-session-launch-claim';
-import type { ProviderPlanInfo } from './adapters/base-adapter';
+import type { ProviderPlanInfo } from '@aglit-ai/runtime-api/provider/contracts';
 
 import { shouldCompleteQueuedMessageOnProviderExit } from './provider-exit-finalization';
 import {

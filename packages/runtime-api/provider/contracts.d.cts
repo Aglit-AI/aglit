@@ -1,6 +1,6 @@
 import type { AgentConfig } from '@aglit-ai/types';
 
-import type { ProviderIdentifier } from '../provider-process-manager-service';
+import type { Provider as ProviderIdentifier } from '@aglit-ai/types';
 
 export interface SanitizedArgs {
   cliArgs: string[];
@@ -72,7 +72,7 @@ export interface HostConfigParams {
 }
 
 export interface PrepareSessionContext {
-  env?: Record<string, string | undefined> | NodeJS.ProcessEnv;
+  env?: Record<string, string | undefined>;
 }
 
 export interface StreamEventContext {
@@ -123,7 +123,7 @@ export interface AdapterInvocationContext {
    * Set when the process is killed (e.g., SIGTERM when user stops the session).
    * Null if the process exited normally.
    */
-  exitSignal?: NodeJS.Signals | null;
+  exitSignal?: string | null;
 }
 
 export interface InvocationStartPayload {

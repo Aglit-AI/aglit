@@ -1,5 +1,5 @@
 import { BaseRouter } from '../../../utils/base-router';
-import type { AdapterInvocationContext } from './base-adapter';
+import type { AdapterInvocationContext } from '@aglit-ai/runtime-api/provider/contracts';
 
 type ReadToolInput = Record<string, any> | string | null | undefined;
 

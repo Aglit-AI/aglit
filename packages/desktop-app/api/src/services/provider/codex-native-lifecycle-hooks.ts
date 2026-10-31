@@ -1,7 +1,7 @@
 import fs from 'fs';
 import path from 'path';
 import type { CallToolResult, LiveStream } from '@aglit-ai/types';
-import type { AdapterInvocationContext } from './adapters/base-adapter';
+import type { AdapterInvocationContext } from '@aglit-ai/runtime-api/provider/contracts';
 
 export const CODEX_LIFECYCLE_HOOK_FILENAME = 'native-lifecycle.cjs';
 const MAX_HOOK_BYTES = 16 * 1024 * 1024;

@@ -18,5 +18,13 @@ export class CodexAdapter {
     input: unknown[];
     clientUserMessageId?: string;
   }, onLateResult?: (value: any) => void): Promise<any>;
+  listThreads(options?: Record<string, unknown>): Promise<any>;
+  readThread(threadId: string): Promise<any>;
+  listTurns(threadId: string, options?: { cursor?: string | null; limit?: number; sortDirection?: 'asc' | 'desc'; itemsView?: 'notLoaded' | 'summary' | 'full' }): Promise<any>;
+  listItems(threadId: string, options?: { turnId?: string; cursor?: string | null; limit?: number; sortDirection?: 'asc' | 'desc' }): Promise<any>;
+  renameThread(threadId: string, name: string): Promise<any>;
+  archiveThread(threadId: string): Promise<any>;
+  unarchiveThread(threadId: string): Promise<any>;
+  deleteThread(threadId: string): Promise<any>;
   interrupt(threadId: string, turnId: string): Promise<any>;
 }

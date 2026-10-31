@@ -1561,7 +1561,11 @@ importers:
         specifier: ^5.9.3
         version: 5.9.3
 
-  packages/runtime-api: {}
+  packages/runtime-api:
+    dependencies:
+      '@aglit-ai/types':
+        specifier: workspace:*
+        version: link:../types
 
   packages/sdk:
     dependencies:

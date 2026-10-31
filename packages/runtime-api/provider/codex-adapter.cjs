@@ -30,6 +30,40 @@ class CodexAdapter {
     return response;
   }
 
+  listThreads(options = {}) {
+    return this.request('thread/list', options);
+  }
+
+  async readThread(threadId) {
+    const result = await this.request('thread/read', { threadId, includeTurns: false });
+    if (result?.thread?.id !== threadId) throw new Error('Codex returned a different thread');
+    return result;
+  }
+
+  listTurns(threadId, options = {}) {
+    return this.request('thread/turns/list', { ...options, threadId });
+  }
+
+  listItems(threadId, options = {}) {
+    return this.request('thread/items/list', { ...options, threadId });
+  }
+
+  renameThread(threadId, name) {
+    return this.request('thread/name/set', { threadId, name });
+  }
+
+  archiveThread(threadId) {
+    return this.request('thread/archive', { threadId });
+  }
+
+  unarchiveThread(threadId) {
+    return this.request('thread/unarchive', { threadId });
+  }
+
+  deleteThread(threadId) {
+    return this.request('thread/delete', { threadId });
+  }
+
   interrupt(threadId, turnId) {
     return this.request('turn/interrupt', { threadId, turnId });
   }

@@ -7,7 +7,7 @@ import { LiveStreamControllerService } from '../../live-stream/live-stream-contr
 import { focusCodexChromeTab } from '../../core/browser/codex-browser-service';
 import { resolveUniqueNativeAppWindow } from '../../core/desktop/codex-cua-service';
 import { CodexNativeControlService } from '../codex-native-control-service';
-import type { AdapterInvocationContext } from './base-adapter';
+import type { AdapterInvocationContext } from '@aglit-ai/runtime-api/provider/contracts';
 
 let service: CodexNativeControlService | undefined;
 const taskLabels = new Map<string, Promise<string | undefined>>();

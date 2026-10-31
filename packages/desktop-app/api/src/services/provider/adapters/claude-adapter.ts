@@ -20,7 +20,7 @@ import type {
   StdoutChunkPayload,
   StreamEventContext,
   StreamEventResult,
-} from './base-adapter';
+} from '@aglit-ai/runtime-api/provider/contracts';
 import { mirrorProviderReadTool } from './provider-read-tool-mirror';
 import {
   findClaudeCredentialsInKeychain,

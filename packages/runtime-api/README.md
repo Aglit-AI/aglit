@@ -2,7 +2,8 @@
 
 `@aglit-ai/runtime-api` contains provider code that can execute in both React Native
 and the desktop Node runtime. Its source-only CommonJS entries and declarations
-require no package build and have no Node, Electron or React Native dependencies.
+require no package build and have no Node, Electron or React Native runtime dependencies.
+Shared adapter declarations reference the canonical `@aglit-ai/types` contracts.
 Consumers use exported package paths so compiled desktop output does not depend
 on the source checkout layout.
 
@@ -14,6 +15,22 @@ on the source checkout layout.
 - `provider/codex-adapter`: shared thread creation/resume, start versus steer,
   text input construction and interruption. Both desktop and mobile use it.
   Configured instructions and caller-owned transport deadlines are preserved.
+  Also exposes metadata-only reads, bounded turns/items, list, rename, archive,
+  unarchive and deletion. Both pinned servers support `thread/items/list`;
+  full-history hydration is unnecessary for a bounded current-turn view.
+- `provider/codex-invocation`: desktop's actual message/final-answer lifecycle,
+  reasoning, stable UI/persistence identity, audited-reply suppression and failure
+  handling. Desktop injects diagnostics, proof assets, native lifecycle hooks and
+  task-usage observation. The obsolete stdout tool parser was removed: its tool
+  publication hooks were already no-ops and authoritative tools come from the
+  execution boundary.
+- `provider/codex-turn`: mobile's actual turn loop, bounded pre-ack events,
+  incremental text publication, server-request handoff, cancellation and ordered
+  publication drain. Tool validation/execution and native approval remain supplied
+  by mobile. An unhandled server request is denied.
+- `provider/contracts`, `provider/policy-rejection`, `provider/codex-reply` and
+  `provider/codex-diagnostics`: shared adapter contracts and provider output policy.
+  Their original desktop implementations have been removed.
 - `provider/approval-policy`: existing desktop consumer and runtime approval
   decisions, unchanged. Native mobile browser approvals have not migrated yet.
 - `provider/prompt`: existing provider input composition, moved unchanged from
@@ -93,3 +110,22 @@ old producer; a successful native initialization is not sufficient acceptance.
 
 See the [desktop retirement map](../../docs/architecture/shared-provider-runtime.md)
 for removed files, later candidates and the UI/performance gates for larger removals.
+
+## Native history validation (October 31, 2026)
+
+A real local app-server diagnostic with a controlled Responses stream exercised
+one supplied dynamic tool, four text deltas, metadata reads, paginated item history,
+a full recent-turn read, rename, resume and cancellation on the actual desktop
+workspace dependency (Codex 0.159.2) and mobile-pinned 0.155.1 CLI. Both returned
+one dynamic-tool record, user message and assistant message and preserved one
+persisted/live UI-message identity. These are CLI transport checks, not native
+mobile UI proof.
+
+Use the workspace-pinned binary, not `codex` from PATH. Agle's global binary was
+0.142.0 and lacked the required item-history behavior. That older binary's limits
+must not be attributed to either current pinned dependency.
+
+This checkpoint adds the adapter commands but does not route existing chat-history
+requests through them, remove transcript writers, or retire the request handler.
+Native history adoption still needs application authorship and approval/proof
+projection plus legacy-history compatibility.

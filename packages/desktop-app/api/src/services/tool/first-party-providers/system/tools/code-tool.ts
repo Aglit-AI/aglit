@@ -15,7 +15,7 @@ import type {
   EnvironmentContext,
   HostConfigParams,
   ProviderAdapter,
-} from '../../../../provider/adapters/base-adapter';
+} from '@aglit-ai/runtime-api/provider/contracts';
 import { ClaudeAdapter } from '../../../../provider/adapters/claude-adapter';
 import { CodexAdapter } from '../../../../provider/adapters/codex-adapter';
 import { mirrorCodexNativeSearchJsonl } from '../../../../provider/adapters/provider-native-search-mirror';
