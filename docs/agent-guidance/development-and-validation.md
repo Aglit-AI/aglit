@@ -140,6 +140,11 @@ revision, native ABI, guest identity, reload duration and readiness failure in
 one development status view. Native packaging and TestFlight acceptance follow
 that product proof instead of serving as the per-edit loop.
 
+Tool discovery does not preload a local embedding model or compute tool-sample
+embeddings. Semantic memory search initializes its model only when requested.
+The retired Aglit Chrome native-host copier and extension-ensure watcher are
+removed; Codex owns the current browser bridge.
+
 ### Standalone source SDK authorization
 
 The standalone `dev:api` entry enables an OS-local operator for its isolated

@@ -139,30 +139,4 @@ export class SemanticMatchingService {
     return this.cosineSimilarity(vecA, vecB);
   }
 
-  /**
-   * Batch process sample utterances to warm up the cache.
-   * Useful to call when tools are loaded.
-   */
-  async cacheEmbeddings(texts: string[]): Promise<void> {
-    if (!this.pipeline && !this.initializationPromise) {
-      return;
-    }
-
-    if (!this.pipeline) {
-      await this.initialize();
-    }
-
-    if (!this.pipeline) {
-      return;
-    }
-
-    // Process in chunks to avoid blocking too long
-    const CHUNK_SIZE = 10;
-    for (let i = 0; i < texts.length; i += CHUNK_SIZE) {
-      const chunk = texts.slice(i, i + CHUNK_SIZE);
-      await Promise.all(chunk.map(text => this.getEmbedding(text)));
-      // Small yield
-      await new Promise(resolve => setTimeout(resolve, 0));
-    }
-  }
 }
