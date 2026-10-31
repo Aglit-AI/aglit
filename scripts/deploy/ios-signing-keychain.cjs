@@ -24,8 +24,9 @@ function password() {
     .update('aglit-ios-deploy-keychain-v1\0JXF6MR68Q8').digest('base64url');
 }
 function existingKeychain() {
-  if (!fs.existsSync(keychainPath)) return null;
-  const stat = fs.lstatSync(keychainPath);
+  let stat;
+  try { stat = fs.lstatSync(keychainPath); }
+  catch (error) { if (error.code === 'ENOENT') return null; throw error; }
   if (!stat.isFile() || stat.isSymbolicLink() || stat.uid !== process.getuid() || (stat.mode & 0o077)) {
     throw Error('Dedicated iOS signing keychain has unsafe ownership or permissions');
   }
@@ -39,6 +40,7 @@ if (require.main === module) {
     if (mode !== '--prepare' || outputFlag !== '--output-dir' || !path.isAbsolute(output || '') || !fs.statSync(output).isDirectory()) {
       throw Error('Usage: ios-signing-keychain.cjs --prepare --output-dir <existing Pipeline directory>');
     }
+    existingKeychain();
     const binary = path.join(output, 'prepare-ios-signing-keychain');
     const compile = spawnSync('xcrun', ['swiftc', path.join(__dirname, 'ios-signing-keychain.swift'), '-o', binary], { encoding: 'utf8', timeout: 120000 });
     if (compile.status !== 0) throw Error('Native signing-keychain preparation could not compile');
