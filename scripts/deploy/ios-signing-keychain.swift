@@ -3,7 +3,7 @@ import Security
 import CryptoKit
 umask(0o077)
 func require(_ s: OSStatus,_ stage: String) { if s != 0 {print("\(stage): OSStatus \(s)");exit(1)} }
-SecKeychainSetUserInteractionAllowed(false)
+require(SecKeychainSetUserInteractionAllowed(false),"disable interactive keychain prompts")
 let input=FileHandle.standardInput.readDataToEndOfFile()
 guard input.count<1048576,let r=try? JSONSerialization.jsonObject(with:input) as? [String:String],Set(r.keys)==Set(["keychainPath","keychainPassword","pkcs12Base64","pkcs12Password","certificateSha256"]),let archive=Data(base64Encoded:r["pkcs12Base64"]!) else {exit(2)}
 let chainPath=NSHomeDirectory()+"/Library/Keychains/aglit-ios-distribution-JXF6MR68Q8.keychain-db"
