@@ -525,6 +525,8 @@ function withLowResourceXcode(command) {
 
 function resolveDefaultKeychainPath() {
   const keychainOverride = (process.env.AGLIT_IOS_CODE_SIGN_KEYCHAIN || '').trim();
+  const managedKeychain = require('../../../scripts/deploy/ios-signing-keychain.cjs').existingKeychain();
+  if (!keychainOverride && managedKeychain) return managedKeychain;
   const repoSigningKeychain = path.join(
     os.homedir(),
     'Library',
@@ -551,6 +553,7 @@ function resolveDefaultKeychainPath() {
 function resolveCodeSignKeychainPaths() {
   const keychains = new Set();
   const primaryKeychain = resolveDefaultKeychainPath();
+  if (primaryKeychain === require('../../../scripts/deploy/ios-signing-keychain.cjs').keychainPath) return [primaryKeychain];
   if (primaryKeychain) {
     keychains.add(primaryKeychain);
   }
@@ -571,6 +574,8 @@ function resolveCodeSignKeychainPaths() {
 }
 
 function resolveCodeSignKeychainPassword(keychainPath) {
+  const managedSigning = require('../../../scripts/deploy/ios-signing-keychain.cjs');
+  if (keychainPath === managedSigning.keychainPath) return managedSigning.password();
   const explicitPassword = (process.env.AGLIT_IOS_CODE_SIGN_KEYCHAIN_PASSWORD || '').trim();
   if (explicitPassword) {
     return explicitPassword;
@@ -1592,7 +1597,7 @@ pathlib.Path(r['entitlements']).write_bytes(plistlib.dumps(e))
     const args = ['--force','--sign',certificate,'--keychain',keychain,'--generate-entitlement-der'];
     if (entitlements) args.push('--entitlements',entitlements);
     args.push(target);
-    execFileSync('codesign',args,{stdio:['ignore','pipe','pipe']});
+    execFileSync('codesign',args,{stdio:['ignore','pipe','pipe'],timeout:120000});
   };
   // Sign nested code first; never apply app entitlements to embedded libraries.
   const frameworks = path.join(app,'Frameworks');
