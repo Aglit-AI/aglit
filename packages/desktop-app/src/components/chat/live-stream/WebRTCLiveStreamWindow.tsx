@@ -868,8 +868,8 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
     browserTabId,
     deviceId,
     desktopDisplayId,
-    captureSpeakerAudio: !selectedPeripheral,
-    viewerMicrophoneEnabled: selectedPeripheral ? false : viewerMicrophoneEnabled,
+    captureSpeakerAudio: !selectedPeripheral && supportsAudio,
+    viewerMicrophoneEnabled: selectedPeripheral || !supportsAudio ? false : viewerMicrophoneEnabled,
     onAudioWarning: handleAudioWarning,
     onViewerMicrophoneCaptureFailed: handleViewerMicrophoneCaptureFailed,
     webAuthnEnabled: streamType === 'desktop' && !registeredDeviceId && desktopWebAuthn.enabled,
@@ -1393,9 +1393,9 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
         onToggleFullscreen={onToggleFullscreen}
         onToggleStreamRotation={() => setStreamRotationEnabled(value => !value)}
         onToggleMicrophone={
-          selectedPeripheral ? undefined : handleToggleViewerMicrophone
+          selectedPeripheral || !supportsAudio ? undefined : handleToggleViewerMicrophone
         }
-        onToggleSpeaker={selectedPeripheral ? undefined : handleToggleSpeakerAudio}
+        onToggleSpeaker={selectedPeripheral || !supportsAudio ? undefined : handleToggleSpeakerAudio}
         onToggleFramesVisible={
           canToggleFramesVisible ? () => setFramesVisible(value => !value) : undefined
         }
@@ -1418,8 +1418,8 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
         deviceHardwareButtons={phoneHardwareButtons}
         onDeviceHardwareButton={handlePhoneHardwareButton}
         onCaptureScreenshot={selectedPeripheral ? handleCaptureScreenshot : undefined}
-        microphoneEnabled={!selectedPeripheral && viewerMicrophoneEnabled}
-        speakerEnabled={!selectedPeripheral && speakerAudioEnabled}
+        microphoneEnabled={supportsAudio && !selectedPeripheral && viewerMicrophoneEnabled}
+        speakerEnabled={supportsAudio && !selectedPeripheral && speakerAudioEnabled}
         typeInput={typeInput}
         typeInputRef={typeInputRef}
       />
