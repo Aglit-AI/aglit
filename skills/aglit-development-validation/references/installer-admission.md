@@ -294,3 +294,15 @@ skipped, and claim no success for the absent platform. Active/uncertain attempts
 external continuations, retries, ready paused stages and explicit repository or
 controller holds retain custody. Check real next-source admission after adopting
 this change, not merely a successful first build.
+
+A public template moved to another emitted module needs its exact authored-source
+and compiled-context provenance updated together. Exercise the actual emitted
+member with positive and altered/private-input negative cases, then scan the real
+archive before another native build. Never exempt an entire member.
+
+A currently captured native Pipeline publication may finish its frozen source
+while newer Git observations queue. Verify the real supervisor ancestry, private
+ledger, attempt capability and frozen configuration; copied selectors alone are
+not admission. Exercise a real native command plus a foreign process, forged
+capability, wrong scope and revoked run. Preserve artifact, signing, privacy and
+qualification checks. Later source changes belong to the next admitted run.

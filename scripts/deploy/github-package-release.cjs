@@ -224,6 +224,7 @@ function optionalSourceBlob(source,relative,maximum) {
   return sourceBlob(source,relative,maximum);
 }
 function latestSourceAdmission(packageName,platform,source,admission){
+  if(require('./pipeline-publication-source-admission.cjs').isAdmittedPipelinePublication(admission,packageName,platform,source))return;
   admission?.assertUnchanged();
   const head=()=>{
     const value=api(`repos/${SOURCE_REPO}/git/ref/heads/master`,true);
@@ -288,7 +289,7 @@ function sourceInspectionInput(source,platform) {
   if(platform==='mac') paths.push('packages/sdk/LICENSE','packages/sdk/package.json','assets/icons/icon.icns','packages/desktop-app/resources/assets/icons/aglit-trayTemplate@2x.png');
   if(platform==='win') paths.push('assets/icons/icon.ico','packages/desktop-app/resources/assets/icons/aglit-trayTemplate@2x.png');
   const owned=Object.fromEntries(paths.map(name=>[name,sourceBlob(source,name,2*1024**2).toString('base64')]));
-  for(const name of [...(platform==='mac'?['packages/desktop-app/scripts/utils/codex-computer-use-release.json']:[]), 'packages/host-setup-shared/src/ui/product-intro-copy.json',
+  for(const name of ['packages/desktop-app/api/src/services/chat/managed-invitation-team.ts', ...(platform==='mac'?['packages/desktop-app/scripts/utils/codex-computer-use-release.json']:[]), 'packages/host-setup-shared/src/ui/product-intro-copy.json',
     'packages/host-setup-shared/src/ui/ProductIntroduction.tsx',
     'packages/host-setup-shared/src/ui/subscription-copy.json',
     'packages/desktop-app/src/components/settings/SharedSubscriptionSettings.tsx']){

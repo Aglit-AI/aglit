@@ -44,9 +44,10 @@ function original() {
   const dirty = execFileSync('git', ['status', '--porcelain', '--untracked-files=no'], {cwd: root, encoding: 'utf8', timeout: 15000}).trim();
   need(head === built.source && !dirty, 'NPM_RUNTIME_CLEAN_SOURCE_REQUIRED');
   const admission = require('./package-source-policy.cjs').publication(root, 'desktop-app', native, built.source, built);
-  const assert = () => { files.unchanged(file, held); admission?.assertUnchanged(); };
-  assert(); release.latestSourceAdmission('desktop-app', native, built.source, admission);
-  return {file, held, built, admission, assert};
+  const sourceAdmission = admission ?? require('./pipeline-publication-source-admission.cjs').admitPipelinePublication({root,packageName:'desktop-app',platform:native,source:built.source});
+  const assert = () => { files.unchanged(file, held); sourceAdmission?.assertUnchanged(); };
+  assert(); release.latestSourceAdmission('desktop-app', native, built.source, sourceAdmission);
+  return {file, held, built, admission:sourceAdmission, assert};
 }
 function payload(directory, relative, bytes) {
   const file = path.join(directory, relative); fs.mkdirSync(path.dirname(file), {recursive: true, mode: 0o700});
