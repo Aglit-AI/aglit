@@ -61,7 +61,7 @@ public static class AglitWindowsPackageBuildJob {
  [DefaultDllImportSearchPaths(DllImportSearchPath.System32)] [DllImport("kernel32.dll",SetLastError=true)] static extern bool UpdateProcThreadAttribute(IntPtr list,uint flags,IntPtr attribute,IntPtr value,IntPtr size,IntPtr previous,IntPtr returned);
  [DefaultDllImportSearchPaths(DllImportSearchPath.System32)] [DllImport("kernel32.dll")] static extern void DeleteProcThreadAttributeList(IntPtr list);
  [DefaultDllImportSearchPaths(DllImportSearchPath.System32)] [DllImport("kernel32.dll",CharSet=CharSet.Unicode,SetLastError=true)] static extern bool CreateProcess(string app,StringBuilder command,IntPtr ps,IntPtr ts,bool inherit,uint flags,IntPtr environment,string directory,ref SIX startup,out PI process);
- public sealed class Result{public uint ExitCode,ChildPid;public string ChildBirth,CompletionReason;public bool JobEmptyVerified,AssignedBeforeResume;}
+ public sealed class Result{public uint ExitCode,ChildPid;public string ChildBirth,CompletionReason;public bool JobEmptyVerified,AssignedBeforeResume,HelpersTerminationRequested;}
  static void Need(bool v){if(!v)throw new InvalidOperationException("Original Windows package job unavailable");}
  static bool Valid(IntPtr h){return h!=IntPtr.Zero&&h!=new IntPtr(-1);}
  static void ReleaseChild(ref PI child){if(Valid(child.Thread)){Need(CloseHandle(child.Thread));child.Thread=IntPtr.Zero;}if(Valid(child.Process)){Need(CloseHandle(child.Process));child.Process=IntPtr.Zero;}}
@@ -75,6 +75,13 @@ public static class AglitWindowsPackageBuildJob {
  static long Birth(IntPtr p){long c,e,k,u;Need(GetProcessTimes(p,out c,out e,out k,out u)&&e==0);return c;}
  static void Write(string path,string value){using(var f=new FileStream(path,FileMode.CreateNew,FileAccess.Write,FileShare.None,4096,FileOptions.WriteThrough)){byte[] b=new UTF8Encoding(false).GetBytes(value+"\n");f.Write(b,0,b.Length);f.Flush(true);}}
  public static Result Run(string app,string[] args,string directory,string capsule,Dictionary<string,string> environment,int ownerPid,long ownerBirth,string operationId,string originSha){
+  return RunOwned(app,args,directory,capsule,environment,ownerPid,ownerBirth,operationId,originSha,false);
+ }
+ public static Result RunCompiler(string app,string[] args,string directory,string capsule,Dictionary<string,string> environment,int ownerPid,long ownerBirth,string operationId,string originSha){
+  Need(String.Equals(Path.GetFileName(app),"cl.exe",StringComparison.OrdinalIgnoreCase));
+  return RunOwned(app,args,directory,capsule,environment,ownerPid,ownerBirth,operationId,originSha,true);
+ }
+ static Result RunOwned(string app,string[] args,string directory,string capsule,Dictionary<string,string> environment,int ownerPid,long ownerBirth,string operationId,string originSha,bool compilerLifetime){
   IntPtr job=IntPtr.Zero,parent=IntPtr.Zero,attributes=IntPtr.Zero,handles=IntPtr.Zero,env=IntPtr.Zero,input=IntPtr.Zero,outFile=IntPtr.Zero,errFile=IntPtr.Zero;PI child=new PI();bool initialized=false,assigned=false,drained=false;
   try{
    parent=OpenProcess(0x101000,false,ownerPid);Need(Valid(parent)&&Birth(parent)==ownerBirth);
@@ -91,12 +98,13 @@ public static class AglitWindowsPackageBuildJob {
    Write(Path.Combine(capsule,"windows-build-job-child.json"),"{\"kind\":\"aglit-original-windows-build-job-child-v1\",\"version\":1,\"operationId\":\""+operationId+"\",\"originSha256\":\""+originSha+"\",\"childPid\":"+child.Pid+",\"childBirth\":\""+childBirth+"\",\"assignedBeforeResume\":true}");
    Need(Birth(parent)==ownerBirth&&ResumeThread(child.Thread)==1);
    var timer=Stopwatch.StartNew();string reason="natural";uint code=1;
-   for(;;){uint state=WaitForSingleObject(child.Process,100);Need(state==0||state==258);if(state==0){Need(GetExitCodeProcess(child.Process,out code));if(code!=0)reason="command-failure";break;}if(WaitForSingleObject(parent,0)==0){reason="owner-exited";break;}long a=0,b=0;Need(GetFileSizeEx(outFile,out a)&&GetFileSizeEx(errFile,out b));if(a+b>65536){reason="output-budget";break;}if(timer.ElapsedMilliseconds>=21600000){reason="timeout";break;}}
+   for(;;){uint state=WaitForSingleObject(child.Process,100);Need(state==0||state==258);if(state==0){Need(GetExitCodeProcess(child.Process,out code));if(code!=0)reason="command-failure";break;}if(WaitForSingleObject(parent,0)==0){reason="owner-exited";break;}long a=0,b=0;Need(GetFileSizeEx(outFile,out a)&&GetFileSizeEx(errFile,out b));if(a+b>65536){reason="output-budget";break;}if(timer.ElapsedMilliseconds>=(compilerLifetime?180000:21600000)){reason="timeout";break;}}
    // After the exit witness and code are saved, release our process references
    // before requiring job accounting to reach zero. Keep the job handle held.
-   if(reason=="natural"||reason=="command-failure"){ReleaseChild(ref child);drained=Drain(job,10000);if(!drained){ObserveDrain(job,errFile);reason="descendants-held";}}
+   bool helpersTerminationRequested=false;
+   if(reason=="natural"||reason=="command-failure"){ReleaseChild(ref child);if(compilerLifetime){Need(TerminateJobObject(job,0));helpersTerminationRequested=true;}drained=Drain(job,10000);if(!drained){ObserveDrain(job,errFile);reason="descendants-held";}}
    if(!drained){Need(TerminateJobObject(job,1));if(Valid(child.Process))Need(WaitForSingleObject(child.Process,10000)==0);ReleaseChild(ref child);Need(Drain(job,10000));drained=true;if(reason=="natural")reason="native-error";code=1;}
-   Need(Active(job)==0);return new Result{ExitCode=code,ChildPid=child.Pid,ChildBirth=childBirth.ToString(),CompletionReason=reason,JobEmptyVerified=true,AssignedBeforeResume=true};
+   Need(Active(job)==0);return new Result{ExitCode=code,ChildPid=child.Pid,ChildBirth=childBirth.ToString(),CompletionReason=reason,JobEmptyVerified=true,AssignedBeforeResume=true,HelpersTerminationRequested=helpersTerminationRequested};
   }finally{
    bool failed=false;try{if(Valid(child.Process)&&!assigned){Need(TerminateProcess(child.Process,1)&&WaitForSingleObject(child.Process,10000)==0);ReleaseChild(ref child);}if(Valid(job)&&assigned&&!drained){Need(TerminateJobObject(job,1));if(Valid(child.Process))Need(WaitForSingleObject(child.Process,10000)==0);ReleaseChild(ref child);if(!Drain(job,10000))failed=true;}}catch{failed=true;}
    foreach(IntPtr h in new[]{child.Thread,child.Process,input,outFile,errFile,job,parent})if(Valid(h)&&!CloseHandle(h))failed=true;

@@ -136,7 +136,7 @@ async function build(output){
  const inputStamp=st=>[st.dev,st.ino,st.size,st.mtimeMs,st.ctimeMs,st.mode,st.uid,st.nlink].join(':');
  try{
  let profileAclNative;
- const profileAclSources=['packages/host-app/native/windows-profile-acl.cpp','packages/host-app/scripts/build-windows-profile-acl.cjs'];
+ const profileAclSources=['packages/host-app/native/windows-profile-acl.cpp','packages/host-app/scripts/build-windows-profile-acl.cjs',...require('./run-windows-native-compiler.cjs').sourceNames];
  if(windows){
   compileStage='native-profile-acl';
   for(const relative of profileAclSources)await readSnapshot(path.join(repo,relative),name=>profileAclSources.includes(name));
