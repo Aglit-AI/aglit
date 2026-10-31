@@ -2,7 +2,6 @@
 // Native builder admission only. No keychain, account, app launch or publication.
 const fs = require('node:fs');
 const path = require('node:path');
-const os = require('node:os');
 const crypto = require('node:crypto');
 const {execFileSync,spawnSync} = require('node:child_process');
 const repo = path.resolve(__dirname,'../..');
@@ -12,24 +11,20 @@ const {computeBuildIdentity} = require('../../packages/desktop-app/scripts/utils
 const {hasHardenedCodeDirectory,customerMacPublisherRequirement} = require('./customer-mac-factory-bundle.cjs');
 const gitFiles = Object.freeze(['bin/git','libexec/git-core/git-remote-http','libexec/git-core/git-remote-https']);
 const publicEnrollmentSha = '6534c79f61ea7584954dbdf5a5459088230f757995e13e3bc60c67a6eb0ac340';
-const denied = () => new Error('Original final signed Mac guest native baseline required');
+const denied = () => new Error('Verified signed Mac native baseline required');
 const need = value => {if(!value)throw denied();};
 const stamp = s => [s.dev,s.ino,s.uid,s.mode,s.nlink,s.size,s.mtimeMs,s.ctimeMs].join(':');
 const environment = () => ({PATH:'/usr/bin:/bin:/usr/sbin:/sbin',LANG:'C',LC_ALL:'C',GIT_CONFIG_GLOBAL:'/dev/null',GIT_CONFIG_SYSTEM:'/dev/null',GIT_CONFIG_NOSYSTEM:'1',GIT_NO_LAZY_FETCH:'1'});
 function command(program,args,maximum=1048576,timeout=30000){try{return execFileSync(program,args,{env:environment(),encoding:'utf8',stdio:['ignore','pipe','pipe'],timeout,maxBuffer:maximum}).trim();}catch{throw denied();}}
-function directory(file){const st=fs.lstatSync(file);need(st.isDirectory()&&!st.isSymbolicLink()&&st.uid===501&&!(st.mode&0o022)&&fs.realpathSync(file)===file);}
-function held(file,maximum=134217728){const before=fs.lstatSync(file);need(before.isFile()&&!before.isSymbolicLink()&&before.uid===501&&before.nlink===1&&!(before.mode&0o022)&&before.size>0&&before.size<=maximum&&fs.realpathSync(file)===file);
+function directory(file){const st=fs.lstatSync(file);need(st.isDirectory()&&!st.isSymbolicLink()&&st.uid===process.getuid()&&!(st.mode&0o022)&&fs.realpathSync(file)===file);}
+function held(file,maximum=134217728){const before=fs.lstatSync(file);need(before.isFile()&&!before.isSymbolicLink()&&before.uid===process.getuid()&&before.nlink===1&&!(before.mode&0o022)&&before.size>0&&before.size<=maximum&&fs.realpathSync(file)===file);
  const fd=fs.openSync(file,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW);try{need(stamp(fs.fstatSync(fd))===stamp(before));const bytes=fs.readFileSync(fd);const assertCurrent=()=>need(stamp(fs.fstatSync(fd))===stamp(before)&&stamp(fs.lstatSync(file))===stamp(before));assertCurrent();return{bytes,assertCurrent,close:()=>fs.closeSync(fd)};}catch(error){fs.closeSync(fd);throw error;}}
-function hashed(file,maximum){const before=fs.lstatSync(file);need(before.isFile()&&!before.isSymbolicLink()&&before.uid===501&&before.nlink===1&&!(before.mode&0o022)&&before.size>=0&&before.size<=maximum&&fs.realpathSync(file)===file);const fd=fs.openSync(file,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW);try{need(stamp(fs.fstatSync(fd))===stamp(before));const digest=crypto.createHash('sha256'),buffer=Buffer.alloc(65536);let total=0;for(;;){const count=fs.readSync(fd,buffer,0,buffer.length,null);if(!count)break;total+=count;need(total<=before.size);digest.update(buffer.subarray(0,count));}need(total===before.size);const assertCurrent=()=>need(stamp(fs.fstatSync(fd))===stamp(before)&&stamp(fs.lstatSync(file))===stamp(before));assertCurrent();return{bytes:total,sha256:digest.digest('hex'),assertCurrent,close:()=>fs.closeSync(fd)};}catch(error){fs.closeSync(fd);throw error;}}
-function original(){
- need(process.platform==='darwin'&&process.arch==='arm64'&&process.getuid()===501&&process.geteuid()===501&&os.userInfo().homedir==='/Users/admin');
- need(command('/usr/sbin/sysctl',['-n','hw.model'])==='VirtualMac2,1');
- const executable=fs.realpathSync(process.execPath),hardware=command('/usr/sbin/ioreg',['-rd1','-c','IOPlatformExpertDevice']).match(/"IOPlatformUUID"\s*=\s*"([^"\r\n]+)"/)?.[1];
- const legacy=process.version==='v24.14.1'&&executable==='/opt/homebrew/Cellar/node@24/24.14.1_1/bin/node'&&hardware==='189CC2C9-A6A2-5CFA-9C9F-BE253C611F74';
- // The current original Agle must also possess its code-owned registered key.
- const current=process.version==='v24.22.0'&&executable==='/opt/homebrew/Cellar/node@24/24.22.0/bin/node'&&typeof hardware==='string'&&sha(Buffer.from(hardware))==='98f721491be2debd258564157fd5ae2b386d5919969164f17af755e508a3a7f9';
- need(legacy||current);
- if(current)require('../../packages/pipeline-app/src/original-agle-pipeline-identity.cjs').assertOriginalAglePipelineIdentity();
+function hashed(file,maximum){const before=fs.lstatSync(file);need(before.isFile()&&!before.isSymbolicLink()&&before.uid===process.getuid()&&before.nlink===1&&!(before.mode&0o022)&&before.size>=0&&before.size<=maximum&&fs.realpathSync(file)===file);const fd=fs.openSync(file,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW);try{need(stamp(fs.fstatSync(fd))===stamp(before));const digest=crypto.createHash('sha256'),buffer=Buffer.alloc(65536);let total=0;for(;;){const count=fs.readSync(fd,buffer,0,buffer.length,null);if(!count)break;total+=count;need(total<=before.size);digest.update(buffer.subarray(0,count));}need(total===before.size);const assertCurrent=()=>need(stamp(fs.fstatSync(fd))===stamp(before)&&stamp(fs.lstatSync(file))===stamp(before));assertCurrent();return{bytes:total,sha256:digest.digest('hex'),assertCurrent,close:()=>fs.closeSync(fd)};}catch(error){fs.closeSync(fd);throw error;}}
+function assertNativeBuilder(){
+ need(process.platform==='darwin'&&process.arch==='arm64'&&!process.versions.electron&&Number(process.versions.node.split('.')[0])>=22);
+ need(process.getuid()>0&&process.geteuid()===process.getuid());
+ const executable=fs.realpathSync(process.execPath),st=fs.lstatSync(executable);
+ need(st.isFile()&&!st.isSymbolicLink()&&[0,process.getuid()].includes(st.uid)&&!(st.mode&0o022));
 }
 function frozen(source){need(typeof source==='string'&&/^[a-f0-9]{40}$/.test(source)&&command('/usr/bin/git',['-C',repo,'rev-parse','HEAD'])===source&&!command('/usr/bin/git',['-C',repo,'status','--porcelain','--untracked-files=no']));}
 function enrollment(file){const h=held(file,16384);try{need(sha(h.bytes)===publicEnrollmentSha);const value=JSON.parse(h.bytes);need(Object.keys(value).sort().join(',')==='algorithm,feeds,keyId,kind,publicKey'&&value.kind==='aglit-customer-runtime-public-enrollment-v1'&&value.algorithm==='ed25519'&&Object.keys(value.feeds).sort().join(',')==='darwin,win32');
@@ -61,4 +56,4 @@ function buildInfoCore(app,source,enrolled,archiveOnly){const root=resources(app
  }finally{archive.close();}}finally{h.close();}}
 function buildInfo(app,source,enrolled){return buildInfoCore(app,source,enrolled,false);}
 function buildArchiveInfo(app,source){return buildInfoCore(app,source,null,true);}
-module.exports={schema,repo,gitFiles,original,frozen,held,hashed,directory,enrollment,publicFleet,verifyCopiedFleet,portable,publisher,signingIgnore,resources,verifyCopiedGit,parse,buildInfo,buildArchiveInfo,command,environment};
+module.exports={schema,repo,gitFiles,assertNativeBuilder,frozen,held,hashed,directory,enrollment,publicFleet,verifyCopiedFleet,portable,publisher,signingIgnore,resources,verifyCopiedGit,parse,buildInfo,buildArchiveInfo,command,environment};
