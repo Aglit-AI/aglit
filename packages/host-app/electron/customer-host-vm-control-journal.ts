@@ -3,7 +3,7 @@ import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { parseCustomerHostVmControlOwner, type CustomerHostVmControlOwner } from '../../host-setup-shared/src/contracts/customer-host-vm-control';
 
-type Receipt = { request_id: string; owner: CustomerHostVmControlOwner; operation: 'stop' | 'restart'; admittedAt: number };
+type Receipt = { request_id: string; owner: CustomerHostVmControlOwner; operation: 'stop' | 'restart' | 'resize'; disk_gb?:number; admittedAt: number };
 const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
 const stamp = (value: fs.Stats) => [value.dev, value.ino, value.size, value.mtimeMs, value.ctimeMs].join(':');
 
@@ -22,7 +22,7 @@ export function createCustomerHostVmControlJournal(deps: {
       busy = true;
       try {
         await deps.assertOwner();
-        if (!uuid.test(receipt.request_id) || !deps.storage.isEncryptionAvailable()) throw Error('Private native VM admission unavailable');
+        if (!['stop','restart','resize'].includes(receipt.operation)||receipt.operation==='resize'&&(!Number.isInteger(receipt.disk_gb)||Number(receipt.disk_gb)<64||Number(receipt.disk_gb)>1024)||!uuid.test(receipt.request_id) || !deps.storage.isEncryptionAvailable()) throw Error('Private native VM admission unavailable');
         if (process.platform === 'win32') {
           if (!deps.prepareWindowsDirectory) throw Error('Private Windows admission directory unavailable');
           await deps.prepareWindowsDirectory(root);
@@ -49,8 +49,8 @@ export function createCustomerHostVmControlJournal(deps: {
             previous = stamp(stat);
             if (stamp(fs.fstatSync(fd)) !== previous || stamp(fs.lstatSync(file)) !== previous ||
                 !Array.isArray(records) || records.length > 256 || records.some(value => !value ||
-                  Object.keys(value).sort().join(',') !== 'admittedAt,operation,owner,request_id' || !uuid.test(value.request_id) ||
-                  !['stop', 'restart'].includes(value.operation) || !Number.isSafeInteger(value.admittedAt)))
+                  Object.keys(value).sort().join(',') !== (value.operation==='resize'?'admittedAt,disk_gb,operation,owner,request_id':'admittedAt,operation,owner,request_id') || !uuid.test(value.request_id) ||
+                  !['stop', 'restart','resize'].includes(value.operation) || value.operation==='resize'&&(!Number.isInteger(value.disk_gb)||Number(value.disk_gb)<64||Number(value.disk_gb)>1024) || !Number.isSafeInteger(value.admittedAt)))
               throw Error('Original native VM admission record changed');
             for (const value of records) parseCustomerHostVmControlOwner(value.owner);
           } finally { fs.closeSync(fd); }

@@ -1,12 +1,8 @@
 # Teams app
 
-`src/` owns the responsive frontend for https://teams.aglit.ai. The existing public
-API Worker authenticates each page/API request. Accepted team admins see their
-teams; the verified `allen@aglit.ai` account additionally has the backend
-platform directory monitoring permission and can inspect every centrally
-registered managed team and its member email addresses. Invitations, acceptance, revisions
-and team-wide permissions remain in the backend. This package creates no new
-public routes or static fallback.
+`src/` owns the responsive frontend for https://teams.aglit.ai. The Public API
+Worker authenticates every request; current accepted administrators manage their
+own teams and invitations. No email address has a global directory override.
 
 `@aglit-ai/shared-ui/management` owns the common page shell, theme, buttons,
 dialogs and status badges; each app retains its own layout and controller.
@@ -19,9 +15,12 @@ the workspace development supervisor also watches the frontend packages.
 The Worker consumes the compiled `dist` entry, preserving its TypeScript source
 boundary and nonce/CSP behavior.
 
-Team definitions remain simple JSON at
-`packages/pipeline-app/workspaces/aglit/src/workspace.json`. Human grants and
-invitation status are live backend policy, never editable client configuration.
+Teams are created from a signed-in computer with `aglit team --name "Team name"`.
+The CLI reads the installed local workspace and assistant, then associates the
+account-owned computer with the team. This requires no authored repository
+records, hosted workspace registration, email-domain allowlist or private-key
+provisioning. Public keys are enrolled automatically with the account; private
+keys stay on the original computer. `aglit teams --open` opens team management.
 
 ## Invitations
 
@@ -43,9 +42,8 @@ flowchart LR
   Auth[Public API authentication] --> Teams
   Auth --> Pipeline
   Teams --> API[Scoped team API]
-  API --> Read[Fresh admin or directory-monitor authorization]
+  API --> Read[Fresh accepted-member authorization]
   Read --> Policy[Durable team policy]
-  Read --> Audit[Monitor read audit]
   API --> Write[Fresh accepted-admin authorization]
   Write --> Policy
   Policy --> Claim[Atomic invitation delivery claim]
@@ -63,30 +61,24 @@ The consolidated public Worker authenticates every Teams page and API request
 before rendering the shell or dispatching to team storage. The management
 boundary accepts only a verified human OAuth or persisted session principal
 with matching actor/subject identities. Impersonation, model/device tokens,
-claimed email headers and caller-supplied roles cannot grant monitoring access.
+claimed email headers and caller-supplied roles cannot grant management access.
 Session writes retain CSRF validation and require a same-origin request.
 
-`team-directory-permissions.ts` owns the exact normalized account permission.
-It applies only to private `inspect_access` reads; the durable team policy
-independently checks it before returning metadata and records `monitor_directory`
-in its existing `access-audit:v1` namespace. Each record includes the authenticated
-actor email, company/team, policy revision and timestamp, without copying the roster.
-Audit failure fails the read. Reads do not create team membership or increment
-the policy revision merely for audit storage.
+Definitions are persisted in the existing TeamAccessState namespace. Indexed
+account, device and candidate-email lookups discover teams; discovery never
+grants access. Every operation checks the current durable membership policy.
+Pending invitations permit account creation but do not expose computers.
+Accepted invitations grant access; revocation takes effect on the next request.
+Existing accounts can continue signing in after leaving a team. Email-code
+request and verification accept any valid email address, independently of
+enterprise membership or provider; only new-account creation requires an invitation.
 
-The snapshot reports `canMonitorAllTeams`; each team reports `companyId` and
-`canManage` derived from fresh accepted admin membership. The frontend shows
-read-only badges and hides invitation/revocation controls where `canManage`
-is false. The backend independently rejects writes without that membership,
-including direct API calls by the monitor. Existing legitimate team admins
-retain their normal management authority.
-
-Monitoring grants no device/agent/chat access, notification entitlement,
-invitation acceptance or mailbox-message access. Pending, revoked or absent
-membership grants no extra authority. Coverage remains `managed_teams`, bounded
-to 100 catalog entries with three concurrent policy reads. Unsynchronized
-customer installations are explicitly outside this directory. Failed policy
-reads remain visible through `partial`; permissions are never cached.
+The snapshot is bounded to 100 teams and three concurrent policy reads. Failed
+reads remain visible through `partial`; authorization decisions are not cached.
+The static deployment inventory remains an operations-only original-host map,
+not a source of account ownership, team membership or device signing keys.
+Existing policies and public-key pins must be migrated before a production
+cutover; this source change does not migrate production data or delete secrets.
 
 ## Continuous delivery
 

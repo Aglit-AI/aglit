@@ -1,13 +1,15 @@
+import { enrolledComputerIdentity } from './computer-identity';
+import releasePolicy from '../../../host-setup-shared/src/billing/release-policy.json';
 import { DurableObject } from 'cloudflare:workers';
 import type { KVNamespace } from '@cloudflare/workers-types';
 import { mobileSubscriptionStatus, type MobileBillingEnv } from './mobile-subscription-service';
 import { UserInformationService } from '../core/services/user-information-service';
-import { TEAM_ACCESS_CATALOG } from './team-access-catalog';
 import { accountSubscriptionTrial } from './account-subscription-trial';
 
 type Env = MobileBillingEnv & {
   USER_TUNNELS: KVNamespace;
   SUBDOMAIN_REGISTRY: KVNamespace;
+  SCOPED_REMOTE_DEVICES?: KVNamespace;
   CLOUDFLARE_ACCOUNT_ID?: string;
   CLOUDFLARE_TUNNEL_MANAGEMENT_API_TOKEN?: string;
 };
@@ -30,6 +32,8 @@ export class MobileSubscriptionExpiryState extends DurableObject<Env> {
   async alarm() {
     const userId = await this.ctx.storage.get<string>('userId');
     if (!userId) return;
+    // Free-release eligibility must never retire an authorized owner's tunnels.
+    if (!releasePolicy.paidAccessEnabled) { await this.ctx.storage.deleteAlarm(); return; }
     // Retain a retry alarm before external work, including failed store/Cloudflare requests.
     await this.ctx.storage.setAlarm(Date.now() + 5 * 60 * 1000);
     const users = new UserInformationService(this.env.USER_REGISTRY, this.env.EMAIL_TO_USER_ID);
@@ -46,8 +50,7 @@ export class MobileSubscriptionExpiryState extends DurableObject<Env> {
     }
     const record = await this.env.USER_TUNNELS.get<{ userId: string; enabled?: boolean; devices?: Array<{ deviceId: string; enabled?: boolean }> }>(userId, 'json');
     if (record && record.userId !== userId) throw new Error('Tunnel owner mismatch');
-    const managed = new Set(TEAM_ACCESS_CATALOG.flatMap(team => team.deviceIds));
-    const devices = (record?.devices ?? []).filter(device => !managed.has(device.deviceId));
+    const devices = record?.devices ?? [];
     const { user: latest } = await users.getUser(userId);
     const latestTrial = await accountSubscriptionTrial(this.env.USER_REGISTRY, latest);
     if (latestTrial.trialActive) {
@@ -57,16 +60,18 @@ export class MobileSubscriptionExpiryState extends DurableObject<Env> {
     if (Object.values(latest.mobileSubscriptions ?? {}).some(item => item?.active && item.expiresAt > Date.now())) return;
     // Persist revocation before provider cleanup, so old sessions cannot continue while cleanup retries.
     if (record) await this.env.USER_TUNNELS.put(userId, JSON.stringify({ ...record, enabled: false,
-      devices: record.devices?.map(device => managed.has(device.deviceId) ? device : { ...device, enabled: false }) }));
+      devices: record.devices?.map(device => ({ ...device, enabled: false })) }));
     await users.updateUser(userId, { enableAnywhereAccess: false, hasSubscription: false });
-    for (const device of devices) await this.retireTunnel(device.deviceId);
+    for (const device of devices) await this.retireTunnel(userId, device.deviceId);
     await this.ctx.storage.deleteAlarm();
   }
-  private async retireTunnel(deviceId: string) {
+  private async retireTunnel(userId: string, deviceId: string) {
     if (!/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(deviceId)) throw new Error('Invalid owned tunnel device');
-    const binding = await this.env.SUBDOMAIN_REGISTRY.get<{ deviceId: string; managedDevice?: boolean }>(`device-tunnel-binding:${deviceId}`, 'json');
-    // Never remove fleet/employee connectors or a tunnel with no verified per-device binding.
-    if (!binding || binding.deviceId !== deviceId || binding.managedDevice) return;
+    const binding = await this.env.SUBDOMAIN_REGISTRY.get<{ deviceId: string; publicKeyFingerprint?: string }>(`device-tunnel-binding:${deviceId}`, 'json');
+    const identity = await enrolledComputerIdentity(this.env, deviceId);
+    // Stale user records cannot retire another account's computer or key binding.
+    if (!binding || binding.deviceId !== deviceId || identity?.ownerUserId !== userId ||
+        binding.publicKeyFingerprint !== identity.publicKeyFingerprint) return;
     const account = this.env.CLOUDFLARE_ACCOUNT_ID;
     const token = this.env.CLOUDFLARE_TUNNEL_MANAGEMENT_API_TOKEN;
     if (!account || !token) throw new Error('Tunnel retirement credentials unavailable');

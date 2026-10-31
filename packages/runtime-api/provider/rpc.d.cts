@@ -6,6 +6,7 @@ export type ProviderRpcMessage = {
   error?: { code?: number; message: string };
 };
 export class ProviderRpc {
+  readonly pendingCount: number;
   constructor(write: (message: ProviderRpcMessage) => void | Promise<void>);
   request(method: string, params: unknown, options: {
     timeoutMs: number;

@@ -1,9 +1,10 @@
 import path from 'node:path';
+import fs from 'node:fs';
 import {CustomerWindowsOpenVmmCustody} from '../electron/customer-windows-openvmm-custody';
 import type {CustomerWindowsGuestDependencies} from '../electron/customer-windows-guest-custody';
 
 /** Source compiler adapter only; shipping code selects its backend explicitly. */
-export class CustomerWindowsHyperVCustody extends CustomerWindowsOpenVmmCustody {
+export class CustomerWindowsSourceCustody extends CustomerWindowsOpenVmmCustody {
  constructor(deps:CustomerWindowsGuestDependencies){super(deps,{
   assetsRoot:path.join(__dirname,'openvmm-installed-assets'),
   assertDevelopment(){if(process.env.NODE_ENV!=='development')throw Error('Windows source development required');},
@@ -11,5 +12,7 @@ export class CustomerWindowsHyperVCustody extends CustomerWindowsOpenVmmCustody 
 }
 
 export function createCustomerWindowsCustody(deps:CustomerWindowsGuestDependencies){
- return{engine:'openvmm' as const,custody:new CustomerWindowsHyperVCustody(deps)};
+ deps.assertRuntime();
+ if(fs.existsSync(path.join(deps.profile,'customer-windows-hyperv-v1')))throw Error('Retired Hyper-V profile preserved; use a separate OpenVMM development profile');
+ return{engine:'openvmm' as const,custody:new CustomerWindowsSourceCustody(deps)};
 }

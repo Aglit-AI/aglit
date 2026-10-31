@@ -2,10 +2,7 @@ import { Response } from 'express';
 import { checkManagedTeamEmailAccess } from '../services/auth/managed-team-email-access';
 import { container } from 'tsyringe';
 import type { AglitReferenceAccess } from '../services/package/aglit-reference-api-key-service';
-import {
-  resolveAglitReferenceAccessByReferenceId,
-  validateAgentOrAglitApiKey,
-} from '../services/package/aglit-reference-api-key-service';
+import { resolveAglitReferenceAccessByReferenceId } from '../services/package/aglit-reference-api-key-service';
 import {
   getManagedWorkspaceAgent,
   resolveManagedWorkspacePrimaryAgentId,
@@ -23,7 +20,6 @@ import {
 import { RemoteAccessAssetsServer } from './remote-access-assets-server';
 import { createDesktopPublicApiClient } from '../utils/public-api-client';
 import { FileStorageManager } from '../services/core/file-storage-manager';
-import { ApiKeyService } from '../services/auth/api-key-service';
 import { SystemSettingsService } from '../services/system-settings-service';
 import { resolveKeyBoundEmployeeScope } from '../services/devices/employee-device-scope';
 
@@ -65,7 +61,6 @@ const withTimeout = async <T>(promise: Promise<T>, timeoutMs: number, fallback: 
   }
 };
 
-const getApiKeyService = () => container.resolve<ApiKeyService>('ApiKeyService');
 const getRemoteAccessService = () => container.resolve<RemoteAccessService>('RemoteAccessService');
 const getRemoteSessionService = () => container.resolve(RemoteSessionService);
 const getSystemSettingsService = () => container.resolve(SystemSettingsService);
@@ -597,7 +592,7 @@ const resolveWorkspaceRemoteSessionBootstrap = async (
     throw new Error('Encryption public key is required.');
   }
 
-  // Code-free account and key admission is authoritative; legacy code flags are ignored.
+  // The optional destination code must be verified before enrolling new keys.
   const twoFactorRequired = await getSystemSettingsService().isAnywhereAccessTwoFactorRequired();
   const codeInBody = typeof body?.code === 'string' ? body.code.trim() : '';
   const challengeIdInBody = typeof body?.challengeId === 'string' ? body.challengeId.trim() : '';
@@ -619,18 +614,31 @@ const resolveWorkspaceRemoteSessionBootstrap = async (
     userAgent,
     clientInstanceId
   );
-  const result = await remoteSessionService.createSessionForAuthenticatedDevice({
-    userEmail: normalizedEmail,
-    deviceFingerprint,
-    deviceLabel: getRemoteDeviceLabel(req, body),
-    userAgent,
-    ipAddress: clientIp,
-    signingPublicKey:
-      typeof body?.signingPublicKey === 'string' ? body.signingPublicKey.trim() : null,
-    signingKeyAlgorithm: body?.signingKeyAlgorithm ?? null,
-    encryptionPublicKey,
-    encryptionKeyAlgorithm: body?.encryptionKeyAlgorithm ?? null,
-  });
+  const result = twoFactorRequired
+    ? await remoteSessionService.verifyChallenge({
+        challengeId: challengeIdInBody,
+        code: codeInBody,
+        userEmail: normalizedEmail,
+        userAgent,
+        ipAddress: clientIp,
+        signingPublicKey:
+          typeof body?.signingPublicKey === 'string' ? body.signingPublicKey.trim() : null,
+        signingKeyAlgorithm: body?.signingKeyAlgorithm ?? null,
+        encryptionPublicKey,
+        encryptionKeyAlgorithm: body?.encryptionKeyAlgorithm ?? null,
+      })
+    : await remoteSessionService.createSessionForAuthenticatedDevice({
+        userEmail: normalizedEmail,
+        deviceFingerprint,
+        deviceLabel: getRemoteDeviceLabel(req, body),
+        userAgent,
+        ipAddress: clientIp,
+        signingPublicKey:
+          typeof body?.signingPublicKey === 'string' ? body.signingPublicKey.trim() : null,
+        signingKeyAlgorithm: body?.signingKeyAlgorithm ?? null,
+        encryptionPublicKey,
+        encryptionKeyAlgorithm: body?.encryptionKeyAlgorithm ?? null,
+      });
 
   if (!result.success || !result.session || !result.sessionToken) {
     console.warn('[RemoteAccessAuth] remote-session-bootstrap:create-failed', {
@@ -863,7 +871,7 @@ const handleDeviceRemoteRouteAuthSessionCreate = async (
     return true;
   }
 
-  // Retain the response field for older clients; account and device keys now authorize access.
+  // Account and device keys remain required, with an optional destination code.
   const twoFactorRequired = await getSystemSettingsService().isAnywhereAccessTwoFactorRequired();
 
   const encryptionPublicKey =
@@ -1470,28 +1478,6 @@ const verifyPublicApiEmailChallengeCode = async (email: string, code: string): P
   await fetchPublicApiEmailAuth('/auth/email/verify-code', { email, code });
 };
 
-const validatePublicRuntimeApiKey = async (
-  agentId: string,
-  apiKey: string,
-  expectedReferenceId?: string
-): Promise<{ isValid: boolean; aglitAccess?: AglitReferenceAccess }> => {
-  const validation = await validateAgentOrAglitApiKey({
-    agentId,
-    apiKey,
-    apiKeyService: getApiKeyService(),
-    storageManager: getStorageManager(),
-    expectedReferenceId,
-  });
-
-  if (!validation.valid) {
-    return { isValid: false };
-  }
-
-  return {
-    isValid: true,
-    aglitAccess: validation.aglitAccess,
-  };
-};
 
 const resolvePublicEmailAccess = async (
   req: RemoteAccessRequest,

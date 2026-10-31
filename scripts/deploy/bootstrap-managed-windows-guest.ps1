@@ -18,6 +18,7 @@ param(
   [string]$GitHubKnownHostsPath = '',
   [int]$CandidateManagerForwardPort = 0,
   [string]$CandidateDeviceId = '',
+  [string]$ManagedModelDeviceId = '',
   [string]$CandidatePublicApiUrl = '',
   [string]$CandidateNewSourceArchivePath = '',
   [string]$ExpectedCandidateCommit = '',
@@ -895,6 +896,11 @@ if ($TargetDisplayWidth -le 0 -or $TargetDisplayHeight -le 0) {
   throw "Managed Windows display dimensions must be positive: ${TargetDisplayWidth}x${TargetDisplayHeight}"
 }
 Write-Output ("[windows-bootstrap] enforcing Hyper-V display contract {0}x{1}" -f $TargetDisplayWidth, $TargetDisplayHeight)
+$managedProviderSource = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'managed-model-provider.ps1'))
+$managedProviderPreset = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'managed-model-provider.json'))
+. ([ScriptBlock]::Create($managedProviderSource))
+Assert-ManagedModelProviderPreset -DeviceId $ManagedModelDeviceId -Preset ($managedProviderPreset | ConvertFrom-Json)
+
 Set-VMVideo `
   -VMName $VmName `
   -ResolutionType Single `
@@ -1171,5 +1177,11 @@ Invoke-GuestCommandWithRetry -VmName $VmName -Credential $cred -ScriptBlock {
   )|Where-Object{Test-Path -LiteralPath $_ -PathType Leaf}|Select-Object -First 1
   & ([scriptblock]::Create($NativeChromeProfileSource)) -ChromePath $chrome
 } -ArgumentList @($nativeChromeSettingsSource,$nativeChromeProfileSource) -MaxAttempts 3 | Out-Null
+
+Invoke-GuestCommandWithRetry -VmName $VmName -Credential $cred -ScriptBlock {
+  param($ProviderSource, $PresetJson, $DeviceId)
+  . ([ScriptBlock]::Create($ProviderSource))
+  Set-ManagedModelProviderProfile -ProfilePath (Join-Path $env:APPDATA 'Aglit AI') -DeviceId $DeviceId -Preset ($PresetJson | ConvertFrom-Json)
+} -ArgumentList @($managedProviderSource, $managedProviderPreset, $ManagedModelDeviceId) -MaxAttempts 1 | Out-Null
 
 Write-Output "[windows-bootstrap] managed Windows guest bootstrap complete"

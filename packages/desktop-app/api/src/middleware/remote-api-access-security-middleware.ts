@@ -737,29 +737,6 @@ async function resolveInstalledAgentId(agentId: string): Promise<string | null> 
   }
 }
 
-async function resolveWorkspaceScopedRequestAgentId(
-  agentId: string,
-  workspaceId: string | null
-): Promise<string> {
-  const trimmedAgentId = agentId.trim();
-  if (!trimmedAgentId) {
-    return agentId;
-  }
-
-  const installedAgentId = await resolveInstalledAgentId(trimmedAgentId);
-  if (installedAgentId) {
-    return installedAgentId;
-  }
-
-  if (workspaceId?.trim()) {
-    const workspaceResolvedAgentId = await resolveWorkspaceReferenceAgentId(workspaceId);
-    if (workspaceResolvedAgentId) {
-      return workspaceResolvedAgentId;
-    }
-  }
-
-  return trimmedAgentId;
-}
 
 async function resolveWorkspaceAgentFromApiKey(
   apiKey: string,
@@ -811,71 +788,7 @@ async function resolveWorkspaceAgentFromApiKey(
   }
 }
 
-function isDemoHost(req: SubdomainRequest): boolean {
-  const hostCandidates = [
-    normalizeHeaderValue(req.headers?.['x-aglit-original-host']),
-    normalizeHeaderValue(req.headers?.['x-forwarded-host']),
-    normalizeHeaderValue(req.headers?.host),
-  ];
 
-  for (const hostCandidate of hostCandidates) {
-    if (!hostCandidate) {
-      continue;
-    }
-
-    const tokens = hostCandidate
-      .split(',')
-      .map(token => token.trim())
-      .filter(Boolean);
-
-    for (const token of tokens) {
-      const hostname = token.split(':')[0]?.trim().toLowerCase() || '';
-      if (!hostname) {
-        continue;
-      }
-      if (hostname === DEMO_DOMAIN_ROOT || hostname.endsWith(`.${DEMO_DOMAIN_ROOT}`)) {
-        return true;
-      }
-      if (DEMO_ALLOWED_HOSTS.has(hostname) || hostname.endsWith('.localhost')) {
-        return true;
-      }
-    }
-  }
-
-  return false;
-}
-
-async function resolveDemoFallbackAgentId(req: RemoteAccessRequest): Promise<string | null> {
-  if (!isDemoHost(req)) {
-    return null;
-  }
-
-  const workspaceId = extractRequestedWorkspaceId(req);
-  if (workspaceId) {
-    const resolvedAgentId = await resolveWorkspaceReferenceAgentId(workspaceId);
-    if (resolvedAgentId) {
-      return resolvedAgentId;
-    }
-    return DEFAULT_REMOTE_AGENT_ID;
-  }
-
-  const cookieSessionIdRaw = (req as any).cookies?.[PUBLIC_CHAT_SESSION_COOKIE];
-  const cookieSessionId = typeof cookieSessionIdRaw === 'string' ? cookieSessionIdRaw.trim() : '';
-  if (!cookieSessionId) {
-    return null;
-  }
-
-  try {
-    const remoteAccessService = container.resolve<RemoteAccessService>('RemoteAccessService');
-    const session = remoteAccessService.validatePublicChatSession(
-      DEFAULT_REMOTE_AGENT_ID,
-      cookieSessionId
-    );
-    return session ? DEFAULT_REMOTE_AGENT_ID : null;
-  } catch {
-    return null;
-  }
-}
 
 async function verifyGoogleAccessToken(
   accessToken: string

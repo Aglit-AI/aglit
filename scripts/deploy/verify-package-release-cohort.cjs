@@ -11,7 +11,7 @@ const digest=value=>crypto.createHash('sha256').update(value).digest('hex');
 const quote=value=>"'"+value.replace(/'/g,"'\\''")+"'";
 const {managedMacSuite,managedPublicReleaseChecks:managedMacChecks,completeManagedPublicReleaseToolsProof,managedPublicReleaseToolsProgram,verifyManagedPublicReleaseTools:verifyManagedMac}=require('../../packages/host-setup-shared/src/contracts/managed-public-release-tools.cjs');
 const completeManagedMacProof=value=>completeManagedPublicReleaseToolsProof(value,'darwin');
-const cohorts={canary:{mac:['Agle','Mike','Miki'],win:['Eglit']},stable:{mac:['Milly','Brian'],win:['Iris','Joe']}};
+const cohorts={canary:{mac:['Miki'],win:['Joe']},stable:{mac:['Agle','Mike','Milly','Brian'],win:['Eglit','Iris']}};
 function selection(packageName,channel,built,registry){
  need(['desktop-app','host-app'].includes(packageName)&&['canary','stable'].includes(channel),'Exact package and release channel required');
  need(built&&['mac','win'].includes(built.platform)&&/^[a-f0-9]{40}$/.test(built.source)&&/^\d+\.\d+\.\d+$/.test(built.version)&&Array.isArray(built.assets)&&built.assets.length===3,'Saved native package build receipt required');
@@ -179,9 +179,15 @@ async function main(argv=process.argv.slice(2)){
  const options={};for(let i=0;i<argv.length;i+=2){need(['--package','--channel','--build-receipt'].includes(argv[i])&&!Object.hasOwn(options,argv[i])&&argv[i+1],'Use --package desktop-app|host-app --channel canary|stable --build-receipt <saved package receipt>');options[argv[i]]=argv[i+1];}
  const packageName=options['--package'],channel=options['--channel'];need(path.isAbsolute(options['--build-receipt']??''),'Absolute saved build receipt required');
  const built=privateJson(options['--build-receipt']),registry=JSON.parse(fs.readFileSync(path.join(root,'packages/pipeline-app/data/managed-device-registry.json'),'utf8')),devices=selection(packageName,channel,built,registry);
+ let receipt;
+ if(packageName==='desktop-app') {
+  receipt=admitPublic(packageName,built,await require('./npm-runtime-readiness.cjs').publishedInspection(built.platform,channel));
+ } else {
  const repository=publicReleaseUrl(packageName,'https://github.com/Aglit-AI/'+packageName+'-release'+(channel==='canary'?'-canary':''));
  const response=await fetch(repository+'/releases/download/v'+built.version+'/github-release-'+built.platform+'.json',{signal:AbortSignal.timeout(30000)});need(response.ok,'Exact public platform receipt unavailable ('+response.status+')');
- const chunks=[];let size=0;for await(const chunk of response.body){size+=chunk.length;need(size<=65536,'Bounded public receipt required');chunks.push(Buffer.from(chunk));}const receipt=admitPublic(packageName,built,JSON.parse(Buffer.concat(chunks).toString('utf8'))),receiptSha256=digest(JSON.stringify(receipt));
+ const chunks=[];let size=0;for await(const chunk of response.body){size+=chunk.length;need(size<=65536,'Bounded public receipt required');chunks.push(Buffer.from(chunk));}receipt=admitPublic(packageName,built,JSON.parse(Buffer.concat(chunks).toString('utf8')));
+ }
+ const receiptSha256=digest(JSON.stringify(receipt));
  const publicBuild=built.platform==='mac'?(packageName==='host-app'?publicMacHostIdentity(built,receipt):publicBuildIdentity(built,receipt)):undefined;
  const config=privateJson(verificationConfigFile());
  const results=[];

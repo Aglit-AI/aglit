@@ -12,6 +12,7 @@ import { FileStorageManager } from '../file-storage-manager';
 import { getLocalSessionDeviceId } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
 import { resolveKeyBoundEmployeeScope } from '../../devices/employee-device-scope';
 import { readCustomerGuestLocalOwner, matchesCustomerGuestLocalConfigurationReceipt } from '../../user/customer-guest-local-owner';
+import { hasNativeBrowserExtensionFileAccess } from './native-browser-extension-file-access';
 
 const execute = promisify(execFile);
 
@@ -22,6 +23,9 @@ const UPDATE_URL = 'https://clients2.google.com/service/update2/crx';
 const installationRequested = new Set<string>();
 export class NativeBrowserExtensionDisabledError extends Error {
   constructor() { super('Existing native browser extension is disabled; its setting was preserved.'); }
+}
+export class NativeBrowserExtensionFileAccessRequiredError extends Error {
+  constructor() { super('In Chrome, open chrome://extensions, select Details for ChatGPT, enable Allow access to file URLs, then retry setup.'); }
 }
 
 /** Active guest startup, shared by local Dev and installed production. Physical
@@ -36,7 +40,7 @@ export async function ensureConfiguredNativeBrowserExtension(expectedAgentId?: s
   const source = [owner ? resolveCustomerGuestNativePluginAssets() : undefined, PathManager.getCodexConfigDir(), path.join(os.userInfo().homedir, '.codex')]
     .find((candidate): candidate is string => typeof candidate === 'string' && fs.existsSync(path.join(candidate, '.tmp/bundled-marketplaces/openai-bundled/plugins/chrome/scripts/check-extension-installed.js')));
   if (!source) throw new Error('Native browser installation assets are not provisioned.');
-  return ensureNativeBrowserExtension(source, agentId);
+  return ensureNativeBrowserExtension(source, agentId, true);
 }
 
 async function requireNativeBrowserInstallationOwner(agentId: string) {
@@ -52,7 +56,7 @@ async function requireNativeBrowserInstallationOwner(agentId: string) {
 
 // The same device-local dependency setup is used in Dev and packaged production.
 // Invoked only after native-control eligibility, never by an MCP tool input.
-export async function ensureNativeBrowserExtension(source: string, agentId: string): Promise<boolean> {
+export async function ensureNativeBrowserExtension(source: string, agentId: string, requireFileAccess = false): Promise<boolean> {
   const enrolled = process.env.AGLIT_LOCAL_GUEST === '1' || process.env.AGLIT_MANAGED_DEVICE === '1';
   if (enrolled) await requireNativeBrowserInstallationOwner(agentId);
   const diagnostic = path.join(source, '.tmp/bundled-marketplaces/openai-bundled/plugins/chrome/scripts/check-extension-installed.js');
@@ -66,8 +70,8 @@ export async function ensureNativeBrowserExtension(source: string, agentId: stri
     initialized.child.stdin?.end();
     await initialized;
   }
-  let status: { browserFamily?: string; extensionId?: string; installed?: boolean; enabled?: boolean; selectedProfileDirectory?: string;
-    profiles?: { profileDirectory?: string; extensionId?: string; installed?: boolean; registered?: boolean; enabled?: boolean; disabled?: boolean }[] };
+  let status: { browserFamily?: string; extensionId?: string; installed?: boolean; enabled?: boolean; userDataDirectory?: string; selectedProfileDirectory?: string;
+    profiles?: { profileDirectory?: string; profilePath?: string; preferencesPath?: string; extensionId?: string; installed?: boolean; registered?: boolean; enabled?: boolean; disabled?: boolean }[] };
   try {
     const inspection = execute(PathManager.getNodeExecutablePath(), [diagnostic, '--browser', 'chrome', '--json'],
       { encoding: 'utf8', timeout: 10000, maxBuffer: 65536, windowsHide: true,
@@ -85,10 +89,24 @@ export async function ensureNativeBrowserExtension(source: string, agentId: stri
     throw new Error('Native browser extension diagnostic identity differs.');
   if (enrolled) await requireNativeBrowserInstallationOwner(agentId);
   if (status.installed) {
-    if (status.enabled) return true;
+    // Setup requires file uploads too. Ordinary browser actions keep their
+    // existing native connection and operation-specific permission checks.
+    if (status.enabled && !requireFileAccess) return true;
     const profiles = Array.isArray(status.profiles) ? status.profiles.filter(profile =>
       profile.profileDirectory === status.selectedProfileDirectory && profile.extensionId === EXTENSION) : [];
     const selected = profiles.length === 1 ? profiles[0] : undefined;
+    if (status.enabled) {
+      if (!selected || selected.enabled !== true || selected.installed !== true ||
+          typeof status.userDataDirectory !== 'string' || typeof selected.profileDirectory !== 'string' ||
+          !/^(Default|Profile \d+)$/.test(selected.profileDirectory) ||
+          typeof selected.profilePath !== 'string' ||
+          selected.profilePath !== path.join(status.userDataDirectory, selected.profileDirectory) ||
+          typeof selected.preferencesPath !== 'string')
+        throw new Error('Native browser extension diagnostic identity differs.');
+      if (!hasNativeBrowserExtensionFileAccess(selected.profilePath, selected.preferencesPath))
+        throw new NativeBrowserExtensionFileAccessRequiredError();
+      return true;
+    }
     if (!selected || selected.installed !== true || selected.enabled !== false ||
         typeof selected.registered !== 'boolean' || typeof selected.disabled !== 'boolean')
       throw new Error('Native browser extension diagnostic identity differs.');

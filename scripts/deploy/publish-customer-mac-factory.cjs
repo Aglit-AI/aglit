@@ -2,13 +2,13 @@
 'use strict';
 // Native release owner only. Never boots a VM or creates qualification evidence.
 const fs = require('node:fs'), path = require('node:path'), os = require('node:os');
-const { createHash, randomUUID } = require('node:crypto');
+const { createHash } = require('node:crypto');
 const { spawnSync } = require('node:child_process');
 const c = require('../vm/mac/customer-factory-qualification/build-contract.cjs');
 const inputSchema = require('./customer-mac-factory-publication-input.schema.json');
 const catalogSchema = require('../../packages/host-app/electron/customer-mac-factory-consumer-v3.schema.json');
 const bundleSchema = require('./customer-mac-factory-bundle.schema.json');
-const { PART_BYTES, parsePublication, publicationPrefix, partKey } = require('./customer-mac-factory-publication-contract.cjs');
+const { PART_BYTES, parsePublication } = require('./customer-mac-factory-publication-contract.cjs');
 const {bindCheckpoint}=require('./customer-mac-factory-checkpoint.cjs');
 const repo = path.resolve(__dirname, '../..');
 const need = c.need;
@@ -36,11 +36,11 @@ async function publish(options) {
     ['plan','local-stage','stage','publish'].includes(options.mode) && typeof options.input==='string' && path.isAbsolute(options.input) && !/[\0\r\n]/.test(options.input));
   requireReadOnlyMode(options.mode);
   need(process.platform==='darwin' && process.arch==='arm64' && process.getuid()>0);
-  const custody=new c.Custody(); let output;
+  const custody=new c.Custody();
   try {
     const request=c.parse(custody.small(custody.file(options.input,65536,true)).toString('utf8'));
     c.validate(request,inputSchema,0,inputSchema);
-    const candidate=request.candidateDirectory,base=path.join(os.homedir(),'.aglit-ai/purgeable-artifacts');
+    const candidate=request.candidateDirectory,base=path.join(os.homedir(),'.aglit-ai/pipelines/artifacts');
     need(path.dirname(candidate)===base);custody.directory(base);custody.directory(candidate,true);
     // Require the genuine observation before hashes, credentials, output or cloud writes.
     const observationRaw=custody.small(custody.file(path.join(candidate,'qualification-observation.json'),65536,true));
@@ -121,57 +121,15 @@ async function publish(options) {
     c.validate(catalog,catalogSchema,0,catalogSchema);
     const catalogRaw=Buffer.from(JSON.stringify(catalog,null,2)+'\n'),catalogSha256=c.sha(catalogRaw);
     const parts=[];const whole=createHash('sha256');
-    const storage=['plan','local-stage'].includes(options.mode)?null:await require('./customer-factory-github.cjs').customerFactoryStorage(material.archive.sha256);
     for(let at=0;at<archive.size;at+=PART_BYTES){
       const bytes=Buffer.alloc(Math.min(PART_BYTES,archive.size-at));let read=0;
       while(read<bytes.length){const count=fs.readSync(archive.fd,bytes,read,bytes.length-read,at+read);need(count>0);read+=count;}
       const digest=c.sha(bytes);parts.push({sha256:digest,bytes:bytes.length});whole.update(bytes);custody.stable();stopped();
-      if(storage){const key=partKey(material.archive.sha256,parts.length-1);await storage.create(key,bytes,'application/octet-stream');
-        const observed=await storage.get(key);need(observed && observed.length===bytes.length && observed.equals(bytes));custody.stable();
-        process.stderr.write(JSON.stringify({part:parts.length,parts:Math.ceil(archive.size/PART_BYTES),verified:true})+'\n');}
+
     }
     need(whole.digest('hex')===material.archive.sha256);nativeAdmission();
     const manifest=parsePublication({kind:'aglit-customer-mac-factory-publication-v1',archiveSha256:material.archive.sha256,archiveBytes:archive.size,catalogSha256,checkpointSha256,partBytes:PART_BYTES,parts},material.archive.sha256);
-    if(options.mode==='plan')return{kind:'aglit-customer-mac-factory-publication-plan-v1',state:'native-qualified-inputs-admitted',archiveSha256:material.archive.sha256,archiveBytes:archive.size,catalogSha256,checkpointSha256,parts:parts.length,published:false};
-    const manifestRaw=Buffer.from(JSON.stringify(manifest)+'\n');
-    output=path.join(base,(options.mode==='local-stage'?'customer-factory-local-stage-':'customer-factory-publication-')+randomUUID());fs.mkdirSync(output,{mode:0o700});custody.directory(output,true);
-    const write=(leaf,bytes,mode=0o600)=>{
-      const file=path.join(output,leaf),content=Buffer.isBuffer(bytes)?bytes:Buffer.from(bytes);
-      const fd=fs.openSync(file,fs.constants.O_WRONLY|fs.constants.O_CREAT|fs.constants.O_EXCL|fs.constants.O_NOFOLLOW,mode);
-      try{fs.writeFileSync(fd,content);fs.fsyncSync(fd);}finally{fs.closeSync(fd);}
-      need(custody.hash(custody.file(file,content.length))===c.sha(content));
-    };
-    write('customer-mac-factory.json',catalogRaw);
-    const bundle={kind:'aglit-customer-mac-factory-bundle-v1',sourceCommit:source,catalogSha256,catalogBytes:catalogRaw.length};
-    for(const [index,prefix]of ['transportHelper','vncHelper','observer','lifetimeHelper'].entries()){
-      const helper=helpers[index],bytes=rawFile(custody,helper.item);write(helper.name,bytes,0o700);bundle[prefix+'Sha256']=helper.sha256;bundle[prefix+'Bytes']=bytes.length;
-    }
-    c.validate(bundle,bundleSchema,0,bundleSchema);write('customer-mac-factory-bundle.json',JSON.stringify(bundle,null,2)+'\n');write('manifest.json',manifestRaw);
-    if(options.mode==='local-stage'){
-      // A new APFS clone preserves the actual qualified archive without a large
-      // second allocation or a fallback copy. Original inputs remain untouched.
-      const localArchive=path.join(output,'factory.tvm');nativeAdmission();custody.stable();
-      fs.copyFileSync(archive.file,localArchive,fs.constants.COPYFILE_EXCL|fs.constants.COPYFILE_FICLONE_FORCE);
-      fs.chmodSync(localArchive,0o600);
-      const copied=custody.file(localArchive,68719476736,true);
-      need(copied.size===archive.size&&custody.hash(copied)===material.archive.sha256);
-      const sync=fs.openSync(localArchive,fs.constants.O_RDWR|fs.constants.O_NOFOLLOW);
-      try{const a=fs.fstatSync(sync),b=fs.fstatSync(copied.fd);need(a.dev===b.dev&&a.ino===b.ino);fs.fsyncSync(sync);}finally{fs.closeSync(sync);}
-      custody.stable();nativeAdmission();
-    }
-    if(options.mode==='publish'){
-      nativeAdmission();const key=publicationPrefix(material.archive.sha256)+'/manifest.json';await storage.create(key,manifestRaw,'application/json');
-      const observed=await storage.get(key);need(observed && observed.equals(manifestRaw));custody.stable();
-      await storage.commit();nativeAdmission();
-      // Actual product route and bytes must agree before publication is reported verified.
-      const response=await fetch(catalog.archive.url,{redirect:'error',signal:AbortSignal.timeout(3600000)});need(response.ok && response.body);
-      let count=0;const digest=createHash('sha256');const reader=response.body.getReader();
-      try{for(;;){const next=await reader.read();if(next.done)break;count+=next.value.byteLength;need(count<=archive.size);digest.update(next.value);}}
-      finally{await reader.cancel().catch(()=>undefined);reader.releaseLock();}
-      need(count===archive.size && digest.digest('hex')===material.archive.sha256);nativeAdmission();
-    }
-    const receipt={kind:'aglit-customer-mac-factory-publication-receipt-v1',state:options.mode==='publish'?'published-https-bytes-verified':options.mode==='local-stage'?'local-qualified-bundle-prepared':'private-parts-verified',sourceCommit:source,archiveSha256:material.archive.sha256,archiveBytes:archive.size,catalogSha256,checkpointSha256,parts:parts.length,published:options.mode==='publish',publicArchiveUrl:options.mode==='publish'?catalog.archive.url:null,outputDirectory:output};
-    write('publication-receipt.json',JSON.stringify(receipt,null,2)+'\n');custody.sync(output);return receipt;
+    return{kind:'aglit-customer-mac-factory-publication-plan-v1',state:'native-qualified-inputs-admitted',archiveSha256:material.archive.sha256,archiveBytes:archive.size,catalogSha256,checkpointSha256,parts:parts.length,published:false};
   } finally { custody.close(); }
 }
 if(require.main===module)Promise.resolve().then(async()=>{
@@ -181,5 +139,5 @@ if(require.main===module)Promise.resolve().then(async()=>{
     need(!child.error&&child.status===0);return;
   }
   const result=await publish(options);process.stdout.write(JSON.stringify(result)+'\n');
-}).catch(error=>{process.stderr.write(error?.message==='factory-image-privacy-audit-unavailable'?'Factory image distribution blocked: canonical exact-archive privacy audit unavailable. No upload was started.\n':'Native qualified factory publication stopped; preserve original inputs, draft GitHub assets and any publication record.\n');process.exitCode=1;});
+}).catch(error=>{process.stderr.write(error?.message==='factory-image-privacy-audit-unavailable'?'Factory image distribution blocked: canonical exact-archive privacy audit unavailable. No upload was started.\n':'Native qualified factory publication stopped; preserve original inputs and qualification records.\n');process.exitCode=1;});
 module.exports={publish};

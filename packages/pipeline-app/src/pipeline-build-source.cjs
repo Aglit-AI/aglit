@@ -16,7 +16,7 @@ function record(value){
   typeof value.owner!=='string'||!value.owner||value.owner.length>256||!Number.isFinite(Date.parse(value.completedAt)))throw Error('Original reusable Pipeline source receipt required');
  return value;
 }
-async function prepareBuildSource({repository,directory,sourceCommit,sourcePaths,owner,run,mkdir,assertReusable}){
+async function prepareBuildSource({repository,directory,sourceCommit,sourcePaths,owner,run,mkdir,assertReusable,assertInitializationClosed}){
  if(!path.isAbsolute(repository)||!path.isAbsolute(directory)||!/^[a-f0-9]{40}$/.test(sourceCommit)||
   typeof owner!=='string'||!owner||owner.length>256||!Array.isArray(sourcePaths)||!sourcePaths.length||sourcePaths.length>4096||
   sourcePaths.some(p=>typeof p!=='string'||!p||p.includes('\\')||/[\r\n\0*?!\[\]]/.test(p)||path.posix.isAbsolute(p)||p.split('/').some(s=>s==='..'||s==='.git'||s==='node_modules'))||
@@ -27,9 +27,40 @@ async function prepareBuildSource({repository,directory,sourceCommit,sourcePaths
  if(!path.isAbsolute(commonDirectory)||/[\r\n]/.test(commonDirectory))throw Error('Original repository object path required');
  const origin=await git(['remote','get-url','origin']);
  repository=fs.realpathSync(repository);
+ // Validate the frozen repository profile before creating or changing source.
+ // Persona repositories use apps/* manifests alongside packages/* manifests.
+ let manifests=[];
+ if(await git(['ls-tree','--name-only',sourceCommit,'--','scripts/dev/task-worktree-profile.json'])){
+  const profile=JSON.parse(await git(['show',sourceCommit+':scripts/dev/task-worktree-profile.json']));
+  if(profile.version!==1||!Array.isArray(profile.workspaceManifests)||profile.workspaceManifests.length>64||
+   profile.workspaceManifests.some(p=>typeof p!=='string'||!/^(?:[a-zA-Z0-9_-]+\/)*(?:\*\/)?package\.json$/.test(p))||
+   new Set(profile.workspaceManifests).size!==profile.workspaceManifests.length)throw Error('Reviewed Pipeline workspace manifest profile required');
+  manifests=profile.workspaceManifests.map(p=>'/'+p);
+ }
  await mkdir(parent);
  const exists=fs.existsSync(directory);let previous;
- if(exists){
+ if(exists&&!fs.existsSync(receiptPath)){
+  // Older controllers could reject the repository profile after these five
+  // joined setup operations. Resume only their empty, unborn repository, using
+  // the original command receipts; no checkout or build outcome is inferred.
+  if(typeof assertInitializationClosed!=='function')throw Error('Existing Pipeline source has unknown custody; preserved');
+  await assertInitializationClosed([
+   {args:['init','--',directory],cwd:repository},
+   ...[['remote','add','origin',origin],['config','remote.origin.promisor','true'],['config','remote.origin.partialclonefilter','blob:none'],['config','core.hooksPath',process.platform==='win32'?'NUL':'/dev/null']].map(args=>({args,cwd:directory})),
+  ]);
+  const s=fs.lstatSync(directory),g=fs.lstatSync(path.join(directory,'.git'));
+  if(!s.isDirectory()||s.isSymbolicLink()||fs.realpathSync(directory)!==directory||!g.isDirectory()||g.isSymbolicLink()||
+   JSON.stringify(fs.readdirSync(directory))!==JSON.stringify(['.git'])||
+   fs.existsSync(path.join(directory,'.git/index'))||fs.existsSync(path.join(directory,'.git/logs'))||
+   !/^refs\/heads\/[A-Za-z0-9._/-]+$/.test(await git(['symbolic-ref','HEAD'],directory))||
+   (await git(['for-each-ref','--format=%(refname)'],directory))||
+   fs.readFileSync(path.join(directory,'.git/objects/info/alternates'),'utf8')!==path.join(commonDirectory,'objects')+'\n'||
+   await git(['remote','get-url','origin'],directory)!==origin||
+   await git(['config','--get','remote.origin.promisor'],directory)!=='true'||
+   await git(['config','--get','remote.origin.partialclonefilter'],directory)!=='blob:none'||
+   await git(['config','--get','core.hooksPath'],directory)!==(process.platform==='win32'?'NUL':'/dev/null'))throw Error('Original empty Pipeline initialization changed; preserved');
+  await assertReusable(null);
+ }else if(exists){
   const s=fs.lstatSync(directory),g=fs.lstatSync(path.join(directory,'.git')),r=fs.lstatSync(receiptPath);
   if(!s.isDirectory()||s.isSymbolicLink()||fs.realpathSync(directory)!==directory||!g.isDirectory()||g.isSymbolicLink()||!r.isFile()||r.isSymbolicLink()||r.nlink!==1||r.size>65536)throw Error('Existing Pipeline source has unknown custody; preserved');
   previous=record(JSON.parse(fs.readFileSync(receiptPath,'utf8')));
@@ -57,12 +88,6 @@ async function prepareBuildSource({repository,directory,sourceCommit,sourcePaths
  await git(['rev-parse','--verify',sourceCommit+'^{commit}']);
  // Keep the frozen Aglit workspace manifest envelope used by dependency
  // installation without allocating copies of other package source trees.
- let manifests=[];
- if(await git(['ls-tree','--name-only',sourceCommit,'--','scripts/dev/task-worktree-profile.json'])){
-  const profile=JSON.parse(await git(['show',sourceCommit+':scripts/dev/task-worktree-profile.json']));
-  if(profile.version!==1||JSON.stringify(profile.workspaceManifests)!==JSON.stringify(['packages/*/package.json','packages/sdk/typescript/package.json']))throw Error('Reviewed Pipeline workspace manifest profile required');
-  manifests=profile.workspaceManifests.map(p=>'/'+p);
- }
  const patterns=['/*','!/*/',...manifests,...selected.map(p=>p==='.'?'/**':'/'+p),
   '!**/node_modules/','!**/dist/','!**/dist-*/','!**/.cache/','!**/.build/',
   '!/proof/','!/.agents/proofs/','!/release-proof/','!**/coverage/','!**/.env','!**/.env.*','!**/.swift-cache/','!**/.nx/','!/test-coverage-reports/','!/agents/tmp/','!/agents/artifacts/','!/QA_OK_*/','!/packages/public-api/remote-access-dev-dist/'];

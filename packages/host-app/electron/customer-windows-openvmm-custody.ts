@@ -7,6 +7,8 @@ import {randomUUID,createHash} from 'node:crypto';
 import {spawn,type ChildProcess,type ChildProcessWithoutNullStreams} from 'node:child_process';
 import type {Writable} from 'node:stream';
 import {readCustomerWindowsNativeFacts} from './customer-windows-native';
+import {runCustomerWindowsVerification} from './customer-windows-private-custody';
+import {customerWindowsVhdxGrowth} from './customer-windows-vhdx-growth';
 import {ensureCustomerWindowsPrivateDirectory,type CustomerWindowsGuestDependencies,type CustomerWindowsGuestRecord,type CustomerWindowsCustody} from './customer-windows-guest-custody';
 import type {CustomerWindowsGuestUser} from './customer-windows-guest-credential-policy';
 import {customerWindowsGuestProgram} from './customer-windows-guest-program';
@@ -22,7 +24,7 @@ type OwnedEngine=ChildProcess&{stdin:Writable};
 const live=new Map<string,OwnedEngine>();
 const uuid=/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
 type Settings={kind:'aglit-openvmm-development-v1'|'aglit-windows-openvmm-v1';user:CustomerWindowsGuestUser;sshPort:number;vncPort:number;prepared:boolean;installed:boolean;resources:CustomerVmResources;revision:number};
-async function digest(file:string){const h=createHash('sha256');for await(const b of fs.createReadStream(file))h.update(b);return h.digest('hex');}
+async function digest(file:string,signal?:AbortSignal){signal?.throwIfAborted();const h=createHash('sha256');for await(const b of fs.createReadStream(file,{signal}))h.update(b);signal?.throwIfAborted();return h.digest('hex');}
 async function port(){const s=net.createServer();await new Promise<void>((r,j)=>{s.once('error',j);s.listen(0,'127.0.0.1',r);});const a=s.address();if(!a||typeof a==='string')throw Error('Loopback port unavailable');await new Promise<void>(r=>s.close(()=>r()));return a.port;}
 async function command(exe:string,args:string[],input?:Buffer,timeout=30000,signal?:AbortSignal):Promise<string>{
  return new Promise((resolve,reject)=>{const c=spawn(exe,args,{windowsHide:true,stdio:'pipe',signal});let out=Buffer.alloc(0),error='';let failed:Error|undefined;
@@ -53,7 +55,30 @@ export class CustomerWindowsOpenVmmCustody implements CustomerWindowsCustody {
   this.assetHandle??=openCustomerWindowsOpenVmmAssets(this.development?.assetsRoot);
   this.assetHandle.assertCurrent();return this.assetHandle.paths;
  }
- async create(resources?:ComputerSetupResources){const chosen=parseComputerSetupResources(resources??{cpuCount:2,memoryMiB:6144,diskGB:96});parseCustomerVmResources({cpuCount:chosen.cpuCount,memoryMiB:chosen.memoryMiB,display:null},this.limits());if(await this.record())throw Error('Existing VM preserved');const f=await this.native(),media=await this.deps.selectWindowsImage();if(!media)return null;if(await digest(media.path)!==media.sha256)throw Error('Verified original Windows ISO required');const assets=await this.assetsVerified();const record:CustomerWindowsGuestRecord={kind:'customer-windows-guest-v1',sid:f.sid,hostBinding:f.hostBinding,installationId:randomUUID(),vmId:randomUUID(),phase:'setup',imageSha256:media.sha256};await this.deps.assertConsent('create-mini-computer',record.vmId);const machine=path.join(this.root,'machines',record.installationId);await ensureCustomerWindowsPrivateDirectory(path.join(this.root,'machines'));await ensureCustomerWindowsPrivateDirectory(machine,true);await command(assets.diskTool,['create',path.join(machine,'system.vhdx'),'--format','vhdx','--size',chosen.diskGB+'G']);await command(assets.stateTool,['create','--file-path',path.join(machine,'state.vmgs')]);fs.writeFileSync(path.join(machine,'vmgs-initialized.json'),JSON.stringify({vmId:record.vmId}),{flag:'wx',mode:0o600});fs.writeFileSync(path.join(this.root,'media.json'),JSON.stringify({path:media.path,sha256:media.sha256}),{flag:'wx',mode:0o600});fs.writeFileSync(path.join(this.root,'current.json'),JSON.stringify(record),{flag:'wx',mode:0o600});this.writeSettings({kind:this.settingsKind,user:'aglit',sshPort:await port(),vncPort:await port(),prepared:false,installed:false,resources:{cpuCount:chosen.cpuCount,memoryMiB:chosen.memoryMiB,display:null},revision:1});return record;}
+ async create(resources?:ComputerSetupResources,signal?:AbortSignal){
+  signal?.throwIfAborted();
+  const chosen=parseComputerSetupResources(resources??{cpuCount:2,memoryMiB:6144,diskGB:128});
+  parseCustomerVmResources({cpuCount:chosen.cpuCount,memoryMiB:chosen.memoryMiB,display:null},this.limits());
+  if(await this.record())throw Error('Existing VM preserved');
+  const f=await this.native(),media=await this.deps.selectWindowsImage();if(!media)return null;
+  if(await digest(media.path,signal)!==media.sha256)throw Error('Verified original Windows ISO required');
+  this.deps.assertRuntime();signal?.throwIfAborted();
+  const assets=await this.assetsVerified();
+  const record:CustomerWindowsGuestRecord={kind:'customer-windows-guest-v1',sid:f.sid,hostBinding:f.hostBinding,installationId:randomUUID(),vmId:randomUUID(),phase:'setup',imageSha256:media.sha256};
+  await this.deps.assertConsent('create-mini-computer',record.vmId);
+  this.deps.assertRuntime();signal?.throwIfAborted();
+  const machine=path.join(this.root,'machines',record.installationId);
+  await ensureCustomerWindowsPrivateDirectory(path.join(this.root,'machines'));await ensureCustomerWindowsPrivateDirectory(machine,true);
+  this.deps.assertRuntime();signal?.throwIfAborted();
+  await command(assets.diskTool,['create',path.join(machine,'system.vhdx'),'--format','vhdx','--size',chosen.diskGB+'G'],undefined,30000,signal);
+  this.deps.assertRuntime();signal?.throwIfAborted();
+  await command(assets.stateTool,['create','--file-path',path.join(machine,'state.vmgs')],undefined,30000,signal);
+  this.deps.assertRuntime();signal?.throwIfAborted();
+  fs.writeFileSync(path.join(machine,'vmgs-initialized.json'),JSON.stringify({vmId:record.vmId}),{flag:'wx',mode:0o600});
+  fs.writeFileSync(path.join(this.root,'media.json'),JSON.stringify({path:media.path,sha256:media.sha256}),{flag:'wx',mode:0o600});
+  fs.writeFileSync(path.join(this.root,'current.json'),JSON.stringify(record),{flag:'wx',mode:0o600});
+  this.writeSettings({kind:this.settingsKind,user:'aglit',sshPort:await port(),vncPort:await port(),prepared:false,installed:false,resources:{cpuCount:chosen.cpuCount,memoryMiB:chosen.memoryMiB,display:null},revision:1});return record;
+ }
  async ownerRecord(){const r=await this.record();if(!r)throw Error('Original OpenVMM guest required');return Object.freeze(r);}
  async ownerMetadata(){return this.ownerRecord();}
  async ownedPaths(){const r=await this.ownerRecord(),machine=path.join(this.root,'machines',r.installationId);for(const folder of [path.join(this.root,'machines'),machine]){const s=fs.lstatSync(folder);if(!s.isDirectory()||s.isSymbolicLink())throw Error('Original private OpenVMM machine required');await ensureCustomerWindowsPrivateDirectory(folder);}for(const name of ['system.vhdx','state.vmgs']){const file=path.join(machine,name),s=fs.lstatSync(file);if(!s.isFile()||s.isSymbolicLink()||s.nlink!==1||s.size<4096||fs.realpathSync(file).toLowerCase()!==file.toLowerCase())throw Error('Original OpenVMM disk and TPM state required');}return{root:this.root,machine,image:JSON.parse(fs.readFileSync(path.join(this.root,'media.json'),'utf8')).path};}
@@ -78,6 +103,17 @@ export class CustomerWindowsOpenVmmCustody implements CustomerWindowsCustody {
   return{state:'setup',vmId:r.vmId,runtime:'stopped'};
  }
  async readControlState():Promise<'running'|'stopped'|'unavailable'>{return (await this.inspect()).runtime??'unavailable';}
+ async readDisk(){
+  await this.native(false);const paths=await this.ownedPaths();
+  return JSON.parse(await runCustomerWindowsVerification(customerWindowsVhdxGrowth,{disk:path.join(paths.machine,'system.vhdx'),targetBytes:0,expected:null})) as {bytes:number;identifier:string};
+ }
+ async expandDisk(targetBytes:number,expected:{bytes:number;identifier:string},signal?:AbortSignal){
+  signal?.throwIfAborted();await this.native();
+  if(this.booting||await this.readControlState()!=='stopped')throw Error('Fully stopped original OpenVMM guest required');
+  const paths=await this.ownedPaths();
+  await runCustomerWindowsVerification(customerWindowsVhdxGrowth,{disk:path.join(paths.machine,'system.vhdx'),targetBytes,expected});
+  signal?.throwIfAborted();
+ }
  async prepareUnattended(passwordFile:string,user:CustomerWindowsGuestUser,signal?:AbortSignal,retry=false){
   await this.native();
   const r=await this.ownerRecord(),paths=await this.ownedPaths(),s=this.settings();if(s.prepared||retry)throw Error('Existing installation media preserved');if(path.dirname(passwordFile)!==this.root||!/^guest-password-[a-f0-9-]{36}\.tmp$/.test(path.basename(passwordFile)))throw Error('Private runtime credential required');signal?.throwIfAborted();

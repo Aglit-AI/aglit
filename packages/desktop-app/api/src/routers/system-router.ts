@@ -1,3 +1,5 @@
+import { readManagedModelEndpoints } from '../services/provider/managed-model-endpoints';
+import { DEFAULT_AGLIT_MODEL, getProviderModels } from '@aglit-ai/types';
 import { UserOAuthRouter } from './user-oauth-router';
 import { registerComputerUseAccessControl } from '../services/sdk/computer-use-control';
 import { readRemoteDeviceIdentity } from '../services/remote/remote-device-identity';
@@ -26,9 +28,6 @@ import { findClaudeCredentialsInKeychain } from '../utils/claude-keychain';
 import { formatShellInvocation } from '../services/core/terminal/terminal-shell-command';
 import { normalizeProviderInput } from '@aglit-ai/types';
 import { AgentLearningService } from '../services/agent/agent-learning-service';
-import {
-  isUsableLinuxChromeExecutable,
-} from '../services/core/browser/installed-browser-executable';
 import { ComputerMetricsService } from '../services/core/computer-metrics-service';
 import { FileStorageManager } from '../services/core/file-storage-manager';
 import { OAuthStorageHelper, UnifiedOAuthStorage } from '../services/core/oauth-storage-schema';
@@ -134,31 +133,6 @@ const logResolvedOAuthUser = (userId: string, email?: string | null) => {
   lastOAuthResolutionLoggedAt = now;
 };
 
-const resolveChromeExecutablePath = (): string | null => {
-  if (process.platform === 'linux') {
-    return (
-      LINUX_CHROME_EXECUTABLE_CANDIDATES.find(candidate =>
-        isUsableLinuxChromeExecutable(candidate)
-      ) ?? null
-    );
-  }
-
-  if (process.platform !== 'win32') {
-    return null;
-  }
-
-  const programFiles = process.env['ProgramFiles'] || 'C:\\Program Files';
-  const programFilesX86 = process.env['ProgramFiles(x86)'] || 'C:\\Program Files (x86)';
-  const localAppData = process.env.LOCALAPPDATA;
-
-  const candidates = [
-    path.join(programFiles, 'Google', 'Chrome', 'Application', 'chrome.exe'),
-    path.join(programFilesX86, 'Google', 'Chrome', 'Application', 'chrome.exe'),
-    localAppData ? path.join(localAppData, 'Google', 'Chrome', 'Application', 'chrome.exe') : null,
-  ].filter(Boolean) as string[];
-
-  return candidates.find(candidate => fs.existsSync(candidate)) ?? null;
-};
 
 export function createSystemRouter(
   deps?: SystemRouterDependencies,
@@ -291,7 +265,8 @@ export function createSystemRouter(
 
   const applyAnywhereAccessSetting = async (
     userId: string,
-    enableAnywhereAccess: boolean
+    enableAnywhereAccess: boolean,
+    requireTwoFactor?: boolean
   ): Promise<{ publicUrl?: string; requireTwoFactor: boolean }> => {
     const systemSettingsService = container.resolve(SystemSettingsService);
     const remoteAccessService = container.resolve<RemoteAccessService>('RemoteAccessService');
@@ -305,10 +280,11 @@ export function createSystemRouter(
     }
     await systemSettingsService.updateSettings({
       enableAnywhereAccess,
-      requireAnywhereAccessTwoFactor: false,
+      ...(requireTwoFactor === undefined ? {} : { requireAnywhereAccessTwoFactor: requireTwoFactor }),
     });
 
-    if (!enableAnywhereAccess) await container.resolve(RemoteSessionService).revokeAllSessions();
+    if (!enableAnywhereAccess || requireTwoFactor === true)
+      await container.resolve(RemoteSessionService).revokeAllSessions();
     const updateResult = await remoteAccessService.updateUserRemoteAccessSetting(
       userId,
       enableAnywhereAccess
@@ -1943,9 +1919,11 @@ export function createSystemRouter(
     async (req, res) => {
       try {
         if (!req.body || Array.isArray(req.body) ||
-            Object.keys(req.body).some(key => key !== 'enableAnywhereAccess'))
+            Object.keys(req.body).some(key => key !== 'enableAnywhereAccess' && key !== 'requireTwoFactor'))
           return res.status(400).json({ success: false, error: 'Unknown Anywhere Access setting' });
-        const { enableAnywhereAccess } = req.body as { enableAnywhereAccess: boolean };
+        const { enableAnywhereAccess, requireTwoFactor } = req.body;
+        if (requireTwoFactor !== undefined && typeof requireTwoFactor !== 'boolean')
+          return res.status(400).json({ success: false, error: 'Invalid requireTwoFactor. Must be a boolean' });
 
         if (typeof enableAnywhereAccess !== 'boolean') {
           return res.status(400).json({
@@ -1979,7 +1957,8 @@ export function createSystemRouter(
         }
         const applyResult = await applyAnywhereAccessSetting(
           userId,
-          enableAnywhereAccess
+          enableAnywhereAccess,
+          requireTwoFactor
         );
 
         console.log(
@@ -4440,6 +4419,21 @@ export function createSystemRouter(
     path: '/voice/stt/corrections',
     method: 'PUT',
     handler: sttCorrectionsPutHandler,
+  });
+
+  baseRouter.registerRoute({
+    path: '/model-endpoints',
+    method: 'GET',
+    handler: createTypedHandler<'/system/model-endpoints', 'get'>(async (req, res) => {
+      if (Object.keys(req.query).length || (req.body != null &&
+          (typeof req.body !== 'object' || Array.isArray(req.body) || Object.keys(req.body).length))) {
+        res.status(400).json({ error: 'Unknown model endpoint input' });
+        return;
+      }
+      res.setHeader('cache-control', 'no-store');
+      try { res.json(await readManagedModelEndpoints(process.env, DEFAULT_AGLIT_MODEL, getProviderModels('codex').map(model => model.id))); }
+      catch { res.status(503).json({ error: 'Managed model endpoint unavailable' }); }
+    }),
   });
 
   // Mount BaseRouter routes on the main router

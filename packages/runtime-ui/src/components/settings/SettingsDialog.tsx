@@ -1,4 +1,5 @@
 import { SubscriptionIntroduction } from './SubscriptionIntroduction';
+import releasePolicy from '../../../../host-setup-shared/src/billing/release-policy.json';
 import {
   LANGUAGE_METADATA,
   type LanguagePreference,
@@ -601,8 +602,6 @@ export const SettingsDialog = memo(function SettingsDialog({
     setWakeWordSummonEnabled,
     wakeWordSummonMode,
     setWakeWordSummonMode,
-    interactiveLearningEnabled,
-    setInteractiveLearningEnabled,
     interactiveLearningDiarizationEnabled,
     setInteractiveLearningDiarizationEnabled,
     agentLearningEnabled,
@@ -724,7 +723,7 @@ export const SettingsDialog = memo(function SettingsDialog({
       {
         id: 'billing',
         label: 'Billing',
-        description: 'Shared subscription and store purchases.',
+        description: releasePolicy.paidAccessEnabled ? 'Shared subscription and store purchases.' : 'Free personal access and existing subscription management.',
         Icon: CreditCard,
       },
       {
@@ -1333,7 +1332,7 @@ export const SettingsDialog = memo(function SettingsDialog({
           {
             id: 'billing-overview',
             label: 'Billing',
-            description: 'Shared subscription and store purchases.',
+            description: releasePolicy.paidAccessEnabled ? 'Shared subscription and store purchases.' : 'Free personal access and existing subscription management.',
             Icon: CreditCard,
             status: undefined,
           },
@@ -1371,7 +1370,7 @@ export const SettingsDialog = memo(function SettingsDialog({
           {
             id: 'billing-overview',
             label: 'Billing',
-            description: 'Shared subscription and store purchases.',
+            description: releasePolicy.paidAccessEnabled ? 'Shared subscription and store purchases.' : 'Free personal access and existing subscription management.',
             Icon: CreditCard,
             status: undefined,
           },
@@ -1567,12 +1566,6 @@ export const SettingsDialog = memo(function SettingsDialog({
               'Mark this machine as a shared demo computer so remote workspace links show a monitoring disclaimer.',
             Icon: AlertOctagon,
             status: isDemoComputer ? 'On' : 'Off',
-          },
-          {
-            id: 'developer-stt-debugging',
-            label: t('settingsDialog.sttDebugging'),
-            description: t('settingsDialog.sttDebuggingDescription'),
-            Icon: FlaskConical,
           },
           {
             id: 'developer-diarization',
@@ -3318,36 +3311,6 @@ export const SettingsDialog = memo(function SettingsDialog({
               }`}
             >
               {demoModeEnabled ? t('common.action.disable') : t('common.action.enable')} Demo Mode
-            </button>
-          </div>
-        );
-      case 'developer-stt-debugging':
-        return (
-          <div className={settingsCardClassName}>
-            <div className="flex items-start gap-3">
-              <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-amber-500/10">
-                <FlaskConical size={18} className="text-amber-300" />
-              </div>
-              <div className="min-w-0 flex-1">
-                <p className="text-sm font-medium text-slate-100">
-                  {t('settingsDialog.sttDebugging')}
-                </p>
-                <p className="mt-1 text-[11px] leading-5 text-slate-400">
-                  {t('settingsDialog.sttDebuggingDescription')}
-                </p>
-              </div>
-            </div>
-            <button
-              type="button"
-              onClick={() => {
-                if (!interactiveLearningEnabled) {
-                  void setInteractiveLearningEnabled(true);
-                }
-                window.electronAPI?.invoke?.('interactive-learning:open', {});
-              }}
-              className="mt-5 w-full rounded-lg border border-slate-600/40 bg-slate-700/50 px-3 py-2 text-sm font-medium text-slate-100 transition-colors hover:bg-slate-700/70"
-            >
-              {t('settingsDialog.openReviewWindow')}
             </button>
           </div>
         );

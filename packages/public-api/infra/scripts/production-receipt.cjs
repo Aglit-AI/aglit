@@ -14,7 +14,7 @@ const apnsSecrets=['APNS_KEY','APNS_KEY_ID','APNS_TEAM_ID'];
 function enrolled(worker,observed,requireAPNs){
   if(!Array.isArray(observed.secretBindings)||worker.variableNames.some(name=>observed.secretBindings.some(binding=>binding.name===name)))proof.fail();
   const has=name=>observed.secretBindings.some(binding=>binding.name===name&&binding.type==='secret_text');
-  if(['wrangler.toml','wrangler-notification.toml'].includes(worker.config)&&!has(identitySecret)||worker.config==='wrangler.toml'&&(requireAPNs||apnsSecrets.some(has))&&(!apnsSecrets.every(has)||worker.apnsBundleConfigured!==true))throw Error('Required provider secret enrollment is incomplete; enroll or rotate credentials separately before code CD');
+  if(['wrangler.toml','wrangler-notification.toml'].includes(worker.config)&&!has(identitySecret)||worker.config==='wrangler.toml'&&(!has('GOOGLE_LOGIN_CLIENT_SECRET')||(requireAPNs||apnsSecrets.some(has))&&(!apnsSecrets.every(has)||worker.apnsBundleConfigured!==true)))throw Error('Required provider secret enrollment is incomplete; enroll or rotate credentials separately before code CD');
 }
 const json=bytes=>JSON.parse(bytes.toString('utf8'));
 const write=(file,value)=>{const bytes=Buffer.from(JSON.stringify(value)+'\n');if(bytes.length>65536)proof.fail();files.exclusive(file,bytes);return files.read(file);};
@@ -50,10 +50,13 @@ function output(file,worker,args){
 function inactiveOutput(held,args){
   const rows=held.bytes.toString('utf8').trim().split(/\r?\n/).map(line=>JSON.parse(line));
   if(rows.length!==2||rows[0].type!=='wrangler-session'||rows[1].type!=='command-failed')return null;
-  const outcome=rows[1].code===10021?'rejected':rows[1].code===undefined&&rows[1].message==='fetch failed'?'unchanged':null;
+  // This exact first asset-session failure still requires all four original
+  // active Worker identities to remain unchanged in reconciliation.
+  const assetSessionFailure=rows[1].code===10013&&rows[1].message==='A request to the Cloudflare API (/accounts/'+proof.accountId+'/workers/scripts/'+proof.bindings[0].name+'/assets-upload-session) failed.';
+  const outcome=rows[1].code===10021?'rejected':assetSessionFailure||rows[1].code===undefined&&rows[1].message==='fetch failed'?'unchanged':null;
   if(outcome===null)return null;
   proof.closed(rows[0],['type','version','wrangler_version','command_line_args','log_file_path','timestamp']);
-  proof.closed(rows[1],outcome==='rejected'?['type','version','code','message','timestamp']:['type','version','message','timestamp']);
+  proof.closed(rows[1],outcome==='rejected'||assetSessionFailure?['type','version','code','message','timestamp']:['type','version','message','timestamp']);
   if(rows.some(row=>row.version!==1||!Number.isFinite(Date.parse(row.timestamp))||Date.parse(row.timestamp)>Date.now())||rows[0].wrangler_version!=='4.113.0'||!proof.equal(rows[0].command_line_args,args)||Date.parse(rows[1].timestamp)<Date.parse(rows[0].timestamp))proof.fail();
   return outcome;
 }

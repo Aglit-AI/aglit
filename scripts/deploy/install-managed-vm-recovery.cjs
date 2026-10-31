@@ -6,7 +6,7 @@ const { execFileSync } = require("node:child_process");
 const { readConfig } = require("./managed-vm-recovery.cjs");
 
 // Provisioning input comes only from the existing host deployment adapter.
-// Keys are the guest's existing device keys, never generated or exposed.
+// Existing original-host recovery enrollment is retained; deployment never transports private keys.
 function install(input, options = {}) {
   const platform =
     options.platform ??
@@ -35,7 +35,7 @@ function install(input, options = {}) {
   fs.mkdirSync(root, { recursive: true, mode: 0o700 });
   fs.chmodSync(root, 0o700);
   if (platform === "win" && !options.configureOnly) {
-    // Protect the directory before writing the shared enrolled key.
+    // Protect the original host recovery configuration.
     const literal = (value) => "'" + String(value).replace(/'/g, "''") + "'";
     const command =
       "$ErrorActionPreference='Stop'; $account=[System.Security.Principal.WindowsIdentity]::GetCurrent().Name; & icacls " +
@@ -64,27 +64,11 @@ function install(input, options = {}) {
   )
     throw new Error("Existing host recovery scope differs");
   const enrolled = input.guestTargets.map((target) => {
-    if (
-      !/^[A-Za-z0-9._:-]{1,128}$/.test(target.deviceId) ||
-      !target.vmName ||
-      typeof target.deviceIdentity?.privateKeyBase64 !== "string"
-    )
-      throw new Error("Enrolled VM identity required");
-    const keyPath = path.join(root, target.deviceId + ".pem");
-    const existingKey = Buffer.from(
-      target.deviceIdentity.privateKeyBase64,
-      "base64",
-    );
-    // Parse locally so malformed provisioning fails before scheduling.
-    require("node:crypto").createPrivateKey(existingKey);
-    return {
-      device: {
-        device_id: target.deviceId,
-        vm_name: target.vmName,
-        key_path: keyPath,
-      },
-      key: existingKey,
-    };
+    if (!/^[A-Za-z0-9._:-]{1,128}$/.test(target.deviceId) || !target.vmName || target.deviceIdentity)
+      throw new Error("Recovery updates accept device/VM selectors only, without private identity material");
+    const device = previous?.devices.find(entry => entry.device_id === target.deviceId && entry.vm_name === target.vmName);
+    if (!device) throw new Error("Recovery must already be enrolled on this original host; controller key provisioning is retired");
+    return { device };
   });
   const devices = [
     ...(previous?.devices ?? []).filter(
@@ -111,11 +95,6 @@ function install(input, options = {}) {
   readConfig(temporaryConfig);
   if (new Set(devices.map((device) => device.vm_name)).size !== devices.length)
     throw new Error("VM bindings must be unique");
-  for (const entry of enrolled) {
-    if (fs.existsSync(entry.device.key_path)) protectWindowsFile(entry.device.key_path);
-    fs.writeFileSync(entry.device.key_path, entry.key, { mode: 0o600 });
-    fs.chmodSync(entry.device.key_path, 0o600);
-  }
   fs.renameSync(temporaryConfig, configPath);
   if (options.configureOnly) return { configPath, script };
   for (const filename of [configPath, script, ...enrolled.map((entry) => entry.device.key_path)])

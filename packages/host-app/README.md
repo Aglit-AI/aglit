@@ -55,7 +55,10 @@ Defaults must be members of that catalog. Free ChatGPT accounts prefer
 Other providers use their preferred available model or the first admitted model.
 Saving and guest inference recheck availability; catalog failures never authorize
 bundled model guesses. Existing valid explicit choices stay selected. Antigravity
-remains unavailable, and Windows setup continues to support Codex only.
+remains unavailable. Windows exposes the same provider choices as Mac: OpenAI,
+Grok and Claude sign-in, plus Muse for an existing admitted account. Windows
+uses the same pinned OAuth helper and protected account handoff. Connect OpenAI
+for browser access when selecting another provider for AI.
 
 On macOS, an older full-runtime profile can start a separate controller store only
 after a visible native confirmation and read-only proof that every fixed setup
@@ -95,6 +98,14 @@ Use the signed source entry described in
 [native Mac development](../../docs/agent-guidance/native-mac-development.md).
 Prepare tools once with `node packages/host-app/scripts/prepare-mac-host.cjs`,
 then start `pnpm dev` or `node packages/host-app/scripts/start-mac-host.cjs`.
+Use `--desktop-source-root /absolute/existing/checkout` to compile Desktop from
+a separate owned checkout while retaining this Host checkout's original native
+shell and VM. The selected checkout owns its watcher, source manifest and actual
+build-info; a clean checkout can qualify its Pipeline worker through the ordinary
+writer, while dirty development sources remain dirty. API/Electron-only generations
+record no renderer build identity; separate renderer HMR does not borrow a prior
+production UI build. This does not publish a
+release or change the Host's native admission.
 The selected signed Development Host ingests compiled source and uses its normal
 setup flow. Subsequent runs reuse the same development profile and original VM.
 Fresh development setup does not require installing Tart or attaching an

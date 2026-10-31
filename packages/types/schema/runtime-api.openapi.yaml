@@ -158,8 +158,19 @@ components:
     AgentDeviceSettings:
       type: object
       additionalProperties: false
-      required: [devices, available]
+      required: [devices, available, connections]
       properties:
+        connections:
+          type: array
+          maxItems: 2
+          items:
+            type: object
+            additionalProperties: false
+            required: [platform, status, message]
+            properties:
+              platform: {type: string, enum: [ios, android]}
+              status: {type: string, enum: [ready, unavailable, unconfigured]}
+              message: {type: string, maxLength: 300}
         devices:
           type: array
           maxItems: 32
@@ -316,6 +327,15 @@ components:
         status: { type: integer, minimum: 200, maximum: 599 }
         headers: { type: object, additionalProperties: { type: string } }
         bodyBase64: { type: string, maxLength: 22369624 }
+    CustomerHostPhysicalCapacity:
+      type: object
+      additionalProperties: false
+      required: [kind, observedAt, freeBytes, diskIdentity]
+      properties:
+        kind: { const: aglit-enrolled-host-capacity-v1 }
+        observedAt: { type: integer, minimum: 1, maximum: 9007199254740991 }
+        freeBytes: { type: integer, minimum: 0, maximum: 9007199254740991 }
+        diskIdentity: { type: string, pattern: '^[a-f0-9]{64}$' }
     CustomerHostVmControlState:
       type: object
       additionalProperties: false
@@ -325,6 +345,15 @@ components:
         canStart: { type: boolean }
         canStop: { type: boolean }
         canRestart: { type: boolean }
+        disk:
+          type: object
+          additionalProperties: false
+          required: [diskGB, canResize]
+          properties:
+            diskGB: { type: integer, minimum: 1, maximum: 1024 }
+            canResize: { type: boolean }
+            resizeUnavailableReason: { const: native-adapter-required }
+            pendingDiskGB: { type: integer, minimum: 64, maximum: 1024 }
     CustomerHostVmControlOwner:
       type: object
       additionalProperties: false
@@ -335,15 +364,31 @@ components:
         vmId: { type: string, pattern: '^aglit-[a-f0-9-]{36}$' }
         enrollmentRevision: { type: string, format: uuid }
     CustomerHostVmControlRequest:
-      type: object
-      additionalProperties: false
-      required: [request_id, operation, expires_at]
-      properties:
-        request_id: { type: string, format: uuid }
-        operation: { type: string, enum: [stop, restart] }
-        expires_at: { type: integer, minimum: 1, description: Epoch milliseconds; expired or uncertain delivery is never replayed. }
+      oneOf:
+        - type: object
+          additionalProperties: false
+          required: [request_id, operation, expires_at]
+          properties:
+            request_id: { type: string, format: uuid }
+            operation: { type: string, enum: [stop, restart] }
+            expires_at: { type: integer, minimum: 1 }
+        - type: object
+          additionalProperties: false
+          required: [request_id, operation, disk_gb, expires_at]
+          properties:
+            request_id: { type: string, format: uuid }
+            operation: { const: resize }
+            disk_gb: { type: integer, minimum: 64, maximum: 1024 }
+            expires_at: { type: integer, minimum: 1 }
     CustomerHostVmControlExchangeInput:
       oneOf:
+        - type: object
+          additionalProperties: false
+          required: [version, action, nonce]
+          properties:
+            version: { const: 1 }
+            action: { const: read-capacity }
+            nonce: { type: string, format: uuid }
         - type: object
           additionalProperties: false
           required: [version, action, owner, lease_id, state]
@@ -353,6 +398,10 @@ components:
             owner: { $ref: '#/components/schemas/CustomerHostVmControlOwner' }
             lease_id: { type: string, format: uuid }
             state: { $ref: '#/components/schemas/CustomerHostVmControlState' }
+            physicalCapacity:
+              oneOf:
+                - { $ref: '#/components/schemas/CustomerHostPhysicalCapacity' }
+                - { type: 'null' }
         - type: object
           additionalProperties: false
           required: [version, action, owner, lease_id, request_id, outcome]
@@ -365,6 +414,16 @@ components:
             outcome: { type: string, enum: [accepted, failed] }
     CustomerHostVmControlExchangeResult:
       oneOf:
+        - type: object
+          additionalProperties: false
+          required: [version, action, nonce, owner, lease_id, capacity]
+          properties:
+            version: { const: 1 }
+            action: { const: read-capacity }
+            nonce: { type: string, format: uuid }
+            owner: { $ref: '#/components/schemas/CustomerHostVmControlOwner' }
+            lease_id: { type: string, format: uuid }
+            capacity: { $ref: '#/components/schemas/CustomerHostPhysicalCapacity' }
         - type: object
           additionalProperties: false
           required: [version, action, lease_id, request]
@@ -429,13 +488,13 @@ components:
       properties:
         error:
           type: string
-          enum: [local_customer_guest_required, invalid_guest_configuration, guest_owner_login_required, guest_configuration_owner_changed, guest_browser_extension_disabled, guest_browser_setup_failed, guest_automation_preparation_failed, guest_configuration_pending, guest_configuration_grant_unavailable, guest_default_tools_unavailable, preserved_root_configuration_mismatch, guest_configuration_unavailable]
+          enum: [local_customer_guest_required, invalid_guest_configuration, guest_owner_login_required, guest_configuration_owner_changed, guest_browser_extension_disabled, guest_browser_file_access_required, guest_browser_setup_failed, guest_automation_preparation_failed, guest_configuration_pending, guest_configuration_grant_unavailable, guest_default_tools_unavailable, preserved_root_configuration_mismatch, guest_configuration_unavailable]
     CustomerGuestConfigurationResult:
       oneOf:
         - type: object
           additionalProperties: false
           required: [ready]
-          description: Official Chrome extension installed and enabled for the configured native guest. This is prerequisite readiness, not browser-action acceptance.
+          description: Official Chrome extension installed, enabled and allowed file URL access in the selected profile for the configured native guest. This is prerequisite readiness, not browser-action acceptance.
           properties:
             ready: { type: boolean }
         - type: object
@@ -2045,7 +2104,7 @@ paths:
         - {name: agentId, in: path, required: true, schema: {type: string, minLength: 1}}
       responses:
         '200':
-          description: Assigned devices and available connected iPhones
+          description: Bridge readiness and connected phones
           content:
             application/json:
               schema: {$ref: '#/components/schemas/AgentDeviceSettings'}
@@ -2054,7 +2113,7 @@ paths:
         '503': {description: Original phone bridge unavailable}
     post:
       operationId: attachAgentDevice
-      summary: Attach a connected iPhone to the employee's existing computer
+      summary: Attach a connected phone to the employee's existing computer
       description: Revalidates the phone on its original host. Never moves an existing assignment or accepts transport configuration from the caller.
       x-remote-access: true
       x-aglit-local-sdk-alternative: true
@@ -2126,6 +2185,9 @@ paths:
         Each intent is delivered at most once; uncertain delivery expires without replay.
         Accepted acknowledges admission, never completed shutdown or restart. Host identity,
         VM selectors, arbitrary commands and new access grants are not accepted.
+        A negotiated native poll can also publish raw backing-volume capacity. The read-capacity
+        action returns only the current enrolled owner/lease sample, rejects observations older
+        than five seconds or more than two seconds in the future, and admits no lifecycle action.
       security: [{ localSdk: [] }]
       x-aglit-reject-unknown-query: true
       requestBody:
@@ -5701,6 +5763,27 @@ paths:
     put:
       $ref: 'api.openapi.yaml#/paths/~1system~1settings~1anywhere-access/put'
 
+  /system/model-endpoints:
+    get:
+      operationId: getManagedModelEndpoints
+      summary: Discover managed endpoints in the authenticated device scope
+      x-aglit-local-sdk-alternative: true
+      x-aglit-reject-unknown-query: true
+      responses:
+        '200':
+          description: Verified managed endpoint configurations
+          content:
+            application/json:
+              schema:
+                $ref: 'api.openapi.yaml#/components/schemas/ManagedModelEndpointsResponse'
+        '400':
+          description: Unknown input
+        '401':
+          description: Authentication required
+        '403':
+          description: Device access denied
+        '503':
+          description: Managed model endpoint unavailable
   /system/user-settings:
     get:
       operationId: getUserSettings
@@ -6009,6 +6092,13 @@ paths:
             type: string
             minLength: 1
             maxLength: 256
+        - name: tasksOnly
+          in: query
+          required: false
+          description: Send committed task invalidations instead of session updates; does not change authorization scope.
+          schema:
+            type: boolean
+            default: false
       responses:
         '200':
           description: SSE stream

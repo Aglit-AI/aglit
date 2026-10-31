@@ -8,7 +8,7 @@ import {
 } from './team-access-bootstrap';
 import { invitationBootstrapPolicy } from './team-access-bootstrap-policy';
 import {
-  TEAM_ACCESS_CATALOG,
+  teamsForEmail,
   type TeamDefinition,
   teamDefinition,
   teamForDevice,
@@ -147,7 +147,7 @@ app.post('/email-access', async c => {
     body.email.length > 254
   )
     return c.json({ error: 'Invalid or unknown inputs' }, 400);
-  const team = teamForDevice(signedDevice.deviceId);
+  const team = await teamForDevice(c.env, signedDevice.deviceId);
   if (!team) return c.json({ error: 'Device has no team policy' }, 403);
   const result = await requestTeamPolicy<{ authorized: boolean }>(c.env, team, {
     action: 'authorize',
@@ -159,7 +159,7 @@ app.post('/email-access', async c => {
 app.get('/me/team-invitations', async c => {
   const user = c.get('authenticatedUser')!;
   const invitations = [];
-  for (const team of TEAM_ACCESS_CATALOG) {
+  for (const team of await teamsForEmail(c.env, user.email)) {
     const invitation = await requestTeamPolicy(c.env, team, { action: 'mine', email: user.email });
     if (invitation) invitations.push(invitation);
   }
@@ -178,7 +178,7 @@ app.post('/teams/:teamId/voice-preference', async c => {
   ) return c.json({ error: 'Invalid or unknown inputs' }, 400);
   if (body.action === 'write' && c.get('authContext')?.isImpersonating)
     return c.json({ error: 'Use your own team administrator account' }, 403);
-  const team = teamDefinition(c.req.param('teamId'));
+  const team = await teamDefinition(c.env, c.req.param('teamId'));
   if (!team) return c.json({ error: 'Forbidden' }, 403);
   const email = c.get('authenticatedUser')!.email;
   const access = await requestTeamPolicy<TeamPolicy & { canManage: boolean }>(c.env, team, {
@@ -192,7 +192,7 @@ app.post('/teams/:teamId/voice-preference', async c => {
   return c.json({ realtimeVoice: preference.realtimeVoice, canManage: access.canManage === true });
 });
 app.get('/teams/:teamId/access', async c => {
-  const team = teamDefinition(c.req.param('teamId'));
+  const team = await teamDefinition(c.env, c.req.param('teamId'));
   if (!team) return c.json({ error: 'Forbidden' }, 403);
   return c.json(
     await requestTeamPolicy(c.env, team, {
@@ -231,7 +231,7 @@ app.post('/teams/:teamId/access', async c => {
       !['approve_invite', 'reject_invite'].includes(String(body.action)))
   )
     return c.json({ error: 'Invalid or unknown inputs' }, 400);
-  const team = teamDefinition(c.req.param('teamId'));
+  const team = await teamDefinition(c.env, c.req.param('teamId'));
   if (!team) return c.json({ error: 'Forbidden' }, 403);
   const user = c.get('authenticatedUser')!;
   const name = [user.given_name, user.family_name].filter(Boolean).join(' ') || user.email;
@@ -267,7 +267,7 @@ app.post('/teams/:teamId/accept', async c => {
     return c.json({ error: 'Accept using your own invited email account' }, 403);
   // No body-selected recipient or role; scanner GETs and navigation never mutate membership.
   if ((await c.req.text()).trim()) return c.json({ error: 'Acceptance takes no inputs' }, 400);
-  const team = teamDefinition(c.req.param('teamId'));
+  const team = await teamDefinition(c.env, c.req.param('teamId'));
   if (!team) return c.json({ error: 'Forbidden' }, 403);
   const result = await requestTeamPolicy(c.env, team, {
     action: 'accept',

@@ -3,6 +3,7 @@
 import argparse
 import os
 import pathlib
+import re
 import shutil
 import subprocess
 
@@ -16,7 +17,10 @@ def run(*args, cwd=None):
 
 parser = argparse.ArgumentParser()
 parser.add_argument("--build-dir", type=pathlib.Path, required=True)
-parser.add_argument("--target", choices=["aarch64-apple-ios-sim", "aarch64-apple-ios"], default="aarch64-apple-ios-sim")
+parser.add_argument("--target", choices=["aarch64-apple-ios-sim", "aarch64-apple-ios", "aarch64-linux-android", "x86_64-linux-android", "armv7-linux-androideabi", "i686-linux-android"], default="aarch64-apple-ios-sim")
+parser.add_argument("--upstream-source", default="https://github.com/openai/codex.git")
+parser.add_argument("--android-ndk", type=pathlib.Path)
+parser.add_argument("--jobs", type=int, default=3)
 parser.add_argument("--check", action="store_true")
 parser.add_argument("--release", action="store_true")
 args = parser.parse_args()
@@ -27,22 +31,23 @@ build.mkdir(parents=True, exist_ok=True)
 upstream = build / "codex-upstream"
 fresh_upstream = not upstream.exists()
 if fresh_upstream:
-    run("git", "clone", "--no-checkout", "--filter=blob:none", "https://github.com/openai/codex.git", str(upstream))
+    run("git", "clone", "--no-checkout", "--depth", "1", "--single-branch", "--no-local", "--filter=blob:none", args.upstream_source, str(upstream))
 head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=upstream, capture_output=True, text=True)
 if head.stdout.strip() != REVISION:
     if not fresh_upstream and subprocess.check_output(["git", "status", "--porcelain"], cwd=upstream).strip():
         raise SystemExit("Preserve existing upstream changes; choose a new build directory")
     run("git", "fetch", "--depth", "1", "origin", REVISION, cwd=upstream)
+if fresh_upstream or head.stdout.strip() != REVISION or not (upstream / "codex-rs/Cargo.toml").is_file():
     run("git", "checkout", "--detach", REVISION, cwd=upstream)
 
 # The mini computer supplies all tools through app-server dynamic tool calls.
-# On iOS, register no native shell/filesystem/MCP/extension tool executors.
+# On mobile, register no native shell/filesystem/MCP/extension tool executors.
 # The normal Codex conversation, OAuth, streaming, compaction and tool loop remain upstream.
 planner = upstream / "codex-rs/core/src/tools/spec_plan.rs"
 original = planner.read_text()
 anchor = "    let mut registry = ToolRegistry::default();\n    add_core_tool_sources(&context, &mut registry);"
 replacement = """    let mut registry = ToolRegistry::default();
-    #[cfg(target_os = "ios")]
+    #[cfg(any(target_os = "ios", target_os = "android"))]
     {
         append_dynamic_tool_runtimes(&turn_context.dynamic_tools, &mut registry);
         return finalize_tool_router(
@@ -57,15 +62,41 @@ if replacement not in original:
     planner.write_text(original.replace(anchor, replacement, 1))
 
 # Model metadata can force code_mode_only even when the feature flag is off.
-# iOS exposes supplied dynamic tools directly; it has no standalone JS host process.
+# Mobile exposes supplied dynamic tools directly, without a standalone JS host process.
 tool_modes = upstream / "codex-rs/core/src/tools/mod.rs"
 mode_source = tool_modes.read_text()
 mode_anchor = "pub(crate) fn requested_tool_mode(turn_context: &TurnContext, model_info: &ModelInfo) -> ToolMode {\n"
-mode_replacement = mode_anchor + '    #[cfg(target_os = "ios")]\n    { return ToolMode::Direct; }\n'
+mode_replacement = mode_anchor + '    #[cfg(any(target_os = "ios", target_os = "android"))]\n    { return ToolMode::Direct; }\n'
 if mode_replacement not in mode_source:
     if mode_source.count(mode_anchor) != 1:
         raise SystemExit("Pinned Codex tool-mode selection changed")
     tool_modes.write_text(mode_source.replace(mode_anchor, mode_replacement))
+
+if "android" in args.target:
+    # Rust1.95's Android std reports Unsupported for File::lock. Use bionic
+    # flock with identical blocking/shared/ownership semantics; never skip locks.
+    lock_files = ["core/src/installation_id.rs", "rollout/src/writer_lock.rs",
+                  "rollout/src/maintenance.rs", "message-history/src/lib.rs",
+                  "message-history/src/batch.rs", "rmcp-client/src/oauth/store_lock.rs"]
+    lock_helper = (ROOT / "scripts/mobile/android-file-lock.rs").read_text()
+    for relative in lock_files:
+        path = upstream / "codex-rs" / relative
+        text = path.read_text()
+        original = text
+        marker = "mod aglit_android_file_lock {"
+        if marker in text:
+            start = text.rfind("\n#[allow(dead_code)]\n" + marker)
+            if start < 0 or not text.endswith("\n}\n"):
+                raise SystemExit("Preserve changed Android file-lock adapter: " + relative)
+            text = text[:start]
+        else:
+            text, count = re.subn(r"\b(file|history_file)\.(lock|lock_shared|try_lock|try_lock_shared|unlock)\(\)",
+                                 r"aglit_android_file_lock::\2(&\1)", text)
+            if count == 0:
+                raise SystemExit("Pinned Android file-lock adapter changed: " + relative)
+        text += "\n#[allow(dead_code)]\n" + marker + "\n" + lock_helper + "\n}\n"
+        if text != original:
+            path.write_text(text)
 
 crate = build / "aglit-codex-embed"
 crate.mkdir(exist_ok=True)
@@ -78,7 +109,25 @@ manifest += "\n" + upstream_manifest[upstream_manifest.index("[patch.crates-io]"
 (crate / "Cargo.toml").write_text(manifest)
 if not (crate / "Cargo.lock").exists():
     shutil.copyfile(upstream / "codex-rs/Cargo.lock", crate / "Cargo.lock")
-command = ["cargo", "check" if args.check else "build", "--lib", "--target", args.target, "--jobs", "3"]
+if "android" in args.target:
+    if not args.android_ndk:
+        parser.error("Android builds require --android-ndk")
+    host = "darwin-x86_64" if os.uname().sysname == "Darwin" else "linux-x86_64"
+    tools = args.android_ndk.resolve() / "toolchains/llvm/prebuilt" / host / "bin"
+    compiler_target = "armv7a-linux-androideabi" if args.target == "armv7-linux-androideabi" else args.target
+    compiler = tools / (compiler_target + "24-clang")
+    if not compiler.is_file():
+        parser.error("Configured Android NDK compiler is unavailable")
+    key = args.target.replace("-", "_")
+    os.environ["CARGO_TARGET_" + key.upper() + "_LINKER"] = str(compiler)
+    os.environ["CC_" + key] = str(compiler)
+    os.environ["CXX_" + key] = str(compiler) + "++"
+    os.environ["AR_" + key] = str(tools / "llvm-ar")
+    os.environ["ANDROID_NDK_ROOT"] = str(args.android_ndk.resolve())
+    os.environ["PATH"] = str(tools) + os.pathsep + os.environ["PATH"]
+if args.jobs < 1:
+    parser.error("--jobs must be positive")
+command = ["cargo", "check" if args.check else "build", "--lib", "--target", args.target, "--jobs", str(args.jobs)]
 if args.release:
     command.append("--release")
 run(*command, cwd=crate)

@@ -1,5 +1,6 @@
 import {customerWindowsPrivateFilePrelude} from './customer-windows-private-file';
 import {customerWindowsHiddenGuestTaskPrelude} from './customer-windows-hidden-guest-task';
+import {windowsSystemPromptInstallPrelude} from '../../host-setup-shared/src/contracts/windows-system-prompt-install';
 const windowsGuestApplicationOwnerPrelude=customerWindowsHiddenGuestTaskPrelude+String.raw`
 $ErrorActionPreference='Stop';$ProgressPreference='SilentlyContinue'
 $r=[Console]::In.ReadToEnd()|ConvertFrom-Json
@@ -41,6 +42,24 @@ try{foreach($item in $expected){
  $stream=[IO.File]::Open($file,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::Read)
  try{$digest=([BitConverter]::ToString($applicationHash.ComputeHash($stream))).Replace('-','').ToLowerInvariant();if($digest -cne $item.sha256){throw 'Shared application payload changed'}}finally{$stream.Dispose()}
 }}finally{$applicationHash.Dispose()}
+# The admitted Desktop owns the helper bytes and its versioned migration. Host
+# supplies only the existing elevated original-guest provisioning transport.
+$promptResources=Join-Path $resources 'windows-system-prompt'
+if(Test-Path -LiteralPath $promptResources){
+ ${windowsSystemPromptInstallPrelude}
+ $promptExpectedExeSha=$null
+ foreach($leaf in @('PromptBroker.exe','resource.json')){
+  $entry=@($expected|Where-Object{$_.name.Replace('\','/') -ceq ('resources/windows-system-prompt/'+$leaf)})
+  if($entry.Count -ne 1 -or (Get-FileHash -LiteralPath (Join-Path $promptResources $leaf) -Algorithm SHA256).Hash.ToLowerInvariant() -cne $entry[0].sha256){throw 'Prompt helper missing from admitted Desktop roster'}
+  if($leaf -ceq 'PromptBroker.exe'){$promptExpectedExeSha=[string]$entry[0].sha256}
+ }
+ $promptManifest=Get-Content -LiteralPath (Join-Path $promptResources 'resource.json') -Raw|ConvertFrom-Json
+ if((@($promptManifest.PSObject.Properties.Name|Sort-Object)-join ',') -cne 'kind,sha256,sourceSha256,version' -or $promptManifest.kind -cne 'aglit-windows-system-prompt-resource-v1' -or $promptManifest.version -ne 1 -or $promptManifest.sha256 -cnotmatch '^[a-f0-9]{64}$' -or $promptManifest.sourceSha256 -cnotmatch '^[a-f0-9]{64}$'){throw 'Admitted Desktop prompt helper required'}
+ $promptExe=Join-Path $promptResources 'PromptBroker.exe'
+ if($promptManifest.sha256 -cne $promptExpectedExeSha){throw 'Admitted Desktop prompt helper changed'}
+ $promptExit=Invoke-AglitPromptRuntimeInstall -Executable $promptExe -Profile $profile -Sha256 $promptExpectedExeSha
+ if($promptExit -ne 0){[Console]::Error.WriteLine('AglitGuestSystemPrompt=unavailable:'+ $promptExit)}
+}
 ${development?"[Console]::Error.WriteLine('AglitDevelopmentBootstrapStage=payload:'+ $aglitBootstrapTimer.ElapsedMilliseconds)":''}
 
 
@@ -202,11 +221,16 @@ if(!((Get-CimInstance Win32_ComputerSystem).Model -ceq 'VirtualBox' -or ((Get-Ci
 $parent=Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Aglit Customer Guest'
 $profile=Join-Path $parent 'profile';$owner=Get-Content -LiteralPath (Join-Path $profile 'native-local-owner.json') -Raw|ConvertFrom-Json
 foreach($name in @('kind','installationId','hostBinding','vmId','guestSid','guestHardwareId','enrollmentRevision')){if($owner.$name -ne $r.owner.$name){throw 'Native enrolled VM changed'}}
-if($r.provider -notin @('codex','claude','grok') -or $r.accountId -notmatch '^[a-f0-9-]{36}$'){throw 'Selected native provider required'}
+if($r.provider -notin @('codex','claude','grok','muse') -or $r.accountId -notmatch '^[a-f0-9-]{36}$'){throw 'Selected native provider required'}
 $bytes=[Convert]::FromBase64String($r.credential)
 try{
  if($bytes.Length -lt 1 -or $bytes.Length -gt 65536){throw 'Provider account unavailable'}
- [Text.Encoding]::UTF8.GetString($bytes)|ConvertFrom-Json|Out-Null
+ $auth=[Text.Encoding]::UTF8.GetString($bytes)|ConvertFrom-Json
+ $library=$auth.kind -ceq 'aglit-oauth-library-credential-v1'
+ if($library){
+  $channel=@{grok='xai';claude='claude';muse='meta'}[$r.provider]
+  if(!$channel -or (($auth.PSObject.Properties.Name|Sort-Object)-join ',') -cne 'auth,kind,provider' -or $auth.provider -cne $r.provider -or $auth.auth.type -cne $channel){throw 'Selected OAuth envelope required'}
+ }elseif($r.provider -eq 'muse'){throw 'Muse OAuth envelope required'}
  function Private($p,$directory){
   $st=Get-Item -LiteralPath $p -Force;if($st.Attributes -band [IO.FileAttributes]::ReparsePoint){throw 'Private provider path required'}
   if($directory){$acl=New-Object Security.AccessControl.DirectorySecurity}else{$acl=New-Object Security.AccessControl.FileSecurity}
@@ -222,13 +246,13 @@ try{
   foreach($rule in $acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])){if($rule.AccessControlType -ne 'Allow' -or $rule.IdentityReference.Value -notin @($sid.Value,'S-1-5-18')){throw 'Existing provider path preserved'}}
   if(!$directory){[AglitPrivateGuestFile]::Verify($p,$sid.Value,[bool]$allowInherited)}
  }
- $guestHome=[Environment]::GetFolderPath('UserProfile');$config=if($r.provider -eq 'claude'){Join-Path $profile 'claude'}else{Join-Path $guestHome ('.'+$r.provider)}
+ $guestHome=[Environment]::GetFolderPath('UserProfile');$config=if($library){Join-Path $profile ('oauth-'+$r.provider)}elseif($r.provider -eq 'claude' -and !$library){Join-Path $profile 'claude'}else{Join-Path $guestHome ('.'+$r.provider)}
  if(Test-Path -LiteralPath $config){
   $st=Get-Item -LiteralPath $config -Force;$acl=Get-Acl -LiteralPath $config
   if(!$st.PSIsContainer -or ($st.Attributes -band [IO.FileAttributes]::ReparsePoint)-or $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -ne $sid.Value){throw 'Existing provider profile preserved'}
   VerifyPrivate $config $true 0
  }else{New-Item -ItemType Directory -Path $config|Out-Null;Private $config $true}
- $name=if($r.provider -eq 'claude'){'.credentials.json'}else{'auth.json'}
+ $name=if($r.provider -eq 'claude' -and !$library){'.credentials.json'}else{'auth.json'}
  $file=Join-Path $config $name
  $receipts=Join-Path $profile 'provider-account-copies'
  if(!(Test-Path -LiteralPath $receipts)){New-Item -ItemType Directory -Path $receipts|Out-Null;Private $receipts $true}
@@ -237,11 +261,11 @@ try{
  $hash=[Security.Cryptography.SHA256]::Create();try{$digest=([BitConverter]::ToString($hash.ComputeHash($bytes))).Replace('-','').ToLowerInvariant()}finally{$hash.Dispose()}
  if(Test-Path -LiteralPath $file){
   if(!(Test-Path -LiteralPath $receiptPath)){throw 'Existing provider account preserved'}
-  VerifyPrivate $file $false 65536 ($r.provider -eq 'claude');VerifyPrivate $receiptPath $false 4096
+  VerifyPrivate $file $false 65536 ($r.provider -eq 'claude' -and !$library);VerifyPrivate $receiptPath $false 4096
   $prior=Get-Content -LiteralPath $receiptPath -Raw|ConvertFrom-Json
   if($prior.accountId -ne $r.accountId -or $prior.installationId -ne $owner.installationId -or $prior.vmId -ne $owner.vmId -or $prior.guestSid -ne $sid.Value -or $prior.provider -ne $r.provider){throw 'Existing provider account preserved'}
   $keys=($prior.PSObject.Properties.Name|Sort-Object)-join ','
-  if($r.provider -eq 'claude'){
+  if($r.provider -eq 'claude' -and !$library){
    if($prior.kind -eq 'customer-windows-claude-import-v1'){
     if($keys -ne 'accountId,configSlot,guestSid,initialSha256,installationId,kind,provider,vmId' -or $prior.configSlot -ne 'profile-claude' -or $prior.initialSha256 -notmatch '^[a-f0-9]{64}$'){throw 'Original Claude import audit required'}
     # Vendor CLI owns subsequent refreshes; this audit is not a current token hash.
@@ -257,7 +281,7 @@ try{
   VerifyPrivate $file $false 65536
   if((Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant() -ne $digest){throw 'Exact initial provider copy required'}
   $receipt=[pscustomobject]@{kind='customer-windows-provider-copy-v1';installationId=$owner.installationId;vmId=$owner.vmId;guestSid=$sid.Value;provider=$r.provider;accountId=$r.accountId;sha256=$digest}
-  if($r.provider -eq 'claude'){$receipt=[pscustomobject]@{kind='customer-windows-claude-import-v1';installationId=$owner.installationId;vmId=$owner.vmId;guestSid=$sid.Value;provider='claude';accountId=$r.accountId;configSlot='profile-claude';initialSha256=$digest}}
+  if($r.provider -eq 'claude' -and !$library){$receipt=[pscustomobject]@{kind='customer-windows-claude-import-v1';installationId=$owner.installationId;vmId=$owner.vmId;guestSid=$sid.Value;provider='claude';accountId=$r.accountId;configSlot='profile-claude';initialSha256=$digest}}
   New-Item -ItemType File -Path $receiptPath|Out-Null;Private $receiptPath $false;[IO.File]::WriteAllText($receiptPath,($receipt|ConvertTo-Json -Compress),[Text.UTF8Encoding]::new($false))
  }
  [pscustomobject]@{provider=$r.provider;accountId=$r.accountId;state='copied'}|ConvertTo-Json -Compress

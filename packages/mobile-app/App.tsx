@@ -1,4 +1,5 @@
 import { useMobileComputers } from './on-device-computer/useMobileComputers';
+import { MobileLegalDocuments, useMobileLegalDocuments } from './components/MobileLegalDocuments';
 import { createComputerDocumentBridge } from './on-device-computer/computerDocumentBridge';
 import { TRUSTED_MOBILE_WEB_ORIGIN } from './config/mobileWebViewSecurity';
 import { MobileSubscriptionGate } from './components/MobileSubscriptionGate';
@@ -11,6 +12,7 @@ import {
   type LayoutChangeEvent,
   StatusBar as NativeStatusBar,
   Platform,
+  Pressable,
   SafeAreaView,
   ScrollView,
   Text,
@@ -43,6 +45,7 @@ import { useKeepAwake } from 'expo-keep-awake';
 import { LinearGradient } from 'expo-linear-gradient';
 import * as Linking from 'expo-linking';
 import * as Notifications from 'expo-notifications';
+import { isNativeTaskNotification } from './on-device-computer/taskNotifications';
 import * as SecureStore from 'expo-secure-store';
 import { StatusBar } from 'expo-status-bar';
 
@@ -158,6 +161,8 @@ import { injectMobileWebViewBridgeRepair } from './utils/mobileWebViewBridgeRepa
 import { resolveMobileWebViewReloadTarget } from './utils/mobileWebViewRuntimeRecovery';
 import { createMobileVoiceRuntimeUrl } from './voice/mobileVoiceRuntimeUrl';
 import { NativeComputerHostPage } from './on-device-computer/NativeComputerHostPage';
+import { DEVICE_LOCAL_COMPUTER_SCOPE } from './on-device-computer/computerRegistry';
+import releasePolicy from '../host-setup-shared/src/billing/release-policy.json';
 
 const MOBILE_KEEP_AWAKE_TAG = 'aglit-mobile-app-keep-awake';
 const SHOW_WEBVIEW_DEBUG_OVERLAY = false;
@@ -333,6 +338,7 @@ async function requestRemoteAuthenticate(
 }
 
 function AppContent({ orientationViewTag }: { orientationViewTag: number | null }): React.JSX.Element {
+  const openLegalDocument = useMobileLegalDocuments();
   const nativeWindow = useWindowDimensions();
   const [authenticatedSafeAreaLayout, setAuthenticatedSafeAreaLayout] = useState({
     frameWidth: 0,
@@ -919,6 +925,7 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
   // still needs a native sign-in. Keep that recovered remote state, but never
   // mount the authenticated WebView until public auth is ready. Otherwise the
   // web shell renders its own login page inside the WebView.
+  const [showSignedOutPlans, setShowSignedOutPlans] = useState(false);
   const shouldShowNativeLogin = shouldShowNativeLoginScreen(hasSession, isPublicLoginRequired);
 
   useEffect(() => {
@@ -1071,10 +1078,10 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
       onFacebookSignIn: handleFacebookSignIn,
       onAppleSignIn: handleAppleSignIn,
       onOpenTerms: () => {
-        void Linking.openURL('https://aglit.ai/terms');
+        openLegalDocument('https://aglit.ai/terms');
       },
       onOpenPrivacy: () => {
-        void Linking.openURL('https://aglit.ai/privacy');
+        openLegalDocument('https://aglit.ai/privacy');
       },
     },
     { enabled: shouldShowNativeLogin }
@@ -1236,10 +1243,42 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
     !remoteDevicesLoading &&
     !remoteDevicesError;
 
-  const mobileComputerAccount = hasSession && userEmail && !isPublicLoginRequired && !isRestoringSession && remoteAuthBootstrapReady
-    ? userEmail.trim().toLowerCase() : null;
-  const localComputers = useMobileComputers(mobileComputerAccount, Boolean(mobileComputerAccount && remoteDevicesLoaded &&
-    remoteDevicesAccountId === mobileComputerAccount && !remoteDevicesLoading && !remoteDevicesError && remoteDevices.length === 0));
+  const mobileComputerAccount = remoteAuthBootstrapReady && shouldShowNativeLogin ? DEVICE_LOCAL_COMPUTER_SCOPE
+    : hasSession && userEmail && !isRestoringSession && remoteAuthBootstrapReady
+      ? userEmail.trim().toLowerCase() : null;
+  const localComputers = useMobileComputers(mobileComputerAccount, Boolean(remoteAuthBootstrapReady && shouldShowNativeLogin) || Boolean(mobileComputerAccount && remoteDevicesLoaded &&
+    remoteDevicesAccountId === mobileComputerAccount && !remoteDevicesLoading && !remoteDevicesError && remoteDevices.length === 0), Boolean(remoteAuthBootstrapReady && !isRestoringSession && (!hasSession || userEmail)));
+  const remoteEmployeeAccount = hasSession && !shouldShowNativeLogin && !isRestoringSession && remoteAuthBootstrapReady
+    ? userEmail?.trim().toLowerCase() ?? null : null;
+  // The native local-computer document has no public-auth transport. Supply its
+  // selector from the same authenticated roster used by the remote WebView.
+  const mobileRosterRef = useRef({ account: remoteEmployeeAccount, devices: remoteDevices, owner: remoteDevicesAccountId, loaded: remoteDevicesLoaded, error: remoteDevicesError });
+  mobileRosterRef.current = { account: remoteEmployeeAccount, devices: remoteDevices, owner: remoteDevicesAccountId, loaded: remoteDevicesLoaded, error: remoteDevicesError };
+  const mobileEmployeeComputers = useMemo(() => {
+    if (!localComputers.computers || !remoteEmployeeAccount) return localComputers.computers;
+    const roster = () => {
+      const value = mobileRosterRef.current;
+      if (value.account !== remoteEmployeeAccount || value.owner !== remoteEmployeeAccount || !value.loaded || value.error) throw new Error('Employee list unavailable');
+      return value.devices;
+    };
+    return { ...localComputers.computers,
+      async listRemote() { return { employees: roster().map(device => ({ id: device.deviceId, name: device.deviceName, ...(device.employeeTeam ? { team: device.employeeTeam.name } : {}) })) }; },
+      async selectRemote({ id }: { id: string }) {
+        const device = roster().find(device => device.deviceId === id);
+        if (!device) throw new Error('Employee unavailable');
+        const target: ScopedMobileChatTarget = { deviceId: id, agentId: device.agentEmailBoxes?.[0]?.agentId || ROOT_AGENT_ID, title: 'Chat', surface: 'chat' };
+        const session = remoteSessionByDeviceRef.current[id];
+        applyRemoteSessionForDevice(id, session?.serverPublicKey ? { sessionId: session.sessionId, sessionToken: session.sessionToken, serverPublicKey: session.serverPublicKey } : null, { reloadWebView: false, updateWebView: false });
+        scopedChatTargetRef.current = target;
+        setScopedChatTarget(target);
+        setNotificationChatTarget(null);
+        setLaunchScopedChatTarget(target);
+        setExternalLaunchRevision(value => value + 1);
+        persistScopedMobileChatTarget(target, remoteEmployeeAccount);
+        localComputers.close();
+      },
+    };
+  }, [localComputers.computers, remoteEmployeeAccount, applyRemoteSessionForDevice]);
   const computerToken = useMemo(() => ExpoCrypto.randomUUID(), [mobileComputerAccount]);
   const computerScope = useRef(mobileComputerAccount); computerScope.current = mobileComputerAccount;
   const computerDocument = useMemo(() => localComputers.computers ? createComputerDocumentBridge({
@@ -2431,6 +2470,8 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
     };
 
     const handleResponseOnce = async (response: Notifications.NotificationResponse) => {
+      // The native computer registry accepts local receipts through its own listener.
+      if (isNativeTaskNotification(response.notification.request.content.data)) return;
       const inFlightKey = buildMobileNotificationResponseKey(response) ?? response.notification.request.identifier;
       if (notificationResponsesInFlightRef.current.has(inFlightKey)) return;
       notificationResponsesInFlightRef.current.add(inFlightKey);
@@ -2903,6 +2944,23 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
   }
 
   if (shouldShowNativeLogin) {
+    if (localComputers.error) return <View style={[styles.safeArea, { justifyContent: 'center', padding: 24, gap: 16 }]}>
+      <Text accessibilityRole="alert">Unable to open your mobile computer. {localComputers.error}</Text>
+      <Pressable accessibilityRole="button" onPress={localComputers.retry}><Text>Retry setup</Text></Pressable>
+    </View>;
+    if (localComputers.visible && localComputers.active && localComputers.computers) {
+      return <NativeComputerHostPage key={localComputers.active.accountNamespace + ':' + localComputers.active.id}
+        computerRef={localComputers.active} computers={localComputers.computers} onNamed={localComputers.renamed}
+        sourceUrl={`${REMOTE_SURFACE_HOST_URL.replace(/\/+$/, '')}/setup/local-employee?client=mobile`}
+        onClose={localComputers.close} onSignIn={localComputers.close} />;
+    }
+    if (!localComputers.error && (!localComputers.computers || localComputers.opening)) {
+      return <View style={[styles.safeArea, styles.mobileWebShellLoading]}>
+        <StatusBar style="dark" backgroundColor="#f3f4f7" />
+        <Text style={styles.mobileWebShellLoadingText}>Opening your mobile computer…</Text>
+      </View>;
+    }
+    if (releasePolicy.paidAccessEnabled && showSignedOutPlans) return <MobileSubscriptionGate client={invitationClient} accountEmail={null} startWithPlans onDismissPlans={() => setShowSignedOutPlans(false)} onSignOut={() => setShowSignedOutPlans(false)}>{null}</MobileSubscriptionGate>;
     return (
       <View style={styles.safeArea}>
         <StatusBar style="dark" backgroundColor="#ffffff" />
@@ -2918,9 +2976,16 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
               style={styles.mainScrollView}
               keyboardShouldPersistTaps="always"
               keyboardDismissMode="on-drag"
-              contentContainerStyle={[styles.content, styles.unauthenticatedContent]}
+              contentContainerStyle={[styles.content, styles.unauthenticatedContent, { justifyContent: 'flex-start', paddingHorizontal: 20, paddingTop: 8, gap: 16, alignSelf: 'center', width: '100%', maxWidth: 460 }]}
             >
-              <MobileLoginPage />
+              {localComputers.error && <>
+                <Text accessibilityRole="alert">Unable to open your mobile computer: {localComputers.error}</Text>
+                <Pressable accessibilityRole="button" onPress={localComputers.retry}><Text>Retry</Text></Pressable>
+              </>}
+              {localComputers.reopen && <Pressable accessibilityRole="button" accessibilityLabel="Back to mobile computer" onPress={localComputers.reopen} style={{ alignSelf: 'flex-start', paddingHorizontal: 0, paddingVertical: 12 }}>
+                <Text style={{ fontSize: 16, fontWeight: '600' }}>‹ Back</Text>
+              </Pressable>}
+              <MobileLoginPage onViewPlans={() => setShowSignedOutPlans(true)} />
             </ScrollView>
           </SafeAreaView>
         </LinearGradient>
@@ -2962,7 +3027,7 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
       </SafeAreaView>
       <MobileAppModal visible={Boolean(mobileComputerAccount && localComputers.visible)} animationType="slide" presentationStyle="fullScreen" onRequestClose={localComputers.close}>
         {mobileComputerAccount && localComputers.visible && localComputers.active && <NativeComputerHostPage key={localComputers.active.accountNamespace + ':' + localComputers.active.id}
-          computerRef={localComputers.active} computers={localComputers.computers} onNamed={localComputers.renamed}
+          computerRef={localComputers.active} computers={mobileEmployeeComputers} onNamed={localComputers.renamed}
           sourceUrl={`${REMOTE_SURFACE_HOST_URL.replace(/\/+$/, '')}/setup/local-employee?client=mobile`} onClose={localComputers.close} />}
       </MobileAppModal>
       <MobileAuthenticatedWebViewPage
@@ -3088,7 +3153,7 @@ export default function App(): React.JSX.Element {
       {Platform.OS === 'ios' || Platform.OS === 'android' ? <MobileKeepAwake /> : null}
       <View ref={orientationViewRef} collapsable={false} onLayout={handleRootLayout} style={{ flex: 1 }}>
         <MobileAdaptiveViewport>
-          <AppContent orientationViewTag={orientationViewTag} />
+          <MobileLegalDocuments><AppContent orientationViewTag={orientationViewTag} /></MobileLegalDocuments>
         </MobileAdaptiveViewport>
       </View>
     </>

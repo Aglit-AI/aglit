@@ -13,6 +13,12 @@ const mobileNodeModules = path.resolve(__dirname, 'node_modules');
 const dependencySearchPaths = [mobileNodeModules, path.resolve(monorepoRoot, 'node_modules')]
   .filter(modulePath => fs.existsSync(modulePath))
   .map(modulePath => fs.realpathSync(modulePath));
+// A dependency directory may itself contain a symlinked pnpm store. Metro's
+// file map must index that concrete store, not only the directory of links.
+const dependencyStoreRoots = Array.from(new Set(dependencySearchPaths
+  .map(directory => path.join(directory, '.pnpm'))
+  .filter(directory => fs.existsSync(directory))
+  .map(directory => fs.realpathSync(directory))));
 function resolvePackageRoot(packageName) {
   return fs.realpathSync(
     path.dirname(require.resolve(`${packageName}/package.json`, { paths: [__dirname] }))
@@ -20,6 +26,8 @@ function resolvePackageRoot(packageName) {
 }
 const reactNativePackageRoot = resolvePackageRoot('react-native');
 const expoModulesCorePackageRoot = resolvePackageRoot('expo-modules-core');
+// This store dependency is shared at the workspace root.
+const sharedStatePackageRoot = resolvePackageRoot('zustand');
 const typesPackageRoot = path.resolve(monorepoRoot, 'packages/types');
 const generatedTypesRoots = [path.join(typesPackageRoot, 'src/generated')]
   .filter(modulePath => fs.existsSync(modulePath))
@@ -75,6 +83,7 @@ const explicitWorkspaceModuleMap = new Map([
     path.resolve(path.dirname(require.resolve('@modelcontextprotocol/sdk/inMemory.js')), '../esm', entry),
   ]),
   ['react', mobileReact.entry],
+  ['zustand', require.resolve('zustand', { paths: [__dirname] })],
   ['react-native', path.join(reactNativePackageRoot, 'index.js')],
   ['@aglit-ai/public-api-client', path.resolve(publicApiClientPackageRoot, 'src/index.ts')],
   [
@@ -112,6 +121,7 @@ const explicitWorkspaceModuleMap = new Map([
   ['@aglit-ai/crypto/remote-channel-binding', path.resolve(cryptoPackageRoot, 'src/remote-channel-binding.ts')],
   ['@aglit-ai/types', path.resolve(typesPackageRoot, 'src/index.ts')],
   ['@aglit-ai/types/generated/runtime-api-types', path.resolve(typesPackageRoot, 'src/generated/runtime-api-types.ts')],
+  ['@aglit-ai/types/generated/tool-schemas', path.resolve(typesPackageRoot, 'src/generated/tool-schemas.ts')],
   [
     '@aglit-ai/types/device-metadata-refresh',
     path.resolve(typesPackageRoot, 'src/device-metadata-refresh.ts'),
@@ -175,6 +185,8 @@ config.watchFolders = Array.from(
     // The native FIDO bridge shares its request validator with the web viewer.
     path.resolve(monorepoRoot, 'packages/desktop-app/shared'),
     ...dependencySearchPaths,
+    ...dependencyStoreRoots,
+    sharedStatePackageRoot,
     mobileReact.root,
     ...[mobileDependencyModuleMap['react-dom']].filter(Boolean),
     // React Native resolves its polyfills from sibling packages. Index the
@@ -254,7 +266,7 @@ config.resolver.extraNodeModules = {
     publicApiClientPackageRoot,
     'src/mobile-remote-session-client.ts'
   ),
-  '@aglit-ai/types': path.resolve(typesPackageRoot, 'src/index.ts'),
+  '@aglit-ai/types': typesPackageRoot,
   '@aglit-ai/types/generated/public-api-types': path.resolve(
     typesPackageRoot,
     'src/generated/public-api-types.ts'

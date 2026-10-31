@@ -430,6 +430,13 @@ class SessionEventsManager {
     };
   }
 
+  /** Reacquire desktop background ownership even when a visible view kept the stream open. */
+  subscribeToBackgroundSession(sessionId: string, agentId: string): Promise<void> {
+    const lease = this.retainedSessions.get(sessionId);
+    if (lease) lease.preexisting = true;
+    return this.subscribeToSession(sessionId, agentId);
+  }
+
   /**
    * Force a session stream to reconnect while preserving the buffered event history.
    */
@@ -1144,8 +1151,9 @@ class SessionEventsManager {
         }: ${sessionId} (keeping ${store.events.length} events)`
       );
 
-      // Store the completion event
+      // Store the completion event with the same cursor contract as other events.
       store.events.push(event);
+      store.eventCursor += 1;
       this.trimEvents(store);
       store.lastEventTime = Date.now();
 
@@ -1710,7 +1718,12 @@ class SessionEventsManager {
   unsubscribeFromSession(sessionId: string, options?: { preserveRetained?: boolean }): void {
     // An explicit Stop ends provider work, but a visible chat still needs its
     // persisted task lifecycle receipt and subsequent history updates.
-    if (options?.preserveRetained && this.retainedSessions.get(sessionId)?.count) return;
+    const lease = this.retainedSessions.get(sessionId);
+    if (options?.preserveRetained && lease?.count) {
+      // The background owner is done; defer its cleanup until the last visible view closes.
+      lease.preexisting = false;
+      return;
+    }
     sessionEventsDebugLog(`🔌 [SessionEventsManager] Unsubscribing from session: ${sessionId}`);
 
     // Cancel async auth/setup work before it can install a late subscription.

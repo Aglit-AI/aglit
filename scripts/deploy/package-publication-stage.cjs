@@ -21,7 +21,7 @@ function capture(program, args, maximum = 8 * 1024 ** 2, timeout = 10000) {
 function freeBytes(root) { const s = fs.statfsSync(root, { bigint: true }); return s.bavail * s.bsize; }
 function revision(root) { const value = capture('git', ['-C', root, 'rev-parse', 'HEAD'], 4096).trim(); need(/^[a-f0-9]{40}$/.test(value), 'publication-source-unavailable'); return value; }
 function tooling() {
- const names=['package-publication-stage.cjs', 'clone-package-publication-asset.py', 'github-package-release.cjs', 'pipeline-output-volume.py', 'package-receipt-files.cjs', 'package-publication-owner.cjs', 'package-publication-owner.schema.json', 'package-publication-windows-owner.ps1', 'package-native-publication.schema.json', 'package-publication-windows-retirement.cjs', 'package-publication-windows-retirement.schema.json', 'package-publication-windows-retirement.ps1', 'README-package-publication-windows-retirement.md'].concat(process.platform === 'darwin' ? ['package-source-policy.cjs','package-source-admission.schema.json','package-mac-publication-source-policy.schema.json'] : []).concat(process.platform === 'win32' ? ['package-source-policy.cjs', 'package-source-admission.schema.json', 'package-windows-publication-source-policy.schema.json', 'windows-inactive-publication-retention.cjs', 'windows-inactive-publication-retention.schema.json', 'windows-publication-stage-budget.cjs', 'windows-publication-stage-budget.schema.json', 'package-release-inputs.cjs', 'retire-closed-package-publication.cjs', 'retire-closed-windows-package-publication.cjs', 'retire-closed-windows-package-publication.ps1', 'retire-closed-windows-package-publication.schema.json'] : []);
+ const names=['pipeline-storage-paths.cjs', 'package-publication-stage.cjs', 'clone-package-publication-asset.py', 'github-package-release.cjs', 'release-privacy-policy.cjs','github-release-publisher.cjs','github-release-publisher.schema.json', 'host-release-privacy.cjs', 'pipeline-output-volume.py', 'package-receipt-files.cjs', 'package-publication-owner.cjs', 'package-publication-owner.schema.json', 'package-publication-windows-owner.ps1', 'package-native-publication.schema.json', 'package-publication-windows-retirement.cjs', 'package-publication-windows-retirement.schema.json', 'package-publication-windows-retirement.ps1', 'README-package-publication-windows-retirement.md'].concat(process.platform === 'darwin' ? ['package-source-policy.cjs','package-source-admission.schema.json','package-mac-publication-source-policy.schema.json'] : []).concat(process.platform === 'win32' ? ['package-source-policy.cjs', 'package-source-admission.schema.json', 'package-windows-publication-source-policy.schema.json', 'windows-inactive-publication-retention.cjs', 'windows-inactive-publication-retention.schema.json', 'windows-publication-stage-budget.cjs', 'windows-publication-stage-budget.schema.json', 'package-release-inputs.cjs', 'retire-closed-package-publication.cjs', 'retire-closed-windows-package-publication.cjs', 'retire-closed-windows-package-publication.ps1', 'retire-closed-windows-package-publication.schema.json'] : []);
  if(process.platform==='win32')require('./package-release-inputs.cjs').assertWindowsToolInputCoverage(names.map(name=>'scripts/deploy/'+name));
  return Object.fromEntries(names.map(name=>[name,files.hash(fs.readFileSync(path.join(__dirname,name)))]));
 }
@@ -149,7 +149,7 @@ async function prepareOriginal({ sourceRoot, directory, packageName, platform, v
   try {
     if (process.platform === 'win32') stageBudget = require('./windows-publication-stage-budget.cjs').admit(sourceRoot);
     const reservedBytes = inputs.assets.reduce((n, row) => n + row.size, 65536);
-    const artifacts = path.join(home, '.aglit-ai', 'release-artifacts'); files.canonical(artifacts); fs.mkdirSync(artifacts, { recursive: true, mode: 0o700 }); files.directory(artifacts);
+    const artifacts = path.join(home, '.aglit-ai', 'pipelines', 'release-artifacts'); files.canonical(artifacts); fs.mkdirSync(artifacts, { recursive: true, mode: 0o700 }); files.directory(artifacts);
     const root = path.join(artifacts, '.package-publication-staging'); await files.privateDirectory(root);
     const lock = path.join(root, '.admission-lock'); files.exclusiveDirectory(lock);
     const lockFile = path.join(lock, 'owner.json'); files.exclusive(lockFile, json({ kind: 'aglit-publication-admission-v1', pid: process.pid })); const lockOriginal = files.read(lockFile), lockIdentity = directoryIdentity(stat(lock));
@@ -157,10 +157,10 @@ async function prepareOriginal({ sourceRoot, directory, packageName, platform, v
     const usage = pending(root, process.platform === 'win32');
     if (stageBudget) stageBudget.assertCapacity(usage, reservedBytes);
     else need(usage.count < LIMIT.pending && usage.bytes + reservedBytes <= LIMIT.pendingBytes, 'publication-stage-pending-capacity');
-    const release = path.join(sourceRoot, 'release'); files.canonical(release); fs.mkdirSync(release, { recursive: true, mode: 0o700 }); files.directory(release);
+    const release = path.join(require('./pipeline-storage-paths.cjs').buildRoot(home),'staging',packageName+'-'+platform); files.canonical(release); fs.mkdirSync(release, { recursive: true, mode: 0o700 }); files.directory(release);
     need(freeBytes(release) >= BigInt(LIMIT.reserve + reservedBytes), 'publication-stage-disk-capacity');
     stageBudget?.verify();
-    const id = crypto.randomUUID(), capsule = path.join(root, id), workspace = path.join(release, 'github-stage-' + id), output = path.join(workspace, 'artifacts');
+    const id = crypto.randomUUID(), capsule = path.join(root, id), workspace = require('./pipeline-storage-paths.cjs').publicationWorkspace(packageName,platform,id,home), output = path.join(workspace, 'artifacts');
     files.exclusiveDirectory(capsule);
     const nativeDevice = process.platform === 'darwin' ? device(release) : null;
     const owner = process.platform === 'darwin' ? processRows().get(process.pid) : { pid: process.pid, parent: process.ppid, uid: null, birth: null };
@@ -321,4 +321,21 @@ async function prepare(options) {
   }
   return prepareOriginal(options);
 }
-module.exports = { prepare, LIMIT, tooling };
+function assertTimingsFile(file, sourceRoot, home = os.homedir()) {
+  const workspace = path.dirname(file), id = path.basename(workspace), target = path.basename(path.dirname(workspace));
+  const match = /^(desktop-app|host-app)-(mac|win)$/.exec(target);
+  if (path.basename(file) !== 'timings.jsonl' || !UUID.test(id) || !match) return false;
+  const expected = require('./pipeline-storage-paths.cjs').publicationWorkspace(match[1], match[2], id, home);
+  if (workspace !== expected) return false;
+  const evidence = path.join(home, '.aglit-ai/pipelines/release-artifacts/.package-publication-staging', id, 'operation.json');
+  const held = files.read(evidence); need(held, 'publication-timing-custody-required');
+  const record = JSON.parse(held.bytes);
+  need(record.kind === 'aglit-package-publication-stage-v1' && record.version === 1 && record.id === id &&
+    record.packageName === match[1] && record.platform === match[2] && record.sourceRoot === sourceRoot &&
+    record.workspace === workspace && record.owner?.pid === process.pid &&
+    ['staging', 'sealed', 'publication-pending'].includes(record.state) &&
+    same(record.workspaceIdentity, directoryIdentity(stat(workspace))), 'publication-timing-custody-required');
+  files.unchanged(evidence, held);
+  return true;
+}
+module.exports = { prepare, LIMIT, tooling, assertTimingsFile };

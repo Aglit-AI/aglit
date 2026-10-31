@@ -84,12 +84,11 @@ fs.mkdirSync(output,{recursive:true,mode:0o700});
 const tooling=path.join(output,'tooling/node_modules');
 const resolve=name=>require.resolve(name,{paths:[root,tooling]});
 (async()=>{
- const needsNativeElevation=!fs.existsSync(path.join(output,'windows-store-development/registration.json'));
- if(!compileOnly&&!openVmm&&needsNativeElevation&&await require('./elevate-windows-development.cjs')(output,__filename,process.argv.slice(2)))return;
  require('./prepare-development-contract.cjs')();
  const esbuild=require(resolve('esbuild'));
  const sourceUiDefine={__AGLIT_SOURCE_HOST_UI__:sharedDesktop?'true':'false'};
  const alias={'@aglit-ai/types':path.resolve(root,'../types/src/provider-types.ts'),'@aglit-ai/host-setup-shared/oauth-proxy-release':path.resolve(root,'../host-setup-shared/src/contracts/oauth-proxy-release.cjs')};
+ for(const name of ['account-model-default','customer-oauth-account','customer-mac-store-engine'])alias['@aglit-ai/host-setup-shared/contracts/'+name]=path.resolve(root,'../host-setup-shared/src/contracts/'+name+'.ts');
  if(process.platform==='win32'){
   const entry=await esbuild.build({entryPoints:[path.resolve(root,'../desktop-app/electron/customer-windows-development-entry.ts')],bundle:true,write:false,platform:'node',format:'cjs',target:'node22',external:['electron','original-fs'],loader:{'.cs':'text','.ps1':'text'},alias,nodePaths:[tooling]});
   const bytes=Buffer.from(entry.outputFiles[0].contents),source=path.join(output,'windows-development-entry-source.cjs');
@@ -105,7 +104,7 @@ const resolve=name=>require.resolve(name,{paths:[root,tooling]});
   fs.mkdirSync(resources,{recursive:true});
   for(const name of ['customer-windows-unattended.xml','customer-windows-postinstall.cmd'])fs.copyFileSync(path.join(root,'electron',name),path.join(resources,name));
  }
- const nativeCompiler={entryPoints:[path.join(root,'dev/windows-main.ts')],outfile:path.join(output,'main.cjs'),bundle:true,define:sourceUiDefine,loader:{'.ps1':'text','.cs':'text','.py':'text','.sh':'text'},platform:'node',format:'cjs',target:'node22',external:['electron','original-fs'],alias,sourcemap:true,nodePaths:[tooling],...(process.platform==='win32'?{define:{...sourceUiDefine,'process.resourcesPath':JSON.stringify(resources)},plugins:[{name:'unpackaged-native-runtime',setup(build){if(openVmm)for(const filter of [/customer-windows-hyperv-custody$/,/customer-windows-custody$/])build.onResolve({filter},()=>({path:path.join(root,'dev/openvmm-custody.ts')}));build.onResolve({filter:/customer-windows-profile-acl$/},args=>args.importer===path.join(root,'dev/windows-profile-acl.ts')?undefined:{path:path.join(root,'dev/windows-profile-acl.ts')});build.onResolve({filter:/customer-host-runtime$/},()=>({path:path.join(root,'dev/windows-runtime.ts')}));}}]}:{})};
+ const nativeCompiler={entryPoints:[path.join(root,'dev/windows-main.ts')],outfile:path.join(output,'main.cjs'),bundle:true,define:sourceUiDefine,loader:{'.ps1':'text','.cs':'text','.py':'text','.sh':'text'},platform:'node',format:'cjs',target:'node22',external:['electron','original-fs'],alias,sourcemap:true,nodePaths:[tooling],...(process.platform==='win32'?{define:{...sourceUiDefine,'process.resourcesPath':JSON.stringify(resources)},plugins:[{name:'unpackaged-native-runtime',setup(build){if(openVmm)build.onResolve({filter:/customer-windows-custody$/},()=>({path:path.join(root,'dev/openvmm-custody.ts')}));build.onResolve({filter:/customer-windows-profile-acl$/},args=>args.importer===path.join(root,'dev/windows-profile-acl.ts')?undefined:{path:path.join(root,'dev/windows-profile-acl.ts')});build.onResolve({filter:/customer-host-runtime$/},()=>({path:path.join(root,'dev/windows-runtime.ts')}));}}]}:{})};
  await esbuild.build(nativeCompiler);
  if(process.platform==='win32'){
   await esbuild.build({...nativeCompiler,entryPoints:[path.join(root,'dev/windows-storage-migration.ts')],outfile:path.join(output,'windows-storage-migration.cjs')});
@@ -124,6 +123,7 @@ const resolve=name=>require.resolve(name,{paths:[root,tooling]});
 
  if(compileOnly){esbuild.stop();console.log('Host development compilation passed');return;}
  if(process.platform==='win32'&&!sharedDesktop&&!accountsOnly&&!(openVmm&&setupArgument))await require('./prepare-development-console.cjs')();
+ if(process.platform==='win32'){const helper=path.join(resources,'cli-proxy-api');if(!fs.existsSync(helper)){const {stageOAuthProxy}=await import('../../../scripts/dev/stage-oauth-proxy.mjs');await stageOAuthProxy(helper);}}
  const electron=require(resolve('electron'));
  const env={...process.env,NODE_ENV:'development'};delete env.ELECTRON_RUN_AS_NODE;
  if(process.platform==='win32')for(const key of Object.keys(env))if(key.startsWith('AGLIT_')||['NODE_OPTIONS','NODE_EXTRA_CA_CERTS','ELECTRON_OVERRIDE_DIST_PATH'].includes(key))delete env[key];

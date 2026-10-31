@@ -5,6 +5,7 @@ import CoreImage
 import CoreMedia
 import Foundation
 import ScreenCaptureKit
+import Security
 
 @_silgen_name("_AXUIElementGetWindow")
 private func _AXUIElementGetWindow(
@@ -151,6 +152,7 @@ struct InputCommand: Decodable {
     let gestureType: String?
     let clickType: String?
     let forceHid: Bool?
+    let credentialInput: Bool?
     let clickAuthorized: Bool?
     let globalSeatAuthorized: Bool?
     let pressEnter: Bool?
@@ -198,6 +200,7 @@ struct CursorResponse: Encodable {
 struct ReadyResponse: Encodable {
     let type: String = "ready"
     let heldAppKeysVersion: Int = 1
+    let credentialInputVersion: Int = 1
 }
 
 struct ErrorResponse: Encodable {
@@ -1053,6 +1056,80 @@ private func typeText(_ text: String, pid: Int32? = nil, forceHid: Bool = false)
     }
 }
 
+// Password delivery has its own admission. Generic app text input must not be
+// used for credentials: its focus and recent-click fallbacks are broader.
+private func systemPromptPassword(_ command: InputCommand) throws {
+    let unavailable = HelperError.inputFailed("Secure system prompt is unavailable or changed")
+    var modelSize = 0
+    guard sysctlbyname("hw.model", nil, &modelSize, nil, 0) == 0, modelSize > 0 else { throw unavailable }
+    var model = [CChar](repeating: 0, count: modelSize)
+    guard sysctlbyname("hw.model", &model, &modelSize, nil, 0) == 0,
+          String(cString: model).hasPrefix("VirtualMac"),
+          let pid = command.pid, pid > 0,
+          let windowNumber = command.windowNumber, windowNumber > 0,
+          NSRunningApplication(processIdentifier: pid)?.bundleIdentifier == "com.apple.SecurityAgent"
+    else { throw unavailable }
+    var code: SecCode?
+    var requirement: SecRequirement?
+    guard SecCodeCopyGuestWithAttributes(nil, [kSecGuestAttributePid: pid] as CFDictionary, [], &code) == errSecSuccess,
+          let code,
+          SecRequirementCreateWithString("anchor apple and identifier com.apple.SecurityAgent" as CFString, [], &requirement) == errSecSuccess,
+          let requirement, SecCodeCheckValidity(code, [], requirement) == errSecSuccess else { throw unavailable }
+    try ensureInputTrusted()
+
+    func promptFrame() -> CGRect? {
+        guard let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]],
+              let window = windows.first(where: {
+                  ($0[kCGWindowNumber as String] as? NSNumber)?.uint32Value == windowNumber &&
+                  ($0[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value == pid
+              }), let bounds = window[kCGWindowBounds as String] as? [String: Any] else { return nil }
+        return CGRect(dictionaryRepresentation: bounds as CFDictionary)
+    }
+    func matchesWindow(_ element: AXUIElement) -> Bool {
+        if let number = copyAXWindowNumber(element) { return number == windowNumber && promptFrame() != nil }
+        // SecurityAgent can omit its AX window ID. Accept only its sole window
+        // whose geometry matches the on-screen CG window supplied by inspection.
+        let windows = copyAXElementArrayAttribute(AXUIElementCreateApplication(pid), kAXWindowsAttribute as CFString)
+        guard windows.count == 1, let frame = copyAXFrame(windows[0]), let expected = promptFrame() else { return false }
+        var current: AXUIElement? = element
+        var belongs = false
+        for _ in 0..<12 {
+            guard let candidate = current else { break }
+            if CFEqual(candidate, windows[0]) { belongs = true; break }
+            current = copyAXElementAttribute(candidate, kAXParentAttribute as CFString)
+        }
+        return belongs && abs(frame.minX - expected.minX) <= 2 && abs(frame.minY - expected.minY) <= 2 &&
+            abs(frame.width - expected.width) <= 2 && abs(frame.height - expected.height) <= 2
+    }
+    func requireSecureFocus() throws {
+        guard let focused = copyAXElementAttribute(AXUIElementCreateSystemWide(), kAXFocusedUIElementAttribute as CFString),
+              hasSecureTextFieldSubrole(focused) else { throw unavailable }
+        var focusedPid: pid_t = 0
+        guard AXUIElementGetPid(focused, &focusedPid) == .success, focusedPid == pid,
+              matchesWindow(focused) else { throw unavailable }
+    }
+    try requireSecureFocus()
+    let text = try command.text ?? enrolledSystemPromptPassword()
+    guard !text.isEmpty, text.utf8.count <= 1024,
+          !text.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) }) else { throw unavailable }
+    try requireSecureFocus()
+    let source = try inputEventSource()
+    // Replace existing bullets rather than appending to a previous attempt.
+    for (key, flags): (CGKeyCode, CGEventFlags) in [(0, .maskCommand), (51, [])] {
+        try requireSecureFocus()
+        guard let down = CGEvent(keyboardEventSource: source, virtualKey: key, keyDown: true),
+              let up = CGEvent(keyboardEventSource: source, virtualKey: key, keyDown: false) else { throw unavailable }
+        down.flags = flags; up.flags = flags
+        postKeyboardEvent(down, pid: nil, forceHid: true)
+        postKeyboardEvent(up, pid: nil, forceHid: true)
+    }
+    for scalar in text.unicodeScalars {
+        try requireSecureFocus()
+        typeText(String(scalar), forceHid: true)
+    }
+    try requireSecureFocus()
+}
+
 private func isSecureTextInputTarget(pid: Int32?, windowNumber: UInt32?) -> Bool {
     guard let pid, pid > 0, let windowNumber, windowNumber > 0 else {
         return false
@@ -1113,6 +1190,14 @@ private func isRecentlyAuthorizedFocusedEditableInputTarget(
         return false
     }
     return copyAXWindowNumber(focusedElement) == windowNumber
+}
+
+// Protected SecurityAgent dialogs can own the system-focused secure field while
+// NSWorkspace still reports the requesting application as frontmost.
+private func isOriginalSecurityAgent(pid: Int32?) -> Bool {
+    guard let pid, let app = NSRunningApplication(processIdentifier: pid) else { return false }
+    return app.bundleIdentifier == "com.apple.SecurityAgent" &&
+        app.executableURL?.path == "/System/Library/Frameworks/Security.framework/Versions/A/MachServices/SecurityAgent.bundle/Contents/MacOS/SecurityAgent"
 }
 
 private func isFrontmostExactInputWindow(pid: Int32?, windowNumber: UInt32?) -> Bool {
@@ -1783,14 +1868,14 @@ private func guardHeldAppInputOwner(_ command: InputCommand) throws {
     }
     if let key = command.key, key.utf8.count > 64 { throw HelperError.inputFailed("App key name is too large") }
     if (command.pid == nil || command.forceHid == true || command.globalSeatAuthorized == true) && !heldAppKeyboards.isEmpty &&
-        ["key", "type", "replaceText", "replaceBrowserAddress", "gesture"].contains(command.action) {
+        ["key", "type", "systemPromptPassword", "replaceText", "replaceBrowserAddress", "gesture"].contains(command.action) {
         throw HelperError.inputFailed("Global keyboard input must wait for owned app keys to be released")
     }
     guard let pid = command.pid, let keyboard = heldAppKeyboards[pid] else { return }
     guard command.heldAppKeyOwner == keyboard.owner, command.windowNumber == keyboard.windowNumber else {
         throw HelperError.inputFailed("App input is owned by another active viewer")
     }
-    if command.action == "type" || command.action == "replaceText" || command.action == "replaceBrowserAddress" {
+    if command.action == "type" || command.action == "systemPromptPassword" || command.action == "replaceText" || command.action == "replaceBrowserAddress" {
         throw HelperError.inputFailed("Text input must wait for owned app keys to be released")
     }
     if command.action == "key" {
@@ -2018,7 +2103,7 @@ private func dispatchInput(_ command: InputCommand) throws {
         expireHeldAppKeys(now: ProcessInfo.processInfo.systemUptime)
         try guardHeldAppInputOwner(command)
     }
-    try ensureInputTrusted()
+    if command.action != "systemPromptPassword" { try ensureInputTrusted() }
     switch command.action {
     case "move":
         try releasePointerButtonLatchIfNeeded()
@@ -2085,8 +2170,40 @@ private func dispatchInput(_ command: InputCommand) throws {
         try scrollInput(command)
     case "gesture":
         try gestureInput(command)
+    case "systemPromptPassword":
+        guard withHeldAppKeyLock({ heldAppKeyboards.isEmpty }) else {
+            throw HelperError.inputFailed("Secure text input must wait for owned app keys to be released")
+        }
+        try systemPromptPassword(command)
     case "type":
         let text = command.text ?? ""
+        if command.credentialInput == true {
+            // Passwords never use background AX replacement or broad HID fallbacks.
+            // Recheck the exact globally focused secure field before each key event.
+            func requireCredentialTarget() throws {
+                guard command.pid != nil, command.windowNumber != nil,
+                      isSecureTextInputTarget(pid: command.pid, windowNumber: command.windowNumber),
+                      (isFrontmostExactInputWindow(pid: command.pid, windowNumber: command.windowNumber) ||
+                       isOriginalSecurityAgent(pid: command.pid)) else {
+                    throw HelperError.inputFailed("Credential delivery requires the exact focused secure field")
+                }
+            }
+            try requireCredentialTarget()
+            let selectAll = InputModifiers(shift: false, control: false, option: false, command: true)
+            try postKey("a", keyDown: true, modifiers: selectAll, forceHid: true)
+            // Release pressed keys even if focus changes; never leave a modifier chord held.
+            try postKey("a", keyDown: false, modifiers: selectAll, forceHid: true)
+            for scalar in text.unicodeScalars {
+                try requireCredentialTarget()
+                typeText(String(scalar), forceHid: true)
+            }
+            if command.pressEnter == true {
+                try requireCredentialTarget()
+                try postKey("return", keyDown: true, modifiers: nil, forceHid: true)
+                try postKey("return", keyDown: false, modifiers: nil, forceHid: true)
+            }
+            break
+        }
         let secureTarget = isSecureTextInputTarget(
             pid: command.pid,
             windowNumber: command.windowNumber

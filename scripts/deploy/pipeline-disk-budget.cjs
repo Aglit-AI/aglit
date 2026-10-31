@@ -16,7 +16,7 @@ function inspectGuest(config, { minimum = BUILD_HEADROOM_BYTES, statfs = fs.stat
   if (!Number.isSafeInteger(configured) || configured < 0) throw Error('Invalid Pipeline disk floor');
   if (!Number.isSafeInteger(minimum) || minimum < RUNNING_RESERVE_BYTES) throw Error('Invalid running disk reserve');
   const requiredBytes = Math.max(minimum, configured);
-  const roots = [config.releasePipelineDirectory || path.join(os.homedir(), 'Projects/aglit-ai-release-pipeline'),
+  const roots = [config.releasePipelineDirectory || require('./pipeline-storage-paths.cjs').buildRoot(),
     config.artifactDirectory || config.buildDirectory || path.join(config.stateDirectory, 'artifacts')];
   const volumes = roots.map(root => {
     const disk = statfs(existingAncestor(root));

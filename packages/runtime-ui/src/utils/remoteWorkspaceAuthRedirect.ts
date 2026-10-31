@@ -129,7 +129,7 @@ export const buildRemoteWorkspaceHomepageLoginUrl = (currentUrl: string): string
   const current = new URL(currentUrl);
   const consoleOrigin = new URL(
     isLoopbackHostname(current.hostname)
-      ? getLocalAppPublicOrigin()
+      ? getLocalAppPublicOrigin('localhost')
       : getAppOrigin(current.hostname)
   );
   if (isLocalAppHostname(current.hostname)) {

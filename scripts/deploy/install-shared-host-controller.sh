@@ -3,16 +3,17 @@
 set +x
 set +a
 set -eu
-installer= manifest= source= expected= target= expectedDevice= expectedKey= verifyOnly=0; currentFactory=0; launch=0
+installer= manifest= source= expected= target= expectedDevice= expectedKey= historyPlan= verifyOnly=0; currentFactory=0; launch=0; inspectHistory=0
 while [ "$#" -gt 0 ]; do
  case "$1" in
   --current-factory) currentFactory=1; shift; continue;;
   --verify-installed) verifyOnly=1; shift; continue;;
+  --inspect-history) [ "$inspectHistory" = 0 ] || exit 2; inspectHistory=1; shift; continue;;
   --launch) [ "$launch" = 0 ] || exit 2; launch=1; shift; continue;;
-  --installer|--manifest|--source|--sha256|--target|--expected-device-id|--expected-public-key) option=$1; [ "$#" -ge 2 ] || exit 2; value=$2; shift 2;;
+  --installer|--manifest|--source|--sha256|--target|--expected-device-id|--expected-public-key|--history-plan) option=$1; [ "$#" -ge 2 ] || exit 2; value=$2; shift 2;;
   *) echo 'Unknown shared host installer option' >&2; exit 2;;
  esac
- case "$option" in --installer) installer=$value;; --manifest) manifest=$value;; --source) source=$value;; --sha256) expected=$value;; --target) target=$value;; --expected-device-id) expectedDevice=$value;; --expected-public-key) expectedKey=$value;; esac
+ case "$option" in --installer) installer=$value;; --manifest) manifest=$value;; --source) source=$value;; --sha256) expected=$value;; --target) target=$value;; --expected-device-id) expectedDevice=$value;; --expected-public-key) expectedKey=$value;; --history-plan) [ -z "$historyPlan" ] || exit 2; historyPlan=$value;; esac
 done
 fail(){ echo "$1" >&2; exit 1; }
 # This helper uses macOS' existing Perl/core modules and native tools only.
@@ -67,6 +68,53 @@ sub owner_process{
  for(1..8){if($ancestor==$pid){$found=1;last}my$q=native('/bin/ps','-p',$ancestor,'-o','ppid=');need($q=~/\A\s*([0-9]+)\s*\z/&&$1>1,'Original installer ancestry unavailable');$ancestor=$1}need($found,'Caller is not the original native installer ancestor');return$start;
 }
 sub invariant{my($s)=@_;return[$s->[0],$s->[1],$s->[2],$s->[4],$s->[5]]}
+# Read-only historical reconciliation. A quiescent old app acknowledgement is
+# never an original installer/descendant terminal receipt. Preserve the exact
+# native evidence, keep the cap, and require authoritative closure separately.
+if($mode eq'history-inspect'||$mode eq'history-plan-validate'){
+ my($parent,$current,$source,$installer,$enrollment,$planFile)=@args;
+ need($source=~/\A[a-f0-9]{40}\z/&&$installer=~/\A[a-f0-9]{64}\z/&&$enrollment=~/\A[a-f0-9]{64}\z/,'Exact history inspection bindings required');
+ need($current eq$parent.'/Aglit AI.app','Fixed installed Host required');
+ my@recordHolds;sub record{
+  my($p,$private)=@_;my($f,$s,$type)=leaf($p);need($type==0100000&&$s->[7]>0&&$s->[7]<=16384&&(!$private||!($s->[2]&077)),'Bounded original history record required');
+  my$raw='';while(length($raw)<=$s->[7]){bounded();my$n=sysread($f,my$b,16385);need(defined$n,'History record read refused');last unless$n;$raw.=$b}
+  need(length($raw)==$s->[7]&&same(st($f),$s)&&same(lst($p),$s),'Original history record changed');push@recordHolds,[$p,$f,$s];return($json->decode($raw),sha256_hex($raw),$s);
+ }
+ need(defined$planFile&&$planFile=~m{\A/[^\r\n\0]+\z},'Exact private historical plan required');my($plan,$planHash,$planIdentity)=record($planFile,1);
+ need(join(',',sort keys%$plan)eq'candidateSource,enrollmentSha256,installerSha256,kind,ownerRecordSha256,stages,target'&&$plan->{kind}eq'aglit-host-installer-history-plan-v1'&&$plan->{target}eq$current&&$plan->{candidateSource}eq$source&&$plan->{installerSha256}eq$installer&&$plan->{enrollmentSha256}eq$enrollment&&$plan->{ownerRecordSha256}=~/\A[a-f0-9]{64}\z/&&ref($plan->{stages})eq'ARRAY'&&@{$plan->{stages}}>0&&@{$plan->{stages}}<=16,'Closed bound historical plan required');
+ my%planned;for my$item(@{$plan->{stages}}){need(ref($item)eq'HASH'&&join(',',sort keys%$item)eq'ackSha256,entrySha256,path,payload,stageIdentity'&&$item->{path}=~m{\A\Q$parent\E/\.aglit-host-install\.[A-Za-z0-9]{8}\z}&&$item->{payload}=~/\A(?:previous|candidate)\.app\z/&&$item->{entrySha256}=~/\A[a-f0-9]{64}\z/&&$item->{ackSha256}=~/\A[a-f0-9]{64}\z/&&ref($item->{stageIdentity})eq'ARRAY'&&@{$item->{stageIdentity}}==5&&!scalar(grep{ref($_)||!defined($_)||!/\A[0-9]+\z/}@{$item->{stageIdentity}}),'Closed exact historical payload required');need(!$planned{$item->{path}.'/'.$item->{payload}}++,'Duplicate historical payload refused')}
+ if($mode eq'history-plan-validate'){for my$held(@recordHolds){close$held->[1]}exit 0}
+ my$parentHeld=dir($parent,0);my$currentHeld=dir($current,0);my$parentIdentity=invariant(st($parentHeld));my$currentIdentity=invariant(st($currentHeld));
+ my$requirement='=anchor apple generic and identifier "ai.aglit.desktop" and certificate leaf[subject.OU] = "8DVJD3J343"';
+ my$ownerFile=$ENV{HOME}.'/Library/Application Support/Aglit Customer Host/managed-update-owner.json';my($owner,$ownerHash,$ownerIdentity)=record($ownerFile,1);need($ownerHash eq$plan->{ownerRecordSha256},'Original current native owner record differs from plan');
+ need(join(',',sort keys%$owner)eq'capability,endpoint,executable,installedSource,instanceId,kind,owner,pid'&&$owner->{kind}eq'aglit-host-update-owner-v1'&&$owner->{installedSource}=~/\A[a-f0-9]{40}\z/&&$owner->{instanceId}=~/\A[a-f0-9-]{36}\z/&&join(',',keys%{$owner->{owner}})eq'uid'&&$owner->{owner}{uid}==$uid,'Original current native Host owner required');
+ need($owner->{executable}eq$current.'/Contents/MacOS/Aglit AI'&&$owner->{pid}=~/\A[1-9][0-9]{0,8}\z/,'Exact current native Host executable required');
+ native('/usr/bin/codesign','--verify','--deep','--strict','--all-architectures','-R',$requirement,$current);
+ my$currentSource=native('/usr/bin/plutil','-extract','sourceCommit','raw','-o','-',$current.'/Contents/Resources/customer-host-entry.json');need($currentSource eq$owner->{installedSource}."\n",'Current native owner source differs');
+ my$process=native('/bin/ps','-ww','-p',$owner->{pid},'-o','uid=','-o','lstart=','-o','comm=');need($process=~/\A\s*([0-9]+)\s+(.+)\n\z/&&$1==$uid&&index($process,$owner->{executable}."\n")>=0,'Current native Host process binding unavailable');
+ need($owner->{endpoint}=~m{\A/private/tmp/aglit-host-update-[A-Za-z0-9_-]+/owner\.sock\z},'Fixed native Host socket required');
+ my$socketParent=$owner->{endpoint};$socketParent=~s{/owner\.sock\z}{};my$socketDirectory=dir($socketParent,1);my$socket=lst($owner->{endpoint});need(($socket->[2]&0170000)==0140000&&$socket->[4]==$uid,'Current private native Host socket unavailable');
+ my$sockets=native('/usr/sbin/lsof','-a','-p',$owner->{pid},'-U','-Fpn');need(index($sockets,"n".$owner->{endpoint}."\n")>=0,'Current native Host socket ownership unavailable');
+ my@stages;chdir$parentHeld or die"Historical parent binding refused\n";
+ for my$item(@{$plan->{stages}}){
+  my$stage=$item->{path};my$held=dir($stage,1);my$id=invariant(st($held));need(same($id,$item->{stageIdentity}),'Historical stage differs from plan');
+  my$payload=$item->{payload};{
+   my$app=$stage.'/'.$payload;my$appHeld=dir($app,0);native('/usr/bin/codesign','--verify','--deep','--strict','--all-architectures','-R',$requirement,$app);
+   my($entry,$entryHash)=record($app.'/Contents/Resources/customer-host-entry.json',0);need($entryHash eq$item->{entrySha256}&&$entry->{kind}eq'aglit-customer-controller-entry-v1'&&$entry->{buildFlavor}eq'managed-existing-vm'&&$entry->{sourceCommit}=~/\A[a-f0-9]{40}\z/,'Historical signed managed entry required');
+   my($ack,$ackHash)=record($stage.'/update-ack.json',0);need(join(',',sort keys%$ack)eq'installedSource,instanceId,kind,pid,requestId,status'&&$ack->{kind}eq'aglit-host-update-ack-v1'&&$ack->{status}eq'quiescent'&&$ack->{installedSource}=~/\A[a-f0-9]{40}\z/&&$ack->{pid}=~/\A[1-9][0-9]{0,8}\z/&&$ack->{instanceId}=~/\A[a-f0-9-]{36}\z/&&$ack->{requestId}=~/\A[a-f0-9-]{36}\z/,'Closed historical native acknowledgement required');
+   need($ackHash eq$item->{ackSha256}&&($payload ne'previous.app'||$ack->{installedSource}eq$entry->{sourceCommit}),'Historical previous app or acknowledgement differs from plan');
+   need(same(invariant(lst($stage)),$id),'Historical stage identity changed');
+   push@stages,{path=>$stage,payload=>$payload,entrySha256=>$entryHash,payloadSource=>$entry->{sourceCommit},ackSha256=>$ackHash,ackSource=>$ack->{installedSource},ackPid=>0+$ack->{pid},ackInstanceId=>$ack->{instanceId},ackRequestId=>$ack->{requestId},stageIdentity=>$id,historicalDescendantClosureVerified=>JSON::PP::false};closedir$appHeld;
+  }
+  closedir$held;
+ }
+ need(@stages>0,'No historical payloads require reconciliation');
+ need(same(lst($ownerFile),$ownerIdentity)&&same(lst($planFile),$planIdentity)&&same(invariant(lst($parent)),$parentIdentity)&&same(invariant(lst($current)),$currentIdentity),'Original history inspection bindings changed');
+ my$last=native('/bin/ps','-ww','-p',$owner->{pid},'-o','uid=','-o','lstart=','-o','comm=');need($last eq$process,'Current native Host occurrence changed');
+ for my$held(@recordHolds){need(same(st($held->[1]),$held->[2])&&same(lst($held->[0]),$held->[2]),'Held original history record changed');close$held->[1]}
+ print$json->encode({kind=>'aglit-host-installer-history-v1',disposition=>'held',reason=>'historical-owner-closure-unavailable',target=>$current,candidateSource=>$source,installerSha256=>$installer,enrollmentSha256=>$enrollment,currentOwner=>{sourceCommit=>$owner->{installedSource},pid=>0+$owner->{pid},instanceId=>$owner->{instanceId},recordSha256=>$ownerHash,nativeStartSha256=>sha256_hex($process)},stages=>\@stages,payloadsChanged=>JSON::PP::false})."\n";
+ closedir$socketDirectory;closedir$currentHeld;closedir$parentHeld;exit 75;
+}
 if($mode eq'lease-acquire'||$mode eq'lease-release'){
  my($parent,$pid,$source,$installer,$token)=@args;need($source=~/\A[a-f0-9]{40}\z/&&$installer=~/\A[a-f0-9]{64}\z/,'Exact original installer source/hash required');my$start=owner_process($pid);my$p=dir($parent,0);my$parentIdentity=invariant(st($p));my$path=$parent.'/.aglit-host-install.lease';chdir$p or die"Installer lease parent binding refused\n";
  if($mode eq'lease-acquire'){
@@ -102,6 +150,8 @@ AGLIT_HOST_STORAGE_PERL
 }
 
 [ "$launch" = 0 ] || { [ "$verifyOnly" = 0 ] && [ "$currentFactory" = 0 ]; } || fail 'Launch requires an original managed installation, not verification or factory handoff'
+[ "$inspectHistory" = 0 ] || { [ "$launch" = 0 ] && [ "$verifyOnly" = 0 ] && [ "$currentFactory" = 0 ]; } || fail 'Historical inspection cannot launch, verify or update a factory app'
+[ -z "$historyPlan" ] || [ "$inspectHistory" = 1 ] || fail 'A historical plan is supported only for read-only inspection'
 [ "$(/usr/bin/uname -s)" = Darwin ] && [ "$(/usr/bin/uname -m)" = arm64 ] || fail 'Apple silicon Mac required'
 printf '%s' "$source" | /usr/bin/grep -Eq '^[a-f0-9]{40}$' || fail 'Exact source required'
 printf '%s' "$expected" | /usr/bin/grep -Eq '^[a-f0-9]{64}$' || fail 'Exact installer hash required'
@@ -129,7 +179,7 @@ if [ "$verifyOnly" = 0 ]; then [ "$(hash "$installer")" = "$expected" ] || fail 
 case "$target" in "$HOME/Applications/Aglit AI.app"|'/Applications/Aglit AI.app') ;; *) fail 'Use an ordinary Applications installation target';; esac
 parent=$(/usr/bin/dirname "$target")
 [ ! -L "$parent" ] && [ ! -L "$target" ] || fail 'Application links are not installation targets'
-[ -d "$parent" ] || /bin/mkdir -m 755 "$parent"
+[ -d "$parent" ] || { [ "$inspectHistory" = 0 ] || fail 'Historical inspection requires its existing Applications parent'; /bin/mkdir -m 755 "$parent"; }
 [ -w "$parent" ] || fail 'Existing installation permission required'
 [ "$(CDPATH= cd -P "$parent" && /bin/pwd -P)" = "$parent" ] || fail 'Canonical Applications parent required'
 if [ "$currentFactory" = 1 ]; then [ -d "$target" ] && [ ! -L "$target" ] || fail 'Existing original factory installation required'; fi
@@ -168,6 +218,9 @@ if [ -e "$enrollment" ]; then
  vmConfig="$vmDirectory/config.json"
  [ -f "$vmConfig" ] && [ ! -L "$vmConfig" ] || fail 'Original VM configuration unavailable'
  vmHash=$(hash "$vmConfig")
+ if [ "$inspectHistory" = 1 ]; then
+  host_storage history-plan-validate "$parent" "$target" "$source" "$expected" "$enrollmentHash" "$historyPlan" || fail 'Closed historical plan rejected before native inspection'
+ fi
  if /usr/bin/plutil -extract vmConfigCanonicalSha256 raw -o - "$enrollment" >/dev/null 2>&1; then
   canonicalPin=$(/usr/bin/plutil -extract vmConfigCanonicalSha256 raw -o - "$enrollment")
   printf '%s' "$canonicalPin" | /usr/bin/grep -Eq '^[a-f0-9]{64}$' || fail 'Original canonical VM pin invalid'
@@ -180,6 +233,11 @@ if [ -e "$enrollment" ]; then
  fi
 fi
 [ "$launch" = 0 ] || [ -n "$enrollmentHash" ] || fail 'Original enrolled host required for launch'
+if [ "$inspectHistory" = 1 ]; then
+ [ "$flavor" = managed-existing-vm ] && [ -n "$enrollmentHash" ] || fail 'Historical reconciliation requires the exact original managed enrollment'
+ host_storage history-inspect "$parent" "$target" "$source" "$expected" "$enrollmentHash" "$historyPlan"
+ exit 75
+fi
 # Serialize all allocating installers for this Applications parent. Unknown or
 # interrupted owners require reconciliation; no invocation reaps a stale lease.
 installerLeaseHeld=0; installerLeaseToken=

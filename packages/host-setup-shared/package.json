@@ -9,10 +9,13 @@
   },
   "scripts": {
     "build": "pnpm --filter @aglit-ai/host-app run build",
-    "deploy": "pnpm --filter @aglit-ai/host-app run deploy",
     "build:native": "tsc -p tsconfig.native.json"
   },
   "exports": {
+    "./customer-host-store": {
+      "types": "./src/contracts/customer-host-store.d.cts",
+      "default": "./src/contracts/customer-host-store.cjs"
+    },
     "./oauth-proxy-release": {
       "types": "./src/contracts/oauth-proxy-release.d.cts",
       "default": "./src/contracts/oauth-proxy-release.cjs"

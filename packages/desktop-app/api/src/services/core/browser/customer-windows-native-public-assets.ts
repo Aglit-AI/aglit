@@ -170,8 +170,18 @@ if($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparseP
 
 // The child cannot receive its input until it belongs to this finite Job.
 // Closing this runner on cancellation closes the Job and only its new subtree.
+// Additive diagnostic-only v4 receipt fields; never used to admit native work.
+const nativeAssetsRunnerFailureCategories = ['runner-input','worker-bytes','job-create','node-start','job-assign','worker-input','worker-wait','worker-deadline','worker-output','worker-exit'] as const;
+type NativeAssetsFailureCategory = typeof nativeAssetsRunnerFailureCategories[number] | 'outer-deadline' | 'outer-helper' | 'outer-output' | 'cancelled' | 'asset-guard' | 'validation';
+type NativeAssetsFailure = Readonly<{ version:1; phase:'pre-worker'|'worker-runner'|'post-worker'; category:NativeAssetsFailureCategory; elapsedMs:number; runnerElapsedMs?:number; workerExitCode?:number }>;
+class NativeAssetsRunnerError extends Error {
+  constructor(readonly category:NativeAssetsFailureCategory,readonly elapsedMs?:number,readonly workerExitCode?:number){super('Native public asset runner unavailable');}
+}
+
 const runWorker = String.raw`
 $ErrorActionPreference='Stop';$ProgressPreference='SilentlyContinue'
+$clock=[Diagnostics.Stopwatch]::StartNew();$failure='runner-input';$workerExitCode=$null
+try {
 $r=[Console]::In.ReadToEnd()|ConvertFrom-Json
 Add-Type -TypeDefinition @'
 using System;using System.Runtime.InteropServices;
@@ -187,27 +197,43 @@ public static class NativeAssetsJob {
 }
 '@
 if((@($r.PSObject.Properties.Name|Sort-Object)-join ',') -cne 'file,input,node,nodeBytes,nodeSha256,sha256'){throw 'Closed native asset worker required'}
+$failure='worker-bytes'
 foreach($entry in @(@{file=$r.file;sha=$r.sha256;bytes=0},@{file=$r.node;sha=$r.nodeSha256;bytes=$r.nodeBytes})){
  $item=Get-Item -LiteralPath $entry.file -Force
  if($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or ($entry.bytes -and $item.Length -ne $entry.bytes) -or (Get-FileHash -LiteralPath $entry.file -Algorithm SHA256).Hash.ToLowerInvariant() -cne $entry.sha){throw 'Fixed native asset worker bytes required'}
 }
+$failure='job-create'
 $job=[NativeAssetsJob]::Create();$process=[Diagnostics.Process]::new();$started=$false
 try{
+ $failure='node-start'
  $process.StartInfo.FileName=$r.node;$process.StartInfo.Arguments='"'+$r.file+'"';$process.StartInfo.UseShellExecute=$false;$process.StartInfo.CreateNoWindow=$true
  $process.StartInfo.WorkingDirectory=[IO.Path]::GetDirectoryName($r.file)
  $process.StartInfo.RedirectStandardInput=$true;$process.StartInfo.RedirectStandardOutput=$true;$process.StartInfo.RedirectStandardError=$true
  if(!$process.Start()){throw 'Native asset worker unavailable'};$started=$true
+ $failure='job-assign'
  if(![NativeAssetsJob]::AssignProcessToJobObject($job,$process.Handle)){throw 'Owned native worker Job required'}
+ $failure='worker-input'
  $output=$process.StandardOutput.ReadToEndAsync();$errors=$process.StandardError.ReadToEndAsync()
  $process.StandardInput.Write($r.input);$process.StandardInput.Close()
- if(!$process.WaitForExit(35000)){throw 'Native asset worker deadline'}
+ $failure='worker-wait'
+ if(!$process.WaitForExit(35000)){$failure='worker-deadline';throw 'Native asset worker deadline'}
+ $workerExitCode=[int]$process.ExitCode
+ $failure='worker-output'
  $text=$output.GetAwaiter().GetResult();[void]$errors.GetAwaiter().GetResult()
- if($text.Length -gt 4096){throw 'Closed native worker output required'}
- [Console]::Write($text)
+ try {
+  if([string]::IsNullOrWhiteSpace($text) -or $text.Length -gt 4096){throw 'Closed native worker output required'}
+  $null=ConvertFrom-Json -InputObject $text -ErrorAction Stop
+ } catch {if($workerExitCode -ne 0){$failure='worker-exit'};throw}
 }finally{
  [void][NativeAssetsJob]::CloseHandle($job)
  if($started -and !$process.HasExited){try{$process.Kill();$process.WaitForExit(5000)|Out-Null}catch{}}
  $process.Dispose()
+}
+[Console]::Write($text)
+} catch {
+ $diagnostic=@{state='runner-failed';category=$failure;elapsedMs=[Math]::Min(40000,[Math]::Max(0,$clock.ElapsedMilliseconds))}
+ if($null -ne $workerExitCode){$diagnostic.workerExitCode=[int]$workerExitCode}
+ [Console]::Write(($diagnostic|ConvertTo-Json -Compress))
 }
 `;
 
@@ -218,7 +244,7 @@ export type CustomerWindowsNativeAssetsReceipt = Readonly<{
   initialInstall:'not-needed'|'requested'|'registered'|'existing-registration';
   state:'prepared'|'unsupported'|'failed';toolVerification:'not-performed';nativeRuntimeHandoff:'unverified'|'live-verified';
   recordedAt:string;stage?:number;guard?:number;nativeApp?:NativeAppConnection;
-  configurationSha256?:string;
+  configurationSha256?:string;failure?:NativeAssetsFailure;
 }>;
 type NativeAppConnection=Readonly<{state:'live'|'unavailable';initialConnection:'live'|'not-live';initialApp:'present'|'absent';activationRequested:boolean;interactiveSession:number;packageFullName:string}>;
 export class CustomerWindowsNativeAssetMigrationError extends Error {
@@ -241,12 +267,14 @@ function powerShell(script:string,input:unknown,signal:AbortSignal,maximumMs:num
   return new Promise((resolve,reject)=>{
     const child=spawn(path.win32.join(root,'System32/WindowsPowerShell/v1.0/powershell.exe'),
       ['-NoLogo','-NoProfile','-NonInteractive','-WindowStyle','Hidden','-Command',script],{env,windowsHide:true,stdio:['pipe','pipe','pipe']});
-    let output='',length=0,failed=false;const stop=()=>{failed=true;child.kill();};
-    const timer=setTimeout(stop,maximumMs);signal.addEventListener('abort',stop,{once:true});
-    child.stdout.on('data',value=>{length+=value.length;if(length>8192)stop();else output+=value.toString();});child.stderr.resume();
-    child.once('error',()=>{clearTimeout(timer);signal.removeEventListener('abort',stop);reject(Error('Native public asset helper unavailable'));});
-    child.once('close',code=>{clearTimeout(timer);signal.removeEventListener('abort',stop);if(code===0&&!failed&&!signal.aborted)resolve(output.trim());else reject(Error('Native public asset helper failed'));});
-    child.stdin.on('error',()=>{});child.stdin.end(JSON.stringify(input));if(signal.aborted)stop();
+    let output='',length=0,failure:NativeAssetsFailureCategory|undefined;
+    const stop=(category:NativeAssetsFailureCategory)=>{failure??=category;child.kill();};
+    const cancel=()=>stop('cancelled');
+    const timer=setTimeout(()=>stop('outer-deadline'),maximumMs);signal.addEventListener('abort',cancel,{once:true});
+    child.stdout.on('data',value=>{length+=value.length;if(length>8192)stop('outer-output');else output+=value.toString();});child.stderr.resume();
+    child.once('error',()=>{clearTimeout(timer);signal.removeEventListener('abort',cancel);reject(new NativeAssetsRunnerError('outer-helper'));});
+    child.once('close',code=>{clearTimeout(timer);signal.removeEventListener('abort',cancel);if(code===0&&!failure&&!signal.aborted)resolve(output.trim());else reject(new NativeAssetsRunnerError(failure??(signal.aborted?'cancelled':'outer-helper')));});
+    child.stdin.on('error',()=>{});child.stdin.end(JSON.stringify(input));if(signal.aborted)cancel();
   });
 }
 
@@ -278,11 +306,14 @@ async function ensureOriginalScope(scope:{agentId:string;sessionId:string;signal
     await assertScope();
     const directory=custody.directory(custody.directory(profile,'native-public-assets-v1'),randomUUID());
     const operationId=path.win32.basename(directory),receiptPath=path.win32.join(directory,'receipt.json');
+    const startedAt=performance.now();
+    let failurePhase:NativeAssetsFailure['phase']='pre-worker';
+    const failureFacts=(category:NativeAssetsFailureCategory,runnerElapsedMs?:number,workerExitCode?:number):NativeAssetsFailure=>Object.freeze({version:1,phase:failurePhase,category,elapsedMs:Math.max(0,Math.min(20*60*1000,Math.round(performance.now()-startedAt))),...(runnerElapsedMs!==undefined?{runnerElapsedMs}:{}),...(workerExitCode!==undefined?{workerExitCode}:{})});
     let nativeApp:NativeAppConnection|undefined;
     let nativeConnectionVerified=false;
     let configurationSha256:string|undefined;
     let registered:Vendor|undefined,initialInstall:CustomerWindowsNativeAssetsReceipt['initialInstall']='not-needed';
-    const record=(state:CustomerWindowsNativeAssetsReceipt['state'],facts:{stage?:number;guard?:number}={})=>{
+    const record=(state:CustomerWindowsNativeAssetsReceipt['state'],facts:{stage?:number;guard?:number;failure?:NativeAssetsFailure}={})=>{
       const value:CustomerWindowsNativeAssetsReceipt=Object.freeze({kind:'aglit-customer-windows-native-assets-receipt-v4',operationId,
         agentId:scope.agentId,sessionId:scope.sessionId,ownerSha256,workerSha256:customerWindowsNativePublicAssetWorkerSha256,
         launchHelperSha256:customerWindowsNativeAppLaunchSha256,initialInstallerSha256:customerWindowsInitialCodexInstallSha256,initialInstall,
@@ -350,13 +381,24 @@ async function ensureOriginalScope(scope:{agentId:string;sessionId:string;signal
     const file=path.win32.join(directory,'worker.cjs');custody.writeNew(file,Buffer.from(worker));
     if(digest(custody.read(file,1024*1024))!==customerWindowsNativePublicAssetWorkerSha256)throw Error('Compiled native worker required');
     await assertScope();const witness=await vendor();if(JSON.stringify(before)!==JSON.stringify(witness))throw Error('Native Store registration changed');
-    const output=JSON.parse(await powerShell(runWorker,{file,sha256:customerWindowsNativePublicAssetWorkerSha256,node,nodeBytes,nodeSha256,
-      input:JSON.stringify({profile,resources:before.resources,vendorVersion:before.version})},signal,40000));
+    failurePhase='worker-runner';
+    const runnerText=await powerShell(runWorker,{file,sha256:customerWindowsNativePublicAssetWorkerSha256,node,nodeBytes,nodeSha256,
+      input:JSON.stringify({profile,resources:before.resources,vendorVersion:before.version})},signal,40000);
+    let output:any;
+    try{output=JSON.parse(runnerText);}catch{throw new NativeAssetsRunnerError('worker-output');}
+    if(output?.state==='runner-failed'){
+      if(!['category,elapsedMs,state','category,elapsedMs,state,workerExitCode'].includes(Object.keys(output).sort().join(','))||
+        !nativeAssetsRunnerFailureCategories.includes(output.category)||!Number.isSafeInteger(output.elapsedMs)||output.elapsedMs<0||output.elapsedMs>40000||
+        (Object.hasOwn(output,'workerExitCode')&&(!Number.isSafeInteger(output.workerExitCode)||output.workerExitCode<-2147483648||output.workerExitCode>2147483647)))
+        throw new NativeAssetsRunnerError('worker-output');
+      throw new NativeAssetsRunnerError(output.category,output.elapsedMs,output.workerExitCode);
+    }
+    failurePhase='post-worker';
     await assertScope();if(JSON.stringify(before)!==JSON.stringify(await vendor()))throw Error('Native Store registration changed');
     if(output&&Object.keys(output).sort().join(',')==='guard,stage,state'&&output.state==='failed'&&Number.isSafeInteger(output.stage)&&output.stage>=0&&output.stage<=20&&
       Number.isSafeInteger(output.guard)&&output.guard>=-1&&output.guard<customerNativePublicAssetsGuardCount)
-      throw new CustomerWindowsNativeAssetMigrationError([3,10,12,13].includes(output.stage)?'compatibility-required':'worker-failed',record('failed',{stage:output.stage,guard:output.guard}));
-    if(!output||Object.keys(output).sort().join(',')!=='configurationSha256,pluginVersion,state'||output.state!=='prepared'||output.pluginVersion!==before.pluginVersion||typeof output.configurationSha256!=='string'||!/^[a-f0-9]{64}$/.test(output.configurationSha256))throw Error('Closed native asset preparation required');
+      throw new CustomerWindowsNativeAssetMigrationError([3,10,12,13].includes(output.stage)?'compatibility-required':'worker-failed',record('failed',{stage:output.stage,guard:output.guard,failure:failureFacts('asset-guard')}));
+    if(!output||Object.keys(output).sort().join(',')!=='configurationSha256,pluginVersion,state'||output.state!=='prepared'||output.pluginVersion!==before.pluginVersion||typeof output.configurationSha256!=='string'||!/^[a-f0-9]{64}$/.test(output.configurationSha256))throw new NativeAssetsRunnerError('worker-output');
     configurationSha256=output.configurationSha256;
     if(nativeNode().size!==nodeBytes||await nodeHash()!==nodeSha256)throw Error('Bundled Node changed');
     if(digest(custody.read(file,1024*1024))!==customerWindowsNativePublicAssetWorkerSha256)throw Error('Compiled native worker changed');
@@ -374,7 +416,7 @@ async function ensureOriginalScope(scope:{agentId:string;sessionId:string;signal
       // Rejected ownership must not authorize even a diagnostic write. Preserve
       // partial public software work for the reviewed idempotent next attempt.
       let receipt:CustomerWindowsNativeAssetsReceipt|undefined;
-      try{await assertScope();receipt=record('failed');}catch{/* No private/raw failure data is emitted. */}
+      try{await assertScope();receipt=record('failed',{failure:failureFacts(error instanceof NativeAssetsRunnerError?error.category:'validation',error instanceof NativeAssetsRunnerError?error.elapsedMs:undefined,error instanceof NativeAssetsRunnerError?error.workerExitCode:undefined)});}catch{/* No private/raw failure data is emitted. */}
       throw new CustomerWindowsNativeAssetMigrationError('worker-failed',receipt);
     }
   });

@@ -1,5 +1,6 @@
 import type { PublicApiSchema } from '@aglit-ai/types';
 import { useState } from 'react';
+import { useMobileLegalDocuments } from './MobileLegalDocuments';
 import { ActivityIndicator, Linking, Platform, SafeAreaView, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import subscriptionCopy from '../../host-setup-shared/src/ui/subscription-copy.json';
 import productIntro from '../../host-setup-shared/src/ui/product-intro-copy.json';
@@ -23,14 +24,16 @@ type Props = {
 
 /** One presentation for iOS and Android; billing and account access stay in the gate. */
 export function MobileSubscriptionPage({ accountEmail, accessStatus, checking, busy, requiresSignIn, canRestore, error, productTitle, price, freePeriod, onClose, onSubscribe, onRestore, onSwitchAccounts }: Props) {
+  const openLegalDocument = useMobileLegalDocuments();
   const [linkError, setLinkError] = useState('');
   const open = async (url: string) => {
+    if (openLegalDocument(url)) { setLinkError(''); return; }
     try { await Linking.openURL(url); setLinkError(''); }
     catch { setLinkError('Unable to open this page. Please try again.'); }
   };
-  const subscribeLabel = !price || !accessStatus ? 'Reload plans' : freePeriod ? `Start ${freePeriod} free trial` : 'Subscribe monthly';
+  const subscribeLabel = requiresSignIn ? 'Sign in to continue' : !price || !accessStatus ? 'Reload plans' : freePeriod ? `Start ${freePeriod} free trial` : 'Subscribe monthly';
   return <SafeAreaView style={s.page}>
-    <View style={s.navigation}><TouchableOpacity accessibilityRole="button" accessibilityLabel="Back to app" style={s.back} onPress={onClose}><Text accessible={false} style={s.backIcon}>‹</Text></TouchableOpacity></View>
+    <View style={s.navigation}><TouchableOpacity accessibilityRole="button" accessibilityLabel="Back" style={s.back} onPress={onClose}><Text accessible={false} style={s.backIcon}>‹</Text></TouchableOpacity></View>
     <ScrollView contentContainerStyle={s.content}>
     <View style={s.section}>
       <Text accessibilityRole="header" style={s.title}>{productTitle || subscriptionCopy.title}</Text>
@@ -48,8 +51,8 @@ export function MobileSubscriptionPage({ accountEmail, accessStatus, checking, b
         <Text style={s.price}>{price} / month</Text>
         {freePeriod ? <Text style={s.details}>{freePeriod} free, then {price} per month.</Text> : null}
       </> : <Text style={s.details}>{checking ? 'Checking your subscription…' : 'Store pricing is currently unavailable. Reload plans to try again.'}</Text>}
-      <TouchableOpacity accessibilityRole="button" accessibilityLabel={subscribeLabel} disabled={checking || busy || requiresSignIn}
-        style={[s.primary, (checking || busy || requiresSignIn) && s.disabled]} onPress={onSubscribe}>
+      <TouchableOpacity accessibilityRole="button" accessibilityLabel={subscribeLabel} disabled={checking || busy}
+        style={[s.primary, (checking || busy) && s.disabled]} onPress={onSubscribe}>
         {checking || busy ? <ActivityIndicator color="#ffffff" /> : null}
         <Text style={s.primaryText}>{subscribeLabel}</Text>
       </TouchableOpacity>
@@ -63,7 +66,7 @@ export function MobileSubscriptionPage({ accountEmail, accessStatus, checking, b
           <Text style={s.actionText}>Restore Purchases</Text>
         </TouchableOpacity>
         <TouchableOpacity accessibilityRole="button" disabled={busy} style={[s.action, busy && s.disabled]} onPress={onSwitchAccounts}>
-          <Text style={s.actionText}>Switch Accounts</Text>
+          <Text style={s.actionText}>{accountEmail ? 'Switch Accounts' : 'Sign in'}</Text>
         </TouchableOpacity>
       </View>
     </View>

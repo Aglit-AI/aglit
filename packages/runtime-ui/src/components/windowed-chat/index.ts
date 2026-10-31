@@ -1,1 +1,0 @@
-export { WindowedChatApp } from './WindowedChatApp';

@@ -1,4 +1,4 @@
-import type { WebAuthnHostMessage } from '../../../../../desktop-app/shared/desktop-webauthn-protocol';
+import type { WebAuthnHostMessage } from '../../../../../desktop-app/shared/auth/desktop-webauthn-protocol';
 
 export const WEB_AUTHN_OPERATION_TIMEOUT_MS = 120_000;
 

@@ -128,7 +128,7 @@ export interface GeneratedPublicApiRoutes {
   };
   '/downloads/customer/mac': {
     input: {};
-    output: components['schemas']['PublicCustomerDownload'];
+    output: components['schemas']['PublicCustomerStoreDownload'];
   };
   '/downloads/customer/mac/factories/:archiveName': {
     input: {
@@ -145,7 +145,7 @@ export interface GeneratedPublicApiRoutes {
   };
   '/downloads/customer/windows': {
     input: {};
-    output: components['schemas']['PublicCustomerWindowsDownload'];
+    output: components['schemas']['PublicCustomerStoreDownload'];
   };
   '/downloads/customer/windows/versions/:version/assets/:assetName': {
     input: {
@@ -406,6 +406,10 @@ export interface GeneratedPublicApiRoutes {
 };
     output: components['schemas']['TeamManagementSnapshot'] | components['schemas']['TeamManagementTeam'];
   };
+  '/team/setup': {
+    input: components['schemas']['AccountTeamSetup'];
+    output: components['schemas']['TeamManagementTeam'];
+  };
   '/users/create-with-oauth': {
     input: components['schemas']['PublicApiCreateUserWithOAuthRequest'];
     output: components['schemas']['PublicApiCreateUserWithOAuthResponse'];
@@ -429,7 +433,7 @@ export interface GeneratedPublicApiRoutes {
     output: components['schemas']['GenericObject'];
   };
   '/users/me/devices': {
-    input: {} | components['schemas']['GenericObject'];
+    input: {} | components['schemas']['PublicApiComputerRegistrationRequest'];
     output: components['schemas']['PublicApiRemoteDesktopDeviceListResponse'] | components['schemas']['GenericObject'];
   };
   '/users/me/devices/:deviceId': {
@@ -913,7 +917,7 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
     method: 'GET',
     methods: ["GET"],
     target: 'api',
-    responseKind: 'arrayBuffer',
+    responseKind: 'void',
     requestBodyKeys: null,
   },
   '/downloads/customer/mac/versions/:version/assets/:assetName': {
@@ -921,7 +925,7 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
     method: 'GET',
     methods: ["GET"],
     target: 'api',
-    responseKind: 'arrayBuffer',
+    responseKind: 'void',
     requestBodyKeys: null,
   },
   '/downloads/customer/windows': {
@@ -937,7 +941,7 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
     method: 'GET',
     methods: ["GET"],
     target: 'api',
-    responseKind: 'arrayBuffer',
+    responseKind: 'void',
     requestBodyKeys: null,
   },
   '/models/:proxyPath': {
@@ -1275,6 +1279,14 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
     target: 'api',
     responseKind: 'json',
     requestBodyKeys: null,
+  },
+  '/team/setup': {
+    pathTemplate: '/team/setup',
+    method: 'POST',
+    methods: ["POST"],
+    target: 'api',
+    responseKind: 'json',
+    requestBodyKeys: ["requestId","teamId","companyId","teamName","workspaceId","managerAgentId","managerDeviceId","deviceIds"],
   },
   '/users/create-with-oauth': {
     pathTemplate: '/users/create-with-oauth',

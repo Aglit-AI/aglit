@@ -15,7 +15,9 @@
  */
 import { useTypedTranslation } from '@/i18n';
 
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
+import { typedApi } from '@/api/desktop-api';
+import type { ResponseBody } from '@aglit-ai/types/generated/desktop-api-types';
 
 import {
   Check,
@@ -35,44 +37,10 @@ import {
 // Types
 // =============================================================================
 
-export type EndpointCapability = 'chat' | 'vision' | 'tts' | 'stt' | 'embedding';
-
-export interface CustomHeader {
-  id: string;
-  name: string;
-  value: string;
-  isSecret?: boolean;
-}
-
-export interface CustomEndpointModel {
-  id: string;
-  displayName?: string;
-  isDefault?: boolean;
-  // TTS-specific
-  voices?: Array<{
-    id: string;
-    displayName?: string;
-    gender?: string;
-    languages?: string[];
-  }>;
-  // Vision-specific
-  supportsVision?: boolean;
-  // STT-specific
-  languages?: string[];
-  supportsDiarization?: boolean;
-}
-
-export interface CustomEndpointState {
-  endpointUrl: string;
-  headers: CustomHeader[];
-  models: CustomEndpointModel[];
-  selectedModelId: string;
-  selectedVoiceId?: string;
-  providerName?: string;
-  isLoading: boolean;
-  isConnected: boolean;
-  error: string | null;
-}
+export type { EndpointCapability, CustomHeader, CustomEndpointModel, CustomEndpointState } from './custom-endpoint-config';
+export { createCustomEndpointState } from './custom-endpoint-config';
+import { createCustomEndpointState, modelCatalogUrl, readEndpointModels,
+  type EndpointCapability, type CustomHeader, type CustomEndpointState } from './custom-endpoint-config';
 
 interface CustomEndpointConfigProps {
   capability: EndpointCapability;
@@ -133,6 +101,28 @@ export function CustomEndpointConfig({
   const { t } = useTypedTranslation();
   const [showHeaders, setShowHeaders] = useState(state.headers.length > 0);
 
+  const [presets, setPresets] = useState<ResponseBody<'/system/model-endpoints', 'get'>['endpoints']>([]);
+  const [presetError, setPresetError] = useState<string | null>(null);
+  useEffect(() => {
+    if (capability !== 'chat') return;
+    let cancelled = false;
+    void typedApi.get('/system/model-endpoints').then(result => {
+      if (!cancelled) setPresets(result.endpoints);
+    }).catch(() => { if (!cancelled) setPresetError('Managed model endpoints are temporarily unavailable.'); });
+    return () => { cancelled = true; };
+  }, [capability]);
+
+  useEffect(() => {
+    if (!state.managedProvider) return;
+    const preset = presets.find(value => value.endpoint.id === state.endpointId);
+    if (!preset || preset.endpoint.endpointUrl !== state.endpointUrl) return;
+    const models = readEndpointModels({ models: preset.endpoint.models }, 'chat');
+    const selectedModelId = models.some(model => model.id === state.selectedModelId)
+      ? state.selectedModelId : models.find(model => model.isDefault)?.id ?? models[0]?.id ?? '';
+    if (!state.isConnected) onChange({ ...state, models, selectedModelId,
+      headers: [], isConnected: models.length > 0, error: null });
+  }, [presets, state, onChange]);
+
   // Fetch models from the endpoint
   const handleFetchModels = useCallback(async () => {
     if (!state.endpointUrl) return;
@@ -150,7 +140,7 @@ export function CustomEndpointConfig({
         }
       }
 
-      const response = await fetch(`${state.endpointUrl}/v1/models`, { headers });
+      const response = await fetch(modelCatalogUrl(state.endpointUrl), { headers });
 
       if (!response.ok) {
         throw new Error(`Failed to fetch models: ${response.status} ${response.statusText}`);
@@ -159,7 +149,7 @@ export function CustomEndpointConfig({
       const catalog = await response.json();
 
       // Extract models for this capability
-      const models: CustomEndpointModel[] = catalog.models?.[capability] ?? [];
+      const models = readEndpointModels(catalog, capability);
 
       // Find default model
       const defaultModel = models.find(m => m.isDefault) ?? models[0];
@@ -258,6 +248,32 @@ export function CustomEndpointConfig({
         {state.isConnected && <Check size={16} className="text-green-400" />}
       </div>
 
+      {presets.length > 0 && (
+        <label className="block text-sm text-slate-300">
+          Configuration
+          <select
+            aria-label="Endpoint configuration"
+            className="mt-2 w-full rounded-lg bg-slate-800 border border-slate-700 px-3 py-2 text-white"
+            value={state.managedProvider ? state.endpointId : ''}
+            onChange={event => {
+              const preset = presets.find(value => value.endpoint.id === event.target.value);
+              if (!preset) { onChange(createCustomEndpointState()); return; }
+              const models = readEndpointModels({ models: preset.endpoint.models }, 'chat');
+              onChange({ ...createCustomEndpointState(), endpointId: preset.endpoint.id,
+                endpointUrl: preset.endpoint.endpointUrl, providerName: preset.endpoint.name,
+                managedProvider: preset.chatProvider, models,
+                selectedModelId: models.find(model => model.isDefault)?.id ?? models[0]?.id ?? '',
+                isConnected: models.length > 0 });
+            }}
+          >
+            <option value="">Custom endpoint</option>
+            {presets.map(preset => <option key={preset.endpoint.id} value={preset.endpoint.id}>{preset.endpoint.name}</option>)}
+          </select>
+        </label>
+      )}
+      {presetError && <p role="status" className="text-xs text-amber-300">{presetError}</p>}
+      {state.managedProvider && <p className="text-xs text-slate-400">Uses this device’s existing authentication.</p>}
+
       {/* Endpoint URL */}
       <div>
         <label className="block text-sm font-medium text-slate-300 mb-2">Endpoint URL</label>
@@ -265,13 +281,14 @@ export function CustomEndpointConfig({
           <input
             type="url"
             value={state.endpointUrl}
-            onChange={e => onChange({ ...state, endpointUrl: e.target.value })}
+            disabled={Boolean(state.managedProvider)}
+            onChange={e => onChange({ ...state, endpointUrl: e.target.value, isConnected: false, models: [], selectedModelId: '' })}
             placeholder={t('dialogs.customEndpoint.placeholder')}
             className="flex-1 px-3 py-2 bg-slate-800 border border-slate-700 rounded-lg text-white placeholder-slate-500 focus:border-purple-500 focus:outline-none focus:ring-1 focus:ring-purple-500"
           />
           <button
             onClick={handleFetchModels}
-            disabled={!state.endpointUrl || state.isLoading}
+            disabled={!state.endpointUrl || state.isLoading || Boolean(state.managedProvider)}
             className="px-4 py-2 bg-purple-600 hover:bg-purple-500 disabled:bg-slate-700 disabled:opacity-50 disabled:cursor-not-allowed rounded-lg transition-colors flex items-center gap-2 text-white text-sm"
             title={t('dialogs.customEndpoint.connectAndFetch')}
           >
@@ -284,12 +301,12 @@ export function CustomEndpointConfig({
           </button>
         </div>
         <p className="text-xs text-slate-500 mt-1">
-          The endpoint should implement the Model SPI (GET /v1/models)
+          {state.managedProvider ? 'Models discovered through the authenticated device proxy.' : 'Supports Model SPI and OpenAI-compatible GET /v1/models catalogs.'}
         </p>
       </div>
 
       {/* Headers Section */}
-      <div className="border border-slate-700 rounded-lg overflow-hidden">
+      {!state.managedProvider && <div className="border border-slate-700 rounded-lg overflow-hidden">
         <button
           onClick={() => setShowHeaders(!showHeaders)}
           className="w-full flex items-center justify-between px-4 py-3 bg-slate-800/50 hover:bg-slate-800 transition-colors"
@@ -378,7 +395,7 @@ export function CustomEndpointConfig({
             )}
           </div>
         )}
-      </div>
+      </div>}
 
       {/* Error message */}
       {state.error && (
@@ -475,24 +492,6 @@ export function CustomEndpointConfig({
       </div>
     </div>
   );
-}
-
-// =============================================================================
-// Utility: Create initial state
-// =============================================================================
-
-export function createCustomEndpointState(): CustomEndpointState {
-  return {
-    endpointUrl: '',
-    headers: [],
-    models: [],
-    selectedModelId: '',
-    selectedVoiceId: undefined,
-    providerName: undefined,
-    isLoading: false,
-    isConnected: false,
-    error: null,
-  };
 }
 
 export default CustomEndpointConfig;

@@ -33,7 +33,7 @@
     "candidateRoot": {
       "type": "string",
       "maxLength": 1024,
-      "pattern": "^/Users/[^/\\\\\\r\\n]+/\\.aglit-ai/purgeable-artifacts/customer-factory-qualification-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+      "pattern": "^/Users/[^/\\\\\\r\\n]+/\\.aglit-ai/(?:purgeable-artifacts|pipelines/artifacts)/customer-factory-qualification-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
     },
     "restoreId": {
       "type": "string",

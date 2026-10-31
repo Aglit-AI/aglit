@@ -319,7 +319,7 @@ export const RemoteEmployeeSelector = memo(function RemoteEmployeeSelector({
       .reduce((sections, option) => {
         const team = option.device.employeeTeam;
         const key = team?.id ?? 'other';
-        const section = sections.get(key) ?? { label: team?.name ?? 'Other', options: [] };
+        const section = sections.get(key) ?? { label: team?.name ?? 'Other computers', options: [] };
         section.options.push(option);
         sections.set(key, section);
         return sections;

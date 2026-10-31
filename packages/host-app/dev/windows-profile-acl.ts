@@ -6,6 +6,7 @@ import {randomUUID} from 'node:crypto';
 import {spawn,type ChildProcess} from 'node:child_process';
 import {app} from 'electron';
 import {windowsProfileAcl as original} from '../electron/customer-windows-profile-acl';
+export {prepareWindowsProfileAclBinding} from '../electron/customer-windows-profile-acl';
 import {ensureCustomerWindowsPrivateDirectory} from '../electron/customer-windows-private-custody';
 import {customerWindowsPowerShell,customerWindowsPowerShellEnvironment} from '../electron/customer-windows-native';
 import source from './windows-profile-acl.ps1';
@@ -17,7 +18,7 @@ export async function configureDevelopmentWindowsAcl(profile:string){
  await ensureCustomerWindowsPrivateDirectory(directory,true);
  const file=path.win32.join(directory,'verify.ps1');await fs.promises.writeFile(file,'\ufeff'+source,{flag:'wx'});
  const pipe='aglit-development-acl-'+randomUUID();
- const child=spawn(customerWindowsPowerShell(),['-NoLogo','-NoProfile','-NonInteractive','-WindowStyle','Hidden','-File',file],{windowsHide:true,env:customerWindowsPowerShellEnvironment(),stdio:['pipe','pipe','pipe']});
+ const child=spawn(customerWindowsPowerShell(),['-NoLogo','-NoProfile','-NonInteractive','-WindowStyle','Hidden','-ExecutionPolicy','Bypass','-File',file],{windowsHide:true,env:customerWindowsPowerShellEnvironment(),stdio:['pipe','pipe','pipe']});
  child.stderr!.resume();child.stdin!.on('error',()=>{});
  try{
   await new Promise<void>((resolve,reject)=>{

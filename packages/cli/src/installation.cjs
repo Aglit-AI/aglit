@@ -5,7 +5,8 @@ const os = require('node:os');
 const crypto = require('node:crypto');
 const { spawn, execFileSync } = require('node:child_process');
 const { pipeline } = require('node:stream/promises');
-const { Readable, Transform } = require('node:stream');
+const { once } = require('node:events');
+const { createRequire } = require('node:module');
 
 const root = path.join(process.platform === 'darwin' ? path.join(os.homedir(), 'Library/Application Support') :
   process.platform === 'win32' ? process.env.APPDATA || path.join(os.homedir(), 'AppData/Roaming') : path.join(os.homedir(), '.config'), 'Aglit Computer Use');
@@ -56,48 +57,6 @@ function readInstallation(allowPartialCleanup = false) {
   if (!allowPartialCleanup) { canonical(value.executable); canonical(value.profile); }
   return value;
 }
-async function download(url) {
-  for (let hop = 0; hop < 6; hop++) {
-    const target = new URL(url);
-    if (target.protocol !== 'https:' || !['github.com', 'release-assets.githubusercontent.com', 'objects.githubusercontent.com'].includes(target.hostname)) throw Error('Untrusted release URL');
-    const response = await fetch(target, { redirect: 'manual', signal: AbortSignal.timeout(30 * 60 * 1000) });
-    if ([301, 302, 303, 307, 308].includes(response.status)) {
-      await response.body?.cancel();
-      url = new URL(response.headers.get('location'), target).href;
-      continue;
-    }
-    if (!response.ok || !response.body) throw Error(`Release download failed (${response.status})`);
-    return response;
-  }
-  throw Error('Too many release redirects');
-}
-async function json(url) {
-  const response = await download(url);
-  let size = 0;
-  const chunks = [];
-  for await (const chunk of response.body) {
-    size += chunk.length;
-    if (size > 65536) throw Error('Release metadata too large');
-    chunks.push(chunk);
-  }
-  return JSON.parse(Buffer.concat(chunks).toString('utf8'));
-}
-function parseRelease(value, platform) {
-  const fields = ['kind', 'package', 'platform', 'version', 'sourceCommit', 'assets', 'windowsSigningPolicy'];
-  if (!value || Object.keys(value).some(key => !fields.includes(key)) || value.kind !== 'aglit-github-release-v1' ||
-      value.package !== 'desktop-app' || value.platform !== platform || !/^\d+\.\d+\.\d+$/.test(value.version) ||
-      !/^[a-f0-9]{40}$/.test(value.sourceCommit) || !Array.isArray(value.assets) || value.assets.length !== 3 ||
-      value.windowsSigningPolicy !== undefined && (platform !== 'win' || value.windowsSigningPolicy !== 'unsigned-user-accepted')) throw Error('Invalid desktop release receipt');
-  const stem = `Aglit.AI-${value.version}-${platform === 'mac' ? 'mac-arm64' : 'win-x64'}`;
-  const names = platform === 'mac' ? [stem + '.dmg', stem + '.zip', stem + '.zip.blockmap'] : [stem + '.exe', stem + '.exe.blockmap', stem + '.zip'];
-  for (let index = 0; index < 3; index++) {
-    const asset = value.assets[index];
-    if (!asset || Object.keys(asset).sort().join(',') !== 'name,sha256,sha512,size' || asset.name !== names[index] ||
-        !Number.isSafeInteger(asset.size) || asset.size <= 0 || asset.size > 2 * 1024 ** 3 ||
-        !/^[a-f0-9]{64}$/.test(asset.sha256) || !/^[A-Za-z0-9+/]{86}==$/.test(asset.sha512)) throw Error('Invalid release asset');
-  }
-  return value;
-}
 function verifyPublisher(executable) {
   if (process.platform === 'darwin') {
     const bundle = path.resolve(executable, '../../..');
@@ -108,53 +67,131 @@ function verifyPublisher(executable) {
     run(powershell, ['-NoLogo', '-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-Command', script], { env: { ...process.env, AGLIT_VERIFY_EXECUTABLE: executable } });
   }
 }
-async function install() {
+function embeddedRelease(platform, packageDirectory = path.resolve(__dirname, '..'), runtimeDirectory) {
+  const packageName = '@aglit-ai/desktop-runtime-' + (platform === 'mac' ? 'darwin-arm64' : 'win32-x64');
+  let directory = path.join(runtimeDirectory || packageDirectory, 'runtime');
+  if (!fs.existsSync(path.join(directory, 'desktop-runtime.json'))) {
+    try { directory = path.join(path.dirname(createRequire(path.join(packageDirectory, 'package.json')).resolve(packageName + '/package.json')), 'runtime'); }
+    catch (error) { if (error.code === 'MODULE_NOT_FOUND') return null; throw error; }
+  }
+  const metadata = path.join(directory, 'desktop-runtime.json');
+  canonical(metadata);
+  const stat = fs.statSync(metadata);
+  if (!stat.isFile() || stat.size > 65536) throw Error('Invalid bundled Desktop metadata');
+  const value = JSON.parse(fs.readFileSync(metadata, 'utf8'));
+  const aliased = value?.kind === 'aglit-cli-desktop-runtime-v3';
+  const chunked = aliased || value?.kind === 'aglit-cli-desktop-runtime-v2';
+  const keys = chunked ? 'archive,chunks,kind,platform,sourceCommit,version' : 'archive,kind,platform,sourceCommit,version';
+  if (!value || Object.keys(value).sort().join(',') !== keys ||
+      !['aglit-cli-desktop-runtime-v1', 'aglit-cli-desktop-runtime-v2', 'aglit-cli-desktop-runtime-v3'].includes(value.kind) || value.platform !== platform ||
+      !/^\d+\.\d+\.\d+$/.test(value.version) || !/^[a-f0-9]{40}$/.test(value.sourceCommit))
+    throw Error('Bundled Desktop identity differs');
+  const validAsset = asset => asset && Number.isSafeInteger(asset.size) && asset.size > 0 && asset.size <= 2 * 1024 ** 3 &&
+    /^[a-f0-9]{64}$/.test(asset.sha256) && /^[A-Za-z0-9+/]{86}==$/.test(asset.sha512);
+  const asset = value.archive;
+  if (!validAsset(asset) || Object.keys(asset).sort().join(',') !== 'name,sha256,sha512,size' || asset.name !== 'desktop.zip')
+    throw Error('Invalid bundled Desktop archive');
+  const chunks = [];
+  if (aliased) {
+    const descriptor = JSON.parse(fs.readFileSync(path.join(path.dirname(directory), 'package.json'), 'utf8'));
+    const descriptorVersion = value.version + '-runtime.' + (platform === 'mac' ? 'darwin-arm64' : 'win32-x64');
+    if (descriptor.name !== '@aglit-ai/cli' || descriptor.version !== descriptorVersion || !descriptor.dependencies ||
+        Object.keys(descriptor.dependencies).length !== value.chunks?.length) throw Error('Desktop descriptor package differs');
+    for (const part of value.chunks || []) if (descriptor.dependencies[part.installName] !== 'npm:@aglit-ai/cli@' + part.version)
+      throw Error('Desktop part dependency alias differs');
+  }
+  if (chunked) {
+    if (!Array.isArray(value.chunks) || !value.chunks.length || value.chunks.length > 64) throw Error('Invalid Desktop parts');
+    const resolver = createRequire(path.join(path.dirname(directory), 'package.json'));
+    for (let index = 0; index < value.chunks.length; index++) {
+      const part = value.chunks[index];
+      const name = packageName + '-part-' + String(index).padStart(2, '0');
+      const internalVersion = value.version + '-runtime.' + (platform === 'mac' ? 'darwin-arm64' : 'win32-x64') + '.part-' + String(index).padStart(2, '0');
+      const expectedFields = aliased ? 'file,installName,package,sha256,sha512,size,version' : 'file,package,sha256,sha512,size,version';
+      if (!validAsset(part) || Object.keys(part).sort().join(',') !== expectedFields ||
+          part.package !== (aliased ? '@aglit-ai/cli' : name) || part.version !== (aliased ? internalVersion : value.version) ||
+          aliased && part.installName !== name || part.file !== 'runtime/part.bin' || part.size > 64 * 1024 ** 2)
+        throw Error('Invalid Desktop part identity');
+      const manifest = resolver.resolve((aliased ? part.installName : part.package) + '/package.json'); canonical(manifest);
+      const identity = JSON.parse(fs.readFileSync(manifest, 'utf8'));
+      if (identity.name !== part.package || identity.version !== part.version) throw Error('Desktop part package differs');
+      const archive = path.join(path.dirname(manifest), part.file); canonical(archive);
+      if (!fs.statSync(archive).isFile() || fs.statSync(archive).size !== part.size) throw Error('Desktop part size differs');
+      chunks.push({ ...part, archive });
+    }
+    if (chunks.reduce((sum, part) => sum + part.size, 0) !== asset.size) throw Error('Desktop parts do not cover archive');
+  } else {
+    const archive = path.join(directory, asset.name); canonical(archive);
+    if (!fs.statSync(archive).isFile() || fs.statSync(archive).size !== asset.size) throw Error('Bundled Desktop archive size differs');
+    chunks.push({ ...asset, archive });
+  }
+  return { release: value, asset, chunks };
+}
+async function copyArchive(bundle, archive) {
+  const output = fs.createWriteStream(archive, { flags: 'wx', mode: 0o600 });
+  const sha256 = crypto.createHash('sha256'), sha512 = crypto.createHash('sha512');
+  let received = 0;
+  try {
+    for (const part of bundle.chunks) {
+      const before = fs.statSync(part.archive);
+      const part256 = crypto.createHash('sha256'), part512 = crypto.createHash('sha512'); let size = 0;
+      for await (const chunk of fs.createReadStream(part.archive)) {
+        size += chunk.length; received += chunk.length;
+        if (size > part.size || received > bundle.asset.size) throw Error('Desktop archive exceeds declared size');
+        part256.update(chunk); part512.update(chunk); sha256.update(chunk); sha512.update(chunk);
+        if (!output.write(chunk)) await once(output, 'drain');
+      }
+      const after = fs.statSync(part.archive);
+      if (size !== part.size || part256.digest('hex') !== part.sha256 || part512.digest('base64') !== part.sha512 ||
+          ['dev', 'ino', 'size', 'mtimeMs', 'ctimeMs'].some(key => before[key] !== after[key])) throw Error('Desktop part checksum differs; archive was not executed');
+    }
+    output.end(); await once(output, 'finish');
+    if (received !== bundle.asset.size || sha256.digest('hex') !== bundle.asset.sha256 || sha512.digest('base64') !== bundle.asset.sha512)
+      throw Error('Desktop archive checksum differs; archive was not executed');
+  } catch (error) { output.destroy(); throw error; }
+}
+async function stageRuntime(bundle, runtime) {
+  const archive = path.join(path.dirname(runtime), 'runtime.zip');
+  await copyArchive(bundle, archive);
+  fs.mkdirSync(runtime, { mode: 0o700 });
+  await require('./extract.cjs').extract(archive, runtime);
+  const executable = process.platform === 'darwin' ? path.join(runtime, 'Aglit AI.app/Contents/MacOS/Aglit AI') : path.join(runtime, 'Aglit AI.exe');
+  verifyRuntime(executable, bundle.release);
+  fs.unlinkSync(archive);
+  return { executable, version: bundle.release.version, sourceCommit: bundle.release.sourceCommit, sha256: bundle.asset.sha256 };
+}
+function verifyRuntime(executable, release) {
+  canonical(executable); verifyPublisher(executable);
+  const resources = process.platform === 'darwin' ? path.resolve(path.dirname(executable), '../Resources') : path.join(path.dirname(executable), 'resources');
+  const buildInfoPath = path.join(resources, 'app.asar.unpacked/dist-electron/desktop-app/build-info.json'); canonical(buildInfoPath);
+  if (fs.statSync(buildInfoPath).size > 16 * 1024 * 1024) throw Error('Build metadata too large');
+  const info = JSON.parse(fs.readFileSync(buildInfoPath, 'utf8'));
+  if (info.version !== release.version || info.gitCommit !== release.sourceCommit || info.dirty !== false || info.runtimeMinified !== true || info.computerUseControlVersion !== 1)
+    throw Error('A published obfuscated desktop release with Computer Use CLI support is required; this archive was not launched');
+  return {version: info.version, sourceCommit: info.gitCommit};
+}
+async function install(channel) {
+  if (channel !== undefined && !['latest', 'canary', 'embedded'].includes(channel)) throw Error('Invalid npm channel');
   if (fs.existsSync(path.join(root, 'uninstalling.json'))) throw Error('Finish aglit uninstall before reinstalling');
   if (!(process.platform === 'darwin' && process.arch === 'arm64') && !(process.platform === 'win32' && process.arch === 'x64')) throw Error('Published Computer Use releases currently support Apple silicon Macs and Windows x64');
   if (fs.existsSync(receiptPath)) return { installed: true, ...readInstallation() };
   if (fs.existsSync(root)) throw Error(`Existing unowned installation directory preserved: ${root}`);
   const platform = process.platform === 'darwin' ? 'mac' : 'win';
-  const base = 'https://github.com/Aglit-AI/desktop-app-release/releases/download/';
-  const desired = parseRelease(await json(base + `updates-${platform}/github-release-${platform}.json`), platform);
-  const release = parseRelease(await json(base + `v${desired.version}/github-release-${platform}.json`), platform);
-  if (JSON.stringify(desired) !== JSON.stringify(release)) throw Error('Release pointer differs from immutable release');
-  // The product's unsigned Windows policy is not silently inherited by the CLI.
-  if (release.windowsSigningPolicy) throw Error('This Windows release is unsigned; Computer Use installation requires a signed release');
+  let bundled = embeddedRelease(platform), bootstrap;
+  if (!bundled) {
+    bootstrap = await require('./updates.cjs').bootstrap(channel);
+    bundled = embeddedRelease(platform, bootstrap.packageDirectory);
+    if (!bundled) throw Error('Published npm CLI has no runtime for this platform');
+  }
   canonical(path.dirname(root));
-  fs.mkdirSync(root, { mode: 0o700 });
-  privateRoot(true);
+  fs.mkdirSync(root, { mode: 0o700 }); privateRoot(true);
   fs.writeFileSync(path.join(root, 'installation-attempt.json'), JSON.stringify({ kind: 'aglit-computer-use-attempt-v1', root }) + '\n', { flag: 'wx', mode: 0o600 });
-  const asset = release.assets.find(item => item.name.endsWith('.zip'));
-  const archive = path.join(root, 'runtime.zip');
-  let received = 0;
-  const sha256 = crypto.createHash('sha256'), sha512 = crypto.createHash('sha512');
-  const meter = new Transform({ transform(chunk, _encoding, done) {
-    received += chunk.length;
-    if (received > asset.size) return done(Error('Release exceeds declared size'));
-    sha256.update(chunk); sha512.update(chunk); done(null, chunk);
-  } });
-  const response = await download(base + `v${release.version}/${asset.name}`);
-  await pipeline(Readable.fromWeb(response.body), meter, fs.createWriteStream(archive, { flags: 'wx', mode: 0o600 }));
-  if (received !== asset.size || sha256.digest('hex') !== asset.sha256 || sha512.digest('base64') !== asset.sha512) throw Error('Release checksum differs; archive was not executed');
-  const runtime = path.join(root, 'runtime');
-  fs.mkdirSync(runtime, { mode: 0o700 });
-  await require('./extract.cjs').extract(archive, runtime);
-  const executable = process.platform === 'darwin' ? path.join(runtime, 'Aglit AI.app/Contents/MacOS/Aglit AI') : path.join(runtime, 'Aglit AI.exe');
-  canonical(executable);
-  verifyPublisher(executable);
-  const resources = process.platform === 'darwin' ? path.join(runtime, 'Aglit AI.app/Contents/Resources') : path.join(runtime, 'resources');
-  const buildInfoPath = path.join(resources, 'app.asar.unpacked/dist-electron/desktop-app/build-info.json');
-  canonical(buildInfoPath);
-  if (fs.statSync(buildInfoPath).size > 16 * 1024 * 1024) throw Error('Build metadata too large');
-  const buildInfo = JSON.parse(fs.readFileSync(buildInfoPath, 'utf8'));
-  if (buildInfo.gitCommit !== release.sourceCommit || buildInfo.dirty !== false ||
-      buildInfo.runtimeMinified !== true || buildInfo.computerUseControlVersion !== 1)
-    throw Error('A published obfuscated desktop release with Computer Use CLI support is required; this archive was not launched');
+  const staged = await stageRuntime(bundled, path.join(root, 'runtime'));
   fs.mkdirSync(profile, { mode: 0o700 });
   fs.writeFileSync(path.join(profile, 'system-settings.json'), JSON.stringify({ settings: { enableAnywhereAccess: false, remoteAccessDeviceId: crypto.randomUUID() } }) + '\n', { flag: 'wx', mode: 0o600 });
-  const receipt = { kind: 'aglit-computer-use-installation-v1', root, profile, executable, version: release.version, sourceCommit: release.sourceCommit, sha256: asset.sha256 };
+  const receipt = { kind: 'aglit-computer-use-installation-v1', root, profile, ...staged };
   fs.writeFileSync(receiptPath, JSON.stringify(receipt) + '\n', { flag: 'wx', mode: 0o600 });
-  fs.unlinkSync(archive);
+  if (bootstrap) require('./updates.cjs').adoptBootstrap(bootstrap);
   return { installed: true, ...receipt };
 }
 function start() {
@@ -168,9 +205,23 @@ function start() {
   // Do not let an operator's guest/development environment adopt another identity.
   for (const key of Object.keys(env)) if (key.startsWith('AGLIT_') || key.startsWith('VITE_') || ['NODE_ENV', 'ELECTRON_RUN_AS_NODE', 'SERVER_PORT', 'ELECTRON_BRIDGE_PORT'].includes(key)) delete env[key];
   Object.assign(env, { AGLIT_USER_DATA_PATH: profile, AGLIT_ELECTRON_USER_DATA_PATH: profile });
+  if (process.platform === 'darwin') {
+    // Launch Services makes the signed app responsible for its own TCC grants.
+    // Direct spawn from SSH/Terminal attributes screen/input access to the caller.
+    const bundle = path.dirname(path.dirname(path.dirname(installed.executable)));
+    if (!bundle.endsWith('.app')) { fs.closeSync(log); throw Error('Installed macOS application bundle required'); }
+    fs.closeSync(log);
+    run('/usr/bin/open', ['-n', '-g', '-a', bundle,
+      '--env', 'AGLIT_USER_DATA_PATH=' + profile, '--env', 'AGLIT_ELECTRON_USER_DATA_PATH=' + profile,
+      '--stdout', path.join(root, 'runtime.log'), '--stderr', path.join(root, 'runtime.log'),
+      '--args', '--computer-use'], { env });
+    return { launched: true };
+  }
   const child = spawn(installed.executable, ['--computer-use'], { detached: true, windowsHide: true, stdio: ['ignore', log, log], env });
   child.on('error', error => { process.stderr.write(`Computer Use failed to start: ${error.message}\n`); });
   child.unref(); fs.closeSync(log);
+  if (!Number.isSafeInteger(child.pid)) throw Error('Desktop process did not start');
+  return { pid: child.pid };
 }
 function purge() {
   readInstallation(true);
@@ -211,4 +262,4 @@ function readUninstall() {
       !Number.isSafeInteger(receipt.pid) || receipt.pid <= 0) throw Error('Invalid uninstall receipt');
   return receipt;
 }
-module.exports = { root, profile, readInstallation, install, start, purge, purgeIncomplete, readUninstall };
+module.exports = { root, profile, readInstallation, install, start, purge, purgeIncomplete, readUninstall, privateRoot, canonical, verifyPublisher, embeddedRelease, copyArchive, stageRuntime, verifyRuntime };

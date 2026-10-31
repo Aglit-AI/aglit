@@ -47,6 +47,9 @@ const WINDOWS_DEPLOY_INPUTS=Object.freeze([
  'scripts/deploy/github-package-release.schema.json',
  'scripts/deploy/heavy-deploy-lease-disk-admission.cjs',
  'scripts/deploy/host-release-privacy.cjs',
+ 'scripts/deploy/release-privacy-policy.cjs',
+ 'scripts/deploy/github-release-publisher.cjs',
+ 'scripts/deploy/github-release-publisher.schema.json',
  'scripts/deploy/inspect-shared-release-zip.py',
  'scripts/deploy/install-shared-host-controller.ps1',
  'scripts/deploy/macos-signing-keychain.cjs',
@@ -68,6 +71,17 @@ const WINDOWS_DEPLOY_INPUTS=Object.freeze([
  'scripts/deploy/managed-macos-customer-vendor-policy.py',
  'scripts/deploy/managed-windows-full-bundle.cjs',
  'scripts/deploy/native-package-manager.cjs',
+ 'scripts/deploy/native-pnpm-store.cjs',
+ 'scripts/deploy/native-pnpm-store.py',
+ 'scripts/deploy/npm-desktop-runtime-release.cjs',
+ 'scripts/deploy/npm-desktop-runtime.schema.json',
+ 'scripts/deploy/npm-publishing-client.cjs',
+ 'scripts/deploy/npm-runtime-contract.cjs',
+ 'scripts/deploy/npm-runtime-readiness.cjs',
+ 'scripts/deploy/npm-runtime-plan.schema.json',
+ 'scripts/deploy/scan-npm-runtime.py',
+ 'scripts/deploy/package-dependency-heavy-lease.py',
+ 'scripts/deploy/package-output-native-custody.py',
  'scripts/deploy/native_elicitation_contract.py',
  'scripts/deploy/original-launch-context.py',
  'scripts/deploy/package-build-dependencies.cjs',
@@ -166,6 +180,7 @@ const WINDOWS_DEPLOY_INPUTS=Object.freeze([
  'scripts/deploy/pipeline-session-environment.cjs',
  'scripts/deploy/pipeline-source-owner.cjs',
  'scripts/deploy/pipeline-source-reuse.cjs',
+ 'scripts/deploy/pipeline-storage-paths.cjs',
  'scripts/deploy/pipeline-web-retained-preparation.cjs',
  'scripts/deploy/pipeline-windows-private.cjs',
  'scripts/deploy/pipeline-windows-runtime-publisher.cjs',
@@ -316,7 +331,7 @@ function releaseInputs(packageName,platform,readManifest){
   paths.add('packages/model-proxy-service/src/oauth-proxy-library.ts');
   paths.add('packages/model-proxy-service/src/grok-browser-oauth.ts');
   paths.add('packages/model-proxy-service/src/codex-account-models.ts');
-  for(const relative of ['packages/host-setup-shared','packages/types','scripts/vm/'+(platform==='mac'?'mac':'windows'),'scripts/sync','scripts/dev','scripts/install','packages/desktop-app/scripts/utils/build-info-fingerprint.js'])paths.add(relative);
+  for(const relative of ['packages/host-setup-shared','packages/types','scripts/vm/'+(platform==='mac'?'mac':'windows'),'scripts/sync','scripts/dev','scripts/install','packages/desktop-app/scripts/utils/build-info-fingerprint.js','packages/desktop-app/scripts/utils/customer-oauth-proxy-resources.cjs'])paths.add(relative);
   for(const relative of platform==='win'?[...WINDOWS_DEPLOY_INPUTS,...WINDOWS_INSPECTION_INPUTS]:['scripts/deploy'])paths.add(relative);
   if(platform==='win'){
    // Host bundles the same fixed clone source even when the Windows branch never executes it.
@@ -340,6 +355,10 @@ function releaseInputs(packageName,platform,readManifest){
     'packages/pipeline-app/src/device-pipeline-command-entry.cjs',
     'packages/pipeline-app/src/device-pipeline-command.cjs',
     'packages/pipeline-app/src/device-pipeline-execution-context.cjs',
+    'packages/pipeline-app/src/device-pipeline-local-context.schema.json',
+    'scripts/deploy/pipeline-host-capacity-sdk.cjs',
+    'packages/pipeline-app/src/device-pipeline-local-execution.cjs',
+    'packages/pipeline-app/src/device-pipeline-local-execution.schema.json',
     'packages/pipeline-app/src/device-pipeline-repository.cjs',
     'packages/pipeline-app/src/device-pipeline-result.cjs',
     'packages/pipeline-app/src/original-windows-handoff-install-entry.cjs',

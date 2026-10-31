@@ -1,6 +1,6 @@
 import { nativeBrowserDiscoveryReadinessSource } from '../native-startup-readiness-source';
 import { customerCodexMacSkyServiceSource } from '../desktop/codex-sky-diagnostics';
-import { usesCustomerDevelopmentCodexAccount, prepareCustomerDevelopmentCodexAccount } from '../../provider/customer-development-codex-account';
+import { usesCustomerDevelopmentCodexAccount } from '../../provider/customer-development-codex-account';
 import { createHash } from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
@@ -8,7 +8,7 @@ import { pathToFileURL } from 'url';
 
 // Reviewed installed bundles only. A native update must be reviewed before its
 // authentication callsites can be adapted; never learn a hash from configuration.
-const SUPPORTED_SERVICES: Record<string, { identity: string; site: string; managedHeaders?: string }> = {
+const SUPPORTED_SERVICES: Record<string, { identity: string; site: string; managedHeaders?: string; attach?: string }> = {
   '64b3e6758957d209c58755c9d198237021124f14060b14edb4f9b74288851667': {
     identity: 't.fetch("https://chatgpt.com/backend-api/aura/identity",{signal:AbortSignal.timeout(1e4)})',
     site: 'async fetchBlocked(e,r){let n=await BI(e,r.endpoint,{method:"GET"});',
@@ -50,6 +50,7 @@ const SUPPORTED_SERVICES: Record<string, { identity: string; site: string; manag
     identity: 'e.fetch(`${Is(e)}/aura/identity`,{signal:AbortSignal.timeout(1e4)})',
     site: 'async fetchBlocked(t,r){let n=await mf(t,r.endpoint,{method:"GET"});',
     managedHeaders: 'this.clientInfo.requestHeadersVersion===1&&(o.request_headers=zE(s??[]),',
+    attach: 'if(await this.api.attach(r,await this.readNetworkPolicy()),await this.enableFocusEmulation(r,n)',
   },
 
 };
@@ -234,7 +235,6 @@ export function prepareCodexBrowserLocalRuntime(options: LocalOptions): { config
 
 export function prepareCustomerDevelopmentBrowserRuntime(options: LocalOptions): { config: string; marketplacePath: string; customerCaptureConsent?: true } {
   if (!usesCustomerDevelopmentCodexAccount()) throw Error('Original customer development account required');
-  prepareCustomerDevelopmentCodexAccount(path.join(options.home, 'auth.json'));
   return prepareNativeBrowser(options, true, true);
 }
 
@@ -314,9 +314,9 @@ function prepareNativeBrowser(options: LocalOptions | RelayOptions, local: boole
     // Cold attachment can race Chrome's document initialization. Wait only at
     // attachment creation, never retry or replay a page action. Three independent
     // Mike guest probes passed page reading/capture/cleanup with this bound.
-    adapted = replaceOnce(adapted,
-      'if(await this.api.attach(r),await this.enableFocusEmulation(r,n)',
-      'if(await new Promise(resolve=>setTimeout(resolve,250)),await this.api.attach(r),await this.enableFocusEmulation(r,n)');
+    const attach = supported.attach ?? 'if(await this.api.attach(r),await this.enableFocusEmulation(r,n)';
+    adapted = replaceOnce(adapted, attach,
+      attach.replace('if(await ', 'if(await new Promise(resolve=>setTimeout(resolve,250)),await '));
     env.BROWSER_USE_DISABLE_AMBIENT_NETWORK = '1';
     for (const key of ['BROWSER_USE_SECURITY_MODE', 'OPENAI_API_KEY', 'CODEX_ACCESS_TOKEN']) {
       if (env[key]) throw new Error('Native local browser environment must preserve permissions and omit credentials.');

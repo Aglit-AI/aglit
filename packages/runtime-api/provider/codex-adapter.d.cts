@@ -17,6 +17,7 @@ export class CodexAdapter {
     turnId?: string | null;
     input: unknown[];
     clientUserMessageId?: string;
+    additionalContext?: Record<string, unknown>;
   }, onLateResult?: (value: any) => void): Promise<any>;
   listThreads(options?: Record<string, unknown>): Promise<any>;
   readThread(threadId: string): Promise<any>;

@@ -26,6 +26,11 @@
       "import": "./dist/employee-task-delegation.js",
       "require": "./dist/employee-task-delegation.js"
     },
+    "./workspace-configuration": {
+      "types": "./dist/workspace-configuration.d.ts",
+      "import": "./dist/workspace-configuration.js",
+      "require": "./dist/workspace-configuration.js"
+    },
     "./device-registration": {
       "types": "./dist/device-registration.d.ts",
       "import": "./dist/device-registration.js",

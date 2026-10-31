@@ -29,6 +29,14 @@ Use the supported entries and signed-guest boundary below. If the backend reload
 adapter is missing, report that concrete gap; a full Host rebuild is not an
 ordinary JavaScript iteration workaround.
 
+Inside an existing macOS VM, `pnpm run dev` starts the guest-local source API,
+renderer and local public web services in an isolated development profile. Open
+`http://127.0.0.1:5174/` for the renderer; its sign-in page uses
+`http://localhost:8788/`. This path uses the standalone API's local developer
+scope and preserves the existing VM and employee runtime. Verify normal public
+sign-in and native tool admission separately. On a physical Mac, the same
+command retains the signed Host-owned development path below.
+
 General Desktop source entries, with their development configuration (these do
 not replace the Host-enrolled launcher):
 
@@ -82,6 +90,12 @@ builds the production entry with `NODE_ENV=production`, runs `build:ui` plus the
 API and Electron builders, and packages static assets into the signed app's
 ASAR. This packaged guest provides **neither renderer nor API HMR**. Use it for
 whole-journey and package acceptance, rather than the per-edit loop.
+
+After tool-schema metadata changes, regenerate the interfaces and compile
+`@aglit-ai/types` before rebuilding the API and Electron. Those consumers import
+the compiled shared package; a fresh `tool-schemas.ts` alone can leave the
+packaged approval metadata stale. Check the actual compiled `getToolSchema`
+result for the changed action before signing another managed bundle.
 
 ### Development orchestration to implement
 

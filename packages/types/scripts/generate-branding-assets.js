@@ -786,11 +786,16 @@ async function runSharpFallback() {
 }
 
 function main() {
-  // Public Windows Desktop packages use the committed branding inputs. The
-  // sharp fallback only rewrites mobile assets and dirties the frozen checkout.
-  if (process.platform === 'win32' && process.env.AGLIT_GITHUB_RELEASE === '1' &&
+  const packageDirectory = process.env.AGLIT_PACKAGE_CD_PACKAGE_DIRECTORY;
+  if (packageDirectory && packageDirectory !== 'packages/mobile-app') {
+    console.log('Non-mobile package build preserves committed branding assets.');
+    return;
+  }
+  // Public Desktop packages use the committed branding inputs. Regeneration
+  // rewrites the frozen checkout differently across image-processing hosts.
+  if (['darwin', 'win32'].includes(process.platform) && process.env.AGLIT_GITHUB_RELEASE === '1' &&
       process.env.AGLIT_GITHUB_RELEASE_PACKAGE === 'desktop-app') {
-    console.log('Public Windows Desktop build preserves committed branding assets.');
+    console.log('Public Desktop build preserves committed branding assets.');
     return;
   }
   const hasMagick = hasCommand('command -v magick', 'ImageMagick (magick)');

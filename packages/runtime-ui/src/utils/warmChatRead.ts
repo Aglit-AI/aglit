@@ -2,7 +2,7 @@ import { useWebChatDockStore } from '../stores/webChatDockStore';
 import { getRemoteRuntime } from '../config/remote-runtime';
 import { isCustomerHostGuestView, customerHostChatDeviceMatches, customerHostChatReadScope, customerHostTransportGeneration, subscribeCustomerHostTransport } from '../api/customer-host-transport';
 import type {CustomerHostChatReadScope,CustomerHostChatReadReceipt} from '../../../host-setup-shared/src/contracts/customer-host-sdk';
-import type { NativeChatReadBridge, NativeChatReadReceipt, NativeChatReadScope } from '../../../desktop-app/shared/native-chat-read';
+import type { NativeChatReadBridge, NativeChatReadReceipt, NativeChatReadScope } from '../../../desktop-app/shared/native/native-chat-read';
 import type { SessionConversation } from '@aglit-ai/types';
 import { getPublicChatAuthSessionId, getPublicChatAuthGeneration, PUBLIC_CHAT_AUTH_CHANGED_EVENT, getRemoteUserEmail, REMOTE_SESSION_CREDENTIALS_CHANGED_EVENT } from '../config/api-auth-storage';
 import { useRemoteScopeStore } from '../stores/remoteScopeStore';

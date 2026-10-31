@@ -4,15 +4,29 @@ const fs = require('node:fs');
 const path = require('node:path');
 const cp = require('node:child_process');
 const crypto = require('node:crypto');
+const windowsCustody = process.platform === 'win32'
+  ? require('../../../scripts/deploy/customer-controller-windows-custody.cjs') : null;
 
 function privateDirectory(file) {
+  if (windowsCustody) { windowsCustody.admitWindowsDirectory(file, true); return; }
   const stat = fs.lstatSync(file);
   if (!stat.isDirectory() || stat.isSymbolicLink() || stat.uid !== process.getuid() ||
       (stat.mode & 0o077) || fs.realpathSync(file) !== file)
     throw Error('Private development build directory required');
 }
 
+function ensurePrivateDirectory(file) {
+  if (windowsCustody) {
+    if (!fs.existsSync(file)) {
+      if (!fs.existsSync(path.dirname(file))) ensurePrivateDirectory(path.dirname(file));
+      windowsCustody.createPrivateWindowsDirectory(file);
+    }
+  } else fs.mkdirSync(file, { recursive: true, mode: 0o700 });
+  privateDirectory(file);
+}
+
 function manifestBytes(file) {
+  if (windowsCustody) return windowsCustody.heldPrivateWindowsBytes(file, 4 * 1024 ** 2);
   const before = fs.lstatSync(file, { bigint: true });
   const stamp = stat => [stat.dev, stat.ino, stat.uid, stat.gid, stat.mode, stat.nlink,
     stat.size, stat.mtimeNs, stat.ctimeNs].join(':');
@@ -56,10 +70,12 @@ function darwinGroupHasNoLiveMembers(group) {
 function createDevelopmentBuildSession({ cwd, env }) {
   if (env.NODE_ENV !== 'development') throw Error('Development builder cannot package releases');
   const base = path.join(cwd, 'dist-dev-electron', '.build-sessions');
-  fs.mkdirSync(base, { recursive: true, mode: 0o700 });
-  privateDirectory(base);
-  const scratch = fs.mkdtempSync(path.join(base, 'session-'));
-  fs.chmodSync(scratch, 0o700);
+  ensurePrivateDirectory(base);
+  const scratch = windowsCustody
+    ? path.join(base, 'session-' + crypto.randomUUID())
+    : fs.mkdtempSync(path.join(base, 'session-'));
+  if (windowsCustody) windowsCustody.createPrivateWindowsChild(base, scratch);
+  else fs.chmodSync(scratch, 0o700);
   const log = path.join(scratch, 'build.log');
   const fd = fs.openSync(log, 'ax', 0o600);
   const child = cp.spawn(process.execPath, [__filename, scratch], {
@@ -106,8 +122,7 @@ function createDevelopmentBuildSession({ cwd, env }) {
       if (relative.startsWith('..') || path.isAbsolute(relative) ||
           !/^[a-f0-9-]{32,64}$/.test(path.basename(directory)))
         throw Error('Original development generation root required');
-      fs.mkdirSync(parent, { recursive: true, mode: 0o700 });
-      privateDirectory(parent);
+      ensurePrivateDirectory(parent);
       if (fs.existsSync(directory)) throw Error('Immutable development generation already exists');
       manifestBytes(sourceManifest);
       return new Promise((resolve, reject) => {
@@ -179,10 +194,14 @@ function createDevelopmentBuildSession({ cwd, env }) {
 async function runWorker() {
   if (!process.send || process.env.NODE_ENV !== 'development' || process.env.AGLIT_DESKTOP_BUILD_WORKER !== '1')
     throw Error('Owned development builder IPC required');
+  // Independent OS-held reader: a lost watcher cannot release source custody
+  // while its original compiler worker is still consuming the checkout.
+  const sourceLease = require('../../../scripts/dev/source-preparation.cjs').acquireSourcePreparationLease();
   const scratch = process.argv[2];
   privateDirectory(scratch);
   const compiled = path.join(scratch, 'compiled');
-  fs.mkdirSync(compiled, { mode: 0o700 });
+  ensurePrivateDirectory(compiled);
+  ensurePrivateDirectory(path.join(compiled, 'desktop-app'));
   const main = require('./build-electron-main.js');
   const mcp = require('./build-mcp-stdio-server.js');
   const contexts = require('./development-esbuild-context.cjs');
@@ -193,6 +212,7 @@ async function runWorker() {
     await contexts.dispose();
     await running?.catch(() => {});
     require('esbuild').stop();
+    sourceLease.close();
     process.exit(0);
   };
   process.once('SIGTERM', () => { void finish().catch(() => process.exit(1)); });
@@ -223,6 +243,17 @@ async function runWorker() {
       delete require.cache[sync];
       fs.rmSync(path.join(compiled, 'desktop-app/scripts'), { recursive: true, force: true });
       require(sync).main();
+      // Stamp these actual final bytes. Development source is allowed to be
+      // dirty, but only a genuinely clean checkout can admit its Pipeline worker.
+      // Renderer HMR is separate; never attribute an older package dist/ UI to
+      // this API/Electron-only candidate. Its own UI output is absent.
+      const identityEnv={...process.env,AGLIT_ELECTRON_DIST_DIR:compiled,AGLIT_VITE_BUILD_OUT_DIR:path.join(compiled,'ui')};
+      delete identityEnv.AGLIT_DEPLOY_SOURCE_COMMIT;
+      delete identityEnv.AGLIT_CONTROLLER_SERVICE_REVISION_BASELINE;
+      for(const key of Object.keys(identityEnv))if(key.startsWith('GIT_'))delete identityEnv[key];
+      cp.execFileSync(process.execPath,[path.join(__dirname,'write-build-info.js')],{
+        cwd:path.resolve(__dirname,'..'),env:identityEnv,stdio:'inherit',timeout:30000,
+      });
       if (!manifestBytes(message.sourceManifest).equals(bytes))
         throw Error('Development source snapshot changed during compilation');
       privateDirectory(path.dirname(message.directory));

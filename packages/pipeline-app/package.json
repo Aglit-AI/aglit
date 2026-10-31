@@ -13,6 +13,7 @@
     "dist",
     "src/device-pipeline-*.cjs",
     "src/device-pipeline-*.d.cts",
+    "src/device-pipeline-local-*.schema.json",
     "src/physical-pipeline-*.cjs",
     "src/physical-pipeline-*.d.cts",
     "src/pipeline-controller-*.cjs",
@@ -48,21 +49,10 @@
     "workspaces:defaults:export": "node scripts/workspaces.cjs export defaults",
     "workspaces:defaults:watch": "node scripts/workspaces.cjs watch defaults",
     "recovery:ssh:setup": "python3 ../../scripts/deploy/setup-managed-recovery-ssh.py",
-    "identities:seed": "node ../../scripts/deploy/seed-managed-device-identities.mjs --upload-secrets",
-    "identities:rotate": "node ../../scripts/deploy/seed-managed-device-identities.mjs --rotate --upload-secrets",
-    "identities:restore": "node ../../scripts/deploy/seed-managed-device-identities.mjs --restore-secrets",
-    "identities:rotate:canary": "node ../../scripts/deploy/seed-managed-device-identities.mjs --rotate --upload-secrets --tags canary",
-    "identities:rotate:linux": "node ../../scripts/deploy/seed-managed-device-identities.mjs --rotate --upload-secrets --device-id 17c125cde5b5f413",
     "accounts:download": "node ../../scripts/deploy/managed-device-account-secrets.mjs download",
     "accounts:upload": "node ../../scripts/deploy/managed-device-account-secrets.mjs upload",
     "accounts:check": "node ../../scripts/deploy/managed-device-account-secrets.mjs check",
-    "secrets:restore:canary": "pnpm run identities:restore -- --tags canary && pnpm run accounts:download -- --tags canary",
     "secrets:check:canary": "pnpm run accounts:check -- --tags canary",
-    "registry:sync": "node ../../scripts/deploy/with-cloudflare-token.mjs -- corepack pnpm --filter @aglit-ai/public-api run sync:managed-device-registry",
-    "registry:sync:mac": "node ../../scripts/deploy/with-cloudflare-token.mjs -- corepack pnpm --filter @aglit-ai/public-api run sync:managed-device-registry -- --device-id 6ff440cb793a8849",
-    "registry:sync:windows": "node ../../scripts/deploy/with-cloudflare-token.mjs -- corepack pnpm --filter @aglit-ai/public-api run sync:managed-device-registry -- --device-id 7ff0961a4b103a28",
-    "registry:sync:linux": "node ../../scripts/deploy/with-cloudflare-token.mjs -- corepack pnpm --filter @aglit-ai/public-api run sync:managed-device-registry -- --device-id 17c125cde5b5f413",
-    "registry:sync:demo": "pnpm run registry:sync:mac && pnpm run registry:sync:windows && pnpm run registry:sync:linux",
     "doctor:secrets": "tmpdir=$(mktemp -d) && AGLIT_MANAGED_DEVICES_SECRETS_ROOT=$tmpdir node --experimental-strip-types ../../scripts/deploy/managed-device-registry.mts resolve-mac --registry data/managed-device-registry.json --device-id 6ff440cb793a8849 >/dev/null && AGLIT_MANAGED_DEVICES_SECRETS_ROOT=$tmpdir node --experimental-strip-types ../../scripts/deploy/managed-device-registry.mts resolve-windows --registry data/managed-device-registry.json --device-id 7ff0961a4b103a28 >/dev/null && AGLIT_MANAGED_DEVICES_SECRETS_ROOT=$tmpdir node --experimental-strip-types ../../scripts/deploy/managed-device-registry.mts resolve-linux --registry data/managed-device-registry.json --device-id 17c125cde5b5f413 >/dev/null && rm -rf $tmpdir",
     "export:defaults": "node scripts/workspaces.cjs export",
     "workspaces:defaults:build-dev": "node scripts/workspaces.cjs build-dev defaults",
@@ -85,6 +75,10 @@
     "pipelines:validate": "node scripts/package-pipeline-config.cjs --validate"
   },
   "exports": {
+    "./local-execution": {
+      "types": "./src/device-pipeline-local-execution.d.cts",
+      "default": "./src/device-pipeline-local-execution.cjs"
+    },
     "./presets/demo": {
       "types": "./presets/demo/index.d.ts",
       "import": "./presets/demo/index.cjs",
@@ -190,6 +184,9 @@
   "type": "module",
   "typesVersions": {
     "*": {
+      "local-execution": [
+        "src/device-pipeline-local-execution.d.cts"
+      ],
       "ui": [
         "dist/index.d.ts"
       ],

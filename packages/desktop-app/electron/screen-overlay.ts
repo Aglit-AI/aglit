@@ -2,7 +2,7 @@ import { BrowserWindow, app, ipcMain, screen, shell } from 'electron';
 import log from 'electron-log/main';
 import * as path from 'path';
 
-import type { ScreenOverlayState } from '../shared/screen-overlay';
+import type { ScreenOverlayState } from '../shared/native/screen-overlay';
 
 interface BorderBounds {
   x: number;

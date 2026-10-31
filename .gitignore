@@ -41,6 +41,11 @@ dist-dev-electron
 packages/desktop-app/shared/desktop-app-profiles.d.ts
 packages/desktop-app/shared/desktop-app-profiles.js
 packages/desktop-app/shared/desktop-app-profiles.js.map
+# Stale in-source TypeScript outputs; Electron builds use dist-electron.
+packages/desktop-app/electron/persistent-desktop-publisher-signing.js
+packages/desktop-app/electron/persistent-desktop-publisher-signing.js.map
+packages/desktop-app/electron/persistent-desktop-publisher-signing.d.ts
+packages/desktop-app/electron/persistent-desktop-publisher-signing.d.ts.map
 packages/pipeline-app/workspaces/defaults/src/tools/**/shared/generated/
 packages/desktop-app/public/remote-access/assets/company-assets/
 dist-test
@@ -405,3 +410,12 @@ packages/pipeline-app/workspaces/*/dist-dev/
 
 # Nested task checkouts duplicate source and are managed independently by Git.
 /task-worktrees/
+
+# Generated historical run captures belong in the owning task/session.
+/docs/remote-access/canary-report-*.html
+/docs/remote-access/qa-chat-panel-*.html
+/docs/remote-access/zero-downtime-*.ndjson
+/docs/remote-access/zero-downtime-*.json
+/docs/remote-access/zero-downtime-*.stop
+/docs/remote-access/mac-bootstrap-deploy-health-*.ndjson
+/docs/remote-access/primary-assistant-email-canary-*.json

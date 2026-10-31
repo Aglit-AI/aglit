@@ -12,6 +12,7 @@ import {
   View,
 } from 'react-native';
 import WebView, { type WebViewProps } from 'react-native-webview';
+import { useMobileLegalDocuments } from '../MobileLegalDocuments';
 
 import { buildMobileWebViewDocumentBridge } from '../../utils/mobileWebViewDocumentBridge';
 import { MOBILE_WEB_SURFACE_CSS } from '../../utils/mobileWebSurface';
@@ -83,6 +84,7 @@ export function MobileAuthenticatedWebViewPage({
   onError,
   onHttpError,
 }: MobileAuthenticatedWebViewPageProps): React.JSX.Element {
+  const openLegalDocument = useMobileLegalDocuments();
   const openSubscriptionPlans = useMobileSubscriptionPlans();
   const documentUrlRef = useRef<string | undefined>(
     source && 'uri' in source ? source.uri : undefined
@@ -277,9 +279,17 @@ export function MobileAuthenticatedWebViewPage({
       try {
         const message = JSON.parse(event.nativeEvent.data) as {
           type?: string;
+          url?: unknown;
           token?: unknown;
           hasEmployeeSelector?: unknown;
         };
+        if (message.type === 'mobileOpenExternalUrl' && Object.keys(message).length === 2 && typeof message.url === 'string' && message.url.length <= 8192) {
+          if (!openLegalDocument(message.url)) {
+            const url = message.url.startsWith('mailto:') ? message.url : externalMobileWebUrl(message.url);
+            if (url) void Linking.openURL(url).catch(() => {});
+          }
+          return;
+        }
         if (message.type === 'aglit:open-subscription-plans' && Object.keys(message).length === 1) {
           openSubscriptionPlans?.();
           return;
@@ -444,13 +454,14 @@ export function MobileAuthenticatedWebViewPage({
         keyboardDisplayRequiresUserAction={false}
         hideKeyboardAccessoryView
         scalesPageToFit={false}
-        originWhitelist={[TRUSTED_MOBILE_WEB_ORIGIN]}
+        originWhitelist={['*']}
         allowUniversalAccessFromFileURLs={false}
         allowFileAccess={false}
         allowFileAccessFromFileURLs={false}
         mixedContentMode="never"
         setSupportMultipleWindows
         onShouldStartLoadWithRequest={request => {
+          if (request.isTopFrame !== false && request.navigationType === 'click' && openLegalDocument(request.url)) return false;
           const decision = mobileWebNavigationDecision(request, TRUSTED_MOBILE_WEB_ORIGIN);
           if (decision === 'external') {
             const url = externalMobileWebUrl(request.url);
@@ -460,6 +471,7 @@ export function MobileAuthenticatedWebViewPage({
         }}
         onOpenWindow={event => {
           if (!isTrustedMobileWebUrl(documentUrlRef.current, TRUSTED_MOBILE_WEB_ORIGIN)) return;
+          if (openLegalDocument(event.nativeEvent.targetUrl)) return;
           const url = externalMobileWebUrl(event.nativeEvent.targetUrl);
           if (url) void Linking.openURL(url).catch(() => {});
         }}

@@ -17,6 +17,7 @@ type MacWebRtcInputCommand = {
     | 'scroll'
     | 'gesture'
     | 'type'
+    | 'systemPromptPassword'
     | 'replaceText'
     | 'replaceBrowserAddress'
     | 'key';
@@ -31,6 +32,7 @@ type MacWebRtcInputCommand = {
   gestureType?: 'touchpad_expand' | 'show_desktop';
   clickType?: 'left' | 'right' | 'double';
   forceHid?: boolean;
+  credentialInput?: boolean;
   clickAuthorized?: boolean;
   globalSeatAuthorized?: boolean;
   pressEnter?: boolean;
@@ -54,7 +56,7 @@ type MacWebRtcInputCommand = {
 };
 
 type HelperResponse =
-  | { type: 'ready'; heldAppKeysVersion?: number }
+  | { type: 'ready'; heldAppKeysVersion?: number; credentialInputVersion?: number }
   | { type: 'ack'; requestId: string }
   | {
       type: 'cursor';
@@ -100,6 +102,7 @@ let worker: ChildProcessWithoutNullStreams | null = null;
 let workerPath: string | null = null;
 let workerStartPromise: Promise<void> | null = null;
 let heldAppKeysVersion = 0;
+let credentialInputVersion = 0;
 const appInputOwner = new AsyncLocalStorage<{ owner: string; windowNumber: number }>();
 export const withMacWebRtcAppInputOwner = <T>(owner: string, windowNumber: number, operation: () => Promise<T>): Promise<T> =>
   appInputOwner.run({ owner, windowNumber }, operation);
@@ -149,6 +152,7 @@ const resetWorker = (error?: Error): void => {
   workerPath = null;
   workerStartPromise = null;
   heldAppKeysVersion = 0;
+  credentialInputVersion = 0;
   cursorSnapshotCache = null;
   cursorSnapshotPromise = null;
 };
@@ -168,6 +172,7 @@ const handleWorkerLine = (line: string): void => {
 
   if (response.type === 'ready') {
     heldAppKeysVersion = response.heldAppKeysVersion === 1 ? 1 : 0;
+    credentialInputVersion = response.credentialInputVersion === 1 ? 1 : 0;
     const ready = pendingRequests.get(READY_ID);
     if (!ready) {
       return;
@@ -401,23 +406,32 @@ export const getMacWebRtcCursorSnapshot = async (): Promise<MacWebRtcCursorSnaps
   return cursorSnapshotPromise;
 };
 
+export const ensureMacGuardedSystemPromptInput = async (): Promise<void> => {
+  await startWorker();
+  if (credentialInputVersion !== 1) throw new Error('Guarded native credential input is unavailable');
+};
+
 export const dispatchMacWebRtcInput = async (
   command: MacWebRtcInputCommand,
   timeoutMs: number = command.type === 'type' ||
+  command.type === 'systemPromptPassword' ||
   command.type === 'replaceText' ||
   command.type === 'replaceBrowserAddress'
     ? MAC_INPUT_WORKER_TYPE_TIMEOUT_MS
     : MAC_INPUT_WORKER_REQUEST_TIMEOUT_MS,
-  options: { waitForResponse?: boolean; beforeOwnedKeyDown?: () => void } = {}
+  options: { waitForResponse?: boolean; beforeOwnedKeyDown?: () => void; sensitive?: boolean } = {}
 ): Promise<void> => {
+  const sensitive = options.sensitive === true || command.credentialInput === true;
   if (process.env.AGLIT_MAC_INPUT_DEBUG === '1') {
     console.log('[macos-webrtc-input-worker] dispatch', {
       pid: process.pid,
-      command,
+      command: command.text === undefined ? command : { ...command, text: '[redacted]' },
       waitForResponse: options.waitForResponse !== false,
     });
   }
   await startWorker();
+  if (sensitive && credentialInputVersion !== 1) throw new Error('Guarded native credential input is unavailable');
+  if (sensitive) command = { ...command, credentialInput: true };
   if (command.keyEvent === 'down' || command.keyEvent === 'up') {
     if (heldAppKeysVersion !== 1 || !command.keyHoldId) throw new Error('Native app held-key support is unavailable');
   }

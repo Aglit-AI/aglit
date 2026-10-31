@@ -13,6 +13,18 @@ install it as `~/Applications/Aglit Host Local Dev.app`. Native changes and
 changes to the signed source loader require a new shell. Ordinary JavaScript
 edits do not require repackaging or signing.
 
+The root launcher also reads app/profile selectors from the checkout's ignored
+`.env.development` before choosing its native owner. Existing shell values and
+explicit `--app` / `--profile-id` options take precedence.
+
+When no signing key is configured, the Mac local Public API creates a private
+session key beside that checkout's isolated Wrangler KV. It reuses the key on
+restart; normal generated-code login still verifies the challenge and account.
+When Gmail delivery is absent, the requested local sign-in code appears in the
+Public API Worker log without requiring verbose mode.
+The Mac supervisor also supplies the browser's localhost API, Console and guest
+runtime routing, so sign-in stays on the same local stack without DNS setup.
+
 ```sh
 pnpm dev
 pnpm dev --app /absolute/Aglit.app
@@ -114,6 +126,23 @@ Verify audio with independent evidence: a timed guest tone must raise decoded
 viewer audio and recover to silence; microphone mute/unmute must change a guest
 recording through the exact installed BlackHole output/input pair. Signing,
 device enumeration and connection status alone do not establish success.
+
+## Desktop permission helper compatibility
+
+Host and Desktop release versions do not need to match. The selected Desktop
+owns `customerCapturePermissionSourceSha256` and its bundled
+`managed-macos-tcc.py`; packaging verifies that these two belong together. Host
+does not compare this hash with its own bootstrap helper or release version.
+An existing valid v1/v2 receipt with an older helper hash triggers the selected
+Desktop's owner-checked migration, then an atomic helper replacement and a new
+receipt. It does not require a Host update or VM recreation.
+
+A missing or mismatched source asset, invalid receipt or lost native authority
+can still block guest worker readiness. Do not bypass the hash check to handle
+release skew. For package acceptance, exercise an older supported Host with an
+updated Desktop on its original VM, confirm migration completes, and perform the
+affected native tool action. A matching receipt or healthy broker alone does
+not prove that a pending permission prompt was handled.
 
 ## Current source entry and capacity checks
 

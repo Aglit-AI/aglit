@@ -8,10 +8,11 @@ import { fileURLToPath } from 'node:url';
 
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)),'../../..');
 if (process.argv.length !== 4 || process.argv[2] !== '--yaml-module' || !path.isAbsolute(process.argv[3]))
-  throw new Error('Use --yaml-module with an isolated installed yaml 2.8.4 directory');
+  throw new Error('Use --yaml-module with the installed Host YAML parser directory');
 const require = createRequire(import.meta.url);
 const yamlRoot = fs.realpathSync(process.argv[3]);
-if (JSON.parse(fs.readFileSync(path.join(yamlRoot,'package.json'),'utf8')).version !== '2.8.4') throw new Error('Frozen yaml 2.8.4 parser required');
+const yamlVersion = JSON.parse(fs.readFileSync(path.join(repo,'packages/host-app/package.json'),'utf8')).devDependencies.yaml;
+if (!/^\d+\.\d+\.\d+$/.test(yamlVersion) || JSON.parse(fs.readFileSync(path.join(yamlRoot,'package.json'),'utf8')).version !== yamlVersion) throw new Error('Declared pinned Host YAML parser required');
 const yaml = require(yamlRoot);
 const canonical = 'scripts/sync/sync-runtime-api.js';
 const source = fs.readFileSync(path.join(repo,canonical),'utf8');
@@ -24,6 +25,10 @@ const context = vm.createContext({__dirname:path.join(repo,'scripts/sync'),conso
     if (name === 'fs') return readOnlyFs;
     if (name === 'path') return path;
     if (name === 'yaml') return yaml;
+    if (name === './types-tooling.cjs') return Object.freeze({load:dependency=>{
+      if(dependency!=='yaml')throw new Error('Unexpected canonical parser dependency');
+      return yaml;
+    }});
     if (name === './boolean-schema-type') return require(path.join(repo,'scripts/sync/boolean-schema-type.js'));
     if (name === './write-file-if-changed') return {writeFileIfChanged:()=>{throw new Error('Canonical writer unavailable');}};
     throw new Error('Unexpected canonical generator dependency');

@@ -115,6 +115,15 @@ const getInjectedBaseUrl = (): string | null => {
       return trimmed;
     }
   }
+  const nativeBase = (window as any).electronAPI?.runtimeApiBaseUrl;
+  if (!hasRemoteRuntimeContext() && typeof nativeBase === 'string') {
+    try {
+      const url = new URL(nativeBase);
+      if (url.protocol === 'http:' && ['127.0.0.1', 'localhost'].includes(url.hostname) &&
+          url.port && url.pathname === '/' && !url.username && !url.password && !url.search && !url.hash)
+        return url.origin;
+    } catch { /* Retain the existing browser-origin fallback. */ }
+  }
   return null;
 };
 

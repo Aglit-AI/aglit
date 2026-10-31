@@ -1,5 +1,5 @@
 import type {OriginalLaunchContextReference} from './original-agle-launch-context.cjs';
-export interface PipelineCommandContext {kind:'original-agle'|'original-windows';reference:OriginalLaunchContextReference;reviewedNamesSha256:string}
+export type PipelineCommandContext = {kind:'original-agle'|'original-windows';reference:OriginalLaunchContextReference;reviewedNamesSha256:string}|import('./device-pipeline-local-execution.cjs').LocalPipelineCommandContext;
 export type PipelineExecutionStatus = 'pending' | 'running' | 'succeeded' | 'failed' | 'interrupted' | 'skipped';
 export type PipelineTaskReference = {taskId:string;runId:string;sessionId?:string;status?:string;nativeStatus?:string;agentId?:string;workspaceId?:string;deviceId?:string};
 export type PipelineNode = {key:string;branch:string;stageId:string;command?:string;agent?:string;name:string;needs:string[];platform?:'darwin'|'win32'|'linux';employeeId?:string;workflow?:boolean;retry?:'automatic'|'manual'};
@@ -84,8 +84,8 @@ export interface DevicePipelineService {
   start():void;
   close():Promise<void>;
   getNativeSupervisorCustody():Promise<{pid:number;birth:string;launchPath:string;pipelineId:string;runId:string;attemptId:string}[]>;
-  getLegacyAdoptionDefinitions(id:string,bindings:Record<string,{targetId:string;branch:string;gateStages?:Record<string,string>}[]>):Promise<(DevicePipeline & {nodes:PipelineNode[];legacyTargets:{targetId:string;branch:string;gateStages?:Record<string,string>}[]})[]>;
-  applyLegacyAdoption(input:{repositoryId:string;legacyTargetsByPipeline:Record<string,{targetId:string;branch:string;gateStages?:Record<string,string>}[]>;configurationSha256:string;configuration:unknown;configurationText:string;snapshot:import('./legacy-pipeline-snapshot.cjs').LegacyPipelineSnapshot;remoteEvidence:import('./legacy-pipeline-adoption.cjs').LegacyRemoteEvidence}):Promise<LegacyAdoptionReceipt>;
+  getLegacyAdoptionDefinitions(id:string,bindings:Record<string,import('./legacy-pipeline-adoption.cjs').LegacyTargetBinding[]>):Promise<(DevicePipeline & {nodes:PipelineNode[];legacyTargets:import('./legacy-pipeline-adoption.cjs').LegacyTargetBinding[]})[]>;
+  applyLegacyAdoption(input:{repositoryId:string;legacyTargetsByPipeline:Record<string,import('./legacy-pipeline-adoption.cjs').LegacyTargetBinding[]>;configurationSha256:string;configuration:unknown;configurationText:string;snapshot:import('./legacy-pipeline-snapshot.cjs').LegacyPipelineSnapshot;remoteEvidence:import('./legacy-pipeline-adoption.cjs').LegacyRemoteEvidence}):Promise<LegacyAdoptionReceipt>;
   applyLegacyCompanionAdoption(input:{repositoryId:string;owner:PhysicalHostPipelineOwner;certificateSha256:string;configurationSha256:string;configuration:unknown;configurationText:string;snapshot:import('./original-windows-pipeline-snapshot.cjs').OriginalWindowsPipelineSnapshot;remoteEvidence:import('./legacy-pipeline-adoption.cjs').LegacyRemoteEvidence}):Promise<LegacyAdoptionReceipt & {runnerId:'eglit';owner:PhysicalHostPipelineOwner;certificateSha256:string}>;
   getLegacyCompanionAdoptionReceipt(id:string):Promise<(LegacyAdoptionReceipt & {runnerId:'eglit';owner:PhysicalHostPipelineOwner;certificateSha256:string})|null>;
   getLegacyAdoptionReceipt(id:string):Promise<LegacyAdoptionReceipt|null>;

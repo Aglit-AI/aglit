@@ -6,7 +6,7 @@
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 
-import type { ScreenOverlayState } from '../../../../desktop-app/shared/screen-overlay';
+import type { ScreenOverlayState } from '../../../../desktop-app/shared/native/screen-overlay';
 import { getAssetPath } from '../../utils/assets';
 import { ElementBorder } from './ElementBorder';
 

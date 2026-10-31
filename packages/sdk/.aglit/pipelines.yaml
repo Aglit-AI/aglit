@@ -1,0 +1,28 @@
+version: 1
+name: SDK
+cache:
+  directory: ~/.aglit-ai/pipelines/sdk
+inputs:
+  - ../types
+  - ../crypto
+  - ../public-api-client
+  - ../../scripts/sync
+  - ../../scripts/dev/deployer-secrets.cjs
+  - ../../scripts/deploy
+stages:
+  - id: build
+    name: Build standalone package
+    command: build
+    runner:
+      platform: darwin
+  - id: default
+    name: Publish npm
+    command: deploy
+    metadata:
+      - label: npm
+        url: https://www.npmjs.com/package/@aglit-ai/sdk
+    workflows:
+      - id: verify-production
+        name: Verify public package
+        command: deploy:verify-production
+        retry: automatic

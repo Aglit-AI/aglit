@@ -20,9 +20,15 @@ if($r.mode -ceq 'automatic'){
   [Console]::Write((OfficialCli (Join-Path $vendor[0].InstallLocation 'app\resources\codex.exe')));exit 0
  }
 }
+$exe=Join-Path $r.root 'codex.exe'
+if(Test-Path -LiteralPath $exe){
+ $file=Get-Item -LiteralPath $exe -Force
+ if($file.PSIsContainer -or ($file.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $file.Length -ne ${customerWindowsCodexRelease.cli.bytes} -or (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant() -cne '${customerWindowsCodexRelease.cli.sha256}'){throw 'Existing native dependency preserved'}
+ [Console]::Write((OfficialCli $exe));exit 0
+}
 $package=Join-Path $r.root 'official.msix'
 if(!(Test-Path -LiteralPath $package)){
- $temporary=Join-Path $r.root ('download-'+[guid]::NewGuid().ToString()+'.msix')
+ $temporary=Join-Path $r.root ('d-'+[guid]::NewGuid().ToString('N')+'.msix')
  try{
   if($null -ne $r.packagePath){
    # The installed Host supplies only its independently pinned resource path.

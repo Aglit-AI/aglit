@@ -1,12 +1,37 @@
 {
   "name": "@aglit-ai/cli",
-  "version": "0.1.0",
+  "version": "0.1.10",
   "description": "Install and manage Aglit Computer Use",
   "license": "UNLICENSED",
   "type": "commonjs",
-  "bin": { "aglit": "bin/aglit.cjs" },
-  "files": ["bin", "src", "README.md"],
-  "engines": { "node": ">=22" },
-  "dependencies": { "yauzl": "3.4.0" },
-  "publishConfig": { "access": "public" }
+  "bin": {
+    "aglit": "bin/aglit.cjs"
+  },
+  "files": [
+    "bin",
+    "src",
+    "README.md"
+  ],
+  "os": ["darwin"],
+  "cpu": ["arm64"],
+  "engines": {
+    "node": ">=22"
+  },
+  "dependencies": {
+    "@clack/prompts": "1.8.1",
+    "yauzl": "3.4.0"
+  },
+  "devDependencies": {
+    "npm": "11.21.1"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "scripts": {
+    "build": "node ../../scripts/deploy/package-build-dependencies.cjs && node ../../scripts/deploy/npm-package-release.cjs --check",
+    "deploy": "node ../../scripts/deploy/npm-package-release.cjs",
+    "deploy:verify-production": "node ../../scripts/deploy/npm-package-release.cjs --verify",
+    "release": "node ../../scripts/deploy/npm-package-release.cjs",
+    "check": "node --check bin/aglit.cjs && node --check src/ui.cjs"
+  }
 }

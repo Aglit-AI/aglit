@@ -52,12 +52,9 @@ function configuration(registry, workspaces, deviceId, catalog) {
   });
   const self = members.find(x => x.deviceId === deviceId);
   if (self.agentId !== reference.primaryAssistantAgentId) fail('invalid_roster', 'Registered assistant does not match the team assignment.');
-  if (!Array.isArray(reference.remoteAccessAllowedEmailPatterns) || !reference.remoteAccessAllowedEmailPatterns.length ||
-      reference.remoteAccessAllowedEmailPatterns.some(pattern => !(device.remoteAccessAllowedEmailPatterns ?? []).includes(pattern)))
-    fail('invalid_access_policy', 'Workspace requires an explicit access allowlist within the registered device policy.');
   return { deviceId, deviceName: device.deviceName, workspaceId: workspace.workspaceId, slug: reference.slug,
     agentId: self.agentId, teamId: team.id, teamName: team.name, taskIdPrefix: team.taskIdPrefix,
-    allowedEmails: reference.remoteAccessAllowedEmailPatterns, members,
+    members,
     runtimeResources: read(path.join(__dirname, '../../packages/root-workspace/package.json')).files.filter(file => /^skills\/[^/]+\/(?:[^/]+\/)*[^/]+\.md$/.test(file)) };
 }
 function payload(resourcesRoot, config, baselineRoot) {
@@ -109,8 +106,10 @@ function configure(resourcesRoot, config) {
   // pointer elsewhere cannot permanently override its default assistant/team.
   const metadata = { ...p.metadata, primaryAssistantAgentId: config.agentId, primaryAssistantName: config.deviceName,
     teamId: config.teamId, teamName: config.teamName, taskIdPrefix: config.taskIdPrefix,
-    remoteAccessAllowedEmailPatterns: config.allowedEmails, employeeTeams: [p.team],
+    employeeTeams: [p.team],
     employeeIds: p.assignments.map(x => x.employeeId), deviceAssignments: p.assignments };
+  delete metadata.remoteAccessAllowedEmailPatterns;
+  delete metadata.remoteAccessAllowedEmailPatternsOverride;
   const backups = path.join(resourcesRoot, 'workspaces', '.bootstrap-backups', `${Date.now()}-${process.pid}`);
   fs.mkdirSync(backups, { recursive: true });
   for (const [file, value] of [[p.metadataPath, metadata], [p.agentsPath, p.agents.filter(x => config.members.some(m => m.agentId === x.id))]]) {

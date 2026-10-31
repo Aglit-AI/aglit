@@ -5,6 +5,35 @@ import type {
 
 export type { EmployeeDeviceAssignment, RegisteredDeviceDescriptor };
 
+/** Private native provisioning, never part of the renderer device inventory.
+ * Shape: schema/host-phone-bridge.schema.json. Enrollment is checked separately
+ * against the OS-owned guest receipt, not against caller-supplied identifiers.
+ */
+export interface HostPhoneBridge {
+  kind: 'aglit-host-phone-bridge-v1';
+  installationId: string; hostBinding: string; vmId: string; enrollmentRevision: string;
+  bridgeUrl: string; token: string;
+}
+export function parseHostPhoneBridge(value: unknown, owner: Pick<HostPhoneBridge,
+  'installationId' | 'hostBinding' | 'vmId' | 'enrollmentRevision'>): HostPhoneBridge {
+  const fail = () => { throw Error('Original Host phone connection required'); };
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return fail();
+  const v = value as HostPhoneBridge;
+  const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+  if (Object.keys(v).sort().join(',') !== 'bridgeUrl,enrollmentRevision,hostBinding,installationId,kind,token,vmId' ||
+      v.kind !== 'aglit-host-phone-bridge-v1' || typeof v.installationId !== 'string' || !uuid.test(v.installationId) ||
+      typeof v.enrollmentRevision !== 'string' || !uuid.test(v.enrollmentRevision) ||
+      typeof v.hostBinding !== 'string' || !/^customer-mac:[0-9a-f]{64}$/.test(v.hostBinding) ||
+      typeof v.vmId !== 'string' || !v.vmId.startsWith('aglit-') || !uuid.test(v.vmId.slice(6)) ||
+      ['installationId', 'hostBinding', 'vmId', 'enrollmentRevision'].some(k => v[k as keyof HostPhoneBridge] !== owner[k as keyof typeof owner]) ||
+      typeof v.token !== 'string' || v.token.length > 4096 || !/^[A-Za-z0-9._~+/-]*$/.test(v.token) ||
+      typeof v.bridgeUrl !== 'string' || v.bridgeUrl.length > 128 ||
+      !/^http:\/\/(?:10\.[0-9.]+|192\.168\.[0-9.]+):[0-9]{1,5}$/.test(v.bridgeUrl)) return fail();
+  const url = new URL(v.bridgeUrl);
+  if (url.origin !== v.bridgeUrl || !url.port || Number(url.port) < 1 || Number(url.port) > 65535) return fail();
+  return { ...v };
+}
+
 /** Canonical backend presentation for an assigned employee's desktop stream. */
 export function getEmployeeDesktopLabel(name: string, platform?: string): string {
   const deviceTypes: Record<string, string> = {

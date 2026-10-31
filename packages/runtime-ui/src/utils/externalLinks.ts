@@ -19,6 +19,11 @@ export const openExternalUrl = (href: string | null | undefined): boolean => {
   if (typeof window === 'undefined') {
     return false;
   }
+  const mobileBridge = (window as unknown as { ReactNativeWebView?: { postMessage(message: string): void } }).ReactNativeWebView;
+  if (typeof mobileBridge?.postMessage === 'function') {
+    mobileBridge.postMessage(JSON.stringify({ type: 'mobileOpenExternalUrl', url: trimmedHref }));
+    return true;
+  }
   const openExternal = window.electronAPI?.openExternal;
   if (typeof openExternal !== 'function') {
     return false;

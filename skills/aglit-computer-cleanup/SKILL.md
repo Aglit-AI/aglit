@@ -9,6 +9,17 @@ Keep the current device-bound task/run and original physical host. Daily and Pip
 
 Measure actual free bytes and relevant pressure before/after. Keep a bounded outside-Git disposition ledger; recheck ownership, native use and release/service pins before mutation. Unknown or stale state stays protected. Preserve user data, credentials and active/paused work; use the supported collector and its original locks. Report removed, retained and unknown outcomes separately from logical/shared allocation. A merged fix or successful preview does not prove installed adoption or recovered capacity.
 
+
+Pipeline and local release output belongs under ~/.aglit-ai/pipelines.
+Reuse fixed target build/output folders. Automatic Pipeline, pnpm-prune,
+mobile-output and guest deploy-cache cleanup jobs have been removed at Allen's
+request; do not restore them or make their retired metadata checks a release
+prerequisite. For an explicitly authorized purge, stop the relevant writers,
+preserve authored source, device data and the running app, remove the exact
+generated paths with ordinary filesystem commands, and verify actual free bytes.
+Older retention case notes are historical evidence, not instructions to recreate
+the removed jobs.
+
 ## Read only the relevant procedure
 
 | Task | Reference |

@@ -32,6 +32,7 @@ x-aglit-public-api-client:
     - /remote-access/api/pipelines
     - /_sites/context
     - /api/team/access
+    - /api/team/setup
     - /api/downloads/customer/mac
     - /api/downloads/customer/mac/versions/{version}/assets/{assetName}
     - /api/downloads/customer/mac/factories/{archiveName}
@@ -178,23 +179,22 @@ paths:
   /api/downloads/customer/mac:
     get:
       operationId: get_api_downloads_customer_mac
-      summary: Public signed customer Mac installer
-      description: Public publisher-owned installer metadata only. Never exposes user, device, fleet, repository, or storage metadata.
+      summary: Public Host app store destination
+      description: Fixed publisher-owned store destination and publication availability only. No user, device, repository or storage metadata.
       security: []
       responses:
         '200':
-          description: Admitted customer installer
+          description: Host store distribution
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/PublicCustomerDownload'
-        '404':
-          description: No admitted customer installer
+                $ref: '#/components/schemas/PublicCustomerStoreDownload'
+        '400': { description: Unsupported query }
   /api/downloads/customer/mac/versions/{version}/assets/{assetName}:
     get:
       operationId: get_api_downloads_customer_mac_versions_version_assets_assetName
-      summary: Public immutable customer installer asset
-      description: Only a publisher-admitted customer manifest and matching signed DMG are downloadable. Versioned GitHub host releases remain pinned to their inspected receipt. Unknown queries and arbitrary artifact names are rejected.
+      summary: Retired Host installer asset
+      description: GitHub Host installers are retired. Valid historical names return Gone; unknown queries and arbitrary artifact names are rejected.
       security: []
       parameters:
         - name: version
@@ -210,20 +210,14 @@ paths:
             type: string
             pattern: '^(customer-installer\.json|Aglit\.Customer-[0-9]+\.[0-9]+\.[0-9]+-mac-arm64\.dmg)$'
       responses:
-        '200':
-          description: Admitted immutable asset bytes
-          content:
-            application/octet-stream:
-              schema:
-                type: string
-                format: binary
-        '404':
-          description: Asset unavailable or not admitted
+        '400': { description: Invalid version, asset name or unsupported query }
+        '410': { description: Host installers are distributed through app stores }
+
   /api/downloads/customer/mac/factories/{archiveName}:
     get:
       operationId: get_api_downloads_customer_mac_factories_archiveName
-      summary: Public immutable qualified customer Mac factory archive
-      description: Only publisher-admitted factory archive bytes are exposed. The archive name is its SHA-256 digest. Unknown queries, arbitrary storage paths and unpublished images are rejected. No user, employee, device or storage metadata is returned. The signed installer catalog independently pins the complete archive digest and size.
+      summary: Retired Mac factory archive
+      description: Factory archive distribution is retired. Store Hosts use the official Apple restore and bootstrap path. Valid historical names return Gone without a storage request.
       security: []
       parameters:
         - name: archiveName
@@ -233,33 +227,28 @@ paths:
             type: string
             pattern: '^[a-f0-9]{64}\.tvm$'
       responses:
-        '200':
-          description: Qualified immutable factory archive bytes
-          content:
-            application/octet-stream:
-              schema: { type: string, format: binary }
         '400': { description: Invalid archive name or unsupported query }
-        '404': { description: Qualified factory archive unavailable }
+        '410': { description: Factory archive distribution retired }
+
   /api/downloads/customer/windows:
     get:
       operationId: get_api_downloads_customer_windows
-      summary: Public customer Windows installer
-      description: Public publisher-owned installer metadata only. Never exposes user, device, fleet, repository, or storage metadata. Signed Windows manifests bind the verified public publisher; legacy unsigned releases require an explicit unsigned manifest.
+      summary: Public Host app store destination
+      description: Fixed publisher-owned store destination and publication availability only. No user, device, repository or storage metadata.
       security: []
       responses:
         '200':
-          description: Admitted customer installer
+          description: Host store distribution
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/PublicCustomerWindowsDownload'
-        '404':
-          description: No admitted customer installer
+                $ref: '#/components/schemas/PublicCustomerStoreDownload'
+        '400': { description: Unsupported query }
   /api/downloads/customer/windows/versions/{version}/assets/{assetName}:
     get:
       operationId: get_api_downloads_customer_windows_versions_version_assets_assetName
-      summary: Public immutable customer Windows installer asset
-      description: Only a publisher-admitted customer manifest and matching Windows EXE are downloadable. Versioned GitHub host releases remain pinned to their inspected receipt. Unknown queries and arbitrary artifact names are rejected.
+      summary: Retired Host installer asset
+      description: GitHub Host installers are retired. Valid historical names return Gone; unknown queries and arbitrary artifact names are rejected.
       security: []
       parameters:
         - name: version
@@ -275,15 +264,9 @@ paths:
             type: string
             pattern: '^(customer-installer-windows\.json|Aglit\.Customer-[0-9]+\.[0-9]+\.[0-9]+-windows-x64\.exe)$'
       responses:
-        '200':
-          description: Admitted immutable asset bytes
-          content:
-            application/octet-stream:
-              schema:
-                type: string
-                format: binary
-        '404':
-          description: Asset unavailable or not admitted
+        '400': { description: Invalid version, asset name or unsupported query }
+        '410': { description: Host installers are distributed through app stores }
+
   /pipeline:
     get:
       operationId: pipeline_console
@@ -540,11 +523,32 @@ paths:
       security: []
       responses:
         '302': { description: Fixed return to the canonical Aglit sign-in page }
+  /api/team/setup:
+    post:
+      operationId: setup_account_team
+      summary: Set up an account-owned team from registered computers
+      description: Requires the consolidated verified human account, without impersonation. The CLI uses this route after registering the user's computer. Every supplied computer must belong to the authenticated account. The CLI derives the workspace and assistant binding from the local app; no hosted workspace record is required. Existing teams additionally require fresh accepted team-admin membership. Unknown inputs are rejected before writes. The request ID makes creation idempotent; identifiers and claimed roles never grant access. Team invitations remain explicit and accounts remain invite-only.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AccountTeamSetup' }
+      responses:
+        '200':
+          description: Persisted team registration, managed at teams.aglit.ai
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TeamManagementTeam' }
+        '400': { description: Invalid or unknown inputs }
+        '401': { description: Verified human account required }
+        '403': { description: Account ownership and team administrator membership required }
+        '409': { description: Registration or request identity conflict }
+        '503': { description: Team storage unavailable }
   /api/team/access:
     get:
       operationId: team_management_snapshot
-      summary: Read administered teams or monitor managed team access
-      description: Requires the consolidated verified human session or OAuth identity, without impersonation. Accepted team admins see their teams. The backend platform directory monitoring permission additionally permits read-only inspection of every centrally registered managed team and its member email addresses. Monitoring reads are audited in the team policy store. Each team reports canManage from fresh accepted admin membership; monitoring grants no invitations, revocations, agent/device access or email-message access. Customer installations outside the managed catalog are not included.
+      summary: Read account-owned teams and their invitation policies
+      description: Requires the consolidated verified human session or OAuth identity, without impersonation. Accepted team members see their registered teams; only current administrators can manage invitations. Each team reports canManage from fresh accepted admin membership; Account identifiers never grant invitations, revocations or device access.
       responses:
         '200':
           description: Fresh access policies; failed team reads are explicit
@@ -2173,11 +2177,11 @@ paths:
   /api/subscriptions/access:
     get:
       operationId: getSubscriptionAccess
-      summary: One account subscription shared across Mac, Windows, Android and iOS
+      summary: Account access and verified subscription shared across Mac, Windows, Android and iOS
       security: [{ sessionCookie: [] }, { bearerAuth: [] }]
       responses:
         '200':
-          description: Verified Anywhere Access entitlement; never derived from Stripe
+          description: Authenticated Anywhere Access eligibility under the bundled release policy; paid ownership remains store-verified
           content:
             application/json:
               schema:
@@ -2247,6 +2251,7 @@ paths:
                       billingPeriod: { type: string, enum: [year] }
         '400': { description: Invalid or unknown plan query }
         '401': { description: Authentication required }
+        '409': { description: Purchases are disabled by the bundled free-release policy }
         '503': { description: Microsoft Store service unavailable }
   /api/subscriptions/windows/verify:
     post:
@@ -2277,11 +2282,11 @@ paths:
   /api/subscriptions/mobile:
     get:
       operationId: getMobileSubscription
-      summary: Current 30-day account trial and verified store subscription for the authenticated account
+      summary: Bundled release access, account trial and verified store subscription for the authenticated account
       security: [{ sessionCookie: [] }, { bearerAuth: [] }]
       responses:
         '200':
-          description: Verified Anywhere Access entitlement; never derived from Stripe
+          description: Authenticated Anywhere Access eligibility under the bundled release policy; paid ownership remains store-verified
           content:
             application/json:
               schema:
@@ -2426,7 +2431,7 @@ paths:
     post:
       operationId: post_api_users_auth_email_demo_eligibility
       summary: POST /api/users/auth/email/demo-eligibility
-      description: Schema entry for POST /api/users/auth/email/demo-eligibility.
+      description: Legacy metadata-free email-code eligibility check. Any valid email qualifies, independent of enterprise, team or domain. New account creation remains invitation-only after email verification.
       responses:
         '200':
           description: Success
@@ -2536,7 +2541,7 @@ paths:
     get:
       operationId: get_api_users_me_demo_eligibility
       summary: GET /api/users/me/demo-eligibility
-      description: Schema entry for GET /api/users/me/demo-eligibility.
+      description: Legacy account eligibility response. Does not grant access to a computer or model provider.
       responses:
         '200':
           description: Success
@@ -2641,7 +2646,7 @@ paths:
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/GenericObject'
+              $ref: '#/components/schemas/PublicApiComputerRegistrationRequest'
       responses:
         '200':
           description: Success
@@ -3666,20 +3671,20 @@ components:
         minLength: 1
   schemas:
     SubscriptionAccessStatus:
-      description: Account entitlement shared across all platforms. Buying again on another platform is not required.
+      description: Authenticated account eligibility shared across platforms. The bundled free-release policy may grant access without a purchase; hasSubscription always describes verified store ownership.
       type: object
       additionalProperties: false
       required: [userId, hasSubscription, teamExempt, trialStartedAt, trialExpiresAt, trialActive, entitled, store, expiresAt, productId, appleAccountToken, googleAccountId]
       properties:
         userId: { type: string }
-        hasSubscription: { type: boolean }
+        hasSubscription: { type: boolean, description: Actual active store subscription; free-release access never creates paid ownership. }
         teamExempt: { type: boolean, const: false, deprecated: true, description: Team membership does not grant subscription access. }
         trialStartedAt: { type: [number, 'null'], description: Effective account trial start in Unix milliseconds; defaults to Aglit account creation. }
-        trialExpiresAt: { type: [number, 'null'], description: End of the 30-day account trial in Unix milliseconds. }
+        trialExpiresAt: { type: [number, 'null'], description: End of the persisted account trial in Unix milliseconds; existing grants remain unchanged. }
         trialActive: { type: boolean }
-        entitled: { type: boolean }
+        entitled: { type: boolean, description: Access eligibility under the bundled release policy or verified subscription and trial. Authentication and device/workspace authorization are still required. }
         store: { type: [string, 'null'], enum: [apple, google, microsoft, null] }
-        expiresAt: { type: [number, 'null'], description: End of current access in Unix milliseconds; the later of an active account trial and active subscription. }
+        expiresAt: { type: [number, 'null'], description: End of current access in Unix milliseconds; null for the bundled free release, otherwise the later of an active account trial and active subscription. }
         productId: { type: string }
         appleAccountToken: { type: string, format: uuid }
         googleAccountId: { type: string }
@@ -3695,6 +3700,22 @@ components:
     PipelineConfigStage: {"type":"object","additionalProperties":false,"required":["id","command"],"properties":{"enabledByDefault":{"type":"boolean","default":true,"description":"Initial stage gate only. An explicit operator gate always takes precedence."},"needs":{"type":"array","minItems":1,"maxItems":32,"uniqueItems":true,"items":{"type":"string","pattern":"^[a-z0-9][a-z0-9-]{0,63}$"},"description":"Optional terminal stage: reference only earlier stage/workflow IDs in this same branch. It starts disabled and does not block the preceding delivery sequence."},"id":{"type":"string","pattern":"^[a-z0-9][a-z0-9-]{0,63}$"},"name":{"type":"string","minLength":1,"maxLength":160},"command":{"type":"string","pattern":"^[a-z0-9][a-z0-9:-]{0,127}$"},"runner":{"$ref":"#/components/schemas/PipelineConfigRunner"},"url":{"type":"string","format":"uri","pattern":"^https://","maxLength":2048},"text":{"type":"string","minLength":1,"maxLength":2048},"workflows":{"type":"array","maxItems":16,"items":{"$ref":"#/components/schemas/PipelineConfigWorkflow"}},"retry":{"enum":["manual","automatic"],"default":"manual"},"metadata":{"type":"array","maxItems":16,"items":{"type":"object","additionalProperties":false,"required":["label"],"minProperties":2,"properties":{"label":{"type":"string","minLength":1,"maxLength":160},"text":{"type":"string","minLength":1,"maxLength":2048},"url":{"type":"string","format":"uri","pattern":"^https://","maxLength":2048}}}}},"allOf":[{"if":{"required":["needs"]},"then":{"required":["enabledByDefault"],"properties":{"enabledByDefault":{"const":false},"workflows":{"maxItems":0}}}}]}
     PipelineConfigWorkflow: {"oneOf":[{"type":"object","additionalProperties":false,"required":["id","command"],"properties":{"id":{"type":"string","pattern":"^[a-z0-9][a-z0-9-]{0,63}$"},"name":{"type":"string","minLength":1,"maxLength":160},"command":{"type":"string","pattern":"^[a-z0-9][a-z0-9:-]{0,127}$"},"agent":{"allOf":[{"type":"string"},{"type":"number"}]},"retry":{"enum":["manual","automatic"],"default":"manual"},"runner":{"$ref":"#/components/schemas/PipelineConfigRunner"}}},{"type":"object","additionalProperties":false,"required":["id","agent"],"properties":{"id":{"type":"string","pattern":"^[a-z0-9][a-z0-9-]{0,63}$"},"name":{"type":"string","minLength":1,"maxLength":160},"command":{"allOf":[{"type":"string"},{"type":"number"}]},"agent":{"type":"string","minLength":1,"maxLength":16000},"retry":{"enum":["manual","automatic"],"default":"manual"},"runner":{"$ref":"#/components/schemas/PipelineConfigRunner"}}}]}
     PipelinePackageConfig: {"description":"One pipeline per .aglit/pipelines.yaml. Lists execute in order; named parallel members split and the following list item joins.","type":"object","additionalProperties":false,"required":["version","name","cache","stages"],"properties":{"version":{"const":1},"name":{"type":"string","minLength":1,"maxLength":160},"selfUpdate":{"type":"boolean","default":true,"description":"Automatically queue changes to this pipeline source or configuration. Admitted runs keep their frozen source; the latest pending source replaces older pending observations."},"description":{"type":"string","minLength":1,"maxLength":2000},"cache":{"type":"object","additionalProperties":false,"required":["directory"],"properties":{"directory":{"type":"string","minLength":1,"maxLength":1024}}},"inputs":{"type":"array","maxItems":128,"items":{"type":"string","minLength":1,"maxLength":1024,"pattern":"^[A-Za-z0-9._/*?{}-]+$"}},"watch":{"type":"array","minItems":1,"maxItems":128,"uniqueItems":true,"description":"Optional literal package-relative file or directory paths that alone trigger subsequent automatic runs. Other source/configuration changes update the definition without starting a run. Initial discovery still admits the current source. Native publisher input freshness remains mandatory.","items":{"type":"string","minLength":1,"maxLength":1024,"pattern":"^(?!\\.{1,2}(?:/|$))(?!.*\\/\\.{1,2}(?:/|$))[A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)*$"}},"stages":{"$ref":"#/components/schemas/PipelineConfigSequence"}}}
+    PublicCustomerStoreDownload:
+      type: object
+      additionalProperties: false
+      required: [success, platform, storeUrl, available]
+      properties:
+        success: { type: boolean, enum: [true] }
+        platform: { type: string, enum: [mac, windows] }
+        storeUrl:
+          type: string
+          format: uri
+          enum:
+            - https://apps.apple.com/app/id6826745396
+            - https://apps.microsoft.com/detail/9NXF276M579P
+        available:
+          type: boolean
+          description: True only after this public store listing is confirmed available.
     PublicCustomerDownload:
       type: object
       additionalProperties: false
@@ -6463,14 +6484,31 @@ components:
         status: { type: string, enum: [queued, restart_started, failed, expired] }
         expires_at: { type: string, format: date-time }
         poll_interval_seconds: { type: integer, const: 60 }
+    AccountTeamSetup:
+      type: object
+      additionalProperties: false
+      required: [requestId, teamName, workspaceId, managerDeviceId, managerAgentId, deviceIds]
+      properties:
+        requestId: { type: string, format: uuid }
+        teamId: { type: string, minLength: 1, maxLength: 128, description: Existing team to update; omission creates a new account-owned team. }
+        companyId: { type: string, minLength: 1, maxLength: 128, description: Existing policy scope when importing an existing team. The backend independently verifies accepted administration and device ownership; this identifier grants no access. }
+        teamName: { type: string, minLength: 1, maxLength: 120 }
+        workspaceId: { type: string, minLength: 1, maxLength: 128 }
+        managerAgentId: { type: string, minLength: 1, maxLength: 128 }
+        managerDeviceId: { type: string, minLength: 1, maxLength: 128 }
+        deviceIds:
+          type: array
+          minItems: 1
+          maxItems: 50
+          uniqueItems: true
+          items: { type: string, minLength: 1, maxLength: 128 }
     TeamManagementSnapshot:
       type: object
       additionalProperties: false
-      required: [teams, partial, coverage, canMonitorAllTeams]
+      required: [teams, partial, coverage]
       properties:
-        canMonitorAllTeams: { type: boolean, description: Backend-derived directory monitoring permission for the authenticated human. Grants read access only within the managed catalog. }
-        coverage: { type: string, const: managed_teams }
-        teams: { type: array, maxItems: 100, description: Teams administered by the authenticated human or all centrally registered teams when the human has platform directory monitoring permission., items: { $ref: '#/components/schemas/TeamManagementTeam' } }
+        coverage: { type: string, const: account_teams }
+        teams: { type: array, maxItems: 100, description: Teams owned by or shared with the authenticated account., items: { $ref: '#/components/schemas/TeamManagementTeam' } }
         partial: { type: boolean }
     TeamManagementTeam:
       type: object
@@ -6478,7 +6516,7 @@ components:
       required: [companyId, teamId, teamName, workspaceId, workspaceName, revision, canManage, agents, members]
       properties:
         companyId: { type: string }
-        canManage: { type: boolean, description: Fresh accepted team_admin membership. Read-only monitoring never grants this capability. }
+        canManage: { type: boolean, description: Fresh accepted team_admin membership. }
         teamId: { type: string }
         teamName: { type: string }
         workspaceId: { type: string }
@@ -7159,6 +7197,19 @@ components:
           type: string
         connectorToken:
           type: string
+    PublicApiComputerRegistrationRequest:
+      type: object
+      additionalProperties: false
+      required: [deviceId, deviceName]
+      properties:
+        deviceId: { type: string, minLength: 1, maxLength: 128 }
+        deviceName: { type: string, minLength: 1, maxLength: 120 }
+        publicKey: { type: string, maxLength: 8192, description: This computer's public signing key. The private key remains on the computer. Existing key pins cannot be overwritten. }
+        appVersion: { type: string, maxLength: 128 }
+        platform: { type: string, enum: [mac, win, linux] }
+        specs: { $ref: '#/components/schemas/PublicApiDeviceSpecs' }
+        agentEmailBoxes: { type: array, maxItems: 50, items: { $ref: '#/components/schemas/PublicApiAgentEmailBox' } }
+        enabled: { type: boolean }
     PublicApiDeviceTunnelRegistrationRequest:
       type: object
       required:
@@ -7305,7 +7356,6 @@ components:
           enum:
             - personal
             - shared
-            - managed
         scopeType:
           type: string
           enum:

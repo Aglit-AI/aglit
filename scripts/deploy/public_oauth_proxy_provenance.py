@@ -10,7 +10,11 @@ import urllib.request
 from urllib.parse import urlsplit
 
 SOURCE_PATHS = ('packages/host-setup-shared/src/contracts/oauth-proxy-release.cjs',)
-CONTRACT_SHA256 = '4732be9ffcaf1bb10725d72b872d3b7cc1e368c4e9d49a1c0c76541274772483'
+CONTRACT_SHA256 = 'bd35e5f05c6d22545914aeb9bb767529c1dffd37afd397f7b3ab3d4748402cbb'
+MAC_CONTRACT_SHA256S = {CONTRACT_SHA256, '4732be9ffcaf1bb10725d72b872d3b7cc1e368c4e9d49a1c0c76541274772483'}
+WINDOWS_ROOT = 'resources/cli-proxy-api/'
+WINDOWS_EXECUTABLE_SHA256 = '42574a2a028058ab0e7473e15b99cbb5e5370a46c70839c830758ee549b7a052'
+WINDOWS_LICENSE_SHA256 = '93df585e5fa07ead6d47a3ab2dbdf0255782a39fe830022c0274a70394223cc8'
 ARCHIVE_SHA256 = '1febf0f15bef7cc70630496a4f5b145d1faafedf2c8bf0ae4d5648f0972b24be'
 EXECUTABLE_SHA256 = '510a1f974a5b409bd9ee016d6f9ebcf6eb0b0f2a562858543d15af0e8deb5275'
 LICENSE_SHA256 = '879792e89cf1bdd6a8d446033ec87e30496f97dcafc4656dc53f641509b346a6'
@@ -38,7 +42,7 @@ def logical(name):
 
 
 def applies(name, platform):
-    return platform == 'mac' and logical(name) in (ROOT + 'cli-proxy-api', ROOT + 'LICENSE')
+    return (platform == 'mac' and logical(name) in (ROOT + 'cli-proxy-api', ROOT + 'LICENSE')) or (platform == 'win' and name in (WINDOWS_ROOT + 'cli-proxy-api.exe', WINDOWS_ROOT + 'LICENSE'))
 
 
 class PublicRedirect(urllib.request.HTTPRedirectHandler):
@@ -95,7 +99,11 @@ def admitted_prefix(name, body, source, source_blobs, platform):
     need(applies(name, platform) and type(body) is bytes and
          isinstance(source, str) and re.fullmatch('[a-f0-9]{40}', source) and
          type(source_blobs) is dict and type(source_blobs.get(SOURCE_PATHS[0])) is bytes and
-         hashlib.sha256(source_blobs[SOURCE_PATHS[0]]).hexdigest() == CONTRACT_SHA256)
+         hashlib.sha256(source_blobs[SOURCE_PATHS[0]]).hexdigest() in (MAC_CONTRACT_SHA256S if platform == 'mac' else {CONTRACT_SHA256}))
+    if platform == 'win':
+        executable = name == WINDOWS_ROOT + 'cli-proxy-api.exe'
+        need(len(body) == (73961472 if executable else 1137) and hashlib.sha256(body).hexdigest() == (WINDOWS_EXECUTABLE_SHA256 if executable else WINDOWS_LICENSE_SHA256))
+        return len(body)
     if logical(name) == ROOT + 'LICENSE':
         need(0 < len(body) <= 65536 and hashlib.sha256(body).hexdigest() == LICENSE_SHA256)
         return len(body)

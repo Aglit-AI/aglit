@@ -29,7 +29,7 @@ function parsePackage(value){
 }
 function parseInput(value){return value?.kind===packageSchema.properties.kind.const?parsePackage(value):parse(value);}
 async function packageReleaseArchive(input){
- native.original();const value=parsePackage(input);native.frozen(value.toolingSourceCommit);admitCanonicalQueues(native.repo);
+ native.assertNativeBuilder();const value=parsePackage(input);native.frozen(value.toolingSourceCommit);admitCanonicalQueues(native.repo);
  const saved=native.held(value.buildReceipt,32768);let archive,outputLock;
  try{
   const built=JSON.parse(saved.bytes),producer=path.dirname(path.dirname(value.buildReceipt));
@@ -76,7 +76,7 @@ async function packageReleaseArchive(input){
   const descriptor={kind:'aglit-customer-native-guest-archive-v2',platform:'darwin',arch:'arm64',sourceCommit:built.source,version:built.version,url:'https://github.com/'+repository+'/releases/download/'+release.releaseTag('desktop-app',built.version)+'/'+asset.name,bytes:archive.bytes,sha256:archive.sha256,publisherTeamId:'8DVJD3J343',bundleId:'ai.aglit.desktop',baselineFingerprint:info.fingerprint};
   require('./package-customer-mac.cjs').validate(require('./customer-guest-archive.schema.json'),descriptor);
   saved.assertCurrent();archive.assertCurrent();assertProducer();outputLock?.assertHeld();native.frozen(value.toolingSourceCommit);
-  const central=path.join(os.userInfo().homedir,'.aglit-ai/purgeable-artifacts');native.directory(central);
+  const central=path.join(os.userInfo().homedir,'.aglit-ai/pipelines/artifacts');native.directory(central);
   const output=path.join(central,'customer-package-guest-archive-'+value.outputId);need(!fs.existsSync(output));fs.mkdirSync(output,{mode:0o700});
   writeJson(output,'inspection-receipt.json',inspected);writeJson(output,'customer-guest-baseline.json',descriptor);
   writeJson(output,'artifact-receipt.json',{kind:'aglit-customer-mac-package-guest-archive-receipt-v1',sourceCommit:built.source,toolingSourceCommit:value.toolingSourceCommit,buildReceipt:value.buildReceipt,buildReceiptSha256:crypto.createHash('sha256').update(saved.bytes).digest('hex'),archive:file,sha256:archive.sha256,bytes:archive.bytes,baselineFingerprint:info.fingerprint,publicationUrl:publication.url,rebuilt:false,publishedByThisOperation:false,installationVerified:false});
@@ -87,14 +87,14 @@ async function packageReleaseArchive(input){
 }
 async function packageArchive(input){
  if(input?.kind===packageSchema.properties.kind.const)return packageReleaseArchive(input);
- native.original();const value=parse(input);native.frozen(value.toolingSourceCommit);admitCanonicalQueues(native.repo);
+ native.assertNativeBuilder();const value=parse(input);native.frozen(value.toolingSourceCommit);admitCanonicalQueues(native.repo);
  native.resources(value.appPath);native.publisher(value.appPath);
  native.command('/usr/bin/codesign',['--verify','--deep','--strict','-R','=anchor apple generic and certificate leaf[subject.OU] = "8DVJD3J343"',value.appPath]);
  need(native.command('/usr/libexec/PlistBuddy',['-c','Print :CFBundleIdentifier',path.join(value.appPath,'Contents/Info.plist')])==='ai.aglit.desktop');
  const version=native.command('/usr/libexec/PlistBuddy',['-c','Print :CFBundleShortVersionString',path.join(value.appPath,'Contents/Info.plist')]);
  need(version===require('../../packages/desktop-app/package.json').version);
  const admitted=native.buildArchiveInfo(value.appPath,value.sourceCommit),before=nativeGuestTree(value.appPath,value.sourceCommit);
- const central=path.join(os.userInfo().homedir,'.aglit-ai/purgeable-artifacts');native.directory(central);
+ const central=path.join(os.userInfo().homedir,'.aglit-ai/pipelines/artifacts');native.directory(central);
  const output=path.join(central,'customer-native-guest-archive-'+value.outputId);need(!fs.existsSync(output));fs.mkdirSync(output,{mode:0o700});
  const archive=path.join(output,path.posix.basename(new URL(value.url).pathname));
  native.command('/usr/bin/ditto',['-c','-k','--norsrc','--noextattr','--noqtn','--keepParent',value.appPath,archive],1048576,900000);
@@ -121,7 +121,7 @@ async function packageArchive(input){
 module.exports={parse,parsePackage,packageArchive,packageReleaseArchive};
 if(require.main===module){
  if(process.argv.length!==3||!path.isAbsolute(process.argv[2]))throw Error('One protected archive-only input required');
- native.original();const held=native.held(process.argv[2],16384);let value;
+ native.assertNativeBuilder();const held=native.held(process.argv[2],16384);let value;
  try{value=parseInput(require('../vm/mac/customer-factory-qualification/build-contract.cjs').parse(held.bytes.toString('utf8')));held.assertCurrent();}finally{held.close();}
  void packageArchive(value).then(result=>console.log(JSON.stringify(result))).catch(()=>{console.error('Native archive-only guest stopped; private App and partials preserved, no publication or installation.');process.exitCode=1;});
 }

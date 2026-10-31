@@ -79,6 +79,9 @@ const useRemoteKv = isProdMode;
 
 // Load env before deriving any host/port constants used by the local proxy.
 loadEnvironment();
+if (!isProdMode && process.platform === 'darwin') {
+  require('./local-session-signing-key.cjs').prepareMacLocalSessionSigningKey(process.env);
+}
 if (!isProdMode) {
   reconcileLegacyLocalRouting(process.env, key =>
     readEnvValue(`.env.development.${PLATFORM_SUFFIX}`, key) ||
@@ -97,7 +100,7 @@ if (
     `${YELLOW}Inherited remote-access origin conflicted with packaged development data. Using the development env file so local dev can start.${RESET}`
   );
 }
-warnIfEmailDeliveryUnavailable();
+noteLocalEmailDelivery();
 warnIfGmailDelegatedUserLooksLikeSenderAlias();
 
 // Worker configurations - use production wrangler.toml files but with local/remote mode
@@ -322,6 +325,8 @@ const LOCAL_OVERRIDES = {
   DEV_ALLOWED_ORIGINS:
     process.env.DEV_ALLOWED_ORIGINS ||
     [
+      process.env.AGLIT_LOCAL_APP_PUBLIC_ORIGIN ||
+        `https://${process.env.AGLIT_LOCAL_APP_HOSTNAME || 'console.aglit.app'}`,
       `http://localhost:${process.env.AGLIT_LOCAL_PUBLIC_API_PORT || process.env.PUBLIC_API_PORT || '8787'}`,
       `http://localhost:${process.env.AGLIT_LOCAL_WEB_VITE_PORT || process.env.VITE_WEB_APP_PORT || '5173'}`,
       `http://localhost:${process.env.AGLIT_LOCAL_APP_VITE_PORT || process.env.VITE_APP_PORT || '6173'}`,
@@ -400,7 +405,7 @@ function warnIfGmailDelegatedUserLooksLikeSenderAlias() {
   );
 }
 
-function warnIfEmailDeliveryUnavailable() {
+function noteLocalEmailDelivery() {
   if (isProdMode) {
     return;
   }
@@ -408,16 +413,7 @@ function warnIfEmailDeliveryUnavailable() {
     return;
   }
 
-  console.warn(
-    [
-      `${YELLOW}⚠️  Local email-code delivery is not configured for Gmail service-account sending.${RESET}`,
-      '   Required: GOOGLE_GMAIL_SEND_DELEGATED_USER_EMAIL plus either',
-      '   GOOGLE_GMAIL_SEND_SERVICE_ACCOUNT_JSON or both',
-      '   GOOGLE_GMAIL_SEND_SERVICE_ACCOUNT_CLIENT_EMAIL and GOOGLE_GMAIL_SEND_SERVICE_ACCOUNT_PRIVATE_KEY.',
-      '   Without these, POST /auth/email/request-code will return email_login_delivery_unavailable.',
-      '   Use `pnpm --filter @aglit-ai/public-api run dev:prod` when you need local code with remote service-account secrets.',
-    ].join('\n')
-  );
+  console.info('Local email sign-in uses a generated code printed in the Public API Worker log.');
 }
 const STABLE_REMOTE_ACCESS_DIST_DIR = 'remote-access-dist';
 const DEV_REMOTE_ACCESS_DIST_DIR = 'remote-access-dev-dist';
@@ -1373,19 +1369,9 @@ function ensureWorkspacePackageLinks() {
 ensureWorkspacePackageLinks();
 ensureOpenApiGeneratedTypesAreCurrent();
 
-// Wrangler consumes compiled package entries. Rebuild this small dependency chain
-// in order on direct API startup; the workspace supervisor owns continuous watches.
-for (const [name, script, output] of [
-  ['shared-ui', 'build:management', 'dist/management/index.js'],
-  ['pipeline-app', 'build:ui', 'dist/index.js'],
-  ['team-app', 'build:module', 'dist/index.js'],
-]) {
-  const packageRoot = path.join(REPO_ROOT, 'packages', name);
-  if (getLatestMtimeMs(path.join(packageRoot, 'src')) > getLatestMtimeMs(path.join(packageRoot, output))) {
-    execSync('pnpm --filter @aglit-ai/' + name + ' run ' + script, { cwd: REPO_ROOT, stdio: 'inherit' });
-  }
-}
-
+// Share canonical cold-package preparation; a failed compiler's partial index
+// never counts as a completed build.
+require('../../../../scripts/dev/shared-stack-prerequisites.cjs').prepareSharedStack({publicApi: true});
 
 function clearPublicApiDevLock() {
   const current = readJsonFile(PUBLIC_API_DEV_LOCK_PATH);
@@ -1787,7 +1773,8 @@ function startWorker(worker) {
   const wranglerArgs = [
     'dev',
     '--log-level',
-    process.env.AGLIT_DEV_VERBOSE_LOGS === '1' ? 'log' : 'warn',
+    process.env.AGLIT_DEV_VERBOSE_LOGS === '1' || (!isProdMode && worker.name === 'public-api')
+      ? 'log' : 'warn',
     '--config',
     workerConfigPath,
     '--port',
@@ -1940,15 +1927,16 @@ function startLocalSubdomainHostProxy() {
       req.headers[':authority'] ||
       `${DEFAULT_LOCAL_APP_HOST}:${LOCAL_SUBDOMAIN_PROXY_PORT}`;
     const originalHostname = originalHost.replace(/:\d+$/, '').trim().toLowerCase();
-    const canonicalAppOrigin = `${LOCAL_APP_PUBLIC_PROTOCOL}://${DEFAULT_LOCAL_APP_HOST}`;
+    const canonicalAppOrigin = `${LOCAL_APP_PUBLIC_PROTOCOL}://${DEFAULT_LOCAL_APP_HOST}${isLoopbackHost(DEFAULT_LOCAL_APP_HOST) ? ':' + LOCAL_SUBDOMAIN_PROXY_PORT : ''}`;
     if (
+      originalHostname !== DEFAULT_LOCAL_APP_HOST && (
       originalHostname === '127.0.0.1' ||
       originalHostname === 'localhost' ||
       originalHostname === 'aglit.app' ||
       originalHostname === 'www.aglit.app' ||
       originalHostname === 'aglit.test' ||
       originalHostname === 'www.aglit.test' ||
-      originalHostname === 'console.aglit.test'
+      originalHostname === 'console.aglit.test')
     ) {
       const redirectLocation = `${canonicalAppOrigin}${req.url || '/'}`;
       res.writeHead(307, {
@@ -2493,64 +2481,6 @@ function startLocalSubdomainHostProxy() {
   });
 }
 
-function deployBundledWorkspaceDefaults() {
-  if (isProdMode) {
-    return;
-  }
-  if (process.env.AGLIT_SKIP_DEFAULT_WORKSPACE_DEPLOY === '1') {
-    console.log(
-      `${YELLOW}Skipping bundled workspace defaults seed (AGLIT_SKIP_DEFAULT_WORKSPACE_DEPLOY=1).${RESET}`
-    );
-    return;
-  }
-
-  console.log(
-    `${GREEN}Bundled workspace defaults are code-exported; skipping legacy local KV workspace seed.${RESET}`
-  );
-}
-
-function seedLocalModelCompanyAllowlist(children, isShuttingDown) {
-  if (!isolateLocalKv) {
-    return;
-  }
-  const packageDirectory = path.resolve(__dirname, '..', '..');
-  const syncScript = path.join(
-    packageDirectory,
-    'scripts',
-    'sync-model-company-allowlist-to-kv.mjs'
-  );
-  console.log(`${GREEN}Seeding signed-device model proxy authorization into local KV...${RESET}`);
-  const startedAt = Date.now();
-  const child = spawn(process.execPath, [syncScript, '--local'], {
-    cwd: packageDirectory,
-    env: process.env,
-    stdio: ['ignore', 'inherit', 'inherit'],
-  });
-  children.add(child);
-  // Seed availability is not HTTP readiness. Missing authorization records continue to be
-  // denied by the existing worker middleware; never substitute permissive warmup data.
-  const timeout = setTimeout(() => {
-    console.warn('Local authorization seed exceeded 120s; stopping its process tree.');
-    killProcessTree(child.pid, 'SIGKILL');
-  }, 120_000);
-  child.once('error', error => {
-    console.warn(`Local authorization seed could not start: ${error.message}`);
-  });
-  child.once('close', code => {
-    clearTimeout(timeout);
-    children.delete(child);
-    if (isShuttingDown()) return;
-    console.log(`Local authorization seed exited (${code}) after ${Date.now() - startedAt}ms.`);
-    if (code !== 0) {
-      console.warn('Authorization seed failed; HTTP workers remain available. Retrying in 60s.');
-      const retry = setTimeout(() => {
-        if (!isShuttingDown()) seedLocalModelCompanyAllowlist(children, isShuttingDown);
-      }, 60_000);
-      retry.unref?.();
-    }
-  });
-}
-
 async function main() {
   if (useRemoteKv) {
     const missingSettings = [
@@ -2705,11 +2635,6 @@ async function main() {
 
   WORKERS.forEach(startManagedWorker);
   localSubdomainHostProxy = await startLocalSubdomainHostProxy();
-  if (!isProdMode) {
-    console.log('');
-    deployBundledWorkspaceDefaults();
-    console.log('');
-  }
 
   // Handle graceful shutdown
   process.on('SIGINT', () => {
@@ -2736,7 +2661,6 @@ async function main() {
     process.exit(0);
   });
 
-  seedLocalModelCompanyAllowlist(children, () => shuttingDown);
 }
 
 main().catch(error => {

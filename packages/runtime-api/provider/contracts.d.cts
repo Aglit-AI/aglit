@@ -41,6 +41,8 @@ export interface CommandSpec {
   commandArgs: string[];
   /** Native conversation input is sent over the provider protocol, never argv or tool output. */
   codexNativeInput?: {
+    ambientContext?: { localTimeZone: string };
+    coldDeveloperInstructions?: string;
     prompt: string;
     resumeSessionId?: string | null;
     developerInstructions?: string;

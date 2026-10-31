@@ -1,3 +1,4 @@
+import { isMobileNativeRuntimeView } from '../../api/private-native-runtime';
 import { runtimeAPI, type RuntimeEncryptedPayloadEnvelope } from '../../api/runtime-api';
 
 type Scope = { deviceId: string; workspaceId?: string };
@@ -9,7 +10,7 @@ const transport: Transport = {
   async open(scope, signal) {
     const url = runtimeAPI.getTaskChangesStreamUrl(scope);
     const parsed = new URL(url, window.location.origin);
-    if (runtimeAPI.getContext() === 'remote') {
+    if (runtimeAPI.getContext() === 'remote' || isMobileNativeRuntimeView()) {
       return runtimeAPI.fetchRaw('GET', parsed.pathname + parsed.search, undefined, {
         headers: { Accept: 'text/event-stream' },
         signal,

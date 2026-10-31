@@ -2,7 +2,7 @@ import {
   MAX_WEB_AUTHN_MESSAGE_BYTES,
   parseWebAuthnViewerMessage,
   type WebAuthnHostMessage,
-} from '../../../../desktop-app/shared/desktop-webauthn-protocol';
+} from '../../../../desktop-app/shared/auth/desktop-webauthn-protocol';
 
 type NativeReply = {
   success?: boolean;

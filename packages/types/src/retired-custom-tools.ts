@@ -5,7 +5,7 @@ import { RETIRED_WEBSITE_TOOL_IDS } from './retired-website-tools';
 export const RETIRED_CUSTOM_TOOL_IDS = [
   ...RETIRED_WEBSITE_TOOL_IDS,
   // The local provider also accepts normalized and legacy-prefixed copies.
-  'p1_vm', 'custom_p1_vm', 'local_p1_vm',
+  'custom_p1_vm', 'local_p1_vm',
   'p1_code', 'custom_p1_code', 'local_p1_code',
 ] as const;
 

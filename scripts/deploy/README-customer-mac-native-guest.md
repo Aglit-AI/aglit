@@ -1,7 +1,10 @@
 # First Mac guest native baseline
 
-Build this once on the original Agle guest, using its admitted
-`/opt/homebrew/Cellar/node@24/24.14.1_1/bin/node`. The small host controller uses
+Build on any macOS ARM64 computer with a standalone supported Node (22 or
+newer), owned build inputs and the required signing tools. A physical Mac or a
+VM is supported; no employee registration, hardware UUID, username or fixed Node
+installation path is required. Input custody follows the current build user.
+The small host controller uses
 `electron-builder.customer.config.cjs`; this separate full guest uses
 `electron-builder.customer-guest.config.cjs`. Later application/UI/provider
 updates use the enrolled public compiled-runtime Git feed. No physical-host

@@ -52,6 +52,7 @@ const publicMessages = {
   guest_owner_login_required: "Sign in inside your mini computer to finish connecting its owner, then retry setup.",
   guest_configuration_owner_changed: "Aglit couldn’t verify the original owner of this mini computer. Reopen setup to reconnect. Your mini computer and accounts are preserved.",
   guest_browser_extension_disabled: "Enable the Aglit browser extension inside your mini computer, then retry setup.",
+  guest_browser_file_access_required: "Inside your mini computer, open Chrome’s extensions page (chrome://extensions), select Details for ChatGPT, and enable Allow access to file URLs. Then retry setup. This allows the browser tool to select local files for uploads.",
   guest_browser_setup_failed: "Aglit couldn’t finish preparing the browser inside your mini computer. Retry setup. Your mini computer and accounts are preserved.",
   guest_automation_preparation_failed: "Aglit couldn’t prepare control of other apps inside your mini computer. Retry setup. Your mini computer and accounts are preserved.",
   guest_configuration_pending: "Another AI setup step is still running. Wait for it to finish, then try again.",
@@ -137,7 +138,7 @@ export function customerSetupFailureDetails(failure: unknown): CustomerSetupFail
   const configurationCode = /^(?:Guest employee configuration failed|Guest browser setup verification failed): ([a-z][a-z0-9_]{0,95})$/.exec(unwrapped)?.[1];
   const displayCode = configurationCode ?? (typeof nativeCode === 'string' && /^[A-Za-z][A-Za-z0-9_.-]{0,95}$/.test(nativeCode) ? nativeCode :
     /^[A-Za-z][A-Za-z0-9_.-]{0,95}$/.test(unwrapped) ? unwrapped : undefined);
-  if (!knownCause && displayCode) return { code: displayCode, message: Object.hasOwn(publicMessages, displayCode)
+  if (!knownCause && displayCode) return { code: displayCode, message: Object.prototype.hasOwnProperty.call(publicMessages, displayCode)
     ? publicMessages[displayCode as keyof typeof publicMessages] : displayCode };
   const code = knownCause ?? (missingFile ? 'ENOENT' : 'SETUP_UNKNOWN');
   return { code, message: publicMessages[code] };

@@ -10,6 +10,38 @@ Related: [Codex native session lifecycle](./codex-native-session-lifecycle.md),
 [Model proxy service](../packages/model-proxy-service/README.md),
 `skills/aglit-model-proxy-rollout/SKILL.md`.
 
+## Managed custom endpoint configuration
+
+Managed devices expose an **Aglit Model Proxy** preset through the existing
+Custom Endpoint configuration and agent provider selector. The authenticated,
+device-scoped `GET /system/model-endpoints` route verifies the configured local
+signer's managed identity before discovering models. Unmanaged devices receive
+an empty preset list; failed verification/discovery returns unavailable.
+
+Managed Mac and Windows bootstrap scripts seed this preset into the registered
+runtime profile using the shared public `scripts/deploy/managed-model-provider.json`.
+Mac seeding follows the existing original-device signer preflight. Windows native
+and VM setup preserve their existing key enrollment and signer startup path. The
+preset contains no key, bearer token or authorization header; `chatProvider: aglit`
+keeps inference on that signer. Bootstrap preserves unrelated settings, endpoint
+registrations and an existing Aglit model choice. New or previously non-Aglit
+selections use the backend's `default` model sentinel. Seeding metadata does not
+establish app, gateway or Console readiness.
+
+The preset uses the existing endpoint registry (`customEndpoints` and
+`chatEndpointId`) and saves `chatProvider: aglit`. Inference therefore retains
+the existing signed transport rather than the custom Ollama bridge. The browser
+receives the public endpoint URL and model metadata, with no signer URL, key,
+bearer token or generated signature. Existing provider selections remain until
+the user chooses and saves the preset.
+
+GPT choices come from native Codex discovery with the installed CLI package
+version, restricted to models the runtime supports. The generic OpenAI catalog
+supplies other providers; it must not reintroduce retired GPT names. Native
+catalog reads allow at most 1 MiB (the observed catalog was 655,825 bytes), while
+health and generic discovery retain the smaller 256 KiB bound. Both discovery
+and a completed inference request are required when validating this path.
+
 ## Required path
 
 ### Packaged Codex launch gate (October 10, 2026)

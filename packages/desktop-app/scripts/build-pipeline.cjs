@@ -37,7 +37,12 @@ for (const script of ['install:electron','build:screen-capture-helper','build:ca
   run(['--filter', '@aglit-ai/desktop-app', 'run', script], script.replace(/:/g, '-'));
 }
 if (env.AGLIT_ENABLE_HOME_ASSISTANT_HELPER_BUILD === '1') run(['--filter','@aglit-ai/desktop-app','run','build:home-assistant-helper'], 'home-assistant-helper');
-for (const target of ['sync-interfaces', 'build-ui', 'build-api', 'build-electron', 'prepare-runtime']) nx('@aglit-ai/desktop-app', target);
+for (const target of ['sync-interfaces', 'build-ui']) nx('@aglit-ai/desktop-app', target);
+// Interface-cache restoration owns the generated directory. Recreate the native
+// identity afterward and before Nx hashes either compiler's inputs, including on
+// a cold builder restoring compiled outputs from the remote cache.
+run(['--filter', '@aglit-ai/desktop-app', 'exec', 'node', 'scripts/prepare-windows-system-prompt-identity.cjs'], 'system-prompt-native-identity');
+for (const target of ['build-api', 'build-electron', 'prepare-runtime']) nx('@aglit-ai/desktop-app', target);
 // Source revision is delivery metadata, not a reason to invalidate unchanged code.
 const finish = startStage('desktop', 'provenance');
 const stamp = spawnSync(process.execPath, ['packages/desktop-app/scripts/write-build-info.js'], { cwd: root, env, stdio: 'inherit' });

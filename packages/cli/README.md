@@ -7,15 +7,22 @@ After the CLI and a compatible signed desktop release have been published:
 
 ```sh
 pnpm add -g @aglit-ai/cli
-aglit install
-aglit init
+aglit
+aglit ui
+aglit start
 aglit status
 aglit disable
 aglit enable
 aglit uninstall
 ```
 
-`init` opens Aglit's Google login in the browser, asks for a computer name,
+Run `aglit` in an interactive terminal to open the guided setup. `aglit init`
+also runs this flow and installs the signed runtime if it is missing. Setup asks
+for a computer name and AI provider, then enables Anywhere Access. It runs in
+the background without a window-mode prompt. After setup, `aglit ui`
+opens the Desktop window using the same app and profile. `aglit start` hides its window without disabling its connection.
+
+Setup opens Aglit's Google login in the browser,
 detects existing Codex/Claude logins, and uses a configured authenticated provider
 or the sole available provider. Multiple usable providers prompt for a choice.
 Provider login detection is not an inference acceptance check. Original provider
@@ -24,19 +31,44 @@ accounts remain owned by the user; uninstall does not delete their original logi
 ```sh
 aglit init --name "Office Mac" --provider codex
 aglit providers
-aglit teams
-aglit init --name "Office Mac" --provider auto --team TEAM_ID
-aglit invite colleague@example.com --team TEAM_ID
+aglit rename --name "Office Mac"
+aglit console
+aglit team --name "My team"
+aglit teams --open
+aglit pipelines
+aglit pipelines --open
+aglit invite USER_EMAIL --team TEAM_ID
 ```
 
-For unattended setup, provide `--name` and an explicit `--provider` when detection
+Setup registers a Personal computer with your signed-in account. It asks for its
+name and AI provider, requests the required OS permissions, guides installation of
+the Aglit AI Chrome extension, and enables Anywhere Access. Team selection and
+pipeline discovery are separate from setup.
+Use `aglit team --name "My team"` to associate this computer with a team on your account. The CLI derives its installed workspace; no server-side workspace record or private-key provisioning is required. Manage invitations at teams.aglit.ai.
+Use `aglit teams` to inspect memberships and `aglit pipelines --open` to open the
+encrypted pipeline viewer. A listed device does not prove its pipelines are connected.
+
+For unattended setup, use `aglit init --json --name "Office Mac" --provider codex
+--account YOUR_EMAIL`. `--account` checks the actual signed-in
+account before configuration or remote access is enabled; it never selects or
+impersonates an account. JSON mode and redirected input skip interactive prompts.
+Provide an explicit `--provider` when detection
 cannot select a single provider. Initial account login and OS consent still need
 the user. On macOS, Screen Recording and Accessibility must be granted before
 `init` enables access. The native tray offers status, enable/disable, Console and
 quit while the application shell stays hidden. Login-item registration starts
 the same private profile on the next user login.
 
-`--team` selects the existing backend team/invitation scope. It does not grant team
+Setup requests native screen-capture and Accessibility consent one at a time,
+waiting up to 110 seconds for each grant before continuing. If macOS previously
+denied access, enable the application in the opened System Settings pane. An
+unapproved permission stops setup with remote access disabled; rerun `aglit init`
+to resume. macOS may require an application restart after a screen-capture grant.
+Successful registration prints the direct employee link at
+`https://console.aglit.ai/employees/<device-id>` and includes it as `employeeUrl`
+in JSON output.
+
+`aglit invite EMAIL --team TEAM_ID` uses the existing backend invitation scope. It does not grant team
 members access to a separately registered personal computer. The backend requires
 current accepted membership/admin authority for its operations; a pending
 invitation is not access. Shared computer enrollment needs an authoritative team
@@ -67,3 +99,41 @@ identity. It never adopts a managed guest's key or changes its registration.
 
 See [architecture and acceptance](../../docs/computer-use.md). The source CLI can
 be inspected without installation using `node packages/cli/bin/aglit.cjs --help`.
+
+## Updates
+
+One CLI installation includes the correct signed Desktop runtime for this
+computer. The runtime assets are bundled internally through npm; no separate
+runtime package installation is needed.
+Downloads verify the npm package integrities, every runtime part, the complete
+Desktop archive and the native publisher before launch. GitHub delta downloads
+are not used by this installation.
+
+Automatic update checks run while Desktop is active. They preserve the computer's
+account, device identity and profile, and wait for an idle runtime before a native
+restart. Use `aglit update --check` to inspect available updates, `aglit update`
+to apply one, and `aglit updates off` or `aglit updates on` to change automatic
+checks. New installations follow `latest`; experimental installations can save
+an explicit channel with `aglit init --channel embedded`.
+
+## Current coexistence limitation
+
+Computer Use currently selects the same local ports as ordinary Aglit Desktop.
+When Desktop already owns those ports, browser sign-in can reach that existing
+app instead of Computer Use. Concurrent browser-login setup remains unqualified.
+
+A separate Computer Use port range requires registering
+`http://localhost:49127/oauth/google/callback` on the existing Google OAuth client.
+Google currently rejects this proposed callback with `redirect_uri_mismatch`.
+No port change has shipped; provider registration and native acceptance remain
+required before qualifying coexistence.
+
+Anywhere Access requires a two-factor security code by default; an explicit off preference is preserved. In CLI headless mode, incoming connection requests display the code in a native window without opening the full app. This requires a logged-in graphical desktop session; an SSH-only/server environment cannot display the prompt. Codes are not printed to the terminal.
+
+After computer-use permissions, setup opens the published Aglit AI Chrome Web Store
+listing. Choose Add to Chrome and approve Chrome’s prompt. Setup waits until the
+Store extension is installed and enabled in Chrome’s selected profile; it never
+changes a disabled extension setting or browser policy. Installation detection is
+separate from browser-control connectivity.
+
+This release supports Apple Silicon Macs. Windows publication is deferred until its signed native runtime is available.

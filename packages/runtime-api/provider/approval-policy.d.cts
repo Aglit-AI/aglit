@@ -6,7 +6,10 @@ export interface RuntimeToolApprovalPolicyInput {
   /** An explicit per-chat choice overrides legacy automatic/hidden bypasses. */
   consumerApprovalMode?: 'intelligent' | 'read_only' | 'all';
   authenticatedEmployeeTaskDelegation: boolean;
+  enforceActionPolicy?: boolean;
   requiresApproval: boolean;
+  /** Code-owned intelligent policy cannot be disabled by legacy autopilot/hidden flags. */
+  enforceActionPolicy?: boolean;
   enableDesktopApprovals: boolean;
   sessionAutoApprove: boolean;
   userInitiated: boolean;
@@ -20,5 +23,6 @@ export function consumerToolRequiresApproval(input: {
   readOnly: boolean;
   riskScore: number | null;
   sensitive: boolean;
+  policyRequiresApproval?: boolean | null;
 }): boolean;
 export function shouldRequireRuntimeToolApproval(input: RuntimeToolApprovalPolicyInput): boolean;

@@ -550,21 +550,24 @@ if (process.platform === 'darwin' && process.arch === 'arm64' && process.env.AGL
   };
 }
 
-if (process.platform === 'darwin' && process.env.AGLIT_GITHUB_RELEASE === '1' && process.env.AGLIT_GITHUB_RELEASE_PACKAGE === 'desktop-app') {
+if (['darwin','win32'].includes(process.platform) && process.env.AGLIT_GITHUB_RELEASE === '1' && process.env.AGLIT_GITHUB_RELEASE_PACKAGE === 'desktop-app') {
   const oauth = require('./scripts/utils/customer-oauth-proxy-resources.cjs').admitOAuthProxyResources(process.env.AGLIT_CUSTOMER_OAUTH_PROXY_DIRECTORY);
   process.once('exit', oauth.close);
   config.extraResources = [...(config.extraResources || []), ...oauth.extraResources];
   const hook = value => {
+    if(value===undefined&&process.platform==='win32')return async()=>{};
     const loaded = typeof value === 'function' ? value : require(path.resolve(__dirname, value));
     const callable = typeof loaded === 'function' ? loaded : loaded?.default;
     if (typeof callable !== 'function') throw Error('Callable canonical Mac packaging hook required');
     return callable;
   };
   const before = hook(config.beforePack), after = hook(config.afterPack), signed = hook(config.afterSign);
-  const resources = context => path.join(context.appOutDir, context.packager.appInfo.productFilename + '.app', 'Contents/Resources');
+  const resources = context => process.platform==='win32'?path.join(context.appOutDir,'resources'):path.join(context.appOutDir, context.packager.appInfo.productFilename + '.app', 'Contents/Resources');
   config.beforePack = async context => { oauth.verifyInputs(); await before(context); oauth.verifyInputs(); };
   config.afterPack = async context => { oauth.verifyInputs(); await after(context); oauth.verifyCopied(resources(context)); };
   config.afterSign = async context => { oauth.verifyCopied(resources(context), true); await signed(context); oauth.verifyCopied(resources(context), true); };
 }
+
+require('./scripts/utils/codex-computer-use-bundle.cjs').configure(config, __dirname);
 
 module.exports = config;

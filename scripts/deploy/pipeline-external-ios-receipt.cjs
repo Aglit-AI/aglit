@@ -16,7 +16,7 @@ async function inspect(config,job,version,build){
  const owner=job.resourceResume?.archiveOwnerJobId||job.resourceResume?.targetJobId||job.targetJobId;
  const nativeSource=job.resourceResume?.source||job.sha;
  if(!uuid.test(owner)||!sha.test(nativeSource))throw Error('Invalid native owner');
- const root=path.join(os.homedir(),'.aglit-ai/release-artifacts/ios',version+'-'+build);
+ const root=path.join(os.homedir(),'.aglit-ai/pipelines/release-artifacts/ios',version+'-'+build);
  if(!fs.existsSync(root))return null;
  if(!directory(root))throw Error('Unsafe retained release root');
  const entries=fs.readdirSync(root);if(entries.length>16)throw Error('Ambiguous retained release inventory');

@@ -21,6 +21,8 @@ if (process.argv.includes('--computer-use') || installedLaunch) {
     throw new Error('Computer Use installation identity differs');
   if (!process.argv.includes('--computer-use')) process.argv.push('--computer-use');
   Object.assign(process.env, {
+    // This validated physical-host install may create transport after authenticated enablement.
+    AGLIT_REMOTE_ACCESS_ENABLED: '1',
     AGLIT_USER_DATA_PATH: receipt.profile, AGLIT_ELECTRON_USER_DATA_PATH: receipt.profile,
     AGLIT_SDK_IPC_DIR: path.join(receipt.profile, 'ipc'),
     AGLIT_SDK_IPC_CONFIG_PATH: path.join(receipt.profile, 'ipc/sdk-ipc.json'),

@@ -24,6 +24,7 @@ import {
   REMOTE_ACCESS_SESSION_SYNC_PATH,
   getLocalAppPublicOrigin,
   getLocalDesktopRuntimeOrigin,
+  isLoopbackHostname,
 } from '@aglit-ai/types';
 
 import { Footer } from '../components/Footer';
@@ -34,7 +35,7 @@ import '../../../host-setup-shared/src/ui/product-introduction.css';
 import productIntro from '../../../host-setup-shared/src/ui/product-intro-copy.json';
 import { HomeSectionDepth } from './HomeSectionDepth';
 import { COMPUTER_PREVIEW, PRODUCT_SCENES, ProductPreview, type ProductScene } from './HomeProductPreviews';
-import { CustomerDownloadButton } from '../components/CustomerDownloadButton';
+import { HomeHeroActions } from '../components/HomeHeroActions';
 import {
   APP_CHAT_BASE_URL,
   LOCAL_DEV_APP_HOSTNAME,
@@ -52,7 +53,6 @@ import {
   useAuth,
 } from '../hooks/useAuth';
 import { useStartupSplash } from '../hooks/useStartupSplash';
-import { customerDownloadCaption, useCustomerDownload } from '../hooks/useCustomerDownload';
 import { useWebPushNotifications } from '../hooks/useWebPushNotifications';
 import { useTypedTranslation } from '../i18n';
 import { webPublicApiClient } from '../lib/publicApiClient';
@@ -303,7 +303,9 @@ const inferCompanyIdFromEmail = (value: string | null | undefined): string => {
 
 const getRemoteAccessAppOrigin = (): string => {
   if (typeof window !== 'undefined' && isLocalWebHost(window.location.hostname)) {
-    return getLocalAppPublicOrigin();
+    return APP_CHAT_BASE_URL || getLocalAppPublicOrigin(
+      isLoopbackHostname(window.location.hostname) ? 'localhost' : LOCAL_DEV_APP_HOSTNAME || undefined
+    );
   }
 
   return APP_CHAT_BASE_URL || window.location.origin;
@@ -316,7 +318,7 @@ const getAppEntryUrl = (): string => {
 
   const hostname = window.location.hostname.trim().toLowerCase();
   if (isLocalWebDevHost(hostname)) {
-    return `${getLocalAppPublicOrigin()}/`;
+    return `${getRemoteAccessAppOrigin()}/`;
   }
 
   return APP_CHAT_BASE_URL || 'https://console.aglit.ai/';
@@ -937,7 +939,6 @@ function CapabilityMachine({ visual }: { visual: ProductScene['visual'] }) {
 
 function MarketingHomePage() {
   const { t } = useTypedTranslation();
-  const customerDownload = useCustomerDownload();
   const {
     user,
     isAuthenticated,
@@ -2475,11 +2476,7 @@ function MarketingHomePage() {
           </section>
         ) : null}
 
-        <ProductIntroduction variant="marketing" details={false} preview={<HomeHeroDepth />} actions={<>
-          <CustomerDownloadButton state={customerDownload} className="home-reference-button home-reference-button-primary" />
-          <button type="button" onClick={() => { void handleConsoleClick(); }} data-analytics-skip="true" className="home-reference-button">Console</button>
-          {customerDownloadCaption(customerDownload) ? <div className="w-full text-xs text-black/55" role="status">{customerDownloadCaption(customerDownload)}</div> : null}
-        </>} />
+        <ProductIntroduction variant="marketing" details={false} preview={<HomeHeroDepth />} actions={<HomeHeroActions onConsoleClick={() => { void handleConsoleClick(); }} />} />
 
         <section
           id="product-showcase"

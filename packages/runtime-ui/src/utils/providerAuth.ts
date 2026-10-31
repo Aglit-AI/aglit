@@ -1,5 +1,5 @@
 import { getAglitRouteTargets, type Provider, type ProviderModelSettings } from '@aglit-ai/types';
-import providerAuthSequences from '../../../desktop-app/shared/provider-auth-sequences.json';
+import providerAuthSequences from '../../../desktop-app/shared/auth/provider-auth-sequences.json';
 
 export type ProviderAuthMode = 'login' | 'relogin';
 

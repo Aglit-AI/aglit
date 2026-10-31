@@ -95,13 +95,6 @@ export async function acquireCustomerWindowsIso(deps: {
     const selected=await readOwnedWindowsIsoMedia(path.join(parent,'media.json'),isoPin,deps.signal,assertCustomerWindowsIsoOwner);
     if(selected)return rememberWindowsIso(directory,selected,isoPin,deps.signal,async()=>{deps.assertRuntime();await deps.assertLive();});
   }
-  // A first computer may have used an official ISO chosen in the file picker.
-  // Reuse only that owner's exact pinned public media; never inspect VM disks.
-  const retainedRoot=path.join(root,'customer-windows-hyperv-v1'),retained=path.join(retainedRoot,'installation.iso');
-  if(fs.existsSync(retained)&&isPrivateCustomerProfile(retainedRoot)){
-    let admitted=false;try{await verified(retained,deps.signal);admitted=true;}catch(error){if(deps.signal.aborted||!(error instanceof Error)||error.message!=='Windows installation media changed')throw error;}
-    if(admitted){await deps.assertLive();return retained;}
-  }
   const lock = fs.openSync(lockFile, fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL, 0o600);
   let download:CustomerWindowsIsoDownload|undefined;
   try {

@@ -1,0 +1,53 @@
+p1_vm:
+  displayName: Mini Computer
+  description: Inspect or grow the enclosing original mini computer. Resize is available only when the original host advertises canResize. Resize is grow-only and queues disk growth for the next full shutdown and start on macOS or Windows. Suspension does not apply a resize. Windows requires an expandable final OS partition; recovery partitions are preserved. No other VM, host, image or path is addressable. Accepted is admission, never completion; inspect status after restarting.
+  x_aglit_ai_autoexecute: [status]
+  inputSchema:
+    oneOf:
+      - $ref: '#/$defs/P1VmStatusInput'
+      - $ref: '#/$defs/P1VmResizeInput'
+    discriminator:
+      propertyName: action
+      mapping:
+        status: '#/$defs/P1VmStatusInput'
+        resize: '#/$defs/P1VmResizeInput'
+  outputSchema:
+    type: object
+    additionalProperties: false
+    required: [action, available, state]
+    properties:
+      action: { type: string, enum: [status, resize] }
+      available: { type: boolean }
+      state: { $ref: '../../runtime-api.openapi.yaml#/components/schemas/CustomerHostVmControlState' }
+      request:
+        type: object
+        additionalProperties: false
+        required: [request_id, operation, status, expires_at]
+        properties:
+          request_id: { type: string, format: uuid }
+          operation: { type: string, enum: [stop, restart, resize] }
+          disk_gb: { type: integer, minimum: 64, maximum: 1024 }
+          status: { type: string, enum: [queued, accepted, failed, expired] }
+          expires_at: { type: integer, minimum: 1 }
+$defs:
+  P1VmStatusInput:
+    type: object
+    additionalProperties: false
+    required: [action, x_aglit_ai_tool_reason]
+    properties:
+      action: { type: string, const: status }
+      x_aglit_ai_tool_reason: { type: string, minLength: 1 }
+      x_aglit_ai_risk_score: { type: integer, minimum: 0, maximum: 100 }
+      x_aglit_ai_approval_request: { type: string }
+      x_aglit_ai_tool_approval_image: { type: string }
+  P1VmResizeInput:
+    type: object
+    additionalProperties: false
+    required: [action, disk_gb, x_aglit_ai_tool_reason]
+    properties:
+      action: { type: string, const: resize }
+      disk_gb: { type: integer, minimum: 64, maximum: 1024, description: New total disk capacity in decimal GB. Must exceed the current capacity by at least 1 GB. }
+      x_aglit_ai_tool_reason: { type: string, minLength: 1 }
+      x_aglit_ai_risk_score: { type: integer, minimum: 0, maximum: 100 }
+      x_aglit_ai_approval_request: { type: string }
+      x_aglit_ai_tool_approval_image: { type: string }

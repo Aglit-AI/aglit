@@ -5,8 +5,8 @@ const {parseDevelopmentGeneration}=require('../../host-setup-shared/src/contract
 const windows=process.platform==='win32',windowsCustody=windows?require('../../../scripts/deploy/customer-controller-windows-custody.cjs'):undefined;
 let nativeSnapshots,nativeSnapshotCount=0;
 const root=path.resolve(__dirname,'../../..'),sha=b=>crypto.createHash('sha256').update(b).digest('hex');
-const prefixes=['packages/desktop-app/api','packages/desktop-app/electron','packages/desktop-app/shared','packages/desktop-app/scripts','packages/runtime-ui','packages/desktop-app/src','packages/host-app/electron','packages/host-app/schema','packages/host-setup-shared','packages/runtime-api','packages/model-proxy-service/src','packages/types','packages/crypto','packages/sdk','packages/shared-ui','packages/public-api-client','packages/public-api/src/worker','packages/pipeline-app/src','packages/pipeline-app/scripts','packages/root-workspace','packages/chrome-extension','scripts/dev','scripts/install','scripts/build','scripts/deploy','scripts/sync','scripts/config','scripts/utils','scripts/vm/windows','patches'];
-const exact=['packages/desktop-app/package.json','packages/desktop-app/tsconfig.json','packages/desktop-app/tsconfig.electron.json','packages/desktop-app/vite.config.ts','packages/desktop-app/index.html','packages/desktop-app/resources/python-venvs/darwin/manifest.json','package.json','pnpm-lock.yaml','pnpm-workspace.yaml','tsconfig.base.json','nx.json','.npmrc','api.openapi.yaml','runtime-api.openapi.yaml','remote-api.openapi.yaml','packages/host-app/src/managed-viewer-route-policy.ts','packages/host-app/windows-store-identity.json','scripts/vm/mac/customer-vendor-consumer.schema.json','assets/icons/icon.icns','assets/icons/icon.png'];
+const {selectedDevelopmentSourceFiles}=require('./customer-development-source-files.cjs');
+const {acquireSourcePreparationLease}=require('../../../scripts/dev/source-preparation.cjs');
 const stamp=s=>[s.dev,s.ino,s.uid,s.mode,s.nlink,s.size,s.mtimeMs,s.ctimeMs].join(':');
 function bytes(file,maximum=128*1024**2){const before=fs.lstatSync(file),fd=fs.openSync(file,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW);try{
  if(!before.isFile()||before.isSymbolicLink()||before.uid!==process.getuid()||before.nlink!==1||before.mode&0o022||before.size>maximum||fs.realpathSync(file)!==file||stamp(fs.fstatSync(fd))!==stamp(before))throw Error('Owned immutable Desktop source files are required');
@@ -25,9 +25,7 @@ async function closeNativeSnapshots(){if(nativeSnapshots){const previous=nativeS
 
 async function prepareDevelopmentSource(){
  const baseCommit=cp.execFileSync(windows?'git':'/usr/bin/git',['-C',root,'rev-parse','HEAD'],{encoding:'utf8',timeout:5000}).trim();if(!/^[a-f0-9]{40}$/.test(baseCommit))throw Error('Source checkout required');
- const selected=cp.execFileSync(windows?'git':'/usr/bin/git',['-C',root,'ls-files','--cached','--others','--exclude-standard','-z','--',...exact,...prefixes],{timeout:10000,maxBuffer:16*1024**2}).toString('utf8').split('\0').filter(Boolean).filter(p=>
-  !p.split('/').some(s=>/^(?:node_modules|dist(?:-.*)?|\.cache|\.git|coverage|proof|workspaces|\.build|\.dev)$/.test(s)||s.startsWith('.env'))&&!/[\\\r\n\x00]/.test(p)&&!p.split('/').some(s=>!s||s==='.'||s==='..')).sort();
- if(!selected.length||selected.length>10000)throw Error('Bounded public Desktop source required');let total=0;
+ const selected=selectedDevelopmentSourceFiles();let total=0;
  const files=[];for(const p of selected){const b=await readBytes(path.join(root,p));if((total+=b.length)>512*1024**2)throw Error('Desktop source budget exceeded');files.push({path:p,bytes:b.length,sha256:sha(b)})}
  const raw=Buffer.from(JSON.stringify({kind:'aglit-local-development-source-v1',baseCommit,files})),base=path.join(root,'packages/desktop-app/.dev'),out=path.join(base,'source-manifests');
  for(const d of [base,out]){if(windows){if(!fs.existsSync(d))windowsCustody.createPrivateWindowsDirectory(d);windowsCustody.admitWindowsDirectory(d,true)}else{fs.mkdirSync(d,{recursive:true,mode:0o700});directory(d);if(fs.lstatSync(d).mode&0o077)throw Error('Private source manifests required');}}
@@ -48,10 +46,10 @@ async function captureGeneration(directoryPath,sourceManifest){
  return parseDevelopmentGeneration({kind:'aglit-desktop-source-generation-v1',generationSha256:sha(JSON.stringify(manifest)),manifest,files});
 }
 function createCustomerDevelopmentGuestAdapter({sourceTransport}){
- if(!sourceTransport||typeof sourceTransport.publishDesktopGeneration!=='function'||typeof sourceTransport.waitForDesktopGeneration!=='function')throw Error('Original Host source transport required');let closed=false;
- return{prepareBuild:async()=>{if(closed)throw Error('Desktop source session closed');return prepareDevelopmentSource()},
+ if(!sourceTransport||typeof sourceTransport.publishDesktopGeneration!=='function'||typeof sourceTransport.waitForDesktopGeneration!=='function')throw Error('Original Host source transport required');let closed=false,sourceLease;
+ return{prepareBuild:async()=>{if(closed)throw Error('Desktop source session closed');sourceLease??=acquireSourcePreparationLease();return prepareDevelopmentSource()},
   stageGeneration:async({directory,sourceManifest,initial})=>{if(closed)throw Error('Desktop source session closed');return sourceTransport.publishDesktopGeneration(await captureGeneration(directory,sourceManifest),{initial:initial===true})},
   activateGeneration:async(staged)=>{if(closed)throw Error('Desktop source session closed');return sourceTransport.waitForDesktopGeneration(staged.generationId)},
-  close:async()=>{closed=true;sourceTransport.cancelDesktopGeneration?.();await closeNativeSnapshots();}};
+  close:async()=>{closed=true;sourceTransport.cancelDesktopGeneration?.();try{await closeNativeSnapshots()}finally{sourceLease?.close();sourceLease=undefined}}};
 }
 module.exports={createCustomerDevelopmentGuestAdapter,prepareDevelopmentSource,captureGeneration};

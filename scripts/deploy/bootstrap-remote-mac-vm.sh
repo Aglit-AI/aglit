@@ -353,6 +353,8 @@ if [[ "$PERMISSIONS_ONLY" != "1" && "$CHROME_ENROLLMENT_ONLY" != "1" ]]; then
   echo "Uploading Codex proxy setup bundle to host..."
   COPYFILE_DISABLE=1 tar -C "$ROOT_DIR" -cf - \
     scripts/install/install-codex-proxy-wrapper.sh \
+    scripts/deploy/configure-managed-model-provider.py \
+    scripts/deploy/managed-model-provider.json \
     scripts/tools/codex-proxy-wrapper.zsh \
     scripts/tools/aglit-codex-signed-proxy.js \
     packages/model-proxy-service/package.json | ssh "${SSH_TRANSPORT_ARGS[@]}" "$TAILSCALE_HOST" "cat > $(shell_quote "$CODEX_SETUP_TAR_REMOTE")"
@@ -1550,13 +1552,9 @@ printf '%s\n' 'Chrome enrollment token staged and verified; actual enrollment an
 def install_guest_codex_proxy(target):
     vm_name = target.get('vmName')
     device_id = target.get('deviceId') or ''
-    identity = target.get('deviceIdentity') if isinstance(target.get('deviceIdentity'), dict) else {}
-    private_key_base64 = (identity.get('privateKeyBase64') or '').strip()
     if not device_id:
         print(f'  codex proxy setup skipped for {vm_name}: direct pre-registry target')
         return
-    if not private_key_base64:
-        raise RuntimeError(f'Managed model proxy requires registry identity material for {vm_name}')
     if not codex_setup_tar_path or not os.path.exists(codex_setup_tar_path):
         raise RuntimeError(f'Missing Codex proxy setup bundle on host: {codex_setup_tar_path}')
 
@@ -1576,7 +1574,6 @@ def install_guest_codex_proxy(target):
     workspace_ids = target.get('managedWorkspaceIds') if isinstance(target.get('managedWorkspaceIds'), list) else []
     workspace_id = next((str(value).strip() for value in workspace_ids if str(value).strip()), '')
     env_content = '\n'.join([
-        f'AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY={private_key_base64}',
         f'MODEL_WORKER_BASE_URL={model_gateway_url}',
         'AGLIT_CODEX_SIGNED_PROXY_AUTH_MODE=managed-device',
         f'AGLIT_MANAGED_DEVICE_ID={device_id}',
@@ -1622,6 +1619,10 @@ for name in codex-proxy.env codex-proxy-secrets.env codex-proxy-managed.env; do
 done
 trap finish_install EXIT
 cat > "$env_file"
+# Use the original guest's own key locally. No controller supplies private material.
+key="$HOME/Library/Application Support/Aglit AI/app-rsa-key.pem"
+[ -f "$key" ] && [ ! -L "$key" ] || { echo 'Sign in and initialize this computer locally first' >&2; exit 65; }
+printf 'AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY=%s\n' "$(base64 < "$key" | tr -d '\n')" >> "$env_file"
 chmod 600 "$env_file"
 MODEL_WORKER_BASE_URL="$(sed -n 's/^MODEL_WORKER_BASE_URL=//p' "$env_file")" AGLIT_CODEX_SIGNED_PROXY_ENV_FILE="$env_file" "$HOME/.aglit-ai/codex-proxy-setup/scripts/install/install-codex-proxy-wrapper.sh"
 headers_file="$(mktemp "$HOME/.aglit-ai/model-gateway-preflight.XXXXXX")"
@@ -1685,40 +1686,13 @@ rm -rf "$rollback_dir"
         input_text=env_content,
         timeout=180,
     )
+    # Only after the original device's authenticated signer preflight succeeds.
+    # This seeds public app metadata; the private key stays with that signer.
+    tart_shell(vm_name,
+        '/usr/bin/python3 "$HOME/.aglit-ai/codex-proxy-setup/scripts/deploy/configure-managed-model-provider.py" '
+        '--profile "$HOME/Library/Application Support/Aglit AI" --device-id ' + shlex.quote(device_id),
+        timeout=20)
     print(f'  codex proxy wrapper installed for {vm_name}')
-
-def seed_guest_identity(target):
-    vm_name = target.get('vmName')
-    identity = target.get('deviceIdentity') if isinstance(target.get('deviceIdentity'), dict) else {}
-    encoded = (identity.get('privateKeyBase64') or '').strip()
-    expected = (identity.get('publicKeyFingerprint') or identity.get('fingerprint') or '').strip()
-    if not target.get('deviceId'):
-        return  # Pre-registry setup; identity is installed by the registered deploy.
-    if not encoded or not re.fullmatch(r'[0-9a-fA-F]{64}', expected):
-        raise RuntimeError('Registered fresh guest requires seeded identity and fingerprint')
-    key_bytes = base64.b64decode(encoded, validate=True)
-    script = r'''
-set -eu
-umask 077
-root="$HOME/Library/Application Support/Aglit AI"
-mkdir -p "$root"
-key="$root/app-rsa-key.pem"
-staged="$(mktemp "$root/.identity.XXXXXX")"
-trap 'rm -f "$staged"' EXIT
-cat > "$staged"
-actual="$(openssl pkey -in "$staged" -pubout -outform DER 2>/dev/null | shasum -a 256 | awk '{print $1}')"
-[ "$actual" = EXPECTED_FINGERPRINT ] || { echo 'Seeded identity fingerprint mismatch' >&2; exit 65; }
-if [ -e "$key" ]; then
-  [ ! -L "$key" ] || { echo 'Runtime identity must not be a symlink' >&2; exit 65; }
-  existing="$(openssl pkey -in "$key" -pubout -outform DER 2>/dev/null | shasum -a 256 | awk '{print $1}')"
-  [ "$existing" = "$actual" ] || { echo 'Existing runtime identity differs; preserved' >&2; exit 65; }
-else
-  # Hard-link installation cannot overwrite a concurrently created identity.
-  ln "$staged" "$key"
-fi
-chmod 600 "$key"
-'''.replace('EXPECTED_FINGERPRINT', shlex.quote(expected.lower()))
-    tart_shell_input(vm_name, script, input_bytes=key_bytes, timeout=30)
 
 def verify_guest_identity(target):
     vm_name = target.get('vmName')
@@ -1856,7 +1830,6 @@ for target in guest_targets:
     bootstrap_guest_policy(vm_name)
     unlock_guest_login_keychain(vm_name)
     stage_chrome_enrollment(vm_name)
-    seed_guest_identity(target)
     install_guest_codex_proxy(target)
     verify_guest_identity(target)
     # Infrastructure-only/pre-registry guests need not have the app or its

@@ -7,9 +7,67 @@ description: Use when bootstrapping, hardening, or repairing Aglit managed devic
 
 Use this skill for device setup and development access. Use the platform rollout skill for deployment.
 
+## Development fleet
+
+Local source development is authorized on Agle, Eglit, Milly, Iris, Mike and
+Brian, using separate development profiles on their original physical hosts.
+Preserve the existing demo/employee accounts and access lists. Miki and Joe are
+reserved installer canaries; do not install or run development Hosts, source or
+dev services on either physical device or its guests.
+
+Locate the actual prepared source before declaring a device unprepared. Mike's
+active source session used a separate checkout while his primary checkout lacked
+the current entry. Iris's registered development package identified a prepared
+checkout outside `Projects/monorepo`. Inspect the owning process's cwd, the
+registered development package's `InstallLocation`, and that repository's Git
+worktree list. Preserve existing active owners and dirty work.
+
+Verify the actual native capacity check and original guest filesystem separately.
+A signed shell and passing source compilation do not prove VM onboarding or a
+working source handoff. Keep capacity, account, renderer/backend reload, native
+tools and audio failures explicit per device.
+
+After refreshing source, run the direct Mac launcher with `--compile-only`;
+installed convenience wrappers must forward their arguments. Bundle shared setup
+contracts from workspace source rather than relying on a prior `dist` build.
+Native or source-loader changes since the installed development shell require
+one refreshed signed shell. Preserve that compatibility check and the original
+profile; ordinary JavaScript edits continue to reuse the compatible shell.
+
+On Windows, an SSH administrator session can activate the registered source app
+with an elevated token. Use the existing Limited interactive-user workflow and
+verify native context admission; preserve UAC and PowerShell execution policy.
+Identify the original VM engine and profile before choosing a resume command.
+An enrolled guest with no configured model account or saved model is not ready
+for inference, even when the source shell launches and exits successfully.
+
+Original Windows Host source requests must come from its interactive session;
+an SSH session can leave a request unacknowledged. Use a bounded Limited
+interactive task, retain its response and diagnostic, and remove the owned task
+after settlement. `response-pending` is not source readiness. If the renderer's
+closed snapshot rejects hardlinked authored inputs, diagnose the exact files.
+Only replace proven byte-identical inputs with independent files while preserving
+their full ACL, owner, group and bytes, retaining recovery copies and verifying
+Git remains clean. Do not weaken the single-link guard or purge pnpm caches.
+
+Keep Windows source paths short. Iris's nested mini-computer profile produced a
+294-character Codex worker path: PowerShell listed the file but `-File` could not
+open it. The worker must execute its verified closed program without resolving
+that long filename, and its temporary download must fit the native path limit.
+A successful download is not dependency readiness: the vendor's moving URL can
+serve bytes that fail the pinned size/hash checks. Preserve those checks and
+report the pin mismatch separately from path or login failures. A pre-extracted
+scoped CLI is reusable only after matching its contract size, full SHA-256 and
+valid OpenAI signature; never copy account data from another device. Create the
+exclusive login directory through the private-directory helper rather than
+pre-creating it with `mkdtemp`. Keep the CLI environment isolated, and let the
+Host open only its validated official OAuth URL. Iris verified browser sign-in,
+model discovery and saved settings this way; original-VM inference remains a
+separate acceptance gate.
+
 ## Squad development access
 
-Mike, Agle, Eglit and Miki use `allen@aglit.ai` for development.
+Mike, Agle and Eglit use `allen@aglit.ai` for development.
 Preserve existing `allen@aglit.ai` sessions. Employee aliases are not login
 accounts. Keep Squad credentials off Demo devices and Demo credentials off Squad devices.
 
@@ -39,6 +97,14 @@ Keep the original recovery source until native validation succeeds; deleting
 cloud credentials requires its own explicit authorization.
 
 ## Setup Contract
+
+For authorized Apple silicon Mac development provisioning, use
+`provisioning_UDID` from `system_profiler SPHardwareDataType -json`, not
+`IOPlatformUUID` ([Apple’s registration guidance](https://developer.apple.com/help/account/devices/register-a-single-device)).
+Reuse the existing signing key, wait for the exact registered device to become
+`ENABLED`, and bind its development profile to that provisioning UDID. Verify
+the signed Host actually starts its source session on that Mac; a valid signature
+alone does not prove device admission.
 
 - Treat `deviceId` as the stable managed desktop identity.
 - Follow the registered `runtimeTarget`. Native Windows devices use the logged-in host account; guest-backed devices keep runtime work inside their registered guest.

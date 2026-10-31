@@ -3,6 +3,10 @@
   "url": "https://persistent.oaistatic.com/codex-app-prod/ChatGPT-x64.msix",
   "sha256": "ace6a186a30c7b8a399c8498ee33238f2e30a54f9e12665ad7998a9f9d20f5b0",
   "bytes": 976180016,
+  "cli": {
+    "bytes": 342187312,
+    "sha256": "00c0f1e4099246fddcd67ec620ca8ed50827c7d70e113b7224f7a2933cf2d67c"
+  },
   "plugin": "26.1016.51333",
   "browser": "3b3fdb19a1f4642898e2bf974f8ff98767d453fd4500cf2e89415720b1e36ad4",
   "host": "ba807edbcc83ecea5be1f66c65d44675ea3a64ad4a92508b54173c0d0c93e23c",

@@ -352,9 +352,11 @@ export class SystemSettingsService {
    * Determine whether anywhere access requires two-factor verification
    */
   async isAnywhereAccessTwoFactorRequired(): Promise<boolean> {
-    // OAuth admission, destination identity proof and signed encrypted requests
-    // replace the destination-local code. Legacy flags cannot re-enable codes.
-    return false;
+    const configured = await this.getSetting<boolean>('requireAnywhereAccessTwoFactor');
+    if (typeof configured === 'boolean') return configured;
+    // Native guest role, never a display-name suffix, selects the VM default.
+    const guest = process.env.AGLIT_MANAGED_DEVICE === '1' || process.env.AGLIT_LOCAL_GUEST === '1';
+    return !guest;
   }
 
   /**

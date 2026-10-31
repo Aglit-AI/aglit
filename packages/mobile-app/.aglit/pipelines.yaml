@@ -20,6 +20,8 @@ inputs:
   - ../../scripts/deploy/package-dependency-heavy-lease.py
   - ../../scripts/deploy/package-build-dependencies.cjs
   - ../../scripts/deploy/native-package-manager.cjs
+  - ../../scripts/deploy/native-pnpm-store.cjs
+  - ../../scripts/deploy/native-pnpm-store.py
   - ../../scripts/deploy/package-release-version.cjs
   - ../../scripts/deploy/package-output-native-custody.py
   - ../../scripts/deploy/pipeline-disk-budget.cjs

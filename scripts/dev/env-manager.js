@@ -861,6 +861,7 @@ function syncWrangler(environment) {
   // These are the secrets that need to be synced to Cloudflare
   const wranglerSecrets = [
     'GOOGLE_CLIENT_SECRET',
+    'GOOGLE_LOGIN_CLIENT_SECRET',
     'GOOGLE_GMAIL_SEND_SERVICE_ACCOUNT_JSON',
     'GOOGLE_GMAIL_SEND_SERVICE_ACCOUNT_CLIENT_EMAIL',
     'GOOGLE_GMAIL_SEND_SERVICE_ACCOUNT_PRIVATE_KEY',

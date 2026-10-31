@@ -1,3 +1,6 @@
+import {createCustomerWindowsOAuthAccounts} from './customer-windows-oauth-accounts';
+import {customerOAuthProviders,customerOAuthUnsupportedProviders,parseCustomerOAuthAccountRequest,parseCustomerOAuthCodeRequest} from '../../host-setup-shared/src/contracts/customer-oauth-account';
+import type {CustomerLocalDetection,CustomerLocalProvider} from '../../host-setup-shared/src/contracts/customer-local-setup-contract';
 import type {WindowsSourceDependencies} from './customer-windows-development-contract';
 import {customerWindowsStoreMode} from './customer-host-package';
 import type { CustomerModelAccountView } from '../../host-setup-shared/src/contracts/customer-oauth-account';
@@ -20,6 +23,8 @@ import { recordComputerSetupTerms } from './customer-computer-setup-terms';
 import fs from 'node:fs';
 import path from 'node:path';
 import { customerVmResourceLimits, parseCustomerVmResources } from '../../host-setup-shared/src/contracts/customer-vm-resources';
+import {randomUUID} from 'node:crypto';
+import {parseCustomerVmDiskResize,parseCustomerVmDiskResizeResourceWrite} from '../../host-setup-shared/src/contracts/customer-host-vm-control';
 import os from 'node:os';
 import type { CustomerHostProductConnection } from './customer-host-sdk';
 import { isCustomerHostSetupEntry, isCustomerHostSetupRequestEntry, isCustomerHostVmSettingsEntry, isCustomerHostLocalVmSettingsEntry } from '../../host-setup-shared/src/contracts/customer-host-console';
@@ -36,7 +41,7 @@ import {installedCustomerWindowsGuestBaseline} from './customer-windows-guest-ba
 import {parseCustomerWindowsConfiguredAgent} from '../../host-setup-shared/src/contracts/customer-windows-configured-agent';
 const acceptanceContract=require('../../host-setup-shared/src/contracts/customer-download-native-acceptance.cjs');
 
-const actions = ['open-setup-terms', 'read-vm-control', 'start-vm', 'restart-vm', 'read-resources', 'save-resources', 'stop-for-resources', 'state', 'save', 'detect-accounts', 'connect-provider', 'prepare-windows', 'install-vm-engine',
+const actions = ['open-setup-terms', 'read-vm-control', 'start-vm', 'restart-vm', 'resize-vm-disk', 'read-resources', 'save-resources', 'stop-for-resources', 'state', 'save', 'detect-accounts', 'connect-provider', 'oauth-provider', 'complete-oauth-code', 'prepare-windows', 'install-vm-engine',
   'open-windows-download', 'create-vm', 'open-vm-setup', 'enroll-windows-vm', 'activate-vm', 'stop-vm', 'open-devices', 'check-native-setup'] as const;
 
 /** OS-owned Windows setup, exposed only to the app's fixed first-party main frame. */
@@ -69,7 +74,7 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
     await qualificationOperation.assert();return true;
   };
   const installationMedia=createCustomerWindowsQualificationMedia(async()=>await deps.qualification?.()??null);
-  let detectedAccounts: Awaited<ReturnType<ReturnType<typeof createCustomerWindowsSetup>['detectAccounts']>> = [];
+  let detectedAccounts: CustomerLocalDetection[] = [];
   let modelAccounts: CustomerModelAccountView[] = [];
   let nativeValidation: CustomerLocalNativeValidation | undefined;
   let validationVmId: string | undefined;
@@ -142,7 +147,7 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
       }
       if(continuation){
         const draft=await choices.readReady();
-        if(providers.length!==1||providers[0]!=='codex'||draft.providers.length!==1||draft.providers[0]!=='codex')throw Error('Explicit Codex setup selection required');
+        if(providers.some(provider=>!draft.providers.includes(provider)))throw Error('Explicit provider setup selection required');
         assertWindow();return;
       }
       const result = await dialog.showMessageBox(assertWindow(), { type: 'question', title: 'Use your AI accounts?',
@@ -152,6 +157,22 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
       assertWindow(); if (result.response !== 1) throw new Error('Account copy cancelled');
     },
   });
+  const oauthAccounts=createCustomerWindowsOAuthAccounts({profile,resources:process.resourcesPath,storage:localStorage,assertRuntime,
+    openOAuthUrl:async url=>{assertWindow();await shell.openExternal(url);}});
+  const recordModelAccount=(view:CustomerModelAccountView)=>{
+    modelAccounts=[...modelAccounts.filter(account=>account.provider!==view.provider),view];
+    detectedAccounts=[...detectedAccounts.filter(account=>account.provider!==view.provider),{provider:view.provider,
+      status:view.status==='connected'&&view.models.length?'available':view.status==='sign-in-required'?'missing':'unavailable',source:'protected-local-login'}];
+  };
+  const providerModels=async(provider:CustomerLocalProvider,signal:AbortSignal,vmId?:string):Promise<CustomerModelAccountView>=>{
+    if(provider==='codex')return accounts.codexModels(signal,vmId);
+    if(customerOAuthUnsupportedProviders.some(value=>value===provider))throw Error('OAuth provider unavailable');
+    return oauthAccounts.account(provider,'refresh',signal,async()=>{assertWindow();});
+  };
+  const assertSupportedChoices=(draft:{providers:readonly CustomerLocalProvider[];primaryProvider:CustomerLocalProvider|null})=>{
+    if(!draft.primaryProvider||draft.providers.some(provider=>customerOAuthUnsupportedProviders.some(value=>value===provider)))throw Error('Choose an available provider');
+    if(draft.primaryProvider!=='codex'&&!draft.providers.includes('codex'))throw Error('Connect OpenAI for browser access before finishing setup');
+  };
   setup = createCustomerWindowsSetup({
     developmentApplication:deps.developmentApplication,developmentSource:deps.developmentSource,
     ...(deps.backgroundVm ? { backgroundVm: true as const } : {}),
@@ -163,16 +184,22 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
       const draft = await choices.readReady();
       assertWindow();
       parseCustomerLocalDraft(draft);
-      if (draft.primaryProvider !== 'codex' || draft.providers.some(provider => provider !== 'codex'))
-        throw new Error('This Windows setup requires its supported Codex connection');
+      assertSupportedChoices(draft);
       if (!draft?.primaryProvider || !draft.model) throw new Error('Connect Codex and choose a model before finishing setup');
       const vmId = connection.enrollment.guestHardwareId;
       await setup.assertEnrolledVm(vmId);
-      const view = await accounts.codexModels(signal, vmId);
-      if (!view.models.some(model => model.id === draft.model)) throw new Error('Choose an available model from your connected account');
-      const references = await accounts.importSelected(['codex'], vmId, signal);
-      if (!await setup.hasCodexLogin(signal))
-        await connection.copyProviderAccounts(references, reference => accounts.credential(reference), signal);
+      const references:Awaited<ReturnType<typeof accounts.importSelected>>=[];
+      for(const provider of draft.providers){
+        if(provider==='codex'){references.push(...await accounts.importSelected(['codex'],vmId,signal));continue;}
+        const existing=await accounts.existingReference(vmId,provider);
+        if(existing){references.push(existing);continue;}
+        const view=await providerModels(provider,signal);
+        if(view.status!=='connected'||!view.accountId||!view.models.length||(draft.primaryProvider===provider&&!view.models.some(model=>model.id===draft.model)))throw Error('Choose an available model from your connected account');
+        const credential=await oauthAccounts.credential(provider,view.accountId);
+        try{references.push(await accounts.importOAuth(provider,view.accountId,vmId,credential,signal));}finally{credential.fill(0);}
+      }
+      const codexReady=await setup.hasCodexLogin(signal);
+      await connection.copyProviderAccounts(references.filter(reference=>reference.provider!=='codex'||!codexReady),reference=>accounts.credential(reference),signal);
       {
         const selected = references.find(reference => reference.provider === draft.primaryProvider);
         if (!selected) throw new Error('Selected AI account unavailable');
@@ -185,8 +212,7 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
       const draft = await choices.readReady();
       assertWindow();
       parseCustomerLocalDraft(draft);
-      if (draft.primaryProvider !== 'codex' || draft.providers.some(provider => provider !== 'codex'))
-        throw new Error('This Windows setup requires its supported Codex connection');
+      assertSupportedChoices(draft);
       if (!draft?.primaryProvider || !draft.model) throw new Error('Connect Codex and choose a model before finishing setup');
       const vmId = connection.enrollment.guestHardwareId;
       await setup.assertEnrolledVm(vmId);
@@ -266,11 +292,15 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
   const invokeNative = async (fields: { action: string; input?: unknown }) => {
     const window = assertWindow();
     if (fields.action === 'save') parseCustomerLocalDraft(fields.input);
-    if (fields.action === 'create-vm') { const input=parseComputerSetupInput(fields.input, 'windows'); await admitComputerSetupResources(profile,input.resources); }
+    if(fields.action==='oauth-provider')parseCustomerOAuthAccountRequest(fields.input);
+    if(fields.action==='complete-oauth-code'){const input=parseCustomerOAuthCodeRequest(fields.input);await oauthAccounts.complete(input);assertWindow();return{success:true};}
+    if (fields.action === 'create-vm') parseComputerSetupInput(fields.input, 'windows');
     if (fields.action === 'open-setup-terms') { const url = computerSetupTermUrl(fields.input, 'windows'); assertWindow(); await shell.openExternal(url); return { opened: true }; }
-    if (fields.action === 'save-resources') parseCustomerVmResources(fields.input, customerVmResourceLimits(os.cpus().length, os.totalmem()));
+    const resize=fields.action==='resize-vm-disk'?parseCustomerVmDiskResize(fields.input):fields.action==='save-resources'&&fields.input&&typeof fields.input==='object'&&(fields.input as Record<string,unknown>).operation==='resize_disk'?parseCustomerVmDiskResizeResourceWrite(fields.input):undefined;
+    if (fields.action === 'save-resources'&&!resize) parseCustomerVmResources(fields.input, customerVmResourceLimits(os.cpus().length, os.totalmem()));
     if (fields.action === 'read-resources') { const state = await setup.readResources(); assertWindow(); return state; }
     if (fields.action === 'read-vm-control') { const state = await setup.vmControls.state(); assertWindow(); return state; }
+    if(resize){await setup.vmControls.resizeDisk!(resize.disk_gb,randomUUID());assertWindow();return setup.vmControls.state();}
     if (fields.action === 'start-vm' || fields.action === 'restart-vm') {
       validationEpoch++; nativeValidation = undefined; validationVmId = undefined;
       await setup.vmControls.execute(fields.action === 'start-vm' ? 'start' : 'restart');
@@ -282,7 +312,7 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
       // Progress is a read-only snapshot while this Host owns an action. Do not
       // compete with its native transaction by reopening all native state on each poll.
       // Every mutating action still independently proves its live native owner.
-      if(fields.action==='state'&&continuation&&visibleState)return {...visibleState,vm:{...visibleState.vm,...(setup.progress()?{phase:setup.progress()}:{}),nativeValidation:undefined}};
+      if(fields.action==='state'&&(continuation||creationController)&&visibleState)return {...visibleState,vm:{...visibleState.vm,...setup.progress(),nativeValidation:undefined}};
       if(fields.action==='state'&&stateReading)return stateReading;
       const reading=(async()=>{
       let state = await setup.getState();
@@ -310,11 +340,13 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
     }
     if (fields.action === 'save') {
       const next = parseCustomerLocalDraft(fields.input);
-      if (next.primaryProvider !== 'codex' || next.providers.some(provider => provider !== 'codex'))
-        throw new Error('This Windows setup requires its supported Codex connection');
+      assertSupportedChoices(next);
       let stage: CustomerWindowsSetupSaveStage = 'state';
       try {
         await setup.getState();
+        const saved=await choices.readStatus();
+        if(saved&&!saved.requiresSave&&saved.draft.primaryProvider===next.primaryProvider&&saved.draft.model===next.model&&JSON.stringify([...saved.draft.providers].sort())===JSON.stringify([...next.providers].sort()))
+          return setup.saveChoices(next,saved.draft,async()=>{assertWindow();return choices.save(next);},false);
         stage = 'models';
         // This bound includes the production package/profile and credential
         // proofs, which launch several bounded native checks. The model HTTP
@@ -322,11 +354,11 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
         // time from a 20-second account deadline or skip any ownership check.
         // The setup picker observes the Host account before opening the VM.
         // prepareGuest separately rechecks the preserved guest account's catalog.
-        const view = await accounts.codexModels(AbortSignal.timeout(120000));
+        const view = await providerModels(next.primaryProvider!,AbortSignal.timeout(120000));
         stage = 'owner'; assertWindow();
         stage = 'selection';
         if (!view.models.some(model => model.id === next.model)) throw new Error('Choose an available model from your connected account');
-        modelAccounts = [view];
+        recordModelAccount(view);
         stage = 'preferences'; const current = await choices.readStatus();
         stage = 'apply';
         return await setup.saveChoices(next, current?.draft ?? null, async () => {
@@ -348,6 +380,19 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
       if (!continuation && assertWindow().webContents.getURL() === entry) await platformSetup.finish(new AbortController().signal);
       return { success: true };
     }
+    if(fields.action==='oauth-provider'){
+      const input=parseCustomerOAuthAccountRequest(fields.input);
+      if(creationController||continuation)throw Error('Wait for the current setup action');
+      const controller=new AbortController();continuation=controller;const abort=()=>controller.abort();window.webContents.once('destroyed',abort);
+      try{
+        const current=await setup.getState();
+        if(current.vm.state==='enrolled'&&!current.providerChoicesEditable)throw Error('Keep your mini computer’s existing AI choices');
+        if(current.vm.vmId&&await accounts.hasProviderSelection(current.vm.vmId,input.provider))throw Error('The mini computer keeps its existing provider login');
+        recordModelAccount({provider:input.provider,status:'unavailable',models:[]});
+        const view=await oauthAccounts.account(input.provider,input.mode,controller.signal,async()=>{assertWindow();});
+        assertWindow();recordModelAccount(view);return view;
+      }finally{window.webContents.removeListener('destroyed',abort);if(continuation===controller)continuation=undefined;}
+    }
     if(fields.action==='connect-provider'){
       const input=fields.input as Record<string,unknown>;
       if(!input||typeof input!=='object'||Array.isArray(input)||Object.keys(input).sort().join(',')!==customerLocalProviderConnectionSchema.required.join(',')||input.provider!=='codex'||input.source!=='new-login')throw Error('Invalid Codex sign-in request');
@@ -355,8 +400,13 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
       const controller=new AbortController();continuation=controller;
       const abort=()=>controller.abort();window.webContents.once('destroyed',abort);
       try{const current=await setup.getState();
-        if(current.vm.state==='enrolled'&&await setup.hasCodexLogin(controller.signal))throw Error('Your mini computer keeps its existing Codex login');
-        await accounts.signIn(controller.signal);assertWindow();detectedAccounts=await setup.detectAccounts();modelAccounts=[await accounts.codexModels(controller.signal)];return{success:true};}
+        if(current.vm.state==='enrolled'){
+          if(!current.providerChoicesEditable)throw Error('Keep your mini computer’s existing AI choices');
+          if(current.vm.guestPower==='running'){
+            if(await setup.hasCodexLogin(controller.signal))throw Error('Your mini computer keeps its existing Codex login');
+          }else if(current.vm.guestPower!=='stopped')throw Error('Original mini computer power state unavailable');
+        }
+        await accounts.signIn(controller.signal);assertWindow();detectedAccounts=[...detectedAccounts.filter(account=>account.provider!=='codex'),...await setup.detectAccounts()];recordModelAccount(await accounts.codexModels(controller.signal));return{success:true};}
       finally{window.webContents.removeListener('destroyed',abort);if(continuation===controller)continuation=undefined;}
     }
     if (fields.action === 'detect-accounts') {
@@ -365,6 +415,8 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
         try { modelAccounts = [await accounts.codexModels(AbortSignal.timeout(20000))]; }
         catch { modelAccounts = [{ provider: 'codex', status: 'unavailable', models: [] }]; }
       }
+      const current=await setup.getState();
+      for(const account of await oauthAccounts.list()){if(account.provider==='codex'||account.provider==='gemini'||current.vm.vmId&&await accounts.hasProviderSelection(current.vm.vmId,account.provider))continue;try{recordModelAccount(await providerModels(account.provider,AbortSignal.timeout(120000)));}catch{recordModelAccount({provider:account.provider,status:'unavailable',models:[]});}}
       assertWindow(); return { success: true };
     }
     if (fields.action === 'open-devices') {
@@ -383,7 +435,14 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
       if (creationInput !== undefined) throw Error('Mini computer creation is already active');
       const controller = new AbortController(); creationController = controller; creationInput = fields.input;
       const abort = () => controller.abort(); window.webContents.once('destroyed', abort);
-      try { await platformSetup.adapter.createComputer(controller.signal); return creationResult; }
+      try {
+        const input=parseComputerSetupInput(fields.input,'windows'),state=await setup.getState();
+        controller.signal.throwIfAborted();
+        // Recovery keeps the stopped VM's existing disk and resource allocation.
+        if(!(state.vm.state==='setup'&&state.vm.creationRetryAvailable))await admitComputerSetupResources(profile,input.resources);
+        controller.signal.throwIfAborted();
+        await platformSetup.adapter.createComputer(controller.signal); return creationResult;
+      }
       finally { window.webContents.removeListener('destroyed', abort); creationController = undefined; creationInput = undefined; creationResult = undefined; }
     }
     if (fields.action === 'create-vm-native') {
@@ -453,7 +512,7 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
     if(!request||typeof request!=='object'||Array.isArray(request))throw Error('Invalid Windows setup request');
     const fields = request as Record<string, unknown>;
     if (Object.keys(fields).some(key => !['action', 'input'].includes(key)) ||
-        !actions.some(action => action === fields.action) || (!['save', 'save-resources', 'create-vm', 'open-setup-terms', 'connect-provider'].includes(fields.action as string) && fields.input !== undefined))
+        !actions.some(action => action === fields.action) || (!['save', 'save-resources', 'create-vm', 'open-setup-terms', 'connect-provider', 'oauth-provider', 'complete-oauth-code'].includes(fields.action as string) && fields.input !== undefined))
       throw new Error('Invalid Windows setup request');
     return invokeNative(fields as { action: string; input?: unknown });
     })();
@@ -505,7 +564,7 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
     await Promise.allSettled([...pendingRequests]);await setup.cancelAndWait();
   };
   let disposing:Promise<void>|undefined;
-  const dispose=()=>disposing??=(async()=>{closingRequests=true;await joinOwnedSetup();await disconnectGuest();platformSetup.adapter.dispose();closed=true;
+  const dispose=()=>disposing??=(async()=>{closingRequests=true;await joinOwnedSetup();oauthAccounts.dispose();await disconnectGuest();platformSetup.adapter.dispose();closed=true;
     if(deps.registerIpc!==false)ipcMain.removeHandler('customer-first-party-setup');if(computerLauncher)ipcMain.removeHandler('customer-host-computers-v1');})().catch(error=>{disposing=undefined;if(!closed)closingRequests=false;throw error;});
   app.once('will-quit', dispose);
   return { platform: 'windows' as const, platformAdapter: platformSetup.adapter, vmControls: setup.vmControls, dispose, handleRequest,

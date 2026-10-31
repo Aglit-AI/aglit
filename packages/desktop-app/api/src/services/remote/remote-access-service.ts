@@ -3300,41 +3300,7 @@ export class RemoteAccessService extends EventEmitter {
     this.evaluateAgentTimeout(agentId);
   }
 
-  private markAgentOnline(agentId: string, metadata?: any): void {
-    const status = this.agentStatus.get(agentId);
-    if (!status) {
-      return;
-    }
 
-    status.isOnline = true;
-    status.lastHeartbeat = new Date();
-    status.lastVerified = new Date();
-    status.connectionCount += 1;
-
-    this.emit('agent-online', {
-      agentId,
-      status: 'online',
-      timestamp: status.lastHeartbeat,
-      metadata,
-    } as AgentStatusEvent);
-  }
-
-  private markAgentOffline(agentId: string, metadata?: any): void {
-    const status = this.agentStatus.get(agentId);
-    if (!status) {
-      return;
-    }
-
-    if (status.isOnline) {
-      status.isOnline = false;
-      this.emit('agent-offline', {
-        agentId,
-        status: 'offline',
-        timestamp: new Date(),
-        metadata,
-      } as AgentStatusEvent);
-    }
-  }
 
   private evaluateAgentTimeout(agentId: string): void {
     const status = this.agentStatus.get(agentId);
@@ -4824,54 +4790,6 @@ export class RemoteAccessService extends EventEmitter {
     }
   }
 
-  /**
-   * Call a signed public endpoint that authenticates the device proof in the payload
-   * rather than requiring a user session.
-   */
-  private async callUnauthenticatedManagementService<T>(
-    endpoint: string,
-    payload: Record<string, unknown>
-  ): Promise<T> {
-    const fetch = await getFetch();
-    const url = `${this.managementServiceUrl}/${endpoint}`;
-    let response: Response;
-    try {
-      response = await fetch(url, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'User-Agent': 'aglit-ai-desktop/1.0.0',
-        },
-        body: JSON.stringify(payload),
-        signal: AbortSignal.timeout(30000),
-      });
-    } catch (error) {
-      const message =
-        error instanceof Error ? error.message : 'Unknown fetch error while contacting service';
-      throw new RegistrationError(`Verification service unreachable: ${message}`, true);
-    }
-
-    let parsed: unknown = null;
-    try {
-      parsed = await response.json();
-    } catch {
-      parsed = null;
-    }
-
-    if (!response.ok) {
-      const errorRecord =
-        parsed && typeof parsed === 'object' ? (parsed as Record<string, unknown>) : {};
-      const message =
-        typeof errorRecord.message === 'string'
-          ? errorRecord.message
-          : typeof errorRecord.error === 'string'
-            ? errorRecord.error
-            : `Verification service returned ${response.status}`;
-      throw new RegistrationError(message, response.status >= 500);
-    }
-
-    return parsed as T;
-  }
 
   /**
    * Call verification service with rate limiting detection and backoff
@@ -6953,6 +6871,9 @@ export class RemoteAccessService extends EventEmitter {
     if (!dependenciesReady) {
       throw new Error('Tunnel provider dependencies are unavailable');
     }
+    // Enroll the public key through the signed-in owner before asking for a connector.
+    // Existing unattended runtimes renew with their already-enrolled device proof.
+    if (!this.isManagedRemoteAccessRuntime()) await this.refreshUserRemoteAccessDevice(userId, registeredDevice);
     const deviceTunnel = await this.requestUserRemoteAccessTunnelToken(registeredDevice);
 
     const localPort = this.tunnelConfig.localPort;
@@ -8001,7 +7922,9 @@ export class RemoteAccessService extends EventEmitter {
     const appVersion =
       (process.env.AGLIT_APP_VERSION || process.env.npm_package_version || '').trim() || undefined;
 
+    const appKey = await this.getOrGenerateAppRSAKeypair();
     const registrationPayload = {
+      publicKey: appKey.publicKey,
       deviceId,
       deviceName,
       ...(appVersion ? { appVersion } : {}),
@@ -8011,7 +7934,7 @@ export class RemoteAccessService extends EventEmitter {
     };
 
     const managedRuntime = this.isManagedRemoteAccessRuntime();
-    const signature = JSON.stringify([userId, remoteDeviceRegistrationSignature(registrationPayload)]);
+    const signature = JSON.stringify([userId, appKey.fingerprint, remoteDeviceRegistrationSignature(registrationPayload)]);
     const needsRegistration = !managedRuntime && this.userRemoteAccessRegistrationSignature !== signature;
     if (needsRegistration) {
       this.log(`📡 Registering device with API: deviceId=${deviceId}, deviceName=${deviceName}`);

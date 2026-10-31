@@ -59,7 +59,7 @@ export class OnDeviceComputer {
     this.configuration = configuration; this.selectedProvider = configuration?.provider ?? 'codex';
     this.workspace = new MobileWorkspace(saved, snapshot => storage.saveWorkspace(snapshot), () => this.workspaceListeners.forEach(listener => listener()));
     this.terminal = new MobileTerminal(this.workspace as MobileWorkspace, async url => (await this.browserAction({ action: 'browser_navigate', url })).text);
-    this.mcp = new MiniComputerMcp((input, signal) => this.performTool(input, signal));
+    this.mcp = new MiniComputerMcp((input, signal) => this.performTool(input, signal), `Mobile computer ${storage.deviceId}`);
     this.adapter = new MobileCodexAdapter((input, signal, execution) => this.executeTool(input, signal, execution), event => this.emit(event), undefined, () => ({ namespace: storage.providerNamespace, provider: this.selectedProvider }));
     // The closure is the native capability. No HTTP server, IDs, or web-page messages grant access.
     const transport: RuntimeApiTransport = async request => {

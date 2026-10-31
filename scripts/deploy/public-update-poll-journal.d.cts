@@ -1,5 +1,5 @@
 export interface PublicUpdatePollEvent {
-  package: 'desktop-app' | 'host-app';
+  package: 'desktop-app';
   cycleId: string;
   trigger: 'startup' | 'interval' | 'manual';
   scheduledAt: number;

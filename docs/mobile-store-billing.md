@@ -1,10 +1,30 @@
 # Shared Aglit subscriptions
 
+## Current release: free access
+
+The current Mini Computer release is free, including Anywhere Access. It requires no checkout or active trial. Existing enterprise licensing and explicit account/device/workspace authorization remain unchanged.
+
+`packages/host-setup-shared/src/billing/release-policy.json` is the source-controlled release policy shared by clients and Public API. With `paidAccessEnabled: false`, authenticated account access reports `entitled: true` and `expiresAt: null`; store ownership and existing account-trial fields remain factual and unchanged. This policy does not grant access to another account, device or workspace: the consolidated authorization checks still run before the Anywhere Access billing check.
+
+Free access does not depend on store verification or the expiry scheduler. Existing expiry alarms cancel themselves without changing tunnel/device state, account settings, enterprise licensing or purchase records. New Microsoft checkout tickets are unavailable; verification/restoration of an existing purchase remains strict and account-bound. Re-enabling paid access requires a reviewed bundled source change and release; no environment or remote switch changes this policy.
+
+## Dormant paid-access configuration
+
+The following configuration is retained for existing purchases and a future reviewed paid release. It is not an active purchase requirement in the current bundled free release.
+
 Mini Computer desktop and mobile are free for personal use. Pro enables Anywhere Access; enterprise use requires a license (support@aglit.ai). Subscription state must not gate the entire app, provider setup or local-computer use. Existing verified authorization still protects every remote target and Anywhere Access operation.
 
-New accounts receive a seven-day account-funded Anywhere Access trial from immutable account creation, with no automatic subscription or charge. Existing accounts retain their granted thirty-day expiry; protected operator overrides retain their existing semantics. This account trial is distinct from an eligible store introductory offer, which starts only after explicit checkout and may auto-renew. The store configuration described below is a recorded state, not changed by UI copy or account-trial source.
+New accounts receive a thirty-day account-funded Anywhere Access trial from immutable account creation, with no automatic subscription or charge. Existing accounts retain their granted expiry, including the previous seven-day policy and legacy thirty-day grants; protected operator overrides retain their existing semantics. This account trial is distinct from an eligible store introductory offer, which starts only after explicit checkout and may auto-renew. The store configuration described below is a recorded state, not changed by UI copy or account-trial source.
 
 Anywhere Access uses `ai.aglit.anywhere.monthly` on iOS and Android. The US base price is $4.99 per month, localized by each store, with one calendar month free on Apple and 30 days free on Google Play for eligible new subscribers. The paywall reads the actual localized renewal price and trial eligibility from the store; source copy alone does not change store billing. Users enroll in the store subscription before the trial begins. The store determines trial eligibility and renews automatically unless the user cancels.
+
+The first subscription and app binary must be submitted together through the App Store Connect website. Automated review admission requires positive prior subscription approval for this app and stops before replacing an existing review when approval is absent or unknown. Later subscription API submission retains its existing product/version checks. Mac build/upload remains upload-only (`submittedForReview: false`); its first subscription review is a manual website step. Native screenshots/evidence and exact joint-submission readback remain required.
+
+## Trial duration and mobile sign-in copy
+
+Confirmed by Allen on October 29, 2026: **new accounts receive 30 days**. This explicitly supersedes the new-account seven-day default from PR #2766. New accounts use `thirty-days-v2`; existing `seven-days-v1` accounts and legacy records retain their original durations. Do not describe the new-account offer as a one-week trial. The shared login disclosure lives in `packages/host-setup-shared/src/ui/subscription-copy.json`. Local mobile computer setup does not require Aglit login or an Anywhere Access subscription. Sign in to control other computers, and use **View Anywhere Access plans** to open the existing native purchase page.
+
+The account trial starts at account creation. Any separately eligible store introductory offer is shown from the actual store catalog (currently one calendar month on Apple and 30 days on Google Play). Viewing plans starts no subscription or trial checkout.
 
 ## One subscription across platforms
 

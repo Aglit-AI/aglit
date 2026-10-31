@@ -67,6 +67,13 @@ packaged Node without changing the employee's global environment.
 - If packaged prod behavior differs from TypeScript source, inspect packaged `app.asar` and `dist-electron` output before changing runtime code.
 - Do not paper over packaged startup failures by creating ad hoc paths like `C:\\tmp`; remove the source write and rebuild cleanly.
 
+An observed pnpm alias failure packaged a current Codex wrapper with an older
+hoisted native platform package. Project actual pnpm descriptors (`from`,
+`version`, `path`) through the existing patched collector, require the selected
+manifest's exact identity, and verify official archive SRI plus whole-file hashes
+for the staged and final ZIP vendor members. Keep mismatches fail closed; do not
+manually overwrite vendor binaries, waive privacy checks or rebuild blindly.
+
 ### Native paired listener handoffs
 
 Count the complete Windows command line before dispatch: one encoded native
@@ -149,7 +156,7 @@ insufficient. Preserve the shared stream owner's files and surface contract need
 
 Windows desktop startup must use a Limited interactive token. Installation and restart scripts verify the registered task principal; do not restore Highest elevation to fix input because this can break capture. Runtime readiness is service readiness only. Complete bootstrap only after authenticated Console proof of advancing video, a harmless click with a visible result, typing into a disposable field, and video/input again after viewer reconnect, plus a real model response/read-only tool. Keep missing or failed acceptance checks open in the canonical task. Pointer movement and DataChannel acknowledgements do not prove clicks affect Windows; For elevated/security dialogs, a specific human authorization permits selecting the authorized OS choice through actual native control without repeat confirmation, including an explicitly authorized Windows Security firewall prompt. Verify the prompt, assigned device and visible result. Keep UAC and firewall protections enabled and enforce Aglit task/tool approval records; OS consent does not grant self-approval of those requests.
 
-Keep the device's native display scaling during acceptance, especially Retina/Boot Camp displays at 200–250%. The bundled Windows input helper must advertise `coordinateSystem: physical` in its ready response; bootstrap native-component admission rejects older helpers. Verify harmless visible click results at separated screen locations, then typing and a click after reconnect. Never reduce display scaling to hide a coordinate bug. The helper's capability probe is a prerequisite, not a substitute for these live checks.
+Keep the device's native display scaling during acceptance, especially Retina/Boot Camp displays at 200â€“250%. The bundled Windows input helper must advertise `coordinateSystem: physical` in its ready response; bootstrap native-component admission rejects older helpers. Verify harmless visible click results at separated screen locations, then typing and a click after reconnect. Never reduce display scaling to hide a coordinate bug. The helper's capability probe is a prerequisite, not a substitute for these live checks.
 
 After deploy, use `aglit-remote-qa` against the stable scoped URL and verify chat, follow-up response, task launch, approval, desktop WebRTC, remote input, and terminal.
 
@@ -215,6 +222,14 @@ Compilation or a signed archive alone does not prove this: qualify normal
 prepare/promote, unchanged baseline identity/link count, and one visible changed
 action on the original VM after the stable staging owner is updated.
 
+### Native packaging custody request bounds
+
+The Windows native file-read request limit is 128 MiB, including the caller's declared maximum, even when the actual executable is smaller. A 256 MiB OAuth resource request rejected a verified 73,961,472-byte executable before packaging; use the Windows 128 MiB maximum for both input and copied executable admission while retaining the Mac limit. Prove admission against the preserved failed input without executing it; keep vendor hashes, native ownership/ACL checks and the custody limit unchanged.
+
+### Windows private source preparation
+
+For `native-detach-source: sharing-violation`, keep the canonical source-preparation lease and use the reviewed native helper; do not rewrite shared cache files or bypass the single-link gate. The staged replacement guard needs metadata access, not data-read access, while `ReplaceFile` opens it exclusively. Capture owner, group and DACL explicitly; after replacement compare owner/group, protection and exact ACL bytes while allowing only Windows' informational DACL-auto-inherited marker, then require unchanged bytes and a new single-link identity.
+
 ### Native guest SSH streams
 
 Keep canonical `ProgramData` in the scrubbed native OpenSSH environment. Do not
@@ -234,6 +249,8 @@ user case, current source address and matched enrolled public-key options. Keep
 existing `restrict`, forced recovery commands and `DisableForwarding` protections.
 
 ## Recovery checks
+
+- Native public-asset receipt `failure.elapsedMs` includes discovery and live-pipe checks before the worker runner; a total above its outer timeout does not establish a late timer. A prior prepared receipt does not replace fresh validation on the next tool call: batch redundant read-only ACL checks before mutation/registration, retain full byte and native-owner proofs, and verify an actual native action rather than increasing every timeout or adding a TTL.
 
 - Run Git fetch/rebase as the checkout owner in the existing interactive runtime session. PowerShell Direct under the provisioning account may reject that owner's SSH key ACLs; do not weaken key permissions. Preserve dirty work in a reviewed recovery commit before reconciling a stale branch, and verify ahead/behind counts after synchronization.
 - If a follow-up is queued but no tools follow it, inspect the exact provider error and local signer health/preflight. A running desktop does not prove the model proxy is listening. Recover the existing signer task, preserve active streams, then resume the original authorized task and verify activity newer than the handoff.
@@ -269,6 +286,19 @@ Managed deployments from the repository root use `pnpm run deploy`. The command 
 Standard full releases can keep the pure JavaScript `ws` package inside `app.asar`. Validate it with a bounded Node-mode module load using the verified candidate's Electron executable and its exact staged ASAR. Do not demand an unpacked copy or borrow one from an older generation. Keep unpacked checks for native SQLite, ConPTY, Sharp and cloudflared, and retain the separate legacy-layout checks. A packed-file stat alone does not prove module loading.
 
 ### Native Pipeline setup and Node runtime packaging
+
+After the native build launcher signals exit, save its birth and exit code and
+release its process/thread handles before requiring job accounting to reach zero.
+Retain the job handle, kill-on-close containment and bounded empty-job check.
+Retained process references can delay Windows job accounting even after the
+process disappears from inventory; inventory alone never proves job closure.
+
+MSVC's `vctip` can outlive compilation even with the scoped CI environment.
+Profile ACL and Store billing builds use the source-bound finite compiler job:
+save the real compiler exit code, close only that invocation's remaining helpers,
+and verify its empty job before accepting the binary. The whole-package job
+retains its independent empty-job gate. Compiler cleanup is not proof that
+helpers exited naturally.
 
 Qualify the actual original Limited interactive session before replacing its idle
 Package CD registration. Preserve the original task XML, profile and failed outputs.

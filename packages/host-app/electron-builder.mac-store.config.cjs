@@ -126,6 +126,9 @@ module.exports={appId:bundle,productName:'Aglit',executableName:'Aglit',buildVer
   afterSign:async context=>{
     const root=resources(context),appPath=path.resolve(root,'../..');assertInputs();copied(root);verifyVersions(appPath);
     command(['--verify','--deep','--strict','-R','=anchor apple generic and identifier "'+bundle+'" and certificate leaf[subject.OU] = "'+team+'"',appPath]);
+    const signedEntitlements=JSON.parse(execFileSync('/usr/bin/plutil',['-convert','json','-o','-','-'],{
+      input:command(['--display','--entitlements',':-',appPath]),stdio:['pipe','pipe','pipe'],maxBuffer:262144}));
+    if(signedEntitlements['com.apple.security.device.usb']!==true)throw Error('Sandbox Host USB entitlement required');
     if(developmentGuest)command(['--verify','--strict','-R','=anchor apple generic and identifier "'+bundle+'" and certificate leaf[subject.OU] = "'+team+'" and certificate leaf[field.1.2.840.113635.100.6.1.2] exists',appPath]);
     command(['--verify','--strict','-R','=anchor apple generic and identifier "'+bundle+'.vm-engine" and certificate leaf[subject.OU] = "'+team+'"',path.join(root,'store-vm-engine')]);
     command(['--verify','--strict','-R','=anchor apple generic and identifier "'+bundle+'.oauth-library" and certificate leaf[subject.OU] = "'+team+'"',path.join(root,'cli-proxy-api/cli-proxy-api')]);

@@ -795,16 +795,6 @@ const messageIdentityKey = (message: SessionMessage): string => {
   return `${timestamp}::${message.role}::${messageType}::${toolUseId}::${hidden}::${content}`;
 };
 
-const toolExecutionIdentityKey = (execution: ToolExecutionRecord): string => {
-  if (typeof execution.id === 'string' && execution.id.trim().length > 0) {
-    return `id:${execution.id.trim()}`;
-  }
-  const timestamp =
-    execution.timestamp instanceof Date
-      ? execution.timestamp.toISOString()
-      : String(execution.timestamp);
-  return `${timestamp}::${execution.toolName}::${JSON.stringify(execution.arguments ?? {})}`;
-};
 
 const isTimelineReasoningMessage = (message: SessionMessage): boolean => {
   const metadata =

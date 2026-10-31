@@ -5,12 +5,18 @@ type CustomerDownloadButtonProps = {
   className?: string;
 };
 
-/** Every enabled Download control points directly to its native installer. */
+/** Every enabled control opens the published native app store listing. */
 export function CustomerDownloadButton({ state, className }: CustomerDownloadButtonProps) {
+  if (state.kind === 'store') {
+    return <a href={state.url} className={className}
+      aria-label={state.platform === 'ios' ? 'Download on the App Store' : 'Get it on Google Play'}>
+      Download
+    </a>;
+  }
   if (state.kind === 'ready') {
-    return <a href={state.url} download={state.fileName} className={className}
-      aria-label={`Download for ${state.platform === 'windows' ? 'Windows 11 Pro' : 'Mac'}`}>
-      {state.platform === 'windows' ? 'Download for Windows 11 Pro' : 'Download'}
+    return <a href={state.url} className={className}
+      aria-label={`Get on the ${state.platform === 'windows' ? 'Microsoft Store' : 'Mac App Store'}`}>
+      Download
     </a>;
   }
   return <button type="button" disabled className={className}

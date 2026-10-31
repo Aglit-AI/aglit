@@ -21,95 +21,178 @@ inputs:
   - ../model-proxy-service/src/codex-account-models.ts
   - ../model-proxy-service/src/grok-browser-oauth.ts
   - ../types
+  - ../../skills/aglit-microsoft-store-submission
 stages:
   - parallel:
-      mac:
-        - id: build
-          name: Build
-          command: build
-          runner:
-            platform: darwin
-        - id: canary
-          name: Canary
-          command: deploy:canary
-          metadata:
-            - label: Release repository
-              url: https://github.com/Aglit-AI/host-app-release-canary
-          workflows:
-            - id: verify-canary
-              name: Canary verification
-              command: deploy:verify-canary
-              runner:
-                platform: darwin
-                employeeId: employee-6274c588cc041450
-        - id: default
-          name: Production
-          command: deploy
-          metadata:
-            - label: Release repository
-              url: https://github.com/Aglit-AI/host-app-release
-          workflows:
-            - id: verify-production
-              name: Production verification
-              command: deploy:verify-production
-              runner:
-                platform: darwin
-                employeeId: employee-6274c588cc041450
-        - id: mac-app-store
-          name: Mac App Store Upload
-          command: deploy:mac-app-store
-          enabledByDefault: false
-          needs: [verify-canary]
-          runner:
-            platform: darwin
-          metadata:
-            - label: App Store Connect (manual review and release)
-              url: https://appstoreconnect.apple.com/apps/6826745396/distribution
       mac-store:
         - id: build
           name: Build Mac App Store package
           command: build:mac-app-store
-          enabledByDefault: false
           runner:
             platform: darwin
         - id: upload
           name: Mac App Store Upload
           command: deploy:mac-app-store
-          enabledByDefault: false
           metadata:
-            - label: App Store Connect (manual review and release)
+            - label: App Store Connect upload
               url: https://appstoreconnect.apple.com/apps/6826745396/distribution
+        - id: review
+          name: Submit Mac app for review
+          command: review:mac-app-store
+          metadata:
+            - label: App Store Connect review (manual release)
+              url: https://appstoreconnect.apple.com/apps/6826745396/distribution/reviewsubmissions
       windows:
         - id: build
-          name: Build
+          name: Build Microsoft Store package
           command: build
           runner:
             platform: win32
-        - id: canary
-          name: GitHub Canary
-          command: deploy:canary
           metadata:
-            - label: Release repository
-              url: https://github.com/Aglit-AI/host-app-release-canary
-          workflows:
-            - id: verify-canary
-              name: Canary verification
-              command: deploy:verify-canary
-              runner:
-                platform: win32
-                employeeId: employee-ecc0ab8810cb1ebf
-        - id: default
-          name: GitHub Production
-          command: deploy
-          metadata:
-            - label: Release repository
-              url: https://github.com/Aglit-AI/host-app-release
-            - label: Store draft (not published)
+            - label: Partner Center (automatic submission and release)
               url: https://partner.microsoft.com/en-us/dashboard/products/9NXF276M579P/overview
+        - id: upload
+          name: Upload validated Windows Store candidate
+          command: prepare:windows-store-submission
+          enabledByDefault: true
+          runner:
+            platform: win32
           workflows:
-            - id: verify-production
-              name: Production verification
-              command: deploy:verify-production
+            - id: upload-package
+              name: Upload exact AppXUpload and verify validation
               runner:
-                platform: win32
-                employeeId: employee-ecc0ab8810cb1ebf
+                platform: darwin
+                employeeId: employee-6274c588cc041450
+              agent: |
+                This workflow uploads a Windows Store package; it does not submit
+                certification or publish. Read README-WINDOWS-STORE.md and
+                skills/aglit-microsoft-store-submission/SKILL.md from this run's
+                admitted source, including its references/automatic-pipeline.md.
+                Allen authorized automatic Windows upload, certification and
+                publication through this Pipeline. Do not ask for the same release
+                authorization again. Preserve operator pauses and execution owners.
+
+                Read this stage's successful native Windows command result for
+                prepare:windows-store-submission. Do not run it on Agle's Mac.
+                It must return exactly one current source-bound production AppXUpload,
+                its original Host receipt hash, Store receipt hash and actual
+                artifact hash. Missing, ambiguous, Development or changed inputs
+                remain blocked. Do not rebuild, repoint selectors, edit receipts
+                or substitute another package to make this workflow pass.
+
+                Before uploading, require the release owner's actual behavioral
+                acceptance for this candidate's Host and guest runtime: intended
+                account/model replies, approvals, clarification and follow-ups,
+                native tools, advancing frames/input, reload and reconnect. Keep
+                Iris source checks and Joe released-executable acceptance distinct.
+                Compilation, file hashes and preparation are not those results.
+
+                Use Agle's existing authorized Partner Center session for
+                product 9NXF276M579P and the matching Aglit Labs publisher. Do not
+                change accounts, permissions, prices, listing assets or release
+                options. Do not interrupt an occupied remote desktop. Reconcile
+                the current submission before any write; preserve an active
+                certification and any unknown prior upload outcome. Follow the
+                reference's exact artifact handoff and durable receipt procedure.
+                An existing matching validated or submitted package is a no-op;
+                reconcile it into this run without uploading or submitting twice.
+                If another candidate is in review, retain this task and use the
+                existing durable task continuation to check after it finishes.
+                Never complete this workflow successfully while upload is pending.
+
+                Upload only the returned .appxupload, wait for package validation,
+                save and reopen the exact submission. Verify package identity,
+                version and saved validation state. Retain the submission URL/ID,
+                source, hashes and actual result in this workflow's durable task.
+                Stop with the actual blocker if validation or readback fails.
+                Never click Submit for certification or Publish now here.
+        - id: review
+          name: Submit Windows candidate for certification
+          command: prepare:windows-store-submission
+          enabledByDefault: true
+          runner:
+            platform: win32
+          workflows:
+            - id: submit-certification
+              name: Submit exact validated candidate for review
+              runner:
+                platform: darwin
+                employeeId: employee-6274c588cc041450
+              agent: |
+                Submit only the exact candidate verified by this run's Windows
+                upload workflow. Read README-WINDOWS-STORE.md and
+                skills/aglit-microsoft-store-submission/SKILL.md and its
+                references/automatic-pipeline.md. Read this stage's native Windows
+                prepare:windows-store-submission result and reconcile its source, version,
+                hashes, product 9NXF276M579P and upload task's saved submission ID.
+                Missing acceptance or a different package/submission stays blocked.
+
+                Use the existing authorized Partner Center session. Inspect the
+                actual current validation report, listing, certification fields
+                and release options. An old certification failure is not a result
+                for this package. Coordinate with the listing owner; do not race
+                or replace screenshot work, cancel certification, change release
+                holds, create credentials or grant access. Allen's standing
+                authorization covers automatic submission through this Pipeline.
+                Use Agle's existing session and the reference's durable receipt.
+                If this exact candidate is already in review or approved, record
+                the observed state without submitting again. A different active
+                submission stays protected; continue this same task after it closes.
+
+                Submit the saved, validated candidate for certification. Reopen
+                its exact submission and verify that Microsoft reports a review
+                state. Record its URL/ID, package/source and actual status in the
+                durable workflow task and shared delivery receipt. Preserve the
+                manual Publish now hold during certification. An attempted click or upload is not a
+                submitted result. If the outcome is unknown, inspect before any
+                retry. Never click Publish now in this certification workflow.
+        - id: publish
+          name: Publish approved Windows candidate
+          command: prepare:windows-store-submission
+          enabledByDefault: true
+          runner:
+            platform: win32
+          workflows:
+            - id: publish-approved
+              name: Wait for approval, verify installation and publish
+              runner:
+                platform: darwin
+                employeeId: employee-6274c588cc041450
+              agent: |
+                Read skills/aglit-microsoft-store-submission/SKILL.md and its
+                references/automatic-pipeline.md. Allen authorized automatic
+                publication of this Pipeline's qualified Windows candidates to
+                Microsoft Store product 9NXF276M579P. Do not request per-candidate
+                publication confirmation. This is scoped release authorization,
+                not a new credential, device or security grant. Respect a later
+                operator pause or revocation.
+
+                Read this stage's native Windows prepare:windows-store-submission
+                result. Reconcile the exact source,
+                version and hashes against this run's upload and certification
+                tasks, shared delivery receipt and actual Partner Center submission.
+                While certification is pending, retain this same durable task and
+                use its supported continuation to observe later. Pending review is
+                neither failure nor success; do not create another submission or
+                finish the workflow as succeeded. On rejection, retain Microsoft's
+                exact current report and fail with the actionable finding; never
+                repeatedly resubmit the rejected bytes or listing.
+
+                After approval, perform or verify the release owner's exact
+                Microsoft-signed installed-product acceptance on Joe using the
+                released package, preserving existing identities and data. A local
+                Development package, older EXE or source run is not that proof.
+                Keep the hold if signed installation is unavailable or acceptance
+                fails; record the exact blocker and continue only after it clears.
+                Preserve unknown outcomes, other submissions and all
+                account, pricing, listing and security settings.
+
+                Only after those checks, use the existing authorized session to
+                perform Publish now for that exact approved submission. Inspect
+                before retrying an uncertain action. If it is already publishing
+                or published, do not click again. Retain the same task through
+                Microsoft's publishing delay until the actual submission is
+                published and the Store listing is available. Save the final
+                delivery receipt and original proof links before reporting success.
+                Do not call pending publication publicly live or infer signing or
+                installation from upload alone.

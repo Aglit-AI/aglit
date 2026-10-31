@@ -14,8 +14,8 @@ import {
   WELL_KNOWN_APP_IDS,
 } from '@aglit-ai/types';
 
-import { isCustomerHostGuestView } from '../../../api/customer-host-transport';
-import { isPrivateNativeRuntimeView } from '../../../api/private-native-runtime';
+import { customerHostConfiguredAgentId, isCustomerHostGuestView } from '../../../api/customer-host-transport';
+import { isMobileNativeRuntimeView, isPrivateNativeRuntimeView } from '../../../api/private-native-runtime';
 import { getRuntimeAPI } from '../../../api/runtime-api';
 import { getRemoteRuntime } from '../../../config/remote-runtime';
 
@@ -32,6 +32,7 @@ import {
 } from './AppControlPickerDialog';
 import { PREVIEW_FOOTER_HEIGHT } from './LiveStreamWindowFooter';
 import { WebRTCLiveStreamPlayer } from './WebRTCLiveStreamPlayer';
+import { observeNativeDesktopPreview, useNativeDesktopPreviewKey } from './nativeDesktopPreviewFrame';
 import { WebRtcLiveStreamHeaderControls } from './WebRtcLiveStreamHeaderControls';
 import { useDesktopWebAuthnViewer } from './useDesktopWebAuthnViewer';
 import {
@@ -226,9 +227,10 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
   const { t } = useTypedTranslation();
 
   const isPreview = variant === 'preview';
+  const supportsAudio = !isMobileNativeRuntimeView();
   const [framesVisible, setFramesVisible] = useState(showAuditFramesByDefault);
   const [appControlPickerOpen, setAppControlPickerOpen] = useState(false);
-  const [speakerAudioEnabled, setSpeakerAudioEnabled] = useState(false);
+  const [speakerAudioEnabled, setSpeakerAudioEnabled] = useState(true);
   const [viewerMicrophoneEnabled, setViewerMicrophoneEnabled] = useState(false);
   const [webRtcAudioWarnings, setWebRtcAudioWarnings] = useState<
     Partial<Record<WebRtcAudioWarningKind, string>>
@@ -592,6 +594,20 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
       : isPrivateNativeRuntimeView()
         ? null
         : sessionId;
+  // Native default desktop signaling intentionally omits a device selector.
+  // Its admitted original guest uses this same presentation selector in cards.
+  const nativeOriginalAgent = streamType === 'desktop' && inputSessionId && webRtcConnected && webRtcRemoteStream &&
+    !registeredDeviceId && !deviceId && isCustomerHostGuestView()
+    ? customerHostConfiguredAgentId() : null;
+  const nativePreviewDeviceId = registeredDeviceId ?? deviceId ??
+    (nativeOriginalAgent ? `agent:${nativeOriginalAgent}` : null);
+  const nativeDesktopPreviewKey = useNativeDesktopPreviewKey(nativePreviewDeviceId);
+  useEffect(() => {
+    observeNativeDesktopPreview('publisher', nativeDesktopPreviewKey, {
+      device: !nativePreviewDeviceId ? 'missing' : nativePreviewDeviceId.startsWith('agent:') ? 'presentation' : 'device',
+      binding: streamType === 'desktop' && Boolean(inputSessionId && webRtcConnected && webRtcRemoteStream),
+    });
+  }, [nativeDesktopPreviewKey, nativePreviewDeviceId, streamType, inputSessionId, webRtcConnected, webRtcRemoteStream]);
 
   const [isNativePlayerFullscreen, setIsNativePlayerFullscreen] = useState(false);
   const [desktopInputControl, setDesktopInputControl] = useState<RemoteDesktopInputControlUiState>({
@@ -602,7 +618,9 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
   const takeDesktopInputControlRef = useRef<(() => void) | null>(null);
   const handleToggleSpeakerAudio = useCallback(() => {
     const nextValue = !speakerAudioEnabled;
-    handleAudioWarning('speaker', null);
+    setWebRtcAudioWarnings(previous => previous.speaker ===
+      'Audio playback was blocked. Turn speaker audio on to try again.'
+      ? { ...previous, speaker: undefined } : previous);
     const video = webRtcVideoRef.current;
     if (video) {
       video.muted = !nextValue;
@@ -611,7 +629,7 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
     }
     if (nextValue && video) {
       // Unlock audible playback while this click still has browser activation.
-      // Capture/transport negotiation continues asynchronously below.
+      // Playback changes here do not renegotiate capture or reconnect the peer.
       try {
         void video.play().catch(error => {
           if (!video.muted && error instanceof Error && error.name === 'NotAllowedError') {
@@ -623,7 +641,7 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
       }
     }
     setSpeakerAudioEnabled(nextValue);
-  }, [handleAudioPlaybackBlocked, handleAudioWarning, speakerAudioEnabled, webRtcVideoRef]);
+  }, [handleAudioPlaybackBlocked, speakerAudioEnabled, webRtcVideoRef]);
   const handleToggleViewerMicrophone = useCallback(() => {
     handleAudioWarning('microphone', null);
     setViewerMicrophoneEnabled(value => !value);
@@ -850,8 +868,8 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
     browserTabId,
     deviceId,
     desktopDisplayId,
-    speakerAudioEnabled: selectedPeripheral ? false : speakerAudioEnabled,
-    viewerMicrophoneEnabled: selectedPeripheral ? false : viewerMicrophoneEnabled,
+    captureSpeakerAudio: !selectedPeripheral && supportsAudio,
+    viewerMicrophoneEnabled: selectedPeripheral || !supportsAudio ? false : viewerMicrophoneEnabled,
     onAudioWarning: handleAudioWarning,
     onViewerMicrophoneCaptureFailed: handleViewerMicrophoneCaptureFailed,
     webAuthnEnabled: streamType === 'desktop' && !registeredDeviceId && desktopWebAuthn.enabled,
@@ -1355,8 +1373,8 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
         handleReturnKeySubmit={handleReturnKeySubmit}
         handleSearchShortcut={handleSearchShortcut}
         handleTypeSubmit={handleTypeSubmit}
-        onFillPassword={streamType === 'desktop' && !registeredDeviceId ? handlePasswordSubmit : undefined}
-        passwordScopeKey={JSON.stringify([deviceId, sessionId, streamId, webRtcSessionId ?? webRtcSessionIdRef.current])}
+        onFillPassword={streamType === 'desktop' ? handlePasswordSubmit : undefined}
+        passwordScopeKey={JSON.stringify([deviceId, registeredDeviceId, sessionId, streamId, webRtcSessionId ?? webRtcSessionIdRef.current])}
         framesVisible={framesVisible}
         isInteractive={isRtcInteractive}
         isPreview={isPreview}
@@ -1375,9 +1393,9 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
         onToggleFullscreen={onToggleFullscreen}
         onToggleStreamRotation={() => setStreamRotationEnabled(value => !value)}
         onToggleMicrophone={
-          selectedPeripheral ? undefined : handleToggleViewerMicrophone
+          selectedPeripheral || !supportsAudio ? undefined : handleToggleViewerMicrophone
         }
-        onToggleSpeaker={selectedPeripheral ? undefined : handleToggleSpeakerAudio}
+        onToggleSpeaker={selectedPeripheral || !supportsAudio ? undefined : handleToggleSpeakerAudio}
         onToggleFramesVisible={
           canToggleFramesVisible ? () => setFramesVisible(value => !value) : undefined
         }
@@ -1390,24 +1408,25 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
         setShowTypePanel={setShowTypePanel}
         setTypeInput={setTypeInput}
         showTypePanel={showTypePanel}
-        isFullscreenLike={Boolean(isFullscreenOverride)}
+        isFullscreenLike={Boolean(isFullscreenOverride) || isNativePlayerFullscreen}
         isStreamRotated={streamRotationEnabled}
         keyboardPanelHost={keyboardPanelHost}
-        showDesktopActionControls={showDesktopActionControls}
+        showDesktopActionControls={showDesktopActionControls || selectedPeripheral}
+        phoneControls={selectedPeripheral}
         showAppPickerControl={showAppPickerControl && !selectedPeripheral}
         hidePointerMode={selectedPeripheral}
         deviceHardwareButtons={phoneHardwareButtons}
         onDeviceHardwareButton={handlePhoneHardwareButton}
         onCaptureScreenshot={selectedPeripheral ? handleCaptureScreenshot : undefined}
-        microphoneEnabled={!selectedPeripheral && viewerMicrophoneEnabled}
-        speakerEnabled={!selectedPeripheral && speakerAudioEnabled}
+        microphoneEnabled={supportsAudio && !selectedPeripheral && viewerMicrophoneEnabled}
+        speakerEnabled={supportsAudio && !selectedPeripheral && speakerAudioEnabled}
         typeInput={typeInput}
         typeInputRef={typeInputRef}
       />
     </div>
   );
 
-  const floatingRightContent = showDesktopActionControls
+  const floatingRightContent = showDesktopActionControls || selectedPeripheral
     ? renderKeyboardActionControl()
     : undefined;
 
@@ -1476,6 +1495,8 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
       <WebRTCLiveStreamPlayer
         key={JSON.stringify([ webRtcSignalingSessionId, deviceId, webrtcStreamId])}
         mediaScopeKey={mediaScopeKey}
+        nativeDesktopPreviewKey={streamType === 'desktop' && webRtcConnected && inputSessionId && webRtcRemoteStream
+          ? nativeDesktopPreviewKey : null}
         deviceSelector={
           streamType === 'desktop' ? (
             <AssignedStreamDeviceSelector
@@ -1490,7 +1511,7 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
           ) : undefined
         }
         variant={variant}
-        showControls={showControls}
+        showControls={showControls || selectedPeripheral}
         stream={selectedMediaEvent}
         floatingRightContent={floatingRightContent}
         onBack={onBack}
@@ -1563,7 +1584,7 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
         attachmentSessionId={attachmentSessionId}
         webRtcConnected={webRtcConnected}
         webRtcRemoteStream={webRtcRemoteStream}
-        speakerAudioEnabled={speakerAudioEnabled}
+        speakerAudioEnabled={supportsAudio && speakerAudioEnabled}
         onAudioPlaybackBlocked={handleAudioPlaybackBlocked}
         webRtcAudioWarnings={
           selectedPeripheral

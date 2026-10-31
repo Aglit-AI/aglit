@@ -1789,22 +1789,11 @@ def write_launch_agent(app_path, target):
         plistlib.dump(payload, handle)
     return label, plist_path
 
-def seed_identity(target):
-    identity = target.get('deviceIdentity') if isinstance(target.get('deviceIdentity'), dict) else {}
-    private_key = identity.get('privateKeyBase64') if isinstance(identity.get('privateKeyBase64'), str) else ''
-    if not private_key:
-        return
-    state_dir = os.path.expanduser('~/Library/Application Support/Aglit AI')
-    os.makedirs(state_dir, exist_ok=True)
-    key_path = os.path.join(state_dir, 'app-rsa-key.pem')
-    with open(key_path, 'wb') as handle:
-        handle.write(base64.b64decode(private_key))
-    os.chmod(key_path, 0o600)
+def seed_runtime_metadata(target):
     seed_env = dict(os.environ, AGLIT_MANAGED_RUNTIME_DATA_B64=target['runtimeDataBase64'])
     subprocess.run(['python3', '-', 'Aglit AI'],
                    input=base64.b64decode(target['runtimeDataSeedScriptBase64']),
                    env=seed_env, check=True, timeout=30)
-
 
 def find_tart_binary():
     for candidate in (
@@ -1981,7 +1970,7 @@ run(['pkill', '-f', 'Aglit AI.app/Contents/Resources/app.asar.unpacked/node_modu
 stop_source_vm_runtime(target)
 migrate_state_from_source_vm(target, deploy_root, deploy_id)
 copy_app(payload_app, target_app, deploy_root, deploy_id)
-seed_identity(target)
+seed_runtime_metadata(target)
 label, plist_path = write_launch_agent(target_app, target)
 uid = str(os.getuid())
 run(['launchctl', 'enable', f'gui/{uid}/{label}'])
@@ -2098,22 +2087,11 @@ def write_launch_agent(app_path, target):
         plistlib.dump(payload, handle)
     return label, plist_path
 
-def seed_identity(target):
-    identity = target.get('deviceIdentity') if isinstance(target.get('deviceIdentity'), dict) else {}
-    private_key = identity.get('privateKeyBase64') if isinstance(identity.get('privateKeyBase64'), str) else ''
-    if not private_key:
-        return
-    state_dir = os.path.expanduser('~/Library/Application Support/Aglit AI')
-    os.makedirs(state_dir, exist_ok=True)
-    key_path = os.path.join(state_dir, 'app-rsa-key.pem')
-    with open(key_path, 'wb') as handle:
-        handle.write(base64.b64decode(private_key))
-    os.chmod(key_path, 0o600)
+def seed_runtime_metadata(target):
     seed_env = dict(os.environ, AGLIT_MANAGED_RUNTIME_DATA_B64=target['runtimeDataBase64'])
     subprocess.run(['python3', '-', 'Aglit AI'],
                    input=base64.b64decode(target['runtimeDataSeedScriptBase64']),
                    env=seed_env, check=True, timeout=30)
-
 
 def find_tart_binary():
     for candidate in (
@@ -2290,7 +2268,7 @@ run(['pkill', '-f', 'Aglit AI.app/Contents/Resources/app.asar.unpacked/node_modu
 stop_source_vm_runtime(target)
 migrate_state_from_source_vm(target, deploy_root, deploy_id)
 copy_app(payload_app, target_app, deploy_root, deploy_id)
-seed_identity(target)
+seed_runtime_metadata(target)
 label, plist_path = write_launch_agent(target_app, target)
 uid = str(os.getuid())
 run(['launchctl', 'enable', f'gui/{uid}/{label}'])
@@ -2872,28 +2850,6 @@ with open(trusted_apps_path, 'w', encoding='utf-8') as handle:
     handle.write('\n')
 '''.encode('utf-8')
 
-device_identity_seed_script = r'''
-import base64
-import os
-import stat
-import sys
-
-app_support_name = sys.argv[1]
-private_key_b64 = os.environ.get('AGLIT_MANAGED_DEVICE_PRIVATE_KEY_B64', '')
-
-if not private_key_b64:
-    raise SystemExit(0)
-
-private_key_pem = base64.b64decode(private_key_b64.encode('utf-8')).decode('utf-8')
-app_support_dir = os.path.expanduser(
-    os.path.join('~/Library/Application Support', app_support_name)
-)
-os.makedirs(app_support_dir, exist_ok=True)
-key_path = os.path.join(app_support_dir, 'app-rsa-key.pem')
-with open(key_path, 'w', encoding='utf-8') as handle:
-    handle.write(private_key_pem)
-os.chmod(key_path, stat.S_IRUSR | stat.S_IWUSR)
-'''.encode('utf-8')
 
 managed_account_seed_script = r'''
 import base64
@@ -3895,61 +3851,6 @@ def reclaim_guest_generations_for_space(vm_name):
 python3 -c {q(retention_command)} --deploy-root {q(deploy_root)} --apply --during-deploy --keep 0 --min-age-seconds 60
 ''',
         timeout=900,
-    )
-
-def schedule_guest_deploy_cache_prune(vm_name):
-    retention_command = (
-        "import base64; exec(compile(base64.b64decode("
-        + repr(managed_macos_retention_script_b64)
-        + "), '<managed-macos-deploy-retention>', 'exec'))"
-    )
-    cleanup_script = f'''set -u
-deploy_root={q(deploy_root)}
-lock_dir="$deploy_root/.deploy-cache-prune.lock"
-if ! mkdir "$lock_dir" 2>/dev/null; then
-  owner_pid="$(cat "$lock_dir/owner-pid" 2>/dev/null || true)"
-  case "$owner_pid" in
-    ''|*[!0-9]*) owner_pid='' ;;
-  esac
-  if [ -n "$owner_pid" ] && kill -0 "$owner_pid" 2>/dev/null; then
-    touch "$lock_dir/rerun"
-    exit 0
-  fi
-  rm -rf "$lock_dir"
-  mkdir "$lock_dir" 2>/dev/null || exit 0
-fi
-printf '%s\\n' "$$" > "$lock_dir/owner-pid"
-trap 'rm -rf "$lock_dir"' EXIT HUP INT TERM
-/usr/bin/renice 15 -p "$$" >/dev/null 2>&1 || true
-
-while :; do
-  rm -f "$lock_dir/rerun"
-  # Stages and backups use the same fail-closed reference/session/rollback checks as generations.
-  # Session-aware retention is off the promotion path. A failed inventory leaves bundles intact.
-  python3 -c {q(retention_command)} --deploy-root {q(deploy_root)} --apply --keep 0 --include-retired-artifacts || echo "Generation retention deferred; see error above."
-
-  rm -f "$lock_dir/owner-pid"
-  if [ -f "$lock_dir/rerun" ]; then
-    continue
-  fi
-  if rmdir "$lock_dir" 2>/dev/null; then
-    trap - EXIT HUP INT TERM
-    break
-  fi
-done
-'''
-    encoded_script = base64.b64encode(cleanup_script.encode('utf-8')).decode('ascii')
-    decoded_command = (
-        f"printf '%s' {q(encoded_script)} | /usr/bin/base64 -D | /bin/sh"
-    )
-    tart_shell(
-        vm_name,
-        f'''set -e
-mkdir -p {q(deploy_root)}
-python3 -c {q(retention_command)} --deploy-root {q(deploy_root)} --install-schedule-source-base64 {q(managed_macos_retention_script_b64)} --keep 0
-nohup /bin/sh -c {q(decoded_command)} </dev/null > {q(os.path.join(deploy_root, 'deploy-cache-prune.log'))} 2>&1 &
-''',
-        timeout=20,
     )
 
 def sync_host_app_to_guest(vm_name, guest_stage_dir, http_port, delta_base_app_path=None):
@@ -6675,22 +6576,10 @@ def prune_guest_demo_source_bundles(vm_name, guest):
         # bundles still held by a provider, native bridge, or persisted session.
         raise SystemExit('Demo isolation pending: protected old source bundles remain; clean runtime preserved') from exc
 
-def seed_guest_device_identity(vm_name, guest):
-    identity = guest.get('deviceIdentity') or {}
-    private_key_b64 = identity.get('privateKeyBase64') or ''
-    if not private_key_b64:
-        return
+def seed_guest_runtime_metadata(vm_name, guest):
     app_support_name = os.path.splitext(os.path.basename(target_app.rstrip('/')))[0]
     tart_python(
-        vm_name,
-        [app_support_name],
-        device_identity_seed_script,
-        timeout=GUEST_METADATA_TIMEOUT_SECONDS,
-        secret_env={'AGLIT_MANAGED_DEVICE_PRIVATE_KEY_B64': private_key_b64},
-    )
-    tart_python(
-        vm_name,
-        [app_support_name],
+        vm_name, [app_support_name],
         base64.b64decode(guest['runtimeDataSeedScriptBase64']),
         timeout=GUEST_METADATA_TIMEOUT_SECONDS,
         secret_env={'AGLIT_MANAGED_RUNTIME_DATA_B64': guest['runtimeDataBase64']},
@@ -7364,8 +7253,7 @@ def install_fast_deploy_policy():
                    + ' --slug ' + q(slug) + ' --expected-active-id ' + q(expected_active_id)
                    + ' --supervisor-port ' + q(str(remote_port)), timeout=120)
     globals()['record_guest_current_generation'] = record_routed
-    for name in ('record_guest_current_generation', 'prune_guest_demo_source_bundles',
-                 'schedule_guest_deploy_cache_prune'):
+    for name in ('record_guest_current_generation', 'prune_guest_demo_source_bundles'):
         globals()[name] = nonblocking(globals()[name])
     # Controller adoption reads its state once; it does not poll health or recover.
     def inspect_handoff(vm_name, remote_port, *args, **kwargs):
@@ -7420,7 +7308,7 @@ try:
             if guest_target_app_exists(vm_name, target_app):
                 verify_guest_demo_isolation(vm_name, guest, replacement_preflight=True)
             configure_guest_demo_model_provider(vm_name, guest)
-            seed_guest_device_identity(vm_name, guest)
+            seed_guest_runtime_metadata(vm_name, guest)
             seed_guest_managed_accounts(vm_name, guest)
             seed_guest_signing_keychain(vm_name, guest)
             seed_managed_trusted_apps(vm_name)
@@ -7858,10 +7746,6 @@ done''',
                 release_guest_deploy_lock(vm_name, slug)
                 guest_lock_acquired = False
             prune_guest_demo_source_bundles(vm_name, guest)
-            try:
-                schedule_guest_deploy_cache_prune(vm_name)
-            except Exception as exc:
-                print(f'warning: unable to schedule guest deploy cache prune: {exc}')
             results.append({
                 'deviceId': device_id,
                 'deviceName': device_name,
@@ -7872,7 +7756,6 @@ done''',
             if guest_lock_acquired:
                 release_guest_deploy_lock(vm_name, slug)
                 guest_lock_acquired = False
-            schedule_guest_deploy_cache_prune(vm_name)
             raise SystemExit(f'guest deploy single attempt failed: {sanitized_deploy_failure(exc)}') from None
 finally:
     for locked_vm_name, locked_slug in list(active_guest_locks):
@@ -8343,28 +8226,6 @@ with open(trusted_apps_path, 'w', encoding='utf-8') as handle:
     handle.write('\n')
 '''.encode('utf-8')
 
-device_identity_seed_script = r'''
-import base64
-import os
-import stat
-import sys
-
-app_support_name = sys.argv[1]
-private_key_b64 = os.environ.get('AGLIT_MANAGED_DEVICE_PRIVATE_KEY_B64', '')
-
-if not private_key_b64:
-    raise SystemExit(0)
-
-private_key_pem = base64.b64decode(private_key_b64.encode('utf-8')).decode('utf-8')
-app_support_dir = os.path.expanduser(
-    os.path.join('~/Library/Application Support', app_support_name)
-)
-os.makedirs(app_support_dir, exist_ok=True)
-key_path = os.path.join(app_support_dir, 'app-rsa-key.pem')
-with open(key_path, 'w', encoding='utf-8') as handle:
-    handle.write(private_key_pem)
-os.chmod(key_path, stat.S_IRUSR | stat.S_IWUSR)
-'''.encode('utf-8')
 
 managed_account_seed_script = r'''
 import base64
@@ -9345,61 +9206,6 @@ def reclaim_guest_generations_for_space(vm_name):
 python3 -c {q(retention_command)} --deploy-root {q(deploy_root)} --apply --during-deploy --keep 0 --min-age-seconds 60
 ''',
         timeout=900,
-    )
-
-def schedule_guest_deploy_cache_prune(vm_name):
-    retention_command = (
-        "import base64; exec(compile(base64.b64decode("
-        + repr(managed_macos_retention_script_b64)
-        + "), '<managed-macos-deploy-retention>', 'exec'))"
-    )
-    cleanup_script = f'''set -u
-deploy_root={q(deploy_root)}
-lock_dir="$deploy_root/.deploy-cache-prune.lock"
-if ! mkdir "$lock_dir" 2>/dev/null; then
-  owner_pid="$(cat "$lock_dir/owner-pid" 2>/dev/null || true)"
-  case "$owner_pid" in
-    ''|*[!0-9]*) owner_pid='' ;;
-  esac
-  if [ -n "$owner_pid" ] && kill -0 "$owner_pid" 2>/dev/null; then
-    touch "$lock_dir/rerun"
-    exit 0
-  fi
-  rm -rf "$lock_dir"
-  mkdir "$lock_dir" 2>/dev/null || exit 0
-fi
-printf '%s\\n' "$$" > "$lock_dir/owner-pid"
-trap 'rm -rf "$lock_dir"' EXIT HUP INT TERM
-/usr/bin/renice 15 -p "$$" >/dev/null 2>&1 || true
-
-while :; do
-  rm -f "$lock_dir/rerun"
-  # Stages and backups use the same fail-closed reference/session/rollback checks as generations.
-  # Session-aware retention is off the promotion path. A failed inventory leaves bundles intact.
-  python3 -c {q(retention_command)} --deploy-root {q(deploy_root)} --apply --keep 0 --include-retired-artifacts || echo "Generation retention deferred; see error above."
-
-  rm -f "$lock_dir/owner-pid"
-  if [ -f "$lock_dir/rerun" ]; then
-    continue
-  fi
-  if rmdir "$lock_dir" 2>/dev/null; then
-    trap - EXIT HUP INT TERM
-    break
-  fi
-done
-'''
-    encoded_script = base64.b64encode(cleanup_script.encode('utf-8')).decode('ascii')
-    decoded_command = (
-        f"printf '%s' {q(encoded_script)} | /usr/bin/base64 -D | /bin/sh"
-    )
-    tart_shell(
-        vm_name,
-        f'''set -e
-mkdir -p {q(deploy_root)}
-python3 -c {q(retention_command)} --deploy-root {q(deploy_root)} --install-schedule-source-base64 {q(managed_macos_retention_script_b64)} --keep 0
-nohup /bin/sh -c {q(decoded_command)} </dev/null > {q(os.path.join(deploy_root, 'deploy-cache-prune.log'))} 2>&1 &
-''',
-        timeout=20,
     )
 
 def sync_host_app_to_guest(vm_name, guest_stage_dir, http_port, delta_base_app_path=None):
@@ -12119,22 +11925,10 @@ def prune_guest_demo_source_bundles(vm_name, guest):
         # bundles still held by a provider, native bridge, or persisted session.
         raise SystemExit('Demo isolation pending: protected old source bundles remain; clean runtime preserved') from exc
 
-def seed_guest_device_identity(vm_name, guest):
-    identity = guest.get('deviceIdentity') or {}
-    private_key_b64 = identity.get('privateKeyBase64') or ''
-    if not private_key_b64:
-        return
+def seed_guest_runtime_metadata(vm_name, guest):
     app_support_name = os.path.splitext(os.path.basename(target_app.rstrip('/')))[0]
     tart_python(
-        vm_name,
-        [app_support_name],
-        device_identity_seed_script,
-        timeout=GUEST_METADATA_TIMEOUT_SECONDS,
-        secret_env={'AGLIT_MANAGED_DEVICE_PRIVATE_KEY_B64': private_key_b64},
-    )
-    tart_python(
-        vm_name,
-        [app_support_name],
+        vm_name, [app_support_name],
         base64.b64decode(guest['runtimeDataSeedScriptBase64']),
         timeout=GUEST_METADATA_TIMEOUT_SECONDS,
         secret_env={'AGLIT_MANAGED_RUNTIME_DATA_B64': guest['runtimeDataBase64']},
@@ -12805,8 +12599,7 @@ def install_fast_deploy_policy():
                    + ' --slug ' + q(slug) + ' --expected-active-id ' + q(expected_active_id)
                    + ' --supervisor-port ' + q(str(remote_port)), timeout=120)
     globals()['record_guest_current_generation'] = record_routed
-    for name in ('record_guest_current_generation', 'prune_guest_demo_source_bundles',
-                 'schedule_guest_deploy_cache_prune'):
+    for name in ('record_guest_current_generation', 'prune_guest_demo_source_bundles'):
         globals()[name] = nonblocking(globals()[name])
     # Controller adoption reads its state once; it does not poll health or recover.
     def inspect_handoff(vm_name, remote_port, *args, **kwargs):
@@ -12861,7 +12654,7 @@ try:
             if guest_target_app_exists(vm_name, target_app):
                 verify_guest_demo_isolation(vm_name, guest, replacement_preflight=True)
             configure_guest_demo_model_provider(vm_name, guest)
-            seed_guest_device_identity(vm_name, guest)
+            seed_guest_runtime_metadata(vm_name, guest)
             seed_guest_managed_accounts(vm_name, guest)
             seed_guest_signing_keychain(vm_name, guest)
             seed_managed_trusted_apps(vm_name)
@@ -13296,10 +13089,6 @@ done''',
                 release_guest_deploy_lock(vm_name, slug)
                 guest_lock_acquired = False
             prune_guest_demo_source_bundles(vm_name, guest)
-            try:
-                schedule_guest_deploy_cache_prune(vm_name)
-            except Exception as exc:
-                print(f'warning: unable to schedule guest deploy cache prune: {exc}')
             results.append({
                 'deviceId': device_id,
                 'deviceName': device_name,
@@ -13310,7 +13099,6 @@ done''',
             if guest_lock_acquired:
                 release_guest_deploy_lock(vm_name, slug)
                 guest_lock_acquired = False
-            schedule_guest_deploy_cache_prune(vm_name)
             raise SystemExit(f'guest deploy single attempt failed: {sanitized_deploy_failure(exc)}') from None
 finally:
     for locked_vm_name, locked_slug in list(active_guest_locks):

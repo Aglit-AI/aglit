@@ -67,6 +67,21 @@ unlock alone does not establish GUI-session unlock. Preserve existing key-item
 ACLs and partition lists, and verify the subsequent signing operation before
 reporting recovery. The temporary GUI unlock job must be removed afterward.
 
+## Unattended iOS distribution signing
+
+Agle's October 22 restored distribution key trusted only the one-off identity
+importer and its code-hash partition. Unlocking the login keychain did not allow
+`codesign` to use that key. Do not retry passwords or broaden the login key's ACL.
+For an authorized signing repair, run `node scripts/deploy/ios-signing-keychain.cjs
+--prepare --output-dir <existing Pipeline directory>` with the selected Xcode.
+It imports the same provisioned distribution identity into a dedicated deployment
+keychain, limits signing access to `/usr/bin/codesign`, and preserves the login
+keychain and search list. Its unlock credential is derived in memory from the
+existing provisioned PKCS#12 credential and passed to native code through stdin.
+The mobile deploy script selects this keychain automatically once prepared.
+Verify a fresh-process sign after locking/unlocking the dedicated keychain, then
+the actual App Store export. Never put signing passwords in argv, logs or files.
+
 ## Notarization profile diagnosis
 
 A missing `APPLE_NOTARY_PROFILE` setting does not prove the existing Keychain

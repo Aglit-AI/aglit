@@ -1,6 +1,7 @@
+import productCopy from '../../types/src/product-copy.json' with { type: 'json' };
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { outputDirectory } from './web-output-paths.cjs';
 
 import { BLOG_POSTS, BLOG_TOPICS } from '../src/content/blogPosts.ts';
 
@@ -30,14 +31,12 @@ type SitemapEntry = {
   priority: string;
 };
 
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
-const distDir = path.resolve(__dirname, '../dist');
+const distDir = outputDirectory('website');
 const indexHtmlPath = path.resolve(distDir, 'index.html');
 
-const HOME_TITLE = 'Aglit AI | Give your agent a mini computer';
+const HOME_TITLE = `Aglit AI | ${productCopy.headline}`;
 const HOME_DESCRIPTION =
-  'Give your agent a mini computer with Aglit AI, explicit approvals, scoped permissions, and local-first control.';
+  `${productCopy.headline} with Aglit AI, explicit approvals, scoped permissions, and local-first control.`;
 const HOME_KEYWORDS =
   'secure computer agent, OpenClaw alternative, AI computer use, browser automation AI, terminal automation AI, desktop AI agent, AI agent security, agent approvals, scoped permissions, MCP agent';
 const HOME_CANONICAL_URL = 'https://aglit.ai/';

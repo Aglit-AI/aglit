@@ -20,19 +20,7 @@ export interface StreamStorage {
   getFullFilePath(segments: string[], options?: { ensureDirectory?: boolean; ensureParent?: boolean }): string;
 }
 
-interface FileStreamHistoryEntry {
-  id: string;
-  summary: string;
-  operation?: string | null;
-  updatedAt: number;
-  snapshotText: string;
-  snapshotFormat?: string | null;
-  diffText?: string | null;
-  diffFormat?: string | null;
-  metadata?: Record<string, unknown> | null;
-}
 
-const MAX_FILE_HISTORY_ENTRIES = 50;
 const VERBOSE_PROVIDER_LOGS = process.env.AGLIT_VERBOSE_PROVIDER_LOGS === 'true';
 const verboseLog: (...args: Parameters<typeof console.log>) => void = VERBOSE_PROVIDER_LOGS
   ? (...args) => console.log(...args)
@@ -2583,111 +2571,7 @@ export class StreamStateRepository {
   }
 }
 
-const buildFileHistoryEntryFromMetadata = (
-  metadataSource: Record<string, unknown> | null | undefined,
-  snapshotText: string,
-  snapshotFormat: string | undefined,
-  updatedAt: number,
-  streamId: string,
-  title?: string | null
-): FileStreamHistoryEntry | null => {
-  if (!metadataSource) {
-    return null;
-  }
 
-  const metadata = { ...metadataSource };
-  const summaryCandidate =
-    typeof metadata.statusMessage === 'string' && metadata.statusMessage.trim().length > 0
-      ? metadata.statusMessage.trim()
-      : null;
-  const operation =
-    typeof metadata.operation === 'string' && metadata.operation.trim().length > 0
-      ? metadata.operation.trim()
-      : null;
-  const fallbackSummary = operation
-    ? `${operation.replace(/_/g, ' ')}${title ? ` — ${title}` : ''}`
-    : title
-      ? `Updated ${title}`
-      : 'File updated';
-  const summary = summaryCandidate ?? fallbackSummary;
-  const idCandidate =
-    typeof metadata.eventId === 'string' && metadata.eventId.trim().length > 0
-      ? metadata.eventId.trim()
-      : null;
-  const diffText = typeof metadata.diffText === 'string' ? (metadata.diffText as string) : null;
-  const diffFormat =
-    typeof metadata.diffFormat === 'string' ? (metadata.diffFormat as string) : null;
 
-  return {
-    id: idCandidate ?? `${streamId}-${updatedAt}`,
-    summary,
-    operation,
-    updatedAt,
-    snapshotText,
-    snapshotFormat: snapshotFormat ?? null,
-    diffText,
-    diffFormat,
-    metadata,
-  };
-};
-
-const appendFileHistoryEntry = (
-  existing: FileStreamHistoryEntry[] | undefined,
-  entry: FileStreamHistoryEntry
-): FileStreamHistoryEntry[] => {
-  const deduped = [entry, ...(existing ?? [])].filter(
-    (candidate, index, array) => array.findIndex(other => other.id === candidate.id) === index
-  );
-  return deduped.slice(0, MAX_FILE_HISTORY_ENTRIES);
-};
-
-const normalizeFileHistoryEntries = (value: unknown): FileStreamHistoryEntry[] => {
-  if (!Array.isArray(value)) {
-    return [];
-  }
-
-  const results: FileStreamHistoryEntry[] = [];
-  for (const item of value) {
-    if (!item || typeof item !== 'object') {
-      continue;
-    }
-    const record = item as Record<string, unknown>;
-    const id =
-      typeof record.id === 'string' && record.id.trim().length > 0 ? record.id.trim() : null;
-    const summary =
-      typeof record.summary === 'string' && record.summary.trim().length > 0
-        ? record.summary.trim()
-        : null;
-    const snapshotText = typeof record.snapshotText === 'string' ? record.snapshotText : null;
-    if (!id || !summary || snapshotText === null) {
-      continue;
-    }
-    const entry: FileStreamHistoryEntry = {
-      id,
-      summary,
-      operation:
-        typeof record.operation === 'string' && record.operation.trim().length > 0
-          ? record.operation.trim()
-          : null,
-      updatedAt:
-        typeof record.updatedAt === 'number' && Number.isFinite(record.updatedAt)
-          ? (record.updatedAt as number)
-          : Date.now(),
-      snapshotText,
-      snapshotFormat: typeof record.snapshotFormat === 'string' ? record.snapshotFormat : null,
-      diffText: typeof record.diffText === 'string' ? (record.diffText as string) : null,
-      diffFormat: typeof record.diffFormat === 'string' ? (record.diffFormat as string) : null,
-      metadata:
-        record.metadata && typeof record.metadata === 'object'
-          ? (record.metadata as Record<string, unknown>)
-          : null,
-    };
-    results.push(entry);
-    if (results.length >= MAX_FILE_HISTORY_ENTRIES) {
-      break;
-    }
-  }
-  return results;
-};
 
 export type { PersistFrameResult };

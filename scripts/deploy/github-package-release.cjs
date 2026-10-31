@@ -36,6 +36,7 @@ const root = path.resolve(__dirname, '../..');
 const SOURCE_REPO = 'Aglit-AI/monorepo';
 let publicationStage = null;
 let nativeWriteAdmission = null;
+let nativePublisherRepo = null;
 let failurePhase = 'arguments';
 const failureContexts = new WeakMap();
 const failurePhases = new Set(['arguments','source-admission','repository-admission','staging','candidate-read','candidate-download','candidate-metadata','inspection-source','inspection','publication','platform-pointer']);
@@ -118,7 +119,12 @@ function command(program, args, options = {}) {
   }
 }
 function gh(args, options = {}) {
-  if(nativeWriteAdmission&&args[0]==='release'&&['create','edit','upload'].includes(args[1]))nativeWriteAdmission();
+  if(nativeWriteAdmission&&args[0]==='release'&&['create','edit','upload'].includes(args[1])){
+    nativeWriteAdmission();
+    const repo=args[args.indexOf('--repo')+1];
+    need(repo===nativePublisherRepo,'company-release-publisher-repository');
+    options={...options,env:require('./github-release-publisher.cjs').publicationEnvironment(repo)};
+  }
   return command('gh', args, options);
 }
 function sourceReadOptions() { return process.env.GITHUB_TOKEN ? {env:{...process.env,GH_TOKEN:process.env.GITHUB_TOKEN}} : {}; }
@@ -253,6 +259,7 @@ function sourceInspectionInput(source,platform) {
     'packages/desktop-app/api/src/services/core/telemetry-proxy-service.ts',
     'packages/desktop-app/electron/main.ts',
     'packages/types/schema/api.openapi.yaml',
+    'packages/types/schema/runtime-api.openapi.yaml',
     'packages/types/schema/public-api.openapi.yaml',
     'packages/desktop-app/api/src/middleware/remote-api-access-security-middleware.ts',
     'packages/desktop-app/api/src/routers/workspaces-router.ts',
@@ -281,18 +288,21 @@ function sourceInspectionInput(source,platform) {
   if(platform==='mac') paths.push('packages/sdk/LICENSE','packages/sdk/package.json','assets/icons/icon.icns','packages/desktop-app/resources/assets/icons/aglit-trayTemplate@2x.png');
   if(platform==='win') paths.push('assets/icons/icon.ico','packages/desktop-app/resources/assets/icons/aglit-trayTemplate@2x.png');
   const owned=Object.fromEntries(paths.map(name=>[name,sourceBlob(source,name,2*1024**2).toString('base64')]));
-  for(const name of ['packages/host-setup-shared/src/ui/product-intro-copy.json',
-    'packages/host-setup-shared/src/ui/ProductIntroduction.tsx']){
+  for(const name of [...(platform==='mac'?['packages/desktop-app/scripts/utils/codex-computer-use-release.json']:[]), 'packages/host-setup-shared/src/ui/product-intro-copy.json',
+    'packages/host-setup-shared/src/ui/ProductIntroduction.tsx',
+    'packages/host-setup-shared/src/ui/subscription-copy.json',
+    'packages/desktop-app/src/components/settings/SharedSubscriptionSettings.tsx']){
     const optional=optionalSourceBlob(source,name,2*1024**2);
     if(optional)owned[name]=optional.toString('base64');
   }
-  if(platform==='mac'){
+  if(['mac','win'].includes(platform)){
     const name='packages/host-setup-shared/src/contracts/oauth-proxy-release.cjs';
     const contract=optionalSourceBlob(source,name,65536);
     if(contract)owned[name]=contract.toString('base64');
   }
   const builderPatch=platform==='win'?sourceBlob(source,'patches/app-builder-lib@26.15.3.patch',65536).toString('base64'):null;
-  const input=JSON.stringify({kind:'aglit-release-inspection-sources-v2',sourceCommit:source,lock:sourceLock(source).toString('base64'),builderPatch,owned});
+  const privacy=require('./release-privacy-policy.cjs').readPolicy();
+  const input=JSON.stringify({kind:'aglit-release-inspection-sources-v3',sourceCommit:source,lock:sourceLock(source).toString('base64'),builderPatch,owned,privacy});
   need(Buffer.byteLength(input)<=16*1024**2,'source-lock-proof');
   return input;
 }
@@ -321,8 +331,14 @@ function inspectOriginal(directory, packageName, platform, version, source, poli
   need(receipt.kind === 'aglit-github-release-v1' && receipt.package === packageName && receipt.platform === platform && receipt.sourceCommit === source && receipt.version === version && JSON.stringify(receipt.assets.map(a => a.name)) === JSON.stringify(assetNames(version, platform, packageName)), 'closed-inspection-receipt');
   return receipt;
 }
-function inspect(directory, packageName, platform, version, source, policy='signed') {
-  const inspectInput = () => inspectOriginal(directory,packageName,platform,version,source,policy);
+function inspect(directory, packageName, platform, version, source, policy='signed', consume) {
+  need(consume === undefined || typeof consume === 'function', 'release-inspection-consumer');
+  const inspectInput = () => {
+    const receipt = inspectOriginal(directory,packageName,platform,version,source,policy);
+    const result = consume ? consume(receipt) : receipt;
+    need(!result || typeof result.then !== 'function', 'synchronous-release-inspection-consumer');
+    return result;
+  };
   if (process.platform === 'darwin' && platform === 'mac' && typeof directory === 'string' && path.isAbsolute(directory) && fs.existsSync(path.join(path.dirname(directory),'allocation-owner.json'))) {
     return require('./package-output-use.cjs').withReadSync(directory,'github-existing-publication-input',inspectInput);
   }
@@ -343,7 +359,34 @@ async function digest(file) {
 async function assertAssets(directory, receipt) {
   for (const asset of receipt.assets) need(await digest(path.join(directory, asset.name)) === asset.sha256, 'release-asset-changed');
 }
+function assertPublicReleaseMetadata(release) {
+  need(release && typeof release === 'object' && Array.isArray(release.assets), 'release-metadata-required');
+  const actors=[release.author?.login,...release.assets.map(asset=>asset.uploader?.login)];
+  need(actors.every(login=>['github-actions[bot]','aglit-ai-release-publisher[bot]'].includes(login)), 'public-service-publisher-required');
+  require('./release-privacy-policy.cjs').assertPrivateIdentityAbsent(JSON.stringify(release));
+  const publicMetadata=structuredClone(release);
+  // These server-generated actor API URLs contain /users/<login>/, which is
+  // also a filesystem profile pattern. Classify only this exact public prefix
+  // for the already verified service actor; retain every other byte and rule.
+  for(const actor of [publicMetadata.author,...publicMetadata.assets.map(asset=>asset.uploader)]){
+    for(const key of ['followers_url','following_url','gists_url','starred_url','subscriptions_url','organizations_url','repos_url','events_url','received_events_url']){
+      if(typeof actor[key]!=='string')continue;
+      for(const login of [actor.login,encodeURIComponent(actor.login)]){
+        const prefix='https://api.github.com/users/'+login+'/';
+        if(actor[key].startsWith(prefix))actor[key]='https://api.github.com/public-service/'+login+'/'+actor[key].slice(prefix.length);
+      }
+    }
+  }
+  require('./host-release-privacy.cjs').assertPublicHostBytes(Buffer.from(JSON.stringify(publicMetadata)));
+}
+function assertPublicUploadActor() {
+  // Appending to a public release exposes uploader metadata immediately.
+  // A private draft can instead qualify its actual uploader before promotion.
+  need(nativePublisherRepo,'public-service-publisher-required');
+  require('./github-release-publisher.cjs').assertPublicationActor(nativePublisherRepo);
+}
 function publication(release,receipt,draft=false,prerelease=false) {
+  assertPublicReleaseMetadata(release);
   const metadata = Object.fromEntries([
     [receipt.platform==='mac'?'latest-mac.yml':'latest.yml',updater(receipt)],
     [`github-release-${receipt.platform}.json`,JSON.stringify(receipt)+'\n'],
@@ -356,6 +399,25 @@ function publication(release,receipt,draft=false,prerelease=false) {
   need(other.every(name=>!assets.has(name))||other.every(name=>assets.has(name)), 'publication-unverified');
   for(const [name,asset] of Object.entries(expected))need(assets.get(name)?.size===asset.size && assets.get(name)?.digest==='sha256:'+asset.sha256,'publication-unverified');
   return {published:!draft,url:release.html_url,package:receipt.package,platform:receipt.platform,version:receipt.version,sourceCommit:receipt.sourceCommit};
+}
+// A closed native inspection can finish an already-public platform append
+// without retransmitting its immutable payloads. Unknown or unfinished bytes
+// remain a hard stop; this never deletes, replaces or accepts a partial payload.
+function publicAppendAssets(release,receipt,admittedAssets) {
+  assertPublicReleaseMetadata(release);
+  const names=releaseAssetNames(receipt.version,receipt.platform,receipt.package);
+  const other=releaseAssetNames(receipt.version,receipt.platform==='mac'?'win':'mac',receipt.package);
+  need(release.tag_name===releaseTag(receipt.package,receipt.version)&&release.draft===false&&release.prerelease===false&&Array.isArray(admittedAssets)&&JSON.stringify(admittedAssets.map(a=>a.name))===JSON.stringify(names),'version-platform-already-exists-or-incomplete');
+  const expected=new Map(admittedAssets.map(a=>[a.name,a])),assets=new Map(release.assets.map(a=>[a.name,a]));
+  need(assets.size===release.assets.length&&new Set(release.assets.map(a=>a.id)).size===assets.size&&release.assets.every(a=>Number.isSafeInteger(a.id)&&a.id>0&&a.state==='uploaded')&&[...assets.keys()].every(name=>expected.has(name)||other.includes(name)),'version-platform-already-exists-or-incomplete');
+  const otherCount=other.filter(name=>assets.has(name)).length;
+  need(otherCount===0||otherCount===other.length,'version-platform-already-exists-or-incomplete');
+  const present=names.filter(name=>assets.has(name));
+  // Retain the pre-existing complete-other-platform append. For our platform,
+  // all inspected native payloads must already be complete before metadata.
+  need(present.length===0?otherCount===other.length:receipt.assets.every(a=>assets.has(a.name))&&present.every((name,index)=>name===names[index]),'version-platform-already-exists-or-incomplete');
+  for(const name of present){const a=assets.get(name),e=expected.get(name);need(a.size===e.size&&a.digest==='sha256:'+e.sha256,'version-platform-already-exists-or-incomplete');}
+  return new Set(present);
 }
 function pointerVersionCompare(left,right) {
   const a=left.split('.').map(BigInt),b=right.split('.').map(BigInt);
@@ -418,12 +480,15 @@ function publishPlatformPointer(repo,receipt,directory,beforePromotion=()=>{}) {
   }
   const planned=platformPointer(repo,packageName,platform);
   need(planned && JSON.stringify(planned.receipt)===JSON.stringify(receipt),'platform-pointer-integrity');
+  assertPublicReleaseMetadata(planned.release);
   if(JSON.stringify(planned.assetReceipt)!==JSON.stringify(receipt)){
+    if(!planned.release.draft)assertPublicUploadActor();
     if(advancing)beforePromotion();
     gh(['release','upload',tag,file,'--repo',repo,...(planned.assetReceipt?['--clobber']:[])],{timeout:120000});
   }
   const uploaded=platformPointer(repo,packageName,platform);
   need(uploaded && JSON.stringify(uploaded.receipt)===JSON.stringify(receipt) && JSON.stringify(uploaded.assetReceipt)===JSON.stringify(receipt),'platform-pointer-integrity');
+  assertPublicReleaseMetadata(uploaded.release);
   if(advancing)beforePromotion();
   gh(['release','edit',tag,'--repo',repo,'--draft=false','--latest=false']);
   const published=platformPointer(repo,packageName,platform);
@@ -434,15 +499,17 @@ function parse(argv) {
   need(['desktop-app','host-app'].includes(packageName), 'package');
   while (argv.length) {
     const key = argv.shift();
-    need(['--platform','--release-dir','--source','--version','--mode','--windows-signing-policy','--channel','--resume-authority','--resume-release-id'].includes(key) && !Object.hasOwn(options,key), 'option');
+    need(['--platform','--release-dir','--source','--version','--mode','--windows-signing-policy','--channel','--resume-authority','--resume-release-id','--build-source-root'].includes(key) && !Object.hasOwn(options,key), 'option');
     const value = argv.shift();need(value && !value.startsWith('--'), 'option-value');options[key] = value;
   }
   const platform = options['--platform'];repository(packageName,platform);
   releaseChannel(options['--channel']);
   windowsSigningPolicy(packageName,platform,options['--windows-signing-policy']);
+  need(options['--build-source-root']===undefined||platform==='mac'&&path.isAbsolute(options['--build-source-root'])&&['deploy','publish'].includes(options['--mode']??'deploy'),'original-native-build-source-required');
   return {packageName, platform, options};
 }
 async function stage(packageName, platform, options) {
+  need(packageName!=='host-app','host-store-distribution-only');
   if(platform==='mac')command(process.execPath,[path.join(__dirname,'package-publication-owner.cjs'),'--preflight-mac'],{stdio:'pipe',timeout:185000,maxBuffer:4096});
   const policy = windowsSigningPolicy(packageName,platform,options['--windows-signing-policy']);
   const source=options['--source'],version=options['--version'],directory=options['--release-dir'];
@@ -454,8 +521,11 @@ async function stage(packageName, platform, options) {
   if(resuming)need(platform==='win'&&packageName==='desktop-app'&&channel==='canary'&&path.isAbsolute(options['--resume-authority']??'')&&/^[1-9][0-9]{0,15}$/.test(options['--resume-release-id']??'')&&Number.isSafeInteger(Number(options['--resume-release-id'])),'package-publication-resume-options');
   const repo = repository(packageName,platform,channel);publicRepository(repo);
   need(typeof directory === 'string' && path.isAbsolute(directory) && fs.realpathSync(directory) === directory, 'absolute-release-directory-required');
-  const builtReceipt=receiptFiles.read(path.join(root,'.deploy-state',packageName+'-package.json'));
-  const policyAdmission=sourcePolicy?.publication(root,packageName,platform,source,builtReceipt?JSON.parse(builtReceipt.bytes):{});
+  const buildSourceRoot=options['--build-source-root']??root;
+  receiptFiles.directory(buildSourceRoot);
+  const builtReceipt=receiptFiles.read(path.join(buildSourceRoot,'.deploy-state',packageName+'-package.json'));
+  const policyAdmission=sourcePolicy?.publication(buildSourceRoot,packageName,platform,source,builtReceipt?JSON.parse(builtReceipt.bytes):{});
+  need(options['--build-source-root']===undefined||policyAdmission,'original-admitted-build-required');
   const existingPlatform = Boolean(publishedAt(repo,version)?.assets?.some(asset=>asset.name===`github-release-${platform}.json`));
   // Presence skips only this early check; the native writer rechecks the full publication.
   if(!existingPlatform){failurePhase='source-admission';latestSourceAdmission(packageName,platform,source,policyAdmission);}
@@ -525,10 +595,10 @@ function readPublicationInput(file,{parent}={}){
   need(!Object.hasOwn(input,'sourceAdmission')||policyAdmission,'native-publication-source-admission');
   const evidence=receiptFiles.read(input.stageEvidence);need(evidence?.sha256===input.stageEvidenceSha256,'native-publication-stage');
   const stage=JSON.parse(evidence.bytes);
-  const capsule=path.join(os.homedir(),'.aglit-ai','release-artifacts','.package-publication-staging',input.operationId);
+  const capsule=path.join(os.homedir(),'.aglit-ai','pipelines','release-artifacts','.package-publication-staging',input.operationId);
   need(input.stageEvidence===path.join(capsule,'operation.json')&&stage.kind==='aglit-package-publication-stage-v1'&&stage.version===1&&stage.id===input.operationId&&
     stage.state==='publication-pending'&&stage.sourceRoot===root&&stage.packageName===input.package&&stage.platform===input.platform&&stage.requestedSource===input.source&&
-    stage.releaseVersion===input.version&&input.directory===stage.output&&stage.workspace===path.join(root,'release','github-stage-'+input.operationId)&&
+    stage.releaseVersion===input.version&&input.directory===stage.output&&stage.workspace===require('./pipeline-storage-paths.cjs').publicationWorkspace(input.package,input.platform,input.operationId)&&
     input.directory===path.join(stage.workspace,'artifacts')&&file===path.join(stage.workspace,'publication-input.json')&&
     Array.isArray(stage.assets)&&JSON.stringify(stage.assets.map(a=>a.name))===JSON.stringify(releaseAssetNames(input.version,input.platform,input.package))&&
     Number.isSafeInteger(stage.owner?.pid)&&stage.owner.pid>1&&(parent===undefined||parent===process.ppid),'native-publication-stage');
@@ -615,7 +685,9 @@ async function publicDownload(url,expected){
   return{name:expected.name,size:count,sha256:expected.sha256};
 }
 async function writeNativePublication(inputPath,authorityPath){
-  return writeAdmittedPublication(readPublicationInput(inputPath),inputPath,authorityPath);
+  const admitted=readPublicationInput(inputPath);
+  if(admitted.input.package==='host-app'){admitted.close();throw Error('host-store-distribution-only');}
+  return writeAdmittedPublication(admitted,inputPath,authorityPath);
 }
 // Native admission stays above this orchestration boundary. Kept separate so
 // isolated HTTP fixtures can exercise mutations without publication authority.
@@ -623,7 +695,7 @@ async function writeAdmittedPublication(admitted,inputPath,authorityPath){
   const {input,stage}=admitted,receipt=parseReceipt(input.receipt);
   const {package:packageName,platform,source,version,directory,channel}=input,repo=repository(packageName,platform,channel),names=releaseAssetNames(version,platform,packageName);
   let held,authorized=false,writerPhase='admission',assetRole=null;
-  const previousAdmission=nativeWriteAdmission;
+  const previousAdmission=nativeWriteAdmission,previousPublisherRepo=nativePublisherRepo;
   try{
     held=await receiptFiles.holdAssets(directory,names,2*1024**3);
     const roles=platform==='win'?['installer','blockmap','archive','updater','receipt']:['installer','archive','blockmap','updater','receipt'];
@@ -657,28 +729,43 @@ async function writeAdmittedPublication(admitted,inputPath,authorityPath){
       need(authority?.authorized===true,'publication-authorization');authorized=true;
       admitted.assertUnchanged();held.assertUnchanged();writerPhase=callerPhase;
     };
+    nativePublisherRepo=repo;
     failurePhase='publication';
     if(alreadyPublished)publication(final,receipt);
     else{
-      let previous;
+      let previous,existingAssets=new Set();
       if(resumed){need(final?.id===resumed.releaseId&&final.draft===true,'package-publication-resume-draft-changed');}
       else if(final!==null){
-        const otherNames=releaseAssetNames(version,platform==='mac'?'win':'mac',packageName);
-        need(!final.draft&&!final.prerelease&&Array.isArray(final.assets)&&JSON.stringify(final.assets.map(a=>a.name).sort())===JSON.stringify(otherNames.sort()),'version-platform-already-exists-or-incomplete');
+        existingAssets=publicAppendAssets(final,receipt,held.assets);
         previous=candidateSnapshot(final);
       }
       const tag=releaseTag(packageName,version);
       if(previous)need(candidateSnapshot(releaseAt(repo,tag))===previous,'existing-version-changed');
       else if(!resumed){writerPhase='draft-create';gh(['release','create',tag,'--repo',repo,'--draft','--title',`Aglit Mini Computer v${version}${receipt.windowsSigningPolicy==='unsigned-user-accepted'?' (unsigned Windows)':''}`,'--notes',`Aglit Mini Computer installers and updater assets. Platform receipts record source and signing policy.`]);}
+      assertPublicReleaseMetadata(releaseAt(repo,tag));
       // Keep the platform receipt last: clients cannot admit a partial append.
       for(const [index,name]of names.entries()){
         assetRole=roles[index];writerPhase='asset-verification';admitted.assertUnchanged();held.assertUnchanged();await assertAssets(directory,receipt);
         if(resuming){checkPrefix(prefix.length);if(index<prefix.length)continue;}
+        if(previous){
+          need(candidateSnapshot(releaseAt(repo,tag))===previous,'existing-version-changed');
+          if(existingAssets.has(name))continue;
+        }
         if(name===`github-release-${platform}.json`){writerPhase='source-check';latestSourceAdmission(packageName,platform,source,admitted.policyAdmission);}
         // Admission hooks can report their own phase; restore asset-upload
         // immediately before the actual native upload command.
         nativeWriteAdmission();writerPhase='asset-upload';
+        if(previous)assertPublicUploadActor();
         gh(['release','upload',tag,path.join(directory,name),'--repo',repo],{timeout:uploadBudget.uploads.get(name)});
+        const afterUpload=releaseAt(repo,tag);
+        assertPublicReleaseMetadata(afterUpload);
+        if(previous){
+          const prior=JSON.parse(previous),current=JSON.parse(candidateSnapshot(afterUpload)),beforeAssets=new Map(prior.assets.map(a=>[a.name,a]));
+          const expected=held.assets.find(a=>a.name===name),added=current.assets.find(a=>a.name===name);
+          need(afterUpload.tag_name===tag&&current.id===prior.id&&current.draft===prior.draft&&current.prerelease===prior.prerelease&&current.assets.length===prior.assets.length+1&&added&&!beforeAssets.has(name)&&!prior.assets.some(a=>a.id===added.id)&&added.size===expected.size&&added.digest==='sha256:'+expected.sha256&&current.assets.every(a=>a.name===name||JSON.stringify(a)===JSON.stringify(beforeAssets.get(a.name))),'existing-version-changed');
+          existingAssets.add(name);
+          previous=candidateSnapshot(afterUpload);
+        }
         if(resuming)prefix=checkPrefix(index+1);
       }
       assetRole=null;
@@ -710,10 +797,10 @@ async function writeAdmittedPublication(admitted,inputPath,authorityPath){
     // admitted binding, fixed stage/asset role and closed failure enum first.
     try{receiptFiles.exclusive(path.join(stage.workspace,'publication-writer-failure.json'),JSON.stringify({kind:'aglit-native-package-publication-failure-v1',binding:publicationBinding(input),writerPhase,assetRole,failure:failureSummary(error)})+'\n');}catch{/* Diagnostic failure cannot replace the original error or admit retry. */}
     throw error;
-  }finally{nativeWriteAdmission=previousAdmission;held?.close();admitted.close();}
+  }finally{nativeWriteAdmission=previousAdmission;nativePublisherRepo=previousPublisherRepo;held?.close();admitted.close();}
 }
 async function main(argv) {
-  if(argv.length===1&&argv[0]==='--help'){console.log('Native Pipeline upload: <host-app|desktop-app> --mode deploy --platform mac|win --release-dir <saved native assets> --source <full reviewed commit> --version <saved version> [--channel canary|stable] [--windows-signing-policy signed|unsigned-user-accepted]. Build and inspect on the original native Pipeline; GitHub only stores verified assets. --mode verify inspects local assets without upload.');return;}
+  if(argv.length===1&&argv[0]==='--help'){console.log('Native Pipeline upload: desktop-app --mode deploy --platform mac|win --release-dir <saved native assets> --source <full reviewed commit> --version <saved version> [--channel canary|stable] [--windows-signing-policy signed|unsigned-user-accepted] [--build-source-root <original admitted Mac build>]. Build and inspect on the original native Pipeline; GitHub only stores verified assets. --mode verify inspects local assets without upload.');return;}
   if(argv[0]==='--native-verify'){need(argv.length===2,'native-publication-input');await verifyNativePublication(argv[1]);return;}
   if(argv[0]==='--native-write'){need(argv.length===3,'native-publication-input');await writeNativePublication(argv[1],argv[2]);return;}
   const {packageName,platform,options} = parse(argv);
@@ -729,4 +816,4 @@ function reportFailure(error) {
   try { console.error('GitHub package release stopped. No unchecked assets may be uploaded or promoted; preserve the native output and publication ownership for inspection.'); } catch {}
 }
 if(require.main===module) main(process.argv.slice(2)).catch(reportFailure);
-module.exports={stage,parsePublicationInput,latestSourceAdmission,nativeOwnerFailure,releaseChannel,candidateChannel,repository,releaseTag,assetNames,updater,parse,inspect,publication,readPublicationInput,verifyNativePublication,writeNativePublication};
+module.exports={failureSummary,stage,parsePublicationInput,latestSourceAdmission,nativeOwnerFailure,releaseChannel,candidateChannel,repository,releaseTag,assetNames,updater,parse,inspect,publication,readPublicationInput,verifyNativePublication,writeNativePublication};

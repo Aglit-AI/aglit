@@ -11,6 +11,7 @@ const fs = require('fs');
 const { desktopManagedDataPlugin, assertNoPrivateManagedData } = require('./utils/desktop-managed-data.cjs');
 
 async function main() {
+require('./prepare-windows-system-prompt-identity.cjs').prepareWindowsSystemPromptIdentity();
 
 const packageDir = path.resolve(__dirname, '..');
 const apiDir = path.join(packageDir, 'api');
@@ -157,7 +158,8 @@ try {
   fs.copyFileSync(path.join(srcDir, refreshResource), refreshOutput);
 } catch (error) {
   console.error('[build-api] ❌ swc transpilation failed');
-  process.exit(1);
+  // Throw through finally so a failed build cannot leave an untracked compiler config.
+  throw error;
 } finally {
   // Clean up temp config
   if (fs.existsSync(swcConfigPath)) {
@@ -226,7 +228,7 @@ if (buildApiDirectToDistElectron) {
 // copying TypeScript source would leave packaged Node unable to load them.
 try {
   const sharedWorkerEntries = [
-    'team-access-catalog',
+    'managed-device-registry-types',
     'team-invitation-scope-shared',
     'team-welcome-email',
     'third-party-api/device-signature-auth',

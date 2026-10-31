@@ -13,7 +13,6 @@ param(
   [string]$ManagedDeviceName = '',
   [string]$ManagedWorkspaceIds = '',
   [string]$EmailTaskTriggersEnabled = '0',
-  [string]$ManagedDevicePrivateKeyBase64 = '',
   [string]$ManagedDeviceAccountsBase64 = '',
   [string]$CodexProxyWrapperPs1Base64 = '',
   [string]$CodexSignedProxyJsBase64 = '',
@@ -48,7 +47,6 @@ if (-not [string]::IsNullOrWhiteSpace($ConfigPath)) {
   $ManagedDeviceName = [string]$config.managedDeviceName
   $ManagedWorkspaceIds = [string]$config.managedWorkspaceIds
   $EmailTaskTriggersEnabled = [string]$config.emailTaskTriggersEnabled
-  $ManagedDevicePrivateKeyBase64 = [string]$config.managedDevicePrivateKeyBase64
   $ManagedDeviceAccountsBase64 = [string]$config.managedDeviceAccountsBase64
   $CodexProxyWrapperPs1Base64 = [string]$config.codexProxyWrapperPs1Base64
   $CodexSignedProxyJsBase64 = [string]$config.codexSignedProxyJsBase64
@@ -366,9 +364,9 @@ try {
       $recoveryInput = @{
         apiOrigin = 'https://console.aglit.ai/'
         hypervisor = (Get-Command powershell.exe -ErrorAction Stop).Source
-        guestTargets = @(@{ deviceId = $ManagedDeviceId; vmName = $VmName; deviceIdentity = @{ privateKeyBase64 = $ManagedDevicePrivateKeyBase64 } })
+        guestTargets = @(@{ deviceId = $ManagedDeviceId; vmName = $VmName })
       } | ConvertTo-Json -Depth 5 -Compress
-      # Existing enrolled key goes through stdin; never a recovery command argument.
+      # Recovery updates retain enrollment on this original host.
       $recoveryInput | & $node $recoveryInstaller | Add-Content -LiteralPath $StdoutPath
       if ($LASTEXITCODE -ne 0) { throw 'Host VM recovery provisioning failed' }
     } catch {

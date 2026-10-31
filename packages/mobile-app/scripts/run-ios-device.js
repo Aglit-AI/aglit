@@ -253,7 +253,7 @@ if (
 ) {
   console.error(
     `[mobile-app] Unsupported Node version detected (${NODE_VERSION}). Please run ` +
-      '`nvm use` (the workspace pins Node 20.16.0) before running `pnpm run ios:device`.'
+      '`nvm use` (the workspace pins Node 20.20.2) before running `pnpm run ios:device`.'
   );
   process.exit(1);
 }
@@ -313,7 +313,10 @@ const IOS_CODE_SIGN_KEYCHAIN = resolveHomePath(
   process.env.AGLIT_IOS_CODE_SIGN_KEYCHAIN || DEFAULT_IOS_CODE_SIGN_KEYCHAIN
 );
 const IOS_RESTRICT_CODE_SIGN_KEYCHAIN = process.env.AGLIT_IOS_RESTRICT_CODE_SIGN_KEYCHAIN !== '0';
-const BUILD_LOG_DIR = path.join(ROOT_DIR, '.build-logs');
+const BUILD_LOG_DIR = process.env.AGLIT_IOS_BUILD_LOG_DIR
+  ? path.resolve(process.env.AGLIT_IOS_BUILD_LOG_DIR) : path.join(ROOT_DIR, '.build-logs');
+const IOS_DERIVED_DATA_PATH = process.env.AGLIT_IOS_DERIVED_DATA_PATH
+  ? path.resolve(process.env.AGLIT_IOS_DERIVED_DATA_PATH) : null;
 const GENERATED_DEV_SERVER_PATH = path.join(
   WORKSPACE_ROOT,
   'ios',
@@ -1059,18 +1062,21 @@ function buildForHostBridge() {
   console.log('[mobile-app] Building native app for physical iPhone via host bridge...');
   const initialUrl = IOS_EMBEDDED_BUNDLE ? null : buildDevClientServerUrl();
   writeGeneratedDevServerURL(initialUrl);
-  const derivedDataPath = path.join(WORKSPACE_ROOT, 'ios', 'build-host-device');
+  const derivedDataPath = IOS_DERIVED_DATA_PATH || path.join(WORKSPACE_ROOT, 'ios', 'build-host-device');
+  const sdkTargets = process.env.AGLIT_IOS_SDK_TARGET_BUILD === '1';
+  const sdkOutputArgs = [
+    '-sdk', 'iphoneos', '-arch', 'arm64',
+    `SYMROOT=${path.join(derivedDataPath, 'Build', 'Products')}`,
+    `OBJROOT=${path.join(derivedDataPath, 'Build', 'Intermediates.noindex')}`,
+    `CLANG_MODULE_CACHE_PATH=${path.join(derivedDataPath, 'ModuleCache.noindex')}`,
+  ];
+  // An explicit physical SDK target build does not require Xcode's device
+  // destination discovery. Build the real CocoaPods aggregate before the app.
   const buildArgs = [
-    '-workspace',
-    'ios/AglitAI.xcworkspace',
-    '-scheme',
-    'AglitAI',
-    '-configuration',
-    IOS_BUILD_CONFIGURATION,
-    '-destination',
-    'generic/platform=iOS',
-    '-derivedDataPath',
-    derivedDataPath,
+    ...(sdkTargets ? ['-project', 'ios/AglitAI.xcodeproj', '-target', 'AglitAI', ...sdkOutputArgs]
+      : ['-workspace', 'ios/AglitAI.xcworkspace', '-scheme', 'AglitAI',
+        '-destination', 'generic/platform=iOS', '-derivedDataPath', derivedDataPath]),
+    '-configuration', IOS_BUILD_CONFIGURATION,
     '-allowProvisioningUpdates',
     '-allowProvisioningDeviceRegistration',
     '-jobs',
@@ -1081,8 +1087,14 @@ function buildForHostBridge() {
     buildArgs.unshift('-quiet');
   }
 
-  let buildResult;
+  let buildResult, compiledResources;
   try {
+    if (sdkTargets && IOS_EMBEDDED_BUNDLE) {
+      compiledResources = require('../../../scripts/mobile/device-compiled-resources.cjs').prepareDeviceCompiledResources({
+        root: ROOT_DIR, configuration: IOS_BUILD_CONFIGURATION,
+        buildDirectory: path.dirname(derivedDataPath), env: createXcodeBuildEnv(),
+      });
+    }
     const xcodeEnvUpdates = IOS_EMBEDDED_BUNDLE
       ? [
           '# Generated temporarily by scripts/run-ios-device.js for embedded physical-device QA.',
@@ -1091,14 +1103,28 @@ function buildForHostBridge() {
           '',
         ].join('\n')
       : null;
-    buildResult = withTemporaryXcodeEnvUpdates(xcodeEnvUpdates, () =>
-      buildWithHostCodeSigning(buildArgs, {
+    buildResult = withTemporaryXcodeEnvUpdates(xcodeEnvUpdates, () => {
+      if (sdkTargets) {
+        const pods = buildWithHostCodeSigning([
+          '-project', compiledResources?.podsProjectPath || 'ios/Pods/Pods.xcodeproj',
+          '-target', 'Pods-AglitAI', ...sdkOutputArgs,
+          ...(compiledResources ? [`SRCROOT=${compiledResources.podSourceRoot}`, `PODS_ROOT=${compiledResources.podSourceRoot}`] : []),
+          '-configuration', IOS_BUILD_CONFIGURATION, '-jobs', XCODEBUILD_JOBS,
+          'CODE_SIGNING_ALLOWED=NO', 'build',
+        ], { cwd: WORKSPACE_ROOT, artifactLabel: 'xcodebuild-host-pods' });
+        if (pods.status !== 0) return pods;
+      }
+      return buildWithHostCodeSigning(buildArgs, {
         cwd: WORKSPACE_ROOT,
         artifactLabel: 'xcodebuild-host-device',
-      })
-    );
+      });
+    });
+    if (buildResult.status === 0 && compiledResources) {
+      compiledResources.verify(path.join(derivedDataPath, 'Build', 'Products', `${IOS_BUILD_CONFIGURATION}-iphoneos`, 'AglitAI.app'));
+    }
   } finally {
-    writeGeneratedDevServerURL(null);
+    try { compiledResources?.restore(); }
+    finally { writeGeneratedDevServerURL(null); }
   }
   if (buildResult.status !== 0) {
     const details = [
@@ -1299,7 +1325,7 @@ process.on('unhandledRejection', reason => {
     await ensureMetro();
 
     console.log('[mobile-app] Building native app with xcodebuild…');
-    const derivedDataPath = path.join(WORKSPACE_ROOT, 'ios', 'build');
+    const derivedDataPath = IOS_DERIVED_DATA_PATH || path.join(WORKSPACE_ROOT, 'ios', 'build');
     const buildArgs = [
       '-workspace',
       'ios/AglitAI.xcworkspace',

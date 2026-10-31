@@ -2,7 +2,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import type { FileStorageManager } from '../core/file-storage-manager';
 import type { TaskService } from '../task/task-service';
-import { teamDefinition } from '../../../../../public-api/src/worker/team-access-catalog';
+import { managedInvitationTeam as teamDefinition } from './managed-invitation-team';
 import { resolveInvitationConversationScope } from '../../../../../public-api/src/worker/team-invitation-scope-shared';
 import type { PersistedInvitationChat } from '../../../../../public-api/src/worker/team-access-bootstrap';
 import type { InvitationConversationScope } from '../../../../../public-api/src/worker/team-access-state';

@@ -1,3 +1,5 @@
+import * as Notifications from 'expo-notifications';
+import { isNativeTaskNotification, resolveNativeTaskNotification, selectNativeTaskNotificationTarget, setNativeTaskNotificationAccount, suspendNativeTaskNotifications } from './taskNotifications';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { MobileComputersBridge } from '../../host-setup-shared/src/contracts/mobile-computers';
 import { parseMobileComputerPageInput, parseMobileComputerSelection } from '../../host-setup-shared/src/contracts/mobile-computers';
@@ -5,33 +7,67 @@ import { openLocalComputerRegistry, type LocalComputerRef, type LocalComputerReg
 import { bindNativeCodexAccount } from './provider';
 import { linuxPreviewDiagnostic } from './linuxPreviewDiagnostics';
 
-/** Only the authenticated native composition supplies accountId. */
-export function useMobileComputers(accountId: string | null, automatic: boolean) {
+/** Only the native composition supplies the account or device-local scope. */
+export function useMobileComputers(accountId: string | null, automatic: boolean, accountReady = false) {
   const [loaded, setLoaded] = useState<{ scope: object; registry: LocalComputerRegistry } | null>(null);
   const [active, setActive] = useState<LocalComputerRef | null>(null);
   const [visible, setVisible] = useState(false);
   const [failure, setFailure] = useState<{ scope: object; message: string } | null>(null);
+  const [retry, setRetry] = useState(0);
   const scope = useRef({ accountId });
   if (scope.current.accountId !== accountId) scope.current = { accountId };
   const accountScope = scope.current;
   const registry = loaded?.scope === accountScope ? loaded.registry : null;
   useEffect(() => { linuxPreviewDiagnostic(`visible=${visible};active=${!!active};registry=${!!registry};account=${!!accountId}`); }, [visible, active, registry, accountId]);
   const automaticAccount = useRef<string | null>(null);
+  const explicitSelection = useRef<object | null>(null);
   useEffect(() => {
     let alive = true;
-    setLoaded(null); setActive(null); setVisible(false); setFailure(null); automaticAccount.current = null;
+    setLoaded(null); setActive(null); setVisible(false); setFailure(null); automaticAccount.current = null; explicitSelection.current = null;
     bindNativeCodexAccount();
+    suspendNativeTaskNotifications();
     if (accountId) void openLocalComputerRegistry(accountId).then(value => {
       if (alive && scope.current === accountScope) setLoaded({ scope: accountScope, registry: value });
-    }).catch(failure => { if (alive && scope.current === accountScope) setFailure({ scope: accountScope, message: failure.message }); });
+    }).catch(failure => {
+      if (alive && scope.current === accountScope) {
+        setFailure({ scope: accountScope, message: failure.message });
+      }
+    });
     return () => { alive = false; };
-  }, [accountId]);
+  }, [accountId, retry, accountReady]);
   useEffect(() => {
-    if (!automatic || !registry || !accountId || automaticAccount.current === accountId) return;
+    if (!registry) return;
+    let alive = true;
+    void setNativeTaskNotificationAccount(registry.accountNamespace, registry).catch(error => console.warn('[native-task-notification]', String(error)));
+    const receive = async (response: Notifications.NotificationResponse) => {
+      if (!isNativeTaskNotification(response.notification.request.content.data)) return;
+      const target = await resolveNativeTaskNotification(response, registry).catch(() => null);
+      if (!target || !alive || scope.current !== accountScope) return;
+      explicitSelection.current = accountScope;
+      selectNativeTaskNotificationTarget(target);
+      // Keep the mounted host when this receipt targets its existing computer.
+      // A fresh registry ref must not reset the task route it just consumed.
+      setActive(previous => previous?.id === target.computer.id && previous.accountNamespace === target.computer.accountNamespace ? previous : target.computer);
+      setVisible(true);
+      await Notifications.clearLastNotificationResponseAsync();
+    };
+    const listener = Notifications.addNotificationResponseReceivedListener(response => { void receive(response).catch(error => console.warn('[native-task-notification]', String(error)));  });
+    void Notifications.getLastNotificationResponseAsync().then(response => { if (response) return receive(response); }).catch(() => {});
+    return () => { alive = false; listener.remove(); suspendNativeTaskNotifications(); };
+  }, [registry]);
+  useEffect(() => {
+    // Run definitive revocation after the old registry listener has suspended.
+    // Loading/remounting a scope must retain the incoming account's OS notices.
+    if (!registry && ((!accountId && accountReady) || failure?.scope === accountScope)) {
+      void setNativeTaskNotificationAccount(null).catch(error => console.warn('[native-task-notification]', String(error)));
+    }
+  }, [registry, accountId, accountReady, failure, accountScope]);
+  useEffect(() => {
+    if (!automatic || !registry || !accountId || automaticAccount.current === accountId || explicitSelection.current === accountScope) return;
     automaticAccount.current = accountId;
     let alive = true;
     void registry.defaultComputer().then(ref => {
-      if (alive && scope.current === accountScope) { setActive(ref); setVisible(true); }
+      if (alive && scope.current === accountScope && explicitSelection.current !== accountScope) { setActive(ref); setVisible(true); }
     }).catch(failure => { if (alive && scope.current === accountScope) setFailure({ scope: accountScope, message: failure.message }); });
     return () => { alive = false; };
   }, [automatic, registry, accountId]);
@@ -41,11 +77,14 @@ export function useMobileComputers(accountId: string | null, automatic: boolean)
     return { version: 1, kind: 'mobile-computers',
       async list(input) { const page = parseMobileComputerPageInput(input); current(); const result = await registry.list(page); current();
         return { computers: result.computers.map(({ id, name }) => ({ id, name })), ...(result.nextCursor ? { nextCursor: result.nextCursor } : {}) }; },
-      async create() { current(); const ref = await registry.create('Lucas'); current(); setActive(ref); setVisible(true); },
-      async select(input) { linuxPreviewDiagnostic('select-requested'); const { id } = parseMobileComputerSelection(input); current(); const ref = await registry.get(id); current(); setActive(ref); setVisible(true); linuxPreviewDiagnostic('select-resolved'); },
+      async create() { current(); const ref = await registry.create('Lucas'); current(); explicitSelection.current = accountScope; setActive(ref); setVisible(true); },
+      async select(input) { linuxPreviewDiagnostic('select-requested'); const { id } = parseMobileComputerSelection(input); current(); const ref = await registry.get(id); current(); explicitSelection.current = accountScope; setActive(ref); setVisible(true); linuxPreviewDiagnostic('select-resolved'); },
     };
   }, [registry, accountId]);
-  return { computers, active: registry ? active : null, visible: !!registry && visible, error: failure?.scope === accountScope ? failure.message : '', close: () => { linuxPreviewDiagnostic('close-requested'); setVisible(false); },
+  return { computers, active: registry ? active : null, visible: !!registry && visible,
+    opening: Boolean(automatic && registry && !active && failure?.scope !== accountScope),
+    error: failure?.scope === accountScope ? failure.message : '', close: () => { linuxPreviewDiagnostic('close-requested'); setVisible(false); },
+    retry: () => setRetry(value => value + 1),
     reopen: registry && active ? () => setVisible(true) : undefined,
     async renamed(name: string) { if (!active || !registry || scope.current !== accountScope) throw new Error('Computer closed'); await registry.rename(active, name); },
   };

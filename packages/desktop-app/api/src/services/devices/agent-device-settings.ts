@@ -1,28 +1,27 @@
-import { createHash } from 'node:crypto';
 import {
   normalizeRegisteredDeviceCatalog, projectRegisteredDevice,
   validateEmployeeDeviceRegistrations,
   type EmployeeDeviceAssignment, type RegisteredDeviceCatalog,
   type RegisteredDeviceDescriptor, type RegisteredDeviceConnection,
 } from '@aglit-ai/types/device-registration';
+import type { RuntimeApi } from '@aglit-ai/types';
 import type { FileStorageManager } from '../core/file-storage-manager';
 import { managedRuntimeCatalog } from '../core/managed-runtime-data';
-import { rewriteTartGuestBridgeUrl } from '../tool/first-party-providers/common/tart-guest-gateway';
+import { discoverAgentPhones } from './agent-phone-discovery';
 import { resolveEmployeeDeviceInventory, type RegisteredDeviceScope } from './registered-device-service';
 
 const namespace = 'employee-phone-attachments';
 const catalog = managedRuntimeCatalog as unknown as RegisteredDeviceCatalog;
-type Attachment = {
+export type Attachment = {
   employeeId: string; agentId: string; primaryLaptopDeviceId: string;
   device: RegisteredDeviceDescriptor;
-  connection: Extract<RegisteredDeviceConnection, { transport: 'ios_bridge' }>;
+  connection: Exclude<RegisteredDeviceConnection, { transport: 'desktop' }>;
 };
 type Stored = { version: 1; phones: Attachment[] };
 export type DeviceSettingsScope = RegisteredDeviceScope & { assertCurrent(): Promise<void> };
 export class DeviceSettingsError extends Error {
   constructor(message: string, readonly status: 400 | 409 | 503) { super(message); }
 }
-const canonicalUdid = (id: string) => id.replace(/-/g, '').toLowerCase();
 let mutation: Promise<unknown> = Promise.resolve();
 
 async function read(storage: FileStorageManager, workspaceId: string): Promise<Attachment[]> {
@@ -46,8 +45,9 @@ export async function extendAttachedDeviceAssignments(storage: FileStorageManage
   for (const phone of phones) {
     const employee = merged.find(entry => entry.employeeId === phone.employeeId && entry.agentId === phone.agentId &&
       entry.primaryLaptopDeviceId === phone.primaryLaptopDeviceId);
-    if (!employee || phone.connection?.transport !== 'ios_bridge' ||
-        phone.connection.hostDeviceId !== employee.primaryLaptopDeviceId || phone.device?.platform !== 'ios' ||
+    if (!employee || !['ios_bridge', 'adb'].includes(phone.connection?.transport) ||
+        phone.connection.hostDeviceId !== employee.primaryLaptopDeviceId ||
+        phone.device?.platform !== (phone.connection.transport === 'ios_bridge' ? 'ios' : 'android') ||
         phone.device.kind !== 'phone') throw Error('Stored phone assignment no longer matches its employee');
     const definition = { descriptor: projectRegisteredDevice(phone.device), workspaceIds: [workspaceId] };
     const runtime = { deviceId: definition.descriptor.deviceId, connection: phone.connection, availability: 'unknown' as const };
@@ -70,57 +70,17 @@ export async function extendAttachedDeviceAssignments(storage: FileStorageManage
   return merged;
 }
 
-async function discover(scope: DeviceSettingsScope, registry: RegisteredDeviceCatalog = catalog): Promise<Attachment[]> {
-  await scope.assertCurrent();
-  const registered = normalizeRegisteredDeviceCatalog(registry);
-  const bridges = [...new Set(registered.runtimeRegistrations.flatMap(entry =>
-    entry.connection.transport === 'ios_bridge' && entry.connection.hostDeviceId === scope.primaryLaptopDeviceId
-      ? [entry.connection.bridgeUrl.replace(/\/$/, '')] : []))];
-  // The bridge is operator-provisioned on this exact host. A renderer cannot choose a URL.
-  const configured = process.env.AGLIT_HOST_IOS_DEVICE_BRIDGE_URL;
-  const origin = configured || (bridges.length === 1 ? bridges[0] : undefined);
-  if (!origin) throw Error('Connect the iPhone bridge on this employee’s original host first.');
-  const url = new URL(rewriteTartGuestBridgeUrl(origin));
-  if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password ||
-      url.pathname !== '/' || url.search || url.hash) throw Error('Invalid configured phone bridge');
-  const response = await fetch(new URL('/devices', url), { redirect: 'error', signal: AbortSignal.timeout(15000),
-    headers: process.env.AGLIT_HOST_IOS_BRIDGE_TOKEN ? { authorization: `Bearer ${process.env.AGLIT_HOST_IOS_BRIDGE_TOKEN}` } : {} });
-  if (!response.ok) throw Error('The original phone bridge is unavailable.');
-  const payload = await response.json();
-  if (payload.ok !== true || !Array.isArray(payload.devices) || payload.devices.length > 16)
-    throw Error('Invalid connected phone inventory');
-  await scope.assertCurrent();
-  const seen = new Set<string>();
-  return payload.devices.flatMap((phone: {udid?: unknown; name?: unknown; trustedHostAttached?: unknown}) => {
-    if (typeof phone.udid !== 'string' || !/^(?:[a-fA-F0-9]{8}-?[a-fA-F0-9]{16}|[a-fA-F0-9]{40})$/.test(phone.udid) ||
-        ![true, 'true'].includes(phone.trustedHostAttached as boolean | string)) return [];
-    const udid = canonicalUdid(phone.udid);
-    if (seen.has(udid)) throw Error('Ambiguous connected phone inventory');
-    seen.add(udid);
-    const existing = registered.runtimeRegistrations.filter(entry => entry.connection.transport === 'ios_bridge' &&
-      canonicalUdid(entry.connection.udid) === udid);
-    // Never adopt a phone already registered to a different physical host or workspace.
-    if (existing.length > 1 || existing.some(entry => entry.connection.hostDeviceId !== scope.primaryLaptopDeviceId ||
-        registered.devices.find(device => device.descriptor.deviceId === entry.deviceId)?.workspaceIds[0] !== scope.workspaceId)) return [];
-    const deviceId = existing[0]?.deviceId || 'device-ios-' + createHash('sha256')
-      .update(scope.primaryLaptopDeviceId + ':' + udid).digest('hex').slice(0, 24);
-    const device = registered.devices.find(entry => entry.descriptor.deviceId === deviceId)?.descriptor || projectRegisteredDevice({
-      deviceId, displayName: typeof phone.name === 'string' ? phone.name.slice(0, 100).trim() || 'iPhone' : 'iPhone',
-      kind: 'phone', platform: 'ios', capabilities: ['screen_view', 'pointer_input', 'text_input', 'hardware_buttons'],
-    });
-    return [{ employeeId: '', agentId: scope.agentId, primaryLaptopDeviceId: scope.primaryLaptopDeviceId, device,
-      connection: existing[0]?.connection as Attachment['connection'] ||
-        { transport: 'ios_bridge' as const, hostDeviceId: scope.primaryLaptopDeviceId, udid: phone.udid, bridgeUrl: url.origin } }];
-  });
-}
-
 export async function getAgentDeviceSettings(storage: FileStorageManager, scope: DeviceSettingsScope,
-  assignments: readonly EmployeeDeviceAssignment[], registry: RegisteredDeviceCatalog = catalog) {
-  const connected = await discover(scope, registry);
+  assignments: readonly EmployeeDeviceAssignment[], registry: RegisteredDeviceCatalog = catalog): Promise<RuntimeApi.AgentDeviceSettings> {
+  await scope.assertCurrent();
+  const discovery = await discoverAgentPhones(scope, registry);
+  await scope.assertCurrent();
+  const connected = discovery.phones;
   const inventory = resolveEmployeeDeviceInventory(registry, assignments, scope);
   const online = new Set(connected.map(entry => entry.device.deviceId));
   return {
-    devices: inventory.devices.map(device => device.platform === 'ios'
+    connections: discovery.connections,
+    devices: inventory.devices.map(device => ['ios', 'android'].includes(device.platform ?? '')
       ? { ...device, availability: online.has(device.deviceId) ? 'online' as const : 'offline' as const } : device),
     available: connected.filter(phone => !assignments.some(entry => entry.additionalDeviceIds.includes(phone.device.deviceId)))
       .map(phone => ({ ...projectRegisteredDevice(phone.device), availability: 'online' as const })),
@@ -134,14 +94,17 @@ export function attachAgentDevice(storage: FileStorageManager, scope: DeviceSett
       !/^[A-Za-z0-9._:-]{1,128}$/.test((input as {device_id: string}).device_id)) throw new DeviceSettingsError('Invalid device attachment input', 400);
   const deviceId = (input as {device_id: string}).device_id;
   const operation = mutation.catch(() => {}).then(async () => {
+    await scope.assertCurrent();
     const assignments = await loadAssignments();
     const inventory = resolveEmployeeDeviceInventory(registry, assignments, scope);
-    const phone = (await discover(scope, registry)).find(entry => entry.device.deviceId === deviceId);
-    if (!phone) throw new DeviceSettingsError('Reconnect this iPhone to the employee’s original host.', 409);
+    const phone = (await discoverAgentPhones(scope, registry)).phones.find(entry => entry.device.deviceId === deviceId);
+    if (!phone) throw new DeviceSettingsError('Reconnect this phone to the employee’s original host.', 409);
     if (assignments.some(entry => entry.employeeId !== inventory.assignment.employeeId && entry.additionalDeviceIds.includes(deviceId)))
       throw new DeviceSettingsError('This phone is already assigned to another employee.', 409);
     if (!inventory.assignment.additionalDeviceIds.includes(deviceId)) {
       const phones = await read(storage, scope.workspaceId);
+      if (phones.some(entry => entry.device.deviceId === deviceId && entry.employeeId !== inventory.assignment.employeeId))
+        throw new DeviceSettingsError('This phone is already assigned to another employee.', 409);
       if (phones.length >= 16) throw new DeviceSettingsError('This workspace has reached its phone attachment limit.', 409);
       await scope.assertCurrent();
       await storage.put<Stored>(namespace, scope.workspaceId, { version: 1,

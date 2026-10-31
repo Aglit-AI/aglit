@@ -14,7 +14,7 @@ Keep the real interface as the main visual, normally around 70–80% of a phone 
 
 Capture each layout at its actual size. Preserve clean source captures before retouching. For Mac/Windows, use the corresponding native app and its real desktop layout; a phone poster scaled sideways is not a desktop preview.
 
-The approved direction uses large functional app panels, bold short headlines, a white/light-gray canvas, subtle borders, and color from browser/desktop content. Useful copy pairs are “Your assistant. On the job.” with market updates and live previews; “Make sense of your money.” with a budget workflow; “Your computers. One tap away.” with the selector; and “More done. Less juggling.” with separate chat windows. Use these as examples, not mandatory slogans.
+The approved direction uses large functional app panels, bold short headlines, a white/light-gray canvas, subtle borders, and color from browser/desktop content. Useful copy pairs are “Your assistant. On the job.” with market updates and live previews; “Turn requests into results.” with a budget workflow that demonstrates dashboards, spreadsheets and useful files; “Your computers. One tap away.” with the selector; and “More done. Less juggling.” with separate chat windows. Use these as examples, not mandatory slogans.
 
 ## Authorized repair of blank or unstable areas
 

@@ -6,6 +6,7 @@
   "private": true,
   "packageManager": "pnpm@12.6.0",
   "scripts": {
+    "release": "node scripts/deploy/release.cjs",
     "sync:windows": "bash scripts/sync/sync-windows.sh",
     "dev": "node scripts/dev/dev.js --preset=default",
     "dev:host": "node packages/host-app/scripts/dev.cjs",
@@ -25,8 +26,7 @@
     "dev:web": "node scripts/dev/dev.js --preset=web",
     "dev:full": "AGLIT_DEV_WITH_PUBLIC_API=1 AGLIT_DEV_WITH_WEB=1 AGLIT_DEV_WITH_MOBILE=1 AGLIT_DEV_BOOT_MOBILE_SIMULATOR=0 node scripts/dev/dev.js",
     "build": "pnpm --dir packages/desktop-app run build",
-    "build:host": "pnpm --dir packages/host-app run build",
-    "deploy:host": "pnpm --dir packages/host-app run deploy"
+    "build:host": "pnpm --dir packages/host-app run build"
   },
   "main": "electron-bootstrap.js",
   "type": "commonjs",

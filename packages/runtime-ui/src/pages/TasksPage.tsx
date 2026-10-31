@@ -1,3 +1,4 @@
+import { isMobileNativeRuntimeView } from '../api/private-native-runtime';
 /* eslint-disable max-lines */
 import React from 'react';
 
@@ -996,6 +997,10 @@ const buildNewTaskSequence = (
   const allowedToolIds = parseNewTaskListText(draft.allowedToolsText);
   const allowedWebsites = parseNewTaskListText(draft.allowedWebsitesText);
   const securityProfileId = draft.securityProfileId.trim();
+  if (isMobileNativeRuntimeView()) {
+    if (securityProfileId || allowedToolIds.length || allowedWebsites.length || draft.attachments?.length) throw new Error('Attachments and workflow policy overrides are unavailable on this phone');
+    return { tool: { id: `create-chat-${Date.now()}`, type: 'call-tool', config: { toolId: 'p1_chat', agentId: agentId?.trim() || '', arguments: { action: 'send_message', message: buildNewTaskMessage(draft) } } } } as TaskSequenceGraph;
+  }
   const metadata: Record<string, unknown> = {
     suppressDesktopFocus: true,
     requiresVerificationProof: true,
@@ -3221,9 +3226,9 @@ export const TasksPage = React.memo(function TasksPage() {
         const runResult = await runTaskMutation.mutateAsync({
           taskId,
           triggerSource: 'manual',
-          executionContext: {
+          ...(!isMobileNativeRuntimeView() ? { executionContext: {
             suppressDesktopFocus: true,
-          },
+          } } : {}),
         });
         const sessionId = runResult.sessionId?.trim();
         if (sessionId) {

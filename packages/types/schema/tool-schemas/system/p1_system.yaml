@@ -12,6 +12,7 @@ p1_system:
     - emulate_voice_input
     - list_speech_clips
     - view_tool_result
+    - computer_metrics
     - update
     - list_deep_links
     - open_deep_link

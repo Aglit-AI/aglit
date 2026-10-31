@@ -8,7 +8,7 @@ import { memo } from 'react';
 
 import { ExternalLink, Eye, File, ImageIcon, XCircle } from 'lucide-react';
 
-import { isTextProofPath } from '../../../../../../../desktop-app/shared/file-text-preview-policy';
+import { isTextProofPath } from '../../../../../../../desktop-app/shared/chat/file-text-preview-policy';
 import { SecureImage } from '../../../../shared/SecureMedia';
 import { sanitizeDiffDisplayText } from '../../../live-stream/SplitDiffPreview';
 import { FilePreviewSurface, inferPreviewKind } from '../../../shared/FilePreviewSurface';

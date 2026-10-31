@@ -1,8 +1,8 @@
 # Workspace and task guidance
 
-Before choosing a local checkout or SSH destination, verify [development environment identity](development-environment.md). Agle’s current local account is `allen`; the previous `/Users/admin` guest setup is historical.
+Before choosing a local checkout or SSH destination, verify [development environment identity](development-environment.md). Agle currently runs locally as `allen`.
 
-Use [workspace conventions](../../skills/aglit-workspace-conventions/SKILL.md) for isolated coding checkouts, source ownership, integration, dependencies and artifact placement.
+Use [workspace conventions](../../skills/aglit-workspace-conventions/SKILL.md) for checkout reuse, source ownership, integration, dependencies and artifact placement.
 
 Conditional guidance lives in focused skills:
 

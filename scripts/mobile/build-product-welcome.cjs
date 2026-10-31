@@ -9,7 +9,7 @@ const mobile = path.join(root, 'packages/mobile-app');
 const shared = 'packages/host-setup-shared/src/ui/';
 const output = path.join(mobile, 'components/generated/product-welcome-document.ts');
 const receipt = path.join(mobile, 'components/generated/product-welcome-document.json');
-const inputs = [shared+'ProductIntroduction.tsx', shared+'product-intro-assets.ts', shared+'product-intro-copy.json', shared+'product-introduction.css', 'scripts/mobile/build-product-welcome.cjs'];
+const inputs = ['packages/types/src/product-copy.json', 'packages/host-setup-shared/src/billing/release-policy.json', shared+'ProductIntroduction.tsx', shared+'product-intro-assets.ts', shared+'product-intro-copy.json', shared+'product-introduction.css', 'scripts/mobile/build-product-welcome.cjs'];
 const digest = value => crypto.createHash('sha256').update(value).digest('hex');
 const hashes = Object.fromEntries(inputs.map(file => [file, digest(fs.readFileSync(path.join(root, file)))]));
 const args = process.argv.slice(2);

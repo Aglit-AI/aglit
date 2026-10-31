@@ -7,6 +7,8 @@ class ProviderRpc {
     this.late = new Map();
   }
 
+  get pendingCount() { return this.pending.size; }
+
   request(method, params, options) {
     const id = ++this.sequence;
     return new Promise((resolve, reject) => {

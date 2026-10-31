@@ -36,6 +36,7 @@ if (runtimeReleaseKey) {
 const supervisorRuntimeFiles = [
   'electron/runtime-supervisor.js',
   'electron/runtime-generation-supervisor.js',
+  'electron/runtime-native-entry.js',
   // Public ZIP custody, native verification and extraction run off the listener.
   'electron/public-desktop-activation-worker.js',
   // Inlined root-workspace modules load these resources before the supervisor starts.
@@ -68,7 +69,6 @@ const trackedNativeArtifactFiles = [
 const trackedUiRootFiles = [
   'index.html',
   'dialog-overlay.html',
-  'interactive-learning.html',
   'screen-overlay.html',
   'session-overlay.html',
   'stream-dock.html',

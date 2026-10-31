@@ -1,3 +1,4 @@
+import productCopy from '../../types/src/product-copy.json';
 import {getCustomerLocalSetupBridge} from '../../host-setup-shared/src/ui/customerSetupBridge';
 import { type ComponentProps, Suspense, lazy, useEffect, useMemo } from 'react';
 import { Route, BrowserRouter as Router, Routes, useLocation } from 'react-router-dom';
@@ -45,7 +46,7 @@ const DownloadPage = lazy(() =>
 const SubscriptionSuccessPage = lazy(() => import('./pages/SubscriptionSuccessPage'));
 
 const HOME_DESCRIPTION =
-  'Give your agent a mini computer with Aglit AI, explicit approvals, scoped permissions, and local-first control.';
+  `${productCopy.headline} with Aglit AI, explicit approvals, scoped permissions, and local-first control.`;
 const HOME_CANONICAL_URL = 'https://aglit.ai/';
 const HOME_OG_IMAGE = 'https://aglit.ai/logo.png';
 const APP_CANONICAL_BASE_URL = 'https://console.aglit.ai';

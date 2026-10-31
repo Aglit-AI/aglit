@@ -41,7 +41,6 @@ export type DeviceRegistration = {
   registeredAt: string;
   lastUpdated: string;
   lastSeen?: string;
-  managedWorkspaces?: ScopedRemoteDeviceRecord['managedWorkspaces'];
 };
 
 export type PublicRemoteBootstrapDevice = {
@@ -55,7 +54,6 @@ export type PublicRemoteBootstrapDevice = {
   lastSeen?: string;
   lastDesktopFrameUrl: string;
   lastDesktopFrameUpdatedAt?: string;
-  managedWorkspaces?: ScopedRemoteDeviceRecord['managedWorkspaces'];
 };
 
 export type DevicePlatform = DeviceRegistration['platform'];
@@ -93,8 +91,7 @@ export type PublicRemoteBootstrapPayload = {
       battery?: DeviceSpecs['battery'];
     };
     lastSeen?: string;
-    managedWorkspaces?: ScopedRemoteDeviceRecord['managedWorkspaces'];
-  }>;
+    }>;
   selectedDeviceId: string | null;
   selectedDeviceName: string | null;
   authModeHint: 'email';
@@ -183,17 +180,6 @@ export interface RemoteChatEnv {
   AGLIT_INVITE_QA_LOGIN_ACCOUNTS?: string;
 }
 
-export type CompanyMembershipScopeRecord = {
-  userId: string;
-  userEmail?: string;
-  scopeType: 'company' | 'organization' | 'team';
-  scopeId: string;
-  companyId: string;
-  organizationId?: string;
-  teamId?: string;
-  role?: string;
-};
-
 export type ScopedRemoteDeviceRecord = {
   deviceId: string;
   deviceName?: string;
@@ -213,54 +199,5 @@ export type ScopedRemoteDeviceRecord = {
   organizationId?: string;
   teamId?: string;
   remoteAccessAllowedEmailPatterns?: string[];
-  managedWorkspaces?: Array<{
-    slug?: string;
-    notes?: string;
-    workspaceId?: string;
-    taskIdPrefix?: string;
-    companyId?: string;
-    companyName?: string;
-    companyLogoUrl?: string;
-    primaryAssistantAgentId?: string;
-    primaryAssistantName?: string;
-    primaryAssistantShortDescription?: string;
-    primaryAssistantExamplePhrases?: string[];
-    runtimeConfig?: Record<string, unknown>;
-    remoteAccessAllowedEmailPatterns?: string[];
-  }>;
-};
 
-export type ScopedRemoteDeviceByDeviceIndexRecord = {
-  version?: number;
-  deviceId?: string;
-  scopedDevices?: ScopedRemoteDeviceRecord[];
-  globalDevice?: ScopedRemoteDeviceRecord | null;
-  updatedAt?: string;
-};
-
-export type ScopedRemoteDeviceScopeIndexRecord = {
-  version?: number;
-  scopeType?: 'company' | 'organization' | 'team';
-  scopeId?: string;
-  devices?: ScopedRemoteDeviceRecord[];
-  updatedAt?: string;
-};
-
-export type GlobalRemoteDeviceIndexRecord = {
-  version?: number;
-  devices?: ScopedRemoteDeviceRecord[];
-  updatedAt?: string;
-};
-
-export type CompanyMembershipUserIndexRecord = {
-  version?: number;
-  userId?: string;
-  memberships?: CompanyMembershipScopeRecord[];
-  updatedAt?: string;
-};
-
-export type PublishedWorkspaceReferenceRecord = {
-  id: string;
-  scopeType?: 'company' | 'organization' | 'team';
-  scopeId?: string;
 };

@@ -14,3 +14,13 @@ resources/assets/kokoro/voices-v1.0.bin
 
 # Generated platform Python runtime; producer/pins remain in scripts/bundle-python.js.
 /resources/python-standalone/
+
+# Private generated development manifests and source lease metadata.
+/.dev/
+
+# Accidental shell output files are not package inputs.
+/15
+/Triggered rebuild
+/echo
+/sleep
+/tail

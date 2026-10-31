@@ -305,6 +305,14 @@ function runDevElectronWatcher(env, { strict = false, guestAdapter = null } = {}
   // The physical compiler consumes SDK source and copies the live JSON schemas.
   // Their existing dist watchers do not observe edits to those inputs.
   if(guestAdapter)roots.push('../sdk/src','../types/schema');
+  const declaredRoots = roots.map(root => path.resolve(cwd, root));
+  const isDeclaredPath = file => {
+    const absolute = path.resolve(cwd, file);
+    return declaredRoots.some(root => {
+      const relative = path.relative(root, absolute);
+      return relative === '' || (!path.isAbsolute(relative) && relative !== '..' && !relative.startsWith('..' + path.sep));
+    });
+  };
   if (typeof path.matchesGlob !== 'function')
     throw new Error('Electron development requires Node.js 22.5+ (path.matchesGlob).');
   const ignores = [...config.ignore, 'dist-dev-electron/**/*', '**/_electron-tmp-*/**/*'].flatMap(
@@ -325,7 +333,7 @@ function runDevElectronWatcher(env, { strict = false, guestAdapter = null } = {}
   });
   const extensions = new Set(config.ext.split(','));
   watcher.on('all', (event, file) => {
-    if (['add', 'change', 'unlink'].includes(event) && extensions.has(path.extname(file).slice(1)))
+    if (isDeclaredPath(file) && ['add', 'change', 'unlink'].includes(event) && extensions.has(path.extname(file).slice(1)))
       schedule(file);
   });
   watcher.on('error', error => log(`Watch error: ${error.message}`));
@@ -337,13 +345,14 @@ function runDevElectronWatcher(env, { strict = false, guestAdapter = null } = {}
   function shutdown(){
     if(shutdownPromise)return shutdownPromise;
     closing=true;clearTimeout(timer);input?.close();
-    process.off('SIGINT',onSignal);process.off('SIGTERM',onSignal);
     shutdownPromise=(async()=>{
       await watcher.close();
       const closed=await Promise.allSettled([stop(builder),stop(launcher),stop(cleaner),buildSession?.close(),guestAdapter?.close()]);
       await activeRebuild?.catch(()=>{});
       const failed=closed.find(value=>value.status==='rejected');if(failed)throw failed.reason;
-    })();return shutdownPromise;
+    })().finally(()=>{
+      process.off('SIGINT',onSignal);process.off('SIGTERM',onSignal);
+    });return shutdownPromise;
   }
   function onSignal(){void shutdown().then(()=>process.exit(0),error=>{console.error(error.message);process.exitCode=1})}
   // A Host-owned watcher returns a close handle; the Host owns its own signals.

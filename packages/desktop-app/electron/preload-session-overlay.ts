@@ -8,7 +8,7 @@
 
 import { contextBridge, ipcRenderer } from 'electron';
 import log from 'electron-log/renderer';
-import { resolveRuntimeEnvValue } from '../shared/runtime-env';
+import { resolveRuntimeEnvValue } from '../shared/runtime/runtime-env';
 
 // Initialize renderer logging - forwards to main process log file
 log.transports.ipc.level = 'info';

@@ -1,5 +1,16 @@
 # Pipeline output custody and retention
 
+
+Pipeline and local release output belongs under ~/.aglit-ai/pipelines.
+Reuse fixed target build/output folders. Automatic Pipeline, pnpm-prune,
+mobile-output and guest deploy-cache cleanup jobs have been removed at Allen's
+request; do not restore them or make their retired metadata checks a release
+prerequisite. For an explicitly authorized purge, stop the relevant writers,
+preserve authored source, device data and the running app, remove the exact
+generated paths with ordinary filesystem commands, and verify actual free bytes.
+Older retention case notes are historical evidence, not instructions to recreate
+the removed jobs.
+
 Keep the current reusable source/build trees, compiler/CAS/Nx caches and every
 referenced delta base. Trace actual build, archive and controller input selectors
 before classifying old output as disposable; runtime inactivity alone is not
@@ -167,3 +178,6 @@ mobile React and its subpath routing when enabling dependency-local lookup.
 A real dependency-admission capacity exit 75 must also survive the mobile CLI
 boundary with its original terminal frame. The outer native runner still verifies
 that frame and command closure before treating the result as a resumable wait.
+
+
+Native pnpm refusal diagnostics report only the fixed `aglit-native-pnpm-refusal-v1` phase/code enums. The original exit, caller/source/lease/native-use predicates and uncertain-owner preservation remain authoritative; a diagnostic is not successful installation, cleanup or permission to retry. Inspect the next genuine registered producer occurrence after source adoption; never substitute an observer invocation or print raw exceptions, arguments, environment or configuration.

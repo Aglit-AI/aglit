@@ -1,6 +1,5 @@
 import type { CallToolResult, P1ChatInput } from '@aglit-ai/types';
 import type { TeamDefinition } from './team-access-catalog';
-import generatedWorkspaces from '../../../pipeline-app/data/generated-enterprise-workspaces.json';
 import {
   applyTeamOperation,
   TeamPolicyError,
@@ -51,47 +50,15 @@ export interface InvitationBootstrapPolicy {
   ): Promise<InvitationConversationResult>;
 }
 
-/** Trusted server catalog input, never a public action parameter or an authorization grant. */
-export type InvitationBootstrapWorkspace = {
-  companyId: string;
-  employeeTeams?: Array<{ id: string; managerDeviceId: string }>;
-  deviceAssignments?: Array<{ agentId: string; primaryLaptopDeviceId: string }>;
-  retiredEmployeeDeviceIds?: string[];
-};
-
+/** The persisted team setup owns its manager/workspace binding. */
 export function resolveInvitationConversationScope(
   team: TeamDefinition,
-  recipientEmail: string,
-  catalog: readonly InvitationBootstrapWorkspace[] = generatedWorkspaces.workspaces
+  recipientEmail: string
 ): InvitationConversationScope {
-  const matches = catalog.flatMap(workspace =>
-    workspace.companyId === team.companyId
-      ? (workspace.employeeTeams ?? [])
-          .filter(entry => entry.id === team.teamId)
-          .map(entry => ({ workspace, employeeTeam: entry }))
-      : []
-  );
-  if (matches.length !== 1)
-    throw new TeamPolicyError('Canonical invitation team target unavailable', 409);
-  const { workspace, employeeTeam } = matches[0];
-  const deviceId = employeeTeam.managerDeviceId;
-  const assignments = (workspace.deviceAssignments ?? []).filter(
-    entry => entry.primaryLaptopDeviceId === deviceId
-  );
-  if (
-    !team.deviceIds.includes(deviceId) ||
-    workspace.retiredEmployeeDeviceIds?.includes(deviceId) ||
-    assignments.length !== 1 ||
-    !assignments[0].agentId?.trim()
-  )
-    throw new TeamPolicyError('Canonical invitation employee target unavailable', 409);
-  return {
-    companyId: team.companyId,
-    teamId: team.teamId,
-    recipientEmail,
-    deviceId,
-    agentId: assignments[0].agentId,
-  };
+  if (!team.managerDeviceId || !team.managerAgentId || !team.deviceIds.includes(team.managerDeviceId))
+    throw new TeamPolicyError('Registered invitation manager unavailable', 409);
+  return { companyId: team.companyId, teamId: team.teamId, recipientEmail,
+    deviceId: team.managerDeviceId, agentId: team.managerAgentId };
 }
 
 function verifyReadback(chat: PersistedInvitationChat, reservation: InvitationConversation) {
@@ -126,8 +93,6 @@ export async function bootstrapInvitationConversation(options: {
   scope: InvitationConversationScope;
   policy: InvitationBootstrapPolicy;
   runtime: InvitationBootstrapRuntime;
-  /** Internal test/owner injection only; production uses the generated catalog. */
-  catalog?: readonly InvitationBootstrapWorkspace[];
 }): Promise<InvitationConversation> {
   const { team, scope, policy, runtime } = options;
   const actorEmail = options.actorEmail.trim().toLowerCase();
@@ -144,7 +109,7 @@ export async function bootstrapInvitationConversation(options: {
   const member = current.members.find(entry => entry.email === scope.recipientEmail);
   if (!member?.invitationId || member.status === 'revoked')
     throw new TeamPolicyError('Current explicit invitation required', 409);
-  const canonicalScope = resolveInvitationConversationScope(team, member.email, options.catalog);
+  const canonicalScope = resolveInvitationConversationScope(team, member.email);
   for (const key of Object.keys(canonicalScope) as Array<keyof InvitationConversationScope>) {
     if (scope[key] !== canonicalScope[key])
       throw new TeamPolicyError('Mismatched canonical invitation target', 409);

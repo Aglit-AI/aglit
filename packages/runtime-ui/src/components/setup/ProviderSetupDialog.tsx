@@ -44,6 +44,8 @@ import {
 import { ProviderDeviceCodePanel } from './ProviderDeviceCodePanel';
 import { useProviderSetup } from './useProviderSetup';
 
+import { customChatProviderSettings, readEndpointModels } from './custom-endpoint-config';
+
 type ProviderMode = 'builtin' | 'custom';
 
 interface ProviderSetupDialogProps {
@@ -119,6 +121,18 @@ export function ProviderSetupDialog({ isOpen, onClose }: ProviderSetupDialogProp
 
     setIsRefreshing(true);
     refresh()
+      .then(updated => {
+        const settings = updated?.providerSettings;
+        const endpoint = settings?.customEndpoints?.find(value => value.id === settings.chatEndpointId);
+        if (!endpoint || !['aglit', 'custom'].includes(settings?.chatProvider ?? '') ||
+            (settings?.chatProvider === 'aglit' && endpoint.id !== 'aglit-model-proxy')) return;
+        setProviderMode('custom');
+        setCustomChatConfig({ ...createCustomEndpointState(), endpointId: endpoint.id,
+          endpointUrl: endpoint.endpointUrl, providerName: endpoint.name, headers: endpoint.headers?.map((header, index) => ({ ...header, id: String(index) })) ?? [],
+          models: readEndpointModels({ models: endpoint.models }, 'chat'), selectedModelId: settings?.chatModel ?? '',
+          managedProvider: settings?.chatProvider === 'aglit' ? 'aglit' : undefined,
+          isConnected: false });
+      })
       .catch(() => {
         /* handled */
       })
@@ -538,16 +552,9 @@ export function ProviderSetupDialog({ isOpen, onClose }: ProviderSetupDialogProp
         return;
       }
       try {
+        const current = await typedApi.get('/system/user-settings');
         await typedApi.put('/system/user-settings', {
-          providerSettings: {
-            chatProvider: 'custom',
-            chatEndpoint: customChatConfig.endpointUrl,
-            chatHeaders: customChatConfig.headers.map(h => ({
-              name: h.name,
-              value: h.value,
-            })),
-            chatModel: customChatConfig.selectedModelId,
-          },
+          providerSettings: customChatProviderSettings(customChatConfig, current.settings?.providerSettings?.customEndpoints ?? []),
         });
         addToast(
           `Custom endpoint configured: ${customChatConfig.providerName || customChatConfig.endpointUrl}`,
