@@ -38,6 +38,11 @@ from the official `@pnpm/exe` platform package, selected on the runner PATH. A
 Corepack JavaScript shim does not satisfy the native package-manager image check.
 Keep this tool installation under the Pipeline tools directory.
 
+Desktop npm verification checks the qualified public runtime channel against the
+selected inspected build. It does not require a managed fleet installation. Host
+rollout and its device acceptance remain separate checks. Public Desktop builds
+consume committed branding assets on both native platforms.
+
 Build leases are per invocation. Separate packages can build concurrently;
 compiler worker limits such as `buildMaxProcs: 1` apply within each build.
 Destructive maintenance retains its separate mutex. A missing ownership receipt

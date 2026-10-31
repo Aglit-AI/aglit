@@ -1,6 +1,7 @@
 'use strict';
 const fs=require('node:fs'),path=require('node:path'),os=require('node:os');
 const receipts=require('./package-receipt-files.cjs');
+const {createRequire}=require('node:module');
 function legacyMobileOperatorRoot(sourceRoot,env) {
  const source=env.AGLIT_PACKAGE_CD_SOURCE_COMMIT;
  if(!/^[a-f0-9]{40}$/.test(source||'')||!path.isAbsolute(env.AGLIT_PACKAGE_CD_STATE_DIRECTORY||''))throw Error('Admitted mobile package source required');
@@ -34,7 +35,7 @@ function publicNativeConfigurationRoot(sourceRoot,packagePath,env){
  const metadata=env.AGLIT_PACKAGE_BUILD_RESERVATION;
  if(!platform||typeof metadata!=='string'||metadata.length>16384)throw Error('Active public native build reservation required');
  let reservation;try{reservation=JSON.parse(metadata);}catch{throw Error('Invalid public native build reservation');}
- const selected=require('./package-build-receipt.cjs').assertBuildReservation(reservation,'desktop-app',platform,sourceRoot,env.AGLIT_PIPELINE_SOURCE_COMMIT,env.AGLIT_PIPELINE_RESOURCE_JOB_ID);
+ const selected=createRequire(path.join(sourceRoot,'scripts/deploy/pipeline-operator-config.cjs'))('./package-build-receipt.cjs').assertBuildReservation(reservation,'desktop-app',platform,sourceRoot,env.AGLIT_PIPELINE_SOURCE_COMMIT,env.AGLIT_PIPELINE_RESOURCE_JOB_ID);
  const root=path.join(selected.outputs.workspace,'public-config');
  if(env.AGLIT_DEPLOY_CONFIG_ROOT!==root)throw Error('Public native configuration differs from reserved build');
  receipts.directory(root,true);

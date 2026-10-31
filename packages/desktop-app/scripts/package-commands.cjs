@@ -5,7 +5,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const receiptCustody = require('../../../scripts/deploy/package-build-receipt.cjs');
 const receiptFiles = require('../../../scripts/deploy/package-receipt-files.cjs');
-const { execFileSync, spawnSync } = require('node:child_process');
+const { execFileSync } = require('node:child_process');
 const { packageVersion } = require('../../../scripts/deploy/package-release-version.cjs');
 const root = path.resolve(__dirname, '../../..');
 const state = path.join(root, '.deploy-state/desktop-app-package.json');
@@ -82,10 +82,8 @@ async function main() {
   }
   receiptFiles.unchanged(state,originalReceipt);
   if (verificationChannel) {
-    const verification = spawnSync(process.execPath, [path.join(root, 'scripts/deploy/verify-package-release-cohort.cjs'), '--package', 'desktop-app', '--channel', verificationChannel, '--build-receipt', state], { cwd: root, stdio: 'inherit', env: process.env });
-    if (verification.error || verification.status !== 0) throw Error(`Required Desktop ${verificationChannel} cohort verification failed; saved build is retained.`);
-    receiptFiles.unchanged(state,originalReceipt);acceptance?.verify();
     await require('../../../scripts/deploy/npm-desktop-runtime-release.cjs').verify(verificationChannel);
+    receiptFiles.unchanged(state,originalReceipt);acceptance?.verify();
     return;
   }
   await require('../../../scripts/deploy/npm-desktop-runtime-release.cjs').publish(channel);
