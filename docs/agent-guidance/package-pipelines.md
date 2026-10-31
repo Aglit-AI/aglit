@@ -21,6 +21,27 @@ package/branch/platform input descriptors. The detached command revalidates the
 frozen configuration hash and exact environment. No running legacy controller,
 original launch receipt or source-owned private parent is required. Existing
 native descriptor and artifact qualification still belongs to each package.
+On macOS, optional `macNotaryProfile` selects an existing local Keychain profile
+for native children. Only the public profile name enters the frozen configuration;
+passwords and Apple credentials remain in Keychain. Unknown settings are rejected.
+
+The npm native publisher accepts the current selected signed build receipt and
+performs the full native inspection without requiring the retired controller's
+source-admission record. If an existing admission is present it is still checked;
+without one, publication must pass normal latest-source relevance checks.
+An explicit New build with the observed run ID can retire an idle failed run
+only after every prior attempt has confirmed closure. Unstarted branches are
+recorded as skipped; executing or uncertain work is preserved.
+
+Native Mac dependency preparation uses the pinned standalone pnpm executable
+from the official `@pnpm/exe` platform package, selected on the runner PATH. A
+Corepack JavaScript shim does not satisfy the native package-manager image check.
+Keep this tool installation under the Pipeline tools directory.
+
+Desktop npm verification checks the qualified public runtime channel against the
+selected inspected build. It does not require a managed fleet installation. Host
+rollout and its device acceptance remain separate checks. Public Desktop builds
+consume committed branding assets on both native platforms.
 
 Build leases are per invocation. Separate packages can build concurrently;
 compiler worker limits such as `buildMaxProcs: 1` apply within each build.

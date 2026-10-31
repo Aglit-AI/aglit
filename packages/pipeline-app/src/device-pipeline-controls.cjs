@@ -6,7 +6,7 @@ const conflict = message => Object.assign(Error(message), {code:'PIPELINE_CONFLI
 // A retry keeps the frozen run and never replays an attempt without closure.
 function createPipelineControls({pipeline,getRunRecord,reconcile,saveRun,save,safePublicPipeline,publicRun,now}) {
   return {
-    requestRun(id,input={}) {
+    async requestRun(id,input={}) {
       if (!input || Object.keys(input).some(key=>!['requestedBy','sourceCommit','requestId','expectedRunId'].includes(key))) throw Error('Invalid pipeline run request');
       const value=pipeline(id);
       if (value.status==='configuration-error') throw conflict('Fix the pipeline configuration before requesting a run');
@@ -19,6 +19,23 @@ function createPipelineControls({pipeline,getRunRecord,reconcile,saveRun,save,sa
       }
       if (sourceCommit!==value.sourceCommit) throw conflict('Pipeline source changed; refresh before requesting a run');
       if (Object.hasOwn(input,'expectedRunId') && input.expectedRunId!==(value.activeRunId||value.lastRunId||null)) throw conflict('Pipeline run changed; refresh before requesting a run');
+      // An explicit replacement may retire an idle failed run. Never infer
+      // native closure from a missing process or abandon an executing branch.
+      if(value.activeRunId&&input.expectedRunId===value.activeRunId){
+        const previous=getRunRecord(id,value.activeRunId);
+        await reconcile(previous);
+        const failed=previous.commands.some(command=>['failed','interrupted'].includes(command.status));
+        const closed=previous.commands.every(command=>['pending','skipped','failed','interrupted','succeeded'].includes(command.status)&&
+          command.attempts.every(attempt=>attempt.closureConfirmed===true));
+        if(failed&&closed&&!previous.imported&&!previous.historicalOnly){
+          for(const command of previous.commands)if(command.status==='pending'){
+            command.status='skipped';command.reason='Superseded by requested build';
+            for(const key of ['retryAt','waitReason','capacityRetryAt'])delete command[key];
+          }
+          previous.status='failed';previous.completedAt=now();saveRun(previous);
+          value.lastRunId=previous.id;delete value.activeRunId;
+        }
+      }
       value.pendingSourceCommit=sourceCommit;value.requestedAt=now();
       if (input.requestId) {
         value.lastRequestId=input.requestId;

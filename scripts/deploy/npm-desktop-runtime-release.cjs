@@ -44,8 +44,7 @@ function original() {
   const dirty = execFileSync('git', ['status', '--porcelain', '--untracked-files=no'], {cwd: root, encoding: 'utf8', timeout: 15000}).trim();
   need(head === built.source && !dirty, 'NPM_RUNTIME_CLEAN_SOURCE_REQUIRED');
   const admission = require('./package-source-policy.cjs').publication(root, 'desktop-app', native, built.source, built);
-  need(admission, 'NPM_RUNTIME_ORIGINAL_PIPELINE_ADMISSION_REQUIRED');
-  const assert = () => { files.unchanged(file, held); admission.assertUnchanged(); };
+  const assert = () => { files.unchanged(file, held); admission?.assertUnchanged(); };
   assert(); release.latestSourceAdmission('desktop-app', native, built.source, admission);
   return {file, held, built, admission, assert};
 }

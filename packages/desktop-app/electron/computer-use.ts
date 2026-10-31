@@ -17,6 +17,7 @@ import { registerComputerUseNativeControl } from '../api/src/services/sdk/comput
 import { detectComputerUseProviders } from './computer-use-providers';
 import { setComputerUseStartup } from './computer-use-startup';
 import { configureBundledComputerUseHelper } from './computer-use-bundled-helper';
+import { setupComputerUseBrowser, getComputerUseBrowserStatus } from './computer-use-browser-setup';
 
 export const isComputerUse = (): boolean => process.argv.includes('--computer-use');
 let headed = false;
@@ -139,7 +140,7 @@ Expires: ${new Date(challenge.expiresAt).toLocaleTimeString()}`,
     let email: string | null = null;
     try { email = (await account()).email; } catch { /* Signed out is a real status. */ }
     return {
-      product: 'Aglit Computer Use', version: app.getVersion(), running: true, pid: process.pid,
+      product: 'Aglit Computer Use', setupVersion: 2, version: app.getVersion(), running: true, pid: process.pid,
       mode: headed ? 'headed' : 'headless', windowVisible: setup.windowVisible(),
       email, name: config.remoteAccessDeviceName || null, deviceId: config.remoteAccessDeviceId || null,
       teamId: (await storage.get<{ teamId?: string }>('computer-use', 'team'))?.teamId || null,
@@ -190,6 +191,14 @@ Expires: ${new Date(challenge.expiresAt).toLocaleTimeString()}`,
         return { opened: true };
       }
       case 'permissions': return setup.requestPermissions();
+      case 'browser-setup': {
+        await account();
+        return setupComputerUseBrowser();
+      }
+      case 'browser-status': {
+        await account();
+        return getComputerUseBrowserStatus();
+      }
       case 'enable': {
         await account();
         const config = await settings.getSettings();

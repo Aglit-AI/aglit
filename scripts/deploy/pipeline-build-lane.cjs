@@ -8,7 +8,8 @@ const resources = { 'public-worker': 'public-api', testflight: 'mobile/ios', 'go
 const downloadHost=job=>['customer-download-mac','customer-download-win'].includes(job.resourceId);
 function pipelineRoot(config) {
   const root = config.releasePipelineDirectory || require('./pipeline-storage-paths.cjs').buildRoot();
-  if (!path.isAbsolute(root) || path.resolve(root) === path.parse(root).root || path.resolve(root) === path.resolve(config.repo)) throw Error('Invalid Pipeline release root');
+  const sourceRoot = config.repo || config.operatorConfigRoot;
+  if (typeof sourceRoot !== 'string' || !path.isAbsolute(sourceRoot) || !path.isAbsolute(root) || path.resolve(root) === path.parse(root).root || path.resolve(root) === path.resolve(sourceRoot)) throw Error('Invalid Pipeline release root');
   return path.resolve(root);
 }
 function lanePaths(config, job) {

@@ -156,7 +156,7 @@ insufficient. Preserve the shared stream owner's files and surface contract need
 
 Windows desktop startup must use a Limited interactive token. Installation and restart scripts verify the registered task principal; do not restore Highest elevation to fix input because this can break capture. Runtime readiness is service readiness only. Complete bootstrap only after authenticated Console proof of advancing video, a harmless click with a visible result, typing into a disposable field, and video/input again after viewer reconnect, plus a real model response/read-only tool. Keep missing or failed acceptance checks open in the canonical task. Pointer movement and DataChannel acknowledgements do not prove clicks affect Windows; For elevated/security dialogs, a specific human authorization permits selecting the authorized OS choice through actual native control without repeat confirmation, including an explicitly authorized Windows Security firewall prompt. Verify the prompt, assigned device and visible result. Keep UAC and firewall protections enabled and enforce Aglit task/tool approval records; OS consent does not grant self-approval of those requests.
 
-Keep the device's native display scaling during acceptance, especially Retina/Boot Camp displays at 200–250%. The bundled Windows input helper must advertise `coordinateSystem: physical` in its ready response; bootstrap native-component admission rejects older helpers. Verify harmless visible click results at separated screen locations, then typing and a click after reconnect. Never reduce display scaling to hide a coordinate bug. The helper's capability probe is a prerequisite, not a substitute for these live checks.
+Keep the device's native display scaling during acceptance, especially Retina/Boot Camp displays at 200â€“250%. The bundled Windows input helper must advertise `coordinateSystem: physical` in its ready response; bootstrap native-component admission rejects older helpers. Verify harmless visible click results at separated screen locations, then typing and a click after reconnect. Never reduce display scaling to hide a coordinate bug. The helper's capability probe is a prerequisite, not a substitute for these live checks.
 
 After deploy, use `aglit-remote-qa` against the stable scoped URL and verify chat, follow-up response, task launch, approval, desktop WebRTC, remote input, and terminal.
 
@@ -286,6 +286,19 @@ Managed deployments from the repository root use `pnpm run deploy`. The command 
 Standard full releases can keep the pure JavaScript `ws` package inside `app.asar`. Validate it with a bounded Node-mode module load using the verified candidate's Electron executable and its exact staged ASAR. Do not demand an unpacked copy or borrow one from an older generation. Keep unpacked checks for native SQLite, ConPTY, Sharp and cloudflared, and retain the separate legacy-layout checks. A packed-file stat alone does not prove module loading.
 
 ### Native Pipeline setup and Node runtime packaging
+
+After the native build launcher signals exit, save its birth and exit code and
+release its process/thread handles before requiring job accounting to reach zero.
+Retain the job handle, kill-on-close containment and bounded empty-job check.
+Retained process references can delay Windows job accounting even after the
+process disappears from inventory; inventory alone never proves job closure.
+
+MSVC's `vctip` can outlive compilation even with the scoped CI environment.
+Profile ACL and Store billing builds use the source-bound finite compiler job:
+save the real compiler exit code, close only that invocation's remaining helpers,
+and verify its empty job before accepting the binary. The whole-package job
+retains its independent empty-job gate. Compiler cleanup is not proof that
+helpers exited naturally.
 
 Qualify the actual original Limited interactive session before replacing its idle
 Package CD registration. Preserve the original task XML, profile and failed outputs.

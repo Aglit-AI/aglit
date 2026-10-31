@@ -8,6 +8,10 @@ const installation = require('../src/installation.cjs');
 const updates = require('../src/updates.cjs');
 const { createUi } = require('../src/ui.cjs');
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
+function assertSetupRuntime(state) {
+  if (!Number.isSafeInteger(state.setupVersion) || state.setupVersion < 2)
+    throw Error('This CLI requires a newer Aglit Computer Use runtime. Run aglit update, then rerun aglit init.');
+}
 const help = `Aglit Computer Use
 
   aglit                         Interactive setup
@@ -178,6 +182,7 @@ async function main() {
     if (command === 'start' || command === 'ui') { ui.result(state); ui.finish(mode === 'headed' ? 'Desktop window opened' : 'Running in the background'); return; }
   }
   if (command === 'init') {
+    assertSetupRuntime(state);
     if (!state.email) {
       state = await ui.step('Complete sign-in in your browser', async () => {
         await control('login');
@@ -210,6 +215,20 @@ async function main() {
     if (!interactive) ui.result(permissions);
     if (permissions.permissions?.supported && (permissions.permissions.screenRecording !== 'granted' || permissions.permissions.accessibility !== 'granted'))
       throw Error('Grant Screen Recording and Accessibility in System Settings, then rerun aglit init. Anywhere Access has not been enabled.');
+    let browser = await ui.step('Check Aglit AI browser extension', () => control('browser-status'));
+    if (!browser.enabled) {
+      const prepared = await ui.step('Set up Aglit AI browser extension', () => control('browser-setup'));
+      ui.browserExtension(prepared);
+      browser = await ui.step('Waiting for Chrome extension installation', async () => {
+        const deadline = Date.now() + 180000;
+        do {
+          const current = await control('browser-status');
+          if (current.installed && current.enabled) return current;
+          await delay(1500);
+        } while (Date.now() < deadline);
+        throw Error('Add or enable the Aglit AI Chrome extension, then rerun aglit init.');
+      });
+    }
     state = await ui.step('Connect this computer to your account', async () => {
       await control('enable');
       const deadline = Date.now() + 30000;
@@ -238,7 +257,8 @@ async function main() {
   ui.result(await control(command)); ui.finish('Done');
 }
 
-main().catch(error => {
+module.exports = {assertSetupRuntime};
+if (require.main === module) main().catch(error => {
   if (!error.cancelled) process.stderr.write(`aglit: ${error.message}\n`);
   process.exitCode = error.cancelled ? 130 : 1;
 });
