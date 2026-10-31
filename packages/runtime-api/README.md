@@ -16,9 +16,11 @@ on the source checkout layout.
   Configured instructions and caller-owned transport deadlines are preserved.
 - `provider/approval-policy`: existing desktop consumer and runtime approval
   decisions, unchanged. Native mobile browser approvals have not migrated yet.
+- `provider/prompt`: existing provider input composition, moved unchanged from
+  desktop. Native developer/base instruction channels remain separate.
 - `provider/codex-config`: existing desktop reasoning and service-tier defaults.
-  Desktop's old module re-exports this entry for existing callers. Mobile has not
-  changed its model defaults.
+  Desktop consumers import this entry directly; its old compatibility module
+  has been removed. Mobile has not changed its model defaults.
 
 Supply an authenticated transport's `write` function. Call `receive` for incoming
 responses and `reset` on disconnect, account revocation or shutdown. Reset rejects
@@ -88,3 +90,6 @@ into a running provider turn does not erase its UI message or sender identity.
 Do not delete task scheduling, authorization, approval audit or proof ownership
 because native provider storage exists. Migrate each consumer before retiring its
 old producer; a successful native initialization is not sufficient acceptance.
+
+See the [desktop retirement map](../../docs/architecture/shared-provider-runtime.md)
+for removed files, later candidates and the UI/performance gates for larger removals.

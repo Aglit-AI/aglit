@@ -1,0 +1,104 @@
+# Shared provider runtime: desktop retirement map
+
+The shared runtime preserves the existing UI contract: current-turn cards, tool
+pills, user injections, approvals, immediate stream updates, cached first render,
+and identity-based history reconciliation. Native Codex history can replace
+provider record reconstruction; it does not replace Aglit authorization, task
+ownership, approval audit or proof ownership.
+
+## Removed in the first consolidation
+
+Paths below are relative to `packages/desktop-app/api/src/services/`.
+
+| Removed file | Replacement |
+| --- | --- |
+| `provider/adapters/codex-config.ts` | `@aglit-ai/runtime-api/provider/codex-config` |
+| `agent/consumer-tool-approval.ts` | `@aglit-ai/runtime-api/provider/approval-policy` |
+| `agent/approval-runtime-policy.ts` | `@aglit-ai/runtime-api/provider/approval-policy` |
+| `provider/provider-invocation-prompt.ts` | `@aglit-ai/runtime-api/provider/prompt` |
+
+The direct consumers import the shared implementation. These files no longer
+need desktop compatibility re-exports. RPC request correlation and start/resume,
+start/steer and interruption commands also live in the runtime package, while the
+remaining platform orchestration stays with its original owner.
+
+## Further candidates, conditional on migration
+
+| Desktop path under `api/src/services/` | Retirement opportunity | What must survive |
+| --- | --- | --- |
+| `provider/adapters/base-adapter.ts` | Move portable adapter contracts; remove the desktop definition after callers migrate | Native process and platform execution interfaces |
+| `provider/adapters/codex-adapter.ts` | Move portable config, instruction and event handling; retain a small desktop adapter | Native plugin/bootstrap custody, environment policy and audited completion semantics |
+| `provider/codex-native-invocation.ts` | Replace duplicate native protocol/lifecycle translation with the shared harness | Durable input acknowledgement, mailbox recovery, native process ownership and native tool guards |
+| `provider/provider-request-handler.ts` | Remove duplicated provider orchestration as runtime callers converge | Admission, task/run binding, attachments, exactly one recovery owner and delivery guarantees |
+| `provider/provider-process-manager-service.ts` | Shrink to platform process and provider selection adapters | Process custody, cancellation and account isolation |
+| `chat/chat-history-service.ts` | Retire provider-history reconstruction and legacy interpretation after native-history projection lands | Aglit authorship, task/participant metadata, scoped proof, legacy history and bounded pagination |
+| `chat/session-timeline-log.ts`, `session-timeline-entry-codec.ts`, `session-timeline-manifest.ts` | Retire duplicate provider transcript storage for new native-backed conversations | Durable accepted-but-undelivered inputs, application-only events, causal order and old history |
+| `chat/session-init-service.ts` | Replace provider setup with shared runtime conversation creation | Authorized conversation binding, task preallocation and account/model selection |
+| `agent/paused-tool-service.ts` and native-MCP recovery/projection helpers | Move approval state behind one shared store/state machine; remove desktop persistence only after recovery parity | Exact request and execution identity, durable decisions, expiry, replay rejection and original execution ownership |
+
+These are responsibility migrations, not permission to delete every listed file.
+The current native RPC helper extraction alone does not retire them. The provider
+request handler and chat-history service are each roughly 8,000 lines in this
+checkpoint; that indicates where to investigate, not a promised deletion count.
+
+## Folders that cannot be deleted wholesale
+
+- `services/provider/`: still owns platform adapters, non-Codex providers, native
+  guards, account admission and delivery/recovery integration.
+- `services/chat/`: still owns accepted input, attribution, task bindings and
+  application lifecycle that is distinct from a native provider turn.
+- `services/agent/`: still owns tool execution, notifications and approval audit.
+- `services/task/`: task definitions, schedules, delegation, run ownership and
+  completion rules are not Codex threads or goals.
+- `src/components/chat/` and conversation/streaming stores: retain the current UI
+  and cache behavior while replacing their backend producers. A thin native-item
+  projection should reduce reconstruction logic, not trigger a renderer rewrite.
+- `electron/`, native services and proof/stream infrastructure: remain platform
+  capabilities even when the provider harness is shared.
+
+## Current-turn view without another transcript
+
+A provider turn is not the UI's user-message section: steering can append another
+user item to the same native turn. Select the latest authenticated user-message
+anchor and the following agent/tool items using native causal order and stable
+item identities. Keep an item's original anchor while its deltas and completion
+arrive; a late completion must not move old activity under a newer injection.
+Aglit author metadata distinguishes human input from agent coordination, even
+when the provider represents both using the user role.
+
+Use the existing UI conversation cache as a materialized view in memory. Live
+native deltas update identified items incrementally; do not reload history per
+token. On reopen or reconnect, fetch a bounded native item/turn window, merge by
+identity, and continue older-page hydration only when the current user anchor
+is outside that window. Initial cached render and pagination retain their
+existing UI behavior.
+
+Persist only the application information native records cannot reconstruct:
+authorized conversation/task/account binding, sender provenance, accepted-input
+outbox state, approval decisions and scoped presentation/proof references. This
+sidecar is not a second copy of provider messages or tool output. Keep the old
+transcript readers during migration, but do not introduce another transcript
+writer to support the new view. Removing the old writers is a later gated step;
+the first adapter extraction has not done that.
+
+## Gates before larger removals
+
+1. Preserve stable conversation/thread/turn/item/execution mapping and verified
+   sender identity. A steered input is still a visible authored UI message.
+2. Prove current-turn selection, thoughts versus final replies, tool pills and
+   approval previews against existing UI behavior.
+3. Verify incremental text/tool updates, cached first render, bounded older-page
+   reads, reconnect reconciliation and no duplicate final messages. Do not poll
+   or reparse an entire rollout on every delta.
+4. Verify approve/reject, stale decisions, stop, account changes, restart during
+   approval and no double tool execution. Codex dynamic-tool statuses alone do
+   not encode the application's durable pending-approval decision.
+5. Keep task completion independent of provider-turn completion, including
+   paused work and new user input racing with final replies.
+6. Migrate new conversations first. Keep legacy records readable until retention
+   and historical migration are explicitly decided. Do not delete old user data
+   as part of removing an implementation.
+
+Use native history through an authorized runtime adapter. UI components should
+consume the same cached projection whether durable records come from native
+storage or the legacy store; they should not gain direct filesystem access.
