@@ -1,9 +1,14 @@
-import { useMemo } from 'react';
-import { getMobileComputersBridge, parseRemoteMobileComputerSelection, type MobileComputerPage } from '../../../../host-setup-shared/src/contracts/mobile-computers';
+import { useEffect, useMemo, useState } from 'react';
+import { getMobileComputersBridge, parseMobileRemoteEmployeeSelection, type MobileComputerPage } from '../../../../host-setup-shared/src/contracts/mobile-computers';
 import { ComputerEmployeeOptions, type ComputerEmployeeSource } from './ComputerEmployeeOptions';
 
 export function MobileComputerEmployees({ onClose }: { onClose(): void }) {
-  const bridge = getMobileComputersBridge();
+  const [bridge, setBridge] = useState(getMobileComputersBridge);
+  useEffect(() => {
+    const update = () => setBridge(getMobileComputersBridge());
+    window.addEventListener('aglit-mobile-computers-changed', update); update();
+    return () => window.removeEventListener('aglit-mobile-computers-changed', update);
+  }, []);
   const sources = useMemo<ComputerEmployeeSource[]>(() => {
     if (!bridge) return [];
     const local: ComputerEmployeeSource = {
@@ -22,12 +27,12 @@ export function MobileComputerEmployees({ onClose }: { onClose(): void }) {
       label: 'Other computers',
       async list() {
         const page = await bridge.listRemote!();
-        if (!page || Object.keys(page).join(',') !== 'computers' || !Array.isArray(page.computers) || page.computers.length > 1000 ||
-            page.computers.some(item => {
-              try { parseRemoteMobileComputerSelection({ id: item.id }); } catch { return true; }
-              return Object.keys(item).sort().join(',') !== 'id,name' || typeof item.name !== 'string' || item.name.length > 256;
+        if (!page || Object.keys(page).join(',') !== 'employees' || !Array.isArray(page.employees) || page.employees.length > 1000 ||
+            page.employees.some(item => {
+              try { parseMobileRemoteEmployeeSelection({ id: item.id }); } catch { return true; }
+              return Object.keys(item).some(key => !['id', 'name', 'team'].includes(key)) || typeof item.name !== 'string' || item.name.length > 256 || (item.team !== undefined && (typeof item.team !== 'string' || item.team.length > 256));
             })) throw new Error('Remote employee list unavailable');
-        return page;
+        return { computers: page.employees.map(employee => ({ id: employee.id, name: employee.name, description: employee.team })) };
       },
       select: id => bridge.selectRemote!({ id }),
     };

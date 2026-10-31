@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { MonitorSmartphone, Power } from 'lucide-react';
 
-export type ComputerEmployeeOption = { id: string; name: string; canStop?: boolean };
+export type ComputerEmployeeOption = { id: string; name: string; canStop?: boolean; description?: string };
 export type ComputerEmployeeSource = {
   label: string;
   list(cursor?: string): Promise<{ computers: ComputerEmployeeOption[]; nextCursor?: string }>;
@@ -51,7 +51,7 @@ export function ComputerEmployeeOptions({ source, onClose }: { source: ComputerE
     {busy && !computers.length && <p role="status" className="px-3 py-2 text-xs text-neutral-500">Loading employees…</p>}
     {computers.map(computer => <div key={computer.id} className="flex items-center gap-2 rounded-xl px-3 py-2 hover:bg-neutral-50">
       <button type="button" disabled={busy} onClick={() => void act(computer.id)} className="flex min-h-12 min-w-0 flex-1 items-center gap-3 text-left text-sm font-semibold text-neutral-950 disabled:opacity-50">
-        <span className="grid h-12 w-16 shrink-0 place-items-center rounded-lg bg-neutral-100 text-neutral-500"><MonitorSmartphone size={20} aria-hidden="true" /></span>{computer.name}
+        <span className="grid h-12 w-16 shrink-0 place-items-center rounded-lg bg-neutral-100 text-neutral-500"><MonitorSmartphone size={20} aria-hidden="true" /></span><span><span className="block">{computer.name}</span>{computer.description && <span className="block text-xs font-normal text-neutral-500">{computer.description}</span>}</span>
       </button>
       {computer.canStop && source.stop && <button type="button" disabled={busy} onClick={() => void act(computer.id, true)}
         title={`Shut down ${computer.name}`} aria-label={`Shut down ${computer.name}`} className="rounded-lg border border-neutral-200 p-2 text-neutral-600 hover:bg-neutral-100"><Power size={14} /></button>}

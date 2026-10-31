@@ -1,4 +1,3 @@
-import { withRemoteComputerDirectory, type RemoteComputerInventory } from './on-device-computer/remoteComputerDirectory';
 import { useMobileComputers } from './on-device-computer/useMobileComputers';
 import { MobileLegalDocuments, useMobileLegalDocuments } from './components/MobileLegalDocuments';
 import { createComputerDocumentBridge } from './on-device-computer/computerDocumentBridge';
@@ -1249,24 +1248,37 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
       ? userEmail.trim().toLowerCase() : null;
   const localComputers = useMobileComputers(mobileComputerAccount, Boolean(remoteAuthBootstrapReady && shouldShowNativeLogin) || Boolean(mobileComputerAccount && remoteDevicesLoaded &&
     remoteDevicesAccountId === mobileComputerAccount && !remoteDevicesLoading && !remoteDevicesError && remoteDevices.length === 0), Boolean(remoteAuthBootstrapReady && !isRestoringSession && (!hasSession || userEmail)));
-  const remoteComputerInventory = useRef<RemoteComputerInventory>({ accountId: null, loaded: false, error: null, devices: [] });
-  const remoteComputerAccount = hasSession && !shouldShowNativeLogin && !isRestoringSession && remoteAuthBootstrapReady
+  const remoteEmployeeAccount = hasSession && !shouldShowNativeLogin && !isRestoringSession && remoteAuthBootstrapReady
     ? userEmail?.trim().toLowerCase() ?? null : null;
-  remoteComputerInventory.current = {
-    accountId: remoteComputerAccount,
-    loaded: remoteDevicesLoaded && remoteDevicesAccountId === remoteComputerAccount, error: remoteDevicesError,
-    devices: remoteDevicesAccountId === remoteComputerAccount ? remoteDevices : [],
-  };
-  const employeeComputers = useMemo(() => {
-    if (!localComputers.computers || !remoteComputerAccount) return localComputers.computers;
-    return withRemoteComputerDirectory(localComputers.computers, remoteComputerAccount, {
-      inventory: () => remoteComputerInventory.current,
-      select(deviceId) {
-        applyRemoteSessionForDevice(deviceId, remoteSessionByDeviceRef.current[deviceId] ?? null, { reloadWebView: true });
+  // The native local-computer document has no public-auth transport. Supply its
+  // selector from the same authenticated roster used by the remote WebView.
+  const mobileRosterRef = useRef({ account: remoteEmployeeAccount, devices: remoteDevices, owner: remoteDevicesAccountId, loaded: remoteDevicesLoaded, error: remoteDevicesError });
+  mobileRosterRef.current = { account: remoteEmployeeAccount, devices: remoteDevices, owner: remoteDevicesAccountId, loaded: remoteDevicesLoaded, error: remoteDevicesError };
+  const mobileEmployeeComputers = useMemo(() => {
+    if (!localComputers.computers || !remoteEmployeeAccount) return localComputers.computers;
+    const roster = () => {
+      const value = mobileRosterRef.current;
+      if (value.account !== remoteEmployeeAccount || value.owner !== remoteEmployeeAccount || !value.loaded || value.error) throw new Error('Employee list unavailable');
+      return value.devices;
+    };
+    return { ...localComputers.computers,
+      async listRemote() { return { employees: roster().map(device => ({ id: device.deviceId, name: device.deviceName, ...(device.employeeTeam ? { team: device.employeeTeam.name } : {}) })) }; },
+      async selectRemote({ id }: { id: string }) {
+        const device = roster().find(device => device.deviceId === id);
+        if (!device) throw new Error('Employee unavailable');
+        const target: ScopedMobileChatTarget = { deviceId: id, agentId: device.agentEmailBoxes?.[0]?.agentId || ROOT_AGENT_ID, title: 'Chat', surface: 'chat' };
+        const session = remoteSessionByDeviceRef.current[id];
+        applyRemoteSessionForDevice(id, session?.serverPublicKey ? { sessionId: session.sessionId, sessionToken: session.sessionToken, serverPublicKey: session.serverPublicKey } : null, { reloadWebView: false, updateWebView: false });
+        scopedChatTargetRef.current = target;
+        setScopedChatTarget(target);
+        setNotificationChatTarget(null);
+        setLaunchScopedChatTarget(target);
+        setExternalLaunchRevision(value => value + 1);
+        persistScopedMobileChatTarget(target, remoteEmployeeAccount);
         localComputers.close();
       },
-    });
-  }, [localComputers.computers, remoteComputerAccount, applyRemoteSessionForDevice]);
+    };
+  }, [localComputers.computers, remoteEmployeeAccount, applyRemoteSessionForDevice]);
   const computerToken = useMemo(() => ExpoCrypto.randomUUID(), [mobileComputerAccount]);
   const computerScope = useRef(mobileComputerAccount); computerScope.current = mobileComputerAccount;
   const computerDocument = useMemo(() => localComputers.computers ? createComputerDocumentBridge({
@@ -2938,7 +2950,7 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
     </View>;
     if (localComputers.visible && localComputers.active && localComputers.computers) {
       return <NativeComputerHostPage key={localComputers.active.accountNamespace + ':' + localComputers.active.id}
-        computerRef={localComputers.active} computers={employeeComputers} onNamed={localComputers.renamed}
+        computerRef={localComputers.active} computers={localComputers.computers} onNamed={localComputers.renamed}
         sourceUrl={`${REMOTE_SURFACE_HOST_URL.replace(/\/+$/, '')}/setup/local-employee?client=mobile`}
         onClose={localComputers.close} onSignIn={localComputers.close} />;
     }
@@ -3015,7 +3027,7 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
       </SafeAreaView>
       <MobileAppModal visible={Boolean(mobileComputerAccount && localComputers.visible)} animationType="slide" presentationStyle="fullScreen" onRequestClose={localComputers.close}>
         {mobileComputerAccount && localComputers.visible && localComputers.active && <NativeComputerHostPage key={localComputers.active.accountNamespace + ':' + localComputers.active.id}
-          computerRef={localComputers.active} computers={employeeComputers} onNamed={localComputers.renamed}
+          computerRef={localComputers.active} computers={mobileEmployeeComputers} onNamed={localComputers.renamed}
           sourceUrl={`${REMOTE_SURFACE_HOST_URL.replace(/\/+$/, '')}/setup/local-employee?client=mobile`} onClose={localComputers.close} />}
       </MobileAppModal>
       <MobileAuthenticatedWebViewPage
