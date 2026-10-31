@@ -4073,6 +4073,7 @@ module.exports = {
   main,
   bumpVersion,
   buildArchive,
+  signImportedArchive,
   exportArchive,
   assertExportedIpaApnsEnvironment,
   assertNotificationKeychainAccess,
