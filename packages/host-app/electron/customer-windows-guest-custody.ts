@@ -400,7 +400,7 @@ export class CustomerWindowsGuestCustody {
       throw new Error('VM state unavailable');
     return state;
   }
-  async create(_resources?: ComputerSetupResources): Promise<CustomerWindowsGuestRecord | null> {
+  async create(_resources?: ComputerSetupResources, _signal?: AbortSignal): Promise<CustomerWindowsGuestRecord | null> {
     if (this.busy) throw new Error('Mini computer setup is already active');
     this.busy = true;
     try {
