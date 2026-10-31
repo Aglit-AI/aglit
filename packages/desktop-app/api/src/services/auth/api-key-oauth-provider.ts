@@ -304,7 +304,7 @@ export class ApiKeyOAuthProvider implements OAuthServerProvider {
 
             body {
               font-family: 'Sora', 'Manrope', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Roboto', 'Oxygen', 'Ubuntu', 'Cantarell', sans-serif;
-              background: linear-gradient(180deg, #0b172a 0%, #101f38 55%, #0a1629 100%);
+              background: #000;
               display: flex;
               align-items: center;
               justify-content: center;
@@ -316,12 +316,10 @@ export class ApiKeyOAuthProvider implements OAuthServerProvider {
 
             .container {
               text-align: center;
-              background: rgba(37, 99, 235, 0.12);
-              backdrop-filter: blur(24px);
-              border-radius: 20px;
+              background: #0a0a0a;
+              border-radius: 16px;
               padding: 3rem 2rem;
-              box-shadow: 0 12px 48px -24px rgba(15, 23, 42, 0.85);
-              border: 1px solid rgba(56, 189, 248, 0.25);
+              border: 1px solid #262626;
               max-width: 450px;
               width: 100%;
             }
@@ -330,96 +328,81 @@ export class ApiKeyOAuthProvider implements OAuthServerProvider {
               width: 80px;
               height: 80px;
               margin: 0 auto 1.5rem;
-              background: linear-gradient(135deg, #2563eb 0%, #38bdf8 100%);
+              background: #000;
               border-radius: 50%;
               display: flex;
               align-items: center;
               justify-content: center;
-              box-shadow: 0 8px 32px rgba(37, 99, 235, 0.4);
               font-size: 2rem;
-              animation: scaleIn 0.5s ease-out;
             }
 
-            @keyframes scaleIn {
-              from { transform: scale(0); }
-              to { transform: scale(1); }
-            }
 
             h1 {
               font-size: 1.8rem;
-              font-weight: 700;
+              font-weight: 600;
               margin-bottom: 1rem;
-              opacity: 0;
-              animation: fadeInUp 0.6s ease-out 0.3s both;
             }
 
             .client-info {
-              background: rgba(56, 189, 248, 0.1);
-              border: 1px solid rgba(56, 189, 248, 0.2);
+              background: #171717;
+              border: 1px solid #333;
               padding: 1rem;
               border-radius: 12px;
               margin-bottom: 1.5rem;
               text-align: left;
               font-size: 0.9rem;
-              opacity: 0;
-              animation: fadeInUp 0.6s ease-out 0.5s both;
             }
 
             .client-info strong {
-              color: #38bdf8;
+              color: #fff;
             }
 
             .info {
-              background: rgba(37, 99, 235, 0.15);
-              border: 1px solid rgba(37, 99, 235, 0.3);
+              background: #171717;
+              border: 1px solid #333;
               padding: 1rem;
               border-radius: 12px;
               margin-bottom: 1.5rem;
               font-size: 0.9rem;
-              opacity: 0;
-              animation: fadeInUp 0.6s ease-out 0.7s both;
             }
 
             .form-group {
               margin-bottom: 1.5rem;
               text-align: left;
-              opacity: 0;
-              animation: fadeInUp 0.6s ease-out 0.9s both;
             }
 
             label {
               display: block;
               margin-bottom: 0.5rem;
               font-weight: 600;
-              color: #e2e8f0;
+              color: #d4d4d4;
               font-size: 0.9rem;
             }
 
             input[type="text"] {
               width: 100%;
               padding: 0.875rem 1rem;
-              border: 1px solid rgba(56, 189, 248, 0.3);
+              border: 1px solid #404040;
               border-radius: 12px;
               font-size: 1rem;
-              background: rgba(15, 23, 42, 0.7);
+              background: #171717;
               color: #fafafa;
               transition: all 0.2s ease;
               outline: none;
             }
 
             input[type="text"]:focus {
-              border-color: rgba(56, 189, 248, 0.6);
-              box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.15);
-              background: rgba(15, 23, 42, 0.9);
+              border-color: #fff;
+              background: #171717;
             }
 
             input[type="text"]::placeholder {
-              color: rgba(148, 163, 184, 0.7);
+              color: #a3a3a3;
             }
 
             button {
               width: 100%;
-              background: linear-gradient(135deg, #2563eb 0%, #38bdf8 100%);
+              background: #000;
               color: white;
               padding: 0.875rem 1.5rem;
               border: none;
@@ -428,15 +411,9 @@ export class ApiKeyOAuthProvider implements OAuthServerProvider {
               font-weight: 600;
               cursor: pointer;
               transition: all 0.2s ease;
-              opacity: 0;
-              animation: fadeInUp 0.6s ease-out 1.1s both;
-              box-shadow: 0 4px 16px rgba(37, 99, 235, 0.3);
             }
 
             button:hover {
-              filter: brightness(1.08);
-              transform: translateY(-2px);
-              box-shadow: 0 8px 24px rgba(37, 99, 235, 0.4);
             }
 
             button:active {
@@ -447,7 +424,7 @@ export class ApiKeyOAuthProvider implements OAuthServerProvider {
               width: 32px;
               height: 32px;
               margin: 0 auto 1rem;
-              background: linear-gradient(135deg, #2563eb 0%, #38bdf8 100%);
+              background: #000;
               border-radius: 8px;
               display: flex;
               align-items: center;
@@ -455,38 +432,33 @@ export class ApiKeyOAuthProvider implements OAuthServerProvider {
               font-weight: bold;
               color: white;
               font-size: 1.2rem;
-              opacity: 0;
-              animation: fadeInUp 0.6s ease-out 1.3s both;
-              box-shadow: 0 4px 16px rgba(37, 99, 235, 0.3);
             }
 
-            @keyframes fadeInUp {
-              from {
-                opacity: 0;
-                transform: translateY(20px);
-              }
-              to {
-                opacity: 1;
-                transform: translateY(0);
-              }
-            }
 
             .error {
-              background: rgba(239, 68, 68, 0.15);
-              border: 1px solid rgba(239, 68, 68, 0.3);
-              color: #fca5a5;
+              background: #171717;
+              border: 1px solid #525252;
+              color: #fff;
               padding: 0.75rem;
               border-radius: 8px;
               margin-top: 1rem;
               font-size: 0.875rem;
               display: none;
             }
+
+            body { background: #000; color-scheme: dark; min-height: 100svh; }
+            .auth-icon, .app-logo, button { background: #fff; color: #000; }
+            button:hover { background: #d4d4d4; }
+            button:focus-visible { outline: 2px solid #fff; outline-offset: 4px; }
+            p { line-height: 1.6; }
+            .client-info { overflow-wrap: anywhere; }
+            @media (max-width: 480px) { .container { padding: 32px 20px; } }
           </style>
         </head>
         <body>
           <div class="container">
             <div class="auth-icon">
-              🔐
+              <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V6a4 4 0 0 1 8 0v4"/></svg>
             </div>
 
             <h1>Authorize MCP Access</h1>
