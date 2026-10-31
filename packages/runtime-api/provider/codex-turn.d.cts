@@ -1,0 +1,20 @@
+import type { CodexAdapter } from './codex-adapter.cjs';
+import type { ProviderRpcMessage } from './rpc.cjs';
+export type CodexTurnEvent =
+  | { type: 'text_delta'; delta: string; id?: string }
+  | { type: 'message'; id: string; text: string };
+export function runCodexTurn<Event extends { type: string } = CodexTurnEvent>(options: {
+  harness: CodexAdapter;
+  threadId: string;
+  signal: AbortSignal;
+  subscribe(listener: (message: ProviderRpcMessage) => void): () => void;
+  reply(id: string | number, result?: unknown): Promise<void>;
+  publish?(event: CodexTurnEvent | Event): Promise<void>;
+  handleServerRequest?(message: ProviderRpcMessage, signal: AbortSignal, publish: (event: CodexTurnEvent | Event) => Promise<void>): Promise<unknown>;
+  progress?(): void;
+  firstResponse?(): void;
+  started?(turnId: string): void;
+  message?(text: string): void;
+  interrupted?(): void;
+  timeoutMs?: number;
+} & ({ text: string; input?: never } | { input: unknown[]; text?: never })): Promise<string>;

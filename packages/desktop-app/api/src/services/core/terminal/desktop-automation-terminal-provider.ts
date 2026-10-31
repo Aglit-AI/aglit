@@ -48,7 +48,7 @@ import { enumerateWindows, EnumeratedWindow, getWindowIdentity } from '../window
 import { WindowRecordingService } from '../window/window-recording-service';
 import { DesktopService } from '../desktop-service';
 import type { LiveStreamControllerService } from '../../live-stream/live-stream-controller-service';
-import type { StreamStateRepository } from '../../live-stream/stream-state-repository';
+import type { StreamStateRepository } from '../../../runtime/desktop-streams';
 import { deriveTerminalStreamId } from '../../provider/support/tool-event-service';
 import { PathManager } from '../../../utils/path-manager';
 

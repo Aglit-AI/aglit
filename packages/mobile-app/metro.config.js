@@ -34,6 +34,7 @@ const generatedTypesRoots = [path.join(typesPackageRoot, 'src/generated')]
   .map(modulePath => fs.realpathSync(modulePath));
 const publicApiClientPackageRoot = path.resolve(monorepoRoot, 'packages/public-api-client');
 const hostSetupSharedPackageRoot = path.resolve(monorepoRoot, 'packages/host-setup-shared');
+const runtimeApiPackageRoot = path.resolve(monorepoRoot, 'packages/runtime-api');
 const cryptoPackageRoot = path.resolve(monorepoRoot, 'packages/crypto');
 const mobilePackageJson = require('./package.json');
 const mobileReact = resolveMobileReact({
@@ -179,6 +180,7 @@ config.watchFolders = Array.from(
     ...generatedTypesRoots,
     publicApiClientPackageRoot,
     hostSetupSharedPackageRoot,
+    runtimeApiPackageRoot,
     cryptoPackageRoot,
     // The native FIDO bridge shares its request validator with the web viewer.
     path.resolve(monorepoRoot, 'packages/desktop-app/shared'),

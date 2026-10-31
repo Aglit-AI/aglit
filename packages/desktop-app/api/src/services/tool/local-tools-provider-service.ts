@@ -11,7 +11,7 @@ import { perfLog } from '../../utils/perf-log';
 
 const execAsync = promisify(exec);
 
-import { CallToolResult, ExtendedJSONSchema, isRetiredCustomTool, isRetiredWebsiteTool } from '@aglit-ai/types';
+import { CallToolResult, ExtendedJSONSchema, isRetiredCustomTool, retiredCustomToolMessage } from '@aglit-ai/types';
 
 import { PathManager } from '../../utils/path-manager';
 import { canonicalizeFileAccessPath } from './first-party-providers/file/file-tool-service';
@@ -2695,9 +2695,7 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
       }
     }
 
-    if (isRetiredCustomTool(toolId)) throw new Error(isRetiredWebsiteTool(toolId)
-      ? 'This website wrapper is retired. Use p1_codex_browser for website interaction.'
-      : 'This legacy VM tool is retired. Use the Host app controls or p1_system host_vm_control.');
+    if (isRetiredCustomTool(toolId)) throw new Error(retiredCustomToolMessage(toolId));
     const customTool = await this.getCustomTool(toolId);
     if (!customTool) {
       throw new Error(`Custom tool not found: ${toolName}`);
@@ -2901,9 +2899,8 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
     // Reject installed legacy copies before schema recovery, OAuth, files or subprocesses.
-    if (isRetiredCustomTool(customTool.id) || isRetiredCustomTool(customTool.tool.id)) throw new Error(isRetiredWebsiteTool(customTool.id) || isRetiredWebsiteTool(customTool.tool.id)
-      ? 'This website wrapper is retired. Use p1_codex_browser for website interaction.'
-      : 'This legacy VM tool is retired. Use the Host app controls or p1_system host_vm_control.');
+    if (isRetiredCustomTool(customTool.id) || isRetiredCustomTool(customTool.tool.id)) throw new Error(
+      retiredCustomToolMessage(isRetiredCustomTool(customTool.id) ? customTool.id : customTool.tool.id));
     const providerTool = this.toProviderTool(customTool);
 
     const execution: ToolExecutionParams = {

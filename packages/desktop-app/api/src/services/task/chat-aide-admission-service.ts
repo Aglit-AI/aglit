@@ -3,13 +3,13 @@ import path from 'node:path';
 import { container, inject, singleton } from 'tsyringe';
 import { FileStorageManager } from '../core/file-storage-manager';
 import { TaskService } from './task-service';
-import { DurableTaskRuntimeStore } from './durable-task-runtime-store';
+import { DurableTaskRuntimeStore } from '../../runtime/desktop-task-runtime';
 import { AideControllerService } from './aide-controller-service';
 import { isManagedTaskId } from '../workspace/workspace-service';
 import { resolveSessionPath } from '../chat/session-path-resolver';
 import { ChatHistoryService, readSessionConfig } from '../chat/chat-history-service';
-import { writeSessionConfigFile } from '../chat/session-config-utils';
-import { appendSessionTimelineEntry, readRecentSessionTimelineEntries } from '../chat/session-timeline-log';
+import { writeSessionConfigFile } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
+import { appendSessionTimelineEntry, readRecentSessionTimelineEntries } from '@aglit-ai/runtime-api/node/conversations/session-timeline-log';
 import { emitEventToSession, getActiveProviderInvocations, registerProviderInvocation, unregisterProviderInvocation, hasProviderInvocationOwnerForSession, isCurrentManagedGenerationProcess } from '../chat/chat-orchestrator-service';
 
 const digest = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');

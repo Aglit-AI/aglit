@@ -7,7 +7,7 @@ import * as path from 'path';
 import { singleton } from 'tsyringe';
 import { PathManager } from '../../utils/path-manager';
 import { SqliteStorageBackend } from './sqlite-storage-backend';
-import type { RecoveryApprovalStore } from '../agent/native-mcp-recovery-gate';
+import type { RecoveryApprovalStore } from '@aglit-ai/runtime-api/node/approvals/native-mcp-recovery-gate';
 
 const RENAME_RETRY_LIMIT = 6;
 const RENAME_RETRY_DELAY_MS = 40;

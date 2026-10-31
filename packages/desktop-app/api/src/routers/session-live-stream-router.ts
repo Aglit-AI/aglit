@@ -8,8 +8,8 @@ import type { LiveStream } from '@aglit-ai/types';
 import { readSessionAgentIdFromPath } from '../services/chat/session-path-resolver';
 import { FileStorageManager } from '../services/core/file-storage-manager';
 import { TerminalService } from '../services/core/terminal/terminal-automation-service';
-import { LiveStreamEventStore } from '../services/live-stream/live-stream-event-store';
-import { StreamStateRepository } from '../services/live-stream/stream-state-repository';
+import { LiveStreamEventStore } from '../runtime/desktop-streams';
+import { StreamStateRepository } from '../runtime/desktop-streams';
 import { BaseRouter, type BaseRouterConfig } from '../utils/base-router';
 
 export interface SessionLiveStreamRouterDependencies {

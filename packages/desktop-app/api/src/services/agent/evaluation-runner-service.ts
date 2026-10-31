@@ -12,7 +12,7 @@ import { PromptSetStorageService } from './prompt-set-storage-service';
 import type { AgentManagementService } from './agent-management-service';
 import { SessionManager } from '../core/session-manager';
 import { wasSessionFinalized } from '../chat/chat-orchestrator-service';
-import { readAllSessionTimelineEntries } from '../chat/session-timeline-log';
+import { readAllSessionTimelineEntries } from '@aglit-ai/runtime-api/node/conversations/session-timeline-log';
 import { SessionTodoService } from '../chat/session-todo-service';
 import { LiveStreamControllerService } from '../live-stream/live-stream-controller-service';
 import { ToolsProviderService } from '../tool/tools-provider-service';

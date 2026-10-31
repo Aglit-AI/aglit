@@ -3,11 +3,11 @@ import { sanitizeToolResponseForStorage } from '../../utils/sanitize-tool-respon
 import { container, type DependencyContainer } from 'tsyringe';
 import { TaskService } from '../task/task-service';
 import { TaskRunEnqueueService } from '../task/task-run-enqueue-service';
-import { DurableTaskRuntimeStore } from '../task/durable-task-runtime-store';
+import { DurableTaskRuntimeStore } from '../../runtime/desktop-task-runtime';
 import { FileStorageManager } from './file-storage-manager';
 import { resolveKeyBoundEmployeeScope } from '../devices/employee-device-scope';
 import { getManagedWorkspaceAgent, getManagedWorkspaceDeviceAssignments } from '../workspace/workspace-service';
-import { getLocalSessionDeviceId } from '../chat/session-config-utils';
+import { getLocalSessionDeviceId } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
 import { ChatHistoryService } from '../chat/chat-history-service';
 import { hasProviderInvocationOwnerForSession } from '../chat/chat-orchestrator-service';
 import { readTaskRunActivity } from '../task/task-run-activity';

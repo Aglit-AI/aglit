@@ -20,7 +20,7 @@ import { resolveKeyBoundEmployeeScope } from '../services/devices/employee-devic
 import { AgentManagementService } from '../services/agent/agent-management-service';
 import { ApiKeyService } from '../services/auth/api-key-service';
 import { FileStorageManager } from '../services/core/file-storage-manager';
-import { getLocalSessionDeviceId } from '../services/chat/session-config-utils';
+import { getLocalSessionDeviceId } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
 import { resolveWorkspaceScope } from '../services/tool/first-party-providers/system/tools/workspace-scope';
 import { SystemSettingsService } from '../services/system-settings-service';
 import { RemoteSessionService } from '../services/remote/remote-session-service';

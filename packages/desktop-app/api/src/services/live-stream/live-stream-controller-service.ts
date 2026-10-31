@@ -33,8 +33,8 @@ import { DesktopService } from '../core/desktop-automation-service';
 import { WindowManagementService } from '../core/window';
 import { FileStorageManager } from '../core/file-storage-manager';
 import type { TerminalService } from '../core/terminal/terminal-automation-service';
-import { LiveStreamEventStore } from './live-stream-event-store';
-import { StreamStateRepository } from './stream-state-repository';
+import { LiveStreamEventStore } from '../../runtime/desktop-streams';
+import { StreamStateRepository } from '../../runtime/desktop-streams';
 
 type StreamStatus = 'running' | 'ended' | 'error';
 import { buildDefaultToolReason } from '../tool/tool-reason';

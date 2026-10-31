@@ -1,3 +1,7 @@
+import { runCodexTurn } from '@aglit-ai/runtime-api/provider/codex-turn';
+import { CodexAdapter } from '@aglit-ai/runtime-api/provider/codex-adapter';
+import { selectCodexAccountModel } from '@aglit-ai/runtime-api/provider/account-model';
+import { ProviderRpc, type ProviderRpcMessage as RpcMessage } from '@aglit-ai/runtime-api/provider/rpc';
 import { startMobileTurnTiming, type MobileTurnTiming } from './mobileTurnTiming';
 import { formatMobileToolData, MOBILE_TOOL_TRUST_INSTRUCTIONS } from './toolTrust';
 import { MOBILE_PROVIDER_SIGN_IN_TIMEOUT_MS, type MobileOAuthProvider } from '../../host-setup-shared/src/contracts/mobile-agent-setup';
@@ -43,7 +47,6 @@ export async function completeCodexSignIn(address: string) {
   await native!.finishSignIn(address);
 }
 
-type RpcMessage = { id?: string | number; method?: string; params?: any; result?: any; error?: { message: string } };
 type NativeCodex = {
   openSignIn(url: string): Promise<void>; closeSignIn(): void; finishSignIn(url: string): Promise<void>;
   available: boolean; start(namespace: string): Promise<void>; send(message: string): Promise<void>; stop(): void;
@@ -76,20 +79,15 @@ class MobileCodexConnection {
     this.proxyBinding = prepareMobileProviderProxy(namespace, provider);
     void this.proxyBinding.catch(() => {});
   }
-  private sequence = 0;
   generation = 0;
-  private pending = new Map<number, { resolve(value: any): void; reject(error: Error): void; timer: ReturnType<typeof setTimeout> }>();
-  private late = new Map<number, { receive(value: any): void; timer: ReturnType<typeof setTimeout> }>();
+  private readonly rpc = new ProviderRpc(message => native!.send(JSON.stringify(message)));
   private listeners = new Set<(message: RpcMessage) => void>();
   private subscription: { remove(): void } | null = null;
 
   get available() { return Boolean(native?.available); }
   subscribe(listener: (message: RpcMessage) => void) { this.listeners.add(listener); return () => { this.listeners.delete(listener); }; }
   private fail(error: Error) {
-    for (const request of this.pending.values()) { clearTimeout(request.timer); request.reject(error); }
-    this.pending.clear();
-    for (const request of this.late.values()) clearTimeout(request.timer);
-    this.late.clear();
+    this.rpc.reset(error);
   }
   async open() {
     const bindingEpoch = this.bindingEpoch;
@@ -112,13 +110,7 @@ class MobileCodexConnection {
           this.ready = null; this.verifiedProxy = false; this.subscription?.remove(); this.subscription = null; native.stop();
         }
         if (typeof message.id === 'number' && !message.method) {
-          const request = this.pending.get(message.id);
-          const late = this.late.get(message.id);
-          if (late) { clearTimeout(late.timer); this.late.delete(message.id); if (!message.error) late.receive(message.result); }
-          if (request) {
-            clearTimeout(request.timer); this.pending.delete(message.id);
-            if (message.error) request.reject(new Error(message.error.message)); else request.resolve(message.result);
-          }
+          this.rpc.receive(message);
           return;
         }
         for (const listener of this.listeners) listener(message);
@@ -136,21 +128,9 @@ class MobileCodexConnection {
     const bindingEpoch = this.bindingEpoch;
     await this.open();
     if (bindingEpoch !== this.bindingEpoch) throw new Error('Provider account changed');
-    const id = ++this.sequence;
-    return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => {
-        this.pending.delete(id);
-        if (onLateResult) this.late.set(id, { receive: onLateResult, timer: setTimeout(() => { this.late.delete(id); }, 60000) });
-        reject(new Error(`${method} timed out`));
-      }, 60000);
-      this.pending.set(id, { resolve, reject, timer });
-      native!.send(JSON.stringify({ id, method, params })).catch(error => {
-        clearTimeout(timer); this.pending.delete(id);
-        const late = this.late.get(id); if (late) { clearTimeout(late.timer); this.late.delete(id); }
-        reject(error);
-      });
-    });
+    return this.rpc.request(method, params, { timeoutMs: 60000, onLateResult });
   }
+
   async reply(id: string | number, result?: unknown) {
     await native!.send(JSON.stringify(result === undefined ? { id, error: { code: -32601, message: 'Unavailable mobile operation' } } : { id, result }));
   }
@@ -159,6 +139,7 @@ const connection = new MobileCodexConnection();
 export const bindNativeCodexAccount = (namespace?: string, provider?: MobileOAuthProvider) => connection.bind(namespace, provider);
 
 export class MobileCodexAdapter {
+  private readonly harness = new CodexAdapter((method, params, onLateResult) => connection.request(method, params, onLateResult));
   private thread: { id: string; model: string; assistant: string; tools: boolean; generation: number } | null = null;
   constructor(
     private readonly execute: (input: ExecuteOnDeviceComputerToolInput, signal: AbortSignal, execution?: MobileComputerExecution) => Promise<{ text: string }>,
@@ -172,10 +153,16 @@ export class MobileCodexAdapter {
   clear() { this.thread = null; }
   async models(): Promise<Array<{ id: string; name: string }>> {
     this.bindSelection(); await connection.open();
-    if (connection.provider !== 'codex') return mobileProxyModels();
-    const result = await connection.request('model/list', { limit: 100 });
-    return (Array.isArray(result.data) ? result.data : []).filter((entry: any) => typeof entry.model === 'string' && !entry.hidden)
-      .map((entry: any) => ({ id: String(entry.model), name: typeof entry.displayName === 'string' ? entry.displayName : String(entry.model) }));
+    const generation = connection.generation, provider = connection.provider;
+    let models: Array<{ id: string; name: string }>;
+    if (provider !== 'codex') models = await mobileProxyModels();
+    else {
+      const result = await connection.request('model/list', { limit: 100 });
+      models = (Array.isArray(result.data) ? result.data : []).filter((entry: any) => typeof entry.model === 'string' && !entry.hidden)
+        .map((entry: any) => ({ id: String(entry.model), name: typeof entry.displayName === 'string' ? entry.displayName : String(entry.model) }));
+    }
+    if (generation !== connection.generation || provider !== connection.provider) throw new Error('Provider account changed');
+    return models;
   }
   async connected(timing?: MobileTurnTiming) {
     this.bindSelection();
@@ -308,6 +295,14 @@ export class MobileCodexAdapter {
 
   private async turn(message: string, model: string, assistant: string, signal: AbortSignal, visible: boolean, systemPrompt = '', timing?: MobileTurnTiming, execution?: MobileComputerExecution): Promise<string> {
     await connection.open();
+    const generation = connection.generation, provider = connection.provider;
+    const models = await this.models();
+    if (generation !== connection.generation || provider !== connection.provider) throw new Error('Provider account changed');
+    // Both platforms use the same exact account catalog selection. Provider
+    // labels select credentials/models; execution always stays on Codex.
+    model = selectCodexAccountModel({ provider, model, catalog: {
+      models: models.map(entry => ({ ...entry, provider })), defaultModel: null,
+    } }).model;
     if (signal.aborted) throw new Error('Stopped. Your files are saved.');
     if (!this.thread || this.thread.model !== model || this.thread.assistant !== assistant || this.thread.tools !== visible || this.thread.generation !== connection.generation) {
       const schema = RUNTIME_API_ROUTE_DEFS.executeOnDeviceComputerTool.requestBodySchema!;
@@ -321,68 +316,38 @@ export class MobileCodexAdapter {
       };
       // Upstream resumes the persisted tool catalogue; it cannot replace dynamic
       // tools on resume. Existing chats keep their tools; new chats get p1_task.
-      const result = this.session?.threadId
-        ? await connection.request('thread/resume', { threadId: this.session.threadId, model, approvalPolicy: 'never', baseInstructions: startParams.baseInstructions, excludeTurns: true })
-        : await connection.request('thread/start', startParams);
-      if (typeof result.thread?.id !== 'string') throw new Error('Codex did not create a thread');
+      const result = await this.harness.openThread({
+        threadId: this.session?.threadId,
+        start: startParams,
+        resume: { model, approvalPolicy: 'never', baseInstructions: startParams.baseInstructions },
+      });
+      if (generation !== connection.generation || provider !== connection.provider) throw new Error('Provider account changed');
       this.thread = { id: result.thread.id, model, assistant, tools: visible, generation: connection.generation };
       if (this.session) { this.session.threadId = result.thread.id; await this.session.publish({ type: 'thread', threadId: result.thread.id }); }
     }
     timing?.mark('thread_ready');
     execution?.progress();
+    if (generation !== connection.generation || provider !== connection.provider) throw new Error('Provider account changed');
     const threadId = this.thread.id;
-    const toolController = new AbortController();
-    const stopTools = () => toolController.abort();
-    signal.addEventListener('abort', stopTools, { once: true });
-    if (signal.aborted) stopTools();
-    let turnId: string | null = null, output = '';
-    let completedNormally = false, settled = false;
-    const early: RpcMessage[] = [];
-    let earlySize = 0;
-    const rejectCall = (envelope: RpcMessage) => {
-      if (envelope.id !== undefined && envelope.method) void connection.reply(envelope.id).catch(() => {});
-    };
-    let finish: (error?: Error) => void = () => {};
-    const done = new Promise<void>((resolve, reject) => { finish = error => { if (settled) return; settled = true; error ? reject(error) : resolve(); }; });
-    void done.catch(() => {});
-    let publications = Promise.resolve();
-    const publish = (event: MobileProviderEvent) => {
-      if (!this.session) return Promise.resolve();
-      publications = publications.then(() => this.session!.publish(event));
-      void publications.catch(error => finish(error));
-      return publications;
-    };
-    const receive = (envelope: RpcMessage) => {
-      const params = envelope.params;
-      if (envelope.method === 'bridge/failed') { finish(new Error('Codex disconnected')); return; }
-      if (settled) { rejectCall(envelope); return; }
-      const serverCall = envelope.id !== undefined && Boolean(envelope.method);
-      if (params?.threadId !== threadId || (serverCall && (!visible || envelope.method !== 'item/tool/call'))) { rejectCall(envelope); return; }
-      if (!serverCall && !['item/agentMessage/delta', 'item/completed', 'turn/completed'].includes(envelope.method ?? '')) return;
-      const eventTurnId = envelope.method === 'turn/completed' ? params.turn?.id : params.turnId;
-      if (typeof eventTurnId !== 'string') { rejectCall(envelope); return; }
-      if (!turnId) {
-        const size = JSON.stringify(envelope).length;
-        if (early.length >= 128 || earlySize + size > 1_000_000) {
-          rejectCall(envelope); toolController.abort(); finish(new Error('Codex sent too many events before starting the turn'));
-        } else { early.push(envelope); earlySize += size; }
-        return;
-      }
-      if (eventTurnId !== turnId) { rejectCall(envelope); return; }
-      execution?.progress();
-      if (serverCall || (envelope.method === 'item/agentMessage/delta' && typeof params.delta === 'string' && params.delta) ||
-          (envelope.method === 'item/completed' && params.item?.type === 'agentMessage' && params.item.text)) timing?.mark('first_response');
-      if (envelope.id !== undefined && envelope.method) {
-        if (!visible || envelope.method !== 'item/tool/call' || params?.threadId !== threadId) {
-          void connection.reply(envelope.id).catch(error => finish(error)); return;
-        }
-        const id = envelope.id;
-        void (async () => {
-          let text: string, success = true;
-          let input: ExecuteOnDeviceComputerToolInput | undefined;
-          const callId = typeof params.callId === 'string' ? params.callId : String(id);
-          try {
-            if (signal.aborted) throw new Error('Stopped');
+    if (visible) this.event({ role: 'user', text: message });
+    return runCodexTurn<MobileProviderEvent>({
+      harness: this.harness, threadId, text: message, signal,
+      subscribe: receive => connection.subscribe(receive),
+      reply: (id, result) => connection.reply(id, result),
+      publish: event => this.session?.publish(event) ?? Promise.resolve(),
+      progress: () => execution?.progress(),
+      firstResponse: () => timing?.mark('first_response'),
+      started: () => timing?.mark('turn_started'),
+      message: text => { if (visible) this.event({ role: 'assistant', text }); },
+      interrupted: () => this.clear(),
+      handleServerRequest: visible ? async (envelope, toolSignal, publish) => {
+        if (envelope.method !== 'item/tool/call') return undefined;
+        const params = envelope.params;
+        let text: string, success = true;
+        let input: ExecuteOnDeviceComputerToolInput | undefined;
+        const callId = typeof params.callId === 'string' ? params.callId : String(envelope.id);
+        try {
+          if (toolSignal.aborted) throw new Error('Stopped');
             if (params.tool === 'p1_task' && params.namespace === 'aglit' && this.session?.taskTool) {
               if (!params.arguments || Object.keys(params.arguments).length !== 1 || typeof params.arguments.request_json !== 'string' || params.arguments.request_json.length > 64000) throw new Error('Invalid task tool call');
               const taskInput = JSON.parse(params.arguments.request_json);
@@ -390,77 +355,22 @@ export class MobileCodexAdapter {
               await publish({ type: 'tool_start', id: callId, input, toolName: 'p1_task' });
               const result = await this.session.taskTool.execute(taskInput);
               await publish({ type: 'tool_complete', id: callId, input, result: { text: JSON.stringify(result) }, toolName: 'p1_task' });
-              await connection.reply(id, { contentItems: [{ type: 'inputText', text: formatMobileToolData(JSON.stringify(result)) }], success: true }); return;
+              return { contentItems: [{ type: 'inputText', text: formatMobileToolData(JSON.stringify(result)) }], success: true };
             }
-            if (params.tool !== 'local_tool' || params.namespace !== 'mini_computer' ||
-                !params.arguments || Object.keys(params.arguments).length !== 1 ||
-                typeof params.arguments.request_json !== 'string' || params.arguments.request_json.length > 300000) throw new Error('Invalid mobile tool call');
-            input = JSON.parse(params.arguments.request_json) as ExecuteOnDeviceComputerToolInput;
-            await publish({ type: 'tool_start', id: callId, input });
-            if (visible) this.event({ role: 'tool', text: `Running ${input.action}` });
-            const result = await this.execute(input, toolController.signal, execution);
-            text = result.text;
-            await publish({ type: 'tool_complete', id: callId, input, result });
-          } catch (error) { text = error instanceof Error ? error.message : 'Mobile tool failed'; success = false; }
-          if (!success) await publish({ type: 'tool_error', id: callId, input, error: text, ...(params.tool === 'p1_task' ? { toolName: 'p1_task' } : {}) });
-          if (visible) this.event({ role: 'tool', text: text.slice(0, 4000) });
-          await connection.reply(id, { contentItems: [{ type: 'inputText', text: formatMobileToolData(text) }], success });
-        })().catch(error => finish(error));
-        return;
-      }
-      if (params?.threadId !== threadId) return;
-      if (this.session && envelope.method === 'item/agentMessage/delta' && typeof params.delta === 'string') {
-        void publish({ type: 'text_delta', delta: params.delta, id: params.itemId });
-      }
-      if (envelope.method === 'item/completed' && params.item?.type === 'agentMessage') {
-        const text = params.item.text;
-        if (typeof text === 'string' && text && this.session) void publish({ type: 'message', id: params.item.id, text });
-        if (typeof text === 'string' && text) { output += (output ? '\n' : '') + text; if (visible) this.event({ role: 'assistant', text }); }
-      }
-      if (envelope.method === 'turn/completed') {
-        if (params.turn?.status === 'completed') { completedNormally = true; finish(); }
-        else finish(new Error(params.turn?.error?.message || (signal.aborted ? 'Stopped. Your files are saved.' : 'Codex could not complete this turn')));
-      }
-    };
-    const unsubscribe = connection.subscribe(receive);
-    const abort = () => {
-      toolController.abort();
-      if (turnId) void connection.request('turn/interrupt', { threadId, turnId }).catch(() => {});
-      finish(new Error('Stopped. Your files are saved.'));
-    };
-    const timer = setTimeout(abort, 180000);
-    signal.addEventListener('abort', abort, { once: true });
-    try {
-      if (signal.aborted) throw new Error('Stopped. Your files are saved.');
-      if (visible) this.event({ role: 'user', text: message });
-      const result = await connection.request('turn/start', { threadId, input: [{ type: 'text', text: message, text_elements: [] }] }, late => {
-        if (typeof late?.turn?.id === 'string') void connection.request('turn/interrupt', { threadId, turnId: late.turn.id }).catch(() => {});
-      });
-      turnId = result.turn?.id;
-      if (typeof turnId !== 'string') throw new Error('Codex did not start a turn');
-      timing?.mark('turn_started');
-      if (signal.aborted) abort();
-      const buffered = early.splice(0); earlySize = 0;
-      for (const envelope of buffered) receive(envelope);
-      await done;
-      let publicationTimer: ReturnType<typeof setTimeout> | undefined;
-      try {
-        await Promise.race([publications, new Promise<never>((_, reject) => {
-          publicationTimer = setTimeout(() => reject(new Error('Saving the completed mobile messages timed out. The task remains interrupted; check saved messages before starting again.')), 5000);
-        })]);
-      } finally { clearTimeout(publicationTimer); }
-      return output;
-    } finally {
-      for (const envelope of early.splice(0)) rejectCall(envelope);
-      clearTimeout(timer); signal.removeEventListener('abort', abort); signal.removeEventListener('abort', stopTools); toolController.abort(); unsubscribe();
-      let drainTimer: ReturnType<typeof setTimeout> | undefined;
-      try {
-        await Promise.race([publications.catch(() => {}), new Promise<void>(resolve => { drainTimer = setTimeout(resolve, 5000); })]);
-      } finally { clearTimeout(drainTimer); }
-      if (!completedNormally) {
-        if (turnId) void connection.request('turn/interrupt', { threadId, turnId }).catch(() => {});
-        this.clear();
-      }
-    }
+          if (params.tool !== 'local_tool' || params.namespace !== 'mini_computer' ||
+              !params.arguments || Object.keys(params.arguments).length !== 1 ||
+              typeof params.arguments.request_json !== 'string' || params.arguments.request_json.length > 300000) throw new Error('Invalid mobile tool call');
+          input = JSON.parse(params.arguments.request_json) as ExecuteOnDeviceComputerToolInput;
+          await publish({ type: 'tool_start', id: callId, input });
+          this.event({ role: 'tool', text: `Running ${input.action}` });
+          const result = await this.execute(input, toolSignal, execution);
+          text = result.text;
+          await publish({ type: 'tool_complete', id: callId, input, result });
+        } catch (error) { text = error instanceof Error ? error.message : 'Mobile tool failed'; success = false; }
+        if (!success) await publish({ type: 'tool_error', id: callId, input, error: text, ...(params.tool === 'p1_task' ? { toolName: 'p1_task' } : {}) });
+        this.event({ role: 'tool', text: text.slice(0, 4000) });
+        return { contentItems: [{ type: 'inputText', text: text.slice(0, 32000) }], success };
+      } : undefined,
+    });
   }
 }

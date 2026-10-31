@@ -1,3 +1,5 @@
+import { selectCodexAccountModel } from '@aglit-ai/runtime-api/provider/account-model';
+import { isProviderDefaultModelSelection } from '@aglit-ai/types';
 type Model = Readonly<{ id: string; name: string; provider: string }>;
 export type CustomerModelCatalog = Readonly<{ models: readonly Model[]; defaultModel: string | null }>;
 type Binding = {
@@ -91,4 +93,26 @@ export async function assertCustomerModelSelection(provider: unknown, model: unk
   const catalog = await readCustomerModelCatalog();
   if (provider !== 'codex' || typeof model !== 'string' || !catalog?.models.some(value => value.id === model))
     throw new Error('Selected model is unavailable for the connected account');
+}
+
+/** Account labels select models; every execution uses the Codex harness. */
+export async function resolveCustomerHarnessSelection(options: {
+  provider: string;
+  model?: string | null;
+}): Promise<{ provider: 'codex'; model: string } | null> {
+  if (!hasCustomerModelCatalog()) {
+    if (options.provider === 'codex' || options.provider === 'aglit') return null;
+    throw new Error('Connect an account with a verified model catalog to use this provider through Codex');
+  }
+  const catalog = await readCustomerModelCatalog();
+  // Automatic routing reads the same fresh catalog before building Codex candidates.
+  if (options.provider === 'aglit') return null;
+  if (!['codex', 'grok', 'claude', 'muse', 'antigravity'].includes(options.provider)) {
+    throw new Error('Selected provider is unavailable for the connected account');
+  }
+  return catalog ? selectCodexAccountModel({
+    provider: options.provider,
+    model: isProviderDefaultModelSelection(options.model) ? null : options.model,
+    catalog,
+  }) : null;
 }

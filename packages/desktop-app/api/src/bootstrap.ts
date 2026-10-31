@@ -1,4 +1,3 @@
-import {startInactiveCodexRecoveryLoop,stopInactiveCodexRecoveryLoop} from './services/chat/chat-orchestrator-service';
 /**
  * bootstrap.ts
  *
@@ -46,11 +45,11 @@ import { EvaluationStorageService } from './services/agent/evaluation-storage-se
 import { PdfConversionService } from './services/asset/pdf-conversion-service';
 import { isManagedAgentId } from './services/workspace/workspace-service';
 
-import { LiveStreamEventStore } from './services/live-stream/live-stream-event-store';
-import { StreamStateRepository } from './services/live-stream/stream-state-repository';
+import { LiveStreamEventStore } from './runtime/desktop-streams';
+import { StreamStateRepository } from './runtime/desktop-streams';
 import { LiveStreamControllerService } from './services/live-stream/live-stream-controller-service';
 
-import { PausedToolService } from './services/agent/paused-tool-service';
+import { PausedToolService } from './runtime/desktop-approvals';
 import { TaskEmailApprovalNotifier } from './services/agent/tool-approval-notifier';
 import { ToolsProviderService } from './services/tool/tools-provider-service';
 import { ToolMetricsService } from './services/tool/tool-metrics-service';
@@ -583,7 +582,10 @@ export async function bootstrapServices(options: BootstrapOptions = {}): Promise
     taskSlackSocketModeService,
   };
 
-  startInactiveCodexRecoveryLoop();
+  const { reconcilePendingFollowUps } = await import('./services/chat/follow-up-dispatch-runtime');
+  void reconcilePendingFollowUps().catch(error => {
+    console.warn('[Bootstrap] Failed to reconcile accepted follow-ups:', error);
+  });
   options.onReady?.();
 
   return bootstrapResult;
@@ -609,7 +611,6 @@ export function isBootstrapped(): boolean {
  * This allows re-initialization when modules are hot-reloaded.
  */
 export function resetBootstrap(): void {
-  stopInactiveCodexRecoveryLoop();
   isInitialized = false;
   bootstrapResult = null;
 }

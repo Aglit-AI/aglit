@@ -26,7 +26,7 @@ import {
 } from '../services/core/desktop/remote-desktop-webrtc-input-dispatch';
 import { RemoteDesktopHostService } from '../services/core/desktop/remote-desktop-host-service';
 import { emitRemoteDesktopWebRtcRequest } from '../services/core/desktop/remote-desktop-webrtc-request-bus';
-import { StreamStateRepository } from '../services/live-stream/stream-state-repository';
+import { StreamStateRepository } from '../runtime/desktop-streams';
 import { RemoteSessionService } from '../services/remote/remote-session-service';
 import { isAuthorizedRemoteDesktopInputTarget } from './remote-desktop-webrtc-input-target';
 import { getMacWebRtcAppInputCapabilities } from '../services/core/desktop/macos-webrtc-input-worker';

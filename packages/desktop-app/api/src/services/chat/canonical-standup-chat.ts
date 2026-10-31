@@ -1,8 +1,8 @@
 import { createHash } from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
-import { ensureSessionConfigFile } from './session-config-utils';
-import { ensureSessionTimeline } from './session-timeline-log';
+import { ensureSessionConfigFile } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
+import { ensureSessionTimeline } from '@aglit-ai/runtime-api/node/conversations/session-timeline-log';
 
 export type CanonicalStandupChatInput = {
   taskId: string;

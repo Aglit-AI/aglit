@@ -10,7 +10,7 @@ import { FileStorageManager } from '../services/core/file-storage-manager';
 import { getManagedWorkspaceDeviceAssignments } from '../services/workspace/workspace-service';
 import { resolveWorkspaceScope } from '../services/tool/first-party-providers/system/tools/workspace-scope';
 import { resolveLocalAttentionOwner } from '../services/remote/notification-session-scope';
-import { getLocalSessionDeviceId } from '../services/chat/session-config-utils';
+import { getLocalSessionDeviceId } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
 import { prepareRemoteChannelResponse, admitPreparedRemoteChannel } from './remote-channel-principal';
 
 const { verifyThirdPartyDeviceRequest } = require('../../../../public-api/src/worker/third-party-api/device-signature-auth') as {

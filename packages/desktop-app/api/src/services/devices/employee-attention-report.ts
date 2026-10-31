@@ -17,10 +17,10 @@ import { getPublicApiBaseUrl } from '../../config/remote-config';
 import { FileStorageManager } from '../core/file-storage-manager';
 import { TaskService } from '../task/task-service';
 import { getTaskDefinitionAgentId } from '../task/task-definition-contract';
-import { getLocalSessionDeviceId } from '../chat/session-config-utils';
+import { getLocalSessionDeviceId } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
 import { getAgentSessionPath } from '../chat/session-path-resolver';
 import { employeeReportContext } from '../chat/employee-report-context';
-import { appendSessionTimelineEntry, readRecentSessionTimelineEntriesAsync } from '../chat/session-timeline-log';
+import { appendSessionTimelineEntry, readRecentSessionTimelineEntriesAsync } from '@aglit-ai/runtime-api/node/conversations/session-timeline-log';
 import { ToolsProviderService } from '../tool/tools-provider-service';
 import {
   getManagedWorkspaceAgent,

@@ -13,7 +13,7 @@ import {
 import {
   appendSessionTimelineEntry,
   readRecentSessionTimelineEntries,
-} from '../../../../chat/session-timeline-log';
+} from '@aglit-ai/runtime-api/node/conversations/session-timeline-log';
 import { PathManager } from '../../../../../utils/path-manager';
 import { LiveStreamControllerService } from '../../../../live-stream/live-stream-controller-service';
 import {

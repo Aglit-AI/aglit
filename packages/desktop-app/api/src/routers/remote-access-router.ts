@@ -27,7 +27,7 @@ import { DesktopService } from '../services/core/desktop-automation-service';
 import { WindowRecordingService } from '../services/core/window/window-recording-service';
 import { TerminalService } from '../services/core/terminal/terminal-automation-service';
 import { AgentManagementService } from '../services/agent/agent-management-service';
-import { PausedToolService } from '../services/agent/paused-tool-service';
+import { PausedToolService } from '../runtime/desktop-approvals';
 import { ChatHistoryService } from '../services/chat/chat-history-service';
 import { sendTimedChatDetailResponse } from '../services/chat/chat-detail-response-timing';
 import { updateSessionVoiceMode } from '../services/chat/chat-history-service';
@@ -39,15 +39,15 @@ import {
   buildActiveSessionStateMap,
   serializeRecentConversationSummaries,
 } from '../services/chat/recent-conversation-summary';
-import { DurableTaskRuntimeStore } from '../services/task/durable-task-runtime-store';
+import { DurableTaskRuntimeStore } from '../runtime/desktop-task-runtime';
 import { FileStorageManager } from '../services/core/file-storage-manager';
 import { TaskService } from '../services/task/task-service';
-import { getLocalSessionDeviceId } from '../services/chat/session-config-utils';
+import { getLocalSessionDeviceId } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
 import { invitationConversationHandler } from './invitation-conversation-router';
 import { notificationRecipientHandler } from './notification-recipient-router';
 import { SystemSettingsService } from '../services/system-settings-service';
-import { LiveStreamEventStore } from '../services/live-stream/live-stream-event-store';
-import { StreamStateRepository } from '../services/live-stream/stream-state-repository';
+import { LiveStreamEventStore } from '../runtime/desktop-streams';
+import { StreamStateRepository } from '../runtime/desktop-streams';
 import {
   REMOTE_SESSION_COOKIE,
   RemoteSessionService,

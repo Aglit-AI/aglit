@@ -2,7 +2,7 @@ import { container } from 'tsyringe';
 import type {
   PendingApprovalEntry,
   PendingApprovalNotifier,
-} from './paused-tool-service';
+} from '../../runtime/desktop-approvals';
 import { TaskEmailRelayService } from '../task/task-email-relay-service';
 
 export class TaskEmailApprovalNotifier implements PendingApprovalNotifier {

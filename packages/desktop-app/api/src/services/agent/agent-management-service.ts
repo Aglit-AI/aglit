@@ -35,6 +35,7 @@ import {
   DEFAULT_TTS_PROVIDER,
   DEFAULT_TTS_VOICE,
   getToolSchema,
+  isRetiredCustomTool,
   JSONRPCResponse,
   normalizeProviderInput,
   createToolPresentation,
@@ -54,14 +55,14 @@ import {
   getSessionAgentFilePath,
   persistSessionAgentSnapshot,
 } from '../chat/session-agent-snapshot';
-import { writeSessionConfigFile } from '../chat/session-config-utils';
+import { writeSessionConfigFile } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
 import {
   clearSessionTerminalState,
   isSessionPersistentlyTerminal,
-} from '../chat/session-lifecycle-state-service';
+} from '../../runtime/desktop-conversation-lifecycle';
 import { stampDeferredToolSoftTimeout } from '../tool/deferred-tool-execution-hints';
 import { buildDeferredPendingReceipt } from '../tool/deferred-tool-result-contract';
-import { appendSessionTimelineEntry, ensureSessionTimeline } from '../chat/session-timeline-log';
+import { appendSessionTimelineEntry, ensureSessionTimeline } from '@aglit-ai/runtime-api/node/conversations/session-timeline-log';
 import { PendingUserMessageService } from '../chat/pending-user-message-service';
 import {
   clearUserCancelledFlag,
@@ -91,7 +92,7 @@ import { TaskService } from '../task/task-service';
 import { requireBiometricToolApproval } from '../tool/first-party-providers/system/tools/biometric-approval';
 import { validateToolInputArgs } from '../tool/first-party-providers/system/tools/execute-tools';
 import type { AgentLearningService } from './agent-learning-service';
-import { PausedToolService, PendingApprovalEntry } from './paused-tool-service';
+import { PausedToolService, PendingApprovalEntry } from '../../runtime/desktop-approvals';
 
 import { LiveStreamControllerService } from '../live-stream/live-stream-controller-service';
 import { BrowserProfileService } from '../profile/browser-profile-service';
@@ -144,10 +145,13 @@ import {
 } from './approval-notification-preview';
 import { resolveEnterpriseAgentDisplayName } from './enterprise-agent-display-name';
 import { ROOT_AGENT_ID } from './system/root-agent';
-import { consumerToolApprovalMode, consumerToolRequiresApproval } from './consumer-tool-approval';
+import {
+  consumerToolApprovalMode,
+  consumerToolRequiresApproval,
+  shouldRequireRuntimeToolApproval,
+} from '@aglit-ai/runtime-api/provider/approval-policy';
 import { getEffectiveScopedToolExecutionAgentId } from '../../routers/remote-access-scoped-tool-execution';
 import { addGlobalSkillsToAgent } from '../skills/global-skills-service';
-import { shouldRequireRuntimeToolApproval } from './approval-runtime-policy';
 import {
   buildApprovalRejectionFollowUpMessage,
   buildApprovalRejectionFollowUpResult,
@@ -236,15 +240,6 @@ const NEVER_APPROVAL_SYSTEM_ACTIONS = new Set([
   'list_tools',
   'list_tool_names',
 ]);
-type LocalCodingProvider = 'codex' | 'claude';
-const LOCAL_CODING_PROVIDER_ACTION_LABELS: Record<LocalCodingProvider, string> = {
-  codex: 'Codex',
-  claude: 'Claude',
-};
-const LOCAL_CODING_PROVIDER_APP_ICONS: Record<LocalCodingProvider, string> = {
-  codex: '/openai-favicon.png',
-  claude: '/claude.png',
-};
 const safeStringifyForToolLog = (value: unknown, maxLength = MAX_UNKNOWN_TOOL_LOG_LENGTH) => {
   try {
     const serialized = JSON.stringify(value);
@@ -348,14 +343,6 @@ const resolveWebsiteFaviconUrl = (website: string | null | undefined): string | 
   } catch {
     return null;
   }
-};
-
-const normalizeLocalCodingProvider = (value: unknown): LocalCodingProvider | null => {
-  const normalized = normalizeOptionalString(value)?.toLowerCase();
-  if (normalized === 'codex' || normalized === 'claude') {
-    return normalized;
-  }
-  return null;
 };
 
 type ToolActionPresentationOverride = {
@@ -595,35 +582,11 @@ const getGenericActionPresentation = (
   return getActionPresentationFromInputSchema(inputSchema, args, platform);
 };
 
-const getCodeActionPresentation = (
-  args: Record<string, any>
-): ToolActionPresentationOverride | null => {
-  const action = normalizeOptionalString(args.action)?.toLowerCase();
-  if (action && action !== 'launch' && action !== 'run' && action !== 'start') {
-    return null;
-  }
-
-  const provider = normalizeLocalCodingProvider(args.provider);
-  const providerLabel = provider ? LOCAL_CODING_PROVIDER_ACTION_LABELS[provider] : null;
-  const appIcon = provider ? LOCAL_CODING_PROVIDER_APP_ICONS[provider] : undefined;
-
-  return {
-    displayName: 'Code',
-    resolvedToolId: 'p1_code',
-    actionLabel: providerLabel ? `Launch ${providerLabel} CLI` : 'Launch CLI',
-    ...(provider ? { appId: provider } : {}),
-    ...(appIcon ? { appIcon } : {}),
-  };
-};
-
 const getSchemaActionPresentation = (
   toolName: string,
   args: Record<string, any>,
   platform: NodeJS.Platform
 ): ToolActionPresentationOverride | null => {
-  if (toolName === 'p1_code') {
-    return getCodeActionPresentation(args);
-  }
   if (toolName === 'p1_photos') {
     return getPhotosActionPresentation(args, platform);
   }
@@ -4218,6 +4181,16 @@ export class AgentManagementService {
 
       const rawToolName = params?.name;
       args = params?.arguments ?? {};
+      // Retired tools never resolve providers, initialize sessions or emit execution events.
+      const retiredToolName = typeof rawToolName === 'string' &&
+        (isRetiredCustomTool(rawToolName) || getToolSchema(rawToolName)?.isRetired)
+        ? rawToolName
+        : rawToolName === 'p1_custom' && typeof args?.x_aglit_tool_name === 'string' &&
+            isRetiredCustomTool(args.x_aglit_tool_name) ? args.x_aglit_tool_name : null;
+      if (retiredToolName) {
+        return res.status(410).json({ jsonrpc: '2.0', id: req.body.id || null,
+          error: { code: -32003, message: `Tool is retired: ${retiredToolName}` } });
+      }
       if (!params.arguments || typeof params.arguments !== 'object') {
         params.arguments = args;
       }
@@ -10771,10 +10744,10 @@ export class AgentManagementService {
     },
     manualActionId?: string,
     decisionOptions?: {
-      decisionActor?: import('./paused-tool-service').ApprovalDecisionActor;
-      validate: (entry: import('./paused-tool-service').PendingApprovalEntry) => void;
+      decisionActor?: import('../../runtime/desktop-approvals').ApprovalDecisionActor;
+      validate: (entry: import('../../runtime/desktop-approvals').PendingApprovalEntry) => void;
       beforeDecision: (
-        entry: import('./paused-tool-service').PendingApprovalEntry
+        entry: import('../../runtime/desktop-approvals').PendingApprovalEntry
       ) => Promise<void>;
     },
     decisionGuard?: () => Promise<void>
@@ -11508,10 +11481,10 @@ export class AgentManagementService {
     options?: {
       hideReasonFromConversation?: boolean;
       decisionGuard?: () => Promise<void>;
-      decisionActor?: import('./paused-tool-service').ApprovalDecisionActor;
-      validate?: (entry: import('./paused-tool-service').PendingApprovalEntry) => void;
+      decisionActor?: import('../../runtime/desktop-approvals').ApprovalDecisionActor;
+      validate?: (entry: import('../../runtime/desktop-approvals').PendingApprovalEntry) => void;
       beforeDecision?: (
-        entry: import('./paused-tool-service').PendingApprovalEntry
+        entry: import('../../runtime/desktop-approvals').PendingApprovalEntry
       ) => Promise<void>;
       fallbackToolInfo?: {
         toolName: string;

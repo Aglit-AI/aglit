@@ -6,7 +6,7 @@ import {FileStorageManager} from '../services/core/file-storage-manager';
 import {managedRuntimeRegistry} from '../services/core/managed-runtime-data';
 import {resolveKeyBoundEmployeeScope} from '../services/devices/employee-device-scope';
 import {resolveLocalAttentionOwner} from '../services/remote/notification-session-scope';
-import {getLocalSessionDeviceId} from '../services/chat/session-config-utils';
+import {getLocalSessionDeviceId} from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
 import {hasValidLocalSdkHttpAuthorization,isAuthenticatedLocalSdkRequest} from '../services/sdk/local-sdk-authorization';
 import {getDevicePipelineRuntime} from '../services/core/device-pipeline-runtime';
 import type {CustomerHostPipelineOwner} from '../../../../types/src/generated/runtime-api-types';

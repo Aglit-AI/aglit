@@ -11,12 +11,12 @@ import {
   unregisterProviderInvocation,
 } from '../chat/chat-orchestrator-service';
 import { ChatHistoryService } from '../chat/chat-history-service';
-import { writeSessionConfigFile } from '../chat/session-config-utils';
+import { writeSessionConfigFile } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
 import {
   appendSessionTimelineEntry,
   ensureSessionTimeline,
   hasSessionTimelineEntries,
-} from '../chat/session-timeline-log';
+} from '@aglit-ai/runtime-api/node/conversations/session-timeline-log';
 
 interface SessionBootstrapOptions {
   agentId: string;

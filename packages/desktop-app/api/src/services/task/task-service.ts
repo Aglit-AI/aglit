@@ -28,8 +28,8 @@ import { getAgentSessionPath, resolveSessionPath } from '../chat/session-path-re
 import {
   ensureSessionTimeline,
   readRecentSessionTimelineEntriesAsync,
-} from '../chat/session-timeline-log';
-import { writeSessionConfigFile } from '../chat/session-config-utils';
+} from '@aglit-ai/runtime-api/node/conversations/session-timeline-log';
+import { writeSessionConfigFile } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
 import { adoptEmployeeTaskSessionTicket } from '../devices/employee-task-session-ticket';
 import {
   getManagedResourcesSnapshot,
@@ -59,7 +59,7 @@ import { planTaskProjectAssignment } from './task-project-assignment';
 import {
   DurableTaskRuntimeStore,
   type DurableTaskExecutionEvidence,
-} from './durable-task-runtime-store';
+} from '../../runtime/desktop-task-runtime';
 import { projectTaskExecution } from './task-execution-projection';
 import { completedTodoTaskUpdate } from './task-todo-completion';
 import { createTaskProjectResolver } from './task-project-reference';

@@ -16,7 +16,7 @@ import { readCustomerGuestModelEnvironment } from './customer-guest-model-config
 import { setupGuestMicrophoneCable } from './guest-microphone-cable-setup';
 import { mountCustomerModelCatalog } from '../api/src/services/provider/customer-model-catalog';
 import { readCustomerGuestLocalOwner, matchesCustomerGuestLocalConfigurationReceipt } from '../api/src/services/user/customer-guest-local-owner';
-import { getLocalSessionDeviceId } from '../api/src/services/chat/session-config-utils';
+import { getLocalSessionDeviceId } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
 import { createNativeCaptureConsentRuntime } from '../../host-setup-shared/src/contracts/native-capture-consent-source';
 import { closeCustomerNativeAutomationPreparation } from '../api/src/services/core/desktop/customer-native-automation-preparation';
 import { admittedCustomerDevelopmentSource } from './customer-development-control';
@@ -3417,7 +3417,7 @@ const ensureSelfAutomationDebugging = () => {
 import { RSAKeyManagerService } from '../api/src';
 
 // Tool approval service
-import { PausedToolService } from '../api/src/services/agent/paused-tool-service';
+import { PausedToolService } from '@aglit-ai/runtime-api/node/approvals/paused-tool-service';
 
 // Agent management service
 import { AgentManagementService } from '../api/src/services/agent/agent-management-service';

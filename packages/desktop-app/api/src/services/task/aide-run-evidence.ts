@@ -4,7 +4,7 @@ import type { P1TaskGetRunOutput, Task, TaskRunDetail } from '@aglit-ai/types';
 import { AideControllerService, aideTaskDefinitionSha256 } from './aide-controller-service';
 import { inspectAideReview } from './aide-review-evidence';
 import { validateAideTaskJournal } from './aide-search-policy';
-import type { DurableTaskRuntimeStore } from './durable-task-runtime-store';
+import type { DurableTaskRuntimeStore } from '../../runtime/desktop-task-runtime';
 import type { TaskService } from './task-service';
 
 type Evidence = NonNullable<P1TaskGetRunOutput['aideEvidence']>;

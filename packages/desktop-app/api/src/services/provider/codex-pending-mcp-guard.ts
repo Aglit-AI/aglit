@@ -3,7 +3,7 @@ import path from 'path';
 import { randomUUID } from 'crypto';
 import { PathManager } from '../../utils/path-manager';
 import { applyLegacyCancellationOverlay } from './native-mcp-legacy-cancel';
-import { inspectApprovalProjection } from '../agent/native-mcp-approval-projection';
+import { inspectApprovalProjection } from '@aglit-ai/runtime-api/node/approvals/native-mcp-approval-projection';
 import { persistNativeMcpOwner, bindNativeMcpThread, persistNativeMcpClose, type NativeMcpOwner } from './codex-pending-mcp-ownership';
 
 export interface CodexPendingMcpGuard {

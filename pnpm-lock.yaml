@@ -649,6 +649,12 @@ importers:
 
   packages/desktop-app:
     dependencies:
+      '@aglit-ai/runtime-ui':
+        specifier: workspace:*
+        version: link:../runtime-ui
+      '@aglit-ai/runtime-api':
+        specifier: workspace:*
+        version: link:../runtime-api
       '@aglit-ai/crypto':
         specifier: workspace:*
         version: link:../crypto
@@ -1166,6 +1172,9 @@ importers:
 
   packages/mobile-app:
     dependencies:
+      '@aglit-ai/runtime-api':
+        specifier: workspace:*
+        version: link:../runtime-api
       '@aglit-ai/public-api-client':
         specifier: workspace:*
         version: file:packages/public-api-client(expo@54.0.34(@babel/core@7.29.7(supports-color@10.2.2))(react-native-webview@13.15.0(react-native@0.81.5(patch_hash=752c288651fa98dabb090447ca486fee3d4b749d6cd7ea51fe8ff1546d220c25)(@babel/core@7.29.7(supports-color@10.2.2))(@react-native-community/cli@18.0.1(supports-color@10.2.2)(typescript@5.9.3))(@types/react@19.1.17)(react@19.1.0)(supports-color@10.2.2))(react@19.1.0))(react-native@0.81.5(patch_hash=752c288651fa98dabb090447ca486fee3d4b749d6cd7ea51fe8ff1546d220c25)(@babel/core@7.29.7(supports-color@10.2.2))(@react-native-community/cli@18.0.1(supports-color@10.2.2)(typescript@5.9.3))(@types/react@19.1.17)(react@19.1.0)(supports-color@10.2.2))(react@19.1.0)(supports-color@10.2.2)(typescript@5.9.3))(supports-color@10.2.2)(zod@4.6.7)
@@ -1565,6 +1574,19 @@ importers:
         specifier: ^5.9.3
         version: 5.9.3
 
+  packages/runtime-api:
+    dependencies:
+      '@aglit-ai/types':
+        specifier: workspace:*
+        version: link:../types
+    devDependencies:
+      '@types/node':
+        specifier: ^20.19.39
+        version: 20.19.39
+      typescript:
+        specifier: ^5.9.3
+        version: 5.9.3
+
   packages/sdk:
     dependencies:
       '@aglit-ai/crypto':
@@ -1604,6 +1626,127 @@ importers:
       openai:
         specifier: ^4.104.0
         version: 4.104.0(ws@8.21.0)(zod@4.6.7)
+      typescript:
+        specifier: ^5.5.4
+        version: 5.9.3
+
+  packages/runtime-ui:
+    dependencies:
+      '@aglit-ai/crypto':
+        specifier: workspace:*
+        version: link:../crypto
+      '@aglit-ai/public-api-client':
+        specifier: workspace:*
+        version: link:../public-api-client
+      '@aglit-ai/shared-ui':
+        specifier: workspace:*
+        version: file:packages/shared-ui(lucide-react@0.454.0(react@19.2.8))(react-dom@19.2.8(react@19.2.8))(react-markdown@10.1.0(@types/react@19.2.6)(react@19.2.8)(supports-color@5.5.0))(react@19.2.8)(supports-color@5.5.0)(zod@4.6.7)
+      '@aglit-ai/types':
+        specifier: workspace:*
+        version: link:../types
+      '@excalidraw/excalidraw':
+        specifier: ^0.18.0
+        version: 0.18.1(@types/react-dom@19.2.3(@types/react@19.2.6))(@types/react@19.2.6)(immer@11.1.7)(react-dom@19.2.8(react@19.2.8))(react@19.2.8)
+      '@faker-js/faker':
+        specifier: ^10.6.0
+        version: 10.6.0
+      '@fontsource/dancing-script':
+        specifier: ^5.2.8
+        version: 5.2.8
+      '@fontsource/manrope':
+        specifier: ^5.2.8
+        version: 5.2.8
+      '@fontsource/parisienne':
+        specifier: ^5.2.8
+        version: 5.2.8
+      '@fontsource/sora':
+        specifier: ^5.2.8
+        version: 5.2.8
+      '@tanstack/react-query':
+        specifier: ^5.85.6
+        version: 5.100.9(react@19.2.8)
+      '@xterm/addon-fit':
+        specifier: ^0.10.0
+        version: 0.10.0(@xterm/xterm@5.5.0)
+      '@xterm/addon-unicode11':
+        specifier: ^0.8.0
+        version: 0.8.0(@xterm/xterm@5.5.0)
+      '@xterm/xterm':
+        specifier: ^5.5.0
+        version: 5.5.0
+      electron-log:
+        specifier: ^5.4.3
+        version: 5.4.3
+      fflate:
+        specifier: ^0.8.3
+        version: 0.8.3
+      highlight.js:
+        specifier: ^11.10.0
+        version: 11.11.1
+      i18next:
+        specifier: ^24.2.3
+        version: 24.2.3(typescript@5.9.3)
+      katex:
+        specifier: ^0.16.25
+        version: 0.16.47
+      lucide-react:
+        specifier: ^0.454.0
+        version: 0.454.0(react@19.2.8)
+      mermaid:
+        specifier: ^11.17.2
+        version: 11.17.2
+      react:
+        specifier: ^19.2.8
+        version: 19.2.8
+      react-dom:
+        specifier: ^19.2.8
+        version: 19.2.8(react@19.2.8)
+      react-i18next:
+        specifier: ^15.4.1
+        version: 15.7.4(i18next@24.2.3(typescript@5.9.3))(react-dom@19.2.8(react@19.2.8))(react-native@0.81.5(patch_hash=752c288651fa98dabb090447ca486fee3d4b749d6cd7ea51fe8ff1546d220c25)(@babel/core@7.29.7(supports-color@5.5.0))(@react-native-community/cli@18.0.1(supports-color@5.5.0)(typescript@5.9.3))(@types/react@19.2.6)(react@19.2.8)(supports-color@5.5.0))(react@19.2.8)(typescript@5.9.3)
+      react-markdown:
+        specifier: ^10.1.0
+        version: 10.1.0(@types/react@19.2.6)(react@19.2.8)(supports-color@5.5.0)
+      react-router-dom:
+        specifier: ^7.18.2
+        version: 7.18.2(react-dom@19.2.8(react@19.2.8))(react@19.2.8)
+      rehype-highlight:
+        specifier: ^7.0.2
+        version: 7.0.2
+      rehype-slug:
+        specifier: ^6.0.0
+        version: 6.0.0
+      remark-breaks:
+        specifier: ^4.0.0
+        version: 4.0.0
+      remark-emoji:
+        specifier: ^5.0.2
+        version: 5.0.2
+      remark-footnotes:
+        specifier: ^4.0.1
+        version: 4.0.1
+      remark-gfm:
+        specifier: ^4.0.1
+        version: 4.0.1(supports-color@5.5.0)
+      three:
+        specifier: ^0.182.0
+        version: 0.182.0
+      zustand:
+        specifier: ^5.0.8
+        version: 5.0.13(@types/react@19.2.6)(immer@11.1.7)(react@19.2.8)(use-sync-external-store@1.6.0(react@19.2.8))
+    devDependencies:
+      '@types/node':
+        specifier: ^20.14.9
+        version: 20.19.39
+      '@types/react':
+        specifier: 19.2.6
+        version: 19.2.6
+      '@types/react-dom':
+        specifier: 19.2.3
+        version: 19.2.3(@types/react@19.2.6)
+      '@types/three':
+        specifier: ^0.182.0
+        version: 0.182.0
       typescript:
         specifier: ^5.5.4
         version: 5.9.3

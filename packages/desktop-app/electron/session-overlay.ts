@@ -12,7 +12,7 @@ import { BrowserWindow, ipcMain, screen, app, shell, type WebContents } from 'el
 import log from 'electron-log/main';
 import * as path from 'path';
 
-import type { ApiAgent } from '../src/types/api';
+import type { ApiAgent } from '../../runtime-ui/src/types/api';
 
 type AgentConfig = ApiAgent & {
   greetingPhrases?: string[];

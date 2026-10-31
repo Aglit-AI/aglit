@@ -1,6 +1,1 @@
-import { createRoot } from 'react-dom/client';
-
-import TaskSprintPreview from './component-preview/TaskSprintPreview';
-import './index.css';
-
-createRoot(document.getElementById('root')!).render(<TaskSprintPreview />);
+import '../../runtime-ui/src/task-sprint-preview.tsx';

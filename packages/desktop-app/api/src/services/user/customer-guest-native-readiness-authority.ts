@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type { NativeControlContext, NativeControlProjection } from '../provider/codex-native-control-service';
-import { onSessionTerminalState } from '../chat/session-lifecycle-state-service';
+import { onSessionTerminalState } from '../../runtime/desktop-conversation-lifecycle';
 import type { authorizeCustomerGuestSession } from './customer-guest-session-authority';
 
 type Dependencies = Parameters<typeof authorizeCustomerGuestSession>[0];
@@ -113,7 +113,7 @@ export class CustomerGuestNativeReadinessAuthority {
       includeMessages: false, includeToolExecutions: false, includeFullToolData: false,
     });
     const [{ wasSessionUserCancelled, getActiveProviderInvocations, getProviderInvocationEntry }, { readSessionTerminalReason }] = await Promise.all([
-      import('../chat/chat-orchestrator-service'), import('../chat/session-lifecycle-state-service'),
+      import('../chat/chat-orchestrator-service'), import('../../runtime/desktop-conversation-lifecycle'),
     ]);
     if (!conversation || conversation.id !== challenge.sessionId || conversation.agentId !== challenge.agentId || wasSessionUserCancelled(challenge.sessionId)) return false;
     const terminal = readSessionTerminalReason(challenge.sessionId, challenge.agentId);

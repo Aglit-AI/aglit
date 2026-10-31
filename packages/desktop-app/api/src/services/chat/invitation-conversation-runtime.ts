@@ -7,11 +7,11 @@ import { resolveInvitationConversationScope } from '../../../../../public-api/sr
 import type { PersistedInvitationChat } from '../../../../../public-api/src/worker/team-access-bootstrap';
 import type { InvitationConversationScope } from '../../../../../public-api/src/worker/team-access-state';
 import { getAgentSessionPath } from './session-path-resolver';
-import { ensureSessionConfigFile, patchSessionConfigFile } from './session-config-utils';
+import { ensureSessionConfigFile, patchSessionConfigFile } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
 import {
   appendSessionTimelineEntry,
   readFirstSessionTimelineMatches as readSessionTimelineEntries,
-} from './session-timeline-log';
+} from '@aglit-ai/runtime-api/node/conversations/session-timeline-log';
 import { createAuthenticatedUserAuthor } from './message-sender-context';
 import type { InvitationDeliveryResult } from './invitation-email-sender';
 import type { components } from '../../../../../types/src/generated/invitation-runtime-api';

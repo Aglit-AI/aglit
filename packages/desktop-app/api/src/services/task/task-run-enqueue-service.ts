@@ -4,7 +4,7 @@ import {
   DurableTaskRuntimeStore,
   type DurableTaskPriority,
   type DurableTaskRun,
-} from './durable-task-runtime-store';
+} from '../../runtime/desktop-task-runtime';
 
 export type DurableTaskTriggerKind = 'manual' | 'time' | 'email' | 'webhook' | 'scenario';
 

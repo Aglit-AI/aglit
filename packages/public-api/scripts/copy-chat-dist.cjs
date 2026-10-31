@@ -231,7 +231,7 @@ function isBundleStale(bundleIndexPath) {
   }
   const bundleMtime = getFileMtime(bundleIndexPath);
   const trackedInputs = [
-    path.resolve(__dirname, '../../desktop-app/src'),
+    path.resolve(__dirname, '../../runtime-ui/src'),
     path.resolve(__dirname, '../../desktop-app/public'),
     path.resolve(__dirname, '../../desktop-app/index.html'),
     path.resolve(__dirname, '../../desktop-app/vite.config.ts'),

@@ -4,7 +4,7 @@ import { OAuthStorageHelper, type UnifiedOAuthStorage } from '../core/oauth-stor
 import type { ChatHistoryService } from '../chat/chat-history-service';
 import type { TaskService } from '../task/task-service';
 import { readCustomerHostOwner } from './customer-host-owner';
-import { readSessionTerminalReason } from '../chat/session-lifecycle-state-service';
+import { readSessionTerminalReason } from '../../runtime/desktop-conversation-lifecycle';
 import { wasSessionUserCancelled } from '../chat/chat-orchestrator-service';
 import { LocalHostTargetError } from '../../standalone/local-host-shell-target';
 import { readCustomerGuestLocalOwner, matchesCustomerGuestLocalConfigurationReceipt } from './customer-guest-local-owner';

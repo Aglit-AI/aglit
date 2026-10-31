@@ -4,7 +4,7 @@ module.exports = {
     relative: true,
     files: [
     "./index.html",
-    "./src/**/*.{ts,tsx,js,jsx}",
+    "../runtime-ui/src/**/*.{ts,tsx,js,jsx}",
     "../shared-ui/src/**/*.{ts,tsx,js,jsx}",
     "../host-setup-shared/src/ui/**/*.{ts,tsx,js,jsx}"
     ],

@@ -78,7 +78,7 @@ import {
   compactRemoteSnapshot,
   isRemoteSnapshotFresh,
 } from './services/remote/remote-snapshot-cache';
-import { PausedToolService } from './services/agent/paused-tool-service';
+import { PausedToolService } from './runtime/desktop-approvals';
 import { resolveDesktopDistDir } from './utils/dist-path-resolver';
 import {
   verifyRemoteWorkerEmailIdentity,

@@ -32,7 +32,7 @@ export { createBugReportRouter } from './routers/bug-report-router';
 export { createDesktopSessionRouter } from './routers/desktop-session-router';
 export { createChatsRouter } from './routers/chats-router';
 export { createRemoteAccessMCPHttpRouter as createMCPHttpRouter } from './routers/remote-access-mcp-http-router';
-export { killProviderInvocation } from './services/provider/provider-process-manager-service';
+export { killProviderInvocation } from './services/chat/chat-orchestrator-service';
 // MCP SDK OAuth integration completed - files removed
 export { createRemoteAccessServer, startRemoteAccessServer } from './remote-access-server';
 export { createRemoteChatServer, startRemoteChatServer } from './remote-chat-server';
@@ -79,14 +79,13 @@ export { PerformanceMetricsService } from './services/core/performance-metrics-s
 export { SessionManager } from './services/core/session-manager';
 export { TerminalService } from './services/core/terminal/terminal-automation-service';
 export { LiveStreamControllerService } from './services/live-stream/live-stream-controller-service';
-export { LiveStreamEventStore } from './services/live-stream/live-stream-event-store';
-export { StreamStateRepository } from './services/live-stream/stream-state-repository';
+export { LiveStreamEventStore } from './runtime/desktop-streams';
+export { StreamStateRepository } from './runtime/desktop-streams';
 export { BrowserProfileService } from './services/profile/browser-profile-service';
 export { DesktopAppProfileService } from './services/profile/desktop-app-profile-service';
 export { OAuthCredentialService } from './services/remote/oauth-credential-service';
 export {
   ChatOrchestratorService,
-  recoverStaleCodexProviderInvocations,
 } from './services/chat/chat-orchestrator-service';
 export { ChatHistoryService } from './services/chat/chat-history-service';
 export { ConversationSearchService } from './services/chat/conversation-search-service';

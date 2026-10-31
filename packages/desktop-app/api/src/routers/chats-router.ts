@@ -30,7 +30,7 @@ import { container } from 'tsyringe';
 
 import { AgentManagementService } from '../services/agent/agent-management-service';
 import { AgentLearningService } from '../services/agent/agent-learning-service';
-import { PausedToolService } from '../services/agent/paused-tool-service';
+import { PausedToolService } from '../runtime/desktop-approvals';
 import { ApiKeyService } from '../services/auth/api-key-service';
 import {
   ChatOrchestratorService,
@@ -67,7 +67,7 @@ import {
   ensureExplicitChatStopCompleted,
   parseExplicitChatStopSource,
 } from '../services/chat/chat-stop-request-policy';
-import { persistSessionTerminalState } from '../services/chat/session-lifecycle-state-service';
+import { persistSessionTerminalState } from '../runtime/desktop-conversation-lifecycle';
 import { withTaskLifecycleActor } from '../services/chat/task-lifecycle-context';
 import { updateSessionVoiceMode } from '../services/chat/chat-history-service';
 import { PendingUserMessageService } from '../services/chat/pending-user-message-service';
@@ -77,8 +77,8 @@ import { DesktopService } from '../services/core/desktop-automation-service';
 import { FileStorageManager } from '../services/core/file-storage-manager';
 import { TerminalService } from '../services/core/terminal/terminal-automation-service';
 import { LiveStreamControllerService } from '../services/live-stream/live-stream-controller-service';
-import { LiveStreamEventStore } from '../services/live-stream/live-stream-event-store';
-import { StreamStateRepository } from '../services/live-stream/stream-state-repository';
+import { LiveStreamEventStore } from '../runtime/desktop-streams';
+import { StreamStateRepository } from '../runtime/desktop-streams';
 import { BrowserProfileService } from '../services/profile/browser-profile-service';
 import { createProviderRequestHandler } from '../services/provider/provider-request-handler';
 import { SystemSettingsService } from '../services/system-settings-service';
@@ -95,7 +95,7 @@ import { getConfiguredTeamId } from '../services/tool/first-party-providers/syst
 import { RemoteSessionService } from '../services/remote/remote-session-service';
 import { readRecentChatAttention } from '../services/remote/chat-attention-events';
 import { TaskService } from '../services/task/task-service';
-import { DurableTaskRuntimeStore } from '../services/task/durable-task-runtime-store';
+import { DurableTaskRuntimeStore } from '../runtime/desktop-task-runtime';
 import {
   buildActiveSessionStateMap,
   type RecentConversationSummaryPayload,
@@ -1352,9 +1352,9 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
         (activeProvider?.provider === 'codex' || activeProvider?.provider === 'aglit')
       ) {
         const { waitForCodexToolBoundary } =
-          await import('../services/provider/codex-tool-boundary');
+          await import('../services/provider/codex-native-invocation');
         await waitForCodexToolBoundary(
-          storageManager.getFullFilePath(['agents', resolvedAgentId, 'sessions', sessionId]),
+          sessionId,
           2000
         );
       }

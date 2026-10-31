@@ -1,6 +1,6 @@
 import { requestCustomerHostVmControl, requestCustomerVmDiskResize } from '../../../user/customer-host-vm-control';
-import { replaceJsonFileDurably } from '../../../agent/native-mcp-durable-json';
-import { MAX_DURABLE_JSON_BYTES } from '../../../agent/native-mcp-durable-json-limits';
+import { replaceJsonFileDurably } from '@aglit-ai/runtime-api/node/approvals/native-mcp-durable-json';
+import { MAX_DURABLE_JSON_BYTES } from '@aglit-ai/runtime-api/node/approvals/native-mcp-durable-json-limits';
 ﻿/**
  * System Tools Provider
  * Provides core system functionality for agent operations
@@ -11,7 +11,7 @@ import { isDeepStrictEqual } from 'node:util';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { advanceApprovalCoverage, fenceToolUseWrite, inspectApprovalProjection, inspectApprovalRecordStatus, withApprovalCoverageFence } from '../../../agent/native-mcp-approval-projection';
+import { advanceApprovalCoverage, fenceToolUseWrite, inspectApprovalProjection, inspectApprovalRecordStatus, withApprovalCoverageFence } from '@aglit-ai/runtime-api/node/approvals/native-mcp-approval-projection';
 
 import {
   AppMemoryUpdate,
@@ -66,8 +66,15 @@ import {
   readAgentMemories,
   writeAgentMemories,
 } from '../../../agent/agent-memory-storage';
-import { buildSystemPromptWithAssets } from '../../../agent/agent-system-prompt-service';
-import { PausedToolService, PendingApprovalEntry } from '../../../agent/paused-tool-service';
+import {
+  buildSystemPromptWithAssets,
+  type OpenAppInfo,
+} from '../../../agent/agent-system-prompt-service';
+import {
+  ManualActionChoice,
+  PausedToolService,
+  PendingApprovalEntry,
+} from '../../../../runtime/desktop-approvals';
 import {
   ChatHistoryService,
   readSessionConfig,
@@ -78,14 +85,14 @@ import {
   updateSessionPrewarmState,
   updateSessionTitle,
 } from '../../../chat/chat-history-service';
-import { patchSessionConfigFile, writeSessionConfigFile } from '../../../chat/session-config-utils';
+import { patchSessionConfigFile, writeSessionConfigFile } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
 import { saveChatCoverImage } from './chat-cover-image';
 import {
   appendSessionTimelineEntry,
   ensureSessionTimeline,
   hasSessionTimelineEntries,
   readRecentSessionTimelineEntries,
-} from '../../../chat/session-timeline-log';
+} from '@aglit-ai/runtime-api/node/conversations/session-timeline-log';
 import {
   ChatOrchestratorService,
   deferNativePendingTodoReply,
@@ -106,7 +113,7 @@ import { reconcileNativeMcpGeneration } from '../../../provider/codex-pending-mc
 import { nativeMcpLegacyCancel } from '../../../provider/native-mcp-legacy-cancel';
 import { coldStopResidentProviderProcessesForSession } from '../../../chat/provider-process-tree-service';
 import { isInternalQueuedMessageSource } from '../../../chat/hidden-user-message-projection';
-import { persistSessionTerminalState } from '../../../chat/session-lifecycle-state-service';
+import { persistSessionTerminalState } from '../../../../runtime/desktop-conversation-lifecycle';
 import { ConversationSearchService } from '../../../chat/conversation-search-service';
 import { SessionTodoService } from '../../../chat/session-todo-service';
 import {
@@ -119,7 +126,7 @@ import { resolveSessionPath, getAgentSessionPath } from '../../../chat/session-p
 import { WindowRecordingService } from '../../../core/window/window-recording-service';
 import { AgentSyncService } from '../../../default/agent-sync-service';
 import { LiveStreamControllerService } from '../../../live-stream/live-stream-controller-service';
-import { StreamStateRepository } from '../../../live-stream/stream-state-repository';
+import { StreamStateRepository } from '../../../../runtime/desktop-streams';
 import type { DesktopAppProfileService } from '../../../profile/desktop-app-profile-service';
 import { AudioRecordingService } from '../../../core/audio-recording-service';
 import { ComputerMetricsService } from '../../../core/computer-metrics-service';
@@ -152,7 +159,6 @@ import { BaseTool } from '../base-tool';
 import { CameraTool } from './tools/camera-tool';
 import { ChatHistoryTool } from './tools/chat-history-tool';
 import { ChatTool } from './tools/chat-tool';
-import { CodeTool } from './tools/code-tool';
 import { CreateApiKeyTool } from './tools/create-api-key-tool';
 import { DesktopSessionTool } from './tools/desktop-session-tool';
 import { ExecuteToolsTool } from './tools/execute-tools';
@@ -297,7 +303,6 @@ export class SystemToolsProvider {
   // Consolidated tools
   // NOTE: AgentTool, McpTool, and ToolTool are registered by AgentBuilderProvider
   private chatTool: ChatTool;
-  private codeTool: CodeTool;
   private chatHistoryTool: ChatHistoryTool;
   private todoTool: TodoTool;
   private approvalsTool: ApprovalsTool;
@@ -380,7 +385,6 @@ export class SystemToolsProvider {
       this.sessionOrchestrator,
       this.chatHistoryTool
     );
-    this.codeTool = new CodeTool();
     this.todoTool = new TodoTool(
       this.sessionTodoService,
       this.chatHistoryService, // Completed todos remain subject to the existing manager review.
@@ -473,7 +477,6 @@ export class SystemToolsProvider {
     // NOTE: createApiKeyTool, previewAgentTool are NOT in schema
     const consolidatedBuilderTools = [
       { ...this.toProviderTool(this.chatTool), categories: ['Builder'] },
-      { ...this.toProviderTool(this.codeTool), categories: ['Builder', 'Terminal'] },
       { ...this.toProviderTool(this.todoTool), categories: ['System'] },
       { ...this.toProviderTool(this.approvalsTool), categories: ['System'] },
       { ...this.toProviderTool(this.taskTool), categories: ['Builder'] },
@@ -825,9 +828,6 @@ export class SystemToolsProvider {
         }
         return this.chatTool.execute(args as P1ChatInput, context);
       }
-      case 'p1_code':
-        return this.codeTool.execute(args, context);
-
       case 'p1_todo': {
         const result = await this.todoTool.execute(args as P1TodoInput, context);
         // Emit event to update UI for add/mark_done actions
@@ -2296,7 +2296,7 @@ export class SystemToolsProvider {
       const deferTodoReply =
         !completesTask && await deferNativePendingTodoReply(context.sessionId, targetAgentId);
       const release = deferTodoReply
-        ? { success: true, errors: [] }
+        ? { success: true as const, errors: [] }
         : await releaseProviderInvocationsForSession(context.sessionId, {
             reason: completesTask ? 'respond_to_user completed' : 'respond_to_user replied',
             disposition: 'completed',

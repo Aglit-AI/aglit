@@ -3,7 +3,7 @@
 // Shared by Pipeline eligibility and final runtime packaging. Compiled baseline
 // comparison remains mandatory: this classifier is an early conservative guard.
 const APPLICATION_ROOTS = [
-  'packages/desktop-app/src/', 'packages/desktop-app/api/src/',
+  'packages/runtime-ui/', 'packages/desktop-app/src/', 'packages/desktop-app/api/src/',
   'packages/desktop-app/electron/', 'packages/types/schema/', 'packages/types/src/',
   'packages/sdk/src/', 'packages/crypto/src/', 'packages/public-api-client/src/',
   'packages/shared-ui/src/', 'packages/root-workspace/src/', 'packages/default-workspace/src/',

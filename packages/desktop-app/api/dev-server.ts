@@ -18,6 +18,7 @@ import http from 'http';
 import path from 'path';
 import fs from 'fs';
 import os from 'os';
+import { spawn, type ChildProcess } from 'child_process';
 import { WebSocketServer } from 'ws';
 import express, { type Express } from 'express';
 import chokidar from 'chokidar';
@@ -28,7 +29,15 @@ import {
   type LocalSdkServerHandle,
 } from './src/services/sdk/local-sdk-server';
 import { PathManager } from './src/utils/path-manager';
-import { clearApiCache, clearApiCacheForPaths, clearApiCacheForProviderDirs, isSharedDelegationContractPath } from './hmr-cache';
+import {
+  clearApiCache,
+  clearApiCacheForPaths,
+  clearApiCacheForProviderDirs,
+  isSharedDelegationContractPath,
+  isSharedRuntimeApiPath,
+  isDesktopRuntimePlatformPath,
+  getSharedRuntimeNodeDirectory,
+} from './hmr-cache';
 import { installHotSwappableHttpHandler } from './hmr-http-handler';
 
 // Source services import the same script assets as the bundled API.
@@ -277,6 +286,12 @@ wrapperApp.use((req, res, next) => {
   }
 });
 
+let sharedRuntimeCompiler: ChildProcess | undefined;
+function stopSharedRuntimeCompiler(): void {
+  sharedRuntimeCompiler?.kill('SIGTERM');
+  sharedRuntimeCompiler = undefined;
+}
+
 async function startDevServer() {
   console.log('[HMR Dev] Starting...');
 
@@ -314,6 +329,16 @@ async function startDevServer() {
     return;
   }
 
+  // One owned compiler keeps typed runtime services in the normal API HMR loop.
+  const runtimePackage = path.resolve(__dirname, '../../runtime-api');
+  sharedRuntimeCompiler = spawn(process.execPath, [
+    require.resolve('typescript/bin/tsc'), '-p', path.join(runtimePackage, 'tsconfig.node.json'),
+    '--watch', '--preserveWatchOutput',
+  ], { cwd: runtimePackage, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
+  sharedRuntimeCompiler.stdout?.on('data', chunk => process.stdout.write(`[RuntimeApi] ${chunk}`));
+  sharedRuntimeCompiler.stderr?.on('data', chunk => process.stderr.write(`[RuntimeApi] ${chunk}`));
+  sharedRuntimeCompiler.on('error', error => console.error('[RuntimeApi] Compiler could not start:', error));
+
   const isWindows = process.platform === 'win32';
   const watcher = chokidar.watch([API_SRC_DIR], {
     ignored: [/node_modules/, /\.test\.ts$/, /\.e2e\.test\.ts$/, /dist\//, /generated\//],
@@ -343,19 +368,24 @@ async function startDevServer() {
   };
   watcher.on('change', queueReload);
 
-  // This stateless contract lives outside api/src. Rebuilding it must refresh
-  // authorization and dispatch together, including their CommonJS imports.
-  const delegationContractWatcher = chokidar.watch(
-    path.resolve(__dirname, '../../types/dist/employee-task-delegation.js'),
+  // Shared contracts and provider code live outside api/src. Refresh their
+  // CommonJS imports together with the services that consume them.
+  const sharedRuntimeWatcher = chokidar.watch(
+    [
+      path.resolve(__dirname, '../../types/dist/employee-task-delegation.js'),
+      path.resolve(__dirname, '../../runtime-api/provider'),
+      getSharedRuntimeNodeDirectory(),
+    ],
     {
+      ignored: [/\.d\.(?:cts|ts)$/],
       ignoreInitial: true,
       awaitWriteFinish: { stabilityThreshold: 250, pollInterval: 100 },
       usePolling: isWindows,
       interval: isWindows ? 250 : undefined,
     }
   );
-  delegationContractWatcher.on('change', queueReload);
-  delegationContractWatcher.on('add', queueReload);
+  sharedRuntimeWatcher.on('change', queueReload);
+  sharedRuntimeWatcher.on('add', queueReload);
 
   console.log('[HMR Dev] ✅ Ready - edit api/src/* for fast reload');
 }
@@ -607,7 +637,7 @@ async function reloadFirstPartyTools(changedFiles: string[]): Promise<boolean> {
 
 async function reloadServices(changedFiles: string[]): Promise<boolean> {
   const serviceFiles = changedFiles.filter(
-    file => isSharedDelegationContractPath(file) ||
+    file => isSharedDelegationContractPath(file) || isSharedRuntimeApiPath(file) || isDesktopRuntimePlatformPath(file) ||
       (file.includes('/services/') && !file.includes('/services/tool/first-party-providers/'))
   );
   if (!serviceFiles.length) {
@@ -723,7 +753,7 @@ async function reloadFromChanges(changedFiles: string[]) {
   const unhandled = changedFiles.filter(file => {
     const isRouter = file.includes('/routers/');
     const isTool = file.includes('/services/tool/first-party-providers/');
-    const isService = file.includes('/services/');
+    const isService = file.includes('/services/') || isDesktopRuntimePlatformPath(file);
     return !isRouter && !isTool && !isService;
   });
 
@@ -744,6 +774,7 @@ async function reloadFromChanges(changedFiles: string[]) {
 // Graceful shutdown
 async function shutdown() {
   console.log('[HMR Dev] Shutting down...');
+  stopSharedRuntimeCompiler();
   await disposeNativeControl('dev server shutdown');
   if (cachedServices?.taskScheduler) {
     cachedServices.taskScheduler.stop();
@@ -771,6 +802,7 @@ process.on('unhandledRejection', error => {
   console.error('[HMR Dev] ❌ Unhandled rejection:', error);
 });
 process.on('exit', code => {
+  stopSharedRuntimeCompiler();
   console.log(`[HMR Dev] 🧹 Process exit (${code ?? 0})`);
 });
 

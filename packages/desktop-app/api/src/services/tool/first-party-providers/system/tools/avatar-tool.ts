@@ -28,7 +28,7 @@ import { resolveUserGivenName } from '../../../../agent/user-display-name';
 import { resolveAvatarSpeakProofForSession } from './avatar-speak-proof';
 import { sanitizeDirectorSpeakText } from '../../../../chat/director-speak-sanitizer';
 import { TaskEmailRelayService } from '../../../../task/task-email-relay-service';
-import { DurableTaskRuntimeStore } from '../../../../task/durable-task-runtime-store';
+import { DurableTaskRuntimeStore } from '../../../../../runtime/desktop-task-runtime';
 import { TaskService } from '../../../../task/task-service';
 import { deliverTaskStartNotification } from '../../../../task/task-start-notification';
 import {

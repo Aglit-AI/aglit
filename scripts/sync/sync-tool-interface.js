@@ -12,7 +12,7 @@ const toolSchemasDir = path.join(rootDir, 'packages/types/schema/tool-schemas');
 const typeOutputPath = path.join(rootDir, 'packages/types/src/generated/tool-builder-input.ts');
 const toolSchemaOutputPath = path.join(rootDir, 'packages/types/src/generated/tool-schemas.ts');
 const referenceTargets = [
-  path.join(rootDir, 'packages/desktop-app/src/generated/tool-interface-reference.ts'),
+  path.join(rootDir, 'packages/runtime-ui/src/generated/tool-interface-reference.ts'),
   path.join(rootDir, 'packages/desktop-app/api/src/generated/tool-interface-reference.ts'),
 ];
 const disabledProviderSchemaFiles = new Set([]);
@@ -306,7 +306,7 @@ import type { ToolInputSchema, ToolOutputSchema } from '../tools/tools';
 
       const agentReferencePayload = `// Auto-generated from packages/types/schema/tool-schemas/system/agent.yaml. Do not edit manually.\nexport const AGENT_INTERFACE_REFERENCE = ${JSON.stringify(agentReferenceBlocks.join('\n\n'))};\n`;
       const agentReferenceTargets = [
-        path.join(rootDir, 'packages/desktop-app/src/generated/agent-interface-reference.ts'),
+        path.join(rootDir, 'packages/runtime-ui/src/generated/agent-interface-reference.ts'),
         path.join(rootDir, 'packages/desktop-app/api/src/generated/agent-interface-reference.ts'),
       ];
       agentReferenceTargets.forEach(target => {
@@ -324,7 +324,7 @@ import type { ToolInputSchema, ToolOutputSchema } from '../tools/tools';
   // Generate markdown documentation for output schemas
   const mdOutputPath = path.join(
     rootDir,
-    'packages/desktop-app/src/generated/output-schema-reference.ts'
+    'packages/runtime-ui/src/generated/output-schema-reference.ts'
   );
   const outputSchemaMarkdown = generateOutputSchemaMarkdown(outputPatterns);
   const mdPayload = `// Auto-generated from packages/types/schema/tools-api.openapi.yaml. Do not edit manually.\nexport const OUTPUT_SCHEMA_REFERENCE = ${JSON.stringify(outputSchemaMarkdown)};\n`;
@@ -1090,7 +1090,7 @@ const generateToolClient = allTools => {
 
   const toolClientOutputPath = path.join(
     rootDir,
-    'packages/desktop-app/src/generated/tool-client.ts'
+    'packages/runtime-ui/src/generated/tool-client.ts'
   );
 
   // Group tools by provider for organized exports

@@ -1,7 +1,7 @@
 import type { NativeChatReadBridge } from '../shared/native/native-chat-read';
 import { contextBridge, ipcRenderer } from 'electron';
 
-import type { ApiAgent } from '../src/types/api';
+import type { ApiAgent } from '../../runtime-ui/src/types/api';
 import type { ScreenOverlayState } from '../shared/native/screen-overlay';
 
 type AgentConfig = ApiAgent & {

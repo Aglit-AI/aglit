@@ -8,6 +8,7 @@
   "namedInputs": {
     "uiInputs": [
       "sharedGlobals",
+      "{workspaceRoot}/packages/runtime-ui/**/*",
       "{projectRoot}/src/**/*",
       "{projectRoot}/*.html",
       "{projectRoot}/public/**/*",
@@ -36,6 +37,7 @@
     ],
     "apiInputs": [
       "{workspaceRoot}/packages/root-workspace/**/*",
+      "{workspaceRoot}/packages/runtime-api/**/*",
       "{projectRoot}/api/src/**/*",
       "{projectRoot}/package.json",
       "{projectRoot}/tsconfig.electron.json",
@@ -76,6 +78,7 @@
     ],
     "electronInputs": [
       "{projectRoot}/electron/**/*",
+      "{workspaceRoot}/packages/runtime-api/**/*",
       "{projectRoot}/package.json",
       "{projectRoot}/tsconfig.electron.json",
       "{projectRoot}/scripts/build-electron-main.js",
@@ -96,6 +99,7 @@
     ],
     "runtimeInputs": [
       "{workspaceRoot}/packages/root-workspace/**/*",
+      "{workspaceRoot}/packages/runtime-api/**/*",
       "{projectRoot}/scripts/bundle-node.js",
       "{projectRoot}/scripts/build-mcp-stdio-server.js",
       "{projectRoot}/scripts/sync-runtime-scripts.js",
@@ -116,7 +120,7 @@
       "{workspaceRoot}/scripts/sync/**/*",
       "{workspaceRoot}/packages/pipeline-app/workspaces/defaults/src/tools/**/*",
       "{workspaceRoot}/packages/desktop-app/api/src/**/*",
-      "{workspaceRoot}/packages/desktop-app/src/generated/**/*",
+      "{workspaceRoot}/packages/runtime-ui/src/generated/**/*",
       "{workspaceRoot}/packages/desktop-app/api/src/generated/**/*",
       "{workspaceRoot}/packages/root-workspace/src/**/*",
       "{workspaceRoot}/packages/types/schema/**/*",

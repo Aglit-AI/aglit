@@ -2,7 +2,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 
 import type { FileStorageManager } from '../core/file-storage-manager';
-import { hasSessionTimelineEntries } from './session-timeline-log';
+import { hasSessionTimelineEntries } from '@aglit-ai/runtime-api/node/conversations/session-timeline-log';
 
 type SessionPathCacheEntry = { path: string; found: boolean; expiresAt: number };
 const sessionPathCache = new Map<string, SessionPathCacheEntry>();
@@ -107,7 +107,7 @@ const migrateLegacyCodexState = (legacySessionPath: string, ownedSessionPath: st
   if (!fs.existsSync(legacyCodexPath)) return;
 
   const ownedCodexPath = path.join(ownedSessionPath, '.codex-home', '.codex');
-  for (const directory of ['sessions', 'shell_snapshots']) {
+  for (const directory of ['sessions', 'archived_sessions', 'shell_snapshots']) {
     const source = path.join(legacyCodexPath, directory);
     if (!fs.existsSync(source)) continue;
     fs.cpSync(source, path.join(ownedCodexPath, directory), {

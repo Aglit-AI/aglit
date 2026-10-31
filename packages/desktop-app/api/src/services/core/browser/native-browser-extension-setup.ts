@@ -9,7 +9,7 @@ import { promisify } from 'node:util';
 import { container } from 'tsyringe';
 import { PathManager } from '../../../utils/path-manager';
 import { FileStorageManager } from '../file-storage-manager';
-import { getLocalSessionDeviceId } from '../../chat/session-config-utils';
+import { getLocalSessionDeviceId } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
 import { resolveKeyBoundEmployeeScope } from '../../devices/employee-device-scope';
 import { readCustomerGuestLocalOwner, matchesCustomerGuestLocalConfigurationReceipt } from '../../user/customer-guest-local-owner';
 import { hasNativeBrowserExtensionFileAccess } from './native-browser-extension-file-access';
