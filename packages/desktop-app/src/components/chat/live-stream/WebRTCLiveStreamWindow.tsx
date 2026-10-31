@@ -15,7 +15,7 @@ import {
 } from '@aglit-ai/types';
 
 import { customerHostConfiguredAgentId, isCustomerHostGuestView } from '../../../api/customer-host-transport';
-import { isPrivateNativeRuntimeView } from '../../../api/private-native-runtime';
+import { isMobileNativeRuntimeView, isPrivateNativeRuntimeView } from '../../../api/private-native-runtime';
 import { getRuntimeAPI } from '../../../api/runtime-api';
 import { getRemoteRuntime } from '../../../config/remote-runtime';
 
