@@ -144,10 +144,13 @@ import {
 } from './approval-notification-preview';
 import { resolveEnterpriseAgentDisplayName } from './enterprise-agent-display-name';
 import { ROOT_AGENT_ID } from './system/root-agent';
-import { consumerToolApprovalMode, consumerToolRequiresApproval } from './consumer-tool-approval';
+import {
+  consumerToolApprovalMode,
+  consumerToolRequiresApproval,
+  shouldRequireRuntimeToolApproval,
+} from '@aglit-ai/runtime-api/provider/approval-policy';
 import { getEffectiveScopedToolExecutionAgentId } from '../../routers/remote-access-scoped-tool-execution';
 import { addGlobalSkillsToAgent } from '../skills/global-skills-service';
-import { shouldRequireRuntimeToolApproval } from './approval-runtime-policy';
 import {
   buildApprovalRejectionFollowUpMessage,
   buildApprovalRejectionFollowUpResult,

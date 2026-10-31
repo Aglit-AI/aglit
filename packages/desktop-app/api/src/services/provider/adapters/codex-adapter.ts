@@ -41,7 +41,7 @@ import type {
   StreamEventContext,
   StreamEventResult,
 } from './base-adapter';
-import { resolveCodexDefaultSettings } from './codex-config';
+import { resolveCodexDefaultSettings } from '@aglit-ai/runtime-api/provider/codex-config';
 import { normalizeCodexCompatibleModel } from '../codex-model-compat';
 import {
   buildCodexNativeSearchGuardSource,
