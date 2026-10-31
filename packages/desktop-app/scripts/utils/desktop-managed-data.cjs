@@ -21,7 +21,6 @@ function assertWindowsReleaseInputCoverage(packageDir, files) {
 // but take managed data only from the existing identity-bound runtime profile.
 function desktopManagedDataPlugin(packageDir) {
   const srcDir = path.join(packageDir, 'api/src');
-  const sharedWorkerRoot = path.resolve(packageDir, '../public-api/src/worker');
   return { name: 'private-managed-data', setup(build) {
     build.onEnd(result => {
       if (result.errors.length) return;
@@ -52,26 +51,6 @@ function desktopManagedDataPlugin(packageDir) {
     const names = { 'managed-device-registry.json': 'managedRuntimeRegistry',
       'generated-enterprise-workspaces.json': 'managedRuntimeWorkspaces',
       'registered-device-catalog.json': 'managedRuntimeCatalog' };
-    // The server's fixed deployment catalog is private. Desktop builds use
-    // only the identity-bound runtime profile, whose default collections are empty.
-    build.onLoad({ filter: /team-access-catalog\.ts$/ }, args => {
-      if (path.resolve(args.path) !== path.join(sharedWorkerRoot, 'team-access-catalog.ts')) {
-        throw new Error('Unexpected desktop team catalog source');
-      }
-      const loader = path.join(srcDir, 'services/core/managed-runtime-data.ts');
-      const shared = path.join(sharedWorkerRoot, 'team-access-catalog-shared.ts');
-      return { contents: `
-        import { buildTeamAccessCatalog } from ${JSON.stringify(shared)};
-        import { managedRuntimeRegistry, managedRuntimeWorkspaces } from ${JSON.stringify(loader)};
-        export const TEAM_ACCESS_CATALOG = buildTeamAccessCatalog(
-          managedRuntimeWorkspaces.workspaces.map(workspace => ({
-            companyId: workspace.companyId, workspaceId: workspace.workspaceId,
-            name: workspace.displayName, teams: workspace.employeeTeams ?? []
-          })), managedRuntimeRegistry);
-        export const teamDefinition = id => TEAM_ACCESS_CATALOG.find(team => team.teamId === id);
-        export const teamForDevice = id => TEAM_ACCESS_CATALOG.find(team => team.deviceIds.includes(id));
-      `, loader: 'js', resolveDir: srcDir };
-    });
     // Resolve private JSON into a virtual module before filesystem loading.
     // The old onLoad filter matched pipeline/data, not pipeline-app/data.
     const privateDataRoot = path.resolve(packageDir, '../pipeline-app/data');
