@@ -72,7 +72,6 @@ import { TaskService } from './services/task/task-service';
 import { TaskSchedulerService } from './services/task/task-scheduler-service';
 import { TaskSlackSocketModeService } from './services/task/task-slack-socket-mode-service';
 import { WorkspaceStartStreamHeartbeatService } from './services/workspace/workspace-start-stream-heartbeat-service';
-import { SemanticMatchingService } from './services/tool/semantic-matching-service';
 import {
   prewarmRandomPhotoRailAssets,
   prewarmRandomPhotoSampler,
@@ -442,19 +441,6 @@ export async function bootstrapServices(options: BootstrapOptions = {}): Promise
   container.registerInstance('ProviderProcessManagerService', providerProcessManager);
   container.registerInstance('ProviderInvocationService', providerProcessManager);
   container.registerInstance(ProviderProcessManagerService, providerProcessManager);
-
-  // Pre-initialize semantic matching service (8+ seconds on first use)
-  // This moves the heavy model loading to startup rather than first request
-  if (!options.skipWarmup) {
-    console.log('[Bootstrap] Pre-initializing semantic matching service...');
-    const semanticService = container.resolve<SemanticMatchingService>(SemanticMatchingService);
-    try {
-      await semanticService.initialize();
-      console.log('[Bootstrap] Semantic matching service initialized');
-    } catch (err) {
-      console.warn('[Bootstrap] Semantic service initialization failed:', err);
-    }
-  }
 
   // Refresh tool cache (can be slow)
   if (!options.skipWarmup) {

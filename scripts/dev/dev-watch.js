@@ -296,103 +296,6 @@ function runCommand(command, args, cwd = ROOT_DIR, label = '') {
   });
 }
 
-function postJson(url) {
-  return fetch(url, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-  });
-}
-
-function watchChromeExtensionChanges() {
-  const extensionDir = path.join(ROOT_DIR, 'packages', 'chrome-extension');
-  const hostSource = path.join(
-    ROOT_DIR,
-    'packages',
-    'desktop-app',
-    'api',
-    'src',
-    'services',
-    'core',
-    'browser',
-    'chrome-native-host.js'
-  );
-  const hostTarget = path.join(extensionDir, 'chrome-native-host.js');
-  if (!fs.existsSync(extensionDir)) {
-    log('[WARN] Chrome extension directory not found; skipping watch', colors.yellow);
-    return null;
-  }
-
-  const ensureUrl = `http://localhost:${DEV_SERVER_PORT || 55217}/system/chrome-extension-ensure`;
-  let debounceTimer = null;
-  let inFlight = false;
-
-  const triggerEnsure = () => {
-    if (inFlight) return;
-    inFlight = true;
-    postJson(ensureUrl)
-      .then(async res => {
-        if (!res.ok) {
-          throw new Error(`HTTP ${res.status}`);
-        }
-        const payload = await res.json().catch(() => null);
-        log(
-          `[OK] Extension bundle refreshed (updated=${payload?.updated === true ? 'yes' : 'no'})`,
-          colors.green
-        );
-      })
-      .catch(error => {
-        log(`[WARN] Failed to refresh extension bundle: ${error.message}`, colors.yellow, 'warn');
-      })
-      .finally(() => {
-        inFlight = false;
-      });
-  };
-
-  const scheduleEnsure = () => {
-    if (debounceTimer) {
-      clearTimeout(debounceTimer);
-    }
-    debounceTimer = setTimeout(triggerEnsure, 500);
-  };
-
-  const syncNativeHost = () => {
-    if (!fs.existsSync(hostSource)) {
-      return;
-    }
-    try {
-      const source = fs.readFileSync(hostSource, 'utf8');
-      const target = fs.existsSync(hostTarget) ? fs.readFileSync(hostTarget, 'utf8') : null;
-      if (source !== target) {
-        fs.writeFileSync(hostTarget, source, 'utf8');
-        log('[OK] Synced chrome-native-host.js into extension bundle', colors.green);
-        scheduleEnsure();
-      }
-    } catch (error) {
-      log(`[WARN] Failed to sync chrome-native-host.js: ${error.message}`, colors.yellow, 'warn');
-    }
-  };
-
-  const watcher = chokidar.watch(extensionDir, {
-    ignored: ['**/.git/**', '**/node_modules/**', '**/dist/**'],
-    ignoreInitial: true,
-  });
-
-  watcher.on('add', scheduleEnsure);
-  watcher.on('change', scheduleEnsure);
-  watcher.on('unlink', scheduleEnsure);
-
-  log('[WATCH] Watching chrome-extension for changes', colors.cyan);
-  syncNativeHost();
-
-  if (fs.existsSync(hostSource)) {
-    const hostWatcher = chokidar.watch(hostSource, { ignoreInitial: true });
-    hostWatcher.on('change', syncNativeHost);
-    hostWatcher.on('add', syncNativeHost);
-    log('[WATCH] Watching chrome-native-host.js for changes', colors.cyan);
-  }
-  return watcher;
-}
-
 function runCommandBackground(command, args, cwd = ROOT_DIR, label = '', options = {}) {
   const { failOnExit = true, extraEnv = null, onExit = null } = options;
 
@@ -1326,7 +1229,6 @@ async function main() {
       );
     }
 
-    const extensionWatcher = DESKTOP_ONLY_MODE ? null : watchChromeExtensionChanges();
 
     log('Development environment ready.', colors.bright);
     log('Press Ctrl+C to stop all watchers', colors.dim);
@@ -1356,14 +1258,6 @@ async function main() {
           console.error(`Error stopping watcher ${index + 1}: ${error.message}`);
         }
       });
-      if (extensionWatcher) {
-        try {
-          extensionWatcher.close();
-        } catch (error) {
-          console.error(`Error stopping extension watcher: ${error.message}`);
-        }
-      }
-
       setTimeout(() => {
         log('Development watch stopped', colors.green);
         process.exit(0);
