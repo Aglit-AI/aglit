@@ -39,6 +39,10 @@ All entries are source-only and require no package build.
 - `provider/contracts`, `provider/policy-rejection`, `provider/codex-reply` and
   `provider/codex-diagnostics`: shared adapter contracts and provider output policy.
   Their original desktop implementations have been removed.
+- `provider/account-model`: selects an exact model from an already admitted
+  account catalog and returns the Codex harness independently of its account
+  provider. No model prefix is treated as entitlement. Desktop uses fresh
+  owner-verified catalog reads; legacy non-Codex conversation locks remain intact.
 - `provider/approval-policy`: existing desktop consumer and runtime approval
   decisions, unchanged. Native mobile browser approvals have not migrated yet.
 - `provider/prompt`: existing provider input composition, moved unchanged from
@@ -137,3 +141,26 @@ This checkpoint adds the adapter commands but does not route existing chat-histo
 requests through them, remove transcript writers, or retire the request handler.
 Native history adoption still needs application authorship and approval/proof
 projection plus legacy-history compatibility.
+
+## Provider account versus harness routing
+
+New catalog-backed account selections resolve to the Codex harness while keeping
+the exact entitled model. Automatic routing with a bound customer catalog also
+uses only Codex; it cannot drop a Grok model to a default GPT model or escape the
+catalog through a legacy CLI/GLM fallback. Explicit mismatched, unavailable or
+revoked models fail before provider dispatch. Owner revocation remains denied by
+the catalog's native admission boundary.
+
+OAuth/signup connectors, model catalogs and plan metadata are separate services.
+Plan lookup now calls provider-plan-status directly rather than reaching through
+an execution adapter. Existing non-Codex conversation locks and installations
+without a customer catalog keep their current execution routes. The unused
+`glm-codex-policy.ts` and `provider-native-search-mirror.ts` helpers were deleted;
+the remaining legacy harness adapters are not removed by this routing change.
+
+Focused local checks exercised fresh model-catalog HTTP reads, all four non-Codex
+account labels, denied/cross-provider/revoked models, owner revocation, locked
+legacy conversations and no-catalog behavior. Real pinned Codex app-server checks
+used controlled Responses fixtures with exact Grok/Claude model IDs and verified
+streaming, tools, native history, resume and cancellation. These checks do not
+establish a live provider OAuth signup journey.

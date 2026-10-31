@@ -50,6 +50,10 @@
     "./provider/codex-node-adapter": {
       "types": "./provider/codex-node-adapter.d.cts",
       "default": "./provider/codex-node-adapter.cjs"
+    },
+    "./provider/account-model": {
+      "types": "./provider/account-model.d.cts",
+      "default": "./provider/account-model.cjs"
     }
   },
   "typesVersions": {
@@ -89,6 +93,9 @@
       ],
       "provider/codex-node-adapter": [
         "provider/codex-node-adapter.d.cts"
+      ],
+      "provider/account-model": [
+        "provider/account-model.d.cts"
       ]
     }
   },

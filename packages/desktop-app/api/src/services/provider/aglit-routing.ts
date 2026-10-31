@@ -155,6 +155,7 @@ export const resolveAglitProviderCandidates = (
   options: ResolveAglitProviderCandidatesOptions
 ): AglitResolvedCandidate[] => {
   const routeTargets = getAglitRouteTargets(options.providerSettings);
+  const accountCatalogActive = hasCustomerModelCatalog();
   const availableProviders = new Set(options.availableProviders ?? routeTargets);
   const excludedProviders = new Set(options.excludeProviders ?? []);
   const requestedModel = normalizeRequestedModel(options.requestedModel);
@@ -177,6 +178,7 @@ export const resolveAglitProviderCandidates = (
       provider =>
         routeTargets.includes(provider) &&
         availableProviders.has(provider) &&
+        (!accountCatalogActive || provider === 'codex') &&
         !excludedProviders.has(provider)
     )
     .sort((left, right) => {
@@ -215,7 +217,8 @@ export const resolveAglitProviderCandidatesWithPublicModelProxyFirst = (
   }
 
   const routeTargets = getAglitRouteTargets(options.providerSettings);
-  const proxyProviders: AglitRouteTarget[] = ['codex', 'grok'];
+  const accountCatalogActive = hasCustomerModelCatalog();
+  const proxyProviders: AglitRouteTarget[] = accountCatalogActive ? ['codex'] : ['codex', 'grok'];
   const installedHarnesses = new Set(options.proxyHarnessProviders);
   const proxyCandidates: AglitResolvedCandidate[] = [];
   for (const provider of proxyProviders) {
@@ -225,7 +228,7 @@ export const resolveAglitProviderCandidatesWithPublicModelProxyFirst = (
     const requested = options.requestedModel?.trim() ?? '';
     const requestedIsGrok = requested.toLowerCase().startsWith('grok-');
     const requestedModel =
-      provider === 'codex' && (requestedIsGrok || isGlmFallbackModel(requested))
+      !accountCatalogActive && provider === 'codex' && (requestedIsGrok || isGlmFallbackModel(requested))
         ? null
         : provider === 'grok' && requested && !requestedIsGrok
           ? null
@@ -245,6 +248,7 @@ export const resolveAglitProviderCandidatesWithPublicModelProxyFirst = (
 
   const excludedProviders = new Set(options.excludeProviders ?? []);
   if (
+    !accountCatalogActive &&
     installedHarnesses.has('codex') &&
     routeTargets.includes('codex') &&
     !excludedProviders.has('codex') &&

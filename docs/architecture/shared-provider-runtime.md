@@ -20,6 +20,8 @@ Paths below are relative to `packages/desktop-app/api/src/services/`.
 | `provider/provider-policy-rejection.ts` | `@aglit-ai/runtime-api/provider/policy-rejection` |
 | `provider/codex-native-reply.ts` | `@aglit-ai/runtime-api/provider/codex-reply` |
 | `provider/adapters/codex-adapter.ts` | `@aglit-ai/runtime-api/provider/codex-node-adapter`; desktop retains capability wiring in `api/src/runtime/desktop-codex-platform.ts` |
+| `provider/adapters/glm-codex-policy.ts` | Unused helper; no callers |
+| `provider/adapters/provider-native-search-mirror.ts` | Unused helper; authoritative tool evidence remains at the execution boundary |
 
 The direct consumers import the shared implementation. These files no longer
 need desktop compatibility re-exports. RPC request correlation and start/resume,
@@ -135,3 +137,11 @@ records retain their identity. Active discovery excludes it, and direct, legacy
 alias and wrapped requests are rejected before session/execution side effects.
 This removes the separate code-tool entry point that constructed Claude/Codex
 CLI adapters; it does not remove either provider's main-chat routing.
+
+New catalog-backed requests now resolve account provider/model choices to Codex
+before static provider-prefix filtering. Automatic catalog-backed routes also
+stay on Codex and preserve the exact model. Entitlement and owner checks remain
+with the fresh native model catalog; no CLI adapter is needed to list those
+models. Existing non-Codex conversations retain their original harness for
+resume, and no-catalog legacy routes remain unchanged. Plan lookup no longer
+constructs/queries adapters: it calls provider-plan-status directly.

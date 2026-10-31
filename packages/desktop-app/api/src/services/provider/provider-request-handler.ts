@@ -140,7 +140,8 @@ import type { StreamStateRepository } from '../live-stream/stream-state-reposito
 import type { AdapterInvocationContext, ProviderEventPayload } from '@aglit-ai/runtime-api/provider/contracts';
 import { applyGrokAglitProxyProcessEnv } from './adapters/grok-adapter';
 import { normalizeCodexCompatibleModel } from './codex-model-compat';
-import { readCustomerModelCatalog } from './customer-model-catalog';
+import { resolveCustomerHarnessSelection } from './customer-model-catalog';
+import { resolveProviderPlanInfo } from './provider-plan-status';
 import { isGlmFallbackActive, isGlmFallbackModel } from './glm-fallback';
 import { handleReconnection } from './handlers/reconnect-handler';
 import { stripAnsi } from './support/ansi-service';
@@ -1338,14 +1339,12 @@ const appendSessionProviderDebugLog = (
 };
 
 const resolveAglitProviderPlanInfo = (
-  sessionOrchestratorService: ChatOrchestratorService,
   availableProviders: Iterable<AglitRouteTarget>
 ): Partial<Record<AglitRouteTarget, ProviderPlanInfo>> => {
   const planInfoByProvider: Partial<Record<AglitRouteTarget, ProviderPlanInfo>> = {};
   for (const provider of availableProviders) {
     try {
-      const adapter = sessionOrchestratorService.getAdapter(provider);
-      planInfoByProvider[provider] = adapter.getPlanInfo();
+      planInfoByProvider[provider] = resolveProviderPlanInfo(provider);
     } catch (error) {
       console.warn(
         `⚠️ [ProviderInvocationRouter] Failed to resolve ${provider} plan info for Aglit routing:`,
@@ -4532,6 +4531,19 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         return;
       }
 
+      // Account provider and execution harness are separate. A verified proxy catalog
+      // supplies model access; new account-backed chats all use the Codex harness.
+      // Existing non-Codex conversations retain their established resume protocol.
+      const sourceModel = providerSource === 'request' ? requestBodyModel :
+        providerSource === 'session' ? sessionConfigModel :
+          providerSource === 'agent' ? agentModel : systemDefaultModel;
+      const catalogSelection = await resolveCustomerHarnessSelection({
+        provider: effectiveProviderForAgent,
+        model: sourceModel,
+        retainLegacyHarness: shouldLockSessionProvider,
+      });
+      if (catalogSelection) effectiveProviderForAgent = 'codex';
+
       // Model must come from the same source as the provider to avoid mismatches.
       // When using session-config provider override, only use session-config model if it's
       // compatible with the provider (Codex models start with 'gpt-', Claude with 'claude-', etc.)
@@ -4569,7 +4581,9 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
             return true;
         }
       };
-      if (providerSource === 'request' && requestBodyModel) {
+      if (catalogSelection) {
+        effectiveModelForAgent = catalogSelection.model;
+      } else if (providerSource === 'request' && requestBodyModel) {
         if (isModelCompatibleWithProvider(requestBodyModel, effectiveProviderForAgent)) {
           effectiveModelForAgent = requestBodyModel;
           verboseLog(`ℹ️ [ProviderInvocationRouter] Using request body model: ${requestBodyModel}`);
@@ -4634,8 +4648,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         agentReasoningEffort ??
         systemDefaultReasoningEffort;
 
-      const customerCatalog = effectiveProviderForAgent === 'codex' ? await readCustomerModelCatalog() : null;
-      const resolvedChatModel = customerCatalog ? effectiveModelForAgent?.trim() || customerCatalog.defaultModel : resolveProviderModelSelection(
+      const resolvedChatModel = catalogSelection ? catalogSelection.model : resolveProviderModelSelection(
         effectiveProviderForAgent,
         effectiveModelForAgent
       );
@@ -4698,10 +4711,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         );
         const aglitPublicModelProxyToken = aglitPublicModelProxyTokenResolution.token;
         const localCodexSignedProxyBaseUrl = await resolveHealthyLocalCodexSignedProxy();
-        const providerPlanInfo = resolveAglitProviderPlanInfo(
-          sessionOrchestratorService,
-          availableProviders
-        );
+        const providerPlanInfo = resolveAglitProviderPlanInfo(availableProviders);
         const providerPlanPriority = Object.fromEntries(
           Object.entries(providerPlanInfo).map(([provider, planInfo]) => [
             provider,
@@ -4831,10 +4841,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
           model: effectiveModelForAgent,
           transport: selectedProviderTransport,
         };
-        const providerPlanInfo = resolveAglitProviderPlanInfo(
-          sessionOrchestratorService,
-          availableProviders
-        );
+        const providerPlanInfo = resolveAglitProviderPlanInfo(availableProviders);
         const providerPlanPriority = Object.fromEntries(
           Object.entries(providerPlanInfo).map(([provider, planInfo]) => [
             provider,
