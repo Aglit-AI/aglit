@@ -28,12 +28,28 @@ function legacyMobileOperatorRoot(sourceRoot,env) {
  receipts.unchanged(legacyFile,legacySaved);receipts.unchanged(operatorFile,operatorSaved);
  return root;
 }
+function publicNativeConfigurationRoot(sourceRoot,packagePath,env){
+ if(env.AGLIT_GITHUB_RELEASE!=='1'||packagePath!=='packages/desktop-app')return null;
+ const platform=process.platform==='darwin'?'mac':process.platform==='win32'?'win':null;
+ const metadata=env.AGLIT_PACKAGE_BUILD_RESERVATION;
+ if(!platform||typeof metadata!=='string'||metadata.length>16384)throw Error('Active public native build reservation required');
+ let reservation;try{reservation=JSON.parse(metadata);}catch{throw Error('Invalid public native build reservation');}
+ const selected=require('./package-build-receipt.cjs').assertBuildReservation(reservation,'desktop-app',platform,sourceRoot,env.AGLIT_PIPELINE_SOURCE_COMMIT,env.AGLIT_PIPELINE_RESOURCE_JOB_ID);
+ const root=path.join(selected.outputs.workspace,'public-config');
+ if(env.AGLIT_DEPLOY_CONFIG_ROOT!==root)throw Error('Public native configuration differs from reserved build');
+ receipts.directory(root,true);
+ const file=path.join(root,'.env.production'),saved=receipts.read(file);
+ if(JSON.stringify(fs.readdirSync(root))!==JSON.stringify(['.env.production'])||!saved||saved.bytes.toString('utf8')!=='NODE_ENV=production\nVITE_PUBLIC_API_BASE_URL=https://console.aglit.ai/api\n')throw Error('Exact public native configuration required');
+ receipts.unchanged(file,saved);return root;
+}
 function operatorConfigurationRoots({sourceRoot,packagePath,env=process.env}) {
  if(typeof sourceRoot!=='string'||!path.isAbsolute(sourceRoot)||typeof packagePath!=='string'||!/^packages\/[a-z0-9-]+$/.test(packagePath))throw Error('Exact pipeline configuration source required');
  const bound=env.AGLIT_PIPELINE_SOURCE_COMMIT!==undefined;
  let operatorRoot=sourceRoot;
  if(bound){
   if(!/^[a-f0-9]{40}$/.test(env.AGLIT_PIPELINE_SOURCE_COMMIT||''))throw Error('Admitted pipeline source required');
+  const publicRoot=publicNativeConfigurationRoot(sourceRoot,packagePath,env);
+  if(publicRoot)return Object.freeze({operatorRoot:publicRoot,operatorPackageRoot:path.join(publicRoot,packagePath),bound:true});
   const configFile=env.AGLIT_PIPELINE_RUNNER_CONFIG||path.join(os.homedir(),'.aglit-ai/pipeline/config.json');
   const saved=receipts.read(configFile);
   if(!saved)throw Error('Original private pipeline operator configuration unavailable');

@@ -38,7 +38,7 @@ function applyAppleSigningFallbackFromDevelopment({ envVars, loadedFiles, inferr
     return;
   }
 
-  const requiredAppleVars = ['APPLE_ID', 'APPLE_APP_SPECIFIC_PASSWORD', 'APPLE_TEAM_ID'];
+  const requiredAppleVars = ['APPLE_NOTARY_PROFILE'];
   const missingAppleVars = requiredAppleVars.filter(key => !envVars[key]);
   if (missingAppleVars.length === 0 && envVars.CSC_NAME) {
     return;
@@ -50,7 +50,7 @@ function applyAppleSigningFallbackFromDevelopment({ envVars, loadedFiles, inferr
   }
 
   const devEnvVars = parseEnvFile(devEnvPath);
-  const fallbackKeys = ['APPLE_ID', 'APPLE_APP_SPECIFIC_PASSWORD', 'APPLE_TEAM_ID', 'CSC_NAME'];
+  const fallbackKeys = ['APPLE_NOTARY_PROFILE', 'CSC_NAME'];
   let usedFallback = false;
 
   for (const key of fallbackKeys) {
@@ -141,32 +141,26 @@ function loadEnvFile() {
 
     // Show which signing variables are set
     const signingVars = [
-      'APPLE_ID',
-      'APPLE_APP_SPECIFIC_PASSWORD',
-      'APPLE_TEAM_ID',
+      'APPLE_NOTARY_PROFILE',
       'CSC_NAME',
       'WIN_CERT_SUBJECT',
       'WIN_CERT_SHA1',
       'AGLIT_WIN_CERT_SUBJECT',
       'AGLIT_WIN_CERT_SHA1',
     ];
-    const setVars = signingVars.filter(v => envVars[v]);
+    const setVars = signingVars.filter(v => process.env[v]);
 
     if (setVars.length > 0) {
       console.log('✅ Code signing enabled with:', setVars.join(', '));
     }
 
-    // Verify critical notarization variables
-    if (envVars['APPLE_ID'] && envVars['APPLE_APP_SPECIFIC_PASSWORD'] && envVars['APPLE_TEAM_ID']) {
-      console.log('✅ Notarization credentials loaded');
-    } else {
-      console.warn('⚠️  Incomplete notarization credentials');
-      console.warn(
-        '   Missing:',
-        ['APPLE_ID', 'APPLE_APP_SPECIFIC_PASSWORD', 'APPLE_TEAM_ID']
-          .filter(v => !envVars[v])
-          .join(', ')
-      );
+    if (process.platform === 'darwin') {
+      const profile = process.env.APPLE_NOTARY_PROFILE || '';
+      if (!/[\r\n\0]/.test(profile) && /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(profile)) {
+        console.log('✅ Notarization Keychain profile configured');
+      } else {
+        console.warn('⚠️  Missing or invalid APPLE_NOTARY_PROFILE');
+      }
     }
   } else {
     console.log('⚠️  No .env files found - building without code signing');
