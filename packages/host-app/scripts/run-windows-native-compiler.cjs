@@ -28,7 +28,9 @@ function runWindowsNativeCompiler(options){
  const before=custody.admitWindowsArtifactFiles([compiler])[0];
  const capsule=path.join(output,'compiler-job');
  const operationId=crypto.randomUUID(),originSha256=hash(Buffer.from(JSON.stringify({sources:sources.map(({name,sha256})=>({name,sha256})),compilerSha256:before.sha256,sourceCommit:sourceCommit??null})));
- const request={version:1,compiler,args,cwd,environment,ownerPid:process.pid,node:process.execPath,capsule,
+ // Windows environment names are case-insensitive; preserve the caller's last override.
+ const compilerEnvironment=Object.fromEntries(Object.entries(environment).map(([name,value])=>[name.toUpperCase(),value]));
+ const request={version:1,compiler,args,cwd,environment:compilerEnvironment,ownerPid:process.pid,node:process.execPath,capsule,
   typeSource:typeSource(sourceNames[4]),jobSource:typeSource(sourceNames[3]),operationId,originSha256};
  need(requestValidator(request)&&Buffer.byteLength(JSON.stringify(request))<=1048576);
  custody.createPrivateWindowsDirectory(capsule);unchanged();
