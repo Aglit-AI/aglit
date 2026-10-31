@@ -3,8 +3,10 @@ name: Computer Use CLI
 cache:
   directory: ~/.aglit-ai/pipelines/cli
 inputs:
+  - ../../patches
   - ../../scripts/deploy
   - ../../scripts/dev/deployer-secrets.cjs
+  - ../../scripts/dev/low-resource-run.js
 stages:
   - id: build
     name: Pack and inspect
