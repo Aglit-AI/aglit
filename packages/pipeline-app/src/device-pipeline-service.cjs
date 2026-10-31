@@ -16,7 +16,7 @@ const {compilePipelineConfig} = require('./pipeline-config.cjs');
 const {validatePipelineResult,redactPipelineResult}=require('./device-pipeline-result.cjs');
 const {pipelineTargetMetadata}=require('./device-pipeline-metadata.cjs');
 const {createPipelineHistoryIndex}=require('./device-pipeline-history-index.cjs');
-const {createPipelineControls}=require('./device-pipeline-controls.cjs');
+const {createPipelineControls,isIdleUnavailableRun,retireIdleRun}=require('./device-pipeline-controls.cjs');
 const {createLegacyHistoryArchive}=require('./device-pipeline-legacy-history.cjs');
 const {createLegacyCompanionAdoption}=require('./device-pipeline-legacy-companion.cjs');
 const nativeStorage = require('../scripts/package-cd-storage.cjs');
@@ -566,6 +566,11 @@ function createDevicePipelineService(options = {}) {
       const predecessors=node.needs.map(key=>run.commands.find(item=>item.id===key));
       if(predecessors.some(item=>['failed','interrupted','skipped'].includes(item.status)&&!item.retryAt)){command.status='skipped';command.reason='Dependency did not succeed';changed=true;}
     }}
+    if(!state.controllerDrain&&!repo(value.repositoryId).admissionHold&&value.status!=='configuration-error'&&value.pendingSourceCommit&&
+      value.pendingSourceCommit!==run.sourceCommit&&isIdleUnavailableRun(run,value.gates)){
+      retireIdleRun(run,now,'Superseded by newer source while required native runner unavailable');
+      value.lastRunId=run.id;delete value.activeRunId;value.status=run.status;saveRun(run);save();return;
+    }
     // Save all admission decisions before starting children. Distinct ready
     // branches may run together; joins wait for every predecessor's outcome.
     for(const node of run.nodes){const command=run.commands.find(item=>item.id===node.key);if(command.status!=='pending')continue;

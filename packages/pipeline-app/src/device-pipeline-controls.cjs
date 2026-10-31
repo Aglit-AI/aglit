@@ -2,6 +2,41 @@
 const requestId = value => typeof value === 'string' && /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(value);
 const conflict = message => Object.assign(Error(message), {code:'PIPELINE_CONFLICT'});
 
+// Unavailable, never-admitted branches must not hold completed branches forever.
+// A paused artifact, external continuation, retry or uncertain owner stays held.
+function isIdleUnavailableRun(run, gates = {}) {
+  if (run.imported || run.historicalOnly || run.commands.some(command =>
+    !['pending','skipped','failed','interrupted','succeeded'].includes(command.status) ||
+    command.retryAt || command.capacityRetryAt || command.attempts.some(attempt => attempt.closureConfirmed !== true))) return false;
+  const pending = run.commands.filter(command => command.status === 'pending');
+  if (!pending.length || pending.some(command => command.attempts.length)) return false;
+  const commands = new Map(run.commands.map(command => [command.id,command]));
+  const unavailable = new Set(run.nodes.filter(node => {
+    const command = commands.get(node.key);
+    return command?.status === 'pending' && command.waitReason === 'Required native runner unavailable' &&
+      (gates[node.key] ?? node.enabledByDefault) !== false &&
+      node.needs.every(key => commands.get(key)?.status === 'succeeded');
+  }).map(node => node.key));
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (const node of run.nodes) if (commands.get(node.key)?.status === 'pending' && !unavailable.has(node.key) &&
+      node.needs.some(key => unavailable.has(key)) &&
+      node.needs.every(key => unavailable.has(key) || commands.get(key)?.status === 'succeeded')) {
+      unavailable.add(node.key); changed = true;
+    }
+  }
+  return pending.every(command => unavailable.has(command.id));
+}
+function retireIdleRun(run, now, reason) {
+  for (const command of run.commands) if (command.status === 'pending') {
+    command.status = 'skipped'; command.reason = reason;
+    for (const key of ['retryAt','waitReason','capacityRetryAt']) delete command[key];
+  }
+  run.status = run.commands.some(command => command.status === 'failed') ? 'failed' : 'interrupted';
+  run.completedAt = now();
+}
+
 // Only the service's serialized mutation boundary calls these controls.
 // A retry keeps the frozen run and never replays an attempt without closure.
 function createPipelineControls({pipeline,getRunRecord,reconcile,saveRun,save,safePublicPipeline,publicRun,now}) {
@@ -27,12 +62,8 @@ function createPipelineControls({pipeline,getRunRecord,reconcile,saveRun,save,sa
         const failed=previous.commands.some(command=>['failed','interrupted'].includes(command.status));
         const closed=previous.commands.every(command=>['pending','skipped','failed','interrupted','succeeded'].includes(command.status)&&
           command.attempts.every(attempt=>attempt.closureConfirmed===true));
-        if(failed&&closed&&!previous.imported&&!previous.historicalOnly){
-          for(const command of previous.commands)if(command.status==='pending'){
-            command.status='skipped';command.reason='Superseded by requested build';
-            for(const key of ['retryAt','waitReason','capacityRetryAt'])delete command[key];
-          }
-          previous.status='failed';previous.completedAt=now();saveRun(previous);
+        if((failed&&closed||isIdleUnavailableRun(previous,value.gates))&&!previous.imported&&!previous.historicalOnly){
+          retireIdleRun(previous,now,'Superseded by requested build');saveRun(previous);
           value.lastRunId=previous.id;delete value.activeRunId;
         }
       }
@@ -69,4 +100,4 @@ function createPipelineControls({pipeline,getRunRecord,reconcile,saveRun,save,sa
     },
   };
 }
-module.exports={createPipelineControls};
+module.exports={createPipelineControls,isIdleUnavailableRun,retireIdleRun};

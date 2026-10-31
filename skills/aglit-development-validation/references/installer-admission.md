@@ -285,3 +285,12 @@ checks can retain their additional identity-bound local profile check after work
 verification; keep it separate from the server directory, project no administrator
 grants, and reject unknown, retired, ambiguous and wrong-key targets. Verify the
 normal packaged runtime closure includes any newly imported shared helper.
+
+For parallel native pipelines, verify the next Git observation after a completed
+platform branch while another native runner is unavailable. An unstarted missing
+runner must not permanently retain the previous source. Supersession must preserve
+finished branch outcomes and old artifacts, mark only never-admitted continuations
+skipped, and claim no success for the absent platform. Active/uncertain attempts,
+external continuations, retries, ready paused stages and explicit repository or
+controller holds retain custody. Check real next-source admission after adopting
+this change, not merely a successful first build.
