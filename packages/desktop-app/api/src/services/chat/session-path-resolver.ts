@@ -107,7 +107,7 @@ const migrateLegacyCodexState = (legacySessionPath: string, ownedSessionPath: st
   if (!fs.existsSync(legacyCodexPath)) return;
 
   const ownedCodexPath = path.join(ownedSessionPath, '.codex-home', '.codex');
-  for (const directory of ['sessions', 'shell_snapshots']) {
+  for (const directory of ['sessions', 'archived_sessions', 'shell_snapshots']) {
     const source = path.join(legacyCodexPath, directory);
     if (!fs.existsSync(source)) continue;
     fs.cpSync(source, path.join(ownedCodexPath, directory), {

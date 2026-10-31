@@ -115,6 +115,7 @@ export class CodexNativeConversation {
   private submitted = new Map<string, string>();
   private reconciled = new Map<string, string>();
   private finalMessage: string | null = null;
+  private finalMessageIdentity: { itemId: string; threadId: string; turnId: string } | null = null;
   private usage: Record<string, number> | undefined;
   private stopped = false;
   private historyAbort = new AbortController();
@@ -213,6 +214,7 @@ export class CodexNativeConversation {
       this.pendingMcpGeneration?.bindThread(this.threadId!);
       this.rolloutPath = response.thread.path ?? null;
       this.options.emit({ type: 'thread.started', thread_id: this.threadId });
+      if (this.rolloutPath) this.options.emit({ type: 'native.history_binding', threadId: this.threadId, rolloutPath: this.rolloutPath });
       this.options.mailbox.registerNativeUserDelivery?.(this.options.sessionId);
       // Recover the crash window between native persistence and outbox acknowledgement.
       // Compare both identity and full content; matching a preview is never delivery.
@@ -596,6 +598,7 @@ export class CodexNativeConversation {
       if (message.method === 'turn/started') {
         this.turnId = params.turn.id;
         this.finalMessage = null;
+        this.finalMessageIdentity = null;
         this.options.emit({ type: 'turn.started' });
       } else if (message.method === 'item/started' && params.item?.type === 'mcpToolCall') {
         if (typeof params.item.id !== 'string')
@@ -606,12 +609,18 @@ export class CodexNativeConversation {
         const item = params.item;
         this.confirmUserItem(item);
         if (item?.type === 'agentMessage') {
-          if (item.phase === 'final_answer') this.finalMessage = item.text;
+          if (item.phase === 'final_answer') {
+            this.finalMessage = item.text;
+            this.finalMessageIdentity = typeof item.id === 'string' && typeof params.threadId === 'string' && typeof params.turnId === 'string'
+              ? { itemId: item.id, threadId: params.threadId, turnId: params.turnId } : null;
+          }
           else
             this.options.emit({
               type: 'item.completed',
               item: {
                 id: item.id,
+                thread_id: params.threadId,
+                turn_id: params.turnId,
                 type: 'agent_message',
                 text: item.text,
               },
@@ -634,6 +643,7 @@ export class CodexNativeConversation {
             // model for another response against that now-completed authority.
             // A concurrent tool/input keeps the ordinary native drain path.
             this.finalMessage = null;
+            this.finalMessageIdentity = null;
             this.pendingTurnCompletion = true;
           }
           if (this.pendingTurnCompletion) void this.completeTurn(replyDelivered);
@@ -752,6 +762,9 @@ export class CodexNativeConversation {
         this.options.emit({
           type: 'item.completed',
           item: {
+            id: this.finalMessageIdentity?.itemId,
+            thread_id: this.finalMessageIdentity?.threadId,
+            turn_id: this.finalMessageIdentity?.turnId,
             type: 'agent_message',
             text: this.finalMessage,
             phase: 'final_answer',

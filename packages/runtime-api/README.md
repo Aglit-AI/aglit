@@ -83,8 +83,8 @@ mobile backend, not for import into the React Native bundle.
 
 Desktop composition is in `api/src/runtime/desktop-{approvals,conversation-lifecycle,
 task-runtime,streams}.ts`. There are no imports from this package into desktop.
-Moving storage ownership does not remove transcript writes or replace them with
-raw Codex files. The mobile provider loop uses the portable shared entries; its
+The native-backed reader below now removes verified duplicate assistant bodies;
+application metadata and other transcript records remain. The mobile provider loop uses the portable shared entries; its
 native approval implementation has not yet adopted these Node services.
 
 ## Remaining migration
@@ -165,10 +165,52 @@ Use the workspace-pinned binary, not `codex` from PATH. Agle's global binary was
 0.142.0 and lacked the required item-history behavior. That older binary's limits
 must not be attributed to either current pinned dependency.
 
-This checkpoint adds the adapter commands but does not route existing chat-history
-requests through them, remove transcript writers, or retire the request handler.
-Native history adoption still needs application authorship and approval/proof
-projection plus legacy-history compatibility.
+## Codex-backed assistant history
+
+`node/conversations/codex-transcript-reader` reads completed assistant messages
+from the session-owned Codex rollout. Desktop's native bridge preserves the exact
+thread/turn/item identity and the path returned by Codex. At the existing message
+write boundary, the runtime verifies that the exact displayed text already exists
+in a complete native record. It then stores an application timeline receipt with
+identity, timestamp, sequence and UI metadata plus a native byte-range/digest
+reference, omitting the duplicate text body.
+
+All existing synchronous and asynchronous timeline readers hydrate that receipt
+through the codec. Chat detail, recent previews, search and tool history therefore
+keep their current projections; clients never receive the raw storage reference.
+The existing UI ordering, original-ask pinning, authorship, tool receipts and live
+stream path remain authoritative. No provider process, whole-thread replay,
+global file scan or per-token disk read is added to history requests.
+
+Native capture probes at most the newest 1 MiB once per completed message. Reads
+seek only the indexed record (at most 512 KiB), reuse at most eight descriptors per
+chunk/page and close them in `finally`. The text cache has limits of 512 records
+and 8 MiB, scoped by session, reference and native file identity/version. Appends,
+replacement and truncation invalidate cached file versions on the next page.
+
+Only verified 0.159.2 and 0.155.1 native record shapes are eligible. Legacy history,
+unknown versions, missing/delayed native records, shared external homes,
+transformed output and application-generated messages retain their original text
+persistence. User inputs/outbox entries and tool/approval receipts are retained;
+they carry application authorship and execution authority that raw provider roles
+do not replace. Existing history is not rewritten.
+
+Referenced native rollouts are now authoritative conversation data. Preserve them
+with the owning session, including `archived_sessions`; the existing session-path
+migration copies that archive too. A changed, missing, out-of-scope or symlinked
+source reports an explicit history integrity error rather than silently omitting
+a message. New receipts require this reader; a backend downgrade must retain
+reader compatibility.
+
+Local validation exercised actual desktop native conversations with the pinned
+Codex server and a controlled Responses endpoint, then reopened and paginated
+through the real Desktop chat API. Inline and native-backed API messages/tools
+matched, including current user/reply grouping, original-ask pinning, authored
+injections, tool name/action/icon and approval state. Native resume, message IDs,
+timestamps, archive relocation, byte-integrity failures and recovery passed.
+The mobile-pinned server's storage and portable streaming path also passed;
+these checks do not establish native mobile UI acceptance. A bounded diagnostic
+measured 100 warm timeline reads at approximately 12–14 ms total on Agle.
 
 ## Provider account versus harness routing
 

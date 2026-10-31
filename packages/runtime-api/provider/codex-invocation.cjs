@@ -32,6 +32,7 @@ class CodexInvocationRuntime {
     }
     handleInvocationStart(payload) {
         const { verboseLog, runtimeState, sessionPath } = this.context;
+        delete runtimeState.codexNativeHistory;
         const combinedPrompt = payload.prompt ?? '';
         this.invocationStartedAtMs = Date.now();
         this.auditedReplyRevision = this.context.getAuditedReplyRevision?.() ?? 0;
@@ -140,6 +141,10 @@ class CodexInvocationRuntime {
             return { handled: true };
         if (!event || typeof event !== 'object') {
             return null;
+        }
+        if (event.type === 'native.history_binding') {
+            this.context.runtimeState.codexNativeHistory = { threadId: event.threadId, rolloutPath: event.rolloutPath };
+            return { handled: true };
         }
         if (event.type === 'native.tool_hook') {
             const queue = this.context.runtimeState.nativeHookProjectionQueue ?? Promise.resolve();
@@ -376,6 +381,9 @@ class CodexInvocationRuntime {
                             timestamp,
                             metadata: {
                                 messageId,
+                                providerItemId: item.id,
+                                providerThreadId: item.thread_id,
+                                providerTurnId: item.turn_id,
                                 messageType: 'message',
                                 providerItemType: normalizedItemType || rawItemType || 'agent_message',
                             },
@@ -412,6 +420,9 @@ class CodexInvocationRuntime {
                 // explicit final_answer phase establishes this final-reply provenance.
                 const finalMetadata = {
                     messageId,
+                    providerItemId: item.id,
+                    providerThreadId: item.thread_id,
+                    providerTurnId: item.turn_id,
                     messageType: 'message',
                     providerItemType: normalizedItemType || rawItemType || 'agent_message',
                     fromProviderFinalAnswer: true,

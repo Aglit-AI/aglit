@@ -47,8 +47,9 @@ OAuth custody, native authorization and task scheduling remain desktop-owned.
 Node entries can serve a hosted mobile runtime; they are not React Native code,
 and native mobile approval parity remains an outstanding migration.
 
-The move preserves existing persisted formats and stream/cache semantics. It
-removes the desktop implementations, not the underlying application records.
+The initial ownership move preserved persisted formats and stream/cache semantics.
+The native-backed assistant reader below now removes eligible duplicate bodies;
+other application records remain.
 Local checks exercised approved/rejected decisions with simultaneous waiters,
 original-record ownership denial and pending rehydration; bounded timeline reads
 and synchronous notifications; Stop invalidation; cached stream publication and
@@ -56,6 +57,35 @@ replay; actual SQLite task claim/pause/resume/completion; and source compilation
 through the running API HMR path. Protected approval cleanup intentionally stays
 closed when a diagnostic lacks full execution coverage. Native mobile UI,
 real-provider signup and packaged cross-platform acceptance are not proven here.
+
+## Native-backed history now implemented
+
+Completed native Codex assistant messages can now use Codex's own rollout as the
+text source. The application timeline keeps a small receipt: sequence, timestamp,
+message/UI metadata and the exact native thread/turn/item plus byte-range digest.
+The codec hydrates receipts for existing chat/history/search consumers, so this
+is a storage replacement behind the existing API, not a renderer rewrite.
+
+Duplicate bodies are omitted only after an exact native record matches the
+published text. Old conversations, application messages, transformed output,
+unknown native versions and records not yet readable keep the legacy write path.
+User injections/outbox entries, tools, approvals, tasks and proof are retained.
+The large chat-history reader and request handler still serve those consumers;
+this phase does not make their complete files deletable.
+
+History reads use bounded native seeks and a bounded cache, with descriptors
+shared within each page and closed afterward. Streaming does not read native
+files per token. Archived native storage travels with session migration. Missing
+or modified referenced records fail explicitly instead of rendering an empty chat.
+Native files are now required for these messages; older backend versions need
+reader compatibility before a downgrade.
+
+Actual pinned-server/native-bridge diagnostics and the local Desktop chat API
+confirmed exact inline/native response parity, older pages, stable live/history
+identity, authored injections, original-ask pinning, tool presentation/approval
+metadata and cache reads. The actual UI card-grouping model also passed. Portable
+desktop/mobile streaming, supplied tools, resume and cancellation still passed;
+rendered native mobile UI and live provider signup remain unverified.
 
 ## Further candidates, conditional on migration
 
@@ -65,7 +95,7 @@ real-provider signup and packaged cross-platform acceptance are not proven here.
 | `provider/provider-request-handler.ts` | Remove duplicated provider orchestration as runtime callers converge | Admission, task/run binding, attachments, exactly one recovery owner and delivery guarantees |
 | `provider/provider-process-manager-service.ts` | Shrink to platform process and provider selection adapters | Process custody, cancellation and account isolation |
 | `chat/chat-history-service.ts` | Retire provider-history reconstruction and legacy interpretation after native-history projection lands | Aglit authorship, task/participant metadata, scoped proof, legacy history and bounded pagination |
-| Timeline modules now under `runtime-api/src/node/conversations/` | Retire duplicate provider transcript storage for new native-backed conversations | Durable accepted-but-undelivered inputs, application-only events, causal order and old history |
+| Timeline modules now under `runtime-api/src/node/conversations/` | Verified assistant bodies now reference native storage; retire remaining provider copies only after consumer migration | Durable accepted-but-undelivered inputs, application-only events, causal order and old history |
 | `chat/session-init-service.ts` | Replace provider setup with shared runtime conversation creation | Authorized conversation binding, task preallocation and account/model selection |
 | Approval modules now under `runtime-api/src/node/approvals/` | Shared state machine is moved; remove duplicate provider persistence only after recovery parity | Exact request and execution identity, durable decisions, expiry, replay rejection and original execution ownership |
 

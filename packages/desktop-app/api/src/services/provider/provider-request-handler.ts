@@ -1,3 +1,4 @@
+import { referenceCodexTranscriptEntry } from '@aglit-ai/runtime-api/node/conversations/codex-transcript-reader';
 import { INTERNAL_PROVIDER_DISPATCH_HEADER, consumeInternalProviderDispatch } from '../../utils/internal-provider-dispatch';
 import { isAuthenticatedLocalSdkRequest } from '../sdk/local-sdk-authorization';
 import { ChatAideAdmissionService } from '../task/chat-aide-admission-service';
@@ -6658,14 +6659,16 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
                   const assistantLogEntry = {
                     role: 'assistant',
                     content: sanitizedContent,
-                    timestamp: new Date().toISOString(),
+                    timestamp: options?.timestamp ?? new Date().toISOString(),
                     ...(isPrewarmInvocation ? { hidden: true } : {}),
                     metadata,
                   };
                   // Skip file I/O in hidden mode (ephemeral invocations)
                   if (!hidden) {
                     try {
-                      appendSessionTimelineEntry(sessionPath, assistantLogEntry);
+                      appendSessionTimelineEntry(sessionPath, referenceCodexTranscriptEntry(
+                        sessionPath, assistantLogEntry, adapterContext.runtimeState.codexNativeHistory
+                      ));
                     } catch (error) {
                       console.warn(
                         'âš ï¸ [ProviderInvocationRouter] Failed to log assistant message:',

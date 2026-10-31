@@ -1,3 +1,5 @@
+import { readCodexTranscript } from './codex-transcript-reader';
+import { TimelineMessageIntegrityError } from './timeline-integrity-error';
 import fs from 'fs';
 import path from 'path';
 import { createHash, randomUUID } from 'crypto';
@@ -24,7 +26,7 @@ const compactTimelineValue = (value: unknown, depth = 0): unknown => {
   return compacted;
 };
 
-export class TimelineUserMessageIntegrityError extends Error {}
+export class TimelineUserMessageIntegrityError extends TimelineMessageIntegrityError {}
 
 const userEntryPath = (chunkPath: string, digest: string): string =>
   path.join(path.dirname(chunkPath), 'user-entries', digest + '.json');
@@ -93,9 +95,10 @@ export const serializeTimelineEntry = (
 
 export const parseTimelineLine = (
   line: string,
-  chunkPath: string
+  chunkPath: string,
+  readNativeContent?: (reference: unknown) => string
 ): SessionTimelineLogEntry | null => {
-  let entry: SessionTimelineLogEntry & { timelineUserEntryDigest?: string };
+  let entry: SessionTimelineLogEntry & { timelineUserEntryDigest?: string; codexTranscript?: unknown };
   try {
     entry = JSON.parse(line);
   } catch (error) {
@@ -135,6 +138,15 @@ export const parseTimelineLine = (
           (error instanceof Error ? error.message : String(error))
       );
     }
+  }
+  if (entry.codexTranscript !== undefined) {
+    if (entry.role !== 'assistant' || entry.content !== '') {
+      throw new TimelineMessageIntegrityError('Invalid Codex transcript receipt');
+    }
+    const { codexTranscript, ...receipt } = entry;
+    return { ...receipt, content: readNativeContent
+      ? readNativeContent(codexTranscript)
+      : readCodexTranscript(path.dirname(path.dirname(chunkPath)), codexTranscript) };
   }
   return entry;
 };
