@@ -198,6 +198,13 @@ function ensureSwiftBinary() {
     throw new Error('Failed to build screen-capture-helper (swift build exited with error).');
   }
 
+  // Public helpers must not retain linker debug-map paths from the build account.
+  // Strip before the existing company signing and helper-source/hash admission.
+  if (process.env.AGLIT_GITHUB_RELEASE === '1' && process.env.AGLIT_GITHUB_RELEASE_PACKAGE === 'desktop-app') {
+    const stripped = spawnSync('/usr/bin/strip', ['-S', binaryPath], { stdio: 'inherit' });
+    if (stripped.error || stripped.status !== 0) throw new Error('Failed to strip public helper debug symbols.');
+  }
+
   if (!fs.existsSync(binaryPath)) {
     throw new Error(`Screen capture helper binary not found after build: ${binaryPath}`);
   }
