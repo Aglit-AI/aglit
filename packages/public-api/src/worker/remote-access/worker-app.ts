@@ -1,3 +1,4 @@
+import { enrolledComputerIdentity } from '../computer-identity';
 import { mobileSubscriptionStatus, type MobileBillingEnv } from '../mobile-subscription-service';
 import type { components } from '@aglit-ai/types/generated/public-api-types';
 import { requestKvMiddleware } from '../request-kv';
@@ -12,7 +13,7 @@ import {
   type TeamMember,
   type TeamPolicy,
 } from '../team-access-state';
-import type { TeamDefinition } from '../team-access-catalog';
+import { teamsForEmail, type TeamDefinition } from '../team-access-catalog';
 import type { InvitationBootstrapRuntime, PersistedInvitationChat } from '../team-access-bootstrap';
 import {
   RemoteAuthenticationUnavailableError,
@@ -39,48 +40,24 @@ import {
   createAuthorizationService,
 } from '../../services/authorization-service';
 import { infoLog, initializeInfoLogging } from '../../core/info-logging';
-import { warnRepeatedUpstreamFailure } from '../../core/dev-request-logging';
 import {
-  EmailLoginError,
   normalizeEmailAddress,
-  requestEmailLoginChallengeCode,
-  verifyEmailLoginChallengeCode,
 } from '../email-login-shared';
-import {
-  BUILTIN_COMPANY_ALLOWLIST,
-  type BuiltinCompanyAllowlistEntry,
-} from '../builtin-company-allowlist';
-import generatedEnterpriseWorkspaces from '../../../../pipeline-app/data/generated-enterprise-workspaces.json';
-import {
-  alignResolvedEmployeeAuthContext,
-  applyEmployeeAuthAgent,
-  resolveEmployeeAuthContext,
-} from './employee-auth-context';
-import managedDeviceRegistryRaw from '../../../../pipeline-app/data/managed-device-registry.json';
-import { isManagedDeviceViewerAuthorizedWithTeamAccess, authorizedManagedDeviceIds } from './managed-device-viewer-access';
+import { isDeviceViewerAuthorizedByTeam, authorizedTeamDeviceIds } from './team-device-access';
 import { createAuthorizedRemoteMiddleware, getAuthorizedRemoteContext, remoteHuman, authorizedRemoteDevice } from './authorized-context';
 import { authenticateRemotePrincipal } from './principal-adapter';
 
 export {
-  isManagedDeviceViewerAuthorized,
-  isManagedDeviceViewerAuthorizedWithTeamAccess,
-} from './managed-device-viewer-access';
-import {
-  normalizeManagedDeviceRegistry as normalizeManagedDeviceRegistryEntries,
-  isManagedNativeWindowsRuntime,
-  type ManagedDeviceRegistryEntry,
-} from '../managed-device-registry-types';
-import { buildManagedDeviceAgentEmailBoxes } from '../managed-device-email-boxes';
+  isDeviceViewerAuthorizedByTeam,
+} from './team-device-access';
 import { createModelProxyAuthToken } from '../model-proxy-auth-token';
 import { createHash, createPrivateKey, createPublicKey } from 'node:crypto';
 import { getCloudflareRealtimeHealth } from '../cloudflare-realtime-health';
 import { type DeviceAuthResult } from '../third-party-api/device-signature-auth';
 import type { AuthenticatedEmployeeRequest } from './employee-task-delegation-auth';
 import {
-  AUTH_PROXY_RETRY_DELAYS_MS,
   REMOTE_ACCESS_REQUEST_HEADER,
   delay,
-  fetchAuthProxyRequest,
   shouldRetryAuthProxyFailure,
 } from './proxy-transport';
 import {
@@ -95,7 +72,6 @@ import {
   getLocalDevRemoteAccessOriginForDevice,
   resolveRegisteredDeviceTunnelOrigin,
   isLocalDevRemoteSurfaceRequest,
-  resolveAuthProxyTunnelOrigin,
   isLoopbackHostname,
   isRemoteRuntimeApiPath,
   loadStaticChatTemplate,
@@ -113,15 +89,11 @@ import { registerRemoteDesktopRealtimeRoutes } from './realtime-handlers';
 import { isLongLivedRemoteChatProxyRequest } from './long-lived-proxy-request';
 import { createRemoteDesktopRealtimeHandlers } from './realtime-service';
 import {
-  buildWorkspaceBootstrapAuthFallback,
   emailDomainForLog,
   hasRuntimeAuthBootstrapMaterial,
-  isAllowedEmailForPatterns,
   maskEmailForLog,
-  normalizeRemoteAccessAllowedEmailPatterns,
   trimOptionalString,
 } from './email-access-policy';
-export { buildWorkspaceBootstrapAuthFallback } from './email-access-policy';
 import {
   PRODUCTION_SESSION_SYNC_ORIGINS,
   SAFE_HTTP_METHODS,
@@ -144,26 +116,19 @@ import {
 } from './shell-path-rewrite';
 import type {
   AuthenticatedUser,
-  CompanyMembershipScopeRecord,
-  CompanyMembershipUserIndexRecord,
   DeviceRegistration,
-  GlobalRemoteDeviceIndexRecord,
   ProxiedRequestOptions,
   PublicRemoteBootstrapDevice,
   PublicRemoteBootstrapPayload,
-  PublishedWorkspaceReferenceRecord,
   RemoteChatEnv,
   ScopedRemoteDeviceRecord,
-  ScopedRemoteDeviceScopeIndexRecord,
   TunnelRegistration,
 } from './contracts';
 
 type HonoRequestContext = Context;
 
-const WORKSPACE_COLOR_THEMES_ENABLED = false;
 
 const REMOTE_DEVICE_HEALTHY_MAX_AGE_MS = 10 * 60 * 1000;
-const MANAGED_REMOTE_DEVICE_HEALTHY_MAX_AGE_MS = 2 * 60 * 60 * 1000;
 const REMOTE_API_PREFIX = '/remote-access/api';
 const REMOTE_USER_API_PREFIX = '/remote-access/user/api';
 const REMOTE_PUBLIC_API_PREFIX = '/remote-access/public/api';
@@ -188,41 +153,8 @@ const REMOTE_ACCESS_PROXY_ROUTE_PATTERNS = [
   ...REMOTE_ACCESS_PAGE_ENTRIES,
   ...REMOTE_ACCESS_PAGE_ENTRIES.map(route => `${route}/`),
 ] as const;
-const MANAGED_DEVICE_REGISTRY_ENTRIES =
-  normalizeManagedDeviceRegistryEntries(managedDeviceRegistryRaw);
-const MANAGED_DEVICE_REGISTRY_BY_ID = new Map(
-  MANAGED_DEVICE_REGISTRY_ENTRIES.filter(
-    entry => typeof entry.deviceId === 'string' && entry.deviceId.trim().length > 0
-  ).map(entry => [entry.deviceId!.trim(), entry])
-);
-
-const isHiddenHostRuntimeTarget = (value: unknown): boolean => {
-  if (!value || typeof value !== 'object') {
-    return false;
-  }
-  const record = value as { deviceId?: unknown; runtimeTarget?: unknown };
-  const deviceId = typeof record.deviceId === 'string' ? record.deviceId.trim() : '';
-  const registryEntry = deviceId ? MANAGED_DEVICE_REGISTRY_BY_ID.get(deviceId) : undefined;
-  // Registry placement wins over a stale stored host flag.
-  if (registryEntry) {
-    return registryEntry.runtimeTarget === 'host' && !isManagedNativeWindowsRuntime(registryEntry);
-  }
-  return record.runtimeTarget === 'host';
-};
-
-const resolveDeviceDisplayName = (
-  deviceId: string | null | undefined,
-  ...candidates: Array<string | null | undefined>
-): string => {
-  for (const candidate of candidates) {
-    const trimmed = typeof candidate === 'string' ? candidate.trim() : '';
-    if (trimmed) {
-      return trimmed;
-    }
-  }
-  const normalizedDeviceId = typeof deviceId === 'string' ? deviceId.trim() : '';
-  return normalizedDeviceId || 'unknown-device';
-};
+const isHiddenHostRuntimeTarget = (value: unknown): boolean =>
+  Boolean(value && typeof value === 'object' && (value as { runtimeTarget?: string }).runtimeTarget === 'host');
 
 const isLoginSafeMetadataString = (
   value: unknown,
@@ -245,7 +177,6 @@ const isLoginSafeMetadataString = (
 };
 
 // A company domain or a particular email address never grants device access.
-const buildRemoteAccessAllowedEmailPatternsForCompanyDomain = (_companyDomain: string | null | undefined): string[] => [];
 
 const buildPublicLoginHintPayload = (
   accessPayload: Record<string, unknown> | null | undefined,
@@ -258,19 +189,6 @@ const buildPublicLoginHintPayload = (
   const rawCompanyLogoUrl = accessPayload.companyLogoUrl;
   if (isLoginSafeMetadataString(rawCompanyLogoUrl, hiddenIds)) {
     hint.companyLogoUrl = rawCompanyLogoUrl.trim();
-  }
-  const websiteBranding = isRecord(accessPayload.websiteBranding)
-    ? accessPayload.websiteBranding
-    : null;
-  const brandColors = isRecord(websiteBranding?.brandColors) ? websiteBranding.brandColors : null;
-  if (WORKSPACE_COLOR_THEMES_ENABLED && brandColors) {
-    hint.websiteBranding = { brandColors };
-  }
-  const allowedEmailPatterns = normalizeRemoteAccessAllowedEmailPatterns(
-    accessPayload.remoteAccessAllowedEmailPatterns
-  );
-  if (allowedEmailPatterns.length > 0) {
-    hint.remoteAccessAllowedEmailPatterns = allowedEmailPatterns;
   }
   return Object.keys(hint).length > 0 ? hint : null;
 };
@@ -309,25 +227,11 @@ const stripLoginDeviceMetadata = (payload: Record<string, unknown>): Record<stri
   return sanitized;
 };
 
-const getEnabledDevices = (record: TunnelRegistration): DeviceRegistration[] => {
-  if (record.devices && record.devices.length > 0) {
-    return record.devices.filter(d => d.enabled);
-  }
-  return [];
-};
-
-/**
- * Select the primary device for routing, preferring healthy devices first.
- */
 const selectPrimaryDevice = (devices: DeviceRegistration[]): DeviceRegistration | null => {
   if (!devices.length) {
     return null;
   }
   return orderDevicesByHealthAndRecency(devices)[0] ?? null;
-};
-
-const orderDevicesForFallback = (devices: DeviceRegistration[]): DeviceRegistration[] => {
-  return orderDevicesByHealthAndRecency(devices);
 };
 
 const asRecord = (value: unknown): Record<string, unknown> | null =>
@@ -378,614 +282,13 @@ const isRemoteDeviceHealthy = (
   now = Date.now()
 ): boolean => {
   const timestamp = getRemoteDeviceTimestamp(device);
-  const maxAgeMs =
-    device?.managedByRegistry === true
-      ? MANAGED_REMOTE_DEVICE_HEALTHY_MAX_AGE_MS
-      : REMOTE_DEVICE_HEALTHY_MAX_AGE_MS;
-  return timestamp > 0 && now - timestamp <= maxAgeMs;
+  return timestamp > 0 && now - timestamp <= REMOTE_DEVICE_HEALTHY_MAX_AGE_MS;
 };
 
 const GLOBAL_REMOTE_DEVICE_KEY_PREFIX = 'workspace-device:global:device:';
-const SCOPED_REMOTE_DEVICE_SCOPE_INDEX_PREFIX = 'workspace-device:index:scope:';
-const GLOBAL_REMOTE_DEVICE_LIST_INDEX_KEY = 'workspace-device:index:global:devices';
-const AGLIT_REFERENCE_BY_ID_PREFIX = 'aglit-reference-by-id:';
-const COMPANY_MEMBERSHIP_USER_INDEX_PREFIX = 'company-membership-index:user:';
-
-const resolveManagedRegistryDeviceMetadata = (
-  deviceId: string | null | undefined,
-  managedByRegistry: boolean | null | undefined
-):
-  | (Pick<DeviceRegistration, 'deviceName'> &
-      Partial<
-        Pick<
-          DeviceRegistration,
-          'agentEmailBoxes' | 'platform' | 'runtimeTarget' | 'specs' | 'managedWorkspaces'
-        >
-      >)
-  | null => {
-  const normalizedDeviceId = typeof deviceId === 'string' ? deviceId.trim() : '';
-  if (!normalizedDeviceId) {
-    return null;
-  }
-  const entry = MANAGED_DEVICE_REGISTRY_BY_ID.get(normalizedDeviceId);
-  if (!entry && managedByRegistry !== true) {
-    return null;
-  }
-  const deviceName =
-    typeof entry?.deviceName === 'string' && entry.deviceName.trim().length > 0
-      ? entry.deviceName.trim()
-      : null;
-  if (!deviceName) {
-    return null;
-  }
-  const agentEmailBoxes = entry ? buildManagedDeviceAgentEmailBoxes(entry) : undefined;
-  return {
-    deviceName,
-    ...(agentEmailBoxes ? { agentEmailBoxes } : {}),
-    ...(entry?.platform ? { platform: entry.platform } : {}),
-    ...(entry?.runtimeTarget === 'host' ? { runtimeTarget: 'host' } : {}),
-    ...(entry?.specs ? { specs: entry.specs } : {}),
-    ...(entry?.workspaces?.length
-      ? {
-          managedWorkspaces: entry.workspaces.map(workspace => ({
-            slug: workspace.slug,
-            ...(typeof workspace.taskIdPrefix === 'string' &&
-            workspace.taskIdPrefix.trim().length > 0
-              ? { taskIdPrefix: workspace.taskIdPrefix.trim() }
-              : {}),
-            ...(typeof workspace.workspaceId === 'string' && workspace.workspaceId.trim().length > 0
-              ? { workspaceId: workspace.workspaceId.trim() }
-              : {}),
-            ...(typeof workspace.companyId === 'string' && workspace.companyId.trim().length > 0
-              ? { companyId: workspace.companyId.trim() }
-              : {}),
-            ...(typeof workspace.companyName === 'string' && workspace.companyName.trim().length > 0
-              ? { companyName: workspace.companyName.trim() }
-              : {}),
-            ...(typeof workspace.companyLogoUrl === 'string' &&
-            workspace.companyLogoUrl.trim().length > 0
-              ? { companyLogoUrl: workspace.companyLogoUrl.trim() }
-              : {}),
-            ...(typeof workspace.primaryAssistantAgentId === 'string' &&
-            workspace.primaryAssistantAgentId.trim().length > 0
-              ? { primaryAssistantAgentId: workspace.primaryAssistantAgentId.trim() }
-              : {}),
-            ...(typeof workspace.primaryAssistantName === 'string' &&
-            workspace.primaryAssistantName.trim().length > 0
-              ? { primaryAssistantName: workspace.primaryAssistantName.trim() }
-              : {}),
-            ...(typeof workspace.primaryAssistantShortDescription === 'string' &&
-            workspace.primaryAssistantShortDescription.trim().length > 0
-              ? {
-                  primaryAssistantShortDescription:
-                    workspace.primaryAssistantShortDescription.trim(),
-                }
-              : {}),
-            ...(Array.isArray(workspace.primaryAssistantExamplePhrases)
-              ? { primaryAssistantExamplePhrases: workspace.primaryAssistantExamplePhrases }
-              : {}),
-            ...(asRecord(workspace.runtimeConfig)
-              ? { runtimeConfig: workspace.runtimeConfig }
-              : {}),
-            remoteAccessAllowedEmailPatterns: normalizeRemoteAccessAllowedEmailPatterns(
-              workspace.remoteAccessAllowedEmailPatterns
-            ),
-          })),
-        }
-      : {}),
-  };
-};
-
-type BundledManagedRemoteDeviceIndexes = {
-  byDeviceId: Map<string, ScopedRemoteDeviceRecord[]>;
-  byScope: Map<string, ScopedRemoteDeviceRecord[]>;
-  globalByDeviceId: Map<string, ScopedRemoteDeviceRecord>;
-  globalDevices: ScopedRemoteDeviceRecord[];
-};
-
-let bundledManagedRemoteDeviceIndexes: BundledManagedRemoteDeviceIndexes | null = null;
-
-const isManagedRemoteAccessScopeType = (
-  value: unknown
-): value is NonNullable<ScopedRemoteDeviceRecord['scopeType']> =>
-  value === 'company' || value === 'organization' || value === 'team';
-
-const normalizeManagedRegistryWorkspaceRecord = (
-  workspace: NonNullable<ManagedDeviceRegistryEntry['workspaces']>[number]
-): NonNullable<ScopedRemoteDeviceRecord['managedWorkspaces']>[number] | null => {
-  const slug = typeof workspace.slug === 'string' ? workspace.slug.trim() : '';
-  if (!slug) {
-    return null;
-  }
-  return {
-    slug,
-    ...(typeof workspace.notes === 'string' && workspace.notes.trim().length > 0
-      ? { notes: workspace.notes.trim() }
-      : {}),
-    ...(typeof workspace.taskIdPrefix === 'string' && workspace.taskIdPrefix.trim().length > 0
-      ? { taskIdPrefix: workspace.taskIdPrefix.trim() }
-      : {}),
-    ...(typeof workspace.workspaceId === 'string' && workspace.workspaceId.trim().length > 0
-      ? { workspaceId: workspace.workspaceId.trim() }
-      : {}),
-    ...(typeof workspace.companyId === 'string' && workspace.companyId.trim().length > 0
-      ? { companyId: workspace.companyId.trim().toLowerCase() }
-      : {}),
-    ...(typeof workspace.companyName === 'string' && workspace.companyName.trim().length > 0
-      ? { companyName: workspace.companyName.trim() }
-      : {}),
-    ...(typeof workspace.companyLogoUrl === 'string' && workspace.companyLogoUrl.trim().length > 0
-      ? { companyLogoUrl: workspace.companyLogoUrl.trim() }
-      : {}),
-    ...(typeof workspace.primaryAssistantAgentId === 'string' &&
-    workspace.primaryAssistantAgentId.trim().length > 0
-      ? { primaryAssistantAgentId: workspace.primaryAssistantAgentId.trim() }
-      : {}),
-    ...(typeof workspace.primaryAssistantName === 'string' &&
-    workspace.primaryAssistantName.trim().length > 0
-      ? { primaryAssistantName: workspace.primaryAssistantName.trim() }
-      : {}),
-    ...(typeof workspace.primaryAssistantShortDescription === 'string' &&
-    workspace.primaryAssistantShortDescription.trim().length > 0
-      ? { primaryAssistantShortDescription: workspace.primaryAssistantShortDescription.trim() }
-      : {}),
-    ...(asRecord(workspace.runtimeConfig) ? { runtimeConfig: workspace.runtimeConfig } : {}),
-    remoteAccessAllowedEmailPatterns: normalizeRemoteAccessAllowedEmailPatterns(
-      workspace.remoteAccessAllowedEmailPatterns
-    ),
-  };
-};
-
-const normalizeManagedRegistryWorkspaces = (
-  entry: ManagedDeviceRegistryEntry
-): NonNullable<ScopedRemoteDeviceRecord['managedWorkspaces']> =>
-  (entry.workspaces ?? [])
-    .map(normalizeManagedRegistryWorkspaceRecord)
-    .filter(
-      (
-        workspace
-      ): workspace is NonNullable<ScopedRemoteDeviceRecord['managedWorkspaces']>[number] =>
-        Boolean(workspace)
-    );
-
-const buildBundledManagedRemoteDeviceRecord = (
-  entry: ManagedDeviceRegistryEntry,
-  scopeOverride?: Pick<ScopedRemoteDeviceRecord, 'scopeType' | 'scopeId' | 'companyId'>
-): ScopedRemoteDeviceRecord | null => {
-  const deviceId = typeof entry.deviceId === 'string' ? entry.deviceId.trim() : '';
-  const deviceName = typeof entry.deviceName === 'string' ? entry.deviceName.trim() : '';
-  if (!deviceId || !deviceName || entry.remoteAccess?.enabled === false) {
-    return null;
-  }
-
-  const now = new Date().toISOString();
-  const remoteAccess = entry.remoteAccess;
-  const scopeType = scopeOverride?.scopeType ?? remoteAccess?.scopeType;
-  const rawScopeId = scopeOverride?.scopeId ?? remoteAccess?.scopeId;
-  const scopeId = typeof rawScopeId === 'string' ? rawScopeId.trim() : '';
-  const rawCompanyId = scopeOverride?.companyId ?? remoteAccess?.companyId ?? scopeId;
-  const companyId = normalizeCompanyDomain(rawCompanyId) ?? undefined;
-  const managedWorkspaces = normalizeManagedRegistryWorkspaces(entry);
-  const allowedPatterns = normalizeRemoteAccessAllowedEmailPatterns(
-    entry.remoteAccessAllowedEmailPatterns
-  );
-
-  return {
-    deviceId,
-    deviceName,
-    ...(entry.platform ? { platform: entry.platform } : {}),
-    ...(entry.runtimeTarget === 'host' ? { runtimeTarget: 'host' } : {}),
-    ...(entry.specs ? { specs: entry.specs } : {}),
-    enabled: true,
-    registeredAt: now,
-    lastUpdated: now,
-    lastSeen: now,
-    managedByRegistry: true,
-    ...(isManagedRemoteAccessScopeType(scopeType) && scopeId ? { scopeType, scopeId } : {}),
-    ...(companyId ? { companyId } : {}),
-    ...(typeof remoteAccess?.organizationId === 'string' && remoteAccess.organizationId.trim()
-      ? { organizationId: remoteAccess.organizationId.trim() }
-      : {}),
-    ...(typeof remoteAccess?.teamId === 'string' && remoteAccess.teamId.trim()
-      ? { teamId: remoteAccess.teamId.trim() }
-      : {}),
-    ...(typeof remoteAccess?.ownerUserId === 'string' && remoteAccess.ownerUserId.trim()
-      ? { ownerUserId: remoteAccess.ownerUserId.trim() }
-      : {}),
-    ...(typeof remoteAccess?.ownerEmail === 'string' && remoteAccess.ownerEmail.trim()
-      ? { ownerEmail: remoteAccess.ownerEmail.trim().toLowerCase() }
-      : {}),
-    ...(allowedPatterns.length > 0 ? { remoteAccessAllowedEmailPatterns: allowedPatterns } : {}),
-    ...(managedWorkspaces.length > 0 ? { managedWorkspaces } : {}),
-  };
-};
-
-const managedRemoteDeviceScopeKey = (
-  scopeType: ScopedRemoteDeviceRecord['scopeType'],
-  scopeId: string | null | undefined
-): string | null => {
-  if (!isManagedRemoteAccessScopeType(scopeType)) {
-    return null;
-  }
-  const normalizedScopeId = typeof scopeId === 'string' ? scopeId.trim() : '';
-  return normalizedScopeId ? `${scopeType}:${normalizedScopeId}` : null;
-};
-
-const addBundledManagedScopedDevice = (
-  indexes: BundledManagedRemoteDeviceIndexes,
-  device: ScopedRemoteDeviceRecord | null
-): void => {
-  if (!device || device.enabled === false) {
-    return;
-  }
-  const deviceId = device.deviceId.trim();
-  const scopeKey = managedRemoteDeviceScopeKey(device.scopeType, device.scopeId);
-  if (!deviceId || !scopeKey) {
-    return;
-  }
-  indexes.byDeviceId.set(deviceId, [...(indexes.byDeviceId.get(deviceId) ?? []), device]);
-  indexes.byScope.set(scopeKey, [...(indexes.byScope.get(scopeKey) ?? []), device]);
-};
-
-const getBundledManagedRemoteDeviceIndexes = (): BundledManagedRemoteDeviceIndexes => {
-  if (bundledManagedRemoteDeviceIndexes) {
-    return bundledManagedRemoteDeviceIndexes;
-  }
-
-  const indexes: BundledManagedRemoteDeviceIndexes = {
-    byDeviceId: new Map(),
-    byScope: new Map(),
-    globalByDeviceId: new Map(),
-    globalDevices: [],
-  };
-
-  for (const entry of MANAGED_DEVICE_REGISTRY_ENTRIES) {
-    const globalRecord = buildBundledManagedRemoteDeviceRecord(entry);
-    if (!globalRecord) {
-      continue;
-    }
-    indexes.globalByDeviceId.set(globalRecord.deviceId, globalRecord);
-    indexes.globalDevices.push(globalRecord);
-    addBundledManagedScopedDevice(indexes, globalRecord);
-
-    for (const workspace of normalizeManagedRegistryWorkspaces(entry)) {
-      const companyId = normalizeCompanyDomain(workspace.companyId);
-      if (!companyId || companyId === globalRecord.scopeId) {
-        continue;
-      }
-      addBundledManagedScopedDevice(
-        indexes,
-        buildBundledManagedRemoteDeviceRecord(entry, {
-          scopeType: 'company',
-          scopeId: companyId,
-          companyId,
-        })
-      );
-    }
-  }
-
-  bundledManagedRemoteDeviceIndexes = indexes;
-  return indexes;
-};
-
-const mergeScopedRemoteDeviceRecordLists = (
-  ...lists: Array<ScopedRemoteDeviceRecord[] | null | undefined>
-): ScopedRemoteDeviceRecord[] | null => {
-  const merged: ScopedRemoteDeviceRecord[] = [];
-  for (const list of lists) {
-    if (Array.isArray(list)) {
-      merged.push(...list.filter(isScopedRemoteDeviceRecord));
-    }
-  }
-  return merged.length > 0 ? merged : null;
-};
-
-const findBundledManagedScopedDevice = (
-  candidateDeviceIds: readonly string[],
-  scopeKeys: readonly string[]
-): ScopedRemoteDeviceRecord | null => {
-  const indexes = getBundledManagedRemoteDeviceIndexes();
-  for (const deviceId of candidateDeviceIds) {
-    const devices = indexes.byDeviceId.get(deviceId) ?? [];
-    for (const scopeKey of scopeKeys) {
-      const match = devices.find(
-        device => managedRemoteDeviceScopeKey(device.scopeType, device.scopeId) === scopeKey
-      );
-      if (match && match.enabled !== false) {
-        return match;
-      }
-    }
-  }
-  return null;
-};
 
 const globalRemoteDeviceKey = (deviceId: string): string =>
   `${GLOBAL_REMOTE_DEVICE_KEY_PREFIX}${encodeURIComponent(deviceId.trim())}`;
-
-const scopedRemoteDeviceScopeIndexKey = (
-  scopeType: 'company' | 'organization' | 'team',
-  scopeId: string
-): string =>
-  `${SCOPED_REMOTE_DEVICE_SCOPE_INDEX_PREFIX}${scopeType}:${encodeURIComponent(scopeId.trim())}:devices`;
-
-const companyMembershipUserIndexKey = (userId: string): string =>
-  `${COMPANY_MEMBERSHIP_USER_INDEX_PREFIX}${encodeURIComponent(userId.trim())}`;
-
-const buildAglitReferenceByIdKey = (workspaceId: string): string =>
-  `${AGLIT_REFERENCE_BY_ID_PREFIX}${workspaceId.trim()}`;
-
-const AGLIT_COMPANY_DIRECTORY_PREFIX = 'aglit-company:';
-type GeneratedEnterpriseWorkspaceBootstrap = {
-  workspaceKey: string;
-  workspaceId: string;
-  vanitySubdomains: string[];
-  slug: string;
-  displayName: string;
-  companyId: string;
-  companyName: string;
-  companyLogoUrl?: string;
-  taskIdPrefix?: string;
-  primaryAssistantAgentId?: string;
-  primaryAssistantName?: string;
-  primaryAssistantShortDescription?: string;
-  primaryAssistantExamplePhrases?: string[];
-  remoteAccessAllowedEmailPatterns?: string[];
-  websiteBranding?: Record<string, unknown>;
-  runtimeConfig?: Record<string, unknown>;
-  bootstrapResources?: Record<string, unknown>;
-  isDemoComputer?: boolean;
-};
-
-const GENERATED_ENTERPRISE_WORKSPACES =
-  (generatedEnterpriseWorkspaces.workspaces as
-    | GeneratedEnterpriseWorkspaceBootstrap[]
-    | undefined) ?? [];
-
-const normalizeCompanyDomain = (value: string | null | undefined): string | null => {
-  if (typeof value !== 'string') {
-    return null;
-  }
-  const normalized = value.trim().toLowerCase();
-  return normalized.length > 0 ? normalized : null;
-};
-
-function resolveWorkspaceRemoteAccessAllowedEmailPatterns(
-  workspace: Pick<
-    GeneratedEnterpriseWorkspaceBootstrap,
-    'companyId' | 'remoteAccessAllowedEmailPatterns'
-  >
-): string[] {
-  const explicit = normalizeRemoteAccessAllowedEmailPatterns(
-    workspace.remoteAccessAllowedEmailPatterns
-  );
-  if (explicit.length > 0) {
-    return explicit;
-  }
-  const companyDomain = normalizeCompanyDomain(workspace.companyId);
-  return buildRemoteAccessAllowedEmailPatternsForCompanyDomain(companyDomain);
-}
-
-const toTrimmedString = (value: unknown): string | null =>
-  typeof value === 'string' && value.trim().length > 0 ? value.trim() : null;
-
-const firstMeaningfulLabel = (...values: Array<string | null | undefined>): string | null => {
-  for (const value of values) {
-    if (typeof value !== 'string') {
-      continue;
-    }
-    const trimmed = value.trim();
-    if (trimmed.length > 0) {
-      return trimmed;
-    }
-  }
-  return null;
-};
-
-const normalizeCompanyAssetLogoUrl = (companyLogoUrl: unknown): string | null => {
-  const raw = toTrimmedString(companyLogoUrl);
-  if (!raw) {
-    return null;
-  }
-  if (raw.startsWith('/remote-access/assets/company-assets/')) {
-    return raw;
-  }
-  try {
-    const url = new URL(raw);
-    if (
-      url.pathname.startsWith('/remote-access/assets/company-assets/') &&
-      (url.hostname === 'console.aglit.ai' || url.hostname.endsWith('.aglit.ai'))
-    ) {
-      return `${url.pathname}${url.search}${url.hash}`;
-    }
-  } catch {
-    return raw;
-  }
-  return raw;
-};
-
-const resolveBuiltinPublicWorkspaceBootstrap = (params: {
-  workspaceId?: string | null;
-  vanitySubdomain?: string | null;
-  requestOrigin?: string | null;
-}): {
-  accessPatch: Record<string, unknown> | null;
-  isDemoComputer: boolean;
-} => {
-  const workspaceId = toTrimmedString(params.workspaceId);
-  const match = GENERATED_ENTERPRISE_WORKSPACES.find(entry => Boolean(workspaceId) && entry.workspaceId === workspaceId) ?? null;
-
-  if (!match) {
-    return { accessPatch: null, isDemoComputer: false };
-  }
-
-  const companyLogoUrl = normalizeCompanyAssetLogoUrl(match.companyLogoUrl);
-  const remoteAccessAllowedEmailPatterns = resolveWorkspaceRemoteAccessAllowedEmailPatterns(match);
-
-  return {
-    accessPatch: {
-      workspaceId: match.workspaceId,
-      slug: match.slug,
-      displayName: match.displayName,
-      ...(match.taskIdPrefix ? { taskIdPrefix: match.taskIdPrefix } : {}),
-      companyId: match.companyId,
-      companyName: match.companyName,
-      ...(companyLogoUrl ? { companyLogoUrl } : {}),
-      ...(match.primaryAssistantAgentId
-        ? { primaryAssistantAgentId: match.primaryAssistantAgentId }
-        : {}),
-      ...(match.primaryAssistantName ? { primaryAssistantName: match.primaryAssistantName } : {}),
-      ...(match.primaryAssistantShortDescription
-        ? { primaryAssistantShortDescription: match.primaryAssistantShortDescription }
-        : {}),
-      ...(match.primaryAssistantExamplePhrases
-        ? { primaryAssistantExamplePhrases: match.primaryAssistantExamplePhrases }
-        : {}),
-      ...(remoteAccessAllowedEmailPatterns.length > 0 ? { remoteAccessAllowedEmailPatterns } : {}),
-      ...(match.websiteBranding ? { websiteBranding: match.websiteBranding } : {}),
-      ...(match.runtimeConfig ? { runtimeConfig: match.runtimeConfig } : {}),
-      ...(match.bootstrapResources ? { bootstrapResources: match.bootstrapResources } : {}),
-    },
-    isDemoComputer: match.isDemoComputer === true,
-  };
-};
-
-const resolveBuiltinWorkspaceAssistantBootstrap = (params: {
-  workspaceId?: string | null;
-  vanitySubdomain?: string | null;
-}): Record<string, unknown> | null => {
-  const match = resolveBuiltinPublicWorkspaceBootstrap(params).accessPatch;
-  if (!match) {
-    return null;
-  }
-  return {
-    ...(toTrimmedString(match.primaryAssistantAgentId)
-      ? { primaryAssistantAgentId: toTrimmedString(match.primaryAssistantAgentId) }
-      : {}),
-    ...(toTrimmedString(match.primaryAssistantName)
-      ? { primaryAssistantName: toTrimmedString(match.primaryAssistantName) }
-      : {}),
-    ...(toTrimmedString(match.primaryAssistantShortDescription)
-      ? {
-          primaryAssistantShortDescription: toTrimmedString(match.primaryAssistantShortDescription),
-        }
-      : {}),
-    ...(Array.isArray(match.primaryAssistantExamplePhrases)
-      ? { primaryAssistantExamplePhrases: match.primaryAssistantExamplePhrases }
-      : {}),
-  };
-};
-
-const buildGeneratedEnterpriseWorkspaceReference = (
-  workspace: GeneratedEnterpriseWorkspaceBootstrap
-): Record<string, unknown> => {
-  const companyLogoUrl = normalizeCompanyAssetLogoUrl(workspace.companyLogoUrl);
-  const remoteAccessAllowedEmailPatterns =
-    resolveWorkspaceRemoteAccessAllowedEmailPatterns(workspace);
-  return {
-    id: workspace.workspaceId,
-    workspaceId: workspace.workspaceId,
-    slug: workspace.slug,
-    displayName: workspace.displayName,
-    ...(workspace.taskIdPrefix ? { taskIdPrefix: workspace.taskIdPrefix } : {}),
-    scopeType: 'company',
-    scopeId: workspace.companyId,
-    companyId: workspace.companyId,
-    companyName: workspace.companyName,
-    origin: 'server',
-    ...(companyLogoUrl ? { companyLogoUrl } : {}),
-    ...(workspace.primaryAssistantAgentId
-      ? { primaryAssistantAgentId: workspace.primaryAssistantAgentId }
-      : {}),
-    ...(workspace.primaryAssistantName
-      ? { primaryAssistantName: workspace.primaryAssistantName }
-      : {}),
-    ...(workspace.primaryAssistantShortDescription
-      ? { primaryAssistantShortDescription: workspace.primaryAssistantShortDescription }
-      : {}),
-    ...(workspace.primaryAssistantExamplePhrases
-      ? { primaryAssistantExamplePhrases: workspace.primaryAssistantExamplePhrases }
-      : {}),
-    ...(remoteAccessAllowedEmailPatterns.length > 0 ? { remoteAccessAllowedEmailPatterns } : {}),
-    ...(workspace.websiteBranding ? { websiteBranding: workspace.websiteBranding } : {}),
-  };
-};
-
-const mergeGeneratedEnterpriseWorkspaceReferences = (
-  payload: unknown,
-  viewerEmail: string | null | undefined
-): unknown => {
-  if (!payload || typeof payload !== 'object' || !('references' in payload)) {
-    return payload;
-  }
-  const record = payload as Record<string, unknown>;
-  if (!Array.isArray(record.references)) {
-    return payload;
-  }
-  const references = [...record.references];
-  const existingIds = new Set(
-    references
-      .map(reference =>
-        reference && typeof reference === 'object'
-          ? toTrimmedString(
-              (reference as Record<string, unknown>).workspaceId ??
-                (reference as Record<string, unknown>).id
-            )
-          : null
-      )
-      .filter((id): id is string => Boolean(id))
-  );
-
-  for (const workspace of GENERATED_ENTERPRISE_WORKSPACES) {
-    if (existingIds.has(workspace.workspaceId)) {
-      continue;
-    }
-    if (!isAllowedEmailForPatterns(viewerEmail, workspace.remoteAccessAllowedEmailPatterns ?? [])) {
-      continue;
-    }
-    references.push(buildGeneratedEnterpriseWorkspaceReference(workspace));
-    existingIds.add(workspace.workspaceId);
-  }
-
-  return {
-    ...record,
-    references,
-  };
-};
-
-const getEmailDomain = (email: string | null | undefined): string | null => {
-  if (typeof email !== 'string') {
-    return null;
-  }
-  const normalized = email.trim().toLowerCase();
-  const atIndex = normalized.lastIndexOf('@');
-  if (atIndex <= 0 || atIndex >= normalized.length - 1) {
-    return null;
-  }
-  return normalized.slice(atIndex + 1);
-};
-
-const getCompanyDirectoryKey = (companyDomain: string): string =>
-  `${AGLIT_COMPANY_DIRECTORY_PREFIX}${companyDomain}`;
-
-const isCompanyDomainAllowed = async (
-  env: RemoteChatEnv,
-  companyDomain: string
-): Promise<boolean> => {
-  const normalizedDomain = normalizeCompanyDomain(companyDomain);
-  if (!normalizedDomain) {
-    return false;
-  }
-  if (BUILTIN_COMPANY_ALLOWLIST.has(normalizedDomain)) {
-    return true;
-  }
-  const existing = await env.USER_REGISTRY.get(getCompanyDirectoryKey(normalizedDomain), 'text');
-  return typeof existing === 'string' && existing.trim().length > 0;
-};
-
-const scopedRemoteDeviceScopePrefix = (
-  scopeType: 'company' | 'organization' | 'team',
-  scopeId: string
-): string => `workspace-device:scope:${scopeType}:${scopeId}:`;
 
 const isScopedRemoteDeviceRecord = (value: unknown): value is ScopedRemoteDeviceRecord => {
   return (
@@ -996,368 +299,21 @@ const isScopedRemoteDeviceRecord = (value: unknown): value is ScopedRemoteDevice
   );
 };
 
-const parseScopedRemoteDeviceRecordList = (value: unknown): ScopedRemoteDeviceRecord[] | null => {
-  if (!value || typeof value !== 'object') {
-    return null;
-  }
-  const devices = (value as { devices?: unknown }).devices;
-  if (!Array.isArray(devices)) {
-    return null;
-  }
-  return devices.filter(isScopedRemoteDeviceRecord);
-};
-
-const isCompanyMembershipScopeRecord = (value: unknown): value is CompanyMembershipScopeRecord => {
-  return (
-    Boolean(value) &&
-    typeof value === 'object' &&
-    typeof (value as { scopeType?: unknown }).scopeType === 'string' &&
-    typeof (value as { scopeId?: unknown }).scopeId === 'string' &&
-    typeof (value as { companyId?: unknown }).companyId === 'string'
-  );
-};
-
-const loadIndexedScopeDevices = async (
-  env: RemoteChatEnv,
-  scopeType: 'company' | 'organization' | 'team',
-  scopeId: string
-): Promise<ScopedRemoteDeviceRecord[] | null> => {
-  const bundledDevices =
-    getBundledManagedRemoteDeviceIndexes().byScope.get(`${scopeType}:${scopeId.trim()}`) ?? null;
-  if (!env.SCOPED_REMOTE_DEVICES) {
-    return mergeScopedRemoteDeviceRecordLists(bundledDevices);
-  }
-  const raw = await env.SCOPED_REMOTE_DEVICES.get(
-    scopedRemoteDeviceScopeIndexKey(scopeType, scopeId),
-    'text'
-  );
-  if (!raw) {
-    return mergeScopedRemoteDeviceRecordLists(bundledDevices);
-  }
-  try {
-    const parsed = JSON.parse(raw) as ScopedRemoteDeviceScopeIndexRecord;
-    return mergeScopedRemoteDeviceRecordLists(
-      bundledDevices,
-      parseScopedRemoteDeviceRecordList(parsed)
-    );
-  } catch {
-    return mergeScopedRemoteDeviceRecordLists(bundledDevices);
-  }
-};
-
-const loadIndexedGlobalDevices = async (
-  env: RemoteChatEnv
-): Promise<ScopedRemoteDeviceRecord[] | null> => {
-  const bundledDevices = getBundledManagedRemoteDeviceIndexes().globalDevices;
-  if (!env.SCOPED_REMOTE_DEVICES) {
-    return mergeScopedRemoteDeviceRecordLists(bundledDevices);
-  }
-  const raw = await env.SCOPED_REMOTE_DEVICES.get(GLOBAL_REMOTE_DEVICE_LIST_INDEX_KEY, 'text');
-  if (!raw) {
-    return mergeScopedRemoteDeviceRecordLists(bundledDevices);
-  }
-  try {
-    const parsed = JSON.parse(raw) as GlobalRemoteDeviceIndexRecord;
-    return mergeScopedRemoteDeviceRecordLists(
-      bundledDevices,
-      parseScopedRemoteDeviceRecordList(parsed)
-    );
-  } catch {
-    return mergeScopedRemoteDeviceRecordLists(bundledDevices);
-  }
-};
-
 const scopedRemoteDeviceToDeviceRegistration = (
   device: ScopedRemoteDeviceRecord
 ): DeviceRegistration | null => {
   if (!isScopedRemoteDeviceRecord(device) || device.enabled === false) {
     return null;
   }
-  const registryMetadata = resolveManagedRegistryDeviceMetadata(
-    device.deviceId,
-    device.managedByRegistry
-  );
-  if (isHiddenHostRuntimeTarget(device)) {
-    return null;
-  }
-  const registryOwnsRuntimeTarget = MANAGED_DEVICE_REGISTRY_BY_ID.has(device.deviceId.trim());
-  const effectiveRuntimeTarget = registryOwnsRuntimeTarget
-    ? registryMetadata?.runtimeTarget
-    : (registryMetadata?.runtimeTarget ?? device.runtimeTarget);
+  if (isHiddenHostRuntimeTarget(device)) return null;
   return {
-    deviceId: device.deviceId,
-    deviceName: resolveDeviceDisplayName(
-      device.deviceId,
-      registryMetadata?.deviceName,
-      device.deviceName
-    ),
-    enabled: true,
-    registeredAt: device.registeredAt || '',
-    lastUpdated: device.lastUpdated || '',
+    deviceId: device.deviceId, deviceName: device.deviceName || device.deviceId, enabled: true,
+    registeredAt: device.registeredAt || '', lastUpdated: device.lastUpdated || '',
     ...(device.lastSeen ? { lastSeen: device.lastSeen } : {}),
-    ...(device.managedByRegistry === true ? { managedByRegistry: true } : {}),
-    ...((device.platform ?? registryMetadata?.platform)
-      ? { platform: device.platform ?? registryMetadata?.platform }
-      : {}),
-    ...(effectiveRuntimeTarget ? { runtimeTarget: effectiveRuntimeTarget } : {}),
-    ...((device.specs ?? registryMetadata?.specs)
-      ? { specs: device.specs ?? registryMetadata?.specs }
-      : {}),
-    ...((registryMetadata?.managedWorkspaces ?? device.managedWorkspaces)?.length
-      ? { managedWorkspaces: registryMetadata?.managedWorkspaces ?? device.managedWorkspaces }
-      : {}),
+    ...(device.platform ? { platform: device.platform } : {}),
+    ...(device.specs ? { specs: device.specs } : {}),
+    ...(device.runtimeTarget ? { runtimeTarget: device.runtimeTarget } : {}),
   };
-};
-
-const buildDeterministicDeviceRegistration = (
-  env: RemoteChatEnv,
-  deviceId: string | null | undefined,
-  overrides: Partial<DeviceRegistration> = {}
-): DeviceRegistration | null => {
-  const normalizedDeviceId = typeof deviceId === 'string' ? deviceId.trim() : '';
-  if (!normalizedDeviceId || !buildDeterministicDeviceApiOrigin(normalizedDeviceId, env)) {
-    return null;
-  }
-  return {
-    deviceId: normalizedDeviceId,
-    deviceName: resolveDeviceDisplayName(normalizedDeviceId, overrides.deviceName),
-    enabled: overrides.enabled ?? true,
-    registeredAt: overrides.registeredAt ?? '',
-    lastUpdated: overrides.lastUpdated ?? '',
-    ...(overrides.lastSeen ? { lastSeen: overrides.lastSeen } : {}),
-    ...(overrides.managedByRegistry === true ? { managedByRegistry: true } : {}),
-    ...(overrides.platform ? { platform: overrides.platform } : {}),
-    ...(overrides.specs ? { specs: overrides.specs } : {}),
-    ...(overrides.managedWorkspaces?.length
-      ? { managedWorkspaces: overrides.managedWorkspaces }
-      : {}),
-  };
-};
-
-const resolveDeterministicDeviceOverrides = (
-  deviceId: string | null | undefined,
-  fallback?: string
-): Partial<DeviceRegistration> => {
-  const registryMetadata = resolveManagedRegistryDeviceMetadata(deviceId, true);
-  return {
-    deviceName: resolveDeviceDisplayName(deviceId, registryMetadata?.deviceName, fallback),
-    ...(registryMetadata?.platform ? { platform: registryMetadata.platform } : {}),
-    ...(registryMetadata?.specs ? { specs: registryMetadata.specs } : {}),
-    ...(registryMetadata?.managedWorkspaces?.length
-      ? { managedWorkspaces: registryMetadata.managedWorkspaces }
-      : {}),
-  };
-};
-
-const listCompanyMembershipsForUser = async (
-  env: RemoteChatEnv,
-  userId: string
-): Promise<CompanyMembershipScopeRecord[]> => {
-  const normalizedUserId = typeof userId === 'string' ? userId.trim() : '';
-  if (!normalizedUserId) {
-    return [];
-  }
-
-  const indexedRaw = await env.USER_REGISTRY.get(
-    companyMembershipUserIndexKey(normalizedUserId),
-    'text'
-  );
-  if (indexedRaw) {
-    try {
-      const parsed = JSON.parse(indexedRaw) as CompanyMembershipUserIndexRecord;
-      if (Array.isArray(parsed.memberships)) {
-        return parsed.memberships.filter(isCompanyMembershipScopeRecord);
-      }
-    } catch {
-      return [];
-    }
-  }
-  return [];
-};
-
-const buildScopedRemoteDeviceScopePrefixes = (
-  memberships: CompanyMembershipScopeRecord[]
-): string[] => {
-  const prefixes = new Set<string>();
-
-  for (const membership of memberships) {
-    const normalizedCompanyId = normalizeCompanyDomain(membership.companyId);
-    if (normalizedCompanyId) {
-      prefixes.add(scopedRemoteDeviceScopePrefix('company', normalizedCompanyId));
-    }
-
-    if (membership.scopeType === 'company' && membership.scopeId?.trim()) {
-      prefixes.add(scopedRemoteDeviceScopePrefix('company', membership.scopeId.trim()));
-    }
-
-    const organizationId =
-      typeof membership.organizationId === 'string' ? membership.organizationId.trim() : '';
-    if (organizationId) {
-      prefixes.add(scopedRemoteDeviceScopePrefix('organization', organizationId));
-    }
-
-    if (membership.scopeType === 'organization' && membership.scopeId?.trim()) {
-      prefixes.add(scopedRemoteDeviceScopePrefix('organization', membership.scopeId.trim()));
-    }
-
-    const teamId = typeof membership.teamId === 'string' ? membership.teamId.trim() : '';
-    if (teamId) {
-      prefixes.add(scopedRemoteDeviceScopePrefix('team', teamId));
-    }
-
-    if (membership.scopeType === 'team' && membership.scopeId?.trim()) {
-      prefixes.add(scopedRemoteDeviceScopePrefix('team', membership.scopeId.trim()));
-    }
-  }
-
-  return Array.from(prefixes.values());
-};
-
-const loadScopedSharedDeviceForUser = async (
-  env: RemoteChatEnv,
-  userId: string,
-  deviceId: string
-): Promise<ScopedRemoteDeviceRecord | null> => {
-  const candidateDeviceIds = getRemoteDeviceIdAliases(deviceId);
-  if (candidateDeviceIds.length === 0) {
-    return null;
-  }
-
-  const memberships = await listCompanyMembershipsForUser(env, userId);
-  const prefixes = buildScopedRemoteDeviceScopePrefixes(memberships);
-  const scopeKeys = prefixes
-    .map(prefix =>
-      prefix.startsWith('workspace-device:scope:')
-        ? prefix.slice('workspace-device:scope:'.length).replace(/:$/, '')
-        : ''
-    )
-    .filter(Boolean);
-  const bundledMatch = findBundledManagedScopedDevice(candidateDeviceIds, scopeKeys);
-  if (bundledMatch) {
-    return bundledMatch;
-  }
-  if (!env.SCOPED_REMOTE_DEVICES) {
-    return null;
-  }
-  for (const normalizedDeviceId of candidateDeviceIds) {
-    for (const prefix of prefixes) {
-      const raw = await env.SCOPED_REMOTE_DEVICES.get(
-        `${prefix}device:${normalizedDeviceId}`,
-        'text'
-      );
-      if (!raw) {
-        continue;
-      }
-      try {
-        const parsed = JSON.parse(raw) as ScopedRemoteDeviceRecord;
-        if (parsed && parsed.enabled !== false) {
-          return parsed;
-        }
-      } catch {
-        // Ignore malformed records and continue searching other accessible scopes.
-      }
-    }
-  }
-
-  return null;
-};
-
-const loadCompanyScopedSharedDeviceForEmailDomain = async (
-  env: RemoteChatEnv,
-  email: string | null | undefined,
-  deviceId: string
-): Promise<ScopedRemoteDeviceRecord | null> => {
-  const candidateDeviceIds = getRemoteDeviceIdAliases(deviceId);
-  const companyId = normalizeCompanyDomain(getEmailDomain(email));
-  if (candidateDeviceIds.length === 0 || !companyId) {
-    return null;
-  }
-  if (!(await isCompanyDomainAllowed(env, companyId))) {
-    return null;
-  }
-  const bundledMatch = findBundledManagedScopedDevice(candidateDeviceIds, [`company:${companyId}`]);
-  if (bundledMatch) {
-    return bundledMatch;
-  }
-  if (!env.SCOPED_REMOTE_DEVICES) {
-    return null;
-  }
-  for (const normalizedDeviceId of candidateDeviceIds) {
-    const raw = await env.SCOPED_REMOTE_DEVICES.get(
-      `${scopedRemoteDeviceScopePrefix('company', companyId)}device:${normalizedDeviceId}`,
-      'text'
-    );
-    if (!raw) {
-      continue;
-    }
-    try {
-      const parsed = JSON.parse(raw) as ScopedRemoteDeviceRecord;
-      if (parsed && parsed.enabled !== false) {
-        return parsed;
-      }
-    } catch {
-      // Ignore malformed records and continue searching aliases.
-    }
-  }
-  return null;
-};
-
-const loadPublishedWorkspaceReferenceById = async (
-  env: RemoteChatEnv,
-  workspaceId: string | null | undefined
-): Promise<PublishedWorkspaceReferenceRecord | null> => {
-  const normalizedWorkspaceId = workspaceId?.trim();
-  if (!normalizedWorkspaceId) {
-    return null;
-  }
-
-  const builtinWorkspaceMatch = GENERATED_ENTERPRISE_WORKSPACES.find(
-    entry => entry.workspaceId === normalizedWorkspaceId
-  );
-  if (builtinWorkspaceMatch?.companyId) {
-    return {
-      id: normalizedWorkspaceId,
-      scopeType: 'company',
-      scopeId: builtinWorkspaceMatch.companyId,
-    };
-  }
-
-  const referenceKey = await env.USER_REGISTRY.get(
-    buildAglitReferenceByIdKey(normalizedWorkspaceId),
-    'text'
-  );
-  if (!referenceKey) {
-    return null;
-  }
-
-  const raw = await env.USER_REGISTRY.get(referenceKey, 'text');
-  if (!raw) {
-    return null;
-  }
-
-  try {
-    const parsed = JSON.parse(raw) as PublishedWorkspaceReferenceRecord;
-    if (!parsed || typeof parsed !== 'object') {
-      return null;
-    }
-    const scopeType =
-      parsed.scopeType === 'company' ||
-      parsed.scopeType === 'organization' ||
-      parsed.scopeType === 'team'
-        ? parsed.scopeType
-        : undefined;
-    const scopeId = typeof parsed.scopeId === 'string' ? parsed.scopeId.trim() : '';
-    if (!scopeType || !scopeId) {
-      return null;
-    }
-    return {
-      id: typeof parsed.id === 'string' ? parsed.id.trim() : normalizedWorkspaceId,
-      scopeType,
-      scopeId,
-    };
-  } catch {
-    return null;
-  }
 };
 
 const loadGlobalDeviceRegistrationByDeviceId = async (env: RemoteChatEnv, deviceId: string): Promise<ScopedRemoteDeviceRecord | null> => {
@@ -1371,8 +327,6 @@ const loadGlobalDeviceRegistrationByDeviceId = async (env: RemoteChatEnv, device
         if (record && remoteDeviceIdsMatch(record.deviceId, deviceId)) return record;
       }
     }
-    const bundled = getBundledManagedRemoteDeviceIndexes().globalByDeviceId.get(id);
-    if (bundled) return bundled;
   }
   return null;
 };
@@ -1393,18 +347,12 @@ const orderDevicesByHealthAndRecency = <T extends DeviceRegistration>(
 };
 
 const mergeDeviceRegistrationMetadata = <T extends DeviceRegistration>(previous: T, next: T): T => {
-  const previousManagedWorkspaces = Array.isArray(previous.managedWorkspaces)
-    ? previous.managedWorkspaces
-    : [];
-  const nextManagedWorkspaces = Array.isArray(next.managedWorkspaces) ? next.managedWorkspaces : [];
   return {
     ...previous,
     ...next,
     ...(!next.platform && previous.platform ? { platform: previous.platform } : {}),
     ...(!next.specs && previous.specs ? { specs: previous.specs } : {}),
-    ...(nextManagedWorkspaces.length === 0 && previousManagedWorkspaces.length > 0
-      ? { managedWorkspaces: previousManagedWorkspaces }
-      : {}),
+
   };
 };
 
@@ -1501,218 +449,8 @@ const isFetchNetworkError = (error: unknown): boolean => {
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null;
 
-const buildRequestScopedWorkspaceAccessPayload = (params: {
-  workspaceId: string;
-  deviceId?: string | null;
-  vanitySubdomain?: string | null;
-  absoluteBrandingOrigin?: string | null;
-  requestOrigin?: string | null;
-}): Record<string, unknown> | null => {
-  const workspaceId = trimOptionalString(params.workspaceId);
-  if (!workspaceId) {
-    return null;
-  }
-
-  const normalizedDeviceId = trimOptionalString(params.deviceId);
-  const builtinWorkspace = resolveBuiltinPublicWorkspaceBootstrap({
-    workspaceId,
-    vanitySubdomain: params.vanitySubdomain,
-    requestOrigin: params.requestOrigin,
-  }).accessPatch;
-  const builtinWorkspaceAssistant = resolveBuiltinWorkspaceAssistantBootstrap({
-    workspaceId,
-    vanitySubdomain: params.vanitySubdomain,
-  });
-  const builtinCompany = undefined as BuiltinCompanyAllowlistEntry | undefined;
-  const slug =
-    trimOptionalString((builtinWorkspace as Record<string, unknown> | null)?.slug) ||
-    (builtinCompany?.companyId ? builtinCompany.companyId.replace(/\./g, '-') : workspaceId);
-  const displayName = trimOptionalString(builtinCompany?.companyName) || slug;
-  const companyId = normalizeCompanyDomain(builtinCompany?.companyId);
-  const builtinDisplayName =
-    trimOptionalString((builtinWorkspace as Record<string, unknown> | null)?.displayName) || null;
-  const builtinCompanyId = normalizeCompanyDomain(
-    trimOptionalString((builtinWorkspace as Record<string, unknown> | null)?.companyId)
-  );
-  const builtinCompanyName = trimOptionalString(
-    (builtinWorkspace as Record<string, unknown> | null)?.companyName
-  );
-  const builtinCompanyLogoUrl = trimOptionalString(
-    (builtinWorkspace as Record<string, unknown> | null)?.companyLogoUrl
-  );
-  return {
-    workspaceId,
-    slug,
-    ...(builtinDisplayName || displayName
-      ? { displayName: builtinDisplayName || displayName }
-      : {}),
-    ...(builtinCompanyId || companyId
-      ? {
-          companyId: builtinCompanyId || companyId,
-          companyName: builtinCompanyName || builtinCompany?.companyName,
-        }
-      : {}),
-    ...(builtinCompanyLogoUrl
-      ? { companyLogoUrl: builtinCompanyLogoUrl }
-      : builtinCompany?.companyLogoUrl
-        ? { companyLogoUrl: builtinCompany.companyLogoUrl }
-        : normalizedDeviceId
-          ? {
-              companyLogoUrl: buildWorkspaceBrandingLogoUrl(workspaceId, {
-                deviceId: normalizedDeviceId,
-                absoluteOrigin: params.absoluteBrandingOrigin,
-              }),
-            }
-          : {}),
-    ...(builtinWorkspace ?? {}),
-    ...(builtinWorkspaceAssistant ?? {}),
-  };
-};
-
 const WORKSPACE_BRANDING_LOGO_PATH = '/api/workspace-branding/logo';
-const WORKSPACE_BRANDING_CACHE_CONTROL =
-  'public, max-age=86400, s-maxage=86400, stale-while-revalidate=604800';
-const stripBootstrapResources = (
-  payload: Record<string, unknown> | null | undefined
-): Record<string, unknown> | null => {
-  if (!payload) {
-    return null;
-  }
-  const { bootstrapResources: _bootstrapResources, ...rest } = payload;
-  return rest;
-};
-
-const buildWorkspaceBrandingLogoUrl = (
-  workspaceId: string,
-  params: {
-    deviceId?: string | null;
-    absoluteOrigin?: string | null;
-  } = {}
-): string => {
-  const search = new URLSearchParams({
-    workspaceId: workspaceId.trim(),
-  });
-  const normalizedDeviceId = trimOptionalString(params.deviceId);
-  if (normalizedDeviceId) {
-    search.set('deviceId', normalizedDeviceId);
-  }
-  const relativePath = `${WORKSPACE_BRANDING_LOGO_PATH}?${search.toString()}`;
-  const absoluteOrigin = trimOptionalString(params.absoluteOrigin);
-  return absoluteOrigin ? `${absoluteOrigin.replace(/\/$/, '')}${relativePath}` : relativePath;
-};
-
-const resolveManagedWorkspaceAccessPatch = (
-  scopedDeviceRecord: ScopedRemoteDeviceRecord | null | undefined,
-  workspaceId: string | null | undefined
-): Record<string, unknown> | null => {
-  const normalizedWorkspaceId = trimOptionalString(workspaceId);
-  if (!scopedDeviceRecord || !normalizedWorkspaceId) {
-    return null;
-  }
-  const managedWorkspaces = Array.isArray(scopedDeviceRecord.managedWorkspaces)
-    ? scopedDeviceRecord.managedWorkspaces
-    : [];
-  const match =
-    managedWorkspaces.find(
-      entry => trimOptionalString(entry?.workspaceId) === normalizedWorkspaceId
-    ) ?? null;
-  if (!match) {
-    return null;
-  }
-
-  const remoteAccessAllowedEmailPatterns = Array.from(
-    new Set([
-      ...normalizeRemoteAccessAllowedEmailPatterns(match.remoteAccessAllowedEmailPatterns),
-      ...normalizeRemoteAccessAllowedEmailPatterns(
-        scopedDeviceRecord.remoteAccessAllowedEmailPatterns
-      ),
-    ])
-  );
-  const runtimeConfig =
-    asRecord(match.runtimeConfig) ??
-    (managedWorkspaces.some(workspace => trimOptionalString(workspace.slug) === 'aglit-workspace')
-      ? asRecord(
-          GENERATED_ENTERPRISE_WORKSPACES.find(workspace => workspace.slug === 'aglit-workspace')
-            ?.runtimeConfig
-        )
-      : null);
-
-  return {
-    ...(trimOptionalString(match.slug) ? { slug: trimOptionalString(match.slug) } : {}),
-    ...(trimOptionalString(match.workspaceId)
-      ? { workspaceId: trimOptionalString(match.workspaceId) }
-      : {}),
-    ...(trimOptionalString(match.companyId)
-      ? { companyId: trimOptionalString(match.companyId) }
-      : {}),
-    ...(trimOptionalString(match.companyName)
-      ? { companyName: trimOptionalString(match.companyName) }
-      : {}),
-    ...(trimOptionalString(match.taskIdPrefix)
-      ? { taskIdPrefix: trimOptionalString(match.taskIdPrefix) }
-      : {}),
-    ...(normalizeCompanyAssetLogoUrl(match.companyLogoUrl)
-      ? { companyLogoUrl: normalizeCompanyAssetLogoUrl(match.companyLogoUrl) }
-      : {}),
-    ...(trimOptionalString(match.primaryAssistantAgentId)
-      ? { primaryAssistantAgentId: trimOptionalString(match.primaryAssistantAgentId) }
-      : {}),
-    ...(trimOptionalString(match.primaryAssistantName)
-      ? { primaryAssistantName: trimOptionalString(match.primaryAssistantName) }
-      : {}),
-    ...(trimOptionalString(match.primaryAssistantShortDescription)
-      ? {
-          primaryAssistantShortDescription: trimOptionalString(
-            match.primaryAssistantShortDescription
-          ),
-        }
-      : {}),
-    ...(Array.isArray(match.primaryAssistantExamplePhrases)
-      ? { primaryAssistantExamplePhrases: match.primaryAssistantExamplePhrases }
-      : {}),
-    ...(runtimeConfig ? { runtimeConfig } : {}),
-    ...(remoteAccessAllowedEmailPatterns.length > 0
-      ? { remoteAccessAllowedEmailPatterns }
-      : Array.isArray(scopedDeviceRecord.remoteAccessAllowedEmailPatterns)
-        ? { remoteAccessAllowedEmailPatterns: [] }
-        : {}),
-    // Device-scoped auth must describe its employee, not the workspace manager.
-    ...resolveEmployeeAuthContext(scopedDeviceRecord, normalizedWorkspaceId),
-  };
-};
-
-export const materializeWorkspaceAccessPayloadForPublicRequest = (
-  payload: Record<string, unknown> | null,
-  workspaceId: string | null,
-  deviceId?: string | null,
-  params: {
-    absoluteBrandingOrigin?: string | null;
-    vanitySubdomain?: string | null;
-  } = {}
-): Record<string, unknown> | null => {
-  if (!payload || !workspaceId) {
-    return payload;
-  }
-
-  const rawCompanyLogoUrl = normalizeCompanyAssetLogoUrl(payload.companyLogoUrl);
-  const builtinCompany = undefined as BuiltinCompanyAllowlistEntry | undefined;
-  const normalizedBrandingUrl = buildWorkspaceBrandingLogoUrl(workspaceId, {
-    deviceId,
-    absoluteOrigin: params.absoluteBrandingOrigin,
-  });
-  const nextPayload = { ...payload };
-
-  if (rawCompanyLogoUrl) {
-    nextPayload.companyLogoUrl = rawCompanyLogoUrl;
-  } else if (builtinCompany?.companyLogoUrl) {
-    nextPayload.companyLogoUrl = normalizeCompanyAssetLogoUrl(builtinCompany.companyLogoUrl);
-  } else {
-    nextPayload.companyLogoUrl = normalizedBrandingUrl;
-  }
-  delete nextPayload.documentIconUrl;
-
-  return nextPayload;
-};
+const WORKSPACE_BRANDING_CACHE_CONTROL = 'public, max-age=86400, s-maxage=86400, stale-while-revalidate=604800';
 
 const SAFE_COOKIE_NAMES = new Set([...REMOTE_SESSION_COOKIE_NAMES]);
 const REMOTE_WORKER_IDENTITY_PRIVATE_KEY_ENV = 'AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY';
@@ -2062,21 +800,6 @@ const buildLatestDesktopFrameUrl = (deviceId: string, workspaceId?: string | nul
   return `/remote-access/api/session-assets/sessions/device-latest-frame/desktop/latest.png?${params.toString()}`;
 };
 
-const extractFirstManagedWorkspaceId = (
-  managedWorkspaces: ScopedRemoteDeviceRecord['managedWorkspaces'] | undefined
-): string | null => {
-  if (!Array.isArray(managedWorkspaces)) {
-    return null;
-  }
-  for (const workspace of managedWorkspaces) {
-    const workspaceId = workspace?.workspaceId;
-    if (typeof workspaceId === 'string' && workspaceId.trim().length > 0) {
-      return workspaceId.trim();
-    }
-  }
-  return null;
-};
-
 const attachDeviceInfoToAuthPayload = (
   payload: Record<string, unknown>,
   device?: DeviceRegistration | null
@@ -2121,7 +844,7 @@ const attachDeviceInfoToAuthPayload = (
 const attachAvailableDevicesToAuthPayload = (
   payload: Record<string, unknown>,
   devices: readonly DeviceRegistration[] | null | undefined,
-  options?: { reachableDeviceId?: string | null }
+  options?: { reachableDeviceId?: string | null; workspaceId?: string | null }
 ): Record<string, unknown> => {
   const now = Date.now();
   const reachableDeviceId =
@@ -2134,15 +857,8 @@ const attachAvailableDevicesToAuthPayload = (
           if (!deviceId || !deviceName) {
             return null;
           }
-          const registryEntry = MANAGED_DEVICE_REGISTRY_BY_ID.get(deviceId);
-          const isDemoComputer =
-            registryEntry?.sourceAccess === 'demo-only' ||
-            registryEntry?.tags?.includes('demo') === true;
           const isReachableSelectedDevice =
             reachableDeviceId.length > 0 && remoteDeviceIdsMatch(deviceId, reachableDeviceId);
-          const isSelectedManagedRegistryDevice =
-            isReachableSelectedDevice &&
-            (device as { managedByRegistry?: unknown }).managedByRegistry === true;
           const lastSeen =
             typeof device.lastSeen === 'string' && device.lastSeen.trim().length > 0
               ? device.lastSeen.trim()
@@ -2154,10 +870,8 @@ const attachAvailableDevicesToAuthPayload = (
           return {
             deviceId,
             deviceName,
-            isDemoComputer,
             isHealthy:
               isReachableSelectedDevice ||
-              isSelectedManagedRegistryDevice ||
               isRemoteDeviceHealthy(device, now),
             ...(Array.isArray(device.agentEmailBoxes) && device.agentEmailBoxes.length > 0
               ? { agentEmailBoxes: device.agentEmailBoxes }
@@ -2167,12 +881,10 @@ const attachAvailableDevicesToAuthPayload = (
             ...(lastSeen ? { lastSeen } : {}),
             lastDesktopFrameUrl: buildLatestDesktopFrameUrl(
               deviceId,
-              extractFirstManagedWorkspaceId(device.managedWorkspaces)
+              options?.workspaceId
             ),
             ...(lastSeen ? { lastDesktopFrameUpdatedAt: lastSeen } : {}),
-            ...(Array.isArray(device.managedWorkspaces) && device.managedWorkspaces.length > 0
-              ? { managedWorkspaces: device.managedWorkspaces }
-              : {}),
+
           };
         })
         .filter((device): device is PublicRemoteBootstrapDevice => device !== null)
@@ -2198,75 +910,19 @@ const buildPublicRemoteBootstrapPayload = (options: {
   selectedDevice?: DeviceRegistration | null;
   devices?: readonly DeviceRegistration[] | null;
   authModeHint: 'email';
+  workspaceId?: string | null;
 }): PublicRemoteBootstrapPayload => {
   const payload = attachAvailableDevicesToAuthPayload(
     attachDeviceInfoToAuthPayload({}, options.selectedDevice ?? null),
-    options.devices ?? null,
+    options.devices ? mergeUniqueDevicesById(options.devices) : null,
     {
       reachableDeviceId: options.selectedDevice?.deviceId ?? options.requestedDeviceId ?? null,
+      workspaceId: options.workspaceId,
     }
   );
-  const rawAvailableDevices = Array.isArray(payload.availableDevices)
+  const availableDevices = Array.isArray(payload.availableDevices)
     ? (payload.availableDevices as PublicRemoteBootstrapDevice[])
     : [];
-  const availableDevices = Array.from(
-    rawAvailableDevices
-      .reduce((acc, device) => {
-        const normalizedDeviceId = getPublicRemoteDeviceId(device.deviceId) ?? device.deviceId;
-        const candidate = {
-          ...device,
-          deviceId: normalizedDeviceId,
-        };
-        const existing = acc.get(normalizedDeviceId);
-        if (!existing) {
-          acc.set(normalizedDeviceId, candidate);
-          return acc;
-        }
-        const existingHealthy = existing.isHealthy === true;
-        const candidateHealthy = candidate.isHealthy === true;
-        if (candidateHealthy !== existingHealthy) {
-          if (candidateHealthy) {
-            acc.set(normalizedDeviceId, {
-              ...existing,
-              ...candidate,
-              ...(!candidate.platform && existing.platform ? { platform: existing.platform } : {}),
-              ...(!candidate.specs && existing.specs ? { specs: existing.specs } : {}),
-              ...(Array.isArray(candidate.managedWorkspaces) &&
-              candidate.managedWorkspaces.length > 0
-                ? {}
-                : Array.isArray(existing.managedWorkspaces) && existing.managedWorkspaces.length > 0
-                  ? { managedWorkspaces: existing.managedWorkspaces }
-                  : {}),
-            });
-          }
-          return acc;
-        }
-        const existingTimestamp = Date.parse(existing.lastSeen ?? '') || 0;
-        const candidateTimestamp = Date.parse(candidate.lastSeen ?? '') || 0;
-        if (candidateTimestamp >= existingTimestamp) {
-          acc.set(normalizedDeviceId, {
-            ...existing,
-            ...candidate,
-            ...(!candidate.platform && existing.platform ? { platform: existing.platform } : {}),
-            ...(!candidate.specs && existing.specs ? { specs: existing.specs } : {}),
-            ...(Array.isArray(candidate.managedWorkspaces) && candidate.managedWorkspaces.length > 0
-              ? {}
-              : Array.isArray(existing.managedWorkspaces) && existing.managedWorkspaces.length > 0
-                ? { managedWorkspaces: existing.managedWorkspaces }
-                : {}),
-          });
-        }
-        return acc;
-      }, new Map<string, (typeof rawAvailableDevices)[number] & { deviceId: string }>())
-      .values()
-  ).sort((left, right) => {
-    const leftHealthy = left.isHealthy === true;
-    const rightHealthy = right.isHealthy === true;
-    if (leftHealthy !== rightHealthy) {
-      return leftHealthy ? -1 : 1;
-    }
-    return (Date.parse(right.lastSeen ?? '') || 0) - (Date.parse(left.lastSeen ?? '') || 0);
-  });
   const normalizedRequestedDeviceId =
     typeof options.requestedDeviceId === 'string'
       ? (getPublicRemoteDeviceId(options.requestedDeviceId.trim()) ?? '')
@@ -2289,66 +945,6 @@ const buildPublicRemoteBootstrapPayload = (options: {
     requiresApiKey: false,
     requiresEmail: true,
   };
-};
-
-const mergeWorkspaceAccessPayload = (
-  currentPayload: unknown,
-  fallbackPayload: Record<string, unknown> | null,
-  options?: { preferFallbackKeys?: string[] }
-): Record<string, unknown> | null => {
-  const current = isRecord(currentPayload) ? currentPayload : null;
-  if (!current && !fallbackPayload) {
-    return null;
-  }
-  if (!current) {
-    return fallbackPayload ? { ...fallbackPayload } : null;
-  }
-  if (!fallbackPayload) {
-    return { ...current };
-  }
-
-  const merged: Record<string, unknown> = { ...fallbackPayload, ...current };
-  for (const [key, value] of Object.entries(current)) {
-    const normalized =
-      typeof value === 'string'
-        ? value.trim()
-        : Array.isArray(value)
-          ? value.filter(Boolean)
-          : value;
-    const hasMeaningfulValue =
-      typeof normalized === 'string'
-        ? normalized.length > 0
-        : Array.isArray(normalized)
-          ? normalized.length > 0
-          : normalized !== null && typeof normalized !== 'undefined';
-    if (!hasMeaningfulValue && key in fallbackPayload) {
-      merged[key] = fallbackPayload[key];
-    }
-  }
-  const fallbackCompanyLogoUrl = normalizeCompanyAssetLogoUrl(fallbackPayload.companyLogoUrl);
-  if (fallbackCompanyLogoUrl) {
-    merged.companyLogoUrl = fallbackCompanyLogoUrl;
-  }
-  for (const key of options?.preferFallbackKeys ?? []) {
-    const value = fallbackPayload[key];
-    const normalized =
-      typeof value === 'string'
-        ? value.trim()
-        : Array.isArray(value)
-          ? value.filter(Boolean)
-          : value;
-    const hasMeaningfulValue =
-      typeof normalized === 'string'
-        ? normalized.length > 0
-        : Array.isArray(normalized)
-          ? normalized.length > 0
-          : normalized !== null && typeof normalized !== 'undefined';
-    if (hasMeaningfulValue) {
-      merged[key] = value;
-    }
-  }
-  delete merged.documentIconUrl;
-  return merged;
 };
 
 const filterSafeCookies = (cookieHeader: string | null | undefined): string | null => {
@@ -2595,21 +1191,6 @@ const buildOfflineDeviceErrorContent = (options: {
   };
 };
 
-const buildTunnelUnreachableErrorContent = (options: {
-  href: string;
-  title: string;
-  message: string;
-  hint: string;
-  status?: number;
-}): ErrorPageContent => ({
-  status: options.status ?? 502,
-  code: 'tunnel_unreachable',
-  title: options.title,
-  message: options.message,
-  hint: options.hint,
-  actions: [buildRetryAction(options.href)],
-});
-
 const getWorkspaceTunnelUnreachableMessage = (
   requestedDeviceId: string | null | undefined
 ): string =>
@@ -2656,9 +1237,6 @@ const buildErrorHtml = (
         background: radial-gradient(circle at top, #0f172a 0%, #020617 60%, #000 100%);
         font-family: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
         color: #e2e8f0;
-      }
-      body.download-gate-open {
-        overflow: hidden;
       }
       .error-card {
         max-width: 480px;
@@ -2757,102 +1335,6 @@ const buildErrorHtml = (
       .back-link-icon {
         font-size: 12px;
       }
-      .download-bar {
-        position: fixed;
-        top: calc(24px + env(safe-area-inset-top, 0px));
-        right: 24px;
-        z-index: 2;
-        display: flex;
-        gap: 10px;
-        flex-wrap: wrap;
-        justify-content: flex-end;
-      }
-      .download-button {
-        appearance: none;
-        border: 1px solid rgba(71, 85, 105, 0.8);
-        background: rgba(15, 23, 42, 0.92);
-        color: #f8fafc;
-        border-radius: 999px;
-        padding: 10px 16px;
-        font-size: 13px;
-        font-weight: 600;
-        cursor: pointer;
-        box-shadow: 0 20px 40px -20px rgba(2, 6, 23, 0.85);
-        transition: border-color 150ms ease, background 150ms ease, transform 150ms ease;
-      }
-      .download-button:hover {
-        border-color: rgba(96, 165, 250, 0.8);
-        background: rgba(30, 41, 59, 0.96);
-        transform: translateY(-1px);
-      }
-      .download-gate-backdrop {
-        position: fixed;
-        inset: 0;
-        background: rgba(2, 6, 23, 0.72);
-        backdrop-filter: blur(6px);
-        z-index: 3;
-      }
-      .download-gate {
-        position: fixed;
-        inset: 0;
-        z-index: 4;
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        padding: 24px;
-      }
-      .download-gate-card {
-        position: relative;
-        width: min(460px, calc(100% - 32px));
-        border-radius: 24px;
-        border: 1px solid rgba(59, 130, 246, 0.22);
-        background: rgba(15, 23, 42, 0.98);
-        padding: 28px;
-        box-shadow: 0 30px 80px rgba(2, 6, 23, 0.55);
-      }
-      .download-gate-close {
-        position: absolute;
-        top: 14px;
-        right: 14px;
-        width: 32px;
-        height: 32px;
-        border: 0;
-        border-radius: 999px;
-        background: rgba(30, 41, 59, 0.9);
-        color: #cbd5e1;
-        font-size: 20px;
-        cursor: pointer;
-      }
-      .download-gate-eyebrow {
-        margin: 0 0 8px;
-        font-size: 12px;
-        font-weight: 700;
-        letter-spacing: 0.12em;
-        text-transform: uppercase;
-        color: #7dd3fc;
-      }
-      .download-gate-title {
-        margin: 0 0 10px;
-        font-size: 24px;
-        line-height: 1.2;
-        color: #f8fafc;
-      }
-      .download-gate-copy {
-        margin: 0;
-        font-size: 14px;
-        line-height: 1.6;
-        color: rgba(226, 232, 240, 0.88);
-      }
-      .download-gate-copy.secondary {
-        margin-top: 10px;
-        color: rgba(148, 163, 184, 0.92);
-      }
-      .download-gate-actions {
-        display: flex;
-        flex-wrap: wrap;
-        gap: 12px;
-        margin-top: 20px;
-      }
       @media (max-width: 480px) {
         .error-card {
           padding: 24px 20px;
@@ -2861,20 +1343,6 @@ const buildErrorHtml = (
           top: calc(16px + env(safe-area-inset-top, 0px));
           left: 16px;
           padding: 8px 12px;
-        }
-        .download-bar {
-          top: calc(16px + env(safe-area-inset-top, 0px));
-          right: 16px;
-          left: 16px;
-        }
-        .download-button {
-          flex: 1 1 160px;
-        }
-        .download-gate {
-          padding: 16px;
-        }
-        .download-gate-card {
-          padding: 24px 20px;
         }
       }
     </style>
@@ -2951,47 +1419,44 @@ export const createRemoteRequestMiddleware = (): MiddlewareHandler => createAuth
     const workspaceIds = [...inputs.claims.workspaceIds];
     if (principal.kind !== 'human') {
       const deviceId = principal.kind === 'device' ? principal.proof.deviceId : principal.proof.targetDeviceId;
-      if (suppliedDevices.some(id => !remoteDeviceIdsMatch(id, deviceId)) ||
-          workspaceIds.some(id => !MANAGED_DEVICE_REGISTRY_BY_ID.get(deviceId)?.workspaces?.some(workspace => workspace.workspaceId === id))) {
+      if (suppliedDevices.some(id => !remoteDeviceIdsMatch(id, deviceId)) || new Set(workspaceIds).size > 1) {
         return c.json({ error: 'device_signature_mismatch' }, 403);
       }
-      return { ...empty, deviceId, allowedDeviceIds: [deviceId] };
+      return { ...empty, deviceId, workspaceId: workspaceIds[0] || null, allowedDeviceIds: [deviceId] };
     }
     const viewer = principal.user, userId = viewer.registeredUserId || viewer.id;
     if (!userId) return c.json({ error: 'auth_required' }, 401);
     try {
-      // Read stored ownership once. Managed policy overrides stale ownership.
       let ownership: Promise<TunnelRegistration | null> | undefined;
       const loadOwned = () => ownership ??= env.USER_TUNNELS.get(userId, 'json') as Promise<TunnelRegistration | null>;
       const records = new Map<string, ScopedRemoteDeviceRecord>();
       const devices = new Map<string, DeviceRegistration>();
       const decisions = new Map<string, boolean>();
+      const ownerDevices = new Set<string>();
+      let workspaceId = inputs.target.workspaceId || workspaceIds[0] || null;
       let catalogPolicy: Set<string> | undefined;
       const prepareCatalogPolicy = async (ids: string[]): Promise<void> => {
-        // Reuse only this request's fresh decisions, including denials. Do not
-        // authorize the selected device again when hydrating its picker.
-        const managedIds = ids.filter(id => MANAGED_DEVICE_REGISTRY_BY_ID.has(id.toLowerCase()) && !decisions.has(id));
-        if (managedIds.length) catalogPolicy = await authorizedManagedDeviceIds(env, managedIds, viewer.email ?? '');
+        catalogPolicy = await authorizedTeamDeviceIds(env, ids, viewer.email ?? '', workspaceId);
       };
       const authorizeDevice = async (deviceId: string): Promise<boolean> => {
         if (decisions.has(deviceId)) return decisions.get(deviceId)!;
-        const managed = MANAGED_DEVICE_REGISTRY_BY_ID.has(deviceId.toLowerCase());
-        let record: ScopedRemoteDeviceRecord | null = null;
-        const ownedDevice = managed ? undefined : (await loadOwned())?.devices?.find(device => remoteDeviceIdsMatch(device.deviceId, deviceId));
-        const allowed = managed
-          ? (catalogPolicy ? catalogPolicy.has(deviceId.toLowerCase()) : await isManagedDeviceViewerAuthorizedWithTeamAccess(env, deviceId, viewer.email))
-          : Boolean((record = ownedDevice ?? await loadScopedSharedDeviceForUser(env, userId, deviceId) ??
-              await loadCompanyScopedSharedDeviceForEmailDomain(env, viewer.email, deviceId)) && record.enabled !== false && !isHiddenHostRuntimeTarget(record));
+        const owned = await loadOwned();
+        const identity = await enrolledComputerIdentity(env, deviceId);
+        const ownedDevice = identity?.ownerUserId === userId ? owned?.devices?.find(device =>
+          remoteDeviceIdsMatch(device.deviceId, deviceId) && device.enabled !== false) : undefined;
+        const shared = !ownedDevice && (catalogPolicy ? catalogPolicy.has(deviceId) :
+          await isDeviceViewerAuthorizedByTeam(env, deviceId, viewer.email, workspaceId));
+        if (!ownedDevice && !shared) { decisions.set(deviceId, false); return false; }
+        const record = await loadGlobalDeviceRegistrationByDeviceId(env, deviceId) ?? ownedDevice ?? null;
+        const device = record ? scopedRemoteDeviceToDeviceRegistration(record) : null;
+        const allowed = Boolean(device && device.enabled !== false && !isHiddenHostRuntimeTarget(device));
         decisions.set(deviceId, allowed);
-        if (!allowed) return false;
-        record = await loadGlobalDeviceRegistrationByDeviceId(env, deviceId) ?? record ?? ownedDevice ?? null;
-        if (record && (record.enabled === false || isHiddenHostRuntimeTarget(record))) { decisions.set(deviceId, false); return false; }
-        const device = (record ? scopedRemoteDeviceToDeviceRegistration(record) : null) ?? ownedDevice ??
-          (managed ? buildDeterministicDeviceRegistration(env, deviceId, resolveDeterministicDeviceOverrides(deviceId)) : null);
-        if (!device || device.enabled === false || isHiddenHostRuntimeTarget(device)) { decisions.set(deviceId, false); return false; }
-        devices.set(deviceId, device);
-        if (record) records.set(deviceId, record);
-        return true;
+        if (allowed) {
+          if (ownedDevice) ownerDevices.add(deviceId);
+          devices.set(deviceId, device!);
+          records.set(deviceId, record!);
+        }
+        return allowed;
       };
       let deviceId = inputs.target.deviceId;
       let remoteSessionDeviceId: string | null = null;
@@ -3006,9 +1471,6 @@ export const createRemoteRequestMiddleware = (): MiddlewareHandler => createAuth
       // All aliases/headers are scope claims. Contradictions never choose a target.
       if (suppliedDevices.some(id => deviceId && !remoteDeviceIdsMatch(id, deviceId))) return c.json({ error: 'invalid_device_scope' }, 400);
       if (principal.transport === 'cookie' && inputs.credentials.isWebSocket && inputs.credentials.origin !== inputs.origin) return c.json({ error: 'origin_not_allowed' }, 403);
-      let workspaceId = inputs.target.workspaceId || workspaceIds[0] || null;
-      if (!workspaceId && deviceId) workspaceId = MANAGED_DEVICE_REGISTRY_BY_ID.get(deviceId.toLowerCase())?.workspaces?.[0]?.workspaceId ||
-        records.get(deviceId)?.managedWorkspaces?.[0]?.workspaceId || null;
       if (workspaceIds.some(id => id !== workspaceId)) return c.json({ error: 'invalid_workspace_scope' }, 400);
       // Only bootstrap/auth responses consume the full picker. Device-scoped
       // data requests still authorize their live target, but must not hydrate
@@ -3019,57 +1481,34 @@ export const createRemoteRequestMiddleware = (): MiddlewareHandler => createAuth
       // discover and authorize unrelated devices merely to trim them later.
       const needsDeviceCatalog = inputs.isDocument || (inputs.isAuth && !lightweightAuth) || !deviceId;
       let visible: DeviceRegistration[] = [];
-      const registeredTargetWorkspace = !needsDeviceCatalog && deviceId && workspaceId &&
-        MANAGED_DEVICE_REGISTRY_BY_ID.get(deviceId.toLowerCase())?.workspaces?.some(w => w.workspaceId === workspaceId) &&
-        GENERATED_ENTERPRISE_WORKSPACES.some(w => w.workspaceId === workspaceId && w.companyId);
-      if (registeredTargetWorkspace) {
-        // Fresh team policy and live global registration have already authorized
-        // this target. Scope is from the canonical registry, never the caller's ID.
-        const target = devices.get(deviceId!);
-        if (!target) return c.json({ error: 'device_forbidden' }, 403);
-        visible.push(target);
-      } else if (workspaceId) {
-        const reference = await loadPublishedWorkspaceReferenceById(env, workspaceId);
-        if (!reference) return c.json({ error: 'device_forbidden' }, 403);
-        const scoped = reference.scopeType && reference.scopeId ? await loadIndexedScopeDevices(env, reference.scopeType, reference.scopeId) : [];
-        if (needsDeviceCatalog) {
-          const indexedGlobals = await loadIndexedGlobalDevices(env);
-          // Reuse the scoped snapshot already read for the membership check.
-          const candidates = mergeUniqueDevicesById([...(scoped ?? []), ...(indexedGlobals ?? [])]
-            .map(scopedRemoteDeviceToDeviceRegistration)
-            .filter((device): device is DeviceRegistration => Boolean(device)));
-          await prepareCatalogPolicy(candidates.map(candidate => candidate.deviceId));
-          for (const candidate of candidates) if (await authorizeDevice(candidate.deviceId)) visible.push(devices.get(candidate.deviceId)!);
-        } else {
-          const target = devices.get(deviceId!);
-          if (target) visible.push(target);
+      if (needsDeviceCatalog) {
+        const owned = await loadOwned();
+        const teams = await teamsForEmail(env, viewer.email ?? '');
+        const teamIds = [...new Set(teams.filter(team => !workspaceId || team.workspaceId === workspaceId).flatMap(team => team.deviceIds))];
+        const sharedRecords: ScopedRemoteDeviceRecord[] = [];
+        for (let offset = 0; offset < teamIds.length; offset += 20) {
+          const batch = await Promise.all(teamIds.slice(offset, offset + 20).map(id => loadGlobalDeviceRegistrationByDeviceId(env, id)));
+          for (const record of batch) if (record) sharedRecords.push(record);
         }
-        const belongs = (id: string) => MANAGED_DEVICE_REGISTRY_BY_ID.get(id.toLowerCase())?.workspaces?.some(w => w.workspaceId === workspaceId) ||
-          records.get(id)?.managedWorkspaces?.some(w => w.workspaceId === workspaceId) || scoped?.some(device => remoteDeviceIdsMatch(device.deviceId, id));
-        const memberships = await listCompanyMembershipsForUser(env, userId);
-        const member = Boolean(reference.scopeType && reference.scopeId && buildScopedRemoteDeviceScopePrefixes(memberships).includes(scopedRemoteDeviceScopePrefix(reference.scopeType, reference.scopeId)));
-        visible = visible.filter(device => belongs(device.deviceId));
-        if ((deviceId && !belongs(deviceId)) || (!member && !visible.length)) return c.json({ error: 'device_forbidden' }, 403);
-      } else {
-        if (needsDeviceCatalog) {
-          const owned = await loadOwned();
-          const candidates = pipelineCatalog
-            ? mergeUniqueDevicesById([...(owned?.devices ?? []),
-                ...((await loadIndexedGlobalDevices(env)) ?? []).map(scopedRemoteDeviceToDeviceRegistration)
-                  .filter((candidate): candidate is DeviceRegistration => Boolean(candidate)),
-                ...MANAGED_DEVICE_REGISTRY_ENTRIES.map(entry =>
-                  buildDeterministicDeviceRegistration(env, entry.deviceId, resolveDeterministicDeviceOverrides(entry.deviceId)))
-                  .filter((candidate): candidate is DeviceRegistration => Boolean(candidate))])
-            : (owned?.devices ?? []);
-          await prepareCatalogPolicy(candidates.map(candidate => candidate.deviceId));
-          for (const candidate of candidates) if (await authorizeDevice(candidate.deviceId)) visible.push(devices.get(candidate.deviceId)!);
-        }
+        const candidates = mergeUniqueDevicesById([...(owned?.devices ?? []),
+          ...sharedRecords.map(scopedRemoteDeviceToDeviceRegistration)
+            .filter((candidate): candidate is DeviceRegistration => Boolean(candidate))]);
+        await prepareCatalogPolicy(candidates.map(candidate => candidate.deviceId));
+        for (const candidate of candidates) if (await authorizeDevice(candidate.deviceId)) visible.push(devices.get(candidate.deviceId)!);
       }
       if (deviceId && !visible.some(device => remoteDeviceIdsMatch(device.deviceId, deviceId))) visible.unshift(devices.get(deviceId)!);
       visible = orderDevicesByHealthAndRecency(visible);
       const selectedDevice = deviceId ? devices.get(deviceId) ?? null : selectPrimaryDevice(visible);
       deviceId = selectedDevice?.deviceId ?? null;
-      if (!pipelineCatalog && deviceId && !MANAGED_DEVICE_REGISTRY_BY_ID.has(deviceId.toLowerCase())) {
+      if (deviceId && !workspaceId && !ownerDevices.has(deviceId)) {
+        const scopes = new Set<string>();
+        for (const team of await teamsForEmail(env, viewer.email ?? '')) {
+          if (team.deviceIds.includes(deviceId) && await isDeviceViewerAuthorizedByTeam(env, deviceId, viewer.email, team.workspaceId)) scopes.add(team.workspaceId);
+        }
+        if (scopes.size !== 1) return c.json({ error: 'explicit_team_workspace_required' }, 400);
+        workspaceId = [...scopes][0];
+      }
+      if (!pipelineCatalog && deviceId) {
         try {
           const billing = await mobileSubscriptionStatus(env as unknown as MobileBillingEnv, { id: userId, email: viewer.email ?? '' });
           if (!billing.entitled) return c.json({ error: 'subscription_required' }, 402);
@@ -3082,14 +1521,12 @@ export const createRemoteRequestMiddleware = (): MiddlewareHandler => createAuth
     }
   },
 });
-const buildAuthorizedWorkspaceBootstrapAuthFallback = (
-  c: HonoRequestContext, params: Parameters<typeof buildWorkspaceBootstrapAuthFallback>[0]
-) => {
-  const fallback = buildWorkspaceBootstrapAuthFallback(params);
+const buildRuntimeAuthFallback = (c: HonoRequestContext) => {
   const principal = getAuthorizedRemoteContext(c).principal;
-  // Viewer approval authorizes the tunnel; only the runtime authenticates its E2EE session.
-  return { ...fallback, authenticated: false, viewerAuthorized: principal.kind === 'human',
-    ...(principal.kind === 'human' ? { requiresEmail: false, authenticatedEmail: principal.user.email } : {}) };
+  // Account authorization never fabricates a runtime's encrypted session.
+  return { authenticated: false, viewerAuthorized: principal.kind === 'human', requiresApiKey: false,
+    requiresEmail: principal.kind !== 'human', authMode: principal.kind === 'human' ? 'user' : 'email',
+    authenticatedEmail: principal.kind === 'human' ? principal.user.email : null };
 };
 const createScopedServiceMiddleware = createRemoteRequestMiddleware;
 
@@ -3421,23 +1858,6 @@ const clearDeviceContextCookie = (headers: Headers, isDev: boolean = false) => {
     `${DEVICE_ID_COOKIE}=; Path=/; HttpOnly;${secureFlag} SameSite=Strict; Max-Age=0`
   );
 };
-const resolveTunnelRegistrationForRequestedDevice = async (
-  c: HonoRequestContext, userId: string, requestedDeviceId: string | null, _viewerEmail?: string | null
-): Promise<{ tunnelInfo: TunnelRegistration | null; ownerUserId: string; sharedDevice: ScopedRemoteDeviceRecord | null }> => {
-  const context = getAuthorizedRemoteContext(c);
-  const device = authorizedRemoteDevice(c, requestedDeviceId);
-  const ownerUserId = context.selectedRecord?.ownerUserId || userId;
-  return { tunnelInfo: device ? { userId: ownerUserId, devices: [device] } : null, ownerUserId, sharedDevice: context.selectedRecord };
-};
-const resolveAnonymousWorkspaceTunnelRegistration = async (
-  c: HonoRequestContext, _workspaceId: string | null, requestedDeviceId: string | null
-): Promise<{ tunnelInfo: TunnelRegistration | null; ownerUserId: string | null; sharedDevice: ScopedRemoteDeviceRecord | null }> => {
-  const context = getAuthorizedRemoteContext(c);
-  const device = authorizedRemoteDevice(c, requestedDeviceId);
-  const ownerUserId = context.selectedRecord?.ownerUserId || null;
-  return { tunnelInfo: device ? { userId: ownerUserId || '', devices: [device] } : null, ownerUserId, sharedDevice: context.selectedRecord };
-};
-
 const resolveApprovedDeviceOrigin = async (c: HonoRequestContext, device: DeviceRegistration): Promise<string | null> => {
   const env = getRemoteEnv(c);
   return getLocalDevRemoteAccessOriginForDevice(device.deviceId, env, c.req.raw) ||
@@ -3447,28 +1867,6 @@ const resolveAuthorizedTunnelOrigin = async (c: HonoRequestContext, deviceId: st
   const device = authorizedRemoteDevice(c, deviceId);
   const origin = device ? await resolveApprovedDeviceOrigin(c, device) : null;
   return origin || respondWithError(c, buildOfflineDeviceErrorContent({ href: c.req.url, requestedDeviceSource: 'query', deviceId }), nonce);
-};
-
-const resolveWorkspaceTunnelBaseUrl = async (
-  c: HonoRequestContext,
-  _workspaceId: string | null,
-  _userId: string,
-  requestedDeviceId: string | null,
-  _requestedDeviceSource: RequestedDeviceSource,
-  nonce: string,
-  _viewerEmail?: string | null
-): Promise<string | Response> => {
-  return resolveAuthorizedTunnelOrigin(c, requestedDeviceId, nonce);
-};
-
-const resolveAnonymousWorkspaceTunnelBaseUrl = async (
-  c: HonoRequestContext,
-  _workspaceId: string | null,
-  requestedDeviceId: string | null,
-  _requestedDeviceSource: RequestedDeviceSource,
-  nonce: string
-): Promise<string | Response> => {
-  return resolveAuthorizedTunnelOrigin(c, requestedDeviceId, nonce);
 };
 
 const AGLIT_PROXY_TARGET_HOST_HEADER = 'x-aglit-proxy-target-host';
@@ -3606,17 +2004,6 @@ const urlForLog = (url: string): string => {
   }
 };
 
-const resolveAgentBaseUrl = async (
-  c: HonoRequestContext,
-  _authenticatedUser: AuthenticatedUser,
-  _user: { id: string },
-  _agentId: string | null,
-  nonce: string,
-  requestedDeviceId: string | null
-): Promise<string | Response> => {
-  return resolveAuthorizedTunnelOrigin(c, requestedDeviceId, nonce);
-};
-
 /**
  * Create a proxied request. For GET/HEAD requests, pass null for bodyBuffer.
  * For requests with a body, pre-buffer it to allow retries (ReadableStream can only be consumed once).
@@ -3656,7 +2043,7 @@ export function createInvitationBootstrapRuntime(
       )
     )
       throw new TeamPolicyError('Current approved invitation required');
-    if (!(await isManagedDeviceViewerAuthorizedWithTeamAccess(env, scope.deviceId, actorEmail)))
+    if (!(await isDeviceViewerAuthorizedByTeam(env, scope.deviceId, actorEmail)))
       throw new TeamPolicyError('Invitation device denied');
   };
   const call = async (
@@ -3666,7 +2053,8 @@ export function createInvitationBootstrapRuntime(
     deliveryAttempt?: string
   ) => {
     await authorizeTarget(actorEmail, scope);
-    const approvedDevice = buildDeterministicDeviceRegistration(env, scope.deviceId, resolveDeterministicDeviceOverrides(scope.deviceId));
+    const record = await loadGlobalDeviceRegistrationByDeviceId(env, scope.deviceId);
+    const approvedDevice = record ? scopedRemoteDeviceToDeviceRegistration(record) : null;
     const origin = approvedDevice ? await resolveApprovedDeviceOrigin(c, approvedDevice) : null;
     if (typeof origin !== 'string')
       throw new TeamPolicyError('Invitation runtime unavailable', 409);
@@ -3789,7 +2177,16 @@ const createProxiedRequest = async (
     headers.has('x-aglit-remote-session') || headers.has('X-Aglit-Remote-Session');
   const remoteSessionHeaderExplicitlyBlank =
     remoteSessionHeaderPresent && !(remoteSessionHeader && remoteSessionHeader.trim());
-  const stripRemoteSessionHeader = options?.stripRemoteSessionHeader === true;
+  let initialKeyEnrollment = false;
+  if (isBootstrapAuthRequest && bodyBuffer) {
+    try {
+      const body = JSON.parse(new TextDecoder().decode(bodyBuffer));
+      initialKeyEnrollment = isRecord(body) && Boolean(trimOptionalString(body.signingPublicKey)) &&
+        Boolean(trimOptionalString(body.encryptionPublicKey)) &&
+        typeof body.challengeId !== 'string' && typeof body.code !== 'string' && body.requestCode !== true;
+    } catch { /* Opaque/encrypted request bodies are forwarded unchanged. */ }
+  }
+  const stripRemoteSessionHeader = options?.stripRemoteSessionHeader === true || initialKeyEnrollment;
 
   // Remove sensitive headers so we never leak end-user credentials or cookies
   headers.delete('authorization');
@@ -4155,7 +2552,6 @@ const serveRemoteAccessPageEntry = async (
     agentId: string | null;
     deviceId: string | null;
     workspaceId?: string | null;
-    vanitySubdomain?: string | null;
     authenticatedUser: AuthenticatedUser | null;
     nonce: string;
     url: URL;
@@ -4214,59 +2610,9 @@ const serveRemoteAccessPageEntry = async (
         apiPath
       )
     : url.origin.replace(/\/$/, '') + apiPath;
-  const vanitySubdomain = null;
   const workspaceId = context.workspaceId;
-  const builtinWorkspaceBootstrap =
-    isScopedAccessRoute && workspaceId
-      ? resolveBuiltinPublicWorkspaceBootstrap({
-          workspaceId,
-          vanitySubdomain,
-          requestOrigin: url.origin,
-        })
-      : { accessPatch: null, isDemoComputer: false };
-  const absoluteBrandingOrigin = null;
-  let publishedWorkspaceAccessPayload = materializeWorkspaceAccessPayloadForPublicRequest(
-    isScopedAccessRoute && workspaceId
-      ? buildRequestScopedWorkspaceAccessPayload({
-          workspaceId,
-          deviceId,
-          vanitySubdomain,
-          absoluteBrandingOrigin,
-          requestOrigin: url.origin,
-        })
-      : null,
-    workspaceId,
-    deviceId,
-    {
-      absoluteBrandingOrigin,
-      vanitySubdomain,
-    }
-  );
-  if (isScopedAccessRoute && workspaceId && authenticatedUser) {
-    const scopedDeviceRecord = context.selectedRecord;
-    const managedWorkspaceAccessPatch = resolveManagedWorkspaceAccessPatch(
-      scopedDeviceRecord,
-      workspaceId
-    );
-    if (managedWorkspaceAccessPatch) {
-      publishedWorkspaceAccessPayload = {
-        ...(publishedWorkspaceAccessPayload ?? {}),
-        ...managedWorkspaceAccessPatch,
-      };
-    }
-  }
   const exposeScopedIds = Boolean(authenticatedUser);
   const publicLoginHint = null;
-  const workspaceBrandLabel = exposeScopedIds
-    ? trimOptionalString(publishedWorkspaceAccessPayload?.displayName) ||
-      trimOptionalString(publishedWorkspaceAccessPayload?.companyName) ||
-      trimOptionalString(publishedWorkspaceAccessPayload?.organizationName) ||
-      trimOptionalString(publishedWorkspaceAccessPayload?.teamName) ||
-      trimOptionalString(publishedWorkspaceAccessPayload?.slug)
-    : null;
-  const workspaceDocumentTitle = workspaceBrandLabel
-    ? `${workspaceBrandLabel} Workspace`
-    : 'Aglit AI';
   let remoteBootstrap: PublicRemoteBootstrapPayload | null = null;
   if (isScopedAccessRoute && workspaceId && exposeScopedIds) {
     const requestedDeviceId = context.deviceId;
@@ -4278,6 +2624,7 @@ const serveRemoteAccessPageEntry = async (
       selectedDevice,
       devices: orderedWorkspaceDevices,
       authModeHint,
+      workspaceId: context.workspaceId,
     });
   }
 
@@ -4336,9 +2683,8 @@ const serveRemoteAccessPageEntry = async (
       window.__REMOTE_RUNTIME__ = ${safeJson(remoteRuntimeBootstrap)};
       window.__AGENT_CONFIG__ = ${safeJson(agentData)};
       window.__PUBLIC_CHAT_CONFIG__ = ${safeJson(chatConfig)};
-      window.__AGLIT_DEMO_COMPUTER__ = ${safeJson(builtinWorkspaceBootstrap.isDemoComputer === true)};
       (function() {
-        var title = ${safeJson(workspaceDocumentTitle)};
+        var title = ${safeJson('Aglit AI')};
         var iconHref = '/favicon.png';
         var applyBranding = function() {
           try {
@@ -4376,65 +2722,12 @@ const serveRemoteAccessPageEntry = async (
         window.setTimeout(applyBranding, 500);
         window.setTimeout(applyBranding, 2000);
       })();
-      (function() {
-        var rewriteLoginCopy = function(root) {
-          if (!root || !root.querySelectorAll) {
-            return;
-          }
-          var oldPrompt =
-            'Use an allowed email to access this device. We will send a one-time verification code.';
-          var newPrompt =
-            'Use your workplace email to access this workspace. We will send a one-time verification code.';
-          var oldValidation = 'Use an allowed email to access this device.';
-          var newValidation = 'Use your workplace email to access this workspace.';
-          root.querySelectorAll('p, div, span').forEach(function(node) {
-            var text = typeof node.textContent === 'string' ? node.textContent.trim() : '';
-            if (text === oldPrompt) {
-              node.textContent = newPrompt;
-            } else if (text === oldValidation) {
-              node.textContent = newValidation;
-            }
-          });
-        };
-
-        rewriteLoginCopy(document);
-        document.addEventListener('DOMContentLoaded', function() {
-          rewriteLoginCopy(document);
-        }, { once: true });
-        var observer = new MutationObserver(function() {
-          rewriteLoginCopy(document);
-        });
-        observer.observe(document.documentElement, { childList: true, subtree: true });
-      })();
     </script>`;
   const unauthenticatedBootstrapScript = `
     <script nonce="${nonce}">
       window.__AGLIT_DISABLE_CLOUDFLARE_ANALYTICS__ = ${safeJson(analyticsDisabledForHtml)};
       window.__AGLIT_DISABLE_GOOGLE_ANALYTICS__ = ${safeJson(analyticsDisabledForHtml)};
       window.__AGLIT_PUBLIC_LOGIN_HINT__ = ${safeJson(publicLoginHint)};
-      (function() {
-        var workspaceColorThemesEnabled = ${safeJson(WORKSPACE_COLOR_THEMES_ENABLED)};
-        if (!workspaceColorThemesEnabled) {
-          return;
-        }
-        var hint = window.__AGLIT_PUBLIC_LOGIN_HINT__ || {};
-        var colors =
-          hint &&
-          hint.websiteBranding &&
-          hint.websiteBranding.brandColors &&
-          typeof hint.websiteBranding.brandColors === 'object'
-            ? hint.websiteBranding.brandColors
-            : null;
-        if (!colors || !document.documentElement || !document.documentElement.style) {
-          return;
-        }
-        Object.keys(colors).forEach(function(key) {
-          var value = colors[key];
-          if (typeof value === 'string' && value.trim()) {
-            document.documentElement.style.setProperty('--aglit-brand-' + key, value.trim());
-          }
-        });
-      })();
     </script>`;
   const bootstrapScript = exposeScopedIds
     ? authenticatedBootstrapScript
@@ -4456,7 +2749,7 @@ const serveRemoteAccessPageEntry = async (
   const html = await transformRemoteHtml(baseHtml, {
     basePrefix: basePath,
     headHtml: headInjection,
-    title: workspaceDocumentTitle,
+    title: 'Aglit AI',
     faviconHref: '/favicon.png',
     nonce,
   });
@@ -4479,102 +2772,13 @@ const serveRemoteAccessPageEntry = async (
 };
 
 const handleWorkspaceBrandingLogoRequest = async (c: HonoRequestContext): Promise<Response> => {
-  const env = getRemoteEnv(c);
-  const url = new URL(c.req.url);
-  const workspaceId = getAuthorizedRemoteContext(c).inputs.target.workspaceId || '';
-
-  const vanitySubdomain = null;
-
-  const respondWithDefaultLogo = async (): Promise<Response> => {
-    const fallbackResponse = await fetchStaticAsset(
-      env,
-      'assets/company-assets/aglit/company-logo.png',
-      c.req.method
-    );
-    if (fallbackResponse?.ok) {
-      const headers = new Headers(fallbackResponse.headers);
-      headers.set('Cache-Control', WORKSPACE_BRANDING_CACHE_CONTROL);
-      headers.set('X-Robots-Tag', 'noindex');
-      return new Response(c.req.method.toUpperCase() === 'HEAD' ? null : fallbackResponse.body, {
-        status: fallbackResponse.status,
-        statusText: fallbackResponse.statusText,
-        headers,
-      });
-    }
-    const headers = new Headers({
-      Location: '/remote-access/assets/company-assets/aglit/company-logo.png',
-      'Cache-Control': WORKSPACE_BRANDING_CACHE_CONTROL,
-      'X-Robots-Tag': 'noindex',
-    });
-    return new Response(null, { status: 302, headers });
-  };
-
-  const respondWithLogoUrl = async (logoUrl: string): Promise<Response> => {
-    const logoFetchUrl = (() => {
-      try {
-        const parsed = new URL(logoUrl);
-        if (parsed.pathname === WORKSPACE_BRANDING_LOGO_PATH) {
-          return null;
-        }
-        if (parsed.origin === url.origin) {
-          return `${getAppBaseUrl(env).replace(/\/$/, '')}${parsed.pathname}${parsed.search}`;
-        }
-      } catch {
-        return `${getAppBaseUrl(env).replace(/\/$/, '')}/${logoUrl.replace(/^\/+/, '')}`;
-      }
-      return logoUrl;
-    })();
-    try {
-      if (!logoFetchUrl) {
-        throw new Error('skip_recursive_workspace_branding_logo_fetch');
-      }
-      const builtinResponse = await fetch(logoFetchUrl, {
-        headers: {
-          Accept: 'image/*,*/*;q=0.8',
-        },
-        cf: {
-          cacheEverything: true,
-          cacheTtl: 60 * 60 * 24,
-        },
-      });
-      const contentType = (builtinResponse.headers.get('content-type') || '').toLowerCase();
-      if (builtinResponse.ok && contentType.startsWith('image/')) {
-        const headers = new Headers();
-        headers.set('Content-Type', builtinResponse.headers.get('content-type') || 'image/png');
-        headers.set('Cache-Control', WORKSPACE_BRANDING_CACHE_CONTROL);
-        headers.set('X-Robots-Tag', 'noindex');
-        return new Response(builtinResponse.body, {
-          status: 200,
-          headers,
-        });
-      }
-    } catch (error) {
-      console.warn('[RemoteChatProxy] Failed to fetch builtin workspace logo asset', {
-        workspaceId,
-        logoUrl,
-        logoFetchUrl,
-        error,
-      });
-    }
-    return respondWithDefaultLogo();
-  };
-
-  if (!workspaceId) return respondWithDefaultLogo();
-
-  const effectiveWorkspaceId = workspaceId;
-
-  const builtinWorkspace = resolveBuiltinPublicWorkspaceBootstrap({
-    workspaceId: effectiveWorkspaceId,
-    vanitySubdomain,
-    requestOrigin: url.origin,
-  }).accessPatch;
-  const builtinLogoUrl = trimOptionalString(builtinWorkspace?.companyLogoUrl);
-  if (builtinLogoUrl) {
-    return respondWithLogoUrl(builtinLogoUrl);
-  }
-
-  return respondWithDefaultLogo();
-
+  const fallback = await fetchStaticAsset(getRemoteEnv(c), 'assets/company-assets/aglit/company-logo.png', c.req.method);
+  const headers = new Headers(fallback?.headers);
+  headers.set('Cache-Control', WORKSPACE_BRANDING_CACHE_CONTROL);
+  headers.set('X-Robots-Tag', 'noindex');
+  if (fallback?.ok) return new Response(c.req.method === 'HEAD' ? null : fallback.body, { status: fallback.status, headers });
+  headers.set('Location', '/remote-access/assets/company-assets/aglit/company-logo.png');
+  return new Response(null, { status: 302, headers });
 };
 
 const proxyEmployeeRequest = async (
@@ -4723,15 +2927,11 @@ const handleChatRequest = async (c: HonoRequestContext) => {
     );
     return assetResponse ?? respondWithMissingRemoteAsset();
   }
-  const canonicalPathname = context.inputs.pathname;
   const isAuthRequest = context.inputs.isAuth;
-  const pageEntryMatch = matchRemoteBrowserRoute(canonicalPathname);
   const allowViteDev = isLocalDevHostname(url.hostname) || (env.ENVIRONMENT === 'development' && url.hostname === 'console.aglit.app');
   const remoteSessionToken = context.inputs.credentials.remoteSessionToken;
-  const hasRemoteSession = Boolean(remoteSessionToken);
   const compositeAgentId = context.inputs.target.agentId;
   const requestedDeviceId = context.deviceId;
-  const requestedDeviceSource = context.inputs.target.deviceSource;
   const requestedDeviceIsExplicit = context.inputs.target.explicitDevice;
   const agentId = compositeAgentId;
   const requestOrigin = context.inputs.credentials.origin ?? undefined;
@@ -4765,62 +2965,6 @@ const handleChatRequest = async (c: HonoRequestContext) => {
         }
       );
     }
-  }
-  if (normalizedPathname.startsWith(`${REMOTE_ACCESS_PAGE_PREFIX}/assets/`)) {
-    const pageAssetResponse = await tryServeScopedAssetRequest(
-      env,
-      REMOTE_ACCESS_PAGE_PREFIX,
-      normalizedPathname,
-      c.req.method,
-      nonce,
-      { restrictToAssetsDirectory: true, allowViteDev }
-    );
-    if (pageAssetResponse) {
-      return pageAssetResponse;
-    }
-    return respondWithMissingRemoteAsset();
-  }
-  if (normalizedPathname.startsWith(`${REMOTE_ACCESS_PAGE_PREFIX}/icons/`)) {
-    const pageIconResponse = await tryServeScopedAssetRequest(
-      env,
-      REMOTE_ACCESS_PAGE_PREFIX,
-      normalizedPathname,
-      c.req.method,
-      nonce,
-      { allowViteDev }
-    );
-    if (pageIconResponse) {
-      return pageIconResponse;
-    }
-    return respondWithMissingRemoteAsset();
-  }
-  if (normalizedPathname.startsWith('/employees/assets/')) {
-    const devicePageAssetResponse = await tryServeScopedAssetRequest(
-      env,
-      '/employees',
-      normalizedPathname,
-      c.req.method,
-      nonce,
-      { restrictToAssetsDirectory: true, allowViteDev }
-    );
-    if (devicePageAssetResponse) {
-      return devicePageAssetResponse;
-    }
-    return respondWithMissingRemoteAsset();
-  }
-  if (normalizedPathname.startsWith('/employees/icons/')) {
-    const devicePageIconResponse = await tryServeScopedAssetRequest(
-      env,
-      '/employees',
-      normalizedPathname,
-      c.req.method,
-      nonce,
-      { allowViteDev }
-    );
-    if (devicePageIconResponse) {
-      return devicePageIconResponse;
-    }
-    return respondWithMissingRemoteAsset();
   }
   if (PRESERVED_ROOT_ASSET_PATH_PREFIXES.some(prefix => normalizedPathname.startsWith(prefix))) {
     const preservedRootAssetResponse = await fetchStaticAsset(
@@ -4866,7 +3010,6 @@ const handleChatRequest = async (c: HonoRequestContext) => {
   }
 
   const isPageEntryRequest = context.inputs.isPage;
-  const vanitySubdomain = null;
   const requestedWorkspaceId = context.workspaceId;
   const hasScopedAccessContext = Boolean(requestedWorkspaceId);
   const authenticatedUser = remoteHuman(c);
@@ -4877,7 +3020,6 @@ const handleChatRequest = async (c: HonoRequestContext) => {
         agentId,
         deviceId: requestedDeviceId,
         workspaceId: requestedWorkspaceId,
-        vanitySubdomain,
         authenticatedUser,
         nonce,
         url,
@@ -4900,50 +3042,6 @@ const handleChatRequest = async (c: HonoRequestContext) => {
   }
 
   const proxiedAuthenticatedUser: AuthenticatedUser | null = authenticatedUser;
-  const isLightweightWorkspaceAuthRequest =
-    isLightweightRemoteAuthRequest(url, c.req.header('x-aglit-auth-lightweight'));
-  let publishedWorkspaceAccessPayload: Record<string, unknown> | null | undefined;
-  const loadPublishedWorkspaceAccessPayload = async (): Promise<Record<string, unknown> | null> => {
-    if (typeof publishedWorkspaceAccessPayload !== 'undefined') {
-      return publishedWorkspaceAccessPayload;
-    }
-    if (!requestedWorkspaceId) {
-      publishedWorkspaceAccessPayload = null;
-      return null;
-    }
-    const scopedPayload = materializeWorkspaceAccessPayloadForPublicRequest(
-      buildRequestScopedWorkspaceAccessPayload({
-        workspaceId: requestedWorkspaceId,
-        deviceId: requestedDeviceId,
-        vanitySubdomain,
-        absoluteBrandingOrigin:
-          null,
-        requestOrigin: url.origin,
-      }),
-      requestedWorkspaceId,
-      requestedDeviceId,
-      {
-        absoluteBrandingOrigin:
-          null,
-        vanitySubdomain,
-      }
-    );
-    const scopedDeviceRecord = context.selectedRecord;
-    const managedWorkspaceAccessPatch = resolveManagedWorkspaceAccessPatch(
-      scopedDeviceRecord,
-      requestedWorkspaceId
-    );
-    const mergedScopedPayload =
-      managedWorkspaceAccessPatch && scopedPayload
-        ? { ...scopedPayload, ...managedWorkspaceAccessPatch }
-        : (managedWorkspaceAccessPatch ?? scopedPayload);
-    if (isLightweightWorkspaceAuthRequest) {
-      publishedWorkspaceAccessPayload = stripBootstrapResources(mergedScopedPayload);
-      return publishedWorkspaceAccessPayload;
-    }
-    publishedWorkspaceAccessPayload = mergedScopedPayload;
-    return publishedWorkspaceAccessPayload;
-  };
   const buildWorkspaceTunnelFallbackResponse = async (
     forwardedPath: string,
     status: number
@@ -4957,66 +3055,29 @@ const handleChatRequest = async (c: HonoRequestContext) => {
       return null;
     }
 
-    const publishedWorkspaceAccess = asRecord(await loadPublishedWorkspaceAccessPayload());
-    const attachFallbackHeaders = (response: Response): Response => {
-      applySecurityHeaders(response.headers, nonce, parseAllowedOrigins(env));
-      applyCorsHeaders(response.headers, requestOrigin, env);
-      return response;
-    };
-    const buildPublicTunnelRecoveryMetadata = async (): Promise<Record<string, unknown>> => {
-      const recoveryDevices = [...context.visibleDevices];
-      const orderedBootstrapDevices = orderDevicesByHealthAndRecency(recoveryDevices);
-      const selectedBootstrapDevice = context.selectedDevice;
-      return {
-        ...buildPublicRemoteBootstrapPayload({
-          requestedDeviceId,
-          selectedDevice: selectedBootstrapDevice,
-          devices: orderedBootstrapDevices,
-          authModeHint: 'email',
-        }),
-        error: 'tunnel_unreachable',
-        message: getWorkspaceTunnelUnreachableMessage(requestedDeviceId),
-        hint: getWorkspaceTunnelUnreachableHint(requestedDeviceId),
-        retryable: true,
-        fallback: 'workspace_bootstrap',
-        tunnelStatus: status,
-      };
-    };
-    const stripLoginMetadataButKeepRecovery = (
-      payload: Record<string, unknown>,
-      recoveryMetadata: Record<string, unknown>
-    ): Record<string, unknown> => ({
-      ...stripLoginDeviceMetadata(payload),
-      ...recoveryMetadata,
-    });
-
-    if (normalizedForwardedPath === REMOTE_ACCESS_AUTH_PATH) {
-      const fallbackAuth = buildAuthorizedWorkspaceBootstrapAuthFallback(c, {
-        hasRemoteSession,
-        signedInEmail: proxiedAuthenticatedUser?.email ?? authenticatedUser?.email ?? null,
-        remoteAccessAllowedEmailPatterns:
-          publishedWorkspaceAccess?.remoteAccessAllowedEmailPatterns,
-      });
-      const recoveryMetadata = await buildPublicTunnelRecoveryMetadata();
-      const fallbackPayload = stripLoginMetadataButKeepRecovery(
-        {
-          authenticated: false,
-          viewerAuthorized: fallbackAuth.viewerAuthorized,
-          requiresApiKey: fallbackAuth.requiresApiKey,
-          requiresEmail: fallbackAuth.requiresEmail,
-          authMode: fallbackAuth.authMode,
-          ...(fallbackAuth.authenticatedEmail
-            ? { authenticatedEmail: fallbackAuth.authenticatedEmail }
-            : {}),
-          ...(publishedWorkspaceAccess ? { aglitAccess: publishedWorkspaceAccess } : {}),
-          tunnelState: 'offline',
-        },
-        recoveryMetadata
-      );
-      return attachFallbackHeaders(c.json(fallbackPayload, 502));
-    }
-
-    return null;
+    const { authenticatedEmail, ...auth } = buildRuntimeAuthFallback(c);
+    const response = c.json({
+      ...auth,
+      ...(authenticatedEmail ? { authenticatedEmail } : {}),
+      ...buildPublicRemoteBootstrapPayload({
+        requestedDeviceId,
+        selectedDevice: context.selectedDevice,
+        devices: context.visibleDevices,
+        authModeHint: 'email',
+        workspaceId: context.workspaceId,
+      }),
+      authenticated: false,
+      tunnelState: 'offline',
+      error: 'tunnel_unreachable',
+      message: getWorkspaceTunnelUnreachableMessage(requestedDeviceId),
+      hint: getWorkspaceTunnelUnreachableHint(requestedDeviceId),
+      retryable: true,
+      fallback: 'workspace_bootstrap',
+      tunnelStatus: status,
+    }, 502);
+    applySecurityHeaders(response.headers, nonce, parseAllowedOrigins(env));
+    applyCorsHeaders(response.headers, requestOrigin, env);
+    return response;
   };
   const canUseWorkspaceTunnelFallback = (forwardedPath: string): boolean => {
     if (!hasScopedAccessContext) {
@@ -5075,6 +3136,7 @@ const handleChatRequest = async (c: HonoRequestContext) => {
     userId: string | null,
     _availableDevices?: readonly DeviceRegistration[] | null
   ): Promise<Response> => {
+    device ??= context.selectedDevice;
     const allowedOrigins = parseAllowedOrigins(getRemoteEnv(c));
     const isDevCookie = hasDevOrigins(allowedOrigins);
     const contentType = response.headers.get('content-type') ?? '';
@@ -5105,13 +3167,11 @@ const handleChatRequest = async (c: HonoRequestContext) => {
         );
       }
 
-      const authorizedPayload = isRecord(parsed) ? { ...parsed, viewerAuthorized: context.principal.kind === 'human', deviceId: context.deviceId, deviceName: context.selectedDevice?.deviceName,
-        availableDevices: buildPublicRemoteBootstrapPayload({ requestedDeviceId: context.deviceId, selectedDevice: context.selectedDevice, devices: [...context.visibleDevices], authModeHint: 'email' }).availableDevices } : parsed;
-      let enriched = isRecord(authorizedPayload)
+      let enriched = isRecord(parsed)
         ? attachAvailableDevicesToAuthPayload(
-            attachDeviceInfoToAuthPayload(authorizedPayload, device),
+            attachDeviceInfoToAuthPayload({ ...parsed, viewerAuthorized: context.principal.kind === 'human' }, device),
             context.visibleDevices,
-            response.ok ? { reachableDeviceId: device?.deviceId ?? requestedDeviceId } : undefined
+            { workspaceId: context.workspaceId, ...(response.ok ? { reachableDeviceId: device?.deviceId ?? requestedDeviceId } : {}) }
           )
         : parsed;
       const parsedAuthenticated =
@@ -5183,34 +3243,6 @@ const handleChatRequest = async (c: HonoRequestContext) => {
         response.status === 401 ||
         parsedAuthenticated === false ||
         (!parsedAuthenticated && !userId);
-      let scopedPublishedWorkspaceAccess: Record<string, unknown> | null = null;
-      if (isRecord(enriched) && hasScopedAccessContext) {
-        scopedPublishedWorkspaceAccess = await loadPublishedWorkspaceAccessPayload();
-        if (scopedPublishedWorkspaceAccess) {
-          const resolvedAgentId = trimOptionalString(enriched.resolvedAgentId);
-          const authoritativeWorkspaceAccess = resolvedAgentId
-            ? {
-                ...scopedPublishedWorkspaceAccess,
-                primaryAssistantAgentId: resolvedAgentId,
-              }
-            : scopedPublishedWorkspaceAccess;
-          enriched = {
-            ...alignResolvedEmployeeAuthContext(enriched, scopedPublishedWorkspaceAccess, requestedWorkspaceId ?? ''),
-            aglitAccess: mergeWorkspaceAccessPayload(
-              'aglitAccess' in enriched ? enriched.aglitAccess : null,
-              authoritativeWorkspaceAccess,
-              {
-                preferFallbackKeys: [
-                  'primaryAssistantAgentId',
-                  'primaryAssistantName',
-                  'primaryAssistantShortDescription',
-                  'primaryAssistantExamplePhrases',
-                ],
-              }
-            ),
-          };
-        }
-      }
       if (isRecord(enriched) && shouldStripLoginMetadata) {
         enriched = stripLoginDeviceMetadata(enriched);
       }
@@ -5298,446 +3330,6 @@ const handleChatRequest = async (c: HonoRequestContext) => {
     );
   };
 
-  const isScopedChatAuthRoute = url.pathname === REMOTE_ACCESS_AUTH_PATH;
-  if (isScopedChatAuthRoute) {
-    const authMethod = c.req.raw.method.toUpperCase();
-    const authHasBody = !SAFE_HTTP_METHODS.has(authMethod);
-    const isVerifyRequest = authMethod === 'POST';
-    let authBodyBuffer: ArrayBuffer | null = null;
-    if (authHasBody) {
-      try {
-        authBodyBuffer = await c.req.raw.arrayBuffer();
-      } catch (error) {
-        console.error('[RemoteChatProxy] Failed to buffer /auth body:', error);
-        return respondWithError(
-          c,
-          {
-            status: 502,
-            code: 'proxy_error',
-            title: 'Request proxy error',
-            message: 'Unable to buffer the request body for verification.',
-          },
-          nonce
-        );
-      }
-    }
-
-    const availableWorkspaceDevices = [...context.visibleDevices];
-    let parsedAuthBody: Record<string, unknown> | null = null;
-    if (isVerifyRequest && authBodyBuffer) {
-      try {
-        const decoded = new TextDecoder().decode(authBodyBuffer);
-        parsedAuthBody =
-          decoded && decoded.trim().length > 0
-            ? (JSON.parse(decoded) as Record<string, unknown>)
-            : null;
-      } catch (error) {
-        console.warn('[RemoteChatProxy] Failed to parse auth body for challengeId', error);
-      }
-    }
-    const isInitialRemoteSessionKeyBootstrap =
-      isVerifyRequest &&
-      parsedAuthBody != null &&
-      typeof parsedAuthBody.signingPublicKey === 'string' &&
-      parsedAuthBody.signingPublicKey.trim().length > 0 &&
-      typeof parsedAuthBody.encryptionPublicKey === 'string' &&
-      parsedAuthBody.encryptionPublicKey.trim().length > 0 &&
-      typeof parsedAuthBody.challengeId !== 'string' &&
-      typeof parsedAuthBody.code !== 'string' &&
-      parsedAuthBody.requestCode !== true;
-    const shouldStripAuthRemoteSession =
-      shouldStripCrossDeviceRemoteSession || isInitialRemoteSessionKeyBootstrap;
-
-    if (hasScopedAccessContext) {
-      await loadPublishedWorkspaceAccessPayload();
-    }
-
-    const fallbackAuth = buildAuthorizedWorkspaceBootstrapAuthFallback(c, {
-      hasRemoteSession,
-      signedInEmail: proxiedAuthenticatedUser?.email ?? authenticatedUser?.email ?? null,
-      remoteAccessAllowedEmailPatterns:
-        publishedWorkspaceAccessPayload?.remoteAccessAllowedEmailPatterns,
-    });
-
-    const buildScopedAuthFallbackResponse = (
-      status: number,
-      extra: Record<string, unknown> = {}
-    ): Response => {
-      const payload: Record<string, unknown> = {
-        authenticated: false,
-        viewerAuthorized: fallbackAuth.viewerAuthorized,
-        requiresApiKey: fallbackAuth.requiresApiKey,
-        requiresEmail: fallbackAuth.requiresEmail,
-        authMode: fallbackAuth.authMode,
-        ...(fallbackAuth.requiresEmail
-          ? { allowedEmailPatterns: fallbackAuth.allowedEmailPatterns }
-          : {}),
-        ...(fallbackAuth.authenticatedEmail
-          ? { authenticatedEmail: fallbackAuth.authenticatedEmail }
-          : {}),
-        ...(publishedWorkspaceAccessPayload
-          ? {
-              aglitAccess: mergeWorkspaceAccessPayload(null, publishedWorkspaceAccessPayload),
-            }
-          : {}),
-        ...extra,
-      };
-
-      const headers = new Headers();
-      headers.set('content-type', 'application/json; charset=UTF-8');
-      const sanitized = stripLoginDeviceMetadata(payload);
-      const rawExtraError = typeof extra.error === 'string' ? extra.error.trim().toLowerCase() : '';
-      if (rawExtraError === 'tunnel_unreachable' || rawExtraError === 'device_not_found') {
-        Object.assign(sanitized, {
-          error: extra.error,
-          ...(typeof extra.message === 'string' ? { message: extra.message } : {}),
-          ...(typeof extra.hint === 'string' ? { hint: extra.hint } : {}),
-          ...(typeof extra.title === 'string' ? { title: extra.title } : {}),
-          ...(typeof extra.code === 'string' ? { code: extra.code } : {}),
-          ...(typeof extra.retryable === 'boolean' ? { retryable: extra.retryable } : {}),
-          ...(typeof extra.tunnelStatus === 'number' ? { tunnelStatus: extra.tunnelStatus } : {}),
-        });
-      }
-      return new Response(JSON.stringify(sanitized), {
-        status,
-        headers,
-      });
-    };
-
-    const requestedCode = parsedAuthBody?.requestCode === true;
-    const requestedEmail = normalizeEmailAddress(parsedAuthBody?.email);
-    const requestedVerifyCode =
-      typeof parsedAuthBody?.code === 'string' ? parsedAuthBody.code.trim() : '';
-
-    if (
-      requestedEmail &&
-      (requestedCode || requestedVerifyCode) &&
-      fallbackAuth.allowedEmailPatterns.length > 0 &&
-      !isAllowedEmailForPatterns(requestedEmail, fallbackAuth.allowedEmailPatterns)
-    ) {
-      return buildScopedAuthFallbackResponse(403, {
-        error: 'Forbidden',
-        message: 'Use an allowed workplace email to access this workspace.',
-      });
-    }
-
-    if (requestedCode && requestedEmail) {
-      const clientIp =
-        c.req.header('cf-connecting-ip')?.trim() ||
-        '0.0.0.0';
-
-      try {
-        const result = await requestEmailLoginChallengeCode(env, requestedEmail, clientIp);
-        const response = buildScopedAuthFallbackResponse(200, result);
-        return response;
-      } catch (error) {
-        if (error instanceof EmailLoginError) {
-          return buildScopedAuthFallbackResponse(error.status, error.body);
-        }
-        throw error;
-      }
-    }
-
-    let scopedEmailCodeVerified = false;
-    if (requestedEmail && requestedVerifyCode) {
-      const clientIp =
-        c.req.header('cf-connecting-ip')?.trim() ||
-        '0.0.0.0';
-      try {
-        await verifyEmailLoginChallengeCode(env, requestedEmail, requestedVerifyCode, clientIp);
-        scopedEmailCodeVerified = true;
-      } catch (error) {
-        if (error instanceof EmailLoginError) {
-          return buildScopedAuthFallbackResponse(error.status, error.body);
-        }
-        throw error;
-      }
-    }
-
-    const authRouteResolution = hasScopedAccessContext
-      ? await resolveAnonymousWorkspaceTunnelRegistration(
-          c,
-          requestedWorkspaceId,
-          requestedDeviceId
-        )
-      : user && proxiedAuthenticatedUser
-        ? await resolveTunnelRegistrationForRequestedDevice(
-            c,
-            user.id,
-            requestedDeviceId,
-            proxiedAuthenticatedUser.email
-          )
-        : null;
-    const tunnelInfo = authRouteResolution?.tunnelInfo ?? null;
-    if (!tunnelInfo || getEnabledDevices(tunnelInfo).length === 0) {
-      return buildScopedAuthFallbackResponse(502, {
-        authenticated: false,
-        error: 'tunnel_unreachable',
-        message: getWorkspaceTunnelUnreachableMessage(requestedDeviceId),
-        hint: getWorkspaceTunnelUnreachableHint(requestedDeviceId),
-        tunnelState: 'offline',
-        retryable: true,
-      });
-    }
-    const enabledDevices = getEnabledDevices(tunnelInfo);
-
-    const buildAuthTargetUrl = (base: string, deviceIdOverride?: string | null) => {
-      const target = new URL(base);
-      // Workspace-backed runtimes use deviceId to resolve the backing computer identity.
-      // Stripping it causes guest auth to fall back to an Unauthorized challenge instead
-      // of accepting a valid API key for the selected device.
-      for (const [key, value] of url.searchParams.entries()) {
-        if (isScopedChatAuthRoute && (key === 'agentId' || key === 'agent')) {
-          continue;
-        }
-        if (isScopedChatAuthRoute && key === 'deviceId' && deviceIdOverride?.trim()) {
-          target.searchParams.set('deviceId', deviceIdOverride.trim());
-          continue;
-        }
-        target.searchParams.append(key, value);
-      }
-      if (
-        isScopedChatAuthRoute &&
-        deviceIdOverride?.trim() &&
-        !target.searchParams.has('deviceId')
-      ) {
-        target.searchParams.set('deviceId', deviceIdOverride.trim());
-      }
-      if (isScopedChatAuthRoute) {
-        applyEmployeeAuthAgent(target, requestedWorkspaceId);
-      }
-      return target.toString();
-    };
-    const orderedDevices =
-      hasScopedAccessContext && !user
-        ? orderDevicesByHealthAndRecency(enabledDevices)
-        : orderDevicesForFallback(enabledDevices);
-    // Keep an unscoped auth request on its initially selected desktop. A failed
-    // desktop must not silently move the session to another employee's device.
-    let devicesToTry = orderedDevices.slice(0, 1);
-    const isDevCookie = hasDevOrigins(parseAllowedOrigins(env));
-    if (requestedDeviceId) {
-      const requestedDevices = orderedDevices.filter(device =>
-        remoteDeviceIdsMatch(device.deviceId, requestedDeviceId)
-      );
-      if (!requestedDevices.length) {
-        console.warn('[RemoteChatProxy] Requested device not found.', {
-          requestedDeviceId,
-          requestedDeviceSource,
-          availableDevices: enabledDevices.map(d => d.deviceId),
-        });
-        if (!user) {
-          return buildScopedAuthFallbackResponse(502, {
-            tunnelState: 'offline',
-            retryable: true,
-          });
-        }
-        const response = respondWithError(
-          c,
-          buildOfflineDeviceErrorContent({
-            href: c.req.url,
-            requestedDeviceSource,
-            deviceId: requestedDeviceId,
-            shared: hasScopedAccessContext && !user,
-            workspace: hasScopedAccessContext,
-          }),
-          nonce
-        );
-        if (requestedDeviceSource === 'cookie') {
-          clearDeviceContextCookie(response.headers, isDevCookie);
-        }
-        return response;
-      } else {
-        // Device was explicitly requested (query param or sticky cookie): never hop to another
-        // desktop implicitly.
-        devicesToTry = requestedDevices;
-      }
-    }
-
-    // Full auth probes reach the approved runtime so real session keys, proof,
-    // and enrollment challenges are returned together.
-    const forwardedPath = url.pathname;
-
-    if (parsedAuthBody) {
-      const normalizedEmail =
-        typeof parsedAuthBody.email === 'string' ? parsedAuthBody.email.trim().toLowerCase() : '';
-      const normalizedCode =
-        typeof parsedAuthBody.code === 'string' ? parsedAuthBody.code.trim() : '';
-      const isEmailVerifyRequest = normalizedEmail.length > 0 && normalizedCode.length > 0;
-
-      if (isEmailVerifyRequest) {
-        // The consolidated email-login verifier above is the only authority for codes. Do not
-        // re-read or compare challenge records here; a second verifier can drift on hashing,
-        // attempt limits, expiry, and deletion semantics.
-        if (!scopedEmailCodeVerified) {
-          return buildScopedAuthFallbackResponse(401, {
-            authenticated: false,
-            error: 'Unauthorized',
-            message: 'Invalid or expired verification code.',
-          });
-        }
-
-        const bootstrapBodyPayload: Record<string, unknown> = { ...parsedAuthBody };
-        delete bootstrapBodyPayload.code;
-        delete bootstrapBodyPayload.requestCode;
-        bootstrapBodyPayload.email = normalizedEmail;
-        const bootstrapBodyBuffer = new TextEncoder().encode(
-          JSON.stringify(bootstrapBodyPayload)
-        ).buffer;
-        let lastBootstrapResponse: Response | null = null;
-
-        for (const device of devicesToTry) {
-          const tunnelOrigin = resolveAuthProxyTunnelOrigin(device, env, c.req.raw);
-          if (!tunnelOrigin) {
-            continue;
-          }
-          const targetUrl = buildAuthTargetUrl(`${tunnelOrigin}${forwardedPath}`, device.deviceId);
-          try {
-            const bootstrapProxyRequest = await createProxiedRequest(
-              env,
-              c.req.raw,
-              targetUrl,
-              null,
-              agentId,
-              bootstrapBodyBuffer,
-              {
-                stripRemoteSessionHeader: shouldStripAuthRemoteSession,
-                workerIdentity: {
-                  email: normalizedEmail,
-                  userId: null,
-                  deviceId: device.deviceId,
-                  authMode: 'email',
-                },
-              }
-            );
-            const bootstrapResponse = await fetchAuthProxyRequest(bootstrapProxyRequest);
-            const normalizedBootstrapResponse = await normalizeAuthProxyResponse(
-              bootstrapResponse,
-              device,
-              null,
-              availableWorkspaceDevices ?? enabledDevices
-            );
-            lastBootstrapResponse = normalizedBootstrapResponse;
-            if (normalizedBootstrapResponse.ok) {
-              return normalizedBootstrapResponse;
-            }
-          } catch (error) {
-            console.warn('[RemoteChatProxy] Failed scoped canonical auth bootstrap attempt', {
-              deviceId: device.deviceId,
-              error: error instanceof Error ? error.message : String(error),
-            });
-          }
-        }
-
-        if (lastBootstrapResponse) {
-          return lastBootstrapResponse;
-        }
-
-        return respondWithError(
-          c,
-          {
-            status: 502,
-            code: 'verification_bootstrap_failed',
-            title: 'Unable to start the remote session',
-            message:
-              'The verification code was accepted, but the remote session could not be bootstrapped.',
-            hint: 'Retry in a moment. If the problem persists, ensure the target desktop is online.',
-          },
-          nonce
-        );
-      }
-    }
-
-    for (const device of devicesToTry) {
-      const tunnelOrigin = resolveAuthProxyTunnelOrigin(device, env, c.req.raw);
-      if (!tunnelOrigin) {
-        continue;
-      }
-      infoLog('[RemoteChatProxy] Auth proxy tunnel origin', {
-        deviceId: device.deviceId,
-        tunnelOrigin,
-        localDev: isLocalDevRemoteSurfaceRequest(c.req.raw, env),
-      });
-      const targetUrl = buildAuthTargetUrl(`${tunnelOrigin}${forwardedPath}`, device.deviceId);
-      for (let attempt = 0; attempt <= AUTH_PROXY_RETRY_DELAYS_MS.length; attempt += 1) {
-        try {
-          const proxyRequest = await createProxiedRequest(
-            env,
-            c.req.raw,
-            targetUrl,
-            proxiedAuthenticatedUser,
-            agentId,
-            authBodyBuffer,
-            {
-              stripRemoteSessionHeader: shouldStripAuthRemoteSession,
-              workerIdentity: {
-                email: proxiedAuthenticatedUser?.email ?? null,
-                userId: authenticatedUser?.id ?? null,
-                deviceId: device.deviceId,
-                authMode: 'email',
-              },
-            }
-          );
-          const response = await fetchAuthProxyRequest(proxyRequest);
-          if (response.ok || response.status === 401) {
-            return await normalizeAuthProxyResponse(
-              response,
-              device,
-              user?.id ?? null,
-              availableWorkspaceDevices ?? enabledDevices
-            );
-          }
-          const failureBody = await response
-            .clone()
-            .text()
-            .catch(() => '');
-          if (!shouldRetryAuthProxyFailure(response.status, failureBody)) {
-            return await normalizeAuthProxyResponse(
-              response,
-              device,
-              user?.id ?? null,
-              availableWorkspaceDevices ?? enabledDevices
-            );
-          }
-          await response.body?.cancel();
-        } catch {
-          // Retry transient network errors against the same device before falling through.
-        }
-
-        if (attempt >= AUTH_PROXY_RETRY_DELAYS_MS.length) {
-          break;
-        }
-
-        await delay(AUTH_PROXY_RETRY_DELAYS_MS[attempt]);
-      }
-    }
-
-    if (hasScopedAccessContext && isAuthRequest) {
-      const workspaceTunnelFallback = await buildWorkspaceTunnelFallbackResponse(
-        forwardedPath,
-        502
-      );
-      if (workspaceTunnelFallback) {
-        return workspaceTunnelFallback;
-      }
-    }
-
-    return respondWithError(
-      c,
-      buildTunnelUnreachableErrorContent({
-        href: c.req.url,
-        title: requestedDeviceId ? 'Desktop device offline' : 'No online desktop devices',
-        message: requestedDeviceId
-          ? `The selected desktop device, "${requestedDeviceId}", is offline or unreachable right now.`
-          : 'No online desktop devices are available for Anywhere Access right now.',
-        hint: requestedDeviceId
-          ? 'Open Aglit on that computer and confirm Anywhere Access is enabled, then retry.'
-          : 'Open Aglit on one of your desktops and confirm Anywhere Access is enabled, then retry.',
-      }),
-      nonce
-    );
-  }
-
   infoLog('[RemoteChatProxy] Resolving tunnel base URL:', {
     authenticatedUserEmail: proxiedAuthenticatedUser?.email ?? null,
     authenticatedUserId: authenticatedUser?.id ?? null,
@@ -5767,34 +3359,8 @@ const handleChatRequest = async (c: HonoRequestContext) => {
       hasAuthenticatedUser: Boolean(user?.id),
       hasProxiedUser: Boolean(proxiedAuthenticatedUser?.email),
     });
-    agentBaseOrResponse = localDevRemoteProxyBaseUrl
-      ? localDevRemoteProxyBaseUrl
-      : hasScopedAccessContext
-        ? user
-          ? await resolveWorkspaceTunnelBaseUrl(
-              c,
-              requestedWorkspaceId,
-              user.id,
-              requestedDeviceId,
-              requestedDeviceSource,
-              nonce,
-              proxiedAuthenticatedUser?.email ?? null
-            )
-          : await resolveAnonymousWorkspaceTunnelBaseUrl(
-              c,
-              requestedWorkspaceId,
-              requestedDeviceId,
-              requestedDeviceSource,
-              nonce
-            )
-        : await resolveAgentBaseUrl(
-            c,
-            proxiedAuthenticatedUser as AuthenticatedUser,
-            user as { id: string },
-            agentId,
-            nonce,
-            requestedDeviceId
-          );
+    agentBaseOrResponse = localDevRemoteProxyBaseUrl ||
+      await resolveAuthorizedTunnelOrigin(c, requestedDeviceId, nonce);
   } catch (error) {
     console.error('[RemoteChatProxy] Failed to resolve upstream target:', {
       method: c.req.raw.method.toUpperCase(),
@@ -5833,9 +3399,7 @@ const handleChatRequest = async (c: HonoRequestContext) => {
   };
   const agentBaseUrl = normalizeLoopbackBaseUrl(agentBaseOrResponse);
 
-  const forwardedPath = pageEntryMatch
-    ? REMOTE_ACCESS_PAGE_PREFIX
-    : canonicalizeRemoteAccessPath(url.pathname || '/');
+  const forwardedPath = canonicalizeRemoteAccessPath(url.pathname || '/');
   if (!localDevRemoteProxyBaseUrl)
     infoLog('[RemoteChatProxy] Prepared upstream route', {
       method: c.req.raw.method.toUpperCase(),
@@ -5845,40 +3409,6 @@ const handleChatRequest = async (c: HonoRequestContext) => {
       requestedDeviceId,
       agentBaseUrl,
     });
-
-  const shouldServePageEntry =
-    (forwardedPath === REMOTE_ACCESS_PAGE_PREFIX ||
-      forwardedPath === `${REMOTE_ACCESS_PAGE_PREFIX}/`) &&
-    SAFE_HTTP_METHODS.has(c.req.method.toUpperCase());
-
-  if (shouldServePageEntry) {
-    try {
-      return await serveRemoteAccessPageEntry(c, {
-        isScopedAccessRoute: hasScopedAccessContext,
-        agentId,
-        deviceId: requestedDeviceId,
-        workspaceId: requestedWorkspaceId,
-        vanitySubdomain,
-        authenticatedUser,
-        nonce,
-        url,
-      });
-    } catch (error) {
-      console.error('[RemoteChatProxy] Failed to serve static chat page:', error);
-      return respondWithError(
-        c,
-        {
-          status: 502,
-          code: REMOTE_ACCESS_ERRORS.CHAT_INITIALIZATION_FAILED.code,
-          title: REMOTE_ACCESS_ERRORS.CHAT_INITIALIZATION_FAILED.title,
-          message: REMOTE_ACCESS_ERRORS.CHAT_INITIALIZATION_FAILED.message,
-          hint: REMOTE_ACCESS_ERRORS.CHAT_INITIALIZATION_FAILED.hint,
-          actions: [{ label: 'Retry', href: c.req.url, primary: true }],
-        },
-        nonce
-      );
-    }
-  }
 
   const scopedAssetResponse = await tryServeScopedAssetRequest(
     env,
@@ -5898,40 +3428,8 @@ const handleChatRequest = async (c: HonoRequestContext) => {
 
   let currentAgentBaseUrl = agentBaseUrl;
   let tunnelRefreshAttempted = false;
-  const resolveRetryAgentBaseUrl = async (): Promise<string | Response> => {
-    const refreshRequestedDeviceId = hasScopedAccessContext && !user ? null : requestedDeviceId;
-    const refreshRequestedDeviceSource =
-      hasScopedAccessContext && !user ? null : requestedDeviceSource;
-
-    if (hasScopedAccessContext) {
-      return user
-        ? resolveWorkspaceTunnelBaseUrl(
-            c,
-            requestedWorkspaceId,
-            user.id,
-            refreshRequestedDeviceId,
-            refreshRequestedDeviceSource,
-            nonce,
-            proxiedAuthenticatedUser?.email ?? null
-          )
-        : resolveAnonymousWorkspaceTunnelBaseUrl(
-            c,
-            requestedWorkspaceId,
-            refreshRequestedDeviceId,
-            refreshRequestedDeviceSource,
-            nonce
-          );
-    }
-
-    return resolveAgentBaseUrl(
-      c,
-      authenticatedUser as AuthenticatedUser,
-      user as { id: string },
-      agentId,
-      nonce,
-      requestedDeviceId
-    );
-  };
+  const resolveRetryAgentBaseUrl = (): Promise<string | Response> =>
+    resolveAuthorizedTunnelOrigin(c, requestedDeviceId, nonce);
   // Handle WebSocket upgrade requests (e.g., /voice/ws)
   const upgradeHeader = c.req.header('Upgrade');
   if (upgradeHeader?.toLowerCase() === 'websocket') {
@@ -6081,6 +3579,9 @@ const handleChatRequest = async (c: HonoRequestContext) => {
   }
 
   const method = c.req.raw.method.toUpperCase();
+  const hasSignedNonce = Boolean(c.req.header('x-aglit-request-nonce') || c.req.query('_nonce'));
+  const isIdempotentMethod = method === 'GET' || method === 'HEAD' || method === 'OPTIONS';
+  const canRetryRequest = isIdempotentMethod && !hasSignedNonce;
   const hasBody = !SAFE_HTTP_METHODS.has(method);
   let bodyBuffer: ArrayBuffer | null = null;
 
@@ -6106,7 +3607,7 @@ const handleChatRequest = async (c: HonoRequestContext) => {
     // Local desktop HMR briefly closes the loopback origin. Retrying every open mini-chat inside
     // Wrangler amplifies that normal gap into a CPU/log storm. Fail one request quickly and let
     // the browser's existing retry reconnect after the single desktop runtime is listening again.
-    let allowTunnelRefreshRetry = !tunnelRefreshAttempted && !localDevRemoteProxyBaseUrl;
+    let allowTunnelRefreshRetry = canRetryRequest && !tunnelRefreshAttempted && !localDevRemoteProxyBaseUrl;
     const proxyAgentOrigin = currentAgentBaseUrl.replace(/\/$/, '');
     const upstreamForwardedPath = resolveUpstreamForwardedPath(forwardedPath);
     const target = new URL(`${proxyAgentOrigin}${upstreamForwardedPath}${forwardedSearch}`);
@@ -6228,18 +3729,11 @@ const handleChatRequest = async (c: HonoRequestContext) => {
         }
       };
 
-      // A signed nonce is single-use even for GET. Only the endpoint client can
-      // retry with a fresh proof; preserve the original authenticated response.
-      const hasSignedNonce = Boolean(
-        c.req.header('x-aglit-request-nonce') || c.req.query('_nonce')
-      );
-      const isIdempotentMethod = method === 'GET' || method === 'HEAD' || method === 'OPTIONS';
-
       const isEventStreamRequest = (c.req.header('accept') ?? '')
         .toLowerCase()
         .includes('text/event-stream');
 
-      const retryDelays = localDevRemoteProxyBaseUrl || hasSignedNonce ? [] : [0];
+      const retryDelays = localDevRemoteProxyBaseUrl || !canRetryRequest ? [] : [0];
       let response: Response | null = null;
       let lastFetchError: unknown = null;
       for (let attempt = 0; attempt <= retryDelays.length; attempt += 1) {
@@ -6352,213 +3846,7 @@ const handleChatRequest = async (c: HonoRequestContext) => {
         return new Response(null, { status: 304, headers });
       }
 
-      // Manual tunnel fetches retain redirects. Preserve their Location through the
-      // normal response/security path instead of rendering a redirect body as an error.
-      const isUpstreamRedirect =
-        [301, 302, 303, 307, 308].includes(response.status) && response.headers.has('location');
-      if (!response.ok && !isUpstreamRedirect) {
-        const bodyText = await response.text().catch(() => '');
-        const normalizedBody = bodyText.toLowerCase();
-        const isApiProxyRequest = isRemoteRuntimeApiPath(forwardedPath);
-        const isAgentNotFound =
-          normalizedBody.includes('agent not found') ||
-          normalizedBody.includes('code":"agent_not_found"') ||
-          normalizedBody.includes('code":"aglit_agent_not_found"');
-        warnRepeatedUpstreamFailure(getRemoteEnv(c), '[RemoteChatProxy] Upstream returned error', {
-          status: response.status,
-          statusText: response.statusText,
-          bodyPreview: bodyText.slice(0, 160),
-          requestPath: url.pathname,
-        });
-
-        if (isApiProxyRequest) {
-          if (isAuthRequest) {
-            return await normalizeAuthProxyResponse(
-              new Response(bodyText, {
-                status: response.status,
-                statusText: response.statusText,
-                headers: response.headers,
-              }),
-              null,
-              user?.id ?? null,
-              undefined
-            );
-          }
-          const passthroughHeaders = normalizeProxiedResponseHeaders(response.headers);
-          if (currentAgentBaseUrl) {
-            passthroughHeaders.set('x-aglit-proxied-origin', currentAgentBaseUrl);
-          }
-          normalizeRemoteSessionResponseCookies(passthroughHeaders, c.req.url);
-          if (shouldStripCrossDeviceRemoteSession) {
-            clearRemoteSessionCookies(passthroughHeaders, c.req.url);
-          }
-          passthroughHeaders.delete('content-length');
-          const allowedOriginsForCookie = parseAllowedOrigins(env);
-          applySecurityHeaders(passthroughHeaders, nonce, allowedOriginsForCookie);
-          applyCorsHeaders(passthroughHeaders, requestOrigin, env);
-          if (context.inputs.target.agentId) {
-            setAgentContextCookie(
-              passthroughHeaders,
-              agentId,
-              hasDevOrigins(allowedOriginsForCookie)
-            );
-          }
-          if (requestedDeviceId) {
-            setDeviceContextCookie(
-              passthroughHeaders,
-              requestedDeviceId,
-              hasDevOrigins(allowedOriginsForCookie)
-            );
-          }
-          return new Response(bodyText, {
-            status: response.status,
-            statusText: response.statusText,
-            headers: passthroughHeaders,
-          });
-        }
-
-        if (response.status === 401) {
-          return respondWithError(
-            c,
-            {
-              status: 401,
-              code: 'auth_required',
-              title: 'Sign in required',
-              message: 'Sign in again so we can connect to your desktop agent.',
-              hint: 'Your session may have expired. Sign in on console.aglit.ai and reload this page.',
-              actions: [
-                { label: 'Sign in', href: 'https://console.aglit.ai/', primary: true },
-                { label: 'Retry', href: c.req.url },
-              ],
-            },
-            nonce
-          );
-        }
-
-        if (response.status === 403) {
-          return respondWithError(
-            c,
-            {
-              status: 403,
-              code: 'anywhere_access_disabled',
-              title: 'Anywhere Access is disabled',
-              message:
-                'The desktop agent reported that Anywhere Access is not enabled for this agent.',
-              hint: 'Open the desktop app, enable Anywhere Access for the agent, and then refresh this page.',
-              actions: [{ label: 'Retry', href: c.req.url, primary: true }],
-            },
-            nonce
-          );
-        }
-
-        if (response.status === 404) {
-          const tunnelDown =
-            normalizedBody.includes('cannot get /remote-access') ||
-            (!isAgentNotFound && normalizedBody.includes('not found')) ||
-            normalizedBody.includes('error 1016');
-          if (tunnelDown) {
-            const workspaceTunnelFallback = await buildWorkspaceTunnelFallbackResponse(
-              forwardedPath,
-              response.status
-            );
-            if (workspaceTunnelFallback) {
-              return workspaceTunnelFallback;
-            }
-            if (allowTunnelRefreshRetry) {
-              throw new TunnelRefreshRequiredError('Remote tunnel returned 404 while syncing.');
-            }
-            return respondWithError(
-              c,
-              {
-                status: 404,
-                code: 'tunnel_unreachable',
-                title: 'Remote tunnel not ready yet',
-                message:
-                  'We reached the agent’s domain, but it has not finished serving the chat page.',
-                hint: 'Make sure the desktop app is running and give the tunnel a minute to finish syncing.',
-                actions: [{ label: 'Retry', href: c.req.url, primary: true }],
-              },
-              nonce
-            );
-          }
-
-          if (
-            normalizedBody.includes('cannot get /agents/') ||
-            normalizedBody.includes('not found')
-          ) {
-            return respondWithError(
-              c,
-              {
-                status: 404,
-                code: 'agent_not_found',
-                title: 'Agent Not Found',
-                message: bodyText || 'The remote agent responded with 404 Not Found.',
-                hint: 'Verify the agent exists in your desktop app.',
-                actions: [{ label: 'Retry', href: c.req.url }],
-              },
-              nonce
-            );
-          }
-        }
-
-        if (isTransientTunnelStatus(response.status)) {
-          const workspaceTunnelFallback = await buildWorkspaceTunnelFallbackResponse(
-            forwardedPath,
-            response.status
-          );
-          if (workspaceTunnelFallback) {
-            return workspaceTunnelFallback;
-          }
-          if (allowTunnelRefreshRetry) {
-            throw new TunnelRefreshRequiredError(
-              `Remote tunnel returned status ${response.status}`
-            );
-          }
-          return respondWithError(
-            c,
-            {
-              status: response.status,
-              code: 'tunnel_unreachable',
-              title: 'Connecting to desktop agent…',
-              message:
-                'We couldn’t reach the remote tunnel for this agent. It may still be starting up.',
-              hint: 'Ensure the Aglit desktop app is running on your Mac and wait a minute before retrying.',
-              actions: [{ label: 'Retry', href: c.req.url, primary: true }],
-            },
-            nonce
-          );
-        }
-
-        if (forwardedPath.endsWith(`${REMOTE_API_PREFIX}/sessions`)) {
-          if (
-            normalizedBody.includes('session not found') ||
-            normalizedBody.includes('agent session not found')
-          ) {
-            return c.json(
-              {
-                ok: true,
-                message: 'Session cleanup acknowledged',
-              },
-              200
-            );
-          }
-        }
-
-        return respondWithError(
-          c,
-          {
-            status: response.status,
-            code: 'agent_error',
-            title: 'Remote agent returned an error',
-            message:
-              bodyText ||
-              `The remote agent responded with ${response.status} ${response.statusText}.`,
-            hint: 'Check the desktop app logs for details, then reload this page.',
-            actions: [{ label: 'Retry', href: `${url.pathname}${url.search}`, primary: true }],
-          },
-          nonce
-        );
-      }
+      if (isAuthRequest) return normalizeAuthProxyResponse(response, context.selectedDevice, user?.id ?? null);
 
       const mutableHeaders = normalizeProxiedResponseHeaders(response.headers);
       if (currentAgentBaseUrl) {
@@ -6579,42 +3867,7 @@ const handleChatRequest = async (c: HonoRequestContext) => {
       });
 
       const contentType = mutableHeaders.get('content-type') || '';
-      if (
-        method === 'GET' &&
-        forwardedPath === `${REMOTE_API_PREFIX}/workspaces` &&
-        contentType.toLowerCase().includes('application/json')
-      ) {
-        const payload = await response.json().catch(() => null);
-        const mergedPayload = mergeGeneratedEnterpriseWorkspaceReferences(
-          payload,
-          proxiedAuthenticatedUser?.email ?? authenticatedUser?.email ?? null
-        );
-        mutableHeaders.delete('content-length');
-        mutableHeaders.set('content-type', 'application/json; charset=UTF-8');
-        const allowedOriginsForCookie = parseAllowedOrigins(env);
-        applySecurityHeaders(mutableHeaders, nonce, allowedOriginsForCookie);
-        applyCorsHeaders(mutableHeaders, requestOrigin, env);
-        if (context.inputs.target.agentId) {
-          setAgentContextCookie(mutableHeaders, agentId, hasDevOrigins(allowedOriginsForCookie));
-        }
-        if (requestedDeviceId) {
-          setDeviceContextCookie(
-            mutableHeaders,
-            requestedDeviceId,
-            hasDevOrigins(allowedOriginsForCookie)
-          );
-        }
-        return new Response(JSON.stringify(mergedPayload), {
-          status: response.status,
-          statusText: response.statusText,
-          headers: mutableHeaders,
-        });
-      }
-
       if (contentType.includes('text/html')) {
-        if (isAuthRequest) {
-          return await normalizeAuthProxyResponse(response, null, user?.id ?? null);
-        }
         const html = await response.text();
         const apiPrefix = REMOTE_API_PREFIX;
         // In dev mode, use relative URLs so Vite proxy can forward requests.
@@ -6623,35 +3876,12 @@ const handleChatRequest = async (c: HonoRequestContext) => {
         const isDevForHtml = hasDevOrigins(devOriginsForHtml);
         // Use relative path in dev mode, absolute URL in production
         const proxiedApiBase = isDevForHtml ? apiPrefix : `${url.origin}${apiPrefix}`;
-        const isVanityWorkspaceHtml = hasScopedAccessContext;
-        const vanityWorkspaceHtmlBootstrap = resolveBuiltinPublicWorkspaceBootstrap({
-          workspaceId: trimOptionalString(publishedWorkspaceAccessPayload?.workspaceId),
-          vanitySubdomain: null,
-          requestOrigin: url.origin,
-        });
-        const isDemoWorkspaceHtml = vanityWorkspaceHtmlBootstrap.isDemoComputer === true;
-        let vanityTitle: string | null = null;
-        if (isVanityWorkspaceHtml) {
-          vanityTitle = firstMeaningfulLabel(
-            trimOptionalString(publishedWorkspaceAccessPayload?.displayName),
-            trimOptionalString(publishedWorkspaceAccessPayload?.companyName),
-            trimOptionalString(publishedWorkspaceAccessPayload?.organizationName),
-            trimOptionalString(publishedWorkspaceAccessPayload?.teamName),
-            trimOptionalString(publishedWorkspaceAccessPayload?.slug)
-          );
-        }
         const runtimeBootstrapHtml = `<script nonce="${escapeHtml(nonce)}">window.__API_BASE_URL__=${safeJson(proxiedApiBase)};window.__REMOTE_CHAT_API_BASE_PATH__=${safeJson(apiPrefix)};</script>`;
-        const demoStyleHtml = isDemoWorkspaceHtml
-          ? '<style id="aglit-vanity-demo-overrides">.pointer-events-none.fixed.right-4.top-4.z-40.hidden.justify-end.sm\\:flex{display:none!important;pointer-events:none!important;}</style>'
-          : '';
         const finalizedHtml = await transformRemoteHtml(html, {
           basePrefix: REMOTE_ACCESS_PAGE_PREFIX,
           headHtml:
             runtimeBootstrapHtml +
-            demoStyleHtml +
             buildRemoteUserBootstrapHtml(authenticatedUser, nonce),
-          title: vanityTitle ? `${vanityTitle} Workspace` : null,
-          faviconHref: isVanityWorkspaceHtml ? '/favicon.png' : null,
           nonce,
         });
         mutableHeaders.delete('content-length');

@@ -1,12 +1,25 @@
-import { parseWorkspaceConfiguration } from '@aglit-ai/types/workspace-configuration';
-import workspace from '../../../pipeline-app/workspaces/aglit/src/workspace.json';
-import registry from '../../../pipeline-app/data/managed-device-registry.json';
-import { buildTeamAccessCatalog } from './team-access-catalog-shared';
+import type { DurableObjectStub } from '@cloudflare/workers-types';
+import type { TeamAccessDurableObject } from './team-access-durable-object';
+import type { TeamAccessEnv } from './team-access-state';
+import type { TeamDirectoryActor, TeamDirectoryOperation } from './account-team-directory';
 export type { TeamDefinition } from './team-access-catalog-shared';
 
-/** Trusted deployment metadata seeds once; request claims never seed admins. */
-export const TEAM_ACCESS_CATALOG = buildTeamAccessCatalog([parseWorkspaceConfiguration(workspace)], registry);
-export const teamDefinition = (teamId: string) =>
-  TEAM_ACCESS_CATALOG.find(team => team.teamId === teamId);
-export const teamForDevice = (deviceId: string) =>
-  TEAM_ACCESS_CATALOG.find(team => team.deviceIds.includes(deviceId));
+/** Definitions are account registrations. Deployment inventory never supplies teams. */
+export async function accountTeamDirectory(env: TeamAccessEnv, operation: TeamDirectoryOperation) {
+  if (!env.TEAM_ACCESS_STATE) throw Error('Account team directory unavailable');
+  const directory = env.TEAM_ACCESS_STATE.get(env.TEAM_ACCESS_STATE.idFromName('account-teams:v1')) as unknown as DurableObjectStub<TeamAccessDurableObject>;
+  const teams = await directory.directory(operation);
+  if (!Array.isArray(teams) || teams.length > 100) throw Error('Account team directory limit exceeded');
+  return teams;
+}
+export const accountTeams = (env: TeamAccessEnv, actor: TeamDirectoryActor) => accountTeamDirectory(env, { action: 'list', actor });
+export const teamsForEmail = (env: TeamAccessEnv, email: string) => accountTeamDirectory(env, { action: 'email', email });
+export const teamsForDevice = (env: TeamAccessEnv, deviceId: string) => accountTeamDirectory(env, { action: 'device', deviceId });
+export async function teamDefinition(env: TeamAccessEnv, teamId: string) {
+  const teams = await accountTeamDirectory(env, { action: 'get', teamId });
+  return teams.length === 1 ? teams[0] : undefined;
+}
+export async function teamForDevice(env: TeamAccessEnv, deviceId: string) {
+  const teams = await teamsForDevice(env, deviceId);
+  return teams.length === 1 ? teams[0] : undefined;
+}

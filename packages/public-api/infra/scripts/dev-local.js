@@ -2481,64 +2481,6 @@ function startLocalSubdomainHostProxy() {
   });
 }
 
-function deployBundledWorkspaceDefaults() {
-  if (isProdMode) {
-    return;
-  }
-  if (process.env.AGLIT_SKIP_DEFAULT_WORKSPACE_DEPLOY === '1') {
-    console.log(
-      `${YELLOW}Skipping bundled workspace defaults seed (AGLIT_SKIP_DEFAULT_WORKSPACE_DEPLOY=1).${RESET}`
-    );
-    return;
-  }
-
-  console.log(
-    `${GREEN}Bundled workspace defaults are code-exported; skipping legacy local KV workspace seed.${RESET}`
-  );
-}
-
-function seedLocalModelCompanyAllowlist(children, isShuttingDown) {
-  if (!isolateLocalKv) {
-    return;
-  }
-  const packageDirectory = path.resolve(__dirname, '..', '..');
-  const syncScript = path.join(
-    packageDirectory,
-    'scripts',
-    'sync-model-company-allowlist-to-kv.mjs'
-  );
-  console.log(`${GREEN}Seeding signed-device model proxy authorization into local KV...${RESET}`);
-  const startedAt = Date.now();
-  const child = spawn(process.execPath, [syncScript, '--local'], {
-    cwd: packageDirectory,
-    env: process.env,
-    stdio: ['ignore', 'inherit', 'inherit'],
-  });
-  children.add(child);
-  // Seed availability is not HTTP readiness. Missing authorization records continue to be
-  // denied by the existing worker middleware; never substitute permissive warmup data.
-  const timeout = setTimeout(() => {
-    console.warn('Local authorization seed exceeded 120s; stopping its process tree.');
-    killProcessTree(child.pid, 'SIGKILL');
-  }, 120_000);
-  child.once('error', error => {
-    console.warn(`Local authorization seed could not start: ${error.message}`);
-  });
-  child.once('close', code => {
-    clearTimeout(timeout);
-    children.delete(child);
-    if (isShuttingDown()) return;
-    console.log(`Local authorization seed exited (${code}) after ${Date.now() - startedAt}ms.`);
-    if (code !== 0) {
-      console.warn('Authorization seed failed; HTTP workers remain available. Retrying in 60s.');
-      const retry = setTimeout(() => {
-        if (!isShuttingDown()) seedLocalModelCompanyAllowlist(children, isShuttingDown);
-      }, 60_000);
-      retry.unref?.();
-    }
-  });
-}
-
 async function main() {
   if (useRemoteKv) {
     const missingSettings = [
@@ -2693,11 +2635,6 @@ async function main() {
 
   WORKERS.forEach(startManagedWorker);
   localSubdomainHostProxy = await startLocalSubdomainHostProxy();
-  if (!isProdMode) {
-    console.log('');
-    deployBundledWorkspaceDefaults();
-    console.log('');
-  }
 
   // Handle graceful shutdown
   process.on('SIGINT', () => {
@@ -2724,7 +2661,6 @@ async function main() {
     process.exit(0);
   });
 
-  seedLocalModelCompanyAllowlist(children, () => shuttingDown);
 }
 
 main().catch(error => {

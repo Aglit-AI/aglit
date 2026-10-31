@@ -2,8 +2,6 @@ import type { Env, Hono } from 'hono';
 import { registerRemoteAccessWorkerApp } from './remote-access/worker-app';
 
 export {
-  buildWorkspaceBootstrapAuthFallback,
-  materializeWorkspaceAccessPayloadForPublicRequest,
 } from './remote-access/worker-app';
 export type { RemoteAccessApiVariables } from './remote-access/worker-app';
 

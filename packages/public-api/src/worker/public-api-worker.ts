@@ -618,7 +618,7 @@ app.use('*', async (c, next) => {
     const result = await requireAuth(c as never, async () => {
       const denial = authorizeTeamManagementActor(c as Context);
       if (denial) { c.res = denial; return; }
-      const known = isTeamManagementPage(url, c.req.path) || c.req.path === '/api/team/access';
+      const known = isTeamManagementPage(url, c.req.path) || ['/api/team/access', '/api/team/setup'].includes(c.req.path);
       if (!known) { c.res = c.json({ error: 'Not found' }, 404); return; }
       await next();
     });

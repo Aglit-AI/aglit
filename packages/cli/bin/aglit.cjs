@@ -27,7 +27,8 @@ const help = `Aglit Computer Use
   aglit update [--check] [--channel latest|canary|embedded] [--json]
   aglit updates on|off|status [--json]
   aglit enable | disable
-  aglit teams
+  aglit teams [--open]
+  aglit team --name "Team name" [--team TEAM_ID] [--workspace WORKSPACE_ID]
   aglit pipelines [--open]
   aglit providers
   aglit invite EMAIL --team TEAM_ID
@@ -57,14 +58,14 @@ async function main() {
   const delegated = updates.delegate(__filename); if (delegated !== null) { process.exitCode = delegated; return; }
   const { values, positionals } = parseArgs({ options: {
     name: { type: 'string' }, provider: { type: 'string' }, account: { type: 'string' },
-    team: { type: 'string' }, check: { type: 'boolean' }, channel: { type: 'string' }, open: { type: 'boolean' }, json: { type: 'boolean' }, help: { type: 'boolean', short: 'h' },
+    team: { type: 'string' }, workspace: { type: 'string' }, check: { type: 'boolean' }, channel: { type: 'string' }, open: { type: 'boolean' }, json: { type: 'boolean' }, help: { type: 'boolean', short: 'h' },
   }, allowPositionals: true, strict: true });
   const interactive = Boolean(process.stdin.isTTY && process.stderr.isTTY && !values.json && !process.env.CI);
   if (values.help || !positionals.length && !interactive) { process.stdout.write(help); return; }
   const [command = 'init', email] = positionals;
   const options = {
     install: ['json', 'channel'], init: ['name', 'provider', 'account', 'json', 'channel'],
-    start: ['json', 'channel'], ui: ['json'], status: ['json'], update: ['check', 'channel', 'json'], updates: ['json'], enable: [], disable: [], rename: ['name', 'json'], console: ['json'], teams: ['json'], pipelines: ['open', 'json'], providers: ['json'], invite: ['team'], uninstall: [],
+    start: ['json', 'channel'], ui: ['json'], status: ['json'], update: ['check', 'channel', 'json'], updates: ['json'], enable: [], disable: [], rename: ['name', 'json'], console: ['json'], teams: ['json', 'open'], team: ['name', 'team', 'workspace', 'json'], pipelines: ['open', 'json'], providers: ['json'], invite: ['team'], uninstall: [],
   };
   if (!Object.hasOwn(options, command) || Object.keys(values).some(key => !options[command].includes(key)) || positionals.length > (['invite', 'updates'].includes(command) ? 2 : 1)) throw Error('Invalid command or options. Run aglit --help.');
   if (command === 'updates' && !['on', 'off', 'status'].includes(email)) throw Error('Use aglit updates on|off|status');
@@ -160,9 +161,18 @@ async function main() {
     if (!values.name) throw Error('Provide --name to rename this computer');
     ui.result(await control('configure', { name: values.name })); ui.finish('Computer renamed'); return;
   }
+  if (command === 'team') {
+    if (!values.name) throw Error('Provide --name for the team');
+    ui.result(await ui.step('Set up your team', () => control('setup-team', {
+      name: values.name, ...(values.team ? { teamId: values.team } : {}),
+      ...(values.workspace ? { workspaceId: values.workspace } : {}),
+    })));
+    ui.finish('Manage your team at https://teams.aglit.ai/'); return;
+  }
   if (command === 'teams' || command === 'pipelines') {
     const result = await ui.step(command === 'teams' ? 'Load your teams' : 'Load authorized pipeline devices', () => control(command));
     if (interactive) ui[command](result); else ui.result(result);
+    if (command === 'teams' && values.open) await control('open-teams');
     if (command === 'pipelines' && values.open) await control('open-pipelines');
     ui.finish(command === 'teams' ? 'Your teams' : 'Your pipelines'); return;
   }

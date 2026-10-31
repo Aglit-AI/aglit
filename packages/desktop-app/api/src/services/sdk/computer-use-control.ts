@@ -27,14 +27,15 @@ export function validateComputerUseInput(value: unknown): Record<string, string>
   const input = value as Record<string, string>;
   const fields: Record<string, string[]> = {
     status: [], login: [], permissions: [], providers: [], 'browser-setup': [], 'browser-status': [], configure: ['name', 'teamId', 'provider'], window: ['mode'],
-    enable: [], disable: [], teams: [], pipelines: [], 'open-pipelines': [], invite: ['teamId', 'email'], uninstall: [],
+    enable: [], disable: [], teams: [], 'open-teams': [], 'setup-team': ['name', 'teamId', 'workspaceId'], pipelines: [], 'open-pipelines': [], invite: ['teamId', 'email'], uninstall: [],
   };
   if (typeof input.action !== 'string' || !Object.hasOwn(fields, input.action) || Object.keys(input).some(key => key !== 'action' && !fields[input.action].includes(key)))
     throw new Error('Unknown Computer Use command or field');
-  if (input.action === 'configure' && (typeof input.name !== 'string' || !input.name.trim() || input.name.length > 100 || /[\x00-\x1f\x7f]/.test(input.name)))
+  if (['configure', 'setup-team'].includes(input.action) && (typeof input.name !== 'string' || !input.name.trim() || input.name.length > 100 || /[\x00-\x1f\x7f]/.test(input.name)))
     throw new Error('Computer name must contain 1–100 printable characters');
   if (Object.hasOwn(input, 'provider') && !['codex', 'claude'].includes(input.provider)) throw new Error('Unsupported provider');
   if (input.action === 'window' && !['headless', 'headed'].includes(input.mode)) throw new Error('Window mode must be headless or headed');
+  if (Object.keys(input).includes('workspaceId') && (typeof input.workspaceId !== 'string' || !/^[A-Za-z0-9._:-]{1,128}$/.test(input.workspaceId))) throw new Error('Invalid workspace ID');
   if (Object.hasOwn(input, 'teamId') && (typeof input.teamId !== 'string' || !/^[A-Za-z0-9._:-]{1,128}$/.test(input.teamId)))
     throw new Error('Invalid team ID');
   if (input.action === 'invite' && (!input.teamId || typeof input.email !== 'string' || input.email.length > 254 || !/^[^\s@*]+@[^\s@*]+\.[^\s@*]+$/.test(input.email)))

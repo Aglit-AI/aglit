@@ -34,15 +34,13 @@ export async function teamManagementBrowser(management: typeof managementCompone
     (document.querySelector('#team-breadcrumb-separator') as HTMLElement).hidden = selectedId === null;
     (document.querySelector('#team-console') as HTMLAnchorElement).hidden = selectedId !== null;
     root.replaceChildren();
-    const intro = el('p', snapshot.canMonitorAllTeams
-      ? 'Monitoring all managed teams. Member emails and access status are visible. You can change access only for teams you administer.'
-      : 'Only teams you administer are shown. An invitation email is sent when you add a person. They get access to every team agent after accepting.');
+    const intro = el('p', 'Manage access to your teams and their computers.');
     const search = el('input'); search.type = 'search'; search.placeholder = 'Find a person, team or agent'; search.setAttribute('aria-label', 'Find access'); search.value = query;
-    const coverage = el('p', 'Centrally registered managed teams. Customer installations are not synchronized yet.'); coverage.className = 'muted';
+    const coverage = el('p', 'Set up teams from your computer with aglit team --name "Team name".'); coverage.className = 'muted';
     if (selectedId === null) {
       append(root, intro, coverage, search);
       if (snapshot.partial) { const warning = el('p', 'Some team policies could not be read. Refresh before making changes; missing teams do not mean nobody has access.'); warning.setAttribute('role', 'alert'); append(root, warning); }
-      if (!snapshot.teams.length) append(root, el('p', snapshot.canMonitorAllTeams ? 'No managed teams available.' : 'No administered teams available.'));
+      if (!snapshot.teams.length) append(root, el('p', 'No teams yet. Set up your first team from the CLI.'));
       const list = el('nav'); list.className = 'team-list'; list.setAttribute('aria-label', 'Teams');
       const rows: { node: HTMLElement; text: string }[] = [];
       for (const team of snapshot.teams) {
@@ -63,15 +61,15 @@ export async function teamManagementBrowser(management: typeof managementCompone
     if (snapshot.partial) {
       const warning = el('p', 'Some team policies could not be read. Refresh before making changes; missing teams do not mean nobody has access.'); warning.setAttribute('role', 'alert'); append(root, warning);
     }
-    if (!snapshot.teams.length) append(root, el('p', snapshot.canMonitorAllTeams ? 'No managed teams available.' : 'No administered teams available.'));
+    if (!snapshot.teams.length) append(root, el('p', 'No teams yet. Set up your first team from the CLI.'));
     const cards: { node: HTMLElement; team: Team; rows: { node: HTMLElement; text: string }[] }[] = [];
     for (const team of [selectedTeam]) {
       const card = el('section'); card.className = 'access-team'; card.setAttribute('aria-label', team.teamName + ' access');
       const heading = el('div'); heading.className = 'resource-top';
       const counts = el('small', team.members.filter(member => member.status === 'accepted').length + ' accepted · ' +
         team.members.filter(member => member.status === 'pending').length + ' pending');
-      append(heading, el('h2', team.teamName), counts, statusBadge(team.canManage ? 'Administrator' : 'Read-only monitoring', 'access-status'));
-      const agents = el('p', team.companyId + ' · ' + team.workspaceName + ' · Team agents: ' + team.agents.map(agent => agent.name).join(', ')); agents.className = 'muted';
+      append(heading, el('h2', team.teamName), counts, statusBadge(team.canManage ? 'Administrator' : 'Member', 'access-status'));
+      const agents = el('p', team.workspaceName + ' · Team agents: ' + team.agents.map(agent => agent.name).join(', ')); agents.className = 'muted';
       append(card, heading, agents);
       const write = async (body: Record<string, unknown>, revision = team.revision) => request({ ...body, teamId: team.teamId, expectedRevision: revision }) as Promise<Team>;
       const finish = async (result: Team) => { await load(); if (current()) message.textContent = result.invitationWarning ?? ''; };

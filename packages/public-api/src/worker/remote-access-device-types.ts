@@ -31,6 +31,8 @@ export type RegisteredDeviceSpecs = {
 export type DeviceRegistration = {
   deviceId: string;
   deviceName: string;
+  publicKey?: string;
+  publicKeyFingerprint?: string;
   agentEmailBoxes?: AgentEmailBox[];
   appVersion?: string;
   platform?: RegisteredDevicePlatform;

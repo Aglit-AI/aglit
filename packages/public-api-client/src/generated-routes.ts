@@ -406,6 +406,10 @@ export interface GeneratedPublicApiRoutes {
 };
     output: components['schemas']['TeamManagementSnapshot'] | components['schemas']['TeamManagementTeam'];
   };
+  '/team/setup': {
+    input: components['schemas']['AccountTeamSetup'];
+    output: components['schemas']['TeamManagementTeam'];
+  };
   '/users/create-with-oauth': {
     input: components['schemas']['PublicApiCreateUserWithOAuthRequest'];
     output: components['schemas']['PublicApiCreateUserWithOAuthResponse'];
@@ -429,7 +433,7 @@ export interface GeneratedPublicApiRoutes {
     output: components['schemas']['GenericObject'];
   };
   '/users/me/devices': {
-    input: {} | components['schemas']['GenericObject'];
+    input: {} | components['schemas']['PublicApiComputerRegistrationRequest'];
     output: components['schemas']['PublicApiRemoteDesktopDeviceListResponse'] | components['schemas']['GenericObject'];
   };
   '/users/me/devices/:deviceId': {
@@ -1275,6 +1279,14 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
     target: 'api',
     responseKind: 'json',
     requestBodyKeys: null,
+  },
+  '/team/setup': {
+    pathTemplate: '/team/setup',
+    method: 'POST',
+    methods: ["POST"],
+    target: 'api',
+    responseKind: 'json',
+    requestBodyKeys: ["requestId","teamId","companyId","teamName","workspaceId","managerAgentId","managerDeviceId","deviceIds"],
   },
   '/users/create-with-oauth': {
     pathTemplate: '/users/create-with-oauth',

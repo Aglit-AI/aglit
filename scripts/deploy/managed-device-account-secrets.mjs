@@ -8,7 +8,7 @@ import {
   resolveAccountRoot,
   resolveAccountsPath,
   resolveSecretProjectId,
-} from './managed-device-identity-secrets.mjs';
+} from './pipeline-state-paths.mjs';
 
 const DEFAULT_SECRET_PREFIX = 'aglit-managed-device-accounts';
 const DEMO_ACCOUNT_EMAIL = 'allen@aglit.ai';

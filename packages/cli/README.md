@@ -33,7 +33,8 @@ aglit init --name "Office Mac" --provider codex
 aglit providers
 aglit rename --name "Office Mac"
 aglit console
-aglit teams
+aglit team --name "My team"
+aglit teams --open
 aglit pipelines
 aglit pipelines --open
 aglit invite USER_EMAIL --team TEAM_ID
@@ -41,7 +42,9 @@ aglit invite USER_EMAIL --team TEAM_ID
 
 Setup registers a Personal computer with your signed-in account. It asks for its
 name and AI provider, requests the required OS permissions, guides installation of
-the Aglit AI Chrome extension, and enables Anywhere Access. Team selection and pipeline discovery are separate from setup.
+the Aglit AI Chrome extension, and enables Anywhere Access. Team selection and
+pipeline discovery are separate from setup.
+Use `aglit team --name "My team"` to associate this computer with a team on your account. The CLI derives its installed workspace; no server-side workspace record or private-key provisioning is required. Manage invitations at teams.aglit.ai.
 Use `aglit teams` to inspect memberships and `aglit pipelines --open` to open the
 encrypted pipeline viewer. A listed device does not prove its pipelines are connected.
 

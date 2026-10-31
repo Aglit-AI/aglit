@@ -1,11 +1,11 @@
 import type { KVNamespace } from '@cloudflare/workers-types';
 import { buildAglitEmailLoginCodeContent } from '@aglit-ai/types';
-import { getGmailSendFromEmail, sendGmailRawMessage } from './gmail-send-service';
+import { getGmailSendFromEmail, hasGmailSendCredentials, sendGmailRawMessage } from './gmail-send-service';
 import { isFixedReviewLoginCode, isFixedReviewLoginEmail } from './review-login-accounts';
 
 const EMAIL_LOGIN_FROM = 'no-reply@aglit.ai';
 const EMAIL_LOGIN_SUBJECT = 'Your Aglit AI sign in code';
-const EMAIL_LOGIN_CODE_TTL_SECONDS = 24 * 60 * 60;
+const EMAIL_LOGIN_CODE_TTL_SECONDS = 5 * 60;
 const EMAIL_LOGIN_CHALLENGE_MAX_ATTEMPTS = 3;
 const EMAIL_LOGIN_REQUEST_WINDOW_SECONDS = 5 * 60;
 const EMAIL_LOGIN_MAX_REQUESTS_PER_EMAIL_WINDOW = 5;
@@ -44,7 +44,7 @@ export type EmailLoginSendOptions = {
   refreshTokenOverride?: string | null;
 };
 
-type EmailLoginDeliveryResult = { delivery: 'gmail-service-account' };
+type EmailLoginDeliveryResult = { delivery: 'gmail-service-account' | 'development-log' };
 
 export class EmailLoginError extends Error {
   status: number;
@@ -167,6 +167,10 @@ const sendEmailLoginCode = async (
   code: string,
   options: EmailLoginSendOptions = {}
 ): Promise<EmailLoginDeliveryResult> => {
+  if ((env.ENVIRONMENT || '').trim().toLowerCase() !== 'production' && !hasGmailSendCredentials(env)) {
+    console.info(`[email-login] development verification code for ${to} is ${code}`);
+    return { delivery: 'development-log' };
+  }
   const content = buildAglitEmailLoginCodeContent(code, {
     expiresInSeconds: EMAIL_LOGIN_CODE_TTL_SECONDS,
   });
@@ -181,13 +185,7 @@ const sendEmailLoginCode = async (
   return sendGmailRawMessage(env, raw, options);
 };
 
-const getSigningSecret = (env: EmailLoginEnv): string => {
-  const signingSecret = env.AGLIT_EMAIL_LOGIN_SIGNING_KEY?.trim();
-  if (!signingSecret) {
-    throw new Error('AGLIT_EMAIL_LOGIN_SIGNING_KEY is not configured');
-  }
-  return signingSecret;
-};
+const getSigningSecret = (env: EmailLoginEnv): string | null => env.AGLIT_EMAIL_LOGIN_SIGNING_KEY?.trim() || null;
 
 export const requestEmailLoginChallengeCode = async (
   env: EmailLoginEnv,
@@ -198,7 +196,7 @@ export const requestEmailLoginChallengeCode = async (
   success: true;
   codeSent: true;
   expiresInSeconds: number;
-  delivery: 'gmail-service-account' | 'app-review-fixed-code';
+  delivery: 'gmail-service-account' | 'development-log' | 'app-review-fixed-code';
 }> => {
   const normalizedEmail = normalizeEmailAddress(email);
   if (!normalizedEmail) {
@@ -239,7 +237,7 @@ export const requestEmailLoginChallengeCode = async (
     return {
       success: true,
       codeSent: true,
-      expiresInSeconds: EMAIL_LOGIN_CODE_TTL_SECONDS,
+      expiresInSeconds: 24 * 60 * 60,
       delivery: 'app-review-fixed-code',
     };
   }
@@ -249,7 +247,7 @@ export const requestEmailLoginChallengeCode = async (
   const expiresAt = now + EMAIL_LOGIN_CODE_TTL_SECONDS * 1000;
   const challenge: EmailLoginChallengeRecord = {
     email: normalizedEmail,
-    codeHash: await hashEmailLoginCode(signingSecret, normalizedEmail, code),
+    ...(signingSecret ? { codeHash: await hashEmailLoginCode(signingSecret, normalizedEmail, code) } : { code }),
     createdAt: now,
     expiresAt,
     attempts: 0,
@@ -346,7 +344,7 @@ export const verifyEmailLoginChallengeCode = async (
   const matches =
     storedCode.length > 0
       ? timingSafeEqualHex(storedCode, normalizedCode)
-      : typeof challenge.codeHash === 'string' && challenge.codeHash.trim().length > 0
+      : signingSecret && typeof challenge.codeHash === 'string' && challenge.codeHash.trim().length > 0
         ? timingSafeEqualHex(
             await hashEmailLoginCode(signingSecret, normalizedEmail, normalizedCode),
             challenge.codeHash.trim()
