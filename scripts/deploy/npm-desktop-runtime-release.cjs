@@ -314,6 +314,16 @@ async function publish(channel) {
   catch { console.warn('NPM runtime verified; redundant staging retained because its exact cleanup scope could not be confirmed.'); }
   console.log(JSON.stringify({phase: 'npm-runtime-published', ...result})); return result;
 }
+function runPromotion(args, options, diagnosticFile) {
+  const fd = fs.openSync(diagnosticFile,'wx',0o600);
+  try { return npm.run(packageRoot,args,{...options,stdio:['ignore',fd,fd]}); }
+  catch(error) {
+    const size = fs.fstatSync(fd).size;
+    const code = size <= 65536 ? fs.readFileSync(diagnosticFile,'utf8').match(/npm error code ([A-Z0-9_]{1,40})/)?.[1] : undefined;
+    console.error(JSON.stringify({phase:'npm-runtime-promotion-failed',npmCode:code||'unknown',diagnostic:path.basename(diagnosticFile)}));
+    throw error;
+  } finally { fs.closeSync(fd); }
+}
 async function promote(context, channel, version) {
   const qualified = await registry.qualifiedVersion(context.built.platform, version);
   need(qualified.sourceCommit === context.built.source && qualified.archiveSha256 === context.built.assets.find(asset => asset.name.endsWith('.zip'))?.sha256, 'NPM_RUNTIME_PROMOTION_SOURCE_DIFFERS');
@@ -330,7 +340,7 @@ async function promote(context, channel, version) {
     const token = await publisherToken();
     files.exclusive(config, 'registry=https://registry.npmjs.org/\n//registry.npmjs.org/:_authToken=' + token + '\n');
     const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^npm_config_|^node_auth_token$|^npm_token$/i.test(key)));
-    try { npm.run(packageRoot, ['dist-tag', 'add', '@aglit-ai/cli@' + version, tag, '--registry=https://registry.npmjs.org/', '--logs-max=0'], {cwd: base, env: {...env, NPM_CONFIG_USERCONFIG: config}}); }
+    try { runPromotion(['dist-tag', 'add', '@aglit-ai/cli@' + version, tag, '--registry=https://registry.npmjs.org/', '--logs-max=0'], {cwd: base, env: {...env, NPM_CONFIG_USERCONFIG: config}},path.join(base,'promotion-'+crypto.randomUUID()+'.log')); }
     finally { fs.writeFileSync(config, 'registry=https://registry.npmjs.org/\n', {mode: 0o600}); }
   }
   const result = await verify(channel); context.assert();
