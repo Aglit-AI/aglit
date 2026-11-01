@@ -71,7 +71,29 @@ def main():
                          and member.gname in ('', 'root') and member.mode == 0o644,
                          'npm-runtime-member-metadata')
             scanner.public_path(member.name)
-        scanner.need(json.loads(archive.extractfile('package/package.json').read()) == manifest, 'npm-runtime-package-binding')
+        package_member = archive.getmember('package/package.json')
+        package_body = archive.extractfile(package_member).read()
+        scanner.need(json.loads(package_body) == manifest, 'npm-runtime-package-binding')
+        dependencies = manifest.get('dependencies', {})
+        if dependencies:
+            match = re.fullmatch(r'(\d+\.\d+\.\d+-runtime\.(darwin-arm64|win32-x64))', manifest['version'])
+            scanner.need(match and type(dependencies) is dict and 0 < len(dependencies) <= 32,
+                         'npm-runtime-aliases')
+            expected_aliases = {
+                '@aglit-ai/desktop-runtime-' + match[2] + '-part-' + str(index).zfill(2):
+                'npm:@aglit-ai/cli@' + match[1] + '.part-' + str(index).zfill(2)
+                for index in range(len(dependencies))
+            }
+            scanner.need(dependencies == expected_aliases, 'npm-runtime-aliases')
+            for alias in expected_aliases.values():
+                # Exact public npm specifications only, bound to this descriptor's
+                # version/platform and contiguous part graph. Never an email rule.
+                encoded = json.dumps(alias).encode('ascii')
+                locations = list(re.finditer(re.escape(encoded), package_body))
+                scanner.need(len(locations) == 1, 'npm-runtime-alias-context')
+                found = locations[0]
+                ranges.append((package_member.offset_data + found.start() + 1,
+                               package_member.offset_data + found.end() - 1))
         member = archive.getmember('package/' + payload['path'])
         scanner.need(member.size == payload['size'], 'npm-runtime-payload-length')
         content = archive.extractfile(member).read()

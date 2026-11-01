@@ -339,3 +339,19 @@ plans across transport failures. Trusted recovery of an older failed command
 must acknowledge the exact current run and verify closure of both runs, source
 preparation and native output receipts before restoring that source. Ordinary
 viewer retries keep their existing current-run boundary.
+
+Prepare each branch workspace once per run; subsequent commands must retain
+tracked files produced by earlier steps. Persist reconciled native outcomes
+before preparing a dependent command, so preparation errors cannot hide a
+finished build. Test a real branch build that edits a tracked file and advances
+through its workflow. New-source reuse still preserves unexpected authored edits.
+
+Npm descriptor privacy must classify only exact version/platform-bound public
+alias specifications, not entire manifests or arbitrary emails. Exercise the
+actual descriptor plus private, altered, duplicate and encoded negative cases.
+Publication-only scanner/driver corrections can reload exact committed versions
+from the same reviewed repository while native Git HEAD, receipts, signed bytes
+and full artifact inspection remain bound to their original source. Capture and
+recheck only those two tooling files, record the tooling commit, and restore
+their original bytes after all publication commands close. Never rebuild/re-sign
+the native runtime merely to correct publication-only inspection tooling.
