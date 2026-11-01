@@ -17,13 +17,14 @@ async function observeBuild(request,candidate){
  need(row.type==='builds'&&id(row.id)&&pre?.type==='preReleaseVersions'&&version.length===1&&version[0].attributes?.platform==='MAC_OS'&&version[0].attributes.version===candidate.version&&row.attributes.expired===false&&['PROCESSING','VALID','FAILED','INVALID'].includes(row.attributes.processingState));
  return {buildId:row.id,processingState:row.attributes.processingState};
 }
-async function admitStore(request,candidate){
+async function admitStore(request,candidate,releaseTypes=['MANUAL']){
+ need(Array.isArray(releaseTypes)&&releaseTypes.length>0&&releaseTypes.length<=2&&releaseTypes.every(value=>['MANUAL','AFTER_APPROVAL'].includes(value)));
  const app=(await request('/v1/apps/'+appId+'?fields[apps]=bundleId')).data;
  need(app?.type==='apps'&&app.id===appId&&app.attributes?.bundleId===bundleId);
  const query=new URLSearchParams({'filter[platform]':'MAC_OS','filter[versionString]':candidate.version,'fields[appStoreVersions]':'versionString,platform,releaseType',limit:'200'});
  const result=await request('/v1/apps/'+appId+'/appStoreVersions?'+query);
  need(Array.isArray(result?.data)&&result.data.length===1&&!result.links?.next);
- const version=result.data[0];need(version.type==='appStoreVersions'&&id(version.id)&&version.attributes?.platform==='MAC_OS'&&version.attributes.versionString===candidate.version&&version.attributes.releaseType==='MANUAL');
+ const version=result.data[0];need(version.type==='appStoreVersions'&&id(version.id)&&version.attributes?.platform==='MAC_OS'&&version.attributes.versionString===candidate.version&&releaseTypes.includes(version.attributes.releaseType));
 }
 function altoolArguments(candidate,credential,validate=false){
  need(candidate.appId===appId&&candidate.bundleId===bundleId&&typeof candidate.file==='string'&&path.isAbsolute(candidate.file)&&candidate.file.endsWith('.pkg')&&/^\d+\.\d+\.\d+$/.test(candidate.version)&&/^[1-9][0-9]{0,3}$/.test(candidate.build));

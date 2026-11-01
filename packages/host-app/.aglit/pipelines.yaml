@@ -40,8 +40,15 @@ stages:
           name: Submit Mac app for review
           command: review:mac-app-store
           metadata:
-            - label: App Store Connect review (manual release)
+            - label: App Store Connect review and automatic publication
               url: https://appstoreconnect.apple.com/apps/6826745396/distribution/reviewsubmissions
+        - id: verify-publication
+          name: Wait for Mac App Store publication
+          command: deploy:verify-mac-app-store
+          retry: automatic
+          metadata:
+            - label: Mac App Store
+              url: https://apps.apple.com/app/id6826745396
       windows:
         - id: build
           name: Build Microsoft Store package
