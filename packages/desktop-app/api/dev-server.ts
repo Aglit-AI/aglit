@@ -86,9 +86,6 @@ let cachedServices: any = null;
 let localSdkServer: LocalSdkServerHandle | null = null;
 let remoteAccessHttpServer: http.Server | null = null;
 let replaceRemoteAccessHttpHandler: ((next: http.RequestListener) => void) | null = null;
-const STT_PREWARM_RETRY_MS = Number(process.env.AGLIT_API_STT_PREWARM_RETRY_MS || 10000);
-let sttPrewarmRetryTimer: NodeJS.Timeout | null = null;
-let sttPrewarmInFlight: Promise<void> | null = null;
 
 // Wrapper app that delegates to the current inner app
 const wrapperApp = express();
@@ -206,36 +203,6 @@ async function disposeReplacedStorageServices(services: any, reason: string): Pr
       error instanceof Error ? error.message : error
     );
   }
-}
-
-function scheduleSttPrewarmRetry(): void {
-  if (sttPrewarmRetryTimer) {
-    return;
-  }
-  sttPrewarmRetryTimer = setTimeout(() => {
-    sttPrewarmRetryTimer = null;
-    startMandatorySttPrewarm();
-  }, STT_PREWARM_RETRY_MS);
-}
-
-function startMandatorySttPrewarm(): void {
-  if (sttPrewarmInFlight) {
-    return;
-  }
-
-  sttPrewarmInFlight = (async () => {
-    const { prewarmWhisper } = require('./src/services/voice/voice-stt-service');
-    await prewarmWhisper();
-    console.log('[HMR] ✅ Whisper STT prewarmed');
-  })()
-    .catch((err: any) => {
-      const message = err instanceof Error ? err.message : String(err);
-      console.warn(`[HMR] STT prewarm failed; retrying in ${STT_PREWARM_RETRY_MS}ms: ${message}`);
-      scheduleSttPrewarmRetry();
-    })
-    .finally(() => {
-      sttPrewarmInFlight = null;
-    });
 }
 
 const ROUTER_FILE_TO_PATHS: Record<string, string[]> = {
@@ -432,18 +399,6 @@ async function loadApp(isInitial: boolean = false) {
     const { voiceWebSocketService } = require('./src/services/voice/voice-websocket-service');
     voiceWebSocketService.initialize(wss);
     await reloadRemoteChatServerIfRunning('services reload');
-
-    if (isInitial) {
-      startMandatorySttPrewarm();
-      try {
-        const { prewarmStreamingSTT } = require('./src/services/streaming-stt-bridge');
-        prewarmStreamingSTT().catch((err: any) => {
-          console.warn('[HMR] Streaming STT prewarm failed:', err.message);
-        });
-      } catch (err) {
-        console.warn('[HMR] Failed to import streaming STT bridge:', err);
-      }
-    }
 
     if (isInitial) {
       try {

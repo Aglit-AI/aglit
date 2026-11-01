@@ -145,6 +145,11 @@ embeddings. Semantic memory search initializes its model only when requested.
 The retired Aglit Chrome native-host copier and extension-ensure watcher are
 removed; Codex owns the current browser bridge.
 
+External ChatGPT Desktop configuration and dynamic suggested phrases are retired.
+Default source and Electron startup do not warm Cartesia or import the retired
+streaming-STT bridge; speech initializes when requested. Explicit opt-in voice
+startup warmup remains supported.
+
 Public remote MCP serving and external OAuth client registration are retired.
 The Codex provider still requires its session-scoped local MCP bridge for app tools.
 Myra, Photos tools, Bambu and external frame emission are retired; Myra task

@@ -59,7 +59,6 @@ export { createUserToolsRouter as createUserRouter } from './routers/user-tools-
 
 // Export core services
 export { AgentManagementService } from './services/agent/agent-management-service';
-export { ChatGPTDesktopAgentManager as ChatGPTDesktopManager } from './services/agent/chatgpt-desktop-agent-manager';
 export { ApiKeyService } from './services/auth/api-key-service';
 export { AutoUpdaterService } from './services/core/auto-updater-service';
 export { HomeAssistantService } from './services/core/home-assistant-service';

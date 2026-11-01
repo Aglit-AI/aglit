@@ -43,11 +43,6 @@ import {
   readAgentSkillsWithMetadata,
   writeAgentSkills,
 } from '../../../../agent/agent-skills-storage';
-import {
-  SuggestedPhrasesData,
-  readSuggestedPhrases,
-  clearSuggestedPhrases,
-} from '../../../../agent/agent-suggested-phrases-storage';
 import { AgentSyncService } from '../../../../default/agent-sync-service';
 import { RemoteAccessMapping, RemoteAccessService } from '../../../../remote/remote-access-service';
 import { ApiKeyService } from '../../../../auth/api-key-service';
@@ -264,16 +259,10 @@ export class AgentTool extends BaseAgentBuilderTool {
           return await this.updateSkills(args);
         case 'clear_skills':
           return await this.clearSkills(args);
-        case 'get_suggested_phrases':
-          return await this.getSuggestedPhrases(args);
-        case 'clear_suggested_phrases':
-          return await this.clearSuggestedPhrases(args);
         case 'status':
           return await this.getAgentStatus(args);
         case 'statuses':
           return await this.getAgentStatuses();
-        case 'configure_chatgpt':
-          return await this.configureChatGPT(args);
         // Prompt set & evaluation run actions
         default:
           // TypeScript will error here if any AgentAction is not handled
@@ -1650,59 +1639,6 @@ export class AgentTool extends BaseAgentBuilderTool {
     }
   }
 
-  private async getSuggestedPhrases(args: AgentToolInput): Promise<CallToolResult> {
-    const { agentId } = args;
-    if (!agentId) {
-      return this.createErrorResult('agentId is required for get_suggested_phrases action');
-    }
-
-    const agent = await this.resolveAgentForRead(args);
-    if (!agent) {
-      return this.createErrorResult(`Agent not found: ${agentId}`);
-    }
-
-    try {
-      const data = await readSuggestedPhrases(agentId);
-      return this.createSuccessResult({
-        action: 'get_suggested_phrases',
-        success: true,
-        suggestedPhrases: data
-          ? {
-              examplePhrases: data.examplePhrases,
-              introductionPhrase: data.introductionPhrase,
-              updatedAt: data.updatedAt,
-            }
-          : null,
-      });
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      return this.createErrorResult(`Failed to load suggested phrases: ${message}`);
-    }
-  }
-
-  private async clearSuggestedPhrases(args: AgentToolInput): Promise<CallToolResult> {
-    const { agentId } = args;
-    if (!agentId) {
-      return this.createErrorResult('agentId is required for clear_suggested_phrases action');
-    }
-
-    const agent = await this.resolveAgentForRead(args);
-    if (!agent) {
-      return this.createErrorResult(`Agent not found: ${agentId}`);
-    }
-
-    try {
-      await clearSuggestedPhrases(agentId);
-      return this.createSuccessResult({
-        action: 'clear_suggested_phrases',
-        success: true,
-      });
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      return this.createErrorResult(`Failed to clear suggested phrases: ${message}`);
-    }
-  }
-
   private async getAgentStatus(args: AgentToolInput): Promise<CallToolResult> {
     const { agentId } = args;
     if (!agentId) {
@@ -1822,74 +1758,6 @@ export class AgentTool extends BaseAgentBuilderTool {
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       return this.createErrorResult(`Failed to list agent statuses: ${message}`);
-    }
-  }
-
-  private async configureChatGPT(args: AgentToolInput): Promise<CallToolResult> {
-    const { agentId } = args;
-    if (!agentId) {
-      return this.createErrorResult('agentId is required for configure_chatgpt action');
-    }
-
-    try {
-      const agent = await this.agentManagementService!.getAgent(agentId);
-      if (!agent) {
-        return this.createErrorResult(`Agent not found: ${agentId}`);
-      }
-
-      let memoryText: string | null = null;
-      if (agent.memoryEnabled !== false) {
-        try {
-          memoryText = await readAgentMemories(agentId);
-        } catch (error) {
-          console.warn(`⚠️ [AgentTool] Failed to load memories for ${agentId}:`, error);
-        }
-      }
-
-      const agentDescription =
-        buildSystemPromptWithAssets(agent, memoryText) || 'A specialized AI agent';
-      const agentName = agent.name || 'Custom Agent';
-
-      const instructions = `You are "${agentName}", ${agentDescription}
-
-Available Tools:
-${(agent.toolIds ?? []).map((toolId: string, index: number) => `${index + 1}. ${toolId}`).join('\n')}
-
-Instructions:
-- Follow the agent's specific guidelines and context
-- Use the available tools to accomplish tasks effectively
-- Maintain the agent's personality and expertise focus
-- Provide clear, actionable responses based on your capabilities
-
-Agent Context:
-${Object.entries(agent.toolIdToAgentSpecificToolContext || {})
-  .map(([tool, context]) => `- ${tool}: ${(context as any)?.customDescription || 'Standard usage'}`)
-  .join('\n')}`;
-
-      const configuration = {
-        type: 'custom_gpt_instructions',
-        name: agentName,
-        description: agentDescription,
-        instructions,
-        capabilities: agent.toolIds,
-        setup_guide: [
-          '1. Copy the instructions below',
-          '2. Create a new Custom GPT in ChatGPT',
-          '3. Paste the instructions in the "Instructions" field',
-          '4. Configure any additional settings as needed',
-          '5. Save your Custom GPT',
-        ],
-      };
-
-      return this.createSuccessResult({
-        success: true,
-        agentId,
-        configuration,
-        instructions,
-      });
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      return this.createErrorResult(`Failed to configure ChatGPT: ${message}`);
     }
   }
 }

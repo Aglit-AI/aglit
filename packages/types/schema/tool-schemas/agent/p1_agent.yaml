@@ -174,11 +174,8 @@ p1_agent:
       - $ref: ./get_skills.yaml#/$defs/P1AgentGetSkillsInput
       - $ref: ./update_skills.yaml#/$defs/P1AgentUpdateSkillsInput
       - $ref: ./clear_skills.yaml#/$defs/P1AgentClearSkillsInput
-      - $ref: ./get_suggested_phrases.yaml#/$defs/P1AgentGetSuggestedPhrasesInput
-      - $ref: ./clear_suggested_phrases.yaml#/$defs/P1AgentClearSuggestedPhrasesInput
       - $ref: ./status.yaml#/$defs/P1AgentStatusInput
       - $ref: ./statuses.yaml#/$defs/P1AgentStatusesInput
-      - $ref: ./configure_chatgpt.yaml#/$defs/P1AgentConfigureChatgptInput
     discriminator:
       propertyName: action
       mapping:
@@ -208,11 +205,8 @@ p1_agent:
         get_skills: ./get_skills.yaml#/$defs/P1AgentGetSkillsInput
         update_skills: ./update_skills.yaml#/$defs/P1AgentUpdateSkillsInput
         clear_skills: ./clear_skills.yaml#/$defs/P1AgentClearSkillsInput
-        get_suggested_phrases: ./get_suggested_phrases.yaml#/$defs/P1AgentGetSuggestedPhrasesInput
-        clear_suggested_phrases: ./clear_suggested_phrases.yaml#/$defs/P1AgentClearSuggestedPhrasesInput
         status: ./status.yaml#/$defs/P1AgentStatusInput
         statuses: ./statuses.yaml#/$defs/P1AgentStatusesInput
-        configure_chatgpt: ./configure_chatgpt.yaml#/$defs/P1AgentConfigureChatgptInput
   outputSchema:
     $defs:
       P1AgentExamplePhrase:
@@ -1298,11 +1292,8 @@ p1_agent:
       - $ref: ./get_skills.yaml#/$defs/P1AgentGetSkillsOutput
       - $ref: ./update_skills.yaml#/$defs/P1AgentUpdateSkillsOutput
       - $ref: ./clear_skills.yaml#/$defs/P1AgentClearSkillsOutput
-      - $ref: ./get_suggested_phrases.yaml#/$defs/P1AgentGetSuggestedPhrasesOutput
-      - $ref: ./clear_suggested_phrases.yaml#/$defs/P1AgentClearSuggestedPhrasesOutput
       - $ref: ./status.yaml#/$defs/P1AgentStatusOutput
       - $ref: ./statuses.yaml#/$defs/P1AgentStatusesOutput
-      - $ref: ./configure_chatgpt.yaml#/$defs/P1AgentConfigureChatgptOutput
       - $ref: ./error.yaml#/$defs/P1AgentErrorOutput
     discriminator:
       propertyName: action
