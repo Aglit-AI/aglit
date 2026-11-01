@@ -117,6 +117,7 @@ const explicitWorkspaceModuleMap = new Map([
   ],
   ['@aglit-ai/crypto/request-signing', path.resolve(cryptoPackageRoot, 'src/request-signing.ts')],
   ['@aglit-ai/crypto/device-identity', path.resolve(cryptoPackageRoot, 'src/device-identity.ts')],
+  ['@aglit-ai/crypto/remote-device-pairing', path.resolve(cryptoPackageRoot, 'src/remote-device-pairing.ts')],
   ['@aglit-ai/crypto/request-proof', path.resolve(cryptoPackageRoot, 'src/request-proof.ts')],
   ['@aglit-ai/crypto/remote-channel-binding', path.resolve(cryptoPackageRoot, 'src/remote-channel-binding.ts')],
   ['@aglit-ai/types', path.resolve(typesPackageRoot, 'src/index.ts')],
