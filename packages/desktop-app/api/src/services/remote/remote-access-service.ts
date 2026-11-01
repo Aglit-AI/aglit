@@ -990,7 +990,7 @@ export class RemoteAccessService extends EventEmitter {
 
     if (!enabled) {
       await this.shutdownAllAgentTunnels();
-      await this.disableUserRemoteAccessForOwner(true);
+      await this.stopUserRemoteAccessRuntime();
       this.agentTunnelProvisioningAllowed = false;
       this.stopAllAgentHeartbeats();
       return;
@@ -1183,7 +1183,7 @@ export class RemoteAccessService extends EventEmitter {
         verboseLog(
           `ℹ️ [RemoteAccess] User remote access is disabled for ${userId} and user does not have anywhere access enabled; skipping tunnel ensure`
         );
-        await this.disableUserRemoteAccessForOwner(true);
+        await this.stopUserRemoteAccessRuntime();
         this.agentTunnelProvisioningAllowed = false;
         return;
       }
@@ -1231,31 +1231,6 @@ export class RemoteAccessService extends EventEmitter {
     }
 
     return null;
-  }
-
-  private async disableUserRemoteAccessForOwner(force: boolean = false): Promise<void> {
-    try {
-      const userId = await this.resolveUserRemoteAccessOwnerId();
-      if (!userId) {
-        this.agentTunnelProvisioningAllowed = false;
-        return;
-      }
-      if (!force) {
-        const currentlyEnabled = await this.getUserRemoteAccessSetting(userId);
-        if (!currentlyEnabled) {
-          this.agentTunnelProvisioningAllowed = false;
-          return;
-        }
-      }
-      await this.disableUserRemoteAccess(userId);
-      this.agentTunnelProvisioningAllowed = false;
-    } catch (error) {
-      this.log(
-        `⚠️ [RemoteAccess] Failed to disable user remote access: ${
-          error instanceof Error ? error.message : error
-        }`
-      );
-    }
   }
 
   private generatePlaceholderSubdomain(agentId: string): string {
@@ -4088,7 +4063,7 @@ export class RemoteAccessService extends EventEmitter {
       if (hasAnywhereAccess) {
         await this.ensureUserRemoteAccessForOwner();
       } else {
-        await this.disableUserRemoteAccessForOwner();
+        await this.stopUserRemoteAccessRuntime();
       }
 
       // Emit event for UI updates
@@ -5067,11 +5042,12 @@ export class RemoteAccessService extends EventEmitter {
           this.log(
             'ℹ️ [RemoteAccess] No published agents or anywhere access enabled; skipping user tunnel provisioning'
           );
-          await this.disableUserRemoteAccessForOwner(true);
+          await this.stopUserRemoteAccessRuntime();
         }
       } else {
         verboseLog('📖 [RemoteAccess] No existing remote access mappings found, starting fresh');
-        await this.disableUserRemoteAccessForOwner(true);
+        if (await this.shouldProvisionUserTunnel([])) await this.ensureUserRemoteAccessForOwner();
+        else await this.stopUserRemoteAccessRuntime();
       }
     } catch (error) {
       console.error('⚠️ [RemoteAccess] Failed to check mappings:', error);
@@ -7626,6 +7602,12 @@ export class RemoteAccessService extends EventEmitter {
    * Cloud deletion is acknowledged separately before CLI uninstall destroys keys. */
   public async stopComputerUseRemoteAccess(): Promise<void> {
     if (!process.argv.includes('--computer-use')) throw new Error('Computer Use runtime required');
+    await this.stopUserRemoteAccessRuntime();
+  }
+
+  /** Runtime reconciliation must never revoke the owner's enrolled identity.
+   * Only an explicit disable/uninstall removes the public registration. */
+  private async stopUserRemoteAccessRuntime(): Promise<void> {
     this.stopUserRemoteAccessHeartbeat();
     this.agentTunnelProvisioningAllowed = false;
     await this.cleanupUserRemoteAccessTunnel();

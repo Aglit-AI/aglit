@@ -91,8 +91,10 @@
 	<string>Aglit AI connects to the local development server on your network for physical-device testing and Fast Refresh.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Aglit AI needs microphone access for voice input and recording features in your agents.</string>
+	<key>NSPhotoLibraryAddUsageDescription</key>
+	<string>Aglit AI saves images to Photos when you ask.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
-	<string>Aglit AI uses your phone photos to create photo-based chat suggestions on mobile.</string>
+	<string>Aglit AI accesses photos you select to use in your computer tasks.</string>
 	<key>NSSupportsLiveActivities</key>
 	<true/>
 	<key>RCTNewArchEnabled</key>

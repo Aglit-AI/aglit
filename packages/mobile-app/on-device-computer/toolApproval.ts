@@ -1,4 +1,5 @@
 import { Alert, AppState } from 'react-native';
+import { MOBILE_TOOL_APPROVAL_TIMEOUT_MS } from './toolTrust';
 
 let pendingApproval: object | null = null;
 
@@ -10,7 +11,7 @@ export async function requestMobileToolApproval(input: Readonly<{ action: string
     `\\u${character.charCodeAt(0).toString(16).padStart(4, '0')}`);
   // Never approve a request whose exact contents cannot be shown by this bounded native dialog.
   if (details.length > 16000) throw new Error('This action is too large to review. Use smaller changes.');
-  const expiresAt = Date.now() + 90000;
+  const expiresAt = Date.now() + MOBILE_TOOL_APPROVAL_TIMEOUT_MS;
   const owner = {}; pendingApproval = owner;
   const presentation = new AbortController();
   return new Promise(resolve => {
@@ -36,7 +37,7 @@ export async function requestMobileToolApproval(input: Readonly<{ action: string
     // Keep revocation live until the exact approved action starts, including the
     // promise handoff between the native button callback and the MCP executor.
     const lifecycle = AppState.addEventListener('change', state => { if (state !== 'active') reject(); });
-    const timer = setTimeout(reject, 90000);
+    const timer = setTimeout(reject, MOBILE_TOOL_APPROVAL_TIMEOUT_MS);
     signal.addEventListener('abort', reject, { once: true });
     if (signal.aborted || AppState.currentState !== 'active') { reject(); return; }
     try {

@@ -1,6 +1,7 @@
 import { COMPUTER_TOOL_ICONS } from '@aglit-ai/types';
 import { startMobileTurnTiming, type MobileTurnTiming } from './mobileTurnTiming';
 import { nativeActivityIdentity } from './nativeActivityStreams';
+import { MOBILE_TOOL_APPROVAL_TIMEOUT_MS } from './toolTrust';
 import type { ActiveSessionSnapshot, LiveStream, SessionConversation, SessionMessage, ToolExecutionRecord } from '@aglit-ai/types';
 
 export type NativeSessionSnapshot = {
@@ -48,14 +49,14 @@ export function normalizeNativeHarnessEvents(publish: (event: NativeProviderEven
     const previewsDesktop = ['browser_navigate', 'browser_inspect', 'browser_click', 'browser_type', 'browser_back', 'browser_tab_open', 'browser_tab_close', 'browser_tab_select'].includes(action);
     const activity = nativeActivityIdentity(action, typeof input.path === 'string' ? input.path : undefined);
     const toolName = event.toolName === 'p1_task' ? 'p1_task' : 'mini_computer.local_tool';
-    const displayName = toolName === 'p1_task' ? 'Tasks' : action.startsWith('files_') ? 'Files' : action.startsWith('browser_') ? 'Browser' : action === 'terminal_execute' ? 'Terminal' : 'Computer';
+    const displayName = toolName === 'p1_task' ? 'Tasks' : action.startsWith('files_') || action.startsWith('photos_') ? 'Files' : action.startsWith('browser_') ? 'Browser' : action === 'terminal_execute' ? 'Terminal' : 'Computer';
     const completed = event.type !== 'tool_start', failed = event.type === 'tool_error';
     const record: ToolExecutionRecord = {
       id: event.id, toolName, arguments: input,
       result: event.type === 'tool_complete' ? event.result : failed ? { error: event.error } : null,
       isError: failed, timestamp: previous?.timestamp ?? new Date(), filePath: '',
       ...(completed && previous ? { duration: Date.now() - previous.timestamp.getTime() } : {}),
-      presentation: { resolvedToolId: toolName, displayName, ...(toolName === 'p1_task' ? {} : { appIcon: COMPUTER_TOOL_ICONS[action.startsWith('files_') ? 'file' : action.startsWith('browser_') ? 'browser' : action === 'terminal_execute' ? 'terminal' : 'desktop'] }), actionLabel: action.replace(/_/g, ' '), ...(previewsDesktop || activity ? { previewKind: 'live_stream' as const } : {}) },
+      presentation: { resolvedToolId: toolName, displayName, ...(toolName === 'p1_task' ? {} : { appIcon: COMPUTER_TOOL_ICONS[action.startsWith('files_') || action.startsWith('photos_') ? 'file' : action.startsWith('browser_') ? 'browser' : action === 'terminal_execute' ? 'terminal' : 'desktop'] }), actionLabel: action.replace(/_/g, ' '), ...(previewsDesktop || activity ? { previewKind: 'live_stream' as const } : {}) },
       toolExecutionContext: { resolvedToolId: toolName, status: completed ? failed ? 'error' : 'completed' : 'executing', source: 'mcp' },
       // Browser frames are captured from the actual owned browser window after completion.
       metadata: { isExecuting: !completed, action, ...(activity ?? {}), ...(previewsDesktop ? {
@@ -169,7 +170,7 @@ export class NativeSessionStore {
     this.approvals.set(id, { sessionId, decide });
     const reject = () => decide(false);
     signal.addEventListener('abort', reject, { once: true });
-    const timeout = setTimeout(reject, 90000);
+    const timeout = setTimeout(reject, MOBILE_TOOL_APPROVAL_TIMEOUT_MS);
     try {
       await this.mutate(() => {
         tool.metadata = { ...tool.metadata, status: 'pending_approval', isExecuting: false };

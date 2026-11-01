@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from 'react';
+import { BrowserAccount } from './browserAccount';
+import { useContext, useEffect, useRef, useState } from 'react';
 import { Alert, AppState, Linking, NativeEventEmitter, NativeModules, Platform, requireNativeComponent, ScrollView, Text, View, type ViewProps, type NativeSyntheticEvent } from 'react-native';
 import { randomUUID } from 'expo-crypto';
 import type { BrowserAction, OnDeviceComputer } from './runtime';
@@ -33,9 +34,10 @@ const NativeBrowser = Platform.OS === 'ios' && native ? requireNativeComponent<V
   tabId: string; onChange: (event: NativeSyntheticEvent<BrowserChange>) => void;
 }>('MobileVitreView') : null;
 
-const NativeBrowserScope = Platform.OS === 'ios' && native ? requireNativeComponent<ViewProps & { linuxHandle?: string }>('MobileVitreBrowserScope') : null;
+const NativeBrowserScope = Platform.OS === 'ios' && native ? requireNativeComponent<ViewProps & { linuxHandle?: string; aglitCookies?: string }>('MobileVitreBrowserScope') : null;
 
 export function ComputerBrowser({ computer, active, onActivate }: { computer: OnDeviceComputer; active: boolean; onActivate: () => void }) {
+  const account = useContext(BrowserAccount);
   const [state, setState] = useState<BrowserState>(() => { const tab = newTab(computer.browserHome); return { tabs: [tab], activeId: tab.id }; });
   const current = useRef(state);
   const sequence = useRef(0), mounted = useRef(true);
@@ -220,7 +222,7 @@ export function ComputerBrowser({ computer, active, onActivate }: { computer: On
     {startingLocal && <Text accessibilityLiveRegion="polite" style={s.small}>Starting Linux and opening the local web app…</Text>}
     {tab.error ? <Text style={s.error}>{tab.error}</Text> : null}
     {!native?.available ? <Text style={s.small}>Browser MCP requires the native Vitre build. Open the address in your browser with ↗.</Text> : null}
-    {NativeBrowser && NativeBrowserScope ? <NativeBrowserScope linuxHandle={computer.browserLinuxHandle ?? ''} style={s.flex} collapsable={false}>{state.tabs.map(item => <View key={item.id} style={item.id === tab.id ? s.flex : s.hidden}><NativeBrowser tabId={item.id} style={{ flex: 1 }} onChange={event => {
+    {NativeBrowser && NativeBrowserScope ? <NativeBrowserScope key={account?.account ?? 'signed-out'} aglitCookies={JSON.stringify(account?.cookies ?? {})} linuxHandle={computer.browserLinuxHandle ?? ''} style={s.flex} collapsable={false}>{state.tabs.map(item => <View key={item.id} style={item.id === tab.id ? s.flex : s.hidden}><NativeBrowser tabId={item.id} style={{ flex: 1 }} onChange={event => {
       const change = event.nativeEvent;
       if (change.tabId !== item.id || !current.current.tabs.some(value => value.id === item.id)) return;
       if (change.ready) registered.current.add(item.id);
