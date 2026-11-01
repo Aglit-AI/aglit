@@ -80,6 +80,18 @@ function validTime(start,end){if(!Number.isSafeInteger(start)||!Number.isSafeInt
 function changedWithin(before,after,start,end){
   validTime(start,end);if(before.deploymentId===after.deploymentId||Date.parse(after.createdAt)<start-120000||Date.parse(after.createdAt)>end+120000||Date.parse(after.versionCreatedAt)<start-120000||Date.parse(after.versionCreatedAt)>end+120000)proof.fail();
 }
+// CLI recovery proves present quiescence under the same publication lease. It
+// never invents a historical Pipeline attempt or claims an unrecorded PID birth.
+function validateClosure(value,operationId,sourceCommit){
+  if(!value||value.operationId!==operationId||value.sourceCommit!==sourceCommit||!Number.isSafeInteger(value.observedAt))proof.fail();
+  if(value.kind==='aglit-public-api-cli-quiescence-v1'){
+    proof.closed(value,['kind','operationId','sourceCommit','operatorSourceCommit','observerPid','observerBirth','observedAt']);
+    if(!proof.sha.test(value.operatorSourceCommit||'')||!Number.isSafeInteger(value.observerPid)||value.observerPid<2||!/^([A-Za-z]{3} ){2}\s*\d{1,2} \d{2}:\d{2}:\d{2} \d{4}$/.test(value.observerBirth||''))proof.fail();
+  }else{
+    proof.closed(value,['kind','operationId','attemptId','sourceCommit','workerPid','workerBirth','finishedAt','observedAt']);
+    if(value.kind!=='aglit-public-api-publisher-closure-v1'||!proof.uuid.test(value.attemptId||'')||!Number.isSafeInteger(value.workerPid)||value.workerPid<2||typeof value.workerBirth!=='string'||!value.workerBirth||!Number.isFinite(Date.parse(value.finishedAt))||Date.parse(value.finishedAt)>value.observedAt)proof.fail();
+  }
+}
 function reconciledPublication(prior,before){
   const capsule=path.join(store,prior.id),file=path.join(capsule,'reconciliation.json'),held=required(file),saved=json(held.bytes);
   proof.closed(saved,['kind','id','sourceCommit','intentSha256','previousSelectionSha256','reconciledAt','outcome','steps','after','nativeClosure']);
@@ -96,8 +108,8 @@ function reconciledPublication(prior,before){
       if(step.versionId!==null||step.resultSha256!==null||input.sha256!==step.intentSha256||failed.sha256!==step.outputSha256||inactiveOutput(failed,deploymentArgs(intent.snapshot.workers[0]))!==saved.outcome)proof.fail();
     }else if(!proof.uuid.test(step.versionId||'')||step.versionId!==before[index].versionId)proof.fail();
   }
-  const closure=saved.nativeClosure;proof.closed(closure,['kind','operationId','attemptId','sourceCommit','workerPid','workerBirth','finishedAt','observedAt']);
-  if(closure.kind!=='aglit-public-api-publisher-closure-v1'||closure.operationId!==prior.id||closure.sourceCommit!==prior.sourceCommit||!proof.uuid.test(closure.attemptId||'')||!Number.isSafeInteger(closure.workerPid)||closure.workerPid<2||typeof closure.workerBirth!=='string'||!closure.workerBirth||!Number.isFinite(Date.parse(closure.finishedAt))||!Number.isSafeInteger(closure.observedAt)||closure.observedAt>saved.reconciledAt||Date.parse(closure.finishedAt)>closure.observedAt)proof.fail();
+  validateClosure(saved.nativeClosure,prior.id,prior.sourceCommit);
+  if(saved.nativeClosure.observedAt>saved.reconciledAt)proof.fail();
   files.unchanged(file,held);files.unchanged(path.join(capsule,'intent.json'),original);files.unchanged(path.join(capsule,'pending-selection.json'),pending);
 }
 async function beginPublication(options={}){
@@ -177,7 +189,8 @@ async function reconcilePendingPublication({operationId,intentSha256,apply=false
     validTime(intent.startedAt,Date.now());
     const native=()=>{
       const value=assertNativeClosure();
-      if(value?.kind!=='aglit-public-api-publisher-closure-v1'||value.sourceCommit!==current.sourceCommit||value.operationId!==current.id||!proof.uuid.test(value.attemptId||'')||!Number.isSafeInteger(value.workerPid)||value.workerPid<2||typeof value.workerBirth!=='string'||!value.workerBirth||!Number.isFinite(Date.parse(value.finishedAt))||Date.parse(value.finishedAt)<intent.startedAt||!Number.isSafeInteger(value.observedAt)||Math.abs(Date.now()-value.observedAt)>10000)proof.fail();
+      validateClosure(value,current.id,current.sourceCommit);
+      if(Math.abs(Date.now()-value.observedAt)>10000||(value.kind==='aglit-public-api-publisher-closure-v1'?Date.parse(value.finishedAt):value.observedAt)<intent.startedAt)proof.fail();
       return value;
     };
     native();
@@ -223,7 +236,10 @@ async function reconcilePendingPublication({operationId,intentSha256,apply=false
     if(orphan){
       reconciledPublication({...current,status,receiptSha256:orphan.sha256},after);
       const saved=json(orphan.bytes),{observedAt:oldTime,...oldClosure}=saved.nativeClosure,{observedAt:newTime,...freshClosure}=closure;
-      if(saved.intentSha256!==intentSha256||saved.previousSelectionSha256!==selected.sha256||!proof.equal(saved.steps,steps)||!proof.equal(oldClosure,freshClosure))proof.fail();
+      const sameClosure=closure.kind==='aglit-public-api-cli-quiescence-v1'
+        ? oldClosure.kind===freshClosure.kind&&oldClosure.operationId===freshClosure.operationId&&oldClosure.sourceCommit===freshClosure.sourceCommit&&oldClosure.operatorSourceCommit===freshClosure.operatorSourceCommit
+        : proof.equal(oldClosure,freshClosure);
+      if(saved.intentSha256!==intentSha256||saved.previousSelectionSha256!==selected.sha256||!proof.equal(saved.steps,steps)||!sameClosure)proof.fail();
     }
     if(!apply)return {...summary,applied:false};
     // A stopped local transition can finish only after the same full fresh
