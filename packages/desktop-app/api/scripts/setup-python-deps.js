@@ -1,12 +1,11 @@
 #!/usr/bin/env node
 /**
- * Setup script to pre-install Python dependencies for Apple tools and TTS
+ * Setup script to pre-install Python dependencies for Home Assistant
  * Run this during build or installation to bundle Python environments
  */
 
 const { spawnSync } = require('child_process');
 const fs = require('fs');
-const os = require('os');
 const path = require('path');
 
 /**
@@ -24,114 +23,6 @@ const PLATFORM_SEGMENT = process.platform;
 const VENV_BASE = path.join(getAppDirectory(), 'python-venvs', PLATFORM_SEGMENT);
 const LEGACY_VENV_BASE = path.join(getAppDirectory(), 'python-venvs');
 const STATUS_DIR = path.join(getAppDirectory(), 'status');
-const DEFAULT_RUNTIME_ASSET_TAG = 'models';
-
-function normalizeOptionalString(value) {
-  if (typeof value !== 'string') {
-    return null;
-  }
-  const trimmed = value.trim();
-  return trimmed ? trimmed : null;
-}
-
-function getRuntimeAssetConfig() {
-  const packageJsonPath = path.join(getAppDirectory(), 'package.json');
-  try {
-    const parsed = JSON.parse(fs.readFileSync(packageJsonPath, 'utf8'));
-    const runtimeAssets =
-      parsed && typeof parsed.runtimeAssets === 'object' ? parsed.runtimeAssets : null;
-    if (!runtimeAssets) {
-      return { repo: null, tag: null, version: null };
-    }
-    const platformConfig = runtimeAssets[process.platform] || runtimeAssets.default || null;
-    if (!platformConfig || typeof platformConfig !== 'object') {
-      return { repo: null, tag: null, version: null };
-    }
-    return {
-      repo: normalizeOptionalString(platformConfig.repo),
-      tag: normalizeOptionalString(platformConfig.tag),
-      version: normalizeOptionalString(platformConfig.version),
-    };
-  } catch {
-    return { repo: null, tag: null, version: null };
-  }
-}
-
-function resolveRuntimeAssetRepo() {
-  const runtimeOverride =
-    (process.platform === 'darwin' && process.env.AGLIT_RUNTIME_ASSET_REPO_MAC) ||
-    (process.platform === 'win32' && process.env.AGLIT_RUNTIME_ASSET_REPO_WIN) ||
-    (process.platform === 'linux' && process.env.AGLIT_RUNTIME_ASSET_REPO_LINUX) ||
-    process.env.AGLIT_RUNTIME_ASSET_REPO;
-  if (runtimeOverride) {
-    return runtimeOverride.trim();
-  }
-
-  const releaseOverride =
-    (process.platform === 'darwin' && process.env.AGLIT_RELEASE_REPO_MAC) ||
-    (process.platform === 'win32' && process.env.AGLIT_RELEASE_REPO_WIN) ||
-    (process.platform === 'linux' && process.env.AGLIT_RELEASE_REPO_LINUX) ||
-    process.env.AGLIT_RELEASE_REPO;
-  if (releaseOverride) {
-    return releaseOverride.trim();
-  }
-
-  const configured = getRuntimeAssetConfig().repo;
-  if (configured) {
-    return configured;
-  }
-  if (process.platform === 'darwin') {
-    return 'Aglit-AI/desktop-app-release-mac-models';
-  }
-  if (process.platform === 'win32') {
-    return 'Aglit-AI/desktop-app-release-win-models';
-  }
-  return 'Aglit-AI/desktop-app-release-linux-models';
-}
-
-function resolveRuntimeAssetTag() {
-  const explicitTag = normalizeOptionalString(
-    process.env.AGLIT_MODEL_ASSET_TAG || process.env.AGLIT_RUNTIME_ASSET_TAG
-  );
-  if (explicitTag) {
-    return explicitTag;
-  }
-
-  const configuredRuntimeAssets = getRuntimeAssetConfig();
-  const configured = configuredRuntimeAssets.tag || configuredRuntimeAssets.version;
-  if (configured) {
-    return configured;
-  }
-
-  const explicitVersion = normalizeOptionalString(
-    process.env.AGLIT_MODEL_ASSET_VERSION ||
-      process.env.AGLIT_RUNTIME_ASSET_VERSION ||
-      process.env.AGLIT_APP_VERSION
-  );
-  if (explicitVersion) {
-    return explicitVersion.startsWith('v') ? explicitVersion : `v${explicitVersion}`;
-  }
-
-  return DEFAULT_RUNTIME_ASSET_TAG;
-}
-
-function resolveRuntimeAssetBaseUrl() {
-  const override =
-    process.env.AGLIT_RUNTIME_ASSET_BASE_URL ||
-    process.env.AGLIT_RUNTIME_ASSETS_URL ||
-    process.env.AGLIT_VENV_ASSET_BASE_URL;
-  if (override && override.trim()) {
-    return override.trim().replace(/\/+$/, '');
-  }
-
-  const repo = resolveRuntimeAssetRepo();
-  const tag = resolveRuntimeAssetTag();
-  if (!repo || !tag) {
-    return null;
-  }
-  return `https://github.com/${repo}/releases/download/${tag}`;
-}
-
 function allowLegacyVenvs() {
   const flag = process.env.AGLIT_ALLOW_LEGACY_VENVS;
   return flag === '1' || flag === 'true';
@@ -191,78 +82,6 @@ const ENVIRONMENTS = [
     testImport: 'import homeassistant',
     description: 'Home Assistant Core (local smart home hub)',
   },
-  {
-    name: 'vision',
-    packages: ['ultralytics>=8.1.0', 'easyocr>=1.7.1', 'numpy', 'onnxruntime>=1.17.0', 'pillow'],
-    testImport: 'from ultralytics import YOLO; import easyocr',
-    description: 'Screen vision analysis (YOLO + OCR)',
-    postInstall: async venvPython => {
-      console.log('📥 Downloading UI YOLO model (yolov8n)...');
-      const modelDir = path.join(VENV_BASE, 'vision', 'models');
-      fs.mkdirSync(modelDir, { recursive: true });
-
-      const runtimeAssetBaseUrl = resolveRuntimeAssetBaseUrl();
-      const modelUrl =
-        process.env.AGLIT_VISION_MODEL_URL ||
-        (runtimeAssetBaseUrl ? `${runtimeAssetBaseUrl}/yolov8n.pt` : null);
-      const modelPath = path.join(modelDir, 'yolov8n.pt');
-
-      if (!fs.existsSync(modelPath) || fs.statSync(modelPath).size < 5_000_000) {
-        if (!modelUrl) {
-          throw new Error(
-            'No UI YOLO model URL configured. Set AGLIT_VISION_MODEL_URL or runtime asset base env.'
-          );
-        }
-        const result = spawnSync('curl', ['-L', '-o', modelPath, modelUrl], { stdio: 'inherit' });
-        if (result.status !== 0) {
-          throw new Error('Failed to download UI YOLO model (yolov8n)');
-        }
-        const stats = fs.statSync(modelPath);
-        if (stats.size < 5_000_000) {
-          fs.unlinkSync(modelPath);
-          throw new Error(
-            `Downloaded YOLO model is too small (${stats.size} bytes), download may have failed`
-          );
-        }
-        console.log(`✅ UI YOLO model downloaded (${(stats.size / 1024 / 1024).toFixed(1)}MB)`);
-      } else {
-        console.log('✅ UI YOLO model already exists');
-      }
-
-      const resourcesModelDir = path.join(__dirname, '..', '..', 'resources', 'vision', 'models');
-      const resourcesModelPath = path.join(resourcesModelDir, 'yolov8n.pt');
-      try {
-        fs.mkdirSync(resourcesModelDir, { recursive: true });
-        const existingSize = fs.existsSync(resourcesModelPath)
-          ? fs.statSync(resourcesModelPath).size
-          : 0;
-        if (existingSize < 5_000_000) {
-          fs.copyFileSync(modelPath, resourcesModelPath);
-          console.log('✅ UI YOLO model copied to resources directory');
-        }
-      } catch (copyError) {
-        console.warn(`⚠️  Could not copy model to resources: ${copyError.message}`);
-      }
-
-      console.log('📥 Pre-downloading EasyOCR models (this may take a few minutes)...');
-      const easyocrScript = `
-import easyocr
-import sys
-try:
-    reader = easyocr.Reader(['en'], gpu=False, verbose=True)
-    print('EasyOCR models downloaded successfully')
-except Exception as e:
-    print(f'Warning: EasyOCR model download failed: {e}', file=sys.stderr)
-`;
-      const result = spawnSync(venvPython, ['-c', easyocrScript], {
-        stdio: 'inherit',
-        timeout: 300000,
-      });
-      if (result.status !== 0) {
-        console.warn('⚠️  EasyOCR model pre-download failed, will download on first use');
-      }
-    },
-  },
 ];
 
 const args = process.argv.slice(2);
@@ -306,7 +125,7 @@ function findSystemPython() {
     candidates.push(process.env.PYTHON3.trim());
   }
 
-  // Prefer Python 3.11/3.12 for numba/mlx-whisper compatibility (3.13+ has issues)
+  // Prefer Python 3.11/3.12 before newer interpreters.
   if (process.platform === 'darwin') {
     // Python.org installer paths (installed by scripts/install-python.js)
     candidates.push('/Library/Frameworks/Python.framework/Versions/3.11/bin/python3.11');

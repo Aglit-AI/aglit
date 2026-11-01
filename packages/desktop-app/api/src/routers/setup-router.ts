@@ -552,7 +552,6 @@ function ensureBootstrapScript(): string {
     nodeExecutable,
     bundledNodeExecutable: resolveBundledNodeExecutable(),
     pythonInstaller: resolveInstallerScript('install-python.js'),
-    piperInstaller: resolveInstallerScript('setup-python-deps.js'),
     cloudflaredInstaller: resolveInstallerScript('install-cloudflared.js'),
     ffmpegInstaller: resolveInstallerScript('install-ffmpeg.js'),
     runtimeInstaller: null,
