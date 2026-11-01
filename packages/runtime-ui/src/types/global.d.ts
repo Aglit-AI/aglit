@@ -121,21 +121,6 @@ declare global {
       cancelExecuteOneShot: (streamId: string) => void;
     };
 
-    createBrowserView: (options: {
-      url: string;
-      bounds: { x: number; y: number; width: number; height: number };
-    }) => Promise<{ viewId: string }>;
-    destroyBrowserView: (viewId: string) => Promise<{ success: boolean }>;
-    setBrowserViewBounds: (
-      viewId: string,
-      bounds: { x: number; y: number; width: number; height: number }
-    ) => Promise<{ success: boolean }>;
-    loadURL: (viewId: string, url: string) => Promise<{ success: boolean }>;
-    destroyAllBrowserViews: () => Promise<{ success: boolean }>;
-    startTextSelection: (viewId: string) => Promise<{ success: boolean }>;
-    stopTextSelection: (viewId: string) => Promise<{ success: boolean }>;
-    onTextSelected: (callback: (data: { viewId: string; text: string }) => void) => void;
-    removeTextSelectionListener: () => void;
     vmExecution?: {
       getStatus: () => Promise<{ mode: 'local' | 'remote'; state: 'stopped' | 'starting' | 'ready' | 'recovering' | 'error'; vmId?: string; error?: string }>;
       switchMode: (args: { mode: 'local'; vmId?: string } | { mode: 'remote'; guest: { vmId: string; sshUser: string; sshIdentityFile: string; sshKnownHostsFile: string; guestApiPort?: number } }) => Promise<{
