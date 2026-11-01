@@ -11,7 +11,7 @@ async function createUi(interactive) {
     result: value => process.stdout.write(JSON.stringify(value, null, 2) + '\n'),
     info: message => process.stderr.write(message + '\n'),
     selection: (label, value) => process.stderr.write(label + ': ' + clean(value) + '\n'),
-    permissions: () => process.stderr.write('In System Settings → Privacy & Security, enable Aglit AI in Screen Recording and Accessibility. Keep each pane open until its permission is granted. Previously denied permissions must be enabled there manually.\n'),
+    permissions: () => process.stderr.write('In System Settings → Privacy & Security, enable Aglit Computer Use in Screen Recording and Accessibility. Keep each pane open until its permission is granted. Previously denied permissions must be enabled there manually.\n'),
     browserExtension: value => process.stderr.write('In Chrome, open '+value.storeUrl+' and choose Add to Chrome. If installed but disabled, enable Aglit AI in chrome://extensions.\n'),
     finish() {},
   };
@@ -32,7 +32,7 @@ async function createUi(interactive) {
     provider: (providers, preferred) => answer(p.select({ message: 'Choose your AI provider', initialValue: preferred,
       options: providers.map(value => ({ value, label: value === 'codex' ? 'Codex' : 'Claude' })) })),
     selection: (label, value) => p.log.step(clean(label) + '\n' + clean(value)),
-    permissions: () => p.note('Enable Aglit AI in System Settings → Privacy & Security:\n1. Screen Recording (Screen & System Audio Recording on newer macOS)\n2. Accessibility\n\nSetup waits for each grant before opening the next pane.\nPreviously denied permissions must be enabled there manually.\nIf macOS asks you to quit and reopen Aglit AI, do so and rerun aglit init.', 'Allow screen sharing and input'),
+    permissions: () => p.note('Enable Aglit Computer Use in System Settings → Privacy & Security:\n1. Screen Recording (Screen & System Audio Recording on newer macOS)\n2. Accessibility\n\nSetup waits for each grant before opening the next pane.\nPreviously denied permissions must be enabled there manually.\nIf macOS asks you to quit and reopen Aglit Computer Use, do so and rerun aglit init.', 'Allow screen sharing and input'),
     browserExtension: value => p.note('Open this listing in Chrome:\n' + clean(value.storeUrl) + '\n\nChoose Add to Chrome and approve the browser prompt.\nIf already installed but disabled, enable Aglit AI in chrome://extensions.\nSetup continues when the extension is installed and enabled.\nInstallation alone does not verify browser-control connectivity.', 'Add Aglit AI to Chrome'),
     teams(value) {
       const teams = teamsFromRoles(value);
