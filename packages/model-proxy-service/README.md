@@ -2,10 +2,6 @@
 
 Small device-hosted proxy for provider-compatible model endpoints.
 
-The temporary GLM Flash route, private compatibility-service configuration, fixed
-October 26, 2026 expiry, and rollout gates are documented in
-[Temporary GLM fallback](../../docs/glm-temporary-fallback.md).
-
 The public API owns auth, allowlisting, and quota. This service runs on a trusted device such as Mike, verifies public API dispatches signed by `AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY`, and forwards the raw provider-native request to a local upstream.
 
 ## Customer-local account scope (opt-in)
