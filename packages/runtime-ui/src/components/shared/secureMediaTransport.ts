@@ -46,6 +46,9 @@ export const fetchDeviceScopedMedia = async (
     return null;
   }
   const { requestScopedRemoteRaw } = await import('../../api/scoped-remote-request');
-  // A fresh device handshake with no chat pin reaches the active serving generation.
-  return requestScopedRemoteRaw({ deviceId }, path, { headers, signal });
+  // Passive thumbnails must not create device approval challenges. Explicit
+  // navigation owns authentication; existing verified connections may serve media.
+  return requestScopedRemoteRaw({ deviceId }, path, {
+    headers, signal, verifiedConnectionOnly: deviceId !== selectedDeviceId,
+  });
 };

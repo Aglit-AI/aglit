@@ -23,6 +23,26 @@ import {
 import { remoteRequestPriority, scheduleRemoteAssetRead } from './remote-request-scheduling';
 import { withRemoteReadBackoff } from './remote-read-backoff';
 
+export function bindScopedRemoteDevicePath(deviceScope: string, path: string, body?: unknown, headers?: Record<string, string>): string {
+  const requestUrl = new URL(path, window.location.origin);
+  const deviceId = deviceScope.trim();
+  const bodyDeviceId = body && typeof body === 'object'
+    ? (body as { deviceId?: unknown }).deviceId : undefined;
+  const headerDeviceId = new Headers(headers).get('x-aglit-device-id');
+  if (!deviceId || requestUrl.searchParams.getAll('deviceId').some(value => value.trim() !== deviceId) ||
+      (bodyDeviceId !== undefined && bodyDeviceId !== deviceId) ||
+      (headerDeviceId !== null && headerDeviceId.trim() !== deviceId)) {
+    throw new Error('Remote request device scope does not match the selected device');
+  }
+  // The public gateway and desktop must authorize the same explicit scope. Include
+  // it before signing so neither gateway routing nor cookies alter the proof path.
+  requestUrl.searchParams.set('deviceId', deviceId);
+  requestUrl.searchParams.delete('workspaceId');
+  return /^https?:/i.test(path)
+    ? requestUrl.toString()
+    : requestUrl.pathname + requestUrl.search + requestUrl.hash;
+}
+
 export type ScopedRemoteTransportDependencies = {
   getRemoteUserEmail(): string | null;
   getRemotePublicApiAuthHeaders(): Record<string, string>;
@@ -205,6 +225,7 @@ async function requestScopedRemote<T>(
     sessionId?: string;
     cache?: RequestCache;
     rawResponse?: boolean;
+    verifiedConnectionOnly?: boolean;
     protectedChatRead?: { sessionId: string; agentId: string | null };
   },
   authRecoveryAttempted = false
@@ -216,11 +237,7 @@ async function requestScopedRemote<T>(
       options?.signal ?? (options?.timeoutMs ? AbortSignal.timeout(options.timeoutMs) : undefined),
   };
   ({ method, path, body } = privateAssetRequest(method, path, body));
-  const requestUrl = new URL(path, window.location.origin);
-  requestUrl.searchParams.delete('workspaceId');
-  path = /^https?:/i.test(path)
-    ? requestUrl.toString()
-    : requestUrl.pathname + requestUrl.search + requestUrl.hash;
+  path = bindScopedRemoteDevicePath(scope.deviceId, path, body, options?.headers);
   if (isNativeRemoteSessionContext()) throw new Error('Switch to this verified device in the native app before connecting.');
   const account = getRemoteUserEmail()?.trim().toLowerCase();
   if (!account) throw new Error('Authenticated account is required for a scoped remote connection');
@@ -245,6 +262,9 @@ async function requestScopedRemote<T>(
       const cached =
         diskId && !authRecoveryAttempted ? await readScopedConnectionCache(diskId) : null;
       if (cached) return cached;
+      if (options?.verifiedConnectionOnly) {
+        throw new Error('A verified connection is required before loading this device media');
+      }
       // The handshake is shared by all readers in this scope. Each reader waits
       // within its own budget below; a short reader must not cancel the connection
       // that another reader or foreground retry is still waiting for.

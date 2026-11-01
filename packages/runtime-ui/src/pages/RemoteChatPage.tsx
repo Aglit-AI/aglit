@@ -3245,22 +3245,23 @@ function ResolvedRemoteChatPage({
           headers['X-Aglit-Remote-Session'] = existingToken;
         }
 
-        if (!isPublicChat) {
+        const authUrl =
+          options?.forceChallengeReset === true
+            ? `${remoteChatAuthPath}${remoteChatAuthPath.includes('?') ? '&' : '?'}resetChallenge=1`
+            : remoteChatAuthPath;
+
+        if (!isPublicChat && existingToken) {
           try {
-            const signingHeaders = await runtimeAPI.getSecuritySigningHeaders({});
+            const signingHeaders = await runtimeAPI.getSecuritySigningHeaders({}, {
+              method: 'GET', path: authUrl, sessionToken: existingToken,
+            });
             if (signingHeaders) {
-              headers['x-aglit-request-nonce'] = signingHeaders['x-aglit-request-nonce'];
-              headers['x-aglit-request-signature'] = signingHeaders['x-aglit-request-signature'];
+              Object.assign(headers, signingHeaders);
             }
           } catch (signingError) {
             console.warn('[RemoteChat] Failed to sign session validation request:', signingError);
           }
         }
-
-        const authUrl =
-          options?.forceChallengeReset === true
-            ? `${remoteChatAuthPath}${remoteChatAuthPath.includes('?') ? '&' : '?'}resetChallenge=1`
-            : remoteChatAuthPath;
 
         // Add timeout to prevent hanging on network issues
         const controller = new AbortController();
@@ -3529,7 +3530,9 @@ function ResolvedRemoteChatPage({
             }
             delete headers['x-aglit-request-nonce'];
             delete headers['x-aglit-request-signature'];
-            const enrollmentSigningHeaders = await runtimeAPI.getSecuritySigningHeaders({});
+            const enrollmentSigningHeaders = await runtimeAPI.getSecuritySigningHeaders({}, {
+              method: 'GET', path: authUrl, sessionToken: enrolledToken ?? '',
+            });
             if (enrollmentSigningHeaders) {
               Object.assign(headers, enrollmentSigningHeaders);
             }
