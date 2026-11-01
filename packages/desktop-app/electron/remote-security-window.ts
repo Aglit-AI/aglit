@@ -1,0 +1,55 @@
+import { app, BrowserWindow, clipboard, ipcMain } from 'electron';
+import path from 'node:path';
+import type { RemoteSessionService } from '../api/src/services/remote/remote-session-service';
+import type { RemoteSessionSummary } from '@aglit-ai/types';
+import { selectRemoteSecurityChallenge } from './remote-security-challenge-selection';
+
+/** A narrow native window hosts the same security-code component as Desktop.
+ * Codes never enter a URL, command line or a general-purpose renderer API. */
+let initialized = false;
+export function initializeRemoteSecurityWindow(sessions: RemoteSessionService) {
+  if(initialized)return;
+  initialized=true;
+  let window: BrowserWindow | undefined;
+  let challenge: RemoteSessionSummary['challenges'][number] | undefined;
+  let documentUrl = '';
+  let loading = false;
+  const hidden = new Set<string>();
+  const owns = (event: Electron.IpcMainInvokeEvent) => Boolean(window && !window.isDestroyed() &&
+    event.sender === window.webContents && event.senderFrame === window.webContents.mainFrame &&
+    event.senderFrame?.url === documentUrl && event.sender.getURL() === documentUrl);
+  const valid = () => challenge?.status === 'pending' && Date.parse(challenge.expiresAt) > Date.now();
+  ipcMain.handle('remote-security-window', async (event, action: unknown) => {
+    if (!owns(event)) throw Error('Original security window required');
+    if (action === 'get') return valid() ? challenge : null;
+    if (action === 'copy' && valid()) { clipboard.writeText(challenge!.code || ''); return; }
+    if (action === 'cancel' && valid()) { await sessions.cancelChallenge(challenge!.userEmail, challenge!.challengeId); return; }
+    if (action === 'hide') { if(challenge)hidden.add(challenge.challengeId);window?.close();return; }
+    throw Error('Invalid security window action');
+  });
+  const close = () => { const previous=window;window=undefined;previous?.close(); };
+  const unsubscribe = sessions.subscribe(summary => {
+    const pending = summary.challenges.filter(value => value.status === 'pending' && value.code && Date.parse(value.expiresAt)>Date.now());
+    const next = selectRemoteSecurityChallenge(pending, challenge, hidden);
+    challenge = next;
+    if (!next) {close();return;}
+    if(window && !window.isDestroyed())return;
+    if(loading)return;
+    loading=true;
+    const target = new URL(process.env.VITE_DEV_SERVER_URL || `http://127.0.0.1:${process.env.SERVER_PORT || '49117'}`);
+    if(!['localhost','127.0.0.1'].includes(target.hostname)) {loading=false;return;}
+    target.pathname='/';target.search='?aglitSecurityCodeWindow=1';target.hash='';documentUrl=target.href;
+    const created = new BrowserWindow({width:460,height:450,frame:false,resizable:false,minimizable:false,maximizable:false,
+      title:'Approve remote device',show:false,autoHideMenuBar:true,backgroundColor:'#ffffff',
+      webPreferences:{preload:path.join(__dirname,'preload.js'),contextIsolation:true,nodeIntegration:false,sandbox:true}});
+    window=created;
+    if(process.platform==='darwin')created.setWindowButtonVisibility(false);
+    created.webContents.setWindowOpenHandler(()=>({action:'deny'}));
+    created.webContents.on('will-navigate',(event,url)=>{if(url!==documentUrl)event.preventDefault();});
+    created.on('close',()=>{if(window===created&&valid()&&challenge)void sessions.cancelChallenge(challenge.userEmail,challenge.challengeId);});
+    created.on('closed',()=>{if(window===created){if(challenge)hidden.add(challenge.challengeId);window=undefined;}});
+    void created.loadURL(documentUrl).then(()=>{if(window===created&&valid()){created.show();created.focus();app.focus({steal:false});}}).catch(()=>close()).finally(()=>{loading=false;});
+  });
+  const expiry=setInterval(()=>{if(challenge&&!valid()){challenge=undefined;close();}},1000);
+  app.once('before-quit',()=>{unsubscribe();clearInterval(expiry);close();ipcMain.removeHandler('remote-security-window');});
+}

@@ -37,6 +37,7 @@ import { useThemeStore } from './stores/themeStore';
 // even though that branch never renders App, which can get the host killed
 // before it answers a viewer offer on constrained managed VMs.
 const App = lazy(() => import('./App'));
+const RemoteSecurityWindow = lazy(() => import('./components/settings/RemoteSecurityWindow'));
 const CustomerHostConsolePage = lazy(() => import('./components/setup/CustomerHostConsolePage').then(module => ({
   default: module.NativeRuntimeConsolePage,
 })));
@@ -258,7 +259,9 @@ if (typeof window !== 'undefined') {
 root.render(
   <StartupErrorBoundary>
     <QueryClientProvider client={queryClient}>
-      {isDedicatedLocalRemoteDesktopHostPath ? (
+      {startupSearchParams.get('aglitSecurityCodeWindow') === '1' && isElectronDesktopContext() ? (
+        <Suspense fallback={null}><RemoteSecurityWindow /></Suspense>
+      ) : isDedicatedLocalRemoteDesktopHostPath ? (
         <Suspense fallback={null}>
           <RemoteDesktopWebRtcHostProvider sessionId={null}>
             <div data-testid="remote-desktop-webrtc-host-surface" />
@@ -312,7 +315,7 @@ if (typeof window !== 'undefined') {
 // For remote chat, RemoteChatPage now controls when splash hides so there is no
 // handoff to a second loading surface. Desktop app still hides after APIs load.
 scheduleDependencyStatusMessage();
-if (isRemotePageMode) {
+if (isRemotePageMode || startupSearchParams.get('aglitSecurityCodeWindow') === '1') {
   window.requestAnimationFrame(() => {
     window.requestAnimationFrame(() => {
       scheduleInitialSplashHide();

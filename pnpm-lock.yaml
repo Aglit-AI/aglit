@@ -1376,6 +1376,9 @@ importers:
 
   packages/model-proxy-service:
     dependencies:
+      '@aglit-ai/runtime-api':
+        specifier: workspace:*
+        version: link:../runtime-api
       '@aglit-ai/host-setup-shared':
         specifier: workspace:*
         version: link:../host-setup-shared

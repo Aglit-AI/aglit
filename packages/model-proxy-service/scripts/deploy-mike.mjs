@@ -182,6 +182,8 @@ for name,digest in expected['files'].items():
   name='node_modules/@aglit-ai/host-setup-shared/dist/contracts/'+name[len('shared-built-contracts/'):]
  elif name.startswith('shared-contracts/'):
   name='node_modules/@aglit-ai/host-setup-shared/src/contracts/'+name[len('shared-contracts/'):]
+ elif name.startswith('runtime-policy/'):
+  name='node_modules/@aglit-ai/runtime-api/'+name[len('runtime-policy/'):]
  with open(os.path.join(root,name),'rb') as f: actual=hashlib.sha256(f.read()).hexdigest()
  if actual!=digest: raise RuntimeError('Candidate compiled runtime differs')
 `,
@@ -455,6 +457,7 @@ try {
         dependencies: {
           '@openai/codex': codexVersion,
           '@aglit-ai/host-setup-shared': 'file:./dependencies/host-setup-shared',
+          '@aglit-ai/runtime-api': 'file:./dependencies/runtime-api',
         },
       },
       null,

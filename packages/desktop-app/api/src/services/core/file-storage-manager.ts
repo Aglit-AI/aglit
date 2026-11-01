@@ -708,6 +708,10 @@ export class FileStorageManager implements StorageInterface {
   }
 
   /** Run an atomic durable-task transaction in the shared SQLite worker. */
+  async modelConnections<T>(action: string, payload: Record<string, unknown>): Promise<T> {
+    return this.getSqliteBackend().modelConnections<T>(action, payload);
+  }
+
   async taskRuntime<T>(action: string, payload: Record<string, unknown> = {}): Promise<T> {
     // Runtime leases and canonical records share one database and therefore one writer queue.
     // A second worker competes for the same WAL writer lock and can starve lease renewals.

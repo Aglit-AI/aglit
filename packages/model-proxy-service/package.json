@@ -19,6 +19,7 @@
     "deploy:mike": "pnpm run deploy"
   },
   "dependencies": {
+    "@aglit-ai/runtime-api": "workspace:*",
     "@openai/codex": "0.155.1",
     "@aglit-ai/host-setup-shared": "workspace:*"
   },

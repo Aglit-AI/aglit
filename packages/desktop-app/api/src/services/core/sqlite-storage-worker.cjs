@@ -4,6 +4,8 @@ const fs = require('node:fs');
 const path = require('node:path');
 const Module = require('node:module');
 const { parentPort, workerData } = require('node:worker_threads');
+// Electron worker threads may start before Node has refreshed inherited lookup paths.
+if (process.env.NODE_PATH) Module._initPaths();
 
 const { performance } = require('node:perf_hooks');
 const classifyStorageRequest = require('./sqlite-storage-request-scope.cjs');
@@ -1949,6 +1951,7 @@ function execute(message) {
   const { operation, namespace, legacyPath } = message;
   if (operation === 'watch') return storageRevisions.watch(namespace, message.enabled === true);
   if (operation === 'task-list') return queryTaskList(message);
+  if (operation === 'model-connections') return require('@aglit-ai/runtime-api/node/providers/model-connection-store').modelConnectionStore(database, message.action, message.payload, runTransaction);
   if (operation === 'health') {
     return database.prepare('SELECT 1 AS ok').get().ok === 1;
   }

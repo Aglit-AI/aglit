@@ -1,10 +1,11 @@
+import { mountLocalModelConnection } from '@aglit-ai/runtime-api/node/providers/local-model-connections';
 import type {CustomerCodexSession} from './customer-codex-session';
 import type {CustomerGrokSession} from './customer-grok-session';
 import { CodexAccountAuthorizationError, readCodexAccountModels } from '../../model-proxy-service/src/codex-account-models';
 import { accountModelDefault } from '../../host-setup-shared/src/contracts/account-model-default';
 import fs from 'node:fs';
 import path from 'node:path';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { app, safeStorage } from 'electron';
 import { createModelProxyServer } from '../../model-proxy-service/src/server';
 import { startOAuthProxyLibrary } from '../../model-proxy-service/src/oauth-proxy-library';
@@ -55,6 +56,8 @@ export async function createCustomerLocalInference(deps: {
   const home = deps.codexSession?.home??fs.mkdtempSync(path.join(signerRoot, 'account-'));
   if(!deps.codexSession)fs.chmodSync(home, 0o700);
   const authFile = path.join(home, 'auth.json');
+  const ownerSessions = new Set<string>();
+  let unmountModelConnection: (() => void) | undefined;
   const grants = new Map<string, LocalModelSessionGrant>();
   const resolveGrant = (id: string) => {
     const grant = grants.get(id);
@@ -89,6 +92,7 @@ export async function createCustomerLocalInference(deps: {
     if (closed) return;
     closed = true;
     if (timer) clearInterval(timer);
+    unmountModelConnection?.(); ownerSessions.clear();
     dispatch.dispose(); grants.clear(); signer.dispose();
     libraryLifetime.abort();
     server.closeAllConnections();
@@ -121,14 +125,15 @@ export async function createCustomerLocalInference(deps: {
         await deps.assertOwner();
         for (const [id, grant] of grants) {
           try {
-            const owner = await deps.authorizeGuestSession(grant.sessionId);
+            const owner = ownerSessions.has(grant.sessionId)
+              ? { ownerId: deps.ownerId, sessionId: grant.sessionId } : await deps.authorizeGuestSession(grant.sessionId);
             if (owner.ownerId !== deps.ownerId || owner.sessionId !== grant.sessionId || grant.expiresAt <= Date.now())
               throw new Error('Customer inference denied');
           } catch { dispatch.revoke(id); grants.delete(id); }
         }
       })().catch(() => dispose()).finally(() => { checking = false; });
     }, 1000);
-    const catalog = async () => {
+    const catalog = async (): Promise<{ models: { id: string; name: string }[]; defaultModel: string | null }> => {
       await deps.assertOwner();
       if (closed) throw new Error('Customer inference unavailable');
       if (!library) {
@@ -155,7 +160,7 @@ export async function createCustomerLocalInference(deps: {
         defaultModel: view.defaultModel ?? accountModelDefault(deps.provider, view.models) } : { models: [], defaultModel: null };
     };
     const models = async () => (await catalog()).models;
-    return {
+    const endpoint = {
       catalog,
       models,
       // Mount only behind an authenticated, enrolled guest transport. Never raw HTTP/IPC.
@@ -163,7 +168,7 @@ export async function createCustomerLocalInference(deps: {
         if (signal?.aborted || !Buffer.isBuffer(body) || body.length > 1024 * 1024) throw new Error('Customer inference denied');
         body = Buffer.from(body);
         await deps.assertOwner();
-        const principal = await deps.authorizeGuestSession(sessionId);
+        const principal = ownerSessions.has(sessionId) ? { ownerId: deps.ownerId, sessionId } : await deps.authorizeGuestSession(sessionId);
         if (closed || principal.ownerId !== deps.ownerId || principal.sessionId !== sessionId)
           throw new Error('Customer inference denied');
         let requestModel: unknown;
@@ -225,5 +230,27 @@ export async function createCustomerLocalInference(deps: {
       },
       dispose,
     };
+    const connectionId = 'local:' + deps.provider + ':' + deps.accountId;
+    unmountModelConnection = mountLocalModelConnection(deps.ownerId, connectionId, async () => {
+      await deps.assertOwner();
+      const view = await catalog();
+      const credential = deps.credential();
+      let accountRevision: string;
+      try { accountRevision = createHash('sha256').update(credential).digest('hex'); }
+      finally { credential.fill(0); }
+      return { id: connectionId, name: deps.provider + ' account', kind: 'local', available: view.models.length > 0,
+        accountRevision,
+        models: view.models.map(model => ({ ...model, provider: deps.provider })),
+        async dispatch(request, signal) {
+          await deps.assertOwner();
+          const sessionId = randomUUID(); ownerSessions.add(sessionId);
+          try {
+            const result = await endpoint.dispatch(sessionId, '/v1/responses', Buffer.from(JSON.stringify(request)), signal);
+            return { response: result.response, release: async () => { try { await result.release(); } finally { ownerSessions.delete(sessionId); } } };
+          } catch (error) { ownerSessions.delete(sessionId); throw error; }
+        },
+      };
+    }, libraryLifetime.signal);
+    return endpoint;
   } catch { await dispose(); throw new Error('Customer inference unavailable'); }
 }

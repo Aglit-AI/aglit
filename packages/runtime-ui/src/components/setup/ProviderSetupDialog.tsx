@@ -1,3 +1,4 @@
+import { ModelSharingSettings } from './ModelSharingSettings';
 import { typedApi } from '@/api/desktop-api';
 import { Dialog } from '@/components/Dialog';
 import { DocsButton } from '@/components/DocsButton';
@@ -405,7 +406,7 @@ export function ProviderSetupDialog({ isOpen, onClose }: ProviderSetupDialogProp
 
   const aglitProviderPanel =
     providerSelection === 'aglit' ? (
-      <div className="flex h-full w-full flex-col gap-3 rounded-lg border border-slate-700/60 bg-slate-950/60 p-4 text-xs text-slate-200">
+      <div className="flex h-full w-full flex-col gap-3 overflow-y-auto rounded-lg border border-slate-700/60 bg-slate-950/60 p-4 text-xs text-slate-200">
         <div className="flex items-center justify-between">
           <span className="text-[11px] uppercase tracking-wide text-slate-400">Routing</span>
           <span
@@ -459,6 +460,7 @@ export function ProviderSetupDialog({ isOpen, onClose }: ProviderSetupDialogProp
           Terminal or quota errors will automatically fail over to another enabled route target.
           Explicit user stops still terminate the session immediately.
         </div>
+        <ModelSharingSettings />
       </div>
     ) : null;
 

@@ -19,5 +19,6 @@
   },
   "include": [
     "src/node/**/*.ts"
-  ]
+  ],
+  "exclude": ["src/**/*.test.ts"]
 }

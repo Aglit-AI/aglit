@@ -1,7 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import { listPackageReferences, resolveManagedWorkspacePrimaryAgentId } from '../api/src/services/workspace/workspace-service';
-import { app, dialog, shell } from 'electron';
-import type { RemoteSessionSummary } from '@aglit-ai/types';
+import { app, shell } from 'electron';
+import { readRemoteDeviceIdentity } from '../api/src/services/remote/remote-device-identity';
+import { prepareComputerUseModelConnections } from './computer-use-model-connection';
+import { currentModelOwner, userModelConnections } from '../api/src/services/provider/user-model-connections';
+import { prepareUserModelConnectionBroker } from '../api/src/services/provider/model-connection-broker';
+import { validateModelOperation } from '../api/src/routers/model-connections-router';
 import fs from 'node:fs';
 import path from 'node:path';
 import { container } from 'tsyringe';
@@ -40,62 +44,26 @@ export function initializeComputerUse(setup: NativeSetup): void {
   if (path.basename(root) !== 'Aglit Computer Use' || path.basename(profile) !== 'profile' ||
       fs.realpathSync(root) !== root || fs.lstatSync(profile).isSymbolicLink())
     throw new Error('Dedicated Computer Use installation profile required');
+  const development = require('../shared/computer-use-development.cjs').readComputerUseDevelopment();
+  if (development && development.profile !== profile) throw Error('Source profile differs');
   const installation = JSON.parse(fs.readFileSync(path.join(root, 'installation.json'), 'utf8'));
-  if (installation.kind !== 'aglit-computer-use-installation-v1' ||
+  if (installation.kind !== (development ? 'aglit-computer-use-development-v1' : 'aglit-computer-use-installation-v1') ||
       fs.realpathSync(installation.executable) !== fs.realpathSync(app.getPath('exe')))
     throw new Error('Computer Use installed executable differs');
-  configureBundledComputerUseHelper(process.resourcesPath);
+  let nativeComputerUseHelperAvailable = false;
+  if (!development) {
+    configureBundledComputerUseHelper(process.resourcesPath);
+    nativeComputerUseHelperAvailable = true;
+  } else if (process.env.AGLIT_DEV_CODEX_COMPUTER_USE_BUNDLE) {
+    const helper = process.env.AGLIT_DEV_CODEX_COMPUTER_USE_BUNDLE;
+    require('../scripts/utils/codex-computer-use-bundle.cjs').inspect(helper);
+    process.env.SKY_CUA_SERVICE_PATH = helper;
+    nativeComputerUseHelperAvailable = true;
+  }
   const settings = container.resolve(SystemSettingsService);
   const remote = container.resolve<RemoteAccessService>('RemoteAccessService');
   const local = (method: string, route: string) => BaseRouter.handleApiRequest({ method, path: route }, { isIpc: true });
 
-  // Headless CLI mode has no App renderer to present local security challenges.
-  // Keep codes in the native desktop prompt, never in CLI output or logs.
-  const sessions = container.resolve(RemoteSessionService);
-  let pending: RemoteSessionSummary['challenges'] = [];
-  const shown = new Set<string>();
-  let activePrompt: { id: string; controller: AbortController } | null = null;
-  let quitting = false;
-  async function showNextCode(): Promise<void> {
-    if (quitting || headed || activePrompt) return;
-    const challenge = pending.find(item => !shown.has(item.challengeId) && item.code &&
-      item.status === 'pending' && Date.parse(item.expiresAt) > Date.now());
-    if (!challenge) return;
-    shown.add(challenge.challengeId);
-    const controller = new AbortController();
-    activePrompt = { id: challenge.challengeId, controller };
-    const expiry = setTimeout(() => controller.abort(), Date.parse(challenge.expiresAt) - Date.now());
-    try {
-      await dialog.showMessageBox({
-        type: 'info', title: 'Anywhere Access security code',
-        message: `Security code: ${challenge.code}`,
-        detail: `Enter this code only on the device you are connecting.
-Request from: ${challenge.deviceLabel}
-Account: ${challenge.userEmail}
-Expires: ${new Date(challenge.expiresAt).toLocaleTimeString()}`,
-        buttons: ['Close'], defaultId: 0, cancelId: 0, noLink: true,
-        signal: controller.signal,
-      });
-    } catch {
-      if (!controller.signal.aborted) console.warn('[ComputerUse] Unable to display the Anywhere Access security code window. A graphical desktop session is required.');
-    } finally {
-      clearTimeout(expiry);
-      activePrompt = null;
-      void showNextCode();
-    }
-  }
-  const unsubscribeCodes = sessions.subscribe(summary => {
-    pending = summary.challenges;
-    const pendingIds = new Set(pending.map(item => item.challengeId));
-    for (const id of shown) if (!pendingIds.has(id)) shown.delete(id);
-    if (activePrompt && !pendingIds.has(activePrompt.id)) activePrompt.controller.abort();
-    void showNextCode();
-  });
-  app.once('before-quit', () => {
-    quitting = true;
-    unsubscribeCodes();
-    activePrompt?.controller.abort();
-  });
 
   // Read the explicit current session again after refresh. Never select an account
   // by caller ID/email or use impersonation to register devices or invite people.
@@ -148,7 +116,7 @@ Expires: ${new Date(challenge.expiresAt).toLocaleTimeString()}`,
       enabled: config.enableAnywhereAccess === true,
       requireTwoFactor: await settings.isAnywhereAccessTwoFactorRequired(),
       connected: config.enableAnywhereAccess === true && access.enabled && Boolean(access.tunnelUrl),
-      permissions: await setup.permissions(), provider: config.providerSettings?.chatProvider || null,
+      nativeComputerUseHelperAvailable, permissions: await setup.permissions(), provider: config.providerSettings?.chatProvider || null,
       consoleUrl: 'https://console.aglit.ai/',
       // This is intentionally not a security guarantee based on health/status.
       security: { transport: 'existing-device-bound-remote-access', endToEndAcceptance: 'requires-viewer-verification' },
@@ -170,6 +138,14 @@ Expires: ${new Date(challenge.expiresAt).toLocaleTimeString()}`,
     return { enabled: false, cloudRevocation };
   }
 
+  const modelService = async () => { await prepareComputerUseModelConnections(storage); return userModelConnections(storage); };
+  // Restore only the registered owner's saved connection routing; no automatic
+  // endpoint enrollment, serving opt-in or preference change occurs at startup.
+  void (async () => {
+    const owner = await currentModelOwner(storage);
+    const saved = await storage.modelConnections<{ endpoints: unknown[]; preferred_connection_id: string | null; serving_enabled: boolean }>('read', { ownerId: owner.ownerId });
+    if (saved.endpoints.length || saved.preferred_connection_id || saved.serving_enabled) { await prepareComputerUseModelConnections(storage); await prepareUserModelConnectionBroker(storage); }
+  })().catch(() => { /* Signed-out or unavailable owner remains unconfigured. */ });
   registerComputerUseNativeControl(async input => {
     switch (input.action) {
       case 'status': return status();
@@ -178,8 +154,6 @@ Expires: ${new Date(challenge.expiresAt).toLocaleTimeString()}`,
         headed = input.mode === 'headed';
         try {
           await setup.setWindowMode(headed ? 'headed' : 'headless');
-          if (headed) activePrompt?.controller.abort();
-          else void showNextCode();
           return { mode: headed ? 'headed' : 'headless', windowVisible: setup.windowVisible() };
         } catch (error) { headed = previous; throw error; }
       }
@@ -210,21 +184,100 @@ Expires: ${new Date(challenge.expiresAt).toLocaleTimeString()}`,
         return { ready: true };
       }
       case 'disable': return disable();
+      case 'models-list': return (await modelService()).snapshot();
+      case 'models-test': {
+        if (!/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,255}$/.test(input.model_id ?? '') ||
+            input.connection_id && !/^[A-Za-z0-9._:-]{1,200}$/.test(input.connection_id)) throw Error('Model and optional connection required');
+        const service = await modelService();
+        if (input.harness !== undefined) {
+          if (input.harness !== 'true') throw Error('Invalid harness test option');
+          const snapshot = await service.snapshot(input.model_id);
+          if (snapshot.selection.status !== 'selected' || input.connection_id && snapshot.selection.connection_id !== input.connection_id)
+            throw Error('Select this model connection before testing the Codex harness');
+          await prepareUserModelConnectionBroker(storage);
+          const { testComputerUseModelHarness } = await import('./computer-use-model-test');
+          return testComputerUseModelHarness({ model: input.model_id, profileRoot: storage.userDataPath,
+            assertOwner: () => service.assertCurrentOwner() });
+        }
+        const result = await service.dispatch({ model: input.model_id, ...(input.connection_id ? { connection_id: input.connection_id } : {}),
+          store: false, stream: true, instructions: 'Reply concisely.',
+          input: [{ role: 'user', content: [{ type: 'input_text', text: 'Reply exactly AGLIT_MODEL_OK' }] }] }, AbortSignal.timeout(90000));
+        try {
+          let output = '', size = 0;
+          const decoder = new TextDecoder();
+          if (!result.response.body) throw Error('Model response unavailable');
+          for await (const bytes of result.response.body as any) {
+            size += bytes.byteLength; if (size > 1048576) throw Error('Model test response limit exceeded');
+            output += decoder.decode(bytes, { stream: true });
+          }
+          output += decoder.decode();
+          const events = output.split('\n').filter(line => line.startsWith('data: ') && line !== 'data: [DONE]').map(line => {
+            try { return JSON.parse(line.slice(6)); } catch { return {}; }
+          });
+          const reply = events.filter(event => event.type === 'response.output_text.delta').map(event => event.delta ?? '').join('');
+          const completed = events.some(event => event.type === 'response.completed');
+          const verified = result.response.ok && completed && reply.trim() === 'AGLIT_MODEL_OK';
+          if (!verified) throw Error('Model test did not complete successfully');
+          return { model: input.model_id, connection_id: input.connection_id || null, provider_status: result.response.status, reply_verified: true, completed };
+        } finally { await result.release(); }
+      }
+      case 'models-pool-save': {
+        const service = await modelService(), view = await service.snapshot();
+        const request = { id: input.pool_id, name: input.name, connection_ids: JSON.parse(input.connection_ids), expected_revision: view.revision };
+        validateModelOperation('saveLocalModelAccountPool', request);
+        return service.savePool(request);
+      }
+      case 'models-register': {
+        const service = await modelService(), view = await service.snapshot();
+        const request = { device_id: input.device_id, name: input.name, identity_fingerprint: input.identity_fingerprint, ...(input.challenge_id ? { challenge_id: input.challenge_id, code: input.code } : {}), expected_revision: view.revision };
+        validateModelOperation('registerModelEndpoint', request);
+        if (input.device_id === (await settings.getSettings()).remoteAccessDeviceId) throw Error('Use aglit models publish --connection CONNECTION_ID --model MODEL_ID on this device');
+        try { const result = await service.register(request); await prepareUserModelConnectionBroker(storage); return result; }
+        catch (error) { if ((error as any)?.code === 'MODEL_AUTHENTICATION_REQUIRED') return { authentication_required: true, challenge_id: (error as any).challengeId, console_url: (error as any).consoleUrl }; throw error; }
+      }
+      case 'models-prefer': {
+        const service = await modelService(), view = await service.snapshot();
+        const request = { connection_id: input.connection_id || null, expected_revision: view.revision };
+        validateModelOperation('setModelConnectionPreference', request); const result = await service.prefer(request.connection_id, request.expected_revision); await prepareUserModelConnectionBroker(storage); return result;
+      }
+      case 'models-remove': {
+        if (!/^(?:remote:[A-Za-z0-9._:-]{1,180}|local:pool:[A-Za-z0-9._-]{1,80})$/.test(input.connection_id ?? '')) throw Error('Remote model connection or account pool required');
+        const service = await modelService(), view = await service.snapshot(); return service.remove(input.connection_id, view.revision);
+      }
+      case 'models-publish': {
+        if (!['true','false'].includes(input.published)) throw Error('Choose whether this model is published');
+        const config = await settings.getSettings();
+        if (input.published === 'true' && (!config.enableAnywhereAccess || !config.remoteAccessDeviceId)) throw Error('Enable Anywhere Access before sharing this model');
+        const identity = input.published === 'true' ? await readRemoteDeviceIdentity(storage.userDataPath) : null;
+        const service = await modelService(), view = await service.snapshot();
+        const request = {connection_id:input.connection_id,model_id:input.model_id,published:input.published==='true',expected_revision:view.revision};
+        validateModelOperation('setModelEndpointPublication',request);
+        const result = await service.publish(request);
+        return identity ? {...result,endpoint:{device_id:config.remoteAccessDeviceId,name:config.remoteAccessDeviceName||'Aglit model endpoint',identity_fingerprint:identity.fingerprint,model_id:input.model_id}} : result;
+      }
+      case 'models-unpublish-all': {
+        const service = await modelService(), view = await service.snapshot();return service.unpublishAll(view.revision);
+      }
       case 'providers': {
         await account();
         return { preferred: (await settings.getSettings()).providerSettings?.chatProvider || null, providers: await detectComputerUseProviders() };
       }
       case 'configure': {
         await account();
-        if (input.provider && !(await detectComputerUseProviders()).some(provider => provider.provider === input.provider && provider.authenticated))
+        if (input.model_connection_id) {
+          const view = await (await modelService()).snapshot();
+          if (view.selection.status !== 'selected' || view.selection.connection_id !== input.model_connection_id) throw Error('Choose an available model connection');
+          await prepareUserModelConnectionBroker(storage);
+        }
+        if (!input.model_connection_id && input.provider && !(await detectComputerUseProviders()).some(provider => provider.provider === input.provider && provider.authenticated))
           throw new Error('Selected provider has no usable local login. Sign in with that provider and rerun aglit init.');
         if (input.teamId) await publicRequest('/companies/teams/:teamId/access', { teamId: input.teamId });
         await settings.updateSettings({ remoteAccessDeviceName: input.name.trim() });
-        if (input.provider) await settings.updateSettings({ providerSettings: { chatProvider: input.provider as 'codex' | 'claude', chatModel: 'system' } });
+        if (input.provider) await settings.updateSettings({ providerSettings: { chatProvider: input.provider as 'aglit' | 'codex' | 'claude', chatModel: 'system' } });
         // Selection is invitation context only. It cannot enroll a host in a team
         // or grant team members access to an independently owned computer.
         await storage.put('computer-use', 'team', { teamId: input.teamId || null });
-        setComputerUseStartup(true);
+        if (!development) setComputerUseStartup(true);
         return status();
       }
       case 'open-teams': {
@@ -281,7 +334,7 @@ Expires: ${new Date(challenge.expiresAt).toLocaleTimeString()}`,
         if ((await settings.getSettings()).enableAnywhereAccess) throw new Error('Remote access is still enabled');
         if (config.remoteAccessDeviceId && await storage.get('computer-use', 'registration-owner'))
           await publicRequest('/users/me/devices/:deviceId', { deviceId: config.remoteAccessDeviceId }, 'DELETE');
-        setComputerUseStartup(false);
+        if (!development) setComputerUseStartup(false);
         await local('POST', '/oauth/logout');
         fs.writeFileSync(path.join(root, 'uninstalling.json'), JSON.stringify({
           kind: 'aglit-computer-use-uninstall-v1', root, revoked: true, pid: process.pid,

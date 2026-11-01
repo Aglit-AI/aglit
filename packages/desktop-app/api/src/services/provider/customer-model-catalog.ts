@@ -6,7 +6,8 @@ type Binding = {
   read(): Promise<CustomerModelCatalog>;
   snapshot: CustomerModelCatalog | null;
 };
-let binding: Binding | undefined;
+const globals = globalThis as typeof globalThis & { __aglitCustomerModelCatalogV1?: { binding?: Binding } };
+const shared = globals.__aglitCustomerModelCatalogV1 ??= {};
 const unavailable = () => new Error('Connected account model catalog unavailable');
 const object = (value: unknown): Record<string, unknown> | null =>
   value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : null;
@@ -17,7 +18,7 @@ export function mountCustomerModelCatalog(deps: {
   environment: Readonly<Record<string, string>> | (() => Readonly<Record<string, string>>);
   signal: AbortSignal; assertOwner(): Promise<void>;
 }) {
-  if (binding || deps.signal.aborted) throw unavailable();
+  if (shared.binding || deps.signal.aborted) throw unavailable();
   // Only native composition can supply a live private connection reader. Pin one
   // admitted connection per request; a replacement while reading never publishes a snapshot.
   const connection = () => {
@@ -41,7 +42,7 @@ export function mountCustomerModelCatalog(deps: {
     if (lifetime.signal.aborted) stop();
     try {
       await deps.assertOwner();
-      if (binding !== current || lifetime.signal.aborted) throw unavailable();
+      if (shared.binding !== current || lifetime.signal.aborted) throw unavailable();
       const admitted = connection();
       const response = await fetch(admitted.url, { redirect: 'error', headers: { authorization: 'Bearer ' + admitted.token },
         signal: requestLifetime.signal });
@@ -58,14 +59,14 @@ export function mountCustomerModelCatalog(deps: {
           const models = data.data.map(value => {
             const model = object(value);
             if (!model || typeof model.id !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$/.test(model.id) ||
-                seen.has(model.id) || !['codex', 'grok', 'muse', 'antigravity', 'claude'].includes(model.owned_by as string)) throw unavailable();
+                seen.has(model.id) || typeof model.owned_by !== 'string' || !/^[a-z][a-z0-9._-]{0,63}$/.test(model.owned_by)) throw unavailable();
             seen.add(model.id);
             return Object.freeze({ id: model.id, provider: model.owned_by as string,
               name: typeof model.name === 'string' && model.name.trim() && model.name.length <= 200 ? model.name : model.id });
           });
           if (data.default_model !== null && (typeof data.default_model !== 'string' || !seen.has(data.default_model))) throw unavailable();
           await deps.assertOwner();
-          if (binding !== current || lifetime.signal.aborted) throw unavailable();
+          if (shared.binding !== current || lifetime.signal.aborted) throw unavailable();
           const latest = connection();
           if (latest.url.href !== admitted.url.href || latest.token !== admitted.token) throw unavailable();
           return current.snapshot = Object.freeze({ models: Object.freeze(models), defaultModel: data.default_model as string | null });
@@ -76,20 +77,20 @@ export function mountCustomerModelCatalog(deps: {
   })().finally(() => { pending = undefined; }) };
   const close = () => {
     lifetime.abort(); current.snapshot = null;
-    if (binding === current) binding = undefined;
+    if (shared.binding === current) shared.binding = undefined;
     deps.signal.removeEventListener('abort', close);
   };
-  binding = current; deps.signal.addEventListener('abort', close, { once: true });
+  shared.binding = current; deps.signal.addEventListener('abort', close, { once: true });
   if (deps.signal.aborted) close();
   return close;
 }
 
-export const hasCustomerModelCatalog = () => binding !== undefined;
-export const readCustomerModelCatalog = (): Promise<CustomerModelCatalog | null> => binding ? binding.read() : Promise.resolve(null);
-export const customerModelCatalogSnapshot = (): CustomerModelCatalog | null => binding?.snapshot ?? null;
+export const hasCustomerModelCatalog = () => shared.binding !== undefined;
+export const readCustomerModelCatalog = (): Promise<CustomerModelCatalog | null> => shared.binding ? shared.binding.read() : Promise.resolve(null);
+export const customerModelCatalogSnapshot = (): CustomerModelCatalog | null => shared.binding?.snapshot ?? null;
 
 export async function assertCustomerModelSelection(provider: unknown, model: unknown): Promise<void> {
-  if (!binding) return;
+  if (!shared.binding) return;
   const catalog = await readCustomerModelCatalog();
   if (provider !== 'codex' || typeof model !== 'string' || !catalog?.models.some(value => value.id === model))
     throw new Error('Selected model is unavailable for the connected account');
@@ -107,7 +108,7 @@ export async function resolveCustomerHarnessSelection(options: {
   const catalog = await readCustomerModelCatalog();
   // Automatic routing reads the same fresh catalog before building Codex candidates.
   if (options.provider === 'aglit') return null;
-  if (!['codex', 'grok', 'claude', 'muse', 'antigravity'].includes(options.provider)) {
+  if (options.provider !== 'codex' && !catalog?.models.some(model => model.provider === options.provider)) {
     throw new Error('Selected provider is unavailable for the connected account');
   }
   return catalog ? selectCodexAccountModel({

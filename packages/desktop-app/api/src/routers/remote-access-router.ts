@@ -1,3 +1,4 @@
+import { createModelConnectionsRouter } from './model-connections-router';
 import { customerGuestConsoleReceipt } from '../services/sdk/customer-guest-console-principal';
 import { createNativePipelinesRouter } from './native-pipelines-router';
 import { createAgentDeviceSettingsHandlers } from './agent-device-settings-handlers';
@@ -1021,6 +1022,7 @@ const createSurfaceApiRouter = (): Router => {
   const sharedChatsRouter = lazyMount(() => createChatsRouter());
   const alreadyAuthenticated: RequestHandler = (_req, _res, next) => next();
   router.use(requireAuthenticatedRemoteChannel);
+  router.use('/models', lazyMount(() => createModelConnectionsRouter()));
   router.use('/pipelines/native', lazyMount(createNativePipelinesRouter));
   router.use('/pipelines', lazyMount(createRemotePipelinesRouter));
   // Site bytes use the same verified request and sole encrypted response writer.

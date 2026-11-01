@@ -239,6 +239,14 @@ async function build() {
         rootSkillRuntimePlugin(packageDir),
         desktopManagedDataPlugin(packageDir),
         {
+          name: 'authoritative-types-source',
+          setup(build) {
+            build.onResolve({ filter: /^@aglit-ai\/types$/ }, () => ({
+              path: path.resolve(packageDir, '../types/src/index.ts'),
+            }));
+          },
+        },
+        {
           name: 'separate-runtime-controller',
           setup(build) {
             build.onResolve(

@@ -1,3 +1,4 @@
+import { objectToolParameters as sharedObjectToolParameters } from '@aglit-ai/runtime-api/provider/response-tools';
 import {assertDirectoryAsync as assertOAuthDirectory, assertFileAsync as assertOAuthFile, createPrivateDirectoryAsync as createOAuthDirectory} from '../../host-setup-shared/src/native/oauth-proxy-filesystem.cjs';
 import {customerOAuthDeviceOnlyProviders} from '@aglit-ai/host-setup-shared/contracts/customer-oauth-account';
 import {parseMacStoreEngineEvent} from '@aglit-ai/host-setup-shared/contracts/customer-mac-store-engine';
@@ -60,48 +61,9 @@ const stamp = (s: fs.Stats) => [s.dev, s.ino, s.size, s.mtimeMs, s.ctimeMs, s.ui
  * branches for providers which inspect each branch without its parent schema.
  * Preserve every action alternative and the backend's authoritative validation.
  */
-function objectToolParameters(schema: unknown, depth = 0): unknown {
-  const value = object(schema);
-  if (!value || depth > 32) throw failure();
-  const result: Record<string, unknown> = { ...value, ...(value.type === undefined ? { type: 'object' } : {}) };
-  for (const key of ['oneOf', 'anyOf', 'allOf']) {
-    if (value[key] === undefined) continue;
-    if (!Array.isArray(value[key]) || value[key].length > 512) throw failure();
-    result[key] = value[key].map(branch => objectToolParameters(branch, depth + 1));
-  }
-  if (depth === 0) {
-    const constraints = Array.isArray(result.allOf) ? [...result.allOf] : [];
-    const union = result.oneOf ?? result.anyOf;
-    if (Array.isArray(union) && union.length && union.every(branch =>
-      object(branch)?.additionalProperties === false && object(object(branch)?.properties))) {
-      const declared = object(result.properties) ?? {}, alternatives = new Map<string, unknown[]>();
-      for (const branch of union) for (const [name, property] of Object.entries(object(branch)!.properties as Record<string, unknown>)) {
-        const values = alternatives.get(name) ?? [];
-        if (!values.some(value => JSON.stringify(value) === JSON.stringify(property))) values.push(property);
-        alternatives.set(name, values);
-      }
-      // Some providers expose only root properties to their model. Keep the
-      // original action union as a constraint, and also describe its fields.
-      const properties: Record<string, unknown> = { ...declared };
-      for (const [name, values] of alternatives) if (!Object.hasOwn(properties, name)) {
-        properties[name] = values.length === 1 ? values[0] : values.every(value => typeof object(value)?.const === 'string')
-          ? { type: 'string', enum: values.map(value => object(value)!.const) } : { anyOf: values };
-      }
-      if (result.additionalProperties === false && Object.keys(properties).some(name => !Object.hasOwn(declared, name)))
-        constraints.push({ properties: declared, additionalProperties: false });
-      result.properties = properties;
-      const common = Array.isArray(object(union[0])?.required) ? (object(union[0])!.required as unknown[])
-        .filter(name => union.every(branch => Array.isArray(object(branch)?.required) && (object(branch)!.required as unknown[]).includes(name))) : [];
-      if (common.length) result.required = [...new Set([...(Array.isArray(result.required) ? result.required : []), ...common])];
-    }
-    for (const key of ['oneOf', 'anyOf']) {
-      if (result[key] === undefined) continue;
-      constraints.push({ [key]: result[key] }); delete result[key];
-    }
-    if (constraints.length) result.allOf = constraints;
-  }
-  return result;
-}
+const objectToolParameters = (schema: unknown): unknown => {
+  try { return sharedObjectToolParameters(schema); } catch { throw failure(); }
+};
 
 /** Native capability only. One helper/profile per protected account. The caller
  * binds its actual owner, encrypted vault and (for inference) guest session grant.

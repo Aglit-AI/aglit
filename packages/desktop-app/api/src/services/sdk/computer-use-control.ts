@@ -26,14 +26,20 @@ export function validateComputerUseInput(value: unknown): Record<string, string>
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Invalid Computer Use command');
   const input = value as Record<string, string>;
   const fields: Record<string, string[]> = {
-    status: [], login: [], permissions: [], providers: [], 'browser-setup': [], 'browser-status': [], configure: ['name', 'teamId', 'provider'], window: ['mode'],
+    status: [], login: [], permissions: [], providers: [], 'browser-setup': [], 'browser-status': [], configure: ['name', 'teamId', 'provider', 'model_connection_id'], window: ['mode'],
+    'models-list': [], 'models-register': ['device_id','name','identity_fingerprint','challenge_id','code'],
+    'models-prefer': ['connection_id'], 'models-remove': ['connection_id'], 'models-publish': ['connection_id','model_id','published'], 'models-unpublish-all': [],
+    'models-pool-save': ['pool_id', 'name', 'connection_ids'],
+    'models-test': ['connection_id', 'model_id', 'harness'],
     enable: [], disable: [], teams: [], 'open-teams': [], 'setup-team': ['name', 'teamId', 'workspaceId'], pipelines: [], 'open-pipelines': [], invite: ['teamId', 'email'], uninstall: [],
   };
   if (typeof input.action !== 'string' || !Object.hasOwn(fields, input.action) || Object.keys(input).some(key => key !== 'action' && !fields[input.action].includes(key)))
     throw new Error('Unknown Computer Use command or field');
+  if (input.action.startsWith('models-') && Object.entries(input).some(([key,value]) => typeof value !== 'string' || value.length > (key === 'connection_ids' ? 8192 : 512) || /[\x00-\x1f\x7f]/.test(value)))
+    throw new Error('Invalid model connection control input');
   if (['configure', 'setup-team'].includes(input.action) && (typeof input.name !== 'string' || !input.name.trim() || input.name.length > 100 || /[\x00-\x1f\x7f]/.test(input.name)))
     throw new Error('Computer name must contain 1–100 printable characters');
-  if (Object.hasOwn(input, 'provider') && !['codex', 'claude'].includes(input.provider)) throw new Error('Unsupported provider');
+  if (Object.hasOwn(input, 'provider') && !['aglit', 'codex', 'claude'].includes(input.provider)) throw new Error('Unsupported provider');
   if (input.action === 'window' && !['headless', 'headed'].includes(input.mode)) throw new Error('Window mode must be headless or headed');
   if (Object.keys(input).includes('workspaceId') && (typeof input.workspaceId !== 'string' || !/^[A-Za-z0-9._:-]{1,128}$/.test(input.workspaceId))) throw new Error('Invalid workspace ID');
   if (Object.hasOwn(input, 'teamId') && (typeof input.teamId !== 'string' || !/^[A-Za-z0-9._:-]{1,128}$/.test(input.teamId)))

@@ -1,4 +1,5 @@
 import { SubscriptionIntroduction } from './SubscriptionIntroduction';
+import { ModelSharingSettings } from '../setup/ModelSharingSettings';
 import releasePolicy from '../../../../host-setup-shared/src/billing/release-policy.json';
 import {
   LANGUAGE_METADATA,
@@ -1260,6 +1261,12 @@ export const SettingsDialog = memo(function SettingsDialog({
             description: 'Task, todo, approval, and chat notification preferences.',
             Icon: Bell,
           },
+          ...(isElectron && !getRemoteRuntime().enabled ? [{
+            id: 'account-model-sharing',
+            label: 'Shared Models',
+            description: 'Choose models on this computer for your other devices.',
+            Icon: BrainCircuit,
+          }] : []),
           {
             id: 'mobile-download',
             label: 'Mobile Download',
@@ -2737,6 +2744,8 @@ export const SettingsDialog = memo(function SettingsDialog({
             </div>
           </div>
         );
+      case 'account-model-sharing':
+        return <div className={settingsCardClassName}><ModelSharingSettings standalone /></div>;
       case 'ai-chat':
         return (
           <div className={settingsCardClassName}>

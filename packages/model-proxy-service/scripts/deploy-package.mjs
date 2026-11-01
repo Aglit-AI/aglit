@@ -123,6 +123,7 @@ try:
   if name.startswith('shared-native/'): name='node_modules/@aglit-ai/host-setup-shared/dist/native/'+name[len('shared-native/'):]
   elif name.startswith('shared-built-contracts/'): name='node_modules/@aglit-ai/host-setup-shared/dist/contracts/'+name[len('shared-built-contracts/'):]
   elif name.startswith('shared-contracts/'): name='node_modules/@aglit-ai/host-setup-shared/src/contracts/'+name[len('shared-contracts/'):]
+  elif name.startswith('runtime-policy/'): name='node_modules/@aglit-ai/runtime-api/'+name[len('runtime-policy/'):]
   with open(os.path.join(directory,name),'rb') as f: same=same and hashlib.sha256(f.read()).hexdigest()==digest
 except (OSError,ValueError): same=False
 identity=None
@@ -159,6 +160,7 @@ if verify_only:
   if name.startswith('shared-native/'): name='node_modules/@aglit-ai/host-setup-shared/dist/native/'+name[len('shared-native/'):]
   elif name.startswith('shared-built-contracts/'): name='node_modules/@aglit-ai/host-setup-shared/dist/contracts/'+name[len('shared-built-contracts/'):]
   elif name.startswith('shared-contracts/'): name='node_modules/@aglit-ai/host-setup-shared/src/contracts/'+name[len('shared-contracts/'):]
+  elif name.startswith('runtime-policy/'): name='node_modules/@aglit-ai/runtime-api/'+name[len('runtime-policy/'):]
   file=os.path.join(release,name)
   if not os.path.realpath(file).startswith(release+'/') or protected_hash(file)!=digest: raise RuntimeError('Saved model runtime bytes changed')
  codex_package=os.path.join(release,'node_modules/@openai/codex/package.json')

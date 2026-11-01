@@ -1,5 +1,8 @@
 import './computer-use-environment';
 import 'reflect-metadata';
+import { initializeRemoteSecurityWindow } from './remote-security-window';
+import { createLocalModelConnectionsRouter } from '../api/src/routers/local-model-connections-router';
+
 import { registerNativeChatReads } from './native-chat-read';
 import { initializeComputerUse, isComputerUse, isComputerUseHeaded } from './computer-use';
 import { setComputerUseWindowMode } from './computer-use-window';
@@ -8983,6 +8986,7 @@ async function initializeServices() {
       validateAndMountRouter('/setup', setupRouter, 'Setup (Legacy)');
       validateAndMountRouter('/workspaces', workspaceRouter, 'Workspaces');
       validateAndMountRouter('/system', systemRouter, 'System');
+      validateAndMountRouter('/models', createLocalModelConnectionsRouter(storageManager), 'Local Model Settings');
       validateAndMountRouter('/remote-access', remoteAccessRouter, 'Remote Access');
       // Note: live-stream-interactions is now mounted inside chats router at /chats/live-streams
 
@@ -11822,6 +11826,7 @@ if (shouldRunRuntimeSupervisor) {
         logStartupMilestone('initializeServices_end', { durationMs: Date.now() - start });
       }
       servicesInitialized = true;
+      initializeRemoteSecurityWindow(container.resolve(RemoteSessionService));
       initializeComputerUse({
         permissions: getComputerUsePermissionStatus,
         windowVisible: () => Boolean(mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible()),

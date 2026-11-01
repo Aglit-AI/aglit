@@ -6,7 +6,8 @@ import path from 'node:path';
 // must reconstruct the same isolated owner without relying on inherited env.
 const base = process.platform === 'darwin' ? path.join(os.homedir(), 'Library/Application Support') :
   process.platform === 'win32' ? process.env.APPDATA || path.join(os.homedir(), 'AppData/Roaming') : path.join(os.homedir(), '.config');
-const root = path.join(base, 'Aglit Computer Use');
+const development = require('../shared/computer-use-development.cjs').readComputerUseDevelopment();
+const root = development?.root ?? path.join(base, 'Aglit Computer Use');
 const installedLaunch = process.execPath.startsWith(path.join(root, 'runtime') + path.sep);
 // macOS login items launch the main app without Windows-style arguments.
 if (process.argv.includes('--computer-use') || installedLaunch) {
@@ -16,7 +17,7 @@ if (process.argv.includes('--computer-use') || installedLaunch) {
     throw new Error('Computer Use cannot adopt a managed guest identity');
   if (fs.lstatSync(root).isSymbolicLink()) throw new Error('Native Computer Use installation required');
   const receipt = JSON.parse(fs.readFileSync(path.join(root, 'installation.json'), 'utf8'));
-  if (receipt.kind !== 'aglit-computer-use-installation-v1' || receipt.root !== root ||
+  if (receipt.kind !== (development ? 'aglit-computer-use-development-v1' : 'aglit-computer-use-installation-v1') || receipt.root !== root ||
       receipt.profile !== path.join(root, 'profile') || fs.realpathSync(receipt.executable) !== fs.realpathSync(process.execPath))
     throw new Error('Computer Use installation identity differs');
   if (!process.argv.includes('--computer-use')) process.argv.push('--computer-use');
@@ -26,7 +27,7 @@ if (process.argv.includes('--computer-use') || installedLaunch) {
     AGLIT_USER_DATA_PATH: receipt.profile, AGLIT_ELECTRON_USER_DATA_PATH: receipt.profile,
     AGLIT_SDK_IPC_DIR: path.join(receipt.profile, 'ipc'),
     AGLIT_SDK_IPC_CONFIG_PATH: path.join(receipt.profile, 'ipc/sdk-ipc.json'),
-    SERVER_PORT: '49117', REMOTE_ACCESS_SERVER_PORT: '49118', REMOTE_CHAT_PORT: '49119',
-    REMOTE_WEBHOOK_PORT: '49120', ELECTRON_BRIDGE_PORT: '49121',
+    SERVER_PORT: String(development?.ports[0] ?? 49117), REMOTE_ACCESS_SERVER_PORT: String(development?.ports[1] ?? 49118), REMOTE_CHAT_PORT: String(development?.ports[2] ?? 49119),
+    REMOTE_WEBHOOK_PORT: String(development?.ports[3] ?? 49120), ELECTRON_BRIDGE_PORT: String(development?.ports[4] ?? 49121),
   });
 }

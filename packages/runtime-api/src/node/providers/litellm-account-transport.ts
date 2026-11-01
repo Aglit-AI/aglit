@@ -1,3 +1,9 @@
+import { spawn } from 'node:child_process';
+import path from 'node:path';
+import { Readable } from 'node:stream';
+import { litellmWorkerSource } from './litellm-worker-source';
+import { objectToolParameters } from '../../../provider/response-tools.cjs';
+
 /** Native/backend composition supplies this binding after account authorization.
  * Renderer claims, environment variables and model prefixes are never admission.
  */
@@ -7,6 +13,7 @@ export type LiteLLMAccountBinding = Readonly<{
   provider: string;
   baseUrl: string;
   apiKey: string;
+  upstreamAccountId?: string;
   models: readonly Readonly<{ id: string; gatewayModel: string }>[];
 }>;
 
@@ -18,8 +25,7 @@ export type LiteLLMAccountTransport = {
 const denied = () => new Error('Connected account inference unavailable');
 const record = (value: unknown): Record<string, unknown> | null =>
   value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : null;
-// Never let a Responses body configure LiteLLM credentials, routing, callbacks or
-// fallback providers. Those are exclusively backend-owned gateway configuration.
+// Credentials, routing and callbacks are exclusively native configuration.
 const responseFields = new Set([
   'model', 'input', 'instructions', 'tools', 'tool_choice', 'parallel_tool_calls',
   'stream', 'stream_options', 'temperature', 'top_p', 'max_output_tokens',
@@ -30,20 +36,35 @@ const responseFields = new Set([
 const validId = (value: unknown): value is string =>
   typeof value === 'string' && value.length > 0 && value.length <= 256 && !/[\x00-\x1f\x7f]/.test(value);
 
+function assertHarnessTools(tools: unknown, depth = 0, budget = { count: 0 }): void {
+  if (tools === undefined) return;
+  if (!Array.isArray(tools) || tools.length > 512 || depth > 8) throw denied();
+  for (const tool of tools) {
+    const value = record(tool);
+    if (!value || ++budget.count > 512) throw denied();
+    if (value.type === 'namespace') { if (!validId(value.name)) throw denied(); assertHarnessTools(value.tools, depth + 1, budget); }
+    else if (value.type !== 'function' || !validId(value.name) || !record(value.parameters)) throw denied();
+    else value.parameters = objectToolParameters(value.parameters);
+  }
+}
+
 function connection(binding: LiteLLMAccountBinding, scope: { ownerId: string; accountId: string; provider: string }) {
   if (!binding || binding.ownerId !== scope.ownerId || binding.accountId !== scope.accountId ||
       binding.provider !== scope.provider || typeof binding.apiKey !== 'string' || !binding.apiKey.trim() ||
-      binding.apiKey.length > 4096 || /[\x00-\x1f\x7f]/.test(binding.apiKey) ||
+      binding.apiKey.length > 65536 || /[\x00-\x1f\x7f]/.test(binding.apiKey) ||
+      !['codex', 'openai', 'anthropic', 'gemini', 'xai', 'openrouter', 'ollama'].includes(binding.provider) ||
+      binding.provider === 'codex' && !validId(binding.upstreamAccountId) ||
       !Array.isArray(binding.models) || binding.models.length > 512) throw denied();
   const url = new URL(binding.baseUrl);
   if ((url.protocol !== 'https:' && !(url.protocol === 'http:' && url.hostname === '127.0.0.1')) ||
-      url.username || url.password || url.search || url.hash || !url.pathname.endsWith('/v1')) throw denied();
+      url.username || url.password || url.search || url.hash ||
+      binding.provider === 'codex' && url.href !== 'https://chatgpt.com/backend-api/codex') throw denied();
   const models = new Map<string, string>();
   for (const model of binding.models) {
     if (!validId(model.id) || !validId(model.gatewayModel) || models.has(model.id)) throw denied();
     models.set(model.id, model.gatewayModel);
   }
-  return { url: new URL(url.href + '/responses'), apiKey: binding.apiKey, models };
+  return { url: url.href, apiKey: binding.apiKey, upstreamAccountId: binding.upstreamAccountId, models };
 }
 
 /** One transport per admitted owner/account. OAuth and protected storage remain
@@ -55,11 +76,13 @@ export function createLiteLLMAccountTransport(deps: {
   accountId: string;
   provider: string;
   signal: AbortSignal;
+  /** Native-owned Python venv containing the pinned LiteLLM SDK. No public server. */
+  python: string;
   assertOwner(): Promise<unknown>;
-  /** Fresh protected account catalog + account-scoped LiteLLM virtual key. */
+  /** Fresh protected account catalog and actual provider credential. */
   readBinding(): Promise<LiteLLMAccountBinding>;
 }): LiteLLMAccountTransport {
-  if (![deps.ownerId, deps.accountId, deps.provider].every(validId) || deps.signal.aborted) throw denied();
+  if (![deps.ownerId, deps.accountId, deps.provider].every(validId) || deps.signal.aborted || !path.isAbsolute(deps.python)) throw denied();
   const lifetime = new AbortController();
   const stop = () => lifetime.abort();
   deps.signal.addEventListener('abort', stop, { once: true });
@@ -78,6 +101,9 @@ export function createLiteLLMAccountTransport(deps: {
         // Snapshot before the first await: callers cannot change the admitted model.
         const payload = record(JSON.parse(body.toString('utf8')));
         if (!payload || !validId(payload.model) || Object.keys(payload).some(key => !responseFields.has(key))) throw denied();
+        // LiteLLM can execute remote MCP tools itself. The Codex harness is the
+        // sole tool/approval owner; only its declared function tools may enter.
+        assertHarnessTools(payload.tools);
         if (signal?.aborted) throw denied();
         await live();
         const admitted = connection(await deps.readBinding(), deps);
@@ -90,28 +116,63 @@ export function createLiteLLMAccountTransport(deps: {
         signal?.addEventListener('abort', abort, { once: true });
         if (lifetime.signal.aborted || signal?.aborted) abort();
         const timeout = setTimeout(abort, 300000);
-        let response: Response | undefined;
+        const child = spawn(deps.python, ['-I', '-u', '-c', litellmWorkerSource], {
+          stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true,
+          // No ambient API keys, OAuth tokens, proxy configuration or user Python modules.
+          env: { PATH: path.dirname(deps.python), ...(process.platform === 'win32' ? { SystemRoot: process.env.SystemRoot } : {}) },
+        });
+        const terminate = () => { child.kill('SIGKILL'); };
+        controller.signal.addEventListener('abort', terminate, { once: true });
+        if (controller.signal.aborted) terminate();
+        let failure: Error | undefined;
+        let exitCode: number | null = null;
+        child.on('error', () => { failure = denied(); });
+        child.stdin.on('error', () => { failure = denied(); terminate(); });
+        const exited = new Promise<void>(resolve => child.once('close', code => { exitCode = code; resolve(); }));
+        const assertCurrent = async () => {
+          await live();
+          const latest = connection(await deps.readBinding(), deps);
+          if (latest.url !== admitted.url || latest.apiKey !== admitted.apiKey || latest.upstreamAccountId !== admitted.upstreamAccountId ||
+              latest.models.get(payload.model as string) !== model || controller.signal.aborted) throw denied();
+        };
+        let checking = false;
+        const watchdog = setInterval(() => { if (!checking) { checking = true;
+          void assertCurrent().catch(abort).finally(() => { checking = false; }); } }, 1000);
         let released = false;
         release = async () => {
           if (released) return;
           released = true;
-          abort(); clearTimeout(timeout);
+          abort(); clearTimeout(timeout); clearInterval(watchdog);
           lifetime.signal.removeEventListener('abort', abort);
           signal?.removeEventListener('abort', abort);
-          await response?.body?.cancel().catch(() => undefined);
+          controller.signal.removeEventListener('abort', terminate);
+          await exited;
         };
-        response = await fetch(admitted.url, {
-          method: 'POST', redirect: 'error', signal: controller.signal,
-          headers: { authorization: 'Bearer ' + admitted.apiKey, 'content-type': 'application/json' },
-          body: JSON.stringify({ ...payload, model }),
-        });
-        await live();
-        // Revocation, endpoint replacement or model removal during connection
-        // establishment must not publish an already-stale successful stream.
-        const latest = connection(await deps.readBinding(), deps);
-        await live();
-        if (latest.url.href !== admitted.url.href || latest.apiKey !== admitted.apiKey ||
-            latest.models.get(payload.model) !== model || controller.signal.aborted) throw denied();
+        child.stdin.end(JSON.stringify({ binding: { provider: deps.provider, model, baseUrl: admitted.url,
+          apiKey: admitted.apiKey, upstreamAccountId: admitted.upstreamAccountId }, request: payload }));
+        const output = child.stdout[Symbol.asyncIterator]();
+        let pending = Buffer.alloc(0), split = -1;
+        while ((split = pending.indexOf(10)) < 0) {
+          const next = await output.next();
+          if (next.done || pending.length + next.value.length > 4 * 1048576) throw denied();
+          pending = Buffer.concat([pending, next.value]);
+        }
+        if (split > 4096 || failure) throw denied();
+        const head = JSON.parse(pending.subarray(0, split).toString('utf8'));
+        if (!Number.isInteger(head.status) || head.status < 200 || head.status > 599 ||
+            !record(head.headers) || Object.keys(head.headers).some(key => !['content-type', 'retry-after'].includes(key))) throw denied();
+        const initial = pending.subarray(split + 1);
+        await assertCurrent();
+        const stream = Readable.from((async function* () {
+          try {
+            if (initial.length) { await assertCurrent(); yield initial; }
+            for (;;) { const next = await output.next(); if (next.done) break;
+              await assertCurrent(); yield next.value; }
+            await exited;
+            if (failure || controller.signal.aborted || head.status < 400 && exitCode !== 0) throw denied();
+          } finally { await release?.(); }
+        })());
+        const response = new Response(Readable.toWeb(stream) as ReadableStream<Uint8Array>, { status: head.status, headers: head.headers });
         return { response, release };
       } catch {
         await release?.();

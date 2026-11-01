@@ -12,7 +12,7 @@ import {
   type TranslationKey,
   isBrowserHostedAppHostname,
 } from '@aglit-ai/types';
-import { Copy } from 'lucide-react';
+import { RemoteSecurityCodeContent } from './components/settings/RemoteSecurityCodeContent';
 
 import type { ScreenOverlayState } from '../../desktop-app/shared/native/screen-overlay';
 // Load debug tools
@@ -1762,6 +1762,9 @@ function AppShell({
     if (remoteScoped || isNativeHostWindow || isBrowserHostedAppShell || !isAuthResolved) {
       return;
     }
+    if ((window as unknown as {electronAPI?:{remoteSecurity?:unknown}}).electronAPI?.remoteSecurity) {
+      return; // Native Desktop owns the standalone security-code window.
+    }
     if (typeof window === 'undefined') {
       return;
     }
@@ -2430,62 +2433,7 @@ function AppShell({
         maxWidth="sm"
       >
         {activeChallenge ? (
-          <div className="space-y-6">
-            <p className="text-sm text-neutral-600 leading-relaxed">
-              {t('dialogs.remoteDevice.enterCode', {
-                device: activeChallenge.deviceLabel || t('dialogs.remoteDevice.theRemoteDevice'),
-              })}
-            </p>
-            <div className="flex items-center gap-3">
-              <div className="flex-1 rounded-2xl border border-neutral-200 bg-neutral-50 px-4 py-4 text-center text-4xl font-semibold tracking-[0.45em] text-neutral-950">
-                {activeChallenge.code ?? '------'}
-              </div>
-              <button
-                type="button"
-                onClick={handleCopyChallengeCode}
-                className="inline-flex h-11 w-11 items-center justify-center rounded-2xl border border-neutral-200 bg-white text-neutral-700 transition hover:border-neutral-300 hover:text-neutral-950"
-                title={t('common.action.copy')}
-              >
-                <Copy className="h-4 w-4" />
-              </button>
-            </div>
-            <div className="space-y-1 text-xs text-neutral-500">
-              <p>
-                {t('dialogs.remoteDevice.userEmail')}:{' '}
-                <span className="font-medium text-neutral-900">{activeChallenge.userEmail}</span>
-              </p>
-              <p>
-                {t('dialogs.remoteDevice.device')}:{' '}
-                <span className="font-medium text-neutral-900">
-                  {activeChallenge.deviceLabel || t('dialogs.remoteDevice.unnamedDevice')}
-                </span>
-              </p>
-              {activeChallenge.userAgentSummary ? (
-                <p>
-                  {t('dialogs.remoteDevice.client')}:{' '}
-                  <span className="font-medium text-neutral-900">
-                    {activeChallenge.userAgentSummary}
-                  </span>
-                </p>
-              ) : null}
-            </div>
-            <div className="flex justify-between gap-3 pt-4 border-t border-neutral-200">
-              <button
-                type="button"
-                onClick={handleDismissChallenge}
-                className="inline-flex items-center justify-center rounded-full border border-neutral-200 px-4 py-2 text-xs font-medium text-neutral-700 transition hover:bg-neutral-100"
-              >
-                {t('common.action.hide')}
-              </button>
-              <button
-                type="button"
-                onClick={handleCancelChallenge}
-                className="inline-flex items-center justify-center rounded-full border border-red-500/40 bg-red-500/10 px-4 py-2 text-xs font-semibold text-red-100 transition hover:border-red-400/60 hover:bg-red-500/20"
-              >
-                {t('dialogs.remoteDevice.cancelCode')}
-              </button>
-            </div>
-          </div>
+          <RemoteSecurityCodeContent challenge={activeChallenge} onCopy={handleCopyChallengeCode} onHide={handleDismissChallenge} onCancel={handleCancelChallenge} />
         ) : null}
       </Dialog>
 

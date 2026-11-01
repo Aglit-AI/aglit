@@ -1,0 +1,135 @@
+import type { RuntimeApi } from '@aglit-ai/types';
+type ModelConnection = RuntimeApi.ModelConnection;
+type ModelConnectionSnapshot = RuntimeApi.ModelConnectionSnapshot;
+type ModelEndpointCatalog = RuntimeApi.ModelEndpointCatalog;
+type ModelResponseRequest = RuntimeApi.ModelResponseRequest;
+import type { ModelConnectionState, RegisteredModelEndpoint } from './model-connection-store';
+import { selectModelConnection } from '../../../provider/model-connections.cjs';
+import { localModelPools } from './local-model-pools';
+export type ModelDispatch = { response: Response; release(): Promise<void> };
+export type LocalModelConnection = ModelConnection & { accountRevision?: string; expiresAt?: number; dispatch(body: ModelResponseRequest, signal: AbortSignal): Promise<ModelDispatch> };
+export type ModelConnectionDependencies = {
+  ownerId: string;
+  scopeId: string;
+  assertOwner(): Promise<unknown>;
+  state(action: string, payload: Record<string, unknown>): Promise<ModelConnectionState>;
+  local(): Promise<LocalModelConnection[]>;
+  remote(endpoint: RegisteredModelEndpoint, path: 'catalog' | 'responses', body: unknown, signal?: AbortSignal, authentication?: { challenge_id?: string; code?: string }): Promise<Response>;
+};
+const unavailable = () => Object.assign(Error('Model connection unavailable'), { code: 'MODEL_CONNECTION_UNAVAILABLE' });
+export class ModelConnectionService {
+  constructor(private readonly deps: ModelConnectionDependencies) {
+    if (!deps.ownerId || !deps.scopeId) throw unavailable();
+  }
+  async assertCurrentOwner() { await this.deps.assertOwner(); }
+  private async state() { await this.deps.assertOwner(); return this.deps.state('read', { ownerId: this.deps.ownerId }); }
+  private async local() {
+    await this.deps.assertOwner(); const values = await this.deps.local(); await this.deps.assertOwner();
+    if (values.length > 32 || new Set(values.map(value => value.id)).size !== values.length ||
+        values.some(value => value.kind !== 'local' || !value.id.startsWith('local:') || value.models.length > 512)) throw unavailable();
+    const state = await this.state();
+    return [...values, ...localModelPools({ ownerId: this.deps.ownerId, scopeId: this.deps.scopeId, pools: state.pools ?? [], accounts: values,
+      assertOwner: this.deps.assertOwner, readAccounts: this.deps.local,
+      readPool: async id => (await this.state()).pools?.find(value => value.id === id),
+    })];
+  }
+  async snapshot(model?: string): Promise<ModelConnectionSnapshot> {
+    const state = await this.state(), local = await this.local();
+    const remote = await Promise.all(state.endpoints.map(async endpoint => {
+      let models: ModelEndpointCatalog['data'] = [];
+      try {
+        const response = await this.deps.remote(endpoint, 'catalog', {});
+        if (!response.ok) throw unavailable();
+        const data = await this.readCatalog(response); models = data.data;
+      } catch { /* Offline, revoked and failed identity checks remain unavailable. */ }
+      return { ...endpoint, kind: 'remote' as const, available: models.length > 0, models };
+    }));
+    await this.deps.assertOwner();
+    const connections = [...local.map(({ dispatch: _, accountRevision: _revision, expiresAt: _expiry, ...view }) => view), ...remote];
+    return { revision: state.revision, serving_enabled: state.serving_enabled,
+      preferred_connection_id: state.preferred_connection_id, published_models: state.published_models, pools: state.pools ?? [], connections,
+      selection: selectModelConnection(connections, state.preferred_connection_id, model) };
+  }
+  private async readCatalog(response: Response): Promise<ModelEndpointCatalog> {
+    const reader = response.body?.getReader(); if (!reader) throw unavailable();
+    const chunks: Uint8Array[] = []; let size = 0;
+    try { for (;;) { const next = await reader.read(); if (next.done) break;
+      size += next.value.byteLength; if (size > 262144) throw unavailable(); chunks.push(next.value); }
+      const data = JSON.parse(Buffer.concat(chunks).toString('utf8')) as ModelEndpointCatalog;
+      if (data.object !== 'list' || !Array.isArray(data.data) || data.data.length > 512 ||
+          data.data.some(value => !value || typeof value.id !== 'string' || !value.id || value.id.length > 256 ||
+            typeof value.name !== 'string' || value.name.length > 200 || typeof value.provider !== 'string' || value.provider.length > 200) ||
+          new Set(data.data.map(value => value.id)).size !== data.data.length) throw unavailable();
+      return data;
+    } finally { await reader.cancel().catch(() => undefined); reader.releaseLock(); }
+  }
+  async register(input: { device_id: string; name: string; identity_fingerprint: string; expected_revision: number; challenge_id?: string; code?: string }) {
+    await this.deps.assertOwner();
+    const endpoint = { id: 'remote:' + input.device_id, name: input.name, device_id: input.device_id, identity_fingerprint: input.identity_fingerprint };
+    // Prove the pinned encrypted owner channel and live serving opt-in before persisting.
+    const response = await this.deps.remote(endpoint, 'catalog', {}, undefined, { challenge_id: input.challenge_id, code: input.code });
+    if (!response.ok) throw unavailable(); await this.readCatalog(response);
+    await this.deps.assertOwner();
+    await this.deps.state('register', { ownerId: this.deps.ownerId, endpoint, expected_revision: input.expected_revision });
+    return this.snapshot();
+  }
+  async prefer(connection_id: string | null, expected_revision: number) {
+    const snapshot = await this.snapshot();
+    if (connection_id !== null && !snapshot.connections.some(value => value.id === connection_id && value.available && value.models.length)) throw unavailable();
+    await this.deps.assertOwner();
+    await this.deps.state('prefer', { ownerId: this.deps.ownerId, connection_id, expected_revision }); return this.snapshot();
+  }
+  async remove(connection_id: string, expected_revision: number) {
+    await this.deps.assertOwner();
+    await this.deps.state('remove', { ownerId: this.deps.ownerId, connection_id, expected_revision }); return this.snapshot();
+  }
+  async savePool(input: { id: string; name: string; connection_ids: string[]; expected_revision: number }) {
+    const accounts = await this.deps.local(); await this.deps.assertOwner();
+    if (!Array.isArray(input.connection_ids) || input.connection_ids.some(id => id.startsWith('local:pool:') || !accounts.some(value => value.id === id))) throw unavailable();
+    if (new Set(accounts.filter(value => input.connection_ids.includes(value.id)).flatMap(value => value.models.map(model => model.id))).size > 512)
+      throw Error('A model account pool supports at most 512 distinct models');
+    const { expected_revision, ...pool } = input;
+    await this.deps.state('save-pool', { ownerId: this.deps.ownerId, pool, expected_revision }); return this.snapshot();
+  }
+  async publish(input: { connection_id: string; model_id: string; published: boolean; expected_revision: number }) {
+    await this.deps.assertOwner();
+    if (input.published) {
+      const connection = (await this.local()).find(value => value.id === input.connection_id);
+      if (!connection?.available || !connection.models.some(model => model.id === input.model_id)) throw unavailable();
+    }
+    await this.deps.state('publish', { ownerId: this.deps.ownerId, ...input }); return this.snapshot();
+  }
+  async unpublishAll(expected_revision: number) {
+    await this.deps.assertOwner(); await this.deps.state('unpublish-all',{ownerId:this.deps.ownerId,expected_revision});return this.snapshot();
+  }
+  async assertPublished(modelId?: string, connectionId?: string) {
+    const state = await this.state();
+    if (!state.serving_enabled || modelId && !state.published_models.some(value => value.model_id === modelId && (!connectionId || value.connection_id === connectionId))) throw unavailable();
+    return state;
+  }
+  async catalog(): Promise<ModelEndpointCatalog> {
+    const state = await this.assertPublished();
+    const data = new Map<string, ModelEndpointCatalog['data'][number]>();
+    for (const connection of await this.local()) if (connection.available) for (const model of connection.models)
+      if (state.published_models.some(value => value.connection_id === connection.id && value.model_id === model.id)) data.set(model.id,model);
+    return { object:'list', data:[...data.values()] };
+  }
+  async dispatch(body: ModelResponseRequest, signal: AbortSignal, serving = false): Promise<ModelDispatch> {
+    const state = await this.state();
+    const publication = serving ? state.published_models.find(value => value.model_id === body.model) : undefined;
+    if (serving && (!state.serving_enabled || !publication || body.connection_id && body.connection_id !== publication.connection_id)) throw unavailable();
+    const local = await this.local();
+    const chosen = publication?.connection_id ?? body.connection_id ?? state.preferred_connection_id;
+    const candidates = serving ? local : (await this.snapshot(body.model)).connections;
+    const selection = selectModelConnection(candidates, chosen, body.model);
+    if (selection.status !== 'selected') throw Object.assign(Error(selection.status), { code: selection.status === 'choice-required' ? 'MODEL_CONNECTION_CHOICE' : 'MODEL_CONNECTION_UNAVAILABLE' });
+    const { connection_id: _, ...request } = body;
+    await this.deps.assertOwner(); if (signal.aborted) throw unavailable();
+    const own = local.find(value => value.id === selection.connection_id);
+    if (own) return own.dispatch(request as ModelResponseRequest, signal);
+    const endpoint = state.endpoints.find(value => value.id === selection.connection_id); if (!endpoint) throw unavailable();
+    const response = await this.deps.remote(endpoint, 'responses', request, signal);
+    try { await this.deps.assertOwner(); } catch (error) { await response.body?.cancel(); throw error; }
+    return { response, release: async () => { await response.body?.cancel().catch(() => undefined); } };
+  }
+}

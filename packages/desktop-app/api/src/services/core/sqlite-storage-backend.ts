@@ -13,6 +13,7 @@ type StorageOperation =
   | 'entries'
   | 'health'
   | 'watch'
+  | 'model-connections'
   | 'task-runtime'
   | 'task-list'
   | 'task-board'
@@ -370,6 +371,10 @@ export class SqliteStorageBackend {
   }
 
   /** Execute a purpose-built durable task-runtime transaction in the shared WAL worker. */
+  async modelConnections<T>(action: string, payload: Record<string, unknown>): Promise<T> {
+    return await this.request('model-connections', '', { action, payload }) as T;
+  }
+
   async taskRuntime<T>(action: string, payload: Record<string, unknown> = {}): Promise<T> {
     return (await this.request('task-runtime', '', { action, payload })) as T;
   }

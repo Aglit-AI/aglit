@@ -4,6 +4,18 @@
   "private": true,
   "description": "Platform-neutral provider runtime; native transport and authorization stay with the host",
   "exports": {
+    "./provider/expiring-credentials": {
+      "types": "./provider/expiring-credentials.d.cts",
+      "default": "./provider/expiring-credentials.cjs"
+    },
+    "./provider/response-tools": {
+      "types": "./provider/response-tools.d.cts",
+      "default": "./provider/response-tools.cjs"
+    },
+    "./provider/account-pool": {
+      "types": "./provider/account-pool.d.cts",
+      "default": "./provider/account-pool.cjs"
+    },
     "./provider/rpc": {
       "types": "./provider/rpc.d.cts",
       "default": "./provider/rpc.cjs"
@@ -54,6 +66,10 @@
     "./node/*": {
       "types": "./dist/node/*.d.ts",
       "default": "./dist/node/*.js"
+    },
+    "./provider/model-connections": {
+      "types": "./provider/model-connections.d.cts",
+      "default": "./provider/model-connections.cjs"
     }
   },
   "typesVersions": {
@@ -96,6 +112,9 @@
       ],
       "node/*": [
         "dist/node/*.d.ts"
+      ],
+      "provider/model-connections": [
+        "provider/model-connections.d.cts"
       ]
     }
   },

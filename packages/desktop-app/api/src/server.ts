@@ -1,3 +1,4 @@
+import { createLocalModelConnectionsRouter } from './routers/local-model-connections-router';
 import { createCustomerGuestConsoleRouter } from './routers/customer-guest-console-router';
 /**
  * server.ts
@@ -198,6 +199,7 @@ export function buildRouterFactories(services: BootstrapResult): RouterFactoryEn
   const buildWorkspaceRouter = () => createWorkspaceRouter(undefined, { prefix: 'workspaces' });
 
   return [
+    { path: '/models', name: 'Local Model Settings', build: () => createLocalModelConnectionsRouter(storageManager) },
     { path: '/sessions', name: 'Sessions', aliases: ['/api/sessions'], build: buildSessionsRouter },
     { path: '/agents', name: 'Agents', aliases: ['/api/agents'], build: buildAgentRouter },
     { path: '/user/settings', name: 'User Settings', build: buildUserSettingsRouter },

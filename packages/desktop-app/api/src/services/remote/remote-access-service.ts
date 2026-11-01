@@ -7705,7 +7705,9 @@ export class RemoteAccessService extends EventEmitter {
       baseUrl: targetUrl.origin,
       body: {
         publicKey: appRSAKeypair.publicKey,
-        fingerprint: appRSAKeypair.fingerprint,
+        fingerprint: crypto.createHash('sha256').update(
+          crypto.createPublicKey(appRSAKeypair.publicKey).export({ type: 'spki', format: 'der' })
+        ).digest('hex'),
         allowedAgents: [],
         signature,
         timestamp,
