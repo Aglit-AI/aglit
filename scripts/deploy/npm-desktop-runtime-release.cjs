@@ -41,7 +41,8 @@ function capturePublicationSource(directory, source, reviewDirectory = directory
   need(git(directory,['rev-parse','HEAD']) === source, 'NPM_RUNTIME_CLEAN_SOURCE_REQUIRED');
   const paths = changed(), allowed = ['scripts/deploy/npm-desktop-runtime-release.cjs','scripts/deploy/scan-npm-runtime.py',
     'scripts/deploy/github-package-release.cjs','scripts/deploy/scan-github-release.py',
-    'scripts/deploy/public_technical_literal_provenance.py','scripts/deploy/public-technical-literal-provenance.json'];
+    'scripts/deploy/public_technical_literal_provenance.py','scripts/deploy/public-technical-literal-provenance.json',
+    'scripts/deploy/pipeline-publication-source-admission.cjs'];
   const held = new Map();
   function codeSnapshot(file) {
     files.canonical(file); const before = fs.lstatSync(file,{bigint:true});
@@ -252,7 +253,7 @@ async function publishPackage(item, context, token, native) {
   const previousConfig = files.read(config);
   if (previousConfig) files.replace(config, 'registry=https://registry.npmjs.org/\n', previousConfig);
   else files.exclusive(config, 'registry=https://registry.npmjs.org/\n');
-  const options = {cwd: item.directory, env: {...env, NPM_CONFIG_USERCONFIG: config}, timeout: 1800000};
+  const options = {cwd: item.directory, env: {...env, NPM_CONFIG_USERCONFIG: config, NPM_CONFIG_FETCH_TIMEOUT: '1800000'}, timeout: 1800000};
   const metadata = await registry.manifest(item.manifest.version);
   try {
     if (metadata) {
@@ -267,12 +268,27 @@ async function publishPackage(item, context, token, native) {
     unchangedPackage(item);
     need(receipt.integrity === packed[0].integrity, 'NPM_RUNTIME_PACK_INTEGRITY');
     const intentFile = path.join(item.directory, 'publication.json'), held = files.read(intentFile);
-    if (held) { const previous = JSON.parse(held.bytes); need(previous.integrity === receipt.integrity && previous.accepted === true, 'NPM_RUNTIME_UPLOAD_UNCERTAIN'); }
-    else {
-      files.exclusive(intentFile, json({version: item.manifest.version, integrity: receipt.integrity, accepted: false}));
+    let previous;
+    if (held) {
+      previous = JSON.parse(held.bytes);
+      need(Object.keys(previous).sort().join(',') === 'accepted,integrity,version' && previous.version === item.manifest.version && previous.integrity === receipt.integrity && typeof previous.accepted === 'boolean', 'NPM_RUNTIME_UPLOAD_UNCERTAIN');
+      if (!previous.accepted) {
+        const closedAttempts = require('./pipeline-publication-source-admission.cjs').assertClosedPublisherAttempts(context.admission);
+        console.log(JSON.stringify({phase: 'npm-runtime-immutable-retry', version: item.manifest.version, closedAttempts}));
+      }
+    } else files.exclusive(intentFile, json({version: item.manifest.version, integrity: receipt.integrity, accepted: false}));
+    if (!previous?.accepted) {
       fs.appendFileSync(config, '//registry.npmjs.org/:_authToken=' + token + '\n'); context.assert();
       console.log(JSON.stringify({phase: 'npm-runtime-upload', version: item.manifest.version, role: item.role}));
-      npm.run(packageRoot, ['publish', '.', '--ignore-scripts', '--access', 'public', '--registry=https://registry.npmjs.org/', '--tag', 'runtime-' + contract.platformKey(native) + '-staged', '--logs-max=0', '--json'], options);
+      // npm versions cannot be overwritten. Reuse only the exact inspected tarball;
+      // an ambiguous response still requires authoritative registry integrity.
+      try {
+        npm.run(packageRoot, ['publish', path.join(item.directory, packed[0].filename), '--ignore-scripts', '--access', 'public', '--registry=https://registry.npmjs.org/', '--tag', 'runtime-' + contract.platformKey(native) + '-staged', '--logs-max=0', '--json'], options);
+      } catch (error) {
+        const observed = await registry.manifest(item.manifest.version);
+        if (!observed) throw error;
+        need(observed.dist.integrity === receipt.integrity, 'NPM_RUNTIME_PUBLIC_INTEGRITY');
+      }
       files.replace(intentFile, json({version: item.manifest.version, integrity: receipt.integrity, accepted: true}), files.read(intentFile));
     }
     for (let attempt = 0; attempt < 60; attempt++) {

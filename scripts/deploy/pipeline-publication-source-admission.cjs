@@ -94,8 +94,30 @@ function admitPipelinePublication(input){
   const capability=Object.freeze({assertUnchanged(){const current=observe(binding);need(JSON.stringify(current)===JSON.stringify(original));}});
   capabilities.set(capability,binding);return capability;
 }
+function closedPublisherAttempts(binding,pipelineId,script,attempts){
+  need(Array.isArray(attempts)&&attempts.length>0&&attempts.length<=64);
+  for(const attempt of attempts){
+    need(uuid(attempt.id)&&attempt.kind==='command'&&attempt.closureConfirmed===true&&['failed','interrupted'].includes(attempt.status));
+    const directory=path.join(binding.stateRoot,'commands',pipelineId,binding.runId,attempt.id);
+    const launchPath=path.join(directory,'launch.json'),receiptPath=path.join(directory,'receipt.json');
+    const launchHeld=files.read(launchPath),receiptHeld=files.read(receiptPath);need(launchHeld&&receiptHeld);
+    const launch=JSON.parse(launchHeld.bytes),receipt=JSON.parse(receiptHeld.bytes),identity=receipt.supervisorIdentity;
+    need(launch.runId===binding.runId&&launch.sourceCommit===binding.source&&launch.configRevision===binding.revision&&launch.buildDirectory===binding.root&&launch.cwd===path.join(binding.root,'packages/desktop-app')&&launch.script===script&&launch.receiptPath===receiptPath&&launch.logPath===path.join(directory,'log.json')&&launch.commandContext?.kind==='local-pipeline'&&launch.commandContext.reference?.sha256===binding.configurationSha256&&launch.token===attempt.token&&receipt.token===attempt.token&&receipt.status===attempt.status&&receipt.closureConfirmed===true&&receipt.supervisorPid===attempt.supervisorPid&&Number.isSafeInteger(receipt.supervisorPid)&&receipt.supervisorPid>1&&identity?.pid===receipt.supervisorPid&&Number.isFinite(Date.parse(identity.birth))&&receipt.completedAt===attempt.completedAt);
+    let birth;try{birth=ps(identity.pid,'lstart');}catch(error){need(error.status===1);}
+    need(birth!==identity.birth);files.unchanged(launchPath,launchHeld);files.unchanged(receiptPath,receiptHeld);
+  }
+  return attempts.length;
+}
+function assertClosedPublisherAttempts(capability){
+  const binding=capabilities.get(capability);need(binding);
+  const current=observe(binding),run=record(path.join(binding.stateRoot,'runs',current.pipelineId,binding.runId+'.json'));
+  const command=run.commands.find(value=>value.attempts?.at(-1)?.id===current.attemptId),node=run.nodes.find(value=>value.key===command?.id);
+  need(command&&node&&stages.has(node.command));
+  const count=closedPublisherAttempts(binding,current.pipelineId,node.command,command.attempts.slice(0,-1));
+  need(JSON.stringify(observe(binding))===JSON.stringify(current));return count;
+}
 function isAdmittedPipelinePublication(capability,packageName,platform,source){
   const binding=capabilities.get(capability);if(!binding)return false;need(binding.packageName===packageName&&binding.platform===platform&&binding.source===source);
   capability.assertUnchanged();return true;
 }
-module.exports={admitPipelinePublication,isAdmittedPipelinePublication};
+module.exports={admitPipelinePublication,isAdmittedPipelinePublication,assertClosedPublisherAttempts};
