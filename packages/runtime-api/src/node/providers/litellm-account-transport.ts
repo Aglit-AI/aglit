@@ -14,11 +14,13 @@ export type LiteLLMAccountBinding = Readonly<{
   baseUrl: string;
   apiKey: string;
   upstreamAccountId?: string;
+  /** Native credential broker only; never a request-body option. */
+  credentialKind?: 'grok-cli-oauth'|'github-copilot';
   models: readonly Readonly<{ id: string; gatewayModel: string }>[];
 }>;
 
 export type LiteLLMAccountTransport = {
-  dispatch(body: Buffer, signal?: AbortSignal): Promise<{ response: Response; release(): Promise<void> }>;
+  dispatch(body: Buffer, signal?: AbortSignal, protocol?: 'responses'|'chat-completions'): Promise<{ response: Response; release(): Promise<void> }>;
   close(): void;
 };
 
@@ -33,6 +35,7 @@ const responseFields = new Set([
   'truncation', 'service_tier', 'prompt_cache_key', 'prompt_cache_retention',
   'context_management', 'safety_identifier', 'background', 'client_metadata',
 ]);
+const chatFields=new Set(['model','messages','tools','tool_choice','parallel_tool_calls','stream','stream_options','temperature','top_p','max_tokens','max_completion_tokens','stop','seed','response_format','reasoning_effort','user','store','metadata','service_tier']);
 const validId = (value: unknown): value is string =>
   typeof value === 'string' && value.length > 0 && value.length <= 256 && !/[\x00-\x1f\x7f]/.test(value);
 
@@ -52,10 +55,14 @@ function connection(binding: LiteLLMAccountBinding, scope: { ownerId: string; ac
   if (!binding || binding.ownerId !== scope.ownerId || binding.accountId !== scope.accountId ||
       binding.provider !== scope.provider || typeof binding.apiKey !== 'string' || !binding.apiKey.trim() ||
       binding.apiKey.length > 65536 || /[\x00-\x1f\x7f]/.test(binding.apiKey) ||
-      !['codex', 'openai', 'anthropic', 'gemini', 'xai', 'openrouter', 'ollama'].includes(binding.provider) ||
+      !['codex', 'openai', 'anthropic', 'gemini', 'xai', 'openrouter', 'ollama', 'meta'].includes(binding.provider) ||
       binding.provider === 'codex' && !validId(binding.upstreamAccountId) ||
       !Array.isArray(binding.models) || binding.models.length > 512) throw denied();
   const url = new URL(binding.baseUrl);
+  if (binding.credentialKind==='grok-cli-oauth' && (binding.provider!=='xai'||url.href!=='https://cli-chat-proxy.grok.com/v1'))throw denied();
+  if (binding.credentialKind==='github-copilot' && (binding.provider!=='openai'||url.protocol!=='https:'||url.port||url.pathname!=='/'||
+      !['api.githubcopilot.com','api.individual.githubcopilot.com','api.business.githubcopilot.com','api.enterprise.githubcopilot.com'].includes(url.hostname)))throw denied();
+  if(binding.credentialKind!==undefined&&!['grok-cli-oauth','github-copilot'].includes(binding.credentialKind))throw denied();
   if ((url.protocol !== 'https:' && !(url.protocol === 'http:' && url.hostname === '127.0.0.1')) ||
       url.username || url.password || url.search || url.hash ||
       binding.provider === 'codex' && url.href !== 'https://chatgpt.com/backend-api/codex') throw denied();
@@ -64,7 +71,7 @@ function connection(binding: LiteLLMAccountBinding, scope: { ownerId: string; ac
     if (!validId(model.id) || !validId(model.gatewayModel) || models.has(model.id)) throw denied();
     models.set(model.id, model.gatewayModel);
   }
-  return { url: url.href, apiKey: binding.apiKey, upstreamAccountId: binding.upstreamAccountId, models };
+  return { url: url.href, apiKey: binding.apiKey, upstreamAccountId: binding.upstreamAccountId, credentialKind: binding.credentialKind, models };
 }
 
 /** One transport per admitted owner/account. OAuth and protected storage remain
@@ -94,16 +101,18 @@ export function createLiteLLMAccountTransport(deps: {
   };
   return {
     close() { stop(); deps.signal.removeEventListener('abort', stop); },
-    async dispatch(body, signal) {
+    async dispatch(body, signal, protocol='responses') {
       let release: (() => Promise<void>) | undefined;
       try {
         if (!Buffer.isBuffer(body) || body.length === 0 || body.length > 4 * 1048576) throw denied();
         // Snapshot before the first await: callers cannot change the admitted model.
         const payload = record(JSON.parse(body.toString('utf8')));
-        if (!payload || !validId(payload.model) || Object.keys(payload).some(key => !responseFields.has(key))) throw denied();
+        if (!['responses','chat-completions'].includes(protocol)||!payload || !validId(payload.model) || Object.keys(payload).some(key => !(protocol==='responses'?responseFields:chatFields).has(key))) throw denied();
         // LiteLLM can execute remote MCP tools itself. The Codex harness is the
         // sole tool/approval owner; only its declared function tools may enter.
-        assertHarnessTools(payload.tools);
+        if(protocol==='responses')assertHarnessTools(payload.tools);
+        else if(payload.tools!==undefined){if(!Array.isArray(payload.tools)||payload.tools.length>512)throw denied();
+          for(const tool of payload.tools){const value=record(tool),fn=record(value?.function);if(value?.type!=='function'||!fn||!validId(fn.name)||!record(fn.parameters))throw denied();fn.parameters=objectToolParameters(fn.parameters);}}
         if (signal?.aborted) throw denied();
         await live();
         const admitted = connection(await deps.readBinding(), deps);
@@ -149,7 +158,7 @@ export function createLiteLLMAccountTransport(deps: {
           await exited;
         };
         child.stdin.end(JSON.stringify({ binding: { provider: deps.provider, model, baseUrl: admitted.url,
-          apiKey: admitted.apiKey, upstreamAccountId: admitted.upstreamAccountId }, request: payload }));
+          apiKey: admitted.apiKey, upstreamAccountId: admitted.upstreamAccountId, credentialKind: admitted.credentialKind }, protocol, request: payload }));
         const output = child.stdout[Symbol.asyncIterator]();
         let pending = Buffer.alloc(0), split = -1;
         while ((split = pending.indexOf(10)) < 0) {

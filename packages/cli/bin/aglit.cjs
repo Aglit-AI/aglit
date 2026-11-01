@@ -33,6 +33,8 @@ const help = `Aglit Computer Use
   aglit pipelines [--open]
   aglit providers
   aglit models list | choose
+  aglit models login copilot [--reauth] [--json]
+  aglit models login-status copilot --attempt ATTEMPT_ID [--json]
   aglit models publish | unpublish --connection CONNECTION_ID --model MODEL_ID
   aglit models register --device DEVICE_ID --fingerprint SHA256 [--name NAME]
   aglit models prefer CONNECTION_ID|auto
@@ -66,7 +68,7 @@ async function finishUninstall(receipt) {
 async function main() {
   const delegated = installation.development ? null : updates.delegate(__filename); if (delegated !== null) { process.exitCode = delegated; return; }
   const { values, positionals } = parseArgs({ options: {
-    connections: { type: 'string' },
+    connections: { type: 'string' }, attempt: { type: 'string' }, reauth: {type:'boolean'},
     harness: { type: 'boolean' },
     device: { type: 'string' }, fingerprint: { type: 'string' }, challenge: { type: 'string' }, code: { type: 'string' }, connection: { type: 'string' }, model: { type: 'string' }, name: { type: 'string' }, provider: { type: 'string' }, account: { type: 'string' },
     team: { type: 'string' }, workspace: { type: 'string' }, check: { type: 'boolean' }, channel: { type: 'string' }, open: { type: 'boolean' }, json: { type: 'boolean' }, help: { type: 'boolean', short: 'h' },
@@ -75,7 +77,7 @@ async function main() {
   if (values.help || !positionals.length && !interactive) { process.stdout.write(help); return; }
   const [command = 'init', email, connectionId] = positionals;
   const options = {
-    models: ['device','fingerprint','name','json','challenge','code','connection','connections','model','harness'],
+    models: ['device','fingerprint','name','json','challenge','code','connection','connections','model','harness','attempt','reauth'],
     install: ['json', 'channel'], init: ['name', 'provider', 'account', 'json', 'channel'],
     start: ['json', 'channel'], ui: ['json'], status: ['json'], update: ['check', 'channel', 'json'], updates: ['json'], enable: [], disable: [], rename: ['name', 'json'], console: ['json'], teams: ['json', 'open'], team: ['name', 'team', 'workspace', 'json'], pipelines: ['open', 'json'], providers: ['json'], invite: ['team'], uninstall: [],
   };

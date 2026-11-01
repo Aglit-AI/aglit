@@ -27,7 +27,7 @@ export function validateComputerUseInput(value: unknown): Record<string, string>
   const input = value as Record<string, string>;
   const fields: Record<string, string[]> = {
     status: [], login: [], permissions: [], providers: [], 'browser-setup': [], 'browser-status': [], configure: ['name', 'teamId', 'provider', 'model_connection_id'], window: ['mode'],
-    'models-list': [], 'models-register': ['device_id','name','identity_fingerprint','challenge_id','code'],
+    'models-list': [], 'models-login': ['provider_id','reauth'], 'models-login-status': ['provider_id','attempt_id'], 'models-register': ['device_id','name','identity_fingerprint','challenge_id','code'],
     'models-prefer': ['connection_id'], 'models-remove': ['connection_id'], 'models-publish': ['connection_id','model_id','published'], 'models-unpublish-all': [],
     'models-pool-save': ['pool_id', 'name', 'connection_ids'],
     'models-test': ['connection_id', 'model_id', 'harness'],
@@ -37,6 +37,8 @@ export function validateComputerUseInput(value: unknown): Record<string, string>
     throw new Error('Unknown Computer Use command or field');
   if (input.action.startsWith('models-') && Object.entries(input).some(([key,value]) => typeof value !== 'string' || value.length > (key === 'connection_ids' ? 8192 : 512) || /[\x00-\x1f\x7f]/.test(value)))
     throw new Error('Invalid model connection control input');
+  if(['models-login','models-login-status'].includes(input.action)&&(input.provider_id!=='copilot'||input.action==='models-login-status'&&!/^[a-f0-9-]{36}$/.test(input.attempt_id??'')))throw Error('Invalid model login request');
+  if(input.action==='models-login'&&input.reauth!==undefined&&input.reauth!=='true')throw Error('Invalid model reauthentication request');
   if (['configure', 'setup-team'].includes(input.action) && (typeof input.name !== 'string' || !input.name.trim() || input.name.length > 100 || /[\x00-\x1f\x7f]/.test(input.name)))
     throw new Error('Computer name must contain 1–100 printable characters');
   if (Object.hasOwn(input, 'provider') && !['aglit', 'codex', 'claude'].includes(input.provider)) throw new Error('Unsupported provider');

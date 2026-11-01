@@ -2,7 +2,9 @@ import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { once } from 'node:events';
 import { test } from 'node:test';
+import { spawn } from 'node:child_process';
 import { createLiteLLMAccountTransport } from './litellm-account-transport';
+import { litellmWorkerSource } from './litellm-worker-source';
 import { createModelAccountPool, type ModelPoolAccount } from './model-account-pool';
 
 const python = process.env.AGLIT_TEST_LITELLM_PYTHON!;
@@ -21,6 +23,24 @@ test('actual LiteLLM SDK: account rotation, streaming, translation, isolation an
     seen.push({ path: req.url!, authorization: req.headers.authorization!, body });
     if (req.headers.authorization === 'Bearer expired-key') { res.writeHead(401, { 'content-type': 'application/json' }); res.end('{"error":{"message":"expired","type":"authentication_error"}}'); return; }
     if (body.model === 'wait') return;
+    if (req.url?.endsWith('/chat/completions')) {
+      if (body.stream) {
+        res.writeHead(200, { 'content-type': 'text/event-stream' });
+        const chunk = { id: 'chatcmpl_fixture', object: 'chat.completion.chunk', created: 1, model: body.model };
+        res.write(`data: ${JSON.stringify({ ...chunk, choices: [{ index: 0, delta: { role: 'assistant', content: 'CHAT_OK' }, finish_reason: null }] })}\n\n`);
+        if (body.messages?.[0]?.content === 'interrupt-chat') {
+          const timer = setTimeout(() => res.destroy(), 1500); res.once('close', () => clearTimeout(timer)); return;
+        }
+        res.write(`data: ${JSON.stringify({ ...chunk, choices: [{ index: 0, delta: {}, finish_reason: 'stop' }] })}\n\n`);
+        res.end('data: [DONE]\n\n');
+      } else {
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({ id: 'chatcmpl_fixture', object: 'chat.completion', created: 1, model: body.model,
+          choices: [{ index: 0, message: { role: 'assistant', content: 'CHAT_OK' }, finish_reason: 'stop' }],
+          usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 } }));
+      }
+      return;
+    }
     if (body.input === 'interrupt') {
       res.writeHead(200, { 'content-type': 'text/event-stream' });
       res.write(`data: ${JSON.stringify({ type: 'response.created', response: { ...textResponse, status: 'in_progress', output: [] } })}\n\n`);
@@ -70,6 +90,42 @@ test('actual LiteLLM SDK: account rotation, streaming, translation, isolation an
     const count = seen.length, value = transport('good-key');
     await assert.rejects(value.dispatch(Buffer.from('{"model":"fixture","input":"hello","api_key":"injected"}')));
     assert.equal(seen.length, count);
+  });
+  await t.test('Chat Completions JSON retains its protocol and admitted account', async () => {
+    const result = await transport('chat-account').dispatch(Buffer.from(JSON.stringify({ model: 'fixture',
+      messages: [{ role: 'user', content: 'hello' }] })), undefined, 'chat-completions');
+    try {
+      assert.equal(result.response.status, 200); const body = await result.response.json() as any;
+      assert.equal(body.object, 'chat.completion'); assert.equal(body.choices[0].message.content, 'CHAT_OK');
+      const request = seen[seen.length - 1]; assert.equal(request.path, '/v1/chat/completions');
+      assert.equal(request.authorization, 'Bearer chat-account'); assert.equal(request.body.model, 'gpt-4o');
+      assert.deepEqual(request.body.messages, [{ role: 'user', content: 'hello' }]);
+    } finally { await result.release(); }
+  });
+  await t.test('Chat Completions streaming finishes with valid SSE records and DONE', async () => {
+    const result = await transport('chat-stream-account').dispatch(Buffer.from(JSON.stringify({ model: 'fixture',
+      messages: [{ role: 'user', content: 'hello' }], stream: true })), undefined, 'chat-completions');
+    try {
+      assert.equal(result.response.status, 200); assert.match(result.response.headers.get('content-type')!, /text\/event-stream/);
+      const output = await result.response.text(); const records = output.trim().split('\n\n').map(value => value.replace(/^data: /, ''));
+      assert.equal(records.pop(), '[DONE]'); const events = records.map(value => JSON.parse(value));
+      assert.equal(events[0].choices[0].delta.content, 'CHAT_OK');
+      assert.equal(events[events.length - 1].choices[0].finish_reason, 'stop');
+      assert.ok(events.every(value => value.object === 'chat.completion.chunk'));
+    } finally { await result.release(); }
+  });
+  await t.test('Chat Completions rejects credential overrides and tools owned by remote executors', async () => {
+    const count = seen.length, value = transport('chat-account');
+    for (const extra of [{ api_key: 'injected' }, { tools: [{ type: 'mcp', server_url: 'http://127.0.0.1:1' }] }])
+      await assert.rejects(value.dispatch(Buffer.from(JSON.stringify({ model: 'fixture', messages: [{ role: 'user', content: 'hello' }], ...extra })), undefined, 'chat-completions'));
+    assert.equal(seen.length, count);
+  });
+  await t.test('an interrupted Chat Completions stream cannot manufacture completion', async () => {
+    const count = seen.length;
+    const result = await transport('chat-interrupt-account').dispatch(Buffer.from(JSON.stringify({ model: 'fixture',
+      messages: [{ role: 'user', content: 'interrupt-chat' }], stream: true })), undefined, 'chat-completions');
+    try { await assert.rejects(result.response.text()); assert.equal(seen.length - count, 1); }
+    finally { await result.release(); }
   });
   await t.test('provider OAuth tokens retain the native credential size budget', async () => {
     const result = await transport('long-token-account', 'openai', 'fixture', 'a'.repeat(5000)).dispatch(Buffer.from('{"model":"fixture","input":"hello"}'));
@@ -139,3 +195,63 @@ test('actual LiteLLM SDK: account rotation, streaming, translation, isolation an
     owner = true; accounts = [{ ...account('foreign'), ownerId: 'another-owner' }]; await assert.rejects(pool.models());
   });
 });
+
+test('Codex Chat Completions uses the SDK Responses adapter at the fixed vendor endpoint', { timeout: 60000 }, async () => {
+  assert.ok(python, 'Set AGLIT_TEST_LITELLM_PYTHON to the isolated pinned LiteLLM venv');
+    // Intercept only the SDK's HTTP client inside this disposable interpreter.
+    // Native connection validation is not weakened to allow a fixture base URL.
+    const interception = String.raw`
+import httpx, json, sys, os
+os.environ['LITELLM_LOCAL_MODEL_COST_MAP'] = 'True'
+os.environ['DO_NOT_TRACK'] = '1'
+os.environ['PYTHON_DOTENV_DISABLED'] = '1'
+import litellm
+fixture_completion = litellm.acompletion
+async def checked_completion(*args, **kwargs):
+    try:
+        return await fixture_completion(*args, **kwargs)
+    except BaseException as error:
+        sys.__stderr__.write('Synthetic fixture SDK failure: '+str(error)+'\n')
+        raise
+litellm.acompletion = checked_completion
+async def fixture_send(self, request, *args, **kwargs):
+    assert str(request.url) == 'https://chatgpt.com/backend-api/codex/responses'
+    assert request.headers.get('authorization') == 'Bearer fixture-token'
+    assert request.headers.get('ChatGPT-Account-Id') == 'fixture-upstream-account'
+    assert request.headers.get('originator') == 'codex_cli_rs'
+    body = json.loads(request.content)
+    assert body['model'] == 'fixture-codex' and body['store'] is False
+    assert body.get('stream') is True and isinstance(body.get('instructions'), str)
+    assert 'SDK_CHAT_BRIDGE' in json.dumps(body['input']) and 'messages' not in body
+    response = {'id':'resp_fixture','object':'response','created_at':1,'status':'completed','model':'fixture-codex',
+        'output':[{'id':'msg_fixture','type':'message','role':'assistant','status':'completed',
+            'content':[{'type':'output_text','text':'CODEX_CHAT_OK','annotations':[]}]}],
+        'usage':{'input_tokens':1,'output_tokens':1,'total_tokens':2}}
+    if body.get('stream'):
+        events = [{'type':'response.created','response':dict(response,status='in_progress',output=[])},
+            {'type':'response.output_text.delta','item_id':'msg_fixture','output_index':0,'content_index':0,'delta':'CODEX_CHAT_OK'},
+            {'type':'response.completed','response':response}]
+        payload = ''.join('data: '+json.dumps(event)+'\n\n' for event in events)+'data: [DONE]\n\n'
+        return httpx.Response(200,request=request,headers={'content-type':'text/event-stream'},content=payload.encode())
+    return httpx.Response(200,request=request,headers={'content-type':'application/json'},json=response)
+httpx.AsyncClient.send = fixture_send
+`;
+    for (const stream of [false, true]) {
+      const child = spawn(python, ['-I', '-u', '-c', interception + litellmWorkerSource], { stdio: ['pipe', 'pipe', 'pipe'],
+        env: { PATH: process.env.PATH, ...(process.platform === 'win32' ? { SystemRoot: process.env.SystemRoot } : {}) } });
+      const chunks: Buffer[] = [], errors: Buffer[] = [];
+      child.stdout.on('data', value => chunks.push(value)); child.stderr.on('data', value => errors.push(value));
+      const done = once(child, 'close'), timeout = setTimeout(() => child.kill('SIGKILL'), 20000);
+      child.stdin.end(JSON.stringify({ protocol: 'chat-completions', binding: { provider: 'codex', model: 'fixture-codex',
+        baseUrl: 'https://chatgpt.com/backend-api/codex', apiKey: 'fixture-token', upstreamAccountId: 'fixture-upstream-account' },
+        request: { model: 'fixture-codex', messages: [{ role: 'user', content: 'SDK_CHAT_BRIDGE' }], stream } }));
+      try {
+        const [code] = await done; const output = Buffer.concat(chunks).toString('utf8'), split = output.indexOf('\n');
+        assert.equal(code, 0, Buffer.concat(errors).toString('utf8') + output);
+        assert.equal(JSON.parse(output.slice(0, split)).status, 200);
+        const body = output.slice(split + 1);
+        if (stream) { assert.match(body, /chat\.completion\.chunk/); assert.match(body, /CODEX_CHAT_OK/); assert.match(body, /data: \[DONE\]\n\n$/); }
+        else { const response = JSON.parse(body); assert.equal(response.object, 'chat.completion'); assert.equal(response.choices[0].message.content, 'CODEX_CHAT_OK'); }
+      } finally { clearTimeout(timeout); if (child.exitCode === null) child.kill('SIGKILL'); }
+    }
+  });

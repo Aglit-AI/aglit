@@ -22,7 +22,7 @@ function control(configPath, action, fields = {}) {
     const id = crypto.randomUUID();
     const socket = net.createConnection(config.endpoint);
     let buffer = '', authenticated = false, settled = false;
-    const timeout = setTimeout(() => finish(Error('Native command timed out; its outcome may be uncertain. Check aglit status before retrying.')), action === 'permissions' ? 5 * 60000 : ['enable','models-test'].includes(action) ? 120000 : 30000);
+    const timeout = setTimeout(() => finish(Error('Native command timed out; its outcome may be uncertain. Check aglit status before retrying.')), action === 'permissions' ? 5 * 60000 : ['enable','models-test','models-login'].includes(action) ? 120000 : 30000);
     const finish = (error, result) => {
       if (settled) return;
       settled = true; clearTimeout(timeout); socket.destroy();

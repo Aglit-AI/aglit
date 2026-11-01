@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { loginComputerUseCopilot, computerUseCopilotLoginState, restoreComputerUseCopilot } from './computer-use-copilot';
 import { listPackageReferences, resolveManagedWorkspacePrimaryAgentId } from '../api/src/services/workspace/workspace-service';
 import { app, shell } from 'electron';
 import { readRemoteDeviceIdentity } from '../api/src/services/remote/remote-device-identity';
@@ -184,10 +185,13 @@ export function initializeComputerUse(setup: NativeSetup): void {
         return { ready: true };
       }
       case 'disable': return disable();
+      case 'models-login': return loginComputerUseCopilot(storage,input.reauth==='true');
+      case 'models-login-status': return computerUseCopilotLoginState(storage,input.attempt_id);
       case 'models-list': return (await modelService()).snapshot();
       case 'models-test': {
         if (!/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,255}$/.test(input.model_id ?? '') ||
             input.connection_id && !/^[A-Za-z0-9._:-]{1,200}$/.test(input.connection_id)) throw Error('Model and optional connection required');
+        if(input.connection_id?.startsWith('local:copilot:'))await restoreComputerUseCopilot(storage);
         const service = await modelService();
         if (input.harness !== undefined) {
           if (input.harness !== 'true') throw Error('Invalid harness test option');
@@ -236,6 +240,7 @@ export function initializeComputerUse(setup: NativeSetup): void {
         catch (error) { if ((error as any)?.code === 'MODEL_AUTHENTICATION_REQUIRED') return { authentication_required: true, challenge_id: (error as any).challengeId, console_url: (error as any).consoleUrl }; throw error; }
       }
       case 'models-prefer': {
+        if(input.connection_id?.startsWith('local:copilot:'))await restoreComputerUseCopilot(storage);
         const service = await modelService(), view = await service.snapshot();
         const request = { connection_id: input.connection_id || null, expected_revision: view.revision };
         validateModelOperation('setModelConnectionPreference', request); const result = await service.prefer(request.connection_id, request.expected_revision); await prepareUserModelConnectionBroker(storage); return result;

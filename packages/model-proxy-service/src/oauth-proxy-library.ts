@@ -1,4 +1,5 @@
 import { objectToolParameters as sharedObjectToolParameters } from '@aglit-ai/runtime-api/provider/response-tools';
+import { parseMuseDeviceAuthorization } from './muse-device-authorization';
 import {assertDirectoryAsync as assertOAuthDirectory, assertFileAsync as assertOAuthFile, createPrivateDirectoryAsync as createOAuthDirectory} from '../../host-setup-shared/src/native/oauth-proxy-filesystem.cjs';
 import {customerOAuthDeviceOnlyProviders} from '@aglit-ai/host-setup-shared/contracts/customer-oauth-account';
 import {parseMacStoreEngineEvent} from '@aglit-ai/host-setup-shared/contracts/customer-mac-store-engine';
@@ -371,6 +372,29 @@ export async function startOAuthProxyLibrary(deps: {
     }, 1000);
     return {
       models,
+      /** Native composition only. Provider secrets never enter a renderer or RPC. */
+      async readInferenceCredential(): Promise<Buffer> {
+        await live(); await (deps.assertCredentialOwner ?? deps.assertOwner)(); await flush();
+        const bytes = await privateCredential();
+        if (!bytes) throw failure();
+        try {
+          await live(); await (deps.assertCredentialOwner ?? deps.assertOwner)();
+          const result = Buffer.from(JSON.stringify({kind:'aglit-oauth-library-credential-v1',provider:deps.provider,auth:JSON.parse(bytes.toString('utf8'))}));
+          parseOAuthProxyCredential(result,deps.provider);
+          return result;
+        } finally { bytes.fill(0); }
+      },
+      async beginDeviceLogin() {
+        await live();
+        if (deps.provider !== 'muse' || loginPending || loginState || browserLogin) throw failure();
+        loginPending = true;
+        try {
+          if ((await models()).status !== 'sign-in-required') throw failure();
+          const authorization = parseMuseDeviceAuthorization(await json('/meta-auth-url'));
+          oauthAuthorized = true; loginState = authorization.state;
+          return authorization;
+        } finally { loginPending = false; }
+      },
       refreshCredential() {
         return refreshPending ??= (async () => {
           await live();
