@@ -129,13 +129,6 @@ export class FirstPartyToolsProviderService implements ToolProviderAdapter {
         require('./first-party-providers/system/system-tools').SystemToolsProvider,
     },
     {
-      key: 'modelmanagement',
-      matchPaths: ['model-management'],
-      loader: async () =>
-        require('./first-party-providers/model-management/model-management-provider')
-          .ModelManagementProvider,
-    },
-    {
       key: 'custom',
       matchPaths: ['custom'],
       loader: async () => require('./first-party-providers/custom/custom-provider').CustomProvider,
@@ -179,7 +172,6 @@ export class FirstPartyToolsProviderService implements ToolProviderAdapter {
     image: 'App',
     music: 'App',
     pdf: 'System',
-    modelmanagement: 'System',
     terminal: 'Shell',
     mobile: 'App',
     tv: 'App',

@@ -145,6 +145,10 @@ embeddings. Semantic memory search initializes its model only when requested.
 The retired Aglit Chrome native-host copier and extension-ensure watcher are
 removed; Codex owns the current browser bridge.
 
+The legacy p1_model registry/testing tools, standalone Ollama bridges, agent-store
+preview and voice-input emulation are retired. Keep current model connections,
+managed model endpoints and proxy routing, plus shared agent archive import.
+
 External ChatGPT Desktop configuration and dynamic suggested phrases are retired.
 Default source and Electron startup do not warm Cartesia or import the retired
 streaming-STT bridge; speech initializes when requested. Explicit opt-in voice
