@@ -4480,7 +4480,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
       (!isRemoteScopedLocation() && concreteRouteSessionId) ||
       !agentId ||
       !remoteScopedChatAgentReady ||
-      (isRemoteScopedRoute && !remoteScopedAgentReady)
+      (isRemoteScopedRoute && (!remoteScopedAgentReady || !remoteScopedDesktopStreamAuthReady))
     ) {
       return;
     }
@@ -4550,14 +4550,6 @@ export const NewChatPage = React.memo(function NewChatPage() {
       setDesktopStreamStartState('starting');
       setDesktopStreamStartMessage(null);
       try {
-        if (isRemoteScopedRoute && !remoteScopedDesktopStreamAuthReady) {
-          console.log('[NewChatPage] desktop autostart waiting for remote session bootstrap', {
-            remoteScopedAgentReady,
-            remoteScopedDesktopStreamAuthReady,
-            hasMobileRemoteAuthMaterial: hasMobileRemoteAuthMaterial(routeDeviceId),
-          });
-          await ensureRemoteScopedSession();
-        }
         // Remote desktop transport is independent of chat creation. A failed
         // draft chat must never replace or disable the authorized stream input
         // scope while the visual stream remains connected.

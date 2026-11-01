@@ -244,10 +244,9 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
   }, []);
   const handleAudioPlaybackBlocked = useCallback(() => {
     setSpeakerAudioEnabled(false);
-    handleAudioWarning(
-      'speaker',
-      'Audio playback was blocked. Turn speaker audio on to try again.'
-    );
+    // Autoplay denial is a normal browser state. The muted speaker control
+    // lets the viewer enable audio with a user gesture.
+    handleAudioWarning('speaker', null);
   }, [handleAudioWarning]);
   useEffect(() => {
     setWebRtcAudioWarnings({});
@@ -619,9 +618,7 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
   const takeDesktopInputControlRef = useRef<(() => void) | null>(null);
   const handleToggleSpeakerAudio = useCallback(() => {
     const nextValue = !speakerAudioEnabled;
-    setWebRtcAudioWarnings(previous => previous.speaker ===
-      'Audio playback was blocked. Turn speaker audio on to try again.'
-      ? { ...previous, speaker: undefined } : previous);
+    setWebRtcAudioWarnings(previous => ({ ...previous, speaker: undefined }));
     const video = webRtcVideoRef.current;
     if (video) {
       video.muted = !nextValue;

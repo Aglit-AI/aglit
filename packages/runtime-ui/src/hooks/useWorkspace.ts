@@ -20,6 +20,7 @@ import { agentKeys } from '@/hooks/useAgents';
 import { useDocumentVisibility } from '@/hooks/useDocumentVisibility';
 import { useWorkspaceAccessStore, type ActiveWorkspaceAccess } from '@/stores/workspaceAccessStore';
 import { useRemoteScopeStore } from '@/stores/remoteScopeStore';
+import { useRemoteBootstrapStore } from '@/stores/remoteBootstrapStore';
 import { DEFAULT_WORKSPACE_ID, useSelectedWorkspaceStore } from '@/stores/selectedWorkspaceStore';
 import { useAgentStore } from '@/stores/agentStore';
 import { useCallback, useEffect, useMemo, useState } from 'react';
@@ -632,6 +633,7 @@ export function useWorkspace(options?: {
   const isDocumentVisible = useDocumentVisibility();
   const queryClient = useQueryClient();
   const remoteRuntime = getRemoteRuntime();
+  const remoteRuntimeAuthReady = useRemoteBootstrapStore(state => state.remoteRuntimeAuthReady);
   const includeAllRemoteReferences = options?.includeAllRemoteReferences === true;
   const remoteScopeDeviceId = useRemoteScopeStore(state => state.deviceId);
   const remoteCacheEpoch = useRemoteScopeStore(state => state.cacheEpoch);
@@ -825,6 +827,7 @@ export function useWorkspace(options?: {
   ]);
 
   const refreshWorkspaces = useCallback(async () => {
+    if (shouldUseDirectRemoteReferenceFetch() && !remoteRuntimeAuthReady) return;
     if (!isDocumentVisible) {
       return;
     }
@@ -935,6 +938,7 @@ export function useWorkspace(options?: {
   }, [
     effectiveActiveAccess,
     isDocumentVisible,
+    remoteRuntimeAuthReady,
     loadReferences,
     queryClient,
     referencesQueryKey,
