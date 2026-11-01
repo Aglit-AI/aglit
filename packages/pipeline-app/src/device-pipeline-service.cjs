@@ -374,11 +374,12 @@ function createDevicePipelineService(options = {}) {
         for(const value of Object.values(state.pipelines)){
           if(!value.activeRunId)continue;
           const run=getRunRecord(value.id,value.activeRunId);
-          const owns=run.buildDirectory===directory||run.nodes.some(node=>node.branch&&reusable.buildSourceDirectory(path.join(run.cacheDirectory,'branches',node.branch))===directory);
+          const admittedSource=run.cacheReuse?.source?.layout==='reusable-v1'?run.buildDirectory:undefined;
+          const owns=run.buildDirectory===directory||run.nodes.some(node=>node.branch&&reusable.buildSourceDirectory(path.join(run.cacheDirectory,'branches',node.branch),admittedSource)===directory);
           if(!owns)continue;
           if(run.sourceCommit!==sourceCommit||digest(JSON.stringify([...run.sourcePaths].sort()))!==digest(JSON.stringify([...sourcePaths].sort())))throw Error('Original active Pipeline run retains its source');
           for(const command of run.commands){
-            const node=run.nodes.find(item=>item.key===command.key),selected=node?.branch?reusable.buildSourceDirectory(path.join(run.cacheDirectory,'branches',node.branch)):run.buildDirectory;
+            const node=run.nodes.find(item=>item.key===command.key),selected=node?.branch?reusable.buildSourceDirectory(path.join(run.cacheDirectory,'branches',node.branch),admittedSource):run.buildDirectory;
             if(selected===directory&&command.attempts.some(attempt=>['running','interrupted'].includes(attempt.status)&&attempt.closureConfirmed!==true))throw Error('Original Pipeline command retains its source');
           }
         }
@@ -487,7 +488,7 @@ function createDevicePipelineService(options = {}) {
     // The common reusable source remains frozen for common/join stages.
     if(node.branch && !remote){
       if(run.cacheReuse?.source?.layout==='reusable-v1'){
-        buildDirectory=require('./pipeline-build-source.cjs').buildSourceDirectory(path.join(run.cacheDirectory,'branches',node.branch));
+        buildDirectory=require('./pipeline-build-source.cjs').buildSourceDirectory(path.join(run.cacheDirectory,'branches',node.branch),run.buildDirectory);
         privateMkdir(path.dirname(buildDirectory));
         // Checkout once per branch/run. Following commands share its workspace,
         // including deliberate generated/tracked files from preceding steps.
