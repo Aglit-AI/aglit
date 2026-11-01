@@ -489,9 +489,12 @@ function createDevicePipelineService(options = {}) {
       if(run.cacheReuse?.source?.layout==='reusable-v1'){
         buildDirectory=require('./pipeline-build-source.cjs').buildSourceDirectory(path.join(run.cacheDirectory,'branches',node.branch));
         privateMkdir(path.dirname(buildDirectory));
-        const reuse=await prepareBuildSource(repo(run.repositoryId),buildDirectory,run.sourceCommit,run.sourcePaths,
-          run.pipelineId+'-'+node.branch.replace(/\//g,'-')+'-'+run.configRevision.slice(0,8));
-        if(!run.cacheReuse.branches[node.branch])run.cacheReuse.branches[node.branch]=reuse;
+        // Checkout once per branch/run. Following commands share its workspace,
+        // including deliberate generated/tracked files from preceding steps.
+        // New runs still perform the ordinary clean-source reuse check.
+        if(!run.cacheReuse.branches[node.branch])run.cacheReuse.branches[node.branch]=
+          await prepareBuildSource(repo(run.repositoryId),buildDirectory,run.sourceCommit,run.sourcePaths,
+            run.pipelineId+'-'+node.branch.replace(/\//g,'-')+'-'+run.configRevision.slice(0,8));
       }else{
         // Existing admissions keep their original source. Never create another
         // legacy worktree to continue an uncertain or partially completed run.
@@ -547,12 +550,15 @@ function createDevicePipelineService(options = {}) {
   }
   async function advance(value) {
     if(!value.activeRunId)return;
-    const run=getRunRecord(value.id,value.activeRunId);
+    const run=getRunRecord(value.id,value.activeRunId),beforeReconcile=JSON.stringify(run);
     await reconcile(run);
+    // A later command's preparation failure must not hide an already completed
+    // native result from this workflow's durable history.
+    if(JSON.stringify(run)!==beforeReconcile)saveRun(run);
     if(run.commands.some(command=>command.status==='interrupted'&&command.attempts.some(attempt=>attempt.status==='interrupted'&&attempt.closureConfirmed!==true))){
       run.status=value.status='waiting';run.waitReason=value.waitReason='Original package task or native command closure is unconfirmed; retained work must be reconciled before another source is admitted';saveRun(run);save();return;
     }
-    delete run.waitReason;delete value.waitReason;
+    delete run.waitReason;delete value.waitReason;delete value.lastError;
     run.status='running';if(value.status!=='configuration-error')value.status='running';
     for(const node of run.nodes){const command=run.commands.find(item=>item.id===node.key);
       if(command.status==='failed' && command.attempts.at(-1)?.closureConfirmed===true && node.retry==='automatic' && command.attempts.filter(item=>item.status==='failed').length<4){
