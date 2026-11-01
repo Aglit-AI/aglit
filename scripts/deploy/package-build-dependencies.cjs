@@ -18,28 +18,20 @@ function ensurePackageDependencies(directory){
  // package and their own tools. Keep workspace overrides/patches available while
  // selecting only those original importers; --ignore-workspace discards them
  // and makes the frozen lockfile fail its configuration check.
- const model=manifest.name==='@aglit-ai/model-proxy-service'&&relative===path.join('packages','model-proxy-service');
  const mobile=process.platform==='darwin'&&manifest.name==='@aglit-ai/mobile-app'&&relative==='packages/mobile-app'&&/^[a-f0-9]{40}$/.test(process.env.AGLIT_PACKAGE_CD_SOURCE_COMMIT||'');
  const desktop=manifest.name==='@aglit-ai/desktop-app'&&relative===path.join('packages','desktop-app');
  const windowsDesktop=process.platform==='win32'&&desktop;
- const sharedDirectory=path.join(root,'packages/host-setup-shared');
- const cli=manifest.name==='@aglit-ai/cli'&&relative===path.join('packages','cli');
- const directories=model||mobile||cli?[pkg]:[root];
+  const cli=manifest.name==='@aglit-ai/cli'&&relative===path.join('packages','cli');
+ const directories=mobile||cli?[pkg]:[root];
  if(cli)for(const section of ['dependencies','devDependencies','optionalDependencies','peerDependencies'])for(const version of Object.values(manifest[section]||{})){
   if(/^(?:workspace|file|link|portal):/.test(String(version)))throw Error('New CLI workspace dependency requires an explicit install scope');
  }
- if(model){
-  const shared=JSON.parse(fs.readFileSync(path.join(sharedDirectory,'package.json'),'utf8'));
-  if(fs.realpathSync(sharedDirectory)!==sharedDirectory||shared.name!=='@aglit-ai/host-setup-shared'||manifest.dependencies?.['@aglit-ai/host-setup-shared']!=='workspace:*')throw Error('Original model native dependency scope required');
-  for(const [index,m]of [shared,manifest].entries())for(const section of ['dependencies','devDependencies','optionalDependencies','peerDependencies'])for(const [name,version]of Object.entries(m[section]||{})){
-   if(/^(?:workspace|file|link|portal):/.test(String(version))&&!(index===1&&name==='@aglit-ai/host-setup-shared'&&version==='workspace:*'))throw Error('New model workspace dependency requires an explicit install scope');
-  }
- }
+
  for(const cwd of directories){
   const installArgs=[
    // Desktop bundles model-proxy source through relative imports. Prepare that
    // build-only workspace closure without adding it to packaged production deps.
-    'install',...(cli?['--workspace-packages','packages/cli','--filter',manifest.name+'...','--node-linker=isolated']:model?['--workspace-packages','packages/host-setup-shared','--workspace-packages','packages/model-proxy-service','--filter',manifest.name+'...','--node-linker=isolated']:['--filter',manifest.name+'...',...(desktop?['--filter','@aglit-ai/model-proxy-service...']:[])]),'--frozen-lockfile','--ignore-scripts',...(windowsDesktop?['--node-linker=isolated','--package-import-method=copy']:[]),...(process.platform==='darwin'?['--package-import-method=clone']:[])];
+    'install',...(cli?['--workspace-packages','packages/cli','--filter',manifest.name+'...','--node-linker=isolated']:['--filter',manifest.name+'...',...(desktop?['--filter','@aglit-ai/model-proxy-service...']:[])]),'--frozen-lockfile','--ignore-scripts',...(windowsDesktop?['--node-linker=isolated','--package-import-method=copy']:[]),...(process.platform==='darwin'?['--package-import-method=clone']:[])];
   // The mobile predicate above already requires Darwin and admitted normal CD.
   // Other platforms and direct/manual installs retain their original command.
   const nativeStore=process.platform==='darwin'&&['packages/desktop-app','packages/public-api','packages/web-app','packages/model-proxy-service'].includes(relative)&&/^[a-f0-9]{40}$/.test(process.env.AGLIT_PACKAGE_CD_SOURCE_COMMIT||'');

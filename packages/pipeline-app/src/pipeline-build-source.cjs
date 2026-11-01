@@ -66,8 +66,20 @@ async function prepareBuildSource({repository,directory,sourceCommit,sourcePaths
   previous=record(JSON.parse(fs.readFileSync(receiptPath,'utf8')));
   if(previous.directory!==directory||previous.repository!==repository||previous.commonDirectory!==commonDirectory)throw Error('Reusable Pipeline source repository changed');
   const head=await git(['rev-parse','HEAD'],directory);
-  if(head!==previous.sourceCommit||await git(['status','--porcelain','--untracked-files=normal'],directory))throw Error('Reusable Pipeline source has authored edits; preserved');
+  if(head!==previous.sourceCommit||await git(['status','--porcelain','--untracked-files=no'],directory))throw Error('Reusable Pipeline source has authored edits; preserved');
   if(head===sourceCommit&&previous.inputsSha256===inputsSha256)return {reused:true,layout:'reusable-v1',sourceCommit,inputsSha256};
+  // Sparse checkout can overwrite an untracked collision rather than reject it.
+  // Preserve unrelated compiler output, but preflight every file/ancestor that
+  // the new tree could replace before changing sparse patterns or HEAD.
+  const untracked=(await git(['ls-files','--others','--exclude-standard','-z'],directory)).split('\0').filter(Boolean);
+  if(untracked.length>4096)throw Error('Reusable Pipeline untracked file bound exceeded; preserved');
+  const names=new Set(untracked),prefixes=[...new Set(untracked.flatMap(name=>name.split('/').map((_,i,a)=>a.slice(0,i+1).join('/'))))];
+  const candidates=new Set(prefixes);
+  for(let at=0;at<prefixes.length;at+=128){
+   const entries=(await git(['--literal-pathspecs','ls-tree','-z',sourceCommit,'--',...prefixes.slice(at,at+128)])).split('\0').filter(Boolean);
+   for(const entry of entries){const tab=entry.indexOf('\t'),name=entry.slice(tab+1);if(tab<0||candidates.has(name)&&(names.has(name)||!entry.startsWith('040000 ')))throw Error('Reusable Pipeline source collides with an untracked file; preserved');}
+  }
+
   await assertReusable(previous);
  }else{
   if(fs.existsSync(receiptPath))throw Error('Reusable source receipt exists without its original directory');
@@ -83,7 +95,7 @@ async function prepareBuildSource({repository,directory,sourceCommit,sourcePaths
   await git(['config','core.hooksPath',process.platform==='win32'?'NUL':'/dev/null'],directory);
  }
  // Preserve dependencies and compiler outputs. Only Git-owned source changes;
- // collisions with unknown untracked files are refused by normal checkout.
+ // untracked collisions were checked before mutation; other untracked bytes stay.
  await assertReusable(previous||null);
  await git(['rev-parse','--verify',sourceCommit+'^{commit}']);
  // Keep the frozen Aglit workspace manifest envelope used by dependency

@@ -519,6 +519,7 @@ function generateIcns() {
   const fileHeader = Buffer.alloc(8);
   fileHeader.write('icns', 0, 4, 'ascii');
   fileHeader.writeUInt32BE(totalLength, 4);
+  fs.mkdirSync(path.dirname(icnsTarget), { recursive: true });
   fs.writeFileSync(icnsTarget, Buffer.concat([fileHeader, ...chunks], totalLength));
   fs.rmSync(tempIcnsDir, { recursive: true, force: true });
 }
@@ -688,6 +689,7 @@ function copyOutputs() {
     copyFile(logoSource, path.join(remoteAccessDistDir, 'logo.png'));
   }
 
+  ensureDir(path.dirname(trayTarget));
   // Create tray icon as a template glyph (transparent background with A silhouette).
   run(
     `magick "${markIcon}" -resize ${trayGlyphSize}x${trayGlyphSize} -gravity center -background none -extent ${traySize}x${traySize} "${trayTarget}"`
@@ -695,6 +697,7 @@ function copyOutputs() {
 
   // Create logo-icon.png (black silhouette for startup screen on light backgrounds)
   const logoIconTarget = path.join(repoRoot, 'packages', 'desktop-app', 'public', 'logo-icon.png');
+  ensureDir(path.dirname(logoIconTarget));
   run(
     `magick "${markIcon}" -resize 128x128 -gravity center -background none -extent 128x128 "${logoIconTarget}"`
   );
