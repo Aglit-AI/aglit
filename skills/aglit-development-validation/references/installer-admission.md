@@ -1,5 +1,7 @@
 # Shared installer resource admission
 
+When retiring renderer HTML entries, keep packaging validation and build metadata on the same current entry list. Exercise the validator on the retained failed renderer output before rebuilding native packages; a generic outer native-build error may hide an obsolete asset requirement in the retained build log.
+
 Include `packages/chrome-extension` when creating a desktop packaging worktree.
 Electron-builder can silently omit an extra resource absent from a sparse checkout;
 require the packaged Chrome manifest and SQLite worker dependency closure before
