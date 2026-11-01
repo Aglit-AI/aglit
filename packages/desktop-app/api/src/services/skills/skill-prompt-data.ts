@@ -19,13 +19,3 @@ export function formatSkillPromptData(value: unknown): string {
     '</aglit_skill_data>',
   ].join('\n');
 }
-
-export function formatRecommendedSkillsForSystemPrompt(
-  skills?: Array<{ title: string; description: string }> | null
-): string | null {
-  if (!skills?.length) return null;
-  return formatSkillPromptData(skills.map(skill => ({
-    title: skill.title,
-    description: skill.description,
-  })));
-}

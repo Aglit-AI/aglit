@@ -43,7 +43,6 @@ import { createSetupRouter } from './routers/setup-router';
 import { createDesktopSessionRouter } from './routers/desktop-session-router';
 import { createChatsRouter } from './routers/chats-router';
 import { createSessionsRouter } from './routers/sessions-router';
-import { createBugReportRouter } from './routers/bug-report-router';
 import { createSessionAssetsRouter } from './routers/session-assets-router';
 import { createSessionLiveStreamRouter } from './routers/session-live-stream-router';
 import { createTerminalSessionsRouter } from './routers/terminal-sessions-router';
@@ -64,7 +63,6 @@ import { getDesktopBuildInfoSummary } from './build-info';
 import { container } from 'tsyringe';
 import { LiveStreamEventStore } from './runtime/desktop-streams';
 import { StreamStateRepository } from './runtime/desktop-streams';
-import { BugReportService } from './services/bug/bug-report-service';
 import { getTelemetryProxyService } from './services/core/telemetry-proxy-service';
 import { LocalToolsProviderService } from './services/tool/local-tools-provider-service';
 import { startActionToolsBundleAutoUpdateJob } from './services/tool/action-tools-bundle-auto-update-service';
@@ -122,7 +120,6 @@ export function buildRouterFactories(services: BootstrapResult): RouterFactoryEn
   // Resolve additional services from container
   const liveStreamEventStore = container.resolve<LiveStreamEventStore>(LiveStreamEventStore);
   const liveStreamStateService = container.resolve<StreamStateRepository>('StreamStateRepository');
-  const bugReportService = container.resolve(BugReportService);
 
   const buildAgentRouter = () =>
     createAgentRouter({ agentManagementService }, { prefix: 'agents' });
@@ -172,7 +169,6 @@ export function buildRouterFactories(services: BootstrapResult): RouterFactoryEn
       chromeExtensionService: services.chromeExtensionService,
     });
   const buildChatsRouter = () => createChatsRouter();
-  const buildBugReportRouter = () => createBugReportRouter({ bugReportService, storageManager });
   const buildSessionAssetsRouter = (prefix = 'session-assets') =>
     createSessionAssetsRouter(
       {
@@ -218,7 +214,6 @@ export function buildRouterFactories(services: BootstrapResult): RouterFactoryEn
     { path: '/desktop-sessions', name: 'Desktop Session', build: buildDesktopSessionRouter },
     { path: '/chats', name: 'Chats', build: buildChatsRouter },
     { path: '/api/chats', name: 'Chats (API compatibility)', build: buildChatsRouter },
-    { path: '/bug-reports', name: 'Bug Reports', build: buildBugReportRouter },
     { path: '/assets', name: 'Private Assets', build: () => buildSessionAssetsRouter('assets') },
     { path: '/session-assets', name: 'Session Assets', build: buildSessionAssetsRouter },
     {

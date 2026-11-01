@@ -150,6 +150,10 @@ The Codex provider still requires its session-scoped local MCP bridge for app to
 Myra, Photos tools, Bambu and external frame emission are retired; Myra task
 definitions are removed during catalogue loading while historical runs remain.
 
+Keyword-based skill/tool recommendation injection and the unused prompt tool catalogue
+are retired. Keep saved/global skill storage and the asynchronous native Codex skill
+exporters; Codex discovers their SKILL.md packages directly.
+
 Legacy local Screen Vision/OCR and experimental speech segmenters are retired.
 Use the existing image-view path for image inputs. Voice/email approval replies
 use deterministic keyword rules; ambiguous replies cannot grant approval and do

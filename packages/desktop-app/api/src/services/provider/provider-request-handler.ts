@@ -155,12 +155,6 @@ import {
 
 import type { AgentManagementService } from '../agent/agent-management-service';
 import { readAgentMemories } from '../agent/agent-memory-storage';
-import { readAgentSkillsWithMetadata } from '../agent/agent-skills-storage';
-import {
-  getRecommendedSkillsForQuery,
-  getRecommendedSkillsForSources,
-} from '../agent/agent-skills-recommendation-service';
-import { listGlobalSkillsForAgent } from '../skills/global-skills-service';
 import { buildAutomaticSpokenReplyInstruction } from '../agent/automatic-spoken-replies';
 import {
   buildSystemPromptWithAssets,
@@ -169,8 +163,6 @@ import {
   type DelegationAgent,
   type OpenWorkspaceStreamPromptInfo,
   type OpenAppInfo,
-  type RecommendedSkill,
-  type SimilarSession,
   type UserInfo,
   type VoicePersonality,
   type WorkspaceDefaultStreamPromptInfo,
@@ -182,10 +174,9 @@ import { resolveUserGivenName } from '../agent/user-display-name';
 import type { PausedToolService } from '../../runtime/desktop-approvals';
 import type { ApiKeyService } from '../auth/api-key-service';
 import { ConversationSearchService } from '../chat/conversation-search-service';
-import { ChatContextBuilder } from '../chat/chat-context-builder';
 import {
-  areCustomToolsEnabled,
   CUSTOM_TOOLS_DISABLED_PROMPT_SECTION,
+  areCustomToolsEnabled,
 } from '../tool/custom-tools-feature-flag';
 import {
   appendSessionContext,
@@ -1641,7 +1632,6 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
     sessionTodoService,
     pendingUserMessageService,
     systemSettingsService,
-    toolsProviderService,
     desktopService,
     terminalService,
     desktopAppProfileService,
@@ -1928,7 +1918,6 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
     };
   };
 
-  const chatContextBuilder = new ChatContextBuilder(toolsProviderService);
 
   const queueProcessingSessions = new Set<string>();
 
@@ -4886,7 +4875,6 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
 
       // PREWARM MODE: Use minimal context for fast greeting generation
       // This reduces UPL from ~60s to ~5s by skipping expensive operations
-      let toolCatalogSection: string | null = null;
       let memoryText: string | null = null;
       let currentTodos: any[] = [];
       let openApps: OpenAppInfo[] = [];
@@ -4904,18 +4892,10 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         // This reduces latency from ~2-3 seconds to <500ms
         const parallelContextStartedAt = performance.now();
         const endParallelContext = timeStart(
-          'buildToolCatalog + memories + todos + openApps + userInfo + delegationAgents (parallel)'
+          'memories + todos + openApps + userInfo + delegationAgents (parallel)'
         );
-        const [_toolCatalogSection, _memoryText, todoItems, _openApps, _userInfo, _allAgents] =
+        const [_memoryText, todoItems, _openApps, _userInfo, _allAgents] =
           await Promise.all([
-            // Tool catalog
-            taskBackedInvocation
-              ? Promise.resolve(null)
-              : resolveOptionalProviderContextForTest(
-                  'tool_catalog',
-                  chatContextBuilder.buildToolCatalogSection(agentConfig),
-                  null
-                ),
             // Agent memories
             !taskBackedInvocation && agentConfig?.memoryEnabled !== false
               ? resolveOptionalProviderContextForTest(
@@ -4957,7 +4937,6 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
                 )
               : Promise.resolve([]),
           ]);
-        toolCatalogSection = _toolCatalogSection;
         memoryText = _memoryText;
         // Filter to only include todo-type items (not queued messages)
         currentTodos = todoItems.filter(item => item.type === 'todo');
@@ -5015,10 +4994,6 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       let codexAmbientContext: CodexAmbientContext | undefined;
       let codexResidentDeveloperInstructions: string | undefined;
       let codexResidentPromptPrepared = false;
-      // systemPromptForSession = chatContextBuilder.appendToolCatalog(
-      //   systemPromptForSession,
-      //   toolCatalogSection
-      // );
       const agentVersion = agentConfig?.version ?? null;
       void agentVersion; // currently unused in simplified handler
 
@@ -5064,75 +5039,6 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         );
       }
 
-      // Search for custom tools that match the user's query (skip in prewarm mode)
-      let recommendedCustomTools: any[] = [];
-      let recommendedSkills: RecommendedSkill[] = [];
-      const customToolsEnabled = areCustomToolsEnabled();
-      if (prewarm !== true && !taskBackedInvocation) {
-        const searchToolsStart = performance.now();
-        recommendedCustomTools =
-          customToolsEnabled &&
-          typeof toolsProviderService?.getRecommendedCustomTools === 'function'
-            ? await resolveOptionalProviderContextForTest(
-                'recommended_custom_tools',
-                toolsProviderService.getRecommendedCustomTools(query, 5),
-                []
-              )
-            : [];
-        if (agentConfig?.id) {
-          const linkedGlobalSkills = await resolveOptionalProviderContextForTest(
-            'linked_global_skills',
-            listGlobalSkillsForAgent(agentConfig.id),
-            []
-          );
-          recommendedSkills = getRecommendedSkillsForSources(
-            linkedGlobalSkills.map(skill => ({
-              name: skill.name,
-              description: skill.description,
-              content: skill.content,
-              tags: skill.tags,
-              website: skill.website,
-              appId: skill.appId,
-              kind: skill.kind,
-              actions: Array.isArray(skill.actions)
-                ? skill.actions.map(action => ({
-                    id: action.id,
-                    name: action.name,
-                    description: action.description,
-                    content: action.content,
-                    tags: action.tags,
-                  }))
-                : [],
-            })),
-            query,
-            5
-          );
-
-          if (recommendedSkills.length === 0) {
-            // Backward compatibility for legacy per-agent freeform skills text.
-            const skillsData = await resolveOptionalProviderContextForTest(
-              'legacy_agent_skills',
-              readAgentSkillsWithMetadata(agentConfig.id),
-              null
-            );
-            recommendedSkills = getRecommendedSkillsForQuery(skillsData?.text, query, 5);
-          }
-        }
-        const searchToolsElapsed = performance.now() - searchToolsStart;
-        if (searchToolsElapsed > 50) {
-          perfLog(`âš ï¸ [PERF] getRecommendedCustomTools took ${searchToolsElapsed.toFixed(1)}ms`);
-        }
-        if (recommendedCustomTools.length > 0) {
-          verboseLog(
-            `ðŸ”§ [ProviderInvocationRouter] Found ${recommendedCustomTools.length} recommended custom tools: ${recommendedCustomTools
-              .map((tool: { id?: string }) => tool.id ?? 'unknown')
-              .join(', ')}`
-          );
-        }
-      }
-
-      // Similar sessions macro removed; skip search to avoid blocking the stream.
-      const similarSessions: SimilarSession[] = [];
       const workspaceStreams =
         prewarm === true || taskBackedInvocation
           ? null
@@ -5180,11 +5086,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         voicePersonality: voicePersonality ?? 'casual',
         userInfo,
         autoApproveTools: sessionAutoApproveTools === true,
-        recommendedCustomTools:
-          recommendedCustomTools.length > 0 ? recommendedCustomTools : null,
-        recommendedSkills: recommendedSkills.length > 0 ? recommendedSkills : null,
         delegationAgents: delegationAgents.length > 0 ? delegationAgents : null,
-        similarSessions: similarSessions.length > 0 ? similarSessions : null,
         workspaceStreams,
       };
       if (agentConfig && process.platform === 'win32' && process.env.AGLIT_LOCAL_GUEST === '1' &&
@@ -5195,7 +5097,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         codexResidentDeveloperInstructions = composed.developerInstructions;
         codexAmbientContext = composed.ambientContext;
       } else systemPromptForSession = agentConfig ? buildSystemPromptWithAssets(agentConfig, promptOptions) : undefined;
-      if (!customToolsEnabled) {
+      if (!areCustomToolsEnabled()) {
         if (systemPromptForSession) systemPromptForSession = `${systemPromptForSession.trim()}\n\n${CUSTOM_TOOLS_DISABLED_PROMPT_SECTION}`;
         if (codexResidentDeveloperInstructions) codexResidentDeveloperInstructions = `${codexResidentDeveloperInstructions.trim()}\n\n${CUSTOM_TOOLS_DISABLED_PROMPT_SECTION}`;
       }
@@ -5549,8 +5451,6 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         model: effectiveModelForAgent,
         elapsedMs: Math.round(performance.now() - requestReceivedAt),
         promptChars: invocationPromptForAttempt.length,
-        recommendedCustomToolCount: recommendedCustomTools.length,
-        recommendedSkillCount: recommendedSkills.length,
         hasWorkspaceStreams: Boolean(workspaceStreams),
       });
       if (effectiveCodexResumeSessionId) {
@@ -5944,7 +5844,6 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
               agentConfig,
               workingDirectory: invocationWorkingDirectory,
               nativeSearchWorkspacePath,
-              toolCatalogSection,
               imageAttachment: requestImageAttachment,
               disableTools: disableToolsRequested,
               codexResumeSessionId: codexResumeSessionIdForAttempt,
