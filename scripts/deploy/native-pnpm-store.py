@@ -88,8 +88,9 @@ def main():
     # enter even through a direct invocation of this public helper.
     if r['operation']=='install':
         common=['--frozen-lockfile','--ignore-scripts','--package-import-method=clone']
-        ordinary=[['install','--filter','@aglit-ai/'+name+'...',*common] for name in ('public-api','web-app')]
+        ordinary=[['install','--filter','@aglit-ai/'+name+'...',*common] for name in ('public-api','web-app','model-proxy-service')]
         ordinary.append(['install','--filter','@aglit-ai/desktop-app...','--filter','@aglit-ai/model-proxy-service...',*common])
+        ordinary.append(['install','--filter','@aglit-ai/mobile-app...','--node-linker=isolated',*common])
         model=['install','--workspace-packages','packages/host-setup-shared','--workspace-packages','packages/model-proxy-service','--filter','@aglit-ai/model-proxy-service...','--node-linker=isolated',*common]
         need(r['args'] in ordinary and r['cwd']==str(ROOT) or r['args']==model and r['cwd']==str(ROOT/'packages/model-proxy-service'),'Original frozen producer arguments required')
     elif r['operation']=='mobile':need(r['args']==[] and r['cwd']==str(ROOT/'packages/mobile-app'),'Original mobile scope only')
