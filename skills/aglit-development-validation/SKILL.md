@@ -15,6 +15,20 @@ Before selecting a checkout or SSH target, follow [development environment ident
 
 Normal production delivery after an authorized merge to master is handled by the registered [package Pipelines](../../docs/agent-guidance/package-pipelines.md#production-delivery-after-merge). Existing automatic progression does not need a separate manual deployment. Verify the live run's source and actual release outcome when reporting status; a merge or simulator build does not establish TestFlight or production availability. Preserve configured gates and holds.
 
+Pipeline source validation must cover the complete command chain. An explicitly
+included package path does not recursively admit that package's dependencies.
+Public API builds the standalone Pipelines browser and the full remote renderer;
+include the canonical runtime-ui package, then exercise the actual reusable source
+and renderer build boundary. Schema generators must prepare their frozen workspace
+tools and root lockfile patches before running; never accept a home-directory
+module fallback as the intended dependency.
+
+For iOS native libraries, resolve an existing Xcode installation per command and
+bind SDKROOT to its iphoneos device SDK. A working xcodebuild version or selected
+DEVELOPER_DIR alone does not override an inherited desktop SDKROOT. Verify a real
+arm64 iOS15.1 object/archive with the device archive inspector; preserve failed
+native cohorts and their process evidence. No simulator component is required.
+
 Manually starting builds, packaging, signing or deployments requires Allen’s explicit request in the current conversation. He generally uses his MacBook Air for those operations; that location hint does not authorize agents to start them. See the explicit-request section in the guidance.
 
 ## Load only the relevant boundary
