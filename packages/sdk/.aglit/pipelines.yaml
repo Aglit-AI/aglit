@@ -3,6 +3,7 @@ name: SDK
 cache:
   directory: ~/.aglit-ai/pipelines/sdk
 inputs:
+  - ../../patches
   - ../types
   - ../crypto
   - ../public-api-client
