@@ -533,14 +533,6 @@ contextBridge.exposeInMainWorld('electronAPI', {
     },
   },
 
-  checkOllamaStatus: () => ipcRenderer.invoke('models:check-ollama'),
-  // Ollama installation and management
-  checkOllamaInstallation: () => ipcRenderer.invoke('ollama:check-installation'),
-  installOllama: () => ipcRenderer.invoke('ollama:install'),
-  downloadOllamaModels: (priorityModels: string[]) =>
-    ipcRenderer.invoke('ollama:download-models', priorityModels),
-  getOllamaStatus: () => ipcRenderer.invoke('ollama:get-status'),
-  getBestOllamaModel: () => ipcRenderer.invoke('ollama:get-best-model'),
   // BrowserView API methods
   createBrowserView: (options: {
     url: string;

@@ -103,11 +103,6 @@ interface ElectronAPI {
     cancelExecuteOneShot: (streamId: string) => void;
   };
 
-  checkOllamaInstallation: () => Promise<any>;
-  installOllama: () => Promise<any>;
-  downloadOllamaModels: (priorityModels: string[]) => Promise<any>;
-  getOllamaStatus: () => Promise<any>;
-  getBestOllamaModel: () => Promise<any>;
   createBrowserView: (options: {
     url: string;
     bounds: { x: number; y: number; width: number; height: number };
