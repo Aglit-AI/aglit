@@ -8,7 +8,8 @@ import {
 } from '@aglit-ai/types';
 
 import { runtimeAPI, type RuntimeEncryptedPayloadEnvelope } from '../../api/runtime-api';
-import { clearRemoteSessionToken, setRemoteSessionId } from '../../config/api';
+import { clearRemoteSessionToken, getRemoteSessionToken, setRemoteSessionId } from '../../config/api';
+import { getRemoteRuntime } from '../../config/remote-runtime';
 import { isRemoteDeviceOnlySurfaceRoutePath } from '../../config/remote-route-paths';
 import { useSessionHistoryStore } from '../../stores/sessionHistoryStore';
 import { useAgentStore } from '../../stores/agentStore';
@@ -821,6 +822,13 @@ class SSESubscriptionManager {
     }
 
     if (!this.isClientActive()) {
+      this.updateConnectionState('disconnected');
+      return;
+    }
+    // Account login and employee selection precede the encrypted device session.
+    // Scope publication reconnects this subscription after that session is ready.
+    if (runtimeAPI.getContext() === 'remote' &&
+        (!getRemoteRuntime().authReady || !getRemoteSessionToken())) {
       this.updateConnectionState('disconnected');
       return;
     }

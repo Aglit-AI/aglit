@@ -1152,17 +1152,18 @@ async function fetchWithSignedHeaders(
     }
 
     let loggedMissingSigningKey = false;
-    const buildRequestHeaders = async (): Promise<Record<string, string>> => {
+    const buildRequestHeaders = async (targetUrl: string): Promise<Record<string, string>> => {
       const headers: Record<string, string> = { ...baseHeaders };
       if (shouldSign) {
         if (!useRuntimeMediaRequest) {
           try {
             // Sign with empty body for GET requests.
             // Generate per-attempt headers to avoid nonce replay on retries.
-            const signingHeaders = await runtimeAPI.getSecuritySigningHeaders({});
+            const signingHeaders = await runtimeAPI.getSecuritySigningHeaders({}, {
+              method: 'GET', path: targetUrl, sessionToken: sessionToken ?? '',
+            });
             if (signingHeaders) {
-              headers['x-aglit-request-nonce'] = signingHeaders['x-aglit-request-nonce'];
-              headers['x-aglit-request-signature'] = signingHeaders['x-aglit-request-signature'];
+              Object.assign(headers, signingHeaders);
             } else if (!loggedMissingSigningKey) {
               loggedMissingSigningKey = true;
               console.warn(
@@ -1198,7 +1199,7 @@ async function fetchWithSignedHeaders(
           await sleep(baseDelayMs * attempt);
         }
 
-        const requestHeaders = await buildRequestHeaders();
+        const requestHeaders = await buildRequestHeaders(targetUrl);
         lastRequestHeaders = requestHeaders;
         response = await fetchRemoteMediaResponse(targetUrl, requestHeaders);
 
@@ -1422,15 +1423,16 @@ export async function fetchTextWithSignedHeaders(
     baseHeaders['X-Aglit-Client-Instance'] = clientInstanceId;
   }
 
-  const buildRequestHeaders = async (): Promise<Record<string, string>> => {
+  const buildRequestHeaders = async (targetUrl: string): Promise<Record<string, string>> => {
     const headers: Record<string, string> = { ...baseHeaders };
     if (shouldSign) {
       if (!useRuntimeMediaRequest) {
         try {
-          const signingHeaders = await runtimeAPI.getSecuritySigningHeaders({});
+          const signingHeaders = await runtimeAPI.getSecuritySigningHeaders({}, {
+              method: 'GET', path: targetUrl, sessionToken: sessionToken ?? '',
+            });
           if (signingHeaders) {
-            headers['x-aglit-request-nonce'] = signingHeaders['x-aglit-request-nonce'];
-            headers['x-aglit-request-signature'] = signingHeaders['x-aglit-request-signature'];
+            Object.assign(headers, signingHeaders);
           }
         } catch (error) {
           console.warn('[SecureMedia] Failed to get signing headers for text fetch:', error);
@@ -1461,7 +1463,7 @@ export async function fetchTextWithSignedHeaders(
         await sleep(baseDelayMs * attempt);
       }
 
-      const requestHeaders = await buildRequestHeaders();
+      const requestHeaders = await buildRequestHeaders(targetUrl);
       response = await fetchRemoteMediaResponse(targetUrl, requestHeaders);
 
       if (response.status !== ASSET_PROCESSING_STATUS) {
@@ -1571,15 +1573,16 @@ export async function fetchArrayBufferWithSignedHeaders(url: string): Promise<Ar
     baseHeaders['X-Aglit-Client-Instance'] = clientInstanceId;
   }
 
-  const buildRequestHeaders = async (): Promise<Record<string, string>> => {
+  const buildRequestHeaders = async (targetUrl: string): Promise<Record<string, string>> => {
     const headers: Record<string, string> = { ...baseHeaders };
     if (shouldSign) {
       if (!useRuntimeMediaRequest) {
         try {
-          const signingHeaders = await runtimeAPI.getSecuritySigningHeaders({});
+          const signingHeaders = await runtimeAPI.getSecuritySigningHeaders({}, {
+              method: 'GET', path: targetUrl, sessionToken: sessionToken ?? '',
+            });
           if (signingHeaders) {
-            headers['x-aglit-request-nonce'] = signingHeaders['x-aglit-request-nonce'];
-            headers['x-aglit-request-signature'] = signingHeaders['x-aglit-request-signature'];
+            Object.assign(headers, signingHeaders);
           }
         } catch (error) {
           console.warn('[SecureMedia] Failed to get signing headers for binary fetch:', error);
@@ -1610,7 +1613,7 @@ export async function fetchArrayBufferWithSignedHeaders(url: string): Promise<Ar
         await sleep(baseDelayMs * attempt);
       }
 
-      const requestHeaders = await buildRequestHeaders();
+      const requestHeaders = await buildRequestHeaders(targetUrl);
       response = await fetchRemoteMediaResponse(targetUrl, requestHeaders);
 
       if (response.status !== ASSET_PROCESSING_STATUS) {
