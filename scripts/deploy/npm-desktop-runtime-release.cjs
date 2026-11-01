@@ -39,7 +39,9 @@ function capturePublicationSource(directory, source, reviewDirectory = directory
   const git = (cwd, args) => execFileSync('git', args, {cwd, encoding:'utf8', timeout:15000, stdio:['ignore','pipe','ignore']}).trim();
   const changed = () => git(directory, ['diff','--name-only','-z','HEAD']).split('\0').filter(Boolean).sort();
   need(git(directory,['rev-parse','HEAD']) === source, 'NPM_RUNTIME_CLEAN_SOURCE_REQUIRED');
-  const paths = changed(), allowed = ['scripts/deploy/npm-desktop-runtime-release.cjs','scripts/deploy/scan-npm-runtime.py'];
+  const paths = changed(), allowed = ['scripts/deploy/npm-desktop-runtime-release.cjs','scripts/deploy/scan-npm-runtime.py',
+    'scripts/deploy/github-package-release.cjs','scripts/deploy/scan-github-release.py',
+    'scripts/deploy/public_technical_literal_provenance.py','scripts/deploy/public-technical-literal-provenance.json'];
   const held = new Map();
   function codeSnapshot(file) {
     files.canonical(file); const before = fs.lstatSync(file,{bigint:true});
@@ -75,7 +77,8 @@ function capturePublicationSource(directory, source, reviewDirectory = directory
     for(const [file,snapshot] of held) { const current = codeSnapshot(file); need(current.stamp === snapshot.stamp && current.bytes.equals(snapshot.bytes), 'NPM_RUNTIME_TOOLING_SOURCE'); }
   };
 }
-function original() {
+function original({publication = true} = {}) {
+  need(typeof publication === 'boolean', 'NPM_RUNTIME_PREPARATION_MODE');
   const native = platform(); need(native, 'NPM_RUNTIME_NATIVE_PLATFORM');
   const file = path.join(root, '.deploy-state/desktop-app-package.json'), held = files.read(file);
   need(held, 'NPM_RUNTIME_SELECTED_BUILD_REQUIRED');
@@ -84,9 +87,11 @@ function original() {
   need(require('./package-release-version.cjs').packageVersion(root, 'desktop-app', built.source, built.continuous) === built.version, 'NPM_RUNTIME_SELECTED_VERSION');
   const sourceUnchanged = capturePublicationSource(root, built.source, process.env.AGLIT_DEPLOY_CONFIG_ROOT || root);
   const admission = require('./package-source-policy.cjs').publication(root, 'desktop-app', native, built.source, built);
-  const sourceAdmission = admission ?? require('./pipeline-publication-source-admission.cjs').admitPipelinePublication({root,packageName:'desktop-app',platform:native,source:built.source});
+  const sourceAdmission = admission ?? (publication ? require('./pipeline-publication-source-admission.cjs').admitPipelinePublication({root,packageName:'desktop-app',platform:native,source:built.source}) : undefined);
   const assert = () => { files.unchanged(file, held); sourceUnchanged(); sourceAdmission?.assertUnchanged(); };
-  assert(); release.latestSourceAdmission('desktop-app', native, built.source, sourceAdmission);
+  assert();
+  // Re-inspection of retained bytes grants no publication authority.
+  if (publication) release.latestSourceAdmission('desktop-app', native, built.source, sourceAdmission);
   return {file, held, built, admission:sourceAdmission, assert};
 }
 function payload(directory, relative, bytes) {
@@ -386,7 +391,7 @@ if (require.main === module) {
   (async () => {
     if (args.length === 1 && args[0] === '--publisher-ready') console.log(JSON.stringify(await publisherReady()));
     else if (args.length === 1 && args[0] === '--preflight') console.log(JSON.stringify(preflight()));
-    else if (args.length === 1 && args[0] === '--prepare') { const prepared = await prepare(original()); console.log(JSON.stringify({prepared: true, file: prepared.file, published: false})); }
+    else if (args.length === 1 && args[0] === '--prepare') { const prepared = await prepare(original({publication: false})); console.log(JSON.stringify({prepared: true, file: prepared.file, published: false})); }
     else if (args.length === 3 && ['--publish', '--verify'].includes(args[0]) && args[1] === '--channel' && ['canary', 'stable'].includes(args[2])) console.log(JSON.stringify(await (args[0] === '--publish' ? publish(args[2]) : verify(args[2]))));
     else throw Error('Use --publisher-ready, --preflight, --prepare, or --publish|--verify --channel canary|stable');
   })().catch(error => { console.error(error.message); process.exitCode = 1; });
