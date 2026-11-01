@@ -21,11 +21,41 @@ const transport = createScopedRemoteTransport({
   getRemoteUserEmail: () => account,
   getRemotePublicApiAuthHeaders: () => ({ ...(csrf() ? { 'X-Aglit-CSRF': decodeURIComponent(csrf()!) } : {}) }),
   getScopeEpoch: () => epoch,
+  requestDevicePairingCode: deviceId => requestPairingCode(deviceId),
   getAuthorizationEpoch: () => epoch,
   // Standalone pipelines do not hydrate chats or maintain a chat warm-read cache.
   rememberWarmChatRead: () => undefined, warmChatReadInvalidation: () => '0',
   clearWarmChatReads: () => undefined, revokeWarmChatRead: () => undefined,
 });
+let pairingQueue: Promise<unknown> = Promise.resolve();
+function requestPairingCode(deviceId: string): Promise<string | null> {
+  const pending = pairingQueue.then(() => new Promise<string | null>(resolve => {
+    const device = catalog?.devices.find(value => value.deviceId === deviceId);
+    if (!device) { resolve(null); return; }
+    const dialog = document.createElement('dialog');
+    dialog.className = 'pipeline-registration';
+    dialog.setAttribute('aria-labelledby', 'pipeline-pairing-title');
+    const form = document.createElement('form'); form.method = 'dialog';
+    const title = document.createElement('h2'); title.id = 'pipeline-pairing-title';
+    title.textContent = 'Connect to ' + (device.name || deviceId);
+    const help = document.createElement('p');
+    help.textContent = 'Enter the six-digit code shown in Aglit on that computer to verify its identity and view pipelines.';
+    const label = document.createElement('label'); label.textContent = 'Computer code';
+    const input = document.createElement('input'); input.name = 'code'; input.inputMode = 'numeric';
+    input.autocomplete = 'one-time-code'; input.pattern = '[0-9]{6}'; input.maxLength = 6; input.required = true;
+    label.append(input);
+    const cancel = document.createElement('button'); cancel.type = 'button'; cancel.textContent = 'Cancel';
+    const submit = document.createElement('button'); submit.type = 'submit'; submit.textContent = 'Connect';
+    let result: string | null = null;
+    cancel.onclick = () => dialog.close();
+    form.onsubmit = event => { event.preventDefault(); if (form.reportValidity()) { result = input.value; dialog.close(); } };
+    dialog.onclose = () => { dialog.remove(); resolve(result); };
+    form.append(title, help, label, cancel, submit); dialog.append(form); document.body.append(dialog);
+    dialog.showModal(); input.focus();
+  }));
+  pairingQueue = pending.catch(() => undefined);
+  return pending;
+}
 function assertScope(deviceId: string, expectedEpoch: number) {
   if (epoch !== expectedEpoch || !catalog?.devices.some(device => device.deviceId === deviceId))
     throw Error('Employee access changed. Refresh to inspect the current pipeline state.');

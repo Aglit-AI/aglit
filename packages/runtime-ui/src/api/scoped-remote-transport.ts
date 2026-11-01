@@ -1,5 +1,6 @@
 import type { SessionConversation } from '@aglit-ai/types';
 import { decodeRemoteHttpResponse } from '@aglit-ai/crypto/remote-http-channel';
+import { authenticateRemoteDevicePairing, requiresRemoteDevicePairing } from '@aglit-ai/public-api-client/browser-device-identity';
 import { isNativeRemoteSessionContext } from '@aglit-ai/public-api-client/browser-native-bootstrap';
 import { verifyRemoteBootstrapIdentity } from './verified-device-identity';
 import { buildRuntimeApiPath, RuntimeApiEndpoint, privateAssetRequest } from '@aglit-ai/types';
@@ -47,6 +48,7 @@ export type ScopedRemoteTransportDependencies = {
   getRemoteUserEmail(): string | null;
   getRemotePublicApiAuthHeaders(): Record<string, string>;
   getScopeEpoch(): number;
+  requestDevicePairingCode?(deviceId: string): Promise<string | null>;
   /** Optional authorization revision, distinct from desktop presentation/cache epochs. */
   getAuthorizationEpoch?(): number;
   rememberWarmChatRead(account: string, device: string, conversation: SessionConversation, current: () => boolean): void;
@@ -135,29 +137,45 @@ async function authenticate(scope: Scope, account: string, runtimeSessionId?: st
     window.location.origin
   );
   url.searchParams.set('deviceId', scope.deviceId);
-  const response = await fetch(url, {
-    method: 'POST',
-    ...remoteRequestPriority(url.pathname),
-    credentials: 'include',
-    signal: AbortSignal.timeout(30_000),
-    headers: {
-      ...publicHeaders(),
-      'Content-Type': 'application/json',
-      'X-Aglit-Client-Instance': clientInstanceId,
-      ...(runtimeSessionId ? { 'X-Aglit-Runtime-Session-Id': runtimeSessionId } : {}),
-      'X-Aglit-Remote-Session': '',
-      'X-Requested-With': 'XMLHttpRequest',
-    },
-    body: JSON.stringify({
-      clientInstanceId,
-      deviceId: scope.deviceId,
-      signingPublicKey: signing.publicKeyBase64,
-      signingKeyAlgorithm: signing.algorithm,
-      encryptionPublicKey: encryption.publicKeyBase64,
-      encryptionKeyAlgorithm: 'ECDH-P256',
-    }),
-  });
-  const payload = await responsePayload(response);
+  const authBody = {
+    clientInstanceId, deviceId: scope.deviceId,
+    signingPublicKey: signing.publicKeyBase64, signingKeyAlgorithm: signing.algorithm,
+    encryptionPublicKey: encryption.publicKeyBase64, encryptionKeyAlgorithm: 'ECDH-P256',
+  };
+  const request = async (body?: Record<string, unknown>, pairingChallenge = false) => {
+    assertAccount();
+    const endpoint = new URL(url);
+    if (pairingChallenge) endpoint.searchParams.set('pairDevice', '1');
+    const response = await fetch(endpoint, {
+      method: body ? 'POST' : 'GET', ...remoteRequestPriority(endpoint.pathname),
+      credentials: 'include', signal: AbortSignal.timeout(30_000),
+      headers: { ...publicHeaders(), 'Content-Type': 'application/json',
+        'X-Aglit-Client-Instance': clientInstanceId,
+        ...(runtimeSessionId ? { 'X-Aglit-Runtime-Session-Id': runtimeSessionId } : {}),
+        'X-Aglit-Remote-Session': '', 'X-Requested-With': 'XMLHttpRequest' },
+      ...(body ? { body: JSON.stringify(body) } : {}),
+    });
+    const payload = await responsePayload(response);
+    assertAccount();
+    return payload;
+  };
+  const needsPairing = requiresRemoteDevicePairing(scope.deviceId, account);
+  let payload = await request(needsPairing ? undefined : authBody, needsPairing);
+  if (payload?.requiresTwoFactor === true && payload.challenge?.challengeId) {
+    if (!dependencies.requestDevicePairingCode)
+      throw Object.assign(new Error('Pair this computer using the code shown on the target computer.'), { status: 401 });
+    const code = await dependencies.requestDevicePairingCode(scope.deviceId);
+    assertAccount();
+    if (!code) throw Object.assign(new Error('Computer pairing cancelled. Refresh to connect.'), { status: 401 });
+    if (!/^\d{6}$/.test(code)) throw new Error('Enter the six-digit code shown on the target computer.');
+    const challengeId = payload.challenge.challengeId;
+    payload = await authenticateRemoteDevicePairing({ code,
+      binding: { deviceId: scope.deviceId, authenticatedEmail: account, challengeId,
+        clientInstanceId, clientSigningPublicKey: signing.publicKeyBase64,
+        clientEncryptionPublicKey: encryption.publicKeyBase64 },
+      request: pairing => request({ ...authBody, challengeId, pairing }),
+    });
+  }
   assertAccount();
   if (
     payload.authenticated !== true ||
