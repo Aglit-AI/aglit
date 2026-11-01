@@ -306,3 +306,10 @@ ledger, attempt capability and frozen configuration; copied selectors alone are
 not admission. Exercise a real native command plus a foreign process, forged
 capability, wrong scope and revoked run. Preserve artifact, signing, privacy and
 qualification checks. Later source changes belong to the next admitted run.
+
+When renderer consumers move into runtime-ui, update both native source-input
+capture and exact renderer provenance paths. Keep complete source pairs required;
+missing proof must not become a whole-file exemption. Run source provenance
+preflight before allocating/signing a native build, then inspect the actual ZIP.
+After route retirement, retain its regenerated canonical API contract so normal
+schema generation does not dirty the frozen source during packaging.
