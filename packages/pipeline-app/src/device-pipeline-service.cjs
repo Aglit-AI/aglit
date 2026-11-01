@@ -871,7 +871,7 @@ function createDevicePipelineService(options = {}) {
     }),
     requestRun:(id,input={})=>exclusive(()=>controls.requestRun(id,input)),
     setGate:(id,stageId,enabled,expectedRevision)=>exclusive(()=>controls.setGate(id,stageId,enabled,expectedRevision)),
-    retryCommand:(id,runId,commandId,attemptId)=>exclusive(()=>controls.retryCommand(id,runId,commandId,attemptId)),
+    retryCommand:(id,runId,commandId,attemptId,expectedCurrentRunId)=>exclusive(()=>controls.retryCommand(id,runId,commandId,attemptId,expectedCurrentRunId)),
     close:async()=>{closed=true;clearInterval(timer);await ticking?.catch(()=>{});await serial;externalService?.close();if(lease){lease.exec('ROLLBACK');lease.close();lease=undefined;}},
   };
 }

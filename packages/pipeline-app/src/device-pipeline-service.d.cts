@@ -79,7 +79,8 @@ export interface DevicePipelineService {
   getCommandLog(id:string,runId:string,commandId:string,attemptId?:string):Promise<{result?:PipelineResult;available:boolean;text:string;chunks:{sequence:number;stream:string;text:string}[];complete:boolean;status:string;offset:number;totalBytes:number;attemptId?:string;truncated?:boolean;task?:PipelineTaskReference}>;
   requestRun(id:string,input?:{requestedBy?:string;sourceCommit?:string;requestId?:string;expectedRunId?:string|null}):Promise<DevicePipeline>;
   setGate(id:string,stageId:string,enabled:boolean,expectedRevision?:number):Promise<DevicePipeline>;
-  retryCommand(id:string,runId:string,commandId:string,attemptId:string):Promise<DevicePipelineRun>;
+  /** Trusted retained-run recovery must acknowledge the exact current run. */
+  retryCommand(id:string,runId:string,commandId:string,attemptId:string,expectedCurrentRunId?:string):Promise<DevicePipelineRun>;
   tick():Promise<{checkedAt:string;pipelines:number}>;
   start():void;
   close():Promise<void>;

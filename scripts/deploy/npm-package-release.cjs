@@ -86,7 +86,13 @@ async function main() {
     fs.writeFileSync(path.join(directory, 'checked-package.json'), JSON.stringify(checked) + '\n', {flag: 'wx', mode: 0o600});
     if (check) { console.log(JSON.stringify({...receipt, published: false})); return; }
     need(run('git', ['rev-parse', 'HEAD'], {cwd: root}).trim() === revision, 'RELEASE_SOURCE_CHANGED');
-    await require('./npm-runtime-readiness.cjs').assertLatestReady(manifest.os ? ['mac'] : ['mac', 'win']);
+    const readiness = require('./npm-runtime-readiness.cjs'), requiredPlatforms = manifest.os ? ['mac'] : ['mac', 'win'];
+    const pipeline = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(process.env.AGLIT_PIPELINE_RUN_ID || '') && process.env.AGLIT_PIPELINE_SOURCE_COMMIT === revision;
+    await readiness.waitForReady(() => readiness.assertLatestReady(requiredPlatforms), {
+      timeoutMs: pipeline && !verify ? 3600000 : 0,
+      onWaiting: runtimeFailures => console.log(JSON.stringify({phase:'runtime-dependency-wait', requiredPlatforms, runtimeFailures})),
+    });
+    need(run('git', ['rev-parse', 'HEAD'], {cwd: root}).trim() === revision, 'RELEASE_SOURCE_CHANGED');
     const existing = await fetch(registry + '@aglit-ai%2fcli', {signal: AbortSignal.timeout(15000)});
     if (existing.ok) {
       const value = await existing.json();
