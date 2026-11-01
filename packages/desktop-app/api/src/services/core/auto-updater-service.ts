@@ -1,6 +1,5 @@
 import { getLocalSdkAuthorizationHeaders } from '../sdk/local-sdk-authorization';
 import { PathManager } from '../../utils/path-manager';
-import { reusePublicDesktopZipBaseline, tryPublicDesktopZipDelta } from './public-desktop-delta';
 import { publicDesktopTransfer } from './public-desktop-transfer';
 import { assertDesktopDownloadCapacity } from './public-desktop-download-capacity';
 import crypto from 'node:crypto';
@@ -8,10 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { app, dialog, shell, BrowserWindow, session } from 'electron';
 import { EventEmitter } from 'events';
-import { Readable, Transform } from 'node:stream';
-import { pipeline } from 'node:stream/promises';
-import { NodeHttpExecutor } from './node-http-executor';
-import { desktopReleaseRepository, desktopReleaseAssetUrl, publicDesktopRelease } from './public-desktop-release';
+import { desktopReleaseRepository, publicDesktopRelease, downloadPublicDesktopRelease } from './public-desktop-release';
 import type { ReleaseReceipt } from '../../../../../../scripts/deploy/github-package-contract.cjs';
 import { FileStorageManager } from './file-storage-manager';
 import { getDesktopBuildInfo } from '../../build-info';
@@ -23,7 +19,6 @@ const DEFAULT_MAX_MAC_FULL_UPDATE_BYTES = 1536 * 1024 ** 2;
 const UPDATE_INTERVAL_MS = 5 * 60 * 1000;
 
 type PublicDesktopRelease = Awaited<ReturnType<typeof publicDesktopRelease>>;
-type DesktopReleaseMetadata = PublicDesktopRelease['metadata'];
 export type PipelineControllerInstalledHandoff = {
   receipt: {version:1;drainId:string;stateSha256:string;closedAt:string};
   resume():Promise<void>;
@@ -58,7 +53,6 @@ export class AutoUpdaterService extends EventEmitter {
   private availableUpdateSizeBytes: number | null = null;
   private maxUpdateDownloadBytes = this.resolveMaxUpdateDownloadBytes();
   private maxMacFullUpdateBytes = this.resolveMaxMacFullUpdateBytes();
-  private nodeHttpExecutor = new NodeHttpExecutor();
   private currentCheckPromise: Promise<void> | null = null;
   private currentDownloadPromise: Promise<void> | null = null;
   private currentPromotionPromise: Promise<void> | null = null;
@@ -131,25 +125,23 @@ export class AutoUpdaterService extends EventEmitter {
 
   private async fetchPublicRelease(): Promise<PublicDesktopRelease> {
     if (!this.autoUpdaterEnabled) throw new Error('Public desktop updates are disabled for this runtime.');
-    return publicDesktopRelease(process.platform === 'darwin' ? 'mac' : 'win');
-  }
-
-  private resolveReleaseAssetUrl(rawUrl: string | null | undefined, receipt: ReleaseReceipt): string | null {
-    const asset = receipt.assets.find(row => desktopReleaseAssetUrl(receipt.version, row.name) === rawUrl);
-    return asset ? desktopReleaseAssetUrl(receipt.version, asset.name) : null;
+    try { return await publicDesktopRelease(process.platform === 'darwin' ? 'mac' : 'win'); }
+    catch (error) {
+      if ((error as {code?: string})?.code === 'NPM_RUNTIME_QUALIFICATION_UNAVAILABLE')
+        throw new Error('The published Desktop update is missing its native qualification package. The installed runtime is preserved.');
+      throw error;
+    }
   }
 
   private async openPublicReleases(): Promise<boolean> {
-    try { await shell.openExternal(`${desktopReleaseRepository()}/releases`); return true; }
+    try { await shell.openExternal('https://www.npmjs.com/package/@aglit-ai/cli'); return true; }
     catch (error) { this.emitUpdateError(this.toError(error)); return false; }
   }
 
   private async openPublicManualDownload(): Promise<boolean> {
     try {
-      const { metadata, receipt } = await this.fetchPublicRelease();
-      const url = this.resolveReleaseAssetUrl(metadata.downloadUrl, receipt);
-      if (!url) throw new Error('Inspected public desktop download is unavailable.');
-      await shell.openExternal(url); return true;
+      const { packageUrl } = await this.fetchPublicRelease();
+      await shell.openExternal(packageUrl); return true;
     } catch (error) { this.emitUpdateError(this.toError(error)); return false; }
   }
 
@@ -173,7 +165,7 @@ export class AutoUpdaterService extends EventEmitter {
       event.repository = desktopReleaseRepository();
       void writePublicUpdatePollEvent(PathManager.getUserDataPath(), { ...event, outcome: 'started' });
       this.emitCheckingForUpdate();
-      const { metadata, receipt } = await this.fetchPublicRelease();
+      const { asset, receipt, packageUrl } = await this.fetchPublicRelease();
       lookupCompleted = true;
       void writePublicUpdatePollEvent(PathManager.getUserDataPath(), { ...event, completedAt: Date.now(),
         outcome: this.isNewerThanCurrentVersion(receipt.version) ? 'available' : 'current', receiptVersion: receipt.version,
@@ -184,10 +176,7 @@ export class AutoUpdaterService extends EventEmitter {
       if (!this.isNewerThanCurrentVersion(receipt.version)) {
         this.emitUpdateNotAvailable({ version: receipt.version }); return;
       }
-      const asset = this.pickManagedZipAsset(metadata);
-      if (!asset) throw new Error('Inspected public desktop ZIP is unavailable.');
-      this.emitUpdateAvailable({ version: receipt.version, releaseName: metadata.releaseName,
-        releaseDate: metadata.publishedAt, files: [{ url: asset.url, size: asset.size ?? undefined }] });
+      this.emitUpdateAvailable({ version: receipt.version, files: [{ url: packageUrl, size: asset.size }] });
       // A newer offer never discards an older verified pending download.
       this.updateDownloaded = this.managedPublicUpdate !== null;
     } catch (error) {
@@ -212,95 +201,40 @@ export class AutoUpdaterService extends EventEmitter {
   private async downloadPublicUpdate(): Promise<void> {
     this.isDownloadingUpdate = true;
     let transfer: ReturnType<typeof publicDesktopTransfer> | undefined;
-    let transferMethod: 'reuse' | 'delta' | 'full' = 'full';
     let transferVerified = false;
     try {
-      const { metadata, receipt } = await this.fetchPublicRelease();
+      const release = await this.fetchPublicRelease();
+      const { asset: inspected, receipt } = release;
       if (this.managedPublicUpdate && this.compareVersions(receipt.version, this.managedPublicUpdate.receipt.version) <= 0) return;
       if (!this.isNewerThanCurrentVersion(receipt.version)) {
         this.emitUpdateNotAvailable({ version: receipt.version }); return;
       }
-      const asset = this.pickManagedZipAsset(metadata);
-      const inspected = asset && receipt.assets.find(row => row.name === asset.name);
-      const url = asset && this.resolveReleaseAssetUrl(asset.url, receipt);
-      if (!asset || !inspected || inspected.size !== asset.size || !url) throw new Error('Exact inspected public ZIP required.');
       this.availableUpdateSizeBytes = inspected.size;
       if (!this.shouldAllowAutoDownload()) { await this.showManualDownloadDialog(); return; }
       transfer = publicDesktopTransfer(PathManager.getUserDataPath(), receipt.version, inspected.size, progress => {
         this.emit('download-progress', progress); this.sendToRenderer('update-download-progress', progress);
       });
-      const baseline = this.storageManager ? await this.storageManager.get('deploy', 'public-desktop-zip-baseline').catch(() => null) : null;
-      const reusedZip = await reusePublicDesktopZipBaseline({ baseline, receipt, profileRoot: PathManager.getUserDataPath() });
-      let zipPath = reusedZip;
-      if (reusedZip) transferMethod = 'reuse';
-      if (!zipPath) {
       assertDesktopDownloadCapacity(PathManager.getUserDataPath(), inspected.size);
       const updateRoot = path.join(PathManager.getUserDataPath(), 'deploy', 'managed-updates',
         `${receipt.version}-${crypto.randomUUID()}`);
       const downloadDir = path.join(updateRoot, 'download');
       fs.mkdirSync(downloadDir, { recursive: true, mode: 0o700 });
-      zipPath = path.join(downloadDir, inspected.name);
-      const differential = await tryPublicDesktopZipDelta({ baseline, receipt, repository: desktopReleaseRepository(),
-        profileRoot: PathManager.getUserDataPath(), destination: zipPath, executor: this.nodeHttpExecutor, onProgress: transfer.deltaProgress, onPayloadBytes: transfer.deltaPayload, onAttemptStarted: transfer.deltaAttemptStarted });
-      if (differential) transferMethod = 'delta';
-      if (!differential) {
-        assertDesktopDownloadCapacity(PathManager.getUserDataPath(), inspected.size);
-        const response = await fetch(url, { headers: { Accept: 'application/octet-stream', 'User-Agent': 'Aglit-Desktop-Updater' },
-          signal: AbortSignal.timeout(15 * 60 * 1000) });
-        if (!response.ok || !response.body) throw new Error(`Public desktop download failed: HTTP ${response.status}`);
-        let size = 0;
-        const sha256 = crypto.createHash('sha256'), sha512 = crypto.createHash('sha512');
-        const started = Date.now();
-        const verify = new Transform({ transform: (chunk: Buffer, _encoding, callback) => {
-          transfer!.fullPayload(chunk.length);
-          size += chunk.length;
-          if (size > inspected.size) { callback(new Error('Public desktop ZIP exceeds its inspected size.')); return; }
-          try { assertDesktopDownloadCapacity(PathManager.getUserDataPath(), chunk.length); }
-          catch (error) { callback(this.toError(error)); return; }
-          sha256.update(chunk); sha512.update(chunk);
-          const progress = { transferred: size, total: inspected.size, percent: size / inspected.size * 100,
-            bytesPerSecond: size * 1000 / Math.max(1, Date.now() - started) };
-          transfer!.fullProgress(progress);
-          callback(null, chunk);
-        } });
-        const destination = fs.createWriteStream(zipPath, { flags: 'wx', mode: 0o600 });
-        let owned: fs.Stats | undefined, verified = false;
-        destination.once('open', descriptor => {
-          try { owned = fs.fstatSync(descriptor); }
-          catch (error) { destination.destroy(this.toError(error)); }
-        });
-        try {
-          await pipeline(Readable.fromWeb(response.body as any), verify, destination);
-          if (size !== inspected.size || sha256.digest('hex') !== inspected.sha256 || sha512.digest('base64') !== inspected.sha512) {
-            throw new Error('Public desktop ZIP differs from its inspection receipt.');
-          }
-          const output = await fs.promises.open(zipPath, fs.constants.O_WRONLY | (fs.constants.O_NOFOLLOW || 0));
-          try { await output.sync(); } finally { await output.close(); }
-          verified = true;
-        } finally {
-          // Failed network/hash/capacity attempts never become a cache baseline.
-          // Remove only our exclusively created, now-closed partial ZIP.
-          if (!verified && owned) {
-            try {
-              const current = fs.lstatSync(zipPath);
-              if (current.isFile() && !current.isSymbolicLink() && current.nlink === 1 &&
-                  current.dev === owned.dev && current.ino === owned.ino) fs.unlinkSync(zipPath);
-            } catch { /* Unknown custody stays retained for inspection. */ }
-          }
-        }
-      }
-      }
+      const zipPath = path.join(downloadDir, inspected.name);
+      const started = Date.now();
+      await downloadPublicDesktopRelease(release, zipPath, received => {
+        assertDesktopDownloadCapacity(PathManager.getUserDataPath(), 0);
+        transfer!.fullProgress({transferred: received, total: inspected.size, percent: received / inspected.size * 100,
+          bytesPerSecond: received * 1000 / Math.max(1, Date.now() - started)});
+      });
+      transfer.fullPayload(inspected.size);
       transferVerified = true;
-      // A read-only cache hit must not overwrite a newer runtime's baseline.
-      if (this.storageManager && !reusedZip) await this.storageManager.put('deploy', 'public-desktop-zip-baseline', { archivePath: zipPath, receipt })
-        .catch(() => console.warn('[AutoUpdater] Verified ZIP retained without a persistent delta pointer.'));
       this.managedPublicUpdate = { archivePath: zipPath, receipt };
       this.managedPromotionGenerationId = null; this.managedPromotionSent = false;
       this.availableVersion = receipt.version; this.updateDownloaded = true;
       this.emit('update-downloaded', { version: receipt.version });
       this.sendToRenderer('update-downloaded', { version: receipt.version });
     } catch (error) { this.emitUpdateError(this.toError(error)); }
-    finally { transfer?.finish(transferMethod, transferVerified); this.isDownloadingUpdate = false; }
+    finally { transfer?.finish(transferVerified); this.isDownloadingUpdate = false; }
     if (this.updateDownloaded && this.automaticInstallEnabled()) await this.tryAutomaticInstall();
   }
 
@@ -535,28 +469,6 @@ export class AutoUpdaterService extends EventEmitter {
     }
   }
 
-  private pickManagedZipAsset(
-    metadata: DesktopReleaseMetadata
-  ): { name: string; url: string; size: number | null } | null {
-    const assets = Array.isArray(metadata.assets) ? metadata.assets : [];
-    const zipAsset = assets.find(asset => asset.name?.toLowerCase().endsWith('.zip'));
-    const fallback =
-      metadata.assetName?.toLowerCase().endsWith('.zip') && metadata.downloadUrl
-        ? {
-            name: metadata.assetName,
-            url: metadata.downloadUrl,
-            size: metadata.assetSizeBytes ?? null,
-          }
-        : null;
-    const asset = zipAsset
-      ? { name: zipAsset.name, url: zipAsset.url, size: zipAsset.size ?? null }
-      : fallback;
-    if (!asset?.name || !asset.url) {
-      return null;
-    }
-    return asset;
-  }
-
   private emitCheckingForUpdate(): void {
     console.log('🔍 Checking for updates...');
     this.isChecking = true;
@@ -571,7 +483,7 @@ export class AutoUpdaterService extends EventEmitter {
     this.updateDownloaded = false;
     this.availableUpdateInfo = info;
     this.availableUpdateSizeBytes = this.extractUpdateSizeBytes(info);
-    const isRequired = this.isRequiredUpdate(info.releaseNotes);
+    const isRequired = info.isRequired === true;
     if (isRequired) {
       console.log('🔴 This is a REQUIRED update');
     }
@@ -598,65 +510,8 @@ export class AutoUpdaterService extends EventEmitter {
   }
 
   private extractUpdateSizeBytes(info?: UpdateInfo | null): number | null {
-    if (!info) return null;
-    const files = (info.files || []).filter(Boolean);
-    if (files.length === 0) {
-      return null;
-    }
-
-    const pathHint =
-      typeof (info as { path?: unknown }).path === 'string'
-        ? (((info as { path?: string }).path ?? '') || '').trim()
-        : '';
-
-    const matchesPathHint = (file: (typeof files)[number]) => {
-      const url = typeof file?.url === 'string' ? file.url : '';
-      if (!pathHint || !url) return false;
-      return url === pathHint || url.endsWith(`/${pathHint}`) || url.endsWith(pathHint);
-    };
-
-    const pickByExtensions = (exts: string[]) =>
-      files.find(file => {
-        const url = typeof file?.url === 'string' ? file.url : '';
-        return exts.some(ext => url.toLowerCase().endsWith(ext));
-      });
-
-    const platformPreferredExts: string[] =
-      process.platform === 'darwin'
-        ? ['.zip']
-        : process.platform === 'win32'
-          ? ['.exe', '.msi']
-          : ['.appimage', '.deb', '.rpm', '.tar.gz', '.tar.bz2'];
-
-    const ignoreExts = ['.blockmap', '.dmg', '.pkg', '.yml', '.yaml'];
-
-    const preferredByPath = files.find(matchesPathHint);
-    const preferredByExt = pickByExtensions(platformPreferredExts);
-    const preferred = preferredByPath || preferredByExt;
-    if (preferred && typeof preferred.size === 'number' && preferred.size > 0) {
-      return preferred.size;
-    }
-
-    const candidateFiles = files.filter(file => {
-      const url = typeof file?.url === 'string' ? file.url : '';
-      return !ignoreExts.some(ext => url.toLowerCase().endsWith(ext));
-    });
-
-    const candidateSizes = candidateFiles
-      .map(file => (typeof file?.size === 'number' ? file.size : null))
-      .filter((size): size is number => typeof size === 'number' && size > 0);
-    if (candidateSizes.length > 0) {
-      return Math.max(...candidateSizes);
-    }
-
-    const fallbackSizes = files
-      .map(file => (typeof file?.size === 'number' ? file.size : null))
-      .filter((size): size is number => typeof size === 'number' && size > 0);
-    if (fallbackSizes.length > 0) {
-      return Math.max(...fallbackSizes);
-    }
-
-    return null;
+    const size = info?.files?.[0]?.size;
+    return Number.isSafeInteger(size) && size! > 0 ? size! : null;
   }
 
   private resolveMaxUpdateDownloadBytes(): number {
@@ -892,15 +747,4 @@ export class AutoUpdaterService extends EventEmitter {
     };
   }
 
-  private isRequiredUpdate(releaseNotes?: string | Array<{ note: string | null }> | null): boolean {
-    if (!releaseNotes) return false;
-    // electron-updater may return releaseNotes as a string or as an array of ReleaseNoteInfo
-    const text =
-      typeof releaseNotes === 'string'
-        ? releaseNotes
-        : Array.isArray(releaseNotes)
-          ? releaseNotes.map(n => n?.note ?? '').join('\n')
-          : '';
-    return text.includes('<!-- REQUIRED_UPDATE -->');
-  }
 }

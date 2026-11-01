@@ -19,8 +19,10 @@ aglit uninstall
 Run `aglit` in an interactive terminal to open the guided setup. `aglit init`
 also runs this flow and installs the signed runtime if it is missing. Setup asks
 for a computer name and AI provider, then enables Anywhere Access. It runs in
-the background without a window-mode prompt. After setup, `aglit ui`
-opens the Desktop window using the same app and profile. `aglit start` hides its window without disabling its connection.
+the background during setup, then opens the Desktop window when setup succeeds.
+`aglit start` and `aglit ui` open the window using the same app and profile.
+Use `aglit init --headless` or `aglit start --headless` to keep the window hidden
+without disabling its connection. `aglit --help` (or `aglit -h`) lists commands.
 
 Setup opens Aglit's Google login in the browser,
 detects existing Codex/Claude logins, and uses a configured authenticated provider

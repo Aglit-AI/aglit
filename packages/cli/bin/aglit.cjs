@@ -17,9 +17,9 @@ const help = `Aglit Computer Use
   aglit                         Interactive setup
   aglit init                    Install and register this computer
     [--name "Computer name"] [--provider codex|claude|auto]
-    [--account EMAIL] [--channel latest|canary|embedded]
+    [--account EMAIL] [--channel latest|canary|embedded] [--headed|--headless]
   aglit install                 Install the signed Desktop runtime
-  aglit start
+  aglit start [--headed|--headless]
   aglit ui
   aglit status [--json]
   aglit rename --name "Computer name"
@@ -34,7 +34,8 @@ const help = `Aglit Computer Use
   aglit invite EMAIL --team TEAM_ID
   aglit uninstall
 
-Aglit runs in the background. Use aglit ui to open the Desktop window.
+Setup and aglit start open the Desktop window by default.
+Use --headless to run in the background, or aglit ui to reopen the window.
 Use --json with install, init, start or status for non-interactive JSON output.
 Uninstall revokes access and purges only this installation. Mini Computer,
 VMs, shared browser profiles and original provider logins remain separate.
@@ -57,17 +58,18 @@ async function finishUninstall(receipt) {
 async function main() {
   const delegated = updates.delegate(__filename); if (delegated !== null) { process.exitCode = delegated; return; }
   const { values, positionals } = parseArgs({ options: {
-    name: { type: 'string' }, provider: { type: 'string' }, account: { type: 'string' },
+    headed: { type: 'boolean' }, headless: { type: 'boolean' }, name: { type: 'string' }, provider: { type: 'string' }, account: { type: 'string' },
     team: { type: 'string' }, workspace: { type: 'string' }, check: { type: 'boolean' }, channel: { type: 'string' }, open: { type: 'boolean' }, json: { type: 'boolean' }, help: { type: 'boolean', short: 'h' },
   }, allowPositionals: true, strict: true });
   const interactive = Boolean(process.stdin.isTTY && process.stderr.isTTY && !values.json && !process.env.CI);
   if (values.help || !positionals.length && !interactive) { process.stdout.write(help); return; }
   const [command = 'init', email] = positionals;
   const options = {
-    install: ['json', 'channel'], init: ['name', 'provider', 'account', 'json', 'channel'],
-    start: ['json', 'channel'], ui: ['json'], status: ['json'], update: ['check', 'channel', 'json'], updates: ['json'], enable: [], disable: [], rename: ['name', 'json'], console: ['json'], teams: ['json', 'open'], team: ['name', 'team', 'workspace', 'json'], pipelines: ['open', 'json'], providers: ['json'], invite: ['team'], uninstall: [],
+    install: ['json', 'channel'], init: ['name', 'provider', 'account', 'json', 'channel', 'headed', 'headless'],
+    start: ['json', 'channel', 'headed', 'headless'], ui: ['json'], status: ['json'], update: ['check', 'channel', 'json'], updates: ['json'], enable: [], disable: [], rename: ['name', 'json'], console: ['json'], teams: ['json', 'open'], team: ['name', 'team', 'workspace', 'json'], pipelines: ['open', 'json'], providers: ['json'], invite: ['team'], uninstall: [],
   };
   if (!Object.hasOwn(options, command) || Object.keys(values).some(key => !options[command].includes(key)) || positionals.length > (['invite', 'updates'].includes(command) ? 2 : 1)) throw Error('Invalid command or options. Run aglit --help.');
+  if (values.headed && values.headless) throw Error('Choose either --headed or --headless');
   if (command === 'updates' && !['on', 'off', 'status'].includes(email)) throw Error('Use aglit updates on|off|status');
   if (values.channel !== undefined && !['latest', 'canary', 'embedded'].includes(values.channel)) throw Error('Update channel must be latest, canary or embedded');
   if (values.team && !/^[A-Za-z0-9._:-]{1,128}$/.test(values.team)) throw Error('Invalid team ID');
@@ -113,7 +115,7 @@ async function main() {
     }
   }
   let name = values.name;
-  const mode = command === 'ui' ? 'headed' : 'headless';
+  const mode = command === 'ui' || !values.headless ? 'headed' : 'headless';
   if (command === 'init') {
     if (!installed()) {
       if (!interactive && !name) throw Error('Provide --name for unattended setup');
@@ -176,10 +178,10 @@ async function main() {
     if (command === 'pipelines' && values.open) await control('open-pipelines');
     ui.finish(command === 'teams' ? 'Your teams' : 'Your pipelines'); return;
   }
-  if (command === 'start' || command === 'ui' || command === 'init') {
+  if (command === 'start' || command === 'ui') {
     const window = await control('window', { mode });
     state = { ...state, ...window };
-    if (command === 'start' || command === 'ui') { ui.result(state); ui.finish(mode === 'headed' ? 'Desktop window opened' : 'Running in the background'); return; }
+    ui.result(state); ui.finish(mode === 'headed' ? 'Desktop window opened' : 'Running in the background'); return;
   }
   if (command === 'init') {
     assertSetupRuntime(state);
@@ -241,6 +243,7 @@ async function main() {
     });
     updates.rememberStatus(state);
     if (typeof state.deviceId !== 'string' || !state.deviceId) throw Error('Registration returned no device ID. Check aglit status before retrying.');
+    state = { ...state, ...await control('window', { mode }) };
     state = { ...state, employeeUrl: `https://console.aglit.ai/employees/${encodeURIComponent(state.deviceId)}` };
     ui.result(state); ui.finish('Anywhere Access enabled'); return;
   }

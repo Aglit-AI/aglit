@@ -313,3 +313,19 @@ missing proof must not become a whole-file exemption. Run source provenance
 preflight before allocating/signing a native build, then inspect the actual ZIP.
 After route retirement, retain its regenerated canonical API contract so normal
 schema generation does not dirty the frozen source during packaging.
+
+For guest Desktop npm update changes, verify the selected runtime tag and its
+matching `.qualification` package before attempting activation. On October 31,
+the Mac stable tag selected `5.0.16763-runtime.darwin-arm64`, but its qualification
+was absent; the Mac canary runtime tag was absent too. Preserve that publication
+blocker instead of falling back to retired GitHub assets or accepting an
+unqualified runtime. Exercise the shared CLI downloader against real published
+parts and verify the reconstructed ZIP hashes without executing the candidate.
+Include imported CLI helper leaves in Desktop's release source inputs.
+
+When removing a retired update transport, trace the native activation and initial
+Windows baseline workers too: their independent receipt reads and baseline ZIP
+acquisition must use the same qualified npm release source. Local Electron
+execution of the source updater can validate unavailable-release handling without
+activating a candidate; keep it isolated, stop its exact process, and distinguish
+that outcome from full VM promotion acceptance.
