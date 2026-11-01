@@ -15,6 +15,7 @@ import { AnchoredMenu } from '../AnchoredMenu';
 import { AgentMemoryDialog } from '../chat/dialog/AgentMemoryDialog';
 import { SettingsDialog } from '../settings/SettingsDialog';
 import { EmployeeDesktopPreviewPrefetch } from './EmployeeStreamThumbnail';
+import { UpgradeToProButton } from './UpgradeToProButton';
 
 type RemoteWorkspaceHeaderProps = {
   selector: React.ReactNode;
@@ -107,6 +108,7 @@ export function RemoteWorkspaceHeader({
         <div className="aglit-remote-workspace-selector min-w-0 flex-1 lg:w-[220px] lg:flex-none">
           {selector}
         </div>
+        <UpgradeToProButton />
         {reviewSummary ? (
           <div className="hidden min-w-0 items-center justify-center gap-2 lg:flex lg:flex-1">
             {reviewSummary}

@@ -6,6 +6,7 @@ import { WINDOWS_STORE_PRODUCTS, type WindowsStorePlan, type WindowsStoreBilling
 import subscriptionCopy from '../../../../host-setup-shared/src/ui/subscription-copy.json';
 import productIntro from '../../../../host-setup-shared/src/ui/product-intro-copy.json';
 import releasePolicy from '../../../../host-setup-shared/src/billing/release-policy.json';
+import { subscriptionTrialLabel } from '../../utils/subscriptionTrialLabel';
 
 type Status = PublicApiSchema.components['schemas']['SubscriptionAccessStatus'];
 type StoreBridge = { request(input: WindowsStoreBillingRequest): Promise<WindowsStoreBillingResult> };
@@ -14,11 +15,37 @@ const managementLinks = { apple: 'https://apps.apple.com/account/subscriptions',
 
 type Props = { userId?: string; client: ReturnType<typeof createDesktopPublicApiClient>; nativeStatus?: () => Promise<Status>; openExternal?: (url: string) => Promise<void>; checkoutIntent?: () => number | null };
 export function SharedSubscriptionSettings(props: Props) {
-  return releasePolicy.paidAccessEnabled ? <PaidSubscriptionSettings {...props} /> : <FreeReleaseSettings openExternal={props.openExternal} />;
+  return releasePolicy.paidAccessEnabled ? <PaidSubscriptionSettings {...props} /> : <FreeReleaseSettings {...props} />;
 }
 
-function FreeReleaseSettings({ openExternal }: Pick<Props, 'openExternal'>) {
+function FreeReleaseSettings({ userId, client, nativeStatus, openExternal }: Props) {
   const [error, setError] = useState('');
+  const [trial, setTrial] = useState<{ userId: string; status: Status } | null>(null);
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    if (!userId) return;
+    const controller = new AbortController();
+    const refresh = () => {
+      setNow(Date.now());
+      const request = nativeStatus ? nativeStatus() : client.invoke('/subscriptions/access', {}, {
+        signal: AbortSignal.any([controller.signal, AbortSignal.timeout(15000)]),
+      });
+      void request.then(status => {
+        if (!controller.signal.aborted) setTrial({ userId, status });
+      }).catch(() => { /* Keep free access available when trial status cannot be loaded. */ });
+    };
+    refresh();
+    const foreground = () => { if (document.visibilityState === 'visible') refresh(); };
+    window.addEventListener('focus', foreground);
+    const timer = window.setInterval(foreground, 60000);
+    return () => {
+      controller.abort();
+      window.clearInterval(timer);
+      window.removeEventListener('focus', foreground);
+    };
+  }, [userId, client, nativeStatus]);
+  const status = trial?.userId === userId ? trial?.status : null;
+  const trialLabel = status && !status.hasSubscription ? subscriptionTrialLabel(status.trialExpiresAt, now) : null;
   const follow = (event: import('react').MouseEvent<HTMLAnchorElement>, link: keyof typeof managementLinks | 'privacy' | 'eula', url: string) => {
     const nativeLinks = (window as unknown as { electronAPI?: { subscriptionLinks?: { open(link: string): Promise<void> } } }).electronAPI?.subscriptionLinks;
     if (!nativeLinks && !openExternal) return;
@@ -28,6 +55,11 @@ function FreeReleaseSettings({ openExternal }: Pick<Props, 'openExternal'>) {
   return <section className="space-y-4 rounded-xl border border-neutral-200 bg-white p-5 text-sm text-neutral-950 dark:border-neutral-800 dark:bg-neutral-950 dark:text-neutral-50" aria-label="Free personal access">
     <h3 className="font-medium">Free personal access</h3>
     <p>{productIntro.freeReleaseNotice}</p>
+    <p>New accounts include a 30-day free trial of Anywhere Access. You won’t be charged, and access continues after the trial in this release.</p>
+    {trialLabel ? <div className="space-y-1">
+      <p className="font-medium">Anywhere Access: {trialLabel}</p>
+      {status?.trialExpiresAt ? <p className="text-xs text-neutral-600 dark:text-neutral-400">Trial {status.trialExpiresAt > now ? 'ends' : 'ended'} {new Date(status.trialExpiresAt).toLocaleDateString()}. Anywhere Access stays free in this release, including after your trial ends.</p> : null}
+    </div> : null}
     <p>{subscriptionCopy.aiCredits}</p>
     <p>{productIntro.enterpriseLabel} <a className="underline" href={`mailto:${productIntro.enterpriseEmail}`}>{productIntro.enterpriseEmail}</a>.</p>
     <p className="flex flex-wrap gap-4 text-xs">
