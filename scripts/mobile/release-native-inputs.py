@@ -35,7 +35,7 @@ def stop_signal(_number, _frame):
     raise SystemExit('Native input build cancelled')
 
 
-def run_builder(command, log, env):
+def run_builder(command, log, env, timeout_seconds=10800):
     print('Building ' + log.stem, file=sys.stderr, flush=True)
     receipt = log.with_suffix('.process.json')
     observed_start = []
@@ -65,7 +65,7 @@ def run_builder(command, log, env):
         child = subprocess.Popen(command, env=env, stdout=stream, stderr=subprocess.STDOUT, start_new_session=True)
         try:
             record(child)
-            status = child.wait(timeout=3600)
+            status = child.wait(timeout=timeout_seconds)
         except BaseException:
             try:
                 os.killpg(child.pid, signal.SIGTERM)
