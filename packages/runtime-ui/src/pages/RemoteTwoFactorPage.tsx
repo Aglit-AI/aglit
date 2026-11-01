@@ -1,3 +1,4 @@
+import { authenticateRemoteDevicePairing, requiresRemoteDevicePairing } from '@aglit-ai/public-api-client/browser-device-identity';
 import { useTypedTranslation } from '@/i18n';
 
 import { FormEvent, useCallback, useEffect, useId, useRef, useState } from 'react';
@@ -145,9 +146,10 @@ export function RemoteTwoFactorPage({ onComplete, externalPublicKey }: RemoteTwo
   const [isComplete, setIsComplete] = useState(false);
   const [isInitializing, setIsInitializing] = useState(true);
 
+
   // Request 2FA challenge on mount
   const runSessionValidation = useCallback(
-    async (options?: { silent?: boolean }) => {
+    async (options?: { silent?: boolean; resetChallenge?: boolean }) => {
       const silent = options?.silent ?? false;
       if (!silent) {
         setIsInitializing(true);
@@ -156,11 +158,13 @@ export function RemoteTwoFactorPage({ onComplete, externalPublicKey }: RemoteTwo
       try {
         const headers: Record<string, string> = {};
 
-        await fetchRemoteAuthenticatedAccountEmail();
+        const account = await fetchRemoteAuthenticatedAccountEmail();
 
         const deviceId = getRemoteDeviceId();
         const { ok, payload } = await checkRemoteSurfaceAuth({
           deviceId,
+          pairDevice: Boolean(deviceId && requiresRemoteDevicePairing(deviceId, account)),
+          resetChallenge: options?.resetChallenge === true,
           headers,
         });
 
@@ -307,7 +311,7 @@ export function RemoteTwoFactorPage({ onComplete, externalPublicKey }: RemoteTwo
     setTwoFactorError(null);
 
     try {
-      await runSessionValidation({ silent: true });
+      await runSessionValidation({ silent: true, resetChallenge: true });
       setTwoFactorCode('');
     } catch (error) {
       console.error('[RemoteTwoFactor] Failed to request new code:', error);
@@ -346,38 +350,35 @@ export function RemoteTwoFactorPage({ onComplete, externalPublicKey }: RemoteTwo
 
         const clientInstanceId = clientInstanceIdRef.current;
         const deviceId = getRemoteDeviceId();
+        const account = await fetchRemoteAuthenticatedAccountEmail();
+        if (!deviceId || !account) throw new Error('An authenticated account and target computer are required for pairing.');
         let payload: any = null;
         const authResult = await runtimeAPI.authenticateAndCommitSecurityBootstrap({
           clientInstanceId,
           logPrefix: '[RemoteTwoFactor]',
           externalSigningPublicKey: useExternalKey ? externalPublicKey : null,
           request: async authBody => {
-            const requestBody: Record<string, string | undefined> = {
-              challengeId: twoFactorChallenge.challengeId,
+            return authenticateRemoteDevicePairing({
               code: digits,
-              deviceLabel: resolvedLabel,
-              clientInstanceId,
-              signingPublicKey: authBody.signingPublicKey,
-              signingKeyAlgorithm: authBody.signingKeyAlgorithm ?? undefined,
-              encryptionPublicKey: authBody.encryptionPublicKey,
-              ...(deviceId ? { deviceId } : {}),
-            };
-            const authResponse = await authenticateRemoteSurface({
-              deviceId,
-              headers: {
-                'X-Aglit-Device-Label': resolvedLabel,
+              binding: { deviceId, authenticatedEmail: account, challengeId: twoFactorChallenge.challengeId,
+                clientInstanceId, clientSigningPublicKey: authBody.signingPublicKey,
+                clientEncryptionPublicKey: authBody.encryptionPublicKey },
+              request: async pairing => {
+                const authResponse = await authenticateRemoteSurface({
+                  deviceId,
+                  headers: { 'X-Aglit-Device-Label': resolvedLabel },
+                  body: { ...authBody, signingKeyAlgorithm: authBody.signingKeyAlgorithm ?? 'Ed25519', challengeId: twoFactorChallenge.challengeId,
+                    deviceLabel: resolvedLabel, deviceId, pairing },
+                });
+                payload = authResponse.payload;
+                return authResponse.ok ? authResponse.payload : null;
               },
-              body: requestBody,
             });
-            payload = authResponse.payload;
-            return authResponse.ok && authResponse.payload?.authenticated
-              ? authResponse.payload
-              : null;
           },
         });
         payload = authResult?.payload ?? payload;
 
-        if (payload?.authenticated) {
+        if (authResult?.bootstrap && payload?.authenticated) {
           const sessionToken =
             authResult?.bootstrap?.sessionToken ?? authPayloadString(payload.sessionToken);
           const sessionId =

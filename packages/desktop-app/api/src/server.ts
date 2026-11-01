@@ -532,7 +532,7 @@ export async function createApp(
     // IMPORTANT: Keep in sync with index.html meta CSP and main.ts CSP
     const csp = [
       "default-src 'self'",
-      "script-src 'self' 'unsafe-inline' blob:",
+      "script-src 'self' 'wasm-unsafe-eval' 'unsafe-inline' blob:",
       "style-src 'self' 'unsafe-inline'",
       "img-src 'self' data: blob: https://*.aglit.ai https://www.google.com",
       "media-src 'self' data: blob:",

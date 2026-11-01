@@ -51,6 +51,7 @@ export type PublicApiSecurityBootstrapPayload = {
   authenticatedEmail?: unknown;
   serverEncryptionPublicKey?: unknown;
   deviceIdentityProof?: unknown;
+  devicePairingProof?: unknown;
   aglitAccess?: unknown;
   workspaceId?: unknown;
   deviceId?: unknown;

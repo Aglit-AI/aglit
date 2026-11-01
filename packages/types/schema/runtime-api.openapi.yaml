@@ -3858,6 +3858,20 @@ paths:
       summary: Check authentication status
       tags: [Auth]
       parameters:
+        - name: resetChallenge
+          in: query
+          required: false
+          description: Explicitly cancel the prior code and issue a replacement; ordinary identity pairing requests reuse the pending code.
+          schema:
+            type: string
+            enum: ['1']
+        - name: pairDevice
+          in: query
+          required: false
+          description: Request identity pairing even when a legacy session exists or recurring 2FA is disabled. Never grants access or resets the challenge.
+          schema:
+            type: string
+            enum: ['1']
         - name: deviceId
           in: query
           required: false
@@ -3911,10 +3925,38 @@ paths:
             schema:
               type: object
               properties:
+                deviceId:
+                  type: string
+                  minLength: 1
+                  maxLength: 128
+                  description: Explicit target; must match the independently authorized query/device scope.
+                deviceLabel:
+                  type: string
+                  maxLength: 256
                 challengeId:
                   type: string
                 code:
                   type: string
+                pairing:
+                  type: object
+                  additionalProperties: false
+                  required: [version, stage, message]
+                  properties:
+                    version:
+                      type: integer
+                      enum: [1]
+                    stage:
+                      type: string
+                      enum: [start, finish]
+                    message:
+                      type: string
+                      minLength: 1
+                      maxLength: 2048
+                    exchangeId:
+                      type: string
+                      minLength: 1
+                      maxLength: 128
+                  description: OPAQUE exchange using the locally displayed code; never send the code with this field.
                 apiKey:
                   type: string
                 cryptoEnabled:
@@ -3947,6 +3989,35 @@ paths:
                 properties:
                   authenticated:
                     type: boolean
+                  pairing:
+                    type: object
+                    additionalProperties: false
+                    required: [version, exchangeId, message]
+                    properties:
+                      version:
+                        type: integer
+                        enum: [1]
+                      exchangeId:
+                        type: string
+                        maxLength: 128
+                      message:
+                        type: string
+                        maxLength: 2048
+                  devicePairingProof:
+                    type: object
+                    additionalProperties: false
+                    required: [version, exchangeId, confirmation]
+                    properties:
+                      version:
+                        type: integer
+                        enum: [1]
+                      exchangeId:
+                        type: string
+                        maxLength: 128
+                      confirmation:
+                        type: string
+                        pattern: '^[a-f0-9]{64}$'
+
                     description: Whether the runtime session is authenticated; gateway viewer authorization alone does not authenticate an encrypted session.
                   viewerAuthorized:
                     type: boolean

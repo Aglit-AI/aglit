@@ -1,3 +1,4 @@
+import { devicePairingContext, startDevicePairingServer, type DevicePairingBinding } from '@aglit-ai/crypto/remote-device-pairing';
 import { signRemoteDeviceBootstrap } from './remote-device-identity';
 import * as path from 'node:path';
 import { RemoteRequestReplayGuard } from './remote-request-replay-guard';
@@ -78,6 +79,7 @@ type DeviceEncryptionMaterial = {
 
 type StoredChallenge = RemoteTwoFactorChallenge & {
   code: string | null;
+  pairingOnly?: boolean;
 };
 
 // Activity never grants or extends access. Credentials and expiry remain in PersistedState.
@@ -202,6 +204,11 @@ interface EncryptionKeyCacheEntry {
 export class RemoteSessionService {
   private sessions = new Map<string, StoredSession>();
   private challenges = new Map<string, StoredChallenge>();
+  // PAKE state is one-use and memory-only. Restart requires a fresh exchange.
+  private pairingExchanges = new Map<string, {
+    exchangeId: string; context: string; expiresAt: number;
+    finish?: (message: string) => string;
+  }>();
   private initialized = false;
   private initializationPromise: Promise<void> | null = null;
   private readonly stateWriter = new DirtyStateWriter(() => this.writeStateSnapshot());
@@ -972,6 +979,63 @@ export class RemoteSessionService {
     return this.toChallenge(challenge, false);
   }
 
+  async beginDevicePairing(binding: DevicePairingBinding, message: string, userAgent?: string | null) {
+    await this.ensureInitialized();
+    await this.cleanupExpiredEntries();
+    for (const [id, exchange] of this.pairingExchanges) if (exchange.expiresAt <= Date.now()) this.pairingExchanges.delete(id);
+    const context = devicePairingContext(binding);
+    const challenge = this.challenges.get(binding.challengeId);
+    const expiresAt = challenge ? Date.parse(challenge.expiresAt) : NaN;
+    if (!Number.isFinite(expiresAt) || !challenge || challenge.userEmail !== binding.authenticatedEmail ||
+        challenge.deviceFingerprint !== this.computeDeviceFingerprint(binding.authenticatedEmail, userAgent, binding.clientInstanceId) ||
+        challenge.status !== 'pending' || !challenge.code ||
+        expiresAt <= Date.now() || challenge.attempts >= MAX_CHALLENGE_ATTEMPTS) {
+      throw new Error('Device pairing challenge unavailable; request a new code.');
+    }
+    // Count every server response, including abandoned/wrong-code attempts. An
+    // attacker cannot obtain unlimited password guesses by skipping the finish.
+    challenge.attempts += 1;
+    challenge.lastAttemptAt = this.now();
+    challenge.pairingOnly = true;
+    const exchange = { exchangeId: randomUUID(), context, expiresAt,
+      finish: undefined as ((message: string) => string) | undefined };
+    this.pairingExchanges.set(binding.challengeId, exchange);
+    this.markDirty();
+    await this.persistState();
+    const protocol = await startDevicePairingServer(challenge.code, binding, message);
+    if (this.pairingExchanges.get(binding.challengeId) !== exchange || challenge.status !== 'pending' ||
+        exchange.expiresAt <= Date.now()) throw new Error('Device pairing exchange expired or superseded.');
+    exchange.finish = protocol.finish;
+    return { version: 1 as const, exchangeId: exchange.exchangeId, message: protocol.message };
+  }
+
+  async finishDevicePairing(binding: DevicePairingBinding, exchangeId: string, message: string,
+    context: { userAgent?: string | null; ipAddress?: string | null; signingKeyAlgorithm?: SigningKeyAlgorithm | null }) {
+    await this.ensureInitialized();
+    const exchange = this.pairingExchanges.get(binding.challengeId);
+    const challenge = this.challenges.get(binding.challengeId);
+    if (!exchange || exchange.exchangeId !== exchangeId) throw new Error('Device pairing exchange unavailable.');
+    // Consume before verification/minting, including failed proofs and races.
+    this.pairingExchanges.delete(binding.challengeId);
+    if (!exchange.finish || exchange.context !== devicePairingContext(binding) || exchange.expiresAt <= Date.now() ||
+        !challenge || challenge.status !== 'pending' || !challenge.code ||
+        challenge.userEmail !== binding.authenticatedEmail ||
+        challenge.deviceFingerprint !== this.computeDeviceFingerprint(binding.authenticatedEmail, context.userAgent, binding.clientInstanceId)) {
+      throw new Error('Device pairing verification failed.');
+    }
+    const pairingKey = exchange.finish(message);
+    challenge.status = 'verified';
+    challenge.verifiedAt = this.now();
+    challenge.code = null;
+    this.markDirty();
+    const result = await this.mintSession({ userEmail: binding.authenticatedEmail,
+      deviceFingerprint: challenge.deviceFingerprint, deviceLabel: challenge.deviceLabel,
+      userAgent: context.userAgent, ipAddress: context.ipAddress,
+      signingPublicKey: binding.clientSigningPublicKey, signingKeyAlgorithm: context.signingKeyAlgorithm,
+      encryptionPublicKey: binding.clientEncryptionPublicKey, encryptionKeyAlgorithm: 'ECDH-P256' });
+    return { ...result, pairingKey, pairingExchangeId: exchangeId };
+  }
+
   /**
    * Verify a submitted 2FA code and mint a remote session token.
    */
@@ -1000,6 +1064,9 @@ export class RemoteSessionService {
         message: 'Two-factor challenge not found or expired.',
       };
     }
+
+    // Once PAKE starts, never accept a relay-visible plaintext-code downgrade.
+    if (challenge.pairingOnly) return { success: false, reason: 'invalid_code', message: 'Complete device pairing or request a new code.' };
 
     if (challenge.status === 'verified') {
       const existingSession = Array.from(this.sessions.values()).find(

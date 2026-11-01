@@ -1,3 +1,5 @@
+import { authenticateRemoteDevicePairing, requiresRemoteDevicePairing } from '@aglit-ai/public-api-client/browser-device-identity';
+import { fetchRemoteAuthenticatedAccountEmail } from '../utils/remoteAuthenticatedAccount';
 import { subscribeWarmChatReads, warmChatReadRevision, warmChatReadInvalidation, revokeWarmChatRead } from '../utils/warmChatRead';
 import { shouldEnrollMissingRemoteIdentityProof } from '../utils/remoteSurfaceAuthPayload';
 import { buildSessionAssetUrl } from '@/components/shared/SecureMedia';
@@ -62,6 +64,7 @@ import {
   getPublicChatSessionOwnerToken,
   getPublicRuntimeApiKey,
   getRemoteDeviceId,
+  getRemoteUserEmail,
   getRemotePublicApiAuthHeaders,
   getRemoteSessionClientId,
   getRemoteSessionId,
@@ -3245,10 +3248,14 @@ function ResolvedRemoteChatPage({
           headers['X-Aglit-Remote-Session'] = existingToken;
         }
 
-        const authUrl =
+        let authUrl =
           options?.forceChallengeReset === true
             ? `${remoteChatAuthPath}${remoteChatAuthPath.includes('?') ? '&' : '?'}resetChallenge=1`
             : remoteChatAuthPath;
+        const identityDeviceId = remoteRouteDeviceId || getRemoteDeviceId();
+        if (identityDeviceId && requiresRemoteDevicePairing(identityDeviceId, getRemoteUserEmail())) {
+          authUrl += `${authUrl.includes('?') ? '&' : '?'}pairDevice=1`;
+        }
 
         if (!isPublicChat && existingToken) {
           try {
@@ -4265,6 +4272,7 @@ function ResolvedRemoteChatPage({
     },
     [
       remoteChatAuthPath,
+      remoteRouteDeviceId,
       isPublicChat,
       canShowEmailLoginDialog,
       syncRecoveredWorkspaceDeviceId,
@@ -4603,7 +4611,10 @@ function ResolvedRemoteChatPage({
           'X-Requested-With': 'XMLHttpRequest',
         };
 
-        const clientInstanceId = clientInstanceIdRef.current;
+        const clientInstanceId = clientInstanceIdRef.current ?? getRemoteSessionClientId();
+        const deviceId = remoteRouteDeviceId || getRemoteDeviceId();
+        const account = await fetchRemoteAuthenticatedAccountEmail();
+        if (!deviceId || !account) throw new Error('Authenticated pairing scope unavailable');
         if (clientInstanceId) {
           headers['X-Aglit-Client-Instance'] = clientInstanceId;
         }
@@ -4615,7 +4626,6 @@ function ResolvedRemoteChatPage({
         }
 
         let payload: any = null;
-        let responseBodyText: string | null = null;
         try {
           const authResult = await runtimeAPI.authenticateAndCommitSecurityBootstrap({
             clientInstanceId: clientInstanceId ?? getRemoteSessionClientId(),
@@ -4629,43 +4639,40 @@ function ResolvedRemoteChatPage({
               ? restoredSigningKeys?.algorithm
               : null,
             request: async authBody => {
-              const requestBody: Record<string, string | undefined> = {
-                challengeId: twoFactorChallenge.challengeId,
-                code: digits,
-                deviceLabel: resolvedLabel,
-                clientInstanceId,
-                signingPublicKey: authBody.signingPublicKey,
-                signingKeyAlgorithm: authBody.signingKeyAlgorithm ?? undefined,
-                encryptionPublicKey: authBody.encryptionPublicKey,
-              };
-              const controller = new AbortController();
-              const timeoutId = setTimeout(() => controller.abort(), 15000);
-              let response: Response;
-              try {
-                response = await fetch(remoteChatAuthPath, {
-                  method: 'POST',
-                  credentials: 'include',
-                  headers,
-                  body: JSON.stringify(requestBody),
-                  signal: controller.signal,
-                });
-              } finally {
-                clearTimeout(timeoutId);
-              }
-              responseBodyText = await response.text();
-              const trimmedBody = responseBodyText.trim();
-              const nextPayload = trimmedBody.length > 0 ? JSON.parse(trimmedBody) : null;
-              payload = nextPayload;
-              return response.ok && nextPayload?.authenticated ? nextPayload : null;
+              return authenticateRemoteDevicePairing({ code: digits,
+                binding: { deviceId, authenticatedEmail: account, challengeId: twoFactorChallenge.challengeId,
+                  clientInstanceId, clientSigningPublicKey: authBody.signingPublicKey,
+                  clientEncryptionPublicKey: authBody.encryptionPublicKey },
+                request: async pairing => {
+                  const controller = new AbortController();
+                  const timeoutId = setTimeout(() => controller.abort(), 15000);
+                  let response: Response;
+                  try {
+                    response = await fetch(remoteChatAuthPath, {
+                      method: 'POST', credentials: 'include', headers,
+                      body: JSON.stringify({ ...authBody, challengeId: twoFactorChallenge.challengeId,
+                        deviceLabel: resolvedLabel, deviceId, pairing }), signal: controller.signal,
+                    });
+                  } finally { clearTimeout(timeoutId); }
+                  const responseBodyText = await response.text();
+                  const trimmedBody = responseBodyText.trim();
+                  const nextPayload = trimmedBody.length > 0 ? JSON.parse(trimmedBody) : null;
+                  payload = nextPayload;
+                  return response.ok ? nextPayload : null;
+                },
+              });
             },
           });
-          if (authResult?.payload) {
+          if (authResult?.payload && authResult.bootstrap) {
             payload = authResult.payload;
+          } else if (payload?.authenticated) {
+            payload = { authenticated: false, reason: 'pairing_failed' };
           }
         } catch {
-          if (!responseBodyText) {
-            payload = null;
-          }
+          // Never treat an authenticated response as committed when identity or
+          // key verification failed in the shared bootstrap manager.
+          payload = { authenticated: false, reason: 'pairing_failed',
+            message: 'Pairing failed. Check the code on the target computer or request a new code.' };
         }
         const responseMessage = sanitizeRemoteErrorMessage(
           payload && typeof payload?.message === 'string' ? payload.message : null
@@ -4728,6 +4735,7 @@ function ResolvedRemoteChatPage({
     [
       runSessionValidation,
       remoteChatAuthPath,
+      remoteRouteDeviceId,
       twoFactorChallenge,
       twoFactorCode,
       twoFactorDeviceLabel,
