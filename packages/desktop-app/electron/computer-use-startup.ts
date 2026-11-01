@@ -25,7 +25,23 @@ export function setComputerUseStartup(enabled: boolean): void {
     if (!stat.isFile() || stat.isSymbolicLink() || stat.nlink !== 1 || stat.uid !== process.getuid?.() || stat.size > 65536)
       throw new Error('Original Computer Use startup owner required');
     const previous = JSON.parse(execFileSync('/usr/bin/plutil', ['-convert', 'json', '-o', '-', file], { encoding: 'utf8', timeout: 10000, maxBuffer: 65536 }));
-    if (previous.Label !== label || JSON.stringify(previous.ProgramArguments) !== JSON.stringify([executable, '--computer-use']))
+    let sameInstallation = JSON.stringify(previous.ProgramArguments) === JSON.stringify([executable, '--computer-use']);
+    if (!sameInstallation) {
+      // An npm update keeps the original installation's private rollback receipt.
+      // Accept only that exact prior executable, never an arbitrary login item.
+      const root = path.dirname(app.getPath('userData'));
+      const receiptFile = path.join(root, 'installation.previous.json');
+      if (path.basename(root) === 'Aglit Computer Use' && fs.existsSync(receiptFile)) {
+        const receiptStat = fs.lstatSync(receiptFile);
+        if (receiptStat.isFile() && !receiptStat.isSymbolicLink() && receiptStat.nlink === 1 && receiptStat.uid === process.getuid?.() && !(receiptStat.mode & 0o077) && receiptStat.size <= 65536) {
+          const receipt = JSON.parse(fs.readFileSync(receiptFile, 'utf8'));
+          sameInstallation = receipt.kind === 'aglit-computer-use-installation-v1' && receipt.root === root && receipt.profile === app.getPath('userData') &&
+            typeof receipt.executable === 'string' && receipt.executable.startsWith(root + path.sep) && fs.realpathSync(receipt.executable) === receipt.executable &&
+            JSON.stringify(previous.ProgramArguments) === JSON.stringify([receipt.executable, '--computer-use']);
+        }
+      }
+    }
+    if (previous.Label !== label || !sameInstallation)
       throw new Error('Unrelated startup entry preserved');
   } else if (!enabled) return;
   const target = `gui/${process.getuid?.()}/${label}`;
