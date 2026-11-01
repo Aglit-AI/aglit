@@ -20,7 +20,7 @@ async function publisherToken() {
   const before = keychain.describeSecret('npm-publish-token');
   const token = keychain.readSecretText('npm-publish-token');
   need(/^npm_[A-Za-z0-9_]{20,1000}$/.test(token), 'NPM_RUNTIME_PUBLISHING_CREDENTIAL');
-  const response = await fetch('https://registry.npmjs.org/-/whoami', {redirect: 'error', headers: {Authorization: 'Bearer ' + token}, signal: AbortSignal.timeout(15000)});
+  const response = await registry.request('https://registry.npmjs.org/-/whoami', {headers: {Authorization: 'Bearer ' + token}});
   const text = await response.text();
   need(response.ok && Buffer.byteLength(text) <= 4096, 'NPM_RUNTIME_COMPANY_PUBLISHER_REQUIRED');
   let identity;

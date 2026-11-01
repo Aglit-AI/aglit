@@ -2,9 +2,26 @@
 const contract = require('./npm-runtime-contract.cjs');
 const need = (value, message) => { if (!value) throw Object.assign(Error(message), {code:message}); };
 const registry = 'https://registry.npmjs.org/';
+// Registry transport can fail briefly while a qualified immutable release remains valid.
+async function request(url, options = {}) {
+  const target = new URL(url);
+  need(target.protocol === 'https:' && target.hostname === 'registry.npmjs.org' && !target.port && !target.username && !target.password, 'NPM_RUNTIME_REGISTRY_URL');
+  for (let attempt = 0; attempt < 3; attempt++) {
+    let response;
+    try { response = await fetch(url, {...options, redirect: 'error', signal: AbortSignal.timeout(30000)}); }
+    catch (error) {
+      if (!(error instanceof TypeError || ['TimeoutError', 'AbortError'].includes(error?.name))) throw error;
+      if (attempt === 2) throw Object.assign(Error('NPM_RUNTIME_REGISTRY_UNAVAILABLE'), {code:'NPM_RUNTIME_REGISTRY_UNAVAILABLE'});
+    }
+    if (response && response.status !== 429 && response.status < 500) return response;
+    if (response) { try { await response.body?.cancel(); } catch {} }
+    if (attempt === 2) throw Object.assign(Error('NPM_RUNTIME_REGISTRY_UNAVAILABLE'), {code:'NPM_RUNTIME_REGISTRY_UNAVAILABLE'});
+    await new Promise(resolve => setTimeout(resolve, 1000 * (attempt + 1)));
+  }
+}
 async function manifest(selector) {
   need(typeof selector === 'string' && /^[a-zA-Z0-9.-]{1,180}$/.test(selector), 'NPM_RUNTIME_SELECTOR');
-  const response = await fetch(registry + '@aglit-ai%2fcli/' + encodeURIComponent(selector), {redirect: 'error', signal: AbortSignal.timeout(30000)});
+  const response = await request(registry + '@aglit-ai%2fcli/' + encodeURIComponent(selector));
   if (response.status === 404) return null;
   need(response.ok && response.body, 'NPM_RUNTIME_REGISTRY_UNAVAILABLE');
   let size = 0; const chunks = [];
@@ -71,4 +88,4 @@ async function waitForReady(read, {timeoutMs = 0, intervalMs = 15000, onWaiting}
     }
   }
 }
-module.exports = {manifest, qualifiedVersion, ready, publishedInspection, assertLatestReady, waitForReady};
+module.exports = {request, manifest, qualifiedVersion, ready, publishedInspection, assertLatestReady, waitForReady};
