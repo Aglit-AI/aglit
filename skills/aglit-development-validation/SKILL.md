@@ -70,3 +70,9 @@ editor/icon and require every executable byte to match. Generated schema proofs
 need the same exact authored context on both platforms, with original non-email
 scans retained. Check changed code/icon/ASAR and unknown email, wrong context,
 plain and UTF-16 credential rejection before normal publication.
+
+For CLI updater edits, exercise the real Git-source npm pack and complete privacy scan. Its public company-publisher predicate is admitted by an exact reviewed updater hash; update that narrow hash after reviewing the changed module, and verify a modified updater still fails at that gate. Syntax checks do not exercise this boundary.
+
+When handing Pipelines from a source poller to the installed runtime, verify the next actual dependency preparation and completed-receipt progression. Launch Services must receive the selected native package-manager PATH explicitly, and the owned login entry must preserve it. A ready controller alone did not prove these paths; an older installed controller also failed to save a completed receipt before preparing its next stage. Preserve original native commands and use the supported release/recovery path.
+
+Public API publication custody uses a hashed native hardware identity and OS account. DHCP can change the network hostname mid-deployment. Keep legacy intents immutable; a mismatched legacy hostname needs explicit trusted original-occurrence evidence during protected reconciliation, including its positive native closure and actual provider readback.
