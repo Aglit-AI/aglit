@@ -1,9 +1,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { Readable } from 'node:stream';
 import { isMainThread } from 'node:worker_threads';
-import { parseReceipt } from '../../../../../../scripts/deploy/github-package-contract.cjs';
+import { npmDesktopRelease, desktopRuntimeParts } from './npm-desktop-release';
 import { preparePublicDesktopActivationNative, discardPublicDesktopPreparationNative, nativePreparationChildrenClosed, runNative } from './public-desktop-activation-native';
 import { readCustomerGuestLocalOwner } from '../user/customer-guest-local-owner';
 
@@ -69,17 +68,9 @@ async function qualifyWindowsDesktopBaselineNative(profileRoot: string, reposito
   if (!selected&&signature.trim() === 'signed') return { kind: 'signed', ...expected };
   if (!['signed','unsigned'].includes(signature.trim())) throw Error('Original Windows publisher unknown');
 
-  const response = await fetch(`${repository}/releases/download/v${info.version}/github-release-win.json`, {
-    signal: AbortSignal.any([signal, AbortSignal.timeout(30_000)]), redirect: 'follow',
-  });
-  if (!response.ok || !response.body) throw Error('Current public baseline unavailable');
-  const chunks: Buffer[] = []; let receiptBytes = 0;
-  for await (const chunk of response.body as any) {
-    running(); receiptBytes += chunk.length;
-    if (receiptBytes > 65_536) throw Error('Current public baseline receipt exceeded bound');
-    chunks.push(Buffer.from(chunk));
-  }
-  const receipt = parseReceipt(JSON.parse(Buffer.concat(chunks).toString('utf8')));
+  const release = await npmDesktopRelease('win', info.version + '-runtime.win32-x64');
+  running();
+  const {receipt} = release;
   if (receipt.package !== 'desktop-app' || receipt.platform !== 'win' || receipt.version !== info.version ||
       receipt.sourceCommit !== expected.sourceCommit || (!selected&&receipt.windowsSigningPolicy !== 'unsigned-user-accepted') ||
       selected&&(receipt.version!==selected.version||receipt.assets[2].sha256!==selected.archiveSha256)) {
@@ -107,13 +98,9 @@ async function qualifyWindowsDesktopBaselineNative(profileRoot: string, reposito
   archiveFd=fs.openSync(archivePath,fs.constants.O_WRONLY|fs.constants.O_CREAT|fs.constants.O_EXCL|(fs.constants.O_NOFOLLOW||0),0o600);
   ownedArchive=fs.fstatSync(archiveFd,{bigint:true});
   if(!ownedArchive.isFile()||ownedArchive.nlink!==1n||ownedArchive.size!==0n)throw Error('Fresh initial baseline ZIP required');
-  const download = await fetch(`${repository}/releases/download/v${receipt.version}/${asset.name}`, {
-    signal: AbortSignal.any([signal, AbortSignal.timeout(15 * 60_000)]),
-  });
-  if (!download.ok || !download.body) throw Error('Current public baseline ZIP unavailable');
   let size = 0;
   const sha256 = crypto.createHash('sha256'), sha512 = crypto.createHash('sha512');
-  for await(const chunk of Readable.fromWeb(download.body as any)) {
+  for await(const chunk of desktopRuntimeParts({...release.npm, signal})) {
     running();const bytes=Buffer.isBuffer(chunk)?chunk:Buffer.from(chunk);
     size+=bytes.length;if(size>asset.size)throw Error('Current public baseline ZIP exceeded bound');
     sha256.update(bytes);sha512.update(bytes);

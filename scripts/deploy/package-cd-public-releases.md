@@ -78,10 +78,10 @@ the original running supervisor; it does not use the Host installer or restart
 the VM. A whole native baseline update and a compatible code delta are separate
 delivery operations.
 
-Supervised Mac Desktop ZIP downloads reuse verified cached bytes through the
-existing differential downloader. See [ZIP delta behavior and acceptance](README-public-desktop-deltas.md)
-for cache, full-download fallback and platform limits. Native promotion still
-requires the complete reconstructed archive and its original signature gates.
+Guest Desktop updates use the shared CLI npm downloader for one verified ZIP
+acquisition path. Native qualification, npm package integrity, runtime part hashes
+and complete archive hashes are required before supervisor activation. There is
+no GitHub delta, cached-ZIP fallback or separate platform download algorithm.
 
 Continuous builds use `major.minor.(basePatch + ancestorCommitCount)` from their
 frozen Git source. Both platforms derive the same version without editing tracked

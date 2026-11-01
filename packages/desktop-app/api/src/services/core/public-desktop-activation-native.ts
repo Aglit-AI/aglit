@@ -4,6 +4,7 @@ import crypto from 'node:crypto';
 import {execFile,type ChildProcess} from 'node:child_process';
 import {isMainThread} from 'node:worker_threads';
 import {parseReceipt,type ReleaseReceipt} from '../../../../../../scripts/deploy/github-package-contract.cjs';
+import {npmDesktopRelease} from './npm-desktop-release';
 import {createPublicReleaseSelection} from '../../../../../../scripts/deploy/public-release-selection.cjs';
 import {prepareManagedWindowsFullBundle} from '../../../../../../scripts/deploy/managed-windows-full-bundle.cjs';
 import {assertDesktopUpdateAllocationCapacity,publicDesktopZipExpandedBytes} from './public-desktop-download-capacity';
@@ -58,13 +59,12 @@ export async function preparePublicDesktopActivationNative(input:PublicDesktopUp
   assertRunning();
   if(!input||Object.keys(input).sort().join(',')!=='archivePath,receipt')throw Error('Closed public Desktop activation required');
   const receipt=parseReceipt(input.receipt),platform=process.platform==='darwin'?'mac':process.platform==='win32'?'win':null;
-  if(receipt.package!=='desktop-app'||receipt.platform!==platform||process.arch!==(platform==='mac'?'arm64':'x64'))throw Error('Native Desktop public platform required');
+  if(!platform||receipt.package!=='desktop-app'||receipt.platform!==platform||process.arch!==(platform==='mac'?'arm64':'x64'))throw Error('Native Desktop public platform required');
   if(selectionRoot && selectionRoot!==profileRoot)throw Error('Original update profile changed');
   selectionRoot??=profileRoot;const repository=selectedRepository();if(repository!==repositoryExpected)throw Error('Original public channel changed');
-  const response=await fetch(repository+'/releases/download/v'+receipt.version+'/github-release-'+platform+'.json',{signal:AbortSignal.any([signal,AbortSignal.timeout(30000)])});
-  if(!response.ok||!response.body)throw Error('Actual public Desktop receipt unavailable');
-  const chunks:Buffer[]=[];let size=0;for await(const chunk of response.body as any){size+=chunk.length;if(size>65536)throw Error('Bounded public Desktop receipt required');chunks.push(Buffer.from(chunk));}
-  if(JSON.stringify(parseReceipt(JSON.parse(Buffer.concat(chunks).toString('utf8'))))!==JSON.stringify(receipt))throw Error('Actual public Desktop receipt changed');
+  const actual=await npmDesktopRelease(platform,receipt.version+'-runtime.'+(platform==='mac'?'darwin-arm64':'win32-x64'));
+  assertRunning();
+  if(JSON.stringify(actual.receipt)!==JSON.stringify(receipt))throw Error('Actual public Desktop receipt changed');
   const canonical=(value:string)=>process.platform==='win32'?value.toLowerCase():value;
   const admitted=path.resolve(profileRoot,'deploy','managed-updates'),archive=path.resolve(input.archivePath);
   if(!canonical(archive).startsWith(canonical(admitted)+path.sep)||canonical(fs.realpathSync(archive))!==canonical(archive))throw Error('Public ZIP must remain in the original profile');
