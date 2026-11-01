@@ -36,7 +36,6 @@ const externalModules = [
   'ws',
   'semver',
   'detect-libc',
-  '@xenova/transformers',
   '@hurdlegroup/robotjs',
 
 

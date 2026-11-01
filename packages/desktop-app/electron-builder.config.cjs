@@ -14,7 +14,6 @@ const EXTERNAL_RUNTIME_PROVIDER_PACKAGES = [
   'cloudflared',
 ];
 const EXTERNAL_RUNTIME_VISION_PACKAGES = [
-  '@xenova/transformers',
   'onnxruntime-node',
   'onnxruntime-web',
   '@mediapipe/camera_utils',

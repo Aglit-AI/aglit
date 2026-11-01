@@ -101,7 +101,6 @@ const externalModules = [
   'semver',
   'detect-libc',
   'onnxruntime-node',
-  '@xenova/transformers',
   '@aglit-ai/sdk',
   'pdf-parse',
   '@hurdlegroup/robotjs',

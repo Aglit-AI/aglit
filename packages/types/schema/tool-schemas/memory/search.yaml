@@ -34,6 +34,3 @@ $defs:
       includeSessions:
         type: boolean
         description: Include indexed session/chat matches in results.
-      semanticRerank:
-        type: boolean
-        description: "Enable hybrid semantic reranking (default: true)."

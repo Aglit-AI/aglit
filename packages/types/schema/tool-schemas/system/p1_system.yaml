@@ -28,7 +28,6 @@ p1_system:
       - $ref: ./native_mcp_approval_coverage.yaml#/$defs/P1SystemNativeMcpApprovalCoverageInput
       - $ref: ./request_clarification.yaml#/$defs/P1SystemRequestClarificationInput
       - $ref: ./respond_to_user.yaml#/$defs/P1SystemRespondToUserInput
-      - $ref: ./create_api_key.yaml#/$defs/P1SystemCreateApiKeyInput
       - $ref: ./get_chat_config.yaml#/$defs/P1SystemGetChatConfigInput
       - $ref: ./update_chat_config.yaml#/$defs/P1SystemUpdateChatConfigInput
       - $ref: ./host_vm_control.yaml#/$defs/P1SystemHostVmControlInput
@@ -70,7 +69,6 @@ p1_system:
         native_mcp_approval_coverage: ./native_mcp_approval_coverage.yaml#/$defs/P1SystemNativeMcpApprovalCoverageInput
         request_clarification: ./request_clarification.yaml#/$defs/P1SystemRequestClarificationInput
         respond_to_user: ./respond_to_user.yaml#/$defs/P1SystemRespondToUserInput
-        create_api_key: ./create_api_key.yaml#/$defs/P1SystemCreateApiKeyInput
         get_chat_config: ./get_chat_config.yaml#/$defs/P1SystemGetChatConfigInput
         update_chat_config: ./update_chat_config.yaml#/$defs/P1SystemUpdateChatConfigInput
         host_vm_control: ./host_vm_control.yaml#/$defs/P1SystemHostVmControlInput
@@ -111,7 +109,6 @@ p1_system:
       - $ref: ./native_mcp_approval_coverage.yaml#/$defs/P1SystemNativeMcpApprovalCoverageOutput
       - $ref: ./request_clarification.yaml#/$defs/P1SystemRequestClarificationOutput
       - $ref: ./respond_to_user.yaml#/$defs/P1SystemRespondToUserOutput
-      - $ref: ./create_api_key.yaml#/$defs/P1SystemCreateApiKeyOutput
       - $ref: ./get_chat_config.yaml#/$defs/P1SystemGetChatConfigOutput
       - $ref: ./update_chat_config.yaml#/$defs/P1SystemUpdateChatConfigOutput
       - $ref: ./host_vm_control.yaml#/$defs/P1SystemHostVmControlOutput
