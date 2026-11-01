@@ -323,6 +323,12 @@ export interface GeneratedPublicApiRoutes {
 };
     output: components['schemas']['PipelineWorkflowHistory'];
   };
+  '/subdomains/device-health': {
+    input: {};
+    output: {
+  "success": true;
+};
+  };
   '/subdomains/register-device': {
     input: components['schemas']['PublicApiDeviceTunnelRegistrationRequest'];
     output: components['schemas']['PublicApiDeviceTunnelTokenResponse'];
@@ -1170,6 +1176,14 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
   },
   '/pipeline/workflow-history': {
     pathTemplate: '/pipeline/workflow-history',
+    method: 'GET',
+    methods: ["GET"],
+    target: 'api',
+    responseKind: 'json',
+    requestBodyKeys: null,
+  },
+  '/subdomains/device-health': {
+    pathTemplate: '/subdomains/device-health',
     method: 'GET',
     methods: ["GET"],
     target: 'api',

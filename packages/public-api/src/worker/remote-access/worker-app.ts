@@ -1,4 +1,5 @@
 import { enrolledComputerIdentity } from '../computer-identity';
+import { fetchDeviceRequest } from './private-device-transport';
 import { mobileSubscriptionStatus, type MobileBillingEnv } from '../mobile-subscription-service';
 import type { components } from '@aglit-ai/types/generated/public-api-types';
 import { requestKvMiddleware } from '../request-kv';
@@ -2092,7 +2093,7 @@ export function createInvitationBootstrapRuntime(
     );
     let response: Response;
     try {
-      response = await fetch(request);
+      response = await fetchDeviceRequest(env, scope.deviceId, request);
     } catch (error) {
       if (action === 'deliver')
         return {
@@ -2865,7 +2866,7 @@ const proxyEmployeeRequest = async (
     selectedTransportOrigin = transportOrigin;
     const upstreamRequest = new Request(`${transportOrigin}${pathname}`, init);
     transportStage = 'fetch';
-    const result = await fetch(upstreamRequest);
+    const result = await fetchDeviceRequest(env, request.targetDeviceId, upstreamRequest);
     transportStage = 'response';
     const resultHeaders = new Headers({ 'cache-control': 'no-store' });
     const contentType = result.headers.get('content-type');
@@ -3507,7 +3508,7 @@ const handleChatRequest = async (c: HonoRequestContext) => {
         '[RemoteChatProxy] Attempting signed WebSocket proxy to:',
         urlForLog(proxyRequest.url)
       );
-      const upstreamResponse = await fetch(proxyRequest);
+      const upstreamResponse = await fetchDeviceRequest(env, requestedDeviceId ?? '', proxyRequest);
 
       infoLog('[RemoteChatProxy] WebSocket upstream response:', {
         status: upstreamResponse.status,
@@ -3696,7 +3697,7 @@ const handleChatRequest = async (c: HonoRequestContext) => {
             };
         const fetchStartedAt = Date.now();
         try {
-          const response = await fetch(request, fetchOptions);
+          const response = await fetchDeviceRequest(env, requestedDeviceId ?? '', request, fetchOptions);
           if (!localDevRemoteProxyBaseUrl)
             infoLog('[RemoteChatProxy] Upstream fetch timing', {
               method,

@@ -2427,6 +2427,26 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/PublicApiDeviceTunnelTokenResponse'
+  /api/subdomains/device-health:
+    get:
+      operationId: get_api_subdomains_device_health
+      summary: Check this enrolled computer's device transport
+      description: Requires the enrolled computer's signed request. The signing identity selects the only device that may be probed. No caller-supplied destination is accepted.
+      responses:
+        '200':
+          description: The device API is reachable through the configured transport.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [success]
+                properties:
+                  success: { type: boolean, enum: [true] }
+        '401':
+          description: An enrolled computer signature is required.
+        '503':
+          description: Device transport unavailable.
   /api/users/auth/email/demo-eligibility:
     post:
       operationId: post_api_users_auth_email_demo_eligibility
@@ -7197,6 +7217,10 @@ components:
           type: string
         connectorToken:
           type: string
+        transport:
+          type: string
+          enum: [private, public]
+          description: Private transport requires a QUIC connector and authenticated gateway health checks; the hostname is only a logical routing label.
     PublicApiComputerRegistrationRequest:
       type: object
       additionalProperties: false
@@ -7252,6 +7276,10 @@ components:
               type: string
             appVersion:
               type: string
+            private_transport_version:
+              type: integer
+              enum: [1]
+              description: Supports private Workers VPC, QUIC and signed gateway health checks.
         mcpServerInfo:
           type: object
           additionalProperties: true

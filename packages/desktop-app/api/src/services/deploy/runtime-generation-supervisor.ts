@@ -22,6 +22,7 @@ import {
 } from './mcp-canary-sdk-config';
 import { RSAOperations, derivePublicKeyFingerprint } from '@aglit-ai/crypto';
 import { signedManagedDeviceRequest } from '@aglit-ai/crypto/managed-device-request';
+import { GENERATED_PUBLIC_API_ROUTE_SPECS } from '@aglit-ai/public-api-client/generated-routes';
 import type { DeviceTunnelTokenApiResponse } from '@aglit-ai/types';
 import type { components as DeploymentControlComponents } from '@aglit-ai/types/generated/deployment-control-api';
 import * as http from 'http';
@@ -1406,14 +1407,15 @@ const listDirectSupervisorCloudflaredConnectorPids = async (): Promise<number[]>
     .filter(entry => entry.ppid === process.pid && isCloudflaredTunnelRunCommand(entry.command))
     .map(entry => entry.pid);
 
-const listCloudflaredConnectorPidsForToken = async (token: string): Promise<number[]> => {
+const listCloudflaredConnectorPidsForToken = async (token: string, requireQuic = false): Promise<number[]> => {
   const trimmedToken = token.trim();
   if (!trimmedToken) {
     return [];
   }
   return (await parseProcessList())
     .filter(
-      entry => entry.command.includes(trimmedToken) && isCloudflaredTunnelRunCommand(entry.command)
+      entry => entry.command.includes(trimmedToken) && isCloudflaredTunnelRunCommand(entry.command) &&
+        (!requireQuic || /--protocol(?:=|\s+)quic(?:\s|$)/.test(entry.command))
     )
     .map(entry => entry.pid);
 };
@@ -6537,42 +6539,8 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
     if (this.tunnelStartupPromise) {
       return this.tunnelStartupPromise;
     }
-    const directConnectorPids = await listDirectSupervisorCloudflaredConnectorPids();
-    if (directConnectorPids.length > 1) {
-      const currentPid =
-        this.tunnelProcess?.pid && directConnectorPids.includes(this.tunnelProcess.pid)
-          ? this.tunnelProcess.pid
-          : null;
-      const keepPid = currentPid ?? Math.max(...directConnectorPids);
-      const terminated = await terminateStaleSupervisorCloudflareConnectors({
-        keepPid,
-      });
-      console.warn(
-        `[DeploySupervisor] Found ${directConnectorPids.length} supervisor Cloudflare connectors during tunnel repair; kept ${keepPid} and terminated ${terminated} stale connector(s)`
-      );
-    }
-    if (!this.tunnelProcess?.pid) {
-      const existingConnectorPids = await listDirectSupervisorCloudflaredConnectorPids();
-      if (existingConnectorPids.length === 1) {
-        this.adoptedTunnelPid = existingConnectorPids[0]!;
-        this.cloudflarePublicAliasFailures = null;
-        console.log(
-          `[DeploySupervisor] Preserving existing Cloudflare connector ${existingConnectorPids[0]} for ${reason}`
-        );
-        return;
-      }
-      if (existingConnectorPids.length > 1) {
-        const keepPid = Math.max(...existingConnectorPids);
-        const terminated = await terminateStaleSupervisorCloudflareConnectors({
-          keepPid,
-        });
-        this.cloudflarePublicAliasFailures = null;
-        console.warn(
-          `[DeploySupervisor] Found ${existingConnectorPids.length} supervisor Cloudflare connectors; kept ${keepPid} and terminated ${terminated} stale connector(s)`
-        );
-        return;
-      }
-    }
+    // Adoption below verifies this device's token and required transport first.
+    // An HTTP/2 connector cannot serve Workers VPC even when its PID is alive.
     this.tunnelStartupPromise = this.startCloudflareTunnel(reason).finally(() => {
       this.tunnelStartupPromise = null;
     });
@@ -6590,11 +6558,14 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
 
       const deviceId = getManagedRemoteAccessDeviceId() || getFallbackDeviceId();
       const deviceName = getManagedRemoteAccessDeviceName();
-      const connectorToken = await this.requestCloudflareConnectorToken(deviceId, deviceName);
+      const { connectorToken, transport } = await this.requestCloudflareConnectorToken(deviceId, deviceName);
       // A managed connector outlives its launching controller. Reattach by the
       // current device's signed connector identity, never by an arbitrary cloudflared PID.
-      const existingPids = await listCloudflaredConnectorPidsForToken(connectorToken);
+      const existingPids = await listCloudflaredConnectorPidsForToken(connectorToken, transport === 'private');
       if (existingPids.length > 0) {
+        if (transport === 'private' && !(await this.privateDeviceTransportReady())) {
+          throw new Error('Existing private connector has not passed gateway reachability');
+        }
         const keepPid = Math.max(...existingPids);
         this.adoptedTunnelPid = keepPid;
         await terminateStaleSupervisorCloudflareConnectors({
@@ -6619,6 +6590,7 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
           deviceId,
           deviceName,
           cloudflareTunnelToken: connectorToken,
+          cloudflareTunnelTransport: transport,
         },
       } as any);
       candidateTunnelProcess = tunnelProcess;
@@ -6640,7 +6612,7 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
       console.log(
         `[DeploySupervisor] Started supervisor-owned Cloudflare connector for ${deviceId} (${reason})`
       );
-      await this.waitForCloudflareTunnelReady(tunnelProcess);
+      await this.waitForCloudflareTunnelReady(tunnelProcess, transport);
       this.tunnelProcess = tunnelProcess;
       const terminated = await terminateStaleSupervisorCloudflareConnectors({
         keepPid: tunnelProcess.pid ?? null,
@@ -6667,7 +6639,7 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
     }
   }
 
-  private async waitForCloudflareTunnelReady(tunnelProcess: ChildProcess): Promise<void> {
+  private async waitForCloudflareTunnelReady(tunnelProcess: ChildProcess, transport: 'private' | 'public'): Promise<void> {
     const deadline = now() + CLOUDFLARE_TUNNEL_STARTUP_VERIFY_TIMEOUT_MS;
     while (now() < deadline) {
       if (!tunnelProcess.pid || !isPidAlive(tunnelProcess.pid)) {
@@ -6677,9 +6649,9 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
         `http://127.0.0.1:${this.stableRemotePort}/health`,
         1_500
       );
-      if (localOriginOk) {
+      if (localOriginOk && (transport !== 'private' || await this.privateDeviceTransportReady())) {
         console.log(
-          '[DeploySupervisor] Cloudflare connector is running with a healthy local origin'
+          '[DeploySupervisor] Cloudflare connector passed required origin and transport checks'
         );
         return;
       }
@@ -6690,10 +6662,25 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
     );
   }
 
+  private async privateDeviceTransportReady(): Promise<boolean> {
+    const config = getRemoteInfraConfig();
+    const route = GENERATED_PUBLIC_API_ROUTE_SPECS['/subdomains/device-health'].pathTemplate;
+    const target = new URL(route.replace(/^\//, ''), `${config.managementApiUrl.replace(/\/+$/, '')}/`);
+    try {
+      const result = await signedManagedDeviceRequest({
+        baseUrl: target.origin, path: target.pathname, method: 'GET',
+        deviceId: getManagedRemoteAccessDeviceId() || getFallbackDeviceId(),
+        privateKey: getOrGenerateSupervisorRSAKeypair().privateKey,
+        fetchImpl: (await getFetch()) as typeof fetch, timeoutMs: 8000,
+      });
+      return result.success === true;
+    } catch { return false; }
+  }
+
   private async requestCloudflareConnectorToken(
     deviceId: string,
     deviceName: string
-  ): Promise<string> {
+  ): Promise<{ connectorToken: string; transport: 'private' | 'public' }> {
     const keypair = getOrGenerateSupervisorRSAKeypair();
     const timestamp = Date.now();
     const signature = RSAOperations.signForSubdomainRegistration(
@@ -6709,6 +6696,7 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
       signature,
       timestamp,
       deviceTunnel: {
+        private_transport_version: 1,
         deviceId,
         deviceName,
         localPort: this.stableRemotePort,
@@ -6742,7 +6730,7 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
     if (!parsed.success || !parsed.connectorToken) {
       throw new Error('Cloudflare connector token request failed: connector token missing');
     }
-    return parsed.connectorToken;
+    return { connectorToken: parsed.connectorToken, transport: parsed.transport ?? 'public' };
   }
 
   private getCloudflareTunnelState(): CloudflareTunnelSupervisorState {

@@ -279,6 +279,7 @@ const authenticateManagedDeviceApiRequest = async (
   const isDeviceConnectorRegistration =
     method === 'POST' && pathname === '/api/subdomains/register-device';
   const isDeviceHeartbeat = method === 'POST' && pathname === '/api/devices/heartbeat';
+  const isDeviceTransportHealth = method === 'GET' && pathname === '/api/subdomains/device-health';
   const isManagedEmployeeEmailAccess =
     method === 'POST' && pathname === '/api/companies/email-access';
   const isManagedModelRequest =
@@ -286,6 +287,7 @@ const authenticateManagedDeviceApiRequest = async (
   if (
     (!isDeviceConnectorRegistration &&
       !isDeviceHeartbeat &&
+      !isDeviceTransportHealth &&
       !isManagedNotificationDelivery &&
       !isManagedModelRequest &&
       !isManagedEmployeeEmailAccess) ||
