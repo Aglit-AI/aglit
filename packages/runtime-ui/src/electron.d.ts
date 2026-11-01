@@ -103,23 +103,6 @@ interface ElectronAPI {
     cancelExecuteOneShot: (streamId: string) => void;
   };
 
-  createBrowserView: (options: {
-    url: string;
-    bounds: { x: number; y: number; width: number; height: number };
-    userProfilePath?: string;
-  }) => Promise<any>;
-  destroyBrowserView: (viewId: string) => Promise<any>;
-  setBrowserViewBounds: (
-    viewId: string,
-    bounds: { x: number; y: number; width: number; height: number }
-  ) => Promise<any>;
-  loadURL: (viewId: string, url: string) => Promise<any>;
-  destroyAllBrowserViews: () => Promise<any>;
-  startTextSelection: (viewId: string) => Promise<any>;
-  stopTextSelection: (viewId: string) => Promise<any>;
-  onTextSelected: (callback: (data: { viewId: string; text: string }) => void) => void;
-  removeTextSelectionListener: () => void;
-
   vmExecution?: {
     getStatus: () => Promise<{ mode: 'local' | 'remote'; state: 'stopped' | 'starting' | 'ready' | 'recovering' | 'error'; vmId?: string; error?: string }>;
     switchMode: (args: { mode: 'local'; vmId?: string } | { mode: 'remote'; guest: { vmId: string; sshUser: string; sshIdentityFile: string; sshKnownHostsFile: string; guestApiPort?: number } }) => Promise<{

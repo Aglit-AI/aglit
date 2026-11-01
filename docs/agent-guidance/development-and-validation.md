@@ -163,7 +163,10 @@ Keyword-based skill/tool recommendation injection and the unused prompt tool cat
 are retired. Keep saved/global skill storage and the asynchronous native Codex skill
 exporters; Codex discovers their SKILL.md packages directly.
 
-Legacy local Screen Vision/OCR and experimental speech segmenters are retired.
+Embedded Electron BrowserView automation and its text-selection IPC are retired;
+use the existing Codex browser integration. Legacy local Screen Vision/OCR and
+experimental speech segmenters are retired. Startup extraction always skips vision
+archives, including when the old vision opt-in environment flag is set.
 Use the existing image-view path for image inputs. Voice/email approval replies
 use deterministic keyword rules; ambiguous replies cannot grant approval and do
 not invoke a hidden classifier chat.
