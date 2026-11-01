@@ -10,7 +10,6 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { PathManager } from '../../utils/path-manager';
 import { normalizeLanguageCode, type PrimaryLanguageCode } from '@aglit-ai/types';
-import { sttCorrectionsService } from './stt-corrections-service';
 import { calculateEnergy, voiceSTTService } from './voice-stt-service';
 
 // ─── Logging ──────────────────────────────────────────────────────────────────
@@ -31,33 +30,6 @@ function wakeWordLog(...args: unknown[]): void {
 const SAMPLE_RATE = 16000;
 /** Bytes per sample (16-bit PCM) */
 const BYTES_PER_SAMPLE = 2;
-
-/** Common Whisper mistranscriptions of "Lucas" */
-export const LUCAS_FUZZY_PATTERNS = [
-  'lucas',
-  'lukas',
-  'luke',
-  'luca',
-  'hey lucas',
-  'hey lukas',
-  'hey luke',
-  'look us',
-  'look as',
-  'lucas,',
-  'can you kiss',
-  'lulu',
-  'lu lu',
-  'hey lulu',
-  'luke is',
-  'helikus',
-  'tetelukis',
-  'te te lukis',
-  'dukka',
-  'duka',
-  'nuka',
-  'ducas',
-  'lookas',
-] as const;
 
 const LUCAS_LOCALIZED_VARIANTS: Record<PrimaryLanguageCode, string[]> = {
   en: [],
@@ -237,7 +209,7 @@ class VoiceWakeWordService {
 
   /**
    * Check if any wake word appears in transcribed text.
-   * Uses case-insensitive match with fuzzy phonetic matching for common mistranscriptions.
+   * Uses case-insensitive matching of configured wake words.
    * Only matches whole words (not substrings within larger words).
    */
   checkForWakeWord(wakeWords: string[], text: string): WakeWordDetectionResult {
@@ -261,24 +233,6 @@ class VoiceWakeWordService {
           matchIndex: matchResult,
           isFuzzyMatch: false,
         };
-      }
-    }
-
-    // Fuzzy match for Lucas variations if any wake word contains "lucas"
-    const hasLucasWakeWord = normalizedWakeWords.some(w => w.includes('lucas'));
-    if (hasLucasWakeWord) {
-      for (const pattern of LUCAS_FUZZY_PATTERNS) {
-        const matchResult = this.findWholeWordMatch(searchText, pattern);
-        if (matchResult !== -1) {
-          wakeWordLog(`👂 [WakeWord] Fuzzy match: "${pattern}" in "${text}"`);
-          return {
-            detected: true,
-            matchedWord: pattern,
-            fullText: text,
-            matchIndex: matchResult,
-            isFuzzyMatch: true,
-          };
-        }
       }
     }
 
@@ -364,13 +318,7 @@ class VoiceWakeWordService {
       return trimmed;
     }
 
-    // Also check for fuzzy patterns if this is a Lucas-like wake word
     const wordsToStrip: string[] = [canonicalWord.toLowerCase()];
-    if (canonicalWord.toLowerCase().includes('lucas')) {
-      for (const pattern of LUCAS_FUZZY_PATTERNS) {
-        wordsToStrip.push(pattern.toLowerCase());
-      }
-    }
 
     // Also add all configured wake words
     for (const word of wakeWords) {
@@ -557,97 +505,6 @@ class VoiceWakeWordService {
     return { action: 'ignore' };
   }
 
-  /**
-   * Apply STT corrections to transcribed text before wake word detection.
-   * Uses agent-specific corrections from the global stt-corrections.json file.
-   *
-   * @param text The transcribed text to correct
-   * @param agentId The agent ID to get corrections for
-   * @returns The corrected text and metadata about applied corrections
-   */
-  async applySttCorrections(
-    text: string,
-    agentId: string
-  ): Promise<{
-    text: string;
-    corrected: boolean;
-    corrections: Array<{ from: string; to: string }>;
-  }> {
-    const result = await sttCorrectionsService.applyCorrections(text, agentId);
-    if (result.corrected) {
-      wakeWordLog(
-        `🔧 [WakeWord] Applied STT corrections for agent "${agentId}": "${text}" -> "${result.text}"`,
-        result.corrections
-      );
-    }
-    return result;
-  }
-
-  /**
-   * Check for wake word with STT corrections applied.
-   * This is the preferred method when you have an agent ID available.
-   *
-   * @param wakeWords Wake words to detect
-   * @param text The transcribed text
-   * @param agentId The agent ID for loading corrections
-   * @returns Detection result after applying corrections
-   */
-  async checkForWakeWordWithCorrections(
-    wakeWords: string[],
-    text: string,
-    agentId: string
-  ): Promise<WakeWordDetectionResult> {
-    // Apply STT corrections first
-    const corrected = await this.applySttCorrections(text, agentId);
-    // Then check for wake word in the corrected text
-    return this.checkForWakeWord(wakeWords, corrected.text);
-  }
-
-  /**
-   * Process a transcription for wake word detection with STT corrections.
-   * Async version that applies agent-specific corrections before detection.
-   *
-   * @returns Action to take: 'wake_word' if detected, 'approval_check' if pending, 'ignore' otherwise
-   */
-  async processTranscriptionForWakeWordWithCorrections(
-    text: string,
-    wakeWords: string[],
-    awaitingWakeWord: boolean,
-    agentId: string
-  ): Promise<{
-    action: 'wake_word' | 'approval_check' | 'ignore';
-    matchedWord?: string;
-    matchIndex?: number;
-    correctedText?: string;
-  }> {
-    if (!text || text.trim().length === 0) {
-      return { action: 'ignore' };
-    }
-
-    // Apply STT corrections
-    const corrected = await this.applySttCorrections(text.trim(), agentId);
-    const cleanText = corrected.text;
-
-    wakeWordLog(
-      `👂 [WakeWord] Processing transcription with corrections: "${text}" -> "${cleanText}" (awaiting=${awaitingWakeWord}, wakeWords=${wakeWords.join(', ')})`
-    );
-
-    // Check for wake word if awaiting
-    if (awaitingWakeWord && wakeWords.length > 0) {
-      const result = this.checkForWakeWord(wakeWords, cleanText);
-      if (result.detected) {
-        wakeWordLog(`👂 [WakeWord] Detected "${result.matchedWord}" in corrected transcription`);
-        return {
-          action: 'wake_word',
-          matchedWord: result.matchedWord,
-          matchIndex: result.matchIndex,
-          correctedText: cleanText,
-        };
-      }
-    }
-
-    return { action: 'ignore', correctedText: cleanText };
-  }
 }
 
 // Singleton instance

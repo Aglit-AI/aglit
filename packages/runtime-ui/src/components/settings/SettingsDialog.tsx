@@ -70,7 +70,6 @@ import { ComputerMetricsCards } from '../home/HomeComputerMetricsCard';
 import { VoiceProviderSetupDialog } from '../setup/VoiceProviderSetupDialog';
 import { SettingsLoginDialog } from './SettingsLoginDialog';
 import { type SettingsSectionShellItem } from './SettingsSectionShell';
-import { SttCorrectionsCard } from './SttCorrectionsCard';
 
 
 interface SettingsDialogProps {
@@ -1370,12 +1369,6 @@ export const SettingsDialog = memo(function SettingsDialog({
             description: t('settings.wakeWordSummonDescription'),
             Icon: Mic,
           },
-          {
-            id: 'preferences-stt-corrections',
-            label: t('settings.sttCorrections.title'),
-            description: t('settings.sttCorrections.subtitle'),
-            Icon: Mic,
-          },
         ];
       case 'accessibility':
         return [
@@ -2636,8 +2629,6 @@ export const SettingsDialog = memo(function SettingsDialog({
             ) : null}
           </div>
         );
-      case 'preferences-stt-corrections':
-        return <SttCorrectionsCard />;
       case 'accessibility-biometric':
         return (
           <div className={settingsCardClassName}>

@@ -35,7 +35,6 @@ export interface CodexSystemBindings<Guard extends { manifestPath: string }> {
   assertCustomerNativeBrowserSession(profile: string, sessionId: string, signal: AbortSignal): Promise<void>;
   resolveCustomerGuestNativePluginAssets(): string | undefined;
   ensureNativeBrowserExtension(source: string, agentId: string): Promise<boolean>;
-  materializeCodexValidationSkillsAsync(options: { projectRoot: string; codexSkillsDirectory: string }): Promise<unknown>;
   refreshCodexAgentSkills(agentId: string, codexSkillsDirectory: string): Promise<unknown>;
   resolveProviderPlanInfo(provider: 'codex'): ProviderPlanInfo;
   normalizeCodexCompatibleModel(provider: string | null | undefined, model: string | null | undefined): string | null;

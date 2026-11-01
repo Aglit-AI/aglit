@@ -5,9 +5,27 @@ import * as path from 'path';
 import type { AgentSkillsData } from '../agent/agent-skills-storage';
 import type { GlobalSkillRecord } from './global-skills-service';
 
-import { parseFrontmatter } from './project-validation-skills-service';
 import { formatSkillPromptData, serializeSkillPromptData } from './skill-prompt-data';
 import { isCodeManagedRootSkillId, withRootWorkspaceSkills } from '@aglit-ai/root-workspace';
+
+const parseFrontmatter = (content: string): Record<string, string> => {
+  if (!content.startsWith('---\n')) return {};
+  const end = content.indexOf('\n---\n', 4);
+  if (end < 0) return {};
+  const values: Record<string, string> = {};
+  for (const line of content.slice(4, end).split('\n')) {
+    const separator = line.indexOf(':');
+    if (separator <= 0) continue;
+    const key = line.slice(0, separator).trim();
+    const value = line
+      .slice(separator + 1)
+      .trim()
+      .replace(/^['"]|['"]$/g, '');
+    if (key && value) values[key] = value;
+  }
+  return values;
+};
+
 
 const PREFIX = 'aglit-saved-';
 const compact = (text: string) => text.replace(/\s+/g, ' ').trim().slice(0, 400);
@@ -154,7 +172,7 @@ export async function materializeCodexAgentSkills({
   }
   // Deletion/unassignment takes effect on resume as well as on fresh child sessions.
   for (const entry of await fs.readdir(codexSkillsDirectory)) {
-    if (entry.startsWith(PREFIX) && !packages.has(entry)) {
+    if (entry.startsWith('aglit-cuj-') || (entry.startsWith(PREFIX) && !packages.has(entry))) {
       await fs.rm(path.join(codexSkillsDirectory, entry), { recursive: true, force: true });
     }
   }

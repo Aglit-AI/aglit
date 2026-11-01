@@ -2,8 +2,7 @@
 
 Native provider adapters are the only employee invocation path. The Hermes and
 LongHorizon runtime integrations have been removed; agent and session configuration
-no longer expose a `harness` selector. Historical experiment reports remain under
-`docs/benchmarks/` and do not describe supported runtime configuration.
+no longer expose a `harness` selector.
 
 Configure an employee using `providerSettings.chatProvider`, `chatModel`, and
 `reasoningEffort`. Aglit Squad uses Codex. Its code-owned `runtime.models` policy in

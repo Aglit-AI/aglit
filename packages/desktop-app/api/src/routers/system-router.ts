@@ -4146,37 +4146,6 @@ export function createSystemRouter(
     handler: sttPreviewHandler,
   });
 
-  // STT Corrections - get corrections for an agent
-  const sttCorrectionsGetHandler = async (req: Request, res: Response): Promise<void> => {
-    const { agentId } = req.query as { agentId?: string };
-
-    try {
-      const { sttCorrectionsService } = await import('../services/voice/stt-corrections-service');
-
-      if (agentId) {
-        // Get corrections for specific agent
-        const corrections = await sttCorrectionsService.getCorrections(agentId);
-        res.json({ success: true, agentId, corrections });
-      } else {
-        // Get all corrections
-        const allCorrections = await sttCorrectionsService.getAllCorrections();
-        res.json({ success: true, corrections: allCorrections });
-      }
-    } catch (error) {
-      console.error('❌ [SystemRouter] STT corrections GET failed:', error);
-      res.status(500).json({
-        success: false,
-        error: error instanceof Error ? error.message : 'Failed to get STT corrections',
-      });
-    }
-  };
-
-  baseRouter.registerRoute({
-    path: '/voice/stt/corrections',
-    method: 'GET',
-    handler: sttCorrectionsGetHandler,
-  });
-
   baseRouter.registerRoute({
     path: '/remote-desktop/realtime/publisher/presence',
     method: 'PUT',
@@ -4303,43 +4272,6 @@ export function createSystemRouter(
         });
       }
     },
-  });
-
-  // STT Corrections - update corrections for an agent
-  const sttCorrectionsPutHandler = async (req: Request, res: Response): Promise<void> => {
-    const { agentId, corrections } = req.body as {
-      agentId?: string;
-      corrections?: Record<string, string>;
-    };
-
-    if (!agentId) {
-      res.status(400).json({ success: false, error: 'agentId is required' });
-      return;
-    }
-
-    if (!corrections || typeof corrections !== 'object') {
-      res.status(400).json({ success: false, error: 'corrections object is required' });
-      return;
-    }
-
-    try {
-      const { sttCorrectionsService } = await import('../services/voice/stt-corrections-service');
-
-      await sttCorrectionsService.setCorrections(agentId, corrections);
-      res.json({ success: true, agentId, corrections });
-    } catch (error) {
-      console.error('❌ [SystemRouter] STT corrections PUT failed:', error);
-      res.status(500).json({
-        success: false,
-        error: error instanceof Error ? error.message : 'Failed to update STT corrections',
-      });
-    }
-  };
-
-  baseRouter.registerRoute({
-    path: '/voice/stt/corrections',
-    method: 'PUT',
-    handler: sttCorrectionsPutHandler,
   });
 
   baseRouter.registerRoute({

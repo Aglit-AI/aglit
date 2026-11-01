@@ -27,7 +27,6 @@ import {
   Zap,
 } from 'lucide-react';
 
-import { getApiUrl } from '../../../config/api';
 import { runtimeAPI } from '../../../api/runtime-api';
 import { executeTool } from '../../../hooks/useToolsAPI';
 import { useTaskQueryIdentity } from '../../../hooks/useTaskQueryIdentity';
@@ -145,8 +144,7 @@ export type AgentMemoryTab =
   | 'approvals'
   | 'facts'
   | 'access'
-  | 'security'
-  | 'mishearings';
+  | 'security';
 
 interface EntityMemory {
   id: string;
@@ -177,23 +175,10 @@ interface AgentSkillSummary {
   actions?: Array<{ id: string; name: string; description?: string; content?: string }>;
 }
 
-interface ProjectValidationSkillSummary {
-  id: string;
-  name: string;
-  description: string;
-  kind: 'code' | 'website' | 'app' | 'project';
-  relativePath: string;
-  target: string;
-  website?: string;
-  appId?: string;
-  excerpt: string;
-}
-
 interface AgentSkillsOverview {
   text: string;
   projectRoot?: string;
   globalSkills: AgentSkillSummary[];
-  validationSkills: ProjectValidationSkillSummary[];
 }
 
 interface AgentConfigData {
@@ -330,32 +315,11 @@ const AgentMemoryDialogContent = memo(function AgentMemoryDialogContent({
   const [newFactContent, setNewFactContent] = useState('');
   const [newFactCategory, setNewFactCategory] = useState('');
 
-  // For mishearings (STT corrections)
-  const [sttCorrections, setSttCorrections] = useState<Record<string, string>>({});
-  const [editingSttCorrections, setEditingSttCorrections] = useState<
-    { misheard: string; corrected: string }[]
-  >([]);
-  const [newMisheard, setNewMisheard] = useState('');
-  const [newCorrected, setNewCorrected] = useState('');
-
   // Pagination state
   const [factsPage, setFactsPage] = useState(1);
-  const [mishearingsPage, setMishearingsPage] = useState(1);
 
   // Creating mode state
   const [isCreatingFact, setIsCreatingFact] = useState(false);
-  const [isCreatingMishearing, setIsCreatingMishearing] = useState(false);
-
-  // Check if there are unsaved STT corrections
-  const hasUnsavedSttChanges = useMemo(() => {
-    const currentObj: Record<string, string> = {};
-    for (const { misheard, corrected } of editingSttCorrections) {
-      if (misheard.trim() && corrected.trim()) {
-        currentObj[misheard.trim().toLowerCase()] = corrected.trim();
-      }
-    }
-    return JSON.stringify(currentObj) !== JSON.stringify(sttCorrections);
-  }, [editingSttCorrections, sttCorrections]);
 
   // For editing learnings
   const [editingOverall, setEditingOverall] = useState(false);
@@ -372,10 +336,6 @@ const AgentMemoryDialogContent = memo(function AgentMemoryDialogContent({
     setAgentConfig(null);
     setMemories(null);
     setFacts([]);
-    setSttCorrections({});
-    setEditingSttCorrections([]);
-    setNewMisheard('');
-    setNewCorrected('');
     setEditingFactId(null);
     setEditContent('');
     setEditCategory('');
@@ -553,9 +513,6 @@ const AgentMemoryDialogContent = memo(function AgentMemoryDialogContent({
           globalSkills: Array.isArray(skillsData?.skills?.globalSkills)
             ? skillsData.skills.globalSkills
             : [],
-          validationSkills: Array.isArray(skillsData?.skills?.validationSkills)
-            ? skillsData.skills.validationSkills
-            : [],
         });
         setMemoryEnabled(
           typeof memoryPayload.memories?.memoryEnabled === 'boolean'
@@ -576,22 +533,6 @@ const AgentMemoryDialogContent = memo(function AgentMemoryDialogContent({
         }
       } finally {
         if (isCurrent()) setLoading(false);
-      }
-    };
-
-    const fetchSttCorrections = async () => {
-      if (isCustomerHostGuestView()) return;
-      try {
-        const response = await fetch(
-          `${getApiUrl()}/system/voice/stt/corrections?agentId=${encodeURIComponent(agentId)}`
-        );
-        const data = await response.json();
-        if (!isCurrent()) return;
-        if (data.success && data.corrections) {
-          setSttCorrections(data.corrections);
-        }
-      } catch (err) {
-        console.error('Failed to load STT corrections:', err);
       }
     };
 
@@ -628,20 +569,8 @@ const AgentMemoryDialogContent = memo(function AgentMemoryDialogContent({
 
     void fetchMemories();
     void fetchTeamEnergy();
-    void fetchSttCorrections();
     return () => { cancelled = true; };
   }, [isOpen, agentId, initialAgentConfig, skillsScope, settingsIdentity.ready]);
-
-  // Sync editing corrections when tab switches to mishearings
-  useEffect(() => {
-    if (activeTab === 'mishearings') {
-      const correctionList = Object.entries(sttCorrections).map(([misheard, corrected]) => ({
-        misheard,
-        corrected,
-      }));
-      setEditingSttCorrections(correctionList);
-    }
-  }, [activeTab, sttCorrections]);
 
   // Save facts
   const handleSaveFacts = useCallback(
@@ -962,64 +891,6 @@ const AgentMemoryDialogContent = memo(function AgentMemoryDialogContent({
     setEditingMemory(null);
     setMemoryEditContent('');
   }, []);
-
-  // --- Mishearings (STT corrections) handlers ---
-
-  const handleAddSttCorrection = useCallback(() => {
-    if (!newMisheard.trim() || !newCorrected.trim()) return;
-    setEditingSttCorrections(prev => [
-      ...prev,
-      { misheard: newMisheard.trim().toLowerCase(), corrected: newCorrected.trim() },
-    ]);
-    setNewMisheard('');
-    setNewCorrected('');
-  }, [newMisheard, newCorrected]);
-
-  const handleRemoveSttCorrection = useCallback((index: number) => {
-    setEditingSttCorrections(prev => prev.filter((_, i) => i !== index));
-  }, []);
-
-  const handleUpdateSttCorrection = useCallback(
-    (index: number, field: 'misheard' | 'corrected', value: string) => {
-      setEditingSttCorrections(prev =>
-        prev.map((c, i) => (i === index ? { ...c, [field]: value } : c))
-      );
-    },
-    []
-  );
-
-  const handleSaveSttCorrections = useCallback(async () => {
-    const isCurrent = isSettingsScopeCurrent;
-    if (!settingsReady || !isCurrent()) return;
-    setSaving(true);
-    setError(null);
-    try {
-      // Convert array back to object
-      const correctionsObj: Record<string, string> = {};
-      for (const { misheard, corrected } of editingSttCorrections) {
-        if (misheard.trim() && corrected.trim()) {
-          correctionsObj[misheard.trim().toLowerCase()] = corrected.trim();
-        }
-      }
-
-      await fetch(`${getApiUrl()}/system/voice/stt/corrections`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          agentId,
-          corrections: correctionsObj,
-        }),
-      });
-
-      if (!isCurrent()) return;
-      setSttCorrections(correctionsObj);
-    } catch (err) {
-      if (!isCurrent()) return;
-      setError(err instanceof Error ? err.message : 'Failed to save speech corrections');
-    } finally {
-      if (isCurrent()) setSaving(false);
-    }
-  }, [agentId, editingSttCorrections, isSettingsScopeCurrent, settingsReady]);
 
   const agentDisplayName = (settingsReady ? agentConfig?.name?.trim() : null) || agentName?.trim() || 'Agent';
   const systemInstructions = agentConfig?.systemPrompt?.trim() || '';
@@ -1465,85 +1336,9 @@ const AgentMemoryDialogContent = memo(function AgentMemoryDialogContent({
         </p>
       );
     }
-    const validationSkills = skills?.validationSkills ?? [];
     const globalSkills = skills?.globalSkills ?? [];
-    const kindLabel: Record<ProjectValidationSkillSummary['kind'], string> = {
-      code: 'Code CUJ',
-      website: 'Website CUJ',
-      app: 'App CUJ',
-      project: 'Project CUJ',
-    };
-
     return (
       <div className="space-y-3">
-        <div className="rounded-xl border border-neutral-200/80 bg-white/75 p-3.5">
-          <div className="flex items-center justify-between gap-3">
-            <div>
-              <div className="text-xs font-semibold text-neutral-950">Required validation CUJs</div>
-              <p className="mt-1 text-[10px] text-neutral-500">
-                Bounded discovery of project-owned *.skills.md files. Each file is one manual E2E
-                journey that applies to its target code, website, app, or project.
-              </p>
-            </div>
-            <span className="rounded-full bg-neutral-100 px-2 py-1 text-[10px] text-neutral-700">
-              {validationSkills.length}
-            </span>
-          </div>
-          {skills?.projectRoot ? (
-            <p
-              className="mt-2 truncate font-mono text-[9px] text-neutral-500"
-              title={skills.projectRoot}
-            >
-              {skills.projectRoot}
-            </p>
-          ) : null}
-          {validationSkills.length > 0 ? (
-            <div className="mt-3 space-y-2">
-              {validationSkills.map(skill => (
-                <details
-                  key={skill.id}
-                  className="rounded-lg border border-neutral-200/80 bg-neutral-50/55 px-3 py-2"
-                >
-                  <summary className="cursor-pointer list-none">
-                    <div className="flex items-start justify-between gap-3">
-                      <div className="min-w-0">
-                        <div className="truncate text-[11px] font-semibold text-neutral-900">
-                          {skill.name}
-                        </div>
-                        <div className="mt-0.5 truncate font-mono text-[9px] text-neutral-500">
-                          {skill.relativePath}
-                        </div>
-                      </div>
-                      <span className="shrink-0 rounded-full border border-sky-500/25 bg-sky-500/10 px-2 py-0.5 text-[9px] text-sky-300">
-                        {kindLabel[skill.kind]}
-                      </span>
-                    </div>
-                  </summary>
-                  <div className="mt-2 border-t border-neutral-200/70 pt-2">
-                    <p className="text-[10px] leading-4 text-neutral-600">{skill.description}</p>
-                    <dl className="mt-2 grid gap-1 text-[9px] text-neutral-500">
-                      <div>
-                        <dt className="inline font-semibold text-neutral-600">Target: </dt>
-                        <dd className="inline font-mono">{skill.target}</dd>
-                      </div>
-                      {skill.website ? <div>Website: {skill.website}</div> : null}
-                      {skill.appId ? <div>App: {skill.appId}</div> : null}
-                    </dl>
-                    <pre className="mt-2 max-h-40 overflow-auto whitespace-pre-wrap rounded-md bg-neutral-50 p-2 text-[9px] leading-4 text-neutral-600">
-                      {skill.excerpt}
-                    </pre>
-                  </div>
-                </details>
-              ))}
-            </div>
-          ) : (
-            <p className="mt-3 rounded-lg border border-dashed border-neutral-200 px-3 py-4 text-center text-[10px] text-neutral-500">
-              No project validation skills found. Add a colocated &lt;file-name&gt;.skills.md file
-              for each customer journey that must be manually verified.
-            </p>
-          )}
-        </div>
-
         <div className="rounded-xl border border-neutral-200/80 bg-white/75 p-3.5">
           <div className="flex items-center justify-between gap-3">
             <div className="text-xs font-semibold text-neutral-950">Agent skills</div>
@@ -2229,151 +2024,12 @@ const AgentMemoryDialogContent = memo(function AgentMemoryDialogContent({
     );
   };
 
-  const renderMishearingsTab = () => {
-    const totalPages = Math.ceil(editingSttCorrections.length / ITEMS_PER_PAGE);
-    const paginatedCorrections = editingSttCorrections.slice(
-      (mishearingsPage - 1) * ITEMS_PER_PAGE,
-      mishearingsPage * ITEMS_PER_PAGE
-    );
-
-    const handleCreateMishearing = () => {
-      setIsCreatingMishearing(true);
-      setNewMisheard('');
-      setNewCorrected('');
-    };
-    const handleCancelCreateMishearing = () => {
-      setIsCreatingMishearing(false);
-    };
-    const handleSubmitMishearing = () => {
-      handleAddSttCorrection();
-      setIsCreatingMishearing(false);
-    };
-
-    return (
-      <div className="space-y-2">
-        <TabHeader
-          description={t('agents.memories.mishearings.description')}
-          onCreateClick={handleCreateMishearing}
-          createLabel={t('common.action.add')}
-        />
-
-        {/* Create form */}
-        {isCreatingMishearing && (
-          <div className="border-b border-neutral-200/50 pb-2 mb-1 flex items-center gap-1.5">
-            <input
-              type="text"
-              value={newMisheard}
-              onChange={e => setNewMisheard(e.target.value)}
-              placeholder={t('agents.memories.mishearings.misheardPlaceholder')}
-              className="flex-1 rounded border border-neutral-200/70 bg-white/60 px-2 py-1 text-[11px] text-neutral-950 placeholder:text-neutral-500 focus:border-sky-500/50 focus:outline-none"
-              autoFocus
-              onKeyDown={e => e.key === 'Enter' && handleSubmitMishearing()}
-            />
-            <span className="text-neutral-500 text-[10px]">→</span>
-            <input
-              type="text"
-              value={newCorrected}
-              onChange={e => setNewCorrected(e.target.value)}
-              placeholder={t('agents.memories.mishearings.correctPlaceholder')}
-              className="flex-1 rounded border border-neutral-200/70 bg-white/60 px-2 py-1 text-[11px] text-neutral-950 placeholder:text-neutral-500 focus:border-sky-500/50 focus:outline-none"
-              onKeyDown={e => e.key === 'Enter' && handleSubmitMishearing()}
-            />
-            <button
-              type="button"
-              onClick={handleCancelCreateMishearing}
-              className="px-2 py-0.5 text-[10px] text-neutral-600 hover:text-neutral-900"
-            >
-              Cancel
-            </button>
-            <button
-              type="button"
-              onClick={handleSubmitMishearing}
-              disabled={!newMisheard.trim() || !newCorrected.trim()}
-              className="rounded bg-sky-600 px-2 py-0.5 text-[10px] font-medium text-white hover:bg-sky-500 disabled:opacity-50"
-            >
-              Save
-            </button>
-          </div>
-        )}
-
-        {/* Corrections list */}
-        {editingSttCorrections.length === 0 ? (
-          <div className="text-center py-4 text-neutral-500 text-[11px]">
-            {t('agents.memories.mishearings.empty')}
-          </div>
-        ) : (
-          <>
-            <div className="space-y-1">
-              {paginatedCorrections.map((correction, index) => {
-                const actualIndex = (mishearingsPage - 1) * ITEMS_PER_PAGE + index;
-                return (
-                  <div
-                    key={actualIndex}
-                    className="group flex items-center gap-1.5 py-1 px-1.5 rounded hover:bg-neutral-100/40"
-                  >
-                    <input
-                      type="text"
-                      value={correction.misheard}
-                      onChange={e =>
-                        handleUpdateSttCorrection(actualIndex, 'misheard', e.target.value)
-                      }
-                      placeholder={t('agents.memories.mishearings.misheardPlaceholder')}
-                      className="flex-1 rounded border border-neutral-200/70 bg-white/60 px-2 py-0.5 text-[11px] text-neutral-950 placeholder:text-neutral-500 focus:border-sky-500/50 focus:outline-none"
-                    />
-                    <span className="text-neutral-500 text-[10px]">→</span>
-                    <input
-                      type="text"
-                      value={correction.corrected}
-                      onChange={e =>
-                        handleUpdateSttCorrection(actualIndex, 'corrected', e.target.value)
-                      }
-                      placeholder={t('agents.memories.mishearings.correctPlaceholder')}
-                      className="flex-1 rounded border border-neutral-200/70 bg-white/60 px-2 py-0.5 text-[11px] text-neutral-950 placeholder:text-neutral-500 focus:border-sky-500/50 focus:outline-none"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => handleRemoveSttCorrection(actualIndex)}
-                      className="p-0.5 text-neutral-600 hover:text-rose-400 opacity-0 group-hover:opacity-100 transition-opacity"
-                      title={t('common.action.remove')}
-                    >
-                      <Trash2 className="w-2.5 h-2.5" />
-                    </button>
-                  </div>
-                );
-              })}
-            </div>
-            <Pagination
-              currentPage={mishearingsPage}
-              totalPages={totalPages}
-              onPageChange={setMishearingsPage}
-            />
-          </>
-        )}
-
-        {/* Save button */}
-        {hasUnsavedSttChanges && (
-          <div className="flex justify-end pt-1">
-            <button
-              type="button"
-              onClick={handleSaveSttCorrections}
-              disabled={saving}
-              className="rounded bg-sky-600 px-2 py-0.5 text-[10px] font-medium text-white hover:bg-sky-500 disabled:opacity-50"
-            >
-              {saving ? 'Saving...' : 'Save'}
-            </button>
-          </div>
-        )}
-      </div>
-    );
-  };
-
   // These renderers remain temporarily available while stored legacy tab ids are
   // migrated to the refined tab implementations above. Reading the bindings keeps
   // strict builds honest without exposing the retired tabs in the UI.
   void renderTeamEnergyTab;
   void renderTeamEnergyTabV2;
   void renderSecurityTab;
-  void renderMishearingsTab;
 
   return (
     <Dialog

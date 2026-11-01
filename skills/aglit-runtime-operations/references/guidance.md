@@ -18,7 +18,11 @@ Keep only durable invariants in this file. When an operational procedure becomes
 
 ## Voice STT Defaults
 
-Speech transcription defaults to Cartesia Ink Whisper, with an explicitly configured custom STT endpoint supported through provider settings. Audio activity checks and silence trimming remain in the Desktop API; browser capture retains its native noise suppression. The optional DeepFilterNet Python subprocess and its environment flag have been retired.
+Speech transcription defaults to Cartesia Ink Whisper, with an explicitly configured custom STT endpoint supported through provider settings. Audio activity checks and silence trimming remain in the Desktop API; browser capture retains its native noise suppression. The optional DeepFilterNet Python subprocess and its environment flag have been retired. Transcripts are passed through without the retired agent-specific word-substitution dictionary.
+
+## Skills
+
+Codex discovers standard `SKILL.md` packages. Aglit preserves the bridge that exposes saved employee and global workflows as native Codex skill packages. Custom `*.skills.md` validation-file scanning and generated `aglit-cuj-*` wrappers have been retired.
 
 ## Memory and agent configuration
 

@@ -252,9 +252,6 @@ export class TerminalProvider {
   /**
    * Get background execution manager for monitoring tools
    */
-  getBackgroundManager(): BackgroundExecutionManager {
-    return this.backgroundManager;
-  }
 
   // ToolProvider interface implementation
   getTools(): ProviderTool[] {

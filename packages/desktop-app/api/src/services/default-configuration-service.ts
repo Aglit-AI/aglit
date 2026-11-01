@@ -12,8 +12,4 @@ export class DefaultConfigurationService {
     return AgentSyncService.getManagedDefaultById(type as DefaultAssetType, id);
   }
 
-  static initializeDefaults() {
-
-
-  }
 }

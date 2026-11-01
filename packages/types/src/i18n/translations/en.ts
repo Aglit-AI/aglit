@@ -941,30 +941,6 @@ export const en = {
           claimFailed: 'Failed to claim unlock.',
         },
       },
-      sttCorrections: {
-        title: 'Speech Corrections',
-        subtitle: 'Fix commonly misheard words',
-        noCorrectionsConfigured: 'No corrections configured',
-        correctionCount: '{{count}} correction',
-        correctionCount_other: '{{count}} corrections',
-        dialogDescription:
-          'Add corrections for words that are commonly misheard by speech recognition. For example, \"you kiss\" might be misheard for \"Lucas\".',
-        fields: {
-          misheard: 'Misheard',
-          corrected: 'Corrected',
-          misheardWord: 'Misheard word',
-          correctWord: 'Correct word',
-        },
-        actions: {
-          removeCorrection: 'Remove correction',
-          addNewCorrection: 'Add new correction',
-          addCorrection: 'Add correction',
-        },
-        errors: {
-          loadFailed: 'Failed to load STT corrections:',
-          saveFailed: 'Failed to save STT corrections:',
-        },
-      },
     },
     settingsDialog: {
       tabs: {
@@ -1726,12 +1702,6 @@ export const en = {
           categoryOptionalPlaceholder: 'Category (optional)',
           categoryPlaceholder: 'Category',
           empty: 'No facts yet.',
-        },
-        mishearings: {
-          description: 'Fix misheard words in speech recognition.',
-          misheardPlaceholder: 'Misheard',
-          correctPlaceholder: 'Correct',
-          empty: 'No corrections yet.',
         },
       },
       publish: {
