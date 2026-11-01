@@ -28,6 +28,7 @@ async function main() {
   if (!['canary','stable'].includes(channel) || verificationChannel && channel!==verificationChannel) throw Error('Use the required canary or stable verification channel.');
   const source = git('rev-parse', 'HEAD');
   if (action === 'build') {
+    if(platform==='mac')execFileSync('python3',[path.join(root,'scripts/deploy/check-native-release-source.py'),platform,source],{cwd:root,stdio:'inherit'});
     if(platform==='mac'&&process.env.AGLIT_PACKAGE_CD_SOURCE_COMMIT===source)execFileSync(process.execPath,[path.join(root,'scripts/deploy/npm-desktop-runtime-release.cjs'),'--publisher-ready'],{cwd:root,stdio:'pipe'});
 
     let nativeAdmission;

@@ -292,7 +292,7 @@ function sourceInspectionInput(source,platform) {
   for(const name of ['packages/desktop-app/api/src/services/chat/managed-invitation-team.ts', ...(platform==='mac'?['packages/desktop-app/scripts/utils/codex-computer-use-release.json']:[]), 'packages/host-setup-shared/src/ui/product-intro-copy.json',
     'packages/host-setup-shared/src/ui/ProductIntroduction.tsx',
     'packages/host-setup-shared/src/ui/subscription-copy.json',
-    'packages/desktop-app/src/components/settings/SharedSubscriptionSettings.tsx']){
+    'packages/runtime-ui/src/components/settings/SharedSubscriptionSettings.tsx']){
     const optional=optionalSourceBlob(source,name,2*1024**2);
     if(optional)owned[name]=optional.toString('base64');
   }
