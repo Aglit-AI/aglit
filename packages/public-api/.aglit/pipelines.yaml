@@ -8,8 +8,7 @@ inputs:
   - ../desktop-app
   - ../host-app/package.json
   - ../host-setup-shared
-  - ../runtime-ui/src/api
-  - ../runtime-ui/src/components/chat/multi-chat/identityBoundedQueue.ts
+  - ../runtime-ui
   - ../mobile-app/package.json
   - ../model-proxy-service/package.json
   - ../web-app/package.json
