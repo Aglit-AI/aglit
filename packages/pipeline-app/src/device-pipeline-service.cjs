@@ -875,6 +875,14 @@ function createDevicePipelineService(options = {}) {
       const text=snapshot.chunks.map(chunk=>chunk.text).join('');
       return {...snapshot,...(result?{result}:{}),available:true,text,status:attempt.status,attemptId:attempt.id,offset:0,totalBytes:Buffer.byteLength(text),...(attempt.task?{task:clone(attempt.task)}:{})};
     }),
+    // Local maintenance has no HTTP/agent route and requires a trusted native inspector.
+    recoverInterruptedBuild:input=>exclusive(async()=>{
+      if(!input||Object.keys(input).sort().join(',')!=='attemptId,commandId,pipelineId,runId'||Object.values(input).some(value=>typeof value!=='string'))throw Error('Exact interrupted build binding required');
+      const value=pipeline(input.pipelineId);if(value.activeRunId!==input.runId)throw Error('Original active build changed');
+      const run=getRunRecord(value.id,input.runId);
+      const result=await require('./device-pipeline-command-recovery.cjs').recoverInterruptedBuild({run,input,attemptDirectory,read,atomic,inspect:options.inspectInterruptedBuildClosure,now});
+      saveRun(run);save();return publicRun(result);
+    }),
     requestRun:(id,input={})=>exclusive(()=>controls.requestRun(id,input)),
     setGate:(id,stageId,enabled,expectedRevision)=>exclusive(()=>controls.setGate(id,stageId,enabled,expectedRevision)),
     retryCommand:(id,runId,commandId,attemptId,expectedCurrentRunId)=>exclusive(()=>controls.retryCommand(id,runId,commandId,attemptId,expectedCurrentRunId)),
