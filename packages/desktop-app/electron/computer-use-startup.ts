@@ -20,6 +20,7 @@ export function setComputerUseStartup(enabled: boolean): void {
   const file = path.join(directory, label + '.plist');
   fs.mkdirSync(directory, { recursive: true, mode: 0o755 });
   if (fs.realpathSync(directory) !== directory || fs.lstatSync(directory).isSymbolicLink()) throw new Error('Canonical LaunchAgents directory required');
+  let startupPath: string | undefined;
   if (fs.existsSync(file)) {
     const stat = fs.lstatSync(file);
     if (!stat.isFile() || stat.isSymbolicLink() || stat.nlink !== 1 || stat.uid !== process.getuid?.() || stat.size > 65536)
@@ -43,6 +44,11 @@ export function setComputerUseStartup(enabled: boolean): void {
     }
     if (previous.Label !== label || !sameInstallation)
       throw new Error('Unrelated startup entry preserved');
+    const configuredPath = previous.EnvironmentVariables?.PATH;
+    if (configuredPath !== undefined) {
+      if (typeof configuredPath !== 'string' || !configuredPath || configuredPath.length > 32768 || /[\0\r\n]/.test(configuredPath)) throw new Error('Invalid Computer Use startup PATH');
+      startupPath = configuredPath;
+    }
   } else if (!enabled) return;
   const target = `gui/${process.getuid?.()}/${label}`;
   if (!enabled) {
@@ -54,7 +60,7 @@ export function setComputerUseStartup(enabled: boolean): void {
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict><key>Label</key><string>${label}</string>
 <key>ProgramArguments</key><array><string>${escape(executable)}</string><string>--computer-use</string></array>
-<key>RunAtLoad</key><true/></dict></plist>\n`;
+<key>RunAtLoad</key><true/>${startupPath ? `<key>EnvironmentVariables</key><dict><key>PATH</key><string>${escape(startupPath)}</string></dict>` : ''}</dict></plist>\n`;
   const stage = path.join(path.dirname(app.getPath('userData')), 'startup.plist');
   fs.writeFileSync(stage, source, { flag: 'wx', mode: 0o600 });
   try { fs.renameSync(stage, file); } finally { if (fs.existsSync(stage)) fs.unlinkSync(stage); }
