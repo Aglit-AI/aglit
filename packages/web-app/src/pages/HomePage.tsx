@@ -1,3 +1,4 @@
+import { desktopOAuthCallbackTarget } from '../../../host-setup-shared/src/contracts/desktop-oauth-callback';
 import {
   type CSSProperties,
   type FormEvent,
@@ -1420,6 +1421,18 @@ function MarketingHomePage() {
     oauthCallbackStartedRef.current = true;
 
     const handleOAuthCallback = async () => {
+      try {
+        const target = desktopOAuthCallbackTarget(window.location.href);
+        if (target) {
+          window.history.replaceState(null, '', '/oauth/callback');
+          window.location.replace(target);
+          return;
+        }
+      } catch {
+        setLoginAuthError('This desktop sign-in callback is invalid. Start sign-in again.');
+        setIsLoginDialogOpen(true);
+        return;
+      }
       const params = new URLSearchParams(window.location.search);
       const openAppRedirect = (url: string) => {
         setOauthAppRedirectUrl(url);
