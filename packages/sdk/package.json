@@ -19,7 +19,7 @@
     "examples/site-game.ts"
   ],
   "scripts": {
-    "prebuild": "node ../../scripts/sync/sync-api-types.js && node ../../scripts/sync/sync-runtime-api.js && node ../../scripts/sync/sync-tool-interface.js",
+    "prebuild": "node ../../scripts/deploy/package-build-dependencies.cjs && node ../../scripts/sync/sync-api-types.js && node ../../scripts/sync/sync-runtime-api.js && node ../../scripts/sync/sync-tool-interface.js",
     "build": "node scripts/build-production.js",
     "build:dev": "tsc",
     "dev": "tsc --watch",
