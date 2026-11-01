@@ -6,6 +6,7 @@ const os = require('node:os');
 const { execFileSync } = require('node:child_process');
 const sharp = require('sharp');
 const { generateWindowsIcons } = require('./generate-windows-icons.cjs');
+const { generateTrayIcons } = require('./generate-tray-icons.cjs');
 const root = path.resolve(__dirname, '..');
 const source = path.join(__dirname, 'icons/icon.png');
 const transparentSource = path.join(__dirname, 'icons/windows-icon.png');
@@ -93,13 +94,12 @@ async function main() {
   }
   for (const [name, size, white] of [
     ['packages/mobile-app/assets/notification-icon.png', 96, true],
-    ['packages/desktop-app/resources/assets/icons/aglit-trayTemplate.png', 22, false],
-    ['packages/desktop-app/resources/assets/icons/aglit-trayTemplate@2x.png', 44, false],
   ]) {
     const pixels = Buffer.from(mask);
     if (white) for (let at = 0; at < pixels.length; at += 4) pixels.fill(255, at, at + 3);
     await sharp(pixels, { raw: { width: info.width, height: info.height, channels: 4 } }).resize(size, size).png().toFile(path.join(root, name));
   }
+  await generateTrayIcons(root);
   console.log('Generated desktop, Host, mobile, web and browser-extension app icons.');
 }
 if (require.main === module) main().catch(error => { console.error(error); process.exitCode = 1; });
