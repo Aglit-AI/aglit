@@ -255,3 +255,40 @@ httpx.AsyncClient.send = fixture_send
       } finally { clearTimeout(timeout); if (child.exitCode === null) child.kill('SIGKILL'); }
     }
   });
+
+test('Copilot non-reasoning chat models retain tool calls with inherited Codex reasoning', { timeout: 60000 }, async () => {
+  assert.ok(python);
+  const interception = String.raw`
+import httpx, json, os
+os.environ['LITELLM_LOCAL_MODEL_COST_MAP'] = 'True'
+async def fixture_send(self, request, *args, **kwargs):
+    assert str(request.url) == 'https://api.githubcopilot.com/chat/completions'
+    body = json.loads(request.content)
+    assert body['model'] == 'gpt-4.1'
+    assert 'reasoning' not in body and 'reasoning_effort' not in body
+    assert len(body['tools']) == 1 and body['tools'][0]['function']['name'] == 'lookup'
+    assert body['tool_choice']['function']['name'] == 'lookup'
+    return httpx.Response(200, request=request, json={'id':'chatcmpl_fixture','object':'chat.completion',
+        'created':1,'model':'gpt-4.1','choices':[{'index':0,'message':{'role':'assistant','content':None,
+        'tool_calls':[{'id':'call_lookup','type':'function','function':{'name':'lookup','arguments':'{"value":7}'}}]},
+        'finish_reason':'tool_calls'}], 'usage':{'prompt_tokens':1,'completion_tokens':1,'total_tokens':2}})
+httpx.AsyncClient.send = fixture_send
+`;
+  const child = spawn(python, ['-I', '-u', '-c', interception + litellmWorkerSource], {
+    stdio: ['pipe', 'pipe', 'pipe'], env: { PATH: process.env.PATH },
+  });
+  const chunks: Buffer[] = []; child.stdout.on('data', value => chunks.push(value)); child.stderr.resume();
+  const done = once(child, 'close'), timer = setTimeout(() => child.kill('SIGKILL'), 20000);
+  child.stdin.end(JSON.stringify({ binding: { provider: 'openai', model: 'chat_completions/gpt-4.1',
+    baseUrl: 'https://api.githubcopilot.com/', apiKey: 'fixture', credentialKind: 'github-copilot' },
+    request: { model: 'gpt-4.1', input: 'Use lookup', stream: false, reasoning: { effort: 'medium' },
+      tools: [{ type: 'function', name: 'lookup', parameters: { type: 'object', properties: { value: { type: 'number' } }, required: ['value'] } }],
+      tool_choice: { type: 'function', name: 'lookup' } } }));
+  try {
+    const [code] = await done, output = Buffer.concat(chunks).toString('utf8'), split = output.indexOf('\n');
+    assert.equal(code, 0); assert.equal(JSON.parse(output.slice(0, split)).status, 200, output);
+    const response = JSON.parse(output.slice(split + 1));
+    assert.equal(response.output[0].type, 'function_call'); assert.equal(response.output[0].name, 'lookup');
+    assert.deepEqual(JSON.parse(response.output[0].arguments), { value: 7 });
+  } finally { clearTimeout(timer); if (child.exitCode === null) child.kill('SIGKILL'); }
+});

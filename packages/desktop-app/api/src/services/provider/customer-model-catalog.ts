@@ -106,14 +106,17 @@ export async function resolveCustomerHarnessSelection(options: {
     throw new Error('Connect an account with a verified model catalog to use this provider through Codex');
   }
   const catalog = await readCustomerModelCatalog();
-  // Automatic routing reads the same fresh catalog before building Codex candidates.
-  if (options.provider === 'aglit') return null;
-  if (options.provider !== 'codex' && !catalog?.models.some(model => model.provider === options.provider)) {
+  // Aglit is account indirection. Once a user connection is mounted, both an
+  // explicit model and automatic selection belong to that same fresh catalog.
+  const provider = options.provider === 'aglit' ? 'codex' : options.provider;
+  const model = options.provider === 'aglit' && ['smart-auto', 'auto'].includes(options.model ?? '')
+    ? null : options.model;
+  if (provider !== 'codex' && !catalog?.models.some(model => model.provider === provider)) {
     throw new Error('Selected provider is unavailable for the connected account');
   }
   return catalog ? selectCodexAccountModel({
-    provider: options.provider,
-    model: isProviderDefaultModelSelection(options.model) ? null : options.model,
+    provider,
+    model: isProviderDefaultModelSelection(model) ? null : model,
     catalog,
   }) : null;
 }

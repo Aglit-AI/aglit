@@ -57,6 +57,16 @@ async def run():
                 'x-grok-client-identifier': 'grok-shell', 'x-grok-client-version': '1.0.70',
                 'User-Agent': 'grok-cli/1.0.70'}
         elif binding.get('credentialKind') == 'github-copilot':
+            if binding['model'].startswith('chat_completions/'):
+                # Codex can inherit a reasoning preference from the agent even
+                # for a model without that capability. Translate only this
+                # optional control using the pinned SDK's target-model contract;
+                # keep tools and all other unsupported parameters strict.
+                target = binding['model'][len('chat_completions/'):]
+                supported = litellm.get_supported_openai_params(model=target, custom_llm_provider='openai')
+                if supported is not None and 'reasoning_effort' not in supported:
+                    request.pop('reasoning', None)
+                    request.pop('reasoning_effort', None)
             if not binding['model'].startswith('chat_completions/'):
                 # The native account catalog admitted this model's Responses
                 # endpoint. SDK name heuristics cannot override that contract.
@@ -153,6 +163,19 @@ except BaseException as error:
                 ('reasoning', 'temperature', 'parallel_tool_calls', 'service_tier',
                  'store', 'stream_options', 'max_tokens', 'max_completion_tokens',
                  'max_output_tokens', 'tools', 'tool_choice') if name in message]
+        if kind == 'BadRequestError':
+            message = str(error).lower()
+            constraints = {'developer_role': ('developer', 'role'),
+                'tool_schema': ('schema',), 'tool_name': ('tool', 'name'),
+                'context_length': ('context', 'length'), 'max_tokens': ('max_tokens',),
+                'model_not_supported': ('model_not_supported',),
+                'too_many_tools': ('too many', 'tools')}
+            details['request_constraints'] = [name for name, words in constraints.items()
+                if all(word in message for word in words)]
+            if 'schema' in message:
+                details['schema_keywords'] = [name for name in
+                    ('allOf', 'anyOf', 'oneOf', 'strict', 'required', 'additionalProperties',
+                     '$ref', 'properties', 'prefixItems', 'items', 'type') if name.lower() in message]
         wire.write(json.dumps({'error': details}))
         wire.flush()
     sys.exit(1)
