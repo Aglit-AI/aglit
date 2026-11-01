@@ -338,9 +338,7 @@ and recovery on each deployed runtime.
 
 ## Proactive Autopilot retirement
 
-Proactive Autopilot has been removed from settings and onboarding. Provider requests
-no longer automatically collect frontmost application or screen context. Existing
-saved opt-ins and legacy settings writes cannot reactivate it: the compatibility
-settings field `proactiveAgentModeEnabled` always resolves to `false`. Explicit
-desktop tool actions and the separate Agent Learning setting retain their existing
-authorization and behavior.
+Proactive Autopilot and Agent Learning have been removed, including their settings
+and automatic recording paths. Provider requests do not automatically collect
+frontmost application or screen context. Explicit desktop tool actions retain their
+existing authorization and behavior.
