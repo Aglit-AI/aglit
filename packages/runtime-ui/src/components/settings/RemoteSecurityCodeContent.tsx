@@ -4,11 +4,19 @@ import { useTypedTranslation } from '../../i18n';
 
 export function RemoteSecurityCodeContent({challenge,onCopy,onHide,onCancel,standalone=false}:{challenge:RemoteTwoFactorChallenge;onCopy:()=>void;onHide:()=>void;onCancel:()=>void;standalone?:boolean}) {
  const {t}=useTypedTranslation();
+ const deviceLabel=challenge.deviceLabel?.trim();
+ const clientLabel=challenge.userAgentSummary?.trim();
+ const device=deviceLabel && deviceLabel.toLowerCase()!=='unknown device' ? deviceLabel : clientLabel || t('dialogs.remoteDevice.unnamedDevice');
+ const normalize=(value:string)=>value.normalize('NFKC').toLowerCase().replace(/\s+/g,' ').trim();
+ const clientParts=clientLabel?.split('·').map(part=>part.trim());
+ const client=clientLabel && normalize(clientLabel)!==normalize(device)
+   ? (clientParts && normalize(clientParts[0])===normalize(device) ? clientParts.slice(1).join(' · ') : clientLabel)
+   : null;
  return (
           <div className="space-y-6">
             <p className="text-sm text-neutral-600 leading-relaxed">
               {t('dialogs.remoteDevice.enterCode', {
-                device: challenge.deviceLabel || t('dialogs.remoteDevice.theRemoteDevice'),
+                device,
               })}
             </p>
             <div className="flex items-center gap-3">
@@ -32,14 +40,14 @@ export function RemoteSecurityCodeContent({challenge,onCopy,onHide,onCancel,stan
               <p>
                 {t('dialogs.remoteDevice.device')}:{' '}
                 <span className="font-medium text-neutral-900">
-                  {challenge.deviceLabel || t('dialogs.remoteDevice.unnamedDevice')}
+                  {device}
                 </span>
               </p>
-              {challenge.userAgentSummary ? (
+              {client ? (
                 <p>
                   {t('dialogs.remoteDevice.client')}:{' '}
                   <span className="font-medium text-neutral-900">
-                    {challenge.userAgentSummary}
+                    {client}
                   </span>
                 </p>
               ) : null}
