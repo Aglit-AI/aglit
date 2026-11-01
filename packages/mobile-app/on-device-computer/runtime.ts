@@ -1,5 +1,5 @@
 import type { MobileOAuthProvider } from '../../host-setup-shared/src/contracts/mobile-agent-setup';
-import { AppState } from 'react-native';
+import { AppState, Platform } from 'react-native';
 import {
   createRuntimeApiClient, RUNTIME_API_ROUTE_DEFS,
   type ConfigureOnDeviceComputerInput, type ExecuteOnDeviceComputerToolInput,
@@ -7,6 +7,7 @@ import {
 } from '@aglit-ai/types/generated/runtime-api-types';
 import { MobileWorkspace, type WorkspaceSnapshot, type ComputerWorkspace } from './workspace';
 import { MiniComputerMcp } from './mcp';
+import { isUserFilePath, userFiles } from './userFiles';
 import { MobileTerminal, tokenizeCommand } from './terminal';
 import { LinuxComputer, LinuxTerminal } from './linuxComputer';
 import { validateNativeInput } from './schemaValidation';
@@ -36,7 +37,7 @@ export class OnDeviceComputer {
   get browserHome() { return this.linux?.origin; }
   waitForLinux() { return this.linux?.previewReady() ?? Promise.resolve(); }
   get browserLinuxHandle() { return this.linux?.handle; }
-  cachedFile(path: string) { return this.linux ? this.linux.cachedFile(path) : (this.workspace as MobileWorkspace).read(path); }
+  cachedFile(path: string) { return isUserFilePath(path) ? userFiles.cached(this.state().device_id, path) : this.linux ? this.linux.cachedFile(path) : (this.workspace as MobileWorkspace).read(path); }
   private readonly mcp: MiniComputerMcp;
   workspace: ComputerWorkspace;
   private configuration: ConfigureOnDeviceComputerInput | null;
@@ -202,15 +203,38 @@ export class OnDeviceComputer {
     validateNativeInput(RUNTIME_API_ROUTE_DEFS.executeOnDeviceComputerTool.requestBodySchema!, input);
     if (signal?.aborted) throw new Error('Stopped');
     switch (input.action) {
+      case 'files_pick':
+      case 'photos_pick': {
+        const entries = await userFiles.pick(this.state().device_id, input.action === 'photos_pick');
+        if (signal?.aborted) throw new Error('Stopped');
+        return { text: entries.map(entry => entry.path).join('\n'), entries };
+      }
+      case 'photos_save': {
+        const receipt = await userFiles.savePhoto(this.state().device_id, input.path);
+        return { text: 'Saved to Photos', path: input.path, asset_identifier: receipt.assetIdentifier };
+      }
+      case 'system_open_link': await userFiles.openLink(input.url); return { text: `Opened ${input.url}` };
       case 'files_list': {
-        const entries = await this.workspace.list(input.path);
+        if (isUserFilePath(input.path) && input.path !== '/user-files') throw new Error('Selected documents are files. List /user-files to see selected items.');
+        const entries = isUserFilePath(input.path) ? await userFiles.list(this.state().device_id) : await this.workspace.list(input.path);
+        if (input.path === '/' && Platform.OS === 'ios') entries.push({ kind: 'directory', name: 'Selected files', path: '/user-files' });
         return { text: entries.map(entry => `${entry.kind === 'directory' ? 'directory' : 'file'} ${entry.path}`).join('\n'), entries };
       }
-      case 'files_read': return { text: await this.workspace.read(input.path), path: input.path };
-      case 'files_write': await this.workspace.write(input.path, input.content, input.expected_content); return { text: `Saved ${input.path}`, path: input.path };
-      case 'files_edit': await this.workspace.edit(input.path, input.old_text, input.new_text); return { text: `Edited ${input.path}`, path: input.path };
-      case 'files_mkdir': await this.workspace.mkdir(input.path); return { text: `Created ${input.path}` };
-      case 'files_delete': await this.workspace.remove(input.path); return { text: `Deleted ${input.path}` };
+      case 'files_read': return { text: isUserFilePath(input.path) ? await userFiles.read(this.state().device_id, input.path) : await this.workspace.read(input.path), path: input.path };
+      case 'files_write':
+        if (isUserFilePath(input.path)) await userFiles.write(this.state().device_id, input.path, input.content, input.expected_content);
+        else await this.workspace.write(input.path, input.content, input.expected_content);
+        return { text: `Saved ${input.path}`, path: input.path };
+      case 'files_edit':
+        if (isUserFilePath(input.path)) await userFiles.edit(this.state().device_id, input.path, input.old_text, input.new_text);
+        else await this.workspace.edit(input.path, input.old_text, input.new_text);
+        return { text: `Edited ${input.path}`, path: input.path };
+      case 'files_mkdir':
+        if (isUserFilePath(input.path)) throw new Error('Choose existing documents through Files. Folder creation is available in the workspace.');
+        await this.workspace.mkdir(input.path); return { text: `Created ${input.path}` };
+      case 'files_delete':
+        if (isUserFilePath(input.path)) throw new Error('Delete original documents or photos in the Files or Photos app.');
+        await this.workspace.remove(input.path); return { text: `Deleted ${input.path}` };
       case 'window_control': this.controlWindow({ app: input.app, operation: input.operation }); return { text: `${input.app}: ${input.operation}` };
       case 'terminal_execute': {
         if (this.activeTerminal) throw new Error('A terminal command is already running');

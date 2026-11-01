@@ -1,5 +1,15 @@
 # Aglit guidance
 
+## Local-first mobile behavior
+
+Follow the [project product philosophy](../../AGENTS.md#product-philosophy-local-first-minimal-friction). The first useful journey is setting up and using the phone’s own mini computer. Aglit account sign-in is optional for that journey; provider OAuth and OS access prompts remain separate.
+
+The native composition selects the existing device-local registry scope while signed out. Keep its setup, configured computer, optional account entry and Back navigation intact. Opening account sign-in must not discard that computer or force a fresh setup. Do not claim an existing account’s computer by email or adopt another account’s storage to avoid a login screen.
+
+After Aglit sign-in, restore the existing account and authorized remote devices. A mini-computer browser may reuse that native Aglit session for the exact trusted Aglit host within its isolated browser partition. Keep cookies out of tool arguments and logs; clear the partition on account changes. Do not share Safari storage, copy other providers’ sessions, or skip device pairing/authorization. Verify sign-in reuse separately from remote device reachability.
+
+For setup/auth/runtime refactors, inspect the actual physical phone: cold-open local setup or the existing computer without Aglit login; enter optional sign-in and return with Back; then verify signed-in account reuse and an authorized remote connection. Preserve the existing UI, current-turn chat, tool previews, approvals, tasks and streaming. A successful build or account page is not proof that remote control works.
+
 ## Encrypted iOS notification presentation
 
 Private APNs alerts carry a generic outer body and a signed encrypted payload.

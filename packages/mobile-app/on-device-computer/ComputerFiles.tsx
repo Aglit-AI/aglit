@@ -14,6 +14,7 @@ export function ComputerFiles({ computer, active = true }: { computer: OnDeviceC
   const [path, setPath] = useState('/home/mobile');
   const [entries, setEntries] = useState<WorkspaceEntry[]>([]);
   const [selected, setSelected] = useState<string | null>(null);
+  const [selectedPhoto, setSelectedPhoto] = useState(false);
   const [content, setContent] = useState('');
   const [savedContent, setSavedContent] = useState('');
   const [newName, setNewName] = useState('');
@@ -34,7 +35,25 @@ export function ComputerFiles({ computer, active = true }: { computer: OnDeviceC
     finally { setBusy(false); }
   };
   const editorValue = async () => { const text = preview ? content : await editor.current!.readValue(); setContent(text); return text; };
+  const openFile = async (entry: WorkspaceEntry, photo = false) => {
+    if (entry.kind === 'directory') { setPath(entry.path); return; }
+    const isPhoto = photo || (entry.path.startsWith('/user-files/') && /\.(?:heic|heif|jpe?g|png|gif|webp|avif)$/i.test(entry.name));
+    if (isPhoto) {
+      setContent(''); setSavedContent(''); setPreview(false); setSelectedPhoto(true); setSelected(entry.path);
+      return;
+    }
+    const file = await computer.client.execute('executeOnDeviceComputerTool', { action: 'files_read', path: entry.path });
+    setContent(file.text); setSavedContent(file.text); setPreview(false); setSelectedPhoto(false); setSelected(entry.path);
+  };
+  const pick = (photo: boolean) => operation(async () => {
+    const result = await computer.client.execute('executeOnDeviceComputerTool', { action: photo ? 'photos_pick' : 'files_pick' });
+    const entry = result.entries?.[0];
+    if (!entry) return;
+    setPath('/user-files');
+    await openFile(entry, photo);
+  });
   const closeFile = async () => {
+    if (selectedPhoto) { setSelected(null); setSelectedPhoto(false); return; }
     let text: string;
     try { text = await editorValue(); setContent(text); } catch (failure) { setError((failure as Error).message); return; }
     if (text !== savedContent) {
@@ -51,7 +70,7 @@ export function ComputerFiles({ computer, active = true }: { computer: OnDeviceC
     {!!error && <Text accessibilityRole="alert" style={s.error}>{error}</Text>}
     {!!status && <Text style={s.success}>{status}</Text>}
     {selected ? <>
-      {preview ? Platform.OS === 'web' ? createElement('iframe', { title: 'Workspace HTML preview', srcDoc: content, sandbox: 'allow-scripts', style: { flex: 1, width: '100%', minHeight: 300, border: 0 } }) :
+      {selectedPhoto ? <View style={[s.flex, { justifyContent: 'center', alignItems: 'center' }]}><Text style={s.heading}>{decodeURIComponent(selected.split('/').pop()!)}</Text><Text style={s.small}>Photo</Text></View> : preview ? Platform.OS === 'web' ? createElement('iframe', { title: 'Workspace HTML preview', srcDoc: content, sandbox: 'allow-scripts', style: { flex: 1, width: '100%', minHeight: 300, border: 0 } }) :
         <WebView source={{ html: content, baseUrl: 'https://workspace.aglit.invalid/' }} style={s.flex} incognito
           originWhitelist={['*']} allowFileAccess={false} allowFileAccessFromFileURLs={false}
           allowUniversalAccessFromFileURLs={false} mixedContentMode="never" sharedCookiesEnabled={false}
@@ -60,25 +79,33 @@ export function ComputerFiles({ computer, active = true }: { computer: OnDeviceC
         <CodeEditor ref={editor} filename={selected} value={content} onChangeText={setContent} readOnly={busy} active={active} />}
       {/\.html?$/i.test(selected) && <InputPressable inputVisible={active} accessibilityRole="button" disabled={busy} style={s.link} onPress={() => void operation(async () => { if (!preview) setContent(await editorValue()); setPreview(value => !value); })}><Text style={s.linkText}>{preview ? 'Edit HTML' : 'Preview HTML'}</Text></InputPressable>}
       <View style={s.row}>
+        {selectedPhoto ? <InputPressable inputVisible={active} accessibilityRole="button" disabled={busy} style={[s.button, s.flex]} onPress={() => void operation(async () => {
+          await computer.client.execute('executeOnDeviceComputerTool', { action: 'photos_save', path: selected }); setStatus('Saved to Photos');
+        })}><Text style={s.buttonText}>Save to Photos</Text></InputPressable> : <>
         <InputPressable inputVisible={active} accessibilityRole="button" disabled={busy} style={[s.button, s.flex]} onPress={() => void operation(async () => {
           const text = await editorValue();
           await computer.client.execute('executeOnDeviceComputerTool', { action: 'files_write', path: selected, content: text, expected_content: savedContent }); setContent(text); setSavedContent(text); setStatus('Saved');
         })}><Text style={s.buttonText}>Save file</Text></InputPressable>
         <InputPressable inputVisible={active} accessibilityRole="button" disabled={busy} style={[s.button, s.secondary]} onPress={() => void operation(async () => { await shareComputerFile(selected.split('/').pop()!, await editorValue()); })}><Text style={s.secondaryText}>Export</Text></InputPressable>
+        </>}
       </View>
     </> : <>
+      {Platform.OS === 'ios' && <View style={s.row}>
+        <InputPressable inputVisible={active} accessibilityRole="button" disabled={busy} style={[s.button, s.flex]} onPress={() => void pick(false)}><Text style={s.buttonText}>Open from Files</Text></InputPressable>
+        <InputPressable inputVisible={active} accessibilityRole="button" disabled={busy} style={[s.button, s.secondary]} onPress={() => void pick(true)}><Text style={s.secondaryText}>Choose photo</Text></InputPressable>
+      </View>}
       <ScrollView style={s.flex}>{entries.map(entry => <InputPressable inputVisible={active} accessibilityRole="button" key={entry.path} style={s.fileRow} onPress={() => {
         setError(''); setStatus('');
         if (entry.kind === 'directory') setPath(entry.path);
-        else void operation(async () => { const file = await computer.client.execute('executeOnDeviceComputerTool', { action: 'files_read', path: entry.path }); setContent(file.text); setSavedContent(file.text); setPreview(false); setSelected(entry.path); });
+        else void operation(() => openFile(entry));
       }}><Text style={s.heading}>{entry.kind === 'directory' ? '▸ ' : ''}{entry.name}</Text><Text style={s.small}>{entry.kind === 'directory' ? 'Folder' : 'File'}</Text></InputPressable>)}</ScrollView>
-      <InputTextField inputVisible={active} editable={!busy} accessibilityLabel="New file or folder name" style={s.input} value={newName} onChangeText={setNewName} autoCapitalize="none" placeholder="New file or folder name" maxLength={120} />
+      {path !== '/user-files' && <><InputTextField inputVisible={active} editable={!busy} accessibilityLabel="New file or folder name" style={s.input} value={newName} onChangeText={setNewName} autoCapitalize="none" placeholder="New file or folder name" maxLength={120} />
       <View style={s.row}>{(['file', 'folder'] as const).map(kind => <InputPressable inputVisible={active} accessibilityRole="button" key={kind} disabled={busy || !newName.trim()} style={[s.button, s.flex, (!newName.trim() || busy) && s.disabled]} onPress={() => void operation(async () => {
         if (!newName.trim() || /[\/\\]/.test(newName) || ['.', '..'].includes(newName.trim())) throw new Error('Enter a file or folder name without slashes');
         const target = resolveWorkspacePath(newName.trim(), path);
         if (entries.some(entry => entry.path === target)) throw new Error('That name already exists');
         await computer.client.execute('executeOnDeviceComputerTool', kind === 'file' ? { action: 'files_write', path: target, content: '' } : { action: 'files_mkdir', path: target }); setNewName('');
-      })}><Text style={s.buttonText}>New {kind}</Text></InputPressable>)}</View>
+      })}><Text style={s.buttonText}>New {kind}</Text></InputPressable>)}</View></>}
     </>}
   </View>;
 }

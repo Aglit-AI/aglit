@@ -1611,7 +1611,10 @@ const buildDevNewChatDebugPayload = (payload: unknown): string => {
 };
 
 export const NewChatPage = React.memo(function NewChatPage() {
-  const { visible: vmDisplayVisible } = React.useContext(VmDisplayVisibilityContext);
+  const { visible: vmDisplayVisible, setVisible: setVmDisplayVisible } = React.useContext(VmDisplayVisibilityContext);
+  React.useEffect(() => {
+    if (new URLSearchParams(window.location.search).get('desktopFullscreen') === '1') setVmDisplayVisible?.(true);
+  }, [setVmDisplayVisible]);
   // Keep the header anchored even while connection/loading replaces the composer.
   useMobileChatViewport();
   const isDocumentVisible = useDocumentVisibility();
@@ -6770,6 +6773,18 @@ export const NewChatPage = React.memo(function NewChatPage() {
       if (isCompactStreamViewport) setFullscreenLiveStreamId(compactDesktopStream.streamId);
     }
   }, [participantDesktopScope, compactDesktopStream?.streamId, isCompactStreamViewport]);
+  // Apply the URL launch intent once per route; closing fullscreen stays closed.
+  const desktopFullscreenLaunchRef = React.useRef<string | null>(null);
+  React.useEffect(() => {
+    if (new URLSearchParams(window.location.search).get('desktopFullscreen') !== '1') return;
+    const launchScope = `${window.location.pathname}:${participantDesktopScope}`;
+    if (desktopFullscreenLaunchRef.current === launchScope || !compactDesktopStream) return;
+    desktopFullscreenLaunchRef.current = launchScope;
+    if (openNativeMobileDesktop(compactDesktopStream)) return;
+    setParticipantDesktopOpenScope(participantDesktopScope);
+    setFocusedLiveStreamId(compactDesktopStream.streamId);
+    setFullscreenLiveStreamId(compactDesktopStream.streamId);
+  }, [participantDesktopScope, compactDesktopStream]);
   const compactDesktopPreview =
     chatDesktopParticipants.participants.length > 0 ? (
       <>

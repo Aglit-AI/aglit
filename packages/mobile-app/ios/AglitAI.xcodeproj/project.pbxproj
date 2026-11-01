@@ -47,6 +47,8 @@
 		D00202610250000000000001 /* MobileUsableRegionView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D00202610250000000000002 /* MobileUsableRegionView.swift */; };
 		D00202610250000000000003 /* MobileAdaptiveViewportManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = D00202610250000000000004 /* MobileAdaptiveViewportManager.swift */; };
 		D00202610250000000000005 /* MobileAdaptiveViewportManager.m in Sources */ = {isa = PBXBuildFile; fileRef = D00202610250000000000006 /* MobileAdaptiveViewportManager.m */; };
+		A61D00012E5500010044C1D9 /* MobileUserFilesModule.swift in Sources */ = {isa = PBXBuildFile; fileRef = A61D00022E5500010044C1D9 /* MobileUserFilesModule.swift */; };
+		A61D00032E5500010044C1D9 /* MobileUserFilesModule.m in Sources */ = {isa = PBXBuildFile; fileRef = A61D00042E5500010044C1D9 /* MobileUserFilesModule.m */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -130,6 +132,8 @@
 		D00202610250000000000002 /* MobileUsableRegionView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AglitAI/MobileUsableRegionView.swift; sourceTree = "<group>"; };
 		D00202610250000000000004 /* MobileAdaptiveViewportManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AglitAI/MobileAdaptiveViewportManager.swift; sourceTree = "<group>"; };
 		D00202610250000000000006 /* MobileAdaptiveViewportManager.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = AglitAI/MobileAdaptiveViewportManager.m; sourceTree = "<group>"; };
+		A61D00022E5500010044C1D9 /* MobileUserFilesModule.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AglitAI/MobileUserFilesModule.swift; sourceTree = "<group>"; };
+		A61D00042E5500010044C1D9 /* MobileUserFilesModule.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = AglitAI/MobileUserFilesModule.m; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -164,6 +168,8 @@
 				A61C00022E5500010044C1D9 /* MobileComputerExecutionController.swift */,
 				A61C00042E5500010044C1D9 /* MobileComputerExecutionModule.swift */,
 				A61C00062E5500010044C1D9 /* MobileComputerExecutionModule.m */,
+				A61D00022E5500010044C1D9 /* MobileUserFilesModule.swift */,
+				A61D00042E5500010044C1D9 /* MobileUserFilesModule.m */,
 				F11748412D0307B40044C1D9 /* AppDelegate.swift */,
 				D00202610250000000000006 /* MobileAdaptiveViewportManager.m */,
 				D00202610250000000000004 /* MobileAdaptiveViewportManager.swift */,
@@ -613,6 +619,8 @@
 				A61C00012E5500010044C1D9 /* MobileComputerExecutionController.swift in Sources */,
 				A61C00032E5500010044C1D9 /* MobileComputerExecutionModule.swift in Sources */,
 				A61C00052E5500010044C1D9 /* MobileComputerExecutionModule.m in Sources */,
+				A61D00012E5500010044C1D9 /* MobileUserFilesModule.swift in Sources */,
+				A61D00032E5500010044C1D9 /* MobileUserFilesModule.m in Sources */,
 				F11748422D0307B40044C1D9 /* AppDelegate.swift in Sources */,
 				D00202610250000000000005 /* MobileAdaptiveViewportManager.m in Sources */,
 				D00202610250000000000003 /* MobileAdaptiveViewportManager.swift in Sources */,
