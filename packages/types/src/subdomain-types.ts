@@ -68,6 +68,7 @@ export type SubdomainRegistrationRequest = {
   agentId?: string;
   allowedAgents?: string[];
   deviceTunnel?: {
+    private_transport_version?: 1;
     deviceId: string;
     deviceName?: string;
     localPort?: number;
@@ -116,6 +117,7 @@ export type DeviceTunnelTokenResponse = {
   hostname: string;
   tunnelUrl: string;
   connectorToken: string;
+  transport?: 'private' | 'public';
 };
 
 export type DeviceTunnelTokenErrorResponse = {

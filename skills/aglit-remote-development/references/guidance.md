@@ -1,5 +1,12 @@
 ## Remote Web and Mobile Debugging Notes
 
+- Private device routing uses Workers VPC, not merely unpublished DNS. See
+  [private device routing](../../../docs/development/private-device-routing.md).
+  VPC requires QUIC/UDP 7844; the legacy HTTP/2 connector cannot serve it. Audit
+  supervisor adoption/readiness and native notification forwarding alongside
+  web/mobile API routing. A private transport proof does not establish phone
+  acceptance or authorize removing live public ingress before compatible clients.
+
 - Native push recipient keys must be enrolled on the employee endpoint through the verified signed and encrypted remote session. Relay registration is a delivery address, not key authority. Preserve useful title, body, routing, approval capabilities and proof inside recipient ciphertext, signed by the endpoint identity already pinned by the app. Native display, background actions and app tap handling must independently reject invalid sender proof, inactive accounts and expired messages; clear the persistent native account gate before logout or account switch. Diagnose provider size using the actual endpoint RSA signature size: Milly uses RSA-4096, and APNs permits 4 KiB including the signed envelope. Trim optional presentation before signing while retaining action scope; report failed enrollment or delivery explicitly instead of substituting an “Open Aglit” alert.
 
 - A completed capture does not establish that its browser tab or app window closed. Thumbnail selection must attempt activation of the exact persisted target in its original session/device scope, show an observed activation failure, and navigate the stream stage only after success. The separate audit control opens saved frames. Terminal viewers must consume output color/status queries at xterm's parser before they generate `onData` replies; replaying snapshots can otherwise type RGB reports and cursor/device replies into the shell. Do not filter reply-shaped keyboard input: modified F3 can have exactly the same bytes as a cursor report.

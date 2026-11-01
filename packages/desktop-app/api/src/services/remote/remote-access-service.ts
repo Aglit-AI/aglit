@@ -6140,6 +6140,22 @@ export class RemoteAccessService extends EventEmitter {
     }
 
     const isManagedTunnelHostname = this.isManagedTunnelHostname(hostname);
+    if (isManagedTunnelHostname) {
+      // Private device hostnames are routing labels. Probe via the gateway using
+      // this computer's installed identity, never an unauthenticated public URL.
+      const registeredDevice = await this.getRegisteredDeviceInfo();
+      const key = await this.getOrGenerateAppRSAKeypair();
+      const route = GENERATED_PUBLIC_API_ROUTE_SPECS['/subdomains/device-health'].pathTemplate;
+      const target = new URL(route.replace(/^\//, ''), `${this.managementServiceUrl.replace(/\/+$/, '')}/`);
+      try {
+        const result = await signedManagedDeviceRequest({
+          baseUrl: target.origin, path: target.pathname, method: 'GET',
+          deviceId: registeredDevice.deviceId, privateKey: key.privateKey,
+          fetchImpl: (await getFetch()) as typeof fetch, timeoutMs: TUNNEL_HEALTH_CHECK_TIMEOUT_MS,
+        }) as { success?: boolean };
+        return result.success === true;
+      } catch { return false; }
+    }
     const healthPath =
       isManagedTunnelHostname && agentId === USER_REMOTE_ACCESS_AGENT_ID
         ? MANAGED_TUNNEL_ORIGIN_HEALTH_PATH
@@ -6729,6 +6745,7 @@ export class RemoteAccessService extends EventEmitter {
           deviceId: registeredDevice.deviceId,
           deviceName: registeredDevice.deviceName,
           cloudflareTunnelToken: deviceTunnel.connectorToken,
+          cloudflareTunnelTransport: deviceTunnel.transport ?? 'public',
         },
       };
       const configuredTunnelUrl = provider.getConfiguredTunnelUrl?.(tunnelOptions) ?? null;
@@ -7712,6 +7729,7 @@ export class RemoteAccessService extends EventEmitter {
         signature,
         timestamp,
         deviceTunnel: {
+          private_transport_version: 1,
           deviceId: registeredDevice.deviceId,
           deviceName: registeredDevice.deviceName,
           localPort: this.tunnelConfig.localPort,

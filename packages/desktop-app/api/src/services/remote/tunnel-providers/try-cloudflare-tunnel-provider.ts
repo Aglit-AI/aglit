@@ -89,20 +89,20 @@ export class TryCloudflareTunnelProvider implements TunnelProvider {
       );
     }
     const targetUrl = options.targetHost ?? `http://localhost:${this.resolveTargetPort(options)}`;
-    // Use HTTP/2 protocol instead of QUIC - QUIC is often blocked by firewalls/VPNs
-    // and causes "control stream encountered a failure while serving" errors
+    // Workers VPC requires QUIC; HTTP/2 is retained only for public ingress.
+    const protocol = options.metadata?.cloudflareTunnelTransport === 'private' ? 'quic' : 'http2';
     const args = [
       'tunnel',
       '--no-autoupdate',
       '--protocol',
-      'http2',
+      protocol,
       'run',
       '--token',
       tunnelToken,
     ];
     const startedAt = Date.now();
     this.logger.log(
-      `spawning connector binary=${binaryPath} hostname=${tunnelHostname} origin=${targetUrl} protocol=http2 ${
+      `spawning connector binary=${binaryPath} hostname=${tunnelHostname} origin=${targetUrl} protocol=${protocol} ${
         options.agentId ? `(agent ${options.agentId})` : ''
       }`
     );

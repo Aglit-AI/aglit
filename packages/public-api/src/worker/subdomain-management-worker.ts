@@ -16,11 +16,12 @@ import { CloudflareKVStorage } from '../core/cloudflare-kv-storage';
 import { SubdomainManagementService } from '../core/services/subdomain-management-service';
 import { enrolledComputerIdentity } from './computer-identity';
 import { buildDeterministicDeviceApiOrigin } from './remote-access/device-registry';
+import { fetchDeviceRequest, privateDevicePort, usesPrivateDeviceTransport, type PrivateDeviceTransportEnv } from './remote-access/private-device-transport';
 
 // Import Cloudflare Workers types
 import type { KVNamespace } from '@cloudflare/workers-types';
 
-interface Env {
+interface Env extends PrivateDeviceTransportEnv {
   SUBDOMAIN_REGISTRY: KVNamespace;
   SCOPED_REMOTE_DEVICES?: KVNamespace;
   ENVIRONMENT: string;
@@ -37,6 +38,7 @@ interface Env {
 
 type Variables = {
   managementService: SubdomainManagementService;
+  managedDeviceAuth?: { ok: boolean; deviceId: string };
 };
 
 type SubdomainManagementHono = Hono<{ Bindings: Env; Variables: Variables }>;
@@ -163,9 +165,20 @@ const ensureCloudflareTunnelConfiguration = async (
   localPort: number
 ): Promise<void> => {
   const accountId = env.CLOUDFLARE_ACCOUNT_ID.trim();
+  if (usesPrivateDeviceTransport(env)) {
+    await callCloudflareApi<unknown>(env, `/accounts/${accountId}/cfd_tunnel/${tunnelId}/configurations`, {
+      method: 'PUT',
+      body: JSON.stringify({ config: { ingress: [{ service: 'http_status:404' }] } }),
+    });
+    return;
+  }
   const current = await callCloudflareApi<{
-    config?: { ingress?: Array<{ hostname?: string; service?: string }> };
+    config?: { ingress?: Array<{ hostname?: string; service?: string }>; 'warp-routing'?: { enabled?: boolean } };
   }>(env, `/accounts/${accountId}/cfd_tunnel/${tunnelId}/configurations`);
+  if (current.config?.ingress?.length && current.config.ingress.every(rule =>
+    !rule.hostname && rule.service === 'http_status:404')) {
+    throw new Error('Refusing to reopen public ingress on a private device tunnel');
+  }
   const service = `http://127.0.0.1:${localPort}`;
   const kept = (current.config?.ingress ?? []).filter(
     rule => rule.service !== 'http_status:404' && rule.hostname && rule.hostname !== hostname
@@ -303,9 +316,13 @@ const provisionDeviceTunnel = async (
   }
   const tunnelName = buildDeviceTunnelName(deviceId);
   const localPort = getRequestedLocalPort(env, requestData.deviceTunnel?.localPort);
+  const privateTransport = usesPrivateDeviceTransport(env);
+  if (privateTransport && privateDevicePort(env, deviceId) !== localPort) {
+    return createErrorResponse('Private device transport port does not match the installed runtime.');
+  }
   const tunnel = await ensureCloudflareTunnel(env, tunnelName);
   await ensureCloudflareTunnelConfiguration(env, tunnel.id, hostname, localPort);
-  await ensureCloudflareDnsRecord(env, hostname, tunnel.id);
+  if (!privateTransport) await ensureCloudflareDnsRecord(env, hostname, tunnel.id);
   const connectorToken = await getCloudflareTunnelToken(env, tunnel.id);
 
   await env.SUBDOMAIN_REGISTRY.put(
@@ -338,6 +355,7 @@ const provisionDeviceTunnel = async (
     hostname,
     tunnelUrl: `https://${hostname}`,
     connectorToken,
+    transport: privateTransport ? 'private' : 'public',
   };
 };
 
@@ -370,6 +388,9 @@ const handleSubdomainRegistration = async (c: Context<{ Bindings: Env; Variables
     const requestData = (await c.req.json()) as SubdomainRegistrationRequest;
     // Check the account's enrolled key before registration or provider side effects.
     if (requestData.deviceTunnel) {
+      if (usesPrivateDeviceTransport(c.env) && requestData.deviceTunnel.private_transport_version !== 1) {
+        return c.json(createErrorResponse('Private device transport requires a compatible connector runtime.'), 409);
+      }
       const identity = await enrolledComputerIdentity(c.env, normalizeDeviceId(requestData.deviceTunnel.deviceId));
       if (!identity || normalizePublicKeyPem(identity.publicKey) !== normalizePublicKeyPem(requestData.publicKey) || identity.publicKeyFingerprint !== requestData.fingerprint)
         return c.json(createErrorResponse('Forbidden', 'Account-enrolled computer required.'), 403);
@@ -403,6 +424,24 @@ app.post('/register-chat', handleSubdomainRegistration);
 // POST /register-device - Register a signed device and return its scoped named tunnel token
 app.post('/register-device', handleSubdomainRegistration);
 publicSubdomainManagementApp.post('/register-device', handleSubdomainRegistration);
+
+// The parent default-deny middleware verifies the current enrolled signing key.
+// The signature selects the only target; arbitrary hosts and query inputs deny.
+publicSubdomainManagementApp.get('/device-health', async c => {
+  const auth = c.get('managedDeviceAuth');
+  if (!auth?.ok || !auth.deviceId) return c.json({ error: 'authentication_required' }, 401);
+  if (new URL(c.req.url).search) return c.json({ error: 'invalid_device_health_request' }, 400);
+  try {
+    const origin = buildDeterministicDeviceApiOrigin(auth.deviceId, c.env);
+    if (!origin) return c.json({ error: 'device_transport_unavailable' }, 503);
+    const response = await fetchDeviceRequest(c.env, auth.deviceId,
+      new Request(new URL('/remote-access/api/health', origin), { signal: AbortSignal.timeout(8000), redirect: 'manual' }));
+    if (!response.ok) { await response.body?.cancel(); return c.json({ error: 'device_transport_unavailable' }, 503); }
+    const payload = await response.json() as { status?: string };
+    if (payload.status !== 'ok') return c.json({ error: 'device_transport_unavailable' }, 503);
+    return c.json({ success: true }, 200, { 'Cache-Control': 'no-store' });
+  } catch { return c.json({ error: 'device_transport_unavailable' }, 503); }
+});
 
 // POST /unregister-chat - Unregister a chat subdomain
 app.post('/unregister-chat', async c => {
