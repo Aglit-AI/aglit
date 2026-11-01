@@ -274,6 +274,7 @@ function sourceInspectionInput(source,platform) {
     'packages/pipeline-app/src/pipeline-controller-manifest.cjs',
     'packages/pipeline-app/src/pipeline-controller-source.cjs',
     'packages/host-app/electron/customer-mac-vendor-consumer.ts',
+    'scripts/deploy/npm-runtime-readiness.cjs',
     'packages/runtime-ui/src/components/CompanyEmailLoginDialog.tsx',
     'packages/runtime-ui/src/components/chat/multi-chat/MiniChatSettingsPopover.tsx',
     'packages/runtime-ui/src/components/settings/SettingsDialog.tsx',

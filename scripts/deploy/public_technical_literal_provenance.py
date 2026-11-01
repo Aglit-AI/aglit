@@ -12,11 +12,11 @@ import json
 import pathlib
 import re
 
-_PACKET_SHA256 = 'ba0f7c8fb7f82c1587762a32415bbc47f3d7fd17a82e077b3dc075b5163b07b8'
-SOURCE_PATHS = ('packages/desktop-app/api/src/middleware/remote-api-access-security-middleware.ts', 'packages/desktop-app/api/src/remote-access-server.ts', 'packages/desktop-app/api/src/routers/workspaces-router.ts', 'packages/desktop-app/api/src/services/chat/invitation-email-sender.ts', 'packages/desktop-app/api/src/services/core/auto-updater-service.ts', 'packages/desktop-app/api/src/services/core/telemetry-proxy-service.ts', 'packages/desktop-app/api/src/services/provider/model-proxy-token.ts', 'packages/desktop-app/api/src/services/task/task-email-relay-service.ts', 'packages/desktop-app/api/src/services/tool/shared/tool-git.ts', 'packages/desktop-app/electron/main.ts', 'packages/public-api/src/worker/team-access-catalog-shared.ts', 'packages/types/schema/api.openapi.yaml', 'packages/types/schema/runtime-api.openapi.yaml', 'packages/types/src/i18n/translations/en.ts', 'packages/types/src/social-links.ts', 'packages/pipeline-app/src/pipeline-controller-manifest.cjs', 'packages/pipeline-app/src/pipeline-controller-source.cjs', 'packages/host-app/electron/customer-mac-vendor-consumer.ts')
+_PACKET_SHA256 = 'ad0f66eec43afe280ad686150cfb2182c444af78cacf683eff93069121775480'
+SOURCE_PATHS = ('packages/desktop-app/api/src/middleware/remote-api-access-security-middleware.ts', 'packages/desktop-app/api/src/remote-access-server.ts', 'packages/desktop-app/api/src/routers/workspaces-router.ts', 'packages/desktop-app/api/src/services/chat/invitation-email-sender.ts', 'packages/desktop-app/api/src/services/core/auto-updater-service.ts', 'packages/desktop-app/api/src/services/core/telemetry-proxy-service.ts', 'packages/desktop-app/api/src/services/provider/model-proxy-token.ts', 'packages/desktop-app/api/src/services/task/task-email-relay-service.ts', 'packages/desktop-app/api/src/services/tool/shared/tool-git.ts', 'packages/desktop-app/electron/main.ts', 'packages/public-api/src/worker/team-access-catalog-shared.ts', 'packages/types/schema/api.openapi.yaml', 'packages/types/schema/runtime-api.openapi.yaml', 'packages/types/src/i18n/translations/en.ts', 'packages/types/src/social-links.ts', 'packages/pipeline-app/src/pipeline-controller-manifest.cjs', 'packages/pipeline-app/src/pipeline-controller-source.cjs', 'packages/host-app/electron/customer-mac-vendor-consumer.ts', 'scripts/deploy/npm-runtime-readiness.cjs')
 OPTIONAL_SOURCE_PATHS = ('packages/desktop-app/api/src/services/chat/managed-invitation-team.ts',)
 
-_ROLES = frozenset(('tool-git-author', 'reserved-websocket-fallback', 'telemetry-template-boundary', 'startup-log-template-boundary', 'schema-sender-email-pattern-example', 'schema-recipient-email-pattern-example', 'checkout-email-placeholder', 'public-support-question', 'public-support-billing', 'public-support-seat-upgrade', 'public-support-subscription-status', 'public-support-plan-change', 'public-tiktok-link', 'inline-message-content-id', 'synthetic-intro-message-id', 'public-github-ssh-host', 'default-local-user-sentinel', 'worker-api-key-identity-sentinel', 'gmail-send-as-endpoint', 'gmail-send-endpoint', 'local-provider-models-get-route', 'local-computer-metrics-get-route', 'legacy-release-api-path-check', 'runtime-manager-alias-template', 'managed-invitation-manager-alias-template', 'pipeline-controller-public-repository', 'pipeline-controller-public-source-repository', 'customer-vendor-existing-profile-guard', 'mobile-workspace-preview-uri'))
+_ROLES = frozenset(('tool-git-author', 'reserved-websocket-fallback', 'telemetry-template-boundary', 'startup-log-template-boundary', 'schema-sender-email-pattern-example', 'schema-recipient-email-pattern-example', 'checkout-email-placeholder', 'public-support-question', 'public-support-billing', 'public-support-seat-upgrade', 'public-support-subscription-status', 'public-support-plan-change', 'public-tiktok-link', 'inline-message-content-id', 'synthetic-intro-message-id', 'public-github-ssh-host', 'default-local-user-sentinel', 'worker-api-key-identity-sentinel', 'gmail-send-as-endpoint', 'gmail-send-endpoint', 'local-provider-models-get-route', 'local-computer-metrics-get-route', 'legacy-release-api-path-check', 'runtime-manager-alias-template', 'managed-invitation-manager-alias-template', 'pipeline-controller-public-repository', 'pipeline-controller-public-source-repository', 'customer-vendor-existing-profile-guard', 'mobile-workspace-preview-uri', 'public-npm-publisher-main', 'public-npm-publisher-activation', 'npm-runtime-diagnostic-main-unavailable', 'npm-runtime-diagnostic-main-platform', 'npm-runtime-diagnostic-activation-unavailable', 'npm-runtime-diagnostic-activation-platform', 'npm-runtime-diagnostic-retry'))
 _WINDOWS_SCHEMA_SUPPORT_ROLES = frozenset((
     'schema-sender-email-pattern-example', 'schema-recipient-email-pattern-example',
     'checkout-email-placeholder', 'public-support-question', 'public-support-billing',
@@ -73,7 +73,8 @@ def _packet():
                          'sourceSnippetSha256', 'context', 'contextSha256',
                          'matchOffset', 'matchBytes', 'matchSha256'}
                 or rule['sourcePath'] not in SOURCE_PATHS + OPTIONAL_SOURCE_PATHS
-                or rule['category'] not in ('email-address', 'developer-profile')):
+                or rule['category'] not in ('email-address', 'developer-profile', 'access-token')
+                or rule['category'] == 'access-token' and not rule['role'].startswith('npm-runtime-diagnostic-')):
             raise ValueError('Fixed technical proof rule required')
         snippet, context = rule['sourceSnippet'].encode(), rule['context'].encode()
         start, length = rule['matchOffset'], rule['matchBytes']
@@ -213,6 +214,14 @@ def _member_matches(source_path, member, platform, role=None):
     if platform not in ('mac', 'win') or type(member) is not str:
         return False
     root = 'Contents/Resources/app.asar.unpacked/' if platform == 'mac' else 'resources/app.asar.unpacked/'
+    if role.startswith('npm-runtime-diagnostic-'):
+        leaves = ('main.js', 'public-desktop-activation-worker.js') if role == 'npm-runtime-diagnostic-retry' else ('main.js',) if role.startswith('npm-runtime-diagnostic-main-') else ('public-desktop-activation-worker.js',)
+        return (platform == 'mac' and source_path == 'scripts/deploy/npm-runtime-readiness.cjs'
+                and member in tuple(root + 'dist-electron/desktop-app/electron/' + leaf for leaf in leaves))
+    if role in ('public-npm-publisher-main', 'public-npm-publisher-activation'):
+        leaf = 'main.js' if role == 'public-npm-publisher-main' else 'public-desktop-activation-worker.js'
+        return (platform == 'mac' and source_path == 'scripts/deploy/npm-runtime-readiness.cjs'
+                and member == root + 'dist-electron/desktop-app/electron/' + leaf)
     if role == 'mobile-workspace-preview-uri':
         return (source_path == 'packages/types/schema/runtime-api.openapi.yaml'
                 and (_types_member(source_path, member, platform)
@@ -289,7 +298,7 @@ class Provenance:
                 or type(body) is not bytes or not 0 < len(body) <= 64 * 1024**2
                 or type(start) is not int or type(end) is not int
                 or not 0 <= start < end <= len(body)
-                or category not in ('email-address', 'developer-profile')):
+                or category not in ('email-address', 'developer-profile', 'access-token')):
             return None
         digest = _sha(body[start:end])
         for rule in self._rules:
