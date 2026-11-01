@@ -99,6 +99,7 @@ interface Env extends DatadogMetricsEnv, DatadogLogsEnv, MusicEnv, PipelineEnv, 
   USER_NOTIFICATION_EVENTS?: DurableObjectNamespace;
   TEAM_ACCESS_STATE?: DurableObjectNamespace;
   USER_REGISTRY: KVNamespace;
+  USER_TUNNELS: KVNamespace;
   USER_SESSIONS: KVNamespace;
   REALTIME_SESSION_STATE?: DurableObjectNamespace;
   PUSH_DEVICES: KVNamespace;
