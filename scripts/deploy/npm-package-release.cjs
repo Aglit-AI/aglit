@@ -3,8 +3,9 @@
 // tarball path adds that private path to the public _from/_resolved metadata.
 const fs = require('node:fs'), os = require('node:os'), path = require('node:path');
 const {spawnSync} = require('node:child_process');
+const {createRequire} = require('node:module');
 const root = path.resolve(__dirname, '../..');
-const files = ['README.md', 'bin/aglit.cjs', 'package.json', 'src/control.cjs', 'src/extract.cjs', 'src/installation.cjs', 'src/launcher.cjs', 'src/model-connections.cjs', 'src/runtime-download.cjs', 'src/ui.cjs', 'src/update-worker.cjs', 'src/updates.cjs'];
+const files = ['README.md', 'bin/aglit.cjs', 'package.json', 'src/control.cjs', 'src/extract.cjs', 'src/installation.cjs', 'src/launcher.cjs', 'src/model-connections.cjs', 'src/mac-audio.cjs', 'src/runtime-download.cjs', 'src/ui.cjs', 'src/update-worker.cjs', 'src/updates.cjs'];
 const registry = 'https://registry.npmjs.org/';
 const privacy = require('./release-privacy-policy.cjs');
 function need(value, code) { if (!value) throw Object.assign(Error(code), {code}); }
@@ -30,6 +31,17 @@ function prepare(directory, {revision} = {}) {
     fs.mkdirSync(path.dirname(output), {recursive: true});
     const bytes = revision ? run('git', ['show', revision + ':packages/cli/' + name], {cwd: root, encoding: null}) : fs.readFileSync(file);
     fs.writeFileSync(output, bytes, {flag: 'wx', mode: name.startsWith('bin/') ? 0o755 : 0o644});
+  }
+  // Imports of this CLI's own source must resolve in the publication. Syntax
+  // checks alone miss a helper that only init loads inside an error handler.
+  for (const name of files.filter(name => name.endsWith('.cjs'))) {
+    const file = path.join(directory, name), resolve = createRequire(file).resolve;
+    for (const match of fs.readFileSync(file, 'utf8').matchAll(/\brequire\s*\(\s*(['"])(\.\.?\/[^'"\r\n]+)\1\s*\)/g)) {
+      // Source-only development adapters outside packages/cli are not shipped.
+      if (!path.resolve(path.dirname(path.join(source, name)), match[2]).startsWith(source + path.sep)) continue;
+      let dependency; try { dependency = resolve(match[2]); } catch { need(false, 'RELEASE_LOCAL_MODULE_MISSING'); }
+      need(dependency.startsWith(directory + path.sep) && fs.lstatSync(dependency).isFile(), 'RELEASE_LOCAL_MODULE_OUTSIDE_PACKAGE');
+    }
   }
   const manifestFile = path.join(directory, 'package.json');
   const manifest = JSON.parse(fs.readFileSync(manifestFile));
