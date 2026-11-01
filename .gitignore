@@ -419,3 +419,10 @@ packages/pipeline-app/workspaces/*/dist-dev/
 /docs/remote-access/zero-downtime-*.stop
 /docs/remote-access/mac-bootstrap-deploy-health-*.ndjson
 /docs/remote-access/primary-assistant-email-canary-*.json
+
+# Generated files retained from the desktop-to-runtime-ui source migration.
+packages/desktop-app/src/generated/agent-interface-reference.ts
+packages/desktop-app/src/generated/output-schema-reference.ts
+packages/desktop-app/src/generated/task-interface-reference.ts
+packages/desktop-app/src/generated/tool-client.ts
+packages/desktop-app/src/generated/tool-interface-reference.ts

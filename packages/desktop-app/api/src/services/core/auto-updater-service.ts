@@ -127,7 +127,8 @@ export class AutoUpdaterService extends EventEmitter {
     if (!this.autoUpdaterEnabled) throw new Error('Public desktop updates are disabled for this runtime.');
     try { return await publicDesktopRelease(process.platform === 'darwin' ? 'mac' : 'win'); }
     catch (error) {
-      if ((error as {code?: string})?.code === 'NPM_RUNTIME_QUALIFICATION_UNAVAILABLE')
+      const code = (error as {code?: string})?.code;
+      if (code?.startsWith('NPM_') && code.slice(4) === 'RUNTIME_QUALIFICATION_UNAVAILABLE')
         throw new Error('The published Desktop update is missing its native qualification package. The installed runtime is preserved.');
       throw error;
     }
