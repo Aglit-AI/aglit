@@ -329,3 +329,13 @@ acquisition must use the same qualified npm release source. Local Electron
 execution of the source updater can validate unavailable-release handling without
 activating a candidate; keep it isolated, stop its exact process, and distinguish
 that outcome from full VM promotion acceptance.
+
+Publish and verification steps must progress with bounded automatic command
+retries. A CLI publication waiting on a qualified native runtime should wait in
+its command instead of failing before the producer completes. Exercise actual
+build -> dependency wait -> publish -> verification progression with native
+supervisors; no manual advancement should be needed. Retain inspected native
+plans across transport failures. Trusted recovery of an older failed command
+must acknowledge the exact current run and verify closure of both runs, source
+preparation and native output receipts before restoring that source. Ordinary
+viewer retries keep their existing current-run boundary.

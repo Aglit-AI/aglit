@@ -81,15 +81,34 @@ function createPipelineControls({pipeline,getRunRecord,reconcile,saveRun,save,sa
       if(expectedRevision!==undefined&&expectedRevision!==revision)throw conflict('Pipeline progression changed; refresh before changing it');
       value.gates[stageId]=enabled;value.gateRevision=revision+1;save();return safePublicPipeline(value);
     },
-    async retryCommand(id,runId,commandId,attemptId) {
+    async retryCommand(id,runId,commandId,attemptId,expectedCurrentRunId) {
       const value=pipeline(id),run=getRunRecord(id,runId);
       if(run.imported||run.historicalOnly)throw conflict('Historical runs are preserved; start a new build instead');
-      if(value.activeRunId&&value.activeRunId!==runId||!value.activeRunId&&value.lastRunId!==runId)throw conflict('Pipeline run changed; refresh before retrying');
+      const currentRunId=value.activeRunId||value.lastRunId;
+      const retained=currentRunId!==runId;
+      let replaced;
+      if(retained){
+        // Trusted recovery explicitly acknowledges the latest retained run.
+        // Ordinary viewer retries still use the original four-argument contract.
+        if(!currentRunId||expectedCurrentRunId===undefined||expectedCurrentRunId!==currentRunId||!value.runIds?.includes(runId)||value.preparationHold)
+          throw conflict('Pipeline run changed; refresh before retrying');
+        replaced=getRunRecord(id,currentRunId);await reconcile(replaced);
+        const closed=item=>!item.imported&&!item.historicalOnly&&item.commands.every(command=>
+          ['pending','skipped','failed','interrupted','succeeded'].includes(command.status)&&
+          !command.retryAt&&!command.capacityRetryAt&&command.attempts.every(attempt=>attempt.closureConfirmed===true));
+        if(!closed(run)||!closed(replaced)||!replaced.commands.some(command=>['failed','interrupted'].includes(command.status)))
+          throw conflict('Original retained and replacement work must have confirmed closure before retrying');
+      }else if(expectedCurrentRunId!==undefined&&expectedCurrentRunId!==currentRunId)
+        throw conflict('Pipeline run changed; refresh before retrying');
       await reconcile(run);
       const command=run.commands.find(item=>item.id===commandId),node=run.nodes.find(item=>item.key===commandId),attempt=command?.attempts.at(-1);
       if(!node||!attempt||attempt.id!==attemptId)throw conflict('Pipeline attempt changed; refresh before retrying');
       if(command.status==='pending'&&value.activeRunId===runId)return publicRun(run);
       if(!['failed','interrupted'].includes(command.status)||attempt.closureConfirmed!==true||attempt.historicalOnly)throw conflict('Original attempt must have confirmed closure before retrying');
+      if(replaced){
+        retireIdleRun(replaced,now,'Superseded by explicit retained-command recovery');saveRun(replaced);
+        value.pendingSourceCommit=value.sourceCommit;
+      }
       command.status='pending';
       for(const key of ['retryAt','reason','waitReason','capacityRetryAt'])delete command[key];
       const descendants=new Set([node.key]);let changed=true;

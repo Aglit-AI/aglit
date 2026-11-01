@@ -53,4 +53,22 @@ async function assertLatestReady(platforms = ['mac', 'win']) {
   if (failures.length) throw Object.assign(Error('RELEASE_RUNTIME_LATEST_NOT_QUALIFIED'), {code:'RELEASE_RUNTIME_LATEST_NOT_QUALIFIED', runtimeFailures:failures});
   return results.map(result => result.value);
 }
-module.exports = {manifest, qualifiedVersion, ready, publishedInspection, assertLatestReady};
+// Dependency waits belong to the command; the Pipeline remains a command runner.
+async function waitForReady(read, {timeoutMs = 0, intervalMs = 15000, onWaiting} = {}) {
+  need(typeof read === 'function' && Number.isSafeInteger(timeoutMs) && timeoutMs >= 0 && timeoutMs <= 3600000 &&
+    Number.isSafeInteger(intervalMs) && intervalMs > 0 && intervalMs <= 60000 &&
+    (onWaiting === undefined || typeof onWaiting === 'function'), 'NPM_RUNTIME_WAIT_OPTIONS');
+  const deadline = Date.now() + timeoutMs; let reported = false;
+  while (true) {
+    try { return await read(); }
+    catch (error) {
+      const missing = error?.code === 'RELEASE_RUNTIME_LATEST_NOT_QUALIFIED' &&
+        Array.isArray(error.runtimeFailures) && error.runtimeFailures.length > 0 &&
+        error.runtimeFailures.every(failure => ['NPM_RUNTIME_CHANNEL_UNAVAILABLE', 'NPM_RUNTIME_QUALIFICATION_UNAVAILABLE'].includes(failure.reason));
+      if (!missing || Date.now() >= deadline) throw error;
+      if (!reported) { onWaiting?.(error.runtimeFailures); reported = true; }
+      await new Promise(resolve => setTimeout(resolve, Math.min(intervalMs, Math.max(1, deadline - Date.now()))));
+    }
+  }
+}
+module.exports = {manifest, qualifiedVersion, ready, publishedInspection, assertLatestReady, waitForReady};
