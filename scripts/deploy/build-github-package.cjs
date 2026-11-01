@@ -8,7 +8,7 @@ const receiptCustody=require('./package-build-receipt.cjs');
 const {parseWaitingFrame}=require('./heavy-deploy-lease-disk-admission.cjs');
 const runningCapacity=require('./package-output-build-capacity.cjs');
 const root=path.resolve(__dirname,'../..');
-function need(value){if(!value)throw Error('Native GitHub package prerequisites are incomplete');}
+function need(value,message='Native package build validation failed'){if(!value)throw Error(message);}
 function signingPolicy(packageName,platform,policy=platform==='win'?'unsigned-user-accepted':'signed'){
  need(['signed','unsigned-user-accepted','unsigned-build-only'].includes(policy)&&
   (policy==='signed'||platform==='win'));return policy;
@@ -38,7 +38,7 @@ function buildInside(packageName,platform,policy,reservation){
  const timingFile=path.join(workspace,'timings.jsonl');
  const timing=require('./release-timings.cjs');
  const log=fs.openSync(path.join(workspace,'build.log'),'wx',0o600);
- const run=(args,env,stage='package')=>timing.measureSync(stage,()=>{const r=spawnSync(process.execPath,args,{cwd:root,env,stdio:['ignore',log,log]});need(!r.error&&r.status===0);});
+ const run=(args,env,stage='package')=>timing.measureSync(stage,()=>{const r=spawnSync(process.execPath,args,{cwd:root,env,stdio:['ignore',log,log]});need(!r.error&&r.status===0,'Native package step failed: '+args[0]+'. See '+path.join(workspace,'build.log'));});
  const env={...process.env,NODE_ENV:'production',AGLIT_PACKAGE_RELEASE_VERSION:version,AGLIT_GITHUB_RELEASE:'1',AGLIT_GITHUB_RELEASE_PACKAGE:packageName,AGLIT_GITHUB_RELEASE_TIMINGS:timingFile,AGLIT_RELEASE_DIR:outputs.outputDirectory,AGLIT_FORCE_WIN_SIGN:platform==='win'?(unsigned?'0':'1'):process.env.AGLIT_FORCE_WIN_SIGN};
  if(platform==='win')env.PSModulePath=path.join(env.SystemRoot||'C:\\Windows','System32/WindowsPowerShell/v1.0/Modules');
  process.env.AGLIT_GITHUB_RELEASE_TIMINGS=timingFile;
@@ -180,7 +180,7 @@ async function ownedBuild(packageName,platform,policy,reservation){
   }
   if(runningCapacity.frame(failure))throw failure;
   const capacity=terminalCapacityFailure(result);if(capacity)throw Object.assign(Error(JSON.stringify(capacity)),{capacityReason:capacity.capacityReason});
-  need(!failure&&!result.error&&!result.signal&&result.status===0&&closure?.closed===true);
+  need(!failure&&!result.error&&!result.signal&&result.status===0&&closure?.closed===true,'Native package build failed. See '+path.join(allocation.outputs.workspace,'build.log'));
   const records=stdout.split(/\r?\n/).filter(line=>line.startsWith('{')).map(line=>JSON.parse(line));need(records.length===1&&path.isAbsolute(records[0].releaseDirectory));
   const directory=records[0].releaseDirectory;
   if(operation){const source=execFileSync('git',['rev-parse','HEAD'],{cwd:root,encoding:'utf8'}).trim(),version=require('./package-release-version.cjs').packageVersion(root,packageName,source,process.env.AGLIT_PACKAGE_CD_SOURCE_COMMIT===source);await operation.publish({source,version,platform,directory,continuous:process.env.AGLIT_PACKAGE_CD_SOURCE_COMMIT===source,windowsSigningPolicy:policy,assets:await receiptCustody.assets(directory,version,packageName,platform)});await operation.finish(true);}
