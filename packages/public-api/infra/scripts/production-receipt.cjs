@@ -170,7 +170,7 @@ async function beginPublication(options={}){
 }
 // Reconcile local custody only. Never upload, resume a step, roll back, discard
 // receipts, or describe a partial four-Worker activation as a completed release.
-async function reconcilePendingPublication({operationId,intentSha256,apply=false,assertNativeClosure}){
+async function reconcilePendingPublication({operationId,intentSha256,apply=false,assertNativeClosure,assertOriginalOwner}){
   if(!proof.uuid.test(operationId||'')||!/^[a-f0-9]{64}$/.test(intentSha256||'')||typeof apply!=='boolean'||typeof assertNativeClosure!=='function')proof.fail();
   const heldLease=lease(!apply);
   try{
@@ -185,7 +185,13 @@ async function reconcilePendingPublication({operationId,intentSha256,apply=false
     const captured=read(pendingFile),orphan=read(receiptFile);
     if(captured&&!captured.bytes.equals(selected.bytes)||orphan&&!captured)proof.fail();
     const intent=json(original.bytes);proof.closed(intent,['kind','id','startedAt','snapshot','before','requireAPNs','previousSelectionSha256']);
-    if(intent.kind!=='aglit-public-api-production-intent-v1'||intent.id!==current.id||intent.snapshot.sourceCommit!==current.sourceCommit||intent.snapshot.directory!==proof.root||!proof.equal(intent.snapshot.owner,proof.owner())||!Array.isArray(intent.before)||intent.before.length!==4||typeof intent.requireAPNs!=='boolean'||!Array.isArray(intent.snapshot.workers)||intent.snapshot.workers.length!==4)proof.fail();
+    if(intent.kind!=='aglit-public-api-production-intent-v1'||intent.id!==current.id||intent.snapshot.sourceCommit!==current.sourceCommit||intent.snapshot.directory!==proof.root||!Array.isArray(intent.before)||intent.before.length!==4||typeof intent.requireAPNs!=='boolean'||!Array.isArray(intent.snapshot.workers)||intent.snapshot.workers.length!==4)proof.fail();
+    // Legacy receipts may predate stable machine identity. A hostname mismatch
+    // needs an explicit trusted local observer of the original native occurrence;
+    // never infer continuity from a matching username or rewrite the old intent.
+    if(!proof.ownerMatches(intent.snapshot.owner)){
+      if(typeof assertOriginalOwner!=='function'||!proof.equal(assertOriginalOwner({operationId,sourceCommit:current.sourceCommit,owner:intent.snapshot.owner,currentOwner:proof.owner(),startedAt:intent.startedAt}),intent.snapshot.owner))proof.fail();
+    }
     validTime(intent.startedAt,Date.now());
     const native=()=>{
       const value=assertNativeClosure();

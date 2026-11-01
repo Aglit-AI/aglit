@@ -17,7 +17,19 @@ const uuid=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i,sha=/^[a-f0-9]{40}$/
 const fail=()=>{throw Error('Public API production evidence is incomplete; preserve the original operation');};
 const ordered=value=>Array.isArray(value)?value.map(ordered):value&&typeof value==='object'?Object.fromEntries(Object.keys(value).sort().map(key=>[key,ordered(value[key])])):value;
 const equal=(a,b)=>JSON.stringify(ordered(a))===JSON.stringify(ordered(b));
-const owner=()=>({host:os.hostname(),uid:typeof process.getuid==='function'?process.getuid():null});
+let machineIdentity;
+const owner=()=>{
+  // DHCP/reverse DNS can change gethostname() during a deployment. Bind custody
+  // to this original Mac's hardware identity and OS account instead.
+  if(!machineIdentity){
+    if(process.platform!=='darwin')fail();
+    const value=execFileSync('/usr/sbin/ioreg',['-rd1','-c','IOPlatformExpertDevice'],{encoding:'utf8',timeout:5000,maxBuffer:65536});
+    const id=value.match(/"IOPlatformUUID"\s*=\s*"([A-Fa-f0-9-]{36})"/)?.[1];
+    if(!uuid.test(id||''))fail();machineIdentity=files.hash(id.toLowerCase());
+  }
+  return {machineIdentity,uid:process.getuid()};
+};
+const ownerMatches=value=>equal(value,owner())||equal(value,{host:os.hostname(),uid:process.getuid()});
 const closed=(value,keys)=>{if(!value||typeof value!=='object'||Array.isArray(value)||Object.keys(value).length!==keys.length||Object.keys(value).some(key=>!keys.includes(key)))fail();};
 const stamp=stat=>[stat.dev,stat.ino,stat.size,stat.mode,stat.uid,stat.nlink,stat.mtimeNs,stat.ctimeNs].map(String).join(':');
 function read(file,maximum=32*1024*1024){
@@ -174,4 +186,4 @@ async function publicChecks(snapshot,deadline){
   }
   return probes;
 }
-module.exports={root,packageRoot,accountId,bindings,uuid,sha,fail,equal,ordered,closed,owner,read,snapshot,unchanged,token,active,version,inspect,verifyUi,publicChecks};
+module.exports={root,packageRoot,accountId,bindings,uuid,sha,fail,equal,ordered,closed,owner,ownerMatches,read,snapshot,unchanged,token,active,version,inspect,verifyUi,publicChecks};
