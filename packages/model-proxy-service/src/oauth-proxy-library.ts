@@ -1,5 +1,5 @@
 import { objectToolParameters as sharedObjectToolParameters } from '@aglit-ai/runtime-api/provider/response-tools';
-import { parseMuseDeviceAuthorization } from './muse-device-authorization';
+import { parseMuseDeviceAuthorization } from './muse-device-authorization.js';
 import {assertDirectoryAsync as assertOAuthDirectory, assertFileAsync as assertOAuthFile, createPrivateDirectoryAsync as createOAuthDirectory} from '../../host-setup-shared/src/native/oauth-proxy-filesystem.cjs';
 import {customerOAuthDeviceOnlyProviders} from '@aglit-ai/host-setup-shared/contracts/customer-oauth-account';
 import {parseMacStoreEngineEvent} from '@aglit-ai/host-setup-shared/contracts/customer-mac-store-engine';
