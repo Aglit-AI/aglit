@@ -297,7 +297,6 @@ module.exports = async function beforePack(context) {
     { name: 'ws', required: true },
     { name: '@ffmpeg-installer/ffmpeg', required: true },
     { name: `@ffmpeg-installer/${context.electronPlatformName}-${targetArch}`, required: true },
-    { name: '@xenova/transformers', required: true },
     { name: '@anthropic-ai/claude-code', required: true },
     { name: '@openai/codex', required: true },
     { name: '@qwen-code/qwen-code', required: true },

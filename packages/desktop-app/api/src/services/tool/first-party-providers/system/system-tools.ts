@@ -128,7 +128,6 @@ import { AudioRecordingService } from '../../../core/audio-recording-service';
 import { ComputerMetricsService } from '../../../core/computer-metrics-service';
 import * as appMemoryService from '../../../memory/app-memory-service';
 import * as websiteMemoryService from '../../../memory/website-memory-service';
-import { ApiKeyService } from '../../../auth/api-key-service';
 import { RemoteAccessService } from '../../../remote/remote-access-service';
 import type { SystemSettingsService } from '../../../system-settings-service';
 import { RemoteMcpSessionService } from '../../../remote/remote-mcp-session-service';
@@ -139,7 +138,6 @@ import {
 import { TaskSlackRelayService } from '../../../task/task-slack-relay-service';
 import { TaskService } from '../../../task/task-service';
 import { TaskWebhookService } from '../../../task/task-webhook-service';
-import { SemanticMatchingService } from '../../semantic-matching-service';
 import {
   ProviderTool,
   ToolExecutionContext,
@@ -155,7 +153,6 @@ import { BaseTool } from '../base-tool';
 import { CameraTool } from './tools/camera-tool';
 import { ChatHistoryTool } from './tools/chat-history-tool';
 import { ChatTool } from './tools/chat-tool';
-import { CreateApiKeyTool } from './tools/create-api-key-tool';
 import { DesktopSessionTool } from './tools/desktop-session-tool';
 import { ExecuteToolsTool } from './tools/execute-tools';
 import { ListToolNamesTool } from './tools/list-tool-names';
@@ -196,8 +193,6 @@ interface MemorySearchResultEntry {
   source: MemorySearchSource;
   content: string;
   score: number;
-  lexicalScore?: number;
-  semanticScore?: number;
   entityId?: string;
   memoryId?: string;
   updatedAt?: string;
@@ -206,7 +201,6 @@ interface MemorySearchResultEntry {
   snippet?: string;
 }
 
-const MEMORY_SEMANTIC_ONLY_THRESHOLD = 0.45;
 const MEMORY_SEARCH_STOPWORDS = new Set([
   'a',
   'an',
@@ -301,7 +295,6 @@ export class SystemToolsProvider {
   private aglitTool: AglitTool;
   private publicChatTool: PublicChatTool;
   private desktopSessionTool: DesktopSessionTool;
-  private createApiKeyTool: CreateApiKeyTool;
 
   // Debug tools (for self-testing and debugging)
   private executeAppJsTool: ExecuteAppJsTool;
@@ -309,7 +302,6 @@ export class SystemToolsProvider {
 
   // ToolsProviderService for list_tools
   private toolsProviderService?: ToolsProviderService;
-  private memorySemanticService: SemanticMatchingService | null = null;
   private speechClipMusicAnalysisCache = new Map<string, SpeechClipMusicAnalysis>();
   private speechClipMusicAnalysisCacheLoaded = false;
 
@@ -326,7 +318,6 @@ export class SystemToolsProvider {
     private readonly conversationSearchService: ConversationSearchService,
     @inject(SessionTodoService) private readonly sessionTodoService: SessionTodoService,
     @inject('RemoteAccessService') private readonly remoteAccessService: RemoteAccessService,
-    @inject(ApiKeyService) private readonly apiKeyService: ApiKeyService,
     @inject(LiveStreamControllerService)
     private readonly liveStreamService: LiveStreamControllerService,
     @inject(CameraCaptureService) private readonly cameraCaptureService: CameraCaptureService,
@@ -415,7 +406,6 @@ export class SystemToolsProvider {
     this.employeeTool = new EmployeeTool();
     this.aglitTool = new AglitTool();
     this.publicChatTool = new PublicChatTool(this.remoteAccessService);
-    this.createApiKeyTool = new CreateApiKeyTool(this.apiKeyService);
     // NOTE: AgentTool is registered by AgentBuilderProvider
     this.desktopSessionTool = new DesktopSessionTool(
       this.desktopService,
@@ -454,7 +444,6 @@ export class SystemToolsProvider {
 
     // Consolidated tools (Builder category)
     // NOTE: AgentTool, McpTool, and ToolTool are registered by AgentBuilderProvider
-    // NOTE: createApiKeyTool is NOT registered separately
     const consolidatedBuilderTools = [
       { ...this.toProviderTool(this.chatTool), categories: ['Builder'] },
       { ...this.toProviderTool(this.todoTool), categories: ['System'] },
@@ -709,8 +698,6 @@ export class SystemToolsProvider {
             return this.executeAppJsTool.execute(args, context);
           case 'view_app_logs':
             return this.viewAppLogsTool.execute(args, context);
-          case 'create_api_key':
-            return this.createApiKeyTool.execute(args, context);
           case 'get_chat_config': {
             const normalizedArgs = {
               action: 'get_config' as const,
@@ -5490,44 +5477,6 @@ export class SystemToolsProvider {
     return score + recencyBoost * 0.25;
   }
 
-  private getMemorySemanticService(): SemanticMatchingService {
-    if (!this.memorySemanticService) {
-      this.memorySemanticService = new SemanticMatchingService();
-    }
-    return this.memorySemanticService;
-  }
-
-  private async applySemanticRerank(
-    query: string,
-    results: MemorySearchResultEntry[],
-    limit: number
-  ): Promise<void> {
-    if (results.length === 0) {
-      return;
-    }
-
-    const candidateCount = Math.min(Math.max(limit * 4, 20), 80, results.length);
-    const service = this.getMemorySemanticService();
-    const candidates = results.slice(0, candidateCount);
-
-    try {
-      const semanticScores = await Promise.all(
-        candidates.map(entry => service.scoreSemanticSimilarity(query, entry.content))
-      );
-
-      for (let i = 0; i < candidates.length; i++) {
-        const entry = candidates[i];
-        const semantic = Number.isFinite(semanticScores[i]) ? semanticScores[i] : 0;
-        entry.semanticScore = semantic;
-        entry.lexicalScore = entry.score;
-        // Preserve lexical precision while boosting semantically close results.
-        entry.score = entry.score + Math.max(0, semantic) * 1.75;
-      }
-    } catch (error) {
-      console.warn('[SystemTools] Semantic rerank failed, falling back to lexical ranking:', error);
-    }
-  }
-
   private async searchMemories(args: Record<string, any>): Promise<CallToolResult> {
     const agentId = this.toTrimmedString(args.agentId);
     const query = this.toTrimmedString(args.query);
@@ -5569,20 +5518,11 @@ export class SystemToolsProvider {
         ? Math.min(Math.max(Math.trunc(parsedLimit), 1), 100)
         : 20;
     const includeSessions = args.includeSessions !== false;
-    const semanticRerank = args.semanticRerank !== false;
     const queryLower = query.toLowerCase();
     const queryTokens = this.tokenizeMemoryQuery(query);
     const results: MemorySearchResultEntry[] = [];
-    const semanticOnlyCandidates: MemorySearchResultEntry[] = [];
-    const maxSemanticCandidates = Math.min(Math.max(limit * 8, 80), 300);
     const addCandidate = (entry: MemorySearchResultEntry): void => {
-      if ((entry.lexicalScore ?? entry.score) > 0) {
-        results.push(entry);
-        return;
-      }
-      if (semanticRerank && semanticOnlyCandidates.length < maxSemanticCandidates) {
-        semanticOnlyCandidates.push(entry);
-      }
+      if (entry.score > 0) results.push(entry);
     };
 
     if (sourceFilterRaw === 'all' || sourceFilterRaw === 'global') {
@@ -5594,7 +5534,7 @@ export class SystemToolsProvider {
           .filter(Boolean);
         for (const line of lines) {
           const score = this.scoreMemoryCandidate(queryLower, queryTokens, line, 'global memory');
-          addCandidate({ source: 'global', content: line, score, lexicalScore: score });
+          addCandidate({ source: 'global', content: line, score });
         }
       }
     }
@@ -5617,7 +5557,6 @@ export class SystemToolsProvider {
             content: memory.content,
             updatedAt: memory.updatedAt,
             score,
-            lexicalScore: score,
           });
         }
       }
@@ -5643,7 +5582,6 @@ export class SystemToolsProvider {
             content: memory.content,
             updatedAt: memory.updatedAt,
             score,
-            lexicalScore: score,
           });
         }
       }
@@ -5675,30 +5613,11 @@ export class SystemToolsProvider {
           content: cleanSnippet || match.title,
           updatedAt: match.lastActivity.toISOString(),
           score,
-          lexicalScore: score,
         });
       }
     }
 
-    if (semanticRerank) {
-      if (semanticOnlyCandidates.length > 0) {
-        results.push(...semanticOnlyCandidates);
-      }
-      await this.applySemanticRerank(query, results, limit);
-    }
-
-    const filteredResults = semanticRerank
-      ? results.filter(entry => {
-          const lexical = entry.lexicalScore ?? entry.score;
-          if (lexical > 0) {
-            return true;
-          }
-          const semantic = entry.semanticScore;
-          return typeof semantic === 'number' && semantic >= MEMORY_SEMANTIC_ONLY_THRESHOLD;
-        })
-      : results;
-
-    filteredResults.sort((a, b) => {
+    results.sort((a, b) => {
       if (b.score !== a.score) {
         return b.score - a.score;
       }
@@ -5707,7 +5626,7 @@ export class SystemToolsProvider {
       return bTs - aTs;
     });
 
-    const sliced = filteredResults.slice(0, limit);
+    const sliced = results.slice(0, limit);
     const data = {
       success: true,
       operation: 'searched',

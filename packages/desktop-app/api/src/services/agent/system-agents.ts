@@ -7,9 +7,9 @@
 import type { AgentConfig } from '@aglit-ai/types';
 
 import { DefaultConfigurationService } from '../default-configuration-service';
-import { GROK_AGENT, GROK_AGENT_ID } from './system/grok-agent';
 
 const GIZMO_AGENT_ID = 'gizmo-agent';
+const GROK_AGENT_ID = 'grok-agent';
 
 function getManagedAgent(agentId: string): AgentConfig | null {
   return (
@@ -23,7 +23,7 @@ function getManagedAgent(agentId: string): AgentConfig | null {
 export function getSystemAgents(): AgentConfig[] {
   const managedAgents = [
     getManagedAgent(GIZMO_AGENT_ID),
-    getManagedAgent(GROK_AGENT_ID) ?? GROK_AGENT,
+    getManagedAgent(GROK_AGENT_ID),
   ].filter((agent): agent is AgentConfig => Boolean(agent));
 
   return managedAgents;

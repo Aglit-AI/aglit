@@ -18,15 +18,11 @@ Keep only durable invariants in this file. When an operational procedure becomes
 
 ## Voice STT Defaults
 
-- Default model: `turbo`.
-- Do not use `tiny`.
-- Denoising is off by default.
-- Silero VAD preprocessing is enabled in Python pipeline.
-- Tunables:
-  - `AGLIT_STT_MODEL`
-  - `AGLIT_STT_BEAM_SIZE`
-  - `AGLIT_STT_BEST_OF`
-  - `AGLIT_VAD_MAX_DURATION_S`
+Speech transcription defaults to Cartesia Ink Whisper, with an explicitly configured custom STT endpoint supported through provider settings. Audio activity checks and silence trimming remain in the Desktop API; browser capture retains its native noise suppression. The optional DeepFilterNet Python subprocess and its environment flag have been retired.
+
+## Memory and agent configuration
+
+Memory search uses lexical scoring across the selected stored memory and session sources. It does not download embedding models or accept `semanticRerank`. Create agent API keys through `p1_agent action="create_api_key"`; the duplicate system action has been retired. Grok's authoritative definition lives in `packages/root-workspace/src/agents/grok.ts` and is delivered through managed agent configuration, as with the other managed system agents.
 
 ## Data Paths
 
