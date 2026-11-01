@@ -426,3 +426,6 @@ packages/desktop-app/src/generated/output-schema-reference.ts
 packages/desktop-app/src/generated/task-interface-reference.ts
 packages/desktop-app/src/generated/tool-client.ts
 packages/desktop-app/src/generated/tool-interface-reference.ts
+
+# Temporary PNG normalization left by an interrupted native icon export.
+packages/types/assets/branding/generated/icns-pngs/

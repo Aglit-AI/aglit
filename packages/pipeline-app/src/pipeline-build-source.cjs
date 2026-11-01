@@ -38,7 +38,7 @@ async function prepareBuildSource({repository,directory,sourceCommit,sourcePaths
   manifests=profile.workspaceManifests.map(p=>'/'+p);
  }
  await mkdir(parent);
- const exists=fs.existsSync(directory);let previous;
+ const exists=fs.existsSync(directory);let previous;const integrated=[];
  if(exists&&!fs.existsSync(receiptPath)){
   // Older controllers could reject the repository profile after these five
   // joined setup operations. Resume only their empty, unborn repository, using
@@ -66,8 +66,21 @@ async function prepareBuildSource({repository,directory,sourceCommit,sourcePaths
   previous=record(JSON.parse(fs.readFileSync(receiptPath,'utf8')));
   if(previous.directory!==directory||previous.repository!==repository||previous.commonDirectory!==commonDirectory)throw Error('Reusable Pipeline source repository changed');
   const head=await git(['rev-parse','HEAD'],directory);
-  if(head!==previous.sourceCommit||await git(['status','--porcelain','--untracked-files=no'],directory))throw Error('Reusable Pipeline source has authored edits; preserved');
-  if(head===sourceCommit&&previous.inputsSha256===inputsSha256)return {reused:true,layout:'reusable-v1',sourceCommit,inputsSha256};
+  if(head!==previous.sourceCommit)throw Error('Reusable Pipeline source has authored edits; preserved');
+  if(await git(['status','--porcelain','--untracked-files=no'],directory)){
+   await git(['diff','--cached','--quiet'],directory);
+   const names=(await git(['diff','--name-only','-z','HEAD'],directory)).split('\0').filter(Boolean);
+   if(names.length>4096)throw Error('Reusable Pipeline source edit bound exceeded; preserved');
+   for(const name of names){
+    const file=path.join(directory,name),stat=fs.lstatSync(file,{bigint:true});
+    if(!file.startsWith(directory+path.sep)||fs.realpathSync(file)!==file||!stat.isFile()||stat.nlink!==1n||typeof process.getuid==='function'&&stat.uid!==BigInt(process.getuid()))throw Error('Reusable Pipeline source has authored edits; preserved');
+    const mode=stat.mode&0o111n?'100755':'100644',entries=(await git(['--literal-pathspecs','ls-tree','-z',sourceCommit,'--',name])).split('\0').filter(Boolean);
+    const blob=await git(['hash-object','--',name],directory);
+    if(entries.length!==1||entries[0]!==mode+' blob '+blob+'\t'+name)throw Error('Reusable Pipeline source has authored edits; preserved');
+    integrated.push({name,blob,stamp:[stat.dev,stat.ino,stat.mode,stat.uid,stat.nlink,stat.size,stat.mtimeNs,stat.ctimeNs].map(String).join(':')});
+   }
+  }
+  if(!integrated.length&&head===sourceCommit&&previous.inputsSha256===inputsSha256)return {reused:true,layout:'reusable-v1',sourceCommit,inputsSha256};
   // Sparse checkout can overwrite an untracked collision rather than reject it.
   // Preserve unrelated compiler output, but preflight every file/ancestor that
   // the new tree could replace before changing sparse patterns or HEAD.
@@ -98,6 +111,15 @@ async function prepareBuildSource({repository,directory,sourceCommit,sourcePaths
  // untracked collisions were checked before mutation; other untracked bytes stay.
  await assertReusable(previous||null);
  await git(['rev-parse','--verify',sourceCommit+'^{commit}']);
+ if(integrated.length){
+  // These exact bytes already live in the selected reviewed commit. Preserve
+  // staged/unknown edits; only reconcile matching generated output before Git's
+  // ordinary checkout, retaining its target binding if preparation is interrupted.
+  for(const row of integrated){const stat=fs.lstatSync(path.join(directory,row.name),{bigint:true});if(row.stamp!==[stat.dev,stat.ino,stat.mode,stat.uid,stat.nlink,stat.size,stat.mtimeNs,stat.ctimeNs].map(String).join(':')||await git(['hash-object','--',row.name],directory)!==row.blob)throw Error('Reusable Pipeline source changed during reconciliation; preserved');}
+  fs.writeFileSync(path.join(parent,'integrated-source-'+randomUUID()+'.json'),JSON.stringify({source:previous.sourceCommit,target:sourceCommit,files:integrated.map(({name,blob})=>({name,blob}))})+'\n',{flag:'wx',mode:0o600});
+  await git(['--literal-pathspecs','restore','--source=HEAD','--worktree','--',...integrated.map(row=>row.name)],directory);
+ }
+
  // Keep the frozen Aglit workspace manifest envelope used by dependency
  // installation without allocating copies of other package source trees.
  const patterns=['/*','!/*/',...manifests,...selected.map(p=>p==='.'?'/**':'/'+p),
