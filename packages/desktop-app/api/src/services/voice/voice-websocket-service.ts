@@ -2800,22 +2800,7 @@ class VoiceWebSocketService {
         }
       }
 
-      // Apply STT corrections for common mishearings
-      const { sttCorrectionsService } = await import('./stt-corrections-service');
-      const correctionResult = await sttCorrectionsService.applyCorrections(
-        normalizedTranscription,
-        agentId || 'root-agent'
-      );
-      if (correctionResult.corrected) {
-        voiceLog(
-          `🔧 [VoiceWS] Applied STT corrections: "${normalizedTranscription}" -> "${correctionResult.text}"`,
-          correctionResult.corrections
-        );
-      }
-
-      // The main LLM handles transcription interpretation with full context.
-      // We use the unified voice intent handler for approvals, interrupts, and other commands.
-      const effectiveTranscription = correctionResult.text;
+      const effectiveTranscription = normalizedTranscription;
 
       // Reset interrupt marker now that we are processing this utterance.
       session.isFromInterrupt = false;
@@ -5335,24 +5320,18 @@ class VoiceWebSocketService {
     matchedWord?: string;
     matchIndex: number;
   }> {
-    const wakeWordAgentId = session.config.agentId || 'root-agent';
-    const wakeWordResult =
-      await voiceWakeWordService.processTranscriptionForWakeWordWithCorrections(
-        rawText,
-        session.wakeWords,
-        session.awaitingWakeWord,
-        wakeWordAgentId
-      );
-    const correctedText = wakeWordResult.correctedText ?? rawText;
+    const wakeWordResult = await voiceWakeWordService.processTranscriptionForWakeWord(
+      rawText, session.wakeWords, session.awaitingWakeWord
+    );
     const normalizedWakeWord = voiceWakeWordService.normalizeWakeWordTranscription(
-      correctedText,
+      rawText,
       session.wakeWords
     );
     const text = normalizedWakeWord.text;
 
     voiceConsoleLog(
       `👂 [WakeWord] ${source} check session=${session.config.sessionId || 'unknown'} ` +
-        `raw="${rawText.slice(0, 80)}" corrected="${correctedText.slice(0, 80)}" ` +
+        `raw="${rawText.slice(0, 80)}" ` +
         `action=${wakeWordResult.action} matched=${wakeWordResult.matchedWord || 'none'} ` +
         `awaiting=${session.awaitingWakeWord}`
     );

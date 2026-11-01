@@ -253,7 +253,7 @@ const resolveCodexOpenAiCompatibleBaseUrl = (aglitModelProviderBaseUrl) => {
 exports.resolveCodexOpenAiCompatibleBaseUrl = resolveCodexOpenAiCompatibleBaseUrl;
 /** File-backed Codex adapter. All Aglit platform capabilities are supplied at initialization. */
 function createCodexSystemAdapter(bindings) {
-    const { usesCustomerDevelopmentCodexAccount, removeDevelopmentCodexProxyEnvironment, createCodexNativeGuard, codexNativeGuardManifest, CODEX_MCP_ONLY_GUARD, PathManager, prepareCodexBrowserAuthRelay, prepareCodexBrowserLocalRuntime, resolveCustomerNativeBrowserClient, assertCustomerNativeBrowserSession, resolveCustomerGuestNativePluginAssets, ensureNativeBrowserExtension, materializeCodexValidationSkillsAsync, refreshCodexAgentSkills, resolveProviderPlanInfo, normalizeCodexCompatibleModel, buildCodexNativeSearchGuardSource, CODEX_NATIVE_SEARCH_HOOK_FILENAME, resolveCodexNativeSearchBinary, flushNativeControl, recordDelegatedRepairProviderEvent, recordDelegatedRepairQuotaFailure, observeCodexLifecycleHook, writeCodexLifecycleHook } = bindings;
+    const { usesCustomerDevelopmentCodexAccount, removeDevelopmentCodexProxyEnvironment, createCodexNativeGuard, codexNativeGuardManifest, CODEX_MCP_ONLY_GUARD, PathManager, prepareCodexBrowserAuthRelay, prepareCodexBrowserLocalRuntime, resolveCustomerNativeBrowserClient, assertCustomerNativeBrowserSession, resolveCustomerGuestNativePluginAssets, ensureNativeBrowserExtension, refreshCodexAgentSkills, resolveProviderPlanInfo, normalizeCodexCompatibleModel, buildCodexNativeSearchGuardSource, CODEX_NATIVE_SEARCH_HOOK_FILENAME, resolveCodexNativeSearchBinary, flushNativeControl, recordDelegatedRepairProviderEvent, recordDelegatedRepairQuotaFailure, observeCodexLifecycleHook, writeCodexLifecycleHook } = bindings;
     class CodexSystemAdapter {
         constructor() {
             this.nativeBrowserConfigs = new Map();
@@ -1066,10 +1066,6 @@ ${aglitModelProviderConfig}`;
                         await seedDirectoryFromSources(dirName, seedSourceDirs, sessionCodexDir);
                     }
                     await refreshCodexAgentSkills(agentId, path.join(sessionCodexDir, 'skills'));
-                    await materializeCodexValidationSkillsAsync({
-                        projectRoot: workingDirectory,
-                        codexSkillsDirectory: path.join(sessionCodexDir, 'skills'),
-                    });
                     // Codex expands the bundled marketplace into .tmp/plugins. That checkout is immutable
                     // runtime content (and includes its own Git object database), not session trace data.
                     // Ordinary Codex sessions expand this cache too, even with native control disabled.

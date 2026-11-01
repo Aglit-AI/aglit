@@ -7919,12 +7919,6 @@ async function initializeServices() {
     logStartupMilestone('initializeServices_enter');
     console.log('🔧 Initializing services...');
 
-    // Initialize default configurations
-    const {
-      DefaultConfigurationService,
-    } = require('../api/src/services/default-configuration-service');
-    DefaultConfigurationService.initializeDefaults();
-
     // Initialize system dependencies (run in background)
     // DependencyInstallationService removed - dependency installation disabled
 

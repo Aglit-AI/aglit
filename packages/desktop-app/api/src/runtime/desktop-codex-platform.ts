@@ -7,7 +7,6 @@ import { resolveCustomerNativeBrowserClient, assertCustomerNativeBrowserSession 
 import { resolveCustomerGuestNativePluginAssets } from '../services/core/browser/customer-native-plugin-assets';
 import { ensureNativeBrowserExtension } from '../services/core/browser/native-browser-extension-setup';
 import {
-  materializeCodexValidationSkillsAsync,
   refreshCodexAgentSkills,
 } from '../services/skills/skills-service';
 
@@ -41,7 +40,6 @@ export const DesktopCodexAdapter = createCodexSystemAdapter({
   assertCustomerNativeBrowserSession,
   resolveCustomerGuestNativePluginAssets,
   ensureNativeBrowserExtension,
-  materializeCodexValidationSkillsAsync,
   refreshCodexAgentSkills,
   resolveProviderPlanInfo,
   normalizeCodexCompatibleModel,

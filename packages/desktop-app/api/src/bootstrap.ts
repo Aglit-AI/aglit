@@ -60,7 +60,6 @@ import { UserInformationService } from './services/user/user-information-service
 import { PushNotificationService } from './services/remote/push-notification-service';
 import { SubscriptionProxyService as SubscriptionService } from './services/subscription/subscription-proxy-service';
 
-import { DefaultConfigurationService } from './services/default-configuration-service';
 import { TaskService } from './services/task/task-service';
 import { TaskSchedulerService } from './services/task/task-scheduler-service';
 import { TaskSlackSocketModeService } from './services/task/task-slack-socket-mode-service';
@@ -123,7 +122,6 @@ export async function bootstrapServices(options: BootstrapOptions = {}): Promise
   const startTime = Date.now();
 
   // Initialize default configurations
-  DefaultConfigurationService.initializeDefaults();
 
   // Create and register StorageManager first (required by all other services)
   const storageManager = new FileStorageManager();
@@ -432,17 +430,6 @@ export async function bootstrapServices(options: BootstrapOptions = {}): Promise
   }
   if (process.env.AGLIT_DISABLE_WORKSPACE_START_STREAM_HEARTBEAT !== '1') {
     workspaceStartStreamHeartbeatService.start();
-  }
-
-  // STT/TTS are disabled by default while voice is not in active use.
-  if (!options.skipWarmup && process.env.AGLIT_ENABLE_VOICE_STARTUP === '1') {
-    try {
-      const { sttCorrectionsService } = await import('./services/voice/stt-corrections-service');
-      await sttCorrectionsService.initializeDefaults();
-      console.log('[Bootstrap] STT corrections initialized');
-    } catch (error) {
-      console.warn('[Bootstrap] Failed to initialize STT corrections:', error);
-    }
   }
 
   // Browser control uses the preinstalled Codex extension; do not reinstall the retired Aglit host.

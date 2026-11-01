@@ -987,56 +987,12 @@ p1_agent:
           byteLimit:
             type: number
             description: Byte limit.
-          projectRoot:
-            type: string
-            description: Project root used for bounded validation-skill discovery.
           globalSkills:
             type: array
             description: Website, app, and general skills available to the agent.
             items:
               type: object
               additionalProperties: true
-          validationSkills:
-            type: array
-            description: Project-owned CUJ/manual-E2E skills discovered from *.skills.md files.
-            items:
-              type: object
-              required:
-                - id
-                - name
-                - description
-                - kind
-                - filePath
-                - relativePath
-                - target
-                - excerpt
-              properties:
-                id:
-                  type: string
-                name:
-                  type: string
-                description:
-                  type: string
-                kind:
-                  type: string
-                  enum:
-                    - code
-                    - website
-                    - app
-                    - project
-                filePath:
-                  type: string
-                relativePath:
-                  type: string
-                target:
-                  type: string
-                website:
-                  type: string
-                appId:
-                  type: string
-                excerpt:
-                  type: string
-              additionalProperties: false
         additionalProperties: false
       P1AgentVersionDelta:
         type: object

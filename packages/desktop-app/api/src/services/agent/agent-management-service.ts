@@ -77,7 +77,6 @@ import {
   wasSessionFinalized,
   wasSessionUserCancelled,
 } from '../chat/chat-orchestrator-service';
-import { BackgroundExecutionManager } from '../core/background-execution-manager';
 import { FileStorageManager } from '../core/file-storage-manager';
 import { forwardTerminalRequestToOwner } from '../core/terminal/terminal-owner-routing';
 import { SessionManager } from '../core/session-manager';
@@ -1140,7 +1139,6 @@ export class AgentManagementService {
   private userCreatedAgents: Map<string, AgentConfig> = new Map();
   private ephemeralAgents: Map<string, { agent: AgentConfig; expiresAt?: number }> = new Map();
   private agentVersions: Map<string, AgentVersionHistory> = new Map();
-  private backgroundManager: BackgroundExecutionManager;
   private sseResponseRegistry: Map<string, Response> = new Map();
   private toolExecutionFileMap: Map<string, string> = new Map();
   private activeToolExecutions: Map<string, Map<string, AbortController>> = new Map();
@@ -1172,12 +1170,6 @@ export class AgentManagementService {
     @inject('SystemSettingsService')
     private systemSettingsService?: SystemSettingsServiceLike,
   ) {
-    // Initialize background execution manager
-    this.backgroundManager = new BackgroundExecutionManager({
-      defaultTimeout: 300000, // 5 minutes default for agent tools
-      maxConcurrentExecutions: 10, // Allow more concurrent operations for agents
-      cleanupInterval: 600000, // 10 minutes cleanup interval
-    });
     this.liveStreamControllerService = liveStreamController ?? null;
     this.resolvePendingApprovalFromUserMessage =
       this.resolvePendingApprovalFromUserMessage.bind(this);
@@ -1962,9 +1954,6 @@ export class AgentManagementService {
   /**
    * Get the background execution manager for monitoring and control
    */
-  getBackgroundManager(): BackgroundExecutionManager {
-    return this.backgroundManager;
-  }
 
   private extractToolContext(meta: any): AgentToolContext | undefined {
     if (!meta || typeof meta !== 'object') {

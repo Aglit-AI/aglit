@@ -1569,7 +1569,6 @@ export class AgentTool extends BaseAgentBuilderTool {
     try {
       const overview = await getAgentSkillsOverview({
         agentId,
-        projectRoot: agent.startDirectory,
       });
       return this.createSuccessResult({
         success: true,
@@ -1577,8 +1576,6 @@ export class AgentTool extends BaseAgentBuilderTool {
         skills: {
           ...this.formatSkillsResponse(overview.stored),
           globalSkills: overview.globalSkills,
-          validationSkills: overview.validationSkills,
-          projectRoot: overview.projectRoot,
         },
       });
     } catch (error) {
