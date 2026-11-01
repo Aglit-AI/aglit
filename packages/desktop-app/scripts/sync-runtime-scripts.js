@@ -17,10 +17,6 @@ const filesToCopy = [
   }] : []),
   // API scripts
   {
-    source: path.join(packageDir, 'api', 'scripts', 'audio_preprocessing.py'),
-    target: path.join(runtimeScriptsDir, 'audio_preprocessing.py'),
-  },
-  {
     source: path.join(packageDir, 'api', 'scripts', 'p1_music_ace_runner.py'),
     target: path.join(runtimeScriptsDir, 'p1_music_ace_runner.py'),
   },
