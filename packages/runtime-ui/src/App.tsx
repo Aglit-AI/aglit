@@ -51,7 +51,6 @@ import { useActiveSessionsStream } from './hooks/useActiveSessionsStream';
 import { useAuth } from './hooks/useAuth';
 import { useAutoUpdater } from './hooks/useAutoUpdater';
 import { useConsoleErrorToast } from './hooks/useConsoleErrorToast';
-import { createConversationPipeline } from './hooks/useConversationPipeline';
 import {
   RemoteMobileAppDownloadHint,
   isSelectedDeviceUnavailableError,
@@ -136,16 +135,6 @@ const resolveSkipSetupFlag = (): boolean => {
 
   return false;
 };
-
-type PendingOverlayMessage = {
-  text: string;
-  agentId?: string;
-  sessionId?: string | null;
-  enqueuedAt: number;
-};
-
-const MAX_PENDING_OVERLAY_MESSAGES = 25;
-
 const DEPENDENCY_INSTALL_POLL_INTERVAL_MS = 1200;
 const DEPENDENCY_INSTALL_TIMEOUT_MS = 20 * 60 * 1000;
 const SCREEN_OVERLAY_MIN_VISIBLE_MS = 6000;
@@ -157,17 +146,6 @@ const DEPENDENCY_SPLASH_LABEL_KEYS: Record<string, TranslationKey> = {
   python: 'common.startup.dependencies.python',
   whisper: 'common.startup.dependencies.speechRecognition',
   vision: 'common.startup.dependencies.vision',
-};
-
-const isAppDebugLoggingEnabled = (): boolean => {
-  if (typeof window === 'undefined') {
-    return false;
-  }
-  try {
-    return window.localStorage?.getItem('aglit-debug-app') === '1';
-  } catch {
-    return false;
-  }
 };
 
 const setSplashStatusText = (message: string): void => {
@@ -778,8 +756,7 @@ function AppShell({
       !hasRemoteWorkspaceContext(remoteRuntime ?? undefined)
     );
   const isRemoteRuntimeSurface = remoteScoped || isWorkspaceRemoteContext || isPublicRemoteContext;
-  const isOverlayWindow =
-    typeof window !== 'undefined' && Boolean((window as any).avatarOverlayAPI);
+  const isOverlayWindow = false;
   const developerModeEnabled = providerSettingsStore(state => state.developerModeEnabled);
   const [hasWorkspaceAdminAccess, setHasWorkspaceAdminAccess] = useState(false);
   const [hasRemoteSessionsPage, setHasRemoteSessionsPage] = useState(false);
@@ -945,84 +922,6 @@ function AppShell({
     return cleanup;
   }, [isDesktop, setPendingAgentImport, setCurrentView]);
 
-  // Handle chat deep links (aglit-ai://chats/{sessionId})
-  useEffect(() => {
-    if (!isDesktop || isOverlayWindow) return;
-
-    const electronAPI = (window as any).electronAPI as
-      | {
-          onOpenChat?: (
-            callback: (data: {
-              sessionId: string;
-              agentId: string;
-              mode?: 'text' | 'voice';
-              skipIntroPhrase?: boolean;
-              focus?: boolean;
-            }) => void
-          ) => () => void;
-          avatarMode?: {
-            enable?: (
-              agentId: string,
-              sessionId: string | null,
-              mode: 'text' | 'voice',
-              options?: {
-                skipMinimize?: boolean;
-                skipIntroPhrase?: boolean;
-              }
-            ) => Promise<{ success: boolean; error?: string }>;
-          };
-        }
-      | undefined;
-
-    if (!electronAPI?.onOpenChat) return;
-
-    const cleanup = electronAPI.onOpenChat(async data => {
-      const sessionId = typeof data?.sessionId === 'string' ? data.sessionId.trim() : '';
-      const agentId = typeof data?.agentId === 'string' ? data.agentId.trim() : '';
-      const mode: 'text' | 'voice' = data?.mode === 'voice' ? 'voice' : 'text';
-      if (!sessionId || !agentId) {
-        console.warn('[App] Chat deep link missing sessionId/agentId:', data);
-        return;
-      }
-      if (data?.focus === false) {
-        console.log('[App] Ignoring no-focus chat deep link for background session launch:', {
-          agentId,
-          sessionId,
-          mode,
-        });
-        return;
-      }
-      if (mode === 'text') {
-        console.log('[App] Opening chat timeline deep link:', { agentId, sessionId });
-        useRemoteRouteStore.getState().replaceRoute({
-          deviceId: null,
-          view: 'chat',
-          sessionId,
-          mode: 'text',
-          agentId,
-          sessionInitAgentId: agentId,
-        });
-        setCurrentView('chat');
-        return;
-      }
-      if (!electronAPI.avatarMode?.enable) {
-        console.warn('[App] avatarMode.enable not available; cannot open chat deep link:', data);
-        return;
-      }
-      try {
-        console.log('[App] Opening chat deep link:', { agentId, sessionId, mode });
-        await electronAPI.avatarMode.enable(agentId, sessionId, mode, {
-          skipMinimize: true,
-          skipIntroPhrase: data?.skipIntroPhrase === true,
-        });
-      } catch (error) {
-        console.warn('[App] Failed to open chat deep link:', error);
-      }
-    });
-
-    return cleanup;
-  }, [isDesktop, isOverlayWindow, setCurrentView]);
-
   useEffect(() => {
     if (!isDesktop || isOverlayWindow) return;
 
@@ -1148,107 +1047,7 @@ function AppShell({
     });
     return cleanup;
   }, [isDesktop]);
-
-  // Handle voice commands from overlay windows
-  // Overlay sends start/stop commands via IPC, main window controls the WebSocket
-  // and forwards voice events back to overlay via IPC
-  const overlaySubscriptionRef = useRef<(() => void) | null>(null);
-
-  useEffect(() => {
-    if (!isDesktop || isOverlayWindow) {
-      return;
-    }
-
-    const electronAPI = (
-      window as {
-        electronAPI?: {
-          avatarMode?: {
-            onVoiceCommand?: (
-              callback: (data: {
-                sessionId?: string | null;
-                agentId?: string;
-                command: 'start' | 'stop';
-                summonedViaWakeWord?: boolean;
-              }) => void
-            ) => () => void;
-          };
-        };
-      }
-    ).electronAPI;
-
-    if (!electronAPI?.avatarMode?.onVoiceCommand) {
-      return;
-    }
-
-    const cleanup = electronAPI.avatarMode.onVoiceCommand(async data => {
-      if (isAppDebugLoggingEnabled()) {
-        console.log('Voice command from overlay:', data);
-      }
-      try {
-        const voiceService = useVoiceServiceStore.getState();
-
-        if (data.command === 'start') {
-          if (!data.agentId || !data.sessionId) {
-            console.warn('🎤 [App] Missing agentId or sessionId in voice command');
-            return;
-          }
-
-          // Look up agent details for subscription
-          const agent = useAgentStore.getState().agents.find(a => a.id === data.agentId);
-
-          // Subscribe to ensure config is sent to backend
-          // This creates a "proxy" subscription that routes events to overlay via IPC forwarding
-          if (overlaySubscriptionRef.current) {
-            overlaySubscriptionRef.current();
-          }
-          overlaySubscriptionRef.current = voiceService.subscribe({
-            agentId: data.agentId,
-            sessionId: data.sessionId,
-            agentName: agent?.name ?? data.agentId,
-            wakeWords: agent?.wakeWords ?? [],
-            serverLoop: true, // Overlay typically uses server loop for voice mode
-            summonedViaWakeWord: data.summonedViaWakeWord === true,
-            ttsVoice: agent?.providerSettings?.ttsVoice ?? null,
-            ttsSpeed: agent?.providerSettings?.ttsSpeed ?? null,
-            // Callbacks are no-ops since events are forwarded to overlay via IPC
-            onTranscription: () => {},
-            onEvent: () => {},
-            onTTSAudio: () => {},
-          });
-
-          // Set active agent and start capture
-          voiceService.setActiveAgent(data.agentId, data.sessionId);
-          await voiceService.startCapture();
-        } else {
-          // Stop capture and clean up subscription
-          voiceService.stopCapture();
-          voiceService.clearActiveAgent(); // Clear so WakeWordSummonListener can resume capture
-          if (overlaySubscriptionRef.current) {
-            overlaySubscriptionRef.current();
-            overlaySubscriptionRef.current = null;
-          }
-        }
-      } catch (err) {
-        console.error('🎤 [App] Error handling voice command:', err);
-      }
-    });
-
-    return () => {
-      cleanup();
-      // Clean up subscription on unmount
-      if (overlaySubscriptionRef.current) {
-        overlaySubscriptionRef.current();
-        overlaySubscriptionRef.current = null;
-      }
-      // Also clear active agent on unmount
-      useVoiceServiceStore.getState().clearActiveAgent();
-    };
-  }, [isDesktop, isOverlayWindow]);
-
-  const overlayPendingMessagesRef = useRef<PendingOverlayMessage[]>([]);
   const activeVoiceAgentId = useVoiceServiceStore(state => state.activeAgentId);
-  const activeSessionId = useVoiceServiceStore(state => state.activeSessionId);
-  const voiceSubscriptionCount = useVoiceServiceStore(state => state.subscriptions.size);
   const voiceSubscriptions = useVoiceServiceStore(state => state.subscriptions);
   const screenOverlayVisibleUntilRef = useRef(0);
   const lastPublishedScreenOverlayStateRef = useRef<string | null>(null);
@@ -1391,193 +1190,6 @@ function AppShell({
       console.warn('[App] Failed to clear screen overlay state:', error);
     });
   }, [isDesktop, isOverlayWindow, screenOverlayState]);
-
-  const resolveOverlayMessageRoute = useCallback(
-    (dataAgentId?: string, dataSessionId?: string | null) => {
-      const voiceService = useVoiceServiceStore.getState();
-      const subscriptions = Array.from(voiceService.subscriptions.values());
-      const fallbackSub =
-        subscriptions.find(sub => sub.serverLoop) ?? subscriptions[0] ?? undefined;
-      const agentId = dataAgentId ?? voiceService.activeAgentId ?? fallbackSub?.agentId;
-      const sessionId = dataSessionId ?? voiceService.activeSessionId ?? fallbackSub?.sessionId;
-
-      if (!agentId || !sessionId) {
-        return null;
-      }
-
-      return { agentId, sessionId };
-    },
-    []
-  );
-
-  const queueOverlayMessage = useCallback((pending: PendingOverlayMessage) => {
-    const queue = overlayPendingMessagesRef.current;
-    const last = queue[queue.length - 1];
-    if (last && last.text === pending.text && pending.enqueuedAt - last.enqueuedAt < 1000) {
-      return;
-    }
-    const nextQueue = [...queue, pending];
-    if (nextQueue.length > MAX_PENDING_OVERLAY_MESSAGES) {
-      nextQueue.splice(0, nextQueue.length - MAX_PENDING_OVERLAY_MESSAGES);
-    }
-    overlayPendingMessagesRef.current = nextQueue;
-    console.warn('🎤 [App] Queued overlay message (awaiting session)', {
-      text: pending.text,
-      agentId: pending.agentId,
-      sessionId: pending.sessionId,
-      queueSize: nextQueue.length,
-    });
-  }, []);
-
-  // Listen for user messages from overlay windows and forward to voice WebSocket
-  const overlayMessagePipeline = useMemo(
-    () =>
-      createConversationPipeline({
-        isEnabled: () => true,
-        getSessionId: async sessionIdOverride => sessionIdOverride ?? null,
-        sendText: (text, { sessionId, agentId }) => {
-          if (!agentId) {
-            console.warn('[OverlayConversationPipeline] Missing agentId for dispatch');
-            return;
-          }
-          const voiceService = useVoiceServiceStore.getState();
-          voiceService.sendTextMessage(text, agentId, sessionId);
-        },
-        logPrefix: 'OverlayConversationPipeline',
-      }),
-    []
-  );
-
-  const flushOverlayMessageQueue = useCallback(async () => {
-    const pendingQueue = overlayPendingMessagesRef.current;
-    if (pendingQueue.length === 0) {
-      return;
-    }
-    const remaining: PendingOverlayMessage[] = [];
-
-    for (const pending of pendingQueue) {
-      const route = resolveOverlayMessageRoute(pending.agentId, pending.sessionId);
-      if (!route) {
-        remaining.push(pending);
-        continue;
-      }
-      await overlayMessagePipeline.sendUserText(pending.text, {
-        source: 'overlay-user-message-queued',
-        sessionId: route.sessionId,
-        agentId: route.agentId,
-      });
-    }
-
-    overlayPendingMessagesRef.current = remaining;
-    if (remaining.length > 0) {
-      console.warn('🎤 [App] Overlay message queue still pending', {
-        count: remaining.length,
-      });
-    }
-  }, [overlayMessagePipeline, resolveOverlayMessageRoute]);
-
-  useEffect(() => {
-    void flushOverlayMessageQueue();
-  }, [flushOverlayMessageQueue, activeVoiceAgentId, activeSessionId, voiceSubscriptionCount]);
-
-  // Listen for user messages from overlay windows and forward to voice WebSocket
-  useEffect(() => {
-    if (!isDesktop || isOverlayWindow) {
-      return;
-    }
-
-    const electronAPI = (
-      window as {
-        electronAPI?: {
-          avatarMode?: {
-            onUserMessage?: (
-              callback: (data: {
-                sessionId?: string | null;
-                agentId?: string;
-                message: string;
-                summonedViaWakeWord?: boolean;
-              }) => void
-            ) => () => void;
-          };
-        };
-      }
-    ).electronAPI;
-
-    if (!electronAPI?.avatarMode?.onUserMessage) {
-      return;
-    }
-
-    const cleanup = electronAPI.avatarMode.onUserMessage(async data => {
-      if (isAppDebugLoggingEnabled()) {
-        console.log('User message from overlay:', data);
-      }
-      if (!data.message?.trim()) {
-        return;
-      }
-
-      const route = resolveOverlayMessageRoute(data.agentId, data.sessionId);
-      if (!route) {
-        queueOverlayMessage({
-          text: data.message.trim(),
-          agentId: data.agentId,
-          sessionId: data.sessionId ?? null,
-          enqueuedAt: Date.now(),
-        });
-        console.warn('🎤 [App] Queued overlay message awaiting session', {
-          dataAgentId: data.agentId,
-          dataSessionId: data.sessionId,
-        });
-        return;
-      }
-
-      const voiceService = useVoiceServiceStore.getState();
-      const { agentId, sessionId } = route;
-
-      // Look up agent details for subscription
-      const agent = useAgentStore.getState().agents.find(a => a.id === agentId);
-
-      // Ensure we have a subscription set up for this agent/session
-      // This is critical for wake word summon - the message arrives BEFORE voice starts
-      if (!overlaySubscriptionRef.current) {
-        overlaySubscriptionRef.current = voiceService.subscribe({
-          agentId,
-          sessionId,
-          agentName: agent?.name ?? agentId,
-          wakeWords: agent?.wakeWords ?? [],
-          serverLoop: true,
-          summonedViaWakeWord: data.summonedViaWakeWord === true,
-          ttsVoice: agent?.providerSettings?.ttsVoice ?? null,
-          ttsSpeed: agent?.providerSettings?.ttsSpeed ?? null,
-          onTranscription: () => {},
-          onEvent: () => {},
-          onTTSAudio: () => {},
-        });
-      }
-
-      // Set active agent before sending
-      voiceService.setActiveAgent(agentId, sessionId);
-
-      // Ensure WebSocket is connected before sending
-      if (voiceService.connectionState !== 'connected') {
-        await voiceService.connect();
-      }
-
-      // Send through the voice WebSocket
-      await overlayMessagePipeline.sendUserText(data.message.trim(), {
-        source: 'overlay-user-message',
-        sessionId,
-        agentId,
-      });
-    });
-
-    return cleanup;
-  }, [
-    isDesktop,
-    isOverlayWindow,
-    overlayMessagePipeline,
-    queueOverlayMessage,
-    resolveOverlayMessageRoute,
-  ]);
 
   const findEditableElement = useCallback((target: EventTarget | null): HTMLElement | null => {
     if (!(target instanceof HTMLElement)) {

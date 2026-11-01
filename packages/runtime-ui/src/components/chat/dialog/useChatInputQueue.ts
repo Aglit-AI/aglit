@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef } from 'react';
 
-import type { SessionConversation, SessionMessage, ToolExecutionRequest } from '@aglit-ai/types';
+import type { SessionConversation, SessionMessage } from '@aglit-ai/types';
 
 import { runtimeAPI } from '../../../api/runtime-api';
 import { sseSubscriptionManager } from '../../../hooks/internal/sseSubscriptionManager';
@@ -59,37 +59,12 @@ export const isQueueSubmissionLatchStale = (startedAt: number | undefined, now: 
   !Number.isFinite(now) ||
   now - startedAt > QUEUED_MESSAGE_LATCH_STALE_AFTER_MS;
 
-type ToolExecutionResponse<T = unknown> = {
-  jsonrpc: '2.0';
-  id: string;
-  result?: T;
-  error?: {
-    code?: number;
-    message?: string;
-    data?: unknown;
-  };
-};
-
-type ToolCallResult = {
-  isError?: boolean;
-  content?: Array<{ text?: string }>;
-  _meta?: unknown;
-};
-
-const extractToolResultError = (toolResult: ToolCallResult | null | undefined): string => {
-  const contentText = Array.isArray(toolResult?.content)
-    ? toolResult.content.find(item => typeof item?.text === 'string' && item.text.trim())?.text
-    : null;
-  return contentText?.trim() || 'Failed to queue message';
-};
-
 type QueueMessageOptions = {
   sessionId?: string | null;
   agentId?: string | null;
   clearInput?: boolean;
   toast?: string;
   noSessionMessage?: string;
-  toolReason: string;
   clientMessageId?: string;
   replayingPersistedMessage?: boolean;
   onDeliveryFailure?: () => void;
@@ -168,7 +143,6 @@ export const useChatInputQueue = (runtime: any) => {
         options.sessionId ?? sessionIdRef.current ?? sessionId ?? currentSession?.id ?? null;
       if (!activeSessionId) {
         console.warn('[ChatDialogController] Queue message aborted: missing session id', {
-          toolReason: options.toolReason,
         });
         showError(options.noSessionMessage ?? 'Start the session before queuing a message.');
         return false;
@@ -386,7 +360,6 @@ export const useChatInputQueue = (runtime: any) => {
         console.log('[ChatDialogController] Queue message delivered to backend', {
           sessionId: activeSessionId,
           clientMessageId,
-          toolReason: options.toolReason,
         });
         markSessionActive(activeSessionId, {
           lastActivity: Date.now(),
@@ -443,54 +416,19 @@ export const useChatInputQueue = (runtime: any) => {
       };
 
       const deliverQueuedMessage = async () => {
-        const requestId = `queue:${activeSessionId}:${clientMessageId}`;
-        const request = {
-          jsonrpc: '2.0',
-          id: requestId,
-          method: 'tools/call',
-          params: {
-            name: 'p1_chat',
-            arguments: {
-              action: 'queue_message',
-              session_id: activeSessionId,
-              message: trimmed,
-              client_message_id: clientMessageId,
-              resume_inactive_session: true,
-              ...(activeAgentId ? { agent_id: activeAgentId } : {}),
-              x_aglit_ai_tool_reason: options.toolReason,
-              x_aglit_ai_risk_score: 20,
-              __userInitiated: true,
-            },
-          },
-          context: {
-            sessionId: activeSessionId,
-            agentId: activeAgentId ?? 'root-agent',
-            userHidden: true,
-          },
-          _meta: {
-            sessionId: activeSessionId,
-            conversationSessionId: activeSessionId,
-            stream: false,
-            source: 'user',
-          },
-        } as unknown as ToolExecutionRequest;
         const controller = new AbortController();
         const timeoutId = window.setTimeout(
           () => controller.abort(),
           QUEUED_MESSAGE_DELIVERY_TIMEOUT_MS
         );
-        let response: ToolExecutionResponse<ToolCallResult>;
+        let response: { success?: boolean; sessionId?: string };
         try {
-          response = await runtimeAPI.executeTool<ToolExecutionResponse<ToolCallResult>>(
-            request,
-            activeAgentId ?? undefined,
-            actionDeviceId,
-            {
-              sessionId: activeSessionId,
-              remoteTunnelRetryLimit: 0,
-              signal: controller.signal,
-            }
-          );
+          response = await runtimeAPI.instance.queuePendingMessage(activeSessionId, trimmed, {
+            agentId: activeAgentId,
+            clientMessageId,
+            deviceId: actionDeviceId,
+            signal: controller.signal,
+          });
         } catch (error) {
           if (controller.signal.aborted) {
             throw new QueueDeliveryAcknowledgementError(
@@ -508,11 +446,8 @@ export const useChatInputQueue = (runtime: any) => {
         } finally {
           window.clearTimeout(timeoutId);
         }
-        if (response.error) {
-          throw new Error(response.error.message || 'Failed to queue message');
-        }
-        if (response.result?.isError) {
-          throw new Error(extractToolResultError(response.result));
+        if (response.success !== true || response.sessionId !== activeSessionId) {
+          throw new Error('Chat did not accept the message');
         }
       };
 
@@ -630,7 +565,6 @@ export const useChatInputQueue = (runtime: any) => {
           sessionId: queued.sessionId,
           agentId: queued.agentId,
           clearInput: false,
-          toolReason: 'Resume queued follow-up after reload',
           clientMessageId: queued.clientMessageId,
           replayingPersistedMessage: true,
         });

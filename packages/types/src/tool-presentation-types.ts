@@ -47,3 +47,13 @@ export const mergeToolPresentation = (
     previewKind: updates.previewKind ?? base.previewKind,
   });
 };
+
+/** Portable defaults emitted by runtimes when a target app/favicon is unavailable. */
+export const COMPUTER_TOOL_ICONS = Object.fromEntries(Object.entries({
+  browser: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a17 17 0 0 1 0 18 17 17 0 0 1 0-18Z"/>',
+  desktop: '<rect x="3" y="3" width="18" height="13" rx="2"/><path d="M8 21h8m-4-5v5"/>',
+  terminal: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="m7 9 3 3-3 3m6 0h4"/>',
+  file: '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z"/><path d="M14 2v6h6"/>',
+}).map(([kind, paths]) => [kind, 'data:image/svg+xml;utf8,' + encodeURIComponent(
+  '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#171717" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">' + paths + '</svg>'
+)])) as Record<'browser' | 'desktop' | 'terminal' | 'file', string>;

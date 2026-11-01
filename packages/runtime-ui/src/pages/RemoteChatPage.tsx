@@ -6716,8 +6716,6 @@ function ResolvedRemoteChatPage({
         bootstrapLoading === 'conversation' ? (
           <div className="flex min-h-0 flex-1" role="status" aria-live="polite">
             <RemoteWorkspaceLoadingState
-              title="Loading conversation"
-              subtitle="Connecting to the selected device"
             />
           </div>
         ) : shouldUseStartupSplashLoader && !suppressEmbeddedLoadingChrome ? (

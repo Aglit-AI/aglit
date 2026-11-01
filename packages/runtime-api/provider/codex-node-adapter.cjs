@@ -589,15 +589,8 @@ function createCodexSystemAdapter(bindings) {
 
         }
         buildConfig(params) {
-            const serverName = this.generateServerName(params.agentId);
             const escapeTomlString = (value) => value.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
             const escapedProject = escapeTomlString(params.projectPath);
-            // Use short path format on Windows to avoid issues with spaces in paths
-            const nodeExecutable = PathManager.getShortPath(fs.realpathSync(PathManager.getNodeExecutablePath()));
-            console.log(`[CodexAdapter] Using node executable for MCP server: ${nodeExecutable}`);
-            const escapedNodeExecutable = escapeTomlString(nodeExecutable);
-            const commandPath = PathManager.getShortPath(fs.realpathSync(params.commandPath));
-            const escapedCommandPath = escapeTomlString(commandPath);
             // Build environment section including model if specified. Managed Dev Box
             // sessions can get the local model proxy from the runtime process, so the
             // adapter normalizes it here instead of relying on every caller to forward
@@ -713,33 +706,10 @@ enabled = true
                     throw new Error('Prepare the authorized customer native browser runtime before writing its config');
                 computerUsePluginConfig = prepared.config;
             }
-            const mcpArgs = [
-                `"${escapedCommandPath}"`,
-                '"--agent-id"',
-                `"${params.agentId}"`,
-                '"--session-id"',
-                `"${params.sessionId}"`,
-                ...(useDesktopApprovals ? ['"--use-desktop-approvals"'] : []),
-            ].join(', ');
-            // Keep both values inside Node's signed 32-bit timer range. The stdio server may need
-            // longer than Codex's default startup window while it discovers the active desktop port.
-            const startupTimeoutSec = 60;
-            const toolTimeoutSec = Math.floor(2147483647 / 1000);
-            // Codex treats destructive MCP annotations as approval boundaries even when the global
-            // approval policy is `never`; non-interactive sessions then reject the call as "user cancelled
-            // MCP tool call" before it reaches Aglit. Aglit owns approval enforcement for every first-party
-            // MCP call, including sessions using desktop approvals, so Codex must always pass the call to
-            // the MCP server. The server still pauses and requests approval according to Aglit's policy.
-            const mcpApprovalConfigLine = 'default_tools_approval_mode = "approve"\n';
             const serviceTierConfigLine = defaultSettings.serviceTier
                 ? `service_tier = "${defaultSettings.serviceTier}"\n`
                 : '';
             const developerInstructions = params.developerInstructions ?? '';
-            const envEntries = Object.entries(env);
-            const envSection = envEntries
-                .filter(([, value]) => value !== undefined && value !== null && value !== '')
-                .map(([key, value]) => `${key} = ${JSON.stringify(String(value))}`)
-                .join('\n');
             return `${modelProviderConfigLine}trust_level = "trusted"
 model_reasoning_effort = "${defaultSettings.reasoningEffort}"
 ${serviceTierConfigLine}${nativeSearchEnabled ? 'approval_policy = "never"\nallow_login_shell = false\n' : ''}experimental_use_exec_command_tool = ${nativeSearchEnabled ? 'true' : 'false'}
@@ -764,22 +734,6 @@ shell_tool = ${nativeSearchEnabled ? 'true' : 'false'}
 unified_exec = true
 view_image_tool = true
 
-# Keep the generic alias structurally valid even when the host config does not define it.
-# The scoped server below is the only active Aglit MCP server for this session.
-[mcp_servers.aglit]
-command = "${escapedNodeExecutable}"
-args = [${mcpArgs}]
-enabled = false
-
-[mcp_servers."${serverName}"]
-command = "${escapedNodeExecutable}"
-args = [${mcpArgs}]
-required = true
-startup_timeout_sec = ${startupTimeoutSec}
-tool_timeout_sec = ${toolTimeoutSec}
-${mcpApprovalConfigLine}
-
-${envSection ? `[mcp_servers."${serverName}".env]\n${envSection}\n` : ''}
 
 [tools]
 command = ${nativeSearchEnabled ? 'true' : 'false'}

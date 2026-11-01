@@ -12,7 +12,7 @@ import {
 } from 'react';
 
 import { type TerminalFrame, type VisualFrame, WELL_KNOWN_APP_IDS } from '@aglit-ai/types';
-import { Files, MonitorSmartphone, Search } from 'lucide-react';
+import { Files, Globe2, MonitorSmartphone, Search } from 'lucide-react';
 
 import {
   type SessionStreamMap,
@@ -413,7 +413,7 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
   const { appIcon } = displayEntry ?? {};
   const resolvedToolId = resolveCollapsedPreviewToolId(displayEntry);
   const isDesktopPreviewStream =
-    Boolean(platform) || (displayEntry ? isDesktopLiveStream(displayEntry) : false);
+    displayEntry ? isDesktopLiveStream(displayEntry) : Boolean(platform);
   const isNativeDesktopPreview = isMobileNativeRuntimeView() && isDesktopPreviewStream;
   const desktopOsIcon = (
     <CollapsedDesktopOsIcon
@@ -431,7 +431,11 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
           toolPresentation={resolvedToolId ? { resolvedToolId, appIcon: null } : null}
           iconClassName="h-full w-full rounded-sm"
           glyphClassName="h-full w-full shrink-0 text-slate-100"
-          fallback={<MonitorSmartphone className="h-full w-full shrink-0 text-slate-100" />}
+          fallback={displayEntry?.type === 'browser' ? (
+            <Globe2 className="h-full w-full shrink-0 text-slate-100" aria-hidden="true" />
+          ) : (
+            <MonitorSmartphone className="h-full w-full shrink-0 text-slate-100" />
+          )}
         />
       )}
     </CollapsedPreviewIconBox>

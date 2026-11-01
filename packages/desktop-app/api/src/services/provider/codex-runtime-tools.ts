@@ -1,0 +1,36 @@
+import { container } from 'tsyringe';
+import type { CallToolResult } from '@aglit-ai/types';
+import { AgentManagementService } from '../agent/agent-management-service';
+import { ToolsProviderService } from '../tool/tools-provider-service';
+import { BaseRouter } from '../../utils/base-router';
+import { FileStorageManager } from '../core/file-storage-manager';
+import { resolveSessionPath } from '../chat/session-path-resolver';
+
+/** Platform tools stay in the owning runtime. Codex calls never leave this process. */
+export async function createCodexRuntimeTools(agentId: string, sessionId: string) {
+  const sessionPath = resolveSessionPath(container.resolve<FileStorageManager>('StorageManager'), { agentId, sessionId });
+  const agent = await container.resolve(AgentManagementService).getAgent(agentId);
+  if (!agent) throw new Error('Configured runtime agent required');
+  const visible = new Set<string>(agent.toolIds);
+  const tools = (await container.resolve(ToolsProviderService).getAllProviderTools())
+    .filter(tool => visible.has(tool.id) && tool.inputSchema);
+  return {
+    definitions: [{ type: 'namespace', name: 'aglit', description: 'Tools on this computer',
+      tools: tools.map(tool => ({ type: 'function', name: tool.id,
+        description: tool.description || tool.shortDescription || tool.id, inputSchema: tool.inputSchema })) }],
+    async execute(name: string, args: Record<string, unknown>, callId: string): Promise<CallToolResult> {
+      // This is the same in-process controller as Desktop IPC. It retains generated
+      // input validation, Aglit approvals, tool records, cancellation and user injections.
+      const response = await BaseRouter.handleApiRequest({
+        method: 'POST', path: `/agents/${encodeURIComponent(agentId)}/tools/execute`,
+        body: { jsonrpc: '2.0', id: callId, method: 'tools/call', params: { name, arguments: args },
+          _meta: { sessionId, conversationSessionId: sessionId, sessionPath,
+            requestedToolExecutionId: callId, stream: false } },
+      }, { isIpc: true });
+      if (response?.error) throw new Error(response.error.message || 'Tool execution failed');
+      if (!response?.result) throw new Error('Runtime did not return a tool result');
+      return response.result;
+    },
+  };
+}
+export type CodexRuntimeTools = Awaited<ReturnType<typeof createCodexRuntimeTools>>;

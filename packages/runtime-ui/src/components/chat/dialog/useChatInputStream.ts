@@ -18,7 +18,6 @@ import {
   buildRecordedUserMessage,
   resolveTurnId,
   resolveCompletedSessionSendGates,
-  shouldQueueDurableSessionFollowUp,
   resolveChatSendText,
 } from './chatInputSessionActivity';
 import { resolveInvocationAgentId, resolveSessionActionAgentId } from './resolveInvocationAgentId';
@@ -200,30 +199,6 @@ export const useChatInputStream = (
         });
         updateAwaitingUserMessageState(activeSessionId);
       }
-      if (
-        !mobileNativeRuntimeBridge() &&
-        shouldQueueDurableSessionFollowUp({
-          sessionEnded: isKnownEndedSession,
-          sessionStopped: isKnownStoppedSession,
-          hasSessionId: Boolean(activeSessionId),
-          hasAttachments: Boolean(attachments?.length),
-          voiceMode,
-          browserVoice: voiceMode && !isElectronDesktopContext(),
-          recordUserMessage,
-        })
-      ) {
-        const delivered = await queueMessageToSession(trimmed, {
-          sessionId: activeSessionId,
-          agentId: currentSession?.agentId ?? agentId ?? resolvedAgent?.id ?? null,
-          clientMessageId: requestedClientMessageId,
-          toolReason: voiceMode
-            ? 'UI: Deliver completed spoken turn to its chat'
-            : 'UI: Deliver chat turn with durable follow-up',
-          onDeliveryFailure: reportDeliveryFailure,
-        });
-        if (!delivered) reportDeliveryFailure();
-        return;
-      }
       if (mobileNativeRuntimeBridge() && !isKnownEndedSession && !isKnownStoppedSession &&
         (completedSessionSendGates.sessionStreaming || completedSessionSendGates.sendInFlight || completedSessionSendGates.pendingApproval)) {
         showError('Wait for the current phone task to finish before sending another message.');
@@ -253,7 +228,6 @@ export const useChatInputStream = (
             sessionId: activeSessionId,
             agentId: currentSession?.agentId ?? agentId ?? resolvedAgent?.id ?? null,
             clientMessageId: requestedClientMessageId,
-            toolReason: 'UI: Queue message for awaiting prewarm session',
             onDeliveryFailure: reportDeliveryFailure,
           });
           if (!delivered) reportDeliveryFailure();
@@ -276,7 +250,6 @@ export const useChatInputStream = (
             sessionId: activeSessionId,
             agentId: currentSession?.agentId ?? agentId ?? resolvedAgent?.id ?? null,
             clientMessageId: requestedClientMessageId,
-            toolReason: 'UI: Queue follow-up while tool approval pending',
             noSessionMessage: 'Start a session before sending another message.',
             onDeliveryFailure: reportDeliveryFailure,
           });
@@ -323,7 +296,6 @@ export const useChatInputStream = (
             sessionId: activeSessionId,
             agentId: currentSession?.agentId ?? agentId ?? resolvedAgent?.id ?? null,
             clientMessageId: requestedClientMessageId,
-            toolReason: 'UI: Queue follow-up while session active',
             noSessionMessage: 'Start a session before sending another message.',
             onDeliveryFailure: reportDeliveryFailure,
           });
@@ -348,7 +320,6 @@ export const useChatInputStream = (
           sessionId: queuedSessionId,
           agentId: currentSession?.agentId ?? agentId ?? resolvedAgent?.id ?? null,
           clientMessageId: requestedClientMessageId,
-          toolReason: 'UI: Queue follow-up while session active',
           noSessionMessage: 'Start a session before sending another message.',
           onDeliveryFailure: reportDeliveryFailure,
         });

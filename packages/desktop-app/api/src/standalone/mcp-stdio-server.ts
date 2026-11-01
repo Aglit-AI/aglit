@@ -20,7 +20,6 @@ import { getToolSchema } from '@aglit-ai/types';
 import { exactActionSchema } from './mcp-exact-action-schema';
 import { executeWithMcpTransportDeadline, resolveMcpTransportDeadline } from './mcp-tool-transport';
 import { formatMcpTransportError } from './mcp-transport-error';
-import { getRoleToolActions, resolveOrgRole } from '@aglit-ai/types';
 import { ALWAYS_ENABLED_TOOL_IDS } from '@aglit-ai/types/tool-types';
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
@@ -51,10 +50,8 @@ import { McpRuntimeGenerationTracker } from './mcp-runtime-generation';
 import { isMcpHttpHealthReady, readPublishedMcpHttpPort } from './mcp-http-discovery';
 import { normalizeMcpBusinessOutput } from './mcp-tool-business-output';
 import {
-  applyAlwaysAllowedActionsForTool,
   filterInputSchemaByAllowedActions,
   listSchemaActionNames,
-  resolveAllowedActionsFromToolContexts,
 } from '../utils/tool-action-allowlist';
 import { listToolIdentifierCandidates } from '../utils/tool-identifier-candidates';
 import {
@@ -1299,28 +1296,13 @@ function setupMCPHandlers(server: Server) {
             properties: {},
             required: [],
           } as any);
-        const allowedActions = deployCanary
-          ? ['computer_metrics']
-          : applyAlwaysAllowedActionsForTool(
-              stableId,
-              resolveAllowedActionsFromToolContexts(context, defaultContext) ??
-                getRoleToolActions(
-                  resolveOrgRole({
-                    orgRole: (cachedAgentConfig as { orgRole?: string | null } | null)?.orgRole,
-                  }),
-                  stableId
-                )
-            );
-        if (Array.isArray(allowedActions) && allowedActions.length === 0) {
-          return [];
-        }
-        const propertiesByAction = toolMetadata?.propertiesByAction;
-        const actionFilteredSchema =
-          allowedActions !== null
-            ? filterInputSchemaByAllowedActions(baseSchema, allowedActions, {
-                propertiesByAction,
-              })
-            : baseSchema;
+        // Agent registration controls discovery, not execution permissions.
+        // The installer readiness probe keeps its dedicated read-only contract.
+        const actionFilteredSchema = deployCanary
+          ? filterInputSchemaByAllowedActions(baseSchema, ['computer_metrics'], {
+              propertiesByAction: toolMetadata?.propertiesByAction,
+            })
+          : baseSchema;
         // For AI-facing schemas, add x_aglit_ai framework parameters and require key fields.
         const frameworkParams = {
           reasonDescription:

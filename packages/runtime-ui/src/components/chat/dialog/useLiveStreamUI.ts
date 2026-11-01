@@ -2083,22 +2083,6 @@ export function useLiveStreamUI({
     startingPublicDesktopStream,
   ]);
 
-  useEffect(() => {
-    if (!windowed || !isOpen) {
-      return;
-    }
-
-    const api = (
-      window as {
-        avatarOverlayAPI?: { closeStreamDock?: () => Promise<{ success: boolean }> };
-      }
-    ).avatarOverlayAPI;
-
-    if (api?.closeStreamDock) {
-      void api.closeStreamDock();
-    }
-  }, [isOpen, windowed]);
-
   return {
     activeStreamId,
     expandedStreamStartFrame,

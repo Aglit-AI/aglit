@@ -83,15 +83,6 @@ import { NativeExecutionAdmission } from '../api/src/services/native-execution-a
 import { matchDesktopCaptureScreenSource } from './desktop-capture-source-resolver';
 import { createElectronPersistentDesktopPublisherLifecycle } from './persistent-desktop-publisher-process';
 import type { PersistentDesktopPublisherOrchestration } from './persistent-desktop-publisher-lifecycle';
-import {
-  setupSessionOverlayHandlers,
-  enableSessionOverlay,
-  broadcastOverlayFocusState,
-  disableSessionOverlay,
-  sweepOrphanOverlayWindows,
-  pruneInactiveSessionOverlays,
-  isSessionOverlayVoiceWebContents,
-} from './session-overlay';
 import { setupScreenOverlayHandlers } from './screen-overlay';
 import {
   ORPHAN_PROCESS_PATTERNS,
@@ -3008,7 +2999,6 @@ import {
   createTerminalSessionsRouter,
   createToolProvidersRouter,
   createUserOAuthRouter,
-  recoverStaleCodexProviderInvocations,
   createUserRouter,
   createUserSettingsRouter,
   DesktopAppProfileService,
@@ -4294,8 +4284,7 @@ let mainWindow: any = null;
 const isOwnedLocalProductFrame = (contents: any, frame: any): boolean => {
   try {
     if (!contents || contents.isDestroyed() || !frame || frame.detached || frame !== contents.mainFrame) return false;
-    if (!(mainWindow && !mainWindow.isDestroyed() && contents === mainWindow.webContents) &&
-        !isSessionOverlayVoiceWebContents(contents)) return false;
+    if (!(mainWindow && !mainWindow.isDestroyed() && contents === mainWindow.webContents)) return false;
     const port = Number(process.env.SERVER_PORT || 49117);
     const dev = new URL(process.env.VITE_DEV_SERVER_URL || `http://${process.env.VITE_DESKTOP_APP_HOST || '127.0.0.1'}:${process.env.VITE_DESKTOP_APP_PORT || '5174'}`);
     const origins = new Set([`http://localhost:${port}`, `http://127.0.0.1:${port}`,
@@ -4963,23 +4952,9 @@ const openNewChatFromTray = async (
       throw new Error('Main window unavailable');
     }
 
-    const result = await enableSessionOverlay(
-      mainWindow,
-      agent.id,
-      null,
-      mode,
-      agent.name,
-      undefined,
-      undefined,
-      false,
-      undefined,
-      undefined,
-      false
-    );
-    if (!result?.success) {
-      throw new Error(result?.error || 'Failed to launch chat');
-    }
-  } catch (error) {
+    mainWindow.webContents.send('deep-link-navigate', { view: 'chat', agentId: agent.id });
+    focusMainApplicationWindow({ forceReveal: true });
+} catch (error) {
     console.error(`❌ [Tray] Failed to open ${mode} chat for ${agent.id}:`, error);
     showTrayNotification('Aglit', `Could not open ${mode} chat for ${agent.name}.`);
   }
@@ -7433,31 +7408,8 @@ const observeSourceQuitLifecycle = (
   } catch { /* Observation cannot change window or quit policy. */ }
 };
 
-let staleCodexRecoveryScheduled = false;
-
-const scheduleStaleCodexRecoveryPasses = (): void => {
-  if (staleCodexRecoveryScheduled || process.env.AGLIT_DISABLE_STALE_CODEX_RECOVERY === '1') {
-    return;
-  }
-  staleCodexRecoveryScheduled = true;
-  const runRecovery = (label: string): void => {
-    void recoverStaleCodexProviderInvocations()
-      .then(result => {
-        console.log(`[Startup] ${label} Codex native recovery result:`, result);
-      })
-      .catch(error => {
-        console.warn(`⚠️ [Startup] ${label} Codex native recovery failed:`, error);
-      });
-  };
-  // Recovery performs bounded synchronous filesystem reads. Keep those off the critical startup
-  // path so the API health listener is available before preserved sessions are inspected.
-  setTimeout(() => runRecovery('Initial delayed'), 30_000).unref?.();
-  setTimeout(() => runRecovery('Follow-up delayed'), 90_000).unref?.();
-};
-
 const scheduleActiveRuntimeStartup = (): void => {
   if (!isSupervisedRuntimeGeneration) {
-    scheduleStaleCodexRecoveryPasses();
     installManagedChromeExtensionResources();
     return;
   }
@@ -7505,8 +7457,7 @@ const scheduleActiveRuntimeStartup = (): void => {
         clearInterval(pollTimer);
         pollTimer = null;
       }
-      scheduleStaleCodexRecoveryPasses();
-      installManagedChromeExtensionResources();
+        installManagedChromeExtensionResources();
     } catch {
       // Promotion can briefly make the supervisor status endpoint unavailable. Keep polling the
       // stable endpoint; a candidate must never recover sessions before it becomes active.
@@ -9395,7 +9346,7 @@ async function initializeServices() {
           return next();
         }
         // Skip .html file requests - let express.static serve them directly
-        // This ensures session-overlay.html and other windows are served correctly
+        // Serve the product renderer and native screen overlay.
         if (req.path.endsWith('.html')) {
           return next();
         }
@@ -11039,24 +10990,8 @@ async function createWindow(options?: { mode?: 'local' | 'remote'; remoteUrl?: s
       console.log('🎯 [GlobalShortcut] Opening root agent chat via', shortcutKey);
       try {
         // Open the root agent in text mode
-        const result = await enableSessionOverlay(
-          mainWindow,
-          'root-agent', // agentId
-          null, // sessionId (new session)
-          'text', // mode
-          undefined, // agentName
-          undefined, // introductionPhrases
-          undefined, // examplePhrases
-          false, // skipIntroPhrase
-          undefined, // hideLiveStreams
-          undefined, // summonMessage
-          false // wakeWordDetected
-        );
-        // Note: We intentionally do NOT show/focus the main window here.
-        // The overlay window gets focus in enableSessionOverlay().
-        // This allows the user to quickly open the overlay without bringing
-        // the main app into focus.
-      } catch (error) {
+        await handleDeepLink(`${APP_SCHEME}://chats`);
+} catch (error) {
         console.error('❌ [GlobalShortcut] Failed to open root agent chat:', error);
       }
     });
@@ -11069,7 +11004,6 @@ async function createWindow(options?: { mode?: 'local' | 'remote'; remoteUrl?: s
 
   // Initialize Avatar Overlay mode handlers before the renderer loads (so invoke calls don't race)
   if (!isCustomerVmOnlyHost()) {
-    setupSessionOverlayHandlers(mainWindow);
     setupScreenOverlayHandlers();
   }
   if (powerMonitor && !systemSuspendListenerRegistered) {
@@ -11078,52 +11012,18 @@ async function createWindow(options?: { mode?: 'local' | 'remote'; remoteUrl?: s
       if (mainWindow && !mainWindow.isDestroyed()) {
         mainWindow.webContents.send('system:suspend');
       }
-      broadcastOverlayFocusState(false);
     });
     powerMonitor.on('lock-screen', () => {
       if (mainWindow && !mainWindow.isDestroyed()) {
         mainWindow.webContents.send('system:suspend');
       }
-      broadcastOverlayFocusState(false);
     });
     powerMonitor.on('resume', () => {
-      try {
-        const activeSessionIds = getActiveProviderInvocations()
-          .map(inv => inv.sessionId)
-          .filter((id): id is string => typeof id === 'string' && id.trim().length > 0);
-        void pruneInactiveSessionOverlays(mainWindow, activeSessionIds).catch(error => {
-          console.warn('⚠️ [Main] Failed to prune inactive overlays on resume:', error);
-        });
-        const sweepResult = sweepOrphanOverlayWindows();
-        if (sweepResult.closedOrphans > 0 || sweepResult.removedStateEntries > 0) {
-          console.log(
-            `[Main] Overlay sweep on resume: closedOrphans=${sweepResult.closedOrphans}, removedStateEntries=${sweepResult.removedStateEntries}`
-          );
-        }
-      } catch (error) {
-        console.warn('⚠️ [Main] Overlay sweep on resume failed:', error);
-      }
       if (mainWindow && !mainWindow.isDestroyed()) {
         mainWindow.webContents.send('system:resume');
       }
     });
     powerMonitor.on('unlock-screen', () => {
-      try {
-        const activeSessionIds = getActiveProviderInvocations()
-          .map(inv => inv.sessionId)
-          .filter((id): id is string => typeof id === 'string' && id.trim().length > 0);
-        void pruneInactiveSessionOverlays(mainWindow, activeSessionIds).catch(error => {
-          console.warn('⚠️ [Main] Failed to prune inactive overlays on unlock:', error);
-        });
-        const sweepResult = sweepOrphanOverlayWindows();
-        if (sweepResult.closedOrphans > 0 || sweepResult.removedStateEntries > 0) {
-          console.log(
-            `[Main] Overlay sweep on unlock: closedOrphans=${sweepResult.closedOrphans}, removedStateEntries=${sweepResult.removedStateEntries}`
-          );
-        }
-      } catch (error) {
-        console.warn('⚠️ [Main] Overlay sweep on unlock failed:', error);
-      }
       if (mainWindow && !mainWindow.isDestroyed()) {
         mainWindow.webContents.send('system:resume');
       }
@@ -11431,9 +11331,7 @@ async function createWindow(options?: { mode?: 'local' | 'remote'; remoteUrl?: s
     if (process.platform !== 'darwin' && !app.isQuitting) {
       event.preventDefault();
       (app as any).isQuitting = true;
-      Promise.resolve(disableSessionOverlay(mainWindow)).finally(() => {
-        app.quit();
-      });
+      app.quit();
       return;
     }
   });
@@ -12138,24 +12036,6 @@ if (shouldRunRuntimeSupervisor) {
     try {
       await initializeServices();
       servicesInitialized = true; // Mark as initialized
-      if (process.env.AGLIT_DISABLE_STALE_CODEX_RECOVERY !== '1') {
-        void recoverStaleCodexProviderInvocations()
-          .then(result => {
-            console.log('[Startup] Codex native recovery result:', result);
-          })
-          .catch(error => {
-            console.warn('⚠️ [Startup] Codex native recovery failed:', error);
-          });
-        setTimeout(() => {
-          void recoverStaleCodexProviderInvocations()
-            .then(result => {
-              console.log('[Startup] Delayed Codex native recovery result:', result);
-            })
-            .catch(error => {
-              console.warn('⚠️ [Startup] Delayed Codex native recovery failed:', error);
-            });
-        }, 10_000).unref?.();
-      }
       console.log('✅ MCP Server started successfully in Node.js mode');
       // Keep process running for Claude Desktop stdio communication
     } catch (error) {

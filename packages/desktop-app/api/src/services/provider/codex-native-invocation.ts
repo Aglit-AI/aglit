@@ -1,3 +1,4 @@
+import type { CodexRuntimeTools } from './codex-runtime-tools';
 import { codexAmbientTurnContext, type CodexAmbientContext } from './codex-native-ambient-context';
 import { CodexAdapter, codexTextInput } from '@aglit-ai/runtime-api/provider/codex-adapter';
 import { ProviderRpc, type ProviderRpcMessage as RpcMessage } from '@aglit-ai/runtime-api/provider/rpc';
@@ -20,7 +21,6 @@ import {
   beginCodexPendingMcpGeneration,
   type CodexPendingMcpGeneration,
 } from './codex-pending-mcp-guard';
-import { codexNativeErrorSummary } from './codex-native-error-summary';
 import { captureNativeMcpChildBinding } from './codex-pending-mcp-ownership';
 import { resolveCodexNativeCommand } from './codex-native-command';
 import { nativeUserHistory, NativeUserHistory } from './codex-native-user-history';
@@ -150,7 +150,6 @@ export class CodexNativeConversation {
   private closing = false;
   private reattachmentPending = false;
   private historyAbort = new AbortController();
-  private retryNotificationCount = 0;
   private pendingMcpCalls = new Set<string>();
   private pendingMcpGeneration: CodexPendingMcpGeneration | null = null;
   private readonly invocationId = randomUUID();
@@ -171,6 +170,7 @@ export class CodexNativeConversation {
       nativeControlEnabled?: boolean;
       input: CodexNativeInput;
       mailbox: NativeUserMailbox;
+      tools: CodexRuntimeTools;
       history?: NativeUserHistory;
       write: (message: RpcMessage) => void;
       emit: (event: Record<string, unknown>) => void;
@@ -244,7 +244,7 @@ export class CodexNativeConversation {
       const resumed = Boolean(this.options.input.resumeSessionId);
       const response = await this.harness.openThread({
         threadId: this.options.input.resumeSessionId,
-        start: { experimentalRawEvents: true, ...(this.coldFallback ? { developerInstructions: this.options.input.developerInstructions } : {}) },
+        start: { experimentalRawEvents: true, dynamicTools: this.options.tools.definitions, ...(this.coldFallback ? { developerInstructions: this.options.input.developerInstructions } : {}) },
         resume: {
           ...(this.options.input.developerInstructions !== undefined
             ? { developerInstructions: this.options.input.developerInstructions }
@@ -664,6 +664,32 @@ export class CodexNativeConversation {
       this.drainLifecycleHooks();
       if (this.rpc.receive(message)) return;
       if (message.id !== undefined && message.method) {
+        if (message.method === 'item/tool/call') {
+          const params = message.params ?? {};
+          const callId = randomUUID();
+          if (!this.threadId || params.threadId !== this.threadId || !this.turnId ||
+              params.turnId !== this.turnId || params.namespace !== 'aglit' ||
+              typeof params.tool !== 'string' || !params.arguments ||
+              typeof params.arguments !== 'object' || Array.isArray(params.arguments)) {
+            this.options.write({ id: message.id, error: { code: -32602, message: 'Invalid runtime tool request' } });
+            return;
+          }
+          this.pendingMcpCalls.add(callId);
+          void this.options.tools.execute(params.tool, params.arguments, callId).then(result => {
+            if (!this.stopped) this.options.write({ id: message.id, result: {
+              contentItems: (Array.isArray(result.content) ? result.content : []).filter((item: any) => item.type === 'text')
+                .map((item: any) => ({ type: 'inputText', text: item.text })), success: !result.isError,
+            } });
+          }).catch(error => {
+            if (!this.stopped) this.options.write({ id: message.id, result: {
+              contentItems: [{ type: 'inputText', text: error instanceof Error ? error.message : 'Tool failed' }], success: false,
+            } });
+          }).finally(() => {
+            this.pendingMcpCalls.delete(callId);
+            if (this.pendingTurnCompletion) void this.completeTurn();
+          });
+          return;
+        }
         if (message.method === 'account/chatgptAuthTokens/refresh') {
           void this.refreshDevelopmentAccountTokens(message).catch(() => {
             this.fail(new Error('Original development Codex account response failed'));
@@ -706,6 +732,8 @@ export class CodexNativeConversation {
         this.finalMessage = null;
         this.finalMessageIdentity = null;
         this.options.emit({ type: 'turn.started' });
+      } else if (message.method === 'item/agentMessage/delta') {
+        this.options.emit({ type: 'native.response', message });
       } else if (message.method === 'item/started' && params.item?.type === 'mcpToolCall') {
         if (typeof params.item.id !== 'string')
           throw new Error('Native pending MCP call has no identity');
@@ -720,17 +748,7 @@ export class CodexNativeConversation {
             this.finalMessageIdentity = typeof item.id === 'string' && typeof params.threadId === 'string' && typeof params.turnId === 'string'
               ? { itemId: item.id, threadId: params.threadId, turnId: params.turnId } : null;
           }
-          else
-            this.options.emit({
-              type: 'item.completed',
-              item: {
-                id: item.id,
-                thread_id: params.threadId,
-                turn_id: params.turnId,
-                type: 'agent_message',
-                text: item.text,
-              },
-            });
+          else this.options.emit({ type: 'native.response', message });
         } else if (item?.type === 'mcpToolCall') {
           this.pendingMcpCalls.delete(item.id);
           if (this.pendingMcpGeneration) this.persistPendingMcpCalls();
@@ -753,47 +771,8 @@ export class CodexNativeConversation {
             this.pendingTurnCompletion = true;
           }
           if (this.pendingTurnCompletion) void this.completeTurn(replyDelivered);
-        } else if (item?.type === 'commandExecution') {
-          this.options.emit({
-            type: 'item.completed',
-            item: {
-              ...item,
-              type: 'command_execution',
-              aggregated_output: item.aggregatedOutput,
-              exit_code: item.exitCode,
-            },
-          });
-        } else if (item?.type === 'imageView') {
-          this.options.emit({
-            type: 'item.completed',
-            item: {
-              id: item.id,
-              type: 'mcp_tool_execution',
-              tool_name: 'view_image',
-              arguments: { path: item.path },
-            },
-          });
-        } else if (item?.type === 'fileChange') {
-          this.options.emit({
-            type: 'item.completed',
-            item: {
-              ...item,
-              type: 'file_change',
-              changes: (item.changes ?? []).map((change: any) => ({
-                ...change,
-                kind: change.kind?.type,
-              })),
-            },
-          });
         } else if (item?.type === 'reasoning') {
-          this.options.emit({
-            type: 'item.completed',
-            item: {
-              ...item,
-              type: 'reasoning',
-              text: (item.summary ?? []).join('\n'),
-            },
-          });
+          this.options.emit({ type: 'native.response', message });
         }
       } else if (message.method === 'thread/tokenUsage/updated') {
         const last = params.tokenUsage?.last;
@@ -818,20 +797,7 @@ export class CodexNativeConversation {
         this.pendingTurnCompletion = true;
         void this.completeTurn();
       } else if (message.method === 'error') {
-        if (params.willRetry) {
-          // Use the ordinary persisted chat path, without final-answer phase. Raw
-          // transport diagnostics can contain private request data and stay native.
-          this.options.emit({
-            type: 'item.completed',
-            item: {
-              id: `native-retry-${++this.retryNotificationCount}`,
-              type: 'agent_message',
-              text: `${codexNativeErrorSummary(params.error)}. Retrying your request; your task is still open.`,
-            },
-          });
-        } else {
-          this.fail(new Error(params.error?.message ?? 'Codex native error'));
-        }
+        if (!params.willRetry) this.fail(new Error(params.error?.message ?? 'Codex native error'));
       }
     } catch (error) {
       this.fail(error);
@@ -866,26 +832,12 @@ export class CodexNativeConversation {
         return;
       }
       if (this.finalMessage) {
-        this.options.emit({
-          type: 'item.completed',
-          item: {
-            id: this.finalMessageIdentity?.itemId,
-            thread_id: this.finalMessageIdentity?.threadId,
-            turn_id: this.finalMessageIdentity?.turnId,
-            type: 'agent_message',
-            text: this.finalMessage,
-            phase: 'final_answer',
+        this.options.emit({ type: 'native.response', message: {
+          method: 'item/completed', params: {
+            threadId: this.finalMessageIdentity?.threadId, turnId: this.finalMessageIdentity?.turnId,
+            item: { id: this.finalMessageIdentity?.itemId, type: 'agentMessage', text: this.finalMessage, phase: 'final_answer' },
           },
-        });
-        this.options.emit({
-          type: 'response_item',
-          payload: {
-            type: 'message',
-            role: 'assistant',
-            phase: 'final_answer',
-            content: [{ type: 'output_text', text: this.finalMessage }],
-          },
-        });
+        } });
       }
       this.options.emit({ type: 'turn.completed', usage: this.usage });
       if (this.options.resident) {
@@ -995,6 +947,7 @@ export interface CodexNativeInvocationOptions {
   input: CodexNativeInput;
   guard: CodexNativeGuard;
   mailbox: NativeUserMailbox;
+  tools: CodexRuntimeTools;
   displayCommand: string;
   cleanupFn: () => Promise<void>;
   terminateFn: (signal?: NodeJS.Signals) => Promise<void>;
@@ -1087,6 +1040,8 @@ export const spawnCodexNativeInvocation = (initialOptions: CodexNativeInvocation
   const cleanup = async () => { if (!cleaned) { cleaned = true; await lifetimeCleanup(); } };
   const emit = (event: Record<string, unknown>) => turn.emit(event);
   const nativeCommand = resolveCodexNativeCommand(options.command, options.args, options.env);
+  nativeCommand.env.AGLIT_CODEX_DYNAMIC_TOOL_NAMES = JSON.stringify(options.tools.definitions[0].tools
+    .flatMap(tool => [tool.name, `aglit.${tool.name}`, `aglit__${tool.name}`]));
   let child: ReturnType<typeof spawn>;
   try {
     child = spawn(
@@ -1141,6 +1096,7 @@ export const spawnCodexNativeInvocation = (initialOptions: CodexNativeInvocation
     nativeControlEnabled: options.env.AGLIT_CODEX_COMPUTER_USE_ENABLED === '1',
     input: options.input,
     mailbox: options.mailbox,
+    tools: options.tools,
     onTurnCompleted: () => options.onTurnCompleted?.() ?? Promise.resolve(),
     resident,
     beforeTurnSubmission: () => resident ? admission.promise : Promise.resolve(),

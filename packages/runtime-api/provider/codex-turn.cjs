@@ -1,4 +1,5 @@
 const { codexTextInput } = require('./codex-adapter.cjs');
+const { projectCodexResponse } = require('./codex-response-stream.cjs');
 
 /** One native turn. Transport, tool policy/execution and UI persistence are supplied by the host. */
 async function runCodexTurn(options) {
@@ -51,15 +52,11 @@ async function runCodexTurn(options) {
           .then(result => options.reply(envelope.id, result)).catch(error => finish(error));
         return;
       }
-      if (envelope.method === 'item/agentMessage/delta' && typeof params.delta === 'string') {
-        void publish({ type: 'text_delta', delta: params.delta, id: params.itemId });
-      }
-      if (envelope.method === 'item/completed' && params.item?.type === 'agentMessage') {
-        const text = params.item.text;
-        if (typeof text === 'string' && text) {
-          void publish({ type: 'message', id: params.item.id, text });
-          output += (output ? '\n' : '') + text;
-          options.message?.(text);
+      for (const event of projectCodexResponse(envelope)) {
+        void publish(event);
+        if (event.type === 'message') {
+          output += (output ? '\n' : '') + event.text;
+          options.message?.(event.text);
         }
       }
       if (envelope.method === 'turn/completed') {

@@ -73,10 +73,12 @@ export class ProviderProcessManagerService {
     if (provider !== 'codex' || !options.codexNative) throw new Error('Only native Codex invocations are supported');
 
     if (options.codexNative) {
+      const { createCodexRuntimeTools } = await import('./codex-runtime-tools');
       const nativeOptions: CodexNativeInvocationOptions = {
         command, args, cwd, displayCommand, cleanupFn, terminateFn,
         env: { HOME: process.env.HOME ?? process.env.USERPROFILE, PATH: buildPathEnv(), ...env },
         ...options.codexNative,
+        tools: await createCodexRuntimeTools(options.codexNative.agentId, options.codexNative.sessionId),
         guard: createCodexNativeGuard(env, fs.realpathSync(PathManager.getNodeExecutablePath())),
       };
       if (!options.codexNative.resident) {

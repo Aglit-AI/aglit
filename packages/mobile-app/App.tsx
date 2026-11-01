@@ -3028,7 +3028,7 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
       <MobileAppModal visible={Boolean(mobileComputerAccount && localComputers.visible)} animationType="slide" presentationStyle="fullScreen" onRequestClose={localComputers.close}>
         {mobileComputerAccount && localComputers.visible && localComputers.active && <NativeComputerHostPage key={localComputers.active.accountNamespace + ':' + localComputers.active.id}
           computerRef={localComputers.active} computers={mobileEmployeeComputers} onNamed={localComputers.renamed}
-          sourceUrl={`${REMOTE_SURFACE_HOST_URL.replace(/\/+$/, '')}/setup/local-employee?client=mobile`} onClose={localComputers.close} />}
+          sourceUrl={`${((__DEV__ && process.env.EXPO_PUBLIC_NATIVE_RUNTIME_UI_URL) || REMOTE_SURFACE_HOST_URL).replace(/\/+$/, '')}/setup/local-employee?client=mobile`} onClose={localComputers.close} />}
       </MobileAppModal>
       <MobileAuthenticatedWebViewPage
         styles={styles}

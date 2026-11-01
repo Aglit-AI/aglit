@@ -1,12 +1,6 @@
 import { customerPhoneScope } from '../services/devices/customer-phone-scope';
 import { customerGuestConsoleReceipt } from '../middleware/customer-guest-console-authorization';
-import { isAuthenticatedLocalSdkRequest } from '../services/sdk/local-sdk-authorization';
 import { resolveInitSessionAgentId } from '../services/chat/session-init-agent-resolver';
-import {
-  BACKGROUND_MESSAGE_AUTHOR_HEADER,
-  retainBackgroundMessageAuthor,
-  releaseBackgroundMessageAuthor,
-} from '../utils/background-message-author';
 import { createChatViewedUpdateHandler } from './chat-viewed-update-handler';
 import { createApprovalOversightHandlers } from './approval-oversight-handler';
 import { requireBiometricToolApproval } from '../services/tool/first-party-providers/system/tools/biometric-approval';
@@ -204,46 +198,6 @@ const toTrimmedString = (value: unknown): string | null =>
 
 const REMOTE_ACCESS_REQUEST_HEADER = 'x-aglit-remote-access-request';
 
-const copyStringHeader = (
-  req: Request,
-  headers: Record<string, string>,
-  sourceName: string,
-  targetName = sourceName
-) => {
-  const value = req.headers[sourceName.toLowerCase()];
-  const normalized = Array.isArray(value) ? value[0] : value;
-  if (typeof normalized === 'string' && normalized.trim().length > 0) {
-    headers[targetName] = normalized;
-  }
-};
-
-export const buildProviderStreamForwardHeaders = (req: Request): Record<string, string> => {
-  const headers: Record<string, string> = {
-    'Content-Type': 'application/json',
-    Accept: 'text/event-stream',
-  };
-
-  if(isAuthenticatedLocalSdkRequest(req))copyStringHeader(req,headers,'x-aglit-sdk-authorization','x-aglit-sdk-authorization');
-  copyStringHeader(req, headers, 'authorization', 'Authorization');
-  copyStringHeader(req, headers, 'x-aglit-authorization', 'x-aglit-authorization');
-  copyStringHeader(req, headers, 'x-aglit-user-token', 'x-aglit-user-token');
-  copyStringHeader(req, headers, 'x-aglit-model-proxy-token', 'x-aglit-model-proxy-token');
-  copyStringHeader(req, headers, 'x-aglit-user-email', 'x-aglit-user-email');
-  copyStringHeader(req, headers, 'x-aglit-remote-session', 'x-aglit-remote-session');
-  copyStringHeader(req, headers, 'x-aglit-public-chat-session', 'x-aglit-public-chat-session');
-  copyStringHeader(req, headers, 'x-aglit-session-owner', 'x-aglit-session-owner');
-  copyStringHeader(req, headers, 'x-aglit-client-instance', 'x-aglit-client-instance');
-  copyStringHeader(req, headers, 'x-aglit-device-label', 'x-aglit-device-label');
-  copyStringHeader(req, headers, REMOTE_ACCESS_REQUEST_HEADER, REMOTE_ACCESS_REQUEST_HEADER);
-  copyStringHeader(req, headers, 'x-aglit-remote-access-source', 'x-aglit-remote-access-source');
-  if (!headers[REMOTE_ACCESS_REQUEST_HEADER] && req.originalUrl?.includes('/remote-access/')) {
-    headers[REMOTE_ACCESS_REQUEST_HEADER] = '1';
-    headers['x-aglit-remote-access-source'] = 'desktop';
-  }
-
-  return headers;
-};
-
 const decryptRemoteAccessBodyIfNeeded = (req: Request, res: Response): boolean => {
   const remoteReq = req as Request & { encryptionKey?: Buffer };
   if (!remoteReq.encryptionKey) {
@@ -320,10 +274,6 @@ const upload = multer({
   },
 });
 
-const getLocalMainServerUrl = (): string => {
-  const port = process.env.SERVER_PORT || process.env.PORT || '49117';
-  return `http://127.0.0.1:${port}`;
-};
 
 export const resolveTeamChatHistoryUserEmailFilter = (params: {
   authorizedTeamScope?: boolean;
@@ -1515,58 +1465,39 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
         ? req.body.sessionId.trim()
         : null;
 
+    req.params.agentId = normalizedAgentId;
+    if (typeof req.body.query !== 'string' && typeof req.body.message === 'string')
+      req.body.query = req.body.message;
     if (!wantsSse && sessionIdFromBody) {
-      const targetUrl = customerGuestConsoleReceipt(req) ? `${getLocalMainServerUrl()}/chats/stream` : `${getLocalMainServerUrl()}/chats/${encodeURIComponent(normalizedAgentId)}/stream`;
-
-      const authorTicket = retainBackgroundMessageAuthor(
-        { agentId: normalizedAgentId, sessionId: sessionIdFromBody, body: req.body ?? {} },
-        remoteReq.remoteUser?.email ?? (req as any).userEmail
-      );
-      const forwardHeaders = buildProviderStreamForwardHeaders(req);
-      if (authorTicket) forwardHeaders[BACKGROUND_MESSAGE_AUTHOR_HEADER] = authorTicket;
-
-      void (async () => {
-        try {
-          const response = await fetch(targetUrl, {
-            method: 'POST',
-            headers: forwardHeaders,
-            body: JSON.stringify(req.body ?? {}),
-          });
-
-          if (!response.ok) {
-            const errorText = await response.text().catch(() => 'Unknown error');
-            console.error(
-              `❌ [ChatsRouter] Background provider stream upstream error: ${response.status} - ${errorText}`
-            );
-            return;
-          }
-
-          const reader = response.body?.getReader() ?? null;
-          if (!reader) {
-            console.warn('⚠️ [ChatsRouter] Background send stream body unavailable');
-            return;
-          }
-
+      // Authentication and scope were already admitted on this exact request.
+      // Session subscribers receive the live events; this response only acknowledges send.
+      const output = BaseRouter.createStaticMockResponse(null, false);
+      const fail = () => emitEventToSession(sessionIdFromBody, {
+        type: 'session_stop', status: 'error', reason: 'error',
+        sessionId: sessionIdFromBody, agentId: normalizedAgentId,
+        timestamp: new Date().toISOString(),
+      });
+      const write = output.write;
+      output.write = (chunk: string) => {
+        // Normal events already go to subscribers. Early startup errors must too.
+        const data = chunk.trim();
+        if (data.startsWith('data: ')) {
           try {
-            while (true) {
-              const { done } = await reader.read();
-              if (done) {
-                break;
-              }
+            const event = JSON.parse(data.slice(6));
+            if (event.type === 'error') {
+              emitEventToSession(sessionIdFromBody, { ...event, sessionId: sessionIdFromBody, agentId: normalizedAgentId });
+              fail();
             }
-          } catch (error) {
-            console.warn('⚠️ [ChatsRouter] Background send stream drain stopped:', error);
-          }
-        } catch (error) {
-          console.error('❌ [ChatsRouter] Background provider stream proxy error:', error);
-        } finally {
-          releaseBackgroundMessageAuthor(authorTicket);
+          } catch { /* Preserve the provider's original stream writer. */ }
         }
-      })();
-
-      res.json({
-        success: true,
-        sessionId: sessionIdFromBody,
+        return write(chunk);
+      };
+      res.json({ success: true, sessionId: sessionIdFromBody });
+      void executeInvocationHandler(req as any, output).then(() => {
+        if (output.getStatusCode() >= 400) fail();
+      }).catch(error => {
+        console.error('[ChatsRouter] Could not start turn:', error);
+        fail();
       });
       return;
     }
@@ -2471,7 +2402,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
     securityMiddleware: [],
     logPrefix: 'ChatsRouter',
     routePrefix: '',
-  });
+  }, baseRouter);
   console.log('✅ [ChatsRouter] Registered all chat routes');
 
   return baseRouter.getRouter();

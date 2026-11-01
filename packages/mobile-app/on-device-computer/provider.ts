@@ -15,11 +15,12 @@ export type AgentEvent = { role: 'user' | 'assistant' | 'tool'; text: string };
 export type MobileProviderEvent =
   | { type: 'text_delta'; delta: string; id?: string }
   | { type: 'message'; id: string; text: string }
+  | { type: 'reasoning'; id: string; text: string }
   | { type: 'tool_start'; id: string; input: ExecuteOnDeviceComputerToolInput; toolName?: string }
   | { type: 'tool_complete'; id: string; input: ExecuteOnDeviceComputerToolInput; result: { text: string; path?: string; url?: string }; toolName?: string }
   | { type: 'tool_error'; id: string; input?: ExecuteOnDeviceComputerToolInput; error: string; toolName?: string }
   | { type: 'thread'; threadId: string };
-export type MobileCodexSession = { taskTool?: { description: string; execute(input: unknown): Promise<Record<string, unknown>> }; threadId?: string; timing?: MobileTurnTiming; instructions: string; publish(event: MobileProviderEvent): Promise<void> };
+export type MobileCodexSession = { approveTool?: (id: string, input: Readonly<{ action: string }>, signal: AbortSignal) => Promise<boolean>; taskTool?: { description: string; execute(input: unknown): Promise<Record<string, unknown>> }; threadId?: string; timing?: MobileTurnTiming; instructions: string; publish(event: MobileProviderEvent): Promise<void> };
 export function mobileComputerInstructions(assistant: string, systemPrompt = '') {
   const schema = RUNTIME_API_ROUTE_DEFS.executeOnDeviceComputerTool.requestBodySchema!;
   return `You are ${assistant}, the assistant in an Aglit on-device mini computer.\n` +
@@ -142,7 +143,7 @@ export class MobileCodexAdapter {
   private readonly harness = new CodexAdapter((method, params, onLateResult) => connection.request(method, params, onLateResult));
   private thread: { id: string; model: string; assistant: string; tools: boolean; generation: number } | null = null;
   constructor(
-    private readonly execute: (input: ExecuteOnDeviceComputerToolInput, signal: AbortSignal, execution?: MobileComputerExecution) => Promise<{ text: string }>,
+    private readonly execute: (input: ExecuteOnDeviceComputerToolInput, signal: AbortSignal, execution?: MobileComputerExecution, toolExecutionId?: string) => Promise<{ text: string }>,
     private readonly event: (event: AgentEvent) => void,
     private readonly session?: MobileCodexSession,
     private readonly selection?: () => { namespace?: string; provider: MobileOAuthProvider },
@@ -363,7 +364,7 @@ export class MobileCodexAdapter {
           input = JSON.parse(params.arguments.request_json) as ExecuteOnDeviceComputerToolInput;
           await publish({ type: 'tool_start', id: callId, input });
           this.event({ role: 'tool', text: `Running ${input.action}` });
-          const result = await this.execute(input, toolSignal, execution);
+          const result = await this.execute(input, toolSignal, execution, callId);
           text = result.text;
           await publish({ type: 'tool_complete', id: callId, input, result });
         } catch (error) { text = error instanceof Error ? error.message : 'Mobile tool failed'; success = false; }

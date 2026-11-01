@@ -757,9 +757,7 @@ export function useTerminalStream({
 
     const nativeHostScope = runtimeAPI.getContext() === 'desktop' && isCustomerHostGuestView();
     const requiresRemoteScope =
-      isPublicRemoteTerminalSurface() ||
-      isRemoteTerminalSurface ||
-      Boolean(explicitScope.deviceId);
+      runtimeAPI.getContext() === 'remote' || Boolean(explicitScope.deviceId);
     const explicitAgentId = (extractAgentId(metadataRecord) ?? agentId)?.trim();
     if (
       (requiresRemoteScope || nativeHostScope) &&

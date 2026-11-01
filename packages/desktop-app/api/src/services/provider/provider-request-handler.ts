@@ -585,30 +585,6 @@ const buildProviderFallbackMessage = (
   return `${formatProviderLabel(provider)} error: ${detail}`;
 };
 
-export const buildAglitFailoverThought = (options: {
-  failedProvider: Provider | undefined;
-  nextProvider: Provider | undefined;
-  providerEventType?: string | null;
-  sessionId?: string | null;
-}): string => {
-  const sessionHint = options.sessionId?.trim()
-    ? ` Session ${options.sessionId.trim()} already started this work.`
-    : '';
-  if (options.providerEventType === 'provider_quota_exceeded') {
-    return `Aglit hit a provider limit and is retrying with another provider.${sessionHint}`;
-  }
-  return `Aglit hit a provider error and is retrying with another provider.${sessionHint}`;
-};
-
-export const buildAglitFailoverThoughtMetadata = (providerEventType?: string | null) => ({
-  provider: 'aglit',
-  mode: 'one-shot',
-  messageType: 'thought',
-  isReasoning: true,
-  providerRetrying: true,
-  retryProviderEventType:
-    providerEventType === 'provider_quota_exceeded' ? 'provider_quota_exceeded' : 'provider_error',
-});
 
 export const resolveLockedProviderTransport = (
   _provider: Provider | string | null | undefined,
@@ -659,19 +635,12 @@ export const isAglitNonRetriableProviderError = (options: {
   return CODEX_CHATGPT_ACCOUNT_MODEL_UNSUPPORTED_RE.test(detail);
 };
 
-export const buildAglitExhaustedMessage = (providerEventType?: string | null): string => {
-  if (providerEventType === 'provider_quota_exceeded') {
-    return 'Aglit could not complete the request because every available routed provider hit quota or capacity limits.';
-  }
-  return 'Aglit could not complete the request after trying all available routed providers.';
-};
 
 const TRANSIENT_PROVIDER_HTTP_STATUSES = new Set([429, 502, 503, 504]);
 const MAJOR_PROVIDER_OUTAGE_HTTP_STATUSES = new Set([502, 503, 504]);
 const AGLIT_ROTATE_HTTP_STATUSES = new Set([401, 403, 422, 429, 502, 503, 504]);
-const MAX_TRANSIENT_PROVIDER_FAILURE_RETRIES = 2;
-const MAX_SELECTED_MODEL_CAPACITY_RETRIES = 3;
-const MAX_TRANSIENT_PROVIDER_RETRY_DELAY_MS = 15_000;
+
+
 const SELECTED_MODEL_AT_CAPACITY_RE = /selected model is at capacity/i;
 
 const isHttpErrorStatus = (value: number): boolean =>
@@ -839,50 +808,7 @@ const parseRetryAfterMs = (value: unknown, depth: number = 0): number | null => 
     null
   );
 };
-export const getTransientProviderRetryDirective = (options: {
-  providerEventType?: string | null;
-  details?: Record<string, unknown> | null;
-  detail?: string | null;
-  errorMessage?: string | null;
-  retryAttempt: number;
-  maxRetries?: number;
-  assistantOutputObserved?: boolean;
-  userCancelled?: boolean;
-}): {
-  shouldRetry: boolean;
-  statusCode: number | null;
-  retryAfterMs: number | null;
-} => {
-  const maxRetries = Math.max(0, options.maxRetries ?? MAX_TRANSIENT_PROVIDER_FAILURE_RETRIES);
-  if (
-    classifyProviderPolicyRejection(options) ||
-    options.assistantOutputObserved ||
-    options.userCancelled ||
-    options.retryAttempt >= maxRetries
-  ) {
-    return { shouldRetry: false, statusCode: null, retryAfterMs: null };
-  }
-  const statusCode =
-    options.providerEventType === 'provider_quota_exceeded'
-      ? 429
-      : (extractRetryableProviderHttpStatus(options.details) ??
-        extractRetryableProviderHttpStatus(options.detail) ??
-        extractRetryableProviderHttpStatus(options.errorMessage));
-  if (!statusCode || !TRANSIENT_PROVIDER_HTTP_STATUSES.has(statusCode)) {
-    return { shouldRetry: false, statusCode: null, retryAfterMs: null };
-  }
-  return {
-    shouldRetry: true,
-    statusCode,
-    retryAfterMs:
-      parseRetryAfterMs(options.details) ??
-      parseRetryAfterMs(options.detail) ??
-      parseRetryAfterMs(options.errorMessage),
-  };
-};
 
-export const isMajorProviderOutageStatus = (statusCode: number | null | undefined): boolean =>
-  typeof statusCode === 'number' && MAJOR_PROVIDER_OUTAGE_HTTP_STATUSES.has(statusCode);
 
 const ALL_CODEX_ACCOUNTS_EXHAUSTED_RE =
   /all configured codex homes appear quota exhausted|no usable codex home remained after rotation/i;
@@ -919,56 +845,6 @@ const collectProviderFailureHaystack = (options: {
     .filter((value): value is string => typeof value === 'string' && value.trim().length > 0)
     .join('\n');
 
-export const isSelectedModelAtCapacityError = (options: {
-  detail?: string | null;
-  errorMessage?: string | null;
-  details?: Record<string, unknown> | null;
-}): boolean => SELECTED_MODEL_AT_CAPACITY_RE.test(collectProviderFailureHaystack(options));
-
-export const getProviderProcessRetryLimit = (
-  provider?: Provider,
-  options?: {
-    detail?: string | null;
-    errorMessage?: string | null;
-    details?: Record<string, unknown> | null;
-  }
-): number =>
-  provider === 'codex'
-    ? options && isSelectedModelAtCapacityError(options)
-      ? MAX_SELECTED_MODEL_CAPACITY_RETRIES
-      : 0
-    : MAX_TRANSIENT_PROVIDER_FAILURE_RETRIES;
-
-export const getTransientProviderRetryDelayMs = (options: {
-  retryAttempt: number;
-  statusCode?: number | null;
-  retryAfterMs?: number | null;
-  random?: number;
-}): number => {
-  if (typeof options.retryAfterMs === 'number' && Number.isFinite(options.retryAfterMs)) {
-    return Math.min(
-      MAX_TRANSIENT_PROVIDER_RETRY_DELAY_MS,
-      Math.max(150, Math.round(options.retryAfterMs))
-    );
-  }
-  const baseDelayMs = options.statusCode === 429 ? 1_500 : 500;
-  const exponentialDelayMs = baseDelayMs * 2 ** Math.max(0, options.retryAttempt);
-  const boundedRandom = Math.min(1, Math.max(0, options.random ?? Math.random()));
-  const jitterMultiplier = 0.8 + boundedRandom * 0.4;
-  return Math.min(
-    MAX_TRANSIENT_PROVIDER_RETRY_DELAY_MS,
-    Math.max(150, Math.round(exponentialDelayMs * jitterMultiplier))
-  );
-};
-
-export const isAllCodexAccountsExhausted = (options: {
-  detail?: string | null;
-  errorMessage?: string | null;
-  details?: Record<string, unknown> | null;
-}): boolean => {
-  const haystack = collectProviderFailureHaystack(options);
-  return ALL_CODEX_ACCOUNTS_EXHAUSTED_RE.test(haystack) || CODEX_RETRY_LIMIT_429_RE.test(haystack);
-};
 
 export const isAglitSignedProxyAuthFailure = (options: {
   detail?: string | null;
@@ -990,79 +866,7 @@ export const isCodexCliUserFacingFailure = (
   return classifyAglitRotateHttpStatus(normalized) != null;
 };
 
-export const isCodexPublicModelProxyPoolExhausted = (options: {
-  providerEventType?: string | null;
-  detail?: string | null;
-  errorMessage?: string | null;
-  details?: Record<string, unknown> | null;
-  currentRouteCandidate?: Pick<AglitResolvedCandidate, 'provider' | 'transport'> | null;
-}): boolean => {
-  if (
-    options.currentRouteCandidate?.provider !== 'codex' ||
-    options.currentRouteCandidate?.transport !== 'public-model-proxy'
-  ) {
-    return false;
-  }
-  if (isAllCodexAccountsExhausted(options)) {
-    return true;
-  }
-  return options.providerEventType === 'provider_quota_exceeded';
-};
 
-export const shouldFailoverAglitAttempt = (options: {
-  hasRemainingCandidates: boolean;
-  assistantOutputObserved?: boolean;
-  userCancelled?: boolean;
-  idleTimeoutTriggered?: boolean;
-  userInitiatedStop?: boolean;
-  providerEventType?: string | null;
-  detail?: string | null;
-  errorMessage?: string | null;
-  details?: Record<string, unknown> | null;
-  currentRouteCandidate?: Pick<AglitResolvedCandidate, 'provider' | 'transport'> | null;
-}): boolean => {
-  if (classifyProviderPolicyRejection(options)) return false;
-  if (!options.hasRemainingCandidates) {
-    return false;
-  }
-  if (options.userCancelled || options.userInitiatedStop) {
-    return false;
-  }
-  const rotateStatus = classifyAglitRotateHttpStatus(options);
-  if (
-    options.assistantOutputObserved &&
-    rotateStatus == null &&
-    options.idleTimeoutTriggered !== true
-  ) {
-    return false;
-  }
-  if (rotateStatus != null) {
-    return true;
-  }
-  if (options.currentRouteCandidate?.provider === 'grok') {
-    // Grok CLI already retries transient 502s in-process and often never prints
-    // them on stdout. If that attempt still produces no output (idle timeout,
-    // silent exit, or gateway outage), rotate forward so a follow-up cannot die
-    // silent on a Grok-only lock.
-    if (options.idleTimeoutTriggered === true) {
-      return true;
-    }
-    const silentExitText = `${options.errorMessage ?? ''} ${options.detail ?? ''}`;
-    return silentExitText.toLowerCase().includes('exited without a response');
-  }
-  if (
-    isAglitNonRetriableProviderError({
-      detail: options.detail ?? options.errorMessage ?? null,
-      currentRouteCandidate: options.currentRouteCandidate,
-    })
-  ) {
-    return false;
-  }
-  if (options.idleTimeoutTriggered === true) {
-    return true;
-  }
-  return false;
-};
 const RECOVERY_SCAFFOLD_MARKERS = [
   '[Session Recovery - Previous Conversation Context]',
   '[Current Task]',
@@ -3529,36 +3333,8 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         };
       };
 
-      const hasRemainingAglitFailoverCandidates = (): boolean =>
-        aglitRoutedAttempt &&
-        aglitRouteCandidates
-          .slice(aglitRouteCandidateIndex + 1)
-          .some(candidate => !isGlmFallbackModel(candidate.model) || isGlmFallbackActive());
 
-      const shouldDeferAglitFailureEvent = (eventType: string | undefined): boolean =>
-        (eventType === 'provider_error' || eventType === 'provider_quota_exceeded') &&
-        hasRemainingAglitFailoverCandidates() &&
-        !wasSessionUserCancelled(actualSessionId);
 
-      const resolveModelForReasoningEffort = (
-        invocationProvider: Provider,
-        invocationModel: string | null
-      ): string | null => {
-        {
-          return invocationModel;
-        }
-        switch (effectiveReasoningEffort) {
-          case 'low':
-            return 'claude-haiku-4-6';
-          case 'medium':
-            return 'claude-sonnet-4-6';
-          case 'high':
-          case 'xhigh':
-            return 'claude-opus-4-6';
-          default:
-            return invocationModel;
-        }
-      };
 
       const getAdditionalEnvForInvocationAttempt = (
         invocationProvider: Provider
@@ -3642,11 +3418,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
             requestElapsedMs: Math.round(performance.now() - requestReceivedAt),
           });
         }
-        if (shouldDeferAglitFailureEvent(eventType)) {
-          aglitDeferredProviderEvent = event;
-          if (!terminalPolicyFailure) markAglitProviderFailoverInProgress(actualSessionId);
-          return;
-        }
+
         const eventData =
           event.data && typeof event.data === 'object'
             ? (event.data as Record<string, unknown>)
@@ -3721,7 +3493,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
                 : collectProviderFailureText(assistantContent);
             if (
               isCodexCliUserFacingFailure(assistantText) &&
-              hasRemainingAglitFailoverCandidates()
+              false
             ) {
               recordProviderErrorDetailHint(assistantText);
             } else {
@@ -5512,7 +5284,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
           if (persistedSuccessfulAglitLock) {
             return;
           }
-          if (!effectiveProviderForAgent || effectiveProviderForAgent === 'aglit') {
+          if (!effectiveProviderForAgent) {
             return;
           }
           if (isGlmFallbackModel(effectiveModelForAgent)) {
@@ -5559,107 +5331,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
           stderrLineOmitted = false;
           persistedSuccessfulAglitLock = false;
         };
-        const advanceAglitRouteCandidate = (): boolean => {
-          if (!hasRemainingAglitFailoverCandidates()) {
-            return false;
-          }
-          let nextIndex = aglitRouteCandidateIndex + 1;
-          while (
-            isGlmFallbackModel(aglitRouteCandidates[nextIndex]?.model) &&
-            !isGlmFallbackActive()
-          ) {
-            nextIndex += 1;
-          }
-          const nextCandidate = aglitRouteCandidates[nextIndex];
-          if (!nextCandidate) {
-            return false;
-          }
-          aglitRouteCandidateIndex = nextIndex;
-          if (
-            nextCandidate.model !== effectiveModelForAgent &&
-            (isGlmFallbackModel(nextCandidate.model) || isGlmFallbackModel(effectiveModelForAgent))
-          ) {
-            // A deliberate model failover starts a fresh native thread. Never replay
-            // encrypted Codex reasoning or account-bound response IDs into GLM.
-            codexResumeSessionIdForAttempt = null;
-          }
-          effectiveProviderForAgent = nextCandidate.provider;
-          effectiveModelForAgent = nextCandidate.model;
-          invocationPromptForAttempt = buildAttemptPrompt();
-          selectedProviderForSession = nextCandidate.provider;
-          selectedModelForSession = nextCandidate.model;
-          selectedProviderRouter = 'aglit';
-          selectedProviderTransport = resolveLockedProviderTransport(
-            nextCandidate.provider,
-            nextCandidate.transport
-          );
-          resetAglitAttemptState();
-          // Do not persist the next provider until it actually produces output.
-          // Writing Grok here is what trapped follow-ups on a 502 that never answered.
-          verboseLog(
-            `🔁 [ProviderInvocationRouter] Aglit failover -> ${effectiveProviderForAgent} (${effectiveModelForAgent ?? 'default'}) [${aglitRouteCandidateIndex + 1}/${aglitRouteCandidates.length}]`
-          );
-          return true;
-        };
-        const emitAglitFailoverThought = (options: {
-          failedProvider: Provider | undefined;
-          nextProvider: Provider | undefined;
-          providerEventType?: string | null;
-        }): void => {
-          const thought = buildAglitFailoverThought({
-            ...options,
-            sessionId: actualSessionId,
-          });
-          if (wasSessionFinalized(actualSessionId)) {
-            return;
-          }
-          const retryMetadata = buildAglitFailoverThoughtMetadata(options.providerEventType);
-          try {
-            appendSessionTimelineEntry(sessionPath, {
-              role: 'assistant',
-              content: thought,
-              timestamp: new Date().toISOString(),
-              hidden: true,
-              metadata: retryMetadata,
-            });
-          } catch (error) {
-            console.warn(
-              '⚠️ [ProviderInvocationRouter] Failed to log Aglit failover thought:',
-              error
-            );
-          }
-        };
-        const shouldFailoverCurrentAglitAttempt = (options: {
-          providerEventType?: string | null;
-          code?: number | null;
-          signal?: NodeJS.Signals | null;
-          idleTimeoutTriggered?: boolean;
-          errorMessage?: string | null;
-          details?: Record<string, unknown> | null;
-        }): boolean => {
-          if (terminalPolicyFailure) return false;
-          const outageStatus =
-            extractRetryableProviderHttpStatus(options.errorMessage) ??
-            extractRetryableProviderHttpStatus(options.details);
-          const userInitiatedStop =
-            !options.idleTimeoutTriggered &&
-            !isMajorProviderOutageStatus(outageStatus) &&
-            (options.code === 143 || options.signal === 'SIGTERM' || options.signal === 'SIGINT');
-          return shouldFailoverAglitAttempt({
-            hasRemainingCandidates: hasRemainingAglitFailoverCandidates(),
-            assistantOutputObserved: aglitAttemptProducedAssistantOutput,
-            userCancelled: wasSessionUserCancelled(actualSessionId),
-            idleTimeoutTriggered: options.idleTimeoutTriggered,
-            userInitiatedStop,
-            providerEventType: options.providerEventType,
-            detail: providerErrorDetailHint,
-            errorMessage: options.errorMessage,
-            details: options.details,
-            currentRouteCandidate: aglitRoutedAttempt
-              ? aglitRouteCandidates[aglitRouteCandidateIndex]
-              : undefined,
-          });
-        };
+
 
         // IMPORTANT: Register the session BEFORE starting the provider to avoid race conditions.
         // The provider can immediately start executing tools that require approval, and if the
@@ -5754,10 +5426,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
           releaseProviderSessionLaunch(actualSessionId, launchClaim);
         };
 
-        const startInvocationAttempt = (
-          capacityRetryAttempt: number,
-          transientProviderRetryAttempt: number = 0
-        ): void => {
+        const startInvocation = (): void => {
           if (launchClaimReleased || terminalPolicyFailure) return;
           if (aglitRoutedAttempt && aglitRouteCandidateIndex > 0) {
             clearAglitProviderFailoverInProgress(actualSessionId);
@@ -5775,7 +5444,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
                   userQuery,
                 })
               : buildAttemptPrompt();
-          const invocationModel = resolveModelForReasoningEffort(invocationProvider, effectiveModelForAgent);
+          const invocationModel = effectiveModelForAgent;
 
           const additionalEnvForAttempt = getAdditionalEnvForInvocationAttempt(invocationProvider);
           const currentRouteCandidateForAttempt = aglitRoutedAttempt
@@ -5971,7 +5640,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
                 }
                 if (
                   isAglitSignedProxyAuthFailure({ errorMessage: sanitizedChunk }) &&
-                  hasRemainingAglitFailoverCandidates()
+                  false
                 ) {
                   recordProviderErrorDetailHint(sanitizedChunk);
                   return;
@@ -6012,89 +5681,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
                   );
                 }
               };
-              const maybeRecoverTransientProviderFailure = (options: {
-                providerEventType?: string | null;
-                details?: Record<string, unknown> | null;
-                detail?: string | null;
-                errorMessage?: string | null;
-              }): boolean => {
-                if (terminalPolicyFailure || classifyProviderPolicyRejection(options)) return false;
-                const selectedModelAtCapacity = isSelectedModelAtCapacityError(options);
-                const processRetryLimit = getProviderProcessRetryLimit(
-                  effectiveProviderForAgent,
-                  options
-                );
-                const retryDirective = getTransientProviderRetryDirective({
-                  providerEventType: options.providerEventType,
-                  details: options.details,
-                  detail: options.detail,
-                  errorMessage: options.errorMessage,
-                  retryAttempt: transientProviderRetryAttempt,
-                  maxRetries: processRetryLimit,
-                  // Codex can surface this pre-generation failure as user-facing text. It is
-                  // still safe to replay once because the model never began the response.
-                  assistantOutputObserved:
-                    aglitAttemptProducedAssistantOutput && !selectedModelAtCapacity,
-                  userCancelled: wasSessionUserCancelled(actualSessionId),
-                });
-                const failoverEventType = isAllCodexAccountsExhausted({
-                  detail: options.detail,
-                  errorMessage: options.errorMessage,
-                  details: options.details,
-                })
-                  ? 'provider_quota_exceeded'
-                  : options.providerEventType === 'provider_quota_exceeded' ||
-                      retryDirective.statusCode === 429
-                    ? 'provider_quota_exceeded'
-                    : (options.providerEventType ?? 'provider_error');
-                if (retryDirective.shouldRetry) {
-                  const delayMs = getTransientProviderRetryDelayMs({
-                    retryAttempt: transientProviderRetryAttempt,
-                    statusCode: retryDirective.statusCode,
-                    retryAfterMs: retryDirective.retryAfterMs,
-                  });
-                  const nextAttempt = transientProviderRetryAttempt + 1;
-                  verboseLog(
-                    `🔁 [ProviderInvocationRouter] Retrying ${effectiveProviderForAgent ?? 'provider'} after transient ${retryDirective.statusCode} (attempt ${nextAttempt}/${processRetryLimit}, delay ${delayMs}ms)`
-                  );
-                  setTimeout(() => {
-                    startInvocationAttempt(capacityRetryAttempt, nextAttempt);
-                  }, delayMs);
-                  return true;
-                }
-                if (
-                  shouldFailoverCurrentAglitAttempt({
-                    providerEventType: options.providerEventType,
-                    errorMessage: options.errorMessage,
-                    details: options.details,
-                  })
-                ) {
-                  const failedProvider = effectiveProviderForAgent;
-                  const nextProvider = aglitRouteCandidates[aglitRouteCandidateIndex + 1]?.provider;
-                  if (advanceAglitRouteCandidate()) {
-                    emitAglitFailoverThought({
-                      failedProvider,
-                      nextProvider,
-                      providerEventType: failoverEventType,
-                    });
-                    markAglitProviderFailoverInProgress(actualSessionId);
-                    const delayMs = getTransientProviderRetryDelayMs({
-                      retryAttempt: transientProviderRetryAttempt,
-                      statusCode: retryDirective.statusCode,
-                      retryAfterMs: retryDirective.retryAfterMs,
-                    });
-                    verboseLog(
-                      `🔁 [ProviderInvocationRouter] Rotating Aglit provider after ${failoverEventType} (delay ${delayMs}ms)`
-                    );
-                    setTimeout(() => {
-                      startInvocationAttempt(0, 0);
-                    }, delayMs);
-                    return true;
-                  }
-                  clearAglitProviderFailoverInProgress(actualSessionId);
-                }
-                return false;
-              };
+
               const adapterContext: AdapterInvocationContext = {
                 agentId,
                 sessionId: actualSessionId,
@@ -6110,7 +5697,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
                   }
                   if (
                     isCodexCliUserFacingFailure(sanitizedContent) &&
-                    hasRemainingAglitFailoverCandidates()
+                    false
                   ) {
                     recordProviderErrorDetailHint(sanitizedContent);
                     return;
@@ -6451,6 +6038,9 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
                 }
                 if (effectiveProviderForAgent === 'codex') {
                   const failure = event.type === 'turn.failed' || event.type === 'error';
+                  if (failure) appendSessionProviderDebugLog(sessionPath, 'provider_turn_failed', {
+                    message: sanitizeProviderErrorDetail(event.error?.message ?? event.message),
+                  });
                   const policyFailure = failure ? sanitizeProviderPolicyFailure(event) : null;
                   if (policyFailure) terminalPolicyFailure ??= policyFailure;
                   // Native errors may echo credentials/prompts. Frame JSON before delivery.
@@ -6769,87 +6359,14 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
                   };
                 }
 
-                const failedProviderForLock = effectiveProviderForAgent;
-                const failedAttemptProducedOutput = aglitAttemptProducedAssistantOutput;
-                if (
-                  maybeRecoverTransientProviderFailure({
-                    providerEventType: providerEventPayload?.type ?? null,
-                    details:
-                      providerEventPayload?.details &&
-                      typeof providerEventPayload.details === 'object' &&
-                      !Array.isArray(providerEventPayload.details)
-                        ? (providerEventPayload.details as Record<string, unknown>)
-                        : null,
-                    detail: providerErrorDetailHint,
-                    errorMessage: providerEventPayload?.message ?? null,
-                  })
-                ) {
-                  return;
-                }
-                if (
-                  shouldFailoverCurrentAglitAttempt({
-                    providerEventType: providerEventPayload?.type ?? null,
-                    code,
-                    signal,
-                    idleTimeoutTriggered: providerIdleTimeoutTriggered,
-                    errorMessage: providerEventPayload?.message ?? null,
-                    details: providerEventPayload?.details ?? null,
-                  }) &&
-                  advanceAglitRouteCandidate()
-                ) {
-                  setTimeout(() => {
-                    startInvocationAttempt(0, 0);
-                  }, 150);
-                  return;
-                }
 
                 terminalProviderFailureObserved = !success || Boolean(providerEventPayload);
                 aglitDeferredProviderEvent = null;
 
                 if (providerEventPayload) {
-                  const exhaustedAglitCandidates =
-                    !classifyProviderPolicyRejection(providerEventPayload) &&
-                    aglitRoutedAttempt &&
-                    !hasRemainingAglitFailoverCandidates();
-                  const attemptedAglitProviders = exhaustedAglitCandidates
-                    ? Array.from(
-                        new Set(
-                          aglitRouteCandidates
-                            .slice(0, aglitRouteCandidateIndex + 1)
-                            .map(candidate => candidate.provider)
-                            .filter((provider): provider is AglitRouteTarget => provider != null)
-                        )
-                      )
-                    : [];
-                  const attemptedAglitCandidates = exhaustedAglitCandidates
-                    ? aglitRouteCandidates
-                        .slice(0, aglitRouteCandidateIndex + 1)
-                        .map(candidate => ({
-                          provider: candidate.provider,
-                          model: candidate.model,
-                          transport: candidate.transport ?? 'local',
-                        }))
-                    : [];
-                  const emittedProviderEventMessage = exhaustedAglitCandidates
-                    ? buildAglitExhaustedMessage(providerEventPayload.type)
-                    : providerEventPayload.message;
-                  const emittedProviderEventDetails = exhaustedAglitCandidates
-                    ? {
-                        ...(providerEventPayload.details ?? {}),
-                        routedByAglit: true,
-                        allProvidersExhausted: true,
-                        failedProvider: effectiveProviderForAgent,
-                        failedModel: effectiveModelForAgent,
-                        failedTransport:
-                          aglitRouteCandidates[aglitRouteCandidateIndex]?.transport ?? 'local',
-                        attemptedProviders: attemptedAglitProviders,
-                        attemptedCandidates: attemptedAglitCandidates,
-                        originalMessage: providerEventPayload.message,
-                      }
-                    : providerEventPayload.details;
-                  const emittedProvider = exhaustedAglitCandidates
-                    ? ('aglit' as Provider)
-                    : effectiveProviderForAgent;
+                  const emittedProviderEventMessage = providerEventPayload.message;
+                  const emittedProviderEventDetails = providerEventPayload.details;
+                  const emittedProvider = effectiveProviderForAgent;
                   const providerEvent = {
                     type: providerEventPayload.type,
                     provider: emittedProvider,
@@ -6862,49 +6379,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
                   };
                   safeWrite(providerEvent);
 
-                  const shouldSuppressAssistantFallback = Boolean(
-                    emittedProviderEventDetails &&
-                    typeof emittedProviderEventDetails === 'object' &&
-                    (emittedProviderEventDetails as Record<string, unknown>)
-                      .suppressAssistantMessage === true
-                  );
 
-                  if (
-                    !trimmedAssistantResponse &&
-                    !shouldSuppressAssistantFallback &&
-                    !providerAlreadyHandedOff &&
-                    emittedProviderEventMessage.trim().length > 0
-                  ) {
-                    const fallbackMessage = sanitizeRecoveryScaffoldContent(
-                      emittedProviderEventMessage.trim()
-                    );
-                    if (fallbackMessage) {
-                      adapterContext.logAssistantMessage(fallbackMessage, {
-                        metadata: {
-                          providerEventType: providerEventPayload.type,
-                          messageType: 'message',
-                          ...(policyFailure?.details ?? {}),
-                        },
-                      });
-                      appendAssistantOutput(
-                        fallbackMessage.endsWith('\n') ? fallbackMessage : `${fallbackMessage}\n`
-                      );
-                      safeWrite({
-                        type: 'message_added',
-                        message: {
-                          role: 'assistant',
-                          content: fallbackMessage,
-                          timestamp: new Date(),
-                          messageType: 'message',
-                          metadata: {
-                            providerEventType: providerEventPayload.type,
-                            messageType: 'message',
-                            ...(policyFailure?.details ?? {}),
-                          },
-                        },
-                      });
-                    }
-                  }
                 }
 
                 // Native item completion owns message persistence and finalization.
@@ -6947,29 +6422,8 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
                 detachInvocationOutput();
                 console.error('âŒ [ProviderInvocationRouter] Process error:', error);
                 recordProviderErrorDetailHint(sanitizeProviderErrorDetail(error.message));
-                if (
-                  maybeRecoverTransientProviderFailure({
-                    providerEventType: null,
-                    errorMessage: error.message,
-                    detail: providerErrorDetailHint,
-                  })
-                ) {
-                  return;
-                }
-                if (
-                  shouldFailoverCurrentAglitAttempt({
-                    providerEventType: 'provider_error',
-                    signal: null,
-                    code: null,
-                    errorMessage: error.message,
-                  }) &&
-                  advanceAglitRouteCandidate()
-                ) {
-                  setTimeout(() => {
-                    startInvocationAttempt(0, 0);
-                  }, 150);
-                  return;
-                }
+
+
                 terminalProviderFailureObserved = true;
                 safeWrite({
                   type:
@@ -7016,37 +6470,8 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
               recordProviderErrorDetailHint(
                 sanitizeProviderErrorDetail(err instanceof Error ? err.message : String(err))
               );
-              const invocationSpecRetry = getTransientProviderRetryDirective({
-                providerEventType: null,
-                errorMessage: err instanceof Error ? err.message : String(err),
-                detail: providerErrorDetailHint,
-                retryAttempt: transientProviderRetryAttempt,
-                maxRetries: MAX_TRANSIENT_PROVIDER_FAILURE_RETRIES,
-                assistantOutputObserved: aglitAttemptProducedAssistantOutput,
-                userCancelled: wasSessionUserCancelled(actualSessionId),
-              });
-              if (invocationSpecRetry.shouldRetry) {
-                const nextAttempt = transientProviderRetryAttempt + 1;
-                setTimeout(
-                  () => startInvocationAttempt(capacityRetryAttempt, nextAttempt),
-                  Math.min(5_000, Math.max(150, invocationSpecRetry.retryAfterMs ?? 500))
-                );
-                return;
-              }
-              if (
-                shouldFailoverCurrentAglitAttempt({
-                  providerEventType: 'provider_error',
-                  signal: null,
-                  code: null,
-                  errorMessage: err instanceof Error ? err.message : String(err),
-                }) &&
-                advanceAglitRouteCandidate()
-              ) {
-                setTimeout(() => {
-                  startInvocationAttempt(0, 0);
-                }, 150);
-                return;
-              }
+
+
               terminalProviderFailureObserved = true;
               safeWrite({
                 type:
@@ -7091,7 +6516,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
             });
         };
 
-        startInvocationAttempt(0);
+        startInvocation();
       }).finally(() => {
         try {
           followUpDelivery?.restoreIfUnaccepted();

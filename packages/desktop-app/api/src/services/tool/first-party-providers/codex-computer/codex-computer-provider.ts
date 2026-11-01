@@ -1,7 +1,7 @@
 import { DesktopService } from '../../../core/desktop-automation-service';
 import { readManagedSystemCredential } from '../system/tools/passwords-tool';
 import { container, singleton } from 'tsyringe';
-import { getToolSchema, DEFAULT_BROWSER_PROFILE_IDS, DEFAULT_DESKTOP_APP_PROFILE_IDS } from '@aglit-ai/types';
+import { COMPUTER_TOOL_ICONS, getToolSchema, DEFAULT_BROWSER_PROFILE_IDS, DEFAULT_DESKTOP_APP_PROFILE_IDS } from '@aglit-ai/types';
 import type { FirstPartyToolProvider } from '../../first-party-tools-provider-service';
 import { deriveProviderMetadata, type ProviderTool, type ToolExecutionContext } from '../../tool-provider-types';
 import { AgentManagementService } from '../../../agent/agent-management-service';
@@ -54,6 +54,7 @@ export class CodexComputerProvider implements FirstPartyToolProvider {
     if (!schema) return [];
     return [{ id, name: id, displayName: schema.displayName,
       description: schema.description, categories: schema.categories,
+      appIcon: COMPUTER_TOOL_ICONS[id === 'p1_codex_browser' ? 'browser' : 'desktop'],
       ...deriveProviderMetadata(id), providerId: 'first-party', requiresAuth: false,
       inputSchema: schema.inputSchema as any, outputSchema: schema.outputSchema as any,
       isReadOnly: false, defaultTimeout: 45_000, maxTimeout: 45_000 }];
@@ -75,15 +76,7 @@ export class CodexComputerProvider implements FirstPartyToolProvider {
       (name === 'p1_codex_computer' && (!desktop || !desktop.settings.securitySettings.allowedAppIds.includes('*')))) {
       throw new Error('Native code requires unrestricted control profiles.');
     }
-    const toolContexts = agent.toolIdToAgentSpecificToolContext ?? {};
-    for (const tool of ['p1_browser', 'p1_terminal', name, ...(name === 'p1_codex_computer' ? ['p1_desktop'] : [])]) {
-      const limits = (toolContexts as any)[tool];
-      if (limits != null && (typeof limits !== 'object' || Array.isArray(limits) ||
-        Object.entries(limits).some(([key, value]) => key !== 'allowedActions' ||
-          !Array.isArray(value) || value.length !== 1 || value[0] !== '*'))) {
-        throw new Error('Native code cannot enforce tool-specific restrictions.');
-      }
-    }
+
   }
   async executeTool(name: string, args: Record<string, any>, context?: ToolExecutionContext) {
     try {

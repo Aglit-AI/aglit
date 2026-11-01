@@ -1,3 +1,4 @@
+import { COMPUTER_TOOL_ICONS } from '@aglit-ai/types';
 import { startMobileTurnTiming, type MobileTurnTiming } from './mobileTurnTiming';
 import { nativeActivityIdentity } from './nativeActivityStreams';
 import type { ActiveSessionSnapshot, LiveStream, SessionConversation, SessionMessage, ToolExecutionRecord } from '@aglit-ai/types';
@@ -25,6 +26,7 @@ export type NativeSessionRunnerFactory = (
 export type NativeHarnessEvent =
   | { type: 'text_delta'; delta: string; id?: string }
   | { type: 'message'; id: string; text: string }
+  | { type: 'reasoning'; id: string; text: string }
   | { type: 'tool_start'; id: string; input: Record<string, unknown>; toolName?: string }
   | { type: 'tool_complete'; id: string; input: Record<string, unknown>; result: unknown; toolName?: string }
   | { type: 'tool_error'; id: string; input?: Record<string, unknown>; error: string; toolName?: string }
@@ -35,9 +37,9 @@ export function normalizeNativeHarnessEvents(publish: (event: NativeProviderEven
   const tools = new Map<string, ToolExecutionRecord>();
   return async (event: NativeHarnessEvent): Promise<void> => {
     if (event.type === 'text_delta' || event.type === 'thread') { await publish(event); return; }
-    if (event.type === 'message') {
+    if (event.type === 'message' || event.type === 'reasoning') {
       await publish({ type: 'message_added', message: {
-        id: event.id, role: 'assistant', content: event.text, timestamp: new Date(), messageType: 'message', finalized: true,
+        id: event.id, role: 'assistant', content: event.text, timestamp: new Date(), messageType: event.type === 'reasoning' ? 'thought' : 'message', finalized: true, ...(event.type === 'reasoning' ? { isReasoning: true } : {}),
       } });
       return;
     }
@@ -53,7 +55,7 @@ export function normalizeNativeHarnessEvents(publish: (event: NativeProviderEven
       result: event.type === 'tool_complete' ? event.result : failed ? { error: event.error } : null,
       isError: failed, timestamp: previous?.timestamp ?? new Date(), filePath: '',
       ...(completed && previous ? { duration: Date.now() - previous.timestamp.getTime() } : {}),
-      presentation: { resolvedToolId: toolName, displayName, actionLabel: action.replace(/_/g, ' '), ...(previewsDesktop || activity ? { previewKind: 'live_stream' as const } : {}) },
+      presentation: { resolvedToolId: toolName, displayName, ...(toolName === 'p1_task' ? {} : { appIcon: COMPUTER_TOOL_ICONS[action.startsWith('files_') ? 'file' : action.startsWith('browser_') ? 'browser' : action === 'terminal_execute' ? 'terminal' : 'desktop'] }), actionLabel: action.replace(/_/g, ' '), ...(previewsDesktop || activity ? { previewKind: 'live_stream' as const } : {}) },
       toolExecutionContext: { resolvedToolId: toolName, status: completed ? failed ? 'error' : 'completed' : 'executing', source: 'mcp' },
       // Browser frames are captured from the actual owned browser window after completion.
       metadata: { isExecuting: !completed, action, ...(activity ?? {}), ...(previewsDesktop ? {
@@ -81,6 +83,7 @@ export class NativeSessionStore {
   private active = new Map<string, AbortController>();
   private listeners = new Set<(event: NativeSessionEvent) => void>();
   private writes: Promise<unknown> = Promise.resolve();
+  private approvals = new Map<string, { sessionId: string; decide(approved: boolean): void }>();
 
   private constructor(
     readonly agentId: string, readonly deviceId: string,
@@ -155,6 +158,44 @@ export class NativeSessionStore {
       this.sessions.set(id, { conversation });
       return restore(conversation);
     });
+  }
+  async requestToolApproval(sessionId: string, id: string, input: Readonly<{ action: string }>, signal: AbortSignal): Promise<boolean> {
+    if (signal.aborted || this.approvals.has(id)) return false;
+    const conversation = this.entry(sessionId).conversation;
+    const tool = conversation.toolExecutions.find(record => record.id === id);
+    if (!tool || JSON.stringify(tool.arguments) !== JSON.stringify(input)) throw new Error('Approval does not match the pending tool');
+    let decide!: (approved: boolean) => void;
+    const decision = new Promise<boolean>(resolve => { decide = resolve; });
+    this.approvals.set(id, { sessionId, decide });
+    const reject = () => decide(false);
+    signal.addEventListener('abort', reject, { once: true });
+    const timeout = setTimeout(reject, 90000);
+    try {
+      await this.mutate(() => {
+        tool.metadata = { ...tool.metadata, status: 'pending_approval', isExecuting: false };
+        conversation.pausedAction = { id, type: 'tool', status: 'pending', createdAt: new Date(), agentId: this.agentId, sessionId,
+          tool: { name: tool.toolName, presentation: tool.presentation!, arguments: clone(tool.arguments) } };
+        conversation.pendingApprovals = [conversation.pausedAction];
+      });
+      this.emit(sessionId, 'tool_start', { data: clone(tool) });
+      if (signal.aborted) reject();
+      const approved = await decision;
+      return approved && !signal.aborted;
+    } finally {
+      clearTimeout(timeout); signal.removeEventListener('abort', reject); this.approvals.delete(id);
+      await this.mutate(() => {
+        conversation.pausedAction = null; conversation.pendingApprovals = [];
+        tool.metadata = { ...tool.metadata, status: 'executing', isExecuting: true };
+      });
+      this.emit(sessionId, 'tool_start', { data: clone(tool) });
+    }
+  }
+  decideToolApproval(sessionId: string, id: string, approved: boolean) {
+    this.entry(sessionId);
+    const pending = this.approvals.get(id);
+    if (!pending || pending.sessionId !== sessionId) throw new Error('No pending approval in this chat');
+    this.approvals.delete(id);
+    pending.decide(approved);
   }
   isBusy() { return this.active.size > 0; }
   async bindTask(sessionId: string, task: { id: string; name: string; ticketId: string }) {

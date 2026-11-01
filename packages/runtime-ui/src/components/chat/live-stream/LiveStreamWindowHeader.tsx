@@ -6,6 +6,7 @@ import type { LiveStream } from '@aglit-ai/types';
 import {
   ExternalLink,
   Focus,
+  Globe2,
   Monitor,
   PanelBottom,
   PanelBottomClose,
@@ -140,6 +141,9 @@ export const LiveStreamWindowHeader = memo(function LiveStreamWindowHeader({
         {desktopPlatformIcon}
         {!desktopPlatformIcon && displayIcon && (
           <img src={displayIcon} alt="" className={`${iconSizeClass} shrink-0 object-contain`} />
+        )}
+        {!desktopPlatformIcon && !displayIcon && stream?.type === 'browser' && (
+          <Globe2 className={`${iconSizeClass} shrink-0 text-slate-200`} aria-hidden="true" />
         )}
         {!hideTitleText ? (
           <div className="flex flex-col min-w-0">

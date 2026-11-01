@@ -3,7 +3,7 @@ import { Alert, AppState } from 'react-native';
 let pendingApproval: object | null = null;
 
 /** The native decision produces a one-use closure, never caller-serializable approval metadata. */
-export async function requestMobileToolApproval(input: Readonly<{ action: string }>, signal: AbortSignal, computerLabel = 'This mobile computer'): Promise<() => boolean> {
+export async function requestMobileToolApproval(input: Readonly<{ action: string }>, signal: AbortSignal, computerLabel = 'This mobile computer', present?: (input: Readonly<{ action: string }>, signal: AbortSignal) => Promise<boolean>): Promise<() => boolean> {
   if (signal.aborted || AppState.currentState !== 'active') return () => false;
   if (pendingApproval) throw new Error('Another mobile action is awaiting approval');
   const details = JSON.stringify({ computer: computerLabel, request: input }, null, 2).replace(/[\u202a-\u202e\u2066-\u2069]/g, character =>
@@ -12,6 +12,7 @@ export async function requestMobileToolApproval(input: Readonly<{ action: string
   if (details.length > 16000) throw new Error('This action is too large to review. Use smaller changes.');
   const expiresAt = Date.now() + 90000;
   const owner = {}; pendingApproval = owner;
+  const presentation = new AbortController();
   return new Promise(resolve => {
     let decided = false, invalidated = false, consumed = false;
     const cleanup = () => {
@@ -19,7 +20,7 @@ export async function requestMobileToolApproval(input: Readonly<{ action: string
       clearTimeout(timer); signal.removeEventListener('abort', reject); lifecycle.remove();
     };
     const reject = () => {
-      invalidated = true; cleanup();
+      invalidated = true; presentation.abort(); cleanup();
       if (!decided) { decided = true; resolve(() => false); }
     };
     const approve = () => {
@@ -39,6 +40,10 @@ export async function requestMobileToolApproval(input: Readonly<{ action: string
     signal.addEventListener('abort', reject, { once: true });
     if (signal.aborted || AppState.currentState !== 'active') { reject(); return; }
     try {
+      if (present) {
+        void present(input, presentation.signal).then(allowed => { if (allowed) approve(); else reject(); }, reject);
+        return;
+      }
       Alert.alert('Approve mobile action?', 'Review the exact action requested by the agent. Page content cannot approve it.\n\n' + details,
         [{ text: 'Reject', style: 'cancel', onPress: reject }, { text: 'Approve', onPress: approve }],
         { cancelable: true, onDismiss: () => { if (!decided) reject(); } });

@@ -35,7 +35,7 @@ interface UseToolApprovalUIOptions {
   rejectingToolId: string | null;
   isVoiceMode: boolean;
   autoApproveTools: boolean;
-  avatarOverlayActive: boolean;
+
   liveStreams: LiveStream[];
   sessionIdForStreams: string | null;
   approvalOwnerSessionId: string | null;
@@ -170,7 +170,7 @@ export function useToolApprovalUI({
   pendingToolApproval,
   approvingToolId,
   rejectingToolId,
-  avatarOverlayActive,
+
   liveStreams,
   sessionIdForStreams,
   approvalOwnerSessionId,
@@ -368,11 +368,10 @@ export function useToolApprovalUI({
         effectivePendingApproval &&
         effectivePendingApproval.status === 'pending' &&
         dismissedApprovalId !== effectivePendingApprovalId &&
-        showAvatarApprovalDialog &&
-        !avatarOverlayActive
+        showAvatarApprovalDialog
       ),
     [
-      avatarOverlayActive,
+
       dismissedApprovalId,
       effectivePendingApproval,
       effectivePendingApprovalId,

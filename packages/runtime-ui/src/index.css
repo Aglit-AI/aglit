@@ -4765,3 +4765,8 @@ html[data-aglit-native-runtime='mobile']:not([data-aglit-mobile-stream-fullscree
   flex: 0 0 auto !important;
   padding-inline: 0 !important;
 }
+
+/* Header whitespace moves the native window; controls remain interactive. */
+.aglit-remote-workspace-header :is(a, button, input, select, textarea, [role="button"], [role="menu"], [role="dialog"], [role="combobox"]) {
+  -webkit-app-region: no-drag;
+}

@@ -45,23 +45,3 @@ export const resolveCompletedSessionSendGates = ({
   sessionEnded || sessionStopped
     ? { sendInFlight: false, sessionStreaming: false, pendingApproval: false }
     : { sendInFlight, sessionStreaming, pendingApproval };
-
-export const shouldQueueDurableSessionFollowUp = ({
-  hasSessionId,
-  hasAttachments,
-  voiceMode,
-  browserVoice = false,
-  recordUserMessage,
-}: {
-  sessionEnded: boolean;
-  sessionStopped?: boolean;
-  hasSessionId: boolean;
-  hasAttachments: boolean;
-  voiceMode: boolean;
-  browserVoice?: boolean;
-  recordUserMessage: boolean;
-}) =>
-  // Existing text turns are durable follow-ups regardless of cached activity.
-  // Employee navigation and missed terminal snapshots must not choose a competing
-  // provider invocation or bypass the backend's wakeup reconciliation.
-  hasSessionId && !hasAttachments && (!voiceMode || browserVoice) && recordUserMessage;

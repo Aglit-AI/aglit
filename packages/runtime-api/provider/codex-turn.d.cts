@@ -2,7 +2,8 @@ import type { CodexAdapter } from './codex-adapter.cjs';
 import type { ProviderRpcMessage } from './rpc.cjs';
 export type CodexTurnEvent =
   | { type: 'text_delta'; delta: string; id?: string }
-  | { type: 'message'; id: string; text: string };
+  | { type: 'message'; id: string; text: string; phase?: string; threadId?: string; turnId?: string }
+  | { type: 'reasoning'; id: string; text: string };
 export function runCodexTurn<Event extends { type: string } = CodexTurnEvent>(options: {
   harness: CodexAdapter;
   threadId: string;

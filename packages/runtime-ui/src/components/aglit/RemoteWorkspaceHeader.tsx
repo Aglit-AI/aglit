@@ -1,3 +1,4 @@
+import { isElectronDesktopContext } from '@/config/app-execution-context';
 import { mobileNativeRuntimeBridge } from '@/api/private-native-runtime';
 import { customerHostEnvironmentLabel } from '@/api/customer-host-transport';
 import { useEscapeToClose } from '@/hooks/useEscapeToClose';
@@ -82,7 +83,10 @@ export function RemoteWorkspaceHeader({
       {showChatToggle && previewAuthReady ? (
         <EmployeeDesktopPreviewPrefetch devices={previewDevices} />
       ) : null}
-      <header className="aglit-remote-workspace-header flex h-auto min-h-14 shrink-0 flex-wrap items-center gap-2 sm:gap-4">
+      <header
+        className="aglit-remote-workspace-header flex h-auto min-h-14 shrink-0 flex-wrap items-center gap-2 sm:gap-4"
+        style={isElectronDesktopContext() ? { WebkitAppRegion: 'drag' } as React.CSSProperties : undefined}
+      >
         <a
           href={brandHref ?? newChatHref ?? newTaskHref ?? '#'}
           onClick={event => {

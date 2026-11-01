@@ -38,7 +38,12 @@ function bytes(text: string) {
 }
 function pinnedOrigin(sourceUrl: string) {
   const url = new URL(sourceUrl);
-  if (url.username || url.password || (url.protocol !== 'https:' && !(url.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)))) throw new Error('A trusted HTTPS UI URL or loopback development URL is required');
+  const developmentOrigin = __DEV__ ? process.env.EXPO_PUBLIC_NATIVE_RUNTIME_UI_URL : undefined;
+  const configuredDevelopmentOrigin = developmentOrigin ? new URL(developmentOrigin).origin : null;
+  const localDevelopment = __DEV__ && url.protocol === 'http:' &&
+    (['localhost', '127.0.0.1', '[::1]'].includes(url.hostname) ||
+      (url.origin === configuredDevelopmentOrigin && /^\[fd[0-9a-f:]+\]$/i.test(url.hostname)));
+  if (url.username || url.password || (url.protocol !== 'https:' && !localDevelopment)) throw new Error('A trusted HTTPS UI URL or configured local development URL is required');
   return url.origin;
 }
 function record(value: unknown): value is Record<string, unknown> { return value !== null && typeof value === 'object' && !Array.isArray(value); }
@@ -64,7 +69,7 @@ function bootstrap(origin: string, secret: string, openComputer: boolean, connec
     }
     mobilePresentation();mobileViewport();addEventListener('DOMContentLoaded',mobilePresentation,{once:true});
     addEventListener('resize',mobileViewport);window.visualViewport?.addEventListener('resize',mobileViewport);
-    var token=${JSON.stringify(secret)},documentId=crypto.randomUUID(),sequence=0,alive=true;
+    var token=${JSON.stringify(secret)},documentId=Array.from(crypto.getRandomValues(new Uint8Array(16)),byte=>byte.toString(16).padStart(2,'0')).join(''),sequence=0,alive=true;
     var pending=new Map(),streams=new Map(),invalidated=new Set();
     function post(id,method,payload){if(!alive)return;window.ReactNativeWebView.postMessage(JSON.stringify({version:1,token:token,document:documentId,id:id,method:method,...(payload===undefined?{}:{payload:payload})}));}
     addEventListener('aglitNativeRuntimeBootstrap',function(event){if(event.detail===token)post('bootstrap','hello');});

@@ -24,6 +24,8 @@ export class MiniComputerMcp {
   private readonly client = new Client({ name: 'aglit-mini-computer', version: '1.0.0' });
   private readonly server = new Server({ name: 'aglit-local-tools', version: '1.0.0' }, { capabilities: { tools: {} } });
   private readonly ready: Promise<void>;
+  private nextRequestId = 0;
+  private approvals = new Map<string, (input: Readonly<{ action: string }>, signal: AbortSignal) => Promise<boolean>>();
 
   constructor(execute: (input: ExecuteOnDeviceComputerToolInput, signal: AbortSignal) => Promise<OnDeviceComputerToolResult>, computerLabel = 'This mobile computer') {
     const body = RUNTIME_API_ROUTE_DEFS.executeOnDeviceComputerTool.requestBodySchema!;
@@ -35,8 +37,10 @@ export class MiniComputerMcp {
       if (request.params.name !== 'local_tool') throw new Error('Unknown local tool');
       validateNativeInput(inputSchema, request.params.arguments);
       const input = request.params.arguments!.request as ExecuteOnDeviceComputerToolInput;
+      const approvalId = request.params._meta?.aglitApprovalId;
+      const present = typeof approvalId === 'string' ? this.approvals.get(approvalId) : undefined;
       try {
-        const result = await executeApprovedMobileTool(input, compatibleSignal(context.signal), (approved, signal) => requestMobileToolApproval(approved, signal, computerLabel), execute);
+        const result = await executeApprovedMobileTool(input, compatibleSignal(context.signal), (approved, signal) => requestMobileToolApproval(approved, signal, computerLabel, present), execute);
         return { content: [{ type: 'text' as const, text: JSON.stringify(result) }] };
       } catch (error) {
         return { isError: true, content: [{ type: 'text' as const, text: error instanceof Error ? error.message : 'Local tool failed' }] };
@@ -47,11 +51,16 @@ export class MiniComputerMcp {
     void this.ready.catch(() => {});
   }
 
-  async call(input: ExecuteOnDeviceComputerToolInput, signal?: AbortSignal): Promise<OnDeviceComputerToolResult> {
+  async call(input: ExecuteOnDeviceComputerToolInput, signal?: AbortSignal, present?: (input: Readonly<{ action: string }>, signal: AbortSignal) => Promise<boolean>): Promise<OnDeviceComputerToolResult> {
     validateNativeInput(RUNTIME_API_ROUTE_DEFS.executeOnDeviceComputerTool.requestBodySchema!, input);
     if (signal?.aborted) throw new Error('Stopped');
     await this.ready;
-    const result = await this.client.callTool({ name: 'local_tool', arguments: { request: input } }, undefined, { signal: signal ? compatibleSignal(signal) : undefined, timeout: 120000 });
+    const approvalId = String(++this.nextRequestId);
+    if (present) this.approvals.set(approvalId, present);
+    let result;
+    try {
+      result = await this.client.callTool({ name: 'local_tool', arguments: { request: input }, _meta: { aglitApprovalId: approvalId } }, undefined, { signal: signal ? compatibleSignal(signal) : undefined, timeout: 120000 });
+    } finally { this.approvals.delete(approvalId); }
     const content = result.content as Array<{ type: string; text?: string }>;
     const text = content.filter(item => item.type === 'text').map(item => item.text ?? '').join('\n');
     if (result.isError) throw new Error(text);

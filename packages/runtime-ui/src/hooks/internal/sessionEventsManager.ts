@@ -6,12 +6,10 @@ import {
   type RuntimeEncryptedPayloadEnvelope,
 } from '../../api/runtime-api';
 import { useSessionHistoryStore } from '../../stores/sessionHistoryStore';
-import { useVoiceServiceStore } from '../../stores/voiceServiceStore';
 import analyticsService from '../../analytics';
 import { getPublicChatAuthSessionId, isRemoteAccessPagePath } from '../../config/api';
 import { isRemoteDeviceOnlySurfaceRoutePath } from '../../config/remote-route-paths';
 import { getRemoteRuntime, isUserRemoteRuntime } from '../../config/remote-runtime';
-import { createConversationPipeline } from '../useConversationPipeline';
 import {
   decryptBody as decryptSymmetricBody,
   isEncryptedPayload as isSymmetricEncryptedPayload,
@@ -251,88 +249,9 @@ class SessionEventsManager {
   private recentHistoryRefreshTimer: number | null = null;
   private recentEventSignatures: Map<string, { order: string[]; set: Set<string> }> = new Map();
   private primedPublicSessions: Set<string> = new Set();
-  private wakeWordPipeline = createConversationPipeline({
-    isEnabled: () => true,
-    getSessionId: async sessionIdOverride => sessionIdOverride ?? null,
-    sendText: (text, { sessionId, agentId }) => {
-      if (!agentId) {
-        console.warn('[WakeWordConversationPipeline] Missing agentId for dispatch');
-        return;
-      }
-      const voiceState = useVoiceServiceStore.getState();
-      voiceState.sendTextMessage(text, agentId, sessionId);
-    },
-    logPrefix: 'WakeWordConversationPipeline',
-  });
 
   constructor() {
     this.isElectron = typeof window !== 'undefined' && Boolean((window as any).electronAPI);
-
-    const overlayAPI = typeof window !== 'undefined' ? (window as any).avatarOverlayAPI : undefined;
-    if (overlayAPI?.onSessionEvent) {
-      overlayAPI.onSessionEvent(
-        (incoming: {
-          type: string;
-          payload: unknown;
-          sessionId?: string | null;
-          agentId?: string | null;
-        }) => {
-          const { type, payload } = incoming;
-          if (!payload || typeof payload !== 'object') {
-            return;
-          }
-
-          // Handle wake word text injection into existing voice session
-          if (type === 'wake_word_text_inject') {
-            const payloadRecord = payload as Record<string, unknown>;
-            const text = payloadRecord.text as string | undefined;
-            if (text && typeof text === 'string' && text.trim()) {
-              // Get the active subscription from voice service to find agentId
-              const voiceState = useVoiceServiceStore.getState();
-              const activeSub = Array.from(voiceState.subscriptions?.values() ?? []).find(
-                s => s.serverLoop
-              );
-              if (activeSub?.agentId && activeSub?.sessionId) {
-                console.log('[SessionEventsManager] Injecting wake word text into voice session:', {
-                  sessionId: activeSub.sessionId,
-                  agentId: activeSub.agentId,
-                  text: text.slice(0, 50) + (text.length > 50 ? '...' : ''),
-                });
-                void this.wakeWordPipeline.sendUserText(text.trim(), {
-                  source: 'wake-word-inject',
-                  sessionId: activeSub.sessionId,
-                  agentId: activeSub.agentId,
-                });
-              }
-            }
-            return;
-          }
-
-          const payloadRecord = payload as Record<string, unknown>;
-          const forwardedEvent = payloadRecord.event as SessionEvent | undefined;
-          const incomingSessionId =
-            typeof incoming.sessionId === 'string' && incoming.sessionId.trim().length > 0
-              ? incoming.sessionId
-              : undefined;
-          const forwardedSessionId =
-            (payloadRecord.sessionId as string | undefined) ||
-            incomingSessionId ||
-            (forwardedEvent as { sessionId?: string } | undefined)?.sessionId;
-          const eventToInject: SessionEvent | undefined =
-            forwardedEvent ?? (payloadRecord as unknown as SessionEvent);
-
-          if (!forwardedSessionId || !eventToInject) {
-            return;
-          }
-
-          const normalizedEvent =
-            typeof (eventToInject as any).type === 'string'
-              ? eventToInject
-              : ({ ...eventToInject, type } as SessionEvent);
-          this.injectEvent(forwardedSessionId, normalizedEvent);
-        }
-      );
-    }
   }
 
   /**
@@ -517,18 +436,6 @@ class SessionEventsManager {
     this.trimEvents(store);
     store.lastEventTime = Date.now();
 
-    // Forward injected events to overlay window (same as processEvent does).
-    // Without this, events arriving via global broadcast before a per-session
-    // SSE subscription is established would never reach the overlay.
-    const avatarMode =
-      typeof window !== 'undefined' ? (window as any).electronAPI?.avatarMode : null;
-    if (avatarMode?.forwardSessionEvent && !(window as any).avatarOverlayAPI) {
-      const eventType =
-        (event as { type?: string } | undefined)?.type ??
-        (typeof event === 'object' && event ? 'event' : 'event');
-      avatarMode.forwardSessionEvent(sessionId, String(eventType), { sessionId, event });
-    }
-
     // Use immediate notification for tool lifecycle/stop events.
     if (
       normalizedType === 'tool_start' ||
@@ -557,13 +464,6 @@ class SessionEventsManager {
       (previousStore?.agentId !== agentId || previousScope?.deviceId !== scope.deviceId)
     ) {
       this.unsubscribeFromSession(sessionId);
-    }
-    const isOverlay = typeof window !== 'undefined' && Boolean((window as any).avatarOverlayAPI);
-    if (isOverlay) {
-      sessionEventsDebugLog(
-        `📡 [SessionEventsManager] Overlay skipping SSE subscription for session: ${sessionId}`
-      );
-      return;
     }
 
     // Already subscribed
@@ -614,14 +514,6 @@ class SessionEventsManager {
         existingStore.lastEventTime = Date.now();
         existingStore.lastStreamActivityTime = 0;
       }
-    }
-
-    if (isOverlay) {
-      console.log('[SessionEventsManager] Overlay subscribing', {
-        sessionId,
-        agentId,
-        transport: this.isElectron ? 'electron' : 'http',
-      });
     }
 
     sessionEventsDebugLog(`🔌 [SessionEventsManager] Subscribing to session: ${sessionId}`);
@@ -1109,40 +1001,6 @@ class SessionEventsManager {
     const asBoolean = (value: unknown): boolean | undefined =>
       typeof value === 'boolean' ? value : undefined;
 
-    const isOverlay = typeof window !== 'undefined' && Boolean((window as any).avatarOverlayAPI);
-    if (isOverlay) {
-      if (normalizedType === 'live_stream_event' || normalizedType === 'live_stream_snapshot') {
-        const payload = (event as Record<string, unknown>).event;
-        const streamId =
-          payload && typeof payload === 'object'
-            ? ((payload as Record<string, unknown>).streamId as string | undefined)
-            : undefined;
-        const frameCount =
-          payload && typeof payload === 'object'
-            ? ((payload as Record<string, unknown>).frames as unknown[])
-            : undefined;
-        console.log('[SessionEventsManager] Overlay event', {
-          sessionId,
-          type: normalizedType,
-          streamId,
-          frames: Array.isArray(frameCount) ? frameCount.length : undefined,
-        });
-      } else if (
-        normalizedType === 'message_added' ||
-        normalizedType === 'text_delta' ||
-        normalizedType === 'message_stream_end' ||
-        normalizedType === 'session_stop' ||
-        normalizedType === 'session_finalized' ||
-        normalizedType === 'provider_error' ||
-        normalizedType === 'provider_quota_exceeded'
-      ) {
-        console.log('[SessionEventsManager] Overlay message event', {
-          sessionId,
-          type: normalizedType,
-        });
-      }
-    }
-
     // Handle completion or explicit stop - unsubscribe but keep events for replay
     if (normalizedType === 'session_stop' || normalizedType === 'stopped') {
       sessionEventsDebugLog(
@@ -1503,15 +1361,6 @@ class SessionEventsManager {
     store.eventCursor += 1;
     this.trimEvents(store);
     store.lastEventTime = Date.now();
-
-    const avatarMode =
-      typeof window !== 'undefined' ? (window as any).electronAPI?.avatarMode : null;
-    if (avatarMode?.forwardSessionEvent && !(window as any).avatarOverlayAPI) {
-      const eventType =
-        (event as { type?: string } | undefined)?.type ??
-        (typeof event === 'object' && event ? 'event' : 'event');
-      avatarMode.forwardSessionEvent(sessionId, String(eventType), { sessionId, event });
-    }
 
     // Notify listeners - use immediate notification for tool lifecycle/stop events.
     if (

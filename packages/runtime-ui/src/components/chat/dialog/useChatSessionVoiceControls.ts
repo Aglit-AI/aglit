@@ -43,7 +43,7 @@ export type UseChatVoiceControlsParams = {
   startRecording: (overrideSessionId?: string) => Promise<void>;
   stopRecording: () => Promise<null>;
   setIdle: () => void;
-  hasElectronOverlay: boolean;
+
   windowed: boolean;
   ensureSessionForVoice: () => Promise<string | null>;
   setPreferredUIMode: (mode: 'text' | 'voice') => Promise<void>;
@@ -76,7 +76,7 @@ export const useChatVoiceControls = ({
   startRecording,
   stopRecording,
   setIdle,
-  hasElectronOverlay,
+
   windowed,
   ensureSessionForVoice,
   setPreferredUIMode,
@@ -141,7 +141,7 @@ export const useChatVoiceControls = ({
         clearTimeout(voiceTranscriptionTimerRef.current);
         voiceTranscriptionTimerRef.current = null;
       }
-      if (windowed || !hasElectronOverlay) {
+      {
         await startRecording(ensuredSessionId);
       }
     } catch (error) {
@@ -156,7 +156,7 @@ export const useChatVoiceControls = ({
   }, [
     agentId,
     ensureSessionForVoice,
-    hasElectronOverlay,
+
     isVoiceMode,
     mode,
     recordingState,
@@ -369,44 +369,6 @@ export const useChatHeaderActions = ({
         getChatLaunchSessionId(initResult) ?? (await resolveLatestChatSessionId(lucasAgentId));
       if (!lucasSessionId) {
         throw new Error(getChatLaunchError(initResult, 'Failed to initialize Lucas chat'));
-      }
-
-      const electronAPI = (
-        window as Window & {
-          electronAPI?: {
-            avatarMode?: {
-              enable?: (
-                agentId: string,
-                sessionId: string | null,
-                mode: 'text' | 'voice',
-                options?: {
-                  agentName?: string;
-                  skipMinimize?: boolean;
-                  skipIntroPhrase?: boolean;
-                  summonMessage?: string;
-                }
-              ) => Promise<{ success: boolean; error?: string }>;
-            };
-          };
-        }
-      ).electronAPI;
-
-      if (electronAPI?.avatarMode?.enable) {
-        const overlayResult = await electronAPI.avatarMode.enable(
-          lucasAgentId,
-          lucasSessionId,
-          'text',
-          {
-            agentName: 'Lucas',
-            skipMinimize: true,
-            skipIntroPhrase: true,
-            summonMessage: reportPrompt,
-          }
-        );
-        if (overlayResult?.success) {
-          setCurrentView('chat');
-          return;
-        }
       }
 
       const sendResult = await runtimeAPI.sendMessage(reportPrompt, lucasAgentId, lucasSessionId);

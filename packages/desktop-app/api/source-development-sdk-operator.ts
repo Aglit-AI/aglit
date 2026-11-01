@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { createHash } from 'node:crypto';
 import type { Request } from 'express';
 
 let sourceProfile: { path: string; configPath: string; dev: number; ino: number } | undefined;
@@ -16,12 +17,22 @@ const enrolledRuntime = (): boolean =>
 export function configureSourceDevelopmentSdkOperator(profile: string, configPath: string): void {
   const entry = path.resolve(process.argv[1] ?? '');
   const sourceServer = entry === path.join(__dirname, 'dev-server.ts');
-  const sourceElectron = (process as any).type === 'browser' &&
-    entry === path.join(__dirname, 'main.js') && !require('electron').app.isPackaged;
+  const electron = (process as any).type === 'browser' && !require('electron').app.isPackaged;
+  const sourceElectron = electron && entry === path.join(__dirname, 'main.js');
+  let computerUseProfile: string | undefined;
+  if (electron && process.env.AGLIT_DEV_COMPUTER_USE_ROOT) {
+    const receipt = require('../shared/computer-use-development.cjs').readComputerUseDevelopment();
+    const appPath = require('electron').app.getAppPath();
+    const manifest = JSON.parse(fs.readFileSync(path.join(appPath, 'package.json'), 'utf8'));
+    if (receipt && entry === appPath && fs.realpathSync(process.execPath) === receipt.executable &&
+        manifest.name === 'aglit-computer-use-source' && manifest.main === path.join(__dirname, 'main.js') &&
+        createHash('sha256').update(fs.readFileSync(receipt.executable)).digest('hex') === receipt.sha256)
+      computerUseProfile = receipt.profile;
+  }
   if (process.env.NODE_ENV !== 'development' || enrolledRuntime() ||
-      (!sourceServer && !sourceElectron)) return;
+      (!sourceServer && !sourceElectron && !computerUseProfile)) return;
   const resolved = path.resolve(profile);
-  if (!path.basename(resolved).includes('(Dev)') ||
+  if ((!path.basename(resolved).includes('(Dev)') && resolved !== computerUseProfile) ||
       path.resolve(configPath) !== path.join(resolved, 'ipc', 'sdk-ipc.json')) return;
   const stat = fs.lstatSync(resolved);
   if (!stat.isDirectory() || stat.isSymbolicLink() || stat.uid !== process.getuid?.() ||

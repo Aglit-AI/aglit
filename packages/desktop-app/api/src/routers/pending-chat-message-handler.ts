@@ -28,7 +28,7 @@ export function createPendingChatMessageHandler(deps: {
         Object.keys(body).some(key => !['message','agentId','clientMessageId','completionMode'].includes(key)) ||
         body.agentId !== undefined && (typeof body.agentId !== 'string' || !body.agentId.trim()) ||
         body.clientMessageId !== undefined && (typeof body.clientMessageId !== 'string' ||
-          !/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(body.clientMessageId)) ||
+          !body.clientMessageId.trim() || body.clientMessageId.length > 256 || /[\r\n]/.test(body.clientMessageId)) ||
         body.completionMode !== undefined && !['queued','finalized'].includes(body.completionMode)) {
       return res.status(400).json({ error: 'Closed chat message input required' });
     }

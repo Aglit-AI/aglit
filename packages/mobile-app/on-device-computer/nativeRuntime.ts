@@ -1,3 +1,4 @@
+import { DEFAULT_AGENT_EXAMPLE_PHRASES } from '@aglit-ai/types';
 import { RUNTIME_API_ROUTE_DEFS } from '@aglit-ai/types/generated/runtime-api-types';
 import type { PrivateNativeRuntimeBridge, PrivateNativeRuntimeRequest, PrivateNativeRuntimeResponse } from '../../host-setup-shared/src/contracts/private-native-runtime';
 import type { NativeTaskStore } from './taskStore';
@@ -12,7 +13,7 @@ type RuntimeOptions = {
   state(): { configured: boolean; assistant_name: string; model: string };
   validate(schema: Schema, input: unknown): void;
 };
-const operations = new Set(['executeAgentTool', 'getOnDeviceComputer', 'getOnDeviceComputerDesktop', 'listAgents', 'getAgent', 'getAgentChatConfig', 'initSession', 'getChat', 'providerStreamPublic', 'sessionEventsStream', 'listChats', 'activeChatsStream', 'stopChat']);
+const operations = new Set(['approveToolPublic', 'rejectToolPublic', 'executeAgentTool', 'getOnDeviceComputer', 'getOnDeviceComputerDesktop', 'listAgents', 'getAgent', 'getAgentChatConfig', 'initSession', 'getChat', 'providerStreamPublic', 'sessionEventsStream', 'listChats', 'activeChatsStream', 'stopChat']);
 const streams = new Set(['providerStreamPublic', 'sessionEventsStream', 'activeChatsStream']);
 const jsonHeaders = { 'content-type': 'application/json' };
 const streamHeaders = { 'content-type': 'text/event-stream', 'cache-control': 'no-store' };
@@ -54,6 +55,7 @@ export function createMobileNativeRuntime(options: RuntimeOptions): PrivateNativ
   const openStreams = new Set<() => void>();
   const agent = () => ({ id: sessions.agentId, name: options.state().assistant_name,
     shortDescription: 'Assistant on this phone',
+    examplePhrases: DEFAULT_AGENT_EXAMPLE_PHRASES.map(example => ({ ...example })),
     providerSettings: { chatProvider: 'codex', chatModel: options.state().model } });
   function admit(input: PrivateNativeRuntimeRequest) {
     if (invalidated || !options.state().configured) throw new Error('Mobile runtime is unavailable');
@@ -132,6 +134,12 @@ export function createMobileNativeRuntime(options: RuntimeOptions): PrivateNativ
     async request(input) {
       try {
         admit(input);
+        if (input.operationId === 'approveToolPublic' || input.operationId === 'rejectToolPublic') {
+          const body = input.body as Record<string, unknown>;
+          if (typeof body.targetSessionId !== 'string' || body.agentId !== sessions.agentId || body.manualActionId !== undefined) throw new Error('Invalid mobile approval scope');
+          sessions.decideToolApproval(body.targetSessionId, input.pathParams.toolExecutionId, input.operationId === 'approveToolPublic');
+          return response(200, { success: true });
+        }
         if (input.operationId === 'providerStreamPublic') {
           const turn = prepareMessage(input);
           if (!turn.duplicate) {

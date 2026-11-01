@@ -1,3 +1,4 @@
+import { loadStaticChatTemplate } from './remote-access/static-shell';
 import type { MobileBillingEnv } from './mobile-subscription-service';
 import { handlePrivateSites, normalizeSitesLoginCookies } from './sites-integration';
 import { isSitesHostname } from './sites-catalog';
@@ -779,9 +780,9 @@ const serveRemoteDeviceSurfaceAsset = (
 
 // Finish before mounted user/remote wildcard auth or runtime bootstrap. The
 // document contains static shared UI only; it never resolves a device or user.
-app.get('/setup/local-employee', c => {
-  c.header('Cache-Control','no-store');
-  return serveRemoteDeviceSurfaceAsset(c,'/');
+app.get('/setup/local-employee', async c => {
+  c.header('Cache-Control', 'no-store');
+  return c.html(await loadStaticChatTemplate(c.env));
 });
 app.on('HEAD','/setup/local-employee', c => {
   c.header('Cache-Control','no-store');

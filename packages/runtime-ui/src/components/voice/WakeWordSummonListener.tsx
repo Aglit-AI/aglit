@@ -1,3 +1,6 @@
+import { runtimeAPI } from '@/api/runtime-api';
+import { useRemoteRouteStore } from '@/stores/remoteRouteStore';
+import { usePageStore } from '@/stores/pageStore';
 /**
  * WakeWordSummonListener
  *
@@ -90,7 +93,7 @@ export function WakeWordSummonListener() {
     isOverlayWindow,
     role: windowRole,
   } = resolveWakeWordWindowContext(typeof window === 'undefined' ? undefined : (window as any));
-  const [overlayVoiceActive, setOverlayVoiceActive] = useState(false);
+  const overlayVoiceActive = false;
 
   useEffect(() => {
     if (!isDesktop && wakeWordSummonEnabled) {
@@ -101,7 +104,7 @@ export function WakeWordSummonListener() {
           Boolean((window as { electronAPI?: unknown }).electronAPI),
         hasOverlayApi:
           typeof window !== 'undefined' &&
-          Boolean((window as { avatarOverlayAPI?: unknown }).avatarOverlayAPI),
+          false,
       });
     }
   }, [isDesktop, wakeWordSummonEnabled, windowRole]);
@@ -279,35 +282,6 @@ export function WakeWordSummonListener() {
           });
         }
 
-        const avatarMode = (window as any).electronAPI?.avatarMode;
-        const overlayState = await avatarMode?.getAgentState?.(target.id);
-        const overlaySessionId =
-          typeof overlayState?.sessionId === 'string' ? overlayState.sessionId.trim() : '';
-        const hasUsableOverlaySession =
-          overlaySessionId.length > 0 && overlaySessionId !== 'wake-word-summon-listener';
-        const hasActiveVoiceOverlay = Boolean(
-          overlayState?.isActive && overlayState?.mode === 'voice'
-        );
-
-        if (hasActiveVoiceOverlay && hasUsableOverlaySession) {
-          // Overlay already active with a real session - inject wake-word text when present.
-          if (summonMessage) {
-            if (debugEnabled) {
-              console.log('[WakeWordSummon] Injecting message into existing session:', {
-                sessionId: overlaySessionId,
-                message: summonMessage,
-              });
-            }
-            avatarMode?.forwardSessionEvent?.(
-              overlaySessionId,
-              'wake_word_text_inject',
-              { text: summonMessage },
-              false
-            );
-          }
-          return;
-        }
-
         // Update cooldown timestamp now that we're proceeding with summon
         lastSummonRef.current[target.id] = now;
 
@@ -324,55 +298,11 @@ export function WakeWordSummonListener() {
           voiceSessionStore.setWakeWordMessageDispatched(init.sessionId, true);
         }
 
-        if (avatarMode?.enable) {
-          // Use configured summon mode (voice or text)
-          const openMode = wakeWordSummonMode || 'voice';
-
-          // Recover from "active voice overlay but no valid session" by binding this session to it.
-          let overlayReady = false;
-          if (hasActiveVoiceOverlay && !hasUsableOverlaySession && avatarMode.updateSession) {
-            const updateResult = await avatarMode.updateSession(target.id, init.sessionId);
-            overlayReady = updateResult?.success === true;
-            if (debugEnabled) {
-              console.log('[WakeWordSummon] Attempted pending-overlay session update:', {
-                agentId: target.id,
-                sessionId: init.sessionId,
-                success: overlayReady,
-              });
-            }
-          }
-
-          if (!overlayReady) {
-            const result = await avatarMode.enable(target.id, init.sessionId, openMode, {
-              agentName: target.name ?? undefined,
-              skipIntroPhrase: Boolean(summonMessage),
-              summonMessage: summonMessage || undefined,
-              wakeWordDetected: true,
-              agentConfig: target,
-            });
-            if (result?.success !== true) {
-              const errorMessage =
-                typeof result?.error === 'string' && result.error.trim().length > 0
-                  ? result.error
-                  : 'Unknown error';
-              console.warn('[WakeWordSummon] Failed to open overlay:', errorMessage, result);
-              showErrorToast('Wake word summon failed to open the voice window.');
-              return;
-            }
-            overlayReady = true;
-          }
-
-          // If we rebound a pending overlay, explicitly inject message payload.
-          if (overlayReady && summonMessage) {
-            avatarMode?.forwardSessionEvent?.(
-              init.sessionId,
-              'wake_word_text_inject',
-              { text: summonMessage },
-              false
-            );
-          }
-        } else {
-          showErrorToast('Wake word summon unavailable: missing desktop overlay API.');
+        useRemoteRouteStore.getState().pushRoute({ deviceId: null, view: 'chat', sessionId: init.sessionId, agentId: target.id, sessionInitAgentId: target.id, mode: wakeWordSummonMode || 'voice' });
+        usePageStore.getState().setCurrentView('new-chat');
+        if (summonMessage) {
+          const result = await runtimeAPI.sendMessage(summonMessage, target.id, init.sessionId);
+          if (!result.success) throw new Error(result.error || 'Wake word message failed');
         }
       } catch (err) {
         console.warn('[WakeWordSummon] Failed to summon agent:', err);
@@ -420,56 +350,6 @@ export function WakeWordSummonListener() {
     });
     return unsubscribe;
   }, []);
-
-  // Track overlay state so the main window doesn't capture audio while voice overlay is active.
-  useEffect(() => {
-    if (!isDesktop || isOverlayWindow) {
-      return;
-    }
-
-    let dispose: (() => void) | undefined;
-    let isMounted = true;
-
-    const fetchOverlayState = async () => {
-      const avatarMode = (window as any).electronAPI?.avatarMode;
-      if (!avatarMode?.getState) {
-        return;
-      }
-      try {
-        const state = await avatarMode.getState();
-        if (!isMounted) return;
-        const isVoiceActive = Boolean(state?.isActive && state?.mode === 'voice');
-        if (debugEnabled) {
-          console.log('[WakeWordSummon] Overlay state updated:', {
-            isActive: state?.isActive,
-            mode: state?.mode,
-            isVoiceActive,
-          });
-        }
-        setOverlayVoiceActive(isVoiceActive);
-      } catch (err) {
-        if (debugEnabled) {
-          console.log('[WakeWordSummon] Failed to get overlay state:', err);
-        }
-        if (!isMounted) return;
-        setOverlayVoiceActive(false);
-      }
-    };
-
-    fetchOverlayState();
-
-    const avatarMode = (window as any).electronAPI?.avatarMode;
-    if (avatarMode?.onStateChange) {
-      dispose = avatarMode.onStateChange(() => {
-        fetchOverlayState();
-      });
-    }
-
-    return () => {
-      isMounted = false;
-      dispose?.();
-    };
-  }, [isDesktop, isOverlayWindow]);
 
   // Register connection reasons based on enabled features
   // This auto-connects/disconnects the voice service based on active reasons

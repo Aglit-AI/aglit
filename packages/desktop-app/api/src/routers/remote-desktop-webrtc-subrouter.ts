@@ -1,3 +1,4 @@
+import type { BaseRouter } from '../utils/base-router';
 import { Response, Router, RequestHandler } from 'express';
 import { once } from 'node:events';
 import { IphoneTool } from '../services/tool/first-party-providers/iphone/tools/iphone-tool';
@@ -592,7 +593,8 @@ const getSubmittedPeerRole = (
 
 export function addRemoteDesktopWebRtcRoutes(
   router: Router,
-  options: RemoteDesktopWebRtcSubrouterOptions
+  options: RemoteDesktopWebRtcSubrouterOptions,
+  localRouter?: BaseRouter
 ): void {
   const { securityMiddleware, cryptoMiddleware, validateSessionOwner, logPrefix, routePrefix } =
     options;
@@ -607,7 +609,27 @@ export function addRemoteDesktopWebRtcRoutes(
   const routePath = (suffix: string): string =>
     buildRemoteDesktopWebRtcRoutePath(routePrefix, suffix);
 
-  router.get(
+  // JSON signaling shares the normal IPC/HTTP controller. Binary capture stays HTTP.
+  const register = (method: 'GET' | 'POST' | 'DELETE', path: string, ...handlers: RequestHandler[]) => {
+    if (!localRouter || path.endsWith('/device-video') || path.endsWith('/device-frame')) {
+      router[method.toLowerCase() as 'get'](path, ...handlers);
+      return;
+    }
+    localRouter.registerRoute({ method, path, handler: async (req, res) => {
+      const run = async (index: number): Promise<void> => {
+        const handler = handlers[index];
+        if (!handler) return;
+        let next: Promise<void> | undefined;
+        await handler(req, res, error => {
+          next = error ? Promise.reject(error) : run(index + 1);
+        });
+        await next;
+      };
+      await run(0);
+    } });
+  };
+
+  register('GET',
     routePath('/:sessionId/remote-desktop/webrtc/sessions/:webrtcSessionId/device-video'),
     ...middleware,
     async (req: RemoteAccessRequest, res: Response) => {
@@ -667,7 +689,7 @@ export function addRemoteDesktopWebRtcRoutes(
     }
   );
 
-  router.get(
+  register('GET',
     routePath('/:sessionId/remote-desktop/webrtc/sessions/:webrtcSessionId/device-frame'),
     ...middleware,
     async (req: RemoteAccessRequest, res: Response) => {
@@ -694,7 +716,7 @@ export function addRemoteDesktopWebRtcRoutes(
     }
   );
 
-  router.get(
+  register('GET',
     routePath('/remote-desktop/webrtc/host'),
     ...middleware,
     async (_req: RemoteAccessRequest, res: Response) => {
@@ -703,7 +725,7 @@ export function addRemoteDesktopWebRtcRoutes(
     }
   );
 
-  router.post(
+  register('POST',
     routePath('/remote-desktop/webrtc/connect'),
     ...middleware,
     async (req: RemoteAccessRequest, res: Response) => {
@@ -854,7 +876,7 @@ export function addRemoteDesktopWebRtcRoutes(
     }
   );
 
-  router.post(
+  register('POST',
     routePath('/:sessionId/remote-desktop/webrtc/sessions'),
     ...middleware,
     async (req: RemoteAccessRequest, res: Response) => {
@@ -1028,7 +1050,7 @@ export function addRemoteDesktopWebRtcRoutes(
     }
   );
 
-  router.get(
+  register('GET',
     routePath('/remote-desktop/webrtc/sessions'),
     ...middleware,
     async (req: RemoteAccessRequest, res: Response) => {
@@ -1040,7 +1062,7 @@ export function addRemoteDesktopWebRtcRoutes(
     }
   );
 
-  router.post(
+  register('POST',
     routePath('/:sessionId/remote-desktop/webrtc/input'),
     ...middleware,
     async (req: RemoteAccessRequest, res: Response) => {
@@ -1142,7 +1164,7 @@ export function addRemoteDesktopWebRtcRoutes(
     }
   );
 
-  router.get(
+  register('GET',
     routePath('/:sessionId/remote-desktop/webrtc/clipboard'),
     ...middleware,
     async (req: RemoteAccessRequest, res: Response) => {
@@ -1169,7 +1191,7 @@ export function addRemoteDesktopWebRtcRoutes(
     }
   );
 
-  router.post(
+  register('POST',
     routePath('/:sessionId/remote-desktop/webrtc/sessions/:webrtcSessionId/offer'),
     ...middleware,
     async (req: RemoteAccessRequest, res: Response) => {
@@ -1212,7 +1234,7 @@ export function addRemoteDesktopWebRtcRoutes(
     }
   );
 
-  router.post(
+  register('POST',
     routePath('/:sessionId/remote-desktop/webrtc/sessions/:webrtcSessionId/answer'),
     ...middleware,
     async (req: RemoteAccessRequest, res: Response) => {
@@ -1255,7 +1277,7 @@ export function addRemoteDesktopWebRtcRoutes(
     }
   );
 
-  router.post(
+  register('POST',
     routePath('/:sessionId/remote-desktop/webrtc/sessions/:webrtcSessionId/ice'),
     ...middleware,
     async (req: RemoteAccessRequest, res: Response) => {
@@ -1309,7 +1331,7 @@ export function addRemoteDesktopWebRtcRoutes(
     }
   );
 
-  router.get(
+  register('GET',
     routePath('/:sessionId/remote-desktop/webrtc/sessions/:webrtcSessionId'),
     ...middleware,
     async (req: RemoteAccessRequest, res: Response) => {
@@ -1351,7 +1373,7 @@ export function addRemoteDesktopWebRtcRoutes(
     }
   );
 
-  router.get(
+  register('GET',
     routePath('/:sessionId/remote-desktop/webrtc/sessions/:webrtcSessionId/events'),
     ...middleware,
     async (req: RemoteAccessRequest, res: Response) => {
@@ -1406,7 +1428,7 @@ export function addRemoteDesktopWebRtcRoutes(
     }
   );
 
-  router.delete(
+  register('DELETE',
     routePath('/:sessionId/remote-desktop/webrtc/sessions/:webrtcSessionId'),
     ...middleware,
     async (req: RemoteAccessRequest, res: Response) => {

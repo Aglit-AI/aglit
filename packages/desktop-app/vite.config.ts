@@ -704,10 +704,7 @@ export default defineConfig(async ({ mode, command }): Promise<UserConfig> => {
           : {
               main: path.resolve(__dirname, 'index.html'),
               'preview-capture': path.resolve(__dirname, 'preview-capture.html'),
-              'session-overlay': path.resolve(__dirname, 'session-overlay.html'),
-              'dialog-overlay': path.resolve(__dirname, 'dialog-overlay.html'),
               'screen-overlay': path.resolve(__dirname, 'screen-overlay.html'),
-              'stream-dock': path.resolve(__dirname, 'stream-dock.html'),
             },
         output: {
           // Obfuscate output file names

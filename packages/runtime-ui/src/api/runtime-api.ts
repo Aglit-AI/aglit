@@ -4451,7 +4451,7 @@ export class RuntimeAPI {
   async queuePendingMessage(
     sessionId: string,
     message: string,
-    options?: { agentId?: string | null }
+    options?: { agentId?: string | null; clientMessageId?: string; deviceId?: string | null; signal?: AbortSignal }
   ): Promise<{ success: boolean; sessionId?: string; queued?: boolean; resumed?: boolean }> {
     const targetSessionId = sessionId.trim();
     const trimmedMessage = message.trim();
@@ -4465,7 +4465,7 @@ export class RuntimeAPI {
     const basePath = this.getRoutePath(RuntimeApiEndpoint.QUEUE_PENDING_MESSAGE, {
       sessionId: targetSessionId,
     });
-    const path = basePath;
+    const path = withRemoteDeviceContext(basePath, { deviceId: options?.deviceId });
     return makeRequest<{
       success: boolean;
       sessionId?: string;
@@ -4478,9 +4478,12 @@ export class RuntimeAPI {
       {
         message: trimmedMessage,
         ...(options?.agentId ? { agentId: options.agentId } : {}),
+        ...(options?.clientMessageId ? { clientMessageId: options.clientMessageId } : {}),
       },
       {
         sessionId: targetSessionId,
+        signal: options?.signal,
+        remoteTunnelRetryLimit: 0,
       }
     );
   }

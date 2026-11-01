@@ -1748,39 +1748,16 @@ const SubtasksDialog = memo(function SubtasksDialog({
     setLoadError(null);
     setLoadingSessionId(subtask.childSessionId);
     try {
-      const { p1_chatTools } = await import('../../../generated/tool-client');
-      const result = await p1_chatTools.chat(
-        {
-          action: 'get',
-          session_id: subtask.childSessionId,
-          agent_id: subtask.childAgentId,
-          include_messages: true,
-          include_tool_executions: true,
-          include_full_tool_data: false,
-          message_limit: INITIAL_SESSION_HISTORY_PAGE_SIZE,
-          message_offset: 0,
-          tool_execution_limit: INITIAL_LATEST_TOOL_EXECUTION_LIMIT,
-          tool_execution_offset: 0,
-        },
-        'UI: Load subtask chat details',
-        { agentId: 'root-agent' }
-      );
-      const resultRecord =
-        result && typeof result === 'object'
-          ? (result as unknown as Record<string, unknown>)
-          : null;
-      const metaRecord =
-        resultRecord?._meta && typeof resultRecord._meta === 'object'
-          ? (resultRecord._meta as Record<string, unknown>)
-          : null;
-      const metaResult =
-        metaRecord?.result && typeof metaRecord.result === 'object'
-          ? (metaRecord.result as Record<string, unknown>)
-          : null;
-      const conversation =
-        metaResult?.conversation && typeof metaResult.conversation === 'object'
-          ? (metaResult.conversation as SessionConversation)
-          : undefined;
+      const result = await getRuntimeAPI().getChat(subtask.childSessionId, subtask.childAgentId, {
+        includeMessages: true,
+        includeToolExecutions: true,
+        includeFullToolData: false,
+        messageLimit: INITIAL_SESSION_HISTORY_PAGE_SIZE,
+        messageOffset: 0,
+        toolExecutionLimit: INITIAL_LATEST_TOOL_EXECUTION_LIMIT,
+        toolExecutionOffset: 0,
+      });
+      const conversation = (result.conversation ?? result.chat) as SessionConversation | undefined;
       if (!conversation) {
         throw new Error('Subtask conversation was not returned.');
       }
@@ -2845,6 +2822,25 @@ export const TextChatTimeline = memo(function TextChatTimeline({
   );
   const [assistantDialogPayload, setAssistantDialogPayload] =
     useState<AssistantChainDialogPayload | null>(null);
+  const assistantDialogToolExecutions = useMemo(() => {
+    if (!assistantDialogPayload?.messages.length) return [];
+    const timestamps = assistantDialogPayload.messages
+      .map(message => toTimestampValue(message.timestamp))
+      .filter((timestamp): timestamp is number => timestamp !== null);
+    if (!timestamps.length) return [];
+    const anchor = Math.min(...timestamps);
+    const userTimestamps = session.messages
+      .filter(message => message.role === 'user')
+      .map(message => toTimestampValue(message.timestamp))
+      .filter((timestamp): timestamp is number => timestamp !== null)
+      .sort((a, b) => a - b);
+    const start = userTimestamps.filter(timestamp => timestamp <= anchor).at(-1) ?? -Infinity;
+    const end = userTimestamps.find(timestamp => timestamp > anchor) ?? Infinity;
+    return (session.toolExecutions ?? []).filter(tool => {
+      const timestamp = resolveToolTimelineTimestamp(tool);
+      return Number.isFinite(timestamp) && timestamp >= start && timestamp < end;
+    });
+  }, [assistantDialogPayload, session.messages, session.toolExecutions]);
   const [assistantDialogTargetKey, setAssistantDialogTargetKey] = useState<string | null>(null);
   const assistantDialogOpenRef = useRef(false);
   const assistantDialogScrollRef = useRef<HTMLDivElement | null>(null);
@@ -4217,15 +4213,6 @@ export const TextChatTimeline = memo(function TextChatTimeline({
         className={`flex w-full h-full flex-col items-start justify-start ${timelineEmptyStatePaddingClass} text-left text-slate-300 overflow-y-auto`}
       >
         <div className={`flex flex-col items-start ${timelineEmptyStateGapClass} my-auto w-full`}>
-          {shouldShowConversationLoadingState ? (
-            <div
-              className={`mx-auto flex w-full max-w-2xl items-center justify-center text-center text-sm font-medium text-neutral-500 ${timelineEmptyStateInnerPaddingClass}`}
-              role="status"
-              aria-live="polite"
-            >
-              Loading Conversation
-            </div>
-          ) : null}
           {prewarmGreeting && !shouldHidePrewarmGreeting && !shouldShowConversationLoadingState ? (
             <div className={`w-full max-w-2xl mx-auto ${timelineEmptyStateInnerPaddingClass}`}>
               <div className="rounded-2xl border border-slate-800/70 bg-slate-900/80 px-4 py-3 text-sm text-slate-100 shadow-[0_18px_42px_rgba(15,23,42,0.55)]">
@@ -4475,7 +4462,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
           isOpen={true}
           onClose={closeAssistantDialog}
           messages={assistantDialogPayload.messages}
-          fallbackToolExecutions={session.toolExecutions ?? []}
+          fallbackToolExecutions={assistantDialogToolExecutions}
           formatTimestamp={formatTimestamp}
           sessionId={session.id ?? sessionId}
           onStreamPreviewClick={handleStreamPreviewOpen}

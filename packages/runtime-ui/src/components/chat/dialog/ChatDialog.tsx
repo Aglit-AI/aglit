@@ -142,12 +142,11 @@ import {
   type SessionContextSnapshot,
   type SessionEvent,
   type StreamEvent,
-  TEXT_CHAT_SLOW_FILLER_VARIATIONS,
   buildPausedActionFromPendingExecution,
   createChatStreamEventOwnerId,
   ensureClientMessageId,
   ensureDate,
-  forwardEventToAvatarOverlay,
+
   getConversationHistoryHydrationSignature,
   hasAssistantThoughtAfterLastUser,
   hasPersistedPendingApproval,
@@ -162,7 +161,6 @@ import {
   releaseApprovalRunStateIfInactive,
   resolveSessionIdForRef,
   serializeEvent,
-  shouldSuppressSlowTextFillers,
   toAgentSummary,
 } from './chatDialogStateHelpers';
 import { stripSystemPromptPrefix } from './chatDialogStateText';
@@ -193,7 +191,6 @@ import type {
   StreamPreferences,
 } from './types';
 import { useAutoApproveHandler, useAutoApproveSync } from './useAutoApproveHandler';
-import { useAvatarOverlay } from './useAvatarOverlay';
 import { useChatDialogExamplePhrases } from './useChatDialogExamplePhrases';
 import { useChatDialogLiveStreamsView } from './useChatDialogLiveStreamsView';
 import { useChatDialogOpenHydration } from './useChatDialogOpenHydration';
@@ -270,7 +267,6 @@ const isElectronDesktopShell = (): boolean =>
   typeof window !== 'undefined' && Boolean((window as { electronAPI?: unknown }).electronAPI);
 
 const AUTO_APPROVE_TOUCH_ID_TTL_MS = 30000;
-const INLINE_VOICE_MODE_ENABLED = true;
 // All chat surfaces retain continuous voice; each runtime owns its audio transport.
 const CHAT_VOICE_MODE_ENABLED: boolean = true;
 
@@ -483,7 +479,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     sessionId: routeSessionId = null,
     initialSession = null,
     onChatDeleted,
-    skipAutoOverlay = false,
     summonMessage,
     summonedViaWakeWord = false,
     wakeWords: wakeWordsProp,
@@ -879,21 +874,14 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     setForkedFromSessionId,
     streamingOutput,
     setStreamingOutput,
-    slowTextFillerText,
     setSlowTextFillerText,
     streamingBufferRef,
     streamingOutputRef,
     streamingThrottleRef,
     syntheticFillerTextRef,
-    slowTextFillerPending,
     setSlowTextFillerPending,
     isSyntheticFillerOutput,
     clearSlowTextFillers,
-    fillerTimerRef,
-    fillerIntervalRef,
-    fillerRotationIndexRef,
-    FILLER_INITIAL_DELAY_MS,
-    FILLER_ROTATION_INTERVAL_MS,
     streamHealthTick,
     setStreamHealthTick,
     activeSessionsConnectionState,
@@ -2042,19 +2030,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     isAuthErrorMessage,
   });
 
-  const fillerPhrases = useMemo(() => {
-    const configured = Array.isArray(resolvedApiAgent?.fillerPhrases)
-      ? resolvedApiAgent.fillerPhrases
-          .filter((value: unknown): value is string => typeof value === 'string')
-          .map((value: string) => normalizeTextChatFillerPhrase(value))
-          .filter((value: string) => value.length > 0)
-      : [];
 
-    const fallback = TEXT_CHAT_SLOW_FILLER_VARIATIONS.map((value: string) =>
-      normalizeTextChatFillerPhrase(value)
-    ).filter((value: string) => value.length > 0);
-    return Array.from(new Set([...configured, ...fallback]));
-  }, [resolvedApiAgent?.fillerPhrases]);
 
   const { applySnapshotsToLiveStreamStore, hydrateSessionLiveStreams, forceHydrateLiveStreams } =
     useLiveStreams({
@@ -2380,165 +2356,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     storeSessionKey,
   ]);
 
-  useEffect(() => {
-    const normalizedChatProvider =
-      normalizeProviderInput(currentSession?.sessionContext?.providerSettings?.chatProvider) ??
-      normalizeProviderInput(resolvedAgent?.providerSettings?.chatProvider) ??
-      null;
-    const suppressSlowFillers = shouldSuppressSlowTextFillers({
-      approvalStatus: pendingToolApproval?.status,
-      sessionHasPendingApproval:
-        storeActiveSession?.hasPendingApproval === true || sessionHasPersistedPendingApproval,
-      chatProvider: normalizedChatProvider,
-    });
-    const shouldRunSlowFillers =
-      !suppressSlowFillers &&
-      (effectiveLoading || slowTextFillerPending || slowTextFillerText.length > 0);
 
-    const emitNextFiller = () => {
-      if (!fillerPhrases.length) {
-        return;
-      }
-      if (streamingBufferRef.current) {
-        return;
-      }
-      const currentOutput = streamingOutputRef.current;
-      const hasRealStreamingOutput =
-        currentOutput.trim().length > 0 && !isSyntheticFillerOutput(currentOutput);
-      if (hasRealStreamingOutput) {
-        return;
-      }
-
-      const nextIndex =
-        fillerRotationIndexRef.current === 0
-          ? Math.floor(Math.random() * fillerPhrases.length)
-          : fillerRotationIndexRef.current % fillerPhrases.length;
-      const nextFiller = fillerPhrases[nextIndex];
-      fillerRotationIndexRef.current = nextIndex + 1;
-      syntheticFillerTextRef.current = nextFiller;
-      setSlowTextFillerText(nextFiller);
-    };
-
-    clearSlowTextFillers({ clearText: false });
-
-    const voiceSession = sessionId ? useVoiceSessionStore.getState().sessions[sessionId] : null;
-    const shouldSkipForVoiceServerLoop =
-      voiceSession?.voiceServerLoopEnabled === true && voiceSession?.isVoiceMode === true;
-    if (shouldSkipForVoiceServerLoop) {
-      return;
-    }
-
-    const currentOutput = streamingOutputRef.current;
-    const sessionAlreadyHasAssistantMessage = hasAssistantThoughtAfterLastUser(
-      currentSession?.messages as
-        | Array<{
-            role?: string;
-            hidden?: boolean;
-            messageType?: string;
-            content?: unknown;
-            metadata?: unknown;
-          }>
-        | undefined
-    );
-    const latestUserMessage = currentSession?.messages
-      ?.filter(message => message.role === 'user' && message.hidden !== true)
-      .at(-1);
-    const latestUserTimestamp = toTimestamp(latestUserMessage?.timestamp) ?? 0;
-    const sessionAlreadyHasAssistantThought = Array.isArray(currentSession?.messages)
-      ? currentSession.messages.some(message => {
-          if (
-            !message ||
-            message.role !== 'assistant' ||
-            message.hidden === true ||
-            (toTimestamp(message.timestamp) ?? 0) < latestUserTimestamp
-          ) {
-            return false;
-          }
-          const metadata =
-            message.metadata && typeof message.metadata === 'object'
-              ? (message.metadata as Record<string, unknown>)
-              : null;
-          const metadataMessageType =
-            typeof metadata?.messageType === 'string'
-              ? metadata.messageType.trim().toLowerCase()
-              : '';
-          const messageType =
-            typeof message.messageType === 'string' ? message.messageType.trim().toLowerCase() : '';
-          return messageType === 'thought' || metadataMessageType === 'thought';
-        })
-      : false;
-
-    if (sessionAlreadyHasAssistantMessage || sessionAlreadyHasAssistantThought) {
-      if (isSyntheticFillerOutput(currentOutput)) {
-        setStreamingOutput('');
-      }
-      syntheticFillerTextRef.current = null;
-      setSlowTextFillerText('');
-      fillerRotationIndexRef.current = 0;
-      return;
-    }
-
-    if (!shouldRunSlowFillers && isSyntheticFillerOutput(currentOutput)) {
-      syntheticFillerTextRef.current = null;
-      setStreamingOutput('');
-      setSlowTextFillerText('');
-      fillerRotationIndexRef.current = 0;
-      return;
-    }
-
-    if (!fillerPhrases?.length) {
-      return;
-    }
-
-    if (!shouldRunSlowFillers) {
-      setSlowTextFillerText('');
-      fillerRotationIndexRef.current = 0;
-      return;
-    }
-
-    const hasRealStreamingOutput =
-      currentOutput.trim().length > 0 && !isSyntheticFillerOutput(currentOutput);
-    if (hasRealStreamingOutput || streamingBufferRef.current) {
-      return;
-    }
-
-    const startRotating = () => {
-      emitNextFiller();
-      fillerIntervalRef.current = setInterval(() => {
-        emitNextFiller();
-      }, FILLER_ROTATION_INTERVAL_MS);
-    };
-
-    if (slowTextFillerText || isSyntheticFillerOutput(currentOutput)) {
-      fillerIntervalRef.current = setInterval(() => {
-        emitNextFiller();
-      }, FILLER_ROTATION_INTERVAL_MS);
-    } else {
-      fillerTimerRef.current = setTimeout(() => {
-        startRotating();
-      }, FILLER_INITIAL_DELAY_MS);
-    }
-
-    return () => {
-      clearSlowTextFillers({ clearText: false });
-    };
-  }, [
-    clearSlowTextFillers,
-    currentSession?.id,
-    currentSession?.messages,
-    currentSession?.toolExecutions,
-    currentSession?.sessionContext?.providerSettings?.chatProvider,
-    effectiveLoading,
-    fillerPhrases,
-    isSyntheticFillerOutput,
-    pendingToolApproval?.status,
-    resolvedAgent?.providerSettings?.chatProvider,
-    sessionId,
-    sessionHasPersistedPendingApproval,
-    slowTextFillerPending,
-    Boolean(slowTextFillerText),
-    storeActiveSession?.hasPendingApproval,
-  ]);
 
   useEffect(() => {
     const targetSessionId = currentSession?.id ?? sessionId ?? initialSession?.id ?? null;
@@ -2683,7 +2501,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const activeHistoryState = activeHistorySessionId
     ? historyPaginationBySession[activeHistorySessionId]
     : undefined;
-  const isStreamingOutputSyntheticFiller = isSyntheticFillerOutput(streamingOutput);
+
 
   const { examplePhrases } = useChatDialogExamplePhrases({
     resolvedAgent: agent,
@@ -2954,7 +2772,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       const { event, normalizedEventType } = envelope;
 
       recordServerTiming(event, trackedSessionId);
-      forwardEventToAvatarOverlay(trackedSessionId, normalizedEventType, event);
       requestRemoteLiveActivityHydration(trackedSessionId, normalizedEventType);
 
       if (handleSessionPreludeEvent(event, normalizedEventType, trackedSessionId)) {
@@ -2987,7 +2804,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       handleRemoteUiBridgeEvent(event, trackedSessionId);
     },
     [
-      forwardEventToAvatarOverlay,
+
       handleLiveStreamEnvelopeEvent,
       handleMessageStreamEvent,
       handleProviderErrorEvent,
@@ -3230,25 +3047,9 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     activeHistoryState?.hasOlderMessages || activeHistoryState?.hasOlderToolExecutions
   );
   const loadingOlderHistory = activeHistoryState?.loadingOlder === true;
-  const hasBlockingPendingApproval =
-    !wasManuallyStoppedSession &&
-    (pendingToolApprovalActive ||
-      chatSessionPendingApprovalActive ||
-      sessionHasPersistedPendingApproval);
-  const rawTimelineStreamingTextCandidate =
-    streamingOutput && streamingOutput.length > 0 ? streamingOutput : slowTextFillerText;
-  const rawTimelineStreamingText =
-    hasBlockingPendingApproval && isSyntheticFillerOutput(rawTimelineStreamingTextCandidate)
-      ? ''
-      : rawTimelineStreamingTextCandidate;
-  const rawTimelineStreamingTextIsSyntheticFiller =
-    rawTimelineStreamingText.length === 0
-      ? false
-      : hasBlockingPendingApproval && isSyntheticFillerOutput(rawTimelineStreamingText)
-        ? false
-        : (!streamingOutput || streamingOutput.length === 0) && slowTextFillerText.length > 0
-          ? true
-          : isStreamingOutputSyntheticFiller;
+
+  const rawTimelineStreamingText = streamingOutput;
+  const rawTimelineStreamingTextIsSyntheticFiller = false;
   const getStreamFromStore = useLiveStreamStore(state => state.getStream);
 
   const [requestedVoiceMode, setRequestedVoiceMode] = useState(
@@ -3466,57 +3267,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   );
 
   const resolvedWakeWords = wakeWordsProp ?? agent?.wakeWords;
-  const overlayOpenStreamRef = useRef<(targetSessionId: string, streamId: string) => void>(
-    () => {}
-  );
-  const overlayToolActionRef = useRef<
-    (data: {
-      sessionId: string | null;
-      agentId: string;
-      action: 'approve' | 'reject';
-      toolExecutionId: string;
-      reason?: string;
-    }) => void
-  >(() => {});
-  const handleOverlayOpenStream = useCallback(
-    (targetSessionId: string | null, streamId: string) => {
-      const resolvedSessionId = targetSessionId ?? sessionIdRef.current ?? sessionId ?? null;
-      if (!resolvedSessionId) {
-        return;
-      }
-      overlayOpenStreamRef.current(resolvedSessionId, streamId);
-    },
-    [sessionId]
-  );
-  const handleOverlayToolAction = useCallback(
-    (data: {
-      sessionId: string | null;
-      agentId: string;
-      action: 'approve' | 'reject';
-      toolExecutionId: string;
-      reason?: string;
-    }) => {
-      overlayToolActionRef.current(data);
-    },
-    []
-  );
-
-  const { hasElectronOverlay, avatarOverlayActive, openOverlay } = useAvatarOverlay({
-    windowed,
-    isOpen,
-    skipAutoOverlay: skipAutoOverlay || INLINE_VOICE_MODE_ENABLED,
-    sessionId,
-    agentId,
-    mode,
-    agent,
-    agentConfig,
-    examplePhrases,
-    resolvedAgentName,
-    resolvedWakeWords,
-    initialSession,
-    onOpenStream: handleOverlayOpenStream,
-    onToolAction: handleOverlayToolAction,
-  });
 
   const availableToolsById = EMPTY_AVAILABLE_TOOLS_BY_ID;
 
@@ -3776,7 +3526,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     rejectingToolId,
     isVoiceMode,
     autoApproveTools,
-    avatarOverlayActive,
+
     liveStreams,
     sessionIdForStreams,
     approvalOwnerSessionId:
@@ -3808,25 +3558,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     onRejectionComplete: clearStickyApproval,
   });
 
-  useEffect(() => {
-    overlayToolActionRef.current = data => {
-      if (data.action === 'approve') {
-        const approval =
-          effectivePendingApproval?.id === data.toolExecutionId ? effectivePendingApproval : null;
-        if (approval) {
-          void handleApproveTool(data.toolExecutionId, {
-            silent: true,
-            pendingApproval: approval,
-          });
-          return;
-        }
-        void handleApproveTool(data.toolExecutionId, { silent: true });
-        return;
-      }
-      void requestToolRejection(data.toolExecutionId, { initialReason: data.reason });
-    };
-  }, [effectivePendingApproval, handleApproveTool, requestToolRejection]);
-
   const toolSummary = useToolSummary({
     executions: currentSession?.toolExecutions ?? [],
     availableToolsById,
@@ -3852,7 +3583,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const [voiceTranscription, setVoiceTranscription] = useState<string | null>(null);
   const [lastUserMessage, setLastUserMessage] = useState<string | null>(null);
   const [isWakeWordListening, setIsWakeWordListening] = useState(false);
-  const [greetingTrigger, setGreetingTrigger] = useState(0);
+  const greetingTrigger = 0;
   const lastUserMessageTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const voiceTranscriptionTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastSpeakingDurationMsRef = useRef<number>(0);
@@ -4661,7 +4392,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   });
 
   const effectiveTTSPlaying = isTTSPlaying || isWebSocketTTSPlaying;
-  const shouldSyncTTSState = windowed || !avatarOverlayActive;
   const shouldShowTransientVoiceUserMessage = isVoiceMode && !windowed;
   const isApprovalListening = effectivePendingApproval?.status === 'pending';
   const {
@@ -4712,14 +4442,14 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   }, [voiceStoreSessionId, micAudioLevel, setMicAudioLevel]);
 
   useEffect(() => {
-    if (!voiceStoreSessionId || !shouldSyncTTSState) return;
+    if (!voiceStoreSessionId) return;
     setTTSPlaying(voiceStoreSessionId, effectiveTTSPlaying);
-  }, [voiceStoreSessionId, effectiveTTSPlaying, setTTSPlaying, shouldSyncTTSState]);
+  }, [voiceStoreSessionId, effectiveTTSPlaying, setTTSPlaying]);
 
   useEffect(() => {
-    if (!voiceStoreSessionId || !shouldSyncTTSState) return;
+    if (!voiceStoreSessionId) return;
     setTTSAudioLevel(voiceStoreSessionId, ttsAudioLevel);
-  }, [voiceStoreSessionId, ttsAudioLevel, setTTSAudioLevel, shouldSyncTTSState]);
+  }, [voiceStoreSessionId, ttsAudioLevel, setTTSAudioLevel]);
 
   useEffect(() => {
     if (!voiceStoreSessionId) return;
@@ -5144,22 +4874,14 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     sessionForTimeline.toolExecutions?.length,
     sessionId,
   ]);
-  const fillerUserMessage = sessionForTimeline.messages
-    ?.filter(message => message.role === 'user' && message.hidden !== true)
-    .at(-1);
+
   useOAuthVoiceTimeline({
     enabled: isVoiceMode,
     ready: isWebSocketConnected,
     scope: `${agentId}:${sessionIdForStreams ?? ''}`,
     messages: sessionForTimeline.messages ?? [],
     tools: sessionForTimeline.toolExecutions ?? [],
-    filler:
-      slowTextFillerText && !hasAssistantThoughtAfterLastUser(sessionForTimeline.messages)
-        ? {
-            id: fillerUserMessage?.id ?? String(toTimestamp(fillerUserMessage?.timestamp) ?? 0),
-            text: slowTextFillerText,
-          }
-        : null,
+    filler: null,
     approval:
       effectivePendingApproval?.status === 'pending'
         ? {
@@ -5575,10 +5297,10 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     }
     const wasAvatarMode = prevIsAvatarModeRef.current;
     prevIsAvatarModeRef.current = isVoiceMode;
-    const isEnteringAvatarMode = !wasAvatarMode && isVoiceMode;
-    const isLeavingAvatarMode = wasAvatarMode && !isVoiceMode;
+    const isEnteringVoiceMode = !wasAvatarMode && isVoiceMode;
+    const isLeavingVoiceMode = wasAvatarMode && !isVoiceMode;
 
-    if (isEnteringAvatarMode) {
+    if (isEnteringVoiceMode) {
       if (!isElectronDesktopContext()) {
         void startRecording().catch(error => {
           console.warn(
@@ -5602,23 +5324,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         startRecording().catch(() => {
           setIsVoiceMode(false);
         });
-        const overlayAPI = (
-          window as {
-            avatarOverlayAPI?: {
-              updateMode?: (mode: 'voice' | 'text') => Promise<{ success: boolean }>;
-            };
-          }
-        ).avatarOverlayAPI;
-        overlayAPI?.updateMode?.('voice');
       } else if (windowed && mode === 'voice') {
-        const overlayAPI = (
-          window as {
-            avatarOverlayAPI?: {
-              updateMode?: (mode: 'voice' | 'text') => Promise<{ success: boolean }>;
-            };
-          }
-        ).avatarOverlayAPI;
-        overlayAPI?.updateMode?.('voice');
       } else if (isRemoteChat && recordingState === 'idle') {
         if (!isWebSocketConnected) {
           void connectWebSocket();
@@ -5626,19 +5332,11 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       } else if (!isWebSocketConnected) {
         void connectWebSocket();
       }
-    } else if (isLeavingAvatarMode) {
+    } else if (isLeavingVoiceMode) {
       if (!isElectronDesktopContext() || isWebSocketConnected) {
         disconnectWebSocket();
       }
       if (windowed) {
-        const overlayAPI = (
-          window as {
-            avatarOverlayAPI?: {
-              updateMode?: (mode: 'voice' | 'text') => Promise<{ success: boolean }>;
-            };
-          }
-        ).avatarOverlayAPI;
-        overlayAPI?.updateMode?.('text');
       }
       void reconnectSession();
     }
@@ -5656,46 +5354,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     agentId,
     setIsVoiceMode,
     showError,
-  ]);
-
-  useEffect(() => {
-    if (!windowed) return; // Only applies to overlay windows
-
-    const api = (
-      window as {
-        avatarOverlayAPI?: {
-          onFocusChange?: (cb: (focused: boolean) => void) => () => void;
-        };
-      }
-    ).avatarOverlayAPI;
-
-    if (!api?.onFocusChange) return;
-
-    const unsubscribe = api.onFocusChange((focused: boolean) => {
-      if (!isVoiceMode) return; // Only manage voice when in avatar mode
-
-      if (focused) {
-        setGreetingTrigger(prev => prev + 1);
-        if (!isWebSocketConnected && recordingState === 'idle') {
-          startRecording().catch(console.error);
-        }
-      } else {
-        if (isWebSocketConnected || recordingState !== 'idle') {
-          stopRecording();
-          disconnectWebSocket();
-        }
-      }
-    });
-
-    return unsubscribe;
-  }, [
-    windowed,
-    isVoiceMode,
-    isWebSocketConnected,
-    recordingState,
-    startRecording,
-    stopRecording,
-    disconnectWebSocket,
   ]);
 
   const inlineMode = isPublicLayout || Boolean(props.inlineModeOverride) || windowed;
@@ -5776,9 +5434,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     showInfo,
     forceHydrateLiveStreams,
   });
-  useEffect(() => {
-    overlayOpenStreamRef.current = handleOpenLiveStream;
-  }, [handleOpenLiveStream]);
   const publicStreamExpansionSessionKey =
     sessionIdForStreams ?? sessionForTimeline.id ?? sessionId ?? null;
   const [hasExplicitPublicStreamExpansion, setHasExplicitPublicStreamExpansion] = useState(true);
@@ -6257,7 +5912,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   );
 
   useEffect(() => {
-    if (avatarOverlayActive && !windowed) return;
     const pendingMessage = pendingWakeWordMessageDirect?.trim();
     if (!sessionIdForStreams || !pendingMessage) return;
 
@@ -6274,7 +5928,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       showTransientLastUserMessage(pendingMessage, { durationMs: displayTimeMs });
     }
   }, [
-    avatarOverlayActive,
+
     windowed,
     sessionIdForStreams,
     pendingWakeWordMessageDirect,
@@ -6933,7 +6587,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     startRecording,
     stopRecording,
     setIdle,
-    hasElectronOverlay: INLINE_VOICE_MODE_ENABLED ? false : hasElectronOverlay,
     windowed,
     ensureSessionForVoice,
     setPreferredUIMode,
@@ -7738,7 +7391,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       project={persistedTaskMetadata?.project}
       onOpenProject={openProject}
       projectPending={projectPending}
-      onExpand={!windowed && hasElectronOverlay ? openOverlay : undefined}
+      onExpand={undefined}
       onAgentClick={allowAgentNavigation ? handleAgentClick : undefined}
       logoHref={remoteNewChatHref}
       onLogoClick={remoteNewChatHref ? handleLogoNewChatClick : undefined}
@@ -8047,8 +7700,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     return null;
   }
 
-  const hideOverlayDialogs = avatarOverlayActive && !isPublicLayout && !windowed;
-
   const persistentPresentationContent = preserveLiveStreamOnPresentationChange ? (
     <div
       className={`relative flex h-full w-full min-h-0 min-w-0 flex-1 ${
@@ -8119,9 +7770,9 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         <div className="flex-1 flex flex-col min-h-0 overflow-hidden">{mainPanel}</div>
       </div>
     </div>
-  ) : !hideOverlayDialogs ? (
+  ) : (
     dialogContent
-  ) : null;
+  );
 
   const toolPreviewScope = useMemo(() => sessionIdForStreams ? {
     agentId, sessionId: sessionIdForStreams, deviceId: effectiveRemoteDeviceId,
@@ -8134,7 +7785,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         {isPublicLayout || windowed ? settingsDialogPortal : null}
         {renameDialog}
         {deleteDialog}
-        {!hideOverlayDialogs ? (
+        {(
           <ChatToolApprovalDialog
             pendingApprovals={currentSession?.pendingApprovals ?? []}
             ownerScope={
@@ -8162,7 +7813,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
             onApproveTool={handleApproveTool}
             onRequestToolRejection={requestToolRejection}
           />
-        ) : null}
+        )}
         <ChatReasoningDialogs
           isAssistantReasoningOpen={isAssistantReasoningOpen}
           assistantReasoningMessages={assistantReasoningMessages}
@@ -8180,21 +7831,21 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           setActiveStreamId={setActiveStreamId}
           trackChatInteraction={trackChatInteraction}
         />
-        {!hideOverlayDialogs ? (
+        {(
           <ProviderQuotaDialog
             isOpen={providerQuotaDialogOpen}
             dialog={providerQuotaDialog}
             onClose={dismissProviderQuotaDialog}
             onAbortStreaming={abortStreaming}
           />
-        ) : null}
-        {!hideOverlayDialogs ? (
+        )}
+        {(
           <ChatAutopilotConfirmDialog
             isOpen={autopilotConfirmOpen}
             onResolve={handleAutopilotConfirmClose}
           />
-        ) : null}
-        {!hideOverlayDialogs ? rejectReasonDialog : null}
+        )}
+        {rejectReasonDialog}
         {terminalStreamDialog}
         {expandedStreamDialog}
         <FilePreviewDialog

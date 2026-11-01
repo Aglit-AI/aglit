@@ -38,6 +38,7 @@ import {
   isRetiredCustomTool,
   JSONRPCResponse,
   normalizeProviderInput,
+  withDefaultAgentExamplePhrases,
   createToolPresentation,
   resolveProviderModelSelection,
   SessionSecuritySnapshot,
@@ -61,7 +62,6 @@ import {
   isSessionPersistentlyTerminal,
 } from '../../runtime/desktop-conversation-lifecycle';
 import { stampDeferredToolSoftTimeout } from '../tool/deferred-tool-execution-hints';
-import { buildDeferredPendingReceipt } from '../tool/deferred-tool-result-contract';
 import { appendSessionTimelineEntry, ensureSessionTimeline } from '@aglit-ai/runtime-api/node/conversations/session-timeline-log';
 import { PendingUserMessageService } from '../chat/pending-user-message-service';
 import {
@@ -153,12 +153,6 @@ import {
   buildApprovalRejectionFollowUpMessage,
   buildApprovalRejectionFollowUpResult,
 } from './tool-rejection-followup';
-import {
-  applyAlwaysAllowedActionsForTool,
-  normalizeAllowedActions,
-  resolveAllowedActionsFromToolContexts,
-} from '../../utils/tool-action-allowlist';
-import { scopeManagerChatHistory } from '../../utils/manager-chat-history-scope';
 import { ACTION_PRESENTATION_EXTENSION } from '../../utils/tool-schema-os-filter';
 import { sanitizeToolResponseForStorage } from '../../utils/sanitize-tool-response';
 import { getAppIconBase64 } from '../core/window/window-management-service';
@@ -1013,25 +1007,6 @@ const parsedGlobalTimeout = parseDefaultToolTimeout(
 const GLOBAL_TOOL_TIMEOUT_SECONDS =
   parsedGlobalTimeout === undefined ? DEFAULT_TOOL_TIMEOUT_SECONDS : parsedGlobalTimeout;
 
-// Keep a finite response soft-timeout enabled so long-running tools can return
-// a deferred status instead of stalling the turn indefinitely.
-const DEFAULT_TOOL_RESPONSE_SOFT_TIMEOUT_SECONDS = 10;
-const parseResponseSoftTimeoutSeconds = (raw?: string | null): number | undefined => {
-  if (!raw || !raw.trim()) {
-    return undefined;
-  }
-  const parsed = Number(raw);
-  if (!Number.isFinite(parsed) || parsed <= 0) {
-    return undefined;
-  }
-  return Math.round(parsed);
-};
-const parsedSoftToolResponseTimeout = parseResponseSoftTimeoutSeconds(
-  process.env.AGLIT_DEFAULT_TOOL_RESPONSE_TIMEOUT_SECONDS ?? null
-);
-const GLOBAL_TOOL_RESPONSE_SOFT_TIMEOUT_SECONDS =
-  parsedSoftToolResponseTimeout ?? DEFAULT_TOOL_RESPONSE_SOFT_TIMEOUT_SECONDS;
-
 // Recovery timeout for deferred tool executions (those that already exceeded soft-timeout and
 // continued in background). Kept scoped to quick-turn custom invokes to avoid impacting
 // intentionally long-running tools.
@@ -1061,7 +1036,6 @@ const parsedCompletionProofDeferredRecoveryTimeout = parseDeferredRecoveryTimeou
 const COMPLETION_PROOF_DEFERRED_RECOVERY_TIMEOUT_SECONDS =
   parsedCompletionProofDeferredRecoveryTimeout ??
   DEFAULT_COMPLETION_PROOF_DEFERRED_RECOVERY_TIMEOUT_SECONDS;
-const DEFAULT_WEB_CUSTOM_TOOL_RESPONSE_SOFT_TIMEOUT_MS = 8_000;
 const DEFAULT_WEB_DEFERRED_RECOVERY_TIMEOUT_MS = 75_000;
 const MAX_WEB_DEFERRED_RECOVERY_TIMEOUT_MS = 105_000;
 
@@ -1468,13 +1442,10 @@ export class AgentManagementService {
       };
     }
 
-    let appIcon = params.appIcon;
-    if (!appIcon && fallbackPresentation.appIcon) {
-      appIcon = fallbackPresentation.appIcon;
-    }
-    if (!appIcon && fallbackPresentation.appId) {
+    let appIcon = fallbackPresentation.appIcon ?? params.appIcon;
+    if (!fallbackPresentation.appIcon && fallbackPresentation.appId) {
       try {
-        appIcon = normalizeOptionalString(await getAppIconBase64(fallbackPresentation.appId));
+        appIcon = normalizeOptionalString(await getAppIconBase64(fallbackPresentation.appId)) ?? appIcon;
       } catch {
         // Best-effort icon lookup; retain null if unavailable.
       }
@@ -1621,37 +1592,6 @@ export class AgentManagementService {
       action === 'respond_to_user' ||
       action === 'request_user_input'
     );
-  }
-
-  private resolveToolResponseSoftTimeoutMillis(
-    toolId?: string,
-    toolArgs?: Record<string, any> | null,
-    _options?: {
-      userInitiated?: boolean;
-      source?: string | null;
-    }
-  ): number | null {
-    if (this.shouldBypassToolResponseSoftTimeout(toolId, toolArgs)) {
-      return null;
-    }
-
-    const action = typeof toolArgs?.action === 'string' ? toolArgs.action.trim() : null;
-    if (toolId === 'p1_file' && action === 'image_to_text') {
-      // OCR can pay a one-time vision-worker cold start cost; avoid premature deferred responses.
-      return Math.max(Math.max(1, GLOBAL_TOOL_RESPONSE_SOFT_TIMEOUT_SECONDS), 45) * 1000;
-    }
-    if (toolId === 'p1_custom' && action === 'invoke') {
-      const targetToolId =
-        typeof toolArgs?.x_aglit_tool_name === 'string' ? toolArgs.x_aglit_tool_name.trim() : '';
-
-      if (/^custom_web_/i.test(targetToolId)) {
-        // Keep web custom tools responsive: return deferred status quickly and let the
-        // background execution continue while the agent polls/checks progress.
-        return DEFAULT_WEB_CUSTOM_TOOL_RESPONSE_SOFT_TIMEOUT_MS;
-      }
-    }
-
-    return Math.max(1, GLOBAL_TOOL_RESPONSE_SOFT_TIMEOUT_SECONDS) * 1000;
   }
 
   private resolveDeferredToolRecoveryTimeoutMillis(
@@ -3177,6 +3117,7 @@ export class AgentManagementService {
   }
 
   private ensureAlwaysEnabledTools(agent: AgentConfig): AgentConfig {
+    agent = withDefaultAgentExamplePhrases(agent);
     const sourceToolIds = Array.isArray(agent.toolIds) ? [...agent.toolIds] : [];
     const toolIds = this.ensureAlwaysEnabledToolIds(sourceToolIds);
     const canonicalAgentName = resolveCanonicalAgentName(agent.id, agent.name);
@@ -3955,28 +3896,7 @@ export class AgentManagementService {
             }
           }
 
-          const rawAllowedActions = (toolContext as Record<string, unknown>).allowedActions;
-          if (rawAllowedActions !== undefined) {
-            if (
-              !Array.isArray(rawAllowedActions) ||
-              !rawAllowedActions.every(value => typeof value === 'string')
-            ) {
-              errors.push(
-                `toolIdToAgentSpecificToolContext.${toolId}.allowedActions must be string[]`
-              );
-            } else {
-              const normalizedAllowedActions = normalizeAllowedActions(rawAllowedActions);
-              if (normalizedAllowedActions === null) {
-                errors.push(
-                  `toolIdToAgentSpecificToolContext.${toolId}.allowedActions must be string[]`
-                );
-              } else if (normalizedAllowedActions.length !== rawAllowedActions.length) {
-                warnings.push(
-                  `toolIdToAgentSpecificToolContext.${toolId}.allowedActions has duplicates or empty values`
-                );
-              }
-            }
-          }
+
         }
       }
     }
@@ -4380,27 +4300,11 @@ export class AgentManagementService {
 
       // The configured tool list is a model-discovery preference. Any registered
       // active tool is callable after the same authenticated agent/session admission.
-      // Resource scope, generated inputs, action restrictions and approvals below
+      // Resource scope, generated inputs and approvals below
       // remain authoritative; retired execution never re-enters a legacy provider.
       if (getToolSchema(stableId)?.isRetired) {
         res.status(410).json({ jsonrpc: '2.0', id: req.body.id || null,
           error: { code: -32003, message: `Tool is retired: ${stableId}` } });
-        return;
-      }
-
-      // Role comes from the loaded agent configuration, never request arguments.
-      const historyScopeError = scopeManagerChatHistory({
-        role: agentConfig.orgRole,
-        agentId,
-        toolId: stableId,
-        args,
-      });
-      if (historyScopeError) {
-        res.status(403).json({
-          jsonrpc: '2.0',
-          id: req.body.id || null,
-          error: { code: -32003, message: historyScopeError },
-        });
         return;
       }
 
@@ -4440,7 +4344,8 @@ export class AgentManagementService {
       // A terminal owner has accepted the authenticated, schema-validated
       // request. Inform its forwarding runtime before approval can hold the
       // final response open; this does not approve or execute the tool.
-      if (stableId === 'p1_terminal') res.writeContinue?.();
+      if (stableId === 'p1_terminal' && req.headers.expect?.toLowerCase() === '100-continue')
+        res.writeContinue?.();
 
       const { override: toolContextOverride, defaultOverride: defaultToolContextOverride } =
         this.resolveToolContextOverrides(agentConfig, tool, toolName);
@@ -4450,43 +4355,6 @@ export class AgentManagementService {
           defaultToolContextOverride,
           toolContextOverride
         ) || {};
-
-      const allowedActions = this.resolveAllowedActionsForTool(agentConfig, tool, toolName);
-      if (allowedActions !== null) {
-        const requestedOperation = this.getToolOperation(args)?.toLowerCase();
-        if (!requestedOperation) {
-          const errorResponse = {
-            jsonrpc: '2.0',
-            id: req.body.id || null,
-            error: {
-              code: -32602,
-              message: `Tool action is required for ${toolName} because allowedActions is configured for this agent`,
-              data: {
-                allowedActions,
-              },
-            },
-          };
-          res.status(400).json(errorResponse);
-          return;
-        }
-
-        if (!allowedActions.includes(requestedOperation)) {
-          const errorResponse = {
-            jsonrpc: '2.0',
-            id: req.body.id || null,
-            error: {
-              code: -32003,
-              message: `Action "${requestedOperation}" is not allowed for tool ${toolName} on agent ${agentId}`,
-              data: {
-                allowedActions,
-                requestedAction: requestedOperation,
-              },
-            },
-          };
-          res.status(403).json(errorResponse);
-          return;
-        }
-      }
 
       const directSheetsValidationFailure = this.validateSheetsImageRequestBeforeApproval(
         toolName || tool.id || tool.name || '',
@@ -5660,19 +5528,6 @@ export class AgentManagementService {
       );
       const persistToolExecution = persistToolExecutionRequested;
       persistToolExecutionForNonStreaming = persistToolExecution;
-      const shouldAutoResumeAfterDirectToolExecution =
-        !getAuthenticatedEmployeeTaskDelegation(req) &&
-        this.shouldAutoResumeDirectToolSession({
-          meta: _meta,
-          sessionId: requestSessionId,
-          toolName,
-          toolArgs: args,
-          hasProviderOwner: getActiveProviderInvocations(true, 'runtime').some(
-            invocation =>
-              invocation.sessionId === requestSessionId && invocation.agentId === agentId
-          ),
-        });
-
       const toolSource = _meta?.source === 'user' ? 'user' : 'automation';
       let toolDisplayName = tool.displayName || toolName;
       let resolvedToolIdForMetadata = tool.id;
@@ -5858,211 +5713,6 @@ export class AgentManagementService {
           metadata: toolMetadataForLogs,
         });
       }
-
-      const runDeferredSuccessHandling = async (deferredResult: CallToolResult): Promise<void> => {
-        verboseLog(`✅ [AgentManagementService] Deferred tool execution completed: ${toolName}`);
-
-        if (requestedChatTitle && sessionPath && requestSessionId) {
-          void updateSessionTitle(sessionPath, requestedChatTitle).then(appliedTitle => {
-            if (appliedTitle) {
-              setSessionTitle(requestSessionId!, appliedTitle);
-              void container
-                .resolve(TaskService)
-                .syncChatSessionTaskMetadata(requestSessionId!, { title: appliedTitle })
-                .catch(error => {
-                  console.warn('[AgentManagementService] Failed to sync chat task title:', error);
-                });
-              emitEventToSession(requestSessionId!, {
-                type: 'session_title_updated',
-                title: appliedTitle,
-                timestamp: new Date().toISOString(),
-              });
-            }
-          });
-        }
-
-        const resultMeta =
-          deferredResult && typeof deferredResult === 'object' && (deferredResult as any)._meta;
-        const resolvedDisplayName =
-          resultMeta && typeof resultMeta.displayName === 'string' && resultMeta.displayName.trim()
-            ? resultMeta.displayName.trim()
-            : toolDisplayName;
-
-        // Persist the terminal tool result before publishing completion or starting a provider
-        // continuation. Approval owners can outlive the provider process that requested the tool;
-        // resuming from an event that raced this write reconstructs the stale PENDING_EXECUTION
-        // state and makes a completed approval appear permanently stuck.
-        let approvalResultPersisted = false;
-        if (sessionPath && persistToolExecution) {
-          const logStart = Date.now();
-          await this.logToolExecution(agentId, toolName, args, deferredResult, sessionPath, {
-            toolExecutionId,
-            displayName: toolDisplayName,
-            metadata: toolMetadataForLogs,
-          })
-            .then(() => {
-              approvalResultPersisted = true;
-            })
-            .catch(error => {
-              console.warn('⚠️ [AgentManagementService] Failed to log tool execution:', error);
-            });
-          const logMs = Date.now() - logStart;
-          if (logMs > 250) {
-            console.log(
-              `[ToolLatency] tool_log session=${requestSessionId ?? 'unknown'} tool=${toolName} durationMs=${logMs}`
-            );
-          }
-        }
-
-        const toolDurationMs = Date.now() - toolStartTimeMs;
-        console.log(
-          `[ToolLatency] tool_complete session=${requestSessionId ?? 'unknown'} tool=${toolName} durationMs=${toolDurationMs} toolExecutionId=${toolExecutionId}`
-        );
-        emitToolEvent('tool_complete', {
-          id: toolExecutionId,
-          toolName,
-          displayName: resolvedDisplayName,
-          arguments: args,
-          result: deferredResult,
-          isError: deferredResult?.isError === true,
-          timestamp: new Date().toISOString(),
-          metadata: {
-            ...baseMetadata,
-            displayName: resolvedDisplayName,
-            isExecuting: false,
-            durationMs: toolDurationMs,
-          },
-        });
-
-        if (persistToolExecution) {
-          verboseLog(`🔄 [AgentManagementService] Syncing remote snapshots for: ${toolName}`);
-          const snapshotSyncStart = Date.now();
-          void this.syncRemoteSnapshotsAfterTool(
-            agentId,
-            requestSessionId,
-            toolName,
-            deferredResult
-          )
-            .then(() => {
-              const syncMs = Date.now() - snapshotSyncStart;
-              if (syncMs > 250) {
-                console.log(
-                  `[ToolLatency] remote_snapshot_sync session=${requestSessionId ?? 'unknown'} tool=${toolName} durationMs=${syncMs}`
-                );
-              }
-              verboseLog(`✅ [AgentManagementService] Remote snapshots synced for: ${toolName}`);
-            })
-            .catch(() => {
-              // syncRemoteSnapshotsAfterTool already logs failures
-            });
-        }
-
-        if (
-          (shouldAutoResumeAfterDirectToolExecution ||
-            (pendingToolExecutionIdFromApproval && approvalResultPersisted)) &&
-          requestSessionId &&
-          sessionPath &&
-          !this.isSessionProviderActive(requestSessionId)
-        ) {
-          void this.resumeAfterDeferredToolCompletion({
-            agentId,
-            sessionId: requestSessionId,
-            sessionPath,
-            toolName,
-            toolResult: deferredResult,
-          });
-        }
-      };
-
-      const runDeferredErrorHandling = async (deferredError: unknown): Promise<void> => {
-        let approvalResultPersisted = false;
-        console.error('Execute tool error (deferred):', deferredError);
-        const deferredErrorMessage =
-          deferredError instanceof Error ? deferredError.message : 'Failed to execute tool';
-
-        if (requestSessionId) {
-          const errorMetadata: Record<string, unknown> = {
-            provider: 'mcp',
-            agentId,
-            sessionId: requestSessionId,
-            toolExecutionId,
-            isExecuting: false,
-          };
-
-          const errorPayload = {
-            id: toolExecutionId,
-            toolName,
-            displayName: toolDisplayName,
-            arguments: args,
-            result: null,
-            isError: true,
-            timestamp: new Date().toISOString(),
-            metadata: {
-              ...errorMetadata,
-              durationMs: toolStartTimeMs > 0 ? Date.now() - toolStartTimeMs : undefined,
-              ...(baseMetadataForNonStreaming ?? {}),
-              isExecuting: false,
-            },
-          };
-
-          emitToolEvent('tool_complete', errorPayload);
-          emitToolEvent('tool_error', {
-            ...errorPayload,
-            error: deferredErrorMessage,
-          });
-        }
-
-        if (sessionPath && persistToolExecution) {
-          const errorResult = {
-            isError: true,
-            content: [
-              {
-                type: 'text',
-                text: deferredErrorMessage,
-              },
-            ],
-          };
-          await this.logToolExecution(agentId, toolName, args, errorResult, sessionPath, {
-            toolExecutionId,
-            message: deferredErrorMessage,
-            displayName: toolDisplayName,
-            metadata: toolMetadataForLogs,
-          })
-            .then(() => {
-              approvalResultPersisted = true;
-            })
-            .catch(logError => {
-              console.warn(
-                '⚠️ [AgentManagementService] Failed to log errored tool execution:',
-                logError
-              );
-            });
-        }
-
-        if (
-          (shouldAutoResumeAfterDirectToolExecution ||
-            (pendingToolExecutionIdFromApproval && approvalResultPersisted)) &&
-          requestSessionId &&
-          sessionPath &&
-          !this.isSessionProviderActive(requestSessionId)
-        ) {
-          void this.resumeAfterDeferredToolCompletion({
-            agentId,
-            sessionId: requestSessionId,
-            sessionPath,
-            toolName,
-            toolResult: {
-              isError: true,
-              content: [
-                {
-                  type: 'text',
-                  text: deferredErrorMessage,
-                },
-              ],
-            },
-          });
-        }
-      };
 
       // Reject before allocating a timer: a stopped request never enters the
       // execution cleanup below.
@@ -6273,135 +5923,6 @@ export class AgentManagementService {
         }
         this.unregisterActiveToolExecution(requestSessionId, toolExecutionId);
       });
-
-      const responseSoftTimeoutMs = awaitUiReadResult
-        ? null
-        : this.resolveToolResponseSoftTimeoutMillis(toolName, args, {
-            userInitiated,
-            source: typeof _meta?.source === 'string' ? _meta.source : null,
-          });
-      let responseSoftTimeoutHandle: NodeJS.Timeout | null = null;
-      let deferredRecoveryHandle: NodeJS.Timeout | null = null;
-      let deferredRecoverySeconds: number | null = null;
-      if (responseSoftTimeoutMs !== null) {
-        const responseSoftTimeoutPromise = new Promise<'soft_timeout'>(resolve => {
-          responseSoftTimeoutHandle = setTimeout(
-            () => resolve('soft_timeout'),
-            responseSoftTimeoutMs
-          );
-        });
-
-        const softTimeoutOutcome = await Promise.race([
-          executeToolPromise.then(
-            () => 'completed' as const,
-            () => 'completed' as const
-          ),
-          responseSoftTimeoutPromise,
-        ]);
-
-        if (softTimeoutOutcome === 'soft_timeout') {
-          const softTimeoutSeconds = Math.max(1, Math.round(responseSoftTimeoutMs / 1000));
-          const pendingToolUseFilePath = this.toolExecutionFileMap.get(toolExecutionId) ?? null;
-          const pendingSessionAssetPath = this.buildToolUseSessionAssetPath(
-            agentId,
-            requestSessionId,
-            sessionPath,
-            pendingToolUseFilePath
-          );
-
-          console.warn(
-            `⏳ [AgentManagementService] Tool response soft-timeout: ${toolName} (${softTimeoutSeconds}s), execution continues in background`
-          );
-          await stampDeferredToolSoftTimeout({
-            toolUseFilePath: pendingToolUseFilePath,
-            toolExecutionId,
-            timeoutMs: responseSoftTimeoutMs,
-          });
-
-          const deferredRecoveryMs = this.resolveDeferredToolRecoveryTimeoutMillis(
-            toolName,
-            args,
-            toolTimeoutMs,
-            responseSoftTimeoutMs
-          );
-          if (deferredRecoveryMs !== null && cancellationController && requestSessionId) {
-            const recoverySessionId = requestSessionId;
-            deferredRecoverySeconds = Math.max(1, Math.round(deferredRecoveryMs / 1000));
-            deferredRecoveryHandle = setTimeout(() => {
-              if (!this.activeToolExecutions.get(recoverySessionId)?.has(toolExecutionId)) {
-                return;
-              }
-              const reason = `Deferred tool execution exceeded recovery timeout (${deferredRecoverySeconds}s)`;
-              console.warn(
-                `⛑️ [AgentManagementService] Auto-cancelling deferred tool execution: ${toolName} (${toolExecutionId}) after ${deferredRecoverySeconds}s`
-              );
-              try {
-                cancellationController.abort(new ToolExecutionCancelledError(reason));
-              } catch (abortError) {
-                console.warn(
-                  '⚠️ [AgentManagementService] Failed to auto-cancel deferred tool execution:',
-                  abortError
-                );
-              }
-            }, deferredRecoveryMs);
-          }
-
-          const clearDeferredRecoveryHandle = () => {
-            if (deferredRecoveryHandle) {
-              clearTimeout(deferredRecoveryHandle);
-              deferredRecoveryHandle = null;
-            }
-          };
-
-          void executeToolPromise
-            .then(async deferredResult => {
-              await runDeferredSuccessHandling(deferredResult);
-            })
-            .catch(async deferredError => {
-              await runDeferredErrorHandling(deferredError);
-            })
-            .finally(clearDeferredRecoveryHandle);
-
-          const pendingReceipt = buildDeferredPendingReceipt({
-            toolExecutionId,
-            toolName,
-            timeoutMs: responseSoftTimeoutMs,
-            recoveryTimeoutMs:
-              deferredRecoveryHandle && deferredRecoverySeconds !== null
-                ? deferredRecoverySeconds * 1000
-                : null,
-            sessionAssetPath: pendingSessionAssetPath,
-          });
-
-          const timeoutResult: CallToolResult = {
-            content: [{ type: 'text', text: JSON.stringify(pendingReceipt) }],
-            isError: false,
-            _meta: {
-              executionId: toolExecutionId,
-              deferred: true,
-              timedOut: true,
-              timeoutMs: responseSoftTimeoutMs,
-              isExecuting: true,
-              ...(pendingSessionAssetPath
-                ? { toolUseSessionAssetPath: pendingSessionAssetPath }
-                : {}),
-            },
-          };
-
-          const timeoutResponse: JSONRPCResponse = {
-            jsonrpc: '2.0',
-            id: req.body.id || null,
-            result: timeoutResult,
-          };
-          res.status(200).json(timeoutResponse);
-          return;
-        }
-      }
-
-      if (responseSoftTimeoutHandle) {
-        clearTimeout(responseSoftTimeoutHandle);
-        responseSoftTimeoutHandle = null;
-      }
 
       const result = await executeToolPromise;
       verboseLog(`✅ [AgentManagementService] Tool execution completed: ${toolName}`);
@@ -7649,26 +7170,6 @@ export class AgentManagementService {
     return merged;
   }
 
-  private resolveAllowedActionsForTool(
-    agentConfig: AgentConfig,
-    tool: ProviderTool,
-    requestedToolName: string
-  ): string[] | null {
-    const { override, defaultOverride } = this.resolveToolContextOverrides(
-      agentConfig,
-      tool,
-      requestedToolName
-    );
-    const allowedActions = resolveAllowedActionsFromToolContexts(
-      override as Partial<AgentToolContext> | undefined,
-      defaultOverride as Partial<AgentToolContext> | undefined
-    );
-    const normalizedToolId = normalizeToolIdentifier(
-      requestedToolName || tool.id || tool.name || ''
-    );
-    return applyAlwaysAllowedActionsForTool(normalizedToolId, allowedActions);
-  }
-
   private resolveAutoExecuteSetting(setting: unknown, operation?: string): boolean | undefined {
     if (typeof setting === 'boolean') {
       return setting;
@@ -8744,35 +8245,6 @@ export class AgentManagementService {
     }
 
     return false;
-  }
-
-  public async executeToolsChildAllowedActions(params: {
-    agentId: string;
-    toolName: string;
-  }): Promise<string[] | null> {
-    const agentConfig = await this.getAgent(params.agentId);
-    if (!agentConfig) {
-      return null;
-    }
-
-    let tool: ProviderTool | null = null;
-    try {
-      const toolsProvider = this.requireToolsProviderService();
-      tool = (await toolsProvider.findTool(params.toolName)) ?? null;
-    } catch {
-      tool = null;
-    }
-
-    if (!tool) {
-      const schemaReadOnly = this.resolveSchemaReadOnlyActions(params.toolName);
-      tool = {
-        id: params.toolName,
-        name: params.toolName,
-        ...(schemaReadOnly !== undefined ? { isReadOnly: schemaReadOnly } : {}),
-      } as ProviderTool;
-    }
-
-    return this.resolveAllowedActionsForTool(agentConfig, tool, params.toolName);
   }
 
   public async executeToolsChildRequiresApproval(params: {
@@ -12409,33 +11881,6 @@ export class AgentManagementService {
       return true;
     }
     return false;
-  }
-
-  private shouldAutoResumeDirectToolSession(options: {
-    meta: AglitToolRequestMeta;
-    sessionId?: string;
-    toolName?: string;
-    toolArgs?: Record<string, any> | null;
-    hasProviderOwner?: boolean;
-  }): boolean {
-    const { meta, sessionId, toolName, toolArgs } = options;
-
-    // A persisted SDK tool receipt is not an agent conversation. Capture native ownership
-    // at dispatch, so a genuine deferred provider tool can recover after its owner exits.
-    if (meta?.source !== 'mcp_stdio' || options.hasProviderOwner !== true) return false;
-    if (!sessionId || sessionId === 'hidden') {
-      return false;
-    }
-    if (meta?.persistExecution === false) {
-      return false;
-    }
-
-    const action = typeof toolArgs?.action === 'string' ? toolArgs.action.trim() : '';
-    if (toolName === 'p1_chat' && action !== 'send_message') {
-      return false;
-    }
-
-    return true;
   }
 
 

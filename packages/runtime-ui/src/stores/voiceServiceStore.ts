@@ -30,26 +30,6 @@ import { useProviderSettingsStore } from './providerSettingsStore';
 export type { VoiceEvent, SpeakerSegment } from '../hooks/useAudioRecorder';
 import type { VoiceEvent, SpeakerSegment } from '../hooks/useAudioRecorder';
 
-// ─── IPC Bridge Mode Detection ───────────────────────────────────────────────
-// Overlay windows use IPC bridge mode instead of creating their own WebSocket.
-// This ensures only the main window owns the single WebSocket connection.
-//
-// IMPORTANT: Detection must be LAZY (checked at runtime) not EAGER (at module load).
-// The preload script's contextBridge.exposeInMainWorld runs AFTER module evaluation,
-// so checking window.avatarOverlayAPI at module load time always returns undefined.
-
-interface AvatarOverlayAPI {
-  onSessionEvent: (callback: (event: { type: string; payload: unknown }) => void) => () => void;
-  onSessionUpdate?: (callback: (sessionId: string) => void) => () => void;
-  startVoiceInput: () => void;
-  stopVoiceInput: () => void;
-  getSessionId: () => string | null;
-  getAgentId: () => string | null;
-  // Accepts explicit agentId/sessionId to handle race condition where
-  // message is sent before onInit sets the preload's cached IDs
-  sendMessage: (message: string, agentId?: string, sessionId?: string) => void;
-}
-
 interface MobileNativeVoiceTransport {
   isAvailable?: boolean;
   start: (payload: {
@@ -80,89 +60,13 @@ function getMobileNativeVoiceTransport(): MobileNativeVoiceTransport | null {
   return candidate as MobileNativeVoiceTransport;
 }
 
-// Cache the overlay window detection result after first check
-let _isOverlayWindowCached: boolean | null = null;
-
-/**
- * Lazy detection of overlay window context.
- * Must be called at runtime (e.g., in connect()) not at module initialization.
- *
- * Detection order (more reliable first):
- * 1. __AGLIT_WINDOW_ROLE__ - set synchronously in entry files before React renders
- * 2. avatarOverlayAPI - set by preload script, may have race condition
- */
-function isInOverlayWindow(): boolean {
-  if (_isOverlayWindowCached !== null) {
-    return _isOverlayWindowCached;
-  }
-
-  if (typeof window === 'undefined') {
-    return false;
-  }
-
-  // First check __AGLIT_WINDOW_ROLE__ - this is set synchronously in entry files
-  // (e.g., session-overlay-entry.tsx line 27) BEFORE any React code runs,
-  // making it more reliable than avatarOverlayAPI which depends on preload timing.
-  const role = (window as { __AGLIT_WINDOW_ROLE__?: string }).__AGLIT_WINDOW_ROLE__;
-  if (role === 'session-overlay') {
-    _isOverlayWindowCached = true;
-    console.log(
-      '🎤 [VoiceService] Detected overlay window via WINDOW_ROLE - will use IPC bridge mode'
-    );
-    return true;
-  }
-
-  // Fallback to avatarOverlayAPI check (for backwards compatibility)
-  const hasOverlayAPI = Boolean((window as { avatarOverlayAPI?: unknown }).avatarOverlayAPI);
-  if (hasOverlayAPI) {
-    _isOverlayWindowCached = true;
-    console.log(
-      '🎤 [VoiceService] Detected overlay window via avatarOverlayAPI - will use IPC bridge mode'
-    );
-    return true;
-  }
-
-  // Only cache false if we're definitely in the main window
-  // (main.tsx sets __AGLIT_WINDOW_ROLE__ = 'main')
-  if (role === 'main') {
-    _isOverlayWindowCached = false;
-    return false;
-  }
-
-  // Unknown role - don't cache, keep checking
-  // This handles the edge case where detection happens before entry file sets the role
-  return false;
-}
-
-function getAvatarOverlayAPI(): AvatarOverlayAPI | null {
-  if (typeof window === 'undefined') return null;
-  return (window as { avatarOverlayAPI?: AvatarOverlayAPI }).avatarOverlayAPI ?? null;
-}
-
 function isSecondaryElectronWindow(): boolean {
   if (typeof window === 'undefined') return false;
   const role = (window as { __AGLIT_WINDOW_ROLE__?: string }).__AGLIT_WINDOW_ROLE__;
   if (role && role !== 'main') {
     return true;
   }
-  return isInOverlayWindow();
-}
-
-// Main window's electronAPI for forwarding events to overlay
-interface ElectronAvatarModeAPI {
-  forwardSessionEvent: (
-    sessionIdOrAgentId: string,
-    eventType: string,
-    payload: unknown,
-    isAgentId?: boolean
-  ) => void;
-}
-
-function getElectronAvatarModeAPI(): ElectronAvatarModeAPI | null {
-  if (typeof window === 'undefined') return null;
-  const electronAPI = (window as { electronAPI?: { avatarMode?: ElectronAvatarModeAPI } })
-    .electronAPI;
-  return electronAPI?.avatarMode ?? null;
+  return false;
 }
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -408,6 +312,7 @@ interface VoiceServiceState {
   _reconnectTimeout: NodeJS.Timeout | null;
   _closedAt4000Timestamp: number | null; // Track when closed with code 4000 to enforce cooldown
   _connectionInProgress: boolean; // Track when a connection attempt is in progress
+  _captureGeneration: number;
   _captureInProgress: boolean; // Track when audio capture is being started
   _ttsStartTime: number;
   _ttsEndTime: number;
@@ -817,6 +722,7 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
     _reconnectTimeout: null,
     _closedAt4000Timestamp: null,
     _connectionInProgress: false,
+    _captureGeneration: 0,
     _captureInProgress: false,
     _ttsStartTime: 0,
     _ttsEndTime: 0,
@@ -841,65 +747,6 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
     connect: async () => {
       const state = get();
       if (state._nativeVoiceTransportStarting || state._nativeVoiceTransportActive) {
-        return;
-      }
-
-      // ─── IPC Bridge Mode (Overlay Window) ───────────────────────────────────
-      // In overlay window, skip WebSocket creation and set up IPC listener instead.
-      // Voice events come from main window via IPC.
-      if (isInOverlayWindow()) {
-        if (state.connectionState === 'connected') {
-          console.log('🎤 [VoiceService] IPC bridge already connected');
-          return;
-        }
-
-        console.log('🎤 [VoiceService] Connecting in IPC bridge mode (overlay window)');
-        set({ connectionState: 'connecting' });
-
-        const overlayAPI = getAvatarOverlayAPI();
-        if (!overlayAPI) {
-          console.error('🎤 [VoiceService] Overlay API not available');
-          set({ connectionState: 'error', error: 'Overlay API not available' });
-          return;
-        }
-
-        // Set up IPC listener for voice events from main window
-        const unsubscribe = overlayAPI.onSessionEvent(event => {
-          if (event.type === 'voice-event') {
-            get()._handleVoiceEvent(event.payload as VoiceEvent);
-          } else if (event.type === 'voice-audio') {
-            // TTS audio data from main window (base64 encoded for IPC transfer)
-            const payload = event.payload as { base64: string; byteLength: number };
-            try {
-              // Decode base64 to ArrayBuffer
-              const binaryString = atob(payload.base64);
-              const bytes = new Uint8Array(binaryString.length);
-              for (let i = 0; i < binaryString.length; i++) {
-                bytes[i] = binaryString.charCodeAt(i);
-              }
-              const audioData = bytes.buffer;
-
-              const currentState = get();
-              const forwardSessionId = resolveVoiceForwardSessionId(currentState);
-              const sub = resolveVoiceEventSubscription(
-                currentState,
-                forwardSessionId,
-                currentState.activeAgentId
-              );
-              sub?.onTTSAudio?.(audioData);
-            } catch (err) {
-              console.error('🎤 [VoiceService] Failed to decode TTS audio:', err);
-            }
-          }
-        });
-
-        set({
-          connectionState: 'connected',
-          _ipcUnsubscribe: unsubscribe,
-          _hasConfigAck: true, // IPC mode doesn't need config ack
-        });
-
-        console.log('🎤 [VoiceService] IPC bridge connected');
         return;
       }
 
@@ -1071,30 +918,6 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
                 // Forward TTS audio to overlay via IPC (main window only)
                 const latestState = get();
                 const forwardSessionId = resolveVoiceForwardSessionId(latestState);
-                if (!isInOverlayWindow() && forwardSessionId) {
-                  const avatarModeAPI = getElectronAvatarModeAPI();
-                  if (avatarModeAPI) {
-                    // Convert ArrayBuffer to base64 for IPC transfer
-                    // Use chunked conversion to avoid stack overflow with large audio buffers
-                    const uint8Array = new Uint8Array(audioData);
-                    let base64 = '';
-                    const chunkSize = 0x8000; // 32KB chunks to stay well under stack limit
-                    for (let i = 0; i < uint8Array.length; i += chunkSize) {
-                      const chunk = uint8Array.subarray(
-                        i,
-                        Math.min(i + chunkSize, uint8Array.length)
-                      );
-                      base64 += String.fromCharCode.apply(null, chunk as unknown as number[]);
-                    }
-                    base64 = btoa(base64);
-                    avatarModeAPI.forwardSessionEvent(
-                      forwardSessionId,
-                      'voice-audio',
-                      { base64, byteLength: audioData.byteLength },
-                      false
-                    );
-                  }
-                }
 
                 const routingState = get();
                 const sub = resolveVoiceEventSubscription(
@@ -1336,66 +1159,7 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
     },
 
     startCapture: async (deviceId?: string) => {
-      console.log('🎤 [VoiceService] startCapture called, isOverlayWindow:', isInOverlayWindow());
       const state = get();
-
-      // ─── IPC Bridge Mode (Overlay Window) ───────────────────────────────────
-      // In overlay, send command to main window instead of capturing locally.
-      if (isInOverlayWindow()) {
-        const overlayAPI = getAvatarOverlayAPI();
-        if (overlayAPI) {
-          const overlaySessionId = overlayAPI.getSessionId();
-          const overlayAgentId = overlayAPI.getAgentId();
-          if (!overlaySessionId || !overlayAgentId) {
-            console.log(
-              '🎤 [VoiceService] Overlay session not ready, waiting before start capture',
-              {
-                hasSessionId: Boolean(overlaySessionId),
-                hasAgentId: Boolean(overlayAgentId),
-              }
-            );
-            if (!state._overlayCapturePending) {
-              set({ _overlayCapturePending: true, isCapturing: false });
-            }
-            if (!state._overlayCaptureUnsubscribe && overlayAPI.onSessionUpdate) {
-              const unsubscribe = overlayAPI.onSessionUpdate(sessionId => {
-                const latestAgentId = overlayAPI.getAgentId();
-                if (!sessionId || !latestAgentId) {
-                  return;
-                }
-                const latestState = get();
-                if (!latestState._overlayCapturePending) {
-                  return;
-                }
-                console.log('🎤 [VoiceService] Overlay session ready, starting capture', {
-                  sessionId,
-                  agentId: latestAgentId,
-                });
-                latestState._overlayCaptureUnsubscribe?.();
-                set({ _overlayCapturePending: false, _overlayCaptureUnsubscribe: null });
-                overlayAPI.startVoiceInput();
-                set({ isCapturing: true });
-              });
-              set({ _overlayCaptureUnsubscribe: unsubscribe });
-            }
-          } else {
-            if (state.isCapturing && !state._overlayCapturePending) {
-              console.log('🎤 [VoiceService] Already capturing');
-              return;
-            }
-            if (state._overlayCaptureUnsubscribe) {
-              state._overlayCaptureUnsubscribe();
-            }
-            set({ _overlayCapturePending: false, _overlayCaptureUnsubscribe: null });
-            console.log('🎤 [VoiceService] Sending start capture command via IPC');
-            overlayAPI.startVoiceInput();
-            set({ isCapturing: true });
-          }
-        } else {
-          console.error('🎤 [VoiceService] Overlay API not available for capture');
-        }
-        return;
-      }
 
       if (state.isCapturing) {
         console.log('🎤 [VoiceService] Already capturing');
@@ -1411,7 +1175,8 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
       }
 
       // Mark capture as in progress BEFORE any async operations
-      set({ _captureInProgress: true });
+      const captureGeneration = state._captureGeneration + 1;
+      set({ _captureInProgress: true, _captureGeneration: captureGeneration });
 
       const nativeTransport = getMobileNativeVoiceTransport();
       if (nativeTransport) {
@@ -1631,6 +1396,7 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
         }
       }
 
+      if (get()._captureGeneration !== captureGeneration) return;
       const ws = get()._ws;
       if (!ws || ws.readyState !== WebSocket.OPEN) {
         console.error('🎤 [VoiceService] WebSocket not connected');
@@ -1669,6 +1435,10 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
           return;
         }
 
+        if (get()._captureGeneration !== captureGeneration) {
+          stream.getTracks().forEach(track => track.stop());
+          return;
+        }
         const tracks = stream.getAudioTracks();
         if (tracks.length === 0) {
           console.error('❌ [VoiceService] No audio tracks available from microphone');
@@ -1695,9 +1465,15 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
         const workletUrl = URL.createObjectURL(blob);
 
         await audioContext.audioWorklet.addModule(workletUrl);
+        if (get()._captureGeneration !== captureGeneration) {
+          stream.getTracks().forEach(track => track.stop());
+          await audioContext.close();
+          URL.revokeObjectURL(workletUrl);
+          return;
+        }
         const workletNode = new AudioWorkletNode(audioContext, 'pcm-processor');
 
-        const overlayMode = isInOverlayWindow();
+        const overlayMode = false;
 
         // Frame counter for logging
         let framesSent = 0;
@@ -1869,26 +1645,8 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
 
     stopCapture: () => {
       const state = get();
+      set({ _captureGeneration: state._captureGeneration + 1 });
       console.log('🎤 [VoiceService] Stopping audio capture');
-
-      // ─── IPC Bridge Mode (Overlay Window) ───────────────────────────────────
-      if (isInOverlayWindow()) {
-        const overlayAPI = getAvatarOverlayAPI();
-        if (overlayAPI) {
-          console.log('🎤 [VoiceService] Sending stop capture command via IPC');
-          overlayAPI.stopVoiceInput();
-        }
-      if (state._overlayCaptureUnsubscribe) {
-        state._overlayCaptureUnsubscribe();
-      }
-      set({
-        isCapturing: false,
-          audioLevel: 0,
-          _overlayCapturePending: false,
-          _overlayCaptureUnsubscribe: null,
-        });
-        return;
-      }
 
       if (state._nativeVoiceTransportActive || state._nativeVoiceTransportStarting) {
         set({ _transportGeneration: state._transportGeneration + 1 });
@@ -2139,22 +1897,6 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
     },
 
     sendTextMessage: (text: string, agentId: string, sessionId: string) => {
-      // In overlay mode, forward message to main window via IPC
-      if (isInOverlayWindow()) {
-        const overlayAPI = getAvatarOverlayAPI();
-        if (overlayAPI) {
-          console.log('🎤 [VoiceService] Sending text via IPC (overlay mode)', {
-            sessionId,
-            agentId,
-          });
-          // Pass explicit agentId/sessionId to handle race condition where
-          // preload's cached IDs aren't set yet (message arrives before onInit)
-          overlayAPI.sendMessage(text, agentId, sessionId);
-          return;
-        }
-        console.warn('🎤 [VoiceService] Overlay API not available for sendTextMessage');
-        return;
-      }
 
       const state = get();
       const ws = state._ws;
@@ -2460,26 +2202,6 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
         });
       }
 
-      // ─── Forward Voice Events to Overlay (Main Window Only) ─────────────────
-      // When in main window, forward voice events to overlay via IPC.
-      // This enables the overlay to receive transcriptions, VAD events, etc.
-      if (!isInOverlayWindow()) {
-        const avatarModeAPI = getElectronAvatarModeAPI();
-        if (avatarModeAPI) {
-          const forwardSessionId = resolveVoiceForwardSessionId(state, normalizedEventSessionId);
-          if (forwardSessionId) {
-            avatarModeAPI.forwardSessionEvent(forwardSessionId, 'voice-event', msg, false);
-          } else if (normalizedEventAgentId || state.activeAgentId) {
-            avatarModeAPI.forwardSessionEvent(
-              normalizedEventAgentId || state.activeAgentId || '',
-              'voice-event',
-              msg,
-              true
-            );
-          }
-        }
-      }
-
       switch (msg.type) {
         case 'vad_start':
           set({ isSpeaking: true, _vadStartTimestamp: msg.timestamp ?? Date.now() });
@@ -2674,19 +2396,6 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
 
         case 'tts_start': {
           if (!state.isTTSPlaying) {
-            // Echo tts_start so server can enable barge-in detection while streaming
-            if (!isInOverlayWindow()) {
-              get().setTTSPlaying(true);
-            } else {
-              set({
-                isTTSPlaying: true,
-                _ttsStartTime: Date.now(),
-                _ttsEndTime: 0,
-                _ttsNoiseFloor: 0,
-                _bargeInSent: false,
-                _bargeInSpeechStart: null,
-              });
-            }
           }
           const sub = routedSub;
           sub?.onEvent?.(msg);
@@ -2695,19 +2404,6 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
 
         case 'tts_end': {
           if (state.isTTSPlaying) {
-            // Echo tts_stop so server can exit barge-in detection after playback
-            if (!isInOverlayWindow()) {
-              get().setTTSPlaying(false);
-            } else {
-              set({
-                isTTSPlaying: false,
-                _ttsEndTime: Date.now(),
-                _ttsStartTime: 0,
-                _ttsNoiseFloor: 0,
-                _bargeInSent: false,
-                _bargeInSpeechStart: null,
-              });
-            }
           }
           const sub = routedSub;
           sub?.onEvent?.(msg);

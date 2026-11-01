@@ -3,7 +3,6 @@ import React from 'react';
 import {
   Bug,
   CalendarClock,
-  Eye,
   File,
   Hourglass,
   Image,
@@ -65,9 +64,6 @@ export const resolveCoreToolPillGlyph = (
       return <DesktopPlatformIcon platform={targetPlatform} className={className} />;
     }
     return <Monitor className={className} aria-hidden="true" />;
-  }
-  if (normalizedAction === 'view') {
-    return <Eye className={className} aria-hidden="true" />;
   }
   if (normalized === 'p1_file' || normalized.startsWith('p1_file_')) {
     return <File className={className} aria-hidden="true" />;

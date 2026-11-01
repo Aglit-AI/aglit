@@ -48,14 +48,15 @@ export async function openLocalHost(report?: (event: NativeRuntimeDiagnostic) =>
     return NativeSessionStore.open({
       agentId: persistence.agentId, deviceId: runtime.state().device_id,
       state: () => runtime.state(), persistence, uuid: Crypto.randomUUID,
-      runner: ({ threadId, timing, taskId }, publish) => runtime.createSessionRunner({
+      runner: ({ sessionId, threadId, timing, taskId }, publish) => runtime.createSessionRunner({
+        approveTool: (id, input, signal): Promise<boolean> => store.requestToolApproval(sessionId, id, input, signal),
         threadId, timing, taskTool: taskTools.get(key), instructions: mobileComputerInstructions(runtime.state().assistant_name, runtime.state().system_prompt) + (taskId ? `\nThis chat belongs to saved local task ${JSON.stringify(taskId)}. Inspect it with p1_task get. A finished response does not complete the task. For a one-time task, use p1_task update with status completed only after verifying the requested work is done. If you need login, approval, or user input, explain that and leave the task open. Keep recurring tasks active.` : ''),
         publish: normalizeNativeHarnessEvents(publish),
       }),
     });
   })().catch(error => { sessionStores.delete(key); throw error; });
   sessionStores.set(key, sessions); }
-  const store = await sessions;
+  const store: NativeSessionStore = await sessions;
   const notices = computerRef ? createNativeTaskNotifications(computerRef) : { notify: async () => {}, reschedule: async () => {} };
   const previousTasks = taskStores.get(key);
   const openingTasks = (async () => { if (previousTasks) await (await previousTasks).close();

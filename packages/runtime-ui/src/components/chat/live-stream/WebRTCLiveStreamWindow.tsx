@@ -1,3 +1,4 @@
+import { isElectronDesktopContext } from '../../../config/app-execution-context';
 import { recordNativeInputStage } from './nativeInputDiagnostics';
 import { nativeBrowserUi as p1_browserTools, nativeComputerUi as p1_desktopTools } from '../../../utils/native-control-ui';
 /* eslint-disable max-lines */
@@ -430,7 +431,7 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
     Boolean(streamId);
   const remoteRuntimeState = getRemoteRuntime();
   const canAttachDedicatedWebRtcViewer =
-    remoteRuntimeState.enabled || isPrivateNativeRuntimeView() || shouldReconnectScopedRemoteDesktop;
+    remoteRuntimeState.enabled || isPrivateNativeRuntimeView() || isElectronDesktopContext() || shouldReconnectScopedRemoteDesktop;
   const shouldAttachDedicatedWebRtc =
     canAttachDedicatedWebRtcViewer &&
     shouldUseDedicatedWebRtc &&

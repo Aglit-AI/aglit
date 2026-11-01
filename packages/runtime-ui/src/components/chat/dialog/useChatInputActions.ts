@@ -38,7 +38,6 @@ export type UseChatInputActionsParams = {
     options: {
       sessionId?: string | null;
       clearInput?: boolean;
-      toolReason: string;
       toast?: string;
       noSessionMessage?: string;
     }
@@ -286,14 +285,12 @@ export const useChatInputActions = ({
         await queueMessageToSession(trimmed, {
           sessionId: activeSessionId,
           clearInput: true,
-          toolReason: 'UI: Resume inactive session with follow-up message',
         });
         return;
       }
       await queueMessageToSession(trimmed, {
         sessionId: activeSessionId,
         clearInput: true,
-        toolReason: 'UI: Queue message for next tool response',
       });
     },
     [
@@ -345,14 +342,12 @@ export const useChatInputActions = ({
         await queueMessageToSession(trimmed, {
           sessionId: activeSessionId,
           clearInput: true,
-          toolReason: 'UI: Resume inactive session with pending follow-up message',
         });
         return;
       }
       await queueMessageToSession(trimmed, {
         sessionId: activeSessionId,
         clearInput: true,
-        toolReason: 'UI: Queue pending message for next tool response',
       });
     },
     [

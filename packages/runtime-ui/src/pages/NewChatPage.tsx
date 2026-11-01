@@ -2221,6 +2221,10 @@ export const NewChatPage = React.memo(function NewChatPage() {
   ]);
   const routeChatAgentId = routeRequestedChatAgentId ?? agentId;
   const isRemoteScopedRoute = isRemoteScopedLocation();
+  const useLocalDesktopTransport = Boolean(nativeAgent) || (
+    isElectronDesktopContext() && !isRemoteScopedRoute &&
+    (!effectiveRemoteDeviceId || effectiveRemoteDeviceId === `agent:${agentId}`)
+  );
   // Desktop stream autostart is device-scoped. Waiting for a non-root employee
   // left mobile new-chat stuck on "Connecting..." whenever the workspace still
   // resolved to root-agent (agents not loaded yet, or an explicit root fallback).
@@ -2776,11 +2780,12 @@ export const NewChatPage = React.memo(function NewChatPage() {
   const streamOnlySessionId = React.useMemo(() => {
     return buildRemoteDesktopStreamSessionId({
       agentId: stableSessionLaunchAgentId,
-      deviceId: nativeAgent ? null : effectiveRemoteDeviceId,
+      deviceId: useLocalDesktopTransport ? null : effectiveRemoteDeviceId,
       remoteScoped: isRemoteScopedRoute,
     });
   }, [
     nativeAgent,
+    useLocalDesktopTransport,
     effectiveRemoteDeviceId,
     effectiveRemoteWorkspaceTaskScopeId,
     isRemoteScopedRoute,
@@ -2801,7 +2806,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
     [isRemoteScopedRoute]
   );
   const preferredStreamSessionId = activeRouteSessionId ?? draftSessionId ?? streamOnlySessionId;
-  const selectedLiveStreamDeviceId = nativeAgent ? null : effectiveRemoteDeviceId;
+  const selectedLiveStreamDeviceId = useLocalDesktopTransport ? null : effectiveRemoteDeviceId;
   const previousRemoteDeviceIdRef = React.useRef<string | null>(selectedLiveStreamDeviceId);
   React.useEffect(() => {
     const previousDeviceId = previousRemoteDeviceIdRef.current;
@@ -3359,7 +3364,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
   );
   const initialDesktopPlaceholderStream = React.useMemo<WorkspaceConfiguredStream | null>(
     () =>
-      isRemoteScopedRoute || isMobileEmbeddedNewChat
+      isRemoteScopedRoute || isMobileEmbeddedNewChat || useLocalDesktopTransport
         ? ({
             id: 'initial-desktop',
             displayName: 'Desktop',
@@ -3368,7 +3373,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
             layout: 'focused',
           } as WorkspaceConfiguredStream)
         : null,
-    [isMobileEmbeddedNewChat, isRemoteScopedRoute]
+    [isMobileEmbeddedNewChat, isRemoteScopedRoute, useLocalDesktopTransport]
   );
   // The new-chat desktop stage keeps its connection/loading surface at every width.
   // Compact employee previews belong to an existing conversation, not the empty stage.
@@ -3784,7 +3789,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
     fallbackHeaderDeviceId;
   // Native SDK authorization already binds the original guest. Header fallback IDs
   // identify display options only and must never become remote transport scopes.
-  const runtimeDeviceId = nativeAgent ? undefined : headerSelectorSelectedDeviceId;
+  const runtimeDeviceId = useLocalDesktopTransport ? undefined : headerSelectorSelectedDeviceId;
   const selectedEmployeeDisplayName =
     headerSelectorDevices
       .find(device => device.deviceId === headerSelectorSelectedDeviceId)
@@ -3975,10 +3980,6 @@ export const NewChatPage = React.memo(function NewChatPage() {
     }
     return `${url.pathname}${url.search}${url.hash}`;
   }, [embeddedStreamWorkspaceId, nativeAgent, effectiveRemoteDeviceId, taskReturnScope]);
-  const canUseWindowedOverlay =
-    typeof window !== 'undefined' &&
-    !isRemoteScopedLocation() &&
-    Boolean((window as any).electronAPI?.avatarMode?.enable);
   const openChatViewForSession = React.useCallback(
     (
       sessionId?: string,
@@ -3986,7 +3987,6 @@ export const NewChatPage = React.memo(function NewChatPage() {
     ) => {
       const trimmedSessionId = typeof sessionId === 'string' ? sessionId.trim() : '';
       const mode = options?.mode === 'voice' ? 'voice' : 'text';
-      const forceInApp = options?.forceInApp === true;
       const targetAgentId =
         typeof options?.agentId === 'string' && options.agentId.trim().length > 0
           ? options.agentId.trim()
@@ -4028,27 +4028,22 @@ export const NewChatPage = React.memo(function NewChatPage() {
           setCurrentView('new-chat');
           return;
         }
-        // Desktop overlay mode should stay on New Chat; chat focus/open is handled
-        // by the backend deep-link flow and avatar overlay APIs.
-        if (canUseWindowedOverlay && !forceInApp) {
-          return;
-        }
         // Keep the mounted New Chat surface on the canonical route store.
         pushRemoteRoute({
           view: 'chat',
           sessionId: trimmedSessionId,
           mode,
           agentId: targetAgentId,
-          deviceId: nativeAgent ? null : effectiveRemoteDeviceId,
+          deviceId: useLocalDesktopTransport ? null : effectiveRemoteDeviceId,
         });
         setCurrentView('new-chat');
         return;
       }
-      setCurrentView(canUseWindowedOverlay && !forceInApp ? 'new-chat' : 'chat');
+      setCurrentView('chat');
     },
     [
       agentId,
-      canUseWindowedOverlay,
+
       desktopLiveStream,
       nativeAgent,
       effectiveRemoteDeviceId,
@@ -4463,7 +4458,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
       } finally {
         if (draftAttachmentScopeRef.current.generation === generation) {
           setInitializingSession(false);
-          if (draftSessionPromiseRef.current === promise) draftSessionPromiseRef.current = null;
+          draftSessionPromiseRef.current = null;
         }
       }
     })();
@@ -4476,7 +4471,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
     const shouldAutostartDesktopStream =
       isPrivateNativeRuntimeView() ||
       (isRemoteScopedLocation() && !isElectronDesktopContext()) ||
-      (canUseWindowedOverlay && !isElectronDefaultStreamOnlySession(streamOnlySessionId));
+      (isElectronDesktopContext() && !isElectronDefaultStreamOnlySession(streamOnlySessionId));
     if (
       !canStartWorkspaceStreams ||
       !vmDisplayVisible ||
@@ -4489,7 +4484,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
     ) {
       return;
     }
-    const autostartDeviceId = nativeAgent ? '' : effectiveRemoteDeviceId || '';
+    const autostartDeviceId = useLocalDesktopTransport ? '' : effectiveRemoteDeviceId || '';
     const autostartAgentId = sessionLaunchAgentId || agentId;
     const autostartKey = [
       autostartAgentId,
@@ -4759,7 +4754,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
     activeRouteSessionId,
     agentId,
     agentDisplayName,
-    canUseWindowedOverlay,
+
     configuredDesktopStream,
     desktopAutostartLeaseRetryVersion,
     deviceDesktopAgentId,
@@ -4776,6 +4771,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
     remoteScopedAgentReady,
     remoteScopedDesktopStreamAuthReady,
     nativeAgent,
+    useLocalDesktopTransport,
     effectiveRemoteDeviceId,
     effectiveRemoteWorkspaceTaskScopeId,
     routeChatAgentId,
@@ -5045,6 +5041,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
       isDefaultSelectedWorkspace,
       preservedStreamSessionId,
       nativeAgent,
+    useLocalDesktopTransport,
       effectiveRemoteDeviceId,
       effectiveRemoteWorkspaceTaskScopeId,
       isRemoteScopedRoute,
@@ -6241,59 +6238,6 @@ export const NewChatPage = React.memo(function NewChatPage() {
     void refreshQueuedMessages(todoSessionId);
   }, [refreshQueuedMessages, todoSessionId]);
 
-  const openOverlay = React.useCallback(
-    async (
-      mode: 'text' | 'voice',
-      sessionId: string,
-      options?: { message?: string; targetAgentId?: string }
-    ): Promise<boolean> => {
-      const trimmedMessage = typeof options?.message === 'string' ? options.message.trim() : '';
-      const targetAgentId = options?.targetAgentId?.trim() || agentId;
-      const targetAgentName =
-        targetAgentId === MYRA_PERSONALIZATION_AGENT_ID ? 'Myra' : agentDisplayName;
-      const electronAPI = (
-        window as {
-          electronAPI?: {
-            avatarMode?: {
-              enable: (
-                agentId: string,
-                sessionId: string | null,
-                mode: 'text' | 'voice',
-                options?: {
-                  agentName?: string;
-                  skipMinimize?: boolean;
-                  skipIntroPhrase?: boolean;
-                  summonMessage?: string;
-                }
-              ) => Promise<{ success: boolean; error?: string }>;
-            };
-          };
-        }
-      ).electronAPI;
-
-      if (!electronAPI?.avatarMode?.enable) {
-        showError('Windowed chat mode is unavailable.');
-        return false;
-      }
-
-      const result = await electronAPI.avatarMode.enable(targetAgentId, sessionId, mode, {
-        agentName: targetAgentName,
-        skipMinimize: true,
-        skipIntroPhrase: mode === 'text' && trimmedMessage.length > 0,
-        summonMessage: mode === 'text' && trimmedMessage.length > 0 ? trimmedMessage : undefined,
-      });
-
-      if (!result?.success) {
-        console.warn('[NewChatPage] Failed to open overlay:', result?.error);
-        showError(`Failed to open ${mode === 'voice' ? 'voice' : 'chat'} session.`);
-        return false;
-      }
-
-      return true;
-    },
-    [agentDisplayName, agentId]
-  );
-
   const handleSubmit = React.useCallback(
     async (draftOverride?: string) => {
       const effectiveDraft = typeof draftOverride === 'string' ? draftOverride : draft;
@@ -6307,7 +6251,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
         draftLength: effectiveDraft.trim().length,
         attachmentCount: pendingAttachments.length,
         queuedMessageCount: queuedMessages.length,
-        canUseWindowedOverlay,
+
         agentId,
         draftSessionId,
         chatContext: runtimeAPI.getContext(),
@@ -6318,7 +6262,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
         draftLength: effectiveDraft.trim().length,
         attachmentCount: pendingAttachments.length,
         queuedMessageCount: queuedMessages.length,
-        canUseWindowedOverlay,
+
         agentId,
         draftSessionId,
         chatContext: runtimeAPI.getContext(),
@@ -6339,7 +6283,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
         setDraft(currentDraft => (currentDraft.length === 0 ? effectiveDraft : currentDraft));
       };
 
-      if (!canUseWindowedOverlay) {
+
         const submissionScope = {
           account: useWebChatDockStore.getState().accountScopeKey,
           workspace: selectedWorkspace.id,
@@ -6438,7 +6382,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
             draftLength: effectiveDraft.trim().length,
             attachmentCount: pendingAttachments.length,
             queuedMessageCount: queuedMessages.length,
-            canUseWindowedOverlay,
+
             chatContext: runtimeAPI.getContext(),
             remoteScoped: isRemoteScopedLocation(),
             error: toErrorLog(error),
@@ -6459,56 +6403,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
           endSubmission();
         }
         return;
-      }
-
-      const sessionId = await ensureDraftSession();
-      if (!sessionId) {
-        restoreSubmittedDraft();
-        return;
-      }
-
-      setLaunchingText(true);
-      try {
-        const launchAgentId =
-          getCreatedSessionAgentId(
-            sessionId,
-            workspaceLaunchAgentId || sessionLaunchAgentId || primaryAssistantId
-          ) ||
-          workspaceLaunchAgentId ||
-          sessionLaunchAgentId ||
-          primaryAssistantId;
-        if (!launchAgentId || (!isDefaultSelectedWorkspace && launchAgentId === ROOT_AGENT_ID)) {
-          throw new Error('The workspace assistant is still loading. Please try again.');
-        }
-        markOptimisticRemoteSessionActive(sessionId, launchAgentId, agentDisplayName);
-        console.log('[NewChatPage] handleSubmit:openOverlay:start', {
-          sessionId,
-          draftLength: effectiveDraft.trim().length,
-        });
-        const opened = await openOverlay('text', sessionId, { message: effectiveDraft });
-        console.log('[NewChatPage] handleSubmit:openOverlay:result', {
-          sessionId,
-          opened,
-        });
-        if (!opened) {
-          restoreSubmittedDraft();
-          return;
-        }
-        useAttachmentStore.getState().consumePendingAttachments(
-          buildAttachmentStorageKey(sessionId, submissionAccount, effectiveRemoteDeviceId), pendingAttachments
-        );
-        if (attachmentSessionId !== sessionId) {
-          useAttachmentStore.getState().consumePendingAttachments(attachmentKey, pendingAttachments);
-        }
-        setQueuedMessages([]);
-        setDraftSessionId(null);
-      } catch (error) {
-        restoreSubmittedDraft();
-        throw error;
-      } finally {
-        setLaunchingText(false);
-      }
-    },
+      },
     [
       agentDisplayName,
       beginSubmission,
@@ -6520,7 +6415,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
       effectiveRemoteDeviceId,
       shouldOpenNewChatAsMiniChat,
       isDefaultSelectedWorkspace,
-      canUseWindowedOverlay,
+
       sessionLaunchAgentId,
       workspaceLaunchAgentId,
       draft,
@@ -6530,7 +6425,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
       getCreatedSessionAgentId,
       agentId,
       openLaunchedTextChat,
-      openOverlay,
+
       attachmentSessionId,
       attachmentKey,
       submissionAccount,
@@ -6565,7 +6460,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
   const handleStartVoice = React.useCallback(
     async (transcript: string) => {
       if (!transcript.trim()) return;
-      if (!canUseWindowedOverlay) {
+
         setLaunchingVoice(true);
         try {
           const voiceSessionId = await createSession();
@@ -6596,45 +6491,11 @@ export const NewChatPage = React.memo(function NewChatPage() {
           setLaunchingVoice(false);
         }
         return;
-      }
-
-      setLaunchingVoice(true);
-      try {
-        const voiceSessionId = await createSession();
-        if (!voiceSessionId) {
-          return;
-        }
-        const voiceAgentId =
-          getCreatedSessionAgentId(voiceSessionId, sessionLaunchAgentId || agentId) || agentId;
-        markOptimisticRemoteSessionActive(voiceSessionId, voiceAgentId, agentDisplayName);
-        setInlineVoiceSession({
-          sessionId: voiceSessionId,
-          agentId: voiceAgentId,
-        });
-        const voiceModeResult = await runtimeAPI.updateVoiceMode(
-          voiceAgentId,
-          voiceSessionId,
-          true
-        );
-        if (!voiceModeResult.success)
-          throw new Error(voiceModeResult.error || 'Failed to enable voice mode');
-        await queuePendingRemoteNewChatLaunch({
-          message: transcript.trim(),
-          agentId: voiceAgentId,
-          sessionId: voiceSessionId,
-          deviceId: effectiveRemoteDeviceId,
-        });
-      } catch (error) {
-        console.error('[NewChatPage] Failed to launch voice session:', error);
-        showError('Failed to start a new voice session.');
-      } finally {
-        setLaunchingVoice(false);
-      }
-    },
+      },
     [
       agentId,
       agentDisplayName,
-      canUseWindowedOverlay,
+
       createSession,
       getCreatedSessionAgentId,
       sessionLaunchAgentId,
@@ -7478,8 +7339,6 @@ export const NewChatPage = React.memo(function NewChatPage() {
                     <NewChatSubmissionPreview submission={localSubmittedTurn} />
                   ) : (
                     <RemoteWorkspaceLoadingState
-                      title="Loading conversation"
-                      subtitle="Connecting to the selected device"
                     />
                   )}
                 </div>
@@ -7492,8 +7351,6 @@ export const NewChatPage = React.memo(function NewChatPage() {
                 {employeeConnectionPending ? (
                   <div className="flex h-full min-h-0" role="status" aria-live="polite">
                     <RemoteWorkspaceLoadingState
-                      title="Connecting to employee"
-                      subtitle="Preparing the desktop stream"
                     />
                   </div>
                 ) : (
@@ -7515,7 +7372,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
                     attachmentSessionId={attachmentSessionId}
                     attachmentStorageKey={attachmentKey}
                     fullscreenLiveStreamId={fullscreenLiveStreamId}
-                    deviceId={nativeAgent ? undefined : focusedEmployeeDesktop?.deviceId ?? runtimeDeviceId}
+                    deviceId={useLocalDesktopTransport ? undefined : focusedEmployeeDesktop?.deviceId ?? runtimeDeviceId}
                     employeeName={
                       focusedEmployeeDesktop?.displayName ??
                       selectedAssistant?.name ??

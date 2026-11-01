@@ -182,17 +182,17 @@ export class OnDeviceComputer {
     return this.state();
   }
 
-  async executeTool(input: ExecuteOnDeviceComputerToolInput, signal?: AbortSignal, execution?: MobileComputerExecution): Promise<OnDeviceComputerToolResult> {
+  async executeTool(input: ExecuteOnDeviceComputerToolInput, signal?: AbortSignal, execution?: MobileComputerExecution, present?: (input: Readonly<{ action: string }>, signal: AbortSignal) => Promise<boolean>): Promise<OnDeviceComputerToolResult> {
     validateNativeInput(RUNTIME_API_ROUTE_DEFS.executeOnDeviceComputerTool.requestBodySchema!, input);
     // Model tools reuse their turn's native lease. The codex exec command also
     // delegates lifetime protection to its provider turn rather than nesting it.
     if (input.action !== 'terminal_execute' || execution || /^codex(?:\s|$)/.test(input.command.trim())) {
-      const result = await this.mcp.call(input, signal);
+      const result = await this.mcp.call(input, signal, present);
       if (input.action === 'terminal_execute') execution?.progress();
       return result;
     }
     return withMobileComputerExecution('Terminal command', signal, async terminalExecution => {
-      const result = await this.mcp.call(input, terminalExecution.signal);
+      const result = await this.mcp.call(input, terminalExecution.signal, present);
       terminalExecution.progress();
       return result;
     });
@@ -262,7 +262,7 @@ export class OnDeviceComputer {
   }
 
   createSessionRunner(session: MobileCodexSession) {
-    const adapter = new MobileCodexAdapter((input, signal, execution) => this.executeTool(input, signal, execution), () => {}, session, () => ({ namespace: this.storage.providerNamespace, provider: this.configuredProvider }));
+    const adapter = new MobileCodexAdapter((input, signal, execution, id) => this.executeTool(input, signal, execution, id && session.approveTool ? (approved, approvalSignal) => session.approveTool!(id, approved, approvalSignal) : undefined), () => {}, session, () => ({ namespace: this.storage.providerNamespace, provider: this.configuredProvider }));
     return { run: async (message: string, signal: AbortSignal) => {
       if (!this.configuration) throw new Error('Finish computer setup first');
       if (this.selectedProvider !== this.configuredProvider) throw new Error('Finish or cancel provider setup first');

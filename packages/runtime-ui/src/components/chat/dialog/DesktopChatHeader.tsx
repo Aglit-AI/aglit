@@ -77,9 +77,6 @@ type DesktopChatHeaderBarProps = {
   showDeveloperControls: boolean;
   toolApprovalMode?: ToolApprovalMode;
   onApprovalModeChange?: (mode: 'read_only' | 'intelligent') => void;
-  stickyChatWindowEnabled?: boolean;
-  onToggleStickyChatWindow?: () => void;
-  stickyChatWindowToggleDisabled?: boolean;
   onOpenPermissionsDialog?: () => void;
   onOpenAgentSettingsDialog?: () => void;
   onReportIssue?: () => void;
@@ -121,9 +118,9 @@ const DesktopChatHeaderBar = memo(function DesktopChatHeaderBar({
   showDeveloperControls,
   toolApprovalMode = 'intelligent',
   onApprovalModeChange,
-  stickyChatWindowEnabled = false,
-  onToggleStickyChatWindow,
-  stickyChatWindowToggleDisabled = false,
+
+
+
   onOpenPermissionsDialog,
   onOpenAgentSettingsDialog,
   onReportIssue,
@@ -133,7 +130,6 @@ const DesktopChatHeaderBar = memo(function DesktopChatHeaderBar({
 }: DesktopChatHeaderBarProps) {
   const { t } = useTypedTranslation();
   const menuButtonRef = useRef<HTMLButtonElement | null>(null);
-  const dragCleanupRef = useRef<(() => void) | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
   const avatarSrc = agent?.picture || null;
   const agentDisplayName =
@@ -248,7 +244,6 @@ const DesktopChatHeaderBar = memo(function DesktopChatHeaderBar({
     ? ({ WebkitAppRegion: 'no-drag' } as React.CSSProperties)
     : undefined;
   const showAgentMenu =
-    typeof onToggleStickyChatWindow === 'function' ||
     typeof onApprovalModeChange === 'function' ||
     typeof onOpenPermissionsDialog === 'function' ||
     typeof onOpenAgentSettingsDialog === 'function' ||
@@ -318,75 +313,11 @@ const DesktopChatHeaderBar = memo(function DesktopChatHeaderBar({
     metadataTooltip,
   ]);
 
-  const beginManualWindowDrag = useCallback(
-    (event: ReactMouseEvent<HTMLElement>) => {
-      if (!isWindowed || event.button !== 0) {
-        return;
-      }
-      const target = event.target as HTMLElement | null;
-      if (
-        target?.closest(
-          'button, a, input, textarea, select, [role="button"], [data-no-window-drag="true"], .no-drag'
-        )
-      ) {
-        return;
-      }
-      const overlayApi = (
-        window as Window & {
-          avatarOverlayAPI?: {
-            beginWindowDrag?: (screenX: number, screenY: number) => Promise<{ success?: boolean }>;
-            updateWindowDrag?: (screenX: number, screenY: number) => Promise<{ success?: boolean }>;
-            endWindowDrag?: () => Promise<{ success?: boolean }>;
-          };
-        }
-      ).avatarOverlayAPI;
-      if (
-        !overlayApi?.beginWindowDrag ||
-        !overlayApi.updateWindowDrag ||
-        !overlayApi.endWindowDrag
-      ) {
-        return;
-      }
-
-      dragCleanupRef.current?.();
-      event.preventDefault();
-
-      void overlayApi.beginWindowDrag(event.screenX, event.screenY);
-
-      const handleMouseMove = (moveEvent: MouseEvent) => {
-        void overlayApi.updateWindowDrag?.(moveEvent.screenX, moveEvent.screenY);
-      };
-      const handleMouseUp = () => {
-        dragCleanupRef.current?.();
-        dragCleanupRef.current = null;
-        void overlayApi.endWindowDrag?.();
-      };
-
-      const cleanup = () => {
-        window.removeEventListener('mousemove', handleMouseMove);
-        window.removeEventListener('mouseup', handleMouseUp);
-      };
-
-      dragCleanupRef.current = cleanup;
-      window.addEventListener('mousemove', handleMouseMove);
-      window.addEventListener('mouseup', handleMouseUp, { once: true });
-    },
-    [isWindowed]
-  );
-
-  useEffect(() => {
-    return () => {
-      dragCleanupRef.current?.();
-      dragCleanupRef.current = null;
-    };
-  }, []);
-
   return (
     <header
       className={`relative flex-none ${suppressBorder ? 'border-b-0' : 'border-b'} ${headerBackgroundClass} transition-all duration-300 ${headerPadding} ${headerHeightClass} ${safeAreaClass}`.trim()}
       data-chat-dialog-header="true"
       style={dragStyle}
-      onMouseDown={beginManualWindowDrag}
     >
       {isWindowed ? (
         <div
@@ -629,8 +560,7 @@ const DesktopChatHeaderBar = memo(function DesktopChatHeaderBar({
                 />
               ) : null}
             </div>
-            {typeof onToggleStickyChatWindow === 'function' ||
-            typeof onApprovalModeChange === 'function' ? (
+            {typeof onApprovalModeChange === 'function' ? (
               <div
                 className="mt-1 px-3 py-2"
                 style={{
@@ -638,35 +568,7 @@ const DesktopChatHeaderBar = memo(function DesktopChatHeaderBar({
                 }}
               >
                 <div className="space-y-2">
-                  {typeof onToggleStickyChatWindow === 'function' ? (
-                    <div className="chat-dialog-card-theme flex items-center justify-between gap-2 rounded-lg border px-2.5 py-2">
-                      <div className="min-w-0">
-                        <div className="truncate text-[10px] font-medium text-slate-200">
-                          Sticky
-                        </div>
-                        <div className="truncate text-[9px] text-slate-500">Sticky chat window</div>
-                      </div>
-                      <button
-                        type="button"
-                        role="switch"
-                        aria-checked={stickyChatWindowEnabled}
-                        aria-label="Toggle sticky chat window"
-                        onClick={onToggleStickyChatWindow}
-                        disabled={stickyChatWindowToggleDisabled}
-                        className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full border transition ${
-                          stickyChatWindowEnabled
-                            ? 'border-cyan-300/60 bg-cyan-400/30'
-                            : 'chat-dialog-chip-theme'
-                        } ${stickyChatWindowToggleDisabled ? 'cursor-not-allowed opacity-45' : ''}`}
-                      >
-                        <span
-                          className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition ${
-                            stickyChatWindowEnabled ? 'translate-x-4' : 'translate-x-0.5'
-                          }`}
-                        />
-                      </button>
-                    </div>
-                  ) : null}
+
                   {typeof onApprovalModeChange === 'function' ? (
                     <div className="chat-dialog-card-theme flex items-center justify-between gap-2 rounded-lg border px-2.5 py-2">
                       <div className="min-w-0">
@@ -765,8 +667,6 @@ export function DesktopChatHeader({
 }: DesktopChatHeaderProps) {
   const [memoryDialogOpen, setMemoryDialogOpen] = useState(false);
   const [activeAgentDialog, setActiveAgentDialog] = useState<HomeAgentSettingsDialogKey>(null);
-  const [stickyChatWindowEnabled, setStickyChatWindowEnabled] = useState(false);
-  const [stickyChatWindowLoading, setStickyChatWindowLoading] = useState(false);
 
   const openSettings = useChatSettingsStore(state => state.openSettings);
   const developerModeEnabled = useProviderSettingsStore(state => state.developerModeEnabled);
@@ -841,15 +741,6 @@ export function DesktopChatHeader({
       agent_id: agentId || undefined,
       session_id: sessionId || undefined,
     });
-    const avatarOverlayAPI = (
-      window as Window & {
-        avatarOverlayAPI?: { exit?: () => void };
-      }
-    ).avatarOverlayAPI;
-    if (avatarOverlayAPI?.exit) {
-      avatarOverlayAPI.exit();
-      return;
-    }
     onCloseWindow?.();
   }, [agentId, isVoiceMode, onCloseWindow, sessionId, variant]);
 
@@ -875,76 +766,6 @@ export function DesktopChatHeader({
     },
     [agentId, isVoiceMode, onAutopilotToggle, sessionId, setToolApprovalMode, variant]
   );
-  const supportsStickyChatWindow =
-    variant === 'windowed' &&
-    typeof window !== 'undefined' &&
-    typeof (
-      window as Window & {
-        electronAPI?: { invoke?: (channel: string, data?: any) => Promise<any> };
-      }
-    ).electronAPI?.invoke === 'function';
-
-  useEffect(() => {
-    if (!supportsStickyChatWindow) {
-      return;
-    }
-    let cancelled = false;
-    setStickyChatWindowLoading(true);
-    void (
-      window as Window & {
-        electronAPI?: { invoke?: (channel: string, data?: any) => Promise<any> };
-      }
-    ).electronAPI
-      ?.invoke?.('session-overlay:get-sticky-chat-window')
-      .then(result => {
-        if (cancelled) {
-          return;
-        }
-        if (result && typeof result.enabled === 'boolean') {
-          setStickyChatWindowEnabled(result.enabled);
-        }
-      })
-      .catch(error => {
-        if (!cancelled) {
-          console.warn('[DesktopChatHeader] Failed to read sticky chat window state:', error);
-        }
-      })
-      .finally(() => {
-        if (!cancelled) {
-          setStickyChatWindowLoading(false);
-        }
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [supportsStickyChatWindow]);
-
-  const handleToggleStickyChatWindow = useCallback(() => {
-    if (!supportsStickyChatWindow || stickyChatWindowLoading) {
-      return;
-    }
-    const nextEnabled = !stickyChatWindowEnabled;
-    setStickyChatWindowLoading(true);
-    void (
-      window as Window & {
-        electronAPI?: { invoke?: (channel: string, data?: any) => Promise<any> };
-      }
-    ).electronAPI
-      ?.invoke?.('session-overlay:set-sticky-chat-window', { enabled: nextEnabled })
-      .then(result => {
-        if (result && typeof result.enabled === 'boolean') {
-          setStickyChatWindowEnabled(result.enabled);
-          return;
-        }
-        setStickyChatWindowEnabled(nextEnabled);
-      })
-      .catch(error => {
-        console.warn('[DesktopChatHeader] Failed to update sticky chat window state:', error);
-      })
-      .finally(() => {
-        setStickyChatWindowLoading(false);
-      });
-  }, [stickyChatWindowEnabled, stickyChatWindowLoading, supportsStickyChatWindow]);
 
   const showLiveStreamControlsInHeader = Boolean(onOpenComputer || onOpenTerminal);
 
@@ -987,11 +808,6 @@ export function DesktopChatHeader({
         showDeveloperControls={developerModeEnabled}
         toolApprovalMode={toolApprovalMode}
         onApprovalModeChange={handleApprovalModeChange}
-        stickyChatWindowEnabled={stickyChatWindowEnabled}
-        onToggleStickyChatWindow={
-          supportsStickyChatWindow ? handleToggleStickyChatWindow : undefined
-        }
-        stickyChatWindowToggleDisabled={stickyChatWindowLoading}
         onOpenPermissionsDialog={() => setActiveAgentDialog('security')}
         onOpenAgentSettingsDialog={handleOpenMemory}
         onReportIssue={onReportIssue}

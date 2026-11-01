@@ -7,7 +7,6 @@ import type { SessionConversation, SessionMessage, ToolExecutionRecord } from '@
 import { getRuntimeAPI } from '../../../api/runtime-api';
 import { getPublicChatAuthSessionId } from '../../../config/api';
 import { getRemoteRuntime } from '../../../config/remote-runtime';
-import { p1_chatTools } from '../../../generated/tool-client';
 import { getMessageIdentityKeys } from '../../../stores/dedupeSessionMessages';
 import { useRemoteScopeStore } from '../../../stores/remoteScopeStore';
 import { captureWarmChatRead, subscribeWarmChatReads, warmChatReadInvalidation } from '../../../utils/warmChatRead';
@@ -270,7 +269,7 @@ export const useSessionHistory = ({
 
     try {
       let olderChunk: SessionConversation | undefined;
-      if (getPublicChatAuthSessionId() || getRemoteRuntime().enabled || nativeChatReadScope() || isCustomerHostGuestView() || isMobileNativeRuntimeView()) {
+      {
         const runtime = getRuntimeAPI();
         const requiresReadReceipt = !publicAuthSessionId && Boolean(deviceId) &&
           (runtime.getContext() === 'remote' || Boolean(nativeChatReadScope()) || customerHostChatReadAvailable());
@@ -307,39 +306,6 @@ export const useSessionHistory = ({
           // reads; enrolled receipt-capable responses own their exact payload.
           if ((requiresReadReceipt && !responseCurrent) || (responseCurrent && !responseCurrent())) return;
         }
-      } else {
-        const result = await p1_chatTools.chat(
-          {
-            action: 'get',
-            session_id: targetSessionId,
-            agent_id: targetAgentId,
-            include_messages: shouldLoadMessages,
-            include_tool_executions: shouldLoadTools,
-            include_full_tool_data: false,
-            ...(shouldLoadMessages
-              ? {
-                  message_limit: olderSessionHistoryPageSize,
-                  message_offset: currentPaging.loadedMessages,
-                }
-              : {}),
-            ...(shouldLoadTools
-              ? {
-                  tool_execution_limit: olderSessionHistoryPageSize,
-                  tool_execution_offset: currentPaging.loadedToolExecutions,
-                }
-              : {}),
-          },
-          'UI: Load older session history',
-          {
-            agentId: 'root-agent',
-            sessionId: targetSessionId,
-          }
-        );
-        if (!result.success) {
-          if (isCurrentRequest()) markOlderHistoryRequestFinished(targetSessionId, isCurrentRequest);
-          return;
-        }
-        olderChunk = (result.data as any)?.conversation as SessionConversation | undefined;
       }
       if (!isCurrentRequest()) return;
       if (!olderChunk) {

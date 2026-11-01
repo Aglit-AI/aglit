@@ -2,6 +2,7 @@ import { ROOT_ASSISTANT_SYSTEM_PROMPT } from '@aglit-ai/root-workspace';
 import type { AgentConfig, AgentExamplePhrase, AgentScenario, ToolId } from '@aglit-ai/types';
 import {
   DEFAULT_BROWSER_PROFILE_IDS,
+  DEFAULT_AGENT_EXAMPLE_PHRASES,
   DEFAULT_DESKTOP_APP_PROFILE_IDS,
   MANAGED_BROWSER_PROFILE_DEFINITIONS,
   MANAGED_DESKTOP_APP_PROFILE_DEFINITIONS,
@@ -22,14 +23,14 @@ export const BASE_SYSTEM_PROMPT = ROOT_ASSISTANT_SYSTEM_PROMPT;
 
 export const COMBINED_SYSTEM_PROMPT = BASE_SYSTEM_PROMPT;
 
-export const ROOT_AGENT_EXAMPLE_PHRASES: AgentExamplePhrase[] = [];
+export const ROOT_AGENT_EXAMPLE_PHRASES: AgentExamplePhrase[] = DEFAULT_AGENT_EXAMPLE_PHRASES.map(example => ({ ...example }));
 
 export const ROOT_AGENT_INTRODUCTION_PHRASES: string[] = [
   'What should we work on?',
   'Tell me the outcome you want.',
 ];
 
-export const ROOT_AGENT_FILLER_PHRASES: string[] = ['Give me a second...'];
+export const ROOT_AGENT_FILLER_PHRASES: string[] = [];
 
 export const ROOT_AGENT_QUEUED_MESSAGE_PHRASES: string[] = [
   'I have your update and will fold it into the current work.',

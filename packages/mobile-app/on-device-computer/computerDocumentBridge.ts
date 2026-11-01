@@ -14,7 +14,7 @@ export function createComputerDocumentBridge(options: {
   const script = `(() => {
     const binding=${JSON.stringify(binding)};
     if(window.__aglitMobileComputersBinding===binding){window.__aglitMobileComputersHello?.();return;}
-    const token=${JSON.stringify(options.token)},documentId=crypto.randomUUID();let sequence=0,alive=true;const pending=new Map();
+    const token=${JSON.stringify(options.token)},documentId=Array.from(crypto.getRandomValues(new Uint8Array(16)),byte=>byte.toString(16).padStart(2,'0')).join('');let sequence=0,alive=true;const pending=new Map();
     window.__aglitMobileComputersInvalidate?.();
     window.__aglitMobileComputersInvalidate=()=>{alive=false;for(const item of pending.values()){clearTimeout(item.timer);item.reject(new Error('Mobile account changed'));}pending.clear();};
     function post(id,method,payload){window.ReactNativeWebView.postMessage(JSON.stringify({type:'aglit-mobile-computers',version:1,token,document:documentId,id,method,...(payload===undefined?{}:{payload})}));}

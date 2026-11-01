@@ -1034,7 +1034,6 @@ export const useWebRtcLiveStreamViewer = ({
                 agentId: cleanupAgentId,
                 ...(deviceId ? { deviceId } : {}),
               },
-              transport: 'http',
             }
           )
         );
@@ -1547,7 +1546,6 @@ export const useWebRtcLiveStreamViewer = ({
             },
             query: scopedQuery,
             signal,
-            transport: 'http',
           }),
         isMobileWebRtcClient()
           ? MOBILE_WEBRTC_CREATE_SESSION_TIMEOUT_MS
@@ -1714,7 +1712,6 @@ export const useWebRtcLiveStreamViewer = ({
               candidate,
             },
             query: signalingQuery,
-            transport: 'http',
           })
           .catch(error => {
             if (!isCurrentWebRtcInstance(instanceToken, peer)) {
@@ -2443,7 +2440,6 @@ export const useWebRtcLiveStreamViewer = ({
               },
               query: signalingQuery,
               signal,
-              transport: 'http',
             }),
           getWebRtcOfferSubmitTimeoutMs()
         );
@@ -2555,8 +2551,7 @@ export const useWebRtcLiveStreamViewer = ({
                   },
                   cache: 'no-store',
                   signal,
-                  transport: 'http',
-                }
+                    }
               ),
             WEBRTC_SIGNALING_REQUEST_TIMEOUT_MS
           );

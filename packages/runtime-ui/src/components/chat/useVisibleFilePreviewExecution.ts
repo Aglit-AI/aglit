@@ -59,26 +59,16 @@ export function useVisibleFilePreviewExecution(
       // Use the existing history window contract; never scan unrelated executions.
       if (!tools || index < 0) return;
       try {
-        const { p1_chatTools } = await import('../../generated/tool-client');
+        const { getRuntimeAPI } = await import('../../api/runtime-api');
         if (disposed) return;
-        const response = await p1_chatTools.chat(
-          {
-            action: 'get',
-            session_id: sessionId,
-            agent_id: agentId,
-            include_messages: false,
-            include_tool_executions: true,
-            include_full_tool_data: true,
-            tool_execution_limit: 1,
-            tool_execution_offset: tools.length - 1 - index,
-          },
-          'UI: Hydrate visible tool preview',
-          { agentId: 'root-agent', sessionId }
-        );
-        const conversation =
-          response.data && typeof response.data === 'object'
-            ? (response.data as { conversation?: SessionConversation }).conversation
-            : undefined;
+        const response = await getRuntimeAPI().getChat(sessionId, agentId, {
+          includeMessages: false,
+          includeToolExecutions: true,
+          includeFullToolData: true,
+          toolExecutionLimit: 1,
+          toolExecutionOffset: tools.length - 1 - index,
+        }, typeof execution.metadata?.deviceId === 'string' ? execution.metadata.deviceId : undefined);
+        const conversation = (response.conversation ?? response.chat) as SessionConversation | undefined;
         const full = conversation?.toolExecutions?.find(tool => tool.id === id);
         if (!disposed && response.success && full && (full.result != null || full.fullToolData)) {
           setHydrated({ key, execution: resolveToolDetailExecution(full) ?? full });

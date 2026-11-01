@@ -49,7 +49,7 @@ import {
   INITIAL_LATEST_TOOL_EXECUTION_LIMIT,
   INITIAL_SESSION_HISTORY_PAGE_SIZE,
 } from '../constants/sessionHistoryPagination';
-import { p1_chatTools } from '../generated/tool-client';
+import { getRuntimeAPI } from '../api/runtime-api';
 import { useAuth } from '../hooks/useAuth';
 import { useAgentStore } from '../stores/agentStore';
 import { View } from '../stores/pageStore';
@@ -252,59 +252,15 @@ export const Sidebar = memo(function Sidebar({
         return;
       }
 
-      // Open directly in windowed overlay only (no in-app dialog fallback)
-      const electronAPI = (
-        window as {
-          electronAPI?: {
-            avatarMode?: {
-              enable: (
-                agentId: string,
-                sessionId: string | null,
-                mode: 'text' | 'voice',
-                options?: {
-                  skipMinimize?: boolean;
-                  agentName?: string;
-                  agentConfig?: (typeof agents)[number];
-                }
-              ) => Promise<{ success: boolean; error?: string }>;
-            };
-          };
-        }
-      ).electronAPI;
-
-      if (electronAPI?.avatarMode?.enable) {
-        try {
-          console.log('[Sidebar] Calling avatarMode.enable:', {
-            agentId: resolvedAgentId,
-            sessionId,
-            mode,
-            isExistingSession,
-          });
-          const result = await electronAPI.avatarMode.enable(resolvedAgentId, sessionId, mode, {
-            // Don't minimize when opening existing sessions
-            skipMinimize: isExistingSession,
-            agentName: resolvedAgentName,
-            agentConfig: options?.agentConfig ?? undefined,
-          });
-          console.log('[Sidebar] avatarMode.enable result:', result);
-
-          if (result?.success) {
-            return;
-          }
-
-          console.warn('[Sidebar] Avatar overlay failed to open:', result?.error);
-        } catch (error) {
-          console.error('[Sidebar] Failed to open avatar overlay:', error);
-        }
-      } else {
-        console.warn('[Sidebar] electronAPI.avatarMode.enable is not available:', {
-          hasElectronAPI: !!electronAPI,
-          hasAvatarMode: !!electronAPI?.avatarMode,
-          hasEnable: !!electronAPI?.avatarMode?.enable,
-        });
-      }
-
-      console.warn('[Sidebar] Avatar overlay API unavailable; session was not opened.');
+      useRemoteRouteStore.getState().pushRoute({
+        deviceId: null,
+        view: 'chat',
+        sessionId,
+        mode,
+        agentId: resolvedAgentId,
+        sessionInitAgentId: resolvedAgentId,
+      });
+      onNavigate?.('new-chat');
     },
     [agents, onNavigate, remoteScoped]
   );
@@ -466,36 +422,17 @@ export const Sidebar = memo(function Sidebar({
           targetAgentId: agentId,
           executionAgentId: 'root-agent',
         });
-        const result = await p1_chatTools.chat(
-          {
-            action: 'get',
-            session_id: sessionId,
-            agent_id: agentId,
-            include_messages: true,
-            include_tool_executions: true,
-            include_full_tool_data: false,
-            message_limit: INITIAL_SESSION_HISTORY_PAGE_SIZE,
-            message_offset: 0,
-            tool_execution_limit: INITIAL_LATEST_TOOL_EXECUTION_LIMIT,
-            tool_execution_offset: 0,
-          },
-          'UI: Load conversation from history',
-          {
-            agentId: 'root-agent',
-            sessionId,
-          }
-        );
-        console.log('[RecentChatDebug][Sidebar] Load conversation result', {
-          sessionId,
-          targetAgentId: agentId,
-          success: result.success,
-          hasData: !!result.data,
-          hasConversation: result.data && 'conversation' in result.data,
-          error: result.error,
+        const result = await getRuntimeAPI().getChat(sessionId, agentId, {
+          includeMessages: true,
+          includeToolExecutions: true,
+          includeFullToolData: false,
+          messageLimit: INITIAL_SESSION_HISTORY_PAGE_SIZE,
+          messageOffset: 0,
+          toolExecutionLimit: INITIAL_LATEST_TOOL_EXECUTION_LIMIT,
+          toolExecutionOffset: 0,
         });
-
-        if (result.success && result.data && 'conversation' in result.data) {
-          const conversation = result.data.conversation as unknown as SessionConversation;
+        if (result.success && (result.conversation || result.chat)) {
+          const conversation = (result.conversation ?? result.chat) as SessionConversation;
           console.log('[RecentChatDebug][Sidebar] Loaded conversation payload', {
             id: conversation.id,
             title: conversation.title,
