@@ -102,7 +102,7 @@ Before publish:
   - `.zip.blockmap`
 - Verify Gemini CLI patch/runtime emulation path works.
 - On macOS arm64, Kokoro must use bundled Swift/MLX helper (no Python/ONNX fallback).
-- Validate bundled Whisper python env with `PYTHONHOME` set.
+- Local Faster-Whisper installation is retired. Speech uses Cartesia or an explicitly configured custom endpoint; do not require a bundled Whisper Python environment.
 - Keep OAuth canary strict login checks enabled.
 
 - Managed rollout archives one committed source revision (default checkout HEAD, or `AGLIT_DEPLOY_SOURCE_REVISION`). Deploy scripts, adapters, and support helpers must come from that revision together; launcher HEAD is separate provenance and must not override release tooling. Use a current release checkout to obtain the corrected deployment command. Dirty checkout files are excluded from the release archive.
