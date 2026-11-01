@@ -2988,7 +2988,6 @@ import {
   AutoUpdaterService,
   BaseRouter,
   BrowserProfileService,
-  ChatGPTDesktopManager,
   ChatHistoryService,
   ChatOrchestratorService,
   ConversationSearchService,
@@ -9044,30 +9043,6 @@ async function initializeServices() {
         }
       });
 
-      // Add ChatGPT Desktop configuration endpoint
-      expressApp.post('/configure-chatgpt-desktop', async (req: any, res: any) => {
-        try {
-          // Use the shared AgentManagementService from MCP router
-          const chatgptDesktopManager = new ChatGPTDesktopManager(agentManagementService);
-
-          const configPath = await chatgptDesktopManager.writeChatGPTDesktopConfig();
-
-          res.json({
-            success: true,
-            configPath,
-            message: 'ChatGPT Desktop configuration updated successfully',
-            mcpServers: await chatgptDesktopManager.getMCPServerStatus(),
-          });
-        } catch (error: any) {
-          console.error('Failed to configure ChatGPT Desktop:', error);
-          res.status(500).json({
-            success: false,
-            message: 'Failed to configure ChatGPT Desktop',
-            error: error.message,
-          });
-        }
-      });
-
       // Mount routers
       // IMPORTANT: Mount parameterized routes BEFORE static routes for proper matching
 
@@ -9565,24 +9540,6 @@ async function initializeServices() {
             console.log(`📊 Agent status: http://${host}:${port}/api/agent-status/:agentId`);
             console.log(`🎤 Voice WebSocket: ws://${host}:${port}/voice/ws`);
             console.log(`⚠️  This server is for LOCAL UI only - not exposed to internet`);
-
-            // Prewarm cloud speech on server start
-            try {
-              const {
-                prewarmCartesiaSpeech,
-              } = require('../api/src/services/voice/cartesia-speech-service');
-              console.log('🔊 [Main] Starting Cartesia speech warmup...');
-              {
-                const start = Date.now();
-                appendStartupProfile('cartesia_speech_warmup_start');
-                prewarmCartesiaSpeech();
-                appendStartupProfile('cartesia_speech_warmup_end', {
-                  durationMs: Date.now() - start,
-                });
-              }
-            } catch (speechErr) {
-              console.warn('⚠️ [Main] Cartesia speech warmup failed:', speechErr);
-            }
 
             // Set up WebSocket server for voice streaming
             try {

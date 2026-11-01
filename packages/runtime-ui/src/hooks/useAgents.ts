@@ -4,7 +4,6 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { executeTool } from './useToolsAPI';
 import { getRemoteSessionToken } from '../config/api-auth-storage';
-import { isRemoteAccessPagePath } from '../config/api';
 import { getRemoteRuntime } from '../config/remote-runtime';
 import { isCanonicalRemoteDeviceSurfacePath } from '../utils/remoteSurfaceScope';
 import { requireTouchId, shouldRequireTouchId } from '../utils/touchId';
@@ -107,36 +106,6 @@ export async function deleteAgentMemories(agentId: string): Promise<ApiAgentMemo
     throw new Error(result.error || 'Failed to clear agent memories');
   }
   return result.data.memories as ApiAgentMemoriesResponse;
-}
-
-/**
- * Suggested phrases for an agent (stored separately from agent config).
- * These are dynamic phrases suggested by the agent based on the last session.
- */
-export interface SuggestedPhrasesResponse {
-  examplePhrases?: Array<{ phrase: string; tags?: string[] }>;
-  introductionPhrase?: string;
-  /** Session ID that generated these suggestions (for context lookup) */
-  sessionId?: string;
-  updatedAt?: string;
-}
-
-export async function fetchSuggestedPhrases(
-  agentId: string
-): Promise<SuggestedPhrasesResponse | null> {
-  if (typeof window !== 'undefined' && isRemoteAccessPagePath(window.location?.pathname ?? '')) {
-    return null;
-  }
-  const result = await executeTool({
-    toolName: 'p1_agent',
-    args: { action: 'get_suggested_phrases', agentId },
-    x_aglit_ai_tool_reason: `UI: Get suggested phrases for ${agentId}`,
-  });
-  if (!result.success) {
-    console.warn('Failed to fetch suggested phrases:', result.error);
-    return null;
-  }
-  return (result.data?.suggestedPhrases as SuggestedPhrasesResponse) ?? null;
 }
 
 const isRemoteControlSurface = (): boolean => {

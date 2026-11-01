@@ -661,10 +661,6 @@ export const voiceSTTService = new VoiceSTTService();
 export type { GibberishFilterResult };
 export { filterGibberish };
 
-export async function prewarmWhisper(): Promise<void> {
-  await prewarmCartesiaSpeech();
-}
-
 // Re-export noise suppression functions
 export {
   enhanceAudio,
