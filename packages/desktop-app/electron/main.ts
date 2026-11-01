@@ -7,7 +7,7 @@ import { registerNativeChatReads } from './native-chat-read';
 import { initializeComputerUse, isComputerUse, isComputerUseHeaded } from './computer-use';
 import { setComputerUseWindowMode } from './computer-use-window';
 import { getComputerUsePermissionStatus, requestComputerUsePermissions } from './computer-use-permissions';
-import { executeComputerUseControl } from '../api/src/services/sdk/computer-use-control';
+import { configureComputerUseTray } from './computer-use-tray';
 import { configureSourceDevelopmentSdkOperator, isSourceDevelopmentSdkRuntime } from '../api/source-development-sdk-operator';
 import { runtimeApiAuthorization } from '../api/src/middleware/local-sdk-http-authorization';
 import { admitLocalSdkVoiceUpgrade } from '../api/src/middleware/local-sdk-voice-authorization';
@@ -5399,27 +5399,7 @@ const refreshStatusTrayMenu = async () => {
   }
 
   if (isComputerUse()) {
-    try {
-      const command = (action: string) => executeComputerUseControl({ method: 'POST', path: '/computer-use/control', body: { action } });
-      const status = await command('status') as { name?: string; enabled: boolean; connected: boolean };
-      statusTray.setToolTip(`Aglit Computer Use — ${status.connected ? 'Connected' : status.enabled ? 'Connecting' : 'Disabled'}`);
-      statusTray.setContextMenu(Menu.buildFromTemplate([
-        { label: status.name || 'Aglit Computer Use', enabled: false },
-        { label: status.connected ? 'Anywhere Access connected' : status.enabled ? 'Anywhere Access enabled; connecting' : 'Anywhere Access disabled', enabled: false },
-        { label: status.enabled ? 'Disable Anywhere Access' : 'Enable Anywhere Access', click: () => {
-          void command(status.enabled ? 'disable' : 'enable').then(() => refreshStatusTrayMenu()).catch(error => {
-            showTrayNotification('Aglit Computer Use', error instanceof Error ? error.message : 'Access update failed');
-          });
-        } },
-        { label: 'Open Console', click: () => { void shell.openExternal('https://console.aglit.ai/'); } },
-        { type: 'separator' },
-        { label: 'Quit Aglit Computer Use', click: () => app.quit() },
-      ]));
-    } catch (error) {
-      console.warn('[ComputerUse] Tray status unavailable:', error);
-    } finally {
-      scheduleTrayMenuRefresh();
-    }
+    configureComputerUseTray(statusTray);
     return;
   }
 
