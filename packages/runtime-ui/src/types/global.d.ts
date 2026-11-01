@@ -121,14 +121,6 @@ declare global {
       cancelExecuteOneShot: (streamId: string) => void;
     };
 
-    checkOllamaInstallation: () => Promise<{ installed: boolean; version?: string }>;
-    installOllama: () => Promise<{ success: boolean; error?: string }>;
-    downloadOllamaModels: (priorityModels: string[]) => Promise<{
-      success: boolean;
-      results: Array<{ model: string; success: boolean; error?: string }>;
-    }>;
-    getOllamaStatus: () => Promise<{ running: boolean; models: string[] }>;
-    getBestOllamaModel: () => Promise<{ model: string | null }>;
     createBrowserView: (options: {
       url: string;
       bounds: { x: number; y: number; width: number; height: number };
