@@ -121,7 +121,6 @@ import { SessionManager } from '../../../core/session-manager';
 import { FileStorageManager } from '../../../core/file-storage-manager';
 import { resolveSessionPath, getAgentSessionPath } from '../../../chat/session-path-resolver';
 import { WindowRecordingService } from '../../../core/window/window-recording-service';
-import { AgentSyncService } from '../../../default/agent-sync-service';
 import { LiveStreamControllerService } from '../../../live-stream/live-stream-controller-service';
 import { StreamStateRepository } from '../../../../runtime/desktop-streams';
 import type { DesktopAppProfileService } from '../../../profile/desktop-app-profile-service';
@@ -160,7 +159,6 @@ import { CreateApiKeyTool } from './tools/create-api-key-tool';
 import { DesktopSessionTool } from './tools/desktop-session-tool';
 import { ExecuteToolsTool } from './tools/execute-tools';
 import { ListToolNamesTool } from './tools/list-tool-names';
-import { PreviewAgentTool } from './tools/preview-agent-tool';
 import { PublicChatTool } from './tools/public-chat-tool';
 // AvatarTool is the internal speech engine; speak is exposed only through p1_system.
 import { ApprovalsTool } from './tools/approvals-tool';
@@ -182,7 +180,6 @@ import { WaitTool } from './tools/wait-tool';
 // Debug tools
 import { CameraCaptureService } from '../../../core/camera/camera-capture-service';
 import { RemoteCameraService } from '../../../core/camera/remote-camera-service';
-import { EmulateVoiceInputTool } from './tools/emulate-voice-input-tool';
 import { ExecuteAppJsTool } from './tools/execute-app-js-tool';
 import { ViewAppLogsTool } from './tools/view-app-logs-tool';
 // Voice TTS for approval confirmations
@@ -305,12 +302,10 @@ export class SystemToolsProvider {
   private publicChatTool: PublicChatTool;
   private desktopSessionTool: DesktopSessionTool;
   private createApiKeyTool: CreateApiKeyTool;
-  private previewAgentTool: PreviewAgentTool;
 
   // Debug tools (for self-testing and debugging)
   private executeAppJsTool: ExecuteAppJsTool;
   private viewAppLogsTool: ViewAppLogsTool;
-  private emulateVoiceInputTool: EmulateVoiceInputTool;
 
   // ToolsProviderService for list_tools
   private toolsProviderService?: ToolsProviderService;
@@ -332,7 +327,6 @@ export class SystemToolsProvider {
     @inject(SessionTodoService) private readonly sessionTodoService: SessionTodoService,
     @inject('RemoteAccessService') private readonly remoteAccessService: RemoteAccessService,
     @inject(ApiKeyService) private readonly apiKeyService: ApiKeyService,
-    @inject(AgentSyncService) private readonly agentSyncService: AgentSyncService,
     @inject(LiveStreamControllerService)
     private readonly liveStreamService: LiveStreamControllerService,
     @inject(CameraCaptureService) private readonly cameraCaptureService: CameraCaptureService,
@@ -422,7 +416,6 @@ export class SystemToolsProvider {
     this.aglitTool = new AglitTool();
     this.publicChatTool = new PublicChatTool(this.remoteAccessService);
     this.createApiKeyTool = new CreateApiKeyTool(this.apiKeyService);
-    this.previewAgentTool = new PreviewAgentTool(this.agentSyncService);
     // NOTE: AgentTool is registered by AgentBuilderProvider
     this.desktopSessionTool = new DesktopSessionTool(
       this.desktopService,
@@ -432,7 +425,6 @@ export class SystemToolsProvider {
     // Debug tools (for self-testing and debugging the app)
     this.executeAppJsTool = new ExecuteAppJsTool();
     this.viewAppLogsTool = new ViewAppLogsTool();
-    this.emulateVoiceInputTool = new EmulateVoiceInputTool();
   }
 
   /**
@@ -462,7 +454,7 @@ export class SystemToolsProvider {
 
     // Consolidated tools (Builder category)
     // NOTE: AgentTool, McpTool, and ToolTool are registered by AgentBuilderProvider
-    // NOTE: createApiKeyTool, previewAgentTool are NOT in schema
+    // NOTE: createApiKeyTool is NOT registered separately
     const consolidatedBuilderTools = [
       { ...this.toProviderTool(this.chatTool), categories: ['Builder'] },
       { ...this.toProviderTool(this.todoTool), categories: ['System'] },
@@ -717,12 +709,8 @@ export class SystemToolsProvider {
             return this.executeAppJsTool.execute(args, context);
           case 'view_app_logs':
             return this.viewAppLogsTool.execute(args, context);
-          case 'emulate_voice_input':
-            return this.emulateVoiceInputTool.execute(args, context);
           case 'create_api_key':
             return this.createApiKeyTool.execute(args, context);
-          case 'preview_agent':
-            return this.previewAgentTool.execute(args as any, context);
           case 'get_chat_config': {
             const normalizedArgs = {
               action: 'get_config' as const,

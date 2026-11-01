@@ -155,7 +155,6 @@ p1_agent:
       - $ref: ./delete_scenario.yaml#/$defs/P1AgentDeleteScenarioInput
       - $ref: ./clone.yaml#/$defs/P1AgentCloneInput
       - $ref: ./import.yaml#/$defs/P1AgentImportInput
-      - $ref: ./preview.yaml#/$defs/P1AgentPreviewInput
       - $ref: ./get.yaml#/$defs/P1AgentGetInput
       - $ref: ./list.yaml#/$defs/P1AgentListInput
       - $ref: ./test.yaml#/$defs/P1AgentTestInput
@@ -186,7 +185,6 @@ p1_agent:
         delete_scenario: ./delete_scenario.yaml#/$defs/P1AgentDeleteScenarioInput
         clone: ./clone.yaml#/$defs/P1AgentCloneInput
         import: ./import.yaml#/$defs/P1AgentImportInput
-        preview: ./preview.yaml#/$defs/P1AgentPreviewInput
         get: ./get.yaml#/$defs/P1AgentGetInput
         list: ./list.yaml#/$defs/P1AgentListInput
         test: ./test.yaml#/$defs/P1AgentTestInput
@@ -1273,7 +1271,6 @@ p1_agent:
       - $ref: ./delete.yaml#/$defs/P1AgentDeleteOutput
       - $ref: ./delete_scenario.yaml#/$defs/P1AgentDeleteScenarioOutput
       - $ref: ./import.yaml#/$defs/P1AgentImportOutput
-      - $ref: ./preview.yaml#/$defs/P1AgentPreviewOutput
       - $ref: ./get.yaml#/$defs/P1AgentGetOutput
       - $ref: ./list.yaml#/$defs/P1AgentListOutput
       - $ref: ./test.yaml#/$defs/P1AgentTestOutput

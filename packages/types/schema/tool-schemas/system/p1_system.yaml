@@ -9,7 +9,6 @@ p1_system:
     - set_chat_title
     - execute_app_js
     - view_app_logs
-    - emulate_voice_input
     - list_speech_clips
     - view_tool_result
     - computer_metrics
@@ -30,7 +29,6 @@ p1_system:
       - $ref: ./request_clarification.yaml#/$defs/P1SystemRequestClarificationInput
       - $ref: ./respond_to_user.yaml#/$defs/P1SystemRespondToUserInput
       - $ref: ./create_api_key.yaml#/$defs/P1SystemCreateApiKeyInput
-      - $ref: ./preview_agent.yaml#/$defs/P1SystemPreviewAgentInput
       - $ref: ./get_chat_config.yaml#/$defs/P1SystemGetChatConfigInput
       - $ref: ./update_chat_config.yaml#/$defs/P1SystemUpdateChatConfigInput
       - $ref: ./host_vm_control.yaml#/$defs/P1SystemHostVmControlInput
@@ -52,7 +50,6 @@ p1_system:
       - $ref: ./stop_session.yaml#/$defs/P1SystemStopSessionInput
       - $ref: ./execute_app_js.yaml#/$defs/P1SystemExecuteAppJsInput
       - $ref: ./view_app_logs.yaml#/$defs/P1SystemViewAppLogsInput
-      - $ref: ./emulate_voice_input.yaml#/$defs/P1SystemEmulateVoiceInputInput
       - $ref: ./view_speech.yaml#/$defs/P1SystemViewSpeechInput
       - $ref: ./list_speech_clips.yaml#/$defs/P1SystemListSpeechClipsInput
       - $ref: ./view_tool_result.yaml#/$defs/P1SystemViewToolResultInput
@@ -74,7 +71,6 @@ p1_system:
         request_clarification: ./request_clarification.yaml#/$defs/P1SystemRequestClarificationInput
         respond_to_user: ./respond_to_user.yaml#/$defs/P1SystemRespondToUserInput
         create_api_key: ./create_api_key.yaml#/$defs/P1SystemCreateApiKeyInput
-        preview_agent: ./preview_agent.yaml#/$defs/P1SystemPreviewAgentInput
         get_chat_config: ./get_chat_config.yaml#/$defs/P1SystemGetChatConfigInput
         update_chat_config: ./update_chat_config.yaml#/$defs/P1SystemUpdateChatConfigInput
         host_vm_control: ./host_vm_control.yaml#/$defs/P1SystemHostVmControlInput
@@ -96,7 +92,6 @@ p1_system:
         stop_session: ./stop_session.yaml#/$defs/P1SystemStopSessionInput
         execute_app_js: ./execute_app_js.yaml#/$defs/P1SystemExecuteAppJsInput
         view_app_logs: ./view_app_logs.yaml#/$defs/P1SystemViewAppLogsInput
-        emulate_voice_input: ./emulate_voice_input.yaml#/$defs/P1SystemEmulateVoiceInputInput
         view_speech: ./view_speech.yaml#/$defs/P1SystemViewSpeechInput
         list_speech_clips: ./list_speech_clips.yaml#/$defs/P1SystemListSpeechClipsInput
         view_tool_result: ./view_tool_result.yaml#/$defs/P1SystemViewToolResultInput
@@ -117,7 +112,6 @@ p1_system:
       - $ref: ./request_clarification.yaml#/$defs/P1SystemRequestClarificationOutput
       - $ref: ./respond_to_user.yaml#/$defs/P1SystemRespondToUserOutput
       - $ref: ./create_api_key.yaml#/$defs/P1SystemCreateApiKeyOutput
-      - $ref: ./preview_agent.yaml#/$defs/P1SystemPreviewAgentOutput
       - $ref: ./get_chat_config.yaml#/$defs/P1SystemGetChatConfigOutput
       - $ref: ./update_chat_config.yaml#/$defs/P1SystemUpdateChatConfigOutput
       - $ref: ./host_vm_control.yaml#/$defs/P1SystemHostVmControlOutput
@@ -139,7 +133,6 @@ p1_system:
       - $ref: ./stop_session.yaml#/$defs/P1SystemStopSessionOutput
       - $ref: ./execute_app_js.yaml#/$defs/P1SystemExecuteAppJsOutput
       - $ref: ./view_app_logs.yaml#/$defs/P1SystemViewAppLogsOutput
-      - $ref: ./emulate_voice_input.yaml#/$defs/P1SystemEmulateVoiceInputOutput
       - $ref: ./update.yaml#/$defs/P1SystemUpdateOutput
       - $ref: ./play_audio.yaml#/$defs/P1SystemPlayAudioOutput
       - $ref: ./start_audio_recording.yaml#/$defs/P1SystemStartAudioRecordingOutput

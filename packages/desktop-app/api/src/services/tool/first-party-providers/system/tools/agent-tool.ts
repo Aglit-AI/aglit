@@ -56,7 +56,7 @@ import { getAgentWorkspaceId, resolveWorkspaceScope } from './workspace-scope';
 
 type AgentAction = Exclude<
   P1AgentInput['action'],
-  'update_scenario' | 'delete_scenario' | 'preview'
+  'update_scenario' | 'delete_scenario'
 >;
 
 type FlattenGeneratedInput<T> = {
