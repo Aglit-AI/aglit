@@ -43,6 +43,11 @@ async function createUi(interactive) {
       p.note((value.devices.length ? value.devices.map(device => `${clean(device.name)}${device.platform ? ' · ' + clean(device.platform) : ''}`).join('\n') + '\n\n' : 'No authorized pipeline devices.\n\n') +
         'https://pipelines.aglit.ai/\nOpen the encrypted viewer with aglit pipelines --open.', 'Pipeline devices');
     },
+    reuseSetup: state => {
+      p.note([`Computer  ${clean(state.name)}`, `Account   ${clean(state.email)}`,
+        state.provider && `Provider  ${clean(state.provider)}`].filter(Boolean).join('\n'), 'Saved setup');
+      return answer(p.confirm({ message: 'Reuse these settings?', initialValue: true }));
+    },
     confirmAccount: email => answer(p.confirm({ message: `Register with ${clean(email)}?`, initialValue: true })),
     async step(label, action) {
       const spinner = p.spinner(); spinner.start(label);

@@ -24,9 +24,9 @@ function setup({ interactive = false } = {}) {
   // Preserve other variants: the vendor installer may alter all BlackHole bundles.
   if (fs.readdirSync('/Library/Audio/Plug-Ins/HAL').some(name => /^BlackHole.*ch\.driver$/.test(name)))
     throw Error('Another BlackHole variant is installed. Select it in the remote app instead of replacing it.');
-  if (!interactive) return { ...current, actionRequired: 'Run aglit audio setup in an interactive terminal to install BlackHole 2ch.' };
+  if (!interactive) return { ...current, actionRequired: 'Run aglit init in an interactive terminal to install BlackHole 2ch.' };
   const brew = ['/opt/homebrew/bin/brew', '/usr/local/bin/brew'].find(file => fs.existsSync(file));
-  if (!brew) return { ...current, actionRequired: 'Install Homebrew, then run aglit audio setup. See https://brew.sh/.' };
+  if (!brew) return { ...current, actionRequired: 'Install Homebrew, then rerun aglit init. See https://brew.sh/.' };
   // Homebrew verifies the official cask package. Administrator approval stays in
   // the user's terminal. Never restart CoreAudio or change their default devices.
   run(brew, ['install', '--cask', 'homebrew/cask/blackhole-2ch'], { stdio: 'inherit', timeout: 180000,

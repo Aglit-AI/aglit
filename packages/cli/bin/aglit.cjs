@@ -32,7 +32,6 @@ const help = `Aglit Computer Use
   aglit team --name "Team name" [--team TEAM_ID] [--workspace WORKSPACE_ID]
   aglit pipelines [--open]
   aglit providers
-  aglit audio status | setup [--json]
   aglit models list | choose
   aglit models login copilot [--reauth] [--json]
   aglit models login-status copilot --attempt ATTEMPT_ID [--json]
@@ -79,11 +78,11 @@ async function main() {
   const [command = 'init', email, connectionId] = positionals;
   const options = {
     models: ['device','fingerprint','name','json','challenge','code','connection','connections','model','harness','attempt','reauth'],
-    audio: ['json'], install: ['json', 'channel'], init: ['name', 'provider', 'account', 'json', 'channel'],
+    install: ['json', 'channel'], init: ['name', 'provider', 'account', 'json', 'channel'],
     start: ['json', 'channel'], ui: ['json'], status: ['json'], update: ['check', 'channel', 'json'], updates: ['json'], enable: [], disable: [], rename: ['name', 'json'], console: ['json'], teams: ['json', 'open'], team: ['name', 'team', 'workspace', 'json'], pipelines: ['open', 'json'], providers: ['json'], invite: ['team'], uninstall: [],
   };
-  if (!Object.hasOwn(options, command) || Object.keys(values).some(key => !options[command].includes(key)) || positionals.length > (command === 'models' ? 3 : ['invite', 'updates', 'audio'].includes(command) ? 2 : 1)) throw Error('Invalid command or options. Run aglit --help.');
-  if (installation.development && !['models','audio','status','init','providers','enable','disable','ui','start'].includes(command)) throw Error('Source profile supports model/setup, access and window commands; installed runtime management is separate');
+  if (!Object.hasOwn(options, command) || Object.keys(values).some(key => !options[command].includes(key)) || positionals.length > (command === 'models' ? 3 : ['invite', 'updates'].includes(command) ? 2 : 1)) throw Error('Invalid command or options. Run aglit --help.');
+  if (installation.development && !['models','status','init','providers','enable','disable','ui','start'].includes(command)) throw Error('Source profile supports model/setup, access and window commands; installed runtime management is separate');
   if (command === 'updates' && !['on', 'off', 'status'].includes(email)) throw Error('Use aglit updates on|off|status');
   if (values.channel !== undefined && !['latest', 'canary', 'embedded'].includes(values.channel)) throw Error('Update channel must be latest, canary or embedded');
   if (values.team && !/^[A-Za-z0-9._:-]{1,128}$/.test(values.team)) throw Error('Invalid team ID');
@@ -97,12 +96,6 @@ async function main() {
   if (values.name !== undefined && (!values.name.trim() || values.name.length > 100 || /[\x00-\x1f\x7f-\x9f]/.test(values.name))) throw Error('Computer name must contain 1–100 printable characters');
   const ui = await createUi(interactive);
   const installed = () => fs.existsSync(path.join(installation.root, 'installation.json'));
-  if (command === 'audio') {
-    if (!['status', 'setup'].includes(email)) throw Error('Use aglit audio status|setup');
-    const audio = require('../src/mac-audio.cjs');
-    ui.result(email === 'setup' ? audio.setup({ interactive }) : audio.status());
-    ui.finish('Mac audio'); return;
-  }
   if (command === 'update') {
     ui.result(await ui.step(values.check ? 'Check npm updates' : 'Update Aglit from npm', () => updates.update({check: Boolean(values.check), channel: values.channel})));
     ui.finish('Update check complete'); return;
@@ -226,16 +219,18 @@ async function main() {
     }
     if (values.account && state.email?.toLowerCase() !== values.account.toLowerCase())
       throw Error(`Signed in as ${state.email}; expected ${values.account}. Switch the browser sign-in account and rerun aglit init.`);
-    if (interactive && !values.account && !await ui.confirmAccount(state.email))
+    const reuseSavedSetup = Boolean(state.name) && (!interactive || await ui.reuseSetup(state));
+    if (interactive && !reuseSavedSetup && !values.account && !await ui.confirmAccount(state.email))
       throw Object.assign(Error('Setup cancelled before enabling remote access.'), { cancelled: true });
     ui.info(`Signed in as ${state.email}`);
-    if (!values.name && interactive) name = await ui.name(state.name || os.hostname());
+    if (!values.name && interactive && !reuseSavedSetup) name = await ui.name(state.name || os.hostname());
     name ||= state.name;
     if (!name) throw Error('Provide --name for unattended setup');
-    const selected = await require('../src/model-connections.cjs').chooseModelConnection(control, { provider: values.provider, question: modelQuestion });
-    for (const warning of selected.view.warnings || []) ui.info(warning);
+    const selected = reuseSavedSetup && !values.provider ? null :
+      await require('../src/model-connections.cjs').chooseModelConnection(control, { provider: values.provider, question: modelQuestion });
+    for (const warning of selected?.view.warnings || []) ui.info(warning);
     await ui.step('Save computer settings', () => control('configure', { name,
-      ...(selected.connectionId ? { provider: 'aglit', model_connection_id: selected.connectionId } : values.provider && values.provider !== 'auto' ? { provider: values.provider } : {}) }));
+      ...(selected?.connectionId ? { provider: 'aglit', model_connection_id: selected.connectionId } : values.provider && values.provider !== 'auto' ? { provider: values.provider } : {}) }));
     if (process.platform === 'darwin') {
       try {
         const audio = require('../src/mac-audio.cjs').setup({ interactive });
@@ -243,7 +238,7 @@ async function main() {
         if (audio.restartRequired) ui.info('BlackHole is installed. Restart this Mac when convenient to enable the audio cable.');
         if (!interactive) ui.result({ audio });
       } catch (error) {
-        ui.info(`${error.message} Run aglit audio setup to retry.`);
+        ui.info(`${error.message} Rerun aglit init to retry audio setup.`);
       }
       ui.permissions();
     }
