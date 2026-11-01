@@ -25,10 +25,7 @@ const BASE_SYSTEM_PROMPT =
   `\n\nUse API-backed custom tools for services such as Gmail, Drive, Docs, Sheets and Slides. For search engines, news sites and other website interactions, use p1_codex_browser directly; use p1_codex_computer for native applications. Website recipes describe native-browser workflows, not separate callable website tools.
 
 Available workflow context:
-\${knowledge:recommendedCustomTools}
-\${knowledge:recommendedSkills}
 \${knowledge:delegationAgents}
-\${knowledge:similarSessions}
 \${knowledge:aglitDevHint}
 \${knowledge:getP1ReadOnlyTools}
 

@@ -17,7 +17,6 @@ import { BaseAgentBuilderTool } from './base-agent-builder-tool';
 
 // Import individual tool classes - BUILDER tools only (CRUD operations)
 // System runtime tools (list_tools, execute_tool, execute_tools) are in SystemToolsProvider
-// NOTE: EvaluationTool merged into AgentTool (get_evaluation, clear_evaluation)
 import { ChatHistoryService } from '../../../chat/chat-history-service';
 import { AgentTool } from './tools/agent-tool';
 import { McpTool } from './tools/mcp-tool';
@@ -48,7 +47,6 @@ export class AgentBuilderProvider {
   private toolsProviderService?: ToolsProviderService;
   private agentManagementService?: any;
   private userToolsService?: LocalToolsProviderService;
-  private evaluationService?: any;
   private sessionsService?: ChatHistoryService;
 
   constructor(
@@ -59,18 +57,11 @@ export class AgentBuilderProvider {
     this.agentManagementService = agentManagementService;
     this.userToolsService = userToolsService;
     this.sessionsService = sessionsService;
-    // Optional in lightweight/dev API boot paths where the token is not registered.
-    try {
-      this.evaluationService = container.resolve<any>('EvaluationStorageService');
-    } catch {
-      this.evaluationService = undefined;
-    }
 
     // Register BUILDER tools only (CRUD operations for agents, tools, profiles, etc.)
     // System runtime tools (list_tools, execute_tool, execute_tools) are in SystemToolsProvider
-    // NOTE: Evaluation actions merged into AgentTool (get_evaluation, clear_evaluation)
     this.registerTools([
-      AgentTool, // Unified: create, update, delete, clone, import, get, list, test, get_evaluation, clear_evaluation
+      AgentTool, // Unified: create, update, delete, clone, import, get, list, test
       McpTool, // Unified: search, integrate, list, get, create, delete, status, status_summary, oauth, reconnect
       ToolTool, // Unified: create, update, delete, clone, test, list, get, list_versions, get_metadata, rollback, metrics, open_directory
     ]);
@@ -124,7 +115,6 @@ export class AgentBuilderProvider {
           this.toolsProviderService,
           this.agentManagementService,
           this.userToolsService,
-          this.evaluationService,
           this.sessionsService
         );
 
@@ -186,7 +176,6 @@ export class AgentBuilderProvider {
         this.resolveToolsProviderService(),
         this.agentManagementService,
         this.userToolsService,
-        this.evaluationService
       );
 
       // Validate arguments using tool's validation method
@@ -223,13 +212,11 @@ export class AgentBuilderProvider {
     toolsProviderService?: ToolsProviderService,
     agentManagementService?: any,
     userToolsService?: LocalToolsProviderService,
-    evaluationService?: any,
     sessionsService?: ChatHistoryService
   ): void {
     this.toolsProviderService = toolsProviderService;
     this.agentManagementService = agentManagementService;
     this.userToolsService = userToolsService;
-    this.evaluationService = evaluationService;
     this.sessionsService = sessionsService;
 
     for (const tool of this.tools.values()) {
@@ -238,7 +225,6 @@ export class AgentBuilderProvider {
           this.toolsProviderService,
           this.agentManagementService,
           this.userToolsService,
-          this.evaluationService,
           this.sessionsService
         );
       }

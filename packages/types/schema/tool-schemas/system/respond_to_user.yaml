@@ -72,30 +72,6 @@ $defs:
               type: string
               description: Optional MIME type override.
           additionalProperties: false
-      bugs:
-        type: array
-        description: Bug reports array.
-        items:
-          type: object
-          properties:
-            name:
-              type: string
-              description: Name.
-            description:
-              type: string
-              description: Description.
-            date:
-              type: string
-              description: Date.
-            stacktrace:
-              type: string
-              description: Stacktrace.
-          required:
-            - name
-            - description
-            - date
-            - stacktrace
-          additionalProperties: false
       globalMemoryUpdates:
         type: array
         description: Patch-style global memory operations (create/update/delete by id). Preferred over memories full rewrite.

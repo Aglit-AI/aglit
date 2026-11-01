@@ -23,7 +23,6 @@ import {
   buildToolId,
   parseToolId,
 } from './tool-provider-types';
-import { normalizeSampleUtterances } from './sample-utterances';
 import { DEFAULT_MAX_TOOL_RESPONSE_SIZE } from './tool-response-size';
 import { buildPresentationToolReason } from './tool-reason';
 import { FirstPartyToolsProviderService } from './first-party-tools-provider-service';
@@ -43,80 +42,6 @@ import { authorizeEmployeeTaskControl } from '../devices/employee-task-dispatch'
 import { isTaskPauseAction } from './first-party-providers/system/tools/task-action-authorization';
 import { assertEmployeeChatDispatch } from './employee-chat-target';
 import { areCustomToolsEnabled, isCustomToolIdentifier } from './custom-tools-feature-flag';
-const RECOMMENDED_TOOL_STOPWORDS = new Set([
-  'about',
-  'after',
-  'again',
-  'also',
-  'and',
-  'any',
-  'are',
-  'but',
-  'can',
-  'could',
-  'did',
-  'does',
-  'for',
-  'from',
-  'have',
-  'help',
-  'how',
-  'into',
-  'just',
-  'like',
-  'make',
-  'need',
-  'now',
-  'please',
-  'should',
-  'some',
-  'than',
-  'that',
-  'the',
-  'their',
-  'then',
-  'there',
-  'this',
-  'those',
-  'want',
-  'what',
-  'when',
-  'where',
-  'who',
-  'we',
-  'with',
-  'many',
-  'you',
-  'your',
-  'create',
-  'find',
-  'get',
-  'show',
-  'tell',
-  'why',
-]);
-const RECOMMENDED_TOOL_SHORT_KEYWORDS = new Set(['ai', 'ar', 'ui', 'ux', 'vr']);
-const MUSIC_INTENT_KEYWORDS = new Set([
-  'audio',
-  'beat',
-  'beats',
-  'compose',
-  'composer',
-  'edm',
-  'instrumental',
-  'lyrics',
-  'lyric',
-  'melody',
-  'melodies',
-  'music',
-  'song',
-  'songs',
-  'track',
-  'tracks',
-]);
-
-const RECOMMENDED_TOOL_TOKEN_REGEX = /[a-z0-9]+/g;
-const THREE_D_INTENT_REGEX = /\b3d\b|three[-\s]?dimensional/i;
 const DEBUG_REJECTION_REASON = process.env.AGLIT_DEBUG_REJECTION_REASON === '1';
 const RESOURCE_HEALTH_HINT_COOLDOWN_MS = 60_000;
 const HIGH_SYSTEM_CPU_PERCENT = Number(process.env.AGLIT_TOOL_HINT_SYSTEM_CPU_PERCENT ?? 85);
@@ -159,41 +84,6 @@ const formatPendingUserMessage = (pendingMessages: string[]): string | null => {
   return message || null;
 };
 
-const tokenizeRecommendationText = (value: string): string[] =>
-  (value.toLowerCase().replace(/_/g, ' ').match(RECOMMENDED_TOOL_TOKEN_REGEX) || []) as string[];
-
-const getActionEnumsFromCustomTool = (customTool: any): string[] | undefined => {
-  const enumValues = customTool?.tool?.inputSchema?.properties?.action?.enum;
-  if (!Array.isArray(enumValues)) {
-    return undefined;
-  }
-  const normalized = enumValues
-    .map((entry: unknown) => (typeof entry === 'string' ? entry.trim() : ''))
-    .filter(Boolean);
-  return normalized.length > 0 ? Array.from(new Set(normalized)) : undefined;
-};
-
-const getReadOnlyActionsFromCustomTool = (customTool: any): string[] | undefined => {
-  const setting = customTool?.tool?.isReadOnly;
-  if (Array.isArray(setting)) {
-    const normalized = setting
-      .map((entry: unknown) => (typeof entry === 'string' ? entry.trim() : ''))
-      .filter(Boolean);
-    return normalized.length > 0 ? normalized : undefined;
-  }
-  if (setting === true) {
-    const enumValues = customTool?.tool?.inputSchema?.properties?.action?.enum;
-    if (!Array.isArray(enumValues)) {
-      return undefined;
-    }
-    const normalized = enumValues
-      .map((entry: unknown) => (typeof entry === 'string' ? entry.trim() : ''))
-      .filter(Boolean);
-    return normalized.length > 0 ? normalized : undefined;
-  }
-  return undefined;
-};
-
 interface ProviderEntry {
   descriptor: ProviderDescriptor;
   adapter: ToolProviderAdapter;
@@ -209,7 +99,6 @@ export class ToolsProviderService {
   private dependencyInjectionComplete = false;
   private refreshPromise: Promise<void> | null = null;
   private readonly resourceHintLastEmittedAtBySession = new Map<string, number>();
-  private readonly RECOMMENDED_CUSTOM_TOOLS_LIMIT = 5;
 
   constructor(
     @inject(FirstPartyToolsProviderService)
@@ -399,122 +288,6 @@ export class ToolsProviderService {
     return Array.from(this.toolCache!.values()).filter(tool =>
       !getToolSchema(tool.id)?.isRetired
     );
-  }
-
-  async getRecommendedCustomTools(
-    query: string | undefined,
-    limit: number = this.RECOMMENDED_CUSTOM_TOOLS_LIMIT
-  ): Promise<
-    Array<{
-      id: string;
-      name: string;
-      description: string;
-      actions?: string[];
-      readOnlyActions?: string[];
-    }>
-  > {
-    if (!areCustomToolsEnabled()) {
-      return [];
-    }
-
-    if (!query || typeof query !== 'string') {
-      return [];
-    }
-
-    const customTools = await this.localProvider.getCustomTools?.();
-    if (!customTools || customTools.length === 0) {
-      return [];
-    }
-
-    const queryLower = query.toLowerCase();
-    const rawKeywords = tokenizeRecommendationText(queryLower).filter(
-      word => word.length > 2 || /[0-9]/.test(word) || RECOMMENDED_TOOL_SHORT_KEYWORDS.has(word)
-    );
-    const keywords = rawKeywords.filter(word => !RECOMMENDED_TOOL_STOPWORDS.has(word));
-    const effectiveKeywords = Array.from(new Set(keywords.length > 0 ? keywords : rawKeywords));
-    const hasMusicIntent = rawKeywords.some(word => MUSIC_INTENT_KEYWORDS.has(word));
-    const has3dIntent = effectiveKeywords.includes('3d') || THREE_D_INTENT_REGEX.test(queryLower);
-    const scoringKeywords = effectiveKeywords;
-
-    if (scoringKeywords.length === 0) {
-      return [];
-    }
-
-    const scoredToolsById = new Map<string, { tool: any; score: number }>();
-    const upsertScoredTool = (customTool: any, score: number): void => {
-      if (!customTool?.tool) {
-        return;
-      }
-      const id = (customTool.id || customTool.tool?.id || '').toLowerCase();
-      if (!id) {
-        return;
-      }
-      const existing = scoredToolsById.get(id);
-      if (!existing || score > existing.score) {
-        scoredToolsById.set(id, { tool: customTool, score });
-      }
-    };
-
-    for (const customTool of customTools) {
-      const tool = customTool.tool;
-      if (!tool) {
-        continue;
-      }
-
-      const id = (tool.id || '').toLowerCase();
-      const name = (tool.name || '').toLowerCase();
-      const description = (tool.description || '').toLowerCase();
-      const categoriesArr = (tool.categories || []).map((c: string) => c.toLowerCase());
-      const utterancesArr = normalizeSampleUtterances(tool.sampleUtterances || []).map(entry =>
-        entry.utterance.toLowerCase()
-      );
-      const idTokens = new Set(tokenizeRecommendationText(id));
-      const nameTokens = new Set(tokenizeRecommendationText(name));
-      const descriptionTokens = new Set(tokenizeRecommendationText(description));
-      const categoryTokens = new Set(categoriesArr.flatMap(tokenizeRecommendationText));
-      const utteranceTokens = new Set(utterancesArr.flatMap(tokenizeRecommendationText));
-
-      let score = 0;
-      if (hasMusicIntent) {
-        if (categoryTokens.has('music')) {
-          score += 30;
-        }
-      }
-      if (has3dIntent && categoryTokens.has('3d')) {
-        score += 25;
-      }
-      for (const keyword of scoringKeywords) {
-        if (categoryTokens.has(keyword)) {
-          score += 20;
-        }
-        if (utteranceTokens.has(keyword)) {
-          score += 12;
-        }
-        if (idTokens.has(keyword)) score += 8;
-        if (nameTokens.has(keyword)) score += 5;
-        if (descriptionTokens.has(keyword)) score += 3;
-      }
-
-      if (score > 0) {
-        upsertScoredTool(customTool, score);
-      }
-    }
-
-    const scoredTools = Array.from(scoredToolsById.values());
-    scoredTools.sort((a, b) => b.score - a.score);
-    const topTools = scoredTools.slice(0, limit);
-
-    return topTools.map(({ tool: customTool }) => {
-      const actions = getActionEnumsFromCustomTool(customTool);
-      const readOnlyActions = getReadOnlyActionsFromCustomTool(customTool);
-      return {
-        id: customTool.id || customTool.tool?.id || 'unknown',
-        name: customTool.tool?.name || customTool.id || 'Unknown Tool',
-        description: customTool.tool?.description || 'No description available',
-        ...(actions ? { actions } : {}),
-        ...(readOnlyActions ? { readOnlyActions } : {}),
-      };
-    });
   }
 
   /**

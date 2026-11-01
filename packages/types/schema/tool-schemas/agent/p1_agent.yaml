@@ -176,19 +176,8 @@ p1_agent:
       - $ref: ./clear_skills.yaml#/$defs/P1AgentClearSkillsInput
       - $ref: ./get_suggested_phrases.yaml#/$defs/P1AgentGetSuggestedPhrasesInput
       - $ref: ./clear_suggested_phrases.yaml#/$defs/P1AgentClearSuggestedPhrasesInput
-      - $ref: ./get_evaluation.yaml#/$defs/P1AgentGetEvaluationInput
-      - $ref: ./clear_evaluation.yaml#/$defs/P1AgentClearEvaluationInput
-      - $ref: ./create_prompt_set.yaml#/$defs/P1AgentCreatePromptSetInput
-      - $ref: ./list_prompt_sets.yaml#/$defs/P1AgentListPromptSetsInput
-      - $ref: ./get_prompt_set.yaml#/$defs/P1AgentGetPromptSetInput
-      - $ref: ./archive_prompt_set.yaml#/$defs/P1AgentArchivePromptSetInput
-      - $ref: ./evaluate.yaml#/$defs/P1AgentEvaluateInput
-      - $ref: ./get_evaluation_run.yaml#/$defs/P1AgentGetEvaluationRunInput
-      - $ref: ./list_evaluation_runs.yaml#/$defs/P1AgentListEvaluationRunsInput
-      - $ref: ./cancel_evaluation.yaml#/$defs/P1AgentCancelEvaluationInput
       - $ref: ./status.yaml#/$defs/P1AgentStatusInput
       - $ref: ./statuses.yaml#/$defs/P1AgentStatusesInput
-      - $ref: ./configure_claude.yaml#/$defs/P1AgentConfigureClaudeInput
       - $ref: ./configure_chatgpt.yaml#/$defs/P1AgentConfigureChatgptInput
     discriminator:
       propertyName: action
@@ -221,19 +210,8 @@ p1_agent:
         clear_skills: ./clear_skills.yaml#/$defs/P1AgentClearSkillsInput
         get_suggested_phrases: ./get_suggested_phrases.yaml#/$defs/P1AgentGetSuggestedPhrasesInput
         clear_suggested_phrases: ./clear_suggested_phrases.yaml#/$defs/P1AgentClearSuggestedPhrasesInput
-        get_evaluation: ./get_evaluation.yaml#/$defs/P1AgentGetEvaluationInput
-        clear_evaluation: ./clear_evaluation.yaml#/$defs/P1AgentClearEvaluationInput
-        create_prompt_set: ./create_prompt_set.yaml#/$defs/P1AgentCreatePromptSetInput
-        list_prompt_sets: ./list_prompt_sets.yaml#/$defs/P1AgentListPromptSetsInput
-        get_prompt_set: ./get_prompt_set.yaml#/$defs/P1AgentGetPromptSetInput
-        archive_prompt_set: ./archive_prompt_set.yaml#/$defs/P1AgentArchivePromptSetInput
-        evaluate: ./evaluate.yaml#/$defs/P1AgentEvaluateInput
-        get_evaluation_run: ./get_evaluation_run.yaml#/$defs/P1AgentGetEvaluationRunInput
-        list_evaluation_runs: ./list_evaluation_runs.yaml#/$defs/P1AgentListEvaluationRunsInput
-        cancel_evaluation: ./cancel_evaluation.yaml#/$defs/P1AgentCancelEvaluationInput
         status: ./status.yaml#/$defs/P1AgentStatusInput
         statuses: ./statuses.yaml#/$defs/P1AgentStatusesInput
-        configure_claude: ./configure_claude.yaml#/$defs/P1AgentConfigureClaudeInput
         configure_chatgpt: ./configure_chatgpt.yaml#/$defs/P1AgentConfigureChatgptInput
   outputSchema:
     $defs:
@@ -1322,19 +1300,8 @@ p1_agent:
       - $ref: ./clear_skills.yaml#/$defs/P1AgentClearSkillsOutput
       - $ref: ./get_suggested_phrases.yaml#/$defs/P1AgentGetSuggestedPhrasesOutput
       - $ref: ./clear_suggested_phrases.yaml#/$defs/P1AgentClearSuggestedPhrasesOutput
-      - $ref: ./get_evaluation.yaml#/$defs/P1AgentGetEvaluationOutput
-      - $ref: ./clear_evaluation.yaml#/$defs/P1AgentClearEvaluationOutput
-      - $ref: ./create_prompt_set.yaml#/$defs/P1AgentCreatePromptSetOutput
-      - $ref: ./list_prompt_sets.yaml#/$defs/P1AgentListPromptSetsOutput
-      - $ref: ./get_prompt_set.yaml#/$defs/P1AgentGetPromptSetOutput
-      - $ref: ./archive_prompt_set.yaml#/$defs/P1AgentArchivePromptSetOutput
-      - $ref: ./evaluate.yaml#/$defs/P1AgentEvaluateOutput
-      - $ref: ./get_evaluation_run.yaml#/$defs/P1AgentGetEvaluationRunOutput
-      - $ref: ./list_evaluation_runs.yaml#/$defs/P1AgentListEvaluationRunsOutput
-      - $ref: ./cancel_evaluation.yaml#/$defs/P1AgentCancelEvaluationOutput
       - $ref: ./status.yaml#/$defs/P1AgentStatusOutput
       - $ref: ./statuses.yaml#/$defs/P1AgentStatusesOutput
-      - $ref: ./configure_claude.yaml#/$defs/P1AgentConfigureClaudeOutput
       - $ref: ./configure_chatgpt.yaml#/$defs/P1AgentConfigureChatgptOutput
       - $ref: ./error.yaml#/$defs/P1AgentErrorOutput
     discriminator:

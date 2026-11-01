@@ -16,7 +16,6 @@ import { type ProviderSetupStatus, fetchProviderSetupStatus } from '@/utils/setu
 import React, { memo, useCallback, useEffect, useMemo, useState } from 'react';
 
 import {
-  type AggregatedBugReport,
   type P1SystemInput,
   type Provider,
   type PushNotificationAuditRecord,
@@ -51,7 +50,6 @@ import {
 
 import { typedApi } from '../../api/desktop-api';
 import { isCustomerHostGuestView } from '../../api/customer-host-transport';
-import { getApiUrl } from '../../config/api';
 import {
   DEFAULT_USER_NOTIFICATION_PREFERENCES,
   type UserNotificationPreferences,
@@ -74,7 +72,6 @@ import { SettingsLoginDialog } from './SettingsLoginDialog';
 import { type SettingsSectionShellItem } from './SettingsSectionShell';
 import { SttCorrectionsCard } from './SttCorrectionsCard';
 
-type SystemBugReportRow = AggregatedBugReport;
 
 interface SettingsDialogProps {
   isOpen: boolean;
@@ -620,11 +617,6 @@ export const SettingsDialog = memo(function SettingsDialog({
   const [deviceIdentityFingerprint, setDeviceIdentityFingerprint] = useState('');
   const [remoteAccessDeviceId, setRemoteAccessDeviceId] = useState('');
   const [appVersion, setAppVersion] = useState<string | null>(null);
-  const [systemBugReports, setSystemBugReports] = useState<SystemBugReportRow[]>([]);
-  const [systemBugLoading, setSystemBugLoading] = useState(false);
-  const [systemBugError, setSystemBugError] = useState<string | null>(null);
-  const [isBugDialogOpen, setIsBugDialogOpen] = useState(false);
-  const [apiHint, setApiHint] = useState<string | null>(null);
   const showVisionProviderCard = import.meta.env.VITE_SHOW_VISION_PROVIDER_SETTINGS === '1';
   const isMacDesktop = typeof window !== 'undefined' && window.electronAPI?.platform === 'darwin';
   const associatedCompany = useMemo(() => getUserCompanyAssociation(user), [user]);
@@ -815,7 +807,6 @@ export const SettingsDialog = memo(function SettingsDialog({
   // Reset bug dialog when settings close
   useEffect(() => {
     if (!isOpen) {
-      setIsBugDialogOpen(false);
       setIsLoginDialogOpen(false);
     }
   }, [isOpen]);
@@ -825,38 +816,6 @@ export const SettingsDialog = memo(function SettingsDialog({
       setIsLoginDialogOpen(false);
     }
   }, [hasEffectiveAccount, isLoginDialogOpen]);
-
-  // API hint auto-dismiss
-  useEffect(() => {
-    if (!apiHint) return;
-    const timer = window.setTimeout(() => setApiHint(null), 4000);
-    return () => window.clearTimeout(timer);
-  }, [apiHint]);
-
-  // Refresh bug reports when dialog opens
-  const refreshSystemBugReports = useCallback(async () => {
-    setSystemBugLoading(true);
-    setSystemBugError(null);
-    try {
-      setSystemBugReports([]);
-    } catch (error: any) {
-      const message =
-        typeof error?.message === 'string'
-          ? error.message
-          : t('settingsDialog.failedLoadBugReports');
-      setSystemBugError(message);
-    } finally {
-      setSystemBugLoading(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    if (isBugDialogOpen) {
-      void refreshSystemBugReports();
-    } else {
-      setApiHint(null);
-    }
-  }, [isBugDialogOpen, refreshSystemBugReports]);
 
   // Refresh setup status
   const refreshSetupStatus = useCallback(async () => {
@@ -1122,18 +1081,6 @@ export const SettingsDialog = memo(function SettingsDialog({
 
   const selectedSettingsTabMeta =
     settingsTabs.find(tab => tab.id === settingsTab) ?? settingsTabs[0];
-
-  const formatBugTimestamp = (value?: string | null): string => {
-    if (!value) return t('common.unknown');
-    const parsed = Date.parse(value);
-    if (Number.isNaN(parsed)) return value;
-    return new Date(parsed).toLocaleString();
-  };
-
-  const canAccessGetBugsApi = useMemo(() => {
-    if (!user?.email) return false;
-    return isInternalAdminEmail(user.email);
-  }, [user?.email]);
 
   const isAglitEmployee = useMemo(() => {
     const email = user?.email?.toLowerCase() || '';
@@ -1520,12 +1467,6 @@ export const SettingsDialog = memo(function SettingsDialog({
             id: 'system-session-data',
             label: 'Data',
             description: t('settingsDialog.clearSessionDataDescription'),
-            Icon: AlertOctagon,
-          },
-          {
-            id: 'system-bug-reports',
-            label: t('settingsDialog.bugReports'),
-            description: t('settingsDialog.bugReportsDescription'),
             Icon: AlertOctagon,
           },
         ];
@@ -2126,48 +2067,6 @@ export const SettingsDialog = memo(function SettingsDialog({
   void submitJoinRequest;
   void approveJoinRequest;
   void rejectJoinRequest;
-
-  const handleCopySubmitApiSnippet = useCallback(async () => {
-    const endpoint = getApiUrl('/bug-reports');
-    const displayName =
-      user && (user.firstName || user.lastName)
-        ? [user.firstName, user.lastName].filter(Boolean).join(' ')
-        : undefined;
-    const payload = {
-      reporterEmail: user?.email || 'you@example.com',
-      ...(displayName ? { reporterName: displayName } : {}),
-      bugs: [
-        {
-          name: t('settingsDialog.submitApiExampleName'),
-          description: t('settingsDialog.submitApiExampleDescription'),
-          stacktrace: t('settingsDialog.submitApiExampleStacktrace'),
-          date: new Date().toISOString(),
-        },
-      ],
-    };
-    const snippet = `curl -X POST ${endpoint} \\\n  -H 'Content-Type: application/json' \\\n  -d '${JSON.stringify(payload, null, 2)}'`;
-    try {
-      if (typeof navigator === 'undefined' || !navigator.clipboard?.writeText) {
-        throw new Error(t('settingsDialog.clipboardUnavailable'));
-      }
-      await navigator.clipboard.writeText(snippet);
-      setApiHint(t('settingsDialog.submitApiCopied'));
-    } catch (error) {
-      console.warn('Failed to copy Submit Bugs API snippet:', error);
-      setApiHint(t('settingsDialog.copyFailedUpdatePayload'));
-    }
-  }, [t, user]);
-
-  const handleOpenGetApi = useCallback(async () => {
-    const endpoint = getApiUrl('/bug-reports?limit=50');
-    try {
-      await typedApi.post('/system/open-external', { url: endpoint });
-      setApiHint(t('settingsDialog.openedGetApi'));
-    } catch (error) {
-      console.warn('Failed to open Get Bugs API endpoint:', error);
-      setApiHint(t('settingsDialog.failedOpenGetApi'));
-    }
-  }, [t]);
 
   const readNativeSubscription = useCallback(async () => {
     if (isCustomerHostGuestView()) {
@@ -3144,31 +3043,6 @@ export const SettingsDialog = memo(function SettingsDialog({
             </button>
           </div>
         );
-      case 'system-bug-reports':
-        return (
-          <div className={settingsCardClassName}>
-            <div className="flex items-start gap-3">
-              <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-rose-500/10">
-                <AlertOctagon size={18} className="text-rose-300" />
-              </div>
-              <div className="min-w-0 flex-1">
-                <p className="text-sm font-medium text-slate-100">
-                  {t('settingsDialog.bugReports')}
-                </p>
-                <p className="mt-1 text-[11px] leading-5 text-slate-400">
-                  {t('settingsDialog.bugReportsDescription')}
-                </p>
-              </div>
-            </div>
-            <button
-              type="button"
-              onClick={() => setIsBugDialogOpen(true)}
-              className="mt-5 w-full rounded-lg border border-rose-500/30 bg-rose-500/20 px-3 py-2 text-sm font-medium text-rose-100 transition-colors hover:bg-rose-500/30"
-            >
-              {t('settingsDialog.viewBugReports')}
-            </button>
-          </div>
-        );
       case 'developer-mode':
         return (
           <div className={settingsCardClassName}>
@@ -3430,83 +3304,6 @@ export const SettingsDialog = memo(function SettingsDialog({
         />
       )}
 
-      {/* Bug Reports Dialog */}
-      <Dialog
-        isOpen={isBugDialogOpen}
-        onClose={() => setIsBugDialogOpen(false)}
-        maxWidth="4xl"
-        title={t('settingsDialog.bugReports')}
-      >
-        <div className="flex flex-col gap-4">
-          {systemBugLoading ? (
-            <div className="flex items-center justify-center py-8">
-              <div className="w-6 h-6 border-2 border-blue-500 border-t-transparent rounded-full animate-spin" />
-            </div>
-          ) : systemBugError ? (
-            <div className="text-center py-8">
-              <p className="text-red-400 text-sm">{systemBugError}</p>
-              <button
-                type="button"
-                onClick={refreshSystemBugReports}
-                className="mt-3 px-4 py-2 text-xs font-medium text-slate-200 bg-slate-700/50 hover:bg-slate-700/70 border border-slate-600/40 rounded-lg transition-colors"
-              >
-                {t('common.action.retry')}
-              </button>
-            </div>
-          ) : systemBugReports.length === 0 ? (
-            <div className="text-center py-8">
-              <AlertOctagon size={32} className="text-slate-500 mx-auto mb-3" />
-              <p className="text-slate-400 text-sm">{t('settingsDialog.noBugReportsFound')}</p>
-            </div>
-          ) : (
-            <div className="space-y-3 max-h-[50vh] overflow-y-auto">
-              {systemBugReports.map((report, i) => (
-                <div
-                  key={report.id || i}
-                  className="rounded-lg border border-slate-600/30 bg-slate-800/40 p-3"
-                >
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="flex-1 min-w-0">
-                      <p className="text-sm font-medium text-slate-100 truncate">
-                        {report.bug.name}
-                      </p>
-                      <p className="text-[11px] text-slate-400 mt-1">{report.bug.description}</p>
-                    </div>
-                    <span className="text-[10px] text-slate-500 shrink-0">
-                      {formatBugTimestamp(report.recordedAt || report.bug.date)}
-                    </span>
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
-
-          {apiHint && (
-            <div className="text-center py-2">
-              <p className="text-xs text-blue-400">{apiHint}</p>
-            </div>
-          )}
-
-          <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-700/50">
-            <button
-              type="button"
-              onClick={handleCopySubmitApiSnippet}
-              className="px-3 py-1.5 text-xs font-medium text-slate-200 bg-slate-700/50 hover:bg-slate-700/70 border border-slate-600/40 rounded-lg transition-colors"
-            >
-              {t('settingsDialog.copySubmitApi')}
-            </button>
-            {canAccessGetBugsApi && (
-              <button
-                type="button"
-                onClick={handleOpenGetApi}
-                className="px-3 py-1.5 text-xs font-medium text-slate-200 bg-slate-700/50 hover:bg-slate-700/70 border border-slate-600/40 rounded-lg transition-colors"
-              >
-                {t('settingsDialog.openGetApi')}
-              </button>
-            )}
-          </div>
-        </div>
-      </Dialog>
     </>
   );
 });

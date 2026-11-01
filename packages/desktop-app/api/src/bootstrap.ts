@@ -38,8 +38,6 @@ import { ChatHistoryService } from './services/chat/chat-history-service';
 import { ConversationSearchService } from './services/chat/conversation-search-service';
 
 import { AgentManagementService } from './services/agent/agent-management-service';
-import { EvaluationStorageService } from './services/agent/evaluation-storage-service';
-import { PdfConversionService } from './services/asset/pdf-conversion-service';
 import { isManagedAgentId } from './services/workspace/workspace-service';
 
 import { LiveStreamEventStore } from './runtime/desktop-streams';
@@ -63,7 +61,6 @@ import { PushNotificationService } from './services/remote/push-notification-ser
 import { SubscriptionProxyService as SubscriptionService } from './services/subscription/subscription-proxy-service';
 
 import { DefaultConfigurationService } from './services/default-configuration-service';
-import { BugReportService } from './services/bug/bug-report-service';
 import { TaskService } from './services/task/task-service';
 import { TaskSchedulerService } from './services/task/task-scheduler-service';
 import { TaskSlackSocketModeService } from './services/task/task-slack-socket-mode-service';
@@ -346,14 +343,7 @@ export async function bootstrapServices(options: BootstrapOptions = {}): Promise
   }
   console.log(`[Bootstrap] Registered ${systemAgents.length} system agent(s)`);
 
-  // Initialize evaluation and PDF services
-  const evaluationStorageService = new EvaluationStorageService(storageManager);
-  container.registerInstance('EvaluationStorageService', evaluationStorageService);
 
-  const pdfConversionService = new PdfConversionService();
-  container.registerInstance('PdfConversionService', pdfConversionService);
-
-  // Initialize RSA key manager
 
   // Configure remote access worker mode
   try {
@@ -387,18 +377,6 @@ export async function bootstrapServices(options: BootstrapOptions = {}): Promise
     await toolsProviderService.refreshToolCache();
     console.log('[Bootstrap] Tools provider cache primed');
 
-    // Warm up tool catalog cache for root agent (most common)
-    try {
-      const { ChatContextBuilder } = await import('./services/chat/chat-context-builder');
-      const chatContextBuilder = container.resolve(ChatContextBuilder);
-      const rootAgent = await agentManagementService.getAgent('root-agent');
-      if (rootAgent) {
-        await chatContextBuilder.buildToolCatalogSection(rootAgent);
-        console.log('[Bootstrap] Tool catalog cache warmed for root-agent');
-      }
-    } catch (warmupError) {
-      console.warn('[Bootstrap] Tool catalog warmup failed:', warmupError);
-    }
   }
 
   // Initialize user information service

@@ -170,7 +170,6 @@ import { readAgentMemories } from '../agent/agent-memory-storage';
 import { buildSystemPromptWithAssets } from '../agent/agent-system-prompt-service';
 
 import { DurableTaskRuntimeStore } from '../../runtime/desktop-task-runtime';
-import { EvaluationStorageService } from '../agent/evaluation-storage-service';
 import type {
   HarnessAdapter,
   StreamEventContext,
@@ -212,7 +211,6 @@ export interface ProviderInvocationRequest {
    * p1_file search access to a checked-out project.
    */
   nativeSearchWorkspacePath?: string;
-  toolCatalogSection?: string | null;
   imageAttachment?: {
     path: string;
     mimeType: string;
@@ -2697,37 +2695,6 @@ export function killProviderInvocation(
       entry.subscribers.clear();
     }
 
-    // Submit evaluation with score 0 if session wasn't finalized
-    if (!entry.finalized && entry.agentId) {
-      const sessionDurationMs = Date.now() - entry.startTime;
-      const sessionDurationSeconds = Math.round(sessionDurationMs / 1000);
-
-      try {
-        const evaluationService = container.resolve(EvaluationStorageService);
-        void evaluationService.submitEvaluation(
-          entry.agentId,
-          'Session stopped by user before completion',
-          {
-            summary: 'Session stopped by user',
-            agentId: entry.agentId,
-            sessionId: entry.sessionId,
-            provider: entry.provider,
-            model: entry.model,
-            overallScore: 0,
-            stoppedByUser: true,
-            sessionDurationSeconds,
-            thinkingChainCount: entry.thinkingChainCount ?? 0,
-            toolsUsedCount: entry.toolsUsedCount ?? 0,
-          }
-        );
-      } catch (evalError) {
-        console.warn(
-          '⚠️ [ProviderInvocationRegistry] Failed to submit evaluation for stopped session:',
-          evalError
-        );
-      }
-    }
-
     if (typeof terminate === 'function') {
       terminate(signal);
     }
@@ -2946,19 +2913,6 @@ async function adjustDesktopCapturesForSession(
     );
   }
 }
-
-const appendToolCatalog = (
-  basePrompt: string | undefined,
-  catalog: string | null | undefined
-): string | undefined => {
-  if (!catalog) {
-    return basePrompt;
-  }
-  if (!basePrompt || basePrompt.trim().length === 0) {
-    return catalog;
-  }
-  return `${basePrompt}\n\n${catalog}`;
-};
 
 export function getActiveProviderInvocations(
   includeHidden = false,
@@ -4910,7 +4864,6 @@ export class ChatOrchestratorService {
       }
 
       rawSystemPrompt = buildSystemPromptWithAssets(effectiveAgentConfig, memoryText);
-      // rawSystemPrompt = appendToolCatalog(rawSystemPrompt, request.toolCatalogSection ?? null);
 
       const containsSelfAutomation =
         rawSystemPrompt?.includes('aglit-self') ||

@@ -2984,19 +2984,15 @@ const attachWebContentsConsoleLogging = (webContents: WebContents | undefined, l
 
 // Import API services and routers from the centralized API package
 import {
-  ApiKeyOAuthProvider,
   ApiKeyService,
   AutoUpdaterService,
   BaseRouter,
   BrowserProfileService,
-  BugReportService,
   ChatGPTDesktopManager,
   ChatHistoryService,
   ChatOrchestratorService,
-  ClaudeDesktopManager,
   ConversationSearchService,
   createAgentRouter,
-  createBugReportRouter,
   createChatsRouter,
   createDesktopSessionRouter,
   createCanonicalUserApiRouter,
@@ -3021,14 +3017,10 @@ import {
   DesktopAppProfileService,
   DesktopAppSecurityService,
   DesktopService,
-  DynamicClientRegistry,
-  EvaluationStorageService,
   HomeAssistantService,
   killProviderInvocation,
   LiveStreamEventStore,
-  OAuthCredentialService,
   OAuthManager,
-  PdfConversionService,
   PushNotificationService,
   RemoteAccessService,
   RouteRegistry,
@@ -3414,7 +3406,6 @@ const ensureSelfAutomationDebugging = () => {
 // };
 
 // RSA services
-import { RSAKeyManagerService } from '../api/src';
 
 // Tool approval service
 import { PausedToolService } from '@aglit-ai/runtime-api/node/approvals/paused-tool-service';
@@ -8073,27 +8064,6 @@ async function initializeServices() {
       container.registerInstance(PausedToolService, toolApprovalService);
       console.log('✅ Tool approval service initialized');
 
-      // 3. Register DynamicClientRegistry (depends on OAuthCredentialService, already registered)
-      const dynamicClientRegistry = container.resolve<DynamicClientRegistry>(DynamicClientRegistry);
-      container.registerInstance('DynamicClientRegistry', dynamicClientRegistry);
-
-      // Register OAuth provider as singleton (shared across all services)
-      const oauthStart = Date.now();
-      const oauthProvider = new ApiKeyOAuthProvider(
-        apiKeyService,
-        dynamicClientRegistry,
-        storageManager
-      );
-      {
-        const start = Date.now();
-        appendStartupProfile('oauthProvider_initialize_start');
-        await oauthProvider.initialize();
-        appendStartupProfile('oauthProvider_initialize_end', { durationMs: Date.now() - start });
-      }
-      container.registerInstance('ApiKeyOAuthProvider', oauthProvider);
-      logTiming('OAuthProvider', oauthStart);
-      console.log('✅ OAuth provider registered as singleton');
-
       // Initialize RemoteAccessService early so dependent services can receive it
       const remoteAccessService = container.resolve<RemoteAccessService>(RemoteAccessService);
       container.registerInstance('RemoteAccessService', remoteAccessService);
@@ -8146,20 +8116,8 @@ async function initializeServices() {
 
       logTiming('ServicesBeforeExpress', startTime);
 
-      // Initialize EvaluationStorageService
-      const evaluationStorageService = new EvaluationStorageService(storageManager);
-      container.registerInstance('EvaluationStorageService', evaluationStorageService);
 
-      // Initialize PdfConversionService
-      const pdfConversionService = new PdfConversionService();
-      container.registerInstance('PdfConversionService', pdfConversionService);
-      console.log('✅ PdfConversionService initialized and registered');
-      console.log('✅ Evaluation storage service initialized');
 
-      // Initialize RSA service for secure remote access (needed by OAuthCredentialService)
-      const rsaKeyManager = new RSAKeyManagerService(storageManager as any);
-      container.registerInstance('RSAKeyManagerService', rsaKeyManager);
-      console.log('✅ RSA key manager service initialized');
 
       try {
         const settings = await systemSettingsService.getSettings();
@@ -8177,15 +8135,7 @@ async function initializeServices() {
         );
       }
 
-      // Register OAuth credential service (depends on RemoteAccessService)
-      // IMPORTANT: This must be registered BEFORE ToolsProviderService
-      const oauthCredentialService =
-        container.resolve<OAuthCredentialService>(OAuthCredentialService);
-      container.registerInstance('OAuthCredentialService', oauthCredentialService);
-      console.log('✅ OAuth credential service initialized');
-
       // Initialize ToolsProviderService with manual instantiation to avoid circular dependencies
-      // NOTE: ToolsProviderService depends on ThirdPartyMcpToolsProviderService which needs OAuthCredentialService
       console.log('🔧 Preparing ToolsProviderService instance...');
       const toolsProviderService = container.resolve<ToolsProviderService>(ToolsProviderService);
       container.registerInstance('ToolsProviderService', toolsProviderService);
@@ -8789,10 +8739,7 @@ async function initializeServices() {
       console.log('✅ Session live stream router created');
 
       console.log('🔧 Creating bug report router...');
-      const bugReportRouter = createBugReportRouter({
-        bugReportService: container.resolve(BugReportService),
-        storageManager,
-      });
+
       console.log('✅ Bug report router created');
 
       // Create and mount the tasks router
@@ -9097,30 +9044,6 @@ async function initializeServices() {
         }
       });
 
-      // Add Claude Desktop configuration endpoint
-      expressApp.post('/configure-claude-desktop', async (req: any, res: any) => {
-        try {
-          // Use the shared AgentManagementService from MCP router
-          const claudeDesktopManager = new ClaudeDesktopManager(agentManagementService);
-
-          const configPath = await claudeDesktopManager.writeClaudeDesktopConfig();
-
-          res.json({
-            success: true,
-            configPath,
-            message: 'Claude Desktop configuration updated successfully',
-            mcpServers: await claudeDesktopManager.getMCPServerStatus(),
-          });
-        } catch (error: any) {
-          console.error('Failed to configure Claude Desktop:', error);
-          res.status(500).json({
-            success: false,
-            message: 'Failed to configure Claude Desktop',
-            error: error.message,
-          });
-        }
-      });
-
       // Add ChatGPT Desktop configuration endpoint
       expressApp.post('/configure-chatgpt-desktop', async (req: any, res: any) => {
         try {
@@ -9229,7 +9152,6 @@ async function initializeServices() {
       validateAndMountRouter('/api/chats', chatsRouter, 'Chats (API compatibility)');
       validateAndMountRouter('/skills', createSkillsRouter(), 'Skills');
       validateAndMountRouter('/api/skills', createSkillsRouter(), 'Skills (API compatibility)');
-      validateAndMountRouter('/bug-reports', bugReportRouter, 'Bug Reports');
       // The hidden capture renderer uses the bundled frontend too. Its public
       // CSS/JS must not enter the private session-asset authorization middleware.
       const customerDevelopmentRenderer=mountCustomerDevelopmentRenderer(expressApp);

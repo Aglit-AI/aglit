@@ -28,7 +28,6 @@ export {
 export { createAgentRouter } from './routers/agent-router';
 // Note: browser-profile-router, terminal-profile-router, desktop-app-profile-router removed
 // Functionality migrated to first-party tools (see tool-schemas/system.yaml)
-export { createBugReportRouter } from './routers/bug-report-router';
 export { createDesktopSessionRouter } from './routers/desktop-session-router';
 export { createChatsRouter } from './routers/chats-router';
 export { killProviderInvocation } from './services/chat/chat-orchestrator-service';
@@ -61,13 +60,8 @@ export { createUserToolsRouter as createUserRouter } from './routers/user-tools-
 // Export core services
 export { AgentManagementService } from './services/agent/agent-management-service';
 export { ChatGPTDesktopAgentManager as ChatGPTDesktopManager } from './services/agent/chatgpt-desktop-agent-manager';
-export { ClaudeDesktopAgentManager as ClaudeDesktopManager } from './services/agent/claude-desktop-agent-manager';
-export { EvaluationStorageService } from './services/agent/evaluation-storage-service';
-export { PdfConversionService } from './services/asset/pdf-conversion-service';
 export { ApiKeyService } from './services/auth/api-key-service';
 export { AutoUpdaterService } from './services/core/auto-updater-service';
-export { BugReportService } from './services/bug/bug-report-service';
-export { BugReportStorageService } from './services/bug/bug-report-storage-service';
 export { HomeAssistantService } from './services/core/home-assistant-service';
 export { WindowRecordingService } from './services/core/window';
 export { DesktopService } from './services/core/desktop-automation-service';

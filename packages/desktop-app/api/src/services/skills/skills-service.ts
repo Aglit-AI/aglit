@@ -1,4 +1,4 @@
-import { execFile, spawnSync } from 'child_process';
+import { execFile } from 'child_process';
 import { promisify } from 'util';
 import * as crypto from 'crypto';
 import * as fs from 'fs';
@@ -52,74 +52,6 @@ export async function getAgentSkillsOverview({
   };
 }
 
-const listValidationSkillPathsSync = (projectRoot: string): string[] => {
-  let resolvedProjectRoot: string;
-  try {
-    resolvedProjectRoot = fs.realpathSync(projectRoot);
-  } catch {
-    return [];
-  }
-  const resolvedHome = fs.realpathSync(os.homedir());
-  const resolvedFilesystemRoot = path.parse(resolvedProjectRoot).root;
-  if (resolvedProjectRoot === resolvedHome || resolvedProjectRoot === resolvedFilesystemRoot) {
-    return [];
-  }
-
-  const repositoryResult = spawnSync('git', ['rev-parse', '--show-toplevel'], {
-    cwd: resolvedProjectRoot,
-    encoding: 'utf8',
-    maxBuffer: 16 * 1024,
-    timeout: 500,
-    windowsHide: true,
-  });
-  if (repositoryResult.status !== 0 || typeof repositoryResult.stdout !== 'string') {
-    return [];
-  }
-
-  const repositoryRoot = path.resolve(repositoryResult.stdout.trim());
-  const relativeProjectRoot = path.relative(repositoryRoot, resolvedProjectRoot);
-  const projectIsInRepository =
-    relativeProjectRoot === '' ||
-    (!relativeProjectRoot.startsWith('..') && !path.isAbsolute(relativeProjectRoot));
-  // A stray ~/.git must never turn provider startup into a recursive home-directory index.
-  if (!projectIsInRepository || repositoryRoot === resolvedHome) {
-    return [];
-  }
-
-  const gitResult = spawnSync(
-    'git',
-    [
-      'ls-files',
-      '--cached',
-      '--others',
-      '--exclude-standard',
-      '--',
-      `:(glob)*${VALIDATION_SKILL_SUFFIX}`,
-      `:(glob)**/*${VALIDATION_SKILL_SUFFIX}`,
-    ],
-    {
-      cwd: resolvedProjectRoot,
-      encoding: 'utf8',
-      maxBuffer: 256 * 1024,
-      timeout: 1_500,
-      windowsHide: true,
-    }
-  );
-  if (gitResult.status === 0 && typeof gitResult.stdout === 'string') {
-    return gitResult.stdout
-      .split('\n')
-      .map(value => value.trim())
-      .filter(value => value.toLowerCase().endsWith(VALIDATION_SKILL_SUFFIX))
-      .filter(value => !path.isAbsolute(value) && !value.split(/[\\/]/).includes('..'))
-      .slice(0, MAX_NATIVE_VALIDATION_SKILLS)
-      .map(value => path.join(resolvedProjectRoot, value));
-  }
-  // Provider startup is latency-sensitive. Never fall back to a synchronous recursive glob;
-  // malformed, unavailable, or oversized repositories can be surfaced through the async skills
-  // overview instead of blocking chat, MCP, streams, and task scheduling.
-  return [];
-};
-
 const normalizeNativeSkillName = (record: ProjectValidationSkillRecord): string => {
   const readable = record.name
     .toLowerCase()
@@ -159,55 +91,6 @@ the target. Do not claim completion until the real product journey and its requi
 ${excerpt}
 `;
 };
-
-export function materializeCodexValidationSkills({
-  projectRoot,
-  codexSkillsDirectory,
-}: {
-  projectRoot: string;
-  codexSkillsDirectory: string;
-}): ProjectValidationSkillRecord[] {
-  let canonicalProjectRoot: string;
-  try {
-    canonicalProjectRoot = fs.realpathSync(projectRoot);
-    if (!fs.statSync(canonicalProjectRoot).isDirectory()) return [];
-  } catch {
-    return [];
-  }
-
-  fs.mkdirSync(codexSkillsDirectory, { recursive: true, mode: 0o700 });
-  for (const entry of fs.readdirSync(codexSkillsDirectory, { withFileTypes: true })) {
-    if (entry.isDirectory() && entry.name.startsWith(NATIVE_SKILL_PREFIX)) {
-      fs.rmSync(path.join(codexSkillsDirectory, entry.name), { recursive: true, force: true });
-    }
-  }
-
-  const records: ProjectValidationSkillRecord[] = [];
-  for (const filePath of listValidationSkillPathsSync(canonicalProjectRoot)) {
-    try {
-      const stat = fs.lstatSync(filePath);
-      if (stat.isSymbolicLink() || !stat.isFile() || stat.size > MAX_NATIVE_SKILL_SOURCE_BYTES) {
-        continue;
-      }
-      const record = parseProjectValidationSkillFile(
-        canonicalProjectRoot,
-        filePath,
-        fs.readFileSync(filePath, 'utf8')
-      );
-      const destination = path.join(codexSkillsDirectory, normalizeNativeSkillName(record));
-      fs.mkdirSync(destination, { recursive: true, mode: 0o700 });
-      fs.writeFileSync(
-        path.join(destination, 'SKILL.md'),
-        buildNativeSkillMarkdown(record),
-        'utf8'
-      );
-      records.push(record);
-    } catch {
-      // One malformed or concurrently removed CUJ must not prevent the provider from starting.
-    }
-  }
-  return records;
-}
 
 const listValidationSkillPaths = async (projectRoot: string): Promise<string[]> => {
   let resolvedProjectRoot: string;
