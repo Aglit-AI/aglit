@@ -4,7 +4,7 @@
 const fs = require('node:fs'), os = require('node:os'), path = require('node:path');
 const {spawnSync} = require('node:child_process');
 const root = path.resolve(__dirname, '../..');
-const files = ['README.md', 'bin/aglit.cjs', 'package.json', 'src/control.cjs', 'src/extract.cjs', 'src/installation.cjs', 'src/launcher.cjs', 'src/ui.cjs', 'src/update-worker.cjs', 'src/updates.cjs'];
+const files = ['README.md', 'bin/aglit.cjs', 'package.json', 'src/control.cjs', 'src/extract.cjs', 'src/installation.cjs', 'src/launcher.cjs', 'src/model-connections.cjs', 'src/runtime-download.cjs', 'src/ui.cjs', 'src/update-worker.cjs', 'src/updates.cjs'];
 const registry = 'https://registry.npmjs.org/';
 const privacy = require('./release-privacy-policy.cjs');
 function need(value, code) { if (!value) throw Object.assign(Error(code), {code}); }
