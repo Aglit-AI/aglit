@@ -992,12 +992,6 @@ async function main() {
         ROOT_DIR,
         'AGLIT-AGLIT-BUILD'
       );
-      await runCommand(
-        'pnpm',
-        ['--filter', '@aglit-ai/pipeline-app', 'run', 'workspaces:enterprise:build'],
-        ROOT_DIR,
-        'ENTERPRISE-WORKSPACE-BUILD'
-      );
       if (VERIFY_NATIVE_DEPS) {
         log('Verifying native dependencies...', colors.yellow);
         await runCommand(
@@ -1064,15 +1058,6 @@ async function main() {
           ['--filter', '@aglit-ai/pipeline-app', 'run', 'workspaces:aglit:watch'],
           ROOT_DIR,
           'AGLIT-AGLIT-WATCH'
-        )
-      );
-      await new Promise(resolve => setTimeout(resolve, 2000));
-      watchers.push(
-        runCommandBackground(
-          'pnpm',
-          ['--filter', '@aglit-ai/pipeline-app', 'run', 'workspaces:enterprise:watch'],
-          ROOT_DIR,
-          'ENTERPRISE-WORKSPACE-WATCH'
         )
       );
       await new Promise(resolve => setTimeout(resolve, 2000));

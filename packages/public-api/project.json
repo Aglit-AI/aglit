@@ -25,7 +25,6 @@
       ],
       "outputs": [
         "{workspaceRoot}/packages/types/dist",
-        "{workspaceRoot}/packages/pipeline-app/workspaces/enterprise/dist",
         "{workspaceRoot}/packages/pipeline-app/workspaces/aglit/dist",
         "{workspaceRoot}/packages/crypto/dist",
         "{workspaceRoot}/packages/public-api-client/dist",

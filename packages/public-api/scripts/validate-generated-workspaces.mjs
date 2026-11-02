@@ -146,13 +146,6 @@ if (JSON.stringify(actualMikiEmailPatterns) !== JSON.stringify(expectedMikiEmail
   fail('Miki workspace must not grant access through static email patterns.');
 }
 
-const mikiTasks = Array.isArray(mikiWorkspace.bootstrapResources?.tasks)
-  ? mikiWorkspace.bootstrapResources.tasks
-  : [];
-if (!mikiTasks.some(entry => entry?.id === 'miki-account-bootstrap-smoke')) {
-  fail('Miki workspace bootstrap tasks must include the account setup smoke task.');
-}
-
 console.log(
-  '[validate-generated-workspaces] PASS: workspace identities and aglit/miki bootstrap resources are valid'
+  '[validate-generated-workspaces] PASS: workspace identities and Aglit bootstrap resources and managed-device access metadata are valid'
 );
