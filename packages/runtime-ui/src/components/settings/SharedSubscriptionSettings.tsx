@@ -25,16 +25,15 @@ function FreeReleaseSettings({ openExternal }: Pick<Props, 'openExternal'>) {
     event.preventDefault();
     void (nativeLinks ? nativeLinks.open(link) : openExternal!(url)).catch(() => setError('Unable to open this page. Try again.'));
   };
-  return <section className="space-y-4 bg-white py-1 text-sm text-black" aria-label="Free personal access">
-    <h3 className="font-medium">Free personal access</h3>
-    <p>{productIntro.freeReleaseNotice}</p>
-    <p>{subscriptionCopy.aiCredits}</p>
-    <p>{productIntro.enterpriseLabel} <a className="underline" href={`mailto:${productIntro.enterpriseEmail}`}>{productIntro.enterpriseEmail}</a>.</p>
+  return <section className="space-y-4 bg-white py-1 text-sm text-black" aria-label="Aglit Pro">
+    <h3 className="font-medium">{subscriptionCopy.title}</h3>
+    <p>{subscriptionCopy.description}</p>
+    <p>{subscriptionCopy.accountTrial}</p>
     <p className="flex flex-wrap gap-4 text-xs">
       <a className="underline" href="https://aglit.ai/privacy/" onClick={event => follow(event, 'privacy', 'https://aglit.ai/privacy/')} target="_blank" rel="noreferrer">Privacy</a>
       <a className="underline" href="https://www.apple.com/legal/internet-services/itunes/dev/stdeula/" onClick={event => follow(event, 'eula', 'https://www.apple.com/legal/internet-services/itunes/dev/stdeula/')} target="_blank" rel="noreferrer">Terms of Use (Apple Standard EULA)</a>
     </p>
-    <details><summary>Manage an existing subscription</summary><p className="mt-2">Free use does not automatically cancel an existing subscription. Manage or cancel it in the store where you subscribed.</p><p className="mt-2 flex flex-wrap gap-4 text-xs">{Object.entries(managementLinks).map(([store, url]) => <a className="underline" href={url} key={store} onClick={event => follow(event, store as keyof typeof managementLinks, url)} target="_blank" rel="noreferrer">{storeNames[store as keyof typeof storeNames]}</a>)}</p></details>
+    <details><summary>Manage an existing subscription</summary><p className="mt-2">Manage or cancel your subscription in the store where you subscribed.</p><p className="mt-2 flex flex-wrap gap-4 text-xs">{Object.entries(managementLinks).map(([store, url]) => <a className="underline" href={url} key={store} onClick={event => follow(event, store as keyof typeof managementLinks, url)} target="_blank" rel="noreferrer">{storeNames[store as keyof typeof storeNames]}</a>)}</p></details>
     {error ? <p role="alert">{error}</p> : null}
   </section>;
 }
