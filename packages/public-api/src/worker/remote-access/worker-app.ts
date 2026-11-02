@@ -51,7 +51,7 @@ import { authenticateRemotePrincipal } from './principal-adapter';
 export {
   isDeviceViewerAuthorizedByTeam,
 } from './team-device-access';
-import { createModelProxyAuthToken } from '../model-proxy-auth-token';
+import { createAccountModelProxyAuthToken } from '../model-proxy-auth-token';
 import { createHash, createPrivateKey, createPublicKey } from 'node:crypto';
 import { getCloudflareRealtimeHealth } from '../cloudflare-realtime-health';
 import { type DeviceAuthResult } from '../third-party-api/device-signature-auth';
@@ -2255,10 +2255,9 @@ const createProxiedRequest = async (
     !isBootstrapAuthRequest && Boolean(workerIdentityEmail || workerIdentityDeviceId);
   const modelProxyTokenStartedAt = Date.now();
   const scopedModelProxyToken = shouldAttemptModelProxyToken
-    ? await createModelProxyAuthToken({
+    ? await createAccountModelProxyAuthToken({
         secretMaterial: env.AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY,
         email: workerIdentityEmail,
-        deviceId: workerIdentityDeviceId,
         userId: options?.workerIdentity?.userId ?? user?.id ?? null,
       })
     : null;

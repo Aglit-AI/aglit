@@ -74,6 +74,20 @@ export const createModelProxyAuthToken = async (params: {
   return `${MODEL_PROXY_TOKEN_PREFIX}.${encodedPayload}.${base64UrlEncode(signature)}`;
 };
 
+/** Delegate the authenticated viewer's model account, never the relay target's device authority. */
+export const createAccountModelProxyAuthToken = async (params: {
+  secretMaterial?: string | null;
+  email?: string | null;
+  userId?: string | null;
+}): Promise<string | null> => {
+  if (!params.email?.trim() || !params.userId?.trim()) return null;
+  return createModelProxyAuthToken({
+    secretMaterial: params.secretMaterial,
+    email: params.email,
+    userId: params.userId,
+  });
+};
+
 export const verifyModelProxyAuthToken = async (
   token: string | null | undefined,
   secretMaterial?: string | null
