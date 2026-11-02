@@ -4269,11 +4269,18 @@ export class DesktopService {
     prompt: { app_id: string; window_id: number; pid: number }
   ): Promise<string | null> {
     if (!this.desktopCapturerService) return null;
-    const window = await this.getWindowById(prompt.window_id, prompt.app_id);
-    if (!window || window.ownerProcessId !== prompt.pid) return null;
-    const target = await this.buildWindowCaptureInfo({ type: 'app', appId: prompt.app_id, windowId: prompt.window_id });
-    if (!target) return null;
-    const buffer = await this.desktopCapturerService.captureWindowScreenshotBuffer(target, {
+    // Use the same native identity snapshot as prompt inspection. The general
+    // window lookup can return application-list entries without an owner PID.
+    const matches = (await this.getWindows(prompt.app_id)).filter(window =>
+      Number(window.id) === prompt.window_id && window.ownerProcessId === prompt.pid &&
+      window.appId === prompt.app_id
+    );
+    if (matches.length !== 1) return null;
+    const window = matches[0];
+    const buffer = await this.desktopCapturerService.captureWindowScreenshotBuffer({
+      id: String(prompt.window_id), numericId: prompt.window_id,
+      appId: prompt.app_id, appName: window.ownerName, bounds: window.bounds,
+    }, {
       format: 'png', allowFocus: false, allowRetry: false, sessionId: scope.sessionId,
     });
     const filename = `prompt-${randomUUID()}.png`;

@@ -168,7 +168,7 @@ export const useToolStateEvents = (params: UseToolStateEventsParams) => {
               awaitingUserMessage: true,
             });
           }
-        } else if (isPendingApproval) {
+        } else if (isPendingApproval && !isStaleEvent) {
           setLoading(false);
           if (!wasResolvedApproval(approvalExecutionId)) {
             const pendingApproval = buildPendingApprovalFromToolStart({
@@ -368,20 +368,30 @@ export const useToolStateEvents = (params: UseToolStateEventsParams) => {
         }
         const pausedApprovalId = storeActiveSession?.pausedAction?.id ?? null;
         const shouldResolveApproval =
+          approvalSignal?.isPendingApproval !== true &&
           approvalExecutionId !== null &&
           (pendingToolApproval?.id === approvalExecutionId ||
             pausedApprovalId === approvalExecutionId ||
             approvalSignal?.hasResolvedApprovalStatus === true);
         if (shouldResolveApproval && approvalExecutionId) {
           rememberResolvedApproval(approvalExecutionId);
-          setApprovingToolId(null);
-          setRejectingToolId(null);
-          setPendingToolApproval((prev: any) => (prev?.id === approvalExecutionId ? null : prev));
-          clearPausedAction(trackedSessionId);
-          markSessionActive(trackedSessionId, {
-            lastActivity: Date.now(),
-            hasPendingApproval: false,
-          });
+          const matchesPendingApproval = pendingToolApproval?.id === approvalExecutionId;
+          const matchesPausedApproval = pausedApprovalId === approvalExecutionId;
+          if (matchesPendingApproval) {
+            setApprovingToolId(null);
+            setRejectingToolId(null);
+            setPendingToolApproval((prev: any) => (prev?.id === approvalExecutionId ? null : prev));
+          }
+          if (matchesPausedApproval) clearPausedAction(trackedSessionId);
+          const hasAnotherPendingApproval =
+            Boolean(pendingToolApproval?.id && !matchesPendingApproval) ||
+            Boolean(pausedApprovalId && !matchesPausedApproval);
+          if ((matchesPendingApproval || matchesPausedApproval) && !hasAnotherPendingApproval) {
+            markSessionActive(trackedSessionId, {
+              lastActivity: Date.now(),
+              hasPendingApproval: false,
+            });
+          }
         }
       }
     },

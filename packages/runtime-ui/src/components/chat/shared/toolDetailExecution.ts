@@ -26,7 +26,10 @@ export function resolveToolDetailExecution(
   }
   const request = asRecord(audit.request);
   const args = asRecord(request?.arguments);
-  const response = audit.response;
+  let response = audit.response;
+  if (typeof response === 'string') {
+    try { response = asRecord(JSON.parse(response)) ?? response; } catch { /* Retain plain tool output. */ }
+  }
   const responseRecord = asRecord(response);
   return {
     ...execution,

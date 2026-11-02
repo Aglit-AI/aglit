@@ -370,9 +370,7 @@ const renderFallbackSummary = (
     isError={isError}
     summary={
       readableToolSummary(payload) ??
-      (isError
-        ? 'The action could not be completed. Open tool details for more information.'
-        : title)
+      (isError ? 'Failed' : 'Completed')
     }
   />
 );
@@ -806,10 +804,9 @@ function FormattedToolRequestAndResponseComponent({
     showApprovalFallback && !developerModeEnabled ? (
       <ApprovalRequestFallback
         args={argsRecord}
-        reason={fallbackReason}
       />
     ) : (
-      renderFallbackSummary(fallbackTitle, execution.isError, fallbackReason)
+      renderFallbackSummary(fallbackTitle, execution.isError, 'Waiting to run')
     );
   const fallbackImage = extractScreenshotUrl(result, previewMeta);
   const fallbackResponse = fallbackImage ? (
@@ -818,8 +815,9 @@ function FormattedToolRequestAndResponseComponent({
   ) : renderFallbackSummary(
     fallbackTitle,
     execution.isError,
-    resolveToolResponsePreviewSummary(result, previewMeta?.result) ??
-      fallbackReason
+    execution.isError
+      ? resolveToolResponsePreviewSummary(result, previewMeta?.result)
+      : execution.metadata?.isExecuting === true ? 'Running' : result == null ? 'Waiting for result' : 'Completed'
   );
 
   const legacyFileActionByToolId: Record<string, string> = {
@@ -995,6 +993,15 @@ function FormattedToolRequestAndResponseComponent({
       : toolId
   ) as TypedToolId;
   const standardVisualAction = argsRecord.action;
+  const nativeTerminal = componentPreviewMeta?.source === 'codex-lifecycle-hook' &&
+    componentPreviewMeta?.terminal && typeof componentPreviewMeta.terminal === 'object'
+      ? componentPreviewMeta.terminal as Record<string, unknown> : null;
+  if (nativeTerminal) {
+    return <TerminalActionTimelinePreview action={typeof nativeTerminal.command === 'string' ? 'type' : 'view'}
+      command={toTrimmedString(nativeTerminal.command)}
+      output={showResponse && typeof nativeTerminal.output === 'string' ? nativeTerminal.output : undefined}
+      isResponse={showResponse} isError={execution.isError} terminalLabel="Terminal" />;
+  }
   if (
     typedToolId === 'p1_codex_computer' &&
     (standardVisualAction === 'inspect_system_prompt' || standardVisualAction === 'respond_system_prompt')
@@ -2705,7 +2712,7 @@ export const FormattedToolRequestAndResponse = memo(
           >
             {props.showHeader !== false && (
               <div className="shrink-0 pb-1">
-                <ToolPreviewHeader title={presentation.displayName} />
+                <ToolPreviewHeader title={presentation.displayName} hideReason={isTimelinePreview} />
               </div>
             )}
             <ToolPreviewBodyProvider value={true}>

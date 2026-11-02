@@ -219,7 +219,6 @@ export const StandardVisualActionPreview = memo(function StandardVisualActionPre
             ? fallbackFrame.path
             : undefined
         }
-        footer={details}
       />
     );
   }

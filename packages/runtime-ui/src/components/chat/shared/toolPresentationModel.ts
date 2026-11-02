@@ -24,12 +24,6 @@ export const isTaskToolName = (toolName?: string | null): boolean => {
   return normalized === 'p1_task' || normalized.startsWith('p1_task_');
 };
 
-const resolveToolIdForApproval = (execution: ToolExecutionRecord): string =>
-  normalizeToolIdentifier(execution.presentation?.resolvedToolId);
-
-const resolvePendingToolIdForApproval = (pending: SessionPausedAction): string =>
-  normalizeToolIdentifier(pending.tool?.presentation?.resolvedToolId);
-
 export const doesExecutionMatchPendingApproval = (
   execution: ToolExecutionRecord,
   pending: SessionPausedAction | null | undefined
@@ -40,19 +34,6 @@ export const doesExecutionMatchPendingApproval = (
 
   const executionId = typeof execution.id === 'string' ? execution.id.trim() : '';
   const pendingId = typeof pending.id === 'string' ? pending.id.trim() : '';
-  if (
-    executionId &&
-    pendingId &&
-    (executionId === pendingId ||
-      executionId.endsWith(pendingId) ||
-      pendingId.endsWith(executionId))
-  ) {
-    return true;
-  }
-
-  const executionResolvedId = resolveToolIdForApproval(execution);
-  const pendingResolvedId = resolvePendingToolIdForApproval(pending);
-  return Boolean(
-    executionResolvedId && pendingResolvedId && executionResolvedId === pendingResolvedId
-  );
+  // Approval state belongs to one invocation, never every call of the same tool.
+  return Boolean(executionId && pendingId && executionId === pendingId);
 };

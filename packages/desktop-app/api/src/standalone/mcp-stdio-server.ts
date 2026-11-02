@@ -1514,7 +1514,9 @@ function setupMCPHandlers(server: Server) {
         const transportDeadlineMs = resolveMcpTransportDeadline(
           toolId,
           args,
-          toolRequiresApprovalMap.get(aliasName || toolId) === true,
+          // Runtime policy can require approval even when the static descriptor
+          // does not. These calls can also wait behind an earlier session approval.
+          useDesktopApprovals || toolRequiresApprovalMap.get(aliasName || toolId) === true,
           SDK_TRANSPORT_WATCHDOG_MS
         );
         const response = (

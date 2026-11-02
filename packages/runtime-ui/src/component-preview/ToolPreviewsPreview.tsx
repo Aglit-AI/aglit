@@ -11,27 +11,13 @@ const cases = [
   { label: 'Review a change', tool: 'p1_file', action: 'patch', name: 'File',
     reason: 'Make the greeting personal.', args: { path: '/workspace/greeting.ts', previewDiff: '-  return "Hello!";\n+  return `Hello, ${name}!`;' },
     result: { success: true } },
-  { label: 'Run a command', tool: 'p1_terminal', action: 'type', name: 'Terminal',
-    reason: 'Check the greeting output.', args: { text: 'node greeting.js', submit_command: true },
-    result: { _meta: { output: 'Hello, Aglit!\nProcess exited with code 0', action: 'type', terminal: { output: 'Hello, Aglit!\nProcess exited with code 0' } } } },
-  { label: 'Open a page', tool: 'p1_browser', action: 'navigate', name: 'Browser',
-    reason: 'Open the project documentation.', args: { url: 'https://example.com/docs' },
-    result: { success: true, url: 'https://example.com/docs', title: 'Project documentation' } },
-  { label: 'List open apps', tool: 'p1_desktop', action: 'list_apps', name: 'Desktop',
-    reason: 'Find the document window.', args: {}, result: { applications: [
-      { name: 'TextEdit', windows: [{ title: 'Project notes' }] },
-      { name: 'Chrome', windows: [{ title: 'Project documentation' }] },
-    ] } },
-  { label: 'Inspect a system prompt', tool: 'p1_codex_computer', action: 'inspect_system_prompt', name: 'Desktop',
-    reason: 'Identify the keychain access request.', args: {}, result: { structuredContent: {
-      status: 'pending', prompt: { app_id: 'com.apple.SecurityAgent',
-        text: 'Build Helper wants to access the “release-signing” keychain item.',
-        buttons: ['Deny', 'Allow'], requires_authentication: true },
-    } } },
-  { label: 'Connected tool', tool: 'connected_tool_example', action: 'lookup', name: 'Project lookup',
-    reason: 'Find the current project status.', args: {}, result: { summary: 'Website refresh is ready for review. Three tasks are complete.' } },
-  { label: 'A failed action', tool: 'connected_tool_example', action: 'lookup', name: 'Project lookup',
-    reason: 'Find the current project status.', args: {}, result: { error: 'The service could not be reached. Try again when the connection is restored.' }, error: true },
+  { label: 'Run a command', tool: 'exec_command', action: 'type', name: 'Terminal',
+    reason: 'Check the greeting output.', args: { cmd: 'node greeting.js' },
+    metadata: { source: 'codex-lifecycle-hook', terminal: { command: 'node greeting.js', output: 'Hello, Aglit!\nProcess exited with code 0' } },
+    result: { content: [{ type: 'text', text: 'Hello, Aglit!\nProcess exited with code 0' }] } },
+  { label: 'Browser screenshot', tool: 'p1_browser', action: 'view', name: 'Chrome',
+    reason: 'Inspect the extension page.', args: {},
+    result: { _meta: { screenshotPath: '/remote-access/chrome-extension-step-extensions-page.png' } } },
 ];
 
 export default function ToolPreviewsPreview() {
@@ -49,13 +35,14 @@ export default function ToolPreviewsPreview() {
             </button>)}
           </div>
         </header>
-        <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+        <div className="grid grid-cols-1 gap-4 min-[560px]:grid-cols-2">
           {cases.map((item, index) => {
             const args = { action: item.action, ...item.args, x_aglit_ai_tool_reason: item.reason };
             const execution = { id: `preview-${index}`, toolName: item.tool, arguments: args,
-              result: response ? item.result : undefined, isError: response && item.error,
+              result: response ? item.result : undefined, isError: false,
               timestamp: new Date('2026-11-02T16:00:00Z'),
-              metadata: { displayName: item.name, toolReason: item.reason },
+              metadata: { displayName: item.name, toolReason: item.reason, ...('metadata' in item ? item.metadata : {}) },
+              presentation: { resolvedToolId: item.tool, displayName: item.name, reason: item.reason },
               fullToolData: { request: { arguments: args }, response: response ? item.result : undefined },
             } as ToolExecutionRecord;
             return <section key={item.label} className="min-w-0 rounded-xl border border-neutral-200 bg-white p-3" aria-label={item.label}>
