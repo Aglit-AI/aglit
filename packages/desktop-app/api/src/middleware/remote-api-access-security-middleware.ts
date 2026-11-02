@@ -2032,9 +2032,9 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
         if (
           mode === 'remote' &&
           normalizedSecurityPath.replace(/\/$/, '') === '/chats/active' &&
-          (!requestedDeviceId || !requestedWorkspaceId)
+          !requestedDeviceId
         ) {
-          res.status(403).json({ error: 'Authorized device/workspace scope is required.' });
+          res.status(403).json({ error: 'Authorized device scope is required.' });
           return;
         }
         // Registered-device authorization must see the authenticated plaintext,
@@ -2207,7 +2207,7 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
           if (
             mode === 'remote' &&
             requestedDeviceId &&
-            requestedWorkspaceId &&
+            getAuthenticatedRemoteChannel(req)?.kind === 'viewer' &&
             !isRemoteAccessAuthPath(req.path || req.originalUrl || '')
           ) {
             req.authorizedSessionEventScope = {
