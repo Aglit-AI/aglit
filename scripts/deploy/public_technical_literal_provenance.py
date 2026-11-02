@@ -130,12 +130,56 @@ def _types_member(source_path, member, platform):
         'node_modules/@aglit-ai/shared-ui/node_modules/@aglit-ai/types/') for suffix in members)
 
 
-def _contexts(rule, member, platform):
+def _renamed_npm_contexts(rule, body, start, match):
+    # Only compiler bindings may change in these complete, source-bound checks.
+    # Keep properties, strings, regex literals, operators and repeated bindings exact.
+    if rule['role'] not in ('public-npm-publisher-main', 'public-npm-publisher-activation') and not rule['role'].startswith('npm-runtime-diagnostic-'):
+        return
+    context = rule['_context']
+    if b"'" in context or b'`' in context:
+        return
+    events, bindings = [], {}
+    tokens = re.finditer(rb'"(?:[^"\\]|\\.)*"|(?P<identifier>[A-Za-z_$][A-Za-z0-9_$]*)', context)
+    for token in tokens:
+        name = token.group('identifier')
+        if name is None or context[max(0, token.start() - 1):token.start()] == b'.':
+            continue
+        if not context[token.end():].startswith((b'.', b'(', b'===', b',')):
+            continue
+        group = bindings.setdefault(name, 'binding' + str(len(bindings)))
+        events.append((token.start(), token.end(), group))
+    if not 1 <= len(bindings) <= 3 or len(events) > 16:
+        return
+    begin = rule['matchOffset']
+    events.append((begin, begin + len(match), 'finding'))
+    parts, at, seen = [rb'(?<![A-Za-z0-9_$])'], 0, set()
+    for begin, end, group in sorted(events):
+        if begin < at:
+            return
+        parts.append(re.escape(context[at:begin]))
+        if group == 'finding':
+            parts.append(b'(?P<finding>' + re.escape(match) + b')')
+        elif group in seen:
+            parts.append(('(?P=' + group + ')').encode())
+        else:
+            parts.append(('(?P<' + group + '>[A-Za-z_$][A-Za-z0-9_$]{0,63})').encode())
+            seen.add(group)
+        at = end
+    parts.append(re.escape(context[at:]))
+    window_start = max(0, start - 1024)
+    for found in re.finditer(b''.join(parts), body[window_start:start + len(match) + 1024]):
+        values = [found.group(group) for group in seen]
+        if window_start + found.start('finding') == start and len(set(values)) == len(values):
+            yield found.group(), found.start('finding') - found.start(), match, 'renamed-compiled-identifiers'
+
+
+def _contexts(rule, member, platform, body, start):
     # Existing bundles retain the original reviewed compiled context. The fixed
     # types members additionally preserve authored YAML or TypeScript printer
     # property forms. No whitespace wildcard or email/domain-only proof is used.
     match = rule['_context'][rule['matchOffset']:rule['matchOffset'] + rule['matchBytes']]
     yield rule['_context'], rule['matchOffset'], match, 'reviewed-compiled-context'
+    yield from _renamed_npm_contexts(rule, body, start, match)
     if not (_types_member(rule['sourcePath'], member, platform)
             or _renderer_member(rule['sourcePath'], member, platform)
             or rule['role'] == 'mobile-workspace-preview-uri'
@@ -305,7 +349,7 @@ class Provenance:
             if (not _member_matches(rule['sourcePath'], member, platform, rule['role'])
                     or rule['category'] != category):
                 continue
-            for context, offset, match, kind in _contexts(rule, member, platform):
+            for context, offset, match, kind in _contexts(rule, member, platform, body, start):
                 begin = body.find(match, start, end)
                 if begin < 0:
                     continue
