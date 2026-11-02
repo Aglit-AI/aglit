@@ -95,6 +95,32 @@ Mike needs disk headroom before admission. CLI installation on Miki must preserv
 its submitted TestFlight Host and original canary identity. Joe remains the
 reserved Windows installer canary; this assignment does not change it.
 
+## Installed-app regression gates
+
+Desktop's canary publication checks are followed by agent workflows on original
+Agle that exercise the installed candidate on Miki (submitted TestFlight Host)
+and Joe (released Windows installer). Host Mac upload runs Miki acceptance before
+App Review; Windows retains its signed Joe acceptance and publication hold.
+Mobile's TestFlight and Play internal releases run on an existing registered
+physical phone before production submission. No build/source services run on
+canaries and no simulators are permitted. These checks use the [canary acceptance
+runbook](../../skills/aglit-remote-qa/references/pipeline-canary-acceptance.md).
+
+Agent workflows may declare `acceptance: {target: miki}` (`joe`, `ios`, `android`
+are the other targets). The frozen controller requires a complete source-bound
+`aglit-canary-acceptance-v1` report after actual provider closure. A task that
+finishes successfully while reporting a failed/blocked check, missing evidence,
+or a different installed version fails that workflow and stops its dependent
+promotion. Existing workflows without acceptance retain their current behavior.
+Access/channel waits are distinguished from regressions in the saved case report;
+neither is a passing test. Do not automatically retry a failed test on unchanged
+source or replace the original workflow task.
+
+The config/parser and installed controller must be released together before
+claiming these gates are active. A merged definition or passing local fixture is
+not proof of live task admission, device access or a passed installed-app journey.
+Record the actual Pipeline run, canary build and evidence after activation.
+
 ## Pipeline definition
 
 Lists run in order. A list entry is a command stage or a `parallel` object whose user-named branches each contain another ordered list. The following list entry joins every branch. Branches are execution paths, not deployment metadata. IDs identify commands inside their branch path; display names can change independently.

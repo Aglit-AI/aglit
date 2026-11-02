@@ -27,10 +27,11 @@ function parsePipelineConfig(value) {
   let commands = 0, branches = 0;
   const keys = new Set();
   function command(item, workflow, scope) {
-    object(item, workflow ? ['id','name','command','agent','runner','retry'] : ['id','name','command','runner','url','text','metadata','workflows','retry','enabledByDefault','needs'], workflow ? 'workflow' : 'stage');
+    object(item, workflow ? ['id','name','command','agent','runner','retry','acceptance'] : ['id','name','command','runner','url','text','metadata','workflows','retry','enabledByDefault','needs'], workflow ? 'workflow' : 'stage');
     if (!id.test(item.id || '') || (workflow ? Number(Object.hasOwn(item,'command')) + Number(Object.hasOwn(item,'agent')) !== 1 : !Object.hasOwn(item,'command'))) throw Error('Pipeline commands require an id and exactly one execution kind');
     if (item.command !== undefined && !script.test(item.command)) throw Error('Invalid pipeline package script');
     if (item.agent !== undefined && (typeof item.agent !== 'string' || !item.agent.trim() || item.agent.length > 16000 || item.agent.includes('\0'))) throw Error('Invalid pipeline agent instruction');
+    if(item.acceptance!==undefined){object(item.acceptance,['target'],'agent acceptance');if(!workflow||!item.agent||!['miki','joe','ios','android'].includes(item.acceptance.target))throw Error('Invalid pipeline agent acceptance');}
     if (item.retry !== undefined && !['manual','automatic'].includes(item.retry)) throw Error('Invalid pipeline retry policy');
     if (item.enabledByDefault !== undefined && typeof item.enabledByDefault !== 'boolean') throw Error('Invalid pipeline initial gate');
     const key = scope + '/' + item.id;
@@ -108,7 +109,7 @@ function compilePipelineConfig(input) {
           const workflowKey = (scope ? scope + '/' : '') + workflow.id;
           const workflowPlatform=workflow.runner?.platform ?? platform, workflowEmployee=workflow.runner ? workflow.runner.employeeId : employeeId;
           nodes.push({key:workflowKey, branch:scope, stageId:item.id, workflow:true,
-            ...(workflow.command ? {command:workflow.command} : {agent:workflow.agent}), name:workflow.name ?? workflow.id, retry:workflow.retry ?? 'manual', needs:[...tail], ...(workflowPlatform ? {platform:workflowPlatform} : {}), ...(workflowEmployee ? {employeeId:workflowEmployee} : {})});
+            ...(workflow.command ? {command:workflow.command} : {agent:workflow.agent}), ...(workflow.acceptance?{acceptance:{...workflow.acceptance}}:{}), name:workflow.name ?? workflow.id, retry:workflow.retry ?? 'manual', needs:[...tail], ...(workflowPlatform ? {platform:workflowPlatform} : {}), ...(workflowEmployee ? {employeeId:workflowEmployee} : {})});
           tail = [workflowKey];
         }
       }
