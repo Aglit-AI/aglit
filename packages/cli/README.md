@@ -43,8 +43,8 @@ aglit invite USER_EMAIL --team TEAM_ID
 ```
 
 Setup registers a Personal computer with your signed-in account. It asks for its
-name and AI provider, requests the required OS permissions, guides installation of
-the Aglit AI Chrome extension, and enables Anywhere Access. Team selection and
+name and AI provider, requests the required OS permissions, enables Anywhere
+Access, then offers the Aglit AI Chrome extension. Team selection and
 pipeline discovery are separate from setup.
 Use `aglit team --name "My team"` to associate this computer with a team on your account. The CLI derives its installed workspace; no server-side workspace record or private-key provisioning is required. Manage invitations at teams.aglit.ai.
 Use `aglit teams` to inspect memberships and `aglit pipelines --open` to open the
@@ -130,13 +130,15 @@ Google currently rejects this proposed callback with `redirect_uri_mismatch`.
 No port change has shipped; provider registration and native acceptance remain
 required before qualifying coexistence.
 
-Anywhere Access requires a two-factor security code by default; an explicit off preference is preserved. In CLI headless mode, incoming connection requests display the code in a native window without opening the full app. This requires a logged-in graphical desktop session; an SSH-only/server environment cannot display the prompt. Codes are not printed to the terminal.
+Anywhere Access defaults to no two-factor security code; an explicit on preference is preserved. When enabled, incoming connection requests display the code in a native window without opening the full app. This requires a logged-in graphical desktop session; an SSH-only/server environment cannot display the prompt. Codes are not printed to the terminal.
 
-After computer-use permissions, setup opens the published Aglit AI Chrome Web Store
-listing. Choose Add to Chrome and approve Chrome’s prompt. Setup waits until the
-Store extension is installed and enabled in Chrome’s selected profile; it never
-changes a disabled extension setting or browser policy. Installation detection is
-separate from browser-control connectivity.
+After computer-use permissions, setup enables Anywhere Access before offering
+the Aglit AI Chrome extension. Browser setup failures do not undo computer
+registration. Run `aglit browser setup` to retry, or `aglit browser status --json`
+to inspect it separately. Interactive browser setup waits for installation;
+unattended setup returns the current browser status without waiting for a person.
+It never changes a disabled extension setting or browser policy. Installation
+detection is separate from browser-control connectivity.
 
 This release supports Apple Silicon Macs. Windows publication is deferred until its signed native runtime is available.
 
