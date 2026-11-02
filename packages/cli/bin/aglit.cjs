@@ -27,7 +27,7 @@ const help = `Aglit Computer Use
   aglit console
   aglit update [--check] [--channel latest|canary|embedded] [--json]
   aglit updates on|off|status [--json]
-  aglit enable | disable
+  aglit enable [--two-factor on|off] | disable
   aglit teams [--open]
   aglit team --name "Team name" [--team TEAM_ID] [--workspace WORKSPACE_ID]
   aglit pipelines [--open]
@@ -68,7 +68,7 @@ async function finishUninstall(receipt) {
 async function main() {
   const delegated = installation.development ? null : updates.delegate(__filename); if (delegated !== null) { process.exitCode = delegated; return; }
   const { values, positionals } = parseArgs({ options: {
-    connections: { type: 'string' }, attempt: { type: 'string' }, reauth: {type:'boolean'},
+    'two-factor': { type: 'string' }, connections: { type: 'string' }, attempt: { type: 'string' }, reauth: {type:'boolean'},
     harness: { type: 'boolean' },
     device: { type: 'string' }, fingerprint: { type: 'string' }, challenge: { type: 'string' }, code: { type: 'string' }, connection: { type: 'string' }, model: { type: 'string' }, name: { type: 'string' }, provider: { type: 'string' }, account: { type: 'string' },
     team: { type: 'string' }, workspace: { type: 'string' }, check: { type: 'boolean' }, channel: { type: 'string' }, open: { type: 'boolean' }, json: { type: 'boolean' }, help: { type: 'boolean', short: 'h' },
@@ -79,9 +79,11 @@ async function main() {
   const options = {
     models: ['device','fingerprint','name','json','challenge','code','connection','connections','model','harness','attempt','reauth'],
     install: ['json', 'channel'], init: ['name', 'provider', 'account', 'json', 'channel'],
-    start: ['json', 'channel'], ui: ['json'], status: ['json'], update: ['check', 'channel', 'json'], updates: ['json'], enable: [], disable: [], rename: ['name', 'json'], console: ['json'], teams: ['json', 'open'], team: ['name', 'team', 'workspace', 'json'], pipelines: ['open', 'json'], providers: ['json'], invite: ['team'], uninstall: [],
+    start: ['json', 'channel'], ui: ['json'], status: ['json'], update: ['check', 'channel', 'json'], updates: ['json'], enable: ['two-factor'], disable: [], rename: ['name', 'json'], console: ['json'], teams: ['json', 'open'], team: ['name', 'team', 'workspace', 'json'], pipelines: ['open', 'json'], providers: ['json'], invite: ['team'], uninstall: [],
   };
   if (!Object.hasOwn(options, command) || Object.keys(values).some(key => !options[command].includes(key)) || positionals.length > (command === 'models' ? 3 : ['invite', 'updates'].includes(command) ? 2 : 1)) throw Error('Invalid command or options. Run aglit --help.');
+  if (values['two-factor'] !== undefined && !['on', 'off'].includes(values['two-factor']))
+    throw Error('Choose --two-factor on or off.');
   if (installation.development && !['models','status','init','providers','enable','disable','ui','start'].includes(command)) throw Error('Source profile supports model/setup, access and window commands; installed runtime management is separate');
   if (command === 'updates' && !['on', 'off', 'status'].includes(email)) throw Error('Use aglit updates on|off|status');
   if (values.channel !== undefined && !['latest', 'canary', 'embedded'].includes(values.channel)) throw Error('Update channel must be latest, canary or embedded');
@@ -285,7 +287,15 @@ async function main() {
       ui.finish('Uninstalled'); return;
     } finally { unlock(); }
   }
-  ui.result(await control(command)); ui.finish('Done');
+  try {
+    ui.result(await control(command, command === 'enable' && values['two-factor'] !== undefined
+      ? { requireTwoFactor: String(values['two-factor'] === 'on') } : {}));
+  } catch (error) {
+    if (command === 'enable' && values['two-factor'] !== undefined && /Unknown Computer Use command or field/.test(error.message))
+      throw Error('This Desktop runtime needs an update to change two-factor settings. Run aglit update, then retry.');
+    throw error;
+  }
+  ui.finish('Done');
 }
 
 module.exports = {assertSetupRuntime};

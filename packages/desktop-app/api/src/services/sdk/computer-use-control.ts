@@ -31,10 +31,12 @@ export function validateComputerUseInput(value: unknown): Record<string, string>
     'models-prefer': ['connection_id'], 'models-remove': ['connection_id'], 'models-publish': ['connection_id','model_id','published'], 'models-unpublish-all': [],
     'models-pool-save': ['pool_id', 'name', 'connection_ids'],
     'models-test': ['connection_id', 'model_id', 'harness'],
-    enable: [], disable: [], teams: [], 'open-teams': [], 'setup-team': ['name', 'teamId', 'workspaceId'], pipelines: [], 'open-pipelines': [], invite: ['teamId', 'email'], uninstall: [],
+    enable: ['requireTwoFactor'], disable: [], teams: [], 'open-teams': [], 'setup-team': ['name', 'teamId', 'workspaceId'], pipelines: [], 'open-pipelines': [], invite: ['teamId', 'email'], uninstall: [],
   };
   if (typeof input.action !== 'string' || !Object.hasOwn(fields, input.action) || Object.keys(input).some(key => key !== 'action' && !fields[input.action].includes(key)))
     throw new Error('Unknown Computer Use command or field');
+  if (input.action === 'enable' && input.requireTwoFactor !== undefined && !['true', 'false'].includes(input.requireTwoFactor))
+    throw new Error('Two-factor preference must be true or false');
   if (input.action.startsWith('models-') && Object.entries(input).some(([key,value]) => typeof value !== 'string' || value.length > (key === 'connection_ids' ? 8192 : 512) || /[\x00-\x1f\x7f]/.test(value)))
     throw new Error('Invalid model connection control input');
   if(['models-login','models-login-status'].includes(input.action)&&(input.provider_id!=='copilot'||input.action==='models-login-status'&&!/^[a-f0-9-]{36}$/.test(input.attempt_id??'')))throw Error('Invalid model login request');
@@ -84,8 +86,10 @@ async function dispatch(request: ControlRequest): Promise<unknown> {
   };
   // Reuse the exact desktop-settings handler: current OAuth session, entitlement,
   // persistent device identity, session revocation and tunnel lifecycle.
-  // Enabling access preserves the user's two-factor preference and its default.
-  await accessControl({ body: { enableAnywhereAccess: true } } as Request, response as unknown as Response);
+  // Keep the saved preference unless this command explicitly changes it.
+  await accessControl({ body: { enableAnywhereAccess: true,
+    ...(input.requireTwoFactor === undefined ? {} : { requireTwoFactor: input.requireTwoFactor === 'true' }),
+  } } as Request, response as unknown as Response);
   if (status >= 400) throw new Error(`Anywhere Access rejected (${status}): ${(result as { error?: string })?.error || 'unavailable'}`);
   return result;
 }
