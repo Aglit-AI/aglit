@@ -6,7 +6,7 @@
   "additionalProperties": false,
   "required": ["action"],
   "properties": {
-    "action": { "enum": ["status", "login", "permissions", "providers", "configure", "window", "enable", "disable", "teams", "pipelines", "open-pipelines", "invite", "uninstall"] },
+    "action": { "enum": ["update-status", "update-prepare", "update-accept", "status", "login", "permissions", "providers", "configure", "window", "enable", "disable", "teams", "pipelines", "open-pipelines", "invite", "uninstall"] },
     "mode": { "enum": ["headless", "headed"] },
     "provider": { "enum": ["codex", "claude"] },
     "name": { "type": "string", "minLength": 1, "maxLength": 100, "pattern": "^[^\\u0000-\\u001f\\u007f]+$" },
@@ -14,7 +14,7 @@
     "email": { "type": "string", "minLength": 3, "maxLength": 254, "format": "email" }
   },
   "oneOf": [
-    { "properties": { "action": { "enum": ["status", "login", "permissions", "providers", "enable", "disable", "teams", "pipelines", "open-pipelines", "uninstall"] }, "name": false, "teamId": false, "email": false, "provider": false, "mode": false } },
+    { "properties": { "action": { "enum": ["update-status", "update-prepare", "update-accept", "status", "login", "permissions", "providers", "enable", "disable", "teams", "pipelines", "open-pipelines", "uninstall"] }, "name": false, "teamId": false, "email": false, "provider": false, "mode": false } },
     { "required": ["name"], "properties": { "action": { "const": "configure" }, "email": false, "mode": false } },
     { "required": ["mode"], "properties": { "action": { "const": "window" }, "name": false, "teamId": false, "email": false, "provider": false } },
     { "required": ["teamId", "email"], "properties": { "action": { "const": "invite" }, "name": false, "provider": false, "mode": false } }

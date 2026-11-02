@@ -497,7 +497,7 @@ async function update({check = false, channel} = {}) {
       if (accepted) return {updated: true, version: cli.version, runtimeUpdated: true, runtimeVersion: runtime.version, runtimePid: launched.pid, recoveryMetadataPending: true};
       // A candidate can be retired only through its own authenticated idle
       // handoff. Never kill an unproven process or start two profile owners.
-      let candidateStopped = !launched || !live(launched.pid);
+      let candidateStopped = runtimeStopped(runtime);
       if (launched && !candidateStopped) {
         try { const closing = await control(config, 'update-prepare'); if (closing.quitting && closing.pid === launched.pid) {
           const deadline = Date.now() + 30000; while (live(launched.pid) && Date.now() < deadline) await delay(250); candidateStopped = !live(launched.pid);

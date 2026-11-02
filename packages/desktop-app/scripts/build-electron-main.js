@@ -9,6 +9,7 @@ const { desktopManagedDataPlugin, assertNoPrivateManagedData, assertWindowsRelea
 const { execSync, execFileSync } = require('child_process');
 const { resolveElectronDistDir } = require('./utils/electron-dist-paths');
 const { rootSkillRuntimeResources, rootSkillRuntimePlugin } = require('./utils/root-skill-runtime-resources.cjs');
+const { stageSqliteStorageWorker } = require('./utils/stage-sqlite-storage-worker.cjs');
 
 const packageDir = path.resolve(__dirname, '..');
 const electronDir = path.join(packageDir, 'electron');
@@ -64,15 +65,6 @@ if (controlPlaneOnly) {
 
 const publisherRendererEntry = path.join(electronDir, 'persistent-desktop-publisher-renderer.ts');
 const publisherHtmlEntry = path.join(electronDir, 'persistent-desktop-publisher.html');
-const sqliteStorageWorkerEntry = path.join(
-  packageDir,
-  'api',
-  'src',
-  'services',
-  'core',
-  'sqlite-storage-worker.cjs'
-);
-
 const isProd = process.env.NODE_ENV === 'production';
 const sourceStartupBanner = !isProd && process.env.AGLIT_LOCAL_GUEST === '1'
   ? `(${installCustomerDevelopmentStartupDiagnostics.toString()})();`
@@ -391,25 +383,8 @@ async function build() {
       'core',
       'sqlite-storage-worker.cjs'
     );
-    fs.mkdirSync(path.dirname(sqliteStorageWorkerOut), { recursive: true });
-    for (const filename of [
-      'sqlite-storage-worker.cjs',
-      'sqlite-storage-request-scope.cjs',
-      'sqlite-storage-revisions.cjs',
-      'sqlite-task-list-index.cjs',
-      'sqlite-task-discovery-index.cjs',
-      'sqlite-task-capacity-reader.cjs',
-      'sqlite-email-routing-index.cjs',
-      'sqlite-storage-diagnostics.cjs',
-    ]) {
-      const source = path.join(path.dirname(sqliteStorageWorkerEntry), filename);
-      const destination = path.join(path.dirname(sqliteStorageWorkerOut), filename);
-      if (process.env.AGLIT_BUILD_RUNTIME_RELEASE === '1') {
-        fs.writeFileSync(destination, esbuild.transformSync(fs.readFileSync(source, 'utf8'), {
-          loader: 'js', target: 'node20', minify: true, keepNames: true, sourcemap: false,
-        }).code);
-      } else fs.copyFileSync(source, destination);
-    }
+    stageSqliteStorageWorker({ packageDir, outputDirectory: path.dirname(sqliteStorageWorkerOut),
+      release: process.env.AGLIT_BUILD_RUNTIME_RELEASE === '1' });
 
     console.log(`[build-electron-main] Wrote bundled Electron files to ${outDir}`);
   } catch (error) {

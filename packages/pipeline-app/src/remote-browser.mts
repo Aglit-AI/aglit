@@ -208,6 +208,14 @@ function taskReference(task: Json) {
     ...(typeof task.sessionId === 'string' && task.sessionId ? { sessionId: task.sessionId } : {}),
     ...(typeof task.deviceId === 'string' && /^[a-f0-9]{16}$/.test(task.deviceId) ? { deviceId: task.deviceId } : {}) };
 }
+function runnerUnavailable(run?: Json) {
+  if (!run || run.historicalOnly) return false;
+  const unavailable = new Set(['Required native runner unavailable',
+    'Registered employee runner resolution unavailable', 'Original registered employee runner unavailable',
+    'Controller operation could not be confirmed; inspect saved execution evidence', 'Agent task runtime unavailable']);
+  return (run.commands || []).some((command: Json) => command.status === 'pending' &&
+    !command.attempts?.length && (command.admissionNotStarted === true || unavailable.has(command.waitReason)));
+}
 function project(device: Device, pipeline: Json, run?: Json, expectedEpoch = epoch) {
   assertScope(device.deviceId, expectedEpoch);
   const config = run?.config || pipeline.config;
@@ -221,7 +229,7 @@ function project(device: Device, pipeline: Json, run?: Json, expectedEpoch = epo
       .map((child: Json) => steps.find((step: Json) => step.id === child.key)),
   }));
   const frozen = run ? { id: run.id, pipelineId: id(device, pipeline), sourceCommit: run.sourceCommit,
-    status: run.historicalOnly && run.legacyHistoryComplete !== true ? 'unknown' : state(run.status),
+    status: run.historicalOnly && run.legacyHistoryComplete !== true ? 'unknown' : runnerUnavailable(run) ? 'blocked' : state(run.status),
     ...(run.historicalOnly ? {historicalOnly: true, legacyHistoryComplete: run.legacyHistoryComplete === true,
       ...(typeof run.nativeRecordedStatus === 'string' ? {nativeRecordedStatus: run.nativeRecordedStatus.slice(0,128)} : {})} : {}),
     createdAt: run.createdAt, startedAt: run.startedAt || null,

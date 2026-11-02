@@ -432,6 +432,30 @@
       "matchOffset": 36,
       "matchBytes": 37,
       "matchSha256": "f50071cca46ecaea53addb487615ad5b54ff2596741f40d35d48f46c3706ddfc"
+    },
+    {
+      "role": "codex-extension-public-sentry-dsn",
+      "category": "email-address",
+      "sourcePath": "packages/chrome-extension/codex-background.js",
+      "sourceSnippet": "{dsn:\"https://allen@aglit.ai/4512228274601984\",skipBrowserExtensionCheck:!0",
+      "sourceSnippetSha256": "0435cebb9419950b5ab3dd70f028921f25622039f0202afc0905abb6a7293250",
+      "context": "{dsn:\"https://allen@aglit.ai/4512228274601984\",skipBrowserExtensionCheck:!0",
+      "contextSha256": "0435cebb9419950b5ab3dd70f028921f25622039f0202afc0905abb6a7293250",
+      "matchOffset": 12,
+      "matchBytes": 61,
+      "matchSha256": "1c01a5b0697dca23344f6ac75141efb813c52e453b2bd52c15d23d8e988c5760"
+    },
+    {
+      "role": "codex-extension-public-sentry-chunk-dsn",
+      "category": "email-address",
+      "sourcePath": "packages/chrome-extension/chunks/sentry-DA6_M-2w.js",
+      "sourceSnippet": "{dsn:\"https://allen@aglit.ai/4512228274601984\",skipBrowserExtensionCheck:!0",
+      "sourceSnippetSha256": "0435cebb9419950b5ab3dd70f028921f25622039f0202afc0905abb6a7293250",
+      "context": "{dsn:\"https://allen@aglit.ai/4512228274601984\",skipBrowserExtensionCheck:!0",
+      "contextSha256": "0435cebb9419950b5ab3dd70f028921f25622039f0202afc0905abb6a7293250",
+      "matchOffset": 12,
+      "matchBytes": 61,
+      "matchSha256": "1c01a5b0697dca23344f6ac75141efb813c52e453b2bd52c15d23d8e988c5760"
     }
   ]
 }

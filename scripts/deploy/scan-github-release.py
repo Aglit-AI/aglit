@@ -269,7 +269,7 @@ def read_source_input(raw, source):
     try:
         value = json.loads(raw, object_pairs_hook=unique)
         expected = set(owned_source_paths())
-        optional = set(public_renderer.OPTIONAL_SOURCE_PATHS)
+        optional = set(public_renderer.OPTIONAL_SOURCE_PATHS) | {'packages/desktop-app/api/src/services/chat/managed-invitation-team.ts', 'packages/chrome-extension/codex-background.js', 'packages/chrome-extension/chunks/sentry-DA6_M-2w.js'}
         if TARGET_PLATFORM == 'mac':
             optional.add(public_cua.SOURCE_PATH)
         if TARGET_PLATFORM in ('mac', 'win'):
@@ -321,7 +321,7 @@ def configure_source(source, lock_bytes=None, owned_blobs=None, builder_patch=No
         owned_blobs = {name: release_source_blob(source, name, 2 * 1024**2)
                        for name in owned_source_paths()}
         repo = pathlib.Path(__file__).resolve().parents[2]
-        for name in (*public_renderer.OPTIONAL_SOURCE_PATHS, *((public_cua.SOURCE_PATH,) if TARGET_PLATFORM == 'mac' else ())):
+        for name in ('packages/desktop-app/api/src/services/chat/managed-invitation-team.ts', 'packages/chrome-extension/codex-background.js', 'packages/chrome-extension/chunks/sentry-DA6_M-2w.js', *public_renderer.OPTIONAL_SOURCE_PATHS, *((public_cua.SOURCE_PATH,) if TARGET_PLATFORM == 'mac' else ())):
             found = subprocess.run(['git', '--no-replace-objects', '-C', str(repo),
                 'ls-tree', '-z', source, '--', name], stdin=subprocess.DEVNULL,
                 stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=30)
@@ -371,7 +371,7 @@ def configure_source(source, lock_bytes=None, owned_blobs=None, builder_patch=No
                 pathlib.Path(__file__).with_name('public_technical_literal_provenance.py'))
             module = importlib.util.module_from_spec(spec)
             spec.loader.exec_module(module)
-            technical_provenance = module.Provenance(source, {name: owned_blobs[name] for name in module.SOURCE_PATHS})
+            technical_provenance = module.Provenance(source, {name: owned_blobs[name] for name in module.SOURCE_PATHS + module.OPTIONAL_SOURCE_PATHS if name in owned_blobs})
         except Exception:
             raise Rejected('source-technical-literal-proof') from None
     if owned_blobs is not None and all(name in owned_blobs for name in public_renderer.SOURCE_PATHS):
