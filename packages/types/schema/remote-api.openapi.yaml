@@ -2517,3 +2517,21 @@ paths:
               schema:
                 type: string
                 format: binary
+
+  /agents/{agentId}/memories:
+    $ref: './runtime-api.openapi.yaml#/paths/~1agents~1{agentId}~1memories'
+
+  /agents/{agentId}/skills:
+    $ref: './runtime-api.openapi.yaml#/paths/~1agents~1{agentId}~1skills'
+
+  /agents/{agentId}/memories/overall:
+    $ref: './runtime-api.openapi.yaml#/paths/~1agents~1{agentId}~1memories~1overall'
+
+  /agents/{agentId}/memories/apps/{appId}/{memoryId}:
+    $ref: './runtime-api.openapi.yaml#/paths/~1agents~1{agentId}~1memories~1apps~1{appId}~1{memoryId}'
+
+  /agents/{agentId}/memories/websites/{memoryId}:
+    $ref: './runtime-api.openapi.yaml#/paths/~1agents~1{agentId}~1memories~1websites~1{memoryId}'
+
+  /agents/{agentId}/approval-settings:
+    $ref: './runtime-api.openapi.yaml#/paths/~1agents~1{agentId}~1approval-settings'

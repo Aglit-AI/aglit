@@ -1,16 +1,17 @@
+import type { Request } from 'express';
+import type { RemoteAccessRequest } from '../middleware/remote-api-access-security-middleware';
+import { ROOT_AGENT_ID } from '@aglit-ai/types';
+import { SystemSettingsService } from '../services/system-settings-service';
+import { getAgentSkillsOverview } from '../services/skills/skills-service';
+import { isSourceDevelopmentSdkOperator } from '../../source-development-sdk-operator';
+import { isAuthenticatedLocalSdkRequest } from '../services/sdk/local-sdk-authorization';
+import { validateModelOperation } from './model-connections-router';
 import { customerGuestConsoleReceipt } from '../middleware/customer-guest-console-authorization';
 import { readCustomerModelCatalog } from '../services/provider/customer-model-catalog';
 import { createAgentDeviceSettingsHandlers } from './agent-device-settings-handlers';
-import * as crypto from 'crypto';
-import { promises as fs } from 'fs';
-import * as fsSync from 'fs';
-import * as path from 'path';
 import { container } from 'tsyringe';
 
-import type { AgentFact } from '@aglit-ai/types';
 import { AgentManagementService } from '../services/agent/agent-management-service';
-import { PendingUserMessageService } from '../services/chat/pending-user-message-service';
-import { initializeAgentSession } from '../services/chat/session-init-service';
 import {
   readAgentMemoriesWithMetadata,
   writeAgentMemories,
@@ -22,7 +23,6 @@ import {
   clearAgentSkills,
 } from '../services/agent/agent-skills-storage';
 import { FileStorageManager } from '../services/core/file-storage-manager';
-import { DesktopService } from '../services/core/desktop-automation-service';
 import {
   getAllAppMemories,
   updateAppMemory,
@@ -33,11 +33,8 @@ import {
   updateWebsiteMemory,
   deleteWebsiteMemory,
 } from '../services/memory/website-memory-service';
-import { SystemSettingsService } from '../services/system-settings-service';
 import { BaseRouter, BaseRouterConfig } from '../utils/base-router';
 import type { RouteDefinition } from '../utils/route-registry';
-import { createTypedHandler } from '../utils/typed-handler';
-import { openChatSessionDeepLink, parseSessionFocusFlag } from '../utils/chat-session-focus';
 
 const VERBOSE_PROVIDER_LOGS = process.env.AGLIT_VERBOSE_PROVIDER_LOGS === 'true';
 const verboseLog: (...args: Parameters<typeof console.log>) => void = VERBOSE_PROVIDER_LOGS
@@ -56,15 +53,6 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
   const agentManagementService =
     deps.agentManagementService || container.resolve(AgentManagementService);
   const storageManager = container.resolve<FileStorageManager>('FileStorageManager');
-  const systemSettingsService = container.resolve(SystemSettingsService);
-  const pendingUserMessageService = container.resolve(PendingUserMessageService);
-  let desktopService: DesktopService | undefined;
-  try {
-    desktopService = container.resolve(DesktopService);
-  } catch {
-    desktopService = undefined;
-  }
-
   const serializeAgentMetadata = (agent: any) => ({
     id: typeof agent?.id === 'string' ? agent.id : '',
     name: typeof agent?.name === 'string' ? agent.name : '',
@@ -141,7 +129,15 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
         return res.status(404).json({ success: false, error: 'Agent not found' });
       }
       await customerGuestConsoleReceipt(req)?.assertCurrent();
-      return res.json({ success: true, agent: serializeAgentMetadata(agent) });
+      return res.json({ success: true, agent: {
+        ...serializeAgentMetadata(agent),
+        systemPrompt: agent.systemPrompt ?? '',
+        riskInstructions: agent.riskInstructions ?? '',
+        memoryEnabled: agent.memoryEnabled ?? true,
+        providerSettings: agent.providerSettings,
+        toolIds: agent.toolIds ?? [],
+        enableAutopilotByDefault: agent.enableAutopilotByDefault ?? false,
+      } });
     } catch (error) {
       console.error('❌ [AgentRouter] Failed to get agent metadata:', error);
       return res.status(500).json({
@@ -172,7 +168,7 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
     return agentManagementService.executeAgentTool(req, res);
   };
 
-  // Get all memories for an agent (app, website, overall, facts)
+  // Read the settings memory overview.
   const getAgentMemoriesHandler = async (req: any, res: any) => {
     try {
       const { agentId } = req.params;
@@ -199,8 +195,6 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
           // Website-specific memories by URL key
           websites: websiteMemories,
         },
-        // User-defined facts from agent config
-        facts: agentConfig.facts || [],
         memoryEnabled: agentConfig.memoryEnabled ?? true,
       });
     } catch (error) {
@@ -208,50 +202,6 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
       res.status(500).json({
         success: false,
         error: error instanceof Error ? error.message : 'Failed to get agent memories',
-      });
-    }
-  };
-
-  // Update facts for an agent
-  const updateAgentFactsHandler = async (req: any, res: any) => {
-    try {
-      const { agentId } = req.params;
-      const { facts } = req.body;
-
-      if (!Array.isArray(facts)) {
-        return res.status(400).json({ error: 'facts must be an array' });
-      }
-
-      // Validate each fact
-      const now = new Date().toISOString();
-      const validatedFacts: AgentFact[] = facts.map((fact: any, index: number) => {
-        if (!fact.content || typeof fact.content !== 'string') {
-          throw new Error(`Fact at index ${index} must have a content string`);
-        }
-        return {
-          id: fact.id || crypto.randomUUID(),
-          content: fact.content.trim(),
-          category: fact.category?.trim() || undefined,
-          createdAt: fact.createdAt || now,
-          updatedAt: now,
-        };
-      });
-
-      // Update agent with new facts
-      const updatedAgent = await agentManagementService.updateAgent(agentId, {
-        facts: validatedFacts,
-      });
-
-      res.json({
-        success: true,
-        agentId,
-        facts: updatedAgent.facts || [],
-      });
-    } catch (error) {
-      console.error('❌ [AgentRouter] Failed to update agent facts:', error);
-      res.status(500).json({
-        success: false,
-        error: error instanceof Error ? error.message : 'Failed to update agent facts',
       });
     }
   };
@@ -315,11 +265,11 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
       if (!agentConfig) {
         return res.status(404).json({ error: 'Agent not found' });
       }
-      const skills = await readAgentSkillsWithMetadata(agentId);
+      const overview = await getAgentSkillsOverview({ agentId });
       res.json({
         success: true,
         agentId,
-        skills,
+        skills: { ...overview.stored, text: overview.stored?.text ?? '', globalSkills: overview.globalSkills },
       });
     } catch (error) {
       console.error('❌ [AgentRouter] Failed to get agent skills:', error);
@@ -471,10 +421,7 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
   };
 
   // Register routes
-  // Agent writes remain tool-only. These read routes implement the generated
-  // runtime API contract used by the local desktop renderer.
-  // Tool approval is now via p1_approvals tool (approve/reject/approve_all actions).
-  // Only tool execution and session init routes remain here.
+  // Model tools retain their execution boundary; settings use runtime HTTP routes.
   const toolExecutionRoutes: RouteDefinition[] = [
     // Tool execution endpoints are mounted on REST for the local SDK HTTP transport.
     { path: '/:agentId/tools/execute', method: 'POST', handler: executeToolHandler },
@@ -486,64 +433,120 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
     { path: '/:agentId/latest/tools/execute', method: 'POST', handler: executeLatestToolHandler },
   ];
 
+  // Consolidated remote authentication validates these routing selectors. They
+  // locate the authorized device; they never supply settings or grant access.
+  const hasUnknownSettingsQuery = (req: Request) =>
+    Object.keys(req.query).some(key => !['deviceId', 'workspaceId', 'agentId'].includes(key));
+
+  const settingsWriteScope = (req: Request) => {
+    const scope = customerGuestConsoleReceipt(req) ?? (req as RemoteAccessRequest).authorizedDeviceSettingsScope;
+    const sourceOperator = () => isAuthenticatedLocalSdkRequest(req) &&
+      isSourceDevelopmentSdkOperator(req, storageManager.userDataPath);
+    if (scope ? scope.agentId !== req.params.agentId : !sourceOperator()) return null;
+    return async () => {
+      if (scope) await scope.assertCurrent();
+      else if (!sourceOperator()) throw new Error('Original development operator required');
+    };
+  };
+
   const deviceSettings = createAgentDeviceSettingsHandlers(() => storageManager);
   const metadataRoutes: RouteDefinition[] = [
     { path: '/:agentId/devices', method: 'GET', handler: deviceSettings.get },
     { path: '/:agentId/devices', method: 'POST', handler: deviceSettings.attach },
     { path: '/', method: 'GET', handler: listAgentMetadataHandler },
     { path: '/:agentId', method: 'GET', handler: getAgentMetadataHandler },
+    { path: '/:agentId/approval-settings', method: 'PUT', handler: async (req, res) => {
+      if (hasUnknownSettingsQuery(req)) return res.status(400).json({ error: 'Invalid approval settings' });
+      try { validateModelOperation('updateAgentApprovalSettings', req.body); }
+      catch { return res.status(400).json({ error: 'Invalid approval settings' }); }
+      const assertCurrent = settingsWriteScope(req);
+      if (!assertCurrent) return res.status(403).json({ error: 'Original agent owner required' });
+      try {
+        await assertCurrent();
+        const agent = await agentManagementService.getAgent(req.params.agentId, { skipProviderHydration: true });
+        if (!agent) return res.status(404).json({ error: 'Agent unavailable' });
+        await assertCurrent();
+        const updated = await agentManagementService.updateAgent(req.params.agentId, {
+          enableAutopilotByDefault: req.body.enableAutopilotByDefault,
+          riskInstructions: req.body.riskInstructions,
+        });
+        await assertCurrent();
+        res.setHeader('cache-control', 'no-store');
+        return res.json({ success: true, settings: {
+          enableAutopilotByDefault: updated.enableAutopilotByDefault === true,
+          riskInstructions: updated.riskInstructions ?? '',
+        } });
+      } catch { return res.status(503).json({ error: 'Approval settings unavailable' }); }
+    } },
     { path: '/:agentId/model-catalog', method: 'GET', handler: async (req, res) => {
-      if (Object.keys(req.query).length || (req.body && Object.keys(req.body).length))
+      if (hasUnknownSettingsQuery(req) || (req.body && Object.keys(req.body).length))
         return res.status(400).json({ error: 'Unknown model catalog input' });
       try {
         await customerGuestConsoleReceipt(req)?.assertCurrent();
         const agent = await agentManagementService.getAgent(req.params.agentId, { skipProviderHydration: true });
         if (!agent) return res.status(404).json({ error: 'Agent unavailable' });
         const catalog = await readCustomerModelCatalog();
+        const settings = agent.id === ROOT_AGENT_ID
+          ? (await container.resolve(SystemSettingsService).getSettings()).providerSettings
+          : agent.providerSettings;
         await customerGuestConsoleReceipt(req)?.assertCurrent();
         res.setHeader('cache-control', 'no-store');
-        return res.json({ success: true, catalog, settings: { provider: agent.providerSettings?.chatProvider ?? null, model: agent.providerSettings?.chatModel ?? null } });
+        return res.json({ success: true, catalog, settings: { provider: settings?.chatProvider ?? null, model: settings?.chatModel ?? null } });
       } catch { return res.status(503).json({ error: 'Connected account model catalog unavailable' }); }
     } },
     { path: '/:agentId/model-catalog', method: 'PUT', handler: async (req, res) => {
-      if (Object.keys(req.query).length || !req.body || Array.isArray(req.body) ||
-          Object.keys(req.body).sort().join(',') !== 'model,provider' || req.body.provider !== 'codex' ||
-          typeof req.body.model !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$/.test(req.body.model))
-        return res.status(400).json({ error: 'Invalid model selection' });
-      const scope = customerGuestConsoleReceipt(req);
-      if (!scope || scope.agentId !== req.params.agentId) return res.status(403).json({ error: 'Configured native agent required' });
+      if (hasUnknownSettingsQuery(req)) return res.status(400).json({ error: 'Invalid model selection' });
+      try { validateModelOperation('updateAgentModelSelection', req.body); }
+      catch { return res.status(400).json({ error: 'Invalid model selection' }); }
+      const nativeScope = customerGuestConsoleReceipt(req);
+      const assertCurrent = settingsWriteScope(req);
+      if (!assertCurrent) return res.status(403).json({ error: 'Original agent owner required' });
       try {
-        await scope.assertCurrent();
+        await assertCurrent();
         const catalog = await readCustomerModelCatalog();
-        if (!catalog?.models.some(model => model.id === req.body.model))
+        if (catalog && (req.body.provider !== 'codex' || !catalog.models.some(model => model.id === req.body.model)))
           return res.status(400).json({ error: 'Selected account model unavailable' });
-        const agent = await agentManagementService.getAgent(scope.agentId, { skipProviderHydration: true });
-        await scope.assertCurrent();
-        if (!agent) return res.status(403).json({ error: 'Configured native agent required' });
-        await agentManagementService.updateAgent(scope.agentId, {
-          providerSettings: { ...agent.providerSettings, chatProvider: 'codex', chatModel: req.body.model },
-        });
-        await scope.assertCurrent();
+        if (!catalog && nativeScope) return res.status(400).json({ error: 'Connected account model required' });
+        const agent = await agentManagementService.getAgent(req.params.agentId, { skipProviderHydration: true });
+        await assertCurrent();
+        if (!agent) return res.status(404).json({ error: 'Agent unavailable' });
+        const selection = { chatProvider: req.body.provider, chatModel: req.body.model };
+        // The root assistant inherits its model from system settings. Agent
+        // updates deliberately strip these fields, so save through their owner.
+        if (agent.id === ROOT_AGENT_ID) {
+          await container.resolve(SystemSettingsService).updateSettings({ providerSettings: selection });
+        } else {
+          await agentManagementService.updateAgent(req.params.agentId, {
+            providerSettings: { ...agent.providerSettings, ...selection },
+          });
+        }
+        await assertCurrent();
         res.setHeader('cache-control', 'no-store');
         return res.json({ success: true });
       } catch { return res.status(503).json({ error: 'Connected account model selection unavailable' }); }
     } },
   ];
 
-  // Memory endpoints - available via both IPC and REST
+  const settingsInput = (operation: Parameters<typeof validateModelOperation>[0], handler: RouteDefinition['handler']): RouteDefinition['handler'] =>
+    async (req, res) => {
+      try { validateModelOperation(operation, req.body); }
+      catch { return res.status(400).json({ error: 'Invalid agent settings input' }); }
+      return handler(req, res);
+    };
+
+  // Memory settings use authenticated runtime HTTP operations.
   const memoryRoutes: RouteDefinition[] = [
     { path: '/:agentId/memories', method: 'GET', handler: getAgentMemoriesHandler },
-    { path: '/:agentId/facts', method: 'PUT', handler: updateAgentFactsHandler },
     { path: '/:agentId/skills', method: 'GET', handler: getAgentSkillsHandler },
     { path: '/:agentId/skills', method: 'PUT', handler: updateAgentSkillsHandler },
     // Overall memory endpoints
-    { path: '/:agentId/memories/overall', method: 'PUT', handler: updateOverallMemoriesHandler },
+    { path: '/:agentId/memories/overall', method: 'PUT', handler: settingsInput('updateAgentOverallMemory', updateOverallMemoriesHandler) },
     { path: '/:agentId/memories/overall', method: 'DELETE', handler: deleteOverallMemoriesHandler },
     // App memory endpoints
     {
       path: '/:agentId/memories/apps/:appId/:memoryId',
       method: 'PUT',
-      handler: updateAppMemoryHandler,
+      handler: settingsInput('updateAgentAppMemory', updateAppMemoryHandler),
     },
     {
       path: '/:agentId/memories/apps/:appId/:memoryId',
@@ -554,18 +557,17 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
     {
       path: '/:agentId/memories/websites/:memoryId',
       method: 'PUT',
-      handler: updateWebsiteMemoryHandler,
+      handler: settingsInput('updateAgentWebsiteMemory', updateWebsiteMemoryHandler),
     },
     {
       path: '/:agentId/memories/websites/:memoryId',
       method: 'DELETE',
-      handler: deleteWebsiteMemoryHandler,
+      handler: settingsInput('deleteAgentWebsiteMemory', deleteWebsiteMemoryHandler),
     },
   ];
 
   ipcRouter.registerRoutes(toolExecutionRoutes);
   ipcRouter.registerRoutes(metadataRoutes);
-  ipcRouter.registerRoutes(memoryRoutes);
   restRouter.registerRoutes(toolExecutionRoutes);
   restRouter.registerRoutes(metadataRoutes);
   restRouter.registerRoutes(memoryRoutes);
