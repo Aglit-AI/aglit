@@ -309,7 +309,7 @@ async function aggregate(options?: RefreshOptions) {
             const key = id(device, pipeline); present.add(key); owners.set(key, { device, pipeline });
             const latest = pipeline.currentRun;
             const projected = project(device, pipeline, latest, aggregateEpoch);
-            views.set(key, { definition: { id: key, name: pipeline.name, description: device.name + ' · ' + pipeline.packagePath,
+            views.set(key, { definition: { id: key, name: pipeline.name, description: pipeline.packagePath,
               packageName: pipeline.packagePath, steps: projected.steps, stages: projected.stages, config: projected.config, layout: (latest?.config || pipeline.config).stages,
               targetMetadata: latest?.targetMetadata || pipeline.targetMetadata || [] }, runnerId: device.deviceId, targetId: pipeline.id,
               reportKey: 'device-pipeline:' + device.deviceId, status: pipeline.currentRunUnavailable ? 'unknown' : projected.run?.status || 'queued',
@@ -354,7 +354,7 @@ async function aggregate(options?: RefreshOptions) {
 }
 function pageRoutes() {
   return [...owners.values()].map(({ device, pipeline }) => ({
-    name: pipeline.name + ' · ' + device.name, description: pipeline.packagePath,
+    name: pipeline.name, description: pipeline.packagePath,
     path: '/p/' + encodeURIComponent(device.deviceId) + '/' + encodeURIComponent(pipeline.id),
     aliases: [], pipelineId: id(device, pipeline),
   }));
