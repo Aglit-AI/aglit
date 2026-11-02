@@ -218,7 +218,20 @@ function start() {
       ...(env.PATH ? ['--env', 'PATH=' + env.PATH] : []),
       '--stdout', path.join(root, 'runtime.log'), '--stderr', path.join(root, 'runtime.log'),
       '--args', '--computer-use'], { env });
-    return { launched: true };
+    // Launch Services owns TCC attribution, but open's PID is not the app PID.
+    // Bind the result to the exact installed executable and current OS user.
+    const deadline = Date.now() + 10000;
+    do {
+      const rows = execFileSync('/bin/ps', ['-axo', 'pid=,uid=,comm='], {encoding: 'utf8', timeout: 15000, maxBuffer: 8 * 1024 ** 2});
+      const matches = rows.split('\n').flatMap(line => {
+        const row = /^\s*(\d+)\s+(\d+)\s+(.+)$/.exec(line);
+        return row && Number(row[2]) === process.getuid() && row[3].trim() === installed.executable ? [Number(row[1])] : [];
+      });
+      if (matches.length > 1) throw Error('Multiple installed Desktop processes; activation remains pending');
+      if (matches.length === 1) return { pid: matches[0] };
+      execFileSync('/bin/sleep', ['0.1'], {timeout: 1000});
+    } while (Date.now() < deadline);
+    throw Error('Launch Services did not expose the installed Desktop process; activation remains pending');
   }
   const child = spawn(installed.executable, ['--computer-use'], { detached: true, windowsHide: true, stdio: ['ignore', log, log], env });
   child.on('error', error => { process.stderr.write(`Computer Use failed to start: ${error.message}\n`); });

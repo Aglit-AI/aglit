@@ -25,6 +25,8 @@ import { detectComputerUseProviders } from './computer-use-providers';
 import { setComputerUseStartup } from './computer-use-startup';
 import { configureBundledComputerUseHelper } from './computer-use-bundled-helper';
 import { setupComputerUseBrowser, getComputerUseBrowserStatus } from './computer-use-browser-setup';
+import { createComputerUseUpdateControl } from './computer-use-update';
+import { getRuntimeDrainStatus } from '../api/src/services/deploy/deployment-continuity';
 
 export const isComputerUse = (): boolean => process.argv.includes('--computer-use');
 let headed = false;
@@ -149,8 +151,15 @@ export function initializeComputerUse(setup: NativeSetup): void {
     const saved = await storage.modelConnections<{ endpoints: unknown[]; preferred_connection_id: string | null; serving_enabled: boolean }>('read', { ownerId: owner.ownerId });
     if (saved.endpoints.length || saved.preferred_connection_id || saved.serving_enabled) { await prepareComputerUseModelConnections(storage); await prepareUserModelConnectionBroker(storage); }
   })().catch(() => { /* Signed-out or unavailable owner remains unconfigured. */ });
+  const updateControl = createComputerUseUpdateControl({
+    root, profile, installation, pid: process.pid, status,
+    drain: getRuntimeDrainStatus, quit: () => app.quit(),
+  });
   registerComputerUseNativeControl(async input => {
     switch (input.action) {
+      case 'update-status':
+      case 'update-prepare':
+      case 'update-accept': return updateControl(input.action);
       case 'status': return status();
       case 'window': {
         const previous = headed;

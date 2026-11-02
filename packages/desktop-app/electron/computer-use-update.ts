@@ -1,0 +1,53 @@
+import fs from 'node:fs';
+import path from 'node:path';
+
+// Invoked only through the authenticated native control dispatcher. Keep the
+// updater's continuity receipt bound to this exact executable and occurrence.
+export function createComputerUseUpdateControl(deps: {
+  root: string;
+  profile: string;
+  installation: Record<string, unknown>;
+  pid: number;
+  status: () => Promise<Record<string, unknown>>;
+  drain: () => Promise<{ activeProviderInvocations: number; activeWebRtcSessions: number }>;
+  quit: () => void;
+}) {
+  let accepted = false;
+  const readiness = async () => {
+    const drain = await deps.drain();
+    const busy = !Number.isSafeInteger(drain.activeProviderInvocations) || drain.activeProviderInvocations < 0 ||
+      !Number.isSafeInteger(drain.activeWebRtcSessions) || drain.activeWebRtcSessions < 0 ||
+      drain.activeProviderInvocations > 0 || drain.activeWebRtcSessions > 0;
+    return { supported: true, busy, pid: deps.pid };
+  };
+  return async (action: string) => {
+    if (action === 'update-status') return readiness();
+    if (action === 'update-prepare') {
+      const ready = await readiness();
+      if (ready.busy) return { ...ready, quitting: false };
+      // Recheck after the native socket has delivered its acknowledgement.
+      // Work that arrived meanwhile retains the runtime and its recovery record.
+      setTimeout(() => { void readiness().then(value => { if (!value.busy) deps.quit(); }).catch(() => {}); }, 500);
+      return { ...ready, quitting: true };
+    }
+    if (action !== 'update-accept') throw Error('Unsupported updater command');
+    const current = await deps.status();
+    if (accepted) return { accepted: true, pid: deps.pid, version: current.version };
+    const file = path.join(deps.root, 'update-activation.json');
+    const stat = fs.lstatSync(file);
+    if (!stat.isFile() || stat.isSymbolicLink() || stat.nlink !== 1 || stat.size > 65536 ||
+      (process.platform !== 'win32' && (stat.uid !== process.getuid() || stat.mode & 0o077)))
+      throw Error('Private update activation receipt required');
+    const hold = JSON.parse(fs.readFileSync(file, 'utf8'));
+    if (hold.kind !== 'aglit-computer-use-update-activation-v1' || hold.root !== deps.root || hold.profile !== deps.profile ||
+      ['executable', 'sha256', 'sourceCommit', 'version'].some(key => hold[key] !== deps.installation[key]) ||
+      current.running !== true || current.pid !== deps.pid || current.version !== hold.version ||
+      ['deviceId', 'email', 'enabled', 'provider'].some(key => current[key] !== hold[key]))
+      throw Error('Updated runtime continuity differs');
+    // This native occurrence acknowledges restored account/device state. The CLI
+    // retains its transaction until this acknowledgement reaches it.
+    fs.unlinkSync(file);
+    accepted = true;
+    return { accepted: true, pid: deps.pid, version: current.version };
+  };
+}
