@@ -26,7 +26,7 @@ export function validateComputerUseInput(value: unknown): Record<string, string>
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Invalid Computer Use command');
   const input = value as Record<string, string>;
   const fields: Record<string, string[]> = {
-    status: [], login: [], permissions: [], providers: [], 'browser-setup': [], 'browser-status': [], configure: ['name', 'teamId', 'provider', 'model_connection_id'], window: ['mode'],
+    'update-status': [], 'update-prepare': [], 'update-accept': [], status: [], login: [], permissions: [], providers: [], 'browser-setup': [], 'browser-status': [], configure: ['name', 'teamId', 'provider', 'model_connection_id'], window: ['mode'],
     'models-list': [], 'models-login': ['provider_id','reauth'], 'models-login-status': ['provider_id','attempt_id'], 'models-register': ['device_id','name','identity_fingerprint','challenge_id','code'],
     'models-prefer': ['connection_id'], 'models-remove': ['connection_id'], 'models-publish': ['connection_id','model_id','published'], 'models-unpublish-all': [],
     'models-pool-save': ['pool_id', 'name', 'connection_ids'],
