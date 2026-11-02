@@ -316,6 +316,7 @@ function releaseInputs(packageName,platform,readManifest){
   }
  };
  include(packageName,'@aglit-ai/'+packageName);
+ if(packageName==='desktop-app')include('runtime-ui','@aglit-ai/runtime-ui');
  for(const relative of ['assets/icons','patches'])paths.add(relative);
  if(packageName==='desktop-app'){
   paths.add('packages/cli/src/runtime-download.cjs');

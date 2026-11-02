@@ -3,6 +3,7 @@ name: Desktop
 cache:
   directory: ~/.aglit-ai/pipelines/desktop-app
 inputs:
+  - ../runtime-ui
   - ../host-setup-shared
   - ../../assets/icons
   - ../../patches

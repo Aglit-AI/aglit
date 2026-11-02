@@ -73,6 +73,15 @@ if mode_replacement not in mode_source:
     tool_modes.write_text(mode_source.replace(mode_anchor, mode_replacement))
 
 if "android" in args.target:
+    # Android ARM32 stat uses a wider field than libc::mode_t. Normalize before
+    # masking so the same no-follow checks compile on every Android ABI.
+    no_follow = upstream / "codex-rs/exec-server/src/no_follow/unix.rs"
+    mode_source = no_follow.read_text()
+    mode_anchor = "let kind = metadata.st_mode & libc::S_IFMT;"
+    mode_replacement = "let kind = (metadata.st_mode as libc::mode_t) & libc::S_IFMT;"
+    if mode_source.count(mode_anchor) + mode_source.count(mode_replacement) != 2:
+        raise SystemExit("Pinned Codex no-follow mode checks changed")
+    no_follow.write_text(mode_source.replace(mode_anchor, mode_replacement))
     # Rust1.95's Android std reports Unsupported for File::lock. Use bionic
     # flock with identical blocking/shared/ownership semantics; never skip locks.
     lock_files = ["core/src/installation_id.rs", "rollout/src/writer_lock.rs",
