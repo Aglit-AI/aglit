@@ -72,6 +72,22 @@ if mode_replacement not in mode_source:
         raise SystemExit("Pinned Codex tool-mode selection changed")
     tool_modes.write_text(mode_source.replace(mode_anchor, mode_replacement))
 
+# Mobile owns durable chat delivery. Upstream client_managed_handoffs suppresses
+# response handoffs, but still routes input delegations into a second Codex turn.
+# Keep mobile client-managed voice as audio transport only; the shared composer
+# delivers each completed request through the existing persisted session path.
+realtime = upstream / "codex-rs/core/src/realtime_conversation.rs"
+realtime_source = realtime.read_text()
+realtime_anchor = "            let maybe_routed_text = match &event {\n"
+realtime_replacement = realtime_anchor + """                RealtimeEvent::HandoffRequested(_)
+                    if cfg!(any(target_os = "ios", target_os = "android"))
+                        && client_managed_handoffs => None,
+"""
+if realtime_replacement not in realtime_source:
+    if realtime_source.count(realtime_anchor) != 1:
+        raise SystemExit("Pinned Codex client-managed voice routing changed")
+    realtime.write_text(realtime_source.replace(realtime_anchor, realtime_replacement))
+
 if "android" in args.target:
     # Android ARM32 stat uses a wider field than libc::mode_t. Normalize before
     # masking so the same no-follow checks compile on every Android ABI.

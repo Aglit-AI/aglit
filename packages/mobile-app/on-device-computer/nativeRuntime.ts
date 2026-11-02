@@ -10,7 +10,7 @@ type RuntimeOptions = {
   tasks?: NativeTaskStore;
   computer?: { state(): unknown; desktopState(): unknown };
   report?(event: { operationId: string; status: number; error?: string }): void;
-  state(): { configured: boolean; assistant_name: string; model: string };
+  state(): { configured: boolean; assistant_name: string; model: string; provider?: string; provider_connected?: boolean };
   validate(schema: Schema, input: unknown): void;
 };
 const operations = new Set(['approveToolPublic', 'rejectToolPublic', 'executeAgentTool', 'getOnDeviceComputer', 'getOnDeviceComputerDesktop', 'listAgents', 'getAgent', 'getAgentChatConfig', 'initSession', 'getChat', 'providerStreamPublic', 'sessionEventsStream', 'listChats', 'activeChatsStream', 'stopChat']);
@@ -81,7 +81,7 @@ export function createMobileNativeRuntime(options: RuntimeOptions): PrivateNativ
       if ((body.agentId !== undefined && body.agentId !== sessions.agentId) || (body.model !== undefined && body.model !== options.state().model) ||
           (body.provider !== undefined && body.provider !== 'codex')) throw new Error('Foreign mobile provider scope denied');
       if (typeof body.sessionId === 'string') sessions.conversation(body.sessionId);
-      if (body.forkSessionId !== undefined || body.context !== undefined || body.voiceMode === true || body.autoApproveTools === true ||
+      if (body.forkSessionId !== undefined || body.context !== undefined || body.autoApproveTools === true ||
           (Array.isArray(body.attachments) && body.attachments.length)) throw new Error('This mobile operation is not supported yet');
     }
   }
@@ -121,7 +121,7 @@ export function createMobileNativeRuntime(options: RuntimeOptions): PrivateNativ
 
   return {
     version: 1, kind: 'mobile',
-    async getConnectionState() { return { version: 1, state: invalidated ? 'disconnected' : options.state().configured ? 'ready' : 'setup', deviceId: sessions.deviceId }; },
+    async getConnectionState() { return { version: 1, state: invalidated ? 'disconnected' : options.state().configured ? 'ready' : 'setup', deviceId: sessions.deviceId, voiceAvailable: options.state().provider === 'codex' && options.state().provider_connected === true }; },
     onInvalidated(listener) { invalidationListeners.add(listener); return () => { invalidationListeners.delete(listener); }; },
     invalidate() {
       if (invalidated) return;

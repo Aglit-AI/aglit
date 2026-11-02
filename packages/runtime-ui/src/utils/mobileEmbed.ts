@@ -21,11 +21,10 @@ export const detectMobileEmbed = (): boolean => {
 };
 
 const MOBILE_COMPOSER_DRAFT_RESTORED_EVENT = 'aglitMobileComposerDraftRestored';
-const MOBILE_COMPOSER_DRAFT_RETRY_DELAYS_MS = [250, 1_000, 3_000] as const;
+const MOBILE_COMPOSER_DRAFT_SAVE_DELAY_MS = 200;
 
 type PendingMobileComposerDraft = {
   draft: string;
-  retryIndex: number;
   timeoutId: number | null;
 };
 
@@ -75,29 +74,17 @@ const deliverPendingMobileComposerDraft = (draftKey: string): void => {
     pending.timeoutId = null;
   }
   const postMessage = getMobileBridgePostMessage();
-  if (postMessage) {
-    try {
-      postMessage(
-        JSON.stringify({ type: 'persistMobileComposerDraft', draftKey, draft: pending.draft })
-      );
-    } catch {
-      // Retry below while the native WebView message handler finishes mounting.
-    }
+  if (!postMessage) return;
+  try {
+    postMessage(JSON.stringify({ type: 'persistMobileComposerDraft', draftKey, draft: pending.draft }));
+    if (pendingMobileComposerDrafts.get(draftKey) === pending) pendingMobileComposerDrafts.delete(draftKey);
+  } catch {
+    // Keep the latest draft for bridge-ready or lifecycle delivery.
   }
-  const delay = MOBILE_COMPOSER_DRAFT_RETRY_DELAYS_MS[pending.retryIndex];
-  if (delay === undefined) {
-    return;
-  }
-  pending.retryIndex += 1;
-  pending.timeoutId = window.setTimeout(() => {
-    pending.timeoutId = null;
-    deliverPendingMobileComposerDraft(draftKey);
-  }, delay);
 };
 
 const flushPendingMobileComposerDrafts = (): void => {
-  for (const [draftKey, pending] of pendingMobileComposerDrafts) {
-    pending.retryIndex = 0;
+  for (const draftKey of pendingMobileComposerDrafts.keys()) {
     deliverPendingMobileComposerDraft(draftKey);
   }
 };
@@ -119,7 +106,7 @@ const installMobileComposerDraftLifecycleListeners = (): void => {
 
 export const persistMobileComposerDraftToNative = (draftKey: string, draft: string): void => {
   const normalizedDraftKey = draftKey.trim();
-  if (typeof window === 'undefined' || !normalizedDraftKey) {
+  if (typeof window === 'undefined' || !normalizedDraftKey || !detectMobileEmbed()) {
     return;
   }
   installMobileComposerDraftLifecycleListeners();
@@ -129,10 +116,19 @@ export const persistMobileComposerDraftToNative = (draftKey: string, draft: stri
   }
   pendingMobileComposerDrafts.set(normalizedDraftKey, {
     draft,
-    retryIndex: 0,
     timeoutId: null,
   });
-  deliverPendingMobileComposerDraft(normalizedDraftKey);
+  // Browser storage already holds each edit. Avoid a native secure-storage write
+  // per keystroke; lifecycle listeners flush the latest pending draft before exit.
+  if (draft.length === 0) {
+    deliverPendingMobileComposerDraft(normalizedDraftKey);
+  } else {
+    const pending = pendingMobileComposerDrafts.get(normalizedDraftKey)!;
+    pending.timeoutId = window.setTimeout(() => {
+      pending.timeoutId = null;
+      deliverPendingMobileComposerDraft(normalizedDraftKey);
+    }, MOBILE_COMPOSER_DRAFT_SAVE_DELAY_MS);
+  }
 };
 
 export const requestMobileComposerDraftFromNative = (

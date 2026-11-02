@@ -1,4 +1,5 @@
-import { isMobileNativeRuntimeView, isPrivateNativeRuntimeView, mobileNativeRuntimeBridge, mobileNativeRuntimeDeviceId } from '../api/private-native-runtime';
+import { supportsCodexVoice } from '@aglit-ai/runtime-api/provider/codex-voice';
+import { isMobileNativeRuntimeView, isPrivateNativeRuntimeView, mobileNativeRuntimeBridge, mobileNativeRuntimeDeviceId, mobileNativeRuntimeVoiceAvailable } from '../api/private-native-runtime';
 import { resolvedRemoteAssistantId } from '../utils/remoteAssistantReadiness';
 import { nativeBrowserUi as p1_browserTools, nativeComputerUi as p1_desktopTools } from '../utils/native-control-ui';
 import type { RemoteHeaderDeviceOption } from '@/components/aglit/RemoteDeviceSelector';
@@ -2254,6 +2255,25 @@ export const NewChatPage = React.memo(function NewChatPage() {
     return new URLSearchParams(window.location.search).get('remoteLaunched') === '1';
   }, [isRemoteScopedRoute, routeSessionId, routeView]);
   const sessionLaunchAgentId = routeChatAgentId;
+  const systemVoiceProvider = useProviderSettingsStore(state => state.chatProvider);
+  const [resolvedVoiceProvider, setResolvedVoiceProvider] = React.useState<string | null | undefined>(undefined);
+  React.useEffect(() => {
+    setResolvedVoiceProvider(undefined);
+    if (nativeAgent) {
+      setResolvedVoiceProvider(nativeAgent.providerSettings?.chatProvider ?? null);
+      return;
+    }
+    if (!sessionLaunchAgentId || (isRemoteScopedPage && !remoteScopeAuthReady)) return;
+    let cancelled = false;
+    void runtimeAPI.getAgent(sessionLaunchAgentId).then(agent => {
+      if (!cancelled) setResolvedVoiceProvider(agent.providerSettings?.chatProvider ?? null);
+    }).catch(() => {});
+    return () => { cancelled = true; };
+  }, [nativeAgent, sessionLaunchAgentId, effectiveRemoteDeviceId, isRemoteScopedPage, remoteScopeAuthReady]);
+  const composerVoiceAvailable = supportsCodexVoice(
+    resolvedVoiceProvider === null || resolvedVoiceProvider === 'system' ? systemVoiceProvider : resolvedVoiceProvider,
+    mobileNativeRuntimeVoiceAvailable()
+  );
   const workspaceLaunchAgentId = React.useMemo(() => {
     const candidates = [sessionLaunchAgentId, primaryAssistantId];
     for (const candidate of candidates) {
@@ -7528,6 +7548,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
                       connectionPending={employeeConnectionPending}
                       activeSessionLaunch={draftSessionRunActive}
                       canSend={canSend}
+                      voiceAvailable={composerVoiceAvailable}
                       autoFocus={isChatPageActive && !chatsDrawerOpen && !rightChatPanelOpen}
                     />
                   </div>

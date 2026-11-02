@@ -141,6 +141,14 @@ class MobileCodexConnection {
 const connection = new MobileCodexConnection();
 export const bindNativeCodexAccount = (namespace?: string, provider?: MobileOAuthProvider) => connection.bind(namespace, provider);
 
+/** Native voice negotiation shares this account, without exporting its credentials. */
+export const mobileCodexVoiceRpc = {
+  get generation() { return connection.generation; },
+  get provider() { return connection.provider; },
+  request: (method: 'thread/start' | 'thread/realtime/start' | 'thread/realtime/stop', params: Record<string, unknown>) => connection.request(method, params),
+  subscribe: (listener: (message: RpcMessage) => void) => connection.subscribe(listener),
+};
+
 export class MobileCodexAdapter {
   private readonly harness = new CodexAdapter((method, params, onLateResult) => connection.request(method, params, onLateResult));
   private thread: { id: string; model: string; assistant: string; tools: boolean; generation: number } | null = null;
