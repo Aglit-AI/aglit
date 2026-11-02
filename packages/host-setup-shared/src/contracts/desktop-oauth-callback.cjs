@@ -1,8 +1,9 @@
+'use strict';
 const marker = '::desktop-oauth::';
 const providers = new Set(['google', 'facebook']);
-const portNumber = (value: unknown): value is string => typeof value === 'string' && /^[1-9][0-9]{3,4}$/.test(value) && Number(value) >= 1024 && Number(value) <= 65535;
+const portNumber = (value) => typeof value === 'string' && /^[1-9][0-9]{3,4}$/.test(value) && Number(value) >= 1024 && Number(value) <= 65535;
 
-export function createDesktopOAuthState(provider: 'google' | 'facebook', port: string, nonce: string) {
+function createDesktopOAuthState(provider, port, nonce) {
   if (!providers.has(provider) || !portNumber(port) || !/^[A-Za-z0-9_-]{43}$/.test(nonce)) {
     throw Error('Invalid desktop OAuth attempt');
   }
@@ -11,7 +12,7 @@ export function createDesktopOAuthState(provider: 'google' | 'facebook', port: s
 
 /** Routing only: this never establishes a browser/native session. The native
  * callback must verify the original provider-bound, expiring random state. */
-export function desktopOAuthCallbackTarget(href: string): string | null {
+function desktopOAuthCallbackTarget(href) {
   const url = new URL(href);
   if (url.pathname !== '/oauth/callback') return null;
   const state = url.searchParams.get('state') || '';
@@ -31,3 +32,5 @@ export function desktopOAuthCallbackTarget(href: string): string | null {
   if (target.href.length > 16384) throw Error('Invalid desktop OAuth callback');
   return target.href;
 }
+
+module.exports = { createDesktopOAuthState, desktopOAuthCallbackTarget };

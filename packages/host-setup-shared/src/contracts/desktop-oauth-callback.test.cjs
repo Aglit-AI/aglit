@@ -1,9 +1,6 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const vm = require('node:vm'), fs = require('node:fs');
-const fixture = {exports:{}};
-vm.runInNewContext(require('esbuild').transformSync(fs.readFileSync(require('node:path').join(__dirname,'desktop-oauth-callback.ts'),'utf8'),{loader:'ts',format:'cjs'}).code,{module:fixture,exports:fixture.exports,URL});
-const { createDesktopOAuthState, desktopOAuthCallbackTarget } = fixture.exports;
+const { createDesktopOAuthState, desktopOAuthCallbackTarget } = require('./desktop-oauth-callback.cjs');
 const nonce = 'a'.repeat(43);
 const callback = state => 'https://console.aglit.ai/oauth/callback?code=fixture&state=' + encodeURIComponent(state);
 
