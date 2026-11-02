@@ -1,8 +1,6 @@
 import { useEffect, useState } from 'react';
 import type { PublicApiSchema } from '@aglit-ai/types';
 import { typedApi } from '@/api/desktop-api';
-import { customerHostBridge } from '@/api/customer-host-transport';
-import { isElectronDesktopContext } from '@/config/app-execution-context';
 import { useAuth } from '@/hooks/useAuth';
 import { createDesktopPublicApiClient } from '@/lib/publicApiClient';
 import { useSettingsStore } from '@/stores/settingsStore';
@@ -15,11 +13,10 @@ export function UpgradeToProButton() {
   const { user, isAuthResolved } = useAuth();
   const openSettings = useSettingsStore(state => state.openSettings);
   const settingsOpen = useSettingsStore(state => state.isOpen);
-  const nativeApp = isElectronDesktopContext() || Boolean(customerHostBridge());
   const [subscription, setSubscription] = useState<{ userId: string; active: boolean } | null>(null);
 
   useEffect(() => {
-    if (!nativeApp || !isAuthResolved || !user?.id) return;
+    if (!isAuthResolved || !user?.id) return;
     const controller = new AbortController();
     const userId = user.id;
     const refresh = () => {
@@ -43,8 +40,8 @@ export function UpgradeToProButton() {
       window.clearInterval(timer);
       window.removeEventListener('focus', foreground);
     };
-  }, [nativeApp, isAuthResolved, user?.id, settingsOpen]);
+  }, [isAuthResolved, user?.id, settingsOpen]);
 
-  if (!nativeApp || !isAuthResolved || (user && (subscription?.userId !== user.id || subscription.active))) return null;
-  return <UpgradePlanButton onClick={() => openSettings('billing', 'billing-overview')} />;
+  if (!isAuthResolved || (user && (subscription?.userId !== user.id || subscription.active))) return null;
+  return <UpgradePlanButton className="hidden lg:inline-flex" onClick={() => openSettings('account', 'billing-overview')} />;
 }

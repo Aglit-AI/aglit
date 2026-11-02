@@ -25,7 +25,7 @@ function FreeReleaseSettings({ openExternal }: Pick<Props, 'openExternal'>) {
     event.preventDefault();
     void (nativeLinks ? nativeLinks.open(link) : openExternal!(url)).catch(() => setError('Unable to open this page. Try again.'));
   };
-  return <section className="space-y-4 rounded-xl border border-neutral-200 bg-white p-5 text-sm text-neutral-950 dark:border-neutral-800 dark:bg-neutral-950 dark:text-neutral-50" aria-label="Free personal access">
+  return <section className="space-y-4 bg-white py-1 text-sm text-black" aria-label="Free personal access">
     <h3 className="font-medium">Free personal access</h3>
     <p>{productIntro.freeReleaseNotice}</p>
     <p>{subscriptionCopy.aiCredits}</p>
@@ -164,32 +164,32 @@ function PaidSubscriptionSettings({ userId, client, nativeStatus, openExternal, 
     const generation = scope.current;
     void (nativeLinks ? nativeLinks.open(link) : openExternal!(url)).catch(() => { if (generation === scope.current) setError('Unable to open this page. Try again.'); });
   };
-  const button = 'rounded-lg border border-neutral-300 px-4 py-2 text-sm font-medium dark:border-neutral-700 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-neutral-500 disabled:cursor-not-allowed disabled:opacity-50';
+  const button = 'rounded-lg border border-neutral-300 px-4 py-2 text-sm font-medium focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-neutral-500 disabled:cursor-not-allowed disabled:opacity-50';
   const billingPeriod = catalog?.billingPeriod === 'year' ? 'year' : 'month';
   const managementStore = status?.store ?? (mac ? 'apple' : native?.windowsStoreBilling ? 'microsoft' : undefined);
-  return <section className="space-y-4 rounded-xl border border-neutral-200 bg-white p-5 text-sm text-neutral-950 dark:border-neutral-800 dark:bg-neutral-950 dark:text-neutral-50" aria-label="Aglit subscription">
-    <div><h3 className="font-medium">{subscriptionCopy.title}</h3><p className="mt-2 max-w-prose text-xs leading-5 text-neutral-600 dark:text-neutral-400">{subscriptionCopy.description}</p><p className="mt-3 max-w-prose text-xs leading-5">{subscriptionCopy.aiCredits}</p><p className="mt-3 max-w-prose text-xs leading-5">{subscriptionCopy.requiredAccess}</p></div>
+  return <section className="space-y-4 bg-white py-1 text-sm text-black" aria-label="Aglit subscription">
+    <div><h3 className="font-medium">{subscriptionCopy.title}</h3><p className="mt-2 max-w-prose text-xs leading-5 text-neutral-600">{subscriptionCopy.description}</p><p className="mt-3 max-w-prose text-xs leading-5">{subscriptionCopy.aiCredits}</p><p className="mt-3 max-w-prose text-xs leading-5">{subscriptionCopy.requiredAccess}</p></div>
     <p className="text-xs leading-5">{subscriptionCopy.accountTrial} The account trial and any eligible store trial are separate.</p>
     <p className="text-xs leading-5">{productIntro.personalPlanNotice} {productIntro.enterpriseLabel} <a href={`mailto:${productIntro.enterpriseEmail}`} className="underline">{productIntro.enterpriseEmail}</a>.</p>
     {!userId ? <p>Sign in to check your subscription.</p> : checking ? <p role="status">Checking access…</p> : status?.entitled ? <div role="status">
       <p className="font-medium">{status.hasSubscription ? 'Pro Anywhere Access is active' : status.trialActive ? 'Anywhere Access account trial active' : 'Anywhere Access is active'}</p>
-      {status.hasSubscription && status.store ? <p className="mt-1 text-xs text-neutral-600 dark:text-neutral-400">Managed through {storeNames[status.store]}. Anywhere Access is available on your devices with this Aglit account.</p> : null}
-      {status.trialActive && status.trialExpiresAt ? <p className="mt-1 text-xs text-neutral-600 dark:text-neutral-400">Account trial ends {new Date(status.trialExpiresAt).toLocaleDateString()}.</p> : null}
+      {status.hasSubscription && status.store ? <p className="mt-1 text-xs text-neutral-600">Managed through {storeNames[status.store]}. Anywhere Access is available on your devices with this Aglit account.</p> : null}
+      {status.trialActive && status.trialExpiresAt ? <p className="mt-1 text-xs text-neutral-600">Account trial ends {new Date(status.trialExpiresAt).toLocaleDateString()}.</p> : null}
     </div> : bridge ? <div className="space-y-3">
       {!mac ? <fieldset className="flex flex-wrap gap-4" disabled={busy || checking || catalogBusy}>
         <legend className="mb-2 text-xs font-medium">Billing period</legend>
         <label className="flex items-center gap-2"><input type="radio" name="windows-subscription-plan" checked={plan === 'monthly'} onChange={() => { setCatalog(null); setPlan('monthly'); }} />Monthly</label>
         <label className="flex items-center gap-2"><input type="radio" name="windows-subscription-plan" checked={plan === 'yearly'} onChange={() => { setCatalog(null); setPlan('yearly'); }} />Yearly</label>
       </fieldset> : null}
-      {catalog ? <><p className="text-lg font-medium">{catalog.price} per {billingPeriod}</p><p className="text-xs leading-5 text-neutral-600 dark:text-neutral-400">{catalog.trialAvailable ? '1 month free, then ' + catalog.price + ' per ' + billingPeriod + '. ' : ''}Renews {billingPeriod === 'year' ? 'annually' : 'monthly'} unless cancelled. Cancel in your {mac ? 'App Store' : 'Microsoft account'} subscription settings before renewal to avoid the next charge.</p></> : <p className="text-xs text-neutral-600 dark:text-neutral-400">Subscription pricing is currently unavailable in {mac ? 'App Store' : 'Microsoft Store'}. You can still restore an existing purchase.</p>}
-      <button className={button + ' bg-neutral-950 text-white dark:bg-white dark:text-neutral-950'} disabled={busy || catalogBusy || !status || !catalog} onClick={() => void transact('purchase')}>{busy ? 'Connecting…' : catalog?.trialAvailable ? 'Start free trial' : mac || plan === 'monthly' ? 'Subscribe monthly' : 'Subscribe annually'}</button>
-    </div> : mobilePlans ? <button className={button} onClick={() => mobilePlans.postMessage(JSON.stringify({ type: 'aglit:open-subscription-plans' }))}>View Pro plans</button> : <p className="text-xs leading-5 text-neutral-600 dark:text-neutral-400">Subscribe in the Aglit iOS or Android app to enable Anywhere Access with this account.</p>}
+      {catalog ? <><p className="text-lg font-medium">{catalog.price} per {billingPeriod}</p><p className="text-xs leading-5 text-neutral-600">{catalog.trialAvailable ? '1 month free, then ' + catalog.price + ' per ' + billingPeriod + '. ' : ''}Renews {billingPeriod === 'year' ? 'annually' : 'monthly'} unless cancelled. Cancel in your {mac ? 'App Store' : 'Microsoft account'} subscription settings before renewal to avoid the next charge.</p></> : <p className="text-xs text-neutral-600">Subscription pricing is currently unavailable in {mac ? 'App Store' : 'Microsoft Store'}. You can still restore an existing purchase.</p>}
+      <button className={button + ' bg-neutral-950 text-white'} disabled={busy || catalogBusy || !status || !catalog} onClick={() => void transact('purchase')}>{busy ? 'Connecting…' : catalog?.trialAvailable ? 'Start free trial' : mac || plan === 'monthly' ? 'Subscribe monthly' : 'Subscribe annually'}</button>
+    </div> : mobilePlans ? <button className={button} onClick={() => mobilePlans.postMessage(JSON.stringify({ type: 'aglit:open-subscription-plans' }))}>View Pro plans</button> : <p className="text-xs leading-5 text-neutral-600">Subscribe in the Aglit iOS or Android app to enable Anywhere Access with this account.</p>}
     {error ? <p role="alert" className="text-xs leading-5">{error}</p> : null}
     {userId ? <div className="flex flex-wrap gap-2">
       {bridge ? <button className={button} disabled={busy || catalogBusy} onClick={() => void transact('restore')}>Restore purchases</button> : null}
       <button className={button} disabled={busy || checking || catalogBusy} onClick={() => { const generation = scope.current; setError(''); const access = refresh().catch(() => { if (generation === scope.current) setError('Unable to check access. Try again.'); }); if (mac) void access.then(() => { if (generation === scope.current) void refreshCatalog(); }); else void refreshCatalog(); }}>Check access again</button>
       {managementStore ? <a className={button} href={managementLinks[managementStore]} onClick={event => follow(event, managementStore, managementLinks[managementStore])} target="_blank" rel="noreferrer">Manage or cancel subscription</a> : null}
     </div> : null}
-    <p className="flex flex-wrap gap-4 text-xs text-neutral-600 dark:text-neutral-400">{mac ? <a href="https://www.apple.com/legal/internet-services/itunes/dev/stdeula/" onClick={event => follow(event, 'eula', 'https://www.apple.com/legal/internet-services/itunes/dev/stdeula/')} target="_blank" rel="noreferrer" className="underline">Apple EULA</a> : null}<a href="https://aglit.ai/terms/" onClick={event => follow(event, 'terms', 'https://aglit.ai/terms/')} target="_blank" rel="noreferrer" className="underline">Aglit Terms</a><a href="https://aglit.ai/privacy/" onClick={event => follow(event, 'privacy', 'https://aglit.ai/privacy/')} target="_blank" rel="noreferrer" className="underline">Privacy</a></p>
+    <p className="flex flex-wrap gap-4 text-xs text-neutral-600">{mac ? <a href="https://www.apple.com/legal/internet-services/itunes/dev/stdeula/" onClick={event => follow(event, 'eula', 'https://www.apple.com/legal/internet-services/itunes/dev/stdeula/')} target="_blank" rel="noreferrer" className="underline">Apple EULA</a> : null}<a href="https://aglit.ai/terms/" onClick={event => follow(event, 'terms', 'https://aglit.ai/terms/')} target="_blank" rel="noreferrer" className="underline">Aglit Terms</a><a href="https://aglit.ai/privacy/" onClick={event => follow(event, 'privacy', 'https://aglit.ai/privacy/')} target="_blank" rel="noreferrer" className="underline">Privacy</a></p>
   </section>;
 }

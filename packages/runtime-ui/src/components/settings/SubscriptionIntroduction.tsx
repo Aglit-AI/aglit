@@ -1,7 +1,6 @@
 import { useCallback, useRef, useState } from 'react';
 import { ProductIntroduction, productIntroductionButton } from '../../../../host-setup-shared/src/ui/ProductIntroduction';
 import { SharedSubscriptionSettings } from './SharedSubscriptionSettings';
-import { ProPlanOverview } from './ProPlanOverview';
 import '../../../../host-setup-shared/src/ui/product-introduction.css';
 import './subscription-introduction.css';
 import subscriptionCopy from '../../../../host-setup-shared/src/ui/subscription-copy.json';
@@ -9,10 +8,7 @@ import releasePolicy from '../../../../host-setup-shared/src/billing/release-pol
 
 /** The existing Settings dialog remains the owner of workspace dismissal. */
 export function SubscriptionIntroduction(props: Parameters<typeof SharedSubscriptionSettings>[0]) {
-  return <div className="space-y-5">
-    <ProPlanOverview />
-    {releasePolicy.paidAccessEnabled ? <PaidSubscriptionIntroduction {...props} /> : <SharedSubscriptionSettings {...props} />}
-  </div>;
+  return releasePolicy.paidAccessEnabled ? <PaidSubscriptionIntroduction {...props} /> : <SharedSubscriptionSettings {...props} />;
 }
 
 function PaidSubscriptionIntroduction(props: Parameters<typeof SharedSubscriptionSettings>[0]) {
