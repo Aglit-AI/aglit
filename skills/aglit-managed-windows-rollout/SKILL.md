@@ -54,10 +54,20 @@ Eglit jobs keep their original physical host, guest, identity and execution
 evidence; never replay or adopt those jobs as Iris work. Preserve each runtime
 and claim only the new authorized job and reviewed source. Local build transport
 is not authorization for deployment commands or OS permission resets.
-Preserve a dirty or shallow employee checkout: prepare complete reviewed source
-history in a separate source cache, then create its task checkout with the
-mandatory sparse-worktree helper. Use the installed Python interpreter and
-packaged Node without changing the employee's global environment.
+Preserve a dirty or shallow authored checkout. Reuse the canonical Pipeline
+frozen-source helper under the Pipeline directory; do not create a Git worktree
+or change the authored branch. Use the installed Python and Node without
+changing the employee's global environment.
+
+Elevated SSH can create Administrators-owned files even inside a private
+user-owned directory. Use the native private-file writer for package receipts
+and native job logs/child/completion records; verify user ownership and the
+protected user/SYSTEM ACL through the actual custody reader. Do not relax the
+reader to admit an incorrect owner. Windows Desktop prepares its dependency
+closure before packaging; nested library hooks reuse that source-root-bound
+preparation. A nested pnpm install can replace an active workspace junction and
+fail with Access denied. Preserve the failed attempt and verify its owned
+processes closed before updating source and retrying.
 
 - Before fresh prod packaging, delete stale compiled output under:
   - `packages/desktop-app/dist-electron/desktop-app/electron`
