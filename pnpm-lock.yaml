@@ -601,9 +601,6 @@ importers:
 
   packages/crypto:
     dependencies:
-      '@serenity-kit/opaque':
-        specifier: 1.1.0
-        version: 1.1.0
       '@noble/ciphers':
         specifier: ^1.2.1
         version: 1.3.0
@@ -1868,11 +1865,6 @@ importers:
 
 packages:
 
-  '@serenity-kit/opaque@1.1.0':
-    resolution: {integrity: sha512-Y6v/+hRMn0MdMEk5+/ArM0vPIiFfFEbdTZc7oAx+cWyvGODGezAQ/sMjXBVogf7NsS9z9EV0Ve5paZCVULuedw==}
-    hasBin: true
-
-
   7zip-bin@5.2.0:
     resolution: {integrity: sha512-ukTPVhqG4jNzMro2qA9HSCSSVJN3aN7tlb+hfqYCt3ER0yWroeA2VR38MNrOHLQ/cVj+DaIMad0kFCtWWowh/A==}
 
@@ -1886,6 +1878,12 @@ packages:
 
   '@aglit-ai/crypto@file:packages/crypto':
     resolution: {directory: packages/crypto, type: directory}
+
+  '@aglit-ai/host-setup-shared@file:packages/host-setup-shared':
+    resolution: {directory: packages/host-setup-shared, type: directory}
+
+  '@aglit-ai/pipeline-app@file:packages/pipeline-app':
+    resolution: {directory: packages/pipeline-app, type: directory}
 
   '@aglit-ai/public-api-client@file:packages/public-api-client':
     resolution: {directory: packages/public-api-client, type: directory}
@@ -13375,15 +13373,12 @@ packages:
 
 snapshots:
 
-  '@serenity-kit/opaque@1.1.0': {}
-
   7zip-bin@5.2.0: {}
 
   '@0no-co/graphql.web@1.2.0': {}
 
   '@aglit-ai/crypto@file:packages/crypto(expo@54.0.34(@babel/core@7.29.7(supports-color@10.2.2))(react-native-webview@13.15.0(react-native@0.81.5(patch_hash=752c288651fa98dabb090447ca486fee3d4b749d6cd7ea51fe8ff1546d220c25)(@babel/core@7.29.7(supports-color@10.2.2))(@react-native-community/cli@18.0.1(supports-color@10.2.2)(typescript@5.9.3))(@types/react@19.1.17)(react@19.1.0)(supports-color@10.2.2))(react@19.1.0))(react-native@0.81.5(patch_hash=752c288651fa98dabb090447ca486fee3d4b749d6cd7ea51fe8ff1546d220c25)(@babel/core@7.29.7(supports-color@10.2.2))(@react-native-community/cli@18.0.1(supports-color@10.2.2)(typescript@5.9.3))(@types/react@19.1.17)(react@19.1.0)(supports-color@10.2.2))(react@19.1.0)(supports-color@10.2.2)(typescript@5.9.3))':
     dependencies:
-      '@serenity-kit/opaque': 1.1.0
       '@noble/ciphers': 1.3.0
       '@noble/curves': 1.9.7
       '@noble/hashes': 1.8.0
@@ -13396,10 +13391,10 @@ snapshots:
 
   '@aglit-ai/crypto@file:packages/crypto(expo@54.0.34(@babel/core@7.29.7(supports-color@5.5.0))(react-native-webview@13.15.0(react-native@0.81.5(patch_hash=752c288651fa98dabb090447ca486fee3d4b749d6cd7ea51fe8ff1546d220c25)(@babel/core@7.29.7(supports-color@5.5.0))(@react-native-community/cli@18.0.1(supports-color@5.5.0)(typescript@5.9.3))(@types/react@19.2.6)(react@19.2.8)(supports-color@5.5.0))(react@19.2.8))(react-native@0.81.5(patch_hash=752c288651fa98dabb090447ca486fee3d4b749d6cd7ea51fe8ff1546d220c25)(@babel/core@7.29.7(supports-color@5.5.0))(@react-native-community/cli@18.0.1(supports-color@5.5.0)(typescript@5.9.3))(@types/react@19.2.6)(react@19.2.8)(supports-color@5.5.0))(react@19.2.8)(supports-color@5.5.0)(typescript@5.9.3))':
     dependencies:
-      '@serenity-kit/opaque': 1.1.0
       '@noble/ciphers': 1.3.0
       '@noble/curves': 1.9.7
       '@noble/hashes': 1.8.0
+      '@serenity-kit/opaque': 1.1.0
       expo-crypto: 15.0.9(expo@54.0.34(@babel/core@7.29.7(supports-color@5.5.0))(react-native-webview@13.15.0(react-native@0.81.5(patch_hash=752c288651fa98dabb090447ca486fee3d4b749d6cd7ea51fe8ff1546d220c25)(@babel/core@7.29.7(supports-color@5.5.0))(@react-native-community/cli@18.0.1(supports-color@5.5.0)(typescript@5.9.3))(@types/react@19.2.6)(react@19.2.8)(supports-color@5.5.0))(react@19.2.8))(react-native@0.81.5(patch_hash=752c288651fa98dabb090447ca486fee3d4b749d6cd7ea51fe8ff1546d220c25)(@babel/core@7.29.7(supports-color@5.5.0))(@react-native-community/cli@18.0.1(supports-color@5.5.0)(typescript@5.9.3))(@types/react@19.2.6)(react@19.2.8)(supports-color@5.5.0))(react@19.2.8)(supports-color@5.5.0)(typescript@5.9.3))
       node-forge: 1.4.0
       tweetnacl: 1.0.3
