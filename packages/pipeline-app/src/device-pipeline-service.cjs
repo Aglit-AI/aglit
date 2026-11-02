@@ -2,6 +2,7 @@
 const {validateRepositoryUrl:repositoryUrl,repositoryIdentity}=require('./device-pipeline-repository.cjs');
 const {sessionCommandEnvironment}=require('../../../scripts/deploy/pipeline-session-environment.cjs');
 const {pipelineGitEnvironment}=require('../../../scripts/deploy/pipeline-git-environment.cjs');
+const {refreshGitRepository}=require('../../../scripts/deploy/pipeline-git-refresh.cjs');
 const {resolveCommandContext}=require('./device-pipeline-execution-context.cjs');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -174,8 +175,9 @@ function createDevicePipelineService(options = {}) {
   async function git(record,args, extra = {}) {
     const command=['-c','core.hooksPath=/dev/null',...(record.directory?['-C',record.directory]:['--git-dir',repositoryPath(record)]),...args];
     const environment=pipelineGitEnvironment(process.env);
+    if(args[0]==='fetch')return refreshGitRepository({args:command,cwd:record.directory||repositoryPath(record),stateRoot,environment});
     // Blob reads/diffs in a filtered clone may perform lazy fetches too.
-    if(['fetch','worktree','config','show','diff'].includes(args[0]))return (await prepareCommand('git',command,{cwd:record.directory||repositoryPath(record),environment,maxBuffer:extra.maxBuffer||8*1024*1024})).stdout;
+    if(['worktree','config','show','diff'].includes(args[0]))return (await prepareCommand('git',command,{cwd:record.directory||repositoryPath(record),environment,maxBuffer:extra.maxBuffer||8*1024*1024})).stdout;
     return (await exec('git',command,{
       timeout:120000,maxBuffer:8*1024*1024,env:environment,...extra,
     })).stdout;
@@ -284,7 +286,7 @@ function createDevicePipelineService(options = {}) {
     await git(record,['fetch','--no-tags','--prune','origin','+refs/heads/'+record.branch+':'+tracked]);
     const commit=(await git(record,['rev-parse',tracked])).trim();
     if (!commitId(commit)) throw Error('Invalid repository source commit');
-    if (record.sourceCommit===commit && !record.configurationErrors.length) return;
+    if (record.sourceCommit===commit && !record.configurationErrors.length) { delete record.lastError; save(); return; }
     const definitions=await discover(record,commit);
     for (const current of definitions) {
       const previous=state.pipelines[current.id];
