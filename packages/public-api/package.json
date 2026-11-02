@@ -62,6 +62,7 @@
     "@aglit-ai/shared-ui": "workspace:*"
   },
   "devDependencies": {
+    "@aglit-ai/runtime-ui": "workspace:*",
     "@babel/core": "^7.29.7",
     "@babel/preset-env": "^7.28.5",
     "@cloudflare/workers-types": "^4.20250924.0",
