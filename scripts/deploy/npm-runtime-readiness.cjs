@@ -2,9 +2,26 @@
 const contract = require('./npm-runtime-contract.cjs');
 const need = (value, message) => { if (!value) throw Object.assign(Error(message), {code:message}); };
 const registry = 'https://registry.npmjs.org/';
+// Registry transport can fail briefly while a qualified immutable release remains valid.
+async function request(url, options = {}) {
+  const target = new URL(url);
+  need(target.protocol === 'https:' && target.hostname === 'registry.npmjs.org' && !target.port && !target.username && !target.password, 'NPM_RUNTIME_REGISTRY_URL');
+  for (let attempt = 0; attempt < 3; attempt++) {
+    let response;
+    try { response = await fetch(url, {...options, redirect: 'error', signal: AbortSignal.timeout(30000)}); }
+    catch (error) {
+      if (!(error instanceof TypeError || ['TimeoutError', 'AbortError'].includes(error?.name))) throw error;
+      if (attempt === 2) throw Object.assign(Error('NPM_RUNTIME_REGISTRY_UNAVAILABLE'), {code:'NPM_RUNTIME_REGISTRY_UNAVAILABLE'});
+    }
+    if (response && response.status !== 429 && response.status < 500) return response;
+    if (response) { try { await response.body?.cancel(); } catch {} }
+    if (attempt === 2) throw Object.assign(Error('NPM_RUNTIME_REGISTRY_UNAVAILABLE'), {code:'NPM_RUNTIME_REGISTRY_UNAVAILABLE'});
+    await new Promise(resolve => setTimeout(resolve, 1000 * (attempt + 1)));
+  }
+}
 async function manifest(selector) {
   need(typeof selector === 'string' && /^[a-zA-Z0-9.-]{1,180}$/.test(selector), 'NPM_RUNTIME_SELECTOR');
-  const response = await fetch(registry + '@aglit-ai%2fcli/' + encodeURIComponent(selector), {redirect: 'error', signal: AbortSignal.timeout(30000)});
+  const response = await request(registry + '@aglit-ai%2fcli/' + encodeURIComponent(selector) + '?readback=' + Date.now());
   if (response.status === 404) return null;
   need(response.ok && response.body, 'NPM_RUNTIME_REGISTRY_UNAVAILABLE');
   let size = 0; const chunks = [];
@@ -53,4 +70,22 @@ async function assertLatestReady(platforms = ['mac', 'win']) {
   if (failures.length) throw Object.assign(Error('RELEASE_RUNTIME_LATEST_NOT_QUALIFIED'), {code:'RELEASE_RUNTIME_LATEST_NOT_QUALIFIED', runtimeFailures:failures});
   return results.map(result => result.value);
 }
-module.exports = {manifest, qualifiedVersion, ready, publishedInspection, assertLatestReady};
+// Dependency waits belong to the command; the Pipeline remains a command runner.
+async function waitForReady(read, {timeoutMs = 0, intervalMs = 15000, onWaiting} = {}) {
+  need(typeof read === 'function' && Number.isSafeInteger(timeoutMs) && timeoutMs >= 0 && timeoutMs <= 3600000 &&
+    Number.isSafeInteger(intervalMs) && intervalMs > 0 && intervalMs <= 60000 &&
+    (onWaiting === undefined || typeof onWaiting === 'function'), 'NPM_RUNTIME_WAIT_OPTIONS');
+  const deadline = Date.now() + timeoutMs; let reported = false;
+  while (true) {
+    try { return await read(); }
+    catch (error) {
+      const missing = error?.code === 'RELEASE_RUNTIME_LATEST_NOT_QUALIFIED' &&
+        Array.isArray(error.runtimeFailures) && error.runtimeFailures.length > 0 &&
+        error.runtimeFailures.every(failure => ['NPM_RUNTIME_CHANNEL_UNAVAILABLE', 'NPM_RUNTIME_QUALIFICATION_UNAVAILABLE'].includes(failure.reason));
+      if (!missing || Date.now() >= deadline) throw error;
+      if (!reported) { onWaiting?.(error.runtimeFailures); reported = true; }
+      await new Promise(resolve => setTimeout(resolve, Math.min(intervalMs, Math.max(1, deadline - Date.now()))));
+    }
+  }
+}
+module.exports = {request, manifest, qualifiedVersion, ready, publishedInspection, assertLatestReady, waitForReady};

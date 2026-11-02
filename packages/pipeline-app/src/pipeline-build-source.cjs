@@ -7,7 +7,15 @@ const {createHash,randomUUID}=require('node:crypto');
 const schema=require('./pipeline-build-source.schema.json');
 const digest=value=>createHash('sha256').update(value).digest('hex');
 const abi=()=>`${process.platform}-${process.arch}-node${process.versions.modules}`;
-const buildSourceDirectory=cache=>path.join(cache,'builds',abi(),'reusable-v1','source');
+const buildSourceDirectory=(cache,admittedSource)=>{
+ if(admittedSource===undefined)return path.join(cache,'builds',abi(),'reusable-v1','source');
+ // A controller upgrade may use another Node ABI. Existing runs retain the
+ // admitted suffix; a reference never selects another cache root.
+ if(typeof admittedSource!=='string'||!path.isAbsolute(admittedSource)||path.normalize(admittedSource)!==admittedSource)throw Error('Original reusable Pipeline runtime path required');
+ const suffix=admittedSource.split(path.sep).slice(-4);
+ if(!/^builds\/[a-z0-9]+-[a-z0-9_]+-node[1-9][0-9]*\/reusable-v1\/source$/.test(suffix.join('/')))throw Error('Original reusable Pipeline runtime path required');
+ return path.join(cache,...suffix);
+};
 function record(value){
  if(!value||Object.keys(value).sort().join(',')!==schema.required.slice().sort().join(',')||
   value.kind!==schema.properties.kind.const||value.version!==1||!path.isAbsolute(value.directory)||

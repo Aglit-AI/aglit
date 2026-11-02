@@ -152,6 +152,7 @@ export function RemoteTwoFactorPage({ onComplete, externalPublicKey, targetDevic
   const targetName = targetDeviceName?.trim() ||
     (namedTarget?.deviceId === selectedDeviceId ? namedTarget.name : null);
 
+
   // Request 2FA challenge on mount
   const runSessionValidation = useCallback(
     async (options?: { silent?: boolean; resetChallenge?: boolean }) => {

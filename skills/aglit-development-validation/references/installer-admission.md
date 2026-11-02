@@ -1,5 +1,7 @@
 # Shared installer resource admission
 
+When retiring renderer HTML entries, keep packaging validation and build metadata on the same current entry list. Exercise the validator on the retained failed renderer output before rebuilding native packages; a generic outer native-build error may hide an obsolete asset requirement in the retained build log.
+
 Include `packages/chrome-extension` when creating a desktop packaging worktree.
 Electron-builder can silently omit an extra resource absent from a sparse checkout;
 require the packaged Chrome manifest and SQLite worker dependency closure before
@@ -301,3 +303,29 @@ acquisition must use the same qualified npm release source. Local Electron
 execution of the source updater can validate unavailable-release handling without
 activating a candidate; keep it isolated, stop its exact process, and distinguish
 that outcome from full VM promotion acceptance.
+
+Publish and verification steps must progress with bounded automatic command
+retries. A CLI publication waiting on a qualified native runtime should wait in
+its command instead of failing before the producer completes. Exercise actual
+build -> dependency wait -> publish -> verification progression with native
+supervisors; no manual advancement should be needed. Retain inspected native
+plans across transport failures. Trusted recovery of an older failed command
+must acknowledge the exact current run and verify closure of both runs, source
+preparation and native output receipts before restoring that source. Ordinary
+viewer retries keep their existing current-run boundary.
+
+Prepare each branch workspace once per run; subsequent commands must retain
+tracked files produced by earlier steps. Persist reconciled native outcomes
+before preparing a dependent command, so preparation errors cannot hide a
+finished build. Test a real branch build that edits a tracked file and advances
+through its workflow. New-source reuse still preserves unexpected authored edits.
+
+Npm descriptor privacy must classify only exact version/platform-bound public
+alias specifications, not entire manifests or arbitrary emails. Exercise the
+actual descriptor plus private, altered, duplicate and encoded negative cases.
+Publication-only scanner/driver corrections can reload exact committed versions
+from the same reviewed repository while native Git HEAD, receipts, signed bytes
+and full artifact inspection remain bound to their original source. Capture and
+recheck only those two tooling files, record the tooling commit, and restore
+their original bytes after all publication commands close. Never rebuild/re-sign
+the native runtime merely to correct publication-only inspection tooling.

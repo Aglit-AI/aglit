@@ -128,6 +128,7 @@ OWNED_SOURCE_PATHS = (
     'packages/pipeline-app/src/pipeline-controller-manifest.cjs',
     'packages/pipeline-app/src/pipeline-controller-source.cjs',
     'packages/host-app/electron/customer-mac-vendor-consumer.ts',
+    'scripts/deploy/npm-runtime-readiness.cjs',
     'packages/types/schema/runtime-api.openapi.yaml',
 ) + public_renderer.SOURCE_PATHS + public_sdk.SOURCE_PATHS + public_dotnet.SOURCE_PATHS
 SDK_SOURCE_PATHS = ('packages/sdk/LICENSE', 'packages/sdk/package.json')

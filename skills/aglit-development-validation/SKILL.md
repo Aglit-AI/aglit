@@ -15,6 +15,20 @@ Before selecting a checkout or SSH target, follow [development environment ident
 
 Normal production delivery after an authorized merge to master is handled by the registered [package Pipelines](../../docs/agent-guidance/package-pipelines.md#production-delivery-after-merge). Existing automatic progression does not need a separate manual deployment. Verify the live run's source and actual release outcome when reporting status; a merge or simulator build does not establish TestFlight or production availability. Preserve configured gates and holds.
 
+Pipeline source validation must cover the complete command chain. An explicitly
+included package path does not recursively admit that package's dependencies.
+Public API builds the standalone Pipelines browser and the full remote renderer;
+include the canonical runtime-ui package, then exercise the actual reusable source
+and renderer build boundary. Schema generators must prepare their frozen workspace
+tools and root lockfile patches before running; never accept a home-directory
+module fallback as the intended dependency.
+
+For iOS native libraries, resolve an existing Xcode installation per command and
+bind SDKROOT to its iphoneos device SDK. A working xcodebuild version or selected
+DEVELOPER_DIR alone does not override an inherited desktop SDKROOT. Verify a real
+arm64 iOS15.1 object/archive with the device archive inspector; preserve failed
+native cohorts and their process evidence. No simulator component is required.
+
 Manually starting builds, packaging, signing or deployments requires Allen’s explicit request in the current conversation. He generally uses his MacBook Air for those operations; that location hint does not authorize agents to start them. See the explicit-request section in the guidance.
 
 ## Load only the relevant boundary
@@ -56,3 +70,9 @@ editor/icon and require every executable byte to match. Generated schema proofs
 need the same exact authored context on both platforms, with original non-email
 scans retained. Check changed code/icon/ASAR and unknown email, wrong context,
 plain and UTF-16 credential rejection before normal publication.
+
+For CLI updater edits, exercise the real Git-source npm pack and complete privacy scan. Its public company-publisher predicate is admitted by an exact reviewed updater hash; update that narrow hash after reviewing the changed module, and verify a modified updater still fails at that gate. Syntax checks do not exercise this boundary.
+
+When handing Pipelines from a source poller to the installed runtime, verify the next actual dependency preparation and completed-receipt progression. Launch Services must receive the selected native package-manager PATH explicitly, and the owned login entry must preserve it. A ready controller alone did not prove these paths; an older installed controller also failed to save a completed receipt before preparing its next stage. Preserve original native commands and use the supported release/recovery path.
+
+Public API publication custody uses a hashed native hardware identity and OS account. DHCP can change the network hostname mid-deployment. Keep legacy intents immutable; a mismatched legacy hostname needs explicit trusted original-occurrence evidence during protected reconciliation, including its positive native closure and actual provider readback.

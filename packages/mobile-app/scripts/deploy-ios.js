@@ -3660,6 +3660,7 @@ Requirements:
 }
 
 async function main() {
+  require('./resolve-xcode.cjs').selectXcode();
   const args = process.argv.slice(2);
 
   if (args.includes('--help') || args.includes('-h')) {

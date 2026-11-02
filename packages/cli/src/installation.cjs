@@ -215,6 +215,7 @@ function start() {
     fs.closeSync(log);
     run('/usr/bin/open', ['-n', '-g', '-a', bundle,
       '--env', 'AGLIT_USER_DATA_PATH=' + profile, '--env', 'AGLIT_ELECTRON_USER_DATA_PATH=' + profile,
+      ...(env.PATH ? ['--env', 'PATH=' + env.PATH] : []),
       '--stdout', path.join(root, 'runtime.log'), '--stderr', path.join(root, 'runtime.log'),
       '--args', '--computer-use'], { env });
     return { launched: true };

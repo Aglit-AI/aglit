@@ -31,6 +31,8 @@ export type ControllerOwnerReference={kind:'source'|'command'|'agent'|'remote'|'
 export type ControllerOwnershipProof={ownersSha256:string;proofSha256:string;custodyHandles?:{attemptId:string;parentCustodyReference:string;close():void;revalidate?:()=>Promise<boolean>|boolean}[]};
 export type DevicePipelineServiceOptions = {
   stateRoot?:string;
+  /** Trusted local maintenance only; native namespace/group closure plus build-recipe audit, never a missing PID alone. */
+  inspectInterruptedBuildClosure?:(input:{pipelineId:string;runId:string;attemptId:string;sourceCommit:string;packagePath:string;launchPath:string;receiptPath:string})=>Promise<{closed:true;evidenceSha256:string;observedAt:string}>;
   controllerOwnershipTransfer?:(input:{phase:'prepare'|'resume';owners:ControllerOwnerReference[];ownersSha256:string})=>Promise<ControllerOwnershipProof>;
   hostProtocol?:{parseInput(input:unknown):PhysicalHostPipelineExchangeInput;parseOwner(input:unknown):PhysicalHostPipelineOwner;parseObservation(input:unknown,command:PhysicalHostPipelineCommand):{receipt:NativePipelineReceipt;log:PipelineLogSnapshot}};
   physicalHostCertificateVerifier?:(input:unknown)=>Promise<{verified:true;owner:PhysicalHostPipelineOwner;certificateSha256:string;nativeSnapshotSha256?:string;configurationSha256?:string}>;
@@ -77,6 +79,7 @@ export interface DevicePipelineService {
   listRuns(id:string,options?:{limit?:number;before?:string}):Promise<{runs:DevicePipelineRun[];hasMore:boolean;nextCursor?:string}>;
   getRun(id:string,runId:string):Promise<DevicePipelineRun>;
   getCommandLog(id:string,runId:string,commandId:string,attemptId?:string):Promise<{result?:PipelineResult;available:boolean;text:string;chunks:{sequence:number;stream:string;text:string}[];complete:boolean;status:string;offset:number;totalBytes:number;attemptId?:string;truncated?:boolean;task?:PipelineTaskReference}>;
+  recoverInterruptedBuild(input:{pipelineId:string;runId:string;commandId:string;attemptId:string}):Promise<DevicePipelineRun>;
   requestRun(id:string,input?:{requestedBy?:string;sourceCommit?:string;requestId?:string;expectedRunId?:string|null}):Promise<DevicePipeline>;
   setGate(id:string,stageId:string,enabled:boolean,expectedRevision?:number):Promise<DevicePipeline>;
   retryCommand(id:string,runId:string,commandId:string,attemptId:string):Promise<DevicePipelineRun>;

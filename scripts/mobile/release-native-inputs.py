@@ -35,7 +35,7 @@ def stop_signal(_number, _frame):
     raise SystemExit('Native input build cancelled')
 
 
-def run_builder(command, log, env):
+def run_builder(command, log, env, timeout_seconds=10800):
     print('Building ' + log.stem, file=sys.stderr, flush=True)
     receipt = log.with_suffix('.process.json')
     observed_start = []
@@ -65,7 +65,7 @@ def run_builder(command, log, env):
         child = subprocess.Popen(command, env=env, stdout=stream, stderr=subprocess.STDOUT, start_new_session=True)
         try:
             record(child)
-            status = child.wait(timeout=3600)
+            status = child.wait(timeout=timeout_seconds)
         except BaseException:
             try:
                 os.killpg(child.pid, signal.SIGTERM)
@@ -311,6 +311,9 @@ def main():
         if 'aarch64-apple-ios' not in output(['rustup', 'target', 'list', '--installed', '--toolchain', '1.95.0']).splitlines():
             raise RuntimeError('Provision Rust1.95.0 target aarch64-apple-ios')
         sdk = output(['xcrun', '--sdk', 'iphoneos', '--show-sdk-version'])
+        sdk_path = output(['xcrun', '--sdk', 'iphoneos', '--show-sdk-path'])
+        if not Path(sdk_path).is_absolute() or not (Path(sdk_path) / 'SDKSettings.plist').is_file():
+            raise RuntimeError('Installed iPhone device SDK path required')
         sdk_build = output(['xcodebuild', '-version'])
         archive = args.proxy_source_archive.resolve(strict=True)
         if digest(archive) != 'f4d23cd79d113a7ecbfe6964c6d2712ae75f7997b998990168815f72beccfdb1':
@@ -319,7 +322,7 @@ def main():
         for directory in [ROOT / 'scripts/mobile/cli-proxy-embed', ROOT / 'packages/mobile-app/native/codex', ROOT / 'packages/mobile-app/native/vitre']:
             sources += [p for p in directory.rglob('*') if p.is_file() and p.suffix in ['.py', '.go', '.rs', '.kt', '.toml', '.in', '.lock'] and not any(x in p.relative_to(directory).parts for x in ['target', '__pycache__'])]
         inputs = {str(path.relative_to(ROOT)): digest(path) for path in sorted(set(sources))}
-        identity = {'inputs': inputs, 'rust': rust_version, 'go': output([go, 'version']), 'java': java_version, 'sdk': sdk, 'xcode': sdk_build, 'target': 'iphoneos-arm64-15.1'}
+        identity = {'inputs': inputs, 'rust': rust_version, 'go': output([go, 'version']), 'java': java_version, 'sdk': sdk, 'sdkPath': sdk_path, 'xcode': sdk_build, 'target': 'iphoneos-arm64-15.1'}
         fingerprint = hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()
         cohorts = cache / 'cohorts'; cohorts.mkdir(exist_ok=True)
         current = cohorts / fingerprint
@@ -360,6 +363,9 @@ def main():
         device_sdk = output(['xcrun', '--sdk', 'iphoneos', '--show-sdk-path'])
         device_clang = output(['xcrun', '--sdk', 'iphoneos', '--find', 'clang'])
         env = {**os.environ, 'JAVA_HOME': java, 'RUSTUP_TOOLCHAIN': '1.95.0', 'IPHONEOS_DEPLOYMENT_TARGET': '15.1',
+               # An inherited macOS SDKROOT makes Rust C dependencies compile iOS
+               # targets against desktop headers even with DEVELOPER_DIR set.
+               'SDKROOT': sdk_path,
                'PATH': str(Path(java) / 'bin') + os.pathsep + os.environ['PATH'],
                'GRADLE_USER_HOME': str(current / 'gradle-cache'), 'KONAN_DATA_DIR': str(current / 'konan-cache'),
                'CARGO_HOME': str(current / 'cargo-cache'), 'CARGO_TARGET_DIR': str(current / 'rust-target'),

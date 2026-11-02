@@ -2,6 +2,7 @@
 const {validateRepositoryUrl:repositoryUrl,repositoryIdentity}=require('./device-pipeline-repository.cjs');
 const {sessionCommandEnvironment}=require('../../../scripts/deploy/pipeline-session-environment.cjs');
 const {pipelineGitEnvironment}=require('../../../scripts/deploy/pipeline-git-environment.cjs');
+const {refreshGitRepository}=require('../../../scripts/deploy/pipeline-git-refresh.cjs');
 const {resolveCommandContext}=require('./device-pipeline-execution-context.cjs');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -174,8 +175,9 @@ function createDevicePipelineService(options = {}) {
   async function git(record,args, extra = {}) {
     const command=['-c','core.hooksPath=/dev/null',...(record.directory?['-C',record.directory]:['--git-dir',repositoryPath(record)]),...args];
     const environment=pipelineGitEnvironment(process.env);
+    if(args[0]==='fetch')return refreshGitRepository({args:command,cwd:record.directory||repositoryPath(record),stateRoot,environment});
     // Blob reads/diffs in a filtered clone may perform lazy fetches too.
-    if(['fetch','worktree','config','show','diff'].includes(args[0]))return (await prepareCommand('git',command,{cwd:record.directory||repositoryPath(record),environment,maxBuffer:extra.maxBuffer||8*1024*1024})).stdout;
+    if(['worktree','config','show','diff'].includes(args[0]))return (await prepareCommand('git',command,{cwd:record.directory||repositoryPath(record),environment,maxBuffer:extra.maxBuffer||8*1024*1024})).stdout;
     return (await exec('git',command,{
       timeout:120000,maxBuffer:8*1024*1024,env:environment,...extra,
     })).stdout;
@@ -284,7 +286,7 @@ function createDevicePipelineService(options = {}) {
     await git(record,['fetch','--no-tags','--prune','origin','+refs/heads/'+record.branch+':'+tracked]);
     const commit=(await git(record,['rev-parse',tracked])).trim();
     if (!commitId(commit)) throw Error('Invalid repository source commit');
-    if (record.sourceCommit===commit && !record.configurationErrors.length) return;
+    if (record.sourceCommit===commit && !record.configurationErrors.length) { delete record.lastError; save(); return; }
     const definitions=await discover(record,commit);
     for (const current of definitions) {
       const previous=state.pipelines[current.id];
@@ -374,11 +376,12 @@ function createDevicePipelineService(options = {}) {
         for(const value of Object.values(state.pipelines)){
           if(!value.activeRunId)continue;
           const run=getRunRecord(value.id,value.activeRunId);
-          const owns=run.buildDirectory===directory||run.nodes.some(node=>node.branch&&reusable.buildSourceDirectory(path.join(run.cacheDirectory,'branches',node.branch))===directory);
+          const admittedSource=run.cacheReuse?.source?.layout==='reusable-v1'?run.buildDirectory:undefined;
+          const owns=run.buildDirectory===directory||run.nodes.some(node=>node.branch&&reusable.buildSourceDirectory(path.join(run.cacheDirectory,'branches',node.branch),admittedSource)===directory);
           if(!owns)continue;
           if(run.sourceCommit!==sourceCommit||digest(JSON.stringify([...run.sourcePaths].sort()))!==digest(JSON.stringify([...sourcePaths].sort())))throw Error('Original active Pipeline run retains its source');
           for(const command of run.commands){
-            const node=run.nodes.find(item=>item.key===command.key),selected=node?.branch?reusable.buildSourceDirectory(path.join(run.cacheDirectory,'branches',node.branch)):run.buildDirectory;
+            const node=run.nodes.find(item=>item.key===command.key),selected=node?.branch?reusable.buildSourceDirectory(path.join(run.cacheDirectory,'branches',node.branch),admittedSource):run.buildDirectory;
             if(selected===directory&&command.attempts.some(attempt=>['running','interrupted'].includes(attempt.status)&&attempt.closureConfirmed!==true))throw Error('Original Pipeline command retains its source');
           }
         }
@@ -487,7 +490,7 @@ function createDevicePipelineService(options = {}) {
     // The common reusable source remains frozen for common/join stages.
     if(node.branch && !remote){
       if(run.cacheReuse?.source?.layout==='reusable-v1'){
-        buildDirectory=require('./pipeline-build-source.cjs').buildSourceDirectory(path.join(run.cacheDirectory,'branches',node.branch));
+        buildDirectory=require('./pipeline-build-source.cjs').buildSourceDirectory(path.join(run.cacheDirectory,'branches',node.branch),run.buildDirectory);
         privateMkdir(path.dirname(buildDirectory));
         // Checkout once per branch/run. Following commands share its workspace,
         // including deliberate generated/tracked files from preceding steps.
@@ -874,6 +877,14 @@ function createDevicePipelineService(options = {}) {
       if(!snapshot)return {...(result?{result}:{}),available:false,text:'',chunks:[],complete:false,status:attempt.status,attemptId:attempt.id,offset:0,totalBytes:0,...(attempt.task?{task:clone(attempt.task)}:{})};
       const text=snapshot.chunks.map(chunk=>chunk.text).join('');
       return {...snapshot,...(result?{result}:{}),available:true,text,status:attempt.status,attemptId:attempt.id,offset:0,totalBytes:Buffer.byteLength(text),...(attempt.task?{task:clone(attempt.task)}:{})};
+    }),
+    // Local maintenance has no HTTP/agent route and requires a trusted native inspector.
+    recoverInterruptedBuild:input=>exclusive(async()=>{
+      if(!input||Object.keys(input).sort().join(',')!=='attemptId,commandId,pipelineId,runId'||Object.values(input).some(value=>typeof value!=='string'))throw Error('Exact interrupted build binding required');
+      const value=pipeline(input.pipelineId);if(value.activeRunId!==input.runId)throw Error('Original active build changed');
+      const run=getRunRecord(value.id,input.runId);
+      const result=await require('./device-pipeline-command-recovery.cjs').recoverInterruptedBuild({run,input,attemptDirectory,read,atomic,inspect:options.inspectInterruptedBuildClosure,now});
+      saveRun(run);save();return publicRun(result);
     }),
     requestRun:(id,input={})=>exclusive(()=>controls.requestRun(id,input)),
     setGate:(id,stageId,enabled,expectedRevision)=>exclusive(()=>controls.setGate(id,stageId,enabled,expectedRevision)),

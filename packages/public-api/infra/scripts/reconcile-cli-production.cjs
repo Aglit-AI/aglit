@@ -16,7 +16,7 @@ async function main(){
   need(await require('../../../../scripts/deploy/verify-public-api-release-source.cjs').verifyReleaseSource(root)===operatorSourceCommit);
   const git=args=>execFileSync('git',['--no-optional-locks','-c','core.fsmonitor=false',...args],{cwd:root,timeout:10000,maxBuffer:4*1024*1024,stdio:['ignore','pipe','pipe'],env:{...process.env,GIT_OPTIONAL_LOCKS:'0',GIT_NO_LAZY_FETCH:'1',GIT_TERMINAL_PROMPT:'0'}});
   const capsule=path.join(root,'.deploy-state/public-api-production',operationId),intentFile=path.join(capsule,'intent.json'),held=files.read(intentFile);need(held&&held.sha256===intentSha256);
-  const intent=JSON.parse(held.bytes);need(intent.id===operationId&&intent.snapshot?.directory===root&&proof.equal(intent.snapshot.owner,proof.owner())&&proof.sha.test(intent.snapshot.sourceCommit||''));
+  const intent=JSON.parse(held.bytes);need(intent.id===operationId&&intent.snapshot?.directory===root&&proof.ownerMatches(intent.snapshot.owner)&&proof.sha.test(intent.snapshot.sourceCommit||''));
   // Authenticate the retained public source/artifact descriptors against their
   // original Git revision, even though the recovery tooling is a newer revision.
   for(const authored of intent.snapshot.authored){need(typeof authored.path==='string'&&!path.isAbsolute(authored.path)&&!authored.path.split('/').includes('..'));need(files.hash(git(['show',intent.snapshot.sourceCommit+':'+authored.path]))===authored.sha256);}

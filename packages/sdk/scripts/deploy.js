@@ -27,15 +27,24 @@ function copy(source, destination) {
     else fs.copyFileSync(source, destination, fs.constants.COPYFILE_EXCL);
   }
 }
+function releaseVersion() {
+  const declared = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8')).version;
+  const source = process.env.AGLIT_PACKAGE_CD_SOURCE_COMMIT;
+  if (source === undefined) return declared;
+  const head = spawnSync('git', ['rev-parse', 'HEAD'], {cwd: root, encoding: 'utf8', timeout: 15000});
+  need(/^[a-f0-9]{40}$/.test(source) && head.status === 0 && head.stdout.trim() === source, 'SDK admitted publication source differs');
+  return require('../../../scripts/deploy/package-release-version.cjs').packageVersion(path.resolve(root, '../..'), 'sdk', source, true);
+}
 function prepare(directory, {check = false} = {}) {
   const source = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
   need(source.name === '@aglit-ai/sdk' && /^\d+\.\d+\.\d+$/.test(source.version), 'SDK release manifest required');
+  source.version = releaseVersion();
   const receipt = JSON.parse(fs.readFileSync(path.join(root, 'dist/release-build.json'), 'utf8'));
   need(receipt.kind === 'aglit-sdk-build-v1' && /^[a-f0-9]{40}$/.test(receipt.sourceCommit) && receipt.files && typeof receipt.files === 'object', 'SDK source-bound build receipt required');
   if (!check) {
     const revision = spawnSync('git', ['rev-parse', 'HEAD'], {cwd: root, encoding: 'utf8', timeout: 15000});
     need(revision.status === 0 && revision.stdout.trim() === receipt.sourceCommit && receipt.sourceDirty === false && receipt.obfuscated === true, 'SDK release requires its current clean production source build');
-    const scope = ['packages/sdk', 'packages/types', 'packages/crypto', 'packages/public-api-client', 'scripts/sync', 'package.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', '.npmrc', 'scripts/deploy/npm-publishing-client.cjs', 'scripts/deploy/scan-npm-sdk.py', 'scripts/deploy/release-privacy-policy.cjs', 'scripts/deploy/scan-github-release.py'].map(name => '../../' + name);
+    const scope = ['packages/sdk', 'packages/types', 'packages/crypto', 'packages/public-api-client', 'scripts/sync', 'package.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', '.npmrc', 'scripts/deploy/npm-publishing-client.cjs', 'scripts/deploy/npm-publication-pending.cjs', 'scripts/deploy/scan-npm-sdk.py', 'scripts/deploy/release-privacy-policy.cjs', 'scripts/deploy/scan-github-release.py'].map(name => '../../' + name);
     const changed = spawnSync('git', ['diff', 'HEAD', '--name-only', '--', ...scope], {cwd: root, encoding: 'utf8', timeout: 15000});
     const unknown = spawnSync('git', ['ls-files', '--others', '--exclude-standard', '--', ...scope], {cwd: root, encoding: 'utf8', timeout: 15000});
     need(changed.status === 0 && unknown.status === 0 && !changed.stdout.trim() && !unknown.stdout.trim(), 'SDK release source changed after its build');
@@ -108,7 +117,7 @@ async function main() {
   const parent = path.join(os.homedir(), '.aglit-ai/pipelines/staging/sdk');
   const evidence = require('../../../scripts/deploy/package-receipt-files.cjs');
   evidence.canonical(parent); fs.mkdirSync(parent, {recursive: true, mode: 0o700}); evidence.directory(parent);
-  const selected = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8')).version;
+  const selected = releaseVersion();
   need(/^\d+\.\d+\.\d+$/.test(selected), 'SDK source version is invalid');
   const directory = path.join(parent, selected); evidence.canonical(directory); fs.mkdirSync(directory, {mode: 0o700, recursive: true}); evidence.directory(directory);
   const stage = path.join(directory, 'package'); evidence.canonical(stage); fs.mkdirSync(stage, {mode: 0o700, recursive: true}); evidence.directory(stage);
@@ -137,14 +146,14 @@ async function main() {
   if (args[0] === '--check') { console.log(JSON.stringify({...receipt, published: false})); return; }
   if (await published(manifest, receipt.integrity)) { console.log(JSON.stringify({...receipt, published: true, reused: true})); return; }
   need(args[0] !== '--verify', 'SDK public version is not available yet');
-  const token = require('../../../scripts/dev/deployer-secrets.cjs').readSecretText('npm-publish-token');
-  need(/^npm_[A-Za-z0-9_]{20,1000}$/.test(token), 'SDK company publishing credential unavailable');
   const intentFile = path.join(parent, 'publication-' + manifest.version + '.json');
   if (fs.existsSync(intentFile)) {
     const previous = JSON.parse(fs.readFileSync(intentFile, 'utf8'));
     need(previous.integrity === receipt.integrity, 'SDK version has a different retained publication; preserve both packages for reconciliation');
     need(previous.accepted === true, 'SDK previous upload outcome is uncertain; reconcile its retained publication before retrying');
   } else {
+    const token = require('../../../scripts/dev/deployer-secrets.cjs').readSecretText('npm-publish-token');
+    need(/^npm_[A-Za-z0-9_]{20,1000}$/.test(token), 'SDK company publishing credential unavailable');
     fs.writeFileSync(intentFile, JSON.stringify({...receipt, accepted: false}) + '\n', {flag: 'wx', mode: 0o600});
     const publicationConfig = path.join(directory, 'publication-npmrc');
     try {
@@ -154,6 +163,7 @@ async function main() {
     } finally { fs.writeFileSync(publicationConfig, 'registry=' + registry + '\n', {mode: 0o600}); }
   }
   console.log(JSON.stringify({...receipt, accepted: true, published: false}));
+  if (require('../../../scripts/deploy/npm-publication-pending.cjs').retainAcceptedPublication(manifest.name, manifest.version)) return;
   for (let attempt = 0; attempt < 60; attempt++) {
     if (await published(manifest, receipt.integrity)) { console.log(JSON.stringify({...receipt, published: true})); return; }
     await new Promise(resolve => setTimeout(resolve, 15000));

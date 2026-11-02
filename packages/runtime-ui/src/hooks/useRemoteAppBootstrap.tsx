@@ -1,3 +1,4 @@
+import { desktopOAuthCallbackTarget } from '../../../host-setup-shared/src/contracts/desktop-oauth-callback';
 import { isRemoteClientUpdateRequired, REMOTE_CLIENT_UPDATE_REQUIRED } from '../utils/remoteClientCompatibility';
 /* eslint-disable max-lines */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -2711,6 +2712,22 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
 
     let cancelled = false;
     const completeOAuthCallback = async () => {
+      try {
+        const target = desktopOAuthCallbackTarget(window.location.href);
+        if (target) {
+          // The originating native runtime owns this attempt. Do not consume the
+          // browser's OAuth cookie, exchange its code or bootstrap another device.
+          window.history.replaceState(null, '', '/oauth/callback');
+          window.location.replace(target);
+          return;
+        }
+      } catch {
+        setHasOAuthCallbackFailed(true);
+        setError('This desktop sign-in callback is invalid. Start sign-in again.');
+        setIsInitializing(false);
+        setIsOAuthCallbackPending(false);
+        return;
+      }
       const params = new URLSearchParams(window.location.search);
       const providerError = params.get('error');
       const code = params.get('code');

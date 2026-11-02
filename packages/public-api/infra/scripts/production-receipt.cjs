@@ -33,7 +33,7 @@ function lease(readOnly=false){
 }
 function selection(held){
   if(!held)return null;const value=json(held.bytes);proof.closed(value,['version','status','id','sourceCommit','receiptSha256']);
-  if(value.version!==1||!['pending','completed','reconciled-partial','reconciled-rejected','reconciled-unchanged'].includes(value.status)||!proof.uuid.test(value.id||'')||!proof.sha.test(value.sourceCommit||'')||
+  if(value.version!==1||!['pending','completed','reconciled-partial','reconciled-rejected','reconciled-unchanged','reconciled-complete'].includes(value.status)||!proof.uuid.test(value.id||'')||!proof.sha.test(value.sourceCommit||'')||
       (value.status==='pending'?value.receiptSha256!==null:!/^[a-f0-9]{64}$/.test(value.receiptSha256||'')))proof.fail();return value;
 }
 function output(file,worker,args){
@@ -61,7 +61,7 @@ function inactiveOutput(held,args){
   return outcome;
 }
 const rejectedOutput=(held,args)=>inactiveOutput(held,args)==='rejected';
-const reconciliationStatus=outcome=>outcome==='unchanged'?'reconciled-unchanged':outcome==='rejected'?'reconciled-rejected':'reconciled-partial';
+const reconciliationStatus=outcome=>outcome==='complete'?'reconciled-complete':outcome==='unchanged'?'reconciled-unchanged':outcome==='rejected'?'reconciled-rejected':'reconciled-partial';
 const deploymentArgs=worker=>['deploy',worker.bundle.replace('packages/public-api/',''),'--no-bundle','--config',worker.config];
 async function run(args,credential,outputFile,logFile){
   const manager=nativePackageManager('pnpm');
@@ -95,14 +95,14 @@ function validateClosure(value,operationId,sourceCommit){
 function reconciledPublication(prior,before){
   const capsule=path.join(store,prior.id),file=path.join(capsule,'reconciliation.json'),held=required(file),saved=json(held.bytes);
   proof.closed(saved,['kind','id','sourceCommit','intentSha256','previousSelectionSha256','reconciledAt','outcome','steps','after','nativeClosure']);
-  if(held.sha256!==prior.receiptSha256||saved.kind!=='aglit-public-api-production-reconciliation-v1'||saved.id!==prior.id||saved.sourceCommit!==prior.sourceCommit||!['partial','rejected','unchanged'].includes(saved.outcome)||prior.status!==reconciliationStatus(saved.outcome)||!proof.equal(saved.after,before)||!Array.isArray(saved.steps)||saved.steps.length<1||saved.steps.length>3)proof.fail();
+  if(held.sha256!==prior.receiptSha256||saved.kind!=='aglit-public-api-production-reconciliation-v1'||saved.id!==prior.id||saved.sourceCommit!==prior.sourceCommit||!['partial','rejected','unchanged','complete'].includes(saved.outcome)||prior.status!==reconciliationStatus(saved.outcome)||!proof.equal(saved.after,before)||!Array.isArray(saved.steps)||saved.steps.length<1||saved.steps.length>4||(saved.outcome==='complete')!==(saved.steps.length===4))proof.fail();
   const original=required(path.join(capsule,'intent.json')),pending=required(path.join(capsule,'pending-selection.json')),selected=selection(pending),intent=json(original.bytes);
   if(original.sha256!==saved.intentSha256||pending.sha256!==saved.previousSelectionSha256||selected.status!=='pending'||selected.id!==prior.id||selected.sourceCommit!==prior.sourceCommit||intent.id!==prior.id||intent.snapshot?.sourceCommit!==prior.sourceCommit)proof.fail();
   validTime(intent.startedAt,saved.reconciledAt);
-  const inactive=saved.outcome!=='partial';if(inactive&&(saved.steps.length!==1||!proof.equal(intent.before,before)))proof.fail();
+  const inactive=['rejected','unchanged'].includes(saved.outcome);if(inactive&&(saved.steps.length!==1||!proof.equal(intent.before,before)))proof.fail();
   for(let index=0;index<saved.steps.length;index++){
     const step=saved.steps[index];proof.closed(step,['number','config','intentSha256','outputSha256','resultSha256','versionId']);
-    if(step.number!==index+1||step.config!==proof.bindings[index].config||[step.intentSha256,step.outputSha256,...(step.resultSha256===null?[]:[step.resultSha256])].some(value=>!/^[a-f0-9]{64}$/.test(value||'')))proof.fail();
+    if(step.number!==index+1||step.config!==proof.bindings[index].config||saved.outcome==='complete'&&step.resultSha256===null||[step.intentSha256,step.outputSha256,...(step.resultSha256===null?[]:[step.resultSha256])].some(value=>!/^[a-f0-9]{64}$/.test(value||'')))proof.fail();
     if(inactive){
       const paths=stepFiles(capsule,1),input=required(paths.intent),failed=required(paths.output);
       if(step.versionId!==null||step.resultSha256!==null||input.sha256!==step.intentSha256||failed.sha256!==step.outputSha256||inactiveOutput(failed,deploymentArgs(intent.snapshot.workers[0]))!==saved.outcome)proof.fail();
@@ -127,7 +127,7 @@ async function beginPublication(options={}){
   if(prior?.status==='pending')proof.fail();
   const deadline=AbortSignal.timeout(180000),before=[];
   for(const worker of snapshot.workers){preflightPhase='provider-active-'+worker.name;const observed=await proof.active(worker,credential,deadline);preflightPhase='provider-enrollment-'+worker.name;enrolled(worker,observed,requireAPNs);before.push(observed);}
-  preflightPhase='publication-reconciliation';if(['reconciled-partial','reconciled-rejected','reconciled-unchanged'].includes(prior?.status))reconciledPublication(prior,before);
+  preflightPhase='publication-reconciliation';if(['reconciled-partial','reconciled-rejected','reconciled-unchanged','reconciled-complete'].includes(prior?.status))reconciledPublication(prior,before);
   preflightPhase='publication-source-unchanged';proof.unchanged(snapshot);
   preflightPhase='publication-intent';
   const id=crypto.randomUUID(),capsule=path.join(store,id);files.exclusiveDirectory(capsule);
@@ -170,7 +170,7 @@ async function beginPublication(options={}){
 }
 // Reconcile local custody only. Never upload, resume a step, roll back, discard
 // receipts, or describe a partial four-Worker activation as a completed release.
-async function reconcilePendingPublication({operationId,intentSha256,apply=false,assertNativeClosure}){
+async function reconcilePendingPublication({operationId,intentSha256,apply=false,assertNativeClosure,assertOriginalOwner}){
   if(!proof.uuid.test(operationId||'')||!/^[a-f0-9]{64}$/.test(intentSha256||'')||typeof apply!=='boolean'||typeof assertNativeClosure!=='function')proof.fail();
   const heldLease=lease(!apply);
   try{
@@ -185,7 +185,13 @@ async function reconcilePendingPublication({operationId,intentSha256,apply=false
     const captured=read(pendingFile),orphan=read(receiptFile);
     if(captured&&!captured.bytes.equals(selected.bytes)||orphan&&!captured)proof.fail();
     const intent=json(original.bytes);proof.closed(intent,['kind','id','startedAt','snapshot','before','requireAPNs','previousSelectionSha256']);
-    if(intent.kind!=='aglit-public-api-production-intent-v1'||intent.id!==current.id||intent.snapshot.sourceCommit!==current.sourceCommit||intent.snapshot.directory!==proof.root||!proof.equal(intent.snapshot.owner,proof.owner())||!Array.isArray(intent.before)||intent.before.length!==4||typeof intent.requireAPNs!=='boolean'||!Array.isArray(intent.snapshot.workers)||intent.snapshot.workers.length!==4)proof.fail();
+    if(intent.kind!=='aglit-public-api-production-intent-v1'||intent.id!==current.id||intent.snapshot.sourceCommit!==current.sourceCommit||intent.snapshot.directory!==proof.root||!Array.isArray(intent.before)||intent.before.length!==4||typeof intent.requireAPNs!=='boolean'||!Array.isArray(intent.snapshot.workers)||intent.snapshot.workers.length!==4)proof.fail();
+    // Legacy receipts may predate stable machine identity. A hostname mismatch
+    // needs an explicit trusted local observer of the original native occurrence;
+    // never infer continuity from a matching username or rewrite the old intent.
+    if(!proof.ownerMatches(intent.snapshot.owner)){
+      if(typeof assertOriginalOwner!=='function'||!proof.equal(assertOriginalOwner({operationId,sourceCommit:current.sourceCommit,owner:intent.snapshot.owner,currentOwner:proof.owner(),startedAt:intent.startedAt}),intent.snapshot.owner))proof.fail();
+    }
     validTime(intent.startedAt,Date.now());
     const native=()=>{
       const value=assertNativeClosure();
@@ -228,11 +234,17 @@ async function reconcilePendingPublication({operationId,intentSha256,apply=false
       }
       after.push(observed);steps.push({number:index+1,config:worker.config,intentSha256:input.sha256,outputSha256:outputFile.sha256,resultSha256:result?.sha256??null,versionId:observed.versionId});
     }
-    // Preserve a verified partial activation or a first upload with no active changes.
-    if(steps.length<1||steps.length>=4)proof.fail();
+    // Preserve verified activation facts; reconciliation never passes a failed Pipeline command.
+    if(steps.length<1||steps.length>4)proof.fail();
+    if(steps.length===4){
+      if(steps.some(step=>step.resultSha256===null))proof.fail();
+      // Recovery uses the immutable original intent after a reusable build cache advances.
+      // Live Worker versions and served UI must still match that exact publication.
+      await proof.publicChecks(intent.snapshot,deadline);
+    }
     for(let index=0;index<4;index++)if(!proof.equal(after[index],await proof.active(intent.snapshot.workers[index],credential,deadline)))proof.fail();
     const unchanged=()=>{files.unchanged(selector,selected);for(const [file,item]of held)files.unchanged(file,item);if(!proof.equal(names.sort(),fs.readdirSync(capsule).sort()))proof.fail();};
-    unchanged();const closure=native(),outcome=inactiveOutcome??'partial',status=reconciliationStatus(outcome),summary={operationId:current.id,sourceCommit:current.sourceCommit,outcome,completedSteps:inactiveOutcome?0:steps.length,totalSteps:4,transition:orphan?'receipt-prepared':captured?'selection-captured':'not-prepared'};
+    unchanged();const closure=native(),outcome=steps.length===4?'complete':inactiveOutcome??'partial',status=reconciliationStatus(outcome),summary={operationId:current.id,sourceCommit:current.sourceCommit,outcome,completedSteps:inactiveOutcome?0:steps.length,totalSteps:4,transition:orphan?'receipt-prepared':captured?'selection-captured':'not-prepared'};
     if(orphan){
       reconciledPublication({...current,status,receiptSha256:orphan.sha256},after);
       const saved=json(orphan.bytes),{observedAt:oldTime,...oldClosure}=saved.nativeClosure,{observedAt:newTime,...freshClosure}=closure;

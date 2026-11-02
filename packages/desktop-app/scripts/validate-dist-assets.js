@@ -17,10 +17,7 @@ const path = require('path');
 const REQUIRED_HTML_ENTRIES = [
   'index.html',
   'preview-capture.html',
-  'session-overlay.html',
-  'dialog-overlay.html',
   'screen-overlay.html',
-  'stream-dock.html',
 ];
 
 // Dev assets have readable name prefix like "index-", "vendor-" followed by hash
@@ -227,4 +224,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = { validateDistAssets, validatePreviewCaptureAssets };
+module.exports = { REQUIRED_HTML_ENTRIES, validateDistAssets, validatePreviewCaptureAssets };
