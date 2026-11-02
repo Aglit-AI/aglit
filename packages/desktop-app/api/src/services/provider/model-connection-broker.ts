@@ -3,10 +3,32 @@ import { randomBytes, timingSafeEqual } from 'node:crypto';
 import type { FileStorageManager } from '../core/file-storage-manager';
 import { mountCustomerModelCatalog } from './customer-model-catalog';
 import { userModelConnections, currentModelOwner } from './user-model-connections';
-import { validateModelOperation } from '../../routers/model-connections-router';
+import { validateNativeModelResponse } from '../../routers/model-connections-router';
 
-const state = globalThis as typeof globalThis & { __aglitUserModelBrokerV1?: { ownerId: string; sessionId: string; close(): Promise<void> } };
+const state = globalThis as typeof globalThis & { __aglitPrepareUserModelConnections?: () => Promise<void>; __aglitUserModelBrokerV1?: { ownerId: string; sessionId: string; close(): Promise<void> } };
 export const hasUserModelConnectionBroker = () => Boolean(state.__aglitUserModelBrokerV1);
+/** Installed by native composition; request headers and environment claims cannot create it. */
+export function registerUserModelConnectionPreparation(prepare: () => Promise<void>) {
+  state.__aglitPrepareUserModelConnections = prepare;
+}
+export async function prepareSelectedUserModelConnection(storage: FileStorageManager) {
+  if (state.__aglitPrepareUserModelConnections) {
+    await state.__aglitPrepareUserModelConnections();
+    await prepareUserModelConnectionBroker(storage);
+  }
+}
+export async function resolveUserModelConnectionId(storage: FileStorageManager, provider: string, useModelProxy: boolean, endpointId?: string) {
+  const snapshot = await (await userModelConnections(storage)).snapshot();
+  if (useModelProxy) {
+    if (!snapshot.proxying_enabled || snapshot.selection.status !== 'selected') throw Error('Configure model proxying in user settings');
+    return snapshot.selection.connection_id!;
+  }
+  const candidates = snapshot.connections.filter(value => value.kind === 'local' && value.available &&
+    !value.id.startsWith('local:pool:') && (!endpointId || value.id === 'local:custom:'+endpointId) &&
+    value.models.some(model => model.provider === provider));
+  if (candidates.length !== 1) throw Error('Choose one connected '+provider+' account in user settings');
+  return candidates[0].id;
+}
 /** Native-only composition. The private token is never returned by control/HTTP.
  * Codex sees the existing Aglit Responses provider; remote hops remain E2E. */
 export async function prepareUserModelConnectionBroker(storage: FileStorageManager) {
@@ -28,18 +50,21 @@ export async function prepareUserModelConnectionBroker(storage: FileStorageManag
     try {
       await assertOwner();
       const url = new URL(req.url ?? '/','http://127.0.0.1');
+      const connectionId = req.headers['x-aglit-model-connection-id'];
+      if (connectionId !== undefined && (typeof connectionId !== 'string' || !/^[A-Za-z0-9._:-]{1,200}$/.test(connectionId))) throw Error('Invalid model connection');
       if (req.method === 'GET' && url.pathname === '/v1/models') {
         const snapshot = await service.snapshot();
-        if (snapshot.selection.status !== 'selected') { res.writeHead(409);res.end(JSON.stringify({error:snapshot.selection.status}));return; }
-        const selected = snapshot.connections.find(value=>value.id===snapshot.selection.connection_id)!;
+        if (!connectionId && snapshot.selection.status !== 'selected') { res.writeHead(409);res.end(JSON.stringify({error:snapshot.selection.status}));return; }
+        const selected = snapshot.connections.find(value=>value.id===(connectionId ?? snapshot.selection.connection_id));
+        if (!selected?.available) throw Error('Selected model connection unavailable');
         res.setHeader('content-type','application/json');res.end(JSON.stringify({object:'list',default_model:selected.models[0]?.id??null,
           data:selected.models.map(model=>({...model,object:'model',owned_by:model.provider}))}));return;
       }
       if (req.method !== 'POST' || url.pathname !== '/v1/responses' || url.search) { res.writeHead(404);res.end();return; }
       const chunks: Buffer[]=[];let size=0;
       for await(const chunk of req){size+=chunk.length;if(size>4*1048576)throw Error('Model request too large');chunks.push(chunk)}
-      const body=JSON.parse(Buffer.concat(chunks).toString('utf8'));validateModelOperation('proxyModelResponses',body);
-      result=await service.dispatch(body,caller.signal);
+      const body=JSON.parse(Buffer.concat(chunks).toString('utf8'));validateNativeModelResponse(body);
+      result=await service.dispatch({...body,...(connectionId ? {connection_id:connectionId} : {})},caller.signal);
       res.writeHead(result.response.status,{'content-type':result.response.headers.get('content-type')??'application/json'});
       if(!result.response.body)throw Error('Model response missing');
       for await(const bytes of result.response.body as any){if(!res.write(bytes))await new Promise<void>((resolve,reject)=>{

@@ -1,5 +1,6 @@
+import { resolveModelProxyPreference } from '@aglit-ai/runtime-api/provider/account-model';
 import type { CodexAmbientContext } from './codex-native-ambient-context';
-import { hasUserModelConnectionBroker } from './model-connection-broker';
+import { hasUserModelConnectionBroker, prepareSelectedUserModelConnection, resolveUserModelConnectionId } from './model-connection-broker';
 import { referenceCodexTranscriptEntry } from '@aglit-ai/runtime-api/node/conversations/codex-transcript-reader';
 import { INTERNAL_PROVIDER_DISPATCH_HEADER, consumeInternalProviderDispatch } from '../../utils/internal-provider-dispatch';
 import { isAuthenticatedLocalSdkRequest } from '../sdk/local-sdk-authorization';
@@ -119,7 +120,6 @@ import { buildProviderInvocationPrompt } from '@aglit-ai/runtime-api/provider/pr
 import { takeProviderFollowUps } from './provider-follow-up-delivery';
 import type {
   AgentConfig,
-  AglitRouteTarget,
   Provider,
   ProviderModelSettings,
   ProviderReasoningEffort,
@@ -143,7 +143,6 @@ import type { StreamStateRepository } from '../../runtime/desktop-streams';
 import type { AdapterInvocationContext, ProviderEventPayload } from '@aglit-ai/runtime-api/provider/contracts';
 import { normalizeCodexCompatibleModel } from './codex-model-compat';
 import { resolveCustomerHarnessSelection } from './customer-model-catalog';
-import { resolveProviderPlanInfo } from './provider-plan-status';
 import { isGlmFallbackActive, isGlmFallbackModel } from './glm-fallback';
 import { handleReconnection } from './handlers/reconnect-handler';
 import { stripAnsi } from './support/ansi-service';
@@ -242,24 +241,12 @@ import {
 import type { DesktopWindow } from '../tool/first-party-providers/desktop/types';
 import { getTelemetryProxyService } from '../core/telemetry-proxy-service';
 import {
-  resolveAglitProviderCandidatesWithPublicModelProxyFirst,
-  resolveLockedAglitRouteCandidates,
-  resolveSelectedProviderRoute,
-  type AglitResolvedCandidate,
-} from './aglit-routing';
-import {
-  createLocalDevModelProxyAccessToken,
   normalizeRequestScopedAccessToken,
-  resolveAglitPublicModelProxyAccessToken,
 } from './model-proxy-token';
-export { createLocalDevModelProxyAccessToken, resolveAglitPublicModelProxyAccessToken };
-import { getProviderCliStatusSnapshot } from './provider-auth-status';
-import { resolveInstalledProxyHarnessProviders } from './proxy-harness-availability';
 import {
   claimProviderSessionLaunch,
   releaseProviderSessionLaunch,
 } from './provider-session-launch-claim';
-import type { ProviderPlanInfo } from '@aglit-ai/runtime-api/provider/contracts';
 
 import { shouldCompleteQueuedMessageOnProviderExit } from './provider-exit-finalization';
 import {
@@ -497,10 +484,6 @@ const DEBUG_REJECTION_REASON = process.env.AGLIT_DEBUG_REJECTION_REASON === '1';
 const GENERIC_PROVIDER_ERROR_MESSAGE = 'Sorry, something went wrong. Please try again later.';
 const MAX_PROVIDER_ERROR_DETAIL_CHARS = 320;
 const MAX_PROVIDER_ERROR_STACK_DETAIL_CHARS = 4000;
-const CODEX_CHATGPT_ACCOUNT_MODEL_UNSUPPORTED_RE =
-  /not supported when using codex with a chatgpt account/i;
-// Temporary debugging override: disable provider error detail redaction.
-const PROVIDER_ERROR_REDACTION_ENABLED = false;
 
 const sanitizeProviderErrorDetail = (
   value: string,
@@ -512,13 +495,11 @@ const sanitizeProviderErrorDetail = (
     return null;
   }
 
-  const redacted = PROVIDER_ERROR_REDACTION_ENABLED
-    ? cleaned
+  const redacted = cleaned
         .replace(/\b(bearer\s+)[A-Za-z0-9._-]+\b/gi, '$1[redacted]')
         .replace(/\b(api[_-]?key\s*[=:]\s*)[^\s,;]+/gi, '$1[redacted]')
         .replace(/\b(access[_-]?token\s*[=:]\s*)[^\s,;]+/gi, '$1[redacted]')
-        .replace(/\b(refresh[_-]?token\s*[=:]\s*)[^\s,;]+/gi, '$1[redacted]')
-    : cleaned;
+        .replace(/\b(refresh[_-]?token\s*[=:]\s*)[^\s,;]+/gi, '$1[redacted]');
 
   if (redacted.length <= maxChars) {
     return redacted;
@@ -588,59 +569,13 @@ const buildProviderFallbackMessage = (
 };
 
 
-export const resolveLockedProviderTransport = (
-  _provider: Provider | string | null | undefined,
-  transport: 'local' | 'public-model-proxy' | undefined
-): 'local' | 'public-model-proxy' | undefined => {
-  return transport;
-};
-
-export const shouldUseAglitModelProviderForAttempt = (options: {
-  invocationProvider: Provider | undefined;
-  aglitModelProxyEnv: Record<string, string> | null;
-  aglitRoutedAttempt: boolean;
-  currentRouteCandidate?: AglitResolvedCandidate;
-}): boolean => {
-  if (options.invocationProvider !== 'codex' && options.invocationProvider !== 'grok') {
-    return false;
-  }
-  const env = options.aglitModelProxyEnv;
-  if (!env) {
-    return false;
-  }
-  const hasLocalSigner = Boolean(env.AGLIT_LOCAL_MODEL_PROXY_BASE_URL?.trim());
-  const hasPublicToken = Boolean(env.AGLIT_PUBLIC_API_ACCESS_TOKEN?.trim());
-  // Aglit always proxies Codex/Grok. Device-signed local signer is enough;
-  // a human public API token is not required.
-  return hasLocalSigner || hasPublicToken;
-};
-
-export const isAglitNonRetriableProviderError = (options: {
-  detail?: string | null;
-  currentRouteCandidate?: Pick<AglitResolvedCandidate, 'provider' | 'transport'> | null;
-}): boolean => {
-  if (classifyProviderPolicyRejection(options)) return true;
-  if (
-    options.currentRouteCandidate?.provider !== 'codex' ||
-    options.currentRouteCandidate?.transport !== 'public-model-proxy'
-  ) {
-    return false;
-  }
-  const detail = sanitizeProviderErrorDetail(
-    options.detail ?? '',
-    MAX_PROVIDER_ERROR_DETAIL_CHARS,
-    true
-  );
-  if (!detail) {
-    return false;
-  }
-  return CODEX_CHATGPT_ACCOUNT_MODEL_UNSUPPORTED_RE.test(detail);
-};
-
+const shouldUseAglitModelProviderForAttempt = (options: {
+  invocationProvider: Provider | undefined;aglitModelProxyEnv:Record<string,string>|null;aglitRoutedAttempt:boolean;
+}):boolean => options.invocationProvider==='codex'&&Boolean(options.aglitModelProxyEnv?.AGLIT_LOCAL_MODEL_PROXY_BASE_URL);
 
 const TRANSIENT_PROVIDER_HTTP_STATUSES = new Set([429, 502, 503, 504]);
 const MAJOR_PROVIDER_OUTAGE_HTTP_STATUSES = new Set([502, 503, 504]);
-const AGLIT_ROTATE_HTTP_STATUSES = new Set([401, 403, 422, 429, 502, 503, 504]);
+const PROVIDER_FAILURE_HTTP_STATUSES = new Set([401, 403, 422, 429, 502, 503, 504]);
 
 
 const SELECTED_MODEL_AT_CAPACITY_RE = /selected model is at capacity/i;
@@ -737,7 +672,7 @@ const extractRetryableProviderHttpStatus = (value: unknown): number | null => {
   return status && TRANSIENT_PROVIDER_HTTP_STATUSES.has(status) ? status : null;
 };
 
-const classifyAglitRotateHttpStatus = (options: {
+const classifyProviderFailureHttpStatus = (options: {
   providerEventType?: string | null;
   detail?: string | null;
   errorMessage?: string | null;
@@ -751,7 +686,7 @@ const classifyAglitRotateHttpStatus = (options: {
     extractProviderHttpStatus(options.details) ??
     extractProviderHttpStatus(options.detail) ??
     extractProviderHttpStatus(options.errorMessage);
-  return status && AGLIT_ROTATE_HTTP_STATUSES.has(status) ? status : null;
+  return status && PROVIDER_FAILURE_HTTP_STATUSES.has(status) ? status : null;
 };
 const parseRetryAfterMs = (value: unknown, depth: number = 0): number | null => {
   if (depth > 3 || value === null || value === undefined) {
@@ -812,48 +747,6 @@ const parseRetryAfterMs = (value: unknown, depth: number = 0): number | null => 
 };
 
 
-const ALL_CODEX_ACCOUNTS_EXHAUSTED_RE =
-  /all configured codex homes appear quota exhausted|no usable codex home remained after rotation/i;
-const CODEX_RETRY_LIMIT_429_RE = /exceeded retry limit[\s\S]*\b429\b/i;
-const SIGNED_PROXY_AUTH_FAILURE_RE =
-  /missing signed dispatch headers|unexpected status 401|status 401 unauthorized|unexpected status 422|failed to deserialize the json body|unknown item type/i;
-
-const collectProviderFailureText = (value: unknown, depth: number = 0): string => {
-  if (depth > 3 || value === null || value === undefined) {
-    return '';
-  }
-  if (typeof value === 'string') {
-    return value;
-  }
-  if (Array.isArray(value)) {
-    return value.map(item => collectProviderFailureText(item, depth + 1)).join('\n');
-  }
-  if (typeof value !== 'object') {
-    return '';
-  }
-  const record = value as Record<string, unknown>;
-  return ['message', 'error', 'detail', 'details', 'reason', 'stderr', 'stdout']
-    .map(key => collectProviderFailureText(record[key], depth + 1))
-    .filter(Boolean)
-    .join('\n');
-};
-
-const collectProviderFailureHaystack = (options: {
-  detail?: string | null;
-  errorMessage?: string | null;
-  details?: Record<string, unknown> | null;
-}): string =>
-  [options.detail, options.errorMessage, collectProviderFailureText(options.details)]
-    .filter((value): value is string => typeof value === 'string' && value.trim().length > 0)
-    .join('\n');
-
-
-export const isAglitSignedProxyAuthFailure = (options: {
-  detail?: string | null;
-  errorMessage?: string | null;
-  details?: Record<string, unknown> | null;
-}): boolean => SIGNED_PROXY_AUTH_FAILURE_RE.test(collectProviderFailureHaystack(options));
-
 export const isCodexCliUserFacingFailure = (
   options?:
     | {
@@ -865,7 +758,7 @@ export const isCodexCliUserFacingFailure = (
     | null
 ): boolean => {
   const normalized = typeof options === 'string' ? { errorMessage: options } : (options ?? {});
-  return classifyAglitRotateHttpStatus(normalized) != null;
+  return classifyProviderFailureHttpStatus(normalized) != null;
 };
 
 
@@ -955,66 +848,6 @@ const normalizeRequestedProviderModel = (
   model: string | null | undefined
 ): string | null => typeof model === 'string' ? model.trim() || null : model ?? null;
 
-const isOllamaRouteAvailable = async (
-  systemSettingsService?: SystemSettingsService
-): Promise<boolean> => {
-  const settings = systemSettingsService
-    ? await systemSettingsService.getSettings().catch(() => null)
-    : null;
-  const endpointBase =
-    settings?.providerSettings?.ollamaEndpoint ||
-    process.env.OLLAMA_URL ||
-    'http://localhost:11434';
-  const endpointUrl = `${String(endpointBase).replace(/\/$/, '')}/api/tags`;
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 1200);
-  try {
-    const response = await fetch(endpointUrl, {
-      method: 'GET',
-      signal: controller.signal,
-      headers: {
-        Accept: 'application/json',
-      },
-    });
-    return response.ok;
-  } catch {
-    return false;
-  } finally {
-    clearTimeout(timeout);
-  }
-};
-
-const resolveAglitAvailableProviders = async (
-  systemSettingsService?: SystemSettingsService
-): Promise<Set<AglitRouteTarget>> => {
-  const snapshot = await getProviderCliStatusSnapshot();
-  const availableProviders = new Set<AglitRouteTarget>();
-  if (await isOllamaRouteAvailable(systemSettingsService)) {
-    availableProviders.add('ollama');
-  }
-  if (snapshot.codex.loggedIn) {
-    availableProviders.add('codex');
-  }
-  if (snapshot.claude.loggedIn) {
-    availableProviders.add('claude');
-  }
-  if (snapshot.copilot.loggedIn) {
-    availableProviders.add('copilot');
-  }
-  if (snapshot.qwen.loggedIn) {
-    availableProviders.add('qwen');
-  }
-  if (snapshot.grok.loggedIn) {
-    availableProviders.add('grok');
-  }
-  return availableProviders;
-};
-
-const getAglitPublicModelProxyBaseUrl = (): string =>
-  (process.env.AGLIT_PUBLIC_MODEL_PROXY_BASE_URL || 'https://console.aglit.ai/api/models/v1')
-    .trim()
-    .replace(/\/+$/, '');
-
 const appendAglitProxyDebugLog = (event: string, payload: Record<string, unknown>) => {
   try {
     fs.appendFileSync(
@@ -1025,91 +858,13 @@ const appendAglitProxyDebugLog = (event: string, payload: Record<string, unknown
   } catch {}
 };
 
-export const resolveHealthyLocalCodexSignedProxy = async (options?: {
-  expectedDeviceId?: string;
-  baseUrl?: string;
-  timeoutMs?: number;
-  fetchImpl?: typeof fetch;
-}): Promise<string | null> => {
-  const baseUrl = (
-    options?.baseUrl ||
-    process.env.AGLIT_LOCAL_MODEL_PROXY_BASE_URL ||
-    ''
-  )
-    .trim()
-    .replace(/\/+$/, '');
-  if (!baseUrl) return null;
-  // A busy native runtime can take longer than 350 ms to schedule a loopback
-  // health response. Do not mistake that delay for missing proxy credentials.
-  const timeoutMs = Math.max(50, options?.timeoutMs ?? 2_000);
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), timeoutMs);
-  timeout.unref?.();
-  try {
-    const healthUrl = new URL('/health', `${baseUrl}/`).toString();
-    const response = await (options?.fetchImpl ?? fetch)(healthUrl, {
-      signal: controller.signal,
-    });
-    if (!response.ok) {
-      return null;
-    }
-    const health = (await response.json()) as {
-      ok?: unknown;
-      authMode?: unknown;
-      deviceId?: unknown;
-    };
-    if (
-      options?.expectedDeviceId &&
-      (health.authMode !== 'managed-device' || health.deviceId !== options.expectedDeviceId)
-    )
-      return null;
-    // The signer owns reconnecting its HTTP/2 sessions to Mike. During GOAWAY
-    // rotation it can briefly have no idle connected session while active streams
-    // are still draining; falling back then would resend the full public payload.
-    return health.ok === true ? baseUrl : null;
-  } catch {
-    return null;
-  } finally {
-    clearTimeout(timeout);
-  }
-};
-
-const buildAglitModelProxyEnv = async (
-  provider: Provider | undefined,
-  publicAccessToken?: string | null,
-  resolvedLocalBaseUrl?: string | null
-): Promise<Record<string, string>> => {
-  const env: Record<string, string> = {
-    AGLIT_PUBLIC_MODEL_PROXY_BASE_URL: getAglitPublicModelProxyBaseUrl(),
-    ...(publicAccessToken ? { AGLIT_PUBLIC_API_ACCESS_TOKEN: publicAccessToken } : {}),
-  };
-  if (provider !== 'codex' && provider !== 'grok') {
-    return env;
-  }
-  // The admitted native broker already owns account selection and authentication.
-  // Never replace its private credential with a guessed loopback signer.
-  if (hasUserModelConnectionBroker()) {
-    const baseUrl = process.env.AGLIT_LOCAL_MODEL_PROXY_BASE_URL;
-    const token = process.env.AGLIT_PROXY_DUMMY_TOKEN;
-    if (!baseUrl || !token) throw new Error('Native model connection unavailable');
-    return { ...env, AGLIT_LOCAL_MODEL_PROXY_BASE_URL: baseUrl,
-      AGLIT_PROXY_DUMMY_TOKEN: token, AGLIT_PREFER_LOCAL_MODEL_PROXY: '1',
-      ...(provider === 'codex' ? { AGLIT_FORCE_CODEX_AGLIT_MODEL_PROVIDER: '1' } : {}) };
-  }
-  const localBaseUrl =
-    resolvedLocalBaseUrl === undefined
-      ? await resolveHealthyLocalCodexSignedProxy()
-      : resolvedLocalBaseUrl;
-  if (!localBaseUrl) {
-    return env;
-  }
-  return {
-    ...env,
-    AGLIT_PROXY_DUMMY_TOKEN: 'local-signed-proxy',
-    AGLIT_LOCAL_MODEL_PROXY_BASE_URL: localBaseUrl,
-    AGLIT_PREFER_LOCAL_MODEL_PROXY: '1',
-    ...(provider === 'codex' ? { AGLIT_FORCE_CODEX_AGLIT_MODEL_PROVIDER: '1' } : {}),
-  };
+const buildAglitModelProxyEnv = async (_provider: Provider | undefined): Promise<Record<string, string>> => {
+  if (!hasUserModelConnectionBroker()) throw new Error('Native model connection unavailable');
+  const baseUrl = process.env.AGLIT_LOCAL_MODEL_PROXY_BASE_URL;
+  const token = process.env.AGLIT_PROXY_DUMMY_TOKEN;
+  if (!baseUrl || !token) throw new Error('Native model connection unavailable');
+  return { AGLIT_LOCAL_MODEL_PROXY_BASE_URL: baseUrl, AGLIT_PROXY_DUMMY_TOKEN: token,
+    AGLIT_PREFER_LOCAL_MODEL_PROXY: '1', AGLIT_FORCE_CODEX_AGLIT_MODEL_PROVIDER: '1' };
 };
 
 const appendSessionProviderDebugLog = (
@@ -1131,23 +886,6 @@ const appendSessionProviderDebugLog = (
       'utf8'
     );
   } catch {}
-};
-
-const resolveAglitProviderPlanInfo = (
-  availableProviders: Iterable<AglitRouteTarget>
-): Partial<Record<AglitRouteTarget, ProviderPlanInfo>> => {
-  const planInfoByProvider: Partial<Record<AglitRouteTarget, ProviderPlanInfo>> = {};
-  for (const provider of availableProviders) {
-    try {
-      planInfoByProvider[provider] = resolveProviderPlanInfo(provider);
-    } catch (error) {
-      console.warn(
-        `⚠️ [ProviderInvocationRouter] Failed to resolve ${provider} plan info for Aglit routing:`,
-        error
-      );
-    }
-  }
-  return planInfoByProvider;
 };
 
 export const resolveWorkspaceRootForTest = resolveAglitWorkspaceRoot;
@@ -2292,11 +2030,6 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         typeof (req as any).remoteUserAccessToken === 'string'
           ? ((req as any).remoteUserAccessToken as string)
           : null;
-      const requestScopedModelProxyToken = normalizeRequestScopedAccessToken(
-        typeof req.headers['x-aglit-model-proxy-token'] === 'string'
-          ? req.headers['x-aglit-model-proxy-token']
-          : null
-      );
       const requestScopedUserToken = normalizeRequestScopedAccessToken(
         typeof req.headers['x-aglit-user-token'] === 'string'
           ? req.headers['x-aglit-user-token']
@@ -2311,19 +2044,15 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         req.headers['x-aglit-remote-access-request'].trim() === '1';
       const isRemoteAccessProviderRequest =
         hasRemoteAccessRequestHeader ||
-        Boolean(requestScopedModelProxyToken) ||
         Boolean(requestScopedUserToken) ||
         Boolean((req as any).remoteSession) ||
         Boolean((req as any).remoteUser?.email) ||
         (typeof req.originalUrl === 'string' && req.originalUrl.includes('/remote-access/'));
-      const requestScopedPublicApiToken = isRemoteAccessProviderRequest
-        ? (requestScopedModelProxyToken ?? requestScopedUserToken ?? null)
-        : (requestScopedUserToken ?? null);
+      const requestScopedPublicApiToken = requestScopedUserToken;
       appendAglitProxyDebugLog('provider_request_token', {
         agentId,
         sessionId,
         requestBodyProvider,
-        hasModelProxyToken: Boolean(requestScopedModelProxyToken),
         hasUserToken: Boolean(requestScopedUserToken),
         hasPublicApiToken: Boolean(requestScopedPublicApiToken),
         hasRemoteAccessRequestHeader,
@@ -3136,15 +2865,12 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       // Keep them mutable here so early SSE events can be enriched safely.
       let effectiveProviderForAgent: Provider | undefined;
       let effectiveModelForAgent: string | null = null;
-      let aglitRouteCandidates: AglitResolvedCandidate[] = [];
-      let aglitRouteCandidateIndex = 0;
       let aglitRoutedAttempt = false;
       let aglitNativeModelChanged = false;
       let aglitModelProxyEnv: Record<string, string> | null = null;
       let aglitCodexModelProxyEnv: Record<string, string> | null = null;
-      let aglitDeferredProviderEvent: Record<string, unknown> | null = null;
       let terminalPolicyFailure: ProviderEventPayload | null = null;
-      let aglitAttemptProducedAssistantOutput = false;
+      let attemptProducedAssistantOutput = false;
       let providerErrorWithSpecificMessageObserved = false;
       let providerErrorDetailHint: string | null = null;
       let stderrLineBuffer = '';
@@ -3355,6 +3081,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
           runId: sessionConfigTaskRunId,
           sessionId: actualSessionId,
         });
+        if (directCodexConnectionId) additionalEnv.AGLIT_MODEL_CONNECTION_ID = directCodexConnectionId;
         if (sessionAutoApproveTools === true) {
           additionalEnv.AGLIT_AUTO_APPROVE_TOOLS = '1';
         }
@@ -3364,28 +3091,14 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
             additionalEnv.AGLIT_CODEX_REASONING_EFFORT = effectiveReasoningEffort;
           }
         }
-        const currentRouteCandidate = aglitRoutedAttempt
-          ? aglitRouteCandidates[aglitRouteCandidateIndex]
-          : undefined;
-        const directCodexModelProxyEnv =
-          !aglitRoutedAttempt &&
-          typeof requestScopedModelProxyToken === 'string' &&
-          requestScopedModelProxyToken.trim().length > 0
-            ? {
-                AGLIT_PUBLIC_API_ACCESS_TOKEN: requestScopedModelProxyToken.trim(),
-                AGLIT_PUBLIC_MODEL_PROXY_BASE_URL: getAglitPublicModelProxyBaseUrl(),
-              }
-            : null;
         const modelProviderEnvForAttempt =
           (aglitCodexModelProxyEnv) ??
-          aglitModelProxyEnv ??
-          directCodexModelProxyEnv;
+          aglitModelProxyEnv;
         if (
           shouldUseAglitModelProviderForAttempt({
             invocationProvider,
             aglitModelProxyEnv: modelProviderEnvForAttempt,
             aglitRoutedAttempt,
-            currentRouteCandidate,
           }) &&
           modelProviderEnvForAttempt
         ) {
@@ -3508,7 +3221,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
             ) {
               recordProviderErrorDetailHint(assistantText);
             } else {
-              aglitAttemptProducedAssistantOutput = true;
+              attemptProducedAssistantOutput = true;
             }
           }
         }
@@ -3919,7 +3632,6 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         agentId,
         sessionId: actualSessionId,
         requestBodyProvider,
-        hasModelProxyToken: Boolean(requestScopedModelProxyToken),
         hasUserToken: Boolean(requestScopedUserToken),
         hasPublicApiToken: Boolean(requestScopedPublicApiToken),
         hasRemoteAccessRequestHeader,
@@ -3933,7 +3645,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       let sessionReasoningEffortOverride: ProviderReasoningEffort | null = null;
       let hasSessionReasoningEffortOverride = false;
       let sessionConfigProviderSource: string | undefined;
-      let sessionConfigProviderRouter: 'aglit' | undefined;
+      let sessionConfigUseModelProxy: boolean | undefined;
       let sessionConfigProviderTransport: 'local' | 'public-model-proxy' | undefined;
       let sessionConfigWorkingDirectory: string | undefined;
       let sessionAglitReferenceId: string | undefined;
@@ -3948,6 +3660,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
             providerSettings?: {
               chatProvider?: string;
               chatModel?: string;
+              useModelProxy?: boolean;
               reasoningEffort?: string | null;
             };
             providerSource?: string;
@@ -3969,7 +3682,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
           sessionReasoningEffortOverride = normalizeProviderReasoningEffort(
             parsed.reasoningEffortOverride
           );
-          sessionConfigProviderRouter = parsed.providerRouter === 'aglit' ? 'aglit' : undefined;
+          sessionConfigUseModelProxy = parsed.providerSettings?.useModelProxy;
           sessionConfigProviderTransport =
             parsed.providerTransport === 'public-model-proxy' ||
             parsed.providerTransport === 'local'
@@ -4197,11 +3910,21 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       const sourceModel = providerSource === 'request' ? requestBodyModel :
         providerSource === 'session' ? sessionConfigModel :
           providerSource === 'agent' ? agentModel : systemDefaultModel;
+      await prepareSelectedUserModelConnection(storageManager);
+      const useModelProxy=resolveModelProxyPreference({session:sessionConfigUseModelProxy,agent:effectiveAgentProviderSettings?.useModelProxy,
+        provider:effectiveProviderForAgent==='aglit'||effectiveAgentProviderSettings?.chatProvider==='aglit'?'aglit':effectiveProviderForAgent});
+      let selectedAccountProvider = effectiveProviderForAgent==='aglit'?'codex':effectiveProviderForAgent;
+      const directCodexConnectionId = hasUserModelConnectionBroker()
+        ? await resolveUserModelConnectionId(storageManager,selectedAccountProvider,useModelProxy,effectiveAgentProviderSettings?.chatEndpointId) : undefined;
       const catalogSelection = await resolveCustomerHarnessSelection({
         provider: effectiveProviderForAgent,
         model: sourceModel,
+        connectionId: directCodexConnectionId,
       });
-      if (catalogSelection) effectiveProviderForAgent = 'codex';
+      if (catalogSelection) {
+        selectedAccountProvider=catalogSelection.accountProvider as Provider;
+        effectiveProviderForAgent = 'codex';
+      }
 
       // Model must come from the same source as the provider to avoid mismatches.
       // When using session-config provider override, only use session-config model if it's
@@ -4324,257 +4047,23 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         effectiveProviderForAgent,
         preferredResolvedChatModel ?? null
       );
-      let selectedProviderForSession = effectiveProviderForAgent;
+      let selectedProviderForSession = selectedAccountProvider;
       let selectedModelForSession = effectiveModelForAgent;
-      const selectedRoute = resolveSelectedProviderRoute({
-        requestedProvider: normalizedRequestBodyProvider,
-        sessionProvider: sessionPersistedProvider,
-        sessionRouter: sessionConfigProviderRouter,
-        sessionTransport: sessionConfigProviderTransport,
-      });
-      let selectedProviderRouter: 'aglit' | undefined = selectedRoute.router;
-      let selectedProviderTransport: 'local' | 'public-model-proxy' | undefined =
-        resolveLockedProviderTransport(
-          effectiveProviderForAgent,
-          selectedRoute.transport
-        );
+      let selectedProviderTransport: 'local' | undefined;
 
-      if (effectiveProviderForAgent === 'aglit') {
-        const requiresAglitVisionRouting = Array.isArray(requestAttachments)
-          ? requestAttachments.some(
-              attachment =>
-                attachment &&
-                typeof attachment === 'object' &&
-                typeof (attachment as { mimeType?: unknown }).mimeType === 'string' &&
-                (attachment as { mimeType: string }).mimeType.toLowerCase().startsWith('image/')
-            )
-          : false;
-        const availableProviders = await resolveAglitAvailableProviders(systemSettingsService);
-        const proxyHarnessProviders = resolveInstalledProxyHarnessProviders();
-        const aglitPublicModelProxyTokenResolution = await resolveAglitPublicModelProxyAccessToken(
-          storageManager,
-          requestScopedModelProxyToken,
-          {
-            allowDesktopTokenFallback: !isRemoteAccessProviderRequest,
-          }
-        );
-        const aglitPublicModelProxyToken = aglitPublicModelProxyTokenResolution.token;
-        const localCodexSignedProxyBaseUrl = await resolveHealthyLocalCodexSignedProxy();
-        const providerPlanInfo = resolveAglitProviderPlanInfo(availableProviders);
-        const providerPlanPriority = Object.fromEntries(
-          Object.entries(providerPlanInfo).map(([provider, planInfo]) => [
-            provider,
-            planInfo?.priority ?? 0,
-          ])
-        ) as Partial<Record<AglitRouteTarget, number>>;
-        aglitRouteCandidates = resolveAglitProviderCandidatesWithPublicModelProxyFirst({
-          providerSettings: effectiveAgentProviderSettings,
-          requestedModel: effectiveModelForAgent,
-          preferRequestedModel: Boolean(requestBodyModel || sessionConfigModel),
-          requiresVision: requiresAglitVisionRouting,
-          availableProviders,
-          providerPlanPriority,
-          assignmentKey: actualSessionId,
-          proxyHarnessProviders,
-          publicModelProxyAvailable: Boolean(
-            aglitPublicModelProxyToken || localCodexSignedProxyBaseUrl
-          ),
-          publicModelProxyOnly:
-            isRemoteAccessProviderRequest &&
-            Boolean(aglitPublicModelProxyToken || localCodexSignedProxyBaseUrl),
-        });
-
-        if (aglitRouteCandidates.length === 0) {
-          const routeTargets = effectiveAgentProviderSettings?.aglitRouteTargets ?? [];
-          const configuredTargets =
-            routeTargets.length > 0 ? routeTargets.join(', ') : 'claude, codex, copilot';
-          const errorMsg = `Aglit could not find an available routed provider. Configure at least one enabled route target and sign in to one of: ${configuredTargets}.`;
-          verboseLog(`❌ [ProviderInvocationRouter] ${errorMsg}`);
-          res.write(`data: ${JSON.stringify({ type: 'error', error: errorMsg })}\n\n`);
-          res.end();
-          return;
-        }
-
-        aglitRouteCandidateIndex = 0;
+      // Shared model connections own credentials and account selection. The
+      // Codex harness talks only to the native broker; the old public inference
+      // gateway and browser bearer-token forwarding are not model transports.
+      if (effectiveProviderForAgent === 'aglit' || useModelProxy) {
+        if (!hasUserModelConnectionBroker() || !catalogSelection)
+          throw new Error('Selected model proxy connection is unavailable. Sign in and reconnect the selected provider.');
+        effectiveProviderForAgent = 'codex';
+        effectiveModelForAgent = catalogSelection.model;
+        selectedProviderForSession = selectedAccountProvider;
+        selectedModelForSession = catalogSelection.model;
+        selectedProviderTransport = 'local';
         aglitRoutedAttempt = true;
-        effectiveProviderForAgent = aglitRouteCandidates[0].provider;
-        effectiveModelForAgent = aglitRouteCandidates[0].model;
-        selectedProviderForSession = effectiveProviderForAgent;
-        selectedModelForSession = effectiveModelForAgent;
-        selectedProviderRouter = 'aglit';
-        selectedProviderTransport = resolveLockedProviderTransport(
-          effectiveProviderForAgent,
-          aglitRouteCandidates[0].transport
-        );
-        const publicModelProxyCandidateIndex = aglitRouteCandidates.findIndex(
-          candidate => candidate.transport === 'public-model-proxy'
-        );
-        if (
-          publicModelProxyCandidateIndex >= 0 &&
-          (aglitPublicModelProxyToken || localCodexSignedProxyBaseUrl)
-        ) {
-          aglitModelProxyEnv = await buildAglitModelProxyEnv(
-            effectiveProviderForAgent,
-            aglitPublicModelProxyToken,
-            localCodexSignedProxyBaseUrl
-          );
-        }
-        appendAglitProxyDebugLog('aglit_route_resolution', {
-          agentId,
-          sessionId: actualSessionId,
-          effectiveProviderForAgent,
-          effectiveModelForAgent,
-          hasPublicModelProxyToken: Boolean(aglitPublicModelProxyToken),
-          hasLocalCodexSignedProxy: Boolean(localCodexSignedProxyBaseUrl),
-          publicModelProxyTokenSource: aglitPublicModelProxyTokenResolution.source,
-          publicModelProxyTokenDiagnostics: aglitPublicModelProxyTokenResolution.diagnostics,
-          hasModelProxyEnv: Boolean(aglitModelProxyEnv),
-          usesLocalCodexSignedProxy: aglitModelProxyEnv?.AGLIT_PREFER_LOCAL_MODEL_PROXY === '1',
-          candidateCount: aglitRouteCandidates.length,
-          candidateTransports: aglitRouteCandidates.map(candidate => candidate.transport),
-        });
-        appendSessionProviderDebugLog(sessionPath, 'aglit_route_resolution', {
-          agentId,
-          sessionId: actualSessionId,
-          effectiveProviderForAgent,
-          effectiveModelForAgent,
-          hasPublicModelProxyToken: Boolean(aglitPublicModelProxyToken),
-          publicModelProxyTokenSource: aglitPublicModelProxyTokenResolution.source,
-          publicModelProxyTokenDiagnostics: aglitPublicModelProxyTokenResolution.diagnostics,
-          hasModelProxyEnv: Boolean(aglitModelProxyEnv),
-          candidateCount: aglitRouteCandidates.length,
-          candidateTransports: aglitRouteCandidates.map(candidate => candidate.transport),
-        });
-        verboseLog(
-          `ℹ️ [ProviderInvocationRouter] Routed Aglit -> ${effectiveProviderForAgent} (${effectiveModelForAgent ?? 'default'}) with ${aglitRouteCandidates.length} candidate(s)`
-        );
-      } else if (
-        selectedProviderRouter === 'aglit' &&
-        selectedProviderTransport &&
-        ['codex', 'grok', 'claude', 'copilot', 'ollama', 'qwen'].includes(
-          effectiveProviderForAgent
-        )
-      ) {
-        // Aglit is only the initial router. Recreate its candidate context around the
-        // persisted concrete lock so follow-ups retain both the model and transport.
-        const availableProviders = await resolveAglitAvailableProviders(systemSettingsService);
-        const proxyHarnessProviders = resolveInstalledProxyHarnessProviders();
-        const tokenResolution = await resolveAglitPublicModelProxyAccessToken(
-          storageManager,
-          requestScopedModelProxyToken,
-          { allowDesktopTokenFallback: !isRemoteAccessProviderRequest }
-        );
-        const localCodexSignedProxyBaseUrl = await resolveHealthyLocalCodexSignedProxy();
-        selectedProviderTransport = resolveLockedProviderTransport(
-          effectiveProviderForAgent,
-          selectedProviderTransport
-        );
-        if (
-          selectedProviderTransport === 'public-model-proxy' &&
-          !tokenResolution.token &&
-          !localCodexSignedProxyBaseUrl
-        ) {
-          appendSessionProviderDebugLog(sessionPath, 'provider_locked_proxy_credential_missing', {
-            agentId,
-            sessionId: actualSessionId,
-            provider: effectiveProviderForAgent,
-            transport: selectedProviderTransport,
-            tokenSource: tokenResolution.source,
-            tokenDiagnostics: tokenResolution.diagnostics,
-          });
-          throw new Error('Selected Aglit model connection is unavailable. Reconnect it or explicitly select another connection.');
-        }
-        const lockedCandidate: AglitResolvedCandidate = {
-          provider: effectiveProviderForAgent as AglitRouteTarget,
-          model: effectiveModelForAgent,
-          transport: selectedProviderTransport,
-        };
-        const providerPlanInfo = resolveAglitProviderPlanInfo(availableProviders);
-        const providerPlanPriority = Object.fromEntries(
-          Object.entries(providerPlanInfo).map(([provider, planInfo]) => [
-            provider,
-            planInfo?.priority ?? 0,
-          ])
-        ) as Partial<Record<AglitRouteTarget, number>>;
-        const fallbackCandidates = resolveAglitProviderCandidatesWithPublicModelProxyFirst({
-          providerSettings: effectiveAgentProviderSettings,
-          requestedModel: null,
-          availableProviders,
-          providerPlanPriority,
-          assignmentKey: actualSessionId,
-          proxyHarnessProviders,
-          publicModelProxyAvailable: Boolean(tokenResolution.token || localCodexSignedProxyBaseUrl),
-          publicModelProxyOnly:
-            isRemoteAccessProviderRequest &&
-            Boolean(tokenResolution.token || localCodexSignedProxyBaseUrl),
-        });
-        aglitRouteCandidates = resolveLockedAglitRouteCandidates(
-          lockedCandidate,
-          fallbackCandidates,
-          Date.now(),
-          proxyHarnessProviders
-        );
-        aglitRouteCandidateIndex = 0;
-        aglitRoutedAttempt = true;
-        const eligibleLockedCandidate = aglitRouteCandidates[0];
-        if (!eligibleLockedCandidate) {
-          throw new Error('No eligible installed provider harness remains for this Aglit session.');
-        }
-        aglitNativeModelChanged = eligibleLockedCandidate.model !== lockedCandidate.model;
-        effectiveProviderForAgent = eligibleLockedCandidate.provider;
-        effectiveModelForAgent = eligibleLockedCandidate.model;
-        Object.assign(lockedCandidate, eligibleLockedCandidate);
-        if (tokenResolution.token || localCodexSignedProxyBaseUrl) {
-          aglitModelProxyEnv = await buildAglitModelProxyEnv(
-            effectiveProviderForAgent,
-            tokenResolution.token,
-            localCodexSignedProxyBaseUrl
-          );
-        }
-        selectedProviderForSession = lockedCandidate.provider;
-        selectedModelForSession = lockedCandidate.model;
-        selectedProviderRouter = 'aglit';
-        selectedProviderTransport = lockedCandidate.transport;
-        verboseLog(
-          `ℹ️ [ProviderInvocationRouter] Reusing Aglit session lock ${lockedCandidate.provider} (${lockedCandidate.model ?? 'default'}) via ${lockedCandidate.transport}`
-        );
-      }
-
-      // Dev isolation removes deployment claims. Its routing identity is derived
-      // from the installed dev key and managed registry by dev-user-data.
-      const codexSignerDeviceId =
-        process.env.AGLIT_MANAGED_DEVICE_ID?.trim() ||
-        (process.env.AGLIT_RUNTIME_MODE === 'development'
-          ? process.env.AGLIT_REMOTE_ACCESS_DEVICE_ID?.trim()
-          : undefined);
-      if (effectiveProviderForAgent === 'codex' && codexSignerDeviceId && !hasUserModelConnectionBroker()) {
-        if (selectedProviderRouter !== 'aglit') {
-          throw new Error('Selected Codex model connection is unavailable. Reconnect it or explicitly select another connection.');
-        }
-        // Managed identity owns Codex authentication through the admitted gateway.
-        const localBaseUrl = await resolveHealthyLocalCodexSignedProxy({
-          expectedDeviceId: codexSignerDeviceId,
-        });
-        if (!localBaseUrl) {
-          throw new Error(
-            'Managed Codex signer is unavailable; restore the local model gateway before resuming this task.'
-          );
-        }
-        aglitCodexModelProxyEnv = await buildAglitModelProxyEnv('codex', null, localBaseUrl);
-        selectedProviderRouter = 'aglit';
-        selectedProviderTransport = 'public-model-proxy';
-      }
-
-      // Account transport is independent of the Codex execution harness.
-      if (aglitRoutedAttempt) {
-        aglitCodexModelProxyEnv =
-          aglitCodexModelProxyEnv ??
-          (await buildAglitModelProxyEnv(
-            'codex',
-            process.env.AGLIT_MANAGED_DEVICE_ID?.trim()
-              ? null
-              : aglitModelProxyEnv?.AGLIT_PUBLIC_API_ACCESS_TOKEN
-          ));
+        aglitCodexModelProxyEnv = await buildAglitModelProxyEnv('codex');
       }
 
       // Vision Provider/Model Resolution (same precedence as chat)
@@ -4922,14 +4411,6 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
                 : undefined;
 
           const now = new Date().toISOString();
-          const initialPersistProvider =
-            (selectedProviderForSession ?? effectiveProviderForAgent) === 'grok'
-              ? 'aglit'
-              : (selectedProviderForSession ?? effectiveProviderForAgent);
-          const initialPersistSource =
-            initialPersistProvider === 'aglit' && providerSource === 'session'
-              ? 'agent'
-              : providerSource;
           const updatedConfig: Record<string, any> = {
             ...existingConfig,
             ...(shouldClearDurablePauseForInvocation({
@@ -4943,29 +4424,18 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
                 }
               : {}),
             providerSettings: {
-              chatProvider: initialPersistProvider,
-              ...(initialPersistProvider === 'aglit'
-                ? {}
-                : {
-                    chatModel: selectedModelForSession ?? effectiveModelForAgent,
-                  }),
+              chatProvider: selectedAccountProvider,
+              useModelProxy,
+              chatModel: selectedModelForSession ?? effectiveModelForAgent,
               ...(effectiveReasoningEffort ? { reasoningEffort: effectiveReasoningEffort } : {}),
               visionProvider: effectiveVisionProvider,
               visionModel: effectiveVisionModel,
-              ...(Array.isArray(effectiveAgentProviderSettings?.aglitRouteTargets)
-                ? { aglitRouteTargets: effectiveAgentProviderSettings.aglitRouteTargets }
-                : {}),
             },
-            providerSource: initialPersistSource,
+            providerSource,
             ...(normalizedRequestBodyReasoningEffort
               ? { reasoningEffortOverride: normalizedRequestBodyReasoningEffort }
               : {}),
-            ...(selectedProviderRouter ? { providerRouter: selectedProviderRouter } : {}),
-            ...(initialPersistProvider === 'aglit'
-              ? {}
-              : selectedProviderTransport
-                ? { providerTransport: selectedProviderTransport }
-                : {}),
+            ...(selectedProviderTransport ? {providerTransport:selectedProviderTransport} : {}),
             visionProviderSource,
             ...(snapshotToolIds.length > 0 ? { toolIds: snapshotToolIds } : {}),
             ...(snapshotProfiles ? { profiles: snapshotProfiles } : {}),
@@ -4983,7 +4453,8 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
           if (sessionAutoApproveTools !== undefined) {
             updatedConfig.autoApproveTools = sessionAutoApproveTools;
           }
-          if (sessionAutoApproveTools === true) {
+          if (directCodexConnectionId) additionalEnv.AGLIT_MODEL_CONNECTION_ID = directCodexConnectionId;
+        if (sessionAutoApproveTools === true) {
             const workspaceRoot = resolveCodingWorkspace();
             if (workspaceRoot) {
               updatedConfig.project = workspaceRoot;
@@ -5282,21 +4753,15 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         const invocationStartedAt = performance.now();
         let firstOutputReceived = false;
         let attachedProviderPidForThisInvocation: number | null = null;
-        let persistedSuccessfulAglitLock = false;
-        const persistSuccessfulAglitProviderLock = () => {
-          if (persistedSuccessfulAglitLock) {
+        let persistedSuccessfulModelSelection = false;
+        const persistSuccessfulModelSelection = () => {
+          if (persistedSuccessfulModelSelection) {
             return;
           }
           if (!effectiveProviderForAgent) {
             return;
           }
-          if (isGlmFallbackModel(effectiveModelForAgent)) {
-            // GLM is a last-resort Codex-runtime model. Locking the session onto it
-            // makes follow-ups skip Grok and keeps MCP tools as function_calls the
-            // Codex CLI cannot execute.
-            return;
-          }
-          persistedSuccessfulAglitLock = true;
+          persistedSuccessfulModelSelection = true;
           void (async () => {
             const rawConfig = await fs.promises.readFile(sessionConfigPath, 'utf8');
             const existingConfig = JSON.parse(rawConfig) as Record<string, any>;
@@ -5304,35 +4769,29 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
               ...existingConfig,
               providerSettings: {
                 ...(existingConfig.providerSettings ?? {}),
-                chatProvider: effectiveProviderForAgent,
+                chatProvider: selectedAccountProvider,
+                useModelProxy,
                 chatModel: effectiveModelForAgent,
-                aglitRoutedProvider: effectiveProviderForAgent,
-                aglitRoutedModel: effectiveModelForAgent,
               },
               providerSource: 'session',
-              providerRouter: 'aglit',
-              providerTransport: resolveLockedProviderTransport(
-                effectiveProviderForAgent,
-                selectedProviderTransport
-              ),
+              providerTransport: selectedProviderTransport,
               updatedAt: new Date().toISOString(),
             });
           })().catch(error => {
-            persistedSuccessfulAglitLock = false;
+            persistedSuccessfulModelSelection = false;
             console.warn(
-              '[ProviderInvocationRouter] Failed to persist Aglit provider lock after output:',
+              '[ProviderInvocationRouter] Failed to persist selected model after output:',
               error
             );
           });
         };
-        const resetAglitAttemptState = () => {
-          aglitDeferredProviderEvent = null;
-          aglitAttemptProducedAssistantOutput = false;
+        const resetProviderAttemptState = () => {
+          attemptProducedAssistantOutput = false;
           providerErrorWithSpecificMessageObserved = false;
           providerErrorDetailHint = null;
           stderrLineBuffer = '';
           stderrLineOmitted = false;
-          persistedSuccessfulAglitLock = false;
+          persistedSuccessfulModelSelection = false;
         };
 
 
@@ -5431,28 +4890,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
 
         const startInvocation = (): void => {
           if (launchClaimReleased || terminalPolicyFailure) return;
-          if (aglitRoutedAttempt && aglitRouteCandidateIndex > 0) {
-            clearAglitProviderFailoverInProgress(actualSessionId);
-          }
-          resetAglitAttemptState();
-          perfLog(
-            `[PERF] startInvocation dispatch after ${(performance.now() - requestReceivedAt).toFixed(1)}ms`
-          );
-          if (effectiveProviderForAgent !== 'codex') throw new Error('Only the Codex harness can execute this model');
-          const invocationProvider: Provider = 'codex';
-          invocationPromptForAttempt =
-            (codexResumeSessionIdForAttempt)
-              ? buildProviderInvocationPrompt({
-                  attachmentPromptSection,
-                  userQuery,
-                })
-              : buildAttemptPrompt();
-          const invocationModel = effectiveModelForAgent;
-
           const additionalEnvForAttempt = getAdditionalEnvForInvocationAttempt(invocationProvider);
-          const currentRouteCandidateForAttempt = aglitRoutedAttempt
-            ? aglitRouteCandidates[aglitRouteCandidateIndex]
-            : undefined;
           const hasAglitModelProxyToken = Boolean(
             aglitModelProxyEnv?.AGLIT_PUBLIC_API_ACCESS_TOKEN?.trim()
           );
@@ -5465,9 +4903,6 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
             invocationProvider,
             invocationModel,
             aglitRoutedAttempt,
-            routeCandidateIndex: aglitRouteCandidateIndex,
-            currentRouteCandidateProvider: currentRouteCandidateForAttempt?.provider,
-            currentRouteCandidateTransport: currentRouteCandidateForAttempt?.transport ?? null,
             hasModelProxyEnv: Boolean(aglitModelProxyEnv),
             hasAglitModelProxyToken,
             hasAdditionalModelProxyEnv: hasAdditionalModelProxyToken,
@@ -5479,9 +4914,6 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
             invocationModel,
             requestElapsedMs: Math.round(performance.now() - requestReceivedAt),
             aglitRoutedAttempt,
-            routeCandidateIndex: aglitRouteCandidateIndex,
-            currentRouteCandidateProvider: currentRouteCandidateForAttempt?.provider,
-            currentRouteCandidateTransport: currentRouteCandidateForAttempt?.transport ?? null,
             hasModelProxyEnv: Boolean(aglitModelProxyEnv),
             hasAglitModelProxyToken,
             hasAdditionalModelProxyEnv: hasAdditionalModelProxyToken,
@@ -5586,7 +5018,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
                   if (
                     shouldAbortQuietProviderInvocation({
                       provider: invocationProvider,
-                      assistantOutputObserved: aglitAttemptProducedAssistantOutput,
+                      assistantOutputObserved: attemptProducedAssistantOutput,
                       activeToolCount: activeTools,
                       hasUnresolvedTodos: hasUnresolvedSessionTodos(sessionPath),
                     })
@@ -5641,15 +5073,8 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
                 if (wasSessionFinalized(actualSessionId)) {
                   return;
                 }
-                if (
-                  isAglitSignedProxyAuthFailure({ errorMessage: sanitizedChunk }) &&
-                  false
-                ) {
-                  recordProviderErrorDetailHint(sanitizedChunk);
-                  return;
-                }
-                aglitAttemptProducedAssistantOutput = true;
-                persistSuccessfulAglitProviderLock();
+                attemptProducedAssistantOutput = true;
+                persistSuccessfulModelSelection();
                 if (followUpLatencyMark && !followUpFirstTextLogged) {
                   followUpFirstTextLogged = true;
                   const deltaMs = Date.now() - followUpLatencyMark.deliveredAt;
@@ -6041,9 +5466,12 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
                 }
                 if (effectiveProviderForAgent === 'codex') {
                   const failure = event.type === 'turn.failed' || event.type === 'error';
-                  if (failure) appendSessionProviderDebugLog(sessionPath, 'provider_turn_failed', {
-                    message: sanitizeProviderErrorDetail(event.error?.message ?? event.message),
-                  });
+                  if (failure) {
+                    const detail = sanitizeProviderErrorDetail(event.error?.message ?? event.message);
+                    appendSessionProviderDebugLog(sessionPath, 'provider_turn_failed', { message: detail });
+                    if (!providerErrorWithSpecificMessageObserved) safeWrite({ type: 'provider_error',
+                      message: buildProviderFallbackMessage('codex',detail), details: { detail } });
+                  }
                   const policyFailure = failure ? sanitizeProviderPolicyFailure(event) : null;
                   if (policyFailure) terminalPolicyFailure ??= policyFailure;
                   // Native errors may echo credentials/prompts. Frame JSON before delivery.
@@ -6256,7 +5684,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
                 const policyFailure =
                   terminalPolicyFailure ??
                   sanitizeProviderPolicyFailure(
-                    providerEventPayload ?? aglitDeferredProviderEvent
+                    providerEventPayload
                   ) ??
                   sanitizeProviderPolicyFailure({ detail: providerErrorDetailHint });
                 if (policyFailure) {
@@ -6272,8 +5700,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
                 const success =
                   (kind === 'turn' || code === 0) &&
                   signal == null &&
-                  !providerEventPayload &&
-                  !aglitDeferredProviderEvent;
+                  !providerEventPayload;
                 if (success) followUpDelivery?.accept();
 
                 const providerAlreadyHandedOff =
@@ -6342,29 +5769,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
                   };
                 }
 
-                if (!providerEventPayload && aglitDeferredProviderEvent) {
-                  const deferredType =
-                    aglitDeferredProviderEvent.type === 'provider_quota_exceeded'
-                      ? 'provider_quota_exceeded'
-                      : 'provider_error';
-                  providerEventPayload = {
-                    type: deferredType,
-                    message:
-                      typeof aglitDeferredProviderEvent.message === 'string'
-                        ? aglitDeferredProviderEvent.message
-                        : GENERIC_PROVIDER_ERROR_MESSAGE,
-                    details:
-                      aglitDeferredProviderEvent.details &&
-                      typeof aglitDeferredProviderEvent.details === 'object' &&
-                      !Array.isArray(aglitDeferredProviderEvent.details)
-                        ? (aglitDeferredProviderEvent.details as Record<string, unknown>)
-                        : undefined,
-                  };
-                }
-
-
                 terminalProviderFailureObserved = !success || Boolean(providerEventPayload);
-                aglitDeferredProviderEvent = null;
 
                 if (providerEventPayload) {
                   const emittedProviderEventMessage = providerEventPayload.message;

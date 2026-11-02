@@ -51,7 +51,6 @@ import { authenticateRemotePrincipal } from './principal-adapter';
 export {
   isDeviceViewerAuthorizedByTeam,
 } from './team-device-access';
-import { createAccountModelProxyAuthToken } from '../model-proxy-auth-token';
 import { createHash, createPrivateKey, createPublicKey } from 'node:crypto';
 import { getCloudflareRealtimeHealth } from '../cloudflare-realtime-health';
 import { type DeviceAuthResult } from '../third-party-api/device-signature-auth';
@@ -1883,15 +1882,7 @@ const isRemoteDesktopWebRtcCreateTarget = (method: string, pathname: string): bo
   (pathname.endsWith('/remote-desktop/webrtc/sessions') ||
     pathname.endsWith('/remote-desktop/webrtc/connect'));
 
-const isModelProxyApiPathForInstrumentation = (pathname: string): boolean => {
-  const normalizedPathname = normalizeScopedPrefix(pathname || '/');
-  return (
-    normalizedPathname === '/api/models' ||
-    normalizedPathname.startsWith('/api/models/') ||
-    normalizedPathname === '/models' ||
-    normalizedPathname.startsWith('/models/')
-  );
-};
+
 
 const normalizeRemoteWebRtcIceServers = (value: unknown): RemoteWebRtcIceServer[] => {
   if (!Array.isArray(value)) {
@@ -2251,38 +2242,6 @@ const createProxiedRequest = async (
   const workerIdentityUserToken = suppressUserAuthHeaders
     ? null
     : user?.accessToken?.trim() || null;
-  const shouldAttemptModelProxyToken =
-    !isBootstrapAuthRequest && Boolean(workerIdentityEmail || workerIdentityDeviceId);
-  const modelProxyTokenStartedAt = Date.now();
-  const scopedModelProxyToken = shouldAttemptModelProxyToken
-    ? await createAccountModelProxyAuthToken({
-        secretMaterial: env.AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY,
-        email: workerIdentityEmail,
-        userId: options?.workerIdentity?.userId ?? user?.id ?? null,
-      })
-    : null;
-  const modelProxyTokenCreateMs = shouldAttemptModelProxyToken
-    ? elapsedMs(modelProxyTokenStartedAt)
-    : 0;
-  if (shouldAttemptModelProxyToken || scopedModelProxyToken) {
-    infoLog('[RemoteChatProxy] Model proxy token instrumentation', {
-      originalPath: originalUrl.pathname,
-      targetPath: targetUrlObj.pathname,
-      originalIsModelApi: isModelProxyApiPathForInstrumentation(originalUrl.pathname),
-      targetIsModelApi: isModelProxyApiPathForInstrumentation(targetUrlObj.pathname),
-      targetUrl: urlForLog(targetUrl),
-      method: original.method,
-      attachesRemoteWorkerIdentity,
-      suppressUserAuthHeaders,
-      hasWorkerIdentityEmail: Boolean(workerIdentityEmail),
-      workerIdentityEmailDomain: emailDomainForLog(workerIdentityEmail),
-      hasWorkerIdentityDeviceId: Boolean(workerIdentityDeviceId),
-      authMode: options?.workerIdentity?.authMode ?? null,
-      tokenAttempted: shouldAttemptModelProxyToken,
-      tokenAttached: Boolean(scopedModelProxyToken),
-      tokenCreateMs: modelProxyTokenCreateMs,
-    });
-  }
   if (workerIdentityEmail) {
     headers.set(PUBLIC_API_REMOTE_AUTH_USER_EMAIL_HEADER, workerIdentityEmail);
   } else {
@@ -2293,11 +2252,7 @@ const createProxiedRequest = async (
   } else {
     headers.delete('x-aglit-user-token');
   }
-  if (scopedModelProxyToken) {
-    headers.set('x-aglit-model-proxy-token', scopedModelProxyToken);
-  } else {
-    headers.delete('x-aglit-model-proxy-token');
-  }
+  headers.delete('x-aglit-model-proxy-token');
   if (forwardedCookies) {
     headers.set('Cookie', forwardedCookies);
   }

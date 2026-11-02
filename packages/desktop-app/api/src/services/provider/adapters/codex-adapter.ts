@@ -831,13 +831,10 @@ export class CodexAdapter implements ProviderAdapter {
       AGLIT_CODEX_REASONING_EFFORT:
         env.AGLIT_CODEX_REASONING_EFFORT ?? process.env.AGLIT_CODEX_REASONING_EFFORT,
     });
-    const publicModelProxyToken = env.AGLIT_PUBLIC_API_ACCESS_TOKEN?.trim();
     const localProxyDummyToken = env.AGLIT_PROXY_DUMMY_TOKEN?.trim();
     const selectedConnection = directDevelopmentAccount ? null : resolveCodexModelConnection(env);
     const preferLocalModelProxy = selectedConnection?.local ?? false;
-    const aglitModelProviderEnvKey = preferLocalModelProxy
-      ? 'AGLIT_PROXY_DUMMY_TOKEN'
-      : 'AGLIT_PUBLIC_API_ACCESS_TOKEN';
+    const aglitModelProviderEnvKey = 'AGLIT_PROXY_DUMMY_TOKEN';
     const aglitModelProviderBaseUrl = (
       selectedConnection?.baseUrl ?? ''
     )
@@ -847,7 +844,7 @@ export class CodexAdapter implements ProviderAdapter {
       // to this config value, so retain the broker's versioned API boundary.
       .replace(/^http:\/\/127\.0\.0\.1:49281$/, 'http://127.0.0.1:49281/v1');
     env.OPENAI_BASE_URL = resolveCodexOpenAiCompatibleBaseUrl(aglitModelProviderBaseUrl);
-    const openAiApiKey = preferLocalModelProxy ? localProxyDummyToken : publicModelProxyToken;
+    const openAiApiKey = localProxyDummyToken;
     if (openAiApiKey) {
       env.OPENAI_API_KEY = openAiApiKey;
     }
@@ -855,6 +852,7 @@ export class CodexAdapter implements ProviderAdapter {
     // identifiers describe requests only; authentication and account pools remain server-owned.
     const attributionHeaders = {
       'x-aglit-session-id': params.sessionId,
+      ...(env.AGLIT_MODEL_CONNECTION_ID ? { 'x-aglit-model-connection-id': env.AGLIT_MODEL_CONNECTION_ID } : {}),
       ...(env.AGLIT_WORKSPACE_ID?.trim()
         ? { 'x-aglit-workspace-id': env.AGLIT_WORKSPACE_ID.trim() }
         : {}),
@@ -1174,19 +1172,10 @@ ${aglitModelProviderConfig}`;
     if (localModelProxyBaseUrl) {
       env.AGLIT_LOCAL_MODEL_PROXY_BASE_URL = localModelProxyBaseUrl;
     }
-    const processOpenAiBaseUrl =
-      env.AGLIT_LOCAL_MODEL_PROXY_BASE_URL?.trim() ||
-      env.AGLIT_PUBLIC_MODEL_PROXY_BASE_URL?.trim() ||
-      'http://127.0.0.1:49281/backend-api/codex';
-    env.OPENAI_BASE_URL = resolveCodexOpenAiCompatibleBaseUrl(processOpenAiBaseUrl);
-    if (!env.OPENAI_API_KEY?.trim()) {
-      const dummyToken = env.AGLIT_PROXY_DUMMY_TOKEN?.trim();
-      const publicToken = env.AGLIT_PUBLIC_API_ACCESS_TOKEN?.trim();
-      if (dummyToken) {
-        env.OPENAI_API_KEY = dummyToken;
-      } else if (publicToken) {
-        env.OPENAI_API_KEY = publicToken;
-      }
+    if (env.AGLIT_LOCAL_MODEL_PROXY_BASE_URL && env.AGLIT_PROXY_DUMMY_TOKEN) {
+      const connection=resolveCodexModelConnection(env);
+      env.OPENAI_BASE_URL=resolveCodexOpenAiCompatibleBaseUrl(connection.baseUrl);
+      env.OPENAI_API_KEY=connection.token;
     }
 
     if (usesCustomerDevelopmentCodexAccount()) removeDevelopmentCodexProxyEnvironment(env);

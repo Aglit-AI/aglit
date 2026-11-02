@@ -2523,7 +2523,7 @@ paths:
   /models/connections/publication: {"put":{"$ref":"runtime-api.openapi.yaml#/paths/~1models~1connections~1publication/put"}}
   /models/connections/{connection_id}: {"delete":{"$ref":"runtime-api.openapi.yaml#/paths/~1models~1connections~1{connection_id}/delete"}}
   /models/catalog: {"post":{"$ref":"runtime-api.openapi.yaml#/paths/~1models~1catalog/post"}}
-  /models/responses: {"post":{"$ref":"runtime-api.openapi.yaml#/paths/~1models~1responses/post"}}
+  /models/credentials: {"post":{"$ref":"runtime-api.openapi.yaml#/paths/~1models~1credentials/post"}}
 
   /agents/{agentId}/memories:
     $ref: './runtime-api.openapi.yaml#/paths/~1agents~1{agentId}~1memories'
@@ -2542,3 +2542,9 @@ paths:
 
   /agents/{agentId}/approval-settings:
     $ref: './runtime-api.openapi.yaml#/paths/~1agents~1{agentId}~1approval-settings'
+
+  /models/responses: {"post":{"$ref":"runtime-api.openapi.yaml#/paths/~1models~1responses/post"}}
+
+  /models/connections/proxying: {"put":{"$ref":"runtime-api.openapi.yaml#/paths/~1models~1connections~1proxying/put"}}
+
+  /models/connections/pools: {"put":{"$ref":"runtime-api.openapi.yaml#/paths/~1models~1connections~1pools/put"}}

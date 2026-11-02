@@ -6973,7 +6973,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
                       }
                       displayName={
                         isDesktopStream(stream)
-                          ? (effectiveRemoteDevice?.deviceName ??
+                          ? (resolvedAgentName ??
+                            effectiveRemoteDevice?.deviceName ??
                             stream.displayName ??
                             stream.windowName ??
                             stream.appName ??

@@ -1,5 +1,3 @@
-import { readManagedModelEndpoints } from '../services/provider/managed-model-endpoints';
-import { DEFAULT_AGLIT_MODEL, getProviderModels } from '@aglit-ai/types';
 import { UserOAuthRouter } from './user-oauth-router';
 import { registerComputerUseAccessControl } from '../services/sdk/computer-use-control';
 import { readRemoteDeviceIdentity } from '../services/remote/remote-device-identity';
@@ -4286,8 +4284,7 @@ export function createSystemRouter(
         return;
       }
       res.setHeader('cache-control', 'no-store');
-      try { res.json(await readManagedModelEndpoints(process.env, DEFAULT_AGLIT_MODEL, getProviderModels('codex').map(model => model.id))); }
-      catch { res.status(503).json({ error: 'Managed model endpoint unavailable' }); }
+      res.json({endpoints:[]});
     }),
   });
 

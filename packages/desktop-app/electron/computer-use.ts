@@ -1,12 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import { PROVIDER_DEFAULT_MODEL_SELECTION } from '@aglit-ai/types';
-import { loginComputerUseCopilot, computerUseCopilotLoginState, restoreComputerUseCopilot } from './computer-use-copilot';
+import { loginComputerUseCopilot, computerUseCopilotLoginState, restoreComputerUseCopilot, restoreComputerUseCopilotAccounts } from './computer-use-copilot';
 import { listPackageReferences, resolveManagedWorkspacePrimaryAgentId } from '../api/src/services/workspace/workspace-service';
 import { app, shell } from 'electron';
 import { readRemoteDeviceIdentity } from '../api/src/services/remote/remote-device-identity';
 import { prepareComputerUseModelConnections } from './computer-use-model-connection';
 import { currentModelOwner, userModelConnections } from '../api/src/services/provider/user-model-connections';
-import { prepareUserModelConnectionBroker } from '../api/src/services/provider/model-connection-broker';
+import { prepareUserModelConnectionBroker, registerUserModelConnectionPreparation } from '../api/src/services/provider/model-connection-broker';
 import { validateModelOperation } from '../api/src/routers/model-connections-router';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -143,7 +143,16 @@ export function initializeComputerUse(setup: NativeSetup): void {
     return { enabled: false, cloudRevocation };
   }
 
-  const modelService = async () => { await prepareComputerUseModelConnections(storage); return userModelConnections(storage); };
+  registerUserModelConnectionPreparation(async () => {
+    await prepareComputerUseModelConnections(storage);
+    await restoreComputerUseCopilotAccounts(storage);
+    const owner = await currentModelOwner(storage);
+    const saved = await storage.modelConnections<{ preferred_connection_id: string | null; pools?: { id: string; connection_ids: string[] }[] }>('read', { ownerId: owner.ownerId });
+    const selected = saved.preferred_connection_id;
+    if (selected?.startsWith('local:copilot:') || saved.pools?.some(pool => pool.id === selected && pool.connection_ids.some(id => id.startsWith('local:copilot:'))))
+      await restoreComputerUseCopilot(storage);
+  });
+  const modelService = async () => { await prepareComputerUseModelConnections(storage); await restoreComputerUseCopilotAccounts(storage); return userModelConnections(storage); };
   // Restore only the registered owner's saved connection routing; no automatic
   // endpoint enrollment, serving opt-in or preference change occurs at startup.
   void (async () => {

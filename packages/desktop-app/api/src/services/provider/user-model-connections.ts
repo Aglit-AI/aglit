@@ -1,3 +1,8 @@
+import { container } from 'tsyringe';
+import { SystemSettingsService } from '../system-settings-service';
+import { customModelConnections } from './custom-model-connections';
+import { createLiteLLMAccountTransport } from '@aglit-ai/runtime-api/node/providers/litellm-account-transport';
+import { getVenvPythonPath } from '../../utils/python-env';
 import { ModelConnectionService } from '@aglit-ai/runtime-api/node/providers/model-connection-service';
 import { readLocalModelConnections } from '@aglit-ai/runtime-api/node/providers/local-model-connections';
 import { OAuthStorageHelper, type UnifiedOAuthStorage } from '../core/oauth-storage-schema';
@@ -25,8 +30,21 @@ export async function userModelConnections(storage: FileStorageManager, expected
   const client = createDesktopPublicApiClient();
   return new ModelConnectionService({ ownerId: owner.ownerId, scopeId: owner.sessionId, assertOwner,
     state: (action,payload) => storage.modelConnections(action,payload),
+    dispatchCredential: async (read, body, signal) => {
+      const first = await read();
+      const transport = createLiteLLMAccountTransport({ ownerId: owner.ownerId, accountId: first.accountId,
+        provider: first.provider, python: getVenvPythonPath('litellm'), signal, assertOwner,
+        readBinding: read });
+      try {
+        const result = await transport.dispatch(Buffer.from(JSON.stringify(body)), signal);
+        return { response: result.response, release: async () => { try { await result.release(); } finally { transport.close(); } } };
+      } catch (error) { transport.close(); throw error; }
+    },
     local: async () => {
-      return readLocalModelConnections(owner.ownerId);
+      const accounts = await readLocalModelConnections(owner.ownerId);
+      const endpoints = await customModelConnections({ assertOwner,
+        readEndpoints: async () => (await container.resolve(SystemSettingsService).getSettings()).providerSettings?.customEndpoints ?? [] });
+      return [...accounts,...endpoints];
     },
     remote: (endpoint,path,body,signal,authentication) => requestRemoteModel({ endpoint, origin: getPublicApiBaseUrl(), consoleOrigin: getAppBaseUrl(), identity,
       assertDevice: async deviceId => {

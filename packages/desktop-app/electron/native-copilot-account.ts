@@ -126,6 +126,12 @@ export function createNativeCopilotModelConnection(deps: {
         id: 'local:copilot:' + accountId, name: deps.name ?? 'GitHub Copilot', kind: 'local', available: models.length > 0,
         accountRevision: createHash('sha256').update(auth.token).digest('hex'),
         models: models.map(model => ({ id: model.id, name: model.name, provider: 'copilot' })),
+        async readCredential(model) {
+          await live(); const models = await catalog(), auth = await broker.credential(); await live();
+          if (!models.some(value => value.id === model)) throw Error('Copilot model unavailable');
+          return { ownerId, accountId, provider: 'openai', credentialKind: 'github-copilot', baseUrl: auth.baseUrl, apiKey: auth.token,
+            models: models.map(value => ({ id: value.id, gatewayModel: value.gatewayModel })) };
+        },
         async dispatch(request, signal) {
           const bytes = Buffer.from(JSON.stringify(request));
           await live();

@@ -1384,6 +1384,9 @@ p1_agent:
           chatProvider:
             $ref: '#/$defs/Provider'
             description: "Provider for chat/text completions."
+          useModelProxy:
+            type: boolean
+            description: Use the user-configured model proxy connection for this provider and model.
           chatModel:
             type: string
             description: "Model ID for chat completions."

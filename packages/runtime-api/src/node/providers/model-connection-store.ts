@@ -2,8 +2,8 @@
 export type RegisteredModelEndpoint = { id: string; name: string; device_id: string; identity_fingerprint: string };
 export type PublishedModel = { connection_id: string; model_id: string };
 export type ModelAccountPool = { id: string; name: string; connection_ids: string[] };
-export type ModelConnectionState = { revision: number; serving_enabled: boolean; preferred_connection_id: string | null; endpoints: RegisteredModelEndpoint[]; published_models: PublishedModel[]; pools: ModelAccountPool[] };
-export const emptyModelConnectionState = (): ModelConnectionState => ({ revision: 0, serving_enabled: false, preferred_connection_id: null, endpoints: [], published_models: [], pools: [] });
+export type ModelConnectionState = { proxying_enabled: boolean; revision: number; serving_enabled: boolean; preferred_connection_id: string | null; endpoints: RegisteredModelEndpoint[]; published_models: PublishedModel[]; pools: ModelAccountPool[] };
+export const emptyModelConnectionState = (): ModelConnectionState => ({ revision: 0, proxying_enabled: false, serving_enabled: false, preferred_connection_id: null, endpoints: [], published_models: [], pools: [] });
 export function modelConnectionStore(database: any, action: string, payload: any, runTransaction: (fn: () => ModelConnectionState) => () => ModelConnectionState): ModelConnectionState {
   if (!payload || typeof payload.ownerId !== 'string' || !payload.ownerId || payload.ownerId.length > 256) throw Error('Model connection owner required');
   database.exec('CREATE TABLE IF NOT EXISTS model_connection_settings (owner_id TEXT PRIMARY KEY, revision INTEGER NOT NULL, value TEXT NOT NULL)');
@@ -12,6 +12,7 @@ export function modelConnectionStore(database: any, action: string, payload: any
     const state = row ? JSON.parse(row.value) as ModelConnectionState : emptyModelConnectionState();
     state.published_models ??= []; // An old device-wide flag never publishes accounts.
     state.pools ??= [];
+    state.proxying_enabled ??= Boolean(state.preferred_connection_id || state.endpoints.length || state.serving_enabled);
     state.serving_enabled = state.published_models.length > 0;
     return state;
   };
@@ -21,7 +22,10 @@ export function modelConnectionStore(database: any, action: string, payload: any
     const before = JSON.stringify(state);
     if (!Number.isSafeInteger(payload.expected_revision) || payload.expected_revision !== state.revision)
       throw Object.assign(Error('Model connections changed; refresh before retrying'), { code: 'MODEL_CONNECTION_CONFLICT' });
-    if (action === 'save-pool') {
+    if (action === 'set-proxying') {
+      if (typeof payload.enabled !== 'boolean') throw Error('Invalid model proxy setting');
+      state.proxying_enabled = payload.enabled;
+    } else if (action === 'save-pool') {
       const pool = payload.pool as ModelAccountPool;
       if (!pool || Object.keys(pool).sort().join(',') !== 'connection_ids,id,name' ||
           !/^local:pool:[A-Za-z0-9._-]{1,80}$/.test(pool.id) || typeof pool.name !== 'string' ||
@@ -55,6 +59,7 @@ export function modelConnectionStore(database: any, action: string, payload: any
         throw Error('This model already has a published source; unpublish it before selecting another');
       state.published_models = state.published_models.filter(value => !(value.connection_id === payload.connection_id && value.model_id === payload.model_id));
       if (payload.published) {
+        state.proxying_enabled = true;
         if (state.published_models.length >= 256) throw Error('Published model limit reached');
         state.published_models.push({connection_id:payload.connection_id,model_id:payload.model_id});
       }
