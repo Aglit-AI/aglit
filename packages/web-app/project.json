@@ -53,8 +53,7 @@
       "inputs": [
         "^production",
         "sharedGlobals",
-        "{workspaceRoot}/scripts/sync/**/*",
-        "{workspaceRoot}/scripts/music/**/*"
+        "{workspaceRoot}/scripts/sync/**/*"
       ],
       "outputs": [
         "{workspaceRoot}/packages/types/dist",

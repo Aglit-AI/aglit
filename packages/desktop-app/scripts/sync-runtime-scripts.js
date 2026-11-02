@@ -17,22 +17,6 @@ const filesToCopy = [
   }] : []),
   // API scripts
   {
-    source: path.join(packageDir, 'api', 'scripts', 'p1_music_ace_runner.py'),
-    target: path.join(runtimeScriptsDir, 'p1_music_ace_runner.py'),
-  },
-  {
-    source: path.join(packageDir, 'api', 'scripts', 'p1_music_ace_server.py'),
-    target: path.join(runtimeScriptsDir, 'p1_music_ace_server.py'),
-  },
-  {
-    source: path.join(packageDir, 'api', 'scripts', 'p1_music_mlx_runner.py'),
-    target: path.join(runtimeScriptsDir, 'p1_music_mlx_runner.py'),
-  },
-  {
-    source: path.join(packageDir, 'api', 'scripts', 'p1_music_mlx_server.py'),
-    target: path.join(runtimeScriptsDir, 'p1_music_mlx_server.py'),
-  },
-  {
     source: path.join(packageDir, 'api', 'scripts', 'home_assistant_provision.py'),
     target: path.join(runtimeScriptsDir, 'home_assistant_provision.py'),
   },
@@ -82,11 +66,6 @@ const runtimeHelperFiles = [
 const directoriesToCopy = [
   // FFmpeg is resolved from the canonical app.asar.unpacked/node_modules tree.
   // Keep one binary rather than copying a second provider tree into scripts/vendor.
-  // MLX ACE-Step dev harness + runtime helpers (used by p1_music_mlx_runner.py).
-  {
-    source: path.join(packageDir, 'api', 'scripts', 'p1_music_mlx'),
-    target: path.join(runtimeScriptsDir, 'p1_music_mlx'),
-  },
 ];
 
 function ensureDir(dirPath) {

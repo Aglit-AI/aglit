@@ -822,66 +822,6 @@ paths:
           description: Stale state or conflict
         "503":
           description: Pipeline dependency unavailable
-  /api/users/me/music:
-    post:
-      operationId: music_action
-      summary: Submit and inspect owner-scoped music jobs
-      security:
-        - managedDeviceSignature: []
-        - bearerAuth: []
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/MusicRequest'
-      responses:
-        '200':
-          description: Music operation result
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/MusicResult'
-        '400':
-          description: Invalid or unknown input
-        '401':
-          description: Authentication required
-        '403':
-          description: Scope denied
-        '409':
-          description: Idempotency conflict, cancelled job or stale lease
-        '503':
-          description: Storage or compute unavailable
-  /api/users/me/music/worker:
-    post:
-      operationId: music_worker_action
-      summary: Private leased compute protocol; requires dedicated worker signature
-      security:
-        - managedDeviceSignature: []
-        - bearerAuth: []
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/MusicWorkerRequest'
-      responses:
-        '200':
-          description: Music operation result
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/MusicResult'
-        '400':
-          description: Invalid or unknown input
-        '401':
-          description: Authentication required
-        '403':
-          description: Scope denied
-        '409':
-          description: Idempotency conflict, cancelled job or stale lease
-        '503':
-          description: Storage or compute unavailable
   /api/device-recovery/restarts:
     post:
       operationId: request_employee_vm_restart
@@ -6491,9 +6431,6 @@ components:
               integration: { type: string, enum: [desktop-runner, resource-runner, shared-release, local, pending] }
               note: { type: string }
               url: { type: string }
-    MusicRequest: {"oneOf":[{"type":"object","additionalProperties":false,"properties":{"action":{"type":"string","const":"capabilities"}},"required":["action"]},{"type":"object","additionalProperties":false,"properties":{"action":{"type":"string","const":"import_audio"},"audio_base64":{"type":"string","minLength":1,"maxLength":41943040}},"required":["action","audio_base64"]},{"type":"object","additionalProperties":false,"properties":{"action":{"type":"string","const":"separate"},"asset_id":{"type":"string","minLength":1,"maxLength":200},"idempotency_key":{"type":"string","minLength":1,"maxLength":200}},"required":["action","asset_id","idempotency_key"]},{"type":"object","additionalProperties":false,"properties":{"action":{"type":"string","const":"transcribe_lyrics"},"asset_id":{"type":"string","minLength":1,"maxLength":200},"idempotency_key":{"type":"string","minLength":1,"maxLength":200}},"required":["action","asset_id","idempotency_key"]},{"type":"object","additionalProperties":false,"properties":{"action":{"type":"string","const":"replace_lyrics"},"asset_id":{"type":"string","minLength":1,"maxLength":200},"idempotency_key":{"type":"string","minLength":1,"maxLength":200},"original_text":{"type":"string","minLength":1,"maxLength":500},"replacement_text":{"type":"string","minLength":1,"maxLength":500},"start_seconds":{"type":"number","minimum":0,"maximum":300},"end_seconds":{"type":"number","exclusiveMinimum":0,"maximum":300},"seed":{"type":"integer","minimum":0,"maximum":2147483647}},"required":["action","asset_id","idempotency_key","original_text","replacement_text","start_seconds","end_seconds"]},{"type":"object","additionalProperties":false,"properties":{"action":{"type":"string","const":"get_job"},"job_id":{"type":"string","minLength":1,"maxLength":200}},"required":["action","job_id"]},{"type":"object","additionalProperties":false,"properties":{"action":{"type":"string","const":"cancel_job"},"job_id":{"type":"string","minLength":1,"maxLength":200}},"required":["action","job_id"]},{"type":"object","additionalProperties":false,"properties":{"action":{"type":"string","const":"get_asset"},"asset_id":{"type":"string","minLength":1,"maxLength":200}},"required":["action","asset_id"]},{"type":"object","additionalProperties":false,"properties":{"action":{"type":"string","const":"import_score"},"format":{"type":"string","enum":["pdf","png","musicxml","midi"]},"data_base64":{"type":"string","minLength":1,"maxLength":41943040}},"required":["action","format","data_base64"]},{"type":"object","additionalProperties":false,"properties":{"action":{"type":"string","const":"transcribe_notes"},"asset_id":{"type":"string","minLength":1,"maxLength":200},"idempotency_key":{"type":"string","minLength":1,"maxLength":200},"tempo":{"type":"number","minimum":30,"maximum":240}},"required":["action","asset_id","idempotency_key"]},{"type":"object","additionalProperties":false,"properties":{"action":{"type":"string","const":"transcribe_score"},"asset_id":{"type":"string","minLength":1,"maxLength":200},"idempotency_key":{"type":"string","minLength":1,"maxLength":200}},"required":["action","asset_id","idempotency_key"]},{"type":"object","additionalProperties":false,"properties":{"action":{"type":"string","const":"render_score"},"asset_id":{"type":"string","minLength":1,"maxLength":200},"idempotency_key":{"type":"string","minLength":1,"maxLength":200}},"required":["action","asset_id","idempotency_key"]},{"type":"object","additionalProperties":false,"properties":{"action":{"type":"string","const":"generate_song"},"idempotency_key":{"type":"string","minLength":1,"maxLength":200},"prompt":{"type":"string","minLength":1,"maxLength":4000,"description":"Musical style: genre, instruments, vocal character, language and tempo."},"lyrics":{"type":"string","minLength":1,"maxLength":4000,"description":"Words to sing, with section tags such as [Verse] and [Chorus]."},"abc":{"type":"string","minLength":1,"maxLength":20000,"description":"Optional YuE2 melody ABC with Vocal and Ins voices."},"seed":{"type":"integer","minimum":0,"maximum":2147483647},"max_tokens":{"type":"integer","minimum":128,"maximum":2048,"description":"Semantic token budget; defaults to 1024. Inspect truncated flags."}},"required":["action","idempotency_key","prompt","lyrics"]}],"discriminator":{"propertyName":"action"}}
-    MusicResult: {"type":"object","description":"Job status, private output asset references and model diagnostics. YuE2 generates WAV audio; AuK edits bounded lyrics. Listening and score review required.","additionalProperties":true}
-    MusicWorkerRequest: {"oneOf":[{"type":"object","additionalProperties":false,"properties":{"action":{"type":"string","const":"claim"}},"required":["action"]},{"type":"object","additionalProperties":false,"properties":{"action":{"type":"string","const":"heartbeat"},"job_id":{"type":"string","minLength":1,"maxLength":200},"lease_token":{"type":"string","minLength":1,"maxLength":200}},"required":["action","job_id","lease_token"]},{"type":"object","additionalProperties":false,"properties":{"action":{"type":"string","const":"complete"},"job_id":{"type":"string","minLength":1,"maxLength":200},"lease_token":{"type":"string","minLength":1,"maxLength":200},"result":{"type":"object","additionalProperties":true}},"required":["action","job_id","lease_token","result"]},{"type":"object","additionalProperties":false,"properties":{"action":{"type":"string","const":"fail"},"job_id":{"type":"string","minLength":1,"maxLength":200},"lease_token":{"type":"string","minLength":1,"maxLength":200},"error":{"type":"string","maxLength":2000}},"required":["action","job_id","lease_token","error"]},{"type":"object","additionalProperties":false,"properties":{"action":{"type":"string","const":"get_asset"},"job_id":{"type":"string","minLength":1,"maxLength":200},"lease_token":{"type":"string","minLength":1,"maxLength":200},"asset_id":{"type":"string","minLength":1,"maxLength":200}},"required":["action","job_id","lease_token","asset_id"]},{"type":"object","additionalProperties":false,"properties":{"action":{"type":"string","const":"put_asset"},"job_id":{"type":"string","minLength":1,"maxLength":200},"lease_token":{"type":"string","minLength":1,"maxLength":200},"audio_base64":{"type":"string","maxLength":41943040}},"required":["action","job_id","lease_token","audio_base64"]},{"type":"object","additionalProperties":false,"properties":{"action":{"type":"string","const":"put_asset"},"job_id":{"type":"string","minLength":1,"maxLength":200},"lease_token":{"type":"string","minLength":1,"maxLength":200},"format":{"type":"string","enum":["musicxml","midi","svg","pdf","png"]},"data_base64":{"type":"string","minLength":1,"maxLength":41943040}},"required":["action","job_id","lease_token","format","data_base64"]}],"discriminator":{"propertyName":"action"}}
     PublicApiVmRestart:
       type: object
       additionalProperties: false

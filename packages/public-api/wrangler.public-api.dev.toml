@@ -1,7 +1,7 @@
 name = "aglit-public-api"
 main = "src/worker/public-api-worker.ts"
 compatibility_date = "2024-09-23"
-compatibility_flags = ["nodejs_compat"]
+compatibility_flags = ["nodejs_compat", "enable_request_signal"]
 account_id = "8ccd8a0c0c37fbe50594937c55680004"
 
 # Routes for main API worker
@@ -57,8 +57,6 @@ AGLIT_DEVICE_TRANSPORT = "private"
 APP_STORE_MAC_APP_ID = "6826745396"
 # Enabled only with the stored-namespace rename after this wrapper is live.
 PIPELINE_DEVICE_SERVICE_READY = "1"
-MUSIC_WORKER_OWNER_ID = "google_100000000000000000001"
-MUSIC_ENABLED_DEVICE_ID = "ac89116073c26299"
 ENVIRONMENT = "production"
 # Optional dedicated HMAC key for signed session cookies. If unset, production
 # falls back to AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY. Set with:
@@ -226,10 +224,6 @@ new_sqlite_classes = ["TeamAccessState"]
 [[migrations]]
 tag = "vm-restart-state-v1"
 new_sqlite_classes = ["VmRestartState"]
-
-[[durable_objects.bindings]]
-name = "MUSIC_JOBS"
-class_name = "MusicJobState"
 
 [[migrations]]
 tag = "music-jobs-v1"
