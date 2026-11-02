@@ -34,7 +34,7 @@ export function useMobileComputers(accountId: string | null, automatic: boolean,
       }
     });
     return () => { alive = false; };
-  }, [accountId, retry, accountReady]);
+  }, [accountId, retry]);
   useEffect(() => {
     if (!registry) return;
     let alive = true;

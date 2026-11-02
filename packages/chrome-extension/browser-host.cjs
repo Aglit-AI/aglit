@@ -53,7 +53,8 @@ function inspect(userData, chromeRoot = browserRoot()) {
           } catch { continue; }
         }
         const disabled = record.state === 0 || Array.isArray(record.disable_reasons) && record.disable_reasons.length > 0;
-        const enabled = !disabled && (record.state === 1 || record.state === undefined && Array.isArray(record.disable_reasons) && record.disable_reasons.length === 0);
+        const enabled = !disabled && (record.state === 1 || record.state === undefined &&
+          (record.disable_reasons === undefined || Array.isArray(record.disable_reasons) && record.disable_reasons.length === 0));
         return {...extension, root, id, installed:true, enabled, disabled, profile};
       }
     }
