@@ -2,6 +2,7 @@ import type {
   DurableObjectNamespace,
   DurableObjectState,
   KVNamespace,
+  WebSocket as WorkerWebSocket,
 } from '@cloudflare/workers-types';
 import type { PushNotificationAuditRecord } from '@aglit-ai/types';
 
@@ -11,6 +12,63 @@ export const NOTIFICATION_AUDIT_PREFIX = 'push-notification-audit:';
 export const NOTIFICATION_AUDIT_FALLBACK_PREFIX = 'push-notification-audit-fallback:';
 const CONNECTION_MS = 4 * 60_000;
 const encoder = new TextEncoder();
+const notificationFrame = (record: PushNotificationAuditRecord) =>
+  `id: ${record.id}\nevent: notification\ndata: ${JSON.stringify(record)}\n\n`;
+
+/** Keep SSE compatibility and authentication lifetime without pinning the Durable Object. */
+export async function notificationEventStream(
+  stub: NonNullable<ReturnType<typeof notificationEventStub>>,
+  target: URL,
+  signal: AbortSignal
+): Promise<Response> {
+  const upstream = await stub.fetch(target.toString(), { headers: { Upgrade: 'websocket' } });
+  const socket = upstream.webSocket;
+  if (!socket) return upstream as unknown as Response;
+  socket.accept();
+  let cleanup = () => {};
+  const stream = new ReadableStream<Uint8Array>({
+    start(controller) {
+      let closed = false;
+      const close = () => {
+        if (closed) return;
+        closed = true;
+        clearInterval(keepalive);
+        clearTimeout(expiry);
+        signal.removeEventListener('abort', close);
+        socket.removeEventListener('message', message);
+        socket.removeEventListener('close', close);
+        socket.removeEventListener('error', close);
+        try { socket.close(1000, 'Notification subscription ended'); } catch { /* Already closed. */ }
+        try { controller.close(); } catch { /* Reader already cancelled. */ }
+      };
+      const send = (frame: string) => {
+        if (closed) return;
+        if ((controller.desiredSize ?? 0) < -256) { close(); return; }
+        try { controller.enqueue(encoder.encode(frame)); } catch { close(); }
+      };
+      const message = (event: { data: string | ArrayBuffer }) => {
+        if (typeof event.data === 'string') send(event.data);
+      };
+      const keepalive = setInterval(() => send(': keepalive\n\n'), 25_000);
+      const expiry = setTimeout(close, CONNECTION_MS);
+      cleanup = close;
+      socket.addEventListener('message', message);
+      socket.addEventListener('close', close);
+      socket.addEventListener('error', close);
+      signal.addEventListener('abort', close, { once: true });
+      send(': connected\n\n');
+      if (signal.aborted) close();
+    },
+    cancel: () => cleanup(),
+  });
+  return new Response(stream, {
+    headers: {
+      'Content-Type': 'text/event-stream',
+      'Cache-Control': 'no-store',
+      'X-Accel-Buffering': 'no',
+    },
+  });
+}
 
 export type NotificationEventEnv = {
   USER_NOTIFICATION_EVENTS?: DurableObjectNamespace;
@@ -68,6 +126,14 @@ export class UserNotificationEventState {
           this.history = [...this.recent(), record].slice(-100);
           await this.ctx.storage.put('events', this.history);
           for (const listener of this.listeners) listener(record);
+          const frame = notificationFrame(record);
+          for (const socket of this.ctx.getWebSockets()) {
+            try {
+              socket.send(frame);
+            } catch {
+              try { socket.close(1011, 'Notification delivery failed'); } catch { /* Already closed. */ }
+            }
+          }
         }
         await this.ctx.storage.setAlarm(Date.now() + AUDIT_RETENTION_MS);
       });
@@ -75,6 +141,18 @@ export class UserNotificationEventState {
     }
     if (request.method !== 'GET') return new Response(null, { status: 405 });
 
+    if (request.headers.get('Upgrade')?.toLowerCase() === 'websocket') {
+      const pair = new WebSocketPair();
+      const server = pair[1] as unknown as WorkerWebSocket;
+      this.ctx.acceptWebSocket(server);
+      const events = this.recent();
+      const after = url.searchParams.get('after');
+      const index = after ? events.findIndex(event => event.id === after) : -1;
+      for (const event of events.slice(index + 1)) server.send(notificationFrame(event));
+      return new Response(null, { status: 101, webSocket: pair[0] } as ResponseInit);
+    }
+
+    // Compatibility with an overlapping Worker generation that still requests SSE.
     let cleanup = () => {};
     const stream = new ReadableStream<Uint8Array>({
       start: controller => {
@@ -87,11 +165,7 @@ export class UserNotificationEventState {
             return;
           }
           try {
-            controller.enqueue(
-              encoder.encode(
-                `id: ${record.id}\nevent: notification\ndata: ${JSON.stringify(record)}\n\n`
-              )
-            );
+            controller.enqueue(encoder.encode(notificationFrame(record)));
           } catch {
             close();
           }
@@ -136,6 +210,14 @@ export class UserNotificationEventState {
         'X-Accel-Buffering': 'no',
       },
     });
+  }
+
+  webSocketClose(socket: WorkerWebSocket, code: number): void {
+    try { socket.close(code === 1000 ? 1000 : 1001); } catch { /* Already closed. */ }
+  }
+
+  webSocketError(socket: WorkerWebSocket): void {
+    try { socket.close(1011, 'Notification connection failed'); } catch { /* Already closed. */ }
   }
 
   private recent(): PushNotificationAuditRecord[] {

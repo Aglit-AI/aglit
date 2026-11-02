@@ -14,7 +14,7 @@ import {
   type TeamMember,
   type TeamPolicy,
 } from '../team-access-state';
-import { teamsForEmail, type TeamDefinition } from '../team-access-catalog';
+import type { TeamDefinition } from '../team-access-catalog';
 import type { InvitationBootstrapRuntime, PersistedInvitationChat } from '../team-access-bootstrap';
 import {
   RemoteAuthenticationUnavailableError,
@@ -44,7 +44,7 @@ import { infoLog, initializeInfoLogging } from '../../core/info-logging';
 import {
   normalizeEmailAddress,
 } from '../email-login-shared';
-import { isDeviceViewerAuthorizedByTeam, authorizedTeamDeviceIds } from './team-device-access';
+import { isDeviceViewerAuthorizedByTeam, createRequestTeamAccess } from './team-device-access';
 import { createAuthorizedRemoteMiddleware, getAuthorizedRemoteContext, remoteHuman, authorizedRemoteDevice } from './authorized-context';
 import { authenticateRemotePrincipal } from './principal-adapter';
 
@@ -1434,9 +1434,10 @@ export const createRemoteRequestMiddleware = (): MiddlewareHandler => createAuth
       const decisions = new Map<string, boolean>();
       const ownerDevices = new Set<string>();
       let workspaceId = inputs.target.workspaceId || workspaceIds[0] || null;
+      const teamAccess = createRequestTeamAccess(env, viewer.email ?? '');
       let catalogPolicy: Set<string> | undefined;
       const prepareCatalogPolicy = async (ids: string[]): Promise<void> => {
-        catalogPolicy = await authorizedTeamDeviceIds(env, ids, viewer.email ?? '', workspaceId);
+        catalogPolicy = await teamAccess.devices(ids, workspaceId);
       };
       const authorizeDevice = async (deviceId: string): Promise<boolean> => {
         if (decisions.has(deviceId)) return decisions.get(deviceId)!;
@@ -1445,7 +1446,7 @@ export const createRemoteRequestMiddleware = (): MiddlewareHandler => createAuth
         const ownedDevice = identity?.ownerUserId === userId ? owned?.devices?.find(device =>
           remoteDeviceIdsMatch(device.deviceId, deviceId) && device.enabled !== false) : undefined;
         const shared = !ownedDevice && (catalogPolicy ? catalogPolicy.has(deviceId) :
-          await isDeviceViewerAuthorizedByTeam(env, deviceId, viewer.email, workspaceId));
+          (await teamAccess.devices([deviceId], workspaceId)).has(deviceId));
         if (!ownedDevice && !shared) { decisions.set(deviceId, false); return false; }
         const record = await loadGlobalDeviceRegistrationByDeviceId(env, deviceId) ?? ownedDevice ?? null;
         const device = record ? scopedRemoteDeviceToDeviceRegistration(record) : null;
@@ -1483,7 +1484,7 @@ export const createRemoteRequestMiddleware = (): MiddlewareHandler => createAuth
       let visible: DeviceRegistration[] = [];
       if (needsDeviceCatalog) {
         const owned = await loadOwned();
-        const teams = await teamsForEmail(env, viewer.email ?? '');
+        const teams = await teamAccess.teams();
         const teamIds = [...new Set(teams.filter(team => !workspaceId || team.workspaceId === workspaceId).flatMap(team => team.deviceIds))];
         const sharedRecords: ScopedRemoteDeviceRecord[] = [];
         for (let offset = 0; offset < teamIds.length; offset += 20) {
@@ -1501,10 +1502,7 @@ export const createRemoteRequestMiddleware = (): MiddlewareHandler => createAuth
       const selectedDevice = deviceId ? devices.get(deviceId) ?? null : selectPrimaryDevice(visible);
       deviceId = selectedDevice?.deviceId ?? null;
       if (deviceId && !workspaceId && !ownerDevices.has(deviceId)) {
-        const scopes = new Set<string>();
-        for (const team of await teamsForEmail(env, viewer.email ?? '')) {
-          if (team.deviceIds.includes(deviceId) && await isDeviceViewerAuthorizedByTeam(env, deviceId, viewer.email, team.workspaceId)) scopes.add(team.workspaceId);
-        }
+        const scopes = await teamAccess.workspaces(deviceId);
         if (scopes.size !== 1) return c.json({ error: 'explicit_team_workspace_required' }, 400);
         workspaceId = [...scopes][0];
       }
@@ -2350,7 +2348,6 @@ const createProxiedRequest = async (
       workerIdentityDeviceId,
       workerIdentityAuthMode: options?.workerIdentity?.authMode ?? null,
       hasWorkerIdentityUserToken: Boolean(workerIdentityUserToken),
-      hasScopedModelProxyToken: Boolean(scopedModelProxyToken),
       hasRemoteSessionHeader: Boolean(remoteSessionHeader),
       hasRemoteSessionCookie: Boolean(remoteSessionCookie),
       stripRemoteSessionHeader,
