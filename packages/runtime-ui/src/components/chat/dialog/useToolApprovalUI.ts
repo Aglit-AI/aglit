@@ -162,6 +162,9 @@ const rememberDismissal = (key: string, dismissed: boolean) => {
   }
 };
 
+export const isApprovalDialogDismissed = (sessionId: string, approvalId: string): boolean =>
+  readDismissedApprovals().includes(dismissalKey(sessionId, approvalId));
+
 export const rememberApprovalDialogDismissals = (sessionId: string, approvalIds: string[]) => {
   for (const id of approvalIds) rememberDismissal(dismissalKey(sessionId, id), true);
 };
@@ -226,7 +229,7 @@ export function useToolApprovalUI({
     // never an approval decision or a change to authoritative pending state.
     if (
       normalizedApprovalOwnerSessionId &&
-      readDismissedApprovals().includes(dismissalKey(normalizedApprovalOwnerSessionId, approvalId))
+      isApprovalDialogDismissed(normalizedApprovalOwnerSessionId, approvalId)
     ) {
       setDismissedApprovalId(approvalId);
       return;

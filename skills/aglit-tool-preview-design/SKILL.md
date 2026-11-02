@@ -57,6 +57,12 @@ System-prompt inspection previews use the exact inspected window screenshot,
 never a prose reconstruction or an unrelated desktop frame. Match approval and
 thumbnail presentation to exact invocation/stream identities, not shared tool names.
 
+For the on-device mobile computer, verify its native snapshot publisher and
+private runtime asset bridge separately from remote desktop proof. Opening the
+computer needs an initial owned desktop frame; a desktop browser gallery does
+not establish phone capture. Keep tool reasons out of action labels, including
+restored mobile histories, since status labels remain visible when reasons hide.
+
 ## Verification
 
 Inspect the relevant shared primitive and its consumers before editing. Use focused checks and the existing authenticated browser surface; compare a file read, diff, and terminal card at the same compact width. Report if actual UI verification was unavailable. Remote-facing changes require the authorized Public API and proxy rollout; local desktop HMR does not prove production parity.
