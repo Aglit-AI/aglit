@@ -51,7 +51,14 @@ env.AGLIT_DEV_RUNTIME_ROOT_BASE = runtimeBase;
 env.AGLIT_RUNTIME_ROOT = runtime.runtimeRoot;
 env.AGLIT_AI_PATH = runtime.resourcesRoot;
 
-if(values.helper){require('../../packages/desktop-app/scripts/utils/codex-computer-use-bundle.cjs').inspect(values.helper);env.AGLIT_DEV_CODEX_COMPUTER_USE_BUNDLE=values.helper;}
+if(values.helper){
+ require('../../packages/desktop-app/scripts/utils/codex-computer-use-bundle.cjs').inspect(values.helper);
+ env.AGLIT_DEV_CODEX_COMPUTER_USE_BUNDLE=values.helper;
+ // Reuse the input helper paired with this installed native generation.
+ // Preparing the JS runtime alone does not provision native input binaries.
+ const inputHelper=path.join(path.dirname(path.dirname(values.helper)),'app.asar.unpacked','dist-electron','desktop-app','bin','screen-capture-helper.app','Contents','MacOS','screen-capture-helper');
+ if(!env.AGLIT_SCK_HELPER_PATH&&fs.existsSync(inputHelper))env.AGLIT_SCK_HELPER_PATH=inputHelper;
+}
 const app=path.join(root,'source-app');fs.mkdirSync(app,{recursive:true,mode:0o700});if(fs.realpathSync(app)!==app)throw Error('Canonical source app required');fs.writeFileSync(path.join(app,'package.json'),JSON.stringify({name:'aglit-computer-use-source',version:'5.0.0-local.1',main:entry}),{mode:0o600});
 process.stdout.write(JSON.stringify({root,profile,ports:receipt.ports,entry,runtimeRoot:runtime.runtimeRoot,cliEnvironment:{NODE_ENV:'development',AGLIT_DEV_SOURCE_ROOT:sourceRoot,AGLIT_DEV_COMPUTER_USE_ROOT:root}},null,2)+'\n');
 if(!values['prepare-only']){
