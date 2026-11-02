@@ -69,8 +69,9 @@ authorized; a cleared controller error does not prove a build or deployment.
 
 Allen assigned these roles on November 2, 2026. Configure new work through the
 released Aglit CLI; preserve each computer's existing profile, employee identity,
-original physical host and active command receipts. Finish admitted builds on
-Agle before directing future work to the assigned runner. These assignments do
+original physical host and active command receipts. Allen cancelled Agle’s local
+builds on November 2; keep local build admission disabled while provisioning the
+assigned runners. Preserve the interrupted builds and receipts. These assignments do
 not claim that credentials, disk capacity or authenticated runner bindings have
 already been provisioned.
 
@@ -82,7 +83,10 @@ already been provisioned.
 | Android / Google Play | Brian | Reuse Brian's mobile source/dependency caches |
 | Installer acceptance | Miki | Canary only; no source builds or development Host installs |
 
-Serialize iOS and Android native compilation on Brian. Reuse that machine's
+Run independent computers concurrently. Bound compiler workers on each computer
+so native builds leave memory and CPU available for the interactive desktop.
+Brian may run iOS and Android concurrently when measured memory and disk capacity
+allow it; serialize only those native phases that exceed his capacity. Reuse his
 pnpm store and platform-specific Cargo, Gradle, CocoaPods and compiler caches;
 never share mutable compiler outputs between computers. Keep one pipeline/run
 view and one publication owner for each exact source, version and store target.
