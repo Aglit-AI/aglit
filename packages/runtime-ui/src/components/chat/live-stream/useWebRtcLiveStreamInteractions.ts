@@ -2440,7 +2440,8 @@ export const useWebRtcLiveStreamInteractions = ({
 
   const handleMouseUp = useCallback(
     (event: MouseEvent<HTMLDivElement>) => {
-      const hadStreamingButtonDown = mouseFallbackButtonDownRef.current;
+      const hadStreamingButtonDown =
+        pointerMouseButtonDownRef.current || mouseFallbackButtonDownRef.current;
       if (hadStreamingButtonDown) {
         // Click-and-hold already sent mouseDown. The let-go path must send mouseUp
         // even when the data channel blips or the pointer left the video.
@@ -3283,6 +3284,22 @@ export const useWebRtcLiveStreamInteractions = ({
             clientY: event.clientY,
             deltaX,
             deltaY,
+          });
+        }
+        if (
+          pointerDragMovedRef.current &&
+          !pointerMouseButtonDownRef.current &&
+          !mouseFallbackButtonDownRef.current &&
+          interaction.isReady
+        ) {
+          const start = pointerDragStartRef.current;
+          pointerMouseButtonDownRef.current = true;
+          remoteButtonDownPointRef.current = { ...start };
+          void interaction.mouseDown({
+            x: start.x,
+            y: start.y,
+            clickType: 'left',
+            coordinateSystem: start.coordinateSystem,
           });
         }
         if (
