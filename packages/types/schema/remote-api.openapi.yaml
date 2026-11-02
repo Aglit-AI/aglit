@@ -2006,7 +2006,7 @@ paths:
     get:
       operationId: activeChatsStream
       summary: SSE stream for active session updates
-      description: Requires consolidated remote authentication and an authorized device/workspace scope. Initial snapshots and live/replayed session events are filtered against current session ownership or explicit shared recipients; workspace membership alone does not authorize private session metadata. Missing resolved scope is rejected before streaming. Internal notification audiences and action credentials are not returned to browser clients.
+      description: Requires consolidated remote authentication and an authorized device scope. Initial snapshots and live/replayed session events are filtered against current session ownership or explicit shared recipients; device routing identifiers alone do not authorize private session metadata. Missing resolved device scope is rejected before streaming. Internal notification audiences and action credentials are not returned to browser clients.
       tags:
         - Streaming
       parameters:
