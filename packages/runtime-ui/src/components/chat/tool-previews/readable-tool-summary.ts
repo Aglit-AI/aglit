@@ -3,7 +3,7 @@ export function readableToolSummary(value: unknown, depth = 0): string | null {
   if (depth > 10 || value == null) return null;
   if (typeof value === 'string') {
     let text = value.replace(/\s*\[Tool Execution ID: [^\]]+\]/gu, '').trim();
-    if (!text) return null;
+    if (!text || /^(PENDING_APPROVAL|PENDING_EXECUTION)$/iu.test(text)) return null;
     if (/^[{[]/u.test(text)) {
       try {
         return readableToolSummary(JSON.parse(text), depth + 1);

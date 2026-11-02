@@ -807,7 +807,8 @@ function FormattedToolRequestAndResponseComponent({
   const fallbackResponse = renderFallbackSummary(
     fallbackTitle,
     execution.isError,
-    resolveToolResponsePreviewSummary(result, previewMeta?.result)
+    resolveToolResponsePreviewSummary(result, previewMeta?.result) ??
+      toTrimmedString(previewMeta?.toolReason) ?? toTrimmedString(previewMeta?.reason)
   );
 
   const legacyFileActionByToolId: Record<string, string> = {
