@@ -79,7 +79,6 @@ import {
 } from '../chat/chat-orchestrator-service';
 import { FileStorageManager } from '../core/file-storage-manager';
 import { forwardTerminalRequestToOwner } from '../core/terminal/terminal-owner-routing';
-import { SessionManager } from '../core/session-manager';
 import { normalizeToolName, ProviderTool, type ToolExecutionContext } from '../tool/tool-provider-types';
 import { ToolsProviderService } from '../tool/tools-provider-service';
 import { buildGeneratedToolInputError } from '../tool/tool-input-error';
@@ -150,7 +149,6 @@ import {
 } from '@aglit-ai/runtime-api/provider/approval-policy';
 import { getEffectiveScopedToolExecutionAgentId } from '../../routers/remote-access-scoped-tool-execution';
 import {
-  buildApprovalRejectionFollowUpMessage,
   buildApprovalRejectionFollowUpResult,
 } from './tool-rejection-followup';
 import { ACTION_PRESENTATION_EXTENSION } from '../../utils/tool-schema-os-filter';
@@ -1140,7 +1138,6 @@ export class AgentManagementService {
     private toolApprovalService: PausedToolService,
     @inject('LiveStreamControllerService') liveStreamController?: LiveStreamControllerService,
     @inject('RemoteAccessService') private remoteAccessService?: RemoteAccessService,
-    @inject(delay(() => SessionManager)) private sessionManager?: SessionManager,
     @inject('SystemSettingsService')
     private systemSettingsService?: SystemSettingsServiceLike,
   ) {
@@ -4795,8 +4792,7 @@ export class AgentManagementService {
               resolution = await this.toolApprovalService.waitForApprovalResolution(
                 pendingApprovalId,
                 {
-                  pollIntervalMs: 500,
-                  pollerKind: 'dependency_waiter',
+                  waiterKind: 'dependency_waiter',
                   abortSignal: dependencyAbort.signal,
                 }
               );
@@ -5281,7 +5277,6 @@ export class AgentManagementService {
         const approvalResolutionPromise = this.toolApprovalService.waitForApprovalResolution(
           pendingEntry.id,
           {
-            pollIntervalMs: 500,
             // No timeout - approvals wait indefinitely until user responds
           }
         );
@@ -5441,7 +5436,7 @@ export class AgentManagementService {
 
         if (approvalResult.status === 'aborted') {
           approvalStatusForMetadata = 'rejected';
-          verboseLog('🛑 [AgentManagementService] Approval polling aborted (non-stream):', {
+          verboseLog('🛑 [AgentManagementService] Approval request cancelled:', {
             toolExecutionId: pendingEntry.id,
           });
           const abortedResponse: JSONRPCResponse = {
@@ -5456,16 +5451,6 @@ export class AgentManagementService {
           return;
         }
 
-        // Another generation may already have completed this exact execution. Return its
-        // durable result to the original MCP caller instead of performing the action twice.
-        if (approvalResult.entry?.resolvedResult) {
-          res.status(200).json({
-            jsonrpc: '2.0',
-            id: req.body.id || null,
-            result: approvalResult.entry.resolvedResult,
-          });
-          return;
-        }
 
         // Approved! Emit resolved event and fall through to execute the tool
         verboseLog('✅ [AgentManagementService] Approval granted, executing tool (non-stream):', {
@@ -6340,31 +6325,8 @@ export class AgentManagementService {
     }
 
     try {
-      let ensuredPath = sessionPath;
-      if (!fs.existsSync(sessionPath)) {
-        try {
-          const manager =
-            this.sessionManager ??
-            (container.isRegistered(SessionManager) ? container.resolve(SessionManager) : null);
-          if (manager) {
-            ensuredPath = await manager.initializeSession({
-              agentId,
-              sessionId,
-              agentName: agentConfig.name,
-              agentDescription: agentConfig.description,
-              tools: agentConfig.toolIds ?? [],
-            });
-          } else {
-            await fs.promises.mkdir(sessionPath, { recursive: true });
-          }
-        } catch (error) {
-          console.warn(
-            `⚠️ [AgentManagementService] Failed to initialize session folder for ${sessionId}:`,
-            error
-          );
-          await fs.promises.mkdir(sessionPath, { recursive: true });
-        }
-      }
+      const ensuredPath = sessionPath;
+      await fs.promises.mkdir(ensuredPath, { recursive: true });
 
       await this.writeSessionConfigForToolSession(ensuredPath, agentConfig);
       await this.ensureSessionTimelinePath(ensuredPath);
@@ -10035,618 +9997,28 @@ export class AgentManagementService {
     },
     decisionGuard?: () => Promise<void>
   ): Promise<CallToolResult> {
-    const toolApprovalService = this.getToolApprovalService();
-    if (!toolApprovalService) {
-      throw new Error('Tool approval service is unavailable');
-    }
-    await toolApprovalService.ensureStorageLoaded();
-
+    const approvals = this.getToolApprovalService();
+    if (!approvals) throw new Error('Tool approval service is unavailable');
+    await approvals.ensureStorageLoaded();
     if (decisionGuard) await decisionGuard();
-    const pendingApproval = toolApprovalService.getPendingApproval(toolExecutionId);
+    const pending = approvals.getPendingApproval(toolExecutionId);
+    if (!pending || pending.agentId !== agentId) throw new Error('Original pending approval is unavailable');
     if (decisionOptions) {
-      if (!pendingApproval) throw new Error('The exact pending approval is unavailable.');
-      await decisionOptions.beforeDecision(pendingApproval);
-      const current = toolApprovalService.getPendingApproval(toolExecutionId);
-      if (!current) throw new Error('The exact pending approval was already resolved.');
-      decisionOptions.validate(current);
+      await decisionOptions.beforeDecision(pending);
+      if (approvals.getPendingApproval(toolExecutionId) !== pending) throw new Error('Approval changed');
+      decisionOptions.validate(pending);
     }
-    // Approval state is authoritative. Validate it before consuming so a stale or misrouted
-    // request can neither execute caller-supplied fallback data nor remove another agent's entry.
-    if (!pendingApproval || pendingApproval.agentId !== agentId) {
-      const failureReason = pendingApproval ? 'agent mismatch' : 'entry not found';
-      console.warn('⛔ [AgentManagementService] Refusing approval without authoritative state:', {
-        toolExecutionId,
-        requestedAgentId: agentId,
-        pendingAgentId: pendingApproval?.agentId ?? null,
-        failureReason,
-        hasFallbackToolInfo: Boolean(fallbackToolInfo),
-      });
-      throw new Error(`Pending approval ${failureReason} for toolExecutionId ${toolExecutionId}`);
+    if (pending.pausedType !== 'manual' && !approvals.hasExecutionOwner(toolExecutionId)) {
+      throw new Error('The original tool call is no longer waiting; start a new request.');
     }
-    const isManualPendingAction =
-      pendingApproval?.pausedType === 'manual' ||
-      (pendingApproval?.toolName === 'p1_system' &&
-        pendingApproval.arguments?.action === 'request_clarification');
-
-    // Check if this tool execution is already in progress (prevents double execution from rapid clicks)
-    // Manual input tools are expected to remain active while awaiting the user's choice. They
-    // still need their pending approval consumed so the waiting resolver can continue.
-    if (this.isToolExecutionActive(toolExecutionId) && !isManualPendingAction) {
-      if (decisionOptions)
-        throw new Error('Pending execution is already running; inspect its current state.');
-      verboseLog(
-        '⏭️ [AgentManagementService] Tool execution already in progress, skipping duplicate:',
-        { toolExecutionId, agentId }
-      );
-      return {
-        content: [{ type: 'text', text: 'Tool execution already in progress' }],
-        isError: false,
-      };
-    }
-
-    // IMPORTANT: Check for an execution-owner poller BEFORE consuming the approval to avoid race.
-    // When consumePendingApproval is called, it notifies the resolver in waitForApprovalResolution.
-    // The poller then starts unwinding and unregisters itself in its finally block.
-    // If we check after consuming, the poller may have already unregistered,
-    // causing us to execute the tool here even though executeAgentTool will also execute it.
-    const hasExecutionOwnerPollerBeforeConsume =
-      toolApprovalService.hasExecutionOwnerPoller(toolExecutionId);
-    // Another runtime generation can own the original waiter. Its durable owner
-    // is routing metadata: do not steal or replay that execution in this process.
-    const ownedByOtherProcess = Number.isSafeInteger(pendingApproval.executionOwnerPid) &&
-      pendingApproval.executionOwnerPid! > 0 && pendingApproval.executionOwnerPid !== process.pid;
-    if (ownedByOtherProcess) {
-      try { process.kill(pendingApproval.executionOwnerPid!, 0); }
-      catch { throw new Error('The original execution owner is unavailable; this approval cannot replay its action.'); }
-    }
-    const originalOwnerHandlesExecution = hasExecutionOwnerPollerBeforeConsume || ownedByOtherProcess;
-
-    const entry = toolApprovalService.consumePendingApproval(toolExecutionId, {
-      status: 'approved',
-      resolvedAt: new Date().toISOString(),
+    if (pending.sessionId) this.throwIfSessionStopped(pending.sessionId, 'Tool request was stopped');
+    const entry = approvals.consumePendingApproval(toolExecutionId, {
+      status: 'approved', resolvedAt: new Date().toISOString(),
       ...(decisionOptions?.decisionActor ? { decisionActor: decisionOptions.decisionActor } : {}),
       ...(manualActionId ? { chosenActionId: manualActionId } : {}),
     });
-
-    // The entry was present immediately above and this path is synchronous through consumption.
-    // Keep a defensive assertion in case approval storage behavior changes later.
-    if (!entry) {
-      throw new Error(`Pending approval entry not found for toolExecutionId ${toolExecutionId}`);
-    }
-
-    // Persist the approved/executing transition before returning from the approval endpoint.
-    // Without this write, a refresh can rehydrate the old PENDING_APPROVAL tool-use record and
-    // present the same approval again while its command is already running.
-    // A live owner writes its own start/result after receiving the durable
-    // decision. A second start here can overwrite that owner's fast completion.
-    if (!originalOwnerHandlesExecution) await this.logApprovedToolExecutionStart(agentId, entry);
-
-    const { arguments: toolArgs, sessionId, sessionPath } = entry;
-    if (decisionOptions) {
-      // A manager decision never resumes a user-held session. Recheck after the durable
-      // write, which can yield long enough for a user to stop or pause the task.
-      await decisionOptions.beforeDecision(pendingApproval);
-      this.throwIfSessionStopped(sessionId, 'Tool execution cancelled due to session stop');
-    } else if (sessionId) {
-      // A direct user approval is an explicit request to continue this
-      // session, even if its original provider turn has already exited or was stopped.
-      // Clear both in-memory and persisted terminal gates before executing so the
-      // approved result can resume the same native conversation.
-      clearUserCancelledFlag(sessionId);
-      clearFinalizedFlag(sessionId);
-      await clearSessionTerminalState(sessionId, agentId, sessionPath);
-      this.reactivateChatTaskAfterApproval(sessionId);
-    }
-    if (originalOwnerHandlesExecution) {
-      return {
-        content: [{ type: 'text', text: 'Approval recorded for the original execution owner.' }],
-        isError: false,
-      };
-    }
-    const resolvedToolId = entry.presentation.resolvedToolId || entry.toolName;
-    const toolsProviderService = this.requireToolsProviderService();
-
-    let agentConfig: AgentConfig | null = null;
-    try {
-      agentConfig = await this.getAgent(agentId);
-    } catch (error) {
-      console.warn(
-        '⚠️ [AgentManagementService] Failed to load agent config while approving tool execution:',
-        {
-          agentId,
-          toolExecutionId,
-          error,
-        }
-      );
-    }
-
-    const toolTimeoutMs = this.resolveToolTimeoutMillis(
-      agentConfig ?? null,
-      resolvedToolId,
-      toolArgs
-    );
-    const approvedExecutionTimeoutMs =
-      toolTimeoutMs ??
-      this.resolveDeferredToolRecoveryTimeoutMillis(resolvedToolId, toolArgs, null, 0);
-    const toolTimeoutSeconds =
-      approvedExecutionTimeoutMs === null
-        ? null
-        : Math.max(1, Math.round(approvedExecutionTimeoutMs / 1000));
-    const timeoutLabel = toolTimeoutSeconds === null ? '∞' : `${toolTimeoutSeconds}s`;
-    // Check if we have an SSE response stored for this approval
-    const sseResponse = this.sseResponseRegistry.get(toolExecutionId);
-
-    verboseLog(
-      '▶️ [AgentManagementService] Paused action approved, executing tool in background:',
-      {
-        toolExecutionId,
-        agentId,
-        sessionId,
-        toolName: resolvedToolId,
-        hasSSEResponse: !!sseResponse,
-        sseResponseWritableEnded: sseResponse?.writableEnded,
-        timeoutSeconds: toolTimeoutSeconds ?? null,
-        hasExecutionOwnerPoller: hasExecutionOwnerPollerBeforeConsume,
-        skipExecution: hasExecutionOwnerPollerBeforeConsume,
-      }
-    );
-
-    // If the original execution owner is actively polling, skip execution here.
-    // NOTE: We use hasExecutionOwnerPollerBeforeConsume which was checked BEFORE consumePendingApproval
-    // to avoid race conditions where the poller unregisters after being notified
-    if (hasExecutionOwnerPollerBeforeConsume) {
-      verboseLog(
-        '⏭️ [AgentManagementService] Skipping tool execution - active poller will handle it:',
-        { toolExecutionId, toolName: resolvedToolId }
-      );
-      // Return a placeholder result - the actual result will be handled by executeAgentTool
-      return {
-        content: [{ type: 'text', text: 'Tool execution delegated to polling handler' }],
-        isError: false,
-      };
-    }
-
-    // Execute tool asynchronously in background - don't block the approval response
-    void (async () => {
-      const toolStartTime = Date.now();
-      let timeoutHandle: NodeJS.Timeout | null = null;
-      let timeoutPromise: Promise<CallToolResult> | null = null;
-      let cancellationController: AbortController | null = null;
-      if (approvedExecutionTimeoutMs !== null) {
-        timeoutPromise = new Promise<CallToolResult>((_, reject) => {
-          timeoutHandle = setTimeout(() => {
-            const timeoutError = new ToolExecutionCancelledError(
-              `Approved tool execution timed out after ${timeoutLabel}`
-            );
-            console.error(
-              `⏱️  [AgentManagementService] Approved tool timed out: ${resolvedToolId} (${timeoutLabel})`
-            );
-            cancellationController?.abort(timeoutError);
-            reject(timeoutError);
-          }, approvedExecutionTimeoutMs);
-        });
-      }
-
-      this.throwIfSessionStopped(sessionId, 'Tool execution cancelled due to session stop');
-
-      cancellationController = this.registerActiveToolExecution(
-        sessionId,
-        toolExecutionId,
-        resolvedToolId,
-        toolArgs
-      );
-      const abortSignal = cancellationController?.signal;
-      let abortListener: (() => void) | null = null;
-      const cancellationPromise =
-        abortSignal !== undefined
-          ? new Promise<CallToolResult>((_, reject) => {
-              abortListener = () => {
-                abortSignal.removeEventListener('abort', abortListener!);
-                const abortReason =
-                  abortSignal.reason instanceof Error
-                    ? abortSignal.reason
-                    : new ToolExecutionCancelledError('Tool execution cancelled');
-                reject(abortReason);
-              };
-              abortSignal.addEventListener('abort', abortListener);
-            })
-          : null;
-
-      let tool: ProviderTool | null | undefined;
-      let approvedToolDisplayName =
-        normalizeOptionalString(entry.presentation.displayName) ?? resolvedToolId;
-      let approvedToolAppIcon = normalizeOptionalString(entry.presentation.appIcon);
-      let approvedToolAppId = normalizeOptionalString(entry.appId);
-      const approvedToolPresentation = isRecord(entry.previewPayload)
-        ? entry.previewPayload
-        : isRecord(entry.preview)
-          ? entry.preview
-          : null;
-      let approvedToolMetadata: Record<string, unknown> = {
-        resolvedToolId,
-        ...(approvedToolAppIcon ? { appIcon: approvedToolAppIcon } : {}),
-        ...(approvedToolAppId ? { appId: approvedToolAppId } : {}),
-        ...(approvedToolPresentation ? { previewPayload: approvedToolPresentation } : {}),
-      };
-      try {
-        this.throwIfSessionStopped(sessionId, 'Tool execution cancelled due to session stop');
-
-        // Fetch tool metadata for display name
-        tool = await toolsProviderService.findTool(resolvedToolId);
-        approvedToolDisplayName =
-          normalizeOptionalString(entry.presentation.displayName) ??
-          normalizeOptionalString(tool?.displayName) ??
-          resolvedToolId;
-        approvedToolAppIcon =
-          normalizeOptionalString(entry.presentation.appIcon) ??
-          normalizeOptionalString(tool?.appIcon);
-        approvedToolAppId = normalizeOptionalString(entry.appId);
-        approvedToolMetadata = {
-          resolvedToolId,
-          ...(approvedToolAppIcon ? { appIcon: approvedToolAppIcon } : {}),
-          ...(approvedToolAppId ? { appId: approvedToolAppId } : {}),
-          ...(typeof entry.riskScore === 'number' ? { riskScore: entry.riskScore } : {}),
-          ...(approvedToolPresentation ? { previewPayload: approvedToolPresentation } : {}),
-        };
-        if (sessionId) {
-          emitEventToSession(sessionId, {
-            type: 'tool_start',
-            data: {
-              id: toolExecutionId,
-              toolName: resolvedToolId,
-              displayName: approvedToolDisplayName,
-              arguments: toolArgs,
-              timestamp: new Date().toISOString(),
-              metadata: {
-                provider: 'mcp',
-                agentId,
-                sessionId,
-                source: 'automation',
-                isExecuting: true,
-                resolvedToolId,
-                ...(approvedToolAppIcon ? { appIcon: approvedToolAppIcon } : {}),
-                ...(approvedToolAppId ? { appId: approvedToolAppId } : {}),
-                ...(typeof entry.riskScore === 'number' ? { riskScore: entry.riskScore } : {}),
-                ...(approvedToolPresentation ? { previewPayload: approvedToolPresentation } : {}),
-                requiresApprovalConfigured: true,
-                requiresApproval: true,
-                approvalStatus: 'approved',
-              },
-            },
-          });
-        }
-        // Strip internal flags from args before passing to the tool
-        const cleanedToolArgs = { ...toolArgs };
-        delete cleanedToolArgs.__userInitiated;
-        delete cleanedToolArgs.__customToolInvokeReadOnly;
-        delete cleanedToolArgs.x_aglit_ai_tool_approval_image;
-        const approvedExecutionToolContext: AgentToolContext = { isReadOnly: true };
-        if (
-          this.isExecuteToolsWrapperAction({
-            toolName: resolvedToolId,
-            resolvedToolId,
-            args: cleanedToolArgs,
-          })
-        ) {
-          (approvedExecutionToolContext as Record<string, unknown>).executeToolsWrapperApproved =
-            true;
-        }
-        const executionPromise = toolsProviderService.executeTool(resolvedToolId, cleanedToolArgs, {
-          id: toolExecutionId,
-          approvedExecution: true,
-          agentId,
-          sessionId,
-          taskId: sessionPath ? readSessionConfig(sessionPath)?.taskId : undefined,
-          isRemoteSession: entry.isRemoteSession === true,
-          timeoutMs: toolTimeoutMs ?? undefined,
-          toolContext: approvedExecutionToolContext,
-          abortSignal,
-          displayName: approvedToolDisplayName,
-          toolId: resolvedToolId,
-        });
-        const racePromises: Array<Promise<CallToolResult>> = [executionPromise];
-        if (timeoutPromise) {
-          racePromises.push(timeoutPromise);
-        }
-        if (cancellationPromise) {
-          racePromises.push(cancellationPromise);
-        }
-
-        const result =
-          racePromises.length > 1 ? await Promise.race(racePromises) : await executionPromise;
-
-        if (sessionPath) {
-          await this.logToolExecution(agentId, resolvedToolId, toolArgs, result, sessionPath, {
-            toolExecutionId,
-            approvalStatus: 'approved',
-            message: entry.message,
-            displayName: approvedToolDisplayName,
-            metadata: approvedToolMetadata,
-          });
-        }
-
-        verboseLog('✅ [AgentManagementService] Tool execution completed:', {
-          toolExecutionId,
-          toolName: resolvedToolId,
-          durationMs: Date.now() - toolStartTime,
-          timeoutSeconds: toolTimeoutSeconds ?? null,
-        });
-
-        const completionEvent = {
-          type: 'tool_complete',
-          data: {
-            id: toolExecutionId,
-            toolName: resolvedToolId,
-            displayName: approvedToolDisplayName,
-            arguments: toolArgs,
-            result,
-            isError: result?.isError === true,
-            timestamp: new Date().toISOString(),
-            metadata: {
-              provider: 'mcp',
-              agentId,
-              sessionId: sessionId ?? null,
-              source: 'automation',
-              isExecuting: false,
-              resolvedToolId,
-              ...(approvedToolAppIcon ? { appIcon: approvedToolAppIcon } : {}),
-              ...(approvedToolAppId ? { appId: approvedToolAppId } : {}),
-              ...(typeof entry.riskScore === 'number' ? { riskScore: entry.riskScore } : {}),
-              ...(approvedToolPresentation ? { previewPayload: approvedToolPresentation } : {}),
-              requiresApprovalConfigured: true,
-              requiresApproval: true,
-              approvalStatus: 'approved',
-            },
-          },
-        };
-
-        const providerActive = sessionId ? this.isSessionProviderActive(sessionId) : false;
-        const shouldResumeSession = this.shouldResumeAfterApprovedBackgroundExecution({
-          sessionPath,
-          providerActive,
-          sseResponse,
-        });
-
-        // Send completion event through SSE response if available
-        if (sseResponse && !sseResponse.writableEnded) {
-          try {
-            verboseLog('📤 [AgentManagementService] Sending tool_complete via SSE:', {
-              toolExecutionId,
-              event: completionEvent,
-            });
-            sseResponse.write(`data: ${JSON.stringify(completionEvent)}\n\n`);
-            sseResponse.end();
-            verboseLog('✅ [AgentManagementService] Sent result via SSE response');
-          } catch (err) {
-            console.warn('⚠️ [AgentManagementService] Failed to write to SSE response:', err);
-          } finally {
-            // Clean up the stored response
-            this.sseResponseRegistry.delete(toolExecutionId);
-          }
-
-          if (shouldResumeSession && sessionId && sessionPath) {
-            verboseLog(
-              '🔄 [AgentManagementService] Approved tool result sent via stale SSE; resuming session:',
-              {
-                sessionId,
-                toolExecutionId,
-                providerActive,
-                hasLiveSseResponse: Boolean(sseResponse && !sseResponse.writableEnded),
-              }
-            );
-            const resumeSessionPath =
-              sessionPath ||
-              container
-                .resolve<FileStorageManager>('StorageManager')
-                .getFullFilePath(['sessions', sessionId], {
-                  ensureParent: false,
-                });
-            void this.triggerSessionResume({
-              agentId,
-              sessionId,
-              sessionPath: resumeSessionPath,
-              toolName: resolvedToolId,
-              toolResult: result,
-            });
-          }
-        } else {
-          console.warn(
-            '⚠️ [AgentManagementService] No SSE response available, falling back to emitEventToSession:',
-            {
-              toolExecutionId,
-              hasSSEResponse: !!sseResponse,
-              sseResponseWritableEnded: sseResponse?.writableEnded,
-              hasSessionId: !!sessionId,
-            }
-          );
-          if (sessionId) {
-            emitEventToSession(sessionId, completionEvent);
-
-            // UI/session subscribers are not the same as the transport the model is blocked on.
-            // If the original SSE response is gone, or the provider is already inactive, resume
-            // the session so the approved tool result can get back into the model loop.
-            if (shouldResumeSession && sessionPath) {
-              verboseLog(
-                '🔄 [AgentManagementService] Approved background tool requires session resume:',
-                {
-                  sessionId,
-                  toolExecutionId,
-                  providerActive,
-                  hasLiveSseResponse: Boolean(sseResponse && !sseResponse.writableEnded),
-                }
-              );
-              const resumeSessionPath =
-                sessionPath ||
-                container
-                  .resolve<FileStorageManager>('StorageManager')
-                  .getFullFilePath(['sessions', sessionId], {
-                    ensureParent: false,
-                  });
-              void this.triggerSessionResume({
-                agentId,
-                sessionId,
-                sessionPath: resumeSessionPath,
-                toolName: resolvedToolId,
-                toolResult: result,
-              });
-            }
-          }
-        }
-      } catch (error) {
-        console.error('❌ [AgentManagementService] Tool execution failed:', error);
-        const errorMessage = error instanceof Error ? error.message : 'Tool execution failed';
-
-        if (sessionPath) {
-          const failureResult = {
-            isError: true,
-            content: [
-              {
-                type: 'text' as const,
-                text: `Error: ${errorMessage}`,
-              },
-            ],
-          };
-
-          await this.logToolExecution(
-            agentId,
-            resolvedToolId,
-            toolArgs,
-            failureResult,
-            sessionPath,
-            {
-              toolExecutionId,
-              approvalStatus: 'approved',
-              message: entry.message ?? `Error: ${errorMessage}`,
-              displayName: approvedToolDisplayName,
-              metadata: approvedToolMetadata,
-            }
-          );
-        }
-
-        const errorResult = {
-          content: [{ type: 'text' as const, text: `Error: ${errorMessage}` }],
-          isError: true,
-        };
-        const providerActive = sessionId ? this.isSessionProviderActive(sessionId) : false;
-        const shouldResumeSession = this.shouldResumeAfterApprovedBackgroundExecution({
-          sessionPath,
-          providerActive,
-          sseResponse,
-        });
-        const errorEvent = {
-          type: 'tool_error',
-          data: {
-            id: toolExecutionId,
-            toolName: resolvedToolId,
-            displayName: approvedToolDisplayName,
-            arguments: toolArgs,
-            result: errorResult,
-            isError: true,
-            error: errorMessage,
-            timestamp: new Date().toISOString(),
-            metadata: {
-              provider: 'mcp',
-              agentId,
-              sessionId: sessionId ?? null,
-              source: 'automation',
-              isExecuting: false,
-              resolvedToolId,
-              ...(approvedToolAppIcon ? { appIcon: approvedToolAppIcon } : {}),
-              ...(approvedToolAppId ? { appId: approvedToolAppId } : {}),
-              ...(typeof entry.riskScore === 'number' ? { riskScore: entry.riskScore } : {}),
-              requiresApprovalConfigured: true,
-              requiresApproval: true,
-              approvalStatus: 'approved',
-            },
-          },
-        };
-
-        // Send error through SSE response if available
-        if (sseResponse && !sseResponse.writableEnded) {
-          try {
-            sseResponse.write(`data: ${JSON.stringify(errorEvent)}\n\n`);
-            sseResponse.end();
-            verboseLog('✅ [AgentManagementService] Sent error via SSE response');
-          } catch (err) {
-            console.warn('⚠️ [AgentManagementService] Failed to write error to SSE response:', err);
-          } finally {
-            // Clean up the stored response
-            this.sseResponseRegistry.delete(toolExecutionId);
-          }
-
-          if (shouldResumeSession && sessionId && sessionPath) {
-            verboseLog(
-              '🔄 [AgentManagementService] Approved tool error sent via stale SSE; resuming session:',
-              {
-                sessionId,
-                toolExecutionId,
-                errorMessage,
-                providerActive,
-                hasLiveSseResponse: Boolean(sseResponse && !sseResponse.writableEnded),
-              }
-            );
-            const resumeSessionPath =
-              sessionPath ||
-              container
-                .resolve<FileStorageManager>('StorageManager')
-                .getFullFilePath(['sessions', sessionId], {
-                  ensureParent: false,
-                });
-            void this.triggerSessionResume({
-              agentId,
-              sessionId,
-              sessionPath: resumeSessionPath,
-              toolName: resolvedToolId,
-              toolResult: errorResult as CallToolResult,
-            });
-          }
-        } else if (sessionId) {
-          emitEventToSession(sessionId, errorEvent);
-
-          if (shouldResumeSession && sessionPath) {
-            verboseLog(
-              '🔄 [AgentManagementService] Approved background tool error requires session resume:',
-              {
-                sessionId,
-                toolExecutionId,
-                errorMessage,
-                providerActive,
-                hasLiveSseResponse: Boolean(sseResponse && !sseResponse.writableEnded),
-              }
-            );
-            const resumeSessionPath =
-              sessionPath ||
-              container
-                .resolve<FileStorageManager>('StorageManager')
-                .getFullFilePath(['sessions', sessionId], {
-                  ensureParent: false,
-                });
-            void this.triggerSessionResume({
-              agentId,
-              sessionId,
-              sessionPath: resumeSessionPath,
-              toolName: resolvedToolId,
-              toolResult: errorResult as CallToolResult,
-            });
-          }
-        }
-      } finally {
-        if (timeoutHandle) {
-          clearTimeout(timeoutHandle);
-        }
-        if (abortListener && abortSignal) {
-          abortSignal.removeEventListener('abort', abortListener);
-        }
-        if (sessionId) {
-          this.unregisterActiveToolExecution(sessionId, toolExecutionId);
-        }
-      }
-    })();
-
-    // Return immediately with a placeholder result
-    return {
-      content: [{ type: 'text' as const, text: 'Tool execution started in background...' }],
-    };
+    if (!entry) throw new Error('Approval already resolved');
+    return { content: [{ type: 'text', text: 'Decision delivered to the original tool call.' }], isError: false };
   }
 
   private reactivateChatTaskAfterApproval(sessionId: string): void {
@@ -10675,88 +10047,6 @@ export class AgentManagementService {
    * Handle tool rejection when the pending approval entry is not found (e.g., after app restart).
    * This logs the rejection to the conversation and triggers a session resume with the rejection message.
    */
-  private async rejectToolWithFallback(
-    agentId: string,
-    toolExecutionId: string,
-    toolName: string,
-    toolArgs: Record<string, any>,
-    sessionId: string,
-    reason?: string,
-    hideReasonFromConversation?: boolean
-  ): Promise<void> {
-    const storageManager = container.resolve<FileStorageManager>('StorageManager');
-    const sessionPath = storageManager.getFullFilePath(['sessions', sessionId], {
-      ensureParent: false,
-    });
-
-    const rejectedAt = new Date().toISOString();
-
-    // Log the rejection to the conversation
-    if (sessionPath) {
-      await this.logToolRejection(
-        agentId,
-        toolName,
-        toolArgs,
-        {
-          toolExecutionId,
-          rejectedAt,
-          requestedAt: rejectedAt, // We don't know the original request time
-          reason,
-          displayName: undefined,
-          resolvedToolId: toolName,
-        },
-        sessionPath
-      );
-    }
-
-    console.log(`✅ [AgentManagementService] Fallback tool rejection logged:`, {
-      toolExecutionId,
-      toolName,
-      sessionId,
-      sessionPath,
-      reason,
-    });
-
-    const rejectionReason = reason?.trim();
-
-    // Trigger session resume with the rejection message
-    if (sessionPath) {
-      const resumeMessage = buildApprovalRejectionFollowUpMessage(rejectionReason);
-
-      console.log(`🔄 [AgentManagementService] Triggering session resume after tool rejection:`, {
-        agentId,
-        sessionId,
-        toolName,
-        resumeMessageLength: resumeMessage.length,
-      });
-
-      try {
-        await this.sendSessionResumeRequest({
-          agentId,
-          sessionId,
-          sessionPath,
-          resumeMessage,
-        });
-        console.log(`✅ [AgentManagementService] Session resume request sent successfully`);
-      } catch (error) {
-        console.error(`❌ [AgentManagementService] Failed to send session resume request:`, error);
-      }
-    } else {
-      // Without a resumable provider session, the pending-message queue is the only delivery path.
-      // Do not also queue when resuming: the resume prompt already contains the rejection reason.
-      this.queueRejectionReasonForSession(
-        sessionId,
-        rejectionReason,
-        hideReasonFromConversation,
-        'fallback'
-      );
-      console.warn(
-        `⚠️ [AgentManagementService] Cannot trigger session resume - sessionPath is empty`,
-        { agentId, sessionId, toolName }
-      );
-    }
-  }
-
   async rejectPendingTool(
     agentId: string,
     toolExecutionId: string,
@@ -10792,7 +10082,6 @@ export class AgentManagementService {
       if (!current) throw new Error('The exact pending approval was already resolved.');
       options.validate(current);
     }
-    const fallbackToolInfo = options?.fallbackToolInfo;
     const rejectedAt = new Date().toISOString();
     const rejectionReason = reason?.trim();
     if (options?.decisionGuard) await options.decisionGuard();
@@ -10807,33 +10096,7 @@ export class AgentManagementService {
       ...(options?.decisionActor ? { decisionActor: options.decisionActor } : {}),
     });
 
-    // If entry not found but we have fallback info from UI, use that instead
-    if (!entry || entry.agentId !== agentId) {
-      if (fallbackToolInfo && fallbackToolInfo.toolName && fallbackToolInfo.sessionId) {
-        console.log(
-          `🔄 [AgentManagementService] Pending approval not found for rejection, using fallback tool info:`,
-          {
-            toolExecutionId,
-            agentId,
-            toolName: fallbackToolInfo.toolName,
-            sessionId: fallbackToolInfo.sessionId,
-          }
-        );
-        // Handle rejection with fallback info
-        return this.rejectToolWithFallback(
-          agentId,
-          toolExecutionId,
-          fallbackToolInfo.toolName,
-          fallbackToolInfo.arguments,
-          fallbackToolInfo.sessionId,
-          reason,
-          hideReasonFromConversation
-        );
-      }
-      throw new Error(`Pending approval not found for toolExecutionId ${toolExecutionId}`);
-    }
-
-    void this.maybeResumeDeferredAutoContinue(entry.sessionId);
+    if (!entry || entry.agentId !== agentId) throw new Error('Original pending approval is unavailable');
 
     const { arguments: toolArgs, sessionId, sessionPath, requestedAt } = entry;
     const resolvedToolId = entry.presentation.resolvedToolId || entry.toolName;
@@ -10911,37 +10174,7 @@ export class AgentManagementService {
         this.sseResponseRegistry.delete(toolExecutionId);
       }
     } else if (sessionId) {
-      const providerActive = this.isSessionProviderActive(sessionId);
       emitEventToSession(sessionId, rejectionEvent);
-
-      // UI/session subscribers are not the same as an active model/provider loop.
-      // This happens when the app was restarted and the provider process died.
-      if (sessionPath && !providerActive) {
-        verboseLog(
-          '🔄 [AgentManagementService] Provider not active after rejection, triggering session resume:',
-          {
-            sessionId,
-            toolExecutionId,
-          }
-        );
-        const resumeMessage = buildApprovalRejectionFollowUpMessage(rejectionReason);
-
-        void this.sendSessionResumeRequest({
-          agentId,
-          sessionId,
-          sessionPath,
-          resumeMessage,
-        });
-      } else {
-        // The active provider has no writable SSE response, so inject the reason into its next
-        // tool result. Keep this mutually exclusive with both SSE delivery and provider resume.
-        this.queueRejectionReasonForSession(
-          sessionId,
-          rejectionReason,
-          hideReasonFromConversation,
-          'primary'
-        );
-      }
     }
   }
 
@@ -11039,7 +10272,7 @@ export class AgentManagementService {
       (latest.arguments?.action === 'request_clarification' ||
         latest.arguments?.action === 'respond_to_user');
     if (waitingSystemAction && message) {
-      const hasExecutionOwner = toolApprovalService.hasExecutionOwnerPoller(latest.id);
+      const hasExecutionOwner = toolApprovalService.hasExecutionOwner(latest.id);
       const resolvedEntry = toolApprovalService.consumePendingApproval(latest.id, {
         status: 'approved',
         resolvedAt: new Date().toISOString(),
@@ -11429,94 +10662,6 @@ export class AgentManagementService {
    * Trigger a session resume by making an HTTP request to the provider invocation endpoint.
    * This is used when a tool approval is resolved but the provider process is no longer active.
    */
-  private async triggerSessionResume(options: {
-    agentId: string;
-    sessionId: string;
-    sessionPath: string;
-    toolName: string;
-    toolResult: CallToolResult;
-  }): Promise<void> {
-    const { agentId, sessionId, sessionPath, toolName, toolResult } = options;
-
-    if (
-      wasSessionFinalized(sessionId) ||
-      wasSessionClarificationRequested(sessionId) ||
-      isSessionPersistentlyTerminal(sessionId, agentId, sessionPath)
-    ) {
-      verboseLog('🔄 [AgentManagementService] Skipping resume for already-finalized session', {
-        agentId,
-        sessionId,
-        toolName,
-      });
-      return;
-    }
-
-    if (this.isSessionProviderActive(sessionId)) {
-      verboseLog('🔄 [AgentManagementService] Provider still active, skipping resume request', {
-        agentId,
-        sessionId,
-        toolName,
-      });
-      return;
-    }
-
-    verboseLog('🔄 [AgentManagementService] Triggering session resume after tool approval:', {
-      agentId,
-      sessionId,
-      toolName,
-    });
-
-    try {
-      // Build a resume message that includes the tool result context
-      const contentArray = Array.isArray(toolResult.content) ? toolResult.content : [];
-      const resultText =
-        contentArray
-          .map((c: any) => (typeof c === 'string' ? c : c?.text || ''))
-          .filter(Boolean)
-          .join('\n') || 'Tool execution completed.';
-
-      const resumeMessage = toolResult.isError
-        ? `The tool "${toolName}" that was pending approval has now been executed but encountered an error:\n\n${resultText}\n\nPlease continue with the task, handling this error appropriately.`
-        : `The tool "${toolName}" that was pending approval has now been executed successfully. Here is the result:\n\n${resultText}\n\nPlease continue with the task based on this result.`;
-
-      await this.sendSessionResumeRequest({
-        agentId,
-        sessionId,
-        sessionPath,
-        resumeMessage,
-      });
-    } catch (error) {
-      console.error('❌ [AgentManagementService] Failed to trigger session resume:', {
-        agentId,
-        sessionId,
-        toolName,
-        error,
-      });
-      // Don't throw - this is a best-effort operation
-    }
-  }
-
-  private shouldResumeAfterApprovedBackgroundExecution(options: {
-    sessionPath?: string;
-    providerActive: boolean;
-    sseResponse?: Response | null;
-  }): boolean {
-    const { sessionPath, providerActive, sseResponse } = options;
-    if (isAutomaticSessionResumptionDisabled()) {
-      return false;
-    }
-    if (!sessionPath) {
-      return false;
-    }
-
-    const hasLiveSseResponse = Boolean(sseResponse && !sseResponse.writableEnded);
-    if (!hasLiveSseResponse) {
-      return true;
-    }
-
-    return !providerActive;
-  }
-
   private async resumeAfterDeferredToolCompletion(options: {
     agentId: string;
     sessionId: string;

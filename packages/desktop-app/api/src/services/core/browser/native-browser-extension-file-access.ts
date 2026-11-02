@@ -1,13 +1,13 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
-const extensionId = 'hehggadaopoacecdllhhajmbjkdcmajg';
 const maximumPreferencesBytes = 16 * 1024 * 1024;
 
 /** Observe only the exact profile/preference record selected by the official
  * diagnostic. Chrome owns this setting; setup never edits its preferences.
  * ExtensionSettings.file_url_navigation_allowed is a different permission. */
-export function hasNativeBrowserExtensionFileAccess(profilePath: string, preferencesPath: string): boolean {
+export function hasNativeBrowserExtensionFileAccess(profilePath: string, preferencesPath: string, extensionId: string): boolean {
+  if (!/^[a-p]{32}$/.test(extensionId)) throw new Error('Bundled browser extension identity required');
   if (!path.isAbsolute(profilePath) || !['Preferences', 'Secure Preferences'].some(name =>
     preferencesPath === path.join(profilePath, name)) || fs.realpathSync(profilePath) !== profilePath ||
     fs.realpathSync(preferencesPath) !== preferencesPath)

@@ -48,6 +48,14 @@ export const mergeToolPresentation = (
   });
 };
 
+/** App icons shared by tool approvals, activity pills and streams. */
+export const COMPUTER_APP_ICONS = {
+  chrome: 'data:image/svg+xml;utf8,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path fill="#ea4335" d="M12 12 3.34 7A10 10 0 0 1 22 12Z"/><path fill="#fbbc05" d="M12 12h10A10 10 0 0 1 7 20.66Z"/><path fill="#34a853" d="m12 12-5 8.66A10 10 0 0 1 3.34 7Z"/><circle cx="12" cy="12" r="5" fill="white"/><circle cx="12" cy="12" r="4" fill="#4285f4"/></svg>'),
+  safari: 'data:image/svg+xml;utf8,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><circle cx="12" cy="12" r="11" fill="#e5e7eb"/><circle cx="12" cy="12" r="9.5" fill="#0aa6ed"/><path stroke="white" stroke-width=".7" d="M12 3v2m0 14v2M3 12h2m14 0h2M5.64 5.64l1.42 1.42m9.88 9.88 1.42 1.42M5.64 18.36l1.42-1.42m9.88-9.88 1.42-1.42"/><path fill="#ff3b30" d="m17.5 6.5-3.8 7.2-3.4-3.4Z"/><path fill="white" d="m6.5 17.5 3.8-7.2 3.4 3.4Z"/></svg>'),
+  apple: 'https://cdn.simpleicons.org/apple',
+  windows: 'https://api.iconify.design/logos/microsoft-windows-icon.svg',
+} as const;
+
 /** Portable defaults emitted by runtimes when a target app/favicon is unavailable. */
 export const COMPUTER_TOOL_ICONS = Object.fromEntries(Object.entries({
   browser: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a17 17 0 0 1 0 18 17 17 0 0 1 0-18Z"/>',

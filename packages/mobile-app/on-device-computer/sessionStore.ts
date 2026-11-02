@@ -1,6 +1,7 @@
-import { COMPUTER_TOOL_ICONS } from '@aglit-ai/types';
+import { COMPUTER_APP_ICONS, COMPUTER_TOOL_ICONS } from '@aglit-ai/types';
 import { startMobileTurnTiming, type MobileTurnTiming } from './mobileTurnTiming';
 import { nativeActivityIdentity } from './nativeActivityStreams';
+import { MOBILE_TOOL_APPROVAL_TIMEOUT_MS } from './toolTrust';
 import type { ActiveSessionSnapshot, LiveStream, SessionConversation, SessionMessage, ToolExecutionRecord } from '@aglit-ai/types';
 
 export type NativeSessionSnapshot = {
@@ -27,9 +28,9 @@ export type NativeHarnessEvent =
   | { type: 'text_delta'; delta: string; id?: string }
   | { type: 'message'; id: string; text: string }
   | { type: 'reasoning'; id: string; text: string }
-  | { type: 'tool_start'; id: string; input: Record<string, unknown>; toolName?: string }
-  | { type: 'tool_complete'; id: string; input: Record<string, unknown>; result: unknown; toolName?: string }
-  | { type: 'tool_error'; id: string; input?: Record<string, unknown>; error: string; toolName?: string }
+  | { type: 'tool_start'; id: string; input: Record<string, unknown>; toolName?: string; toolReason?: string }
+  | { type: 'tool_complete'; id: string; input: Record<string, unknown>; result: unknown; toolName?: string; toolReason?: string }
+  | { type: 'tool_error'; id: string; input?: Record<string, unknown>; error: string; toolName?: string; toolReason?: string }
   | { type: 'thread'; threadId: string };
 
 /** Converts actual harness receipts to the existing Aglit timeline DTOs. */
@@ -45,20 +46,21 @@ export function normalizeNativeHarnessEvents(publish: (event: NativeProviderEven
     }
     const previous = tools.get(event.id), input = event.input ?? previous?.arguments ?? {};
     const action = typeof input.action === 'string' ? input.action : 'local_tool';
+    const toolReason = event.toolReason?.trim() || previous?.metadata?.toolReason;
     const previewsDesktop = ['browser_navigate', 'browser_inspect', 'browser_click', 'browser_type', 'browser_back', 'browser_tab_open', 'browser_tab_close', 'browser_tab_select'].includes(action);
     const activity = nativeActivityIdentity(action, typeof input.path === 'string' ? input.path : undefined);
     const toolName = event.toolName === 'p1_task' ? 'p1_task' : 'mini_computer.local_tool';
-    const displayName = toolName === 'p1_task' ? 'Tasks' : action.startsWith('files_') ? 'Files' : action.startsWith('browser_') ? 'Browser' : action === 'terminal_execute' ? 'Terminal' : 'Computer';
+    const displayName = toolName === 'p1_task' ? 'Tasks' : action.startsWith('files_') || action.startsWith('photos_') ? 'Files' : action.startsWith('browser_') ? 'Browser' : action === 'terminal_execute' ? 'Terminal' : 'Computer';
     const completed = event.type !== 'tool_start', failed = event.type === 'tool_error';
     const record: ToolExecutionRecord = {
       id: event.id, toolName, arguments: input,
       result: event.type === 'tool_complete' ? event.result : failed ? { error: event.error } : null,
       isError: failed, timestamp: previous?.timestamp ?? new Date(), filePath: '',
       ...(completed && previous ? { duration: Date.now() - previous.timestamp.getTime() } : {}),
-      presentation: { resolvedToolId: toolName, displayName, ...(toolName === 'p1_task' ? {} : { appIcon: COMPUTER_TOOL_ICONS[action.startsWith('files_') ? 'file' : action.startsWith('browser_') ? 'browser' : action === 'terminal_execute' ? 'terminal' : 'desktop'] }), actionLabel: action.replace(/_/g, ' '), ...(previewsDesktop || activity ? { previewKind: 'live_stream' as const } : {}) },
+      presentation: { resolvedToolId: toolName, displayName, ...(toolName === 'p1_task' ? {} : { appIcon: action.startsWith('browser_') ? COMPUTER_APP_ICONS.safari : action.startsWith('files_') || action.startsWith('photos_') ? COMPUTER_TOOL_ICONS.file : action === 'terminal_execute' ? COMPUTER_TOOL_ICONS.terminal : COMPUTER_APP_ICONS.apple }), actionLabel: typeof toolReason === 'string' ? toolReason : action.replace(/_/g, ' '), ...(previewsDesktop || activity ? { previewKind: 'live_stream' as const } : {}) },
       toolExecutionContext: { resolvedToolId: toolName, status: completed ? failed ? 'error' : 'completed' : 'executing', source: 'mcp' },
       // Browser frames are captured from the actual owned browser window after completion.
-      metadata: { isExecuting: !completed, action, ...(activity ?? {}), ...(previewsDesktop ? {
+      metadata: { isExecuting: !completed, action, ...(toolReason ? { toolReason } : {}), ...(activity ?? {}), ...(previewsDesktop ? {
         streamId: 'mobile-browser', appId: 'app.aglit.mobile-browser', appName: 'Browser', windowId: 'mobile-browser', windowName: 'Browser',
       } : {}) }, provider: 'codex', source: 'automation',
     };
@@ -169,12 +171,13 @@ export class NativeSessionStore {
     this.approvals.set(id, { sessionId, decide });
     const reject = () => decide(false);
     signal.addEventListener('abort', reject, { once: true });
-    const timeout = setTimeout(reject, 90000);
+    const timeout = setTimeout(reject, MOBILE_TOOL_APPROVAL_TIMEOUT_MS);
     try {
       await this.mutate(() => {
         tool.metadata = { ...tool.metadata, status: 'pending_approval', isExecuting: false };
         conversation.pausedAction = { id, type: 'tool', status: 'pending', createdAt: new Date(), agentId: this.agentId, sessionId,
-          tool: { name: tool.toolName, presentation: tool.presentation!, arguments: clone(tool.arguments) } };
+          message: typeof tool.metadata?.toolReason === 'string' ? tool.metadata.toolReason : undefined,
+          tool: { name: tool.toolName, presentation: tool.presentation!, arguments: clone(tool.arguments), metadata: clone(tool.metadata ?? {}) } };
         conversation.pendingApprovals = [conversation.pausedAction];
       });
       this.emit(sessionId, 'tool_start', { data: clone(tool) });

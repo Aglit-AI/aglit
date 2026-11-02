@@ -185,7 +185,6 @@ export async function openLocalHost(report?: (event: NativeRuntimeDiagnostic) =>
           }
         }
         report?.({ operationId: input.operationId, status: reply.status, ...(reply.status >= 400 ? { error: (reply.body as { error?: string }).error } : {}) });
-        if (reply.status >= 400) console.warn('[mobile-stream]', input.operationId, (reply.body as {error?:string}).error);
         return { status: reply.status, headers: reply.headers ?? { 'content-type': 'application/json' }, bodyBase64: reply.bodyBase64 ?? nativeRuntimeBase64(JSON.stringify(reply.body)) };
       }
       const result = await base.request(input);

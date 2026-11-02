@@ -82,8 +82,6 @@ export interface PendingApprovalEntry {
   chosenActionId?: string;
   /** Process owning the original paused execution; routing metadata, never authorization. */
   executionOwnerPid?: number;
-  /** Existing terminal result recovered across a runtime handoff. */
-  resolvedResult?: { content: any[]; isError?: boolean; [key: string]: unknown };
 }
 
 export interface PendingApprovalNotifier {
@@ -109,7 +107,7 @@ interface ExactIdToolUseResolution {
   terminal: ExactIdToolUseRecord | null;
 }
 
-type ApprovalPollerKind = 'execution_owner' | 'dependency_waiter';
+type ApprovalWaiterKind = 'execution_owner' | 'dependency_waiter';
 
 /**
  * PausedToolService
@@ -130,10 +128,8 @@ export class PausedToolService {
   // Keep every waiter: replacing the original resolver with a dependency waiter leaves the
   // approved tool request hung forever even though the approval card has been cleared.
   private approvalResolvers = new Map<string, Set<ApprovalResolver>>();
-  // Track active waiters by approval id. Multiple waiters may exist for the same id.
-  private activePollerCounts = new Map<string, number>();
-  // Track only pollers that own execution of the originally-paused tool call.
-  private executionOwnerPollerCounts = new Map<string, number>();
+  // Only the live original tool call may execute an approved action.
+  private executionOwnerCounts = new Map<string, number>();
   private emailApprovalNotificationsSent = new Set<string>();
   // Promise that resolves when storage loading is complete
   private storageLoadedPromise: Promise<void>;
@@ -483,79 +479,9 @@ export class PausedToolService {
     await this.storageLoadedPromise;
   }
 
-  /**
-   * Check if there's an active poller waiting for this tool execution
-   * Used by approvePendingTool to avoid duplicate execution
-   */
-  hasActivePoller(toolExecutionId: string): boolean {
-    return (this.activePollerCounts.get(toolExecutionId) ?? 0) > 0;
-  }
-
-  /**
-   * Check if an active execution-owner poller exists for this tool execution.
-   * If true, the approval requester will resume and execute the tool itself.
-   */
-  hasExecutionOwnerPoller(toolExecutionId: string): boolean {
-    if ((this.executionOwnerPollerCounts.get(toolExecutionId) ?? 0) > 0) return true;
-    const entry = this.pendingApprovals.get(toolExecutionId);
-    const metadata = this.readApprovalToolUseRecord(entry)?.record.metadata;
-    const ownerPid =
-      metadata && Object.prototype.hasOwnProperty.call(metadata, 'executionOwnerPid')
-        ? metadata.executionOwnerPid
-        : entry?.executionOwnerPid;
-    if (!Number.isSafeInteger(ownerPid) || ownerPid <= 0 || ownerPid === process.pid) return false;
-    try {
-      process.kill(ownerPid, 0);
-      return true;
-    } catch (error) {
-      return (error as NodeJS.ErrnoException).code === 'EPERM';
-    }
-  }
-
-  private readApprovalToolUseRecord(
-    entry: PendingApprovalEntry | undefined,
-    knownFilePath?: string
-  ): { filePath: string; record: Record<string, any> } | null {
-    if (!entry) return null;
-    const sessionPath = this.resolveSessionPath(entry);
-    if (!sessionPath) return null;
-    try {
-      let filePath = knownFilePath;
-      if (!filePath) {
-        const directory = path.join(sessionPath, 'tool-use');
-        const name = fs.readdirSync(directory).find(name => name.endsWith(`_${entry.id}.json`));
-        if (!name) return null;
-        filePath = path.join(directory, name);
-      }
-      return { filePath, record: JSON.parse(fs.readFileSync(filePath, 'utf8')) };
-    } catch {
-      // A partial or unavailable record proves neither approval nor ownership.
-      return null;
-    }
-  }
-
-  private async persistExecutionOwner(
-    entry: PendingApprovalEntry,
-    ownerPid: number | null
-  ): Promise<boolean> {
-    const persisted = this.readApprovalToolUseRecord(entry);
-    if (!persisted) throw new Error(`Missing approval execution record: ${entry.id}`);
-    return this.mutateToolUseJson(persisted.filePath, current => {
-      // Recheck inside the write fence: discovery does not reserve this record.
-      if (!this.approvalRecordIsPending(entry, current)) return null;
-      const currentOwner = current.metadata.executionOwnerPid;
-      if (ownerPid === null) {
-        // Cleanup belongs only to this process; never erase a successor's owner.
-        if (currentOwner !== process.pid) return null;
-      } else {
-        // Waiting is not an ownership transfer, even if another PID looks stale.
-        if (ownerPid !== process.pid ||
-            (currentOwner !== undefined && currentOwner !== null && currentOwner !== process.pid)) {
-          return null;
-        }
-      }
-      return { ...current, metadata: { ...current.metadata, executionOwnerPid: ownerPid } };
-    });
+  /** A persisted PID alone cannot authorize replay of a disconnected tool call. */
+  hasExecutionOwner(toolExecutionId: string): boolean {
+    return (this.executionOwnerCounts.get(toolExecutionId) ?? 0) > 0;
   }
 
   public resolvePendingApproval(
@@ -585,7 +511,7 @@ export class PausedToolService {
       ...(resolution.chosenActionId ? { chosenActionId: resolution.chosenActionId } : {}),
     };
     // Manager decisions must be attributable on the original durable execution before
-    // any resolver/poller can observe the terminal transition. Fail closed if unavailable.
+    // any live caller can observe the terminal transition. Fail closed if unavailable.
     this.persistToolUseApprovalResolution(resolvedEntry, true);
     this.pendingApprovals.set(toolExecutionId, resolvedEntry);
     this.saveToStorage(resolvedEntry);
@@ -700,7 +626,7 @@ export class PausedToolService {
       approvalStatus: entry.status,
       ...(entry.decisionActor ? { approvalDecisionActor: entry.decisionActor } : {}),
       ...(entry.chosenActionId ? { chosenActionId: entry.chosenActionId } : {}),
-      isExecuting: entry.status === 'approved' && this.hasExecutionOwnerPoller(entry.id),
+      isExecuting: entry.status === 'approved' && this.hasExecutionOwner(entry.id),
       resolvedAt,
     };
     parsed.response = {
@@ -1757,7 +1683,7 @@ export class PausedToolService {
   /**
    * Wait for a pending approval to be resolved (approved or rejected).
    * Uses a resolver callback pattern to receive the actual resolution status,
-   * avoiding race conditions where the entry might be consumed before polling sees it.
+   * delivering decisions directly to the live original caller.
    *
    * @param toolExecutionId - The ID of the pending approval to wait for
    * @param options - Configuration options
@@ -1765,195 +1691,36 @@ export class PausedToolService {
    */
   async waitForApprovalResolution(
     toolExecutionId: string,
-    options: {
-      pollIntervalMs?: number;
-      abortSignal?: AbortSignal;
-      pollerKind?: ApprovalPollerKind;
-    } = {}
+    options: { abortSignal?: AbortSignal; waiterKind?: ApprovalWaiterKind } = {}
   ): Promise<{ status: 'approved' | 'rejected' | 'aborted'; entry?: PendingApprovalEntry }> {
     if (options.abortSignal?.aborted) return { status: 'aborted' };
-    const pollerKind = options.pollerKind ?? 'execution_owner';
-    this.incrementPollerCount(this.activePollerCounts, toolExecutionId);
-    if (pollerKind === 'execution_owner') {
-      this.incrementPollerCount(this.executionOwnerPollerCounts, toolExecutionId);
-    }
-
-    let registeredResolver: ApprovalResolver | null = null;
-    let abortListener: (() => void) | null = null;
-    let durableResolutionTimer: NodeJS.Timeout | null = null;
+    const entry = this.pendingApprovals.get(toolExecutionId);
+    if (!entry) return { status: 'aborted' };
+    if (entry.status !== 'pending') return { status: entry.status, entry };
+    const owner = options.waiterKind !== 'dependency_waiter';
+    if (owner && entry.executionOwnerPid !== process.pid) return { status: 'aborted' };
+    let registered: ApprovalResolver | undefined;
+    let abort: (() => void) | undefined;
+    if (owner) this.incrementWaiterCount(this.executionOwnerCounts, toolExecutionId);
     try {
-      // Check if already resolved (entry consumed before we started waiting)
-      const existingEntry = this.pendingApprovals.get(toolExecutionId);
-      if (!existingEntry) {
-        // Entry was already consumed - this shouldn't normally happen, but treat as aborted
-        console.warn(
-          `⚠️ [PausedToolService] waitForApprovalResolution called for non-existent entry: ${toolExecutionId}`
-        );
-        return { status: 'aborted' };
-      }
-
-      // If already resolved (shouldn't happen normally), return immediately
-      if (existingEntry.status === 'approved') {
-        return { status: 'approved', entry: existingEntry };
-      }
-      if (existingEntry.status === 'rejected') {
-        return { status: 'rejected', entry: existingEntry };
-      }
-
-      const initialRecord = this.readApprovalToolUseRecord(existingEntry);
-      let approvalFilePath = initialRecord &&
-        this.approvalRecordMatchesRequest(existingEntry, initialRecord.record)
-        ? initialRecord.filePath
-        : undefined;
-      const durableOwner = approvalFilePath ? initialRecord?.record.metadata.executionOwnerPid : null;
-      if (pollerKind === 'execution_owner' && durableOwner !== undefined &&
-          durableOwner !== null && durableOwner !== process.pid) {
-        return { status: 'aborted' };
-      }
-      if (
-        pollerKind === 'execution_owner' &&
-        approvalFilePath &&
-        existingEntry.executionOwnerPid !== process.pid
-      ) {
-        // New requests publish ownership in their initial record; retain legacy recovery.
-        if (!(await this.persistExecutionOwner(existingEntry, process.pid))) {
-          return { status: 'aborted' };
-        }
-        existingEntry.executionOwnerPid = process.pid;
-        void this.saveToStorage(existingEntry);
-      }
-
-      // Register a resolver to receive the actual resolution when it happens
-      // This avoids the race condition where polling might miss the status change
-      const resolutionPromise = new Promise<PendingApprovalEntry>((resolve, reject) => {
-        registeredResolver = { resolve, reject };
-        let resolvers = this.approvalResolvers.get(toolExecutionId);
-        if (!resolvers) {
-          resolvers = new Set<ApprovalResolver>();
-          this.approvalResolvers.set(toolExecutionId, resolvers);
-        }
-        resolvers.add(registeredResolver);
-
-        // Decisions are durable, while callbacks belong to one process. During handoff the
-        // active generation records approval and the original owner alone resumes execution.
-        durableResolutionTimer = setInterval(
-          () => {
-            // A legacy owner may begin waiting before its execution record is available.
-            // Retry discovery until a matching record exists; never synthesize one here.
-            const discovered = this.readApprovalToolUseRecord(existingEntry, approvalFilePath);
-            const persisted = discovered?.record;
-            if (!discovered || !persisted || !this.approvalRecordMatchesRequest(existingEntry, persisted)) return;
-            approvalFilePath = discovered.filePath;
-            const status = persisted?.metadata?.approvalStatus;
-            // Cancellation can be recorded by a different runtime generation. It must
-            // release the original waiter without authorizing or replaying the command.
-            if (
-              status === 'cancelled' ||
-              status === 'expired' ||
-              persisted?.metadata?.status === 'cancelled' ||
-              persisted?.metadata?.status === 'expired'
-            ) {
-              this.consumePendingApproval(toolExecutionId);
-              reject(new Error('Approval execution cancelled or expired'));
-              return;
-            }
-            if (status !== 'approved' && status !== 'rejected') return;
-            const response = persisted?.response;
-            const hasResult = ['completed', 'error', 'failed'].includes(persisted.metadata.status) &&
-              Array.isArray(response?.content);
-            // Discovery is not an ownership transfer. A different generation may already
-            // be executing the decision; only this durable owner can resume the command.
-            if (status === 'approved' && pollerKind === 'execution_owner' && !hasResult &&
-                persisted.metadata.executionOwnerPid !== process.pid) return;
-            const resolvedEntry: PendingApprovalEntry = {
-              ...existingEntry,
-              status,
-              decisionActor: persisted.metadata.approvalDecisionActor,
-              message: response?.message,
-              chosenActionId: persisted?.metadata?.chosenActionId,
-              ...(hasResult
-                ? { resolvedResult: response }
-                : {}),
-            };
-            // Do not rewrite the tool result or replay the decision from the draining owner.
-            this.consumePendingApproval(toolExecutionId);
-            resolve(resolvedEntry);
-          },
-          Math.max(100, options.pollIntervalMs ?? 500)
-        );
-        durableResolutionTimer.unref?.();
-
-        // Handle abort signal
-        if (options.abortSignal) {
-          abortListener = () => {
-            const currentResolvers = this.approvalResolvers.get(toolExecutionId);
-            if (registeredResolver && currentResolvers) {
-              currentResolvers.delete(registeredResolver);
-              if (currentResolvers.size === 0) {
-                this.approvalResolvers.delete(toolExecutionId);
-              }
-            }
-            reject(new Error('Aborted'));
-          };
-          options.abortSignal.addEventListener('abort', abortListener, { once: true });
-          // The owner-persistence await above can race with caller cancellation.
-          if (options.abortSignal.aborted) abortListener();
-        }
+      const resolved = await new Promise<PendingApprovalEntry>((resolve, reject) => {
+        registered = { resolve, reject };
+        const waiters = this.approvalResolvers.get(toolExecutionId) ?? new Set<ApprovalResolver>();
+        waiters.add(registered);
+        this.approvalResolvers.set(toolExecutionId, waiters);
+        abort = () => reject(new Error('Approval request cancelled'));
+        options.abortSignal?.addEventListener('abort', abort, { once: true });
+        if (options.abortSignal?.aborted) abort();
       });
-
-      try {
-        const resolvedEntry = await resolutionPromise;
-        return {
-          status: resolvedEntry.status as 'approved' | 'rejected',
-          entry: resolvedEntry,
-        };
-      } catch (error) {
-        // Aborted via signal
-        return { status: 'aborted' };
-      }
+      return { status: resolved.status as 'approved' | 'rejected', entry: resolved };
+    } catch {
+      return { status: 'aborted' };
     } finally {
-      if (durableResolutionTimer) clearInterval(durableResolutionTimer);
-      const pending = this.pendingApprovals.get(toolExecutionId);
-      if (
-        pollerKind === 'execution_owner' &&
-        pending?.status === 'pending' &&
-        (this.executionOwnerPollerCounts.get(toolExecutionId) ?? 0) === 1
-      ) {
-        try {
-          if (await this.persistExecutionOwner(pending, null)) {
-            delete pending.executionOwnerPid;
-            void this.saveToStorage(pending);
-          }
-        } catch (error) {
-          console.warn('[PausedToolService] Failed to release approval execution ownership', error);
-        }
-      }
-      // Always unregister when done
-      this.decrementPollerCount(this.activePollerCounts, toolExecutionId);
-      if (pollerKind === 'execution_owner') {
-        this.decrementPollerCount(this.executionOwnerPollerCounts, toolExecutionId);
-      }
-      if (abortListener && options.abortSignal) {
-        options.abortSignal.removeEventListener('abort', abortListener);
-      }
-      // Remove only this waiter. Another owner/dependency waiter for the same approval must
-      // remain registered until it receives the same decision or its own abort signal fires.
-      const currentResolvers = this.approvalResolvers.get(toolExecutionId);
-      if (registeredResolver && currentResolvers) {
-        currentResolvers.delete(registeredResolver);
-        if (currentResolvers.size === 0) {
-          this.approvalResolvers.delete(toolExecutionId);
-        }
-      }
-      if (pollerKind === 'dependency_waiter' && options.abortSignal?.aborted) {
-        console.info('[PausedToolService] Disconnected dependency waiter cleanup', {
-          toolExecutionId,
-          remainingWaiters: this.activePollerCounts.get(toolExecutionId) ?? 0,
-          remainingExecutionOwners: this.executionOwnerPollerCounts.get(toolExecutionId) ?? 0,
-          remainingResolvers: this.approvalResolvers.get(toolExecutionId)?.size ?? 0,
-          approvalStatus: this.pendingApprovals.get(toolExecutionId)?.status,
-        });
-      }
+      if (owner) this.decrementWaiterCount(this.executionOwnerCounts, toolExecutionId);
+      if (abort) options.abortSignal?.removeEventListener('abort', abort);
+      const waiters = this.approvalResolvers.get(toolExecutionId);
+      if (registered) waiters?.delete(registered);
+      if (waiters?.size === 0) this.approvalResolvers.delete(toolExecutionId);
     }
   }
 
@@ -1987,12 +1754,12 @@ export class PausedToolService {
       record.metadata.completedAt == null && record.metadata.resolvedAt == null;
   }
 
-  private incrementPollerCount(map: Map<string, number>, toolExecutionId: string): void {
+  private incrementWaiterCount(map: Map<string, number>, toolExecutionId: string): void {
     const current = map.get(toolExecutionId) ?? 0;
     map.set(toolExecutionId, current + 1);
   }
 
-  private decrementPollerCount(map: Map<string, number>, toolExecutionId: string): void {
+  private decrementWaiterCount(map: Map<string, number>, toolExecutionId: string): void {
     const current = map.get(toolExecutionId) ?? 0;
     if (current <= 1) {
       map.delete(toolExecutionId);
