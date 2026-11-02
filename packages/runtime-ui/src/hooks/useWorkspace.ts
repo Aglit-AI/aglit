@@ -40,6 +40,8 @@ type AglitReferencesResponse = {
 type AglitReferenceSyncResponse = {
   success?: boolean;
   error?: string;
+  needsAuthentication?: boolean;
+  transientFailure?: boolean;
 };
 
 const workspaceReferencesCache = new Map<string, AglitReferenceSummary[]>();
@@ -620,7 +622,14 @@ const syncDirectRemoteReferences = async (
       path: buildWorkspacePackageReferencesSyncServerPath(),
       body: filters,
     });
-    return payload?.success !== false;
+    // A remote employee may have no provider OAuth session, or be temporarily
+    // offline. The server preserves its existing references in both cases;
+    // continue to the authenticated list read instead of failing the refresh.
+    return (
+      payload?.success !== false ||
+      payload.needsAuthentication === true ||
+      payload.transientFailure === true
+    );
   } catch {
     return false;
   }

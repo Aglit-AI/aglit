@@ -19,7 +19,10 @@ import { ApprovalRequestFallback } from './ApprovalRequestFallback';
 import { resolveDesktopPlatformIconDataUri } from './shared/DesktopPlatformIcon';
 import { isToolExecutionHiddenFromPill } from './shared/ToolExecutionPill';
 import { ToolIcon } from './shared/ToolIcon';
-import { ToolPreviewPresentationProvider } from './shared/ToolPreviewPresentation';
+import {
+  ToolPreviewPresentationProvider,
+  useToolPreviewPresentation,
+} from './shared/ToolPreviewPresentation';
 import { buildExecuteToolsChildren } from './shared/executeToolsModel';
 import { resolveTodoAction } from './shared/todoActions';
 import { resolveToolDetailExecution } from './shared/toolDetailExecution';
@@ -46,6 +49,8 @@ import {
   isStandardVisualAction,
 } from './tool-previews/StandardVisualActionPreview';
 import { TimelinePreview } from './tool-previews/TimelinePreview';
+import { SystemPromptPreview } from './tool-previews/SystemPromptPreview';
+import { ExpandableSecureImage } from '../shared/ExpandableSecureMedia';
 import {
   useIsTimelineToolPreview,
   useTimelineToolPreview,
@@ -427,9 +432,6 @@ const extractTextSummary = (result: unknown): string | undefined => {
   return undefined;
 };
 
-// All first-party tools (p1_*) have formatted views - no need for a manual set
-const FIRST_PARTY_TOOL_PREFIX = 'p1_';
-
 const resolveExecutionToolId = (execution: ToolExecutionRecord): string => {
   const metadata =
     execution.metadata && typeof execution.metadata === 'object'
@@ -456,7 +458,7 @@ const resolveExecutionToolId = (execution: ToolExecutionRecord): string => {
 };
 
 export const hasFormattedView = (execution: ToolExecutionRecord): boolean => {
-  return resolveExecutionToolId(execution).startsWith(FIRST_PARTY_TOOL_PREFIX);
+  return Boolean(resolveExecutionToolId(execution)?.trim());
 };
 
 export const hasMeaningfulFormattedRequest = (execution: ToolExecutionRecord): boolean => {
@@ -493,6 +495,7 @@ function FormattedToolRequestAndResponseComponent({
   hideStreamPreview = false,
   showApprovalFallback = false,
 }: FormattedToolRequestAndResponseProps): React.ReactElement | null {
+  const presentation = useToolPreviewPresentation();
   const developerModeEnabled = useProviderSettingsStore(state => state.developerModeEnabled);
   const timelinePreview = useTimelineToolPreview();
   const resolvedToolId = resolveExecutionToolId(execution);
@@ -795,20 +798,28 @@ function FormattedToolRequestAndResponseComponent({
     toTrimmedString(previewMeta?.actionLabel) ??
     toTrimmedString(previewMeta?.displayName) ??
     'Tool activity';
+  const fallbackReason =
+    toTrimmedString(previewMeta?.toolReason) ??
+    toTrimmedString(previewMeta?.reason) ??
+    toTrimmedString(presentation?.reason);
   const fallbackRequest =
     showApprovalFallback && !developerModeEnabled ? (
       <ApprovalRequestFallback
         args={argsRecord}
-        reason={toTrimmedString(previewMeta?.toolReason) ?? toTrimmedString(previewMeta?.reason)}
+        reason={fallbackReason}
       />
     ) : (
-      renderFallbackSummary(fallbackTitle, execution.isError, previewMeta?.toolReason)
+      renderFallbackSummary(fallbackTitle, execution.isError, fallbackReason)
     );
-  const fallbackResponse = renderFallbackSummary(
+  const fallbackImage = extractScreenshotUrl(result, previewMeta);
+  const fallbackResponse = fallbackImage ? (
+    <ExpandableSecureImage src={fallbackImage} alt={fallbackTitle} dialogTitle={fallbackTitle}
+      className="h-36 w-full bg-neutral-100 object-contain" />
+  ) : renderFallbackSummary(
     fallbackTitle,
     execution.isError,
     resolveToolResponsePreviewSummary(result, previewMeta?.result) ??
-      toTrimmedString(previewMeta?.toolReason) ?? toTrimmedString(previewMeta?.reason)
+      fallbackReason
   );
 
   const legacyFileActionByToolId: Record<string, string> = {
@@ -984,6 +995,13 @@ function FormattedToolRequestAndResponseComponent({
       : toolId
   ) as TypedToolId;
   const standardVisualAction = argsRecord.action;
+  if (
+    typedToolId === 'p1_codex_computer' &&
+    (standardVisualAction === 'inspect_system_prompt' || standardVisualAction === 'respond_system_prompt')
+  ) {
+    return <SystemPromptPreview result={result} metadata={componentPreviewMeta}
+      showResponse={showResponse} />;
+  }
   if (isStandardVisualAction(typedToolId, standardVisualAction, previewMeta)) {
     const standardFrameSrc =
       previewFrame && typeof previewFrame.path === 'string'
@@ -999,7 +1017,7 @@ function FormattedToolRequestAndResponseComponent({
         action={standardVisualAction}
         args={argsRecord}
         presentation={previewMeta}
-        reason={toTrimmedString(argsRecord.x_aglit_ai_tool_reason) ?? undefined}
+        reason={fallbackReason ?? undefined}
         frameSrc={standardFrameSrc}
         fallbackFrame={previewFrame}
         overlay={standardOverlay}

@@ -23,7 +23,6 @@ import { isTerminalTranscriptPath } from './terminalAssetPath';
 import { capTerminalContentForVariant } from './terminalContentLimits';
 import { hasVisibleTerminalText, resolveTerminalPreviewContent } from './terminalPreviewState';
 import { selectBestToolLiveStreamPreviewStream } from './toolLiveStreamPreviewSelection';
-import { useTerminalStream } from './useTerminalStream';
 
 export type ClickOverlay = { xPercent: number; yPercent: number };
 
@@ -411,21 +410,8 @@ export const ToolLiveStreamPreview = memo(function ToolLiveStreamPreview({
     };
   }, [explicitTerminalSessionId, liveStreamEntry, preferredSessionId, resolveStreamById, streamId]);
 
-  const liveTerminalSessionId = sharedTerminalPreviewEvent?.sessionId ?? preferredSessionId;
-  const liveTerminalWindowId = sharedTerminalPreviewEvent?.windowId ?? null;
-  const liveTerminalAgentId = sharedTerminalPreviewEvent?.agentId ?? null;
-  const liveTerminal = useTerminalStream({
-    sessionId: liveTerminalSessionId ?? '',
-    streamId: streamId ?? '',
-    terminalSessionId: liveTerminalWindowId,
-    agentId: liveTerminalAgentId,
-    enabled: Boolean(
-      sharedTerminalPreviewEvent?.status === 'running' &&
-        liveTerminalSessionId &&
-        liveTerminalWindowId &&
-        liveTerminalAgentId
-    ),
-  });
+  // Thumbnails consume published chunks and saved output. Only an explicitly
+  // opened interactive terminal should subscribe to its protected PTY endpoint.
 
   const terminalUrl = displayTerminalFramePath
     ? resolveAssetUrl
@@ -551,9 +537,8 @@ export const ToolLiveStreamPreview = memo(function ToolLiveStreamPreview({
       archivedTerminalContent !== null && archivedTerminalContent.length > 0
         ? archivedTerminalContent
         : null,
-    directContent: hasVisibleTerminalText(liveTerminal.content)
-      ? capTerminalContentForVariant(liveTerminal.content, 'compact')
-      : typeof terminalContent === 'string' && hasVisibleTerminalText(terminalContent)
+    directContent:
+      typeof terminalContent === 'string' && hasVisibleTerminalText(terminalContent)
         ? capTerminalContentForVariant(terminalContent, 'compact')
         : null,
     liveChunk: liveTerminalChunk,

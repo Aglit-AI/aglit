@@ -73,12 +73,18 @@ export const ToolPreviewHeader = memo(
         : null;
 
     if (isArtifactBody) {
-      if (!detail && !status && !resolvedAction) return null;
+      // Specialized titles contain result data (file names, app counts, focus
+      // targets). Keep those details while the outer shell owns tool identity.
+      const artifactTitle = normalizedText(title) !== normalizedText(resolvedTitle) ? title : null;
+      const artifactReason = !artifactTitle && !detail ? resolvedReason : null;
+      if (!artifactTitle && !artifactReason && !detail && !status && !resolvedAction) return null;
       return (
         <div
-          className="flex min-w-0 items-center gap-1.5 text-[10px] text-neutral-500"
+          className="flex min-w-0 flex-wrap items-center gap-1.5 text-[10px] leading-[14px] text-neutral-500"
           data-tool-preview-artifact-details
         >
+          {artifactTitle ? <span className={tone === 'error' ? 'text-rose-600' : 'font-medium text-neutral-800'}>{artifactTitle}</span> : null}
+          {artifactReason ? <span className="break-words">{artifactReason}</span> : null}
           {detail}
           <span>{status}</span>
           {resolvedAction && <span className="ml-auto shrink-0">{resolvedAction}</span>}

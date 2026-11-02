@@ -43,7 +43,8 @@ async function start() {
       AGLIT_DEVICE_API_ORIGIN: 'https://{deviceId}-api.aglit.app',
       AGLIT_DEV_WITH_PUBLIC_API: '1',
       DEV_APP_HOST: 'console.aglit.app',
-      DEV_VITE_SERVER_URL: 'http://127.0.0.1:58884/remote-access',
+      // The normal Vite watch build serves remote UI; source Desktop retains HMR.
+      DEV_VITE_SERVER_URL: 'http://127.0.0.1:58885/remote-access',
       DEV_ALLOWED_ORIGINS: 'https://aglit.app,https://console.aglit.app,https://metro.aglit.app',
       // Local execution uses direct fetch to the configured loopback runtime.
       AGLIT_DEVICE_TRANSPORT: 'public',

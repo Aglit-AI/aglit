@@ -5,14 +5,11 @@ const hasRenderedPreview = (container: HTMLElement): boolean => {
     return true;
   }
 
-  if (container.querySelector('img, video, canvas, svg, iframe, object, embed')) {
+  if (container.querySelector('img, video, canvas, iframe, object, embed')) {
     return true;
   }
 
-  return Array.from(container.querySelectorAll<HTMLElement>('*')).some(element => {
-    const rect = element.getBoundingClientRect();
-    return rect.width > 0 && rect.height > 0;
-  });
+  return false;
 };
 
 /** Prefer a rendered response, retaining the request when its renderer returns nothing. */

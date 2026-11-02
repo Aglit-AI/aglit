@@ -53,6 +53,9 @@ export function initializeRemoteSecurityWindow(sessions: RemoteSessionService) {
     created.on('closed',()=>{if(window===created){if(challenge)hidden.add(challenge.challengeId);window=undefined;}});
     void created.loadURL(documentUrl).then(()=>{if(window===created&&valid()){created.show();created.focus();app.focus({steal:false});}}).catch(()=>close()).finally(()=>{loading=false;});
   });
+  // Restore an already-pending challenge after Desktop restarts, even when
+  // the remote browser reuses it without emitting another creation event.
+  sessions.publishSummaryUpdate();
   const expiry=setInterval(()=>{if(challenge&&!valid()){challenge=undefined;close();}},1000);
   app.once('before-quit',()=>{unsubscribe();clearInterval(expiry);close();ipcMain.removeHandler('remote-security-window');});
 }

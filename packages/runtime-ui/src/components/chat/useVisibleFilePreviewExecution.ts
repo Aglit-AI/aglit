@@ -5,6 +5,7 @@ import type { SessionConversation, ToolExecutionRecord } from '@aglit-ai/types';
 import { useSessionConversationStore } from '../../stores/sessionConversationStore';
 import { resolveToolDetailExecution } from './shared/toolDetailExecution';
 import { normalizeToolIdentifier } from './toolIdentifiers';
+import { isStandardVisualAction } from './tool-previews/StandardVisualActionPreview';
 
 /** Compact history omits audited arguments and response bodies. */
 export function needsTerminalOrWaitAudit(execution: ToolExecutionRecord): boolean {
@@ -45,7 +46,18 @@ export function useVisibleFilePreviewExecution(
       toolName === 'p1_file_view' ||
       toolName === 'p1_file_read') &&
     execution.result == null;
-  const needsResult = needsFileResult || needsTerminalOrWaitAudit(execution);
+  const needsVisualResult =
+    enabled &&
+    !execution.fullToolData &&
+    execution.metadata?.isExecuting !== true &&
+    (execution.result == null || typeof execution.result === 'string') &&
+    ((toolName === 'p1_codex_computer' &&
+      (action === 'inspect_system_prompt' || action === 'respond_system_prompt')) || isStandardVisualAction(
+      normalizeToolIdentifier(toolName),
+      action,
+      execution.presentation ?? execution.metadata
+    ));
+  const needsResult = needsFileResult || needsVisualResult || needsTerminalOrWaitAudit(execution);
 
   useEffect(() => {
     if (!needsResult || !agentId || !sessionId || !id || !previewRef.current) return;

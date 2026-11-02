@@ -2127,9 +2127,8 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
           const safeIdentifier = /^[a-zA-Z0-9_.:-]+$/;
           if (
             !requestedDeviceId ||
-            !requestedWorkspaceId ||
             !agentId ||
-            ![requestedDeviceId, requestedWorkspaceId, agentId, sessionId].every(id =>
+            ![requestedDeviceId, agentId, sessionId].every(id =>
               safeIdentifier.test(id)
             )
           ) {

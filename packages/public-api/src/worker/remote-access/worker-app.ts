@@ -2685,7 +2685,7 @@ const serveRemoteAccessPageEntry = async (
       window.__PUBLIC_CHAT_CONFIG__ = ${safeJson(chatConfig)};
       (function() {
         var title = ${safeJson('Aglit AI')};
-        var iconHref = '/favicon.png';
+        var iconHref = '/favicon.png?v=2';
         var applyBranding = function() {
           try {
             if (title) {
@@ -2750,7 +2750,7 @@ const serveRemoteAccessPageEntry = async (
     basePrefix: basePath,
     headHtml: headInjection,
     title: 'Aglit AI',
-    faviconHref: '/favicon.png',
+    faviconHref: '/favicon.png?v=2',
     nonce,
   });
 
