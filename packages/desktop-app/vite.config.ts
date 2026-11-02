@@ -750,6 +750,7 @@ export default defineConfig(async ({ mode, command }): Promise<UserConfig> => {
           '../public-api-client/src/browser-device-identity.ts'
         ),
         '@aglit-ai/public-api-client': path.resolve(__dirname, '../public-api-client/src/index.ts'),
+        '@aglit-ai/host-setup-shared/desktop-oauth-callback': path.resolve(__dirname, '../host-setup-shared/src/contracts/desktop-oauth-callback.cjs'),
         // Types package: resolve subpaths before the main entry.
         '@aglit-ai/types/device-metadata-refresh': path.resolve(
           __dirname,
@@ -769,7 +770,7 @@ export default defineConfig(async ({ mode, command }): Promise<UserConfig> => {
       },
     },
     optimizeDeps: {
-      include: ['dayjs', 'mermaid', '@braintree/sanitize-url', '@tanstack/react-query'],
+      include: ['dayjs', 'mermaid', '@braintree/sanitize-url', '@tanstack/react-query', '@aglit-ai/host-setup-shared/desktop-oauth-callback'],
       // Exclude workspace packages from pre-bundling to enable HMR
       exclude: [
         'electron',

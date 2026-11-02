@@ -363,6 +363,7 @@ export default defineConfig(({ mode, command }) => {
     ],
     alias: [
       { find: '@aglit-ai/host-setup-shared/customer-host-store', replacement: resolve(__dirname, '../host-setup-shared/src/contracts/customer-host-store.cjs') },
+      { find: '@aglit-ai/host-setup-shared/desktop-oauth-callback', replacement: resolve(__dirname, '../host-setup-shared/src/contracts/desktop-oauth-callback.cjs') },
       {
         find: /^micromark-factory-title$/,
         replacement: resolve(__dirname, '../../node_modules/micromark-factory-title/dev/index.js'),
@@ -414,7 +415,7 @@ export default defineConfig(({ mode, command }) => {
   optimizeDeps: {
     // This shared contract is CommonJS source outside node_modules. Serve its
     // optimized ESM wrapper so the browser receives the named export.
-    include: ['@aglit-ai/host-setup-shared/customer-host-store'],
+    include: ['@aglit-ai/host-setup-shared/customer-host-store', '@aglit-ai/host-setup-shared/desktop-oauth-callback'],
     exclude: [
       '@aglit-ai/types',
       '@aglit-ai/public-api-client',

@@ -136,6 +136,7 @@ export default defineConfig(({ mode, command }) => {
     ],
     alias: [
       { find: '@aglit-ai/host-setup-shared/customer-host-store', replacement: resolve(__dirname, '../host-setup-shared/src/contracts/customer-host-store.cjs') },
+      { find: '@aglit-ai/host-setup-shared/desktop-oauth-callback', replacement: resolve(__dirname, '../host-setup-shared/src/contracts/desktop-oauth-callback.cjs') },
       {
         find: /^micromark-factory-title$/,
         replacement: resolve(__dirname, '../../node_modules/micromark-factory-title/dev/index.js'),
@@ -181,7 +182,7 @@ export default defineConfig(({ mode, command }) => {
     sourcemap: false, // Don't generate source maps in production
   },
   optimizeDeps: {
-    include: ['@aglit-ai/host-setup-shared/customer-host-store'],
+    include: ['@aglit-ai/host-setup-shared/customer-host-store', '@aglit-ai/host-setup-shared/desktop-oauth-callback'],
     // Exclude workspace packages from pre-bundling to enable HMR
     exclude: [
       '@aglit-ai/types',

@@ -12,6 +12,10 @@
     "build:native": "tsc -p tsconfig.native.json"
   },
   "exports": {
+    "./desktop-oauth-callback": {
+      "types": "./src/contracts/desktop-oauth-callback.d.cts",
+      "default": "./src/contracts/desktop-oauth-callback.cjs"
+    },
     "./customer-host-store": {
       "types": "./src/contracts/customer-host-store.d.cts",
       "default": "./src/contracts/customer-host-store.cjs"
