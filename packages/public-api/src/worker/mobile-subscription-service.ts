@@ -155,7 +155,8 @@ export async function mobileSubscriptionStatus(env: MobileBillingEnv, user: { id
   const stored = Object.values(account.mobileSubscriptions ?? {}).filter((record): record is StoreSubscription => Boolean(record));
   const verified: StoreSubscription[] = [];
   let verificationUnavailable: unknown;
-  for (const record of releasePolicy.paidAccessEnabled ? stored : []) {
+  const verifySubscriptions = releasePolicy.purchasesEnabled || releasePolicy.paidAccessEnabled;
+  for (const record of verifySubscriptions ? stored : []) {
     // Store APIs refresh at most once per minute; expiry is always enforced, even inside that interval.
     let current: StoreSubscription;
     try {
@@ -172,10 +173,10 @@ export async function mobileSubscriptionStatus(env: MobileBillingEnv, user: { id
     verified.push(current);
   }
   const trial = await accountSubscriptionTrial(env.USER_REGISTRY, account);
-  const currentSubscriptions = releasePolicy.paidAccessEnabled ? verified : stored;
+  const currentSubscriptions = verifySubscriptions ? verified : stored;
   const subscription = currentSubscriptions.filter(record => record.active && record.expiresAt > Date.now()).sort((a, b) => b.expiresAt - a.expiresAt)[0] ?? currentSubscriptions[0];
   const hasSubscription = Boolean(subscription?.active && subscription.expiresAt > Date.now());
-  if (!trial.trialActive && !hasSubscription && verificationUnavailable) throw verificationUnavailable;
+  if (releasePolicy.paidAccessEnabled && !trial.trialActive && !hasSubscription && verificationUnavailable) throw verificationUnavailable;
   const expiresAt = Math.max(trial.trialActive ? trial.trialExpiresAt! : 0, hasSubscription ? subscription!.expiresAt : 0) || null;
   if (schedule && releasePolicy.paidAccessEnabled) {
     if (!env.MOBILE_SUBSCRIPTION_EXPIRY) throw new Error('Subscription expiry scheduler unavailable');

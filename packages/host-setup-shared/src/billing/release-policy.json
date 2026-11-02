@@ -1,3 +1,4 @@
 {
-  "paidAccessEnabled": false
+  "paidAccessEnabled": false,
+  "purchasesEnabled": true
 }

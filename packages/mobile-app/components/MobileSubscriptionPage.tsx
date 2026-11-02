@@ -40,11 +40,10 @@ export function MobileSubscriptionPage({ accountEmail, accessStatus, checking, b
     </View>
     <View style={s.section}>
       <Text style={s.description}>{subscriptionCopy.description}</Text>
-      <Text style={s.details}>{subscriptionCopy.requiredAccess}</Text>
-      <Text style={s.details}>{productIntro.personalPlanNotice}</Text>
+      {subscriptionCopy.benefits.map(benefit => <Text key={benefit} style={s.details}>• {benefit}</Text>)}
     </View>
     <View style={s.section}>
-      {accessStatus?.entitled ? <>
+      {accessStatus?.hasSubscription ? <>
         <Text style={s.details}>{accessStatus.hasSubscription ? 'Pro Anywhere Access is active.' : accessStatus.trialActive ? 'Your Anywhere Access account trial is active.' : 'Anywhere Access is active.'}</Text>
         {accessStatus.trialActive && accessStatus.trialExpiresAt ? <Text style={s.details}>Account trial ends {new Date(accessStatus.trialExpiresAt).toLocaleDateString()}.</Text> : null}
       </> : <>{price ? <>

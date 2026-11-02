@@ -1,6 +1,6 @@
 {
   "title": "Aglit Pro",
-  "description": "Pro enables Anywhere Access and mobile control.",
+  "description": "Pro enables Anywhere Access: securely control your employees across all your devices.",
   "aiCredits": "AI credits are not included. Connect your own AI provider account; its usage limits and billing apply separately.",
   "accountTrial": "New accounts include a 30-day free trial.",
   "requiredAccess": "After your free trial, Pro is required for Anywhere Access. Personal use of the app stays free.",
@@ -8,5 +8,10 @@
   "proPlan": "Pro enables Anywhere Access.",
   "enterprise": "Enterprise use requires a license. Contact support@aglit.ai for enterprise plans.",
   "remoteLoginDescription": "Sign in to control your other computers.",
-  "remoteLoginRequirement": "Anywhere Access requires a subscription after your 30-day account trial."
+  "remoteLoginRequirement": "Anywhere Access requires a subscription after your 30-day account trial.",
+  "benefits": [
+    "Control employees from desktop or mobile.",
+    "Connect as many devices as you need.",
+    "Encrypted connections with optional two-factor security codes."
+  ]
 }
