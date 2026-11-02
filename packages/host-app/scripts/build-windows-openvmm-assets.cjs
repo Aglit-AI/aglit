@@ -1,5 +1,5 @@
 'use strict';
-const fs=require('node:fs'),path=require('node:path'),{createHash}=require('node:crypto'),{execFileSync}=require('node:child_process');
+const fs=require('node:fs'),path=require('node:path'),{createHash,randomUUID}=require('node:crypto'),{execFileSync}=require('node:child_process');
 const pins=require('./windows-openvmm-pins.cjs');
 const hash=bytes=>createHash('sha256').update(bytes).digest('hex');
 const read=(file,maximum,singleLink=true)=>{
@@ -36,11 +36,20 @@ function buildWindowsOpenVmmAssets(options){
  const files={};
  const write=(key,name,bytes)=>{fs.writeFileSync(path.join(resources,name),bytes,{flag:'wx'});files[key]={path:'windows-openvmm/'+name,bytes:bytes.length,sha256:hash(bytes)};};
  for(const row of [...inputs,...clients])write(row.key,row.name,row.bytes);
+ // Framework csc cannot create its temporary output under a long frozen-source path.
+ // Compile in a fresh short private Pipeline directory, then retain the verified bytes.
+ const scratchParent=require('../../../scripts/deploy/pipeline-storage-paths.cjs').buildRoot();
+ const scratch=path.join(scratchParent,'csc-'+randomUUID());
+ if(scratch.length>180)throw Error('Short private compiler directory required');
+ createPrivateWindowsChild(scratchParent,scratch);
+ const environment={...process.env};for(const key of Object.keys(environment))if(['temp','tmp'].includes(key.toLowerCase()))delete environment[key];
+ environment.TEMP=scratch;environment.TMP=scratch;
  for(const input of helperInputs){
-  const name=input.key==='proxy'?'aglit-openvmm-proxy.exe':'aglit-openvmm-relay.exe',target=path.join(resources,name);
-  execFileSync(compiler,['/nologo','/platform:x64','/optimize+',input.key==='relay'?'/target:winexe':'/target:exe',...(input.key==='relay'?['/reference:System.Management.dll','/reference:System.Windows.Forms.dll','/reference:System.Drawing.dll']:[]),'/out:'+target,input.file],{windowsHide:true,timeout:60000,maxBuffer:1024**2});
-  const bytes=read(target,4*1024**2);files[input.key]={path:'windows-openvmm/'+name,bytes:bytes.length,sha256:hash(bytes)};
+  const name=input.key==='proxy'?'aglit-openvmm-proxy.exe':'aglit-openvmm-relay.exe',target=path.join(scratch,name);
+  execFileSync(compiler,['/nologo','/platform:x64','/optimize+',input.key==='relay'?'/target:winexe':'/target:exe',...(input.key==='relay'?['/reference:System.Management.dll','/reference:System.Windows.Forms.dll','/reference:System.Drawing.dll']:[]),'/out:'+target,input.file],{cwd:scratch,env:environment,windowsHide:true,timeout:60000,maxBuffer:1024**2});
+  const bytes=read(target,4*1024**2);fs.writeFileSync(path.join(resources,name),bytes,{flag:'wx'});files[input.key]={path:'windows-openvmm/'+name,bytes:bytes.length,sha256:hash(bytes)};
  }
+ fs.rmSync(scratch,{recursive:true});
  write('notices','NOTICE.txt',combinedNotices);
  const descriptor={kind:'aglit-windows-openvmm-assets-v1',sourceCommit,engineSourceCommit:pins.engineSourceCommit,files};
  if(!validate(descriptor))throw Error('Closed installed OpenVMM descriptor required');
