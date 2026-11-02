@@ -1,12 +1,9 @@
-import { type ReactNode, memo } from 'react';
+import { memo } from 'react';
 
 import { getToolActionInputSchema, getToolSchema, type LiveStream, type VisualFrame } from '@aglit-ai/types';
-import { Camera, MousePointer, Move, Scroll, Type } from 'lucide-react';
 
 import { type ClickOverlay, ToolLiveStreamPreview } from '../live-stream/ToolLiveStreamPreview';
 import { isTerminalProofImagePath } from '../live-stream/terminalAssetPath';
-import { ToolPillIcon } from '../shared/ToolPillIcon';
-import { ScreenshotPreview } from './screenshot-preview';
 
 type VisualActionKind = 'click' | 'drag' | 'frame' | 'scroll' | 'type';
 
@@ -67,83 +64,8 @@ export const isStandardVisualAction = (
   presentation?: Record<string, unknown>
 ): action is string => Boolean(resolveVisualAction(toolId, action, presentation));
 
-const toNumber = (value: unknown): number | undefined =>
-  typeof value === 'number' && Number.isFinite(value) ? value : undefined;
-
 const toString = (value: unknown): string | undefined =>
   typeof value === 'string' && value.trim() ? value : undefined;
-
-const actionIcon = (kind: VisualActionKind): ReactNode => {
-  switch (kind) {
-    case 'click':
-      return <MousePointer size={12} />;
-    case 'drag':
-      return <Move size={12} />;
-    case 'scroll':
-      return <Scroll size={12} />;
-    case 'type':
-      return <Type size={12} />;
-    default:
-      return <Camera size={12} />;
-  }
-};
-
-const Detail = ({ label, value }: { label: string; value: ReactNode }) => (
-  <span className="flex min-w-0 items-center gap-1.5">
-    <span className="text-muted-foreground">{label}</span>
-    <code className="max-w-[280px] truncate rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] text-foreground/80">
-      {value}
-    </code>
-  </span>
-);
-
-const buildDetails = (
-  kind: VisualActionKind,
-  args: Record<string, unknown>
-): ReactNode | undefined => {
-  const x = toNumber(args.x);
-  const y = toNumber(args.y);
-  const selector = toString(args.selector);
-  const text = toString(args.text) ?? toString(args.value);
-  const direction = toString(args.direction);
-  const amount = toNumber(args.amount) ?? toNumber(args.distance);
-  const startX = toNumber(args.startX) ?? toNumber(args.start_x);
-  const startY = toNumber(args.startY) ?? toNumber(args.start_y);
-  const endX = toNumber(args.endX) ?? toNumber(args.end_x);
-  const endY = toNumber(args.endY) ?? toNumber(args.end_y);
-
-  const details: ReactNode[] = [];
-  if (kind === 'click' && x !== undefined && y !== undefined) {
-    details.push(<Detail key="coordinates" label="At" value={`(${x}, ${y})`} />);
-  }
-  if (selector) {
-    details.push(<Detail key="selector" label="Target" value={selector} />);
-  }
-  if (kind === 'type' && text) {
-    details.push(<Detail key="text" label="Text" value={text} />);
-  }
-  if (kind === 'scroll' && direction) {
-    details.push(<Detail key="direction" label="Direction" value={direction} />);
-  }
-  if (kind === 'scroll' && amount !== undefined) {
-    details.push(<Detail key="amount" label="Amount" value={`${amount}px`} />);
-  }
-  if (
-    kind === 'drag' &&
-    startX !== undefined &&
-    startY !== undefined &&
-    endX !== undefined &&
-    endY !== undefined
-  ) {
-    details.push(
-      <Detail key="drag" label="From / to" value={`(${startX}, ${startY}) → (${endX}, ${endY})`} />
-    );
-  }
-
-  return details.length ? (
-    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px]">{details}</div>
-  ) : undefined;
-};
 
 interface StandardVisualActionPreviewProps {
   toolId: string;
@@ -165,9 +87,7 @@ interface StandardVisualActionPreviewProps {
 export const StandardVisualActionPreview = memo(function StandardVisualActionPreview({
   toolId,
   action,
-  args,
   presentation,
-  reason,
   frameSrc,
   fallbackFrame,
   overlay,
@@ -187,17 +107,6 @@ export const StandardVisualActionPreview = memo(function StandardVisualActionPre
   const actionLabel = toString(presentation?.actionLabel);
   const appIcon = toString(presentation?.appIcon) ?? streamIcon ?? undefined;
   const title = displayName ?? definition.fallbackTitle;
-  const details = buildDetails(definition.kind, args);
-  const icon = appIcon ? (
-    <ToolPillIcon
-      src={appIcon}
-      sizeClassName="h-3.5 w-3.5"
-      fallback={actionIcon(definition.kind)}
-    />
-  ) : (
-    actionIcon(definition.kind)
-  );
-
   if (frameSrc || fallbackFrame || streamId) {
     return (
       <ToolLiveStreamPreview
@@ -208,7 +117,6 @@ export const StandardVisualActionPreview = memo(function StandardVisualActionPre
         streamLabel={streamLabel ?? displayName}
         streamIcon={appIcon}
         actionLabel={actionLabel}
-        reason={reason}
         streamId={streamId}
         streamSessionId={streamSessionId}
         resolveStreamById={resolveStreamById}
@@ -223,18 +131,5 @@ export const StandardVisualActionPreview = memo(function StandardVisualActionPre
     );
   }
 
-  return (
-    <ScreenshotPreview
-      title={title}
-      icon={icon}
-      status={
-        actionLabel ? (
-          <span className="text-[10px] font-normal text-muted-foreground">({actionLabel})</span>
-        ) : undefined
-      }
-      reason={reason}
-    >
-      {details}
-    </ScreenshotPreview>
-  );
+  return null;
 });

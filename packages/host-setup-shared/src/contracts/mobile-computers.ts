@@ -8,6 +8,7 @@ export interface MobileComputersBridge {
   selectRemote?(input: { id: string }): Promise<void>;
   create(): Promise<void>;
   select(input: { id: string }): Promise<void>;
+  edit?(input: { id: string }): Promise<void>;
 }
 export function getMobileComputersBridge(): MobileComputersBridge | null {
   const bridge = typeof window === 'undefined' ? undefined : (window as unknown as { aglitMobileComputers?: MobileComputersBridge }).aglitMobileComputers;

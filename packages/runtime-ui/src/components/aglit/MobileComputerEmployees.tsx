@@ -21,6 +21,7 @@ export function MobileComputerEmployees({ onClose }: { onClose(): void }) {
         return { ...page, computers: page.computers.map(computer => ({ ...computer, name: computer.id === 'legacy' && computer.name === 'This phone' ? 'Lucas' : computer.name })) };
       },
       select: id => bridge.select({ id }),
+      ...(bridge.edit ? { edit: (id: string) => bridge.edit!({ id }) } : {}),
     };
     if (!bridge.listRemote || !bridge.selectRemote) return [local];
     const remote: ComputerEmployeeSource = {

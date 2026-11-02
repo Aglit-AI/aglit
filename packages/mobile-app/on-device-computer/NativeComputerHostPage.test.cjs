@@ -64,7 +64,7 @@ function approvalHarness(){
  let now=0;const timers=new Map(),listeners=new Set();
  class Clock extends Date {static now(){return now;}}
  const globals={Date:Clock,setTimeout:(fn,ms)=>{const id={};timers.set(id,{at:now+ms,fn});return id;},clearTimeout:id=>timers.delete(id)};
- const trust=evaluate(path.join(directory,'toolTrust.ts'),{'@aglit-ai/runtime-api/provider/prompt':require('../../runtime-api/provider/prompt.cjs')});
+ const trust=evaluate(path.join(directory,'toolTrust.ts'),{'@aglit-ai/runtime-api/provider/prompt':require('../../runtime-api/provider/prompt.cjs'),'@aglit-ai/runtime-api/provider/approval-policy':require('../../runtime-api/provider/approval-policy.cjs')});
  const AppState={currentState:'active',addEventListener:(_event,listener)=>{listeners.add(listener);return {remove:()=>listeners.delete(listener)};}};
  const approval=evaluate(path.join(directory,'toolApproval.ts'),{'react-native':{AppState,Alert:{alert(){throw Error('Shared presenter must be used');}}},'./toolTrust':trust},globals);
  return {trust,approval,globals,advance(ms){now+=ms;for(const [id,timer] of timers)if(timer.at<=now){timers.delete(id);timer.fn();}},background(){AppState.currentState='background';for(const listener of [...listeners])listener('background');},get timers(){return timers.size;}};

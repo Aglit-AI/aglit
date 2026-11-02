@@ -2950,7 +2950,7 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
     </View>;
     if (localComputers.visible && localComputers.active && localComputers.computers) {
       return <NativeComputerHostPage key={localComputers.active.accountNamespace + ':' + localComputers.active.id}
-        computerRef={localComputers.active} computers={localComputers.computers} onNamed={localComputers.renamed}
+        editRequest={localComputers.editRequest} computerRef={localComputers.active} computers={localComputers.computers} onNamed={localComputers.renamed}
         sourceUrl={`${((__DEV__ && process.env.EXPO_PUBLIC_NATIVE_RUNTIME_UI_URL) || REMOTE_SURFACE_HOST_URL).replace(/\/+$/, '')}/setup/local-employee?client=mobile`}
         onClose={localComputers.close} />;
     }
@@ -3032,7 +3032,7 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
           aglit_public_chat_session: publicSessionIdRef.current ?? '',
           aglit_csrf_token: csrfTokenRef.current ?? '',
         } } : null}><NativeComputerHostPage key={localComputers.active.accountNamespace + ':' + localComputers.active.id}
-          computerRef={localComputers.active} computers={mobileEmployeeComputers} onNamed={localComputers.renamed}
+          editRequest={localComputers.editRequest} computerRef={localComputers.active} computers={mobileEmployeeComputers} onNamed={localComputers.renamed}
           sourceUrl={`${((__DEV__ && process.env.EXPO_PUBLIC_NATIVE_RUNTIME_UI_URL) || REMOTE_SURFACE_HOST_URL).replace(/\/+$/, '')}/setup/local-employee?client=mobile`} onClose={localComputers.close} /></BrowserAccount.Provider>}
       </MobileAppModal>
       <MobileAuthenticatedWebViewPage

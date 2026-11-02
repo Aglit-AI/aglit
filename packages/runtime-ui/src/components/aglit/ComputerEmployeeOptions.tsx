@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { MonitorSmartphone, Power } from 'lucide-react';
+import { MonitorSmartphone, Power, Settings } from 'lucide-react';
 
 export type ComputerEmployeeOption = { id: string; name: string; canStop?: boolean; description?: string; group?: string };
 export type ComputerEmployeeSource = {
@@ -7,6 +7,7 @@ export type ComputerEmployeeSource = {
   grouped?: boolean;
   list(cursor?: string): Promise<{ computers: ComputerEmployeeOption[]; nextCursor?: string }>;
   select(id: string): Promise<void>;
+  edit?(id: string): Promise<void>;
   stop?(id: string): Promise<void>;
 };
 
@@ -35,12 +36,13 @@ export function ComputerEmployeeOptions({ source, onClose }: { source: ComputerE
     live.current = true; setComputers([]); setCursor(undefined); void load();
     return () => { live.current = false; generation.current++; };
   }, [source, revision]);
-  async function act(id: string, stop = false) {
+  async function act(id: string, action: 'select' | 'stop' | 'edit' = 'select') {
     if (busy) return;
     const request = generation.current;
     setBusy(true); setError('');
     try {
-      if (stop && source.stop) { await source.stop(id); if (live.current && request === generation.current) await load(); }
+      if (action === 'edit' && source.edit) { await source.edit(id); if (live.current && request === generation.current) onClose(); }
+      else if (action === 'stop' && source.stop) { await source.stop(id); if (live.current && request === generation.current) await load(); }
       else { await source.select(id); if (live.current && request === generation.current) onClose(); }
     } catch (failure) {
       if (live.current && request === generation.current) setError(failure instanceof Error ? failure.message : 'Employee could not be opened');
@@ -60,7 +62,9 @@ export function ComputerEmployeeOptions({ source, onClose }: { source: ComputerE
       <button type="button" disabled={busy} onClick={() => void act(computer.id)} className="flex min-h-12 min-w-0 flex-1 items-center gap-3 text-left text-sm font-semibold text-neutral-950 disabled:opacity-50">
         <span className="grid h-12 w-16 shrink-0 place-items-center rounded-lg bg-neutral-100 text-neutral-500"><MonitorSmartphone size={20} aria-hidden="true" /></span><span><span className="block">{computer.name}</span>{computer.description && <span className="block text-xs font-normal text-neutral-500">{computer.description}</span>}</span>
       </button>
-      {computer.canStop && source.stop && <button type="button" disabled={busy} onClick={() => void act(computer.id, true)}
+      {source.edit && <button type="button" disabled={busy} onClick={() => void act(computer.id, 'edit')}
+        title={`Agent settings for ${computer.name}`} aria-label={`Agent settings for ${computer.name}`} className="rounded-lg border border-neutral-200 p-2 text-neutral-600 hover:bg-neutral-100"><Settings size={14} aria-hidden="true" /></button>}
+      {computer.canStop && source.stop && <button type="button" disabled={busy} onClick={() => void act(computer.id, 'stop')}
         title={`Shut down ${computer.name}`} aria-label={`Shut down ${computer.name}`} className="rounded-lg border border-neutral-200 p-2 text-neutral-600 hover:bg-neutral-100"><Power size={14} /></button>}
     </div>)}</div>)}
     {cursor && <button type="button" disabled={busy} className="min-h-10 px-3 text-xs underline" onClick={() => void load(cursor)}>More employees</button>}
