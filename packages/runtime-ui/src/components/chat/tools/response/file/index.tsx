@@ -183,7 +183,7 @@ export const FileViewResponse = memo(
         {sourceUrl &&
         hasSourcePreview &&
         !show3dPreview &&
-        !(content && filePath && isTextProofPath(filePath)) ? (
+        !(content && (sourcePreviewKind === 'text' || (filePath && isTextProofPath(filePath)))) ? (
           <FilePreviewSurface
             filePath={filePath}
             sourceUrl={sourceUrl}

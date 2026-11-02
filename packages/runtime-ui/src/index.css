@@ -2797,6 +2797,19 @@ body.aglit-stream-fullscreen-active [contenteditable='true'] {
     opacity: 1;
   }
 
+  /* Draw the conversation outline above its white children, not behind them.
+     The adjacent computer surface intentionally remains borderless. */
+  .aglit-new-chat-desktop-frame.is-chat-open:not(.is-stream-fullscreen):not(.is-mobile-stream-expanded)
+    .aglit-new-chat-drawer::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    z-index: 40;
+    pointer-events: none;
+    border: 1px solid #e5e5e5;
+    border-radius: inherit;
+  }
+
   .aglit-new-chat-panel-resize-handle {
     display: none;
   }

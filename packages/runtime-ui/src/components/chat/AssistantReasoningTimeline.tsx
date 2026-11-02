@@ -617,20 +617,9 @@ export const AssistantReasoningTimeline = memo(
             tool,
             pendingToolApproval
           );
-          const normalizedExecutionToolId = normalizeToolIdentifier(tool.toolName ?? '');
-          const normalizedPendingToolId = normalizeToolIdentifier(
-            pendingToolApproval?.tool?.presentation?.resolvedToolId ??
-              pendingToolApproval?.tool?.name ??
-              ''
-          );
-          const usePendingBrowserContext =
-            normalizedExecutionToolId === 'p1_browser' &&
-            normalizedPendingToolId === 'p1_browser' &&
-            pendingToolApproval?.status === 'pending';
-          const pendingContextForDisplay =
-            isPendingApprovalMatch || usePendingBrowserContext
-              ? (pendingToolApproval ?? null)
-              : null;
+          const pendingContextForDisplay = isPendingApprovalMatch
+            ? (pendingToolApproval ?? null)
+            : null;
           const candidateStream =
             preview.stream ??
             resolveStreamCandidate(preview.streamId) ??

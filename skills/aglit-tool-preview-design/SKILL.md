@@ -16,7 +16,7 @@ Reuse the shared preview shell, header, status, request/reason, and evidence pri
 
 ## Simple layouts
 
-Browser requests without a frame show their action and explicit target rather than an empty log preview. Read completed browser logs from the canonical structured result, including direct MCP results. File search requests show the reason, exact search pattern, and folder in a compact wrapping box; keep that context readable at narrow widths.
+Browser requests without a frame show their action and explicit target rather than an empty log preview. Read completed browser logs from the canonical structured result, including direct MCP results. File search requests show the exact search pattern and folder in a compact wrapping box; keep the reason in the surrounding chat once; keep that context readable at narrow widths.
 
 Choose the layout that best fits the result and available space; vertical cards are optional. Prefer short sentences for roster and metadata summaries. Avoid expandable detail sections or decorative UI when plain text conveys the result. Use min-w-0 and break-words so narrow chat docks remain readable. Specialized artifacts such as split diffs retain their meaningful internal columns.
 
@@ -41,6 +41,21 @@ Use one UI-generated command marker: "$ " in green. It is a presentation marker,
 ## Evidence and transitions
 
 Reuse underlying p1_browser/p1_desktop proof and session-scoped assets. Keep one primary tab/window/stream identity for a user-visible step. A screenshot can represent a spreadsheet/document result; do not substitute raw DOM inventories as the preview. Keep stable keys and bounded geometry during request-to-response and new-card transitions; respect reduced motion and preserve scrolling and selection.
+
+## Native migration continuity
+
+Keep native computer evidence in the canonical renderer: compact results may store
+proof at the result root, in `structuredContent`, or as persisted JSON. Restore
+those proof fields and hydrate the exact visible execution when its audit was
+omitted. Presentation metadata must not replace an existing business result.
+Native shell receipts render their original command/output in the terminal body;
+visual actions prefer the saved image without repeating their reason below it.
+Do not use a tool reason, paraphrase, or second action heading as missing-preview
+filler. Shared headers suppress reasons by default; generic bodies show lifecycle
+status or actual errors when no artifact is available.
+System-prompt inspection previews use the exact inspected window screenshot,
+never a prose reconstruction or an unrelated desktop frame. Match approval and
+thumbnail presentation to exact invocation/stream identities, not shared tool names.
 
 ## Verification
 

@@ -163,6 +163,7 @@ export const resolveToolApprovalSignal = (payloadOrEvent: unknown): ToolApproval
     (payloadRecord.requiresApproval === true || metadataRecord.requiresApproval === true);
   const isPendingApproval =
     !isExecuteToolsChildCall &&
+    !hasResolvedApprovalStatus &&
     (hasExplicitPendingStatus ||
       responseStatus === 'pending_approval' ||
       payloadRecord.pendingApproval === true ||

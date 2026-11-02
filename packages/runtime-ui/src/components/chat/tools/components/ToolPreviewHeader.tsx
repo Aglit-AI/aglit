@@ -44,7 +44,7 @@ export const ToolPreviewHeader = memo(
     detail,
     action,
     reason,
-    hideReason = false,
+    hideReason = true,
   }: ToolPreviewHeaderProps) => {
     const contextualAction = useContext(ToolPreviewHeaderActionContext);
     const isArtifactBody = useContext(ToolPreviewBodyContext);
@@ -73,18 +73,14 @@ export const ToolPreviewHeader = memo(
         : null;
 
     if (isArtifactBody) {
-      // Specialized titles contain result data (file names, app counts, focus
-      // targets). Keep those details while the outer shell owns tool identity.
-      const artifactTitle = normalizedText(title) !== normalizedText(resolvedTitle) ? title : null;
-      const artifactReason = !artifactTitle && !detail ? resolvedReason : null;
-      if (!artifactTitle && !artifactReason && !detail && !status && !resolvedAction) return null;
+      // The shell owns identity and intent. Artifact bodies own the image,
+      // command, diff or structured data, without a second action heading.
+      if (!detail && !status && !resolvedAction) return null;
       return (
         <div
           className="flex min-w-0 flex-wrap items-center gap-1.5 text-[10px] leading-[14px] text-neutral-500"
           data-tool-preview-artifact-details
         >
-          {artifactTitle ? <span className={tone === 'error' ? 'text-rose-600' : 'font-medium text-neutral-800'}>{artifactTitle}</span> : null}
-          {artifactReason ? <span className="break-words">{artifactReason}</span> : null}
           {detail}
           <span>{status}</span>
           {resolvedAction && <span className="ml-auto shrink-0">{resolvedAction}</span>}

@@ -1,5 +1,6 @@
 import fs from 'fs';
 import path from 'path';
+import { createHash } from 'node:crypto';
 import type { CallToolResult, LiveStream } from '@aglit-ai/types';
 import type { AdapterInvocationContext } from '@aglit-ai/runtime-api/provider/contracts';
 
@@ -55,6 +56,23 @@ export function drainCodexLifecycleHooks(directory: string, threadId: string, tu
   }
 }
 
+/** Preserve the native command/output as terminal data, without a prose summary. */
+export function nativeTerminalPreview(toolName: string, input: Record<string, unknown>, output: unknown) {
+  if (!['Bash', 'exec_command', 'write_stdin'].includes(toolName)) return null;
+  const record = output && typeof output === 'object' && !Array.isArray(output)
+    ? output as Record<string, unknown> : null;
+  const text = typeof output === 'string' ? output
+    : typeof record?.aggregated_output === 'string' ? record.aggregated_output
+    : typeof record?.output === 'string' ? record.output
+    : typeof record?.stdout === 'string' || typeof record?.stderr === 'string'
+      ? `${typeof record?.stdout === 'string' ? record.stdout : ''}${typeof record?.stderr === 'string' ? record.stderr : ''}`
+      : Array.isArray(record?.content) ? record.content.filter(block => block?.type === 'text' && typeof block.text === 'string').map(block => block.text).join('\n')
+      : '';
+  const command = typeof input.command === 'string' ? input.command
+    : typeof input.cmd === 'string' ? input.cmd : undefined;
+  return { ...(command ? { command } : {}), output: text };
+}
+
 /** PostToolUse is the single original-result observation boundary. Never re-execute
  * a command or recapture a file to create an activity entry. */
 export async function observeCodexLifecycleHook(context: AdapterInvocationContext, hook: Record<string, any>): Promise<void> {
@@ -81,25 +99,26 @@ export async function observeCodexLifecycleHook(context: AdapterInvocationContex
   const { AgentManagementService } = await import('../agent/agent-management-service');
   const result: CallToolResult = output && typeof output === 'object' && Array.isArray(output.content)
     ? output : { content: [{ type: 'text', text: typeof output === 'string' ? output : JSON.stringify(output ?? null) }] };
-  const terminal = hook.tool_name === 'Bash';
+  const terminal = nativeTerminalPreview(hook.tool_name, input, output);
   const displayName = terminal ? 'Terminal' : hook.tool_name === 'apply_patch' ? 'Edit files' : hook.tool_name;
   const executionId = `${invocationId}:${hook.tool_use_id}`;
+  const id = createHash('sha256').update(executionId).digest('hex');
+  const streamId = `codex-terminal-${id}`;
   await container.resolve(AgentManagementService).recordProviderNativeToolResult({ ...scope,
     executionId, toolName: hook.tool_name, arguments: input, result,
-    metadata: { displayName, source: 'codex-lifecycle-hook', nativeToolName: hook.tool_name },
+    metadata: { displayName, source: 'codex-lifecycle-hook', nativeToolName: hook.tool_name,
+      ...(terminal ? { terminal, streamId, appId: 'terminal', windowId: streamId } : {}),
+    },
   });
   if (terminal) {
     const { LiveStreamControllerService } = await import('../live-stream/live-stream-controller-service');
-    const crypto = await import('crypto');
-    const id = crypto.createHash('sha256').update(executionId).digest('hex');
     const relative = ['native-control', 'terminal', `${id}.ansi`];
     const target = path.join(scope.sessionPath, ...relative);
     await fs.promises.mkdir(path.dirname(target), { recursive: true, mode: 0o700 });
-    await fs.promises.writeFile(target, result.content.filter(block => block.type === 'text')
-      .map(block => (block as { text: string }).text).join('\n'), { mode: 0o600 });
-    const now = Date.now(), streamId = `codex-terminal-${id}`;
+    await fs.promises.writeFile(target, terminal.output, { mode: 0o600 });
+    const now = Date.now();
     const snapshot: LiveStream = { streamId, appId: 'terminal', appName: 'Terminal',
-      windowId: streamId, windowName: typeof input.command === 'string' ? input.command.slice(0, 120) : 'Terminal',
+      windowId: streamId, windowName: terminal.command?.slice(0, 120) || 'Terminal',
       type: 'terminal', status: 'ended', timestamp: now, updatedAt: now,
       frames: [{ type: 'terminal', format: 'ansi', timestamp: now,
         path: `/session-assets/${encodeURIComponent(scope.agentId)}/${encodeURIComponent(scope.sessionId)}/${relative.join('/')}` }],

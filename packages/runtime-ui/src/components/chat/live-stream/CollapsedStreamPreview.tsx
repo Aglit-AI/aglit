@@ -25,12 +25,14 @@ import {
   useLiveStreamStore,
 } from '../../../stores/liveStreamStore';
 import { useRemoteScopeStore } from '../../../stores/remoteScopeStore';
+import { useSessionConversationStore } from '../../../stores/sessionConversationStore';
 import { isMobileNativeRuntimeView } from '../../../api/private-native-runtime';
 import { getVisualFrameAssetPath } from '../../../utils/visualFrameAsset';
 import { SecureImage, resolveSessionAssetSrc } from '../../shared/SecureMedia';
 import { ActivityStreamDialog } from '../dialog/ActivityStreamDialog';
 import { DesktopPlatformIcon, normalizeDesktopPlatform } from '../shared/DesktopPlatformIcon';
 import { ToolIcon } from '../shared/ToolIcon';
+import { resolveStreamToolPresentation } from '../shared/streamToolPresentation';
 import { StreamPreviewThumbnailFrame } from './StreamPreviewThumbnailFrame';
 import { TerminalStreamView } from './TerminalStreamView';
 import { WebRTCLiveStreamWindow } from './WebRTCLiveStreamWindow';
@@ -334,6 +336,13 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
   }, [displayTerminalFramePath, remoteScopeAuthReady]);
 
   const displayEntry = liveEntry ?? previewEntry;
+  const toolExecutions = useSessionConversationStore(
+    useCallback(state => state.conversations[sessionId]?.toolExecutions, [sessionId])
+  );
+  const previewPresentation = useMemo(
+    () => resolveStreamToolPresentation(displayEntry?.streamId ?? streamId, toolExecutions ?? []),
+    [displayEntry?.streamId, streamId, toolExecutions]
+  );
   const rawClosedPreview = displayEntry?.status === 'ended' || displayEntry?.status === 'error';
   // Brief status reversals during hydration should not flash the controls on and off.
   const [closedPreviewKey, setClosedPreviewKey] = useState<string | null>(
@@ -403,7 +412,13 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
   );
   const previewIcon = (
     <CollapsedPreviewIconBox>
-      {isDesktopPreviewStream ? (
+      {previewPresentation ? (
+        <ToolIcon
+          presentation={previewPresentation}
+          iconClassName="h-full w-full rounded-sm"
+          glyphClassName="h-full w-full shrink-0 text-slate-100"
+        />
+      ) : isDesktopPreviewStream ? (
         desktopOsIcon
       ) : (
         <ToolIcon

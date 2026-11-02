@@ -206,6 +206,32 @@ const toTrimmedString = (value: unknown): string | null => {
   return trimmed.length > 0 ? trimmed : null;
 };
 
+const previewResultRecord = (value: unknown): Record<string, any> | undefined => {
+  if (typeof value === 'string') {
+    try { value = JSON.parse(value); } catch { return undefined; }
+  }
+  return value && typeof value === 'object' && !Array.isArray(value)
+    ? value as Record<string, any> : undefined;
+};
+
+// Compact native histories retain structuredContent as the result itself. Read
+// its proof fields without treating domain displayName/title fields as branding.
+const resultProofMetadata = (value: unknown): Record<string, unknown> => {
+  const record = previewResultRecord(value);
+  const proof: Record<string, unknown> = {};
+  for (const key of [
+    'streamId', 'tabId', 'windowId', 'appId', 'previewKind',
+    'afterFrame', 'latestFrame', 'beforeFrame', 'frame', 'visualFrame',
+    'latestFramePath', 'framePath', 'previewImageUrl', 'screenshotPath',
+    'thumbnailPath', 'sessionAssetUri', 'latestFrameSessionAssetUri',
+    'imageAssetUri', 'screenshotUri', 'latestFrameHostPath', 'latestFrameLocalPath',
+    'focusSupported', 'evidenceMode',
+  ]) {
+    if (record?.[key] !== undefined) proof[key] = record[key];
+  }
+  return proof;
+};
+
 export const resolveToolPreviewMetadata = (
   execution: ToolExecutionRecord
 ): Record<string, any> | undefined => {
@@ -217,10 +243,7 @@ export const resolveToolPreviewMetadata = (
     execution.metadata && typeof execution.metadata === 'object'
       ? (execution.metadata as Record<string, any>)
       : undefined;
-  const resultRecord =
-    execution.result && typeof execution.result === 'object'
-      ? (execution.result as Record<string, unknown>)
-      : undefined;
+  const resultRecord = previewResultRecord(execution.result);
   const resultMeta =
     resultRecord?._meta && typeof resultRecord._meta === 'object'
       ? (resultRecord._meta as Record<string, any>)
@@ -229,12 +252,14 @@ export const resolveToolPreviewMetadata = (
   const fullToolData = (execution as Record<string, unknown>).fullToolData as
     | Record<string, unknown>
     | undefined;
-  const responseMeta =
-    fullToolData?.response && typeof fullToolData.response === 'object'
-      ? ((fullToolData.response as Record<string, unknown>)._meta as
-          | Record<string, unknown>
-          | undefined)
-      : undefined;
+  const responseRecord = previewResultRecord(fullToolData?.response);
+  const responseMeta = responseRecord?._meta;
+  const resultProof = {
+    ...resultProofMetadata(resultRecord),
+    ...resultProofMetadata(resultRecord?.structuredContent),
+    ...resultProofMetadata(responseRecord),
+    ...resultProofMetadata(responseRecord?.structuredContent),
+  };
   const normalizedDirectMeta =
     directMeta && typeof directMeta === 'object' ? (directMeta as Record<string, any>) : undefined;
   const normalizedResponseMeta =
@@ -242,9 +267,10 @@ export const resolveToolPreviewMetadata = (
       ? (responseMeta as Record<string, any>)
       : undefined;
 
-  if (presentation || metadata || resultMeta || normalizedResponseMeta || normalizedDirectMeta) {
+  if (presentation || metadata || resultMeta || normalizedResponseMeta || normalizedDirectMeta || Object.keys(resultProof).length > 0) {
     return {
       ...(metadata ?? {}),
+      ...resultProof,
       ...(resultMeta ?? {}),
       ...(normalizedResponseMeta ?? {}),
       ...(normalizedDirectMeta ?? {}),

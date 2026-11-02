@@ -36,6 +36,7 @@ type Snapshot = {
 type Challenge = {
   scope: string;
   snapshot: Snapshot;
+  screenshotPath?: string;
   expires: number;
   cancelled: boolean;
   detach(): void;
@@ -289,7 +290,7 @@ export class DesktopSystemPromptController {
       signal?.throwIfAborted();
       const current = await this.current(matches[0]);
       if (!current || current.fingerprint !== matches[0].fingerprint ||
-          this.inspections.get(scopeKey) !== inspection) return { status: "prompt_changed" };
+          this.inspections.get(scopeKey) !== inspection) return { status: "stale_challenge" };
       const id = randomUUID(),
         expires = Date.now() + lifetimeMs,
         abort = () => this.close(scope);
@@ -308,6 +309,7 @@ export class DesktopSystemPromptController {
       this.challenges.set(id, {
         scope: this.key(scope),
         snapshot: matches[0],
+        ...(screenshotPath ? { screenshotPath } : {}),
         expires,
         cancelled: false,
         detach,
@@ -450,7 +452,10 @@ export class DesktopSystemPromptController {
       for (let attempt = 0; attempt < 4; attempt++) {
         await new Promise((resolve) => setTimeout(resolve, 200));
         const after = await this.current(original);
-        if (!after) return { status: "responded", response };
+        if (!after) return {
+          status: "responded", response,
+          ...(entry.screenshotPath ? { screenshotPath: entry.screenshotPath } : {}),
+        };
         if (after.fingerprint !== original.fingerprint)
           return { status: "authentication_failed" };
       }

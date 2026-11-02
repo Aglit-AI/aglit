@@ -1,3 +1,4 @@
+import { createToolApprovalRequestLifetime } from './tool-approval-request-lifetime';
 import { customerGuestConsoleReceipt } from '../sdk/customer-guest-console-principal';
 import { assertCustomerModelSelection } from '../provider/customer-model-catalog';
 import { resolveCanonicalRootAgent } from './canonical-root-agent';
@@ -5274,12 +5275,27 @@ export class AgentManagementService {
         // preview/notification work. A fast approval can otherwise consume the entry during
         // those awaits; the original MCP request then observes a missing entry as "aborted"
         // even though the approved tool already executed in the approval handler.
+        const approvalRequestLifetime = createToolApprovalRequestLifetime(req, res, () => {
+          // Cancel only this original request. A disconnected caller must never
+          // leave an executable approval behind after Codex has received an error.
+          const pending = this.toolApprovalService.getPendingApproval(pendingEntry.id);
+          if (!pending || pending.status !== 'pending' || pending.agentId !== agentId ||
+              pending.sessionId !== requestSessionId || pending.requestedAt !== pendingEntry.requestedAt) return;
+          void this.rejectPendingTool(agentId, pendingEntry.id,
+            'The original tool request disconnected before approval.',
+            { hideReasonFromConversation: true }
+          ).catch(() => {
+            console.warn('[AgentManagementService] Failed to settle disconnected approval');
+          });
+        });
         const approvalResolutionPromise = this.toolApprovalService.waitForApprovalResolution(
           pendingEntry.id,
           {
-            // No timeout - approvals wait indefinitely until user responds
+            // No timeout - the original caller waits until the user decides or disconnects.
+            abortSignal: approvalRequestLifetime.signal,
           }
-        );
+        ).finally(() => approvalRequestLifetime.dispose());
+        if (approvalRequestLifetime.signal.aborted || req.aborted || res.destroyed) return;
 
         if (requestSessionId) {
           const pendingToolStartTimestamp = new Date().toISOString();
@@ -5331,6 +5347,7 @@ export class AgentManagementService {
             toolDisplayName,
             baseMetadata: pendingStartMetadata,
           });
+          if (approvalRequestLifetime.signal.aborted || req.aborted || res.destroyed) return;
 
           // Update the active session's pending approval status for SSE broadcast
           setSessionPendingApproval(requestSessionId, true);
@@ -5415,6 +5432,7 @@ export class AgentManagementService {
         });
 
         const approvalResult = await approvalResolutionPromise;
+        if (approvalRequestLifetime.signal.aborted || req.aborted || res.destroyed) return;
 
         if (approvalResult.status === 'rejected') {
           approvalStatusForMetadata = 'rejected';
