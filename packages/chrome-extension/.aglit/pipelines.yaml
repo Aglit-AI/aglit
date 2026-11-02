@@ -20,7 +20,6 @@ stages:
     command: submission:prepare
     runner:
       platform: darwin
-      employeeId: employee-6274c588cc041450
     metadata:
       - label: Chrome Web Store
         url: https://chromewebstore.google.com/detail/bbobmchijgohbkajmidhccpdgmdfinno
@@ -87,18 +86,17 @@ stages:
           the actual state and any adoption, device, auth, or reviewer blocker.
   - id: publish
     name: Publish approved candidate
-    enabledByDefault: false
+    enabledByDefault: true
     command: publication:prepare
     runner:
       platform: darwin
-      employeeId: employee-6274c588cc041450
     workflows:
       - id: publish-approved
         name: Verify approval and release
         agent: |
-          This stage is disabled by default. Proceed only when the human explicitly
-          enables this publication stage for this exact version. Read the package
-          publishing guide and the owning command's pipeline-candidate.json.
+          Automatically publish the exact approved candidate after its required
+          acceptance is complete and existing release holds are cleared. Read the
+          package publishing guide and the owning command's pipeline-candidate.json.
           Reconcile the matching review delivery receipt and actual Store status.
           Require that this exact content/version is staged and approved, and that
           the compatible Desktop/Host rollout and real browser/userscript/passkey

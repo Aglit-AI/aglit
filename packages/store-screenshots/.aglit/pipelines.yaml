@@ -14,7 +14,6 @@ stages:
     command: images:prepare
     runner:
       platform: darwin
-      employeeId: employee-6274c588cc041450
     metadata:
       - label: iPhone and iPad
         url: https://appstoreconnect.apple.com/apps/6754395814/distribution
@@ -29,7 +28,6 @@ stages:
         name: Update store screenshots
         runner:
           platform: darwin
-          employeeId: employee-6274c588cc041450
         agent: |
           Deliver the approved screenshot pack in this admitted package on Agle.
           Read README.md, images/catalog.json, and the repository skill
