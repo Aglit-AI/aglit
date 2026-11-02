@@ -4,7 +4,7 @@ import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { container } from 'tsyringe';
 import { employeeTeamPublicKeys } from '@aglit-ai/types/employee-task-delegation';
-import { parsePipelineNativeAdmission, parsePipelineNativeReceiptRead } from '@aglit-ai/types/pipeline-native-execution';
+import { isPipelineDeviceId, parsePipelineNativeAdmission, parsePipelineNativeReceiptRead } from '@aglit-ai/types/pipeline-native-execution';
 import { openManagedDeviceEnvelope, parseManagedDeviceEnvelope } from '@aglit-ai/crypto/managed-device-request';
 import { FileStorageManager } from '../services/core/file-storage-manager';
 import { getManagedWorkspaceDeviceAssignments } from '../services/workspace/workspace-service';
@@ -30,7 +30,7 @@ export async function resolveNativePipelinePeer(storage: FileStorageManager, sou
   const scope = await resolveWorkspaceScope(storage, {});
   const targetDeviceId = getLocalSessionDeviceId();
   if (!scope.workspaceId || !/^[A-Za-z0-9_-]{1,256}$/.test(scope.workspaceId) ||
-      !/^[a-f0-9]{16}$/.test(sourceDeviceId) || !/^[a-f0-9]{16}$/.test(targetDeviceId) ||
+      !isPipelineDeviceId(sourceDeviceId) || !isPipelineDeviceId(targetDeviceId) ||
       sourceDeviceId === targetDeviceId) throw Error('Native pipeline endpoint scope denied');
   const targetOwnerEmail = (await resolveLocalAttentionOwner(storage, targetDeviceId))?.trim().toLowerCase();
   if (!targetOwnerEmail) throw Error('Native pipeline target owner unavailable');
