@@ -38,6 +38,10 @@ async function main() {
       for(const key of Object.keys(process.env))if(!Object.hasOwn(environment,key))delete process.env[key];
       Object.assign(process.env,environment);
     }
+    if (platform === 'win') {
+      require('../../../scripts/deploy/package-build-dependencies.cjs').ensurePackageDependencies(path.join(root, 'packages/desktop-app'));
+      process.env.AGLIT_WINDOWS_DESKTOP_DEPENDENCIES_ROOT = root;
+    }
     const continuous = process.env.AGLIT_PACKAGE_CD_SOURCE_COMMIT === source;
     const version = packageVersion(root, 'desktop-app', source, continuous);
     const windowsSigningPolicy = policy(process.env.AGLIT_GITHUB_WINDOWS_SIGNING_POLICY);
