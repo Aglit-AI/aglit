@@ -49,6 +49,7 @@ export type ScopedRemoteTransportDependencies = {
   getRemotePublicApiAuthHeaders(): Record<string, string>;
   getScopeEpoch(): number;
   requestDevicePairingCode?(deviceId: string): Promise<string | null>;
+  canAuthenticateDevice?(deviceId: string): boolean;
   /** Optional authorization revision, distinct from desktop presentation/cache epochs. */
   getAuthorizationEpoch?(): number;
   rememberWarmChatRead(account: string, device: string, conversation: SessionConversation, current: () => boolean): void;
@@ -124,6 +125,8 @@ async function responsePayload(response: Response, aesKey?: Uint8Array): Promise
 
 async function authenticate(scope: Scope, account: string, runtimeSessionId?: string): Promise<Session> {
   if (isNativeRemoteSessionContext()) throw new Error('Switch to this verified device in the native app before connecting.');
+  if (dependencies.canAuthenticateDevice && !dependencies.canAuthenticateDevice(scope.deviceId))
+    throw Object.assign(new Error('Connect this computer to view pipelines.'), { status: 401, code: 'device_pairing_required' });
   const authorizationEpoch = getAuthorizationEpoch();
   const assertAccount = () => {
     if (getRemoteUserEmail()?.trim().toLowerCase() !== account) throw new Error('Remote authentication account changed');

@@ -1,3 +1,4 @@
+import { requiresRemoteDevicePairing } from '@aglit-ai/public-api-client/browser-device-identity';
 import type { components } from '@aglit-ai/types/generated/public-api-types';
 import { GENERATED_PUBLIC_API_ROUTE_SPECS } from '@aglit-ai/public-api-client/generated-routes';
 import { createScopedRemoteTransport } from '../../runtime-ui/src/api/scoped-remote-transport';
@@ -17,16 +18,47 @@ const owners = new Map<string, { device: Device; pipeline: Json }>();
 const runs = new Map<string, { device: Device; pipeline: Json; run: Json }>();
 const attempts = new Map<string, { device: Device; pipeline: Json; run: Json; command: Json }>();
 const csrf = () => document.cookie.split(';').map(value => value.trim()).find(value => value.startsWith('aglit_csrf_token='))?.split('=').slice(1).join('=');
+const interactiveDevices = new Set<string>();
+const pairingRequiredDevices = new Set<string>();
 const transport = createScopedRemoteTransport({
   getRemoteUserEmail: () => account,
   getRemotePublicApiAuthHeaders: () => ({ ...(csrf() ? { 'X-Aglit-CSRF': decodeURIComponent(csrf()!) } : {}) }),
   getScopeEpoch: () => epoch,
-  requestDevicePairingCode: deviceId => requestPairingCode(deviceId),
+  canAuthenticateDevice: deviceId => interactiveDevices.has(deviceId) ||
+    !pairingRequiredDevices.has(deviceId) && !requiresRemoteDevicePairing(deviceId, account),
+  requestDevicePairingCode: deviceId => {
+    if (!interactiveDevices.has(deviceId)) { pairingRequiredDevices.add(deviceId); return Promise.resolve(null); }
+    return requestPairingCode(deviceId);
+  },
   getAuthorizationEpoch: () => epoch,
   // Standalone pipelines do not hydrate chats or maintain a chat warm-read cache.
   rememberWarmChatRead: () => undefined, warmChatReadInvalidation: () => '0',
   clearWarmChatReads: () => undefined, revokeWarmChatRead: () => undefined,
 });
+function renderConnectionStatus(failures: string[]) {
+  const status = document.getElementById('pipeline-device-status');
+  if (!status) return;
+  status.replaceChildren(document.createTextNode(failures.join(' · ')));
+  for (const device of catalog?.devices || []) {
+    if (!pairingRequiredDevices.has(device.deviceId)) continue;
+    const button = document.createElement('button'); button.type = 'button';
+    button.textContent = 'Connect ' + device.name;
+    button.onclick = async () => {
+      if (interactiveDevices.has(device.deviceId)) return;
+      button.disabled = true; interactiveDevices.add(device.deviceId);
+      try {
+        const result = await read<Json>(device);
+        if (result.deviceId !== device.deviceId) throw Error('Pipeline device identity mismatch.');
+        pairingRequiredDevices.delete(device.deviceId);
+        window.dispatchEvent(new CustomEvent('aglit:pipeline-connected'));
+      } catch (error) {
+        pairingRequiredDevices.add(device.deviceId);
+        renderConnectionStatus([device.name + ': ' + (error instanceof Error ? error.message : 'Unable to connect.')]);
+      } finally { interactiveDevices.delete(device.deviceId); button.disabled = false; }
+    };
+    status.append(document.createTextNode(' '), button);
+  }
+}
 let pairingQueue: Promise<unknown> = Promise.resolve();
 function requestPairingCode(deviceId: string): Promise<string | null> {
   const pending = pairingQueue.then(() => new Promise<string | null>(resolve => {
@@ -101,7 +133,7 @@ async function loadCatalog(): Promise<Catalog> {
   const previous = new Set(catalog?.devices.map(device => device.deviceId) || []);
   const authorized = new Set<string>(result.devices.map((device: Device) => device.deviceId));
   if (accountChanged || previous.size !== authorized.size || [...previous].some(deviceId => !authorized.has(deviceId))) epoch++;
-  if (accountChanged) { owners.clear(); runs.clear(); attempts.clear(); views.clear(); account = next; }
+  if (accountChanged) { owners.clear(); runs.clear(); attempts.clear(); views.clear(); interactiveDevices.clear(); pairingRequiredDevices.clear(); account = next; }
   catalog = result;
   for (const deviceId of previous) {
     if (!authorized.has(deviceId)) forgetDevice(deviceId);
@@ -239,8 +271,7 @@ async function aggregate(options?: RefreshOptions) {
   };
   const publish = () => {
     check();
-    const status = document.getElementById('pipeline-device-status');
-    if (status) status.textContent = failures.join(' · ');
+    renderConnectionStatus(failures);
     if (received) options?.onProgress?.(snapshot());
   };
   const devices = async () => {
@@ -286,6 +317,7 @@ async function aggregate(options?: RefreshOptions) {
           for (const [key, owner] of owners) if (owner.device.deviceId === device.deviceId && !present.has(key)) { owners.delete(key); views.delete(key); }
         } catch (error) {
           if (signal.aborted || !accepting || epoch !== aggregateEpoch) return;
+          if ((error as { status?: number })?.status === 401) pairingRequiredDevices.add(device.deviceId);
           failures.push(device.name + ': ' + (error instanceof Error ? error.message : 'Unavailable'));
           if ((error as { status?: number })?.status === 403) { forgetDevice(device.deviceId); return; }
         }
@@ -308,8 +340,7 @@ async function aggregate(options?: RefreshOptions) {
   for (const [key, value] of attempts) if (!owners.has(id(value.device, value.pipeline))) attempts.delete(key);
   while (runs.size > 256) runs.delete(runs.keys().next().value!);
   while (attempts.size > 2048) attempts.delete(attempts.keys().next().value!);
-  const status = document.getElementById('pipeline-device-status');
-  if (status) status.textContent = failures.join(' · ');
+  renderConnectionStatus(failures);
   if (!received) throw Error(failures.join(' · ') || 'Pipeline response is unavailable.');
   return snapshot();
 }

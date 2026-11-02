@@ -31,7 +31,7 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
   const refreshButton = document.querySelector<HTMLButtonElement>('#refresh')!;
   const cleanPaths = location.hostname === 'pipelines.aglit.ai';
   let pipelines: Queue[] = [], readAvailable = false, active = true, pending = false, needsSignIn = false;
-  let accessRevision = 0;
+  let accessRevision = 0, refreshAfterConnection = false;
   const reads = new Set<AbortController>();
   const visible = () => active && document.visibilityState === 'visible';
   const page = () => pageRoutes.find(route => cleanPaths ? route.path === location.pathname : route.name === location.hash.slice(1));
@@ -464,7 +464,9 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
       applyReadModel(value);
       sync.textContent = 'Updated ' + new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
     } catch (error) { if (active && !controller.signal.aborted) { readAvailable = false; message.textContent = error instanceof Error ? error.message : 'Pipelines unavailable.'; sync.textContent = 'Current status unavailable'; render(); } }
-    finally { reads.delete(controller); pending = false; refreshButton.disabled = false; }
+    finally { reads.delete(controller); pending = false; refreshButton.disabled = false;
+      if (refreshAfterConnection) { refreshAfterConnection = false; void refresh(); }
+    }
   }
   function navigate() { canonicalize(); render(); }
   refreshButton.onclick = () => { histories.clear(); runDetails.clear(); logs.clear(); void refresh(); };
@@ -476,6 +478,9 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
     readAvailable = false;
     message.textContent = 'Employee access changed. Refresh to read current pipelines.';
     sync.textContent = 'Current status unavailable'; render();
+  });
+  window.addEventListener('aglit:pipeline-connected', () => {
+    if (pending) refreshAfterConnection = true; else void refresh();
   });
   window.addEventListener('aglit:pipelines-changed', () => { markReadModelStale(); render(); });
   window.addEventListener('hashchange', navigate); window.addEventListener('popstate', navigate);
