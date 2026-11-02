@@ -1473,6 +1473,9 @@ importers:
         specifier: 4.13.14
         version: 4.13.14
     devDependencies:
+      '@aglit-ai/runtime-ui':
+        specifier: workspace:*
+        version: link:../runtime-ui
       '@babel/core':
         specifier: ^7.29.7
         version: 7.29.7(supports-color@10.2.2)
@@ -1554,6 +1557,9 @@ importers:
       '@aglit-ai/public-api-client':
         specifier: workspace:*
         version: link:../public-api-client
+      '@aglit-ai/runtime-api':
+        specifier: workspace:*
+        version: link:../runtime-api
       '@aglit-ai/shared-ui':
         specifier: workspace:*
         version: file:packages/shared-ui(lucide-react@0.454.0(react@19.2.8))(react-dom@19.2.8(react@19.2.8))(react-markdown@10.1.0(@types/react@19.2.6)(react@19.2.8)(supports-color@10.2.2))(react@19.2.8)(supports-color@10.2.2)(zod@4.6.7)

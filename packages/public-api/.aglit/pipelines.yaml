@@ -9,6 +9,7 @@ inputs:
   - ../host-app/package.json
   - ../host-setup-shared
   - ../runtime-ui
+  - ../runtime-api
   - ../mobile-app/package.json
   - ../model-proxy-service/package.json
   - ../web-app/package.json
