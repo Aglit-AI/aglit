@@ -25,6 +25,7 @@ function assembleDeviceProductArchive(products, archive, version, build) {
   }
   const platform = execFileSync('xcrun', ['vtool', '-show-build', path.join(app, info.CFBundleExecutable)], { encoding: 'utf8' });
   if (!/platform\s+IOS\s/.test(platform) || /IOSSIMULATOR/.test(platform)) throw Error('An iOS device executable is required');
+  require('../../../scripts/mobile/ios-scene-lifecycle.cjs').validateArchive({ appPath: app, expectedBundleId: 'ai.aglit.mobile', expectedVersion: version, expectedBuild: String(build), kind: 'production' });
   fs.mkdirSync(archive, { mode: 0o700 });
   const applications = path.join(archive, 'Products/Applications');
   fs.mkdirSync(applications, { recursive: true, mode: 0o700 });
