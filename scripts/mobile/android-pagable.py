@@ -1,7 +1,7 @@
 """Keep pagable's layout assertion accurate for 32-bit Android targets."""
 import hashlib
 import json
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import os
 import tarfile
 import subprocess
@@ -28,7 +28,19 @@ def prepare(crate: Path, build: Path, target: str):
         raise SystemExit("Pinned pagable archive unavailable")
     destination = build / "pagable-android" / "pagable-0.4.1"
     with tarfile.open(available[0]) as archive:
-        archive.extractall(destination.parent, filter="data")
+        members = archive.getmembers()
+        for member in members:
+            name = PurePosixPath(member.name)
+            if (name.is_absolute() or ".." in name.parts or not name.parts or
+                    name.parts[0] != "pagable-0.4.1" or
+                    not (member.isfile() or member.isdir())):
+                raise SystemExit("Unexpected pinned pagable archive member")
+            target_path = destination.parent.joinpath(*name.parts)
+            if any(parent.is_symlink() for parent in [target_path, *target_path.parents]):
+                raise SystemExit("Pagable patch destination contains a symlink")
+        # The complete archive hash and all member types/paths are checked above.
+        # Avoid the newer filter argument: Apple's build Python is still 3.9.
+        archive.extractall(destination.parent, members=members)
     source = destination
     original = (source / "src/pagable_arc.rs").read_text()
     if original.count(ANCHOR) != 1:

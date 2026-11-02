@@ -13,14 +13,14 @@ function isIdleUnavailableRun(run, gates = {}) {
   const commands = new Map(run.commands.map(command => [command.id,command]));
   const unavailable = new Set(run.nodes.filter(node => {
     const command = commands.get(node.key);
-    return command?.status === 'pending' && command.waitReason === 'Required native runner unavailable' &&
+    return command?.status === 'pending' && (command.admissionNotStarted === true || command.waitReason === 'Required native runner unavailable') &&
       (gates[node.key] ?? node.enabledByDefault) !== false &&
       node.needs.every(key => commands.get(key)?.status === 'succeeded');
   }).map(node => node.key));
   let changed = true;
   while (changed) {
     changed = false;
-    for (const node of run.nodes) if (commands.get(node.key)?.status === 'pending' && !unavailable.has(node.key) &&
+    for (const node of run.nodes) if (commands.get(node.key)?.status === 'pending' && (gates[node.key] ?? node.enabledByDefault) !== false && !unavailable.has(node.key) &&
       node.needs.some(key => unavailable.has(key)) &&
       node.needs.every(key => unavailable.has(key) || commands.get(key)?.status === 'succeeded')) {
       unavailable.add(node.key); changed = true;
