@@ -3212,7 +3212,7 @@ export function createSystemRouter(
           });
         }
 
-        console.log('🌐 [System] Opening external URL:', url);
+        console.log('🌐 [System] Opening external URL');
 
         // Use Electron shell to open URL in default browser
         await shell.openExternal(url);
@@ -3223,7 +3223,7 @@ export function createSystemRouter(
           url: url,
         });
       } catch (error) {
-        console.error('❌ [System] Failed to open external URL:', error);
+        console.error('❌ [System] Failed to open external URL');
         res.status(500).json({
           success: false,
           error: error instanceof Error ? error.message : 'Failed to open external URL',

@@ -1,3 +1,4 @@
+import { stripeWebStatus, type StripeWebEnv } from './stripe-web-billing';
 import releasePolicy from '../../../host-setup-shared/src/billing/release-policy.json';
 import type { DurableObjectNamespace, KVNamespace } from '@cloudflare/workers-types';
 import type { MobileStoreSubscription } from '@aglit-ai/types';
@@ -10,7 +11,7 @@ export const MAC_SUBSCRIPTION_PRODUCT = 'ai.aglit.desktop.monthly';
 const PACKAGE_ID = 'ai.aglit.mobile';
 export type MobileStore = 'apple' | 'google' | 'microsoft';
 export type StoreSubscription = MobileStoreSubscription;
-export type MobileBillingEnv = {
+export type MobileBillingEnv = StripeWebEnv & {
   TEAM_ACCESS_STATE?: DurableObjectNamespace;
   MOBILE_SUBSCRIPTION_EXPIRY?: DurableObjectNamespace;
   USER_REGISTRY: KVNamespace;
@@ -155,7 +156,8 @@ export async function mobileSubscriptionStatus(env: MobileBillingEnv, user: { id
   const stored = Object.values(account.mobileSubscriptions ?? {}).filter((record): record is StoreSubscription => Boolean(record));
   const verified: StoreSubscription[] = [];
   let verificationUnavailable: unknown;
-  for (const record of releasePolicy.paidAccessEnabled ? stored : []) {
+  const verifySubscriptions = releasePolicy.purchasesEnabled || releasePolicy.paidAccessEnabled;
+  for (const record of verifySubscriptions ? stored : []) {
     // Store APIs refresh at most once per minute; expiry is always enforced, even inside that interval.
     let current: StoreSubscription;
     try {
@@ -172,11 +174,16 @@ export async function mobileSubscriptionStatus(env: MobileBillingEnv, user: { id
     verified.push(current);
   }
   const trial = await accountSubscriptionTrial(env.USER_REGISTRY, account);
-  const currentSubscriptions = releasePolicy.paidAccessEnabled ? verified : stored;
+  const currentSubscriptions = verifySubscriptions ? verified : stored;
   const subscription = currentSubscriptions.filter(record => record.active && record.expiresAt > Date.now()).sort((a, b) => b.expiresAt - a.expiresAt)[0] ?? currentSubscriptions[0];
-  const hasSubscription = Boolean(subscription?.active && subscription.expiresAt > Date.now());
-  if (!trial.trialActive && !hasSubscription && verificationUnavailable) throw verificationUnavailable;
-  const expiresAt = Math.max(trial.trialActive ? trial.trialExpiresAt! : 0, hasSubscription ? subscription!.expiresAt : 0) || null;
+  const stripe = await stripeWebStatus(env, user.id, false, account.stripeWebBilling ?? null).catch(error => {
+    if (account.stripeWebBilling?.active) verificationUnavailable = error;
+    return null;
+  });
+  const stripeActive = Boolean(stripe?.active && stripe.expiresAt > Date.now());
+  const hasSubscription = stripeActive || Boolean(subscription?.active && subscription.expiresAt > Date.now());
+  if (releasePolicy.paidAccessEnabled && !trial.trialActive && !hasSubscription && verificationUnavailable) throw verificationUnavailable;
+  const expiresAt = Math.max(trial.trialActive ? trial.trialExpiresAt! : 0, stripeActive ? stripe!.expiresAt : hasSubscription ? subscription!.expiresAt : 0) || null;
   if (schedule && releasePolicy.paidAccessEnabled) {
     if (!env.MOBILE_SUBSCRIPTION_EXPIRY) throw new Error('Subscription expiry scheduler unavailable');
     const scheduler = env.MOBILE_SUBSCRIPTION_EXPIRY.get(env.MOBILE_SUBSCRIPTION_EXPIRY.idFromName(`mobile-subscription:v1:${user.id}`)) as unknown as {
@@ -184,6 +191,6 @@ export async function mobileSubscriptionStatus(env: MobileBillingEnv, user: { id
     };
     await scheduler.schedule(user.id, expiresAt ? Math.min(expiresAt, Date.now() + 60 * 60 * 1000) : Date.now() + 1000);
   }
-  return { userId: user.id, hasSubscription, teamExempt: false as const, ...trial, entitled: !releasePolicy.paidAccessEnabled || hasSubscription || trial.trialActive, store: subscription?.store ?? null,
-    expiresAt: releasePolicy.paidAccessEnabled ? expiresAt : null, productId: subscription?.productId ?? MOBILE_SUBSCRIPTION_PRODUCT, ...ids };
+  return { userId: user.id, hasSubscription, teamExempt: false as const, ...trial, entitled: !releasePolicy.paidAccessEnabled || hasSubscription || trial.trialActive, store: stripeActive ? 'stripe' as const : subscription?.store ?? null,
+    expiresAt: releasePolicy.paidAccessEnabled ? expiresAt : null, productId: stripeActive ? env.STRIPE_WEB_PRO_PRICE_ID! : subscription?.productId ?? MOBILE_SUBSCRIPTION_PRODUCT, ...ids };
 }

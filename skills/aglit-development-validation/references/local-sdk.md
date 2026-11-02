@@ -23,3 +23,18 @@ Preserve native credentials, permissions and existing browser profiles.
 - Computer Use source CLI checks need the matching native source process. An installed app's private SDK socket still targets its installed JavaScript; an API-only fixture has no Electron account capability registry. Use `scripts/dev/run-computer-use.cjs` with a private isolated development root and distinct ports, and use the printed development environment for the source CLI. Sign in normally in that profile; never copy installed OAuth or device identity. Keep production receipt validation, login items and update ownership separate. Native composition changes require only the owned JavaScript rebuild/source restart, preserving the profile. Report `nativeComputerUseHelperAvailable: false` honestly; model transport does not prove native computer control.
 
 - A source native main bundle alone is not a provider runtime. The same selected generation must contain the pinned `runtime/node` plus both MCP stdio entry and bundle. Reuse `prepare-dev-runtime-emulation.js` and its workspace/provider package closure, then pass its runtime root and resources through the normal launcher environment. Check `PathManager` resolution and the actual Node/Codex `--version` before retrying a chat. Include `@aglit-ai/runtime-api` in that closure for worker modules; a working bundled API does not prove a plain SQLite worker can resolve them.
+
+## Isolated Desktop API checks
+
+`dev:api` runs `applyDevUserDataIsolation`, which replaces raw
+`AGLIT_USER_DATA_PATH`, `SERVER_PORT`, and related listener overrides. Select a
+new profile with `AGLIT_DEV_USER_DATA_PATH` and ports with
+`AGLIT_DEV_SERVER_PORT`, `AGLIT_DEV_REMOTE_ACCESS_SERVER_PORT`,
+`AGLIT_DEV_REMOTE_CHAT_PORT`, `AGLIT_DEV_REMOTE_WEBHOOK_PORT`,
+`AGLIT_DEV_ELECTRON_BRIDGE_PORT`, and `AGLIT_DEV_MODEL_PROXY_PORT`. Verify the
+printed profile and listener before sign-in or any action. A registration
+identity conflict is a stop condition, never a reason to replace an identity.
+For a bounded route check that needs no code watching, set
+`AGLIT_API_HMR_DISABLE_WATCH=1`; otherwise this entry starts a shared runtime
+TypeScript watcher and can write an existing owner's runtime output. Sign in
+normally in the isolated profile and stop the exact owned API tree afterward.

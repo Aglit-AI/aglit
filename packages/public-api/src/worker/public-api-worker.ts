@@ -243,6 +243,8 @@ const metadataFreeNotFoundResponse = (): Response =>
   Response.json({ error: 'Not Found' }, { status: 404 });
 
 const PARENT_PUBLIC_API_ROUTES = [
+  // Stripe authenticates this exact metadata-free callback with its raw-body HMAC.
+  buildRouteMatcher('POST', /^\/api\/subscriptions\/webhook$/),
   // Exact metadata-free static document only, never a native/remote capability.
   buildRouteMatcher('GET', /^\/setup\/local-employee$/),
   buildRouteMatcher('HEAD', /^\/setup\/local-employee$/),
@@ -823,6 +825,8 @@ app.route('/api/subdomains', publicSubdomainManagementApp);
 // wildcard authentication. The consolidated boundary still admits only the
 // exact GET download exceptions; private and malformed routes stay protected.
 app.route('/', createPublicCustomerDownloadWorker());
+// Subscription callbacks verify Stripe signatures before the human-only catch-all.
+app.route('/api/subscriptions', subscriptionManagementApp);
 app.route('/', userManagementApp);
 app.route('/', pushNotificationManagementApp);
 app.route('/api/users', userManagementApp);
@@ -831,7 +835,6 @@ app.route('/api/users', pushNotificationManagementApp);
 app.route('/api/users', chatStarApp);
 app.route('/api/users', openedChatApp);
 app.route('/api/companies', companyManagementApp);
-app.route('/api/subscriptions', subscriptionManagementApp);
 app.route('/api/push', pushNotificationApp);
 app.route('/api/models', modelsApp);
 
