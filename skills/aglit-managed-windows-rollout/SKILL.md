@@ -5,22 +5,22 @@ description: Use when deploying, starting, inspecting, debugging, or validating 
 
 # Aglit Managed Windows Rollout
 
-Use this skill for Windows managed-device work. Dedicated company Windows hosts/VMs receive built release artifacts only, never source checkouts.
+Use this skill for Windows managed-device work. Employee Windows runtimes receive built release artifacts, never development source. Iris is explicitly assigned a separate Windows Store build profile; keep its Pipeline source, caches and publisher credentials separate from employee runtimes.
 
 ## Hosts
 
 - Current OpenAI Windows host over Tailscale: `ssh allen@aglit.ai`.
 - Current `iris` guest VM: `Aglit-Windows-VM`.
-- Preferred Windows build host: `allens-windows.tailnet.ts.net`.
+- Assigned Windows Store build host (Allen, November 2, 2026): `iris.tailnet.ts.net`. Use an isolated native build profile and preserve its existing employee runtime. `allens-windows.tailnet.ts.net` remains an existing trusted development host.
 - Repo path on trusted Windows build machines: `%USERPROFILE%\\Projects\\aglit-ai`.
 - Continuous sync from Mac to trusted build host: `pnpm run sync:windows` or `pnpm run sync:windows -- --rsync`.
 
 ## Safety
 
-- Do not clone or sync the monorepo to dedicated company hosts/VMs such as `iris`.
+- Do not clone or sync source into employee runtime profiles. Iris may retain reviewed source only in its explicitly assigned isolated Pipeline build profile.
 - Do not transfer raw secrets, credential stores, browser profiles, OAuth credentials, cookies, refresh tokens, or reusable auth material to company hosts/VMs.
 - Configure only minimum runtime credentials and seeded managed-device identity material.
-- Build Windows desktop release artifacts only on trusted `allens-*` Windows build machines.
+- Build Windows release artifacts only on the explicitly assigned trusted build host. Iris is authorized for Windows Store builds; do not move or replace employee VMs or identities to provision it.
 
 Pipeline standard archive Build requires a native Windows x64 runner. Windows
 Desktop and Host package commands default to the existing unsigned Windows policy;
@@ -49,11 +49,11 @@ After launch, require the installer's named readiness checks: native SQLite/ConP
 
 ## Packaging Checks
 
-The native Pipeline Windows builder runs inside Eglit's original assigned guest.
-Its local transport is limited to inventory and metrics while running a build;
-the registry's original physical host, guest alias and private-key fingerprint
-remain required. It cannot use local transport for deployment commands or OS
-permission resets. Claim the exact UI-authorized Windows job and reviewed source.
+New Windows Store jobs belong to Iris's assigned native build profile. Retained
+Eglit jobs keep their original physical host, guest, identity and execution
+evidence; never replay or adopt those jobs as Iris work. Preserve each runtime
+and claim only the new authorized job and reviewed source. Local build transport
+is not authorization for deployment commands or OS permission resets.
 Preserve a dirty or shallow employee checkout: prepare complete reviewed source
 history in a separate source cache, then create its task checkout with the
 mandatory sparse-worktree helper. Use the installed Python interpreter and

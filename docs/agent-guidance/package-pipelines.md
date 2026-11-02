@@ -65,6 +65,32 @@ catalog had no repositories and the original deployment LaunchAgent was
 explicitly disabled. Preserve that disabled state until restoration is
 authorized; a cleared controller error does not prove a build or deployment.
 
+## Assigned release runners
+
+Allen assigned these roles on November 2, 2026. Configure new work through the
+released Aglit CLI; preserve each computer's existing profile, employee identity,
+original physical host and active command receipts. Finish admitted builds on
+Agle before directing future work to the assigned runner. These assignments do
+not claim that credentials, disk capacity or authenticated runner bindings have
+already been provisioned.
+
+| Surface | Assigned computer | Execution policy |
+| --- | --- | --- |
+| Windows Store Host | Iris | Isolated native Windows build profile; preserve the employee runtime |
+| Mac App Store Host | Mike | Native macOS build profile and unattended Store signing |
+| iOS / TestFlight / App Store | Brian | Existing device SDK; no simulators |
+| Android / Google Play | Brian | Reuse Brian's mobile source/dependency caches |
+| Installer acceptance | Miki | Canary only; no source builds or development Host installs |
+
+Serialize iOS and Android native compilation on Brian. Reuse that machine's
+pnpm store and platform-specific Cargo, Gradle, CocoaPods and compiler caches;
+never share mutable compiler outputs between computers. Keep one pipeline/run
+view and one publication owner for each exact source, version and store target.
+A runner must finish with positive native closure before its work is reassigned.
+Mike needs disk headroom before admission. CLI installation on Miki must preserve
+its submitted TestFlight Host and original canary identity. Joe remains the
+reserved Windows installer canary; this assignment does not change it.
+
 ## Pipeline definition
 
 Lists run in order. A list entry is a command stage or a `parallel` object whose user-named branches each contain another ordered list. The following list entry joins every branch. Branches are execution paths, not deployment metadata. IDs identify commands inside their branch path; display names can change independently.
