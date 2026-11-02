@@ -4110,10 +4110,14 @@ export function registerRemoteAccessWorkerApp<E extends Env>(
     c.header('Cache-Control', 'private, no-store');
     const catalog: components['schemas']['RemotePipelineCatalog'] = { authenticatedEmail: context.principal.user.email,
       transport: 'device-encrypted',
-      devices: context.visibleDevices.map(device => ({
-        deviceId: device.deviceId, name: device.deviceName, platform: device.platform,
-        lastSeen: device.lastSeen, enabled: device.enabled,
-        apiPath: '/remote-access/api/pipelines?deviceId=' + encodeURIComponent(device.deviceId),
+      devices: await Promise.all(context.visibleDevices.map(async device => {
+        const identity = await enrolledComputerIdentity(getRemoteEnv(c), device.deviceId);
+        return {
+          deviceId: device.deviceId, name: device.deviceName, platform: device.platform,
+          lastSeen: device.lastSeen, enabled: device.enabled,
+          ...(identity ? { identityFingerprint: identity.publicKeyFingerprint } : {}),
+          apiPath: '/remote-access/api/pipelines?deviceId=' + encodeURIComponent(device.deviceId),
+        };
       })) };
     return c.json(catalog);
   });
