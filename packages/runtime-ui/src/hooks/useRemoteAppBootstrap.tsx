@@ -1,4 +1,4 @@
-import { desktopOAuthCallbackTarget } from '../../../host-setup-shared/src/contracts/desktop-oauth-callback';
+import { desktopOAuthCallbackTarget } from '../../../host-setup-shared/src/contracts/desktop-oauth-callback.cjs';
 import { isRemoteClientUpdateRequired, REMOTE_CLIENT_UPDATE_REQUIRED } from '../utils/remoteClientCompatibility';
 /* eslint-disable max-lines */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';

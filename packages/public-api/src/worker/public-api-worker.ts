@@ -1,5 +1,5 @@
 import { loadStaticChatTemplate } from './remote-access/static-shell';
-import { desktopOAuthCallbackTarget } from '../../../host-setup-shared/src/contracts/desktop-oauth-callback';
+import { desktopOAuthCallbackTarget } from '../../../host-setup-shared/src/contracts/desktop-oauth-callback.cjs';
 import type { MobileBillingEnv } from './mobile-subscription-service';
 import { handlePrivateSites, normalizeSitesLoginCookies } from './sites-integration';
 import { isSitesHostname } from './sites-catalog';

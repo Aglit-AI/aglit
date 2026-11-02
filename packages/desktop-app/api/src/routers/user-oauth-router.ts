@@ -3,7 +3,7 @@
  */
 
 import { SuccessTemplates } from '@aglit-ai/types';
-import { createDesktopOAuthState } from '../../../../host-setup-shared/src/contracts/desktop-oauth-callback';
+import { createDesktopOAuthState } from '../../../../host-setup-shared/src/contracts/desktop-oauth-callback.cjs';
 import type { PublicApiRouteInput } from '@aglit-ai/public-api-client';
 import { createHash, randomBytes } from 'crypto';
 import * as fs from 'fs';
