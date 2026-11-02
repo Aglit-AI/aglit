@@ -1,4 +1,5 @@
 import { isMobileNativeRuntimeView, isPrivateNativeRuntimeView, mobileNativeRuntimeBridge, mobileNativeRuntimeDeviceId } from '../api/private-native-runtime';
+import { resolvedRemoteAssistantId } from '../utils/remoteAssistantReadiness';
 import { nativeBrowserUi as p1_browserTools, nativeComputerUi as p1_desktopTools } from '../utils/native-control-ui';
 import type { RemoteHeaderDeviceOption } from '@/components/aglit/RemoteDeviceSelector';
 import { RemoteEmployeeSelector } from '@/components/aglit/RemoteEmployeeSelector';
@@ -1862,6 +1863,13 @@ export const NewChatPage = React.memo(function NewChatPage() {
     workspaceReferenceResources.agents,
   ]);
   const [remotePrimaryAssistant, setRemotePrimaryAssistant] = React.useState<ApiAgent | null>(null);
+  const endpointAssistantId = resolvedRemoteAssistantId({
+    authReady: remoteScopeAuthReady,
+    deviceId: effectiveRemoteDeviceId,
+    context: remoteResolvedContext,
+  });
+  const endpointRootAssistantReady = isRemoteScopedPage &&
+    endpointAssistantId === ROOT_AGENT_ID && remotePrimaryAssistant?.id === ROOT_AGENT_ID;
   React.useEffect(() => {
     if (!isRemoteScopedLocation() || isDefaultSelectedWorkspace) {
       setRemotePrimaryAssistant(null);
@@ -1869,6 +1877,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
     }
     let cancelled = false;
     setRemotePrimaryAssistant(null);
+    if (endpointAssistantId !== primaryAssistantId) return;
     void runtimeAPI
       .getAgent(primaryAssistantId)
       .then(agent => {
@@ -1884,7 +1893,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
     return () => {
       cancelled = true;
     };
-  }, [isDefaultSelectedWorkspace, primaryAssistantId, selectedWorkspace.id]);
+  }, [endpointAssistantId, isDefaultSelectedWorkspace, primaryAssistantId, selectedWorkspace.id]);
   const workspaceAgents = React.useMemo<WorkspaceAssistantOption[]>(() => {
     if (nativeAgent) return [{
       id: nativeAgent.id,
@@ -2247,13 +2256,13 @@ export const NewChatPage = React.memo(function NewChatPage() {
       if (!trimmed) {
         continue;
       }
-      if (!isDefaultSelectedWorkspace && trimmed === ROOT_AGENT_ID) {
+      if (!isDefaultSelectedWorkspace && trimmed === ROOT_AGENT_ID && !endpointRootAssistantReady) {
         continue;
       }
       return trimmed;
     }
     return null;
-  }, [isDefaultSelectedWorkspace, primaryAssistantId, sessionLaunchAgentId]);
+  }, [endpointRootAssistantReady, isDefaultSelectedWorkspace, primaryAssistantId, sessionLaunchAgentId]);
   const remoteScopedAgentReady =
     !isRemoteScopedRoute || Boolean(effectiveRemoteDeviceId || routeDeviceId);
   const stableSessionLaunchAgentId = remoteScopedChatAgentReady ? sessionLaunchAgentId : null;
@@ -4353,7 +4362,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
       const resolvedInitAgentId = workspaceLaunchAgentId || sessionLaunchAgentId;
       if (
         !resolvedInitAgentId ||
-        (!isDefaultSelectedWorkspace && resolvedInitAgentId === ROOT_AGENT_ID)
+        (!isDefaultSelectedWorkspace && resolvedInitAgentId === ROOT_AGENT_ID && !endpointRootAssistantReady)
       ) {
         throw new Error('The workspace assistant is still loading. Please try again.');
       }
@@ -4400,6 +4409,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
     },
     [
       ensureRemoteScopedSession,
+      endpointRootAssistantReady,
       effectiveRemoteWorkspaceTaskScopeId,
       isDefaultSelectedWorkspace,
       selectedWorkspace,
@@ -6322,7 +6332,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
             workspaceLaunchAgentId ||
             sessionLaunchAgentId ||
             primaryAssistantId;
-          if (!launchAgentId || (!isDefaultSelectedWorkspace && launchAgentId === ROOT_AGENT_ID)) {
+          if (!launchAgentId || (!isDefaultSelectedWorkspace && launchAgentId === ROOT_AGENT_ID && !endpointRootAssistantReady)) {
             throw new Error('The workspace assistant is still loading. Please try again.');
           }
           console.log('[NewChatPage] handleSubmit:createSession:done', {
@@ -6411,6 +6421,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
       effectiveRemoteDeviceId,
       shouldOpenNewChatAsMiniChat,
       isDefaultSelectedWorkspace,
+      endpointRootAssistantReady,
 
       sessionLaunchAgentId,
       workspaceLaunchAgentId,
