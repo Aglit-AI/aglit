@@ -5,8 +5,8 @@ class CodexAdapter {
   }
 
   async openThread({ threadId, start, resume }) {
-    // Resume never hydrates the entire audit log. An empty instruction string must
-    // reach the provider unchanged so it can clear earlier configured instructions.
+    // Preserve configured text, including explicit empty values, on resume.
+    // The provider owns instruction application and the conversation audit log.
     const response = await this.request(threadId ? 'thread/resume' : 'thread/start',
       threadId ? { ...resume, threadId, excludeTurns: true } : start);
     if (typeof response?.thread?.id !== 'string' || !response.thread.id) {
@@ -29,6 +29,17 @@ class CodexAdapter {
       throw new Error('Codex did not start a turn');
     }
     return response;
+  }
+
+  listSkills(options = {}) {
+    return this.request('skills/list', options);
+  }
+
+  setSkillEnabled(path, enabled) {
+    if (typeof path !== 'string' || !path.trim() || typeof enabled !== 'boolean') {
+      throw new Error('A skill path and explicit enabled flag are required');
+    }
+    return this.request('skills/config/write', { path, enabled });
   }
 
   listThreads(options = {}) {

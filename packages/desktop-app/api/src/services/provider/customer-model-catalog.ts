@@ -96,11 +96,10 @@ export async function assertCustomerModelSelection(provider: unknown, model: unk
   if(hasUserModelConnectionBroker()&&typeof provider==='string'){
     const {container}=await import('tsyringe');
     const {FileStorageManager}=await import('../core/file-storage-manager');
-    connectionId=await resolveUserModelConnectionId(container.resolve(FileStorageManager),provider,useModelProxy===true||provider==='aglit');
+    connectionId=await resolveUserModelConnectionId(container.resolve(FileStorageManager),provider,useModelProxy===true);
   }
   const catalog=await readCustomerModelCatalog(connectionId);
-  const legacyHarnessLabel=useModelProxy===undefined&&provider==='codex'&&!catalog?.models.some(value=>value.provider==='codex');
-  if(typeof model!=='string'||!catalog?.models.some(value=>value.id===model&&(value.provider===provider||legacyHarnessLabel)))
+  if(typeof model!=='string'||!catalog?.models.some(value=>value.id===model&&value.provider===provider))
     throw new Error('Selected model is unavailable for the connected account');
 }
 
@@ -111,13 +110,12 @@ export async function resolveCustomerHarnessSelection(options: {
   connectionId?: string;
 }): Promise<{ provider: 'codex'; accountProvider:string; model: string } | null> {
   if (!hasCustomerModelCatalog()) {
-    if (options.provider === 'codex' || options.provider === 'aglit') return null;
+    if (options.provider === 'codex') return null;
     throw new Error('Connect an account with a verified model catalog to use this provider through Codex');
   }
   const catalog = await readCustomerModelCatalog(options.connectionId);
   if(!catalog)throw new Error('Connected provider catalog unavailable');
-  const legacyNativeHarness=options.provider==='codex'&&!options.connectionId&&!catalog.models.some(value=>value.provider==='codex');
-  const selected=resolveModelExecutionSelection({provider:legacyNativeHarness?'aglit':options.provider,
+  const selected=resolveModelExecutionSelection({provider:options.provider,
     model:isProviderDefaultModelSelection(options.model)?null:options.model,catalog});
   return {provider:selected.harnessProvider,accountProvider:selected.provider,model:selected.model};
 

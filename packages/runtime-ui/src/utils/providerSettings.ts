@@ -1,5 +1,4 @@
 import {
-  getAglitRouteTargets,
   PROVIDER_DEFAULT_MODEL_SELECTION,
   ProviderModelSettings,
   normalizeProviderInput,
@@ -34,7 +33,7 @@ type ProviderSettings = ProviderModelSettings & {
   preferredUIMode?: 'text' | 'voice';
 };
 
-const DEFAULT_PROVIDER: Provider = 'aglit';
+const DEFAULT_PROVIDER: Provider = 'codex';
 export const DEFAULT_MODEL_SELECTION = PROVIDER_DEFAULT_MODEL_SELECTION;
 
 export function getDefaultModelForProvider(provider?: Provider | null): string | undefined {
@@ -109,7 +108,6 @@ const buildDefaultProviderSettings = (): ProviderSettings => ({
   chatModel: DEFAULT_MODEL_SELECTION,
   visionProvider: DEFAULT_PROVIDER,
   visionModel: DEFAULT_MODEL_SELECTION,
-  aglitRouteTargets: getAglitRouteTargets(null),
   developerModeEnabled: false,
   isDemoComputer: isBootstrappedDemoComputer(),
   demoModeEnabled: false,
@@ -249,7 +247,6 @@ export async function fetchProviderSettings(): Promise<ProviderSettings> {
         chatModel: resolvedChatModel ?? undefined,
         visionProvider: resolvedVisionProvider ?? normalized,
         visionModel: resolvedVisionModel ?? undefined,
-        aglitRouteTargets: getAglitRouteTargets(providerSettings ?? null),
         developerModeEnabled,
         isDemoComputer,
         demoModeEnabled,

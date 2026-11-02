@@ -306,7 +306,7 @@ export function initializeComputerUse(setup: NativeSetup): void {
           throw new Error('Selected provider has no usable local login. Sign in with that provider and rerun aglit init.');
         if (input.teamId) await publicRequest('/companies/teams/:teamId/access', { teamId: input.teamId });
         await settings.updateSettings({ remoteAccessDeviceName: input.name.trim() });
-        if (input.provider) await settings.updateSettings({ providerSettings: { chatProvider: input.provider as 'aglit' | 'codex' | 'claude', chatModel: PROVIDER_DEFAULT_MODEL_SELECTION } });
+        if (input.provider) await settings.updateSettings({ providerSettings: { chatProvider: input.provider as 'codex' | 'claude', chatModel: PROVIDER_DEFAULT_MODEL_SELECTION } });
         // Selection is invitation context only. It cannot enroll a host in a team
         // or grant team members access to an independently owned computer.
         await storage.put('computer-use', 'team', { teamId: input.teamId || null });

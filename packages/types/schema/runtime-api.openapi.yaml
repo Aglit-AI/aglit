@@ -3631,6 +3631,14 @@ paths:
             type: string
             minLength: 1
             maxLength: 256
+        - name: eventCursor
+          in: query
+          required: false
+          description: Last delivered event cursor for bounded reconnect replay; never grants access.
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 128
       responses:
         '200':
           description: SSE stream
@@ -5746,27 +5754,6 @@ paths:
     put:
       $ref: 'api.openapi.yaml#/paths/~1system~1settings~1anywhere-access/put'
 
-  /system/model-endpoints:
-    get:
-      operationId: getManagedModelEndpoints
-      summary: Discover managed endpoints in the authenticated device scope
-      x-aglit-local-sdk-alternative: true
-      x-aglit-reject-unknown-query: true
-      responses:
-        '200':
-          description: Verified managed endpoint configurations
-          content:
-            application/json:
-              schema:
-                $ref: 'api.openapi.yaml#/components/schemas/ManagedModelEndpointsResponse'
-        '400':
-          description: Unknown input
-        '401':
-          description: Authentication required
-        '403':
-          description: Device access denied
-        '503':
-          description: Managed model endpoint unavailable
   /system/user-settings:
     get:
       operationId: getUserSettings

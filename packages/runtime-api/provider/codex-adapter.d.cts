@@ -19,6 +19,8 @@ export class CodexAdapter {
     clientUserMessageId?: string;
     additionalContext?: Record<string, unknown>;
   }, onLateResult?: (value: any) => void): Promise<any>;
+  listSkills(options?: { cwds?: string[]; forceReload?: boolean; perCwdExtraUserRoots?: { cwd:string;extraUserRoots:string[] }[] }): Promise<any>;
+  setSkillEnabled(path: string, enabled: boolean): Promise<any>;
   listThreads(options?: Record<string, unknown>): Promise<any>;
   readThread(threadId: string): Promise<any>;
   listTurns(threadId: string, options?: { cursor?: string | null; limit?: number; sortDirection?: 'asc' | 'desc'; itemsView?: 'notLoaded' | 'summary' | 'full' }): Promise<any>;

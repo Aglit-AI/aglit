@@ -6,7 +6,8 @@ import {
   type OnDeviceComputerState, type OnDeviceComputerDesktopState, type ControlOnDeviceComputerWindowInput, type OnDeviceComputerToolResult, type RuntimeApiTransport,
 } from '@aglit-ai/types/generated/runtime-api-types';
 import { MobileWorkspace, type WorkspaceSnapshot, type ComputerWorkspace } from './workspace';
-import { MiniComputerMcp } from './mcp';
+import { executeApprovedMobileTool } from './toolTrust';
+import { requestMobileToolApproval } from './toolApproval';
 import { isUserFilePath, userFiles } from './userFiles';
 import { MobileTerminal, tokenizeCommand } from './terminal';
 import { LinuxComputer, LinuxTerminal } from './linuxComputer';
@@ -38,7 +39,6 @@ export class OnDeviceComputer {
   waitForLinux() { return this.linux?.previewReady() ?? Promise.resolve(); }
   get browserLinuxHandle() { return this.linux?.handle; }
   cachedFile(path: string) { return isUserFilePath(path) ? userFiles.cached(this.state().device_id, path) : this.linux ? this.linux.cachedFile(path) : (this.workspace as MobileWorkspace).read(path); }
-  private readonly mcp: MiniComputerMcp;
   workspace: ComputerWorkspace;
   private configuration: ConfigureOnDeviceComputerInput | null;
   private providerConnected = false;
@@ -60,7 +60,6 @@ export class OnDeviceComputer {
     this.configuration = configuration; this.selectedProvider = configuration?.provider ?? 'codex';
     this.workspace = new MobileWorkspace(saved, snapshot => storage.saveWorkspace(snapshot), () => this.workspaceListeners.forEach(listener => listener()));
     this.terminal = new MobileTerminal(this.workspace as MobileWorkspace, async url => (await this.browserAction({ action: 'browser_navigate', url })).text);
-    this.mcp = new MiniComputerMcp((input, signal) => this.performTool(input, signal), `Mobile computer ${storage.deviceId}`);
     this.adapter = new MobileCodexAdapter((input, signal, execution, _id, riskScore) => this.executeTool(input, signal, execution, undefined, riskScore), event => this.emit(event), undefined, () => ({ namespace: storage.providerNamespace, provider: this.selectedProvider }));
     // The closure is the native capability. No HTTP server, IDs, or web-page messages grant access.
     const transport: RuntimeApiTransport = async request => {
@@ -185,15 +184,20 @@ export class OnDeviceComputer {
 
   async executeTool(input: ExecuteOnDeviceComputerToolInput, signal?: AbortSignal, execution?: MobileComputerExecution, present?: (input: Readonly<{ action: string }>, signal: AbortSignal) => Promise<boolean>, riskScore?: number): Promise<OnDeviceComputerToolResult> {
     validateNativeInput(RUNTIME_API_ROUTE_DEFS.executeOnDeviceComputerTool.requestBodySchema!, input);
+    const execute = (toolSignal: AbortSignal) => executeApprovedMobileTool(
+      input, toolSignal,
+      (approved, approvalSignal) => requestMobileToolApproval(approved, approvalSignal, `Mobile computer ${this.storage.deviceId}`, present),
+      (approved, approvedSignal) => this.performTool(approved, approvedSignal), riskScore
+    );
     // Model tools reuse their turn's native lease. The codex exec command also
     // delegates lifetime protection to its provider turn rather than nesting it.
     if (input.action !== 'terminal_execute' || execution || /^codex(?:\s|$)/.test(input.command.trim())) {
-      const result = await this.mcp.call(input, signal, present, riskScore);
+      const result = await execute(signal ?? new AbortController().signal);
       if (input.action === 'terminal_execute') execution?.progress();
       return result;
     }
     return withMobileComputerExecution('Terminal command', signal, async terminalExecution => {
-      const result = await this.mcp.call(input, terminalExecution.signal, present, riskScore);
+      const result = await execute(terminalExecution.signal);
       terminalExecution.progress();
       return result;
     });

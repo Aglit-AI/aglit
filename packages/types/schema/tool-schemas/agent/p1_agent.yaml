@@ -4,8 +4,6 @@ p1_agent:
   x_aglit_ai_autoexecute:
     - get
     - list
-    - list_versions
-    - get_version
     - get_skills
   inputSchema:
     $defs:
@@ -91,12 +89,6 @@ p1_agent:
           systemPrompt:
             type: string
             description: System prompt for the agent.
-          baseAgentId:
-            type: string
-            description: Optional base agent ID to inherit from (one level max).
-          extendedSystemPrompt:
-            type: string
-            description: Optional prompt text to append to inherited/base system prompt.
           toolIds:
             type: array
             items:
@@ -160,9 +152,6 @@ p1_agent:
       - $ref: ./test.yaml#/$defs/P1AgentTestInput
       - $ref: ./publish.yaml#/$defs/P1AgentPublishInput
       - $ref: ./unpublish.yaml#/$defs/P1AgentUnpublishInput
-      - $ref: ./list_versions.yaml#/$defs/P1AgentListVersionsInput
-      - $ref: ./get_version.yaml#/$defs/P1AgentGetVersionInput
-      - $ref: ./compare_versions.yaml#/$defs/P1AgentCompareVersionsInput
       - $ref: ./create_api_key.yaml#/$defs/P1AgentCreateApiKeyInput
       - $ref: ./list_api_keys.yaml#/$defs/P1AgentListApiKeysInput
       - $ref: ./delete_api_key.yaml#/$defs/P1AgentDeleteApiKeyInput
@@ -190,9 +179,6 @@ p1_agent:
         test: ./test.yaml#/$defs/P1AgentTestInput
         publish: ./publish.yaml#/$defs/P1AgentPublishInput
         unpublish: ./unpublish.yaml#/$defs/P1AgentUnpublishInput
-        list_versions: ./list_versions.yaml#/$defs/P1AgentListVersionsInput
-        get_version: ./get_version.yaml#/$defs/P1AgentGetVersionInput
-        compare_versions: ./compare_versions.yaml#/$defs/P1AgentCompareVersionsInput
         create_api_key: ./create_api_key.yaml#/$defs/P1AgentCreateApiKeyInput
         list_api_keys: ./list_api_keys.yaml#/$defs/P1AgentListApiKeysInput
         delete_api_key: ./delete_api_key.yaml#/$defs/P1AgentDeleteApiKeyInput
@@ -338,7 +324,8 @@ p1_agent:
             type: array
             items:
               type: string
-            description: Allowlist of actions/operations this tool can execute for the agent.
+            description: Allowlist of actions/operations this tool can execute for the
+              agent.
           securitySettings:
             type: object
             additionalProperties: true
@@ -414,7 +401,6 @@ p1_agent:
       Provider:
         type: string
         enum:
-          - aglit
           - claude
           - codex
           - gemini
@@ -607,16 +593,11 @@ p1_agent:
             description: Provider for chat/text completions.
           useModelProxy:
             type: boolean
-            description: Use the user-configured model proxy connection for this provider and model.
+            description: Use the user-configured model proxy connection for this provider
+              and model.
           chatModel:
             type: string
             description: Model ID for chat completions.
-          aglitRoutedProvider:
-            $ref: '#/$defs/Provider'
-            description: Last Aglit-routed backend after hash/4xx account rotation.
-          aglitRoutedModel:
-            type: string
-            description: Model id last used after Aglit 4xx rotation.
           reasoningEffort:
             type: string
             enum:
@@ -625,11 +606,6 @@ p1_agent:
               - high
               - xhigh
             description: Provider-agnostic reasoning effort for chat completions.
-          aglitRouteTargets:
-            type: array
-            description: Providers that the Aglit router may target.
-            items:
-              $ref: '#/$defs/Provider'
           chatEndpointId:
             type: string
             description: Custom endpoint ID when chatProvider is.
@@ -653,11 +629,13 @@ p1_agent:
             description: Voice ID for TTS.
           voiceGender:
             type: string
-            enum: [feminine, masculine]
-            description: Configured employee voice gender; omitted means a neutral default. Never infer from a name.
+            enum: [ feminine, masculine ]
+            description: Configured employee voice gender; omitted means a neutral default.
+              Never infer from a name.
           realtimeVoice:
             type: string
-            description: Explicit OpenAI OAuth realtime voice preference, validated against the supported gateway catalog before call creation.
+            description: Explicit OpenAI OAuth realtime voice preference, validated against
+              the supported gateway catalog before call creation.
           ttsEndpointId:
             type: string
             description: Custom endpoint ID when ttsProvider is.
@@ -734,12 +712,6 @@ p1_agent:
           systemPrompt:
             type: string
             description: System prompt.
-          baseAgentId:
-            type: string
-            description: Base agent id.
-          extendedSystemPrompt:
-            type: string
-            description: Prompt text appended to inherited/base system prompt.
           shortDescription:
             type: string
             description: Short description.
@@ -920,19 +892,6 @@ p1_agent:
             type: boolean
             description: Is active.
         additionalProperties: false
-      AgentVersionDef:
-        type: object
-        properties:
-          version:
-            type: number
-            description: Version.
-          createdAt:
-            type: string
-            description: Created at.
-          description:
-            type: string
-            description: Description.
-        additionalProperties: false
       AgentApiKey:
         type: object
         required:
@@ -996,19 +955,6 @@ p1_agent:
             items:
               type: object
               additionalProperties: true
-        additionalProperties: false
-      P1AgentVersionDelta:
-        type: object
-        properties:
-          added:
-            type: object
-            description: Added.
-          removed:
-            type: object
-            description: Removed.
-          changed:
-            type: object
-            description: Changed.
         additionalProperties: false
       SuggestedPhrases:
         type: object
@@ -1235,9 +1181,6 @@ p1_agent:
       - $ref: ./test.yaml#/$defs/P1AgentTestOutput
       - $ref: ./publish.yaml#/$defs/P1AgentPublishOutput
       - $ref: ./unpublish.yaml#/$defs/P1AgentUnpublishOutput
-      - $ref: ./list_versions.yaml#/$defs/P1AgentListVersionsOutput
-      - $ref: ./get_version.yaml#/$defs/P1AgentGetVersionOutput
-      - $ref: ./compare_versions.yaml#/$defs/P1AgentCompareVersionsOutput
       - $ref: ./create_api_key.yaml#/$defs/P1AgentCreateApiKeyOutput
       - $ref: ./delete_api_key.yaml#/$defs/P1AgentDeleteApiKeyOutput
       - $ref: ./list_api_keys.yaml#/$defs/P1AgentListApiKeysOutput

@@ -22,7 +22,7 @@ export interface ProviderModelInfo {
  * Stored in settings/UI state and resolved to a concrete model at runtime.
  */
 export const PROVIDER_DEFAULT_MODEL_SELECTION = 'default';
-export const DEFAULT_AGLIT_MODEL = 'gpt-6.1-sol';
+export const DEFAULT_CODEX_MODEL = 'gpt-6.1-sol';
 export const PROVIDER_REASONING_EFFORTS = ['low', 'medium', 'high', 'xhigh'] as const;
 export type ProviderReasoningEffort = (typeof PROVIDER_REASONING_EFFORTS)[number];
 
@@ -38,103 +38,11 @@ export function normalizeProviderReasoningEffort(
     : null;
 }
 
-export type AglitRouteTarget = Exclude<Provider, 'aglit' | 'mock' | 'custom' | 'gemini'>;
-
-export const AGLIT_ROUTABLE_PROVIDERS: AglitRouteTarget[] = [
-  'claude',
-  'codex',
-  'grok',
-  'copilot',
-  'qwen',
-  'ollama',
-];
-
-export const DEFAULT_AGLIT_ROUTE_TARGETS: AglitRouteTarget[] = [
-  'codex',
-  'grok',
-  'claude',
-  'copilot',
-];
-
-export function isAglitRouteTarget(
-  provider: Provider | null | undefined
-): provider is AglitRouteTarget {
-  return Boolean(provider && AGLIT_ROUTABLE_PROVIDERS.includes(provider as AglitRouteTarget));
-}
-
-export function sanitizeAglitRouteTargets(
-  value?: Iterable<Provider | string | null | undefined> | null
-): AglitRouteTarget[] {
-  if (!value) {
-    return [...DEFAULT_AGLIT_ROUTE_TARGETS];
-  }
-
-  const normalized: AglitRouteTarget[] = [];
-  const seen = new Set<AglitRouteTarget>();
-  for (const entry of value) {
-    const provider = normalizeProviderInput(typeof entry === 'string' ? entry : (entry ?? null));
-    if (!isAglitRouteTarget(provider) || seen.has(provider)) {
-      continue;
-    }
-    seen.add(provider);
-    normalized.push(provider);
-  }
-
-  return normalized.length > 0 ? normalized : [...DEFAULT_AGLIT_ROUTE_TARGETS];
-}
-
-export function getAglitRouteTargets(
-  settings?: Pick<ProviderModelSettings, 'aglitRouteTargets'> | null
-): AglitRouteTarget[] {
-  return sanitizeAglitRouteTargets(settings?.aglitRouteTargets ?? null);
-}
-
 /**
  * Supported models for each provider.
  * Models marked with supportsVision: true can be used for vision tasks.
  */
 export const PROVIDER_MODELS: Record<Provider, ProviderModelInfo[]> = {
-  aglit: [
-    {
-      id: 'smart-auto',
-      name: 'Smart Auto',
-      supportsVision: true,
-    },
-    { id: 'claude-opus-4-6', name: 'claude-opus-4-6', supportsVision: true },
-    { id: 'claude-sonnet-4-6', name: 'claude-sonnet-4-6', supportsVision: true },
-    { id: 'claude-haiku-4-6', name: 'claude-haiku-4-6', supportsVision: true },
-    {
-      id: DEFAULT_AGLIT_MODEL,
-      name: DEFAULT_AGLIT_MODEL,
-      supportsVision: true,
-      isDefault: true,
-      isDefaultVision: true,
-    },
-    { id: 'gpt-5.5', name: 'gpt-5.5', supportsVision: true },
-    { id: 'gpt-5.4', name: 'gpt-5.4', supportsVision: true },
-    { id: 'gpt-5.3-codex', name: 'gpt-5.3-codex', supportsVision: true },
-    { id: 'gpt-5.3-codex-spark', name: 'gpt-5.3-codex-spark', supportsVision: true },
-    { id: 'gpt-5.1-codex-max', name: 'gpt-5.1-codex-max', supportsVision: true },
-    { id: 'gpt-5.1-codex', name: 'gpt-5.1-codex', supportsVision: true },
-    { id: 'gpt-5.1-codex-mini', name: 'gpt-5.1-codex-mini', supportsVision: true },
-    { id: 'gpt-5.1', name: 'gpt-5.1', supportsVision: true },
-    { id: 'gpt-5.2', name: 'gpt-5.2', supportsVision: false },
-    { id: 'gpt-4.1', name: 'gpt-4.1', supportsVision: false },
-    { id: 'grok-4.6', name: 'grok-4.6', supportsVision: true },
-    { id: 'grok-4.5', name: 'grok-4.5', supportsVision: true },
-    { id: 'claude-sonnet-4.5', name: 'claude-sonnet-4.5', supportsVision: false },
-    { id: 'claude-sonnet-4.6', name: 'claude-sonnet-4.6', supportsVision: false },
-    { id: 'claude-haiku-4.5', name: 'claude-haiku-4.5', supportsVision: false },
-    { id: 'claude-opus-4.6', name: 'claude-opus-4.6', supportsVision: false },
-    { id: 'coder-model', name: 'coder-model', supportsVision: false },
-    { id: 'vision-model', name: 'vision-model', supportsVision: true },
-    { id: 'qwen3.5:9b', name: 'Qwen3.5 9B', supportsVision: false },
-    { id: 'qwen3:14b', name: 'Qwen3 14B', supportsVision: false },
-    { id: 'qwen3:4b-instruct', name: 'Qwen3 4B Instruct', supportsVision: false },
-    { id: 'llama3.3:latest', name: 'Llama 3.3', supportsVision: false },
-    { id: 'llama3.2-vision:11b', name: 'Llama 3.2 Vision 11B', supportsVision: true },
-    { id: 'mistral:latest', name: 'Mistral', supportsVision: false },
-  ],
   claude: [
     { id: 'claude-opus-4-6', name: 'claude-opus-4-6', supportsVision: true },
     { id: 'claude-sonnet-4-6', name: 'claude-sonnet-4-6', supportsVision: true, isDefault: true },
@@ -145,8 +53,8 @@ export const PROVIDER_MODELS: Record<Provider, ProviderModelInfo[]> = {
     { id: 'gpt-6-sol', name: 'gpt-6-sol', supportsVision: true },
     { id: 'gpt-6-luna', name: 'gpt-6-luna', supportsVision: true },
     {
-      id: DEFAULT_AGLIT_MODEL,
-      name: DEFAULT_AGLIT_MODEL,
+      id: DEFAULT_CODEX_MODEL,
+      name: DEFAULT_CODEX_MODEL,
       supportsVision: true,
       isDefault: true,
       isDefaultVision: true,
@@ -652,7 +560,6 @@ export function resolveProviderVisionModelSelection(
  * Consuming apps should resolve these filenames using their own asset utilities.
  */
 export const PROVIDER_LOGO_FILES: Record<Provider, string> = {
-  aglit: 'logo.png',
   claude: 'anthropic.png',
   codex: 'chat-gpt.png',
   gemini: 'google.png',
@@ -686,9 +593,6 @@ export function normalizeProviderInput(value?: string | null): Provider | null {
   if (lower === 'claude' || lower === 'anthropic') {
     return 'claude';
   }
-  if (lower === 'aglit') {
-    return 'aglit';
-  }
   if (lower === 'codex' || lower === 'openai') {
     return 'codex';
   }
@@ -709,6 +613,9 @@ export function normalizeProviderInput(value?: string | null): Provider | null {
   if (lower === 'ollama') {
     return 'ollama';
   }
+  if (lower === 'custom' || lower === 'gemini') {
+    return lower;
+  }
   if (lower === 'mock') {
     return 'mock';
   }
@@ -720,8 +627,6 @@ export function providerDisplayLabel(provider: Provider | null | undefined): str
     return 'Unknown';
   }
   switch (provider) {
-    case 'aglit':
-      return 'Aglit';
     case 'codex':
       return 'OpenAI';
     case 'claude':

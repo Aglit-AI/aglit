@@ -1,3 +1,5 @@
+const { executeToolCall } = require('./tools.cjs');
+
 /** Policy inputs are backend-resolved facts, never provider tool arguments. */
 function consumerToolApprovalMode(value) {
   return value === 'intelligent' || value === 'read_only' || value === 'all' ? value : null;
@@ -31,7 +33,7 @@ async function executeToolWithApproval(input, signal, requiresApproval, requestA
   }
   if (signal.aborted) throw new Error('Stopped');
   authorizedToolInputs.add(snapshot);
-  try { return await execute(snapshot, signal); }
+  try { return await executeToolCall(signal, executionSignal => execute(snapshot, executionSignal)); }
   finally { authorizedToolInputs.delete(snapshot); }
 }
 

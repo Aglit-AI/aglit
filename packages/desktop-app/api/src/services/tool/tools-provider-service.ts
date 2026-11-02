@@ -1,3 +1,4 @@
+import { ToolRegistry } from '@aglit-ai/runtime-api/provider/tools';
 import { isCustomerVmOnlyHost } from '../../middleware/customer-vm-host-boundary';
 import { CallToolResult, getToolSchema, isRetiredCustomTool, retiredCustomToolMessage } from '@aglit-ai/types';
 import {
@@ -8,7 +9,6 @@ import {
 import { isInternalQueuedMessageSource } from '../chat/hidden-user-message-projection';
 import { container, inject, singleton, delay } from 'tsyringe';
 
-import { perfLog } from '../../utils/perf-log';
 import { runWithLoggingContext } from '../../utils/logging-context';
 import { attachSessionResourceLink } from './session-resource-links';
 import { buildPendingUserMessageNotice } from './pending-user-message-notice';
@@ -17,7 +17,6 @@ import {
   ProviderDescriptor,
   ProviderTool,
   ToolExecutionContext,
-  ToolProviderAdapter,
   normalizeProviderId,
   normalizeToolName,
   buildToolId,
@@ -84,20 +83,9 @@ const formatPendingUserMessage = (pendingMessages: string[]): string | null => {
   return message || null;
 };
 
-interface ProviderEntry {
-  descriptor: ProviderDescriptor;
-  adapter: ToolProviderAdapter;
-}
-
 @singleton()
-export class ToolsProviderService {
-  private readonly adapters: Array<{
-    type: ProviderDescriptor['type'];
-    adapter: ToolProviderAdapter;
-  }>;
-  private toolCache: Map<string, ProviderTool> | null = null;
+export class ToolsProviderService extends ToolRegistry {
   private dependencyInjectionComplete = false;
-  private refreshPromise: Promise<void> | null = null;
   private readonly resourceHintLastEmittedAtBySession = new Map<string, number>();
 
   constructor(
@@ -122,41 +110,29 @@ export class ToolsProviderService {
     @inject(delay(() => StreamStateRepository))
     private readonly streamStateRepository?: StreamStateRepository
   ) {
-    this.adapters = [
-      { type: 'first-party', adapter: this.firstPartyProvider },
-      { type: 'local', adapter: this.localProvider },
-      { type: 'third-party', adapter: this.thirdPartyProvider },
-    ];
+    super([
+      { type: 'first-party', adapter: firstPartyProvider },
+      { type: 'local', adapter: localProvider },
+      { type: 'third-party', adapter: thirdPartyProvider },
+    ]);
   }
 
   /**
    * Ensure first-party providers have access to this ToolsProviderService.
    * Called lazily before operations that might need it.
    */
-  private ensureDependencyInjection(): void {
+  protected isToolEnabled(tool: ProviderTool): boolean {
+    return !getToolSchema(tool.id)?.isRetired &&
+      (areCustomToolsEnabled() || !isCustomToolIdentifier(tool.name || tool.id));
+  }
+
+  protected prepareTools(): void {
     if (this.dependencyInjectionComplete) {
       return;
     }
     this.dependencyInjectionComplete = true;
     // Inject ourselves into first-party providers that need it (e.g., SystemToolsProvider for list_tools)
     this.firstPartyProvider.injectToolsProviderService(this);
-  }
-
-  async listProviders(): Promise<ProviderDescriptor[]> {
-    const descriptors: ProviderDescriptor[] = [];
-
-    for (const { type, adapter } of this.adapters) {
-      const providerDescriptors = await adapter.getProviderDescriptors();
-      providerDescriptors.forEach(descriptor => {
-        descriptors.push({ ...descriptor, type: descriptor.type || type });
-      });
-    }
-
-    return descriptors;
-  }
-
-  public invalidateToolCache(): void {
-    this.toolCache = null;
   }
 
   public async reloadFirstPartyProvidersForPaths(changedFiles: string[]): Promise<string[]> {
@@ -279,17 +255,6 @@ export class ToolsProviderService {
     }
   }
 
-  async getAllProviderTools(): Promise<ProviderTool[]> {
-    this.ensureDependencyInjection();
-    if (!this.toolCache) {
-      await this.refreshToolCache();
-    }
-
-    return Array.from(this.toolCache!.values()).filter(tool =>
-      !getToolSchema(tool.id)?.isRetired
-    );
-  }
-
   /**
    * Execute a tool by its full tool ID (e.g., "p1_open_browser", "local_my_tool", "p3_github_search")
    * The provider is automatically extracted from the tool ID.
@@ -335,7 +300,7 @@ export class ToolsProviderService {
       }
     }
     if (retiredToolId) return { isError: true, content: [{ type: 'text', text: retiredCustomToolMessage(retiredToolId) }] };
-    this.ensureDependencyInjection();
+    this.prepareTools();
     if (getToolSchema(toolId)?.isRetired) {
       return { isError: true, content: [{ type: 'text', text: `Tool ${toolId} is retired. Use p1_codex_browser for Chrome or p1_codex_computer for native apps.` }] };
     }
@@ -878,302 +843,6 @@ export class ToolsProviderService {
     return result;
   }
 
-  async getOAuthProviderIdForTool(toolId: string): Promise<string | undefined> {
-    for (const { adapter } of this.adapters) {
-      if (typeof adapter.getOAuthProviderIdForTool === 'function') {
-        const identifier = adapter.getOAuthProviderIdForTool(toolId);
-        if (identifier) {
-          return identifier;
-        }
-      }
-    }
-
-    return undefined;
-  }
-
-  async getTool(toolId: string): Promise<ProviderTool | undefined> {
-    if (getToolSchema(toolId)?.isRetired) return undefined;
-    if (!this.toolCache) {
-      await this.refreshToolCache();
-    }
-
-    const direct = this.toolCache?.get(toolId);
-    if (direct) {
-      return direct;
-    }
-
-    // Third-party MCP tools can expose a display/SDK name distinct from the canonical id.
-    // Resolve both `tool.id` and `tool.name` so agent validation/execution can use stable IDs.
-    for (const tool of this.toolCache?.values() || []) {
-      if (tool.id === toolId || tool.name === toolId) {
-        return tool;
-      }
-    }
-
-    // Cache can get stale when new custom tools are created/updated via /user/tools.
-    // Refresh-on-miss keeps cache behavior correct without requiring routers to poke it.
-    if (this.toolCache) {
-      await this.refreshToolCache();
-      const refreshedDirect = this.toolCache?.get(toolId);
-      if (refreshedDirect) {
-        return refreshedDirect;
-      }
-      for (const tool of this.toolCache?.values() || []) {
-        if (tool.id === toolId || tool.name === toolId) {
-          return tool;
-        }
-      }
-    }
-
-    return undefined;
-  }
-
-  /**
-   * Get custom preview payload metadata for a tool before execution.
-   * Used to compute approval/request UI previewPayload plus any derived argument fields
-   * before the tool runs.
-   */
-  async getToolPreview(
-    toolId: string,
-    args: Record<string, any>,
-    sessionId?: string
-  ): Promise<Record<string, any> | null> {
-    const normalizedToolId = typeof toolId === 'string' ? toolId.trim() : '';
-    if (!normalizedToolId) {
-      return null;
-    }
-
-    const candidateToolIds: string[] = [];
-    const addCandidate = (value: unknown): void => {
-      if (typeof value !== 'string') {
-        return;
-      }
-      const trimmed = value.trim();
-      if (!trimmed || candidateToolIds.includes(trimmed)) {
-        return;
-      }
-      candidateToolIds.push(trimmed);
-    };
-
-    const addMcpSuffixCandidate = (value: string): void => {
-      if (!value.includes('__')) {
-        return;
-      }
-      const suffix = value
-        .split('__')
-        .map(segment => segment.trim())
-        .filter(Boolean)
-        .pop();
-      if (suffix) {
-        addCandidate(suffix);
-      }
-    };
-
-    addCandidate(normalizedToolId);
-    addMcpSuffixCandidate(normalizedToolId);
-
-    try {
-      const resolvedTool = await this.findTool(normalizedToolId);
-      addCandidate(resolvedTool?.name);
-      addCandidate(resolvedTool?.id);
-      if (typeof resolvedTool?.name === 'string') {
-        addMcpSuffixCandidate(resolvedTool.name);
-      }
-      if (typeof resolvedTool?.id === 'string') {
-        addMcpSuffixCandidate(resolvedTool.id);
-      }
-    } catch {
-      // Best-effort preview resolution; fallback to direct candidate list.
-    }
-
-    for (const { adapter } of this.adapters) {
-      const getToolPreviewFn = adapter.getToolPreview;
-      if (typeof getToolPreviewFn !== 'function') {
-        continue;
-      }
-
-      for (const candidateToolId of candidateToolIds) {
-        const preview = await getToolPreviewFn.call(adapter, candidateToolId, args, sessionId);
-        if (preview) {
-          return preview;
-        }
-      }
-    }
-    return null;
-  }
-
-  async findTool(identifier: string): Promise<ProviderTool | undefined> {
-    const resolveOnce = async (): Promise<ProviderTool | undefined> => {
-      if (!identifier) {
-        return undefined;
-      }
-
-      const direct = await this.getTool(identifier);
-      if (direct) {
-        return direct;
-      }
-
-      const normalizedCandidate = this.safeNormalizeToolName(identifier);
-      const lowerCandidate = identifier.toLowerCase();
-      const allTools = await this.getAllProviderTools();
-
-      for (const tool of allTools) {
-        if (tool.name === identifier) {
-          return tool;
-        }
-
-        if (tool.displayName?.toLowerCase() === lowerCandidate) {
-          return tool;
-        }
-
-        const humanReadable = (tool as any).humanReadableName;
-        if (typeof humanReadable === 'string' && humanReadable.toLowerCase() === lowerCandidate) {
-          return tool;
-        }
-
-        if (!normalizedCandidate) {
-          continue;
-        }
-
-        if (tool.normalizedName === normalizedCandidate) {
-          return tool;
-        }
-
-        if (tool.name?.endsWith(`:${normalizedCandidate}`)) {
-          return tool;
-        }
-
-        if (tool.providerId) {
-          try {
-            const derivedId = buildToolId(tool.providerId, normalizedCandidate);
-            if (tool.name === derivedId) {
-              return tool;
-            }
-          } catch {
-            // Ignore invalid derived ids
-          }
-        }
-      }
-
-      return undefined;
-    };
-
-    // Resolve once using the current cache. If we miss, refresh and retry once.
-    const initial = await resolveOnce();
-    if (initial) {
-      return initial;
-    }
-
-    await this.refreshToolCache();
-    return await resolveOnce();
-  }
-
-  async refreshToolCache(): Promise<void> {
-    // Prevent duplicate concurrent refreshes - reuse in-flight promise
-    if (this.refreshPromise) {
-      perfLog('[PERF] refreshToolCache: reusing in-flight refresh');
-      return this.refreshPromise;
-    }
-
-    this.refreshPromise = this.doRefreshToolCache();
-    try {
-      await this.refreshPromise;
-    } finally {
-      this.refreshPromise = null;
-    }
-  }
-
-  private async doRefreshToolCache(): Promise<void> {
-    const totalStart = performance.now();
-    const newCache = new Map<string, ProviderTool>();
-
-    // Fetch tools from all adapters in parallel for faster refresh
-    const adapterTimings: string[] = [];
-    const results = await Promise.all(
-      this.adapters.map(async ({ type, adapter }) => {
-        const adapterStart = performance.now();
-        try {
-          const tools = await adapter.listTools();
-          adapterTimings.push(
-            `${type}:${(performance.now() - adapterStart).toFixed(1)}ms(${tools.length})`
-          );
-          return tools;
-        } catch (error) {
-          adapterTimings.push(`${type}:FAILED(${(performance.now() - adapterStart).toFixed(1)}ms)`);
-          console.warn(`[ToolsProviderService] Failed to list tools from adapter:`, error);
-          return [];
-        }
-      })
-    );
-
-    // Merge results into cache (first adapter wins on conflicts)
-    for (const tools of results) {
-      for (const tool of tools) {
-        if (!areCustomToolsEnabled() && isCustomToolIdentifier(tool.name || tool.id)) {
-          continue;
-        }
-        if (!newCache.has(tool.name)) {
-          newCache.set(tool.name, tool);
-        }
-      }
-    }
-
-    this.toolCache = newCache;
-    perfLog(
-      `[PERF] refreshToolCache: ${(performance.now() - totalStart).toFixed(1)}ms total, ${newCache.size} tools [${adapterTimings.join(', ')}]`
-    );
-  }
-
-  async getToolsByCategory(category: string): Promise<ProviderTool[]> {
-    const tools = await this.getAllProviderTools();
-    return tools.filter(
-      tool => Array.isArray(tool.categories) && tool.categories.includes(category)
-    );
-  }
-
-  private async resolveProvider(
-    providerId: string
-  ): Promise<{ entry: ProviderEntry; normalizedProviderId: string }> {
-    const normalizedTarget = normalizeProviderId(providerId);
-    const entries = await this.collectProviderEntries();
-
-    const entry = entries.find(candidate => {
-      const descriptorId = candidate.descriptor.id;
-      const originalId = candidate.descriptor.originalId;
-      return (
-        descriptorId === providerId ||
-        normalizeProviderId(descriptorId) === normalizedTarget ||
-        originalId === providerId ||
-        normalizeProviderId(originalId) === normalizedTarget
-      );
-    });
-    if (!entry) {
-      throw new Error(`Provider ${providerId} not found`);
-    }
-
-    const normalizedProviderId = normalizeProviderId(entry.descriptor.id);
-    return { entry, normalizedProviderId };
-  }
-
-  private async collectProviderEntries(): Promise<ProviderEntry[]> {
-    const entries: ProviderEntry[] = [];
-
-    for (const { type, adapter } of this.adapters) {
-      const providerDescriptors = await adapter.getProviderDescriptors();
-      providerDescriptors.forEach(descriptor => {
-        entries.push({
-          descriptor: {
-            ...descriptor,
-            type: descriptor.type || type,
-          },
-          adapter,
-        });
-      });
-    }
-
-    return entries;
-  }
-
   private recordToolExecutionMetric(
     descriptor: ProviderDescriptor,
     toolId: string,
@@ -1218,14 +887,5 @@ export class ToolsProviderService {
       return undefined;
     }
     return Math.min(Math.max(0, requestedSeconds * 1000), Math.max(0, measuredDurationMs));
-  }
-
-  private safeNormalizeToolName(value: string): string | undefined {
-    try {
-      return normalizeToolName(value);
-    } catch {
-      const normalized = value.toLowerCase().replace(/[^a-z0-9]/g, '');
-      return normalized || undefined;
-    }
   }
 }

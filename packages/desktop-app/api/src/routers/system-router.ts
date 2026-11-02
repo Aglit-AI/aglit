@@ -4274,20 +4274,6 @@ export function createSystemRouter(
     },
   });
 
-  baseRouter.registerRoute({
-    path: '/model-endpoints',
-    method: 'GET',
-    handler: createTypedHandler<'/system/model-endpoints', 'get'>(async (req, res) => {
-      if (Object.keys(req.query).length || (req.body != null &&
-          (typeof req.body !== 'object' || Array.isArray(req.body) || Object.keys(req.body).length))) {
-        res.status(400).json({ error: 'Unknown model endpoint input' });
-        return;
-      }
-      res.setHeader('cache-control', 'no-store');
-      res.json({endpoints:[]});
-    }),
-  });
-
   // Mount BaseRouter routes on the main router
   router.use(baseRouter.getRouter());
 

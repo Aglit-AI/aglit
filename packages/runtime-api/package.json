@@ -74,6 +74,22 @@
     "./provider/model-connections": {
       "types": "./provider/model-connections.d.cts",
       "default": "./provider/model-connections.cjs"
+    },
+    "./provider/employee-profiles": {
+      "types": "./provider/employee-profiles.d.cts",
+      "default": "./provider/employee-profiles.cjs"
+    },
+    "./provider/tools": {
+      "types": "./provider/tools.d.cts",
+      "default": "./provider/tools.cjs"
+    },
+    "./provider/input-schema": {
+      "types": "./provider/input-schema.d.cts",
+      "default": "./provider/input-schema.cjs"
+    },
+    "./provider/session-store": {
+      "types": "./provider/session-store.d.cts",
+      "default": "./provider/session-store.cjs"
     }
   },
   "typesVersions": {
@@ -122,6 +138,18 @@
       ],
       "provider/model-connections": [
         "provider/model-connections.d.cts"
+      ],
+      "provider/employee-profiles": [
+        "provider/employee-profiles.d.cts"
+      ],
+      "provider/tools": [
+        "provider/tools.d.cts"
+      ],
+      "provider/input-schema": [
+        "provider/input-schema.d.cts"
+      ],
+      "provider/session-store": [
+        "provider/session-store.d.cts"
       ]
     }
   },

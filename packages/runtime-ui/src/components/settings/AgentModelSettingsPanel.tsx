@@ -11,7 +11,7 @@ export function AgentModelsSettings({ agentId, providerSettings }: {
   providerSettings?: ApiAgent['providerSettings'];
 }) {
   const [provider, setProvider] = useState<Provider | null>(providerSettings?.chatProvider ?? null);
-  const [useModelProxy,setUseModelProxy]=useState(providerSettings?.useModelProxy===true||providerSettings?.chatProvider==='aglit');
+  const [useModelProxy,setUseModelProxy]=useState(providerSettings?.useModelProxy===true);
   const [model, setModel] = useState(providerSettings?.chatModel ?? '');
   const [attempt, setAttempt] = useState(0);
   const [proxySettingsSupported,setProxySettingsSupported]=useState(false);

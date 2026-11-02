@@ -8,7 +8,6 @@ import {
   Provider,
   ProviderModelSettings,
   normalizeProviderInput,
-  sanitizeAglitRouteTargets,
 } from '@aglit-ai/types';
 import { Response } from 'express';
 import { container } from 'tsyringe';
@@ -175,13 +174,11 @@ export function createUserSettingsRouter(
                 typeof requestProviderSettings.chatProvider === 'string'
                   ? (normalizeProviderInput(requestProviderSettings.chatProvider) ?? undefined)
                   : undefined,
+              ...(typeof requestProviderSettings.useModelProxy === 'boolean' ? {useModelProxy:requestProviderSettings.useModelProxy} : {}),
               chatModel:
                 typeof requestProviderSettings.chatModel === 'string'
                   ? requestProviderSettings.chatModel
                   : undefined,
-              aglitRouteTargets: Array.isArray(requestProviderSettings.aglitRouteTargets)
-                ? sanitizeAglitRouteTargets(requestProviderSettings.aglitRouteTargets)
-                : undefined,
               visionProvider:
                 typeof requestProviderSettings.visionProvider === 'string'
                   ? (normalizeProviderInput(requestProviderSettings.visionProvider) ?? undefined)
@@ -201,7 +198,6 @@ export function createUserSettingsRouter(
         requestProviderSettings.chatProvider.trim() !== ''
       ) {
         const allowedProviders = [
-          'aglit',
           'claude',
           'codex',
           'copilot',

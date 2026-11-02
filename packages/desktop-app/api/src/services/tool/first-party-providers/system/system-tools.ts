@@ -1,5 +1,4 @@
 import { requestCustomerHostVmControl, requestCustomerVmDiskResize } from '../../../user/customer-host-vm-control';
-import { replaceJsonFileDurably } from '@aglit-ai/runtime-api/node/approvals/native-mcp-durable-json';
 import { MAX_DURABLE_JSON_BYTES } from '@aglit-ai/runtime-api/node/approvals/native-mcp-durable-json-limits';
 ﻿/**
  * System Tools Provider
@@ -9,9 +8,8 @@ import { MAX_DURABLE_JSON_BYTES } from '@aglit-ai/runtime-api/node/approvals/nat
 import { randomUUID } from 'crypto';
 import { isDeepStrictEqual } from 'node:util';
 import * as fs from 'fs';
-import * as os from 'os';
 import * as path from 'path';
-import { advanceApprovalCoverage, fenceToolUseWrite, inspectApprovalProjection, inspectApprovalRecordStatus, withApprovalCoverageFence } from '@aglit-ai/runtime-api/node/approvals/native-mcp-approval-projection';
+import { advanceApprovalCoverage, fenceToolUseWrite, inspectApprovalProjection, withApprovalCoverageFence } from '@aglit-ai/runtime-api/node/approvals/native-mcp-approval-projection';
 
 import {
   AppMemoryUpdate,
@@ -50,12 +48,7 @@ import {
 } from '../../../../utils/system-deep-link-registry';
 import { PathManager } from '../../../../utils/path-manager';
 import { copyAudioPlaybackAsset } from './audio-playback-asset';
-import { stampDeferredToolResultViewed } from '../../deferred-tool-execution-hints';
-import {
-  buildDeferredActionAudit,
-  buildDeferredActionResult,
-  isPendingNativeApprovalRecord,
-} from '../../deferred-tool-result-contract';
+import { buildDeferredActionAudit, buildDeferredActionResult } from '../../deferred-tool-result-contract';
 import { normalizeProofBoundingBox } from '../../proof-image-quality';
 import { resolveProofMedia, resolveSessionImageAsset } from '../../proof-media-service';
 import { formatReplyMarkupError, validateReplyMarkup } from '../../reply-markup-validation';
@@ -65,15 +58,8 @@ import {
   readAgentMemories,
   writeAgentMemories,
 } from '../../../agent/agent-memory-storage';
-import {
-  buildSystemPromptWithAssets,
-  type OpenAppInfo,
-} from '../../../agent/agent-system-prompt-service';
-import {
-  ManualActionChoice,
-  PausedToolService,
-  PendingApprovalEntry,
-} from '../../../../runtime/desktop-approvals';
+import { buildSystemPromptWithAssets } from '../../../agent/agent-system-prompt-service';
+import { PausedToolService, PendingApprovalEntry } from '../../../../runtime/desktop-approvals';
 import {
   ChatHistoryService,
   readSessionConfig,
@@ -113,10 +99,7 @@ import { isInternalQueuedMessageSource } from '../../../chat/hidden-user-message
 import { persistSessionTerminalState } from '../../../../runtime/desktop-conversation-lifecycle';
 import { ConversationSearchService } from '../../../chat/conversation-search-service';
 import { SessionTodoService } from '../../../chat/session-todo-service';
-import {
-  DesktopService,
-  stopRecordingForSessionFromRegistry,
-} from '../../../core/desktop-automation-service';
+import { DesktopService } from '../../../core/desktop-automation-service';
 import { FileStorageManager } from '../../../core/file-storage-manager';
 import { resolveSessionPath, getAgentSessionPath } from '../../../chat/session-path-resolver';
 import { WindowRecordingService } from '../../../core/window/window-recording-service';
@@ -990,7 +973,7 @@ export class SystemToolsProvider {
       }
 
       const systemPrompt =
-        buildSystemPromptWithAssets(agent, memoryText) ||
+        buildSystemPromptWithAssets(agent, {memories:memoryText}) ||
         `You are ${agent.name || context.agentId}`;
 
       const memorySection = this.formatMemoriesForPrompt(memoryText);
@@ -3651,324 +3634,36 @@ export class SystemToolsProvider {
   }
 
   private async handleViewToolResult(
-    args: Record<string, any>,
-    context?: ToolExecutionContext
+    args: Record<string, any>, context?: ToolExecutionContext
   ): Promise<CallToolResult> {
-    const ORPHANED_EXECUTION_MIN_AGE_MS = 90_000;
-    const normalizeBrowserTabId = (value: unknown): string | null => {
-      if (typeof value === 'string') {
-        const trimmed = value.trim();
-        if (!trimmed) {
-          return null;
-        }
-        const parsed = Number(trimmed);
-        return Number.isFinite(parsed) ? String(Math.trunc(parsed)) : null;
-      }
-      if (typeof value === 'number' && Number.isFinite(value)) {
-        return String(Math.trunc(value));
-      }
-      return null;
-    };
-    const normalizeBrowserWindowTarget = (value: unknown): string | null => {
-      if (typeof value === 'string') {
-        const trimmed = value.trim();
-        return trimmed.length > 0 ? trimmed : null;
-      }
-      if (typeof value === 'number' && Number.isFinite(value)) {
-        return String(Math.trunc(value));
-      }
-      return null;
-    };
-    const buildCustomWebFallbackHint = (params: {
-      toolName: string;
-      tabId: string | null;
-      windowId: string | null;
-    }): string | null => {
-      if (!/^custom_web_/i.test(params.toolName)) {
-        return null;
-      }
-      if (params.tabId) {
-        return `Fallback hint: use p1_codex_browser on tabId="${params.tabId}" to finish the flow from the current page (upload/submit/download) instead of retrying the same custom tool immediately.`;
-      }
-      if (params.windowId) {
-        return `Fallback hint: use p1_codex_browser on windowId="${params.windowId}" to finish the flow from the current page (upload/submit/download) instead of retrying the same custom tool immediately.`;
-      }
-      return 'Fallback hint: use p1_codex_browser to inspect the existing provider tab and finish the flow manually (upload/submit/download) instead of retrying the same custom tool immediately.';
-    };
-
-    const toolExecutionIdRaw = args.toolExecutionId ?? args.tool_execution_id;
-    const toolExecutionId = typeof toolExecutionIdRaw === 'string' ? toolExecutionIdRaw.trim() : '';
-    if (!toolExecutionId) {
-      return {
-        content: [{ type: 'text', text: 'toolExecutionId is required.' }],
-        isError: true,
-      };
+    const toolExecutionId = String(args.toolExecutionId ?? args.tool_execution_id ?? '').trim();
+    const sessionId = String(args.sessionId ?? args.session_id ?? context?.sessionId ?? '').trim();
+    const agentId = String(args.agentId ?? args.agent_id ?? context?.agentId ?? 'root-agent').trim();
+    if (!toolExecutionId || !sessionId || !agentId || [sessionId, agentId].some(id => !/^[a-zA-Z0-9_-]+$/.test(id))) {
+      return { isError: true, content: [{ type: 'text', text: 'Valid toolExecutionId, sessionId and agentId are required.' }] };
     }
-
-    const sessionIdRaw = args.sessionId ?? args.session_id ?? context?.sessionId;
-    const sessionId = typeof sessionIdRaw === 'string' ? sessionIdRaw.trim() : '';
-    if (!sessionId) {
-      return {
-        content: [{ type: 'text', text: 'sessionId is required.' }],
-        isError: true,
-      };
-    }
-
-    const agentIdRaw = args.agentId ?? args.agent_id ?? context?.agentId ?? 'root-agent';
-    const agentId =
-      typeof agentIdRaw === 'string' && agentIdRaw.trim() ? agentIdRaw.trim() : 'root-agent';
     const userDataPath = PathManager.getUserDataPath();
-    const topLevelSessionPath = path.join(userDataPath, 'sessions', sessionId);
-    const agentSessionPath = path.join(userDataPath, 'agents', agentId, 'sessions', sessionId);
-    const suffix = `_${toolExecutionId}.json`;
-    const candidateSessionPaths = [topLevelSessionPath, agentSessionPath];
-    const sessionPath =
-      candidateSessionPaths.find(candidatePath => {
-        try {
-          return fs
-            .readdirSync(path.join(candidatePath, 'tool-use'))
-            .some(name => name.endsWith(suffix));
-        } catch {
-          return false;
-        }
-      }) ?? (fs.existsSync(topLevelSessionPath) ? topLevelSessionPath : agentSessionPath);
-    const toolUseDir = path.join(sessionPath, 'tool-use');
-
-    let toolUseEntries: string[];
-    try {
-      toolUseEntries = await fs.promises.readdir(toolUseDir);
-    } catch (error: any) {
-      if (error?.code === 'ENOENT') {
-        return {
-          content: [
-            {
-              type: 'text',
-              text: `No tool-use records found for session ${sessionId}.`,
-            },
-          ],
-          isError: true,
-        };
-      }
-      return {
-        content: [
-          {
-            type: 'text',
-            text: `Failed to read tool-use records: ${error instanceof Error ? error.message : String(error)}`,
-          },
-        ],
-        isError: true,
-      };
+    const candidates = [path.join(userDataPath, 'agents', agentId, 'sessions', sessionId), path.join(userDataPath, 'sessions', sessionId)];
+    let entry: ReturnType<typeof readRecentSessionTimelineEntries>[number] | undefined;
+    for (const sessionPath of candidates) {
+      entry = readRecentSessionTimelineEntries(sessionPath, {
+        limit: 1, newestFirst: true,
+        predicate: value => value.role === 'tool' && value.tool_use_id === toolExecutionId,
+      })[0];
+      if (entry) break;
     }
-
-    const matchingPaths = await Promise.all(
-      toolUseEntries
-        .filter(name => name.endsWith(suffix))
-        .map(async name => {
-          const filePath = path.join(toolUseDir, name);
-          const stats = await fs.promises.stat(filePath);
-          return { filePath, mtimeMs: stats.mtimeMs, size: stats.size };
-        })
-    );
-
-    if (matchingPaths.length === 0) {
-      return {
-        content: [
-          {
-            type: 'text',
-            text: `No tool result found for toolExecutionId ${toolExecutionId} in session ${sessionId}.`,
-          },
-        ],
-        isError: true,
-      };
-    }
-
-    const latestMatch = matchingPaths.sort((a, b) => b.mtimeMs - a.mtimeMs)[0];
-    const toolUseFilePath = latestMatch.filePath;
-    if (latestMatch.size > MAX_DURABLE_JSON_BYTES) {
-      const resultPayload = {
-        action: 'view_tool_result',
-        status: 'failed',
-        toolExecutionId,
-        toolName: 'unknown',
-        isExecuting: false,
-        isError: true,
-        oversized: true,
-        sizeBytes: latestMatch.size,
-        maxReadableBytes: MAX_DURABLE_JSON_BYTES,
-        error:
-          'The persisted tool result is too large to load safely. Re-run the originating read with explicit limits or inspect a bounded artifact range.',
-      };
-      return {
-        content: [{ type: 'text', text: JSON.stringify(resultPayload) }],
-        isError: false,
-        _meta: {
-          result: {
-            action: 'view_tool_result',
-            status: 'failed',
-            toolExecutionId,
-            toolName: 'unknown',
-            isExecuting: false,
-            isError: true,
-          },
-        },
-      };
-    }
-    let parsed: Record<string, unknown>;
-    try {
-      const raw = await fs.promises.readFile(toolUseFilePath, 'utf-8');
-      parsed = JSON.parse(raw) as Record<string, unknown>;
-    } catch (error) {
-      return {
-        content: [
-          {
-            type: 'text',
-            text: `Failed to read tool result file ${toolUseFilePath}: ${error instanceof Error ? error.message : String(error)}`,
-          },
-        ],
-        isError: true,
-      };
-    }
-
-    const request =
-      parsed.request && typeof parsed.request === 'object'
-        ? (parsed.request as Record<string, unknown>)
-        : {};
-    const response =
-      parsed.response && typeof parsed.response === 'object'
-        ? (parsed.response as Record<string, unknown>)
-        : {};
-    const metadata =
-      parsed.metadata && typeof parsed.metadata === 'object'
-        ? (parsed.metadata as Record<string, unknown>)
-        : {};
-
-    const pendingNativeApproval = isPendingNativeApprovalRecord(parsed as Record<string, unknown>);
-    const isExecuting = pendingNativeApproval ? true : metadata.isExecuting === true;
-    const isError = parsed.isError === true || response.isError === true;
-    const toolName =
-      typeof request.toolName === 'string'
-        ? request.toolName
-        : typeof metadata.resolvedToolId === 'string'
-          ? metadata.resolvedToolId
-          : 'unknown';
-    const requestArgs =
-      request.arguments && typeof request.arguments === 'object'
-        ? (request.arguments as Record<string, unknown>)
-        : {};
-    const tabId = normalizeBrowserTabId(requestArgs.tabId);
-    const windowId = normalizeBrowserWindowTarget(requestArgs.windowId);
-    const fallbackHint = buildCustomWebFallbackHint({ toolName, tabId, windowId });
-    const toolRecordAgeMs = Math.max(0, Date.now() - latestMatch.mtimeMs);
-    const isToolExecutionStillActive =
-      typeof (this.agentService as any)?.isToolExecutionActiveForSession === 'function'
-        ? (this.agentService as any).isToolExecutionActiveForSession(sessionId, toolExecutionId)
-        : null;
-
-    let orphanedExecutionDetected =
-      !pendingNativeApproval &&
-      isExecuting &&
-      isToolExecutionStillActive === false &&
-      toolRecordAgeMs >= ORPHANED_EXECUTION_MIN_AGE_MS;
-
-    if (orphanedExecutionDetected) {
-      const orphanedMessage = [
-        `Execution appears orphaned after ${(toolRecordAgeMs / 1000).toFixed(1)}s (isExecuting=true but no active execution is registered).`,
-        `toolExecutionId: ${toolExecutionId}`,
-        `tool: ${toolName}`,
-        fallbackHint || null,
-        'Treat this as a terminal failure and recover now.',
-      ]
-        .filter(Boolean)
-        .join(' ');
-      try {
-        await fenceToolUseWrite(toolUseFilePath, async () => {
-          const current = JSON.parse(await fs.promises.readFile(toolUseFilePath, 'utf-8'));
-          // Re-evaluate activity and record identity while holding the mutation fence.
-          const activeNow = typeof (this.agentService as any).isToolExecutionActiveForSession === 'function'
-            ? (this.agentService as any).isToolExecutionActiveForSession(sessionId, toolExecutionId)
-            : null;
-          if (JSON.stringify(current) !== JSON.stringify(parsed) || activeNow !== false ||
-              inspectApprovalRecordStatus(current) !== 'running') {
-            orphanedExecutionDetected = false;
-            return;
-          }
-        const nextMetadata = {
-          ...metadata,
-          isExecuting: false,
-          orphanedExecution: true,
-          completedAt: new Date().toISOString(),
-        };
-        const nextRecord = {
-          ...current,
-          isError: true,
-          response: {
-            isError: true,
-            content: [{ type: 'text', text: orphanedMessage }],
-          },
-          metadata: nextMetadata,
-        };
-          await replaceJsonFileDurably(toolUseFilePath, JSON.stringify(nextRecord, null, 2));
-        });
-      } catch {
-        // Unconfirmed replacement cannot publish a persisted orphan disposition.
-        orphanedExecutionDetected = false;
-      }
-    }
-
-    const stillRunningNotice = isExecuting
-      ? [
-          'Tool is still executing. This is not a completed result.',
-          'Next step: call p1_system action="wait" with the same tool_execution_id, then call action="view_tool_result" again after wait returns.',
-          'Do not start a duplicate fallback for the same user request unless this tool later finishes with an actual error or the user asks for an alternate approach.',
-        ].join(' ')
-      : null;
-
-    const resolvedIsExecuting = orphanedExecutionDetected ? false : isExecuting;
-    const resolvedIsError = orphanedExecutionDetected ? true : isError;
-    const resolvedStatus = resolvedIsExecuting
-      ? 'pending'
-      : resolvedIsError
-        ? 'failed'
-        : 'completed';
-    const resolvedResponse: Record<string, unknown> = orphanedExecutionDetected
-      ? {
-          isError: true,
-          content: [
-            {
-              type: 'text',
-              text: `Execution appears orphaned and has been marked as failed. ${fallbackHint ?? ''}`.trim(),
-            },
-          ],
-        }
-      : response;
-    if (!resolvedIsExecuting) await stampDeferredToolResultViewed(toolUseFilePath);
-    const modelResponse = this.sanitizeToolResultPayloadForModel(resolvedResponse);
-    const resultPayload = buildDeferredActionResult({
-      status: resolvedStatus,
-      toolExecutionId,
-      toolName,
-      isExecuting: resolvedIsExecuting,
-      isError: resolvedIsError,
-      ...(stillRunningNotice ? { nextStepHint: stillRunningNotice } : {}),
-      ...(orphanedExecutionDetected
-        ? {
-            orphanedExecution: true,
-            nextStepHint:
-              `Treat this execution as failed and recover now.` +
-              (fallbackHint ? ` ${fallbackHint}` : ''),
-          }
-        : {}),
-      ...(resolvedIsError && fallbackHint ? { fallbackHint } : {}),
-      ...(!resolvedIsExecuting && modelResponse ? { response: modelResponse } : {}),
+    if (!entry) return { isError: true, content: [{ type: 'text', text: 'No tool result found in this chat.' }] };
+    const metadata = entry.metadata ?? {};
+    const pending = metadata.approvalStatus === 'pending' || entry.content === 'PENDING_APPROVAL' || entry.content === 'PENDING_EXECUTION' || metadata.isExecuting === true;
+    const failed = entry.is_error === true;
+    const payload = buildDeferredActionResult({
+      status: pending ? 'pending' : failed ? 'failed' : 'completed', toolExecutionId,
+      toolName: entry.tool_name ?? 'unknown', isExecuting: pending, isError: failed,
+      ...(pending ? { nextStepHint: 'The original tool call is still pending. Do not start a duplicate action.' }
+        : { response: this.sanitizeToolResultPayloadForModel(entry.content) }),
     });
-
-    return {
-      content: [{ type: 'text', text: JSON.stringify(resultPayload) }],
-      isError: false,
-      _meta: {
-        result: buildDeferredActionAudit(resultPayload),
-      },
-    };
+    return { content: [{ type: 'text', text: JSON.stringify(payload) }], isError: false,
+      _meta: { result: buildDeferredActionAudit(payload) } };
   }
 
   // â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
@@ -5242,19 +4937,9 @@ export class SystemToolsProvider {
           }
         }
 
-        const fallbackToolInfo =
-          tool && sessionId
-            ? {
-                toolName: tool.presentation?.resolvedToolId || tool.name || '',
-                arguments: tool.arguments || {},
-                sessionId,
-              }
-            : undefined;
-
         const result = await this.agentService.approvePendingTool(
           agentId,
           toolExecutionId,
-          fallbackToolInfo,
           manualActionId
         );
 
@@ -5286,22 +4971,10 @@ export class SystemToolsProvider {
           _meta: { result: { success: true, action: 'approved', toolExecutionId, result } },
         };
       } else {
-        const fallbackInfo =
-          tool && tool.name && sessionId
-            ? {
-                fallbackToolInfo: {
-                  toolName: tool.name,
-                  arguments: tool.arguments ?? {},
-                  sessionId,
-                },
-              }
-            : undefined;
-
         await this.agentService.rejectPendingTool(
           agentId,
           toolExecutionId,
-          typeof reason === 'string' ? reason : undefined,
-          fallbackInfo
+          typeof reason === 'string' ? reason : undefined
         );
 
         // Do not emit a hard-coded rejection utterance here.

@@ -396,11 +396,6 @@ export class ApprovalsTool extends BaseTool {
       const result = await this.agentManagementService.approvePendingTool(
         targetApproval.agentId,
         targetApproval.id,
-        {
-          toolName: targetApproval.presentation.resolvedToolId || targetApproval.toolName,
-          arguments: targetApproval.arguments,
-          sessionId: targetSessionId,
-        },
         manualActionId
       );
 
@@ -515,11 +510,6 @@ export class ApprovalsTool extends BaseTool {
         targetApproval.id,
         reason,
         {
-          fallbackToolInfo: {
-            toolName: targetApproval.presentation.resolvedToolId || targetApproval.toolName,
-            arguments: targetApproval.arguments,
-            sessionId: targetSessionId,
-          },
         }
       );
 
@@ -621,7 +611,7 @@ export class ApprovalsTool extends BaseTool {
 
       const approvedTools: string[] = [];
       const errors: string[] = [];
-      const attemptedApprovalIds = new Set<string>();
+
 
       const resolvePendingBatch = () => {
         const batch = effectiveSessionId
@@ -645,37 +635,19 @@ export class ApprovalsTool extends BaseTool {
         return this.createSelfApprovalError('approve_all');
       }
 
-      // Drain pending approvals in multiple passes because approving one wrapper may
-      // synchronously/asynchronously produce another pending entry in the same session.
-      const MAX_APPROVE_ALL_PASSES = 6;
-      for (let pass = 0; pass < MAX_APPROVE_ALL_PASSES; pass += 1) {
-        const pendingBatch = resolvePendingBatch().filter(
-          entry => !attemptedApprovalIds.has(entry.id)
-        );
-        if (pendingBatch.length === 0) {
-          break;
-        }
-        for (const approval of pendingBatch) {
-          attemptedApprovalIds.add(approval.id);
-          try {
-            await this.agentManagementService.approvePendingTool(approval.agentId, approval.id, {
-              toolName: approval.presentation.resolvedToolId || approval.toolName,
-              arguments: approval.arguments,
-              sessionId:
-                effectiveSessionId ??
-                this.normalizeTargetSessionId(approval.sessionId) ??
-                this.normalizeTargetSessionId(sessionId) ??
-                'hidden',
-            });
-            approvedTools.push(approval.presentation.displayName || approval.toolName);
-          } catch (err) {
-            const errMsg = err instanceof Error ? err.message : String(err);
-            // Benign race: approval may have been auto-resolved while approve_all was draining.
-            if (errMsg.toLowerCase().includes('not found')) {
-              continue;
-            }
-            errors.push(`${approval.presentation.displayName || approval.toolName}: ${errMsg}`);
+      // Approve only the requests covered by this decision.
+      const pendingBatch = pendingApprovals;
+      for (const approval of pendingBatch) {
+        try {
+          await this.agentManagementService.approvePendingTool(approval.agentId, approval.id);
+          approvedTools.push(approval.presentation.displayName || approval.toolName);
+        } catch (err) {
+          const errMsg = err instanceof Error ? err.message : String(err);
+          // Benign race: approval may have been auto-resolved before this decision.
+          if (errMsg.toLowerCase().includes('not found')) {
+            continue;
           }
+          errors.push(`${approval.presentation.displayName || approval.toolName}: ${errMsg}`);
         }
       }
 

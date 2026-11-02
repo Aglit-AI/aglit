@@ -37,7 +37,6 @@ import { ChatHistoryService } from './services/chat/chat-history-service';
 import { ConversationSearchService } from './services/chat/conversation-search-service';
 
 import { AgentManagementService } from './services/agent/agent-management-service';
-import { isManagedAgentId } from './services/workspace/workspace-service';
 
 import { LiveStreamEventStore } from './runtime/desktop-streams';
 import { StreamStateRepository } from './runtime/desktop-streams';
@@ -319,22 +318,7 @@ export async function bootstrapServices(options: BootstrapOptions = {}): Promise
   container.registerInstance('ToolsProviderService', toolsProviderService);
   agentManagementService.setToolsProviderService(toolsProviderService);
 
-  // Register managed system agents
-  const { getSystemAgents } = await import('./services/agent/system-agents');
-  const systemAgents = getSystemAgents();
-  for (const agent of systemAgents) {
-    const existing = await agentManagementService.getAgent(agent.id);
-    if (existing) {
-      if (await isManagedAgentId(storageManager, agent.id)) {
-        console.log(`[Bootstrap] Skipping managed system agent update: ${agent.id}`);
-      } else {
-        await agentManagementService.updateAgent(agent.id, agent);
-      }
-    } else {
-      await agentManagementService.createAgent(agent);
-    }
-  }
-  console.log(`[Bootstrap] Registered ${systemAgents.length} system agent(s)`);
+
 
 
 
