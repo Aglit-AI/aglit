@@ -2555,6 +2555,9 @@ export const useWebRtcLiveStreamViewer = ({
               ),
             WEBRTC_SIGNALING_REQUEST_TIMEOUT_MS
           );
+          if (!isCurrentWebRtcInstance(instanceToken, peer)) {
+            return;
+          }
           consecutivePollFailures = 0;
           const events = Array.isArray(payload?.events) ? payload.events : [];
           if (events.length > 0) {
@@ -2586,6 +2589,9 @@ export const useWebRtcLiveStreamViewer = ({
             });
           }
           for (const signalEvent of events) {
+            if (!isCurrentWebRtcInstance(instanceToken, peer)) {
+              return;
+            }
             const ts =
               typeof (signalEvent as any)?.timestamp === 'number'
                 ? (signalEvent as any).timestamp
@@ -2736,6 +2742,11 @@ export const useWebRtcLiveStreamViewer = ({
             busyWaitBackoffMs: WEBRTC_HEARTBEAT_POLL_MS,
           });
         } catch (error) {
+          // A long poll can settle after a reconnect has replaced this peer.
+          // Its failure must never stop or restart the replacement viewer.
+          if (!isCurrentWebRtcInstance(instanceToken, peer)) {
+            return;
+          }
           consecutivePollFailures += 1;
           const staleSessionFailure = isStaleWebRtcSessionFailure(error);
           const hardFailure = isHardWebRtcPollingFailure(error);

@@ -16,9 +16,10 @@ type UseWebRtcViewerStateOptions = {
   registeredDeviceId?: string | null;
 };
 
-// Keep short tab switches warm; long-hidden viewers release only their own peer.
+// Keep browser tab switches warm for 30 minutes; concealed surfaces release sooner.
 // Explicit browser-automation leases and native mobile lifecycle remain authoritative.
-const HIDDEN_VIEWER_GRACE_MS = 30_000;
+const HIDDEN_VIEWER_GRACE_MS = 30 * 60 * 1_000;
+const CONCEALED_SURFACE_GRACE_MS = 30_000;
 const isNativeMobileViewer = (): boolean =>
   typeof window !== 'undefined' && (window as any).__AGLIT_MOBILE_CLIENT__ === true;
 
@@ -130,7 +131,7 @@ export const useWebRtcViewerState = ({
       } else if (hiddenTimer === undefined) {
         hiddenTimer = setTimeout(() => {
           setWebRtcClientActive(false);
-        }, HIDDEN_VIEWER_GRACE_MS);
+        }, surfaceVisible ? HIDDEN_VIEWER_GRACE_MS : CONCEALED_SURFACE_GRACE_MS);
       }
     };
     const unsubscribeVisibility = subscribeToDocumentVisibility(updateActiveState);
