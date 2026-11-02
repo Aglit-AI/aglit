@@ -61,7 +61,7 @@ export class OnDeviceComputer {
     this.workspace = new MobileWorkspace(saved, snapshot => storage.saveWorkspace(snapshot), () => this.workspaceListeners.forEach(listener => listener()));
     this.terminal = new MobileTerminal(this.workspace as MobileWorkspace, async url => (await this.browserAction({ action: 'browser_navigate', url })).text);
     this.mcp = new MiniComputerMcp((input, signal) => this.performTool(input, signal), `Mobile computer ${storage.deviceId}`);
-    this.adapter = new MobileCodexAdapter((input, signal, execution) => this.executeTool(input, signal, execution), event => this.emit(event), undefined, () => ({ namespace: storage.providerNamespace, provider: this.selectedProvider }));
+    this.adapter = new MobileCodexAdapter((input, signal, execution, _id, riskScore) => this.executeTool(input, signal, execution, undefined, riskScore), event => this.emit(event), undefined, () => ({ namespace: storage.providerNamespace, provider: this.selectedProvider }));
     // The closure is the native capability. No HTTP server, IDs, or web-page messages grant access.
     const transport: RuntimeApiTransport = async request => {
       const schema = RUNTIME_API_ROUTE_DEFS[request.operationId]?.requestBodySchema;
@@ -183,17 +183,17 @@ export class OnDeviceComputer {
     return this.state();
   }
 
-  async executeTool(input: ExecuteOnDeviceComputerToolInput, signal?: AbortSignal, execution?: MobileComputerExecution, present?: (input: Readonly<{ action: string }>, signal: AbortSignal) => Promise<boolean>): Promise<OnDeviceComputerToolResult> {
+  async executeTool(input: ExecuteOnDeviceComputerToolInput, signal?: AbortSignal, execution?: MobileComputerExecution, present?: (input: Readonly<{ action: string }>, signal: AbortSignal) => Promise<boolean>, riskScore?: number): Promise<OnDeviceComputerToolResult> {
     validateNativeInput(RUNTIME_API_ROUTE_DEFS.executeOnDeviceComputerTool.requestBodySchema!, input);
     // Model tools reuse their turn's native lease. The codex exec command also
     // delegates lifetime protection to its provider turn rather than nesting it.
     if (input.action !== 'terminal_execute' || execution || /^codex(?:\s|$)/.test(input.command.trim())) {
-      const result = await this.mcp.call(input, signal, present);
+      const result = await this.mcp.call(input, signal, present, riskScore);
       if (input.action === 'terminal_execute') execution?.progress();
       return result;
     }
     return withMobileComputerExecution('Terminal command', signal, async terminalExecution => {
-      const result = await this.mcp.call(input, terminalExecution.signal, present);
+      const result = await this.mcp.call(input, terminalExecution.signal, present, riskScore);
       terminalExecution.progress();
       return result;
     });
@@ -286,7 +286,7 @@ export class OnDeviceComputer {
   }
 
   createSessionRunner(session: MobileCodexSession) {
-    const adapter = new MobileCodexAdapter((input, signal, execution, id) => this.executeTool(input, signal, execution, id && session.approveTool ? (approved, approvalSignal) => session.approveTool!(id, approved, approvalSignal) : undefined), () => {}, session, () => ({ namespace: this.storage.providerNamespace, provider: this.configuredProvider }));
+    const adapter = new MobileCodexAdapter((input, signal, execution, id, riskScore) => this.executeTool(input, signal, execution, id && session.approveTool ? (approved, approvalSignal) => session.approveTool!(id, approved, approvalSignal) : undefined, riskScore), () => {}, session, () => ({ namespace: this.storage.providerNamespace, provider: this.configuredProvider }));
     return { run: async (message: string, signal: AbortSignal) => {
       if (!this.configuration) throw new Error('Finish computer setup first');
       if (this.selectedProvider !== this.configuredProvider) throw new Error('Finish or cancel provider setup first');

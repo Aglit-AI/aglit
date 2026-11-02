@@ -227,6 +227,8 @@ export interface VisualStreamKeyEvent {
  * Props for visual streams (browser, desktop, app), extending base props.
  */
 export interface VisualStreamWindowProps extends LiveStreamWindowBaseProps {
+  /** A video frame decoded for this mounted stream scope. */
+  onPreviewFrameReady?: () => void;
   /** Callback for mouse events (when in interact mode) */
   onMouseEvent?: (event: VisualStreamMouseEvent) => void;
   /** Callback for scroll events (when in interact mode) */

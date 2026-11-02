@@ -622,8 +622,13 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
   const [isFullscreen, setIsFullscreen] = useState(false);
 
   const toggleFullScreen = useCallback(async () => {
+    const leavingFullscreen = isFullscreen || isFullscreenOverride;
     const mobile = isMobileNativeRuntimeView() ? mobileNativeRuntimeBridge() : null;
-    if (mobile?.openComputer) { await mobile.openComputer(); return; }
+    if (!leavingFullscreen && mobile?.openComputer) {
+      window.dispatchEvent(new CustomEvent('aglit:native-desktop-return-to-chat'));
+      await mobile.openComputer();
+      return;
+    }
     if (onToggleFullscreen) {
       onToggleFullscreen();
       return;
@@ -640,7 +645,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
       // ignore permission or not supported errors
       console.warn('[WebRTCLiveStreamPlayer] Fullscreen toggle failed', err);
     }
-  }, [onToggleFullscreen]);
+  }, [isFullscreen, isFullscreenOverride, onToggleFullscreen]);
 
   useEffect(() => {
     const handleFsChange = () => {

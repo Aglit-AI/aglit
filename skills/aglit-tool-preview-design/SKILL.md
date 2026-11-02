@@ -16,7 +16,7 @@ Reuse the shared preview shell, header, status, request/reason, and evidence pri
 
 ## Simple layouts
 
-Browser requests without a frame show their action and explicit target rather than an empty log preview. Read completed browser logs from the canonical structured result, including direct MCP results. File search requests show the exact search pattern and folder in a compact wrapping box; keep the reason in the surrounding chat once; keep that context readable at narrow widths.
+Browser requests without a frame keep their action and explicit target in tool details; do not render an empty visual preview. Read completed browser logs from the canonical structured result, including direct MCP results. File search requests show the exact search pattern and folder in a compact wrapping box; keep the reason in the surrounding chat once; keep that context readable at narrow widths.
 
 Choose the layout that best fits the result and available space; vertical cards are optional. Prefer short sentences for roster and metadata summaries. Avoid expandable detail sections or decorative UI when plain text conveys the result. Use min-w-0 and break-words so narrow chat docks remain readable. Specialized artifacts such as split diffs retain their meaningful internal columns.
 
@@ -50,6 +50,11 @@ those proof fields and hydrate the exact visible execution when its audit was
 omitted. Presentation metadata must not replace an existing business result.
 Native shell receipts render their original command/output in the terminal body;
 visual actions prefer the saved image without repeating their reason below it.
+Hide visual previews without a usable frame instead of reserving a placeholder.
+Keep capture subscriptions and hydration mounted so arriving evidence reveals them.
+Live video readiness must come from decoded pixels, not an unscoped saved-frame cache.
+Use runtime-api approval policy/admission once; native challenges consume the exact
+admitted invocation instead of opening a second approval dialog.
 Do not use a tool reason, paraphrase, or second action heading as missing-preview
 filler. Shared headers suppress reasons by default; generic bodies show lifecycle
 status or actual errors when no artifact is available.

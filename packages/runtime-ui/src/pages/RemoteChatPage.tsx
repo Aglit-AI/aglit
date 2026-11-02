@@ -6667,7 +6667,10 @@ function ResolvedRemoteChatPage({
                 ? 'aglit-new-chat-embedded-chat aglit-remote-chat-layout flex flex-1 min-h-0 max-h-full bg-transparent'
                 : 'aglit-remote-chat-layout flex flex-1 min-h-0 max-h-full bg-transparent'
             }
-            hideHeader={embeddedPanel || Boolean(sessionIdParam)}
+            hideHeader={
+              (embeddedPanel || Boolean(sessionIdParam)) &&
+              (!isMobileNativeRuntimeView() || Boolean(compactDockChat))
+            }
             headerOverride={
               compactDockChat ? (
                 <div className="shrink-0">

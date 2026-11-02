@@ -646,6 +646,9 @@ export const ToolLiveStreamPreview = memo(function ToolLiveStreamPreview({
     return resolveAssetUrl ? resolveAssetUrl(proofImagePath) : proofImagePath;
   }, [proofImagePath, resolveAssetUrl, failedFrameSrc]);
 
+  // Keep stream subscriptions and receipt hydration mounted while empty.
+  if (!loadedFrameSrc && !proofImageSrc && !terminalPreviewState.hasRenderableContent) return null;
+
   return (
     <div className={`space-y-2 text-black ${className}`}>
       {!hideHeader ? (

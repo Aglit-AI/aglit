@@ -28,9 +28,9 @@ export type NativeHarnessEvent =
   | { type: 'text_delta'; delta: string; id?: string }
   | { type: 'message'; id: string; text: string }
   | { type: 'reasoning'; id: string; text: string }
-  | { type: 'tool_start'; id: string; input: Record<string, unknown>; toolName?: string; toolReason?: string }
-  | { type: 'tool_complete'; id: string; input: Record<string, unknown>; result: unknown; toolName?: string; toolReason?: string }
-  | { type: 'tool_error'; id: string; input?: Record<string, unknown>; error: string; toolName?: string; toolReason?: string }
+  | { type: 'tool_start'; id: string; input: Record<string, unknown>; toolName?: string; toolReason?: string; riskScore?: number }
+  | { type: 'tool_complete'; id: string; input: Record<string, unknown>; result: unknown; toolName?: string; toolReason?: string; riskScore?: number }
+  | { type: 'tool_error'; id: string; input?: Record<string, unknown>; error: string; toolName?: string; toolReason?: string; riskScore?: number }
   | { type: 'thread'; threadId: string };
 
 /** Converts actual harness receipts to the existing Aglit timeline DTOs. */
@@ -49,8 +49,8 @@ export function normalizeNativeHarnessEvents(publish: (event: NativeProviderEven
     const toolReason = event.toolReason?.trim() || previous?.metadata?.toolReason;
     const previewsDesktop = ['browser_navigate', 'browser_inspect', 'browser_click', 'browser_type', 'browser_back', 'browser_tab_open', 'browser_tab_close', 'browser_tab_select'].includes(action);
     const activity = nativeActivityIdentity(action, typeof input.path === 'string' ? input.path : undefined);
-    const toolName = event.toolName === 'p1_task' ? 'p1_task' : 'mini_computer.local_tool';
-    const displayName = toolName === 'p1_task' ? 'Tasks' : action.startsWith('files_') || action.startsWith('photos_') ? 'Files' : action.startsWith('browser_') ? 'Browser' : action === 'terminal_execute' ? 'Terminal' : 'Computer';
+    const toolName = event.toolName === 'p1_task' || event.toolName === 'p1_system' ? event.toolName : 'mini_computer.local_tool';
+    const displayName = toolName === 'p1_system' ? 'System' : toolName === 'p1_task' ? 'Tasks' : action.startsWith('files_') || action.startsWith('photos_') ? 'Files' : action.startsWith('browser_') ? 'Browser' : action === 'terminal_execute' ? 'Terminal' : 'Computer';
     const completed = event.type !== 'tool_start', failed = event.type === 'tool_error';
     const record: ToolExecutionRecord = {
       id: event.id, toolName, arguments: input,
@@ -60,7 +60,7 @@ export function normalizeNativeHarnessEvents(publish: (event: NativeProviderEven
       presentation: { resolvedToolId: toolName, displayName, ...(toolName === 'p1_task' ? {} : { appIcon: action.startsWith('browser_') ? COMPUTER_APP_ICONS.safari : action.startsWith('files_') || action.startsWith('photos_') ? COMPUTER_TOOL_ICONS.file : action === 'terminal_execute' ? COMPUTER_TOOL_ICONS.terminal : COMPUTER_APP_ICONS.apple }), actionLabel: action.replace(/_/g, ' '), ...(previewsDesktop || activity ? { previewKind: 'live_stream' as const } : {}) },
       toolExecutionContext: { resolvedToolId: toolName, status: completed ? failed ? 'error' : 'completed' : 'executing', source: 'mcp' },
       // Browser frames are captured from the actual owned browser window after completion.
-      metadata: { isExecuting: !completed, action, ...(toolReason ? { toolReason } : {}), ...(activity ?? {}), ...(previewsDesktop ? {
+      metadata: { isExecuting: !completed, action, ...(toolReason ? { toolReason } : {}), ...(event.riskScore !== undefined ? { riskScore: event.riskScore } : {}), ...(activity ?? {}), ...(previewsDesktop ? {
         streamId: 'mobile-browser', appId: 'app.aglit.mobile-browser', appName: 'Browser', windowId: 'mobile-browser', windowName: 'Browser',
       } : {}) }, provider: 'codex', source: 'automation',
     };
@@ -208,6 +208,20 @@ export class NativeSessionStore {
     pending.decide(approved);
   }
   isBusy() { return this.active.size > 0; }
+  async setChatTitle(sessionId: string, title: string) {
+    if (typeof title !== 'string' || !title.trim() || title.trim().length > 100) throw new Error('Enter a chat title of at most 100 characters');
+    const normalizedTitle = title.trim();
+    await this.mutate(() => {
+      const conversation = this.entry(sessionId).conversation;
+      // A linked task owns its title; ordinary chat initialization cannot rename it.
+      if (conversation.taskId) return;
+      conversation.title = normalizedTitle;
+      conversation.sessionContext.titleSource = 'explicit';
+    });
+    const persistedTitle = this.entry(sessionId).conversation.title;
+    this.emit(sessionId, 'session_title_updated', { title: persistedTitle });
+    return { action: 'set_chat_title', success: true, title: persistedTitle };
+  }
   async bindTask(sessionId: string, task: { id: string; name: string; ticketId: string }) {
     await this.mutate(() => {
       const conversation = this.entry(sessionId).conversation;

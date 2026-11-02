@@ -914,6 +914,7 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
   });
 
   const handleRenderableWebRtcVideo = useCallback(() => {
+    props.onPreviewFrameReady?.();
     if (!shouldAttachOwnedDedicatedWebRtc) {
       return;
     }
@@ -933,6 +934,7 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
     setWebRtcBootstrapping(false);
     setWebRtcUnavailableMessage(null);
   }, [
+    props.onPreviewFrameReady,
     setWebRtcBootstrapping,
     setWebRtcConnected,
     setWebRtcUnavailableMessage,

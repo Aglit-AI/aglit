@@ -257,7 +257,12 @@ function openNativeMobileDesktop(stream: LiveStream | null | undefined): boolean
     stream.captureTransport === 'native-screenshot-frames';
   const bridge = isMobileNativeRuntimeView() && (stream?.type === 'desktop' || nativeBrowser) ? mobileNativeRuntimeBridge() : null;
   if (!bridge?.openComputer) return false;
-  void bridge.openComputer().catch(error => console.warn('[ChatDialog] Failed to open native computer:', error));
+  // Defer one microtask so mount-time launch effects cannot precede the
+  // retained chat's presentation listener.
+  queueMicrotask(() => {
+    window.dispatchEvent(new CustomEvent('aglit:native-desktop-return-to-chat'));
+    void bridge.openComputer!().catch(error => console.warn('[ChatDialog] Failed to open native computer:', error));
+  });
   return true;
 }
 
@@ -5763,6 +5768,19 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     setIsSplitStreamPaneCollapsed(false);
     setIsRemoteSurfaceChatOpen(true);
   }, [isRemoteScopedWorkspaceStreamSurface]);
+  const handleNativeDesktopClosed = useCallback(() => {
+    if (!isMobileNativeRuntimeView()) return;
+    setActivityDialogStream(null);
+    setHasExplicitPublicStreamExpansion(false);
+    setIsSplitStreamPaneCollapsed(true);
+    setTerminalDialogOpen(false);
+    closeLiveStreamWithTracking();
+    if (isRemoteScopedWorkspaceStreamSurface) setIsRemoteSurfaceChatOpen(true);
+  }, [closeLiveStreamWithTracking, isRemoteScopedWorkspaceStreamSurface, setTerminalDialogOpen]);
+  useEffect(() => {
+    window.addEventListener('aglit:native-desktop-return-to-chat', handleNativeDesktopClosed);
+    return () => window.removeEventListener('aglit:native-desktop-return-to-chat', handleNativeDesktopClosed);
+  }, [handleNativeDesktopClosed]);
   const handleRemoteSurfaceToggleChat = useCallback(() => {
     if (!isRemoteScopedWorkspaceStreamSurface) {
       return;
@@ -7120,6 +7138,10 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         ? 'Close terminal'
         : 'Close desktop';
   const handleClosePublicStreamPane = useCallback(() => {
+    if (isMobileNativeRuntimeView() && !(isRemoteScopedWorkspaceStreamSurface && isRemoteSurfaceChatOpen)) {
+      handleNativeDesktopClosed();
+      return;
+    }
     if (isRemoteScopedWorkspaceStreamSurface && isRemoteSurfaceChatOpen) {
       setIsRemoteSurfaceChatOpen(false);
       setIsSplitStreamPaneCollapsed(false);
@@ -7133,6 +7155,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     closeLiveStreamWithTracking();
   }, [
     closeLiveStreamWithTracking,
+    handleNativeDesktopClosed,
     isRemoteScopedWorkspaceStreamSurface,
     isRemoteSurfaceChatOpen,
     isTerminalVisibleInPublicPane,
@@ -7346,6 +7369,10 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           suppressInternalLandscapeRotation={isMobileLandscapeSplitViewport}
           suppressStatusOverlay={!isPersistentLiveStreamExpanded}
           onToggleFullscreen={() => {
+            if (isPersistentLiveStreamExpanded && isMobileNativeRuntimeView()) {
+              handleNativeDesktopClosed();
+              return;
+            }
             setHasExplicitPublicStreamExpansion(value => !value);
           }}
           onClose={handleClosePublicStreamPane}

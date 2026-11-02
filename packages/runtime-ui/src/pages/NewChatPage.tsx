@@ -190,7 +190,12 @@ function openNativeMobileDesktop(stream: LiveStream | null | undefined): boolean
     stream.captureTransport === 'native-screenshot-frames';
   const bridge = isMobileNativeRuntimeView() && (stream?.type === 'desktop' || nativeBrowser) ? mobileNativeRuntimeBridge() : null;
   if (!bridge?.openComputer) return false;
-  void bridge.openComputer().catch(error => console.warn('[NewChatPage] Failed to open native computer:', error));
+  // Defer one microtask so mount-time launch effects cannot precede the
+  // retained chat's presentation listener.
+  queueMicrotask(() => {
+    window.dispatchEvent(new CustomEvent('aglit:native-desktop-return-to-chat'));
+    void bridge.openComputer!().catch(error => console.warn('[NewChatPage] Failed to open native computer:', error));
+  });
   return true;
 }
 
@@ -3648,20 +3653,30 @@ export const NewChatPage = React.memo(function NewChatPage() {
       if (fullscreenLiveStreamId !== streamId && openNativeMobileDesktop(liveStreams.find(stream => stream.streamId === streamId))) return;
       if (
         fullscreenLiveStreamId === streamId &&
-        isCompactStreamViewport &&
-        concreteRouteSessionId
+        ((isCompactStreamViewport && concreteRouteSessionId) || isMobileNativeRuntimeView())
       ) {
         setParticipantDesktopOpenScope(null);
         setFocusedLiveStreamId(null);
+        if (isMobileNativeRuntimeView()) setVmDisplayVisible?.(false);
       }
       setFullscreenLiveStreamId(current => (current === streamId ? null : streamId));
     },
-    [fullscreenLiveStreamId, isCompactStreamViewport, concreteRouteSessionId, liveStreams]
+    [fullscreenLiveStreamId, isCompactStreamViewport, concreteRouteSessionId, liveStreams, setVmDisplayVisible]
   );
   const handleCloseEmbeddedLiveStream = React.useCallback(() => {
     setFocusedLiveStreamId(null);
     setFullscreenLiveStreamId(null);
   }, []);
+  React.useEffect(() => {
+    const returnToChat = () => {
+      if (!isMobileNativeRuntimeView()) return;
+      setParticipantDesktopOpenScope(null);
+      handleCloseEmbeddedLiveStream();
+      setVmDisplayVisible?.(false);
+    };
+    window.addEventListener('aglit:native-desktop-return-to-chat', returnToChat);
+    return () => window.removeEventListener('aglit:native-desktop-return-to-chat', returnToChat);
+  }, [handleCloseEmbeddedLiveStream, setVmDisplayVisible]);
   React.useEffect(() => {
     if (!vmDisplayVisible) {
       setParticipantDesktopOpenScope(null);

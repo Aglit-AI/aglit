@@ -140,6 +140,16 @@ export function NativeRuntimeWebView({ nativeRuntime, sourceUrl, computers, acti
     return () => subscription.remove();
   }, []);
   const activeRef = useRef(active); activeRef.current = active;
+  const previousActive = useRef(active);
+  useEffect(() => {
+    const returningFromDesktop = active && !previousActive.current;
+    previousActive.current = active;
+    if (!returningFromDesktop) return;
+    // The retained document can still have an audit dialog/fullscreen open.
+    // Minimize returns to its chat without reloading or replacing that document.
+    ref.current?.injectJavaScript("window.dispatchEvent(new CustomEvent('aglit:native-desktop-return-to-chat'));true;");
+    onFullscreenChange?.(false);
+  }, [active, onFullscreenChange]);
   const canGoBack = useRef(false);
   useEffect(() => {
     if (!active || Platform.OS !== 'android') return;

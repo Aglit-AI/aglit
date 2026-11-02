@@ -1,3 +1,4 @@
+import { isMobileNativeRuntimeView } from '../../../api/private-native-runtime';
 import { memo, useCallback, useMemo, useState } from 'react';
 
 import type { LiveStream } from '@aglit-ai/types';
@@ -99,6 +100,8 @@ export const ActivityStreamDialog = memo(function ActivityStreamDialog({
         attachmentSessionId={sessionId ?? stream.sessionId}
         signalingSessionId={sessionId ?? stream.sessionId}
         variant="full"
+        isFullscreenOverride={isMobileNativeRuntimeView()}
+        onToggleFullscreen={isMobileNativeRuntimeView() ? onClose : undefined}
         startFrame={latestFrameTimestamp}
         onClose={onClose}
         showControls={false}
