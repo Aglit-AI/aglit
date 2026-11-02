@@ -109,6 +109,10 @@ manifest += "\n" + upstream_manifest[upstream_manifest.index("[patch.crates-io]"
 (crate / "Cargo.toml").write_text(manifest)
 if not (crate / "Cargo.lock").exists():
     shutil.copyfile(upstream / "codex-rs/Cargo.lock", crate / "Cargo.lock")
+if args.target == "armv7-linux-androideabi":
+    import runpy
+    runpy.run_path(str(ROOT / "scripts/mobile/android-pagable.py"))["prepare"](crate, build, args.target)
+
 if "android" in args.target:
     if not args.android_ndk:
         parser.error("Android builds require --android-ndk")
