@@ -7,7 +7,7 @@ import { useAuth } from '../../hooks/useAuth';
 export function AgentAnywhereAccessSettings() {
   const { user, signIn, isSigningIn } = useAuth();
   const [enabled, setEnabled] = useState<boolean | null>(null);
-  const [requireTwoFactor, setRequireTwoFactor] = useState(true);
+  const [requireTwoFactor, setRequireTwoFactor] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [reload, setReload] = useState(0);
@@ -20,7 +20,7 @@ export function AgentAnywhereAccessSettings() {
       if (!result.success) throw new Error('Unable to load Anywhere Access.');
       if (current) {
         setEnabled(result.settings?.enableAnywhereAccess === true);
-        setRequireTwoFactor(result.settings?.requireTwoFactor !== false);
+        setRequireTwoFactor(result.settings?.requireTwoFactor === true);
       }
     }).catch(() => { if (current) setError('Unable to load Anywhere Access.'); });
     return () => { current = false; };
@@ -53,7 +53,7 @@ export function AgentAnywhereAccessSettings() {
         onChange={event => void toggle(event.target.checked)} />
       Require a two-factor security code
     </label>
-    <p className="text-neutral-500">On by default. When enabled, new remote sessions require a code from this mini computer. Enabling this signs out existing remote sessions.</p>
+    <p className="text-neutral-500">Off by default. When enabled, new remote sessions require a code from this mini computer. Enabling this signs out existing remote sessions.</p>
     {enabled !== null && <p role="status">{enabled ? 'Enabled' : 'Disabled'}</p>}
     {error && <p role="alert" className="text-red-600">{error}</p>}
     <button type="button" disabled={busy || isSigningIn || (!!user && enabled === null && !error)}

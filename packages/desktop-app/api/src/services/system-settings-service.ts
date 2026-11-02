@@ -349,9 +349,8 @@ export class SystemSettingsService {
   async isAnywhereAccessTwoFactorRequired(): Promise<boolean> {
     const configured = await this.getSetting<boolean>('requireAnywhereAccessTwoFactor');
     if (typeof configured === 'boolean') return configured;
-    // Native guest role, never a display-name suffix, selects the VM default.
-    const guest = process.env.AGLIT_MANAGED_DEVICE === '1' || process.env.AGLIT_LOCAL_GUEST === '1';
-    return !guest;
+    // New installations do not require a code; preserve an explicit user choice.
+    return false;
   }
 
   /**
