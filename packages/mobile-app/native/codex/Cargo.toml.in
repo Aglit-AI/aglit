@@ -26,3 +26,11 @@ debug = 0
 [profile.release]
 opt-level = "s"
 debug = 0
+
+# Rust's implicit debug-info stripping can misalign host proc-macro dylibs
+# on newer macOS. Keep host build tools loadable without changing device options.
+[profile.dev.build-override]
+strip = "none"
+
+[profile.release.build-override]
+strip = "none"
