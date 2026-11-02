@@ -25,7 +25,11 @@ const transport = createScopedRemoteTransport({
   getRemotePublicApiAuthHeaders: () => ({ ...(csrf() ? { 'X-Aglit-CSRF': decodeURIComponent(csrf()!) } : {}) }),
   getScopeEpoch: () => epoch,
   canAuthenticateDevice: deviceId => interactiveDevices.has(deviceId) ||
-    !pairingRequiredDevices.has(deviceId) && !requiresRemoteDevicePairing(deviceId, account),
+    !pairingRequiredDevices.has(deviceId) && Boolean(
+      catalog?.devices.find(device => device.deviceId === deviceId)?.identityFingerprint ||
+      !requiresRemoteDevicePairing(deviceId, account)),
+  getRegisteredDeviceFingerprint: deviceId =>
+    catalog?.devices.find(device => device.deviceId === deviceId)?.identityFingerprint ?? null,
   requestDevicePairingCode: deviceId => {
     if (!interactiveDevices.has(deviceId)) { pairingRequiredDevices.add(deviceId); return Promise.resolve(null); }
     return requestPairingCode(deviceId);

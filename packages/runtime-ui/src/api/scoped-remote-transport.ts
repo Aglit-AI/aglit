@@ -50,6 +50,7 @@ export type ScopedRemoteTransportDependencies = {
   getScopeEpoch(): number;
   requestDevicePairingCode?(deviceId: string): Promise<string | null>;
   canAuthenticateDevice?(deviceId: string): boolean;
+  getRegisteredDeviceFingerprint?(deviceId: string): string | null;
   /** Optional authorization revision, distinct from desktop presentation/cache epochs. */
   getAuthorizationEpoch?(): number;
   rememberWarmChatRead(account: string, device: string, conversation: SessionConversation, current: () => boolean): void;
@@ -162,7 +163,8 @@ async function authenticate(scope: Scope, account: string, runtimeSessionId?: st
     assertAccount();
     return payload;
   };
-  const needsPairing = requiresRemoteDevicePairing(scope.deviceId, account);
+  const registeredFingerprint = dependencies.getRegisteredDeviceFingerprint?.(scope.deviceId) ?? null;
+  const needsPairing = !registeredFingerprint && requiresRemoteDevicePairing(scope.deviceId, account);
   let payload = await request(needsPairing ? undefined : authBody, needsPairing);
   if (payload?.requiresTwoFactor === true && payload.challenge?.challengeId) {
     if (!dependencies.requestDevicePairingCode)
@@ -196,7 +198,7 @@ async function authenticate(scope: Scope, account: string, runtimeSessionId?: st
     sessionToken: payload.sessionToken, clientEncryptionPublicKey: encryption.publicKeyBase64,
     clientSigningPublicKey: signing.publicKeyBase64,
     serverEncryptionPublicKey: payload.serverEncryptionPublicKey,
-  });
+  }, registeredFingerprint);
   const aesKey = await deriveScopedConnectionAesKey(
     encryption.privateKey,
     payload.serverEncryptionPublicKey
