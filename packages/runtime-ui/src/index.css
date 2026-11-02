@@ -2726,6 +2726,15 @@ body.aglit-stream-fullscreen-active [contenteditable='true'] {
   }
 
   .aglit-new-chat-composer-input.pasted-content-input--clamped:empty::before {
+    -webkit-line-clamp: 1;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+
+  html.aglit-mobile-webview-embed
+    .aglit-new-chat-composer-input.pasted-content-input--clamped:empty::before {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
     -webkit-line-clamp: 3;
     white-space: normal;
     text-overflow: clip;
@@ -2894,10 +2903,17 @@ body.aglit-stream-fullscreen-active [contenteditable='true'] {
   }
 
   .aglit-new-chat-composer-dock .aglit-new-chat-composer-input:empty {
+    height: 48px !important;
+    min-height: 48px !important;
+    max-height: 48px !important;
+    overflow: hidden !important;
+  }
+
+  html.aglit-mobile-webview-embed
+    .aglit-new-chat-composer-dock .aglit-new-chat-composer-input:empty {
     height: auto !important;
     min-height: 72px !important;
     max-height: 96px !important;
-    overflow: hidden !important;
   }
 
   .aglit-remote-chat-layout .aglit-public-stream-chat-layout {
