@@ -158,6 +158,23 @@
             },
             "runner": {
               "$ref": "#/$defs/runner"
+            },
+            "acceptance": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "target"
+              ],
+              "properties": {
+                "target": {
+                  "enum": [
+                    "miki",
+                    "joe",
+                    "ios",
+                    "android"
+                  ]
+                }
+              }
             }
           }
         }

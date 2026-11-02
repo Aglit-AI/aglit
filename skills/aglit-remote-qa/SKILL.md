@@ -7,6 +7,8 @@ description: Validate Aglit web and actual mobile app journeys, including stream
 
 Use this skill for user-facing E2E validation. Prefer the existing logged-in Chrome/browser-extension session for web checks and CUA against the actual mobile/device screen for mobile checks; terminal logs alone are not a pass.
 
+For Pipeline installer/native-app regression workflows, follow [canary acceptance](references/pipeline-canary-acceptance.md). Miki and Joe remain installer canaries; physical mobile tests remain separate. A completed agent task is not an acceptance pass.
+
 ## Verification scope
 
 For a requested full Web and Mobile QA sweep, use the [journey checklist](references/journey-checklist.md) and represent every row in the existing task's acceptance record. For a focused fix, run only affected journeys and label the rest Not verified; this skill does not make a full E2E sweep a default coding gate. A native-app pass, mobile-browser pass, and desktop-browser pass are separate results. A simulator cannot establish physical-device acceptance.

@@ -14,6 +14,7 @@ const {StringDecoder} = require('node:string_decoder');
 const execFileAsync=promisify(execFile);
 const exec=(command,args,options={})=>execFileAsync(command,args,{env:sessionCommandEnvironment({environment:process.env}),...options});
 const {compilePipelineConfig} = require('./pipeline-config.cjs');
+const {admitAgentAcceptance}=require('./pipeline-agent-acceptance.cjs');
 const {validatePipelineResult,redactPipelineResult}=require('./device-pipeline-result.cjs');
 const {pipelineTargetMetadata}=require('./device-pipeline-metadata.cjs');
 const {createPipelineHistoryIndex}=require('./device-pipeline-history-index.cjs');
@@ -435,7 +436,7 @@ function createDevicePipelineService(options = {}) {
         if(!attempt.task){command.status=attempt.status='interrupted';attempt.completedAt=now();attempt.error='Agent admission outcome is uncertain; no task was replayed';continue;}
         if (!options.agentAdapter) { command.status=attempt.status='interrupted';attempt.error='Agent runtime unavailable; admission will not be replayed';continue; }
         try {
-          const receipt=await options.agentAdapter.poll(clone(attempt.task));
+          const receipt=admitAgentAcceptance(run.nodes.find(node=>node.key===command.key)?.acceptance,await options.agentAdapter.poll(clone(attempt.task)),run.sourceCommit);
           if (!receipt) continue;
           retainResult(run,attempt,receipt);
           if(receipt.task)attempt.task=receipt.task;
@@ -448,7 +449,7 @@ function createDevicePipelineService(options = {}) {
         if(!attempt.execution){command.status=attempt.status='interrupted';attempt.completedAt=now();attempt.error='Remote admission outcome is uncertain; no command was replayed';continue;}
         if (!options.executionAdapter) continue;
         try {
-          const receipt=await options.executionAdapter.poll(clone(attempt.execution));
+          const receipt=admitAgentAcceptance(run.nodes.find(node=>node.key===command.key)?.acceptance,await options.executionAdapter.poll(clone(attempt.execution)),run.sourceCommit);
           retainResult(run,attempt,receipt);
           if(receipt?.status==='waiting'&&receipt.closureConfirmed===true&&receipt.executionStarted===true&&receipt.exitCode===0&&receipt.result){command.status=attempt.status='pending';attempt.closureConfirmed=true;attempt.exitCode=0;attempt.completedAt=receipt.completedAt;command.waitReason=attempt.resultPreview||'Waiting for external progress';command.capacityRetryAt=Date.now()+300000;}
           if(typeof receipt?.error==='string')attempt.error=receipt.error.slice(0,1000);
