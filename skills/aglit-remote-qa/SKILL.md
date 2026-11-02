@@ -11,6 +11,8 @@ Use this skill for user-facing E2E validation. Prefer the existing logged-in Chr
 
 For a requested full Web and Mobile QA sweep, use the [journey checklist](references/journey-checklist.md) and represent every row in the existing task's acceptance record. For a focused fix, run only affected journeys and label the rest Not verified; this skill does not make a full E2E sweep a default coding gate. A native-app pass, mobile-browser pass, and desktop-browser pass are separate results. A simulator cannot establish physical-device acceptance.
 
+For shared-runtime, tool, or approval migrations, also use the [runtime and tool benchmark](references/journey-checklist.md#shared-runtime-and-tool-benchmark). Exercise actual chats and tool actions on Desktop, physical iPhone, remote web, and mobile remote access. An installed extension, open Chrome window, healthy bridge, accepted request, or pending approval is not successful tool execution. Preserve the existing UI; do not redesign it to make the benchmark pass.
+
 Record Pass, Fail, Blocked, or Not verified per journey, with account, employee/device, native build/OS, hosted revision, timestamp, and original inspected evidence. Queue receipts, health responses, source checks, and start/stop indicators do not prove a user-visible journey. Recheck affected acceptance after source adoption; do not silently carry a previous build's pass forward.
 
 ## Physical phone discovery through a Mac VM
