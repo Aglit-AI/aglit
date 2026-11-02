@@ -195,7 +195,6 @@ Invoke-Checked pnpm --filter @aglit-ai/public-api-client run build
 Invoke-Checked pnpm --filter @aglit-ai/template-workspace run build
 Invoke-Checked pnpm --filter @aglit-ai/pipeline-app run workspaces:defaults:build
 Invoke-Checked pnpm --filter @aglit-ai/pipeline-app run workspaces:aglit:build
-Invoke-Checked pnpm --filter @aglit-ai/pipeline-app run workspaces:enterprise:build
 Invoke-CheckedCmd ($buildEnv + 'pnpm --filter @aglit-ai/desktop-app run build:api')
 Invoke-CheckedCmd ($buildEnv + 'pnpm --filter @aglit-ai/desktop-app run build:electron')
 Invoke-CheckedCmd ($buildEnv + 'pnpm --filter @aglit-ai/desktop-app run build:ui')

@@ -710,12 +710,6 @@ const MANAGED_NX_WORKSPACE_BUILD_RULES = [
     // gitignored dist directory is not itself a reason to rebuild every workspace.
     outputMarker: null,
   },
-  {
-    project: '@aglit-ai/pipeline-app',
-    trackedPrefixes: ['packages/pipeline-app/workspaces/enterprise/'],
-    dependents: [],
-    outputMarker: null,
-  },
 ];
 const PUBLIC_API_REMOTE_ACCESS_DEPLOY_PREFIXES = [
   'packages/public-api/company-assets/',
@@ -753,7 +747,6 @@ const MANAGED_DESKTOP_TARGET_RULES = {
     'packages/desktop-app/electron/',
     'packages/desktop-app/tsconfig.electron.json',
     'packages/desktop-app/api/tsconfig.json',
-    'packages/pipeline-app/workspaces/enterprise/',
     'packages/public-api-client/',
     'packages/crypto/',
     'packages/types/',
@@ -764,7 +757,6 @@ const MANAGED_DESKTOP_TARGET_RULES = {
     'packages/desktop-app/api/tsconfig.json',
     'packages/desktop-app/scripts/utils/desktop-managed-data.cjs',
     'packages/desktop-app/scripts/write-build-info.js',
-    'packages/pipeline-app/workspaces/enterprise/',
     'packages/public-api-client/',
     'packages/crypto/',
     'packages/types/',
@@ -778,7 +770,6 @@ const MANAGED_DESKTOP_TARGET_RULES = {
     'packages/desktop-app/scripts/build-electron-main.js',
     'packages/desktop-app/scripts/utils/desktop-managed-data.cjs',
     'packages/desktop-app/scripts/write-build-info.js',
-    'packages/pipeline-app/workspaces/enterprise/',
     'packages/public-api-client/',
     'packages/crypto/',
     'packages/types/',
@@ -833,7 +824,6 @@ const MANAGED_FAST_PATH_ALLOWED_PREFIXES = [
   'packages/crypto/',
   'packages/types/',
   'packages/pipeline-app/workspaces/aglit/',
-  'packages/pipeline-app/workspaces/enterprise/',
   'scripts/sync/',
 ];
 const MANAGED_RUNTIME_ONLY_TRACKED_PREFIXES = [
@@ -871,7 +861,6 @@ const MANAGED_RUNTIME_ONLY_TRACKED_PREFIXES = [
   'packages/shared-ui/',
   'packages/sdk/',
   'packages/pipeline-app/workspaces/aglit/',
-  'packages/pipeline-app/workspaces/enterprise/',
   'packages/public-api-client/',
   'packages/crypto/',
   'packages/types/',
@@ -4046,15 +4035,11 @@ function buildManagedMacBundleArtifacts({
     }
     // build:ui runs export:defaults, which imports compiled workspace package entrypoints.
     // A committed-source tree excludes gitignored dist, so skip-if-unchanged workspace
-    // pruning cannot leave enterprise-workspace without dist/src/index.js.
+    // pruning must include the Aglit workspace entry point.
     const missingWorkspaceProjects = [
       {
         project: '@aglit-ai/pipeline-app',
         marker: path.join(REPO_ROOT, 'packages/pipeline-app/workspaces/aglit/dist/src/index.js'),
-      },
-      {
-        project: '@aglit-ai/pipeline-app',
-        marker: path.join(REPO_ROOT, 'packages/pipeline-app/workspaces/enterprise/dist/src/index.js'),
       },
     ]
       .filter(entry => !fs.existsSync(entry.marker))
@@ -4854,7 +4839,6 @@ function buildManagedFastPathArtifacts({
         'packages/desktop-app/tsconfig.electron.json',
         'packages/desktop-app/scripts/build-electron-main.js',
         'packages/desktop-app/scripts/utils/desktop-managed-data.cjs',
-        'packages/pipeline-app/workspaces/enterprise/',
         'packages/public-api-client/',
         'packages/crypto/',
         'packages/types/',
@@ -5349,19 +5333,6 @@ function syncManagedWorkspaceResources(
       target: path.join(workspaceResourcesDir, 'aglit-workspace'),
       sourcePrefix: 'packages/pipeline-app/workspaces/aglit/',
       primary: true,
-    },
-    {
-      source: path.join(
-        REPO_ROOT,
-        'packages',
-        'pipeline-app', 'workspaces', 'enterprise',
-        'dist',
-        'defaults',
-        'workspaces'
-      ),
-      target: workspaceResourcesDir,
-      sourcePrefix: 'packages/pipeline-app/workspaces/enterprise/',
-      primary: false,
     },
   ];
 
@@ -10391,7 +10362,6 @@ const COMMITTED_SOURCE_REUSABLE_BUILD_OUTPUTS = [
   'packages/sdk/dist',
   'packages/public-api-client/dist',
   'packages/pipeline-app/workspaces/aglit/dist',
-  'packages/pipeline-app/workspaces/enterprise/dist',
   'packages/desktop-app/dist',
   'packages/desktop-app/api/dist',
   'packages/desktop-app/dist-electron',

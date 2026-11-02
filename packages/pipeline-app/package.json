@@ -42,9 +42,6 @@
     "workspaces:aglit:build": "node scripts/workspaces.cjs build aglit",
     "workspaces:aglit:export": "node scripts/workspaces.cjs export aglit",
     "workspaces:aglit:watch": "node scripts/workspaces.cjs watch aglit",
-    "workspaces:enterprise:build": "node scripts/workspaces.cjs build enterprise",
-    "workspaces:enterprise:export": "node scripts/workspaces.cjs export enterprise",
-    "workspaces:enterprise:watch": "node scripts/workspaces.cjs watch enterprise",
     "workspaces:defaults:build": "node scripts/workspaces.cjs build defaults",
     "workspaces:defaults:export": "node scripts/workspaces.cjs export defaults",
     "workspaces:defaults:watch": "node scripts/workspaces.cjs watch defaults",
@@ -60,8 +57,6 @@
     "workspaces:defaults:deploy": "node scripts/workspaces.cjs deploy defaults",
     "workspaces:aglit:validate:configs": "node --experimental-strip-types workspaces/aglit/scripts/validate-configs.ts",
     "workspaces:aglit:import:user-data": "node --experimental-strip-types workspaces/aglit/scripts/import-user-data.ts",
-    "workspaces:enterprise:validate:configs": "node --experimental-strip-types workspaces/enterprise/scripts/validate-configs.ts",
-    "workspaces:enterprise:reimport:local-dev": "node --experimental-strip-types workspaces/enterprise/scripts/reimport-local-dev.ts",
     "deploy": "node scripts/deploy.cjs",
     "build:ui": "tsc -p tsconfig.app.json && node -e \"for (const file of ['package-cd-report.cjs', 'package-cd-report.d.cts']) require('node:fs').copyFileSync('src/' + file, 'dist/' + file)\" && node scripts/build-remote-browser.cjs && node ../../scripts/build/fix-esm-imports.js",
     "dev:ui": "tsc -p tsconfig.app.json",
@@ -83,10 +78,6 @@
     "./workspaces/aglit": {
       "types": "./workspaces/aglit/dist/src/index.d.ts",
       "import": "./workspaces/aglit/dist/src/index.js"
-    },
-    "./workspaces/enterprise": {
-      "types": "./workspaces/enterprise/dist/src/index.d.ts",
-      "import": "./workspaces/enterprise/dist/src/index.js"
     },
     "./ui": {
       "types": "./dist/index.d.ts",
@@ -191,9 +182,6 @@
       ],
       "workspaces/aglit": [
         "workspaces/aglit/dist/src/index.d.ts"
-      ],
-      "workspaces/enterprise": [
-        "workspaces/enterprise/dist/src/index.d.ts"
       ],
       "device-service": [
         "src/device-pipeline-service.d.cts"
