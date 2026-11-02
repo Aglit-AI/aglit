@@ -3985,21 +3985,12 @@ components:
     SubscriptionCheckoutRequest:
       type: object
       additionalProperties: false
-      description: Request to create a checkout session
+      description: Create Pro checkout using the signed-in desktop account. Email and identity are never supplied by the caller.
       required: [plan]
       properties:
         plan:
           type: string
-          description: Plan ID to checkout
-        email:
-          type: string
-          description: Optional checkout contact email for unauthenticated upgrades
-        seatAction:
-          type: string
-          description: Optional seat action (e.g. 'addSeats')
-        seatQuantity:
-          type: integer
-          description: Number of seats when adding seats
+          enum: [Pro]
 
     SubscriptionCheckoutResponse:
       type: object

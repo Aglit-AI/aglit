@@ -2276,16 +2276,38 @@ paths:
   /api/subscriptions/checkout:
     post:
       operationId: post_api_subscriptions_checkout
-      summary: POST /api/subscriptions/checkout
-      description: Schema entry for POST /api/subscriptions/checkout.
-      deprecated: true
+      summary: Open account-bound Stripe Checkout for Pro
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, additionalProperties: false }
       responses:
-        '410':
-          description: Stripe retired. Use App Store or Google Play subscriptions.
+        '200':
+          description: Hosted checkout URL
           content:
             application/json:
-              schema:
-                $ref: '#/components/schemas/GenericObject'
+              schema: { type: object, additionalProperties: false, required: [url], properties: { url: { type: string, format: uri } } }
+        '401': { description: Authentication required }
+        '409': { description: Already subscribed }
+        '503': { description: Checkout unavailable }
+  /api/subscriptions/portal:
+    post:
+      operationId: post_api_subscriptions_portal
+      summary: Open the signed-in account's Stripe billing portal
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, additionalProperties: false }
+      responses:
+        '200':
+          description: Hosted billing portal URL
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: false, required: [url], properties: { url: { type: string, format: uri } } }
+        '401': { description: Authentication required }
+        '503': { description: Portal unavailable }
   /api/subscriptions/receipts:
     get:
       operationId: get_api_subscriptions_receipts
@@ -2339,16 +2361,22 @@ paths:
                 $ref: '#/components/schemas/GenericObject'
     post:
       operationId: post_api_subscriptions_webhook
-      summary: POST /api/subscriptions/webhook
-      description: Schema entry for POST /api/subscriptions/webhook.
-      deprecated: true
+      summary: Receive signature-verified Stripe subscription events
+      security: []
+      parameters:
+        - in: header
+          name: Stripe-Signature
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object }
       responses:
-        '410':
-          description: Stripe retired. Use App Store or Google Play subscriptions.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/GenericObject'
+        '200': { description: Event handled }
+        '400': { description: Invalid signature or payload }
+        '503': { description: Verification unavailable; retry delivery }
   /api/subdomains/register-device:
     post:
       operationId: post_api_subdomains_register_device
@@ -3631,19 +3659,19 @@ components:
         minLength: 1
   schemas:
     SubscriptionAccessStatus:
-      description: Authenticated account eligibility shared across platforms. The bundled free-release policy may grant access without a purchase; hasSubscription always describes verified store ownership.
+      description: Authenticated account eligibility shared across platforms. The bundled free-release policy may grant access without a purchase; hasSubscription always describes verified subscription ownership.
       type: object
       additionalProperties: false
       required: [userId, hasSubscription, teamExempt, trialStartedAt, trialExpiresAt, trialActive, entitled, store, expiresAt, productId, appleAccountToken, googleAccountId]
       properties:
         userId: { type: string }
-        hasSubscription: { type: boolean, description: Actual active store subscription; free-release access never creates paid ownership. }
+        hasSubscription: { type: boolean, description: Actual active verified subscription; free-release access never creates paid ownership. }
         teamExempt: { type: boolean, const: false, deprecated: true, description: Team membership does not grant subscription access. }
         trialStartedAt: { type: [number, 'null'], description: Effective account trial start in Unix milliseconds; defaults to Aglit account creation. }
         trialExpiresAt: { type: [number, 'null'], description: End of the persisted account trial in Unix milliseconds; existing grants remain unchanged. }
         trialActive: { type: boolean }
         entitled: { type: boolean, description: Access eligibility under the bundled release policy or verified subscription and trial. Authentication and device/workspace authorization are still required. }
-        store: { type: [string, 'null'], enum: [apple, google, microsoft, null] }
+        store: { type: [string, 'null'], enum: [apple, google, microsoft, stripe, null] }
         expiresAt: { type: [number, 'null'], description: End of current access in Unix milliseconds; null for the bundled free release, otherwise the later of an active account trial and active subscription. }
         productId: { type: string }
         appleAccountToken: { type: string, format: uuid }

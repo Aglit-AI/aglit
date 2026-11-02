@@ -339,9 +339,7 @@ export const UpgradePlanDialog = memo(function UpgradePlanDialog({
       setIsProcessingCheckout(true);
       setCheckoutPlan(t('common.plans.enterprisePro.seatsLabel'));
       const response = await typedApi.post('/subscriptions/checkout', {
-        plan: 'EnterprisePro',
-        seatAction: 'addSeats',
-        seatQuantity: quantity,
+        plan: 'Pro',
       });
       logUpgradeDialog('seat_checkout_response', {
         quantity,
@@ -408,7 +406,7 @@ export const UpgradePlanDialog = memo(function UpgradePlanDialog({
         setIsProcessingCheckout(true);
         setCheckoutPlan(plan.name);
         const response = await typedApi.post('/subscriptions/checkout', {
-          plan: plan.checkoutPlan,
+          plan: 'Pro',
         });
         logUpgradeDialog('plan_checkout_response', {
           targetPlan: plan.id,

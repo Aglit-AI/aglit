@@ -219,6 +219,7 @@ export class UserInformationService {
       ...(request.firstName !== undefined && { firstName: request.firstName }),
       ...(request.lastName !== undefined && { lastName: request.lastName }),
       ...(request.plan && { plan: request.plan }),
+      ...(request.stripeWebBilling !== undefined && { stripeWebBilling: request.stripeWebBilling }),
       ...(request.mobileSubscriptions !== undefined && { mobileSubscriptions: request.mobileSubscriptions }),
       ...(request.hasSubscription !== undefined && { hasSubscription: request.hasSubscription }),
       ...(request.subscriptionID !== undefined && { subscriptionID: request.subscriptionID }),

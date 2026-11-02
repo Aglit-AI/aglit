@@ -24,6 +24,14 @@ export type MobileStoreSubscription = {
   verifiedAt: number;
 };
 
+export type StripeWebBilling = {
+  customerId: string;
+  subscriptionId?: string;
+  active: boolean;
+  expiresAt: number;
+  verifiedAt: number;
+};
+
 export type User = {
   /**
    * Internal ID (format: `{provider}_{externalId}`, e.g., `google_123` or `apple_456`).
@@ -46,6 +54,7 @@ export type User = {
   provider: OAuthProvider;
   // Profile picture URL from OAuth provider
   picture?: string;
+  stripeWebBilling?: StripeWebBilling;
   mobileSubscriptions?: Partial<Record<'apple' | 'appleMac' | 'google' | 'microsoft', MobileStoreSubscription>>;
   hasSubscription?: boolean;
   // Subscription-related fields
@@ -93,6 +102,7 @@ export type UpdateUserRequest = {
   email?: string;
   firstName?: string;
   lastName?: string;
+  stripeWebBilling?: StripeWebBilling;
   mobileSubscriptions?: Partial<Record<'apple' | 'appleMac' | 'google' | 'microsoft', MobileStoreSubscription>>;
   hasSubscription?: boolean;
   // Subscription-related updates
