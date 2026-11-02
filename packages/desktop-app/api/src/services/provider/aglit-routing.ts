@@ -18,6 +18,20 @@ export type AglitResolvedCandidate = {
   transport?: 'local' | 'public-model-proxy';
 };
 
+/** Only an explicit router selection may use Aglit; device enrollment is not one. */
+export const resolveSelectedProviderRoute = (options: {
+  requestedProvider?: string | null;
+  sessionProvider?: string | null;
+  sessionRouter?: 'aglit';
+  sessionTransport?: 'local' | 'public-model-proxy';
+}): { router?: 'aglit'; transport?: 'local' | 'public-model-proxy' } => {
+  if (options.requestedProvider && options.requestedProvider !== 'aglit') return {};
+  if (options.sessionRouter === 'aglit' || options.sessionProvider === 'aglit') {
+    return { router: 'aglit', transport: options.sessionTransport };
+  }
+  return {};
+};
+
 type ResolveAglitProviderCandidatesOptions = {
   providerSettings?: ProviderModelSettings | null;
   requestedModel?: string | null;
@@ -116,13 +130,12 @@ export const resolveAglitProviderCandidatesWithPublicModelProxyFirst = (
 
 export const resolveLockedAglitRouteCandidates = (
   locked: AglitResolvedCandidate,
-  candidates: AglitResolvedCandidate[],
+  _candidates: AglitResolvedCandidate[],
   _now = Date.now(),
   proxyHarnessProviders?: Iterable<AglitRouteTarget>
 ): AglitResolvedCandidate[] => {
   if (locked.provider !== 'codex' ||
-      (locked.transport === 'public-model-proxy' && proxyHarnessProviders && !new Set(proxyHarnessProviders).has('codex'))) return candidates;
-  if (hasCustomerModelCatalog() && !customerModelCatalogSnapshot()?.models.some(model => model.id === locked.model)) return candidates;
-  return [locked, ...candidates.filter(candidate => candidate.provider === 'codex' &&
-    (candidate.model !== locked.model || candidate.transport !== locked.transport))];
+      (locked.transport === 'public-model-proxy' && proxyHarnessProviders && !new Set(proxyHarnessProviders).has('codex'))) return [];
+  if (hasCustomerModelCatalog() && !customerModelCatalogSnapshot()?.models.some(model => model.id === locked.model)) return [];
+  return [locked];
 };

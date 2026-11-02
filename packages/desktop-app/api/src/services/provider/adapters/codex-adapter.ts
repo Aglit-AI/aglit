@@ -1,4 +1,5 @@
 import { usesCustomerDevelopmentCodexAccount, removeDevelopmentCodexProxyEnvironment } from '../customer-development-codex-account';
+import { resolveCodexModelConnection } from './codex-model-connection';
 import {
   classifyProviderPolicyRejection,
   sanitizeProviderPolicyFailure,
@@ -832,21 +833,13 @@ export class CodexAdapter implements ProviderAdapter {
     });
     const publicModelProxyToken = env.AGLIT_PUBLIC_API_ACCESS_TOKEN?.trim();
     const localProxyDummyToken = env.AGLIT_PROXY_DUMMY_TOKEN?.trim();
-    const localModelProxyBaseUrl = env.AGLIT_LOCAL_MODEL_PROXY_BASE_URL?.trim();
-    if (!directDevelopmentAccount && !publicModelProxyToken && !localProxyDummyToken) {
-      throw new Error(
-        'Codex requires Aglit model proxy authentication; direct provider access is disabled.'
-      );
-    }
-    const preferLocalModelProxy =
-      Boolean(localProxyDummyToken) && (Boolean(localModelProxyBaseUrl) || !publicModelProxyToken);
+    const selectedConnection = directDevelopmentAccount ? null : resolveCodexModelConnection(env);
+    const preferLocalModelProxy = selectedConnection?.local ?? false;
     const aglitModelProviderEnvKey = preferLocalModelProxy
       ? 'AGLIT_PROXY_DUMMY_TOKEN'
       : 'AGLIT_PUBLIC_API_ACCESS_TOKEN';
     const aglitModelProviderBaseUrl = (
-      preferLocalModelProxy
-        ? localModelProxyBaseUrl || 'http://127.0.0.1:49281/backend-api/codex'
-        : env.AGLIT_PUBLIC_MODEL_PROXY_BASE_URL || 'https://console.aglit.ai/api/models/v1'
+      selectedConnection?.baseUrl ?? ''
     )
       .trim()
       .replace(/\/+$/, '')
