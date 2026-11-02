@@ -3,7 +3,7 @@ import { useRemoteConnectionFailureNotice } from './hooks/useRemoteConnectionFai
 import { parseTeamInvitationUrl } from '@aglit-ai/types';
 import { type TypedTFunction, useTypedTranslation } from '@/i18n';
 
-import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import React, { lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import {
   type RemoteRouteChangedEventDetail,
@@ -65,16 +65,6 @@ import { useWorkspace } from './hooks/useWorkspace';
 import { useWorkspaceBranding, useWorkspaceThemeStyle } from './hooks/useWorkspaceBranding';
 import { NewChatPage } from './pages/NewChatPage';
 import { RemoteTwoFactorPage } from './pages/RemoteTwoFactorPage';
-import { TasksPage } from './pages/TasksPage';
-import { WorkspacePage } from './pages/aglits/WorkspacePage';
-import { AppsPage } from './pages/apps/AppsPage';
-import { BrowserPage } from './pages/browser/BrowserPage';
-import { ContainersPage } from './pages/containers/ContainersPage';
-import { DevicesPage } from './pages/devices/DevicesPage';
-import { DevicesPrintersPage } from './pages/devices/DevicesPrintersPage';
-import { DevicesSmartHomePage } from './pages/devices/DevicesSmartHomePage';
-import { DevicesTvPage } from './pages/devices/DevicesTvPage';
-import { SkillsPage } from './pages/skills/SkillsPage';
 import { useAgentStore } from './stores/agentStore';
 import { View, usePageStore } from './stores/pageStore';
 import { useProfileNavigationStore } from './stores/profileNavigationStore';
@@ -96,6 +86,18 @@ import { TeamInvitationPage } from './components/settings/TeamInvitationPage';
 import { buildRemoteWorkspaceHomepageLoginUrl } from './utils/remoteWorkspaceAuthRedirect';
 import { type SetupStepKey } from './utils/setupChecks';
 import { getUserTierFromPlan } from './utils/subscriptionPlans';
+
+// Load secondary pages only when the user opens them.
+const TasksPage = lazy(() => import('./pages/TasksPage').then(module => ({ default: module.TasksPage })));
+const WorkspacePage = lazy(() => import('./pages/aglits/WorkspacePage').then(module => ({ default: module.WorkspacePage })));
+const AppsPage = lazy(() => import('./pages/apps/AppsPage').then(module => ({ default: module.AppsPage })));
+const BrowserPage = lazy(() => import('./pages/browser/BrowserPage').then(module => ({ default: module.BrowserPage })));
+const ContainersPage = lazy(() => import('./pages/containers/ContainersPage').then(module => ({ default: module.ContainersPage })));
+const DevicesPage = lazy(() => import('./pages/devices/DevicesPage').then(module => ({ default: module.DevicesPage })));
+const DevicesPrintersPage = lazy(() => import('./pages/devices/DevicesPrintersPage').then(module => ({ default: module.DevicesPrintersPage })));
+const DevicesSmartHomePage = lazy(() => import('./pages/devices/DevicesSmartHomePage').then(module => ({ default: module.DevicesSmartHomePage })));
+const DevicesTvPage = lazy(() => import('./pages/devices/DevicesTvPage').then(module => ({ default: module.DevicesTvPage })));
+const SkillsPage = lazy(() => import('./pages/skills/SkillsPage').then(module => ({ default: module.SkillsPage })));
 
 const resolveSkipSetupFlag = (): boolean => {
   if (

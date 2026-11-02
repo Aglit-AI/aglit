@@ -12,7 +12,18 @@ export function resolveToolDetailExecution(
 ): ToolExecutionRecord | null {
   if (!execution) return null;
   const audit = asRecord(execution.fullToolData);
-  if (!audit) return execution;
+  // Older persisted timelines encode the complete MCP response as JSON text.
+  // Restore that response before selecting a renderer or reading proof metadata.
+  let persistedResult = execution.result;
+  if (typeof persistedResult === 'string') {
+    try {
+      const parsed = asRecord(JSON.parse(persistedResult));
+      if (parsed) persistedResult = parsed;
+    } catch { /* Ordinary text remains the result. */ }
+  }
+  if (!audit) {
+    return persistedResult === execution.result ? execution : { ...execution, result: persistedResult };
+  }
   const request = asRecord(audit.request);
   const args = asRecord(request?.arguments);
   const response = audit.response;
@@ -20,7 +31,7 @@ export function resolveToolDetailExecution(
   return {
     ...execution,
     arguments: args ? { ...execution.arguments, ...args } : execution.arguments,
-    result: response ?? execution.result,
+    result: response ?? persistedResult,
     isError:
       typeof responseRecord?.isError === 'boolean' ? responseRecord.isError : execution.isError,
   };

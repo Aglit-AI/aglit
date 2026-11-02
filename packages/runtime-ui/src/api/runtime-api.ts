@@ -2108,7 +2108,12 @@ const makeRequest = async <T>(
     options?.sessionId?.trim() ||
     extractSessionIdFromPath(path) ||
     extractSessionIdFromRequestBody(body);
-  const requestAgentId = extractAgentIdFromRequestBody(body);
+  // Asset references keep their owner inside the encrypted body. The signed
+  // envelope still needs the selected agent for the remote router to admit it.
+  const requestAgentId = extractAgentIdFromRequestBody(body) ??
+    (context === 'remote' && path.split('?')[0].endsWith('/assets/read')
+      ? useRemoteScopeStore.getState().activeContext?.resolvedAgentId?.trim() || null
+      : null);
   const shouldEncryptRemote =
     isRemoteSessionContext && !isPublicAuthPath(path) && options?.skipRemoteEncryption !== true;
   const isMutatingRequest = method !== 'GET' && method !== 'HEAD' && method !== 'OPTIONS';
@@ -2804,7 +2809,12 @@ const makeRawRequest = async (
     options?.sessionId?.trim() ||
     extractSessionIdFromPath(path) ||
     extractSessionIdFromRequestBody(body);
-  const requestAgentId = extractAgentIdFromRequestBody(body);
+  // Asset references keep their owner inside the encrypted body. The signed
+  // envelope still needs the selected agent for the remote router to admit it.
+  const requestAgentId = extractAgentIdFromRequestBody(body) ??
+    (context === 'remote' && path.split('?')[0].endsWith('/assets/read')
+      ? useRemoteScopeStore.getState().activeContext?.resolvedAgentId?.trim() || null
+      : null);
 
   void requestSessionId;
 

@@ -4,6 +4,7 @@ import { exec, spawn } from 'child_process';
 import * as fs from 'fs';
 import * as path from 'path';
 import * as os from 'os';
+import { randomUUID } from 'node:crypto';
 import type { VisualFrame, LiveStreamController, WindowIdentitySeed } from '@aglit-ai/types';
 import { container, inject, singleton } from 'tsyringe';
 import { promisify } from 'util';
@@ -4261,6 +4262,27 @@ export class DesktopService {
       throw Error('Guarded system prompt input is unavailable');
     }
     await this.automation.prepareSystemPromptInput();
+  }
+
+  async captureSystemPromptFrame(
+    scope: SystemPromptScope,
+    prompt: { app_id: string; window_id: number; pid: number }
+  ): Promise<string | null> {
+    if (!this.desktopCapturerService) return null;
+    const window = await this.getWindowById(prompt.window_id, prompt.app_id);
+    if (!window || window.ownerProcessId !== prompt.pid) return null;
+    const target = await this.buildWindowCaptureInfo({ type: 'app', appId: prompt.app_id, windowId: prompt.window_id });
+    if (!target) return null;
+    const buffer = await this.desktopCapturerService.captureWindowScreenshotBuffer(target, {
+      format: 'png', allowFocus: false, allowRetry: false, sessionId: scope.sessionId,
+    });
+    const filename = `prompt-${randomUUID()}.png`;
+    const directory = this.storageManager.getFullFilePath(
+      ['agents', scope.agentId, 'sessions', scope.sessionId, 'system-prompts'],
+      { ensureDirectory: true }
+    );
+    await fs.promises.writeFile(path.join(directory, filename), buffer, { flag: 'wx', mode: 0o600 });
+    return `/session-assets/${encodeURIComponent(scope.agentId)}/${encodeURIComponent(scope.sessionId)}/system-prompts/${filename}`;
   }
 
   async inspectSystemPrompt(scope: SystemPromptScope, authorize: () => Promise<void>, signal?: AbortSignal) {

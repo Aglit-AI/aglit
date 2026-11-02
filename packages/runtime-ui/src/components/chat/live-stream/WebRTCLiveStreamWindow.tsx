@@ -231,7 +231,8 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
   const supportsAudio = !isMobileNativeRuntimeView();
   const [framesVisible, setFramesVisible] = useState(showAuditFramesByDefault);
   const [appControlPickerOpen, setAppControlPickerOpen] = useState(false);
-  const [speakerAudioEnabled, setSpeakerAudioEnabled] = useState(true);
+  // Audio playback is opt-in so reopening a stream cannot create feedback.
+  const [speakerAudioEnabled, setSpeakerAudioEnabled] = useState(false);
   const [viewerMicrophoneEnabled, setViewerMicrophoneEnabled] = useState(false);
   const [webRtcAudioWarnings, setWebRtcAudioWarnings] = useState<
     Partial<Record<WebRtcAudioWarningKind, string>>

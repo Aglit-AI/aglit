@@ -795,6 +795,8 @@ app.on('HEAD','/setup/local-employee', c => {
 });
 app.route('/', invitationPublicSurfaces);
 
+// Browser fallback is the same public, metadata-free icon as the declared PNG.
+app.on(['GET', 'HEAD'], '/favicon.ico', c => c.redirect('/favicon.png', 302));
 app.get('/favicon.png', c => serveRemoteDeviceSurfaceAsset(c));
 app.on('HEAD', '/favicon.png', c => serveRemoteDeviceSurfaceAsset(c));
 // OAuth providers return the browser to this SPA route before an Aglit session

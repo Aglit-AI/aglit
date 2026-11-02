@@ -11,6 +11,7 @@ export type SystemPromptResult = {
   status: string;
   challenge_id?: string;
   expires_at?: string;
+  screenshotPath?: string;
   response?: "allow_once" | "deny";
   prompt?: {
     app_id: string;
@@ -64,6 +65,7 @@ export class DesktopSystemPromptController {
   constructor(
     private readonly desktop: Pick<
       DesktopService,
+      | "captureSystemPromptFrame"
       | "prepareSystemPromptInput"
       | "getWindows"
       | "getAccessibilityTree"
@@ -277,6 +279,17 @@ export class DesktopSystemPromptController {
       signal?.throwIfAborted();
       if (this.inspections.get(scopeKey) !== inspection)
         return { status: "execution_cancelled" };
+      // Capture only the inspected window; never substitute a full desktop or
+      // a different prompt. Recheck its identity after the native capture.
+      let screenshotPath: string | undefined;
+      try {
+        screenshotPath = await this.desktop.captureSystemPromptFrame(scope, matches[0].prompt) ?? undefined;
+      } catch { /* Inspection remains usable when window capture is unavailable. */ }
+      await authorize();
+      signal?.throwIfAborted();
+      const current = await this.current(matches[0]);
+      if (!current || current.fingerprint !== matches[0].fingerprint ||
+          this.inspections.get(scopeKey) !== inspection) return { status: "prompt_changed" };
       const id = randomUUID(),
         expires = Date.now() + lifetimeMs,
         abort = () => this.close(scope);
@@ -304,6 +317,7 @@ export class DesktopSystemPromptController {
         challenge_id: id,
         expires_at: new Date(expires).toISOString(),
         prompt: matches[0].prompt,
+        ...(screenshotPath ? { screenshotPath } : {}),
       };
     } catch {
       return {

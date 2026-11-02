@@ -11,8 +11,8 @@ const {X509Certificate} = require('node:crypto');
 
 function start(filename) {
   const config = JSON.parse(fs.readFileSync(filename, 'utf8'));
-  if (Object.keys(config).sort().join(',') !== 'apiPort,appPort,certFile,desktopPort,keyFile,metroPort,tlsPort,version,webPort' || config.version !== 1) throw Error('Closed development gateway configuration required');
-  const ports = ['apiPort', 'appPort', 'desktopPort', 'webPort', 'metroPort', 'tlsPort'];
+  if (Object.keys(config).sort().join(',') !== 'apiPort,appPort,certFile,desktopPort,keyFile,metroPort,rendererPort,tlsPort,version,webPort' || config.version !== 2) throw Error('Closed development gateway configuration required');
+  const ports = ['apiPort', 'appPort', 'desktopPort', 'webPort', 'metroPort', 'rendererPort', 'tlsPort'];
   for (const key of ports) if (!Number.isInteger(config[key]) || config[key] < 1024 || config[key] > 65535) throw Error('Private development ports required');
   if (new Set(ports.map(key => config[key])).size !== ports.length) throw Error('Distinct development listeners required');
   const root = path.join(os.homedir(), '.aglit-ai/development/private-dev-access');
@@ -31,6 +31,8 @@ function start(filename) {
     const pathname = url.pathname;
     if (pathname === '/__aglit-prod' || pathname.startsWith('/__aglit-prod/')) return null;
     const hostname = host.split(':')[0];
+    if (hostname === 'console.aglit.app' && (pathname.startsWith('/remote-access/assets/') ||
+        pathname === '/remote-access/__aglit_renderer_changes')) return {host: '127.0.0.1', port: config.rendererPort};
     if (hostname === 'console.aglit.app' && pathname.startsWith('/remote-access/') &&
         !/^\/remote-access\/(?:api|user\/api|public\/api)(?:\/|$)/.test(pathname)) {
       return {host: '127.0.0.1', port: config.desktopPort};
