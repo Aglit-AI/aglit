@@ -24,6 +24,7 @@ function ensurePackageDependencies(directory){
  const mobile=process.platform==='darwin'&&manifest.name==='@aglit-ai/mobile-app'&&relative==='packages/mobile-app'&&/^[a-f0-9]{40}$/.test(process.env.AGLIT_PACKAGE_CD_SOURCE_COMMIT||'');
  const desktop=manifest.name==='@aglit-ai/desktop-app'&&relative===path.join('packages','desktop-app');
  const windowsDesktop=process.platform==='win32'&&desktop;
+ const windowsHost=process.platform==='win32'&&manifest.name==='@aglit-ai/host-app'&&relative===path.join('packages','host-app');
   const cli=manifest.name==='@aglit-ai/cli'&&relative===path.join('packages','cli');
  const directories=cli?[pkg]:[root];
  if(cli)for(const section of ['dependencies','devDependencies','optionalDependencies','peerDependencies'])for(const version of Object.values(manifest[section]||{})){
@@ -34,7 +35,7 @@ function ensurePackageDependencies(directory){
   const installArgs=[
    // Desktop bundles model-proxy source through relative imports. Prepare that
    // build-only workspace closure without adding it to packaged production deps.
-    'install',...(cli?['--workspace-packages','packages/cli','--filter',manifest.name+'...','--node-linker=isolated']:['--filter',manifest.name+'...',...(desktop?['--filter','@aglit-ai/model-proxy-service...']:[])]),...(mobile?['--node-linker=isolated']:[]),'--frozen-lockfile','--ignore-scripts',...(windowsDesktop?['--node-linker=isolated','--package-import-method=copy']:[]),...(process.platform==='darwin'?['--package-import-method=clone']:[])];
+    'install',...(cli?['--workspace-packages','packages/cli','--filter',manifest.name+'...','--node-linker=isolated']:['--filter',manifest.name+'...',...(desktop?['--filter','@aglit-ai/model-proxy-service...']:[])]),...(mobile?['--node-linker=isolated']:[]),'--frozen-lockfile','--ignore-scripts',...(windowsDesktop?['--node-linker=isolated']:[]),...(windowsDesktop||windowsHost?['--package-import-method=copy']:[]),...(process.platform==='darwin'?['--package-import-method=clone']:[])];
   // The mobile predicate above already requires Darwin and admitted normal CD.
   // Other platforms and direct/manual installs retain their original command.
   const nativeStore=process.platform==='darwin'&&['packages/desktop-app','packages/mobile-app','packages/public-api','packages/web-app','packages/model-proxy-service'].includes(relative)&&/^[a-f0-9]{40}$/.test(process.env.AGLIT_PACKAGE_CD_SOURCE_COMMIT||'');
