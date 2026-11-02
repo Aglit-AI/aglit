@@ -333,6 +333,8 @@ function releaseInputs(packageName,platform,readManifest){
   paths.add('packages/model-proxy-service/src/oauth-proxy-library.ts');
   paths.add('packages/model-proxy-service/src/grok-browser-oauth.ts');
   paths.add('packages/model-proxy-service/src/codex-account-models.ts');
+  paths.add('packages/model-proxy-service/src/muse-device-authorization.ts');
+  paths.add('packages/runtime-api/provider/response-tools.cjs');
   for(const relative of ['packages/host-setup-shared','packages/types','scripts/vm/'+(platform==='mac'?'mac':'windows'),'scripts/sync','scripts/dev','scripts/install','packages/desktop-app/scripts/utils/build-info-fingerprint.js','packages/desktop-app/scripts/utils/customer-oauth-proxy-resources.cjs'])paths.add(relative);
   for(const relative of platform==='win'?[...WINDOWS_DEPLOY_INPUTS,...WINDOWS_INSPECTION_INPUTS]:['scripts/deploy'])paths.add(relative);
   if(platform==='win'){
