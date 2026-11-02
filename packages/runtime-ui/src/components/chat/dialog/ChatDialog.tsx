@@ -5106,10 +5106,10 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     ) {
       return;
     }
-    lastHandledApprovalDialogOpenRequestRef.current = textTimelineApprovalDialogOpenRequestNonce;
     if (!effectivePendingApproval) {
       return;
     }
+    lastHandledApprovalDialogOpenRequestRef.current = textTimelineApprovalDialogOpenRequestNonce;
     clearDismissedApproval();
     setShowAvatarApprovalDialog(true);
   }, [

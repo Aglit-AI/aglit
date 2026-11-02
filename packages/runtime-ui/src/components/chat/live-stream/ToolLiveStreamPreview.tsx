@@ -83,7 +83,6 @@ export const ToolLiveStreamPreview = memo(function ToolLiveStreamPreview({
   streamSubLabel,
   streamIcon,
   actionLabel,
-  reason,
   emptyLabel: rawEmptyLabel,
   className = '',
   footer,
@@ -624,7 +623,6 @@ export const ToolLiveStreamPreview = memo(function ToolLiveStreamPreview({
     streamId,
   ]);
   const trimmedActionLabel = typeof actionLabel === 'string' ? actionLabel.trim() : '';
-  const trimmedReason = typeof reason === 'string' ? reason.trim() : '';
   const previewTitle = isTimelinePreview
     ? trimmedActionLabel || title
     : parsedStreamLabels.primary && parsedStreamLabels.primary !== title
@@ -655,7 +653,6 @@ export const ToolLiveStreamPreview = memo(function ToolLiveStreamPreview({
           <ToolPreviewHeader
             icon={headerIcon}
             title={previewTitle}
-            reason={trimmedReason || parsedStreamLabels.secondary}
             status={
               trimmedActionLabel ? (
                 <span className="text-[10px] font-normal text-neutral-400">

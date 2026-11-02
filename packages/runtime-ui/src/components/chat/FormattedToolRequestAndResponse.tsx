@@ -2712,7 +2712,7 @@ export const FormattedToolRequestAndResponse = memo(
           >
             {props.showHeader !== false && (
               <div className="shrink-0 pb-1">
-                <ToolPreviewHeader title={presentation.displayName} hideReason={isTimelinePreview} />
+                <ToolPreviewHeader title={presentation.displayName} hideReason />
               </div>
             )}
             <ToolPreviewBodyProvider value={true}>

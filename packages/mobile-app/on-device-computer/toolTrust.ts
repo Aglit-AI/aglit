@@ -3,8 +3,10 @@ export { TOOL_TRUST_INSTRUCTIONS as MOBILE_TOOL_TRUST_INSTRUCTIONS, formatUntrus
 /** Mobile tool permissions are code-owned. Page text and model flags grant no authority. */
 export const MOBILE_TOOL_APPROVAL_TIMEOUT_MS = 10 * 60 * 1000;
 
+// Navigating the owned browser and arranging its windows do not submit page
+// interactions. Click/type, external links, and commands retain confirmation.
 export function mobileToolApprovalPolicy(action: string): 'auto_execute' | 'approval_required' {
-  if (['files_list', 'files_read', 'files_write', 'files_edit', 'files_pick', 'photos_pick', 'photos_save', 'browser_inspect', 'browser_tabs_list'].includes(action)) return 'auto_execute';
+  if (['files_list', 'files_read', 'files_write', 'files_edit', 'files_pick', 'photos_pick', 'photos_save', 'browser_inspect', 'browser_tabs_list', 'browser_navigate', 'browser_tab_open', 'browser_tab_select', 'browser_back', 'window_control'].includes(action)) return 'auto_execute';
   return 'approval_required';
 }
 

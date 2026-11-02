@@ -46,6 +46,7 @@ import AssistantReasoningDialog from '../AssistantReasoningDialog';
 import { ToolDetailDialog } from '../ToolDetailDialog';
 import { UserActionChatDialogArea } from '../UserActionChatDialogCard';
 import { useChatSettingsStore } from '../dialog/chatSettingsStore';
+import { isApprovalDialogDismissed } from '../dialog/useToolApprovalUI';
 import { ChatParticipantAvatar } from '../shared/ChatParticipantAvatar';
 import { ToolIcon } from '../shared/ToolIcon';
 import { filterExecuteToolsChildExecutions } from '../shared/executeToolsModel';
@@ -2686,6 +2687,18 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     pendingToolApproval?.status === 'pending' &&
     !isFinalizationApproval;
   const pendingApproval = shouldShowPendingApprovalBanner ? pendingToolApproval : null;
+  const autoOpenedApprovalKeysRef = useRef(new Set<string>());
+  useEffect(() => {
+    if (!approvalDialogSessionId || !isNativeApprovalPausedAction(pendingApproval) ||
+        pendingApproval.status !== 'pending' || !pendingApproval.id) return;
+    const key = JSON.stringify([approvalDialogSessionId, pendingApproval.id]);
+    if (autoOpenedApprovalKeysRef.current.has(key) ||
+        isApprovalDialogDismissed(approvalDialogSessionId, pendingApproval.id)) return;
+    // Native on-device approvals can reach the timeline before the dialog controller.
+    // Use the same bridge as Review, once per exact request, without undoing dismissal.
+    autoOpenedApprovalKeysRef.current.add(key);
+    handleOpenApprovalDialog();
+  }, [approvalDialogSessionId, pendingApproval, handleOpenApprovalDialog]);
   const hasUserMessage = hasVisibleUserMessage;
   const hasLocalPendingRequest = effectiveRequestInFlight;
   const hasInProgressToolExecution = useMemo(

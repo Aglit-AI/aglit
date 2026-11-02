@@ -57,7 +57,7 @@ export function normalizeNativeHarnessEvents(publish: (event: NativeProviderEven
       result: event.type === 'tool_complete' ? event.result : failed ? { error: event.error } : null,
       isError: failed, timestamp: previous?.timestamp ?? new Date(), filePath: '',
       ...(completed && previous ? { duration: Date.now() - previous.timestamp.getTime() } : {}),
-      presentation: { resolvedToolId: toolName, displayName, ...(toolName === 'p1_task' ? {} : { appIcon: action.startsWith('browser_') ? COMPUTER_APP_ICONS.safari : action.startsWith('files_') || action.startsWith('photos_') ? COMPUTER_TOOL_ICONS.file : action === 'terminal_execute' ? COMPUTER_TOOL_ICONS.terminal : COMPUTER_APP_ICONS.apple }), actionLabel: typeof toolReason === 'string' ? toolReason : action.replace(/_/g, ' '), ...(previewsDesktop || activity ? { previewKind: 'live_stream' as const } : {}) },
+      presentation: { resolvedToolId: toolName, displayName, ...(toolName === 'p1_task' ? {} : { appIcon: action.startsWith('browser_') ? COMPUTER_APP_ICONS.safari : action.startsWith('files_') || action.startsWith('photos_') ? COMPUTER_TOOL_ICONS.file : action === 'terminal_execute' ? COMPUTER_TOOL_ICONS.terminal : COMPUTER_APP_ICONS.apple }), actionLabel: action.replace(/_/g, ' '), ...(previewsDesktop || activity ? { previewKind: 'live_stream' as const } : {}) },
       toolExecutionContext: { resolvedToolId: toolName, status: completed ? failed ? 'error' : 'completed' : 'executing', source: 'mcp' },
       // Browser frames are captured from the actual owned browser window after completion.
       metadata: { isExecuting: !completed, action, ...(toolReason ? { toolReason } : {}), ...(activity ?? {}), ...(previewsDesktop ? {
@@ -75,7 +75,14 @@ function restore(conversation: SessionConversation): SessionConversation {
   const result = clone(conversation);
   result.startTime = new Date(result.startTime); result.lastActivity = new Date(result.lastActivity);
   result.messages.forEach(message => { message.timestamp = new Date(message.timestamp); });
-  result.toolExecutions.forEach(tool => { tool.timestamp = new Date(tool.timestamp); });
+  result.toolExecutions.forEach(tool => {
+    tool.timestamp = new Date(tool.timestamp);
+    // Older mobile histories stored intent as an action label, which the shared
+    // preview correctly renders as status even when reason text is hidden.
+    if (tool.toolName === 'mini_computer.local_tool' && typeof tool.arguments?.action === 'string' && tool.presentation) {
+      tool.presentation.actionLabel = tool.arguments.action.replace(/_/g, ' ');
+    }
+  });
   return result;
 }
 
