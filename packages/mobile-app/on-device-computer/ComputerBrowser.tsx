@@ -1,7 +1,8 @@
+import { requireMobileNativeComponent } from '../components/common/mobileNativeComponent';
 import { isAuthorizedMobileToolInput } from './toolTrust';
 import { BrowserAccount } from './browserAccount';
 import { useContext, useEffect, useRef, useState } from 'react';
-import { AppState, Linking, NativeEventEmitter, NativeModules, Platform, requireNativeComponent, ScrollView, Text, View, type ViewProps, type NativeSyntheticEvent } from 'react-native';
+import { AppState, Linking, NativeEventEmitter, NativeModules, Platform, ScrollView, Text, View, type ViewProps, type NativeSyntheticEvent } from 'react-native';
 import { randomUUID } from 'expo-crypto';
 import type { BrowserAction, OnDeviceComputer } from './runtime';
 import { computerStyles as s } from './styles';
@@ -31,11 +32,11 @@ const native = NativeModules.MobileVitreModule as undefined | {
   loopbackForTab(tabId: string, address: string): Promise<void>;
   previewForTab(tabId: string, message: string): Promise<void>;
 };
-const NativeBrowser = Platform.OS === 'ios' && native ? requireNativeComponent<ViewProps & {
+const NativeBrowser = Platform.OS === 'ios' && native ? requireMobileNativeComponent<ViewProps & {
   tabId: string; onChange: (event: NativeSyntheticEvent<BrowserChange>) => void;
 }>('MobileVitreView') : null;
 
-const NativeBrowserScope = Platform.OS === 'ios' && native ? requireNativeComponent<ViewProps & { linuxHandle?: string; aglitCookies?: string }>('MobileVitreBrowserScope') : null;
+const NativeBrowserScope = Platform.OS === 'ios' && native ? requireMobileNativeComponent<ViewProps & { linuxHandle?: string; aglitCookies?: string }>('MobileVitreBrowserScope') : null;
 
 export function ComputerBrowser({ computer, active, onActivate }: { computer: OnDeviceComputer; active: boolean; onActivate: () => void }) {
   const account = useContext(BrowserAccount);
