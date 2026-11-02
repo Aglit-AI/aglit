@@ -244,6 +244,7 @@ import { getTelemetryProxyService } from '../core/telemetry-proxy-service';
 import {
   resolveAglitProviderCandidatesWithPublicModelProxyFirst,
   resolveLockedAglitRouteCandidates,
+  resolveSelectedProviderRoute,
   type AglitResolvedCandidate,
 } from './aglit-routing';
 import {
@@ -4325,27 +4326,17 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       );
       let selectedProviderForSession = effectiveProviderForAgent;
       let selectedModelForSession = effectiveModelForAgent;
-      const inferredLegacyAglitRouter =
-        sessionPersistedProvider === 'aglit' && effectiveProviderForAgent !== 'aglit';
-      const isManagedRuntime = Boolean(
-        process.env.AGLIT_MANAGED_DEVICE === '1' ||
-        process.env.AGLIT_MANAGED_DEVICE_ID?.trim() ||
-        process.env.AGLIT_REMOTE_ACCESS_DEVICE_ID?.trim()
-      );
-      let selectedProviderRouter: 'aglit' | undefined =
-        sessionConfigProviderRouter ??
-        (inferredLegacyAglitRouter || (isManagedRuntime && !normalizedRequestBodyProvider)
-          ? 'aglit'
-          : undefined);
+      const selectedRoute = resolveSelectedProviderRoute({
+        requestedProvider: normalizedRequestBodyProvider,
+        sessionProvider: sessionPersistedProvider,
+        sessionRouter: sessionConfigProviderRouter,
+        sessionTransport: sessionConfigProviderTransport,
+      });
+      let selectedProviderRouter: 'aglit' | undefined = selectedRoute.router;
       let selectedProviderTransport: 'local' | 'public-model-proxy' | undefined =
         resolveLockedProviderTransport(
           effectiveProviderForAgent,
-          sessionConfigProviderTransport ??
-            (inferredLegacyAglitRouter || (isManagedRuntime && !normalizedRequestBodyProvider)
-              ? effectiveProviderForAgent === 'codex' || effectiveProviderForAgent === 'grok'
-                ? 'public-model-proxy'
-                : 'local'
-              : undefined)
+          selectedRoute.transport
         );
 
       if (effectiveProviderForAgent === 'aglit') {
@@ -4491,8 +4482,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
             tokenSource: tokenResolution.source,
             tokenDiagnostics: tokenResolution.diagnostics,
           });
-          // Do not abort recovery/follow-ups here. The Grok-specific resolver below still
-          // tries managed/desktop tokens, and remaining Aglit candidates can still spawn.
+          throw new Error('Selected Aglit model connection is unavailable. Reconnect it or explicitly select another connection.');
         }
         const lockedCandidate: AglitResolvedCandidate = {
           provider: effectiveProviderForAgent as AglitRouteTarget,
@@ -4558,6 +4548,9 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
           ? process.env.AGLIT_REMOTE_ACCESS_DEVICE_ID?.trim()
           : undefined);
       if (effectiveProviderForAgent === 'codex' && codexSignerDeviceId && !hasUserModelConnectionBroker()) {
+        if (selectedProviderRouter !== 'aglit') {
+          throw new Error('Selected Codex model connection is unavailable. Reconnect it or explicitly select another connection.');
+        }
         // Managed identity owns Codex authentication through the admitted gateway.
         const localBaseUrl = await resolveHealthyLocalCodexSignedProxy({
           expectedDeviceId: codexSignerDeviceId,

@@ -14,7 +14,7 @@ Use this skill when chat responses are missing, model dispatch is frozen, truste
 - Do not add multi-key fallback trust while debugging.
 - Never return raw secrets, private keys, tokens, or reusable credentials.
 - Version the model proxy deployment so a clean host can be provisioned predictably.
-- Employee and manager inference uses the public Aglit model proxy. Session-config `aglit` / `public-model-proxy` is not proof. A Grok process talking to grok.com is a bypass.
+- Honor the explicitly selected model connection. Never silently replace an unavailable local account with the public Aglit model proxy, another model, or another transport. Public/shared routing requires an explicit selection and approved access; device enrollment is not a selection. For a deliberately selected public proxy, session-config `aglit` / `public-model-proxy` is not proof: verify the actual endpoint. A Grok process talking to grok.com instead of that selected proxy is a bypass.
 - Mike Grok OAuth homes (`/Users/aglit/grok-shiki`, `/Users/aglit/.grok`) are the proxy's xAI credentials. Employee session `.grok-home` is the local CLI runtime. Do not mix them.
 - Prefer `auth.x.ai` / `xai-` keys. grok.com consumer OIDC is rejected by `api.x.ai`.
 - Full contract: `docs/model-proxy-inference-routing.md`.
