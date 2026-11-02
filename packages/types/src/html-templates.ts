@@ -177,23 +177,23 @@ export function generateSuccessPage(options: SuccessPageOptions): string {
     * { margin: 0; padding: 0; box-sizing: border-box; }
     body {
       font-family: 'Sora', 'Manrope', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
-      background: #000;
-      color: #fff;
+      background: #fff;
+      color: #000;
       display: flex;
       align-items: center;
       justify-content: center;
       min-height: 100vh;
       min-height: 100svh;
       padding: 24px;
-      color-scheme: dark;
+      color-scheme: light;
     }
     .container {
       width: 100%;
       max-width: 440px;
       padding: 40px 28px;
       text-align: center;
-      background: #0a0a0a;
-      border: 1px solid #262626;
+      background: #fff;
+      border: 1px solid #e5e5e5;
       border-radius: 16px;
     }
     .success-icon {
@@ -203,15 +203,15 @@ export function generateSuccessPage(options: SuccessPageOptions): string {
       display: flex;
       align-items: center;
       justify-content: center;
-      background: #fff;
-      color: #000;
+      background: #000;
+      color: #fff;
       border-radius: 50%;
     }
     .icon-svg { width: 28px; height: 28px; stroke: currentColor; stroke-width: 2; fill: none; }
     h1 { font-size: 24px; line-height: 1.3; font-weight: 600; letter-spacing: -0.04em; margin-bottom: 16px; }
     p { font-size: 14px; line-height: 1.6; overflow-wrap: anywhere; }
-    .welcome-message { color: #d4d4d4; }
-    .close-message { color: #a3a3a3; margin-top: 12px; }
+    .welcome-message { color: #000; }
+    .close-message { color: #000; margin-top: 12px; }
     @media (max-width: 480px) { .container { padding: 32px 20px; } }
   </style>
 </head>
