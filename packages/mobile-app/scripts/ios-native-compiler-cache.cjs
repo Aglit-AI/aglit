@@ -67,10 +67,17 @@ function acquireCompilerCache(iosRoot, env = process.env, compiledResources = nu
   const source = fs.realpathSync(iosRoot);
   ownedDirectory(source);
   if (compiledResources) {
-    const root = execFileSync('git', ['rev-parse', '--show-toplevel'], { cwd: source, encoding: 'utf8' }).trim();
-    if (source !== path.join(root, 'packages/mobile-app/ios')) throw Error('Original iOS source required for compiled resources');
-    const revision = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim();
-    const admitted = require('../../../scripts/deploy/ios-compiled-resources.cjs').readCompiledResources(root, revision, compiledResources.manifest);
+    let admitted;
+    if (compiledResources.kind === 'aglit-ios-development-compiled-resources-v1') {
+      if (source !== path.join(compiledResources.generatedRoot, 'packages/mobile-app/ios')) throw Error('Original generated Dev iOS source required');
+      admitted = require('../../../scripts/deploy/ios-development-compiled-resources.cjs').readDevelopmentCompiledResources(
+        compiledResources.sourceRoot, compiledResources.nativeRef, compiledResources.developmentRoot, compiledResources.manifest);
+    } else {
+      const root = execFileSync('git', ['rev-parse', '--show-toplevel'], { cwd: source, encoding: 'utf8' }).trim();
+      if (source !== path.join(root, 'packages/mobile-app/ios')) throw Error('Original iOS source required for compiled resources');
+      const revision = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim();
+      admitted = require('../../../scripts/deploy/ios-compiled-resources.cjs').readCompiledResources(root, revision, compiledResources.manifest);
+    }
     if (!admitted || JSON.stringify(admitted) !== JSON.stringify(compiledResources)) throw Error('Compiled resource admission changed');
   }
   const requiredComponents = requiredNativeComponents(env, compiledResources);
