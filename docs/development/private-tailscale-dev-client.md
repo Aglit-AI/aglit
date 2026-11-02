@@ -43,6 +43,22 @@ private-web,metro}`. Their logs and generated native outputs live under the
 owning Pipeline directory. Restart only the relevant owned agent after a helper
 change. Ordinary source changes use Vite HMR or Metro Fast Refresh.
 
+The console renderer's HTML adapter (`serve-private-dev-renderer.cjs`, port
+58885) defaults to the existing Desktop Vite server on 58884. The Worker still
+owns authenticated document injection and API routing; source modules and the
+HMR WebSocket retain their existing private gateway routes. Preserve Vite's
+dependency cache. Prebundle linked CommonJS leaves used by the browser (such as
+`@aglit-ai/runtime-api/provider/codex-voice`) rather than bundling React workspace
+source, which would prevent its hot updates.
+
+Keep `ai.aglit.development.renderer`, the full bundle watcher, disabled during
+source iteration so each edit does not also rebuild the entire renderer.
+Previously opened bundled tabs retain their hashed assets; reload once to enter
+HMR. An unavailable Vite server returns a source-recovery response instead of
+silently presenting stale bundled UI. `AGLIT_PRIVATE_RENDERER_MODE=bundled` is an
+explicit adapter mode for separate bundle acceptance; it requires an available
+bundle and does not start its builder. Native mobile Metro fallback is separate.
+
 ## Native scene lifecycle
 
 The iOS 27 SDK requires scene adoption. The isolated Dev preparer declares a

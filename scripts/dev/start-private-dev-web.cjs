@@ -89,7 +89,10 @@ async function start() {
           {find: /^@aglit-ai\/crypto\/(.+)$/, replacement: path.join(root, 'packages/crypto/src/$1')},
           {find: '@aglit-ai/crypto', replacement: path.join(root, 'packages/crypto/src/index.ts')},
         ]},
-        optimizeDeps: {exclude: ['@aglit-ai/crypto'], include: ['@serenity-kit/opaque', '@noble/hashes/hmac', '@noble/hashes/sha256', '@noble/ciphers/aes', '@noble/curves/p256']},
+        optimizeDeps: {exclude: ['@aglit-ai/crypto'], include: ['@serenity-kit/opaque', '@noble/hashes/hmac', '@noble/hashes/sha256', '@noble/ciphers/aes', '@noble/curves/p256',
+          // Linked CommonJS leaves need interop; keep React workspace source on HMR.
+          ...(surface === 'desktop' ? ['@aglit-ai/runtime-api/provider/codex-voice'] : []),
+        ]},
         define: {
           __AGLIT_HOSTED_LOCAL_APP__: 'true',
           'import.meta.env.VITE_PUBLIC_API_BASE_URL': JSON.stringify(surface === 'desktop' ? 'https://console.aglit.app/api' : '/api'),
