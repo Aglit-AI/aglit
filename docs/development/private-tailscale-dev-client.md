@@ -23,8 +23,8 @@ explicit legacy DNS records are separate and are not changed by these helpers.
   `~/.aglit-ai/development/private-dev-api`.
 - `scripts/dev/start-private-dev-web.cjs`: existing website, app and Desktop Vite
   configurations, isolated caches, source aliases and private HMR routing.
-- `packages/mobile-app/scripts/prepare-development-client.cjs <new output>`:
-  snapshots authored native files into a fresh Pipeline directory; replaces Dev
+- `packages/mobile-app/scripts/prepare-development-client.cjs <new output> --build <number> --native-ref <commit>`:
+  snapshots authored native files from the selected committed baseline into a fresh Pipeline directory; replaces Dev
   bundle identifiers, app group, callback scheme, icon and pinned Metro URL.
   JavaScript source remains linked to the checkout. This does not build/upload.
 - `packages/mobile-app/scripts/start-development-client.cjs <prepared output>`:
@@ -59,7 +59,7 @@ development JavaScript and Fast Refresh. The normal native packager provider is
 also pinned to private HTTPS rather than guessing a LAN address.
 After React loads, the connection adapter checks the private manifest, admits
 only HTTPS Metro assets on `metro.aglit.app`, and uses React Native reload to
-connect live source. It retries while active and shows bundled/live status.
+connect live source. It retries while active and records connection state in native logs without an on-screen banner.
 An unreachable private server keeps the bundled UI; private API operations still
 require Tailscale. A manifest alone does not prove a visible Aglit window. Verify native startup on a
 physical phone before uploading, and distinguish its OS from the reporting phone.
