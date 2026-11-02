@@ -1,3 +1,4 @@
+import { subscribeSessionEvents, sessionEventReplayState } from '../services/chat/chat-orchestrator-service';
 import { customerPhoneScope } from '../services/devices/customer-phone-scope';
 import { isSourceDevelopmentSdkOperator } from '../../source-development-sdk-operator';
 import { isAuthenticatedLocalSdkRequest } from '../services/sdk/local-sdk-authorization';
@@ -837,381 +838,55 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
         return;
       }
 
-      // Flush response headers before waiting for a provider invocation. Upstream proxies apply
-      // a shorter header timeout than the activation grace period, so an idle session would
-      // otherwise be aborted before this handler can emit its first connected event.
-      writeRemoteSseComment(remoteReq, res, 'connected');
-
-      // Find the active session
-      const findActiveSession = () =>
-        getActiveProviderInvocations().find(
-          s => s.sessionId === sessionId && (!explicitAgentId || s.agentId === explicitAgentId)
-        ) ?? null;
-
-      let session = findActiveSession();
-      if (!session) {
-        const waitForActivation = async (): Promise<typeof session> => {
-          const WAIT_TIMEOUT_MS = 5000;
-          const POLL_INTERVAL_MS = 200;
-          const deadline = Date.now() + WAIT_TIMEOUT_MS;
-          while (Date.now() < deadline) {
-            const candidate = findActiveSession();
-            if (candidate) {
-              return candidate;
-            }
-            await new Promise(resolve => setTimeout(resolve, POLL_INTERVAL_MS));
-          }
-          return null;
-        };
-
-        session = await waitForActivation();
+      const cursor = typeof req.query.eventCursor === 'string' ? req.query.eventCursor : undefined;
+      if (cursor && (cursor.length > 128 || !/^[a-zA-Z0-9:._-]+$/.test(cursor))) {
+        writeRemoteSseData(remoteReq, res, { type: 'error', error: 'Invalid event cursor' }); res.end(); return;
       }
-
-      const MAX_CONSECUTIVE_FAILURES = 3;
-      let currentStreamId: string | null = session?.streamId ?? null;
-      let globalEventHandler: GlobalSessionEventSubscriber | null = null;
-      let unsubscribeIdleSnapshots: (() => void) | null = null;
-      let sessionEventSubscribed = false;
-      let keepAliveInterval: ReturnType<typeof setInterval> | null = null;
-
-      const isClientConnectionClosed = (): boolean =>
-        res.writableEnded ||
-        res.destroyed ||
-        Boolean((req as { destroyed?: boolean }).destroyed) ||
-        Boolean((req as { socket?: { destroyed?: boolean } }).socket?.destroyed);
-
-      const sessionEventSubscriber = (event: Record<string, unknown>) => {
-        sseLifecycle.writeEvent(event);
-      };
-
-      const sseLifecycle = createSessionEventsSseLifecycle<Record<string, unknown>>({
-        isConnectionClosed: isClientConnectionClosed,
+      let release = () => {}, releaseSnapshots: (() => void) | undefined;
+      let keepAlive: ReturnType<typeof setInterval> | undefined;
+      const lifecycle = createSessionEventsSseLifecycle<Record<string, unknown>>({
+        isConnectionClosed: () => res.writableEnded || res.destroyed || req.aborted,
         writeEvent: event => writeRemoteSseData(remoteReq, res, event),
         writeComment: () => writeRemoteSseComment(remoteReq, res),
         cleanup: () => {
-          if (keepAliveInterval) {
-            clearInterval(keepAliveInterval);
-            keepAliveInterval = null;
-          }
-          if (unsubscribeIdleSnapshots) {
-            unsubscribeIdleSnapshots();
-            unsubscribeIdleSnapshots = null;
-          }
-          if (currentStreamId) {
-            removeSubscriber(currentStreamId, sessionEventSubscriber);
-          }
-          if (sessionEventSubscribed) {
-            removeSessionEventSubscriber(sessionId, sessionEventSubscriber);
-            sessionEventSubscribed = false;
-          }
-          if (globalEventHandler) {
-            unsubscribeFromGlobalSessionEvents(globalEventHandler);
-            globalEventHandler = null;
-          }
+          const stopEvents = release; release = () => {}; stopEvents();
+          const stopSnapshots = releaseSnapshots; releaseSnapshots = undefined; stopSnapshots?.();
+          if (keepAlive) clearInterval(keepAlive);
+          req.removeListener('close', disconnect); req.removeListener('aborted', disconnect); res.removeListener('close', disconnect);
         },
-        closeResponse: () => {
-          if (res.writableEnded || res.destroyed) return;
-          try {
-            res.end();
-          } catch {
-            res.destroy();
-          }
-        },
-        onWriteFailure: (error, consecutiveWriteFailures, maxFailures) => {
-          console.error(
-            `❌ [SessionEventsStream] Write failed (${consecutiveWriteFailures}/${maxFailures}) for session ${sessionId}:`,
-            error
-          );
-        },
-        onFailureLimit: () => {
-          console.error(
-            `❌ [SessionEventsStream] Too many write failures, disconnecting session ${sessionId}`
-          );
-        },
-        maxConsecutiveFailures: MAX_CONSECUTIVE_FAILURES,
+        closeResponse: () => { if (!res.writableEnded && !res.destroyed) res.end(); },
+        onWriteFailure: (_error, failures) => console.warn('[SessionEventsStream] Write failed', { failures }),
+        onFailureLimit: () => {},
       });
-
-      // Always keep a session-level subscriber registered for the lifetime of the
-      // SSE connection. Provider stream subscriptions are an optimization for active
-      // sessions, but approval/tool completion events may be emitted after a session
-      // has transitioned back to idle. If we only subscribe at the provider-stream
-      // layer, remote/web clients can miss those events during active -> idle handoff.
-      sessionEventSubscribed = addSessionEventSubscriber(sessionId, sessionEventSubscriber);
-
-      function handleDisconnect() {
-        sseLifecycle.disconnect();
-      }
-
-      // If no active invocation, check if the session exists on disk (idle session)
-      if (!session) {
-        const agentIdForSession = resolveAgentIdForSession(
-          sessionId,
-          explicitAgentId,
-          storageManager
-        );
-
-        if (!agentIdForSession) {
-          // Session doesn't exist at all - send stop
-          console.log(`⚠️ [SSE] Session not found, sending stop: ${sessionId}`);
-          writeRemoteSseData(remoteReq, res, {
-            type: 'session_stop',
-            sessionId,
-            reason: 'completed',
-            message: 'Session not found',
-            timestamp: new Date().toISOString(),
-          });
-          res.end();
-          return;
+      const disconnect = () => lifecycle.disconnect();
+      req.once('close', disconnect); req.once('aborted', disconnect); res.once('close', disconnect);
+      writeRemoteSseComment(remoteReq, res, 'connected');
+      lifecycle.writeEvent({ type: 'connected', sessionId,
+        historyResetRequired: sessionEventReplayState(sessionId, cursor, explicitAgentId).resetRequired });
+      release = subscribeSessionEvents(sessionId, event => { lifecycle.writeEvent(event); }, cursor, explicitAgentId).unsubscribe;
+      if (lifecycle.isDisconnected()) { release(); return; }
+      keepAlive = setInterval(() => lifecycle.writeKeepAlive(), 30000);
+      const active = getActiveProviderInvocations().find(item => item.sessionId === sessionId && item.agentId === explicitAgentId);
+      if (active) lifecycle.writeEvent({ type: 'session_activity', sessionId, snapshot: active } satisfies SessionActivitySnapshotEvent);
+      try {
+        for (const stream of remoteCameraService.listStreams().filter(stream => stream.sessionId === sessionId && stream.status === 'pending')) {
+          lifecycle.writeEvent({ type: 'remote_camera_request', sessionId, data: {
+            streamId: stream.streamId, fps: stream.fps, width: stream.width, height: stream.height,
+            label: stream.label, facingMode: stream.facingMode,
+          } });
         }
-
-        // Session exists on disk but is idle (no active invocation)
-        // Keep SSE connection open and listen for when it becomes active
-        console.log(`⏸️ [SSE] Session ${sessionId} is idle, waiting for activity...`);
-
-        // Send connected event for idle session
-        sessionEventSubscriber({
-          type: 'connected',
-          sessionId,
-          status: 'idle',
-          message: 'Session is idle, waiting for activity',
-        });
-
-        // Replay pending remote camera requests for idle sessions too.
-        // This recovers camera prompts when a one-shot request was missed and the
-        // provider invocation is no longer active.
-        try {
-          const pendingRemoteCameraStreams = remoteCameraService
-            .listStreams()
-            .filter(stream => stream.sessionId === sessionId && stream.status === 'pending');
-          for (const stream of pendingRemoteCameraStreams) {
-            console.log(
-              `[SSE] Replaying remote_camera_request for idle session ${sessionId}: ${stream.streamId}`
-            );
-            sessionEventSubscriber({
-              type: 'remote_camera_request',
-              sessionId,
-              data: {
-                streamId: stream.streamId,
-                fps: stream.fps,
-                width: stream.width,
-                height: stream.height,
-                label: stream.label,
-                facingMode: stream.facingMode,
-              },
-            });
-          }
-        } catch (cameraReplayError) {
-          console.warn(
-            `[SessionEventsStream] Failed to replay idle pending remote camera requests for ${sessionId}:`,
-            cameraReplayError
-          );
-        }
-
-        // Subscribe to global events to forward events for this session
-        // and to detect when it becomes active
-        globalEventHandler = (
-          eventSessionId: string,
-          _agentId: string | undefined,
-          event: Record<string, unknown>
-        ) => {
-          if (eventSessionId !== sessionId || isClientConnectionClosed()) return;
-
-          // Forward the event to the client
-          sessionEventSubscriber(event);
-
-          // If this session becomes active, try to subscribe to its stream
-          if (!currentStreamId) {
-            const activeSession = findActiveSession();
-            if (activeSession) {
-              currentStreamId = activeSession.streamId;
-              const subscribed = addSubscriber(currentStreamId, sessionEventSubscriber);
-              if (subscribed) {
-                console.log(
-                  `✅ [SSE] Session ${sessionId} became active, subscribed to stream: ${currentStreamId}`
-                );
-              }
-            }
-          }
-        };
-
-        subscribeToGlobalSessionEvents(globalEventHandler);
-
         if (liveStreamStateService) {
-          const lastSnapshotSignatureByStream = new Map<string, string>();
-          const forwardChangedSnapshots = (snapshots: Record<string, any>) => {
-            if (res.writableEnded) return;
-            try {
-              if (!snapshots || Object.keys(snapshots).length === 0) {
-                return;
-              }
-              let changed = false;
-              for (const snapshot of Object.values(snapshots)) {
-                const frames = Array.isArray(snapshot?.frames) ? snapshot.frames : [];
-                const latestFrame = frames.length > 0 ? frames[frames.length - 1] : null;
-                const signature = `${frames.length}:${latestFrame?.path ?? ''}:${latestFrame?.timestamp ?? ''}`;
-                const prev = lastSnapshotSignatureByStream.get(snapshot.streamId);
-                if (prev !== signature) {
-                  lastSnapshotSignatureByStream.set(snapshot.streamId, signature);
-                  changed = true;
-                }
-              }
-              if (changed) {
-                sessionEventSubscriber({
-                  type: 'live_stream_snapshot',
-                  sessionId,
-                  agentId: agentIdForSession,
-                  snapshots,
-                });
-              }
-            } catch (snapshotError) {
-              console.warn(
-                `[SessionEventsStream] Idle snapshot delivery failed for ${sessionId}:`,
-                snapshotError
-              );
-            }
+          const sendSnapshots = (snapshots: Record<string, any>) => {
+            if (snapshots && Object.keys(snapshots).length) lifecycle.writeEvent({ type: 'live_stream_snapshot', sessionId, agentId: explicitAgentId, snapshots });
           };
-          forwardChangedSnapshots(
-            await liveStreamStateService.loadStateWithFramesAsync(agentIdForSession, sessionId)
-          );
-          unsubscribeIdleSnapshots = liveStreamStateService.subscribe(
-            agentIdForSession,
-            sessionId,
-            forwardChangedSnapshots
-          );
+          // Subscribe before the read so a concurrent committed frame cannot fall into a gap.
+          releaseSnapshots = liveStreamStateService.subscribe(explicitAgentId, sessionId, sendSnapshots);
+          sendSnapshots(await liveStreamStateService.loadStateWithFramesAsync(explicitAgentId, sessionId));
         }
-      } else {
-        // Active session found - subscribe to its stream
-        currentStreamId = session.streamId;
-
-        console.log(`✅ [SSE] Connected: ${sessionId}, streamId: ${currentStreamId}`);
-
-        const subscribed = addSubscriber(currentStreamId, sessionEventSubscriber);
-        if (!subscribed) {
-          verboseLog(`⚠️ [SessionEventsStream] Failed to subscribe to stream: ${currentStreamId}`);
-          writeRemoteSseData(remoteReq, res, {
-            type: 'error',
-            error: 'Failed to subscribe to session events',
-          });
-          res.end();
-          return;
-        }
-
-        console.log(`✅ [SSE] Subscribed: streamId=${currentStreamId}, session=${sessionId}`);
-
-        // Send acknowledgment
-        sessionEventSubscriber({ type: 'connected', sessionId, streamId: currentStreamId });
-        // The visible chat can belong to a different employee than the global active stream.
-        // Restore its lifecycle without waiting for the provider to produce another event.
-        const currentActivity = findActiveSession();
-        if (currentActivity) {
-          sessionEventSubscriber({
-            type: 'session_activity',
-            sessionId,
-            snapshot: currentActivity,
-          } satisfies SessionActivitySnapshotEvent);
-        }
-
-        // Send initial live stream snapshot so UI can hydrate immediately without polling.
-        const resolvedAgentId =
-          (typeof session.agentId === 'string' && session.agentId.trim().length > 0
-            ? session.agentId.trim()
-            : resolveAgentIdForSession(sessionId, undefined, storageManager)) || undefined;
-        if (resolvedAgentId && liveStreamStateService) {
-          try {
-            const snapshots = await liveStreamStateService.loadStateWithFramesAsync(
-              resolvedAgentId,
-              sessionId
-            );
-            if (snapshots && Object.keys(snapshots).length > 0) {
-              const ids = Object.values(snapshots).map(
-                s => `${s.streamId}(${s.frames?.length ?? 0})`
-              );
-              console.log(`🖼️ [SSE] live_stream_snapshot ${sessionId}: ${ids.join(', ')}`);
-              sessionEventSubscriber({
-                type: 'live_stream_snapshot',
-                sessionId,
-                agentId: resolvedAgentId,
-                snapshots,
-              });
-            }
-          } catch (snapshotError) {
-            console.warn(
-              `⚠️ [SessionEventsStream] Failed to load initial live stream snapshot for ${sessionId}:`,
-              snapshotError
-            );
-          }
-        }
-
-        // Replay pending remote camera requests so clients can recover after SSE reconnects.
-        // Without this replay, dropped one-shot events leave streams stuck in "pending".
-        try {
-          const pendingRemoteCameraStreams = remoteCameraService
-            .listStreams()
-            .filter(stream => stream.sessionId === sessionId && stream.status === 'pending');
-          for (const stream of pendingRemoteCameraStreams) {
-            console.log(
-              `[SSE] Replaying remote_camera_request for ${sessionId}: ${stream.streamId}`
-            );
-            sessionEventSubscriber({
-              type: 'remote_camera_request',
-              sessionId,
-              data: {
-                streamId: stream.streamId,
-                fps: stream.fps,
-                width: stream.width,
-                height: stream.height,
-                label: stream.label,
-                facingMode: stream.facingMode,
-              },
-            });
-          }
-        } catch (cameraReplayError) {
-          console.warn(
-            `[SessionEventsStream] Failed to replay pending remote camera requests for ${sessionId}:`,
-            cameraReplayError
-          );
-        }
-        // Also subscribe to global events to catch session_stop events
-        globalEventHandler = (
-          eventSessionId: string,
-          _agentId: string | undefined,
-          event: Record<string, unknown>
-        ) => {
-          if (eventSessionId !== sessionId || isClientConnectionClosed()) return;
-
-          const activeSession = findActiveSession();
-          if (!activeSession) {
-            currentStreamId = null;
-            sessionEventSubscriber(event);
-            return;
-          }
-
-          // Session still active; keep following the active stream id if it rotated.
-          if (currentStreamId !== activeSession.streamId) {
-            if (currentStreamId) {
-              removeSubscriber(currentStreamId, sessionEventSubscriber);
-            }
-            currentStreamId = activeSession.streamId;
-            addSubscriber(currentStreamId, sessionEventSubscriber);
-          }
-
-          // When active, only forward lifecycle events from the global bus.
-          // Stream payloads arrive through the stream subscription above.
-          if (event.type === 'session_stop' || event.type === 'session_finalized') {
-            sessionEventSubscriber(event);
-          }
-        };
-        subscribeToGlobalSessionEvents(globalEventHandler);
+      } catch (error) {
+        console.warn('[SessionEventsStream] Snapshot unavailable:', error instanceof Error ? error.message : 'Unknown error');
       }
-
-      // Keep-alive mechanism to prevent Cloudflare 100-second timeout (30s interval)
-      keepAliveInterval = setInterval(() => {
-        sseLifecycle.writeKeepAlive();
-      }, 30000);
-
-      req.on('close', handleDisconnect);
-      req.on('aborted', handleDisconnect);
-      res.on('close', handleDisconnect);
+      if (lifecycle.isDisconnected()) { const stopSnapshots = releaseSnapshots; releaseSnapshots = undefined; stopSnapshots?.(); }
     }
   );
 
@@ -1299,7 +974,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
       );
       if (
         resolvedAgentId &&
-        (activeProvider?.provider === 'codex' || activeProvider?.provider === 'aglit')
+        activeProvider?.provider === 'codex'
       ) {
         const { waitForCodexToolBoundary } =
           await import('../services/provider/codex-native-invocation');
@@ -1882,7 +1557,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
       if (!entry || entry.agentId !== scope.agentId || entry.sessionId !== scope.sessionId ||
           entry.pausedType === 'manual' || wasSessionUserCancelled(scope.sessionId)) return false;
       if (action === 'approve') {
-        const result = await agentManagementService.approvePendingTool(scope.agentId, id, undefined, undefined, undefined, decisionGuard);
+        const result = await agentManagementService.approvePendingTool(scope.agentId, id, undefined, undefined, decisionGuard);
         if (result.isError) return false;
       } else {
         await agentManagementService.rejectPendingTool(scope.agentId, id, 'Rejected from approval oversight.', { decisionGuard });

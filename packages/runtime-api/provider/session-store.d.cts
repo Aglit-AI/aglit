@@ -1,0 +1,153 @@
+import type { ActiveSessionSnapshot, LiveStream, SessionConversation, SessionMessage, ToolExecutionRecord } from "@aglit-ai/types";
+export type SessionTurnTiming = {
+    mark(phase: "accepted" | "message_saved" | "runtime_ready" | "account_ready" | "thread_ready" | "turn_started" | "first_response" | "provider_complete" | "provider_error" | "complete" | "stopped" | "error"): void;
+};
+export type NativeSessionSnapshot = {
+    version: 1;
+    sessions: Array<{
+        conversation: SessionConversation;
+        threadId?: string;
+        interrupted?: boolean;
+    }>;
+};
+export type NativeSessionPersistence = {
+    load(): Promise<unknown>;
+    save(snapshot: NativeSessionSnapshot): Promise<void>;
+};
+export type NativeSessionEvent = {
+    type: string;
+    sessionId: string;
+    timestamp: string;
+    [key: string]: unknown;
+};
+export type NativeProviderEvent = {
+    type: 'text_delta';
+    delta: string;
+} | {
+    type: 'message_added';
+    message: SessionMessage;
+} | {
+    type: 'tool_start' | 'tool_complete' | 'tool_error';
+    tool: ToolExecutionRecord;
+} | {
+    type: 'thread';
+    threadId: string;
+};
+export type NativeSessionRunner = {
+    run(message: string, signal: AbortSignal): Promise<string | void>;
+};
+export type NativeSessionRunnerFactory = (session: {
+    sessionId: string;
+    threadId?: string;
+    timing?: SessionTurnTiming;
+    taskId?: string;
+}, publish: (event: NativeProviderEvent) => Promise<void>) => NativeSessionRunner;
+/** Native app capability. A caller-supplied agent or session ID never expands this store's scope. */
+export declare class NativeSessionStore {
+    readonly agentId: string;
+    readonly deviceId: string;
+    private readonly state;
+    private readonly persistence;
+    private readonly runner;
+    private readonly uuid;
+    private readonly createTiming;
+    private readonly approvalTimeoutMs;
+    private sessions;
+    private active;
+    readonly eventStream: SessionEventStream;
+    private writes;
+    private approvals;
+    private constructor();
+    static mergeTool(previous: ToolExecutionRecord | undefined, next: ToolExecutionRecord): ToolExecutionRecord;
+    static toolFromEntry(entry: Record<string, any>, options?: {
+      sessionPath?: string; includeFullToolData?: boolean;
+      sanitize?: (value: any) => any;
+      normalizeMetadata?: (value: Record<string, any>) => Record<string, any>;
+      presentation?: (toolName: string, metadata: Record<string, any>, meta?: Record<string, any>) => ToolExecutionRecord['presentation'];
+    }): ToolExecutionRecord;
+    static open(options: {
+        agentId: string;
+        deviceId: string;
+        state: NativeSessionStore['state'];
+        persistence: NativeSessionPersistence;
+        runner: NativeSessionRunnerFactory;
+        uuid(): string;
+        timing?: () => SessionTurnTiming;
+        approvalTimeoutMs?: number;
+    }): Promise<NativeSessionStore>;
+    publishLiveStream(sessionId: string, stream: LiveStream): void;
+    subscribe(listener: (event: NativeSessionEvent) => void): () => void;
+    private emit;
+    private entry;
+    private mutate;
+    create(): Promise<SessionConversation>;
+    requestToolApproval(sessionId: string, id: string, input: Readonly<{
+        action: string;
+    }>, signal: AbortSignal): Promise<boolean>;
+    decideToolApproval(sessionId: string, id: string, approved: boolean): void;
+    isBusy(): boolean;
+    setChatTitle(sessionId: string, title: string): Promise<{
+        action: string;
+        success: boolean;
+        title: string;
+    }>;
+    bindTask(sessionId: string, task: {
+        id: string;
+        name: string;
+        ticketId: string;
+    }): Promise<void>;
+    conversation(sessionId: string): SessionConversation;
+    summaries(): {
+        id: string;
+        sessionId: string;
+        agentId: string;
+        agentName: string;
+        title: string;
+        lastActivity: Date;
+        createdAt: Date;
+        updatedAt: Date;
+        messageCount: number;
+        toolExecutionCount: number;
+        hasErrors: boolean;
+        status: string;
+        executionStatus: string;
+        sessionContext: import("@aglit-ai/types").SessionContext;
+    }[];
+    activeSummaries(): ActiveSessionSnapshot[];
+    isActive(sessionId: string): boolean;
+    hasAcceptedMessage(sessionId: string, clientMessageId: string, text: string): boolean;
+    private publish;
+    assertCanRun(sessionId: string, text: string): void;
+    run(sessionId: string, text: string, clientMessageId?: string, accepted?: () => void): Promise<void>;
+    stop(sessionId: string): void;
+}
+
+export class SessionEventStream {
+ constructor(options?: {subscribers?: Map<string,Set<(event:Record<string,unknown>)=>void>>;epoch?:string;maxBytes?:number;maxSessionBytes?:number;maxSessions?:number});
+ readonly subscribers: Map<string,Set<(event:Record<string,unknown>)=>void>>;
+ capture(sessionId:string,event:Record<string,unknown>):Record<string,unknown>;
+ publish(sessionId:string,event:Record<string,unknown>):boolean;
+ replay(sessionId:string,cursor?:string):{events:Record<string,unknown>[];resetRequired:boolean};
+ subscribe(sessionId:string,listener:(event:Record<string,unknown>)=>void,cursor?:string,liveKey?:string):{unsubscribe():void;resetRequired:boolean};
+ subscribeAll(listener:(event:Record<string,unknown>)=>void):()=>void;
+}
+export interface SessionEventsSseLifecycleOptions<TEvent> {
+  isConnectionClosed: () => boolean;
+  writeEvent: (event: TEvent) => boolean;
+  writeComment: () => boolean;
+  cleanup: () => void;
+  closeResponse: () => void;
+  onWriteFailure: (error: unknown, consecutiveFailures: number, maxFailures: number) => void;
+  onFailureLimit: () => void;
+  maxConsecutiveFailures?: number;
+}
+
+export interface SessionEventsSseLifecycle<TEvent> {
+  disconnect: (closeResponse?: boolean) => void;
+  isDisconnected: () => boolean;
+  writeEvent: (event: TEvent) => boolean;
+  writeKeepAlive: () => boolean;
+}
+
+
+export function createSessionEventsSseLifecycle<TEvent>(options: SessionEventsSseLifecycleOptions<TEvent>): SessionEventsSseLifecycle<TEvent>;

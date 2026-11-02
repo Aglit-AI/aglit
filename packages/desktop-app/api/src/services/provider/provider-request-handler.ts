@@ -1,3 +1,4 @@
+import { captureSessionEvent } from '../chat/chat-orchestrator-service';
 import { resolveModelProxyPreference } from '@aglit-ai/runtime-api/provider/account-model';
 import type { CodexAmbientContext } from './codex-native-ambient-context';
 import { hasUserModelConnectionBroker, prepareSelectedUserModelConnection, resolveUserModelConnectionId } from './model-connection-broker';
@@ -240,9 +241,7 @@ import {
 } from '../workspace/workspace-service';
 import type { DesktopWindow } from '../tool/first-party-providers/desktop/types';
 import { getTelemetryProxyService } from '../core/telemetry-proxy-service';
-import {
-  normalizeRequestScopedAccessToken,
-} from './model-proxy-token';
+import { normalizeRequestScopedAccessToken } from '../../utils/public-api-client';
 import {
   claimProviderSessionLaunch,
   releaseProviderSessionLaunch,
@@ -569,10 +568,6 @@ const buildProviderFallbackMessage = (
 };
 
 
-const shouldUseAglitModelProviderForAttempt = (options: {
-  invocationProvider: Provider | undefined;aglitModelProxyEnv:Record<string,string>|null;aglitRoutedAttempt:boolean;
-}):boolean => options.invocationProvider==='codex'&&Boolean(options.aglitModelProxyEnv?.AGLIT_LOCAL_MODEL_PROXY_BASE_URL);
-
 const TRANSIENT_PROVIDER_HTTP_STATUSES = new Set([429, 502, 503, 504]);
 const MAJOR_PROVIDER_OUTAGE_HTTP_STATUSES = new Set([502, 503, 504]);
 const PROVIDER_FAILURE_HTTP_STATUSES = new Set([401, 403, 422, 429, 502, 503, 504]);
@@ -848,7 +843,7 @@ const normalizeRequestedProviderModel = (
   model: string | null | undefined
 ): string | null => typeof model === 'string' ? model.trim() || null : model ?? null;
 
-const appendAglitProxyDebugLog = (event: string, payload: Record<string, unknown>) => {
+const appendModelConnectionDebugLog = (event: string, payload: Record<string, unknown>) => {
   try {
     fs.appendFileSync(
       '/tmp/aglit-proxy-debug.log',
@@ -858,13 +853,12 @@ const appendAglitProxyDebugLog = (event: string, payload: Record<string, unknown
   } catch {}
 };
 
-const buildAglitModelProxyEnv = async (_provider: Provider | undefined): Promise<Record<string, string>> => {
+const buildNativeModelConnectionEnvironment = async (): Promise<Record<string, string>> => {
   if (!hasUserModelConnectionBroker()) throw new Error('Native model connection unavailable');
   const baseUrl = process.env.AGLIT_LOCAL_MODEL_PROXY_BASE_URL;
   const token = process.env.AGLIT_PROXY_DUMMY_TOKEN;
   if (!baseUrl || !token) throw new Error('Native model connection unavailable');
-  return { AGLIT_LOCAL_MODEL_PROXY_BASE_URL: baseUrl, AGLIT_PROXY_DUMMY_TOKEN: token,
-    AGLIT_PREFER_LOCAL_MODEL_PROXY: '1', AGLIT_FORCE_CODEX_AGLIT_MODEL_PROVIDER: '1' };
+  return { AGLIT_LOCAL_MODEL_PROXY_BASE_URL: baseUrl, AGLIT_PROXY_DUMMY_TOKEN: token };
 };
 
 const appendSessionProviderDebugLog = (
@@ -1484,11 +1478,11 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
   }
 
   const fallbackSystemDefaults = (): SystemDefaults => ({
-    model: resolveProviderModelSelection('aglit', null) ?? null,
-    provider: 'aglit',
+    model: resolveProviderModelSelection('codex', null) ?? null,
+    provider: 'codex',
     reasoningEffort: null,
-    visionModel: resolveProviderVisionModelSelection('aglit', null) ?? null,
-    visionProvider: 'aglit',
+    visionModel: resolveProviderVisionModelSelection('codex', null) ?? null,
+    visionProvider: 'codex',
   });
   let cachedSystemDefaults: {
     value: SystemDefaults;
@@ -1512,7 +1506,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         systemSettingsService.getSettings().then(settings => {
           const providerSettings = settings.providerSettings;
           const provider =
-            normalizeProvider(providerSettings?.chatProvider ?? undefined) ?? 'aglit';
+            normalizeProvider(providerSettings?.chatProvider ?? undefined) ?? 'codex';
           const visionProvider =
             normalizeProvider(providerSettings?.visionProvider ?? undefined) ?? provider;
           return {
@@ -1727,8 +1721,6 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         if (!model) return false;
         const modelLower = model.toLowerCase();
         switch (provider) {
-          case 'aglit':
-            return modelLower === 'smart-auto' || modelLower === 'auto';
           case 'codex':
             return (
               modelLower.startsWith('gpt-') ||
@@ -2049,7 +2041,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         Boolean((req as any).remoteUser?.email) ||
         (typeof req.originalUrl === 'string' && req.originalUrl.includes('/remote-access/'));
       const requestScopedPublicApiToken = requestScopedUserToken;
-      appendAglitProxyDebugLog('provider_request_token', {
+      appendModelConnectionDebugLog('provider_request_token', {
         agentId,
         sessionId,
         requestBodyProvider,
@@ -2865,10 +2857,8 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       // Keep them mutable here so early SSE events can be enriched safely.
       let effectiveProviderForAgent: Provider | undefined;
       let effectiveModelForAgent: string | null = null;
-      let aglitRoutedAttempt = false;
       let aglitNativeModelChanged = false;
-      let aglitModelProxyEnv: Record<string, string> | null = null;
-      let aglitCodexModelProxyEnv: Record<string, string> | null = null;
+      let modelConnectionEnv: Record<string, string> | null = null;
       let terminalPolicyFailure: ProviderEventPayload | null = null;
       let attemptProducedAssistantOutput = false;
       let providerErrorWithSpecificMessageObserved = false;
@@ -3091,19 +3081,8 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
             additionalEnv.AGLIT_CODEX_REASONING_EFFORT = effectiveReasoningEffort;
           }
         }
-        const modelProviderEnvForAttempt =
-          (aglitCodexModelProxyEnv) ??
-          aglitModelProxyEnv;
-        if (
-          shouldUseAglitModelProviderForAttempt({
-            invocationProvider,
-            aglitModelProxyEnv: modelProviderEnvForAttempt,
-            aglitRoutedAttempt,
-          }) &&
-          modelProviderEnvForAttempt
-        ) {
-          Object.assign(additionalEnv, modelProviderEnvForAttempt);
-
+        if (invocationProvider === 'codex' && modelConnectionEnv) {
+          Object.assign(additionalEnv, modelConnectionEnv);
         }
         return Object.keys(additionalEnv).length > 0 ? additionalEnv : undefined;
       };
@@ -3402,7 +3381,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
           ...(Object.prototype.hasOwnProperty.call(event, 'agentId') ? {} : { agentId }),
         };
 
-        const payload: Record<string, unknown> = Object.prototype.hasOwnProperty.call(
+        let payload: Record<string, unknown> = Object.prototype.hasOwnProperty.call(
           enrichedEvent,
           '__serverTiming'
         )
@@ -3426,6 +3405,8 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
                 })(),
               },
             };
+
+        if (actualSessionId && typeof agentId === 'string') payload = captureSessionEvent(agentId, actualSessionId, payload);
 
         try {
           if (!res.writableEnded) {
@@ -3911,9 +3892,8 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         providerSource === 'session' ? sessionConfigModel :
           providerSource === 'agent' ? agentModel : systemDefaultModel;
       await prepareSelectedUserModelConnection(storageManager);
-      const useModelProxy=resolveModelProxyPreference({session:sessionConfigUseModelProxy,agent:effectiveAgentProviderSettings?.useModelProxy,
-        provider:effectiveProviderForAgent==='aglit'||effectiveAgentProviderSettings?.chatProvider==='aglit'?'aglit':effectiveProviderForAgent});
-      let selectedAccountProvider = effectiveProviderForAgent==='aglit'?'codex':effectiveProviderForAgent;
+      const useModelProxy=resolveModelProxyPreference({session:sessionConfigUseModelProxy,agent:effectiveAgentProviderSettings?.useModelProxy});
+      let selectedAccountProvider = effectiveProviderForAgent;
       const directCodexConnectionId = hasUserModelConnectionBroker()
         ? await resolveUserModelConnectionId(storageManager,selectedAccountProvider,useModelProxy,effectiveAgentProviderSettings?.chatEndpointId) : undefined;
       const catalogSelection = await resolveCustomerHarnessSelection({
@@ -3937,8 +3917,6 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         if (!model) return false;
         const modelLower = model.toLowerCase();
         switch (provider) {
-          case 'aglit':
-            return modelLower === 'smart-auto' || modelLower === 'auto';
           case 'codex':
             return (
               modelLower.startsWith('gpt-') ||
@@ -4054,7 +4032,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       // Shared model connections own credentials and account selection. The
       // Codex harness talks only to the native broker; the old public inference
       // gateway and browser bearer-token forwarding are not model transports.
-      if (effectiveProviderForAgent === 'aglit' || useModelProxy) {
+      if (useModelProxy) {
         if (!hasUserModelConnectionBroker() || !catalogSelection)
           throw new Error('Selected model proxy connection is unavailable. Sign in and reconnect the selected provider.');
         effectiveProviderForAgent = 'codex';
@@ -4062,8 +4040,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         selectedProviderForSession = selectedAccountProvider;
         selectedModelForSession = catalogSelection.model;
         selectedProviderTransport = 'local';
-        aglitRoutedAttempt = true;
-        aglitCodexModelProxyEnv = await buildAglitModelProxyEnv('codex');
+        modelConnectionEnv = await buildNativeModelConnectionEnvironment();
       }
 
       // Vision Provider/Model Resolution (same precedence as chat)
@@ -4258,8 +4235,6 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       let codexAmbientContext: CodexAmbientContext | undefined;
       let codexResidentDeveloperInstructions: string | undefined;
       let codexResidentPromptPrepared = false;
-      const agentVersion = agentConfig?.version ?? null;
-      void agentVersion; // currently unused in simplified handler
 
       // Ensure session directory (sessionPath was defined earlier for provider override check)
       // Skip for hidden mode (ephemeral invocations)
@@ -4891,21 +4866,11 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         const startInvocation = (): void => {
           if (launchClaimReleased || terminalPolicyFailure) return;
           const additionalEnvForAttempt = getAdditionalEnvForInvocationAttempt(invocationProvider);
-          const hasAglitModelProxyToken = Boolean(
-            aglitModelProxyEnv?.AGLIT_PUBLIC_API_ACCESS_TOKEN?.trim()
-          );
-          const hasAdditionalModelProxyToken = Boolean(
-            additionalEnvForAttempt?.AGLIT_PUBLIC_API_ACCESS_TOKEN?.trim()
-          );
-          appendAglitProxyDebugLog('provider_start_invocation', {
+          appendModelConnectionDebugLog('provider_start_invocation', {
             agentId,
             sessionId: actualSessionId,
             invocationProvider,
             invocationModel,
-            aglitRoutedAttempt,
-            hasModelProxyEnv: Boolean(aglitModelProxyEnv),
-            hasAglitModelProxyToken,
-            hasAdditionalModelProxyEnv: hasAdditionalModelProxyToken,
           });
           appendSessionProviderDebugLog(sessionPath, 'provider_start_invocation', {
             agentId,
@@ -4913,10 +4878,6 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
             invocationProvider,
             invocationModel,
             requestElapsedMs: Math.round(performance.now() - requestReceivedAt),
-            aglitRoutedAttempt,
-            hasModelProxyEnv: Boolean(aglitModelProxyEnv),
-            hasAglitModelProxyToken,
-            hasAdditionalModelProxyEnv: hasAdditionalModelProxyToken,
           });
           const defaultWorkingDirectory = resolveProviderWorkingDirectory();
           const codingWorkingDirectory = resolveCodingWorkspace();

@@ -77,7 +77,6 @@ export function ProviderSetupDialog({ isOpen, onClose, accountSetupOnly=false }:
     save,
   } = useProviderSetup();
   const chatProvider = providerStatus?.providerSettings?.chatProvider ?? null;
-  useEffect(()=>{if(isOpen&&providerSelection==='aglit')setProviderSelection('codex');},[isOpen,providerSelection,setProviderSelection]);
   const [_isRefreshing, setIsRefreshing] = useState(false);
   const [isClearing, setIsClearing] = useState(false);
   const [showDocs, setShowDocs] = useState(false);
@@ -576,7 +575,6 @@ export function VisionProviderSetupDialog({ isOpen, onClose }: ProviderSetupDial
     save,
   } = useProviderSetup();
   const chatProvider = providerStatus?.providerSettings?.chatProvider ?? null;
-  useEffect(()=>{if(isOpen&&providerSelection==='aglit')setProviderSelection('codex');},[isOpen,providerSelection,setProviderSelection]);
   const visionProvider = providerStatus?.providerSettings?.visionProvider ?? null;
   const [_isRefreshing, setIsRefreshing] = useState(false);
   const [isClearing, setIsClearing] = useState(false);

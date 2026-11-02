@@ -7,7 +7,7 @@ import re
 import shutil
 import subprocess
 
-REVISION = "be2951ea34f0d295ed0becf97079f92fa5f6950e"
+REVISION = "6ff1e1ca3b30fc8b914720681fcf5fe62e95f856"  # rust-v0.166.0
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 
 
@@ -57,7 +57,7 @@ replacement = """    let mut registry = ToolRegistry::default();
     }
     add_core_tool_sources(&context, &mut registry);"""
 if replacement not in original:
-    if original.count(anchor) != 2:
+    if original.count(anchor) != 1:
         raise SystemExit("Pinned Codex tool registry changed")
     planner.write_text(original.replace(anchor, replacement, 1))
 

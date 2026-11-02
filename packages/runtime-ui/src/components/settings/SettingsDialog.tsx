@@ -776,8 +776,6 @@ export const SettingsDialog = memo(function SettingsDialog({
 
   const chatProvider = providerSetupStatus?.providerSettings?.chatProvider;
   const chatModel = providerSetupStatus?.providerSettings?.chatModel;
-  const aglitRoutedProvider = providerSetupStatus?.providerSettings?.aglitRoutedProvider;
-  const aglitRoutedModel = providerSetupStatus?.providerSettings?.aglitRoutedModel;
   const visionProvider = providerSetupStatus?.providerSettings?.visionProvider;
   const visionModel = providerSetupStatus?.providerSettings?.visionModel;
 
@@ -2764,13 +2762,7 @@ export const SettingsDialog = memo(function SettingsDialog({
                 <p className="text-sm font-medium text-slate-100">{t('settings.chatAi')}</p>
                 <p className="mt-1 text-[11px] leading-5 text-slate-400">
                   {chatProvider
-                    ? `${providerDisplayLabel(chatProvider)}${chatModel ? ` (${chatModel})` : ''}${
-                        chatProvider === 'aglit' && aglitRoutedProvider
-                          ? ` → ${providerDisplayLabel(aglitRoutedProvider)}${
-                              aglitRoutedModel ? ` (${aglitRoutedModel})` : ''
-                            }`
-                          : ''
-                      }`
+                    ? `${providerDisplayLabel(chatProvider)}${chatModel ? ` (${chatModel})` : ''}`
                     : t('settings.notConfigured')}
                 </p>
               </div>

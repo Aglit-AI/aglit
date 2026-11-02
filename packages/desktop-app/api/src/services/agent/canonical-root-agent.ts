@@ -1,6 +1,6 @@
 import type { AgentConfig } from '@aglit-ai/types';
 
-/** Code owns the root base; persistence supplies operational and user settings only. */
+/** Saved profile text overrides defaults; tool permissions remain code-owned. */
 export const resolveCanonicalRootAgent = (
   packaged: AgentConfig,
   saved?: AgentConfig | null
@@ -8,9 +8,7 @@ export const resolveCanonicalRootAgent = (
   ...packaged,
   ...saved,
   id: packaged.id,
-  baseAgentId: packaged.baseAgentId,
-  systemPrompt: packaged.systemPrompt,
-  extendedSystemPrompt: packaged.extendedSystemPrompt,
+  systemPrompt: saved?.systemPrompt ?? packaged.systemPrompt,
   toolIds: packaged.toolIds ? [...packaged.toolIds] : undefined,
   toolIdToAgentSpecificToolContext: Object.fromEntries(
     Object.entries(packaged.toolIdToAgentSpecificToolContext || {}).map(([id, context]) => [

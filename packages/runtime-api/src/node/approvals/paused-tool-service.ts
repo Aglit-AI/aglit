@@ -107,8 +107,6 @@ interface ExactIdToolUseResolution {
   terminal: ExactIdToolUseRecord | null;
 }
 
-type ApprovalWaiterKind = 'execution_owner' | 'dependency_waiter';
-
 /**
  * PausedToolService
  *
@@ -124,12 +122,10 @@ export class PausedToolService {
   // Tool-use and storage persistence finish asynchronously after approval. Keep a short-lived
   // tombstone so a duplicate request cannot resurrect the just-consumed pending record.
   private resolvedApprovalTombstones = new Map<string, number>();
-  // One approval can block both the original tool execution and later same-session calls.
-  // Keep every waiter: replacing the original resolver with a dependency waiter leaves the
-  // approved tool request hung forever even though the approval card has been cleared.
-  private approvalResolvers = new Map<string, Set<ApprovalResolver>>();
+  // A decision returns only to the original live tool call.
+  private approvalResolvers = new Map<string, ApprovalResolver>();
   // Only the live original tool call may execute an approved action.
-  private executionOwnerCounts = new Map<string, number>();
+  private executionOwners = new Set<string>();
   private emailApprovalNotificationsSent = new Set<string>();
   // Promise that resolves when storage loading is complete
   private storageLoadedPromise: Promise<void>;
@@ -481,7 +477,7 @@ export class PausedToolService {
 
   /** A persisted PID alone cannot authorize replay of a disconnected tool call. */
   hasExecutionOwner(toolExecutionId: string): boolean {
-    return (this.executionOwnerCounts.get(toolExecutionId) ?? 0) > 0;
+    return this.executionOwners.has(toolExecutionId);
   }
 
   public resolvePendingApproval(
@@ -520,15 +516,12 @@ export class PausedToolService {
       this.syncSessionPendingApproval(entry.sessionId);
     }
 
-    const resolvers = this.approvalResolvers.get(toolExecutionId);
-    if (resolvers && resolvers.size > 0) {
-      for (const resolver of resolvers) {
-        resolver.resolve(resolvedEntry);
-      }
+    const resolver = this.approvalResolvers.get(toolExecutionId);
+    if (resolver) {
       this.approvalResolvers.delete(toolExecutionId);
-    } else {
-      console.log(`ℹ️ [PausedToolService] No active listener for approval: ${toolExecutionId}`);
+      resolver.resolve(resolvedEntry);
     }
+
   }
 
   private persistToolUseApprovalResolution(
@@ -1691,23 +1684,21 @@ export class PausedToolService {
    */
   async waitForApprovalResolution(
     toolExecutionId: string,
-    options: { abortSignal?: AbortSignal; waiterKind?: ApprovalWaiterKind } = {}
+    options: { abortSignal?: AbortSignal } = {}
   ): Promise<{ status: 'approved' | 'rejected' | 'aborted'; entry?: PendingApprovalEntry }> {
     if (options.abortSignal?.aborted) return { status: 'aborted' };
     const entry = this.pendingApprovals.get(toolExecutionId);
     if (!entry) return { status: 'aborted' };
     if (entry.status !== 'pending') return { status: entry.status, entry };
-    const owner = options.waiterKind !== 'dependency_waiter';
-    if (owner && entry.executionOwnerPid !== process.pid) return { status: 'aborted' };
+    if (entry.executionOwnerPid !== process.pid || this.approvalResolvers.has(toolExecutionId))
+      return { status: 'aborted' };
     let registered: ApprovalResolver | undefined;
     let abort: (() => void) | undefined;
-    if (owner) this.incrementWaiterCount(this.executionOwnerCounts, toolExecutionId);
+    this.executionOwners.add(toolExecutionId);
     try {
       const resolved = await new Promise<PendingApprovalEntry>((resolve, reject) => {
         registered = { resolve, reject };
-        const waiters = this.approvalResolvers.get(toolExecutionId) ?? new Set<ApprovalResolver>();
-        waiters.add(registered);
-        this.approvalResolvers.set(toolExecutionId, waiters);
+        this.approvalResolvers.set(toolExecutionId, registered);
         abort = () => reject(new Error('Approval request cancelled'));
         options.abortSignal?.addEventListener('abort', abort, { once: true });
         if (options.abortSignal?.aborted) abort();
@@ -1716,11 +1707,10 @@ export class PausedToolService {
     } catch {
       return { status: 'aborted' };
     } finally {
-      if (owner) this.decrementWaiterCount(this.executionOwnerCounts, toolExecutionId);
+      this.executionOwners.delete(toolExecutionId);
       if (abort) options.abortSignal?.removeEventListener('abort', abort);
-      const waiters = this.approvalResolvers.get(toolExecutionId);
-      if (registered) waiters?.delete(registered);
-      if (waiters?.size === 0) this.approvalResolvers.delete(toolExecutionId);
+      if (this.approvalResolvers.get(toolExecutionId) === registered)
+        this.approvalResolvers.delete(toolExecutionId);
     }
   }
 
@@ -1752,20 +1742,6 @@ export class PausedToolService {
       (record.metadata.approvalStatus == null || record.metadata.approvalStatus === 'pending') &&
       record.response?.status === 'pending_approval' &&
       record.metadata.completedAt == null && record.metadata.resolvedAt == null;
-  }
-
-  private incrementWaiterCount(map: Map<string, number>, toolExecutionId: string): void {
-    const current = map.get(toolExecutionId) ?? 0;
-    map.set(toolExecutionId, current + 1);
-  }
-
-  private decrementWaiterCount(map: Map<string, number>, toolExecutionId: string): void {
-    const current = map.get(toolExecutionId) ?? 0;
-    if (current <= 1) {
-      map.delete(toolExecutionId);
-      return;
-    }
-    map.set(toolExecutionId, current - 1);
   }
 
   private findPendingApprovalToolUseFile(

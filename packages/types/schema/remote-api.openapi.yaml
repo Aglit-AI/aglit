@@ -1436,6 +1436,14 @@ paths:
             type: string
             format: uuid
             description: Chat session identifier
+        - name: eventCursor
+          in: query
+          required: false
+          description: Last delivered event cursor for bounded reconnect replay; never grants access.
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 128
       responses:
         '200':
           description: SSE stream
@@ -2273,8 +2281,6 @@ paths:
                 required:
                   - success
                   - agents
-  /system/model-endpoints:
-    $ref: './runtime-api.openapi.yaml#/paths/~1system~1model-endpoints'
   /agents/{agentId}/model-catalog:
     $ref: './runtime-api.openapi.yaml#/paths/~1agents~1{agentId}~1model-catalog'
   /agents/{agentId}:

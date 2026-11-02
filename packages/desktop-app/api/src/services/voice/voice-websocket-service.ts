@@ -631,7 +631,6 @@ class VoiceWebSocketService {
     }
 
     return (
-      this.normalizeRequestScopedAccessToken(req.headers['x-aglit-model-proxy-token']) ||
       this.normalizeRequestScopedAccessToken(req.headers['x-aglit-user-token']) ||
       this.normalizeRequestScopedAccessToken(req.headers.authorization) ||
       this.normalizeRequestScopedAccessToken(req.headers['x-aglit-authorization']) ||

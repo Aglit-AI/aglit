@@ -1,3 +1,4 @@
+import { createSessionEventsSseLifecycle } from '@aglit-ai/runtime-api/provider/session-store';
 import { DEFAULT_AGENT_EXAMPLE_PHRASES } from '@aglit-ai/types';
 import { RUNTIME_API_ROUTE_DEFS } from '@aglit-ai/types/generated/runtime-api-types';
 import type { PrivateNativeRuntimeBridge, PrivateNativeRuntimeRequest, PrivateNativeRuntimeResponse } from '../../host-setup-shared/src/contracts/private-native-runtime';
@@ -204,25 +205,39 @@ export function createMobileNativeRuntime(options: RuntimeOptions): PrivateNativ
       const body = input.body as Record<string, unknown> | undefined;
       const sessionId = input.operationId === 'providerStreamPublic' ? body?.sessionId : input.pathParams.sessionId;
       const turn = input.operationId === 'providerStreamPublic' ? prepareMessage(input) : undefined;
-      let closed = false;
-      const send = (value: unknown) => { if (!closed) listener({ type: 'data', bytesBase64: nativeRuntimeBase64(`data: ${JSON.stringify(value)}\n\n`) }); };
+      let unsubscribe = () => {}, releaseTasks: (() => void) | undefined;
+      const lifecycle = createSessionEventsSseLifecycle<unknown>({
+        isConnectionClosed: () => invalidated,
+        writeEvent: value => { listener({ type: 'data', bytesBase64: nativeRuntimeBase64(`data: ${JSON.stringify(value)}\n\n`) }); return true; },
+        writeComment: () => true,
+        cleanup: () => { unsubscribe(); releaseTasks?.(); openStreams.delete(close); },
+        closeResponse: () => listener({ type: 'end' }),
+        onWriteFailure: () => {}, onFailureLimit: () => {},
+      });
+      const close = () => lifecycle.disconnect();
+      openStreams.add(close);
+      try { listener({ type: 'open', status: 200, headers: streamHeaders }); } catch (error) { close(); throw error; }
+      const send = (value: unknown) => lifecycle.writeEvent(value);
       const tasksOnly = input.operationId === 'activeChatsStream' && bool(input.query.tasksOnly, false);
-      const releaseTasks = tasksOnly ? options.tasks?.subscribe(() => send({ type: 'tasks_changed' })) : undefined;
-      const unsubscribe = sessions.subscribe(event => {
+      releaseTasks = tasksOnly ? options.tasks?.subscribe(() => send({ type: 'tasks_changed' })) : undefined;
+      const forward = (event: import('./sessionStore').NativeSessionEvent) => {
         if (tasksOnly) return;
         if (input.operationId === 'activeChatsStream') {
           if (event.type === 'active_chats_changed') send({ type: 'sessions', sessions: sessions.activeSummaries() });
           else send({ type: 'session_event', sessionId: event.sessionId, agentId: sessions.agentId, event });
         } else if (event.sessionId === sessionId && event.type !== 'active_chats_changed') send(event);
-      });
-      const close = () => {
-        if (closed) return;
-        closed = true; unsubscribe(); releaseTasks?.(); openStreams.delete(close);
-        if (turn && !turn.duplicate) sessions.stop(turn.sessionId);
       };
-      const finish = () => { if (!closed) { listener({ type: 'end' }); close(); } };
-      openStreams.add(close);
-      listener({ type: 'open', status: 200, headers: streamHeaders });
+      if (typeof sessionId === 'string' && !turn) {
+        const cursor = typeof input.query.eventCursor === 'string' ? input.query.eventCursor : undefined;
+        send({ type: 'connected', sessionId, historyResetRequired: sessions.eventStream.replay(sessionId, cursor).resetRequired });
+        const subscription = sessions.eventStream.subscribe(sessionId, forward as (event: Record<string, unknown>) => void, cursor);
+        unsubscribe = subscription.unsubscribe;
+      } else unsubscribe = sessions.subscribe(forward);
+      if (lifecycle.isDisconnected()) { unsubscribe(); releaseTasks?.(); return close; }
+      const finish = () => {
+        if (lifecycle.isDisconnected()) return;
+        try { listener({ type: 'end' }); } catch { /* A detached observer cannot fail the completed turn. */ } finally { close(); }
+      };
       if (input.operationId === 'activeChatsStream') send(tasksOnly ? { type: 'tasks_changed' } : { type: 'sessions', sessions: sessions.activeSummaries() });
       if (turn) {
         if (turn.duplicate) { finish(); return close; }

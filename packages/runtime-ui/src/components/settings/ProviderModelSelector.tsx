@@ -23,7 +23,7 @@ export function ProviderModelSelector({agentId,provider,model,onChange,disabled=
     void getRuntimeAPI().requestEndpoint(RuntimeApiEndpoint.GET_AGENT_MODEL_CATALOG,{input:{agentId,...(result?.supportsProxySelection?{useModelProxy}:{})},cache:'no-store',transport:'http',signal:controller.signal})
       .then(value=>{if(!value?.success||value.catalog&&(!Array.isArray(value.catalog.models)||value.catalog.models.length>512))throw Error('Invalid catalog');
         if(!controller.signal.aborted){setResult({scope,catalog:value.catalog,proxyingEnabled:value.proxyingEnabled===true,supportsProxySelection:typeof value.proxyingEnabled==='boolean'});
-          if(provider==='aglit'&&value.settings.provider&&value.settings.provider!=='aglit')onChange(value.settings.provider as Provider,value.settings.model??'');}})
+}})
       .catch(()=>{if(!controller.signal.aborted)setFailure(scope);}).finally(()=>clearTimeout(timeout));
     return()=>{controller.abort();clearTimeout(timeout)};
   },[agentId,scope,useModelProxy]);

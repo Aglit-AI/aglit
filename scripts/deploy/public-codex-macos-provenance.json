@@ -4,66 +4,66 @@
   "arch": "arm64",
   "wrapper": {
     "package": "@openai/codex",
-    "version": "0.159.2",
-    "importer": "packages/desktop-app",
-    "specifier": "^0.159.2",
-    "alias": "@openai/codex-darwin-arm64",
-    "target": "@openai/codex@0.159.2-darwin-arm64",
-    "url": "https://registry.npmjs.org/@openai/codex/-/codex-0.159.2.tgz",
-    "bytes": 4904,
-    "sha256": "cf1e5d7b6e317a4a1d36dbff2ebd9b3cf048ac98d06fcb6682c57248e023cad2",
-    "integrity": "sha512-SE13C3nZCYoVL569BdegoOl6vwjb7o2sXOo7ivwVzaVoY0cswwi0/6pIE0TyO/C0vIkQh3jslExitET7PBTfIg==",
+    "version": "0.166.0",
+    "url": "https://registry.npmjs.org/@openai/codex/-/codex-0.166.0.tgz",
+    "bytes": 4992,
+    "sha256": "67ee6f4069d9328956401f54ac202c20369233159058af9f4ec1af731b87f5b7",
+    "integrity": "sha512-2Szlp1l1cz5TX1ccpX4Zok3DZrot9xeZe0km+6/1v8JmqxADwyJxKBJah4dBymkwtS25j/u6dipJusTOI97Z8Q==",
     "entries": 3,
-    "expandedBytes": 13206
+    "expandedBytes": 13570,
+    "importer": "packages/desktop-app",
+    "specifier": "0.166.0",
+    "alias": "@openai/codex-darwin-arm64",
+    "target": "@openai/codex@0.166.0-darwin-arm64"
   },
   "source": {
     "package": "@openai/codex",
-    "version": "0.159.2-darwin-arm64",
-    "url": "https://registry.npmjs.org/@openai/codex/-/codex-0.159.2-darwin-arm64.tgz",
-    "bytes": 133844825,
-    "sha256": "4e491428fef0a676f8ed1c6b392183c24793940c958fa1e7bd99dbcb982d7cc6",
-    "integrity": "sha512-7SPaPFU0tdqapQ5VEgrF+wb+p9dxfWfLMXMKZMRKoWPn/tLMajlMjYBBnu8o6VtaVH2DHQ6kpnp5TMkv5bqvrg==",
-    "entries": 44,
-    "expandedBytes": 331570126
+    "version": "0.166.0-darwin-arm64",
+    "url": "https://registry.npmjs.org/@openai/codex/-/codex-0.166.0-darwin-arm64.tgz",
+    "bytes": 147077955,
+    "sha256": "181d2eda8addbeca0b689c996df207293947928bdd9c88a097837ae1c7e69ca5",
+    "integrity": "sha512-5fWH6qqUInACcRADIewjlnRxDb4QLe0uriwehiZz0+viuAAB8I+WWefqw4xwHvyKaxeiGX4uK56+vrgfvFk3FQ==",
+    "entries": 43,
+    "expandedBytes": 363353438
   },
   "files": [
     {
       "path": "vendor/aarch64-apple-darwin/bin/codex",
-      "bytes": 240184096,
-      "sha256": "16593cc2f422d5f398a8e40f550ebbaf1245392528957be342c295920a300704",
+      "bytes": 268972064,
+      "sha256": "39acf979729dd290f9a24ee38b2914e036c91b65952872e28ae2a6b88a7db7c1",
       "format": "macho",
       "cpu": 16777228,
       "subtype": 0,
       "machoKind": 2,
-      "codePrefixBytes": 238306080,
-      "codePrefixSha256": "3e5b4e1d6323988290dfc2b381ecfc8b3e7059ac4ea0b1333fe959cdf1361b17"
+      "codePrefixBytes": 266870816,
+      "codePrefixSha256": "c2015b2eacf8dda1647847b8e9dc8727c16a5193f3e6f067216403e3733517a4"
     },
     {
       "path": "vendor/aarch64-apple-darwin/bin/codex-code-mode-host",
-      "bytes": 65359872,
-      "sha256": "ed79fbc9e1683feb29d73fb421f3e16932d178a459f63741754014c6c7ea6107",
+      "bytes": 69182864,
+      "sha256": "fd37051bfdce0b65cf22a7077e265720a7bd6709d5e400dcbc26197f3041400a",
       "format": "macho",
       "cpu": 16777228,
       "subtype": 0,
       "machoKind": 2,
-      "codePrefixBytes": 64836608,
-      "codePrefixSha256": "80ddeb8d65372e27705750bf4d60333384da8261d4d4bec9e772008b1252002f"
+      "codePrefixBytes": 68629904,
+      "codePrefixSha256": "d5dd095cbec73aee90bc72ae892e989771b6aea9956c21f9bc29652e8659ba14"
     },
     {
       "path": "vendor/aarch64-apple-darwin/codex-resources/voice/bin/codex-voice-host",
-      "bytes": 9900112,
-      "sha256": "65419b8a53356b32442220f8d549d5e088b219856ff9d1175e7efc9ff51b62c7",
+      "bytes": 9572880,
+      "sha256": "fd1c7f5e50cfb5a4e429409a55250775155a0638cb876f5544bf0d489bd6ed92",
       "format": "macho",
       "cpu": 16777228,
       "subtype": 0,
       "machoKind": 2,
-      "codePrefixBytes": 9806928,
-      "codePrefixSha256": "b76a33548ff14fa800440af5eba69a1661b792595509e3d0e67bde60b338bf1c"
+      "codePrefixBytes": 9481744,
+      "codePrefixSha256": "822ebcd8c89a7244f8a16ce0ac94ae9c87a77d59f7379ab4cd7add6e090fcc63"
     },
     {
       "path": "vendor/aarch64-apple-darwin/codex-path/rg",
       "bytes": 4030432,
-      "sha256": "411373534230a3529230784c4290a1a2a99ffe7c7e00feab5fc400f5ffc6b518",
+      "sha256": "db94328a1765b7d5fd4ee6a94442ebf24a78d1fce246fe3219b578561ab3dfc1",
       "format": "macho",
       "cpu": 16777228,
       "subtype": 0,
@@ -72,273 +72,262 @@
       "codePrefixSha256": "28053169d0f22dd7ad1a70db499f853e4884932410e6f24415ae957e6cc332fc"
     },
     {
-      "path": "vendor/aarch64-apple-darwin/codex-resources/zsh/bin/zsh",
-      "bytes": 754208,
-      "sha256": "3603aed8b9be695f2b26d931bda1036a08f3207d3fccdb6010202499ed560ec4",
-      "format": "macho",
-      "cpu": 16777228,
-      "subtype": 0,
-      "machoKind": 2,
-      "codePrefixBytes": 731680,
-      "codePrefixSha256": "9eafaaf405d7416fbadbd461b7a361bc1289b2601f8521498ea54cebdc72f2a6"
-    },
-    {
       "path": "vendor/aarch64-apple-darwin/codex-resources/voice/lib/libffi.8.dylib",
       "bytes": 136768,
-      "sha256": "e8c7c3b4147e4ff7b1f0c573c24d3583e0b3def17c84a40aed9fcee462891c03",
+      "sha256": "dbf54fa0ceed6923761104469e7a08adc698f69b53b9cfa4df3276d3a27f85ca",
       "format": "macho",
       "cpu": 16777228,
       "subtype": 0,
       "machoKind": 6,
       "codePrefixBytes": 119360,
-      "codePrefixSha256": "1208dc9b34c1304aca27fa44caed79c69f9f772fe1f90be08b00a1895ec88e8c"
+      "codePrefixSha256": "f47b4679213f591c2267de352bdc41f97e63f4a251bf18daf3b1839bf8df3995"
     },
     {
       "path": "vendor/aarch64-apple-darwin/codex-resources/voice/lib/libgio-2.0.0.dylib",
-      "bytes": 1866272,
-      "sha256": "7eb05cd1971a96e081a2f0d29e8f17fa5d53c38c14e1cf1bdd09484c5ff102d8",
+      "bytes": 1902992,
+      "sha256": "27593f8bbbea13807c613bdaa012c60c6489a08a66fd8dd4d7f20af7d91fd489",
       "format": "macho",
       "cpu": 16777228,
       "subtype": 0,
       "machoKind": 6,
-      "codePrefixBytes": 1835552,
-      "codePrefixSha256": "71d3d0fd218125927daddf53d9cb8261f5ffbca8d669566163418de71a03126c"
+      "codePrefixBytes": 1872272,
+      "codePrefixSha256": "bcc8c5ed78927a6df9c1d7816b3898098162858beff7acbba828b14cabe1df09"
     },
     {
       "path": "vendor/aarch64-apple-darwin/codex-resources/voice/lib/libglib-2.0.0.dylib",
-      "bytes": 1310992,
-      "sha256": "5348603ca471efde3b3e5521e9f62789c9bf5a282b42c4f287644b936eb69d17",
+      "bytes": 1353984,
+      "sha256": "d9faacd54a231c400fa79062c15f16fc90d068f4f379c1334b079ee1f1665958",
       "format": "macho",
       "cpu": 16777228,
       "subtype": 0,
       "machoKind": 6,
-      "codePrefixBytes": 1284368,
-      "codePrefixSha256": "ed942df5c84f6bfb4c654f56e5612f15dd5a11cd1a5661fe7609208c9e9b9407"
+      "codePrefixBytes": 1327360,
+      "codePrefixSha256": "ce9417fc2db233dd00087f05db1a71ebd6a72504cff68195c94d8f3f160d1b3c"
     },
     {
       "path": "vendor/aarch64-apple-darwin/codex-resources/voice/lib/libgmodule-2.0.0.dylib",
-      "bytes": 68912,
-      "sha256": "52cb0ebf461e33473cd3d797a4b0cda145d3c429556266d853078dacf18b575e",
+      "bytes": 68720,
+      "sha256": "2536f89ff59b71308a4b90e9627576020b02d9c535e7e702731319dfae1bdf32",
       "format": "macho",
       "cpu": 16777228,
       "subtype": 0,
       "machoKind": 6,
-      "codePrefixBytes": 52528,
-      "codePrefixSha256": "54971023602774373318fb03bbfeb24722e8d9119efe9de0e074baa04ad1f4e5"
+      "codePrefixBytes": 52336,
+      "codePrefixSha256": "5f66ace41b11e45fa394aabf669d2585bb506b07e13fdedf7b68c146e994ee44"
     },
     {
       "path": "vendor/aarch64-apple-darwin/codex-resources/voice/lib/libgobject-2.0.0.dylib",
-      "bytes": 403088,
-      "sha256": "31da67b38db38aa32037ac0d0909757c05e865abca66dc276d7331edd3769917",
+      "bytes": 416896,
+      "sha256": "e5a03e7e7491c3ac67cdd8d5acdad457ff72c51a7d53b2be9bd03d7ce7b636fc",
       "format": "macho",
       "cpu": 16777228,
       "subtype": 0,
       "machoKind": 6,
-      "codePrefixBytes": 383632,
-      "codePrefixSha256": "979e28baa81f6b878ff970fd0240fe94acfc8a9afa8f028cf1b7a80c83e59aca"
+      "codePrefixBytes": 397440,
+      "codePrefixSha256": "dd925e114acb0a9dc333570f15592ecd0777b246b113d918abd8a7f6597c8c39"
     },
     {
       "path": "vendor/aarch64-apple-darwin/codex-resources/voice/lib/libgstapp-1.0.0.dylib",
-      "bytes": 152608,
-      "sha256": "5c83c0f5bf61c381a8a88524e5afd5d78b4593a0c751fff7471bd3acf4e3779a",
+      "bytes": 151984,
+      "sha256": "4eb8b4f3e404bf447aadd38c135ea201cc352380f4e0f57adb7f6ad74cad4fb6",
       "format": "macho",
       "cpu": 16777228,
       "subtype": 0,
       "machoKind": 6,
-      "codePrefixBytes": 135200,
-      "codePrefixSha256": "6614ce73b24c8fb0e0cfa22cfd1a29464e5bd6e56db7ac16b3fdc807b3279ca0"
+      "codePrefixBytes": 134576,
+      "codePrefixSha256": "8e16eff88288e022ee2cc6de3b7614c00282fdd9dbbe6cc4788a7201452f5abe"
     },
     {
       "path": "vendor/aarch64-apple-darwin/codex-resources/voice/plugins/libgstapp.dylib",
       "bytes": 49872,
-      "sha256": "a6e2c99ac5589aaa9f8e05f27c3907dc1a82b1a5d7a722895fd25607dcfd6460",
+      "sha256": "3acbd669616aa5dabfa8bc835d838a6ddc4e036f84286cd29111e92e2e020c9c",
       "format": "macho",
       "cpu": 16777228,
       "subtype": 0,
       "machoKind": 6,
       "codePrefixBytes": 33488,
-      "codePrefixSha256": "92aa67a75219f1d981aa9a3a3c2504fb8a0a1272f2fe5980f38d37dea8f86722"
+      "codePrefixSha256": "e04b6c049021027fcb9707d287ef52cd7c8a7bd82ec735a4458f7848d622ec4f"
     },
     {
       "path": "vendor/aarch64-apple-darwin/codex-resources/voice/lib/libgstaudio-1.0.0.dylib",
-      "bytes": 530400,
-      "sha256": "2c1967e49b54334fa6c395983d4c7235f52a84d92bc2c3a57ae869ec6a05d81d",
+      "bytes": 560336,
+      "sha256": "f71dfa81459c9f5e2633d2e9041ed1490485dd8ca39ccf7c29bc38a9fddf399a",
       "format": "macho",
       "cpu": 16777228,
       "subtype": 0,
       "machoKind": 6,
-      "codePrefixBytes": 509920,
-      "codePrefixSha256": "658c5ea336e78ccb98cdf738f7956f2b4d67cbc2de44a30148477834f67c5059"
+      "codePrefixBytes": 539856,
+      "codePrefixSha256": "2c7437632658c9816a5d3814cc7efb81e6f3ca063ebdad2dbb3cba6efbbb7a6a"
     },
     {
       "path": "vendor/aarch64-apple-darwin/codex-resources/voice/plugins/libgstaudioconvert.dylib",
-      "bytes": 93824,
-      "sha256": "81f6d43debffa690e1df447e29878a0fdf0bf36dc5a19e287a438bff8f270929",
+      "bytes": 93344,
+      "sha256": "4d42e95c5f2a721f5e480b11b6e833bc2aa48677d95f9286ca3740aaa0601e2d",
       "format": "macho",
       "cpu": 16777228,
       "subtype": 0,
       "machoKind": 6,
-      "codePrefixBytes": 76416,
-      "codePrefixSha256": "f6f45901a553e8f33de6849df47f541219dc837c74d5762313834b5db7d87d7a"
+      "codePrefixBytes": 75936,
+      "codePrefixSha256": "44283266dc541535463b0b0896a10e3e67f472533908fbc4e1d0409a22dbe483"
     },
     {
       "path": "vendor/aarch64-apple-darwin/codex-resources/voice/plugins/libgstaudioresample.dylib",
-      "bytes": 91840,
-      "sha256": "b9142f9a05a2c1eea678dfc33748675cfaf1ab990b1c8fe0a853846c0fa8507f",
+      "bytes": 91696,
+      "sha256": "48853de0438210321ec15699cce043223259679257ecce1551464ac53814839c",
       "format": "macho",
       "cpu": 16777228,
       "subtype": 0,
       "machoKind": 6,
-      "codePrefixBytes": 74432,
-      "codePrefixSha256": "eb0e2b0791d98bade2db456460ecda9c1f240ca8e70fd2854a81e9c9a401ab9f"
+      "codePrefixBytes": 74288,
+      "codePrefixSha256": "9f81258df257986a3e4a8ddf135afd0016db4f2e040774bdb300253ec6e33e12"
     },
     {
       "path": "vendor/aarch64-apple-darwin/codex-resources/voice/lib/libgstbase-1.0.0.dylib",
-      "bytes": 505968,
-      "sha256": "486c660daa7e891325d738d09cb68c82190ccd7f498edd1de792de44b15dec01",
+      "bytes": 520240,
+      "sha256": "d5e0c5f9af330ab56fe407235813dc91b35382e5319247fd509fab1cd5f0760c",
       "format": "macho",
       "cpu": 16777228,
       "subtype": 0,
       "machoKind": 6,
-      "codePrefixBytes": 485488,
-      "codePrefixSha256": "aaf6aa399558b4e6b59d20fc6acecae590ead5f0420d2280d8f232c348d6d798"
+      "codePrefixBytes": 499760,
+      "codePrefixSha256": "c9041fa5d935be127c81cb6989c7734049beba67b5af9d2cf6738a82e1906ea0"
     },
     {
       "path": "vendor/aarch64-apple-darwin/codex-resources/voice/plugins/libgstcoreelements.dylib",
-      "bytes": 446608,
-      "sha256": "7bec8ee0f3af95dce6e151c445e5da83c81a4fdf675f7d164900a4c92c692370",
+      "bytes": 458768,
+      "sha256": "95b75eb27dbe62a542b30eb179c8d655a4b93b6b543d38cf38a419cbfc03f17e",
       "format": "macho",
       "cpu": 16777228,
       "subtype": 0,
       "machoKind": 6,
-      "codePrefixBytes": 427152,
-      "codePrefixSha256": "f1011a00169894d6db5ef1961bc7035d9cfe130971624749708fa2ef8e9deafc"
+      "codePrefixBytes": 439312,
+      "codePrefixSha256": "df5a403f2859b953e57ac6501ee71c758049edb347912ec644fdb141a0aa5326"
     },
     {
       "path": "vendor/aarch64-apple-darwin/codex-resources/voice/lib/libgstnet-1.0.0.dylib",
-      "bytes": 117008,
-      "sha256": "a240560e2a05ae05951937bcaf37011f9931b014c372bba0adac4c25d15e5d7f",
+      "bytes": 115920,
+      "sha256": "2bf4f715052e27ff4d18e434d4f9fb2ea143be1627b9a098bb322913598b5773",
       "format": "macho",
       "cpu": 16777228,
       "subtype": 0,
       "machoKind": 6,
-      "codePrefixBytes": 99600,
-      "codePrefixSha256": "6aab4b1a376b33af718e3797ead2fa1dc6062d28351d6f55e1dbcbbd79b8ce18"
+      "codePrefixBytes": 98512,
+      "codePrefixSha256": "6cfaac748fac6085685f07061eec9603a30fd9395a132ec002816b2670cde671"
     },
     {
       "path": "vendor/aarch64-apple-darwin/codex-resources/voice/plugins/libgstopus.dylib",
-      "bytes": 131680,
-      "sha256": "f02be252c08ef71dd362086c9010b98b7bf6b1dde78101747ff08e1f1067bc90",
+      "bytes": 131120,
+      "sha256": "399b2e6e3070ead2f55f3d2b0d051cc97af5c8450c431bed5ed918052eb62d62",
       "format": "macho",
       "cpu": 16777228,
       "subtype": 0,
       "machoKind": 6,
-      "codePrefixBytes": 114272,
-      "codePrefixSha256": "086d3485bfb9839bcd69d672585f0e87ce91ee13183572d15e416158f7814cb5"
+      "codePrefixBytes": 113712,
+      "codePrefixSha256": "b3dd82a6cf07554350aa77a5279407eedaa68a5ddf601f95b77117f066488710"
     },
     {
       "path": "vendor/aarch64-apple-darwin/codex-resources/voice/lib/libgstpbutils-1.0.0.dylib",
-      "bytes": 309856,
-      "sha256": "690f3630cf5461ce3821704092d0b7d2834ae93c518f894d3ce0a5505f895d5b",
+      "bytes": 323552,
+      "sha256": "164adfc7bf0b6098848758943f2fa2defab5ef88f18c8a92f1e77eb91643a84b",
       "format": "macho",
       "cpu": 16777228,
       "subtype": 0,
       "machoKind": 6,
-      "codePrefixBytes": 291424,
-      "codePrefixSha256": "f85698419f7711926337856ece809e9661bedbdacabe294745059cb281e63e7e"
+      "codePrefixBytes": 305120,
+      "codePrefixSha256": "d096b54c7c26116eb40203d76061488d52d093cd2f9732f613dc612dd7d677a7"
     },
     {
       "path": "vendor/aarch64-apple-darwin/codex-resources/voice/lib/libgstreamer-1.0.0.dylib",
-      "bytes": 1304704,
-      "sha256": "b7f5b59b794f106fd29355abe9706e7e7b2c396901fb26af9fecd3eace46bcd9",
+      "bytes": 1341328,
+      "sha256": "d2826bea7ffc2bb614a1e1d6b87467df7dd234f5c6cb6f095706ed9ce53625ae",
       "format": "macho",
       "cpu": 16777228,
       "subtype": 0,
       "machoKind": 6,
-      "codePrefixBytes": 1278080,
-      "codePrefixSha256": "b18e3eff1e4e6a5f35411d7bca5805bbf56b074b96064e30ac9c558a6f18a76f"
+      "codePrefixBytes": 1314704,
+      "codePrefixSha256": "157f30b51be0bfcb8e9f32adff684b0abc4346d6084f343bc218ac9dd36a6fbc"
     },
     {
       "path": "vendor/aarch64-apple-darwin/codex-resources/voice/lib/libgstrtp-1.0.0.dylib",
-      "bytes": 205696,
-      "sha256": "f6f9ba2d4ad08d33dcd028d4f7cb53a8b249d4ac065a3c23daa39368162fafa7",
+      "bytes": 222176,
+      "sha256": "f6bb1a1709e8d0d2b0cdccc79605b53b314d2811b61a720221f0ce91a4af9482",
       "format": "macho",
       "cpu": 16777228,
       "subtype": 0,
       "machoKind": 6,
-      "codePrefixBytes": 188288,
-      "codePrefixSha256": "a6e146a54b5cd8817afb2e8a7771d9f3f72864520c81af204dfd2fa4b869f1f8"
+      "codePrefixBytes": 203744,
+      "codePrefixSha256": "63b1601382c6c5e0338a990a0536d4f95a9f10802a3ea8c8605306067dddb50b"
     },
     {
       "path": "vendor/aarch64-apple-darwin/codex-resources/voice/plugins/libgstrtp.dylib",
-      "bytes": 673888,
-      "sha256": "3df9d1b30d350f671bbee5d18a86e12b2b7759864d9887d74c052b9972154818",
+      "bytes": 674896,
+      "sha256": "4a46bd6a00effb3c2047223efbf07ed012189eac1baf3e72072b179b958cdcc1",
       "format": "macho",
       "cpu": 16777228,
       "subtype": 0,
       "machoKind": 6,
-      "codePrefixBytes": 652384,
-      "codePrefixSha256": "45a2a3f2b177cb9ea5ffdd95edc28b1b9b079f8f980cc262e7e5bc5521257dfa"
+      "codePrefixBytes": 653392,
+      "codePrefixSha256": "64efeee67ef20a3c8105b4f766351fb4bed1d1d1b3a72d444237c769e6040594"
     },
     {
       "path": "vendor/aarch64-apple-darwin/codex-resources/voice/plugins/libgstrtpmanager.dylib",
-      "bytes": 527568,
-      "sha256": "a70edb6d089c8a3a5f4f79e73e8ab8955f70c104964666552e9244e8da6bab2e",
+      "bytes": 538368,
+      "sha256": "ca350e42881083c96001a4def9fcc9770a6f8780265fe6200b1ddb924810c46b",
       "format": "macho",
       "cpu": 16777228,
       "subtype": 0,
       "machoKind": 6,
-      "codePrefixBytes": 507088,
-      "codePrefixSha256": "7b698bd0a92c0892b0ae06b4a7587154ff996ae15dc3c5054f34b08ec27314d0"
+      "codePrefixBytes": 517888,
+      "codePrefixSha256": "be04af77a98bb78a25b2c29320b24324307c3a260abc7a6a5a8680f5de2c5ff2"
     },
     {
       "path": "vendor/aarch64-apple-darwin/codex-resources/voice/lib/libgsttag-1.0.0.dylib",
-      "bytes": 283696,
-      "sha256": "a071e2f24ced71ed3f03161343bab1bc592555d7dabc1270a503d547fdf208f3",
+      "bytes": 283280,
+      "sha256": "10be6ac3eaf9dfd99299ac63439e11006e848333c42adb0a62ea1fc6bf22ec11",
       "format": "macho",
       "cpu": 16777228,
       "subtype": 0,
       "machoKind": 6,
-      "codePrefixBytes": 265264,
-      "codePrefixSha256": "23b99f704bb84cbaea6b5aaa8ab20218f07ed0e1fe423096dea8ab4ef5ed4969"
+      "codePrefixBytes": 264848,
+      "codePrefixSha256": "af00bf4beeba674f9647d7e8516c496b50675ee9928edd8a803d63c2e0d3b188"
     },
     {
       "path": "vendor/aarch64-apple-darwin/codex-resources/voice/lib/libgstvideo-1.0.0.dylib",
-      "bytes": 903664,
-      "sha256": "529cd41f7aaf7232a19874e422c53c35120abc72c0b841da7c3b81ec1a8cb1c9",
+      "bytes": 932496,
+      "sha256": "eca01c3ad6b3f588c36de5d87a1bcbc841a1821f40f91b5e6f08b2c81facda52",
       "format": "macho",
       "cpu": 16777228,
       "subtype": 0,
       "machoKind": 6,
-      "codePrefixBytes": 880112,
-      "codePrefixSha256": "c333a10e4d3a597b061c2cf1af3b4b08f944a2227a610d43c4c58444d8522573"
+      "codePrefixBytes": 908944,
+      "codePrefixSha256": "f607d3bae4fa3d805010cadf4b93ce02547b4b20f553a4b332cf0f9a2a0f65b8"
     },
     {
       "path": "vendor/aarch64-apple-darwin/codex-resources/voice/lib/libintl.8.dylib",
-      "bytes": 50112,
-      "sha256": "9ddee26312301b9c901458877a8f0da35137bf84768eb44fa05df68c3cd6e77e",
+      "bytes": 50080,
+      "sha256": "9e62640081319bd817aa87d4452bb122874c98749ecacf0fbf2b2ac3a07cea9b",
       "format": "macho",
       "cpu": 16777228,
       "subtype": 0,
       "machoKind": 6,
-      "codePrefixBytes": 33728,
-      "codePrefixSha256": "daff5b8140afce0ec481e26f23ef22ba511dd5bc03f868f11ca156f0d40c2067"
+      "codePrefixBytes": 33696,
+      "codePrefixSha256": "e54cc4f69481afd7535dda1e2eb8d5b7380b9578227f7d726442c88b7041f3cd"
     },
     {
       "path": "vendor/aarch64-apple-darwin/codex-resources/voice/lib/libopus.0.dylib",
       "bytes": 504080,
-      "sha256": "90cedd1ad93caa063673d48edbdadfc6787f264b385a6b163ae9afa9c57acf48",
+      "sha256": "968f97996e7ef013993df7ea36f7fe55f5d0e98303f0281ffeed8dff52dd065c",
       "format": "macho",
       "cpu": 16777228,
       "subtype": 0,
       "machoKind": 6,
       "codePrefixBytes": 483600,
-      "codePrefixSha256": "f1f18c54260cb613192bac8cc718917655678d0f69016139bd0ed41140160453"
+      "codePrefixSha256": "7e41b268b2b1af70c71a3bed53bd22f00fc5af586ab5badd3cbdd37b3a167a58"
     },
     {
       "path": "vendor/aarch64-apple-darwin/codex-resources/voice/lib/libpcre2-8.0.dylib",
       "bytes": 456816,
-      "sha256": "904129be3b70d6712a37225c0bc30d1dbe9c56580e58fa8d490a7bf9fca7f5e3",
+      "sha256": "0826393e367d3bc892aad61f19ad5731efdf774a246ad08970155e8b30f979c9",
       "format": "macho",
       "cpu": 16777228,
       "subtype": 0,
@@ -349,7 +338,7 @@
     {
       "path": "vendor/aarch64-apple-darwin/codex-resources/voice/lib/libz.1.dylib",
       "bytes": 123312,
-      "sha256": "631a1aa1f535f95223227874a5a024843c53ffae9a5346ad911bef5fa6500220",
+      "sha256": "334667fff3f0182f766d1d2a7ca21db0bfe7b09d045f8ebeff18a0b6a5dbf465",
       "format": "macho",
       "cpu": 16777228,
       "subtype": 0,
@@ -360,25 +349,25 @@
     {
       "path": "vendor/aarch64-apple-darwin/codex-package.json",
       "bytes": 200,
-      "sha256": "824178a0339491c83a5b74d045e7aa1874102dfb66552a9ab787ebbd5accbff1",
+      "sha256": "384d5773b5570ae3afddc33bfeeb12fd704d1b7220b18bd737edcd7a833b4110",
       "format": "exact"
     },
     {
       "path": "vendor/aarch64-apple-darwin/codex-resources/voice/manifest.json",
       "bytes": 4637,
-      "sha256": "e7b170a2be9f55d411c6ef3ec7c59c216a2477c9808d77c7b9bf6f9e666e5ae4",
+      "sha256": "3dd83509b6e2a59b618889038fd74104c8da3733a7a8977e5b9a6ad928c95a04",
       "format": "exact"
     },
     {
       "path": "package.json",
       "bytes": 517,
-      "sha256": "73738c674e311dae00130ae6510a7d8ef9564dbb4ff588ad2d64cc10f267041e",
+      "sha256": "f225d91554ea50b3d209a08e34bc7f3be5cabd7aac8daad2d936f08b9356aafa",
       "format": "exact"
     },
     {
       "path": "vendor/aarch64-apple-darwin/codex-resources/voice/runtime.json",
       "bytes": 14915,
-      "sha256": "406a41bd010e667af1434c7f0609919bb4f5f0e3e150f6f84061642f1d923efa",
+      "sha256": "0e5ea0ce3f0e7f21dfaf72d9e545aa1e3a93deca4af1be2e6d60b519b6d4e437",
       "format": "exact"
     },
     {

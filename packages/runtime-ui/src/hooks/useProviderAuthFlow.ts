@@ -508,39 +508,6 @@ export function useProviderAuthFlow({ enabled, onAuthenticated }: UseProviderAut
       });
       providerAuthDebugLog('[ProviderAuth] Launching provider auth', { provider, mode });
 
-      if (provider === 'aglit') {
-        try {
-          const status = await fetchProviderSetupStatus();
-          const authenticated = isProviderAuthenticated(
-            provider,
-            status.cliStatus,
-            status.providerSettings ?? null
-          );
-          setAuthState({
-            provider,
-            mode,
-            status: authenticated ? 'authenticated' : 'error',
-            error: authenticated
-              ? null
-              : "Connect Claude, Codex, Qwen, Grok, or Copilot to enable local fallback.",
-            terminalSessionId: null,
-          });
-          if (authenticated && onAuthenticatedRef.current) {
-            onAuthenticatedRef.current(provider);
-          }
-        } catch (error) {
-          setAuthState({
-            provider,
-            mode,
-            status: 'error',
-            error:
-              error instanceof Error ? error.message : 'Failed to resolve Aglit provider status.',
-            terminalSessionId: null,
-          });
-        }
-        return;
-      }
-
       if (mode === 'login') {
         try {
           const status = await fetchProviderSetupStatus();

@@ -1,3 +1,4 @@
+import { NativeSessionStore } from '@aglit-ai/runtime-api/provider/session-store';
 import { providerMessageType } from './provider-message-type';
 import { assertCanonicalChatScope } from '../../middleware/canonical-chat-scope';
 import { TerminalService } from '../core/terminal/terminal-automation-service';
@@ -4005,78 +4006,17 @@ ${toolsList}
             continue;
           }
 
-          const entryMetadata = this.normalizeFollowUpSuggestionsMetadata(
-            entry.metadata && typeof entry.metadata === 'object'
-              ? ({ ...(entry.metadata as Record<string, any>) } as Record<string, unknown>)
-              : undefined
-          ) as Record<string, any> | undefined;
-          const approvalStatus = entryMetadata?.approvalStatus as
-            | 'pending'
-            | 'approved'
-            | 'rejected'
-            | undefined;
-          const provider = (entryMetadata?.provider || '').toLowerCase();
-          const entryToolName = entry.tool_name || entry.toolName || 'unknown';
-          const isPendingApproval = entry.content === 'PENDING_APPROVAL';
-          const isPendingExecution =
-            entry.content === 'PENDING_EXECUTION' || entryMetadata?.isExecuting === true;
-          const requiresApprovalFlag =
-            entryMetadata?.requiresApproval === true ||
-            entryMetadata?.approvalRequired === true ||
-            approvalStatus === 'pending' ||
-            isPendingApproval;
-          const toolExecutionStatus = isPendingApproval
-            ? ('pending' as const)
-            : isPendingExecution
-              ? ('executing' as const)
-              : entry.is_error
-                ? ('error' as const)
-                : ('completed' as const);
-          const toolRecord: ToolExecutionRecord = {
-            id: entry.tool_use_id || entry.toolUseId || `tool-${Date.now()}`,
-            toolName: entryToolName,
-            presentation: createToolPresentation({
-              toolName: entryToolName,
-              resolvedToolId: entryMetadata?.resolvedToolId,
-              displayName:
-                (entryMetadata?.displayName as string) ||
-                getToolSchema(entryToolName)?.displayName ||
-                entryToolName,
-              actionLabel: entryMetadata?.actionLabel,
-              appIcon: entryMetadata?.appIcon,
-              appId: entryMetadata?.appId,
+          const toolRecord = NativeSessionStore.toolFromEntry(entry, {
+            sessionPath, includeFullToolData: options.includeFullToolData,
+            sanitize: sanitizeToolResponseForStorage,
+            normalizeMetadata: value => this.normalizeFollowUpSuggestionsMetadata(value) ?? {},
+            presentation: (toolName, metadata, meta) => resolvePresentationFromExecutionRecords({
+              toolName, metadata, meta,
+              displayName: metadata.displayName ?? getToolSchema(toolName)?.displayName,
             }),
-            arguments: entry.arguments || {},
-            result: entry.content || '',
-            isError: entry.is_error || entry.isError || false,
-            timestamp: new Date(entry.timestamp),
-            filePath: sessionPath,
-            metadata: entryMetadata,
-            provider,
-            toolExecutionContext: {
-              status: toolExecutionStatus,
-            },
-            approvalStatus: approvalStatus || (isPendingApproval ? 'pending' : undefined),
-            requiresApproval: requiresApprovalFlag,
-          };
-
-          const structuredContent =
-            entry.content && typeof entry.content === 'object' && !Array.isArray(entry.content)
-              ? (sanitizeToolResponseForStorage(entry.content) as Record<string, any>)
-              : null;
-          if (structuredContent) {
-            attachMeta(toolRecord, structuredContent._meta as Record<string, any> | undefined);
-            toolRecord.metadata = this.normalizeFollowUpSuggestionsMetadata(
-              mergeMetadata(
-                toolRecord.metadata as Record<string, any> | undefined,
-                structuredContent.metadata as Record<string, any> | undefined
-              ) as Record<string, unknown> | undefined
-            ) as Record<string, any> | undefined;
-            if (isBlankResult(toolRecord.result) && structuredContent.content !== undefined) {
-              toolRecord.result = structuredContent.content;
-            }
-          }
-
+          });
+          const entryToolName = toolRecord.toolName;
+          const entryMetadata = toolRecord.metadata as Record<string, any> | undefined;
           const toolUseFilePath =
             typeof entryMetadata?.toolUseFilePath === 'string'
               ? entryMetadata.toolUseFilePath
@@ -4204,23 +4144,7 @@ ${toolsList}
 
           if (existingIndex !== undefined) {
             const existing = executions[existingIndex];
-            executions[existingIndex] = {
-              ...existing,
-              ...toolRecord,
-              // Completion enriches the execution; it must not move its timeline anchor.
-              timestamp:
-                existing.timestamp.getTime() <= toolRecord.timestamp.getTime()
-                  ? existing.timestamp
-                  : toolRecord.timestamp,
-              presentation: mergeToolPresentation(
-                existing.presentation,
-                toolRecord.presentation ?? {}
-              ),
-              metadata: {
-                ...(existing.metadata as Record<string, any> | undefined),
-                ...(toolRecord.metadata as Record<string, any> | undefined),
-              },
-            } as ToolExecutionRecord;
+            executions[existingIndex] = NativeSessionStore.mergeTool(existing, toolRecord);
           } else {
             toolRecord.arguments = sanitizeToolResponseForStorage(toolRecord.arguments) as Record<
               string,

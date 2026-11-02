@@ -152,6 +152,7 @@ export class CodexNativeConversation {
   private closing = false;
   private reattachmentPending = false;
   private historyAbort = new AbortController();
+  private readonly toolsAbort = new AbortController();
   private pendingMcpCalls = new Set<string>();
   private pendingMcpGeneration: CodexPendingMcpGeneration | null = null;
   private readonly invocationId = randomUUID();
@@ -677,7 +678,7 @@ export class CodexNativeConversation {
             return;
           }
           this.pendingMcpCalls.add(callId);
-          void this.options.tools.execute(params.tool, params.arguments, callId).then(result => {
+          void this.options.tools.execute(params.tool, params.arguments, callId, this.toolsAbort.signal).then(result => {
             if (!this.stopped) this.options.write({ id: message.id, result: {
               contentItems: (Array.isArray(result.content) ? result.content : []).filter((item: any) => item.type === 'text')
                 .map((item: any) => ({ type: 'inputText', text: formatUntrustedToolData(String(item.text ?? '')) })), success: !result.isError,
@@ -934,6 +935,7 @@ export class CodexNativeConversation {
     if (activeNativeConversations.get(this.options.sessionId) === this)
       activeNativeConversations.delete(this.options.sessionId);
     this.historyAbort.abort();
+    this.toolsAbort.abort();
     if (this.poll) clearInterval(this.poll);
     this.rpc.reset(new Error('Native conversation closed before acknowledgement'));
   }

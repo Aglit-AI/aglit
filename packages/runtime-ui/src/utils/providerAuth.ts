@@ -1,4 +1,4 @@
-import { getAglitRouteTargets, type Provider, type ProviderModelSettings } from '@aglit-ai/types';
+import { type Provider, type ProviderModelSettings } from '@aglit-ai/types';
 import providerAuthSequences from '../../../desktop-app/shared/auth/provider-auth-sequences.json';
 
 export type ProviderAuthMode = 'login' | 'relogin';
@@ -51,27 +51,6 @@ export const isProviderAuthenticated = (
   }
 
   switch (provider) {
-    case 'aglit': {
-      const routeTargets = getAglitRouteTargets(providerSettings);
-      return routeTargets.some(target => {
-        if (target === 'ollama') {
-          return true;
-        }
-        if (target === 'claude') {
-          return Boolean(cliStatus?.claudeCodeLoggedIn);
-        }
-        if (target === 'codex') {
-          return Boolean(cliStatus?.codexLoggedIn);
-        }
-        if (target === 'copilot') {
-          return Boolean(cliStatus?.copilotLoggedIn);
-        }
-        if (target === 'grok') {
-          return Boolean(cliStatus?.grokLoggedIn);
-        }
-        return false;
-      });
-    }
     case 'claude':
       return Boolean(cliStatus?.claudeCodeLoggedIn);
     case 'codex':

@@ -148,6 +148,7 @@ interface SessionEventsStore {
   agentId: string;
   events: SessionEvent[];
   eventCursor: number;
+  transportCursor?: string;
   lastEventTime: number;
   lastStreamActivityTime: number;
   connectionState: 'connecting' | 'connected' | 'disconnected' | 'reconnecting';
@@ -751,6 +752,11 @@ class SessionEventsManager {
           resolvedAgentId ?? undefined,
           store?.scope
         );
+        if (store?.transportCursor) {
+          const resumedUrl = new URL(url, typeof window !== 'undefined' ? window.location.origin : undefined);
+          resumedUrl.searchParams.set('eventCursor', store.transportCursor);
+          url = resumedUrl.toString();
+        }
         const isPublicRemoteContext =
           typeof window !== 'undefined' &&
           getRemoteRuntime().enabled &&
@@ -961,8 +967,28 @@ class SessionEventsManager {
       return;
     }
 
+    const cursor = (event as unknown as Record<string, unknown>).sessionCursor;
+    if (typeof cursor === 'string' && cursor.length <= 128) {
+      const previous = store.transportCursor;
+      const [epoch, value] = cursor.split(':');
+      const [previousEpoch, previousValue] = previous?.split(':') ?? [];
+      if (epoch === previousEpoch && Number(value) <= Number(previousValue) && event.type === 'text_delta') return;
+      if (epoch !== previousEpoch || Number(value) > Number(previousValue)) store.transportCursor = cursor;
+    }
+    if (event.type === 'history_refresh') {
+      for (const listener of snapshotConnectionStateListeners(this.connectionStateListeners)) {
+        try { listener(sessionId, 'connected'); } catch { /* Other mounted views still reconcile. */ }
+      }
+      return;
+    }
     // Skip connected acknowledgment
     if (event.type === 'connected') {
+      if ((event as unknown as Record<string, unknown>).historyResetRequired === true) {
+        store.transportCursor = undefined;
+        for (const listener of snapshotConnectionStateListeners(this.connectionStateListeners)) {
+          try { listener(sessionId, 'connected'); } catch { /* Other views still reconcile from their owned scope. */ }
+        }
+      }
       return;
     }
 
@@ -1435,10 +1461,13 @@ class SessionEventsManager {
       return null;
     }
 
+    const cursor = (event as unknown as Record<string, unknown>).sessionCursor;
     const type =
       typeof (event as { type?: unknown }).type === 'string'
         ? ((event as { type?: string }).type ?? '').toLowerCase()
         : 'event';
+
+    if (type === 'text_delta' && typeof cursor === 'string') return `cursor:${cursor}`;
 
     // Live stream payloads are high-frequency and often omit top-level timestamps/tool IDs.
     // Deduplicating them by coarse keys (type + streamId) drops real frame updates.

@@ -1,5 +1,5 @@
 import { useState, useCallback, useRef } from 'react';
-import { getAglitRouteTargets, type AglitRouteTarget, type Provider } from '@aglit-ai/types';
+import { type Provider } from '@aglit-ai/types';
 import { typedApi } from '@/api/desktop-api';
 import { ProviderSetupStatus, fetchProviderSetupStatus } from '@/utils/setupChecks';
 import { DEFAULT_MODEL_SELECTION, providerSupportsVision } from '@/utils/providerSettings';
@@ -15,9 +15,6 @@ export function useProviderSetup(initial?: ProviderSetupStatus | null) {
   const [visionProviderSelection, setVisionProviderSelectionState] = useState<Provider | null>(
     initial?.providerSettings?.visionProvider ?? null
   );
-  const [aglitRouteTargets, setAglitRouteTargetsState] = useState<AglitRouteTarget[]>(
-    getAglitRouteTargets(initial?.providerSettings ?? null)
-  );
   const [visionProviderModelInput, setVisionProviderModelInput] = useState(
     initial?.providerSettings?.visionModel ?? DEFAULT_MODEL_SELECTION
   );
@@ -30,7 +27,6 @@ export function useProviderSetup(initial?: ProviderSetupStatus | null) {
 
   const providerSelectionRef = useRef<Provider | null>(providerSelection);
   const visionProviderSelectionRef = useRef<Provider | null>(visionProviderSelection);
-  const aglitRouteTargetsRef = useRef<AglitRouteTarget[]>(aglitRouteTargets);
   const userModifiedProviderRef = useRef(userModifiedProvider);
   const userModifiedModelRef = useRef(userModifiedModel);
   const userModifiedVisionProviderRef = useRef(userModifiedVisionProvider);
@@ -44,11 +40,6 @@ export function useProviderSetup(initial?: ProviderSetupStatus | null) {
   const setVisionProviderSelection = useCallback((next: Provider | null) => {
     visionProviderSelectionRef.current = next;
     setVisionProviderSelectionState(next);
-  }, []);
-
-  const setAglitRouteTargets = useCallback((next: AglitRouteTarget[]) => {
-    aglitRouteTargetsRef.current = next;
-    setAglitRouteTargetsState(next);
   }, []);
 
   const setUserModifiedProvider = useCallback((next: boolean) => {
@@ -82,7 +73,6 @@ export function useProviderSetup(initial?: ProviderSetupStatus | null) {
     const nextChatModel = next.providerSettings?.chatModel;
     const nextVisionProvider = next.providerSettings?.visionProvider ?? null;
     const nextVisionModel = next.providerSettings?.visionModel;
-    const nextAglitRouteTargets = getAglitRouteTargets(next.providerSettings ?? null);
     if (!userModifiedProviderRef.current) {
       setProviderSelection(providerConfigured ? nextChatProvider : null);
     } else if (nextChatProvider === null && providerSelectionRef.current !== null) {
@@ -132,10 +122,8 @@ export function useProviderSetup(initial?: ProviderSetupStatus | null) {
       setUserModifiedVisionModel(false);
       setVisionProviderModelInput('');
     }
-    setAglitRouteTargets(nextAglitRouteTargets);
     return next;
   }, [
-    setAglitRouteTargets,
     setProviderSelection,
     setUserModifiedModel,
     setUserModifiedProvider,
@@ -182,7 +170,6 @@ export function useProviderSetup(initial?: ProviderSetupStatus | null) {
           chatModel: modelToPersist,
           visionProvider: resolvedVisionProvider,
           visionModel: visionModelToPersist,
-          aglitRouteTargets,
         },
       });
       setUserModifiedProvider(false);
@@ -199,19 +186,17 @@ export function useProviderSetup(initial?: ProviderSetupStatus | null) {
     } finally {
       setIsSaving(false);
     }
-  }, [aglitRouteTargets, providerSelection, providerModelInput, refresh, status]);
+  }, [providerSelection, providerModelInput, refresh, status]);
 
   return {
     status,
     providerSelection,
     providerModelInput,
     visionProviderSelection,
-    aglitRouteTargets,
     visionProviderModelInput,
     setProviderSelection,
     setProviderModelInput,
     setVisionProviderSelection,
-    setAglitRouteTargets,
     setVisionProviderModelInput,
     setUserModifiedProvider,
     setUserModifiedModel,

@@ -1,7 +1,7 @@
 import { type ReactNode, useEffect, useMemo, useState } from 'react';
 
 import {
-  DEFAULT_AGLIT_MODEL,
+  DEFAULT_CODEX_MODEL,
   type LiveStream,
   type Provider,
   type ToolExecutionRecord,
@@ -166,7 +166,7 @@ export function MiniChatSettingsPopover({ chat, buttonClassName, children }: Pro
   const [copied, setCopied] = useState(false);
   const [config, setConfig] = useState<AgentConfig | null>(null);
   const [provider, setProvider] = useState<Provider>('codex');
-  const [model, setModel] = useState(DEFAULT_AGLIT_MODEL);
+  const [model, setModel] = useState(DEFAULT_CODEX_MODEL);
   const [nativeModels, setNativeModels] = useState<boolean | null>(null);
   const [approvalMode, setApprovalMode] = useState<'intelligent' | 'read_only' | 'all'>(
     'intelligent'

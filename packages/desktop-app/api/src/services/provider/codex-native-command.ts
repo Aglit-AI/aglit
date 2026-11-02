@@ -4,7 +4,11 @@ import { createHash } from 'crypto';
 import { createRequire } from 'module';
 
 // Exact reviewed contracts only; 0.159.2 native I/O is verified on darwin:arm64 and win32:x64.
-const LAUNCHER_SHA256 = '61b0194f3bb6534439c8d26a3ed57d0805f84b884588b761795323eeb92fcf70';
+const LAUNCHER_SHA256: Record<string, string> = {
+  '0.153.4': '61b0194f3bb6534439c8d26a3ed57d0805f84b884588b761795323eeb92fcf70',
+  '0.159.2': '61b0194f3bb6534439c8d26a3ed57d0805f84b884588b761795323eeb92fcf70',
+  '0.166.0': 'e14fc83739c13c1074b12bd1acce4010c893c7f6fbfc1593b4a31d74cabb57af',
+};
 const targets: Record<string, [string, string]> = {
   'win32:x64': ['x86_64-pc-windows-msvc','@openai/codex-win32-x64'],
   'win32:arm64': ['aarch64-pc-windows-msvc','@openai/codex-win32-arm64'],
@@ -59,17 +63,18 @@ export function resolveCodexNativeCommand(command: string, args: string[], env: 
     if (!path.isAbsolute(command) || !/^(node|node.exe)$/.test(path.basename(command).toLowerCase()) ||
         !args[0] || !path.isAbsolute(args[0])) return unchanged;
     const entry = fs.realpathSync(args[0]);
-    if (path.basename(entry) !== 'codex.js' || path.basename(path.dirname(entry)) !== 'bin' ||
-        createHash('sha256').update(small(entry)).digest('hex') !== LAUNCHER_SHA256) return unchanged;
+    if (path.basename(entry) !== 'codex.js' || path.basename(path.dirname(entry)) !== 'bin') return unchanged;
     const root = fs.realpathSync(path.join(path.dirname(entry),'..'));
     const metadata = JSON.parse(small(path.join(root,'package.json')).toString());
     const reviewedVersion = metadata.version === '0.153.4' ||
+      (metadata.version === '0.166.0' && process.platform === 'darwin' && process.arch === 'arm64') ||
       (metadata.version === '0.159.2' && (
         (process.platform === 'darwin' && process.arch === 'arm64') ||
         (process.platform === 'win32' && process.arch === 'x64')
       ));
     if (metadata.name !== '@openai/codex' || !reviewedVersion ||
-        metadata.bin?.codex !== 'bin/codex.js') return unchanged;
+        metadata.bin?.codex !== 'bin/codex.js' ||
+        createHash('sha256').update(small(entry)).digest('hex') !== LAUNCHER_SHA256[metadata.version]) return unchanged;
     const target = targets[process.platform+':'+process.arch];
     if (!target) return unchanged;
     const [triple, platformPackage] = target;

@@ -21,7 +21,7 @@ export function SessionModelsTab({
 }: SessionModelsTabProps) {
   const [provider, setProvider] = useState<Provider | null>(settings?.chatProvider ?? null);
   const [model, setModel] = useState(settings?.chatModel ?? '');
-  const [useModelProxy,setUseModelProxy]=useState(settings?.useModelProxy===true||settings?.chatProvider==='aglit');
+  const [useModelProxy,setUseModelProxy]=useState(settings?.useModelProxy===true);
   const [dirty, setDirty] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -30,7 +30,7 @@ export function SessionModelsTab({
     if (dirty) return;
     setProvider(settings?.chatProvider ?? null);
     setModel(settings?.chatModel ?? '');
-    setUseModelProxy(settings?.useModelProxy===true||settings?.chatProvider==='aglit');
+    setUseModelProxy(settings?.useModelProxy===true);
   }, [dirty, settings]);
 
   const save = async () => {
