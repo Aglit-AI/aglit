@@ -49,7 +49,7 @@ const parseActiveBundleId = source =>
   String(source || '').match(/XCUIElementTypeApplication[^>]*\sbundleId="([^"]+)"/)?.[1] || null;
 
 const isRecoverableSessionError = error =>
-  /fetch failed|ECONNRESET|ECONNREFUSED|socket|connection (?:closed|reset)|invalid session|session (?:does not exist|not found)|could not proxy command|timed out|timeout|aborted/i.test(
+  /fetch failed|ECONNRESET|ECONNREFUSED|socket|connection (?:closed|reset)|invalid session|no active driver session|session (?:does not exist|not found)|could not proxy command|timed out|timeout|aborted/i.test(
     error?.message || String(error)
   );
 
@@ -394,7 +394,7 @@ class AppiumIphoneBackend {
       if (deadline?.expired()) throw firstError;
       if (!isRecoverableSessionError(firstError)) throw firstError;
       const readOnly = ['screenshot', 'source', 'windowSize'].includes(payload.action);
-      const rejectedSession = /invalid session|session (?:does not exist|not found)/i.test(
+      const rejectedSession = /invalid session|no active driver session|session (?:does not exist|not found)/i.test(
         firstError?.message || String(firstError)
       );
       if (!readOnly && !rejectedSession) {

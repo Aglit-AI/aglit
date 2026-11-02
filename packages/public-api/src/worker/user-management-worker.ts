@@ -5960,12 +5960,12 @@ app.get('/me/devices', requireAuth, async c => {
       const device = mergeDeviceTelemetry(registration, [telemetry.get(registration.deviceId)]);
       // Workspace bindings come from account setup, not centrally authored device records.
       const associated = teams.filter(team => team.deviceIds.includes(device.deviceId));
-      const workspaces = associated.length ? associated.map(team => ({
+      const workspaces = associated.map(team => ({
         workspaceId: team.workspaceId, slug: team.workspaceId, displayName: team.workspaceName,
         companyId: team.companyId, teamId: team.teamId,
         primaryAssistantAgentId: team.deviceAgentIds?.[device.deviceId] ?? (team.managerDeviceId === device.deviceId ? team.managerAgentId : undefined),
         primaryAssistantName: device.deviceName,
-      })) : (device.managedWorkspaces ?? []).map(({ remoteAccessAllowedEmailPatterns: _retired, remoteAccessAllowedEmailPatternsOverride: _override, ...workspace }) => workspace);
+      }));
       const workspaceId = extractFirstManagedWorkspaceId(workspaces);
       return [device.deviceId, {
         ...device, enabled: device.enabled !== false,

@@ -23,7 +23,6 @@ stages:
         - id: canary
           name: Canary
           command: deploy:canary
-          retry: automatic
           metadata:
             - label: npm
               url: https://www.npmjs.com/package/@aglit-ai/cli
@@ -31,11 +30,9 @@ stages:
             - id: verify-canary
               name: Canary verification
               command: deploy:verify-canary
-              retry: automatic
         - id: default
           name: Production
           command: deploy
-          retry: automatic
           metadata:
             - label: npm
               url: https://www.npmjs.com/package/@aglit-ai/cli
@@ -43,7 +40,6 @@ stages:
             - id: verify-production
               name: Production verification
               command: deploy:verify-production
-              retry: automatic
       windows:
         - id: build
           name: Build
@@ -53,7 +49,6 @@ stages:
         - id: canary
           name: Canary
           command: deploy:canary
-          retry: automatic
           metadata:
             - label: npm
               url: https://www.npmjs.com/package/@aglit-ai/cli
@@ -61,11 +56,9 @@ stages:
             - id: verify-canary
               name: Canary verification
               command: deploy:verify-canary
-              retry: automatic
         - id: default
           name: Production
           command: deploy
-          retry: automatic
           metadata:
             - label: npm
               url: https://www.npmjs.com/package/@aglit-ai/cli
@@ -73,4 +66,3 @@ stages:
             - id: verify-production
               name: Production verification
               command: deploy:verify-production
-              retry: automatic

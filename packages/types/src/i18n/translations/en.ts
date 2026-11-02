@@ -3949,6 +3949,7 @@ export const en = {
         closeWindow: 'You can close this window and return to your app.',
         verifyDevice: 'Verify this device',
         enterCodeDescription: 'Enter the one-time code shown on your desktop app to continue.',
+        enterCodeForDeviceDescription: 'Enter the one-time code shown on {{deviceName}} to continue.',
         sixDigitCode: '6-digit code',
         sendNewCode: 'Send new code',
         sending: 'Sending…',

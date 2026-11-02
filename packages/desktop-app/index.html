@@ -6,7 +6,7 @@
       name="viewport"
       content="width=device-width, initial-scale=1.0, viewport-fit=cover"
     />
-    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' blob: http://localhost:* http://127.0.0.1:* https://static.cloudflareinsights.com https://www.googletagmanager.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https: http://localhost:* http://127.0.0.1:* aglit-ai: https://www.google-analytics.com; media-src 'self' data: blob: http://localhost:* http://127.0.0.1:* https: aglit-ai:; connect-src 'self' blob: http://localhost:* http://127.0.0.1:* ws://localhost:* ws://127.0.0.1:* https://api.anthropic.com https://*.googleapis.com https://accounts.google.com https://cloudflareinsights.com https://www.google-analytics.com https://region1.google-analytics.com https://analytics.google.com https://region1.analytics.google.com https://stats.g.doubleclick.net https://www.googletagmanager.com https://*.aglit.ai wss://*.aglit.ai https://*.trycloudflare.com wss://*.trycloudflare.com; worker-src 'self' blob:; frame-src 'self' http://localhost:* http://127.0.0.1:* https://drive.google.com https://*.googleapis.com https://accounts.google.com https://*.aglit.ai https://*.trycloudflare.com; form-action 'self' 'unsafe-inline' https://*.aglit.ai https://54742686000f9a2d5423f70e6b01761ebb160ce5.aglit.ai https://*.trycloudflare.com https://claude.ai https://chatgpt.com https://playground.ai.cloudflare.com https://claude.ai;">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval' 'unsafe-inline' blob: http://localhost:* http://127.0.0.1:* https://static.cloudflareinsights.com https://www.googletagmanager.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https: http://localhost:* http://127.0.0.1:* aglit-ai: https://www.google-analytics.com; media-src 'self' data: blob: http://localhost:* http://127.0.0.1:* https: aglit-ai:; connect-src 'self' blob: http://localhost:* http://127.0.0.1:* ws://localhost:* ws://127.0.0.1:* https://api.anthropic.com https://*.googleapis.com https://accounts.google.com https://cloudflareinsights.com https://www.google-analytics.com https://region1.google-analytics.com https://analytics.google.com https://region1.analytics.google.com https://stats.g.doubleclick.net https://www.googletagmanager.com https://*.aglit.ai wss://*.aglit.ai https://*.trycloudflare.com wss://*.trycloudflare.com; worker-src 'self' blob:; frame-src 'self' http://localhost:* http://127.0.0.1:* https://drive.google.com https://*.googleapis.com https://accounts.google.com https://*.aglit.ai https://*.trycloudflare.com; form-action 'self' 'unsafe-inline' https://*.aglit.ai https://54742686000f9a2d5423f70e6b01761ebb160ce5.aglit.ai https://*.trycloudflare.com https://claude.ai https://chatgpt.com https://playground.ai.cloudflare.com https://claude.ai;">
     <title>Aglit Mini Computer</title>
     <script>
       (async function() {
@@ -321,7 +321,7 @@
                 lineno: event.lineno, colno: event.colno
               });
             }
-          });
+          }, true);
           window.addEventListener('unhandledrejection', function(event) {
             if (window.__AGLIT_ERROR_LOG__.length < 20) {
               window.__AGLIT_ERROR_LOG__.push({
@@ -332,13 +332,13 @@
           });
         }
 
-        function showStartupFailure() {
+        function showStartupFailure(message) {
           var root = document.getElementById('root');
           var splash = document.getElementById('initial-startup-screen');
           if (!splash || (root && root.hasChildNodes())) return;
           splash.classList.add('startup-failed');
           document.getElementById('initial-startup-status').textContent =
-            'Aglit could not finish loading. Please reload to try again.';
+            message || 'Aglit could not finish loading. Please reload to try again.';
         }
         document.getElementById('initial-startup-retry').onclick = function() {
           window.location.reload();
@@ -371,7 +371,7 @@
           if (root && root.hasChildNodes()) {
             hideStartupScreen();
           } else {
-            showStartupFailure();
+            showStartupFailure('Aglit is taking longer than usual to load. You can wait or reload.');
           }
         }, startupTimeoutMs);
       })();

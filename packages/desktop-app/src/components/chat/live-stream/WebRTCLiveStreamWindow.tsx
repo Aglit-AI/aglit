@@ -1,0 +1,1611 @@
+import { recordNativeInputStage } from './nativeInputDiagnostics';
+import { nativeBrowserUi as p1_browserTools, nativeComputerUi as p1_desktopTools } from '../../../utils/native-control-ui';
+/* eslint-disable max-lines */
+import { useTypedTranslation } from '@/i18n';
+
+import { memo, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { VmDisplayVisibilityContext } from './VmDisplayVisibilityContext';
+
+import {
+  type LiveStream,
+  RuntimeApiEndpoint,
+  type ToolAnnotation,
+  type VisualFrame,
+  WELL_KNOWN_APP_IDS,
+} from '@aglit-ai/types';
+
+import { isCustomerHostGuestView } from '../../../api/customer-host-transport';
+import { isPrivateNativeRuntimeView } from '../../../api/private-native-runtime';
+import { getRuntimeAPI } from '../../../api/runtime-api';
+import { getRemoteRuntime } from '../../../config/remote-runtime';
+
+import { useAttachmentStorageKey, useAttachmentStore } from '../../../stores/attachmentStore';
+import { useLiveStreamStore } from '../../../stores/liveStreamStore';
+import { useRemoteScopeStore } from '../../../stores/remoteScopeStore';
+import { detectMobileEmbed, hasMobileRemoteRequestAuthMaterial } from '../../../utils/mobileEmbed';
+import { reportRemoteDeviceReachable } from '../../../utils/remoteDeviceHealth';
+import { isDeviceScopedRemoteDesktopStream } from '../remoteDesktopSessionIds';
+import {
+  AppControlPickerDialog,
+  type AppControlTarget,
+  DESKTOP_CONTROL_APP_ID,
+} from './AppControlPickerDialog';
+import { PREVIEW_FOOTER_HEIGHT } from './LiveStreamWindowFooter';
+import { WebRTCLiveStreamPlayer } from './WebRTCLiveStreamPlayer';
+import { WebRtcLiveStreamHeaderControls } from './WebRtcLiveStreamHeaderControls';
+import { useDesktopWebAuthnViewer } from './useDesktopWebAuthnViewer';
+import {
+  PREVIEW_HEIGHT_BORDERLESS,
+  PREVIEW_HEIGHT_SIDE,
+  PREVIEW_HEIGHT_SIDE_COMPACT,
+  type VisualStreamWindowProps,
+} from './live-stream-props';
+import {
+  type RemoteDesktopInputControlUiState,
+  canDispatchRemoteDesktopInput,
+} from './remoteDesktopInputControl';
+import {
+  AssignedStreamDeviceSelector,
+  useAssignedStreamDevices,
+  useDeviceDesktopAgentId,
+} from './useAssignedStreamDevices';
+import { getVisualStreamType } from './useVisualStreamInteraction';
+import {
+  type LocalCursorOverlayState,
+  useWebRtcLiveStreamInteractions,
+} from './useWebRtcLiveStreamInteractions';
+import { useWebRtcLiveStreamViewer } from './useWebRtcLiveStreamViewer';
+import type {
+  WebRtcAudioWarningKind,
+  WebRtcInputSessionBinding,
+} from './useWebRtcLiveStreamViewerHelpers';
+import { useWebRtcViewerState } from './useWebRtcViewerState';
+import { selectFilteredVisualFrames } from './visualFrameFilter';
+import {
+  hasVisualStreamInteractionContext,
+  resolveBrowserStreamTarget,
+  resolveDesktopDisplayId,
+  shouldUseDedicatedWebRtcVisualStream,
+} from './visualStreamIdentity';
+import { resolveWebRtcSignalingSessionId } from './webRtcLiveStreamSessionScope';
+import {
+  formatFooterText,
+  getLatestAnnotation,
+  getVisualFrames,
+  isLowLevelInteractionAnnotation,
+  isScopedRemoteChat,
+} from './webRtcLiveStreamShared';
+import {
+  claimWebRtcViewerForStream,
+  isWebRtcStreamSurfaceInteractive,
+  releaseWebRtcViewerForStream,
+  subscribeWebRtcViewerAvailability,
+} from './webRtcLiveStreamState';
+
+const buildActionFrameMap = (
+  visualFrames: ReturnType<typeof getVisualFrames>,
+  annotations: ToolAnnotation[] | undefined
+): Map<number, ToolAnnotation> => {
+  const map = new Map<number, ToolAnnotation>();
+  if (visualFrames.length === 0 || !annotations?.length) {
+    return map;
+  }
+
+  const findClosestFrameIndex = (targetTimestamp: number): number => {
+    let low = 0;
+    let high = visualFrames.length - 1;
+
+    if (targetTimestamp <= visualFrames[0].timestamp) {
+      return 0;
+    }
+    if (targetTimestamp >= visualFrames[visualFrames.length - 1].timestamp) {
+      return visualFrames.length - 1;
+    }
+
+    while (low <= high) {
+      const mid = Math.floor((low + high) / 2);
+      if (visualFrames[mid].timestamp === targetTimestamp) {
+        return mid;
+      }
+      if (visualFrames[mid].timestamp < targetTimestamp) {
+        low = mid + 1;
+      } else {
+        high = mid - 1;
+      }
+    }
+
+    const lower = Math.max(0, high);
+    const upper = Math.min(visualFrames.length - 1, low);
+    const diffLower = Math.abs(targetTimestamp - visualFrames[lower].timestamp);
+    const diffUpper = Math.abs(targetTimestamp - visualFrames[upper].timestamp);
+    return diffLower <= diffUpper ? lower : upper;
+  };
+
+  annotations.forEach(annotation => {
+    const actionTimestamp = annotation.timestamp;
+    if (!Number.isFinite(actionTimestamp)) {
+      return;
+    }
+    const closestFrameIndex = findClosestFrameIndex(actionTimestamp);
+    const frame = visualFrames[closestFrameIndex];
+    if (!frame) {
+      return;
+    }
+    if (Math.abs(actionTimestamp - frame.timestamp) < 10_000) {
+      map.set(closestFrameIndex, annotation);
+    }
+  });
+
+  return map;
+};
+
+type DesktopDisplayBounds = { x?: number; y?: number; width: number; height: number };
+
+const normalizeDesktopDisplayBounds = (value: unknown): DesktopDisplayBounds | undefined => {
+  if (!value || typeof value !== 'object') {
+    return undefined;
+  }
+  const record = value as Record<string, unknown>;
+  const width =
+    typeof record.width === 'number' && Number.isFinite(record.width) ? record.width : 0;
+  const height =
+    typeof record.height === 'number' && Number.isFinite(record.height) ? record.height : 0;
+  if (width <= 0 || height <= 0) {
+    return undefined;
+  }
+  return {
+    ...(typeof record.x === 'number' && Number.isFinite(record.x) ? { x: record.x } : {}),
+    ...(typeof record.y === 'number' && Number.isFinite(record.y) ? { y: record.y } : {}),
+    width,
+    height,
+  };
+};
+
+export type WebRTCLiveStreamWindowProps = VisualStreamWindowProps;
+
+export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
+  props: WebRTCLiveStreamWindowProps
+) {
+  const { visible } = useContext(VmDisplayVisibilityContext);
+  return visible ? <VisibleWebRTCLiveStreamWindow {...props} /> : null;
+});
+
+const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindow(
+  props: WebRTCLiveStreamWindowProps
+) {
+  const {
+    event,
+    allowPreviewWebRtc = false,
+    interactionBlocked = false,
+    suppressInteractionBlockedNotice = false,
+    variant = 'full',
+    fitPreviewToContent = false,
+    showControls = true,
+    showAuditFramesByDefault = false,
+    className,
+    onChangeStartFrame,
+    zIndex,
+    compact,
+    borderless = false,
+    onBack,
+    showFooter = true,
+    forceWindowChrome = false,
+    suppressInternalLandscapeRotation = false,
+    suppressStatusOverlay = false,
+    onOpenStream,
+    allowOpenChatButton = false,
+    onOpenChat,
+    onOpenComputer,
+    onOpenTerminal,
+    onToggleFullscreen,
+    isFullscreenOverride,
+    fullBleed = false,
+    showDesktopActionControls = true,
+    showAppPickerControl = true,
+    isDemoComputer = false,
+    onAskMillyAboutHiring,
+    deviceId,
+    onRetryConnection,
+    attachmentSessionId,
+    attachmentStorageKey,
+    signalingSessionId,
+  } = props;
+  const {
+    streamId,
+    sessionId,
+    agentId: suppliedAgentId,
+    appId,
+    appName,
+    windowId,
+    tabId,
+    windowName,
+    frames,
+    annotations,
+    status,
+  } = event;
+  const { t } = useTypedTranslation();
+
+  const isPreview = variant === 'preview';
+  const [framesVisible, setFramesVisible] = useState(showAuditFramesByDefault);
+  const [appControlPickerOpen, setAppControlPickerOpen] = useState(false);
+  const [speakerAudioEnabled, setSpeakerAudioEnabled] = useState(false);
+  const [viewerMicrophoneEnabled, setViewerMicrophoneEnabled] = useState(false);
+  const [webRtcAudioWarnings, setWebRtcAudioWarnings] = useState<
+    Partial<Record<WebRtcAudioWarningKind, string>>
+  >({});
+  const handleAudioWarning = useCallback((kind: WebRtcAudioWarningKind, message: string | null) => {
+    setWebRtcAudioWarnings(previous => ({ ...previous, [kind]: message ?? undefined }));
+  }, []);
+  const handleViewerMicrophoneCaptureFailed = useCallback(() => {
+    setViewerMicrophoneEnabled(false);
+  }, []);
+  const handleAudioPlaybackBlocked = useCallback(() => {
+    setSpeakerAudioEnabled(false);
+    handleAudioWarning(
+      'speaker',
+      'Audio playback was blocked. Turn speaker audio on to try again.'
+    );
+  }, [handleAudioWarning]);
+  useEffect(() => {
+    setWebRtcAudioWarnings({});
+  }, [deviceId, sessionId, streamId]);
+  const [streamRotationEnabled, setStreamRotationEnabled] = useState(false);
+  const [keyboardPanelHost, setKeyboardPanelHost] = useState<HTMLDivElement | null>(null);
+  const sideHeight = compact ? PREVIEW_HEIGHT_SIDE_COMPACT : PREVIEW_HEIGHT_SIDE;
+  const basePreviewHeight = sideHeight;
+  const previewHeight = borderless ? PREVIEW_HEIGHT_BORDERLESS : basePreviewHeight;
+  const webRtcSignalingSessionId = resolveWebRtcSignalingSessionId(signalingSessionId, sessionId);
+  const containerHeight = previewHeight - 10;
+  const previewBodyHeight = borderless ? containerHeight : containerHeight - PREVIEW_FOOTER_HEIGHT;
+
+  const streamType = useMemo(() => getVisualStreamType(appId, event.type), [appId, event.type]);
+  const deviceDesktop = isDeviceScopedRemoteDesktopStream({
+    deviceId,
+    sessionId: webRtcSignalingSessionId,
+    streamType,
+  });
+  const deviceOwnerAgentId = useDeviceDesktopAgentId({ deviceId }) ??
+    (isPrivateNativeRuntimeView() ? suppliedAgentId : null);
+  const assignedDevices = useAssignedStreamDevices({
+    enabled: streamType === 'desktop',
+    sessionId: webRtcSignalingSessionId,
+    agentId: deviceDesktop ? deviceOwnerAgentId : suppliedAgentId,
+    deviceId,
+    initialDeviceId: event.registeredDeviceId,
+  });
+  const agentId = deviceDesktop
+    ? (assignedDevices.ownerAgentId ?? deviceOwnerAgentId ?? undefined)
+    : suppliedAgentId;
+  const registeredDeviceId =
+    assignedDevices.selectedId && assignedDevices.selectedId !== deviceId
+      ? assignedDevices.selectedId
+      : null;
+  const webrtcStreamId = registeredDeviceId ? `device:${registeredDeviceId}` : streamId;
+  const mediaScopeKey = JSON.stringify([
+    isDeviceScopedRemoteDesktopStream({
+      deviceId,
+      sessionId: webRtcSignalingSessionId,
+      streamType,
+    })
+      ? null
+      : agentId,
+    webRtcSignalingSessionId,
+    deviceId,
+    registeredDeviceId ?? deviceId,
+  ]);
+  const usesAssignedDeviceMedia = Boolean(registeredDeviceId && registeredDeviceId !== deviceId);
+  const selectedMediaEvent = useMemo(
+    () =>
+      usesAssignedDeviceMedia && registeredDeviceId !== event.registeredDeviceId
+        ? { ...event, frames: [], displayBounds: undefined }
+        : event,
+    [event, usesAssignedDeviceMedia, registeredDeviceId]
+  );
+  const selectedPeripheral = Boolean(
+    registeredDeviceId && assignedDevices.selected?.kind !== 'laptop'
+  );
+  const desktopWebAuthn = useDesktopWebAuthnViewer(JSON.stringify([
+    mediaScopeKey, webrtcStreamId, agentId, streamType, selectedPeripheral,
+  ]), streamType === 'desktop' && !registeredDeviceId);
+  useEffect(() => {
+    setStreamRotationEnabled(false);
+  }, [streamId, registeredDeviceId]);
+  useEffect(() => {
+    if (!isFullscreenOverride) {
+      setStreamRotationEnabled(false);
+    }
+  }, [isFullscreenOverride]);
+  const visualFrames = useMemo(() => getVisualFrames(frames), [frames]);
+  const frameToActionMap = useMemo(
+    () => buildActionFrameMap(visualFrames, annotations),
+    [visualFrames, annotations]
+  );
+  const auditFrames = useMemo(
+    () =>
+      frameToActionMap.size > 0
+        ? selectFilteredVisualFrames(visualFrames, frameToActionMap, annotations, false)
+        : [],
+    [annotations, visualFrames, frameToActionMap]
+  );
+  const timelineFrames = useMemo(
+    () =>
+      showAuditFramesByDefault
+        ? selectFilteredVisualFrames(visualFrames, frameToActionMap, annotations, false)
+        : auditFrames,
+    [annotations, auditFrames, frameToActionMap, showAuditFramesByDefault, visualFrames]
+  );
+  const currentFrame = visualFrames[visualFrames.length - 1] ?? null;
+  const [liveDesktopDisplayBounds, setLiveDesktopDisplayBounds] =
+    useState<DesktopDisplayBounds | null>(null);
+  useEffect(() => {
+    setLiveDesktopDisplayBounds(null);
+  }, [sessionId, streamId]);
+  const handleHostDisplayBounds = useCallback((value: unknown) => {
+    const next = normalizeDesktopDisplayBounds(value);
+    if (!next) {
+      return;
+    }
+    setLiveDesktopDisplayBounds(previous =>
+      previous?.x === next.x &&
+      previous?.y === next.y &&
+      previous?.width === next.width &&
+      previous?.height === next.height
+        ? previous
+        : next
+    );
+  }, []);
+  const desktopMetadataFrame = useMemo<VisualFrame | null>(() => {
+    if (streamType !== 'desktop' || currentFrame) {
+      return null;
+    }
+    const displayBounds = normalizeDesktopDisplayBounds(
+      (event as LiveStream & { displayBounds?: unknown }).displayBounds
+    );
+    if (!displayBounds) {
+      return null;
+    }
+    return {
+      type: 'visual',
+      path: '',
+      timestamp: event.updatedAt ?? event.timestamp ?? Date.now(),
+      viewportWidth: displayBounds.width,
+      viewportHeight: displayBounds.height,
+      captureWidth: displayBounds.width,
+      captureHeight: displayBounds.height,
+      displayBounds,
+      devicePixelRatio: 1,
+    };
+  }, [currentFrame, event, streamType]);
+  const currentInteractionFrame = useMemo<VisualFrame | null>(() => {
+    const base = currentFrame ?? desktopMetadataFrame;
+    if (streamType !== 'desktop' || !liveDesktopDisplayBounds) {
+      return base;
+    }
+    return {
+      ...(base ?? {
+        type: 'visual',
+        path: '',
+        timestamp: Date.now(),
+        devicePixelRatio: 1,
+      }),
+      viewportWidth: liveDesktopDisplayBounds.width,
+      viewportHeight: liveDesktopDisplayBounds.height,
+      displayBounds: liveDesktopDisplayBounds,
+    };
+  }, [currentFrame, desktopMetadataFrame, liveDesktopDisplayBounds, streamType]);
+  const latestAnnotation = useMemo(() => getLatestAnnotation(annotations), [annotations]);
+  const filteredLatestAnnotation = useMemo(() => {
+    if (!isScopedRemoteChat() || !isLowLevelInteractionAnnotation(latestAnnotation)) {
+      return latestAnnotation;
+    }
+    return null;
+  }, [latestAnnotation]);
+  const footerText = useMemo(
+    () => formatFooterText(filteredLatestAnnotation),
+    [filteredLatestAnnotation]
+  );
+  const normalizedStreamStatus = typeof status === 'string' ? status.trim().toLowerCase() : '';
+  const isDeadStreamStatus =
+    normalizedStreamStatus === 'ended' ||
+    normalizedStreamStatus === 'stopped' ||
+    normalizedStreamStatus === 'completed' ||
+    normalizedStreamStatus === 'error';
+  const shouldUseDedicatedWebRtc = shouldUseDedicatedWebRtcVisualStream({
+    appId,
+    allowPreviewWebRtc,
+    variant,
+    status,
+    sessionId,
+    streamId,
+    streamType,
+    windowId,
+    latestActivityTimestamp: currentFrame?.timestamp ?? event.updatedAt ?? event.timestamp ?? null,
+  });
+  const shouldReconnectScopedRemoteDesktop =
+    isScopedRemoteChat() &&
+    (streamType === 'desktop' || streamType === 'app' || streamType === 'browser') &&
+    Boolean(sessionId) &&
+    Boolean(streamId);
+  const remoteRuntimeState = getRemoteRuntime();
+  const canAttachDedicatedWebRtcViewer =
+    remoteRuntimeState.enabled || isPrivateNativeRuntimeView() || shouldReconnectScopedRemoteDesktop;
+  const shouldAttachDedicatedWebRtc =
+    canAttachDedicatedWebRtcViewer &&
+    shouldUseDedicatedWebRtc &&
+    (!isDeadStreamStatus || shouldReconnectScopedRemoteDesktop);
+  const remoteScopeDeviceId = useRemoteScopeStore(state => state.deviceId);
+  useRemoteScopeStore(state => state.authReady);
+  const expectedMobileRemoteDeviceId = deviceId?.trim() || remoteScopeDeviceId?.trim() || null;
+  const remoteRuntimeAuthReady =
+    isPrivateNativeRuntimeView() ||
+    !remoteRuntimeState.enabled ||
+    remoteRuntimeState.authReady ||
+    (detectMobileEmbed() && hasMobileRemoteRequestAuthMaterial(expectedMobileRemoteDeviceId));
+  const { browserTabId, browserInteractionWindowId } = useMemo(
+    () =>
+      resolveBrowserStreamTarget({
+        appId,
+        streamId,
+        windowId,
+        tabId,
+        streamType,
+      }),
+    [appId, streamId, streamType, windowId, tabId]
+  );
+  const desktopDisplayId = useMemo(
+    () =>
+      resolveDesktopDisplayId({
+        streamId,
+        streamType,
+        windowId,
+      }),
+    [streamId, streamType, windowId]
+  );
+  const hasInteractionContext = useMemo(
+    () =>
+      hasVisualStreamInteractionContext({
+        sessionId,
+        agentId,
+        streamType,
+        appId,
+        browserInteractionWindowId,
+        browserTabId,
+      }),
+    [agentId, appId, browserInteractionWindowId, browserTabId, sessionId, streamType]
+  );
+
+  const canToggleFramesVisible =
+    !isPreview && timelineFrames.length > 1 && typeof onChangeStartFrame === 'function';
+  const showTimeline = canToggleFramesVisible && framesVisible;
+
+  useEffect(() => {
+    if (typeof window === 'undefined') {
+      return;
+    }
+    const debugState = {
+      component: 'WebRTCLiveStreamWindow',
+      sessionId: sessionId ?? null,
+      streamId: streamId ?? null,
+      desktopDisplayId: desktopDisplayId ?? null,
+      appId: appId ?? null,
+      streamType,
+      status,
+      allowPreviewWebRtc,
+      shouldUseDedicatedWebRtc,
+      canAttachDedicatedWebRtcViewer,
+      shouldAttachDedicatedWebRtc,
+      isDeadStreamStatus,
+      shouldReconnectScopedRemoteDesktop,
+      visualFrameCount: visualFrames.length,
+      auditFrameCount: auditFrames.length,
+      actionAnnotationCount: frameToActionMap.size,
+    };
+    const nextDebugState = {
+      ...((window as any).__aglitRemoteDesktopWebRtcDebugState ?? {}),
+      window: debugState,
+    };
+    (window as any).__aglitRemoteDesktopWebRtcDebugState = nextDebugState;
+    (window as any).__AGLIT_REMOTE_DESKTOP_WEBRTC_DEBUG__ = nextDebugState;
+    const nodeId = 'aglit-remote-desktop-viewer-debug';
+    let node = document.getElementById(nodeId) as HTMLScriptElement | null;
+    if (!node) {
+      node = document.createElement('script');
+      node.id = nodeId;
+      node.type = 'application/json';
+      document.body.appendChild(node);
+    }
+    node.textContent = JSON.stringify(debugState);
+    if ((window as any).__AGLIT_DEBUG_WEBRTC__ === true) {
+      console.log('[WebRTCLiveStreamWindow] Dedicated viewer state', debugState);
+    }
+  }, [
+    appId,
+    allowPreviewWebRtc,
+    desktopDisplayId,
+    isDeadStreamStatus,
+    canAttachDedicatedWebRtcViewer,
+    shouldReconnectScopedRemoteDesktop,
+    sessionId,
+    shouldAttachDedicatedWebRtc,
+    shouldUseDedicatedWebRtc,
+    status,
+    streamId,
+    streamType,
+    auditFrames.length,
+    frameToActionMap.size,
+    visualFrames.length,
+  ]);
+  const {
+    restartNonce,
+    setRestartNonce,
+    setWebRtcBootstrapping,
+    setWebRtcConnected,
+    setWebRtcRemoteStream,
+    setWebRtcUnavailableMessage,
+    webRtcBootstrapping,
+    webRtcClientActive,
+    webRtcConnectTimeoutRef,
+    webRtcConnected,
+    webRtcConnectedRef,
+    webRtcInputReliableChannelRef,
+    webRtcInputVolatileChannelRef,
+    webRtcInstanceTokenRef,
+    webRtcPeerRef,
+    webRtcPollTimerRef,
+    webRtcRemoteStream,
+    webRtcRestartTimerRef,
+    webRtcSessionId,
+    webRtcSessionIdRef,
+    webRtcSinceRef,
+    webRtcSoftRetryCountRef,
+    webRtcStartingRef,
+    webRtcStateKey,
+    webRtcUnavailableMessage,
+    webRtcVideoRef,
+  } = useWebRtcViewerState({
+    registeredDeviceId,
+    sessionId,
+    streamId: webrtcStreamId,
+  });
+  const [remoteCursorOverlay, setRemoteCursorOverlay] = useState<LocalCursorOverlayState>({
+    visible: false,
+    x: 0,
+    y: 0,
+    pressed: false,
+    pulseKey: 0,
+    cursorShape: 'default',
+    source: 'host',
+  });
+  const webRtcViewerOwnerTokenRef = useRef(Symbol('WebRTC live stream viewer'));
+  const automaticRepairAttemptRef = useRef(0);
+  const [webRtcViewerClaimed, setWebRtcViewerClaimed] = useState(false);
+  const [webRtcInputReady, setWebRtcInputReady] = useState(false);
+  const [webRtcInputSessionBinding, setWebRtcInputSessionBinding] =
+    useState<WebRtcInputSessionBinding | null>(null);
+  // Native presentation IDs are not the server-owned chat lease used for input.
+  // A changed target or peer must wait for its own resolved binding.
+  const inputSessionId =
+    webRtcInputSessionBinding?.viewerStateKey === webRtcStateKey &&
+    webRtcInputSessionBinding?.webrtcSessionId === webRtcSessionId &&
+    webRtcInputSessionBinding?.webrtcSessionId === webRtcSessionIdRef.current
+      ? webRtcInputSessionBinding.chatSessionId
+      : isPrivateNativeRuntimeView()
+        ? null
+        : sessionId;
+
+  const [isNativePlayerFullscreen, setIsNativePlayerFullscreen] = useState(false);
+  const [desktopInputControl, setDesktopInputControl] = useState<RemoteDesktopInputControlUiState>({
+    connectedEmails: [],
+    hasControl: false,
+    ownerEmail: null,
+  });
+  const takeDesktopInputControlRef = useRef<(() => void) | null>(null);
+  const handleToggleSpeakerAudio = useCallback(() => {
+    const nextValue = !speakerAudioEnabled;
+    handleAudioWarning('speaker', null);
+    const video = webRtcVideoRef.current;
+    if (video) {
+      video.muted = !nextValue;
+      video.defaultMuted = !nextValue;
+      video.volume = nextValue ? 1 : 0;
+    }
+    if (nextValue && video) {
+      // Unlock audible playback while this click still has browser activation.
+      // Capture/transport negotiation continues asynchronously below.
+      try {
+        void video.play().catch(error => {
+          if (!video.muted && error instanceof Error && error.name === 'NotAllowedError') {
+            handleAudioPlaybackBlocked();
+          }
+        });
+      } catch {
+        handleAudioPlaybackBlocked();
+      }
+    }
+    setSpeakerAudioEnabled(nextValue);
+  }, [handleAudioPlaybackBlocked, handleAudioWarning, speakerAudioEnabled, webRtcVideoRef]);
+  const handleToggleViewerMicrophone = useCallback(() => {
+    handleAudioWarning('microphone', null);
+    setViewerMicrophoneEnabled(value => !value);
+  }, [handleAudioWarning]);
+  useEffect(() => {
+    if (!webRtcClientActive || !shouldAttachDedicatedWebRtc || !webRtcStateKey) {
+      setWebRtcViewerClaimed(false);
+      return;
+    }
+
+    const ownerToken = webRtcViewerOwnerTokenRef.current;
+    let disposed = false;
+    let reportedWaiting = false;
+    const claimViewer = () => {
+      if (disposed) {
+        return;
+      }
+      const claimed = claimWebRtcViewerForStream(webRtcStateKey, ownerToken);
+      setWebRtcViewerClaimed(claimed);
+      if (!claimed && !reportedWaiting) {
+        reportedWaiting = true;
+        console.info('[WebRTCLiveStreamWindow] Waiting for existing viewer handoff', {
+          sessionId,
+          streamId,
+          webRtcStateKey,
+        });
+      }
+    };
+
+    // Subscribe before the first claim so an overlapping minimized/fullscreen handoff cannot
+    // release ownership in the gap between a failed claim and listener registration.
+    const unsubscribe = subscribeWebRtcViewerAvailability(webRtcStateKey, claimViewer);
+    claimViewer();
+
+    return () => {
+      disposed = true;
+      unsubscribe();
+      releaseWebRtcViewerForStream(webRtcStateKey, ownerToken);
+    };
+  }, [sessionId, shouldAttachDedicatedWebRtc, streamId, webRtcStateKey, webRtcClientActive]);
+  const shouldAttachOwnedDedicatedWebRtc = shouldAttachDedicatedWebRtc && webRtcViewerClaimed;
+  const canDispatchDesktopInput = canDispatchRemoteDesktopInput({
+    streamType,
+    control: desktopInputControl,
+    isRegisteredPeripheral: selectedPeripheral,
+  });
+  const isRtcInteractive =
+    shouldAttachOwnedDedicatedWebRtc &&
+    (!deviceDesktop || Boolean(agentId)) &&
+    !interactionBlocked &&
+    isWebRtcStreamSurfaceInteractive({
+      isNativeFullscreen: isNativePlayerFullscreen,
+      isPreview,
+    }) &&
+    hasInteractionContext &&
+    webRtcConnected &&
+    (!registeredDeviceId ||
+      assignedDevices.selected?.capabilities.includes('pointer_input') === true) &&
+    canDispatchDesktopInput;
+  useEffect(() => {
+    recordNativeInputStage('surface', {
+      interactive: isRtcInteractive, control: canDispatchDesktopInput,
+      bound: Boolean(inputSessionId), connected: webRtcConnected,
+      reliable: webRtcInputReliableChannelRef.current?.readyState === 'open',
+    });
+  }, [isRtcInteractive, canDispatchDesktopInput, inputSessionId, webRtcConnected, webRtcInputReady]);
+  useEffect(() => {
+    if (streamType !== 'desktop' || !shouldAttachOwnedDedicatedWebRtc) {
+      return;
+    }
+    console.info('[WebRTCLiveStreamWindow] Desktop input surface', {
+      sessionId,
+      streamId,
+      webRtcConnected,
+      webRtcInputReady,
+      hasControl: desktopInputControl.hasControl,
+      ownerEmail: desktopInputControl.ownerEmail,
+      connectedEmails: desktopInputControl.connectedEmails,
+      canDispatchDesktopInput,
+      isRtcInteractive,
+      interactionBlocked,
+      hasInteractionContext,
+    });
+  }, [
+    canDispatchDesktopInput,
+    desktopInputControl.connectedEmails,
+    desktopInputControl.hasControl,
+    desktopInputControl.ownerEmail,
+    hasInteractionContext,
+    interactionBlocked,
+    isRtcInteractive,
+    sessionId,
+    shouldAttachOwnedDedicatedWebRtc,
+    streamId,
+    streamType,
+    webRtcConnected,
+    webRtcInputReady,
+  ]);
+
+  const {
+    handleClick,
+    handleContextMenu,
+    handleDoubleClick,
+    handleFileDrop,
+    handleFixedKey,
+    handleDeviceButton,
+    handleKeyboardCaptureInput,
+    handleKeyDown,
+    handleNativeKeyboardKeyDown,
+    handleMouseDown,
+    handleMouseMove,
+    handleMouseUp,
+    handlePointerDown,
+    handlePointerEnter,
+    handlePointerLeave,
+    handleLostPointerCapture,
+    handlePointerMove,
+    handlePointerCancel,
+    handlePointerUp,
+    handlePlatformShortcut,
+    handleRemoteControlCopyShortcut,
+    handleRemoteCopyShortcut,
+    handleRemotePasteShortcut,
+    handleReturnKeySubmit,
+    handleSearchShortcut,
+    handleTouchCancel,
+    handleTouchEnd,
+    handleTouchMove,
+    handleTouchStart,
+    handleTypeSubmit,
+    handlePasswordSubmit,
+    handleVideoLoadedMetadata,
+    handleWheel,
+    interactiveContainerRef,
+    keyboardCaptureInputRef,
+    keyPanelRows,
+    localCursorOverlay,
+    modifierPanelRows,
+    pendingModifier,
+    panOffset,
+    pointerMode,
+    setPointerMode,
+    setShowTypePanel,
+    setTypeInput,
+    showTypePanel,
+    typeInput,
+    typeInputRef,
+    zoom,
+  } = useWebRtcLiveStreamInteractions({
+    registeredDeviceId,
+    agentId,
+    appId,
+    browserInteractionWindowId,
+    browserTabId,
+    currentFrame: usesAssignedDeviceMedia ? null : currentInteractionFrame,
+    desktopDisplayId: usesAssignedDeviceMedia ? null : desktopDisplayId,
+    deviceId,
+    hasInteractionContext,
+    isPreview,
+    // Media readiness makes the surface interactive. The input handshake only
+    // selects DataChannel vs authenticated HTTP fallback; it must not disable input.
+    isInteractive: isRtcInteractive && Boolean(inputSessionId),
+    remotePlatform: event.desktopPlatform ?? null,
+    sessionId: inputSessionId,
+    streamId: webrtcStreamId,
+    // Every input packet must bind to the live peer lease, including the
+    // primary desktop. The chat session identifies the conversation only.
+    webrtcSessionId: webRtcSessionId ?? webRtcSessionIdRef.current,
+    streamType,
+    webRtcInputReliableChannelRef,
+    webRtcInputVolatileChannelRef,
+    webRtcInputReady,
+    webRtcVideoRef,
+  });
+
+  const defaultAttachmentStorageKey = useAttachmentStorageKey(attachmentSessionId ?? sessionId ?? '', deviceId);
+  const storageKey = attachmentStorageKey ?? defaultAttachmentStorageKey;
+  const addPendingAttachments = useAttachmentStore(state => state.addPendingAttachments);
+
+  const handleDropFilesForStream = useCallback(
+    (files: File[], clientX: number, clientY: number) => {
+      const normalizedAttachmentSessionId =
+        typeof attachmentSessionId === 'string' && attachmentSessionId.trim().length > 0
+          ? attachmentSessionId.trim()
+          : null;
+
+      if (normalizedAttachmentSessionId && files.length > 0) {
+        const pendingAttachments = files.map(f => ({
+          file: f,
+          previewUrl: URL.createObjectURL(f),
+          name: f.name,
+          mimeType: f.type || 'application/octet-stream',
+          size: f.size || 0,
+          source: 'webrtc-live-stream-drop',
+          windowName: (event as any)?.title || (event as any)?.appName || undefined,
+        }));
+        addPendingAttachments(storageKey, pendingAttachments as any);
+      }
+
+      // Deliver the file(s) to the remote device too, so drops both attach to chat
+      // and land in ~/Desktop/Aglit-Transfers on the guest as focused app input.
+      if (handleFileDrop) {
+        void handleFileDrop(files, clientX, clientY);
+      }
+    },
+    [addPendingAttachments, attachmentSessionId, storageKey, event, handleFileDrop]
+  );
+
+  const formatTimestamp = useCallback((ts: number) => {
+    const date = new Date(ts);
+    const hours = String(date.getHours()).padStart(2, '0');
+    const minutes = String(date.getMinutes()).padStart(2, '0');
+    const seconds = String(date.getSeconds()).padStart(2, '0');
+    const ms = String(date.getMilliseconds()).padStart(3, '0')[0];
+    return `${hours}:${minutes}:${seconds}.${ms}`;
+  }, []);
+
+  const connectionDetails = useWebRtcLiveStreamViewer({
+    registeredDeviceId,
+    agentId,
+    appId,
+    appName,
+    browserInteractionWindowId,
+    browserTabId,
+    deviceId,
+    desktopDisplayId,
+    speakerAudioEnabled: selectedPeripheral ? false : speakerAudioEnabled,
+    viewerMicrophoneEnabled: selectedPeripheral ? false : viewerMicrophoneEnabled,
+    onAudioWarning: handleAudioWarning,
+    onViewerMicrophoneCaptureFailed: handleViewerMicrophoneCaptureFailed,
+    webAuthnEnabled: streamType === 'desktop' && !registeredDeviceId && desktopWebAuthn.enabled,
+    webAuthnGeneration: desktopWebAuthn.generation,
+    attachWebAuthnPeer: desktopWebAuthn.attachPeer,
+    restartNonce,
+    remoteRuntimeAuthReady,
+    sessionId: webRtcSignalingSessionId,
+    setRestartNonce,
+    setWebRtcBootstrapping,
+    setWebRtcConnected,
+    setWebRtcInputReady,
+    onInputSessionBinding: setWebRtcInputSessionBinding,
+    setDesktopInputControl,
+    takeDesktopInputControlRef,
+    onHostDisplayBounds: handleHostDisplayBounds,
+    setRemoteCursorOverlay,
+    setWebRtcRemoteStream,
+    setWebRtcUnavailableMessage,
+    shouldUseDedicatedWebRtc:
+      shouldAttachOwnedDedicatedWebRtc && (!deviceDesktop || Boolean(agentId)),
+    streamId: webrtcStreamId,
+    streamType,
+    webRtcConnectTimeoutRef,
+    webRtcClientActive,
+    webRtcConnected,
+    webRtcConnectedRef,
+    webRtcInputReliableChannelRef,
+    webRtcInputVolatileChannelRef,
+    webRtcInstanceTokenRef,
+    webRtcPeerRef,
+    webRtcPollTimerRef,
+    webRtcRestartTimerRef,
+    webRtcSessionIdRef,
+    webRtcSinceRef,
+    webRtcSoftRetryCountRef,
+    webRtcStartingRef,
+    webRtcStateKey,
+    webRtcUnavailableMessage,
+    webRtcVideoRef,
+    windowId,
+    windowName,
+  });
+
+  const handleRenderableWebRtcVideo = useCallback(() => {
+    if (!shouldAttachOwnedDedicatedWebRtc) {
+      return;
+    }
+    reportRemoteDeviceReachable({
+      deviceId: deviceId?.trim() || null,
+      source: 'desktop-video',
+    });
+    if (webRtcConnectTimeoutRef.current != null) {
+      window.clearTimeout(webRtcConnectTimeoutRef.current);
+      webRtcConnectTimeoutRef.current = null;
+    }
+    webRtcStartingRef.current = false;
+    if (!webRtcConnectedRef.current) {
+      webRtcConnectedRef.current = true;
+      setWebRtcConnected(true);
+    }
+    setWebRtcBootstrapping(false);
+    setWebRtcUnavailableMessage(null);
+  }, [
+    setWebRtcBootstrapping,
+    setWebRtcConnected,
+    setWebRtcUnavailableMessage,
+    shouldAttachOwnedDedicatedWebRtc,
+    deviceId,
+    webRtcConnectTimeoutRef,
+    webRtcConnectedRef,
+    webRtcStartingRef,
+  ]);
+
+  const handleRetryWebRtcConnection = useCallback(async () => {
+    setWebRtcUnavailableMessage(null);
+    setWebRtcBootstrapping(true);
+    try {
+      if (isScopedRemoteChat() && webRtcSignalingSessionId) {
+        const auth = await getRuntimeAPI().checkAuth(
+          webRtcSignalingSessionId
+        );
+        if (auth.authenticated === false) {
+          const authMessage =
+            'message' in auth && typeof auth.message === 'string' ? auth.message : null;
+          throw new Error(authMessage || 'The selected device session could not be refreshed.');
+        }
+      }
+      await onRetryConnection?.();
+      setRestartNonce(value => value + 1);
+    } catch (error) {
+      setWebRtcBootstrapping(false);
+      setWebRtcUnavailableMessage(
+        error instanceof Error ? error.message : 'Unable to refresh the selected stream session.'
+      );
+    }
+  }, [
+    onRetryConnection,
+    setRestartNonce,
+    setWebRtcBootstrapping,
+    setWebRtcUnavailableMessage,
+    webRtcSignalingSessionId,
+  ]);
+
+  useEffect(() => {
+    if (!webRtcUnavailableMessage || webRtcConnected || webRtcBootstrapping) {
+      automaticRepairAttemptRef.current = 0;
+      return;
+    }
+    const delayMs = Math.min(15_000, 1_000 * 2 ** automaticRepairAttemptRef.current);
+    const timer = window.setTimeout(() => {
+      automaticRepairAttemptRef.current += 1;
+      void handleRetryWebRtcConnection();
+    }, delayMs);
+    return () => window.clearTimeout(timer);
+  }, [handleRetryWebRtcConnection, webRtcBootstrapping, webRtcConnected, webRtcUnavailableMessage]);
+
+  const pendingModifierLabel = useMemo(() => {
+    if (!pendingModifier) return null;
+    return keyPanelRows.find(item => item.key === pendingModifier)?.label ?? pendingModifier;
+  }, [keyPanelRows, pendingModifier]);
+  const sendPreviewLabel = useMemo(() => {
+    if (!pendingModifierLabel) return t('common.action.send');
+    return t('liveStream.visualWindow.sendWithModifier', {
+      modifier: pendingModifierLabel,
+      text: typeInput || '...',
+    });
+  }, [pendingModifierLabel, t, typeInput]);
+  const publishSelectedControlStream = useCallback(
+    (stream: LiveStream) => {
+      if (!sessionId || !agentId) {
+        return;
+      }
+      useLiveStreamStore.getState().updateStream(sessionId, stream, agentId);
+      onOpenStream?.(sessionId, stream.streamId, 'app_control_picker_direct_webrtc');
+      window.setTimeout(() => {
+        window.dispatchEvent(
+          new CustomEvent(`aglit-session-event-${sessionId}`, {
+            detail: {
+              type: 'live_stream_expand',
+              streamId: stream.streamId,
+            },
+          })
+        );
+      }, 50);
+    },
+    [agentId, onOpenStream, sessionId]
+  );
+  const keepDesktopStreamPrimary = useCallback(() => {
+    const desktopStream =
+      (streamType === 'desktop' ? event : null) ??
+      props.availableVisualStreams?.find(
+        stream => getVisualStreamType(stream.appId, stream.type) === 'desktop'
+      );
+    if (sessionId && desktopStream?.streamId) {
+      onOpenStream?.(sessionId, desktopStream.streamId, 'app_control_picker_focus_desktop');
+    }
+  }, [event, onOpenStream, props.availableVisualStreams, sessionId, streamType]);
+
+  const handleSelectAppControlTarget = useCallback(
+    async (target: AppControlTarget) => {
+      if (!sessionId || !agentId) {
+        throw new Error('A live session is required to control an app.');
+      }
+      const now = Date.now();
+      if (getRemoteRuntime().enabled) {
+        if (target.type === 'desktop') {
+          const displayId = desktopDisplayId ?? 1;
+          const result = await getRuntimeAPI().requestEndpoint(
+            RuntimeApiEndpoint.START_DESKTOP_LIVE_STREAM,
+            {
+              input: {
+                sessionId,
+                displayId,
+                streamTransport: 'webrtc',
+                reason: 'UI: Control desktop from live stream app picker',
+                agentId,
+              },
+            }
+          );
+          if (!result?.success) {
+            throw new Error(result?.error || 'Failed to start desktop control.');
+          }
+          const streamId =
+            typeof result.streamId === 'string' && result.streamId.trim().length > 0
+              ? result.streamId.trim()
+              : `display-${displayId}`;
+          const displayBounds = normalizeDesktopDisplayBounds(result.displayBounds);
+          publishSelectedControlStream({
+            streamId,
+            appId: WELL_KNOWN_APP_IDS.DESKTOP,
+            appName: 'Desktop',
+            appIcon: null,
+            windowId: `display:${displayId}`,
+            windowName: 'Desktop',
+            displayId,
+            ...(displayBounds ? { displayBounds } : {}),
+            timestamp: now,
+            createdAt: now,
+            updatedAt: now,
+            status: 'running',
+            sessionId,
+            agentId,
+            type: 'desktop',
+          });
+          return;
+        }
+
+        if (target.type === 'browser') {
+          const tabId = String(target.tab.tabId);
+          const focusResult = await p1_browserTools.browser(
+            {
+              action: 'switch_tab',
+              tabId: target.tab.tabId,
+              focus_window: true,
+            } as any,
+            'UI: Focus browser tab from live stream app picker',
+            {
+              agentId,
+              sessionId,
+              source: 'user',
+              userHidden: true,
+              userInitiated: true,
+            }
+          );
+          if (!focusResult.success) {
+            throw new Error(focusResult.error || `Failed to focus ${target.tab.title}.`);
+          }
+          publishSelectedControlStream({
+            streamId: tabId,
+            appId: 'com.google.Chrome',
+            appName: 'Chrome',
+            appIcon: null,
+            windowId: target.tab.windowId ?? tabId,
+            tabId,
+            tabName: target.tab.title,
+            windowName: target.tab.title || target.tab.url || 'Browser Tab',
+            timestamp: now,
+            createdAt: now,
+            updatedAt: now,
+            status: 'running',
+            frames: [],
+            annotations: [],
+            sessionId,
+            agentId,
+            type: 'browser',
+          });
+          return;
+        }
+
+        const app = target.app;
+        const targetWindowId = target.window?.id ?? app.windows?.[0]?.id ?? app.appId;
+        const focusResult = await p1_desktopTools.desktop(
+          {
+            action: 'focus',
+            appId: app.appId,
+            appName: app.name,
+            windowId: targetWindowId,
+            ...(target.window?.title ? { windowTitle: target.window.title } : {}),
+          } as any,
+          'UI: Focus app from live stream app picker',
+          {
+            agentId,
+            sessionId,
+            source: 'user',
+            userHidden: true,
+            userInitiated: true,
+          }
+        );
+        if (!focusResult.success) {
+          throw new Error(focusResult.error || `Failed to focus ${app.name}.`);
+        }
+        keepDesktopStreamPrimary();
+        return;
+      }
+
+      if (target.type === 'desktop') {
+        const displayId = desktopDisplayId ?? 1;
+        const result = await p1_desktopTools.desktop(
+          {
+            action: 'view',
+            appId: DESKTOP_CONTROL_APP_ID,
+            display: displayId,
+            streamTransport: 'webrtc',
+            fast: true,
+            visionMode: 'skip',
+          } as any,
+          'UI: Control desktop from live stream app picker',
+          {
+            agentId,
+            sessionId,
+            source: 'user',
+            userHidden: true,
+            userInitiated: true,
+          }
+        );
+        if (!result.success) {
+          throw new Error(result.error || 'Failed to start desktop control.');
+        }
+        const data = result.data as Record<string, unknown> | undefined;
+        const nextStreamId =
+          typeof data?.streamId === 'string' && data.streamId.trim().length > 0
+            ? data.streamId.trim()
+            : typeof data?.windowId === 'string' && data.windowId.trim().length > 0
+              ? data.windowId.trim()
+              : `display-${displayId}`;
+        onOpenStream?.(sessionId, nextStreamId, 'desktop_stream_app_control_picker');
+        return;
+      }
+
+      if (target.type === 'browser') {
+        const result = await p1_browserTools.browser(
+          {
+            action: 'view',
+            tabId: target.tab.tabId,
+            ...(target.tab.windowId ? { windowId: target.tab.windowId } : {}),
+          } as any,
+          'UI: Start browser WebRTC control from live stream app picker',
+          {
+            agentId,
+            sessionId,
+            source: 'user',
+            userHidden: true,
+            userInitiated: true,
+          }
+        );
+        if (!result.success) {
+          throw new Error(result.error || `Failed to start control for ${target.tab.title}.`);
+        }
+
+        const data = result.data as Record<string, unknown> | undefined;
+        const nextStreamId =
+          typeof data?.streamId === 'string' && data.streamId.trim().length > 0
+            ? data.streamId.trim()
+            : typeof data?.windowId === 'string' && data.windowId.trim().length > 0
+              ? data.windowId.trim()
+              : String(target.tab.tabId);
+        const tabId = String(target.tab.tabId);
+        const resultWindowId =
+          typeof data?.windowId === 'string' && data.windowId.trim().length > 0
+            ? data.windowId.trim()
+            : target.tab.windowId;
+        publishSelectedControlStream({
+          streamId: nextStreamId,
+          appId: 'com.google.Chrome',
+          appName: 'Chrome',
+          appIcon: null,
+          windowId: resultWindowId ?? nextStreamId,
+          tabId,
+          tabName: target.tab.title,
+          windowName: target.tab.title || target.tab.url || 'Browser Tab',
+          timestamp: now,
+          createdAt: now,
+          updatedAt: now,
+          status: 'running',
+          frames: [],
+          annotations: [],
+          sessionId,
+          agentId,
+          type: 'browser',
+        });
+        return;
+      }
+
+      const app = target.app;
+      const windowId = target.window?.id;
+      const windowTitle = target.window?.title;
+      const focusArgs = {
+        action: 'focus',
+        appId: app.appId,
+        appName: app.name,
+        ...(windowId ? { windowId } : {}),
+        ...(windowTitle ? { windowTitle } : {}),
+      } as any;
+
+      try {
+        await p1_desktopTools.desktop(focusArgs, 'UI: Focus app from live stream app picker', {
+          agentId,
+          sessionId,
+          source: 'user',
+          userHidden: true,
+          userInitiated: true,
+        });
+      } catch (error) {
+        console.warn('[WebRTCLiveStreamWindow] App focus before control failed:', error);
+      }
+
+      keepDesktopStreamPrimary();
+    },
+    [
+      agentId,
+      desktopDisplayId,
+      keepDesktopStreamPrimary,
+      onOpenStream,
+      publishSelectedControlStream,
+      sessionId,
+    ]
+  );
+
+  const handleCaptureScreenshot = useCallback(() => {
+    const video = webRtcVideoRef.current;
+    if (
+      !video ||
+      video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA ||
+      !video.videoWidth ||
+      !video.videoHeight
+    ) {
+      return;
+    }
+    const canvas = document.createElement('canvas');
+    canvas.width = video.videoWidth;
+    canvas.height = video.videoHeight;
+    const context = canvas.getContext('2d');
+    if (!context) {
+      return;
+    }
+    context.drawImage(video, 0, 0);
+    canvas.toBlob(blob => {
+      if (!blob) {
+        return;
+      }
+      const fileName = `${assignedDevices.selected?.displayName?.trim() || 'device'}-screenshot.png`;
+      const file = new File([blob], fileName, { type: 'image/png' });
+      const normalizedAttachmentSessionId =
+        typeof attachmentSessionId === 'string' && attachmentSessionId.trim().length > 0
+          ? attachmentSessionId.trim()
+          : sessionId?.trim() || null;
+      if (normalizedAttachmentSessionId) {
+        addPendingAttachments(storageKey, [
+          {
+            file,
+            previewUrl: URL.createObjectURL(blob),
+            name: fileName,
+            mimeType: 'image/png',
+            size: blob.size,
+            source: 'webrtc-live-stream-screenshot',
+          } as any,
+        ]);
+      }
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = fileName;
+      link.click();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1_000);
+    }, 'image/png');
+  }, [
+    addPendingAttachments,
+    assignedDevices.selected?.displayName,
+    attachmentSessionId,
+    storageKey,
+    sessionId,
+    webRtcVideoRef,
+  ]);
+
+  const phoneHardwareButtons =
+    selectedPeripheral && assignedDevices.selected?.capabilities.includes('hardware_buttons')
+      ? [
+          ...(assignedDevices.selected.platform === 'android'
+            ? [{ id: 'back' as const, label: 'Back' }]
+            : []),
+          { id: 'home' as const, label: 'Home' },
+          { id: 'lock' as const, label: 'Lock' },
+          { id: 'volume-up' as const, label: 'Volume up' },
+          { id: 'volume-down' as const, label: 'Volume down' },
+        ]
+      : undefined;
+
+  const handlePhoneHardwareButton = useCallback(
+    (id: 'home' | 'back' | 'lock' | 'volume-up' | 'volume-down') => {
+      if (id === 'home') {
+        handleDeviceButton('Home');
+        return;
+      }
+      if (id === 'back') {
+        handleDeviceButton('Escape');
+        return;
+      }
+      if (id === 'lock') {
+        handleDeviceButton('Lock');
+        return;
+      }
+      if (id === 'volume-up') {
+        handleDeviceButton('VolumeUp');
+        return;
+      }
+      handleDeviceButton('VolumeDown');
+    },
+    [handleDeviceButton]
+  );
+
+  const renderKeyboardActionControl = () => (
+    <div className="flex h-full w-full items-center justify-center gap-2">
+      <WebRtcLiveStreamHeaderControls
+        handleFixedKey={handleFixedKey}
+        handleNativeKeyboardKeyDown={handleNativeKeyboardKeyDown}
+        handlePlatformShortcut={handlePlatformShortcut}
+        handleRemoteControlCopyShortcut={handleRemoteControlCopyShortcut}
+        handleRemoteCopyShortcut={handleRemoteCopyShortcut}
+        handleRemotePasteShortcut={handleRemotePasteShortcut}
+        handleReturnKeySubmit={handleReturnKeySubmit}
+        handleSearchShortcut={handleSearchShortcut}
+        handleTypeSubmit={handleTypeSubmit}
+        onFillPassword={streamType === 'desktop' && !registeredDeviceId ? handlePasswordSubmit : undefined}
+        passwordScopeKey={JSON.stringify([deviceId, sessionId, streamId, webRtcSessionId ?? webRtcSessionIdRef.current])}
+        framesVisible={framesVisible}
+        isInteractive={isRtcInteractive}
+        isPreview={isPreview}
+        modifierPanelRows={modifierPanelRows}
+        onOpenAppPicker={() => setAppControlPickerOpen(true)}
+        onOpenChat={
+          allowOpenChatButton
+            ? (onOpenChat ??
+              (() => {
+                window.dispatchEvent(new CustomEvent('aglit:remote-surface-open-chat'));
+              }))
+            : undefined
+        }
+        onOpenComputer={onOpenComputer}
+        onOpenTerminal={selectedPeripheral ? undefined : onOpenTerminal}
+        onToggleFullscreen={onToggleFullscreen}
+        onToggleStreamRotation={() => setStreamRotationEnabled(value => !value)}
+        onToggleMicrophone={
+          selectedPeripheral ? undefined : handleToggleViewerMicrophone
+        }
+        onToggleSpeaker={selectedPeripheral ? undefined : handleToggleSpeakerAudio}
+        onToggleFramesVisible={
+          canToggleFramesVisible ? () => setFramesVisible(value => !value) : undefined
+        }
+        pendingModifier={pendingModifier}
+        pendingModifierLabel={pendingModifierLabel}
+        panelPlacement="dock-left"
+        pointerMode={pointerMode}
+        sendPreviewLabel={sendPreviewLabel}
+        setPointerMode={setPointerMode}
+        setShowTypePanel={setShowTypePanel}
+        setTypeInput={setTypeInput}
+        showTypePanel={showTypePanel}
+        isFullscreenLike={Boolean(isFullscreenOverride)}
+        isStreamRotated={streamRotationEnabled}
+        keyboardPanelHost={keyboardPanelHost}
+        showDesktopActionControls={showDesktopActionControls}
+        showAppPickerControl={showAppPickerControl && !selectedPeripheral}
+        hidePointerMode={selectedPeripheral}
+        deviceHardwareButtons={phoneHardwareButtons}
+        onDeviceHardwareButton={handlePhoneHardwareButton}
+        onCaptureScreenshot={selectedPeripheral ? handleCaptureScreenshot : undefined}
+        microphoneEnabled={!selectedPeripheral && viewerMicrophoneEnabled}
+        speakerEnabled={!selectedPeripheral && speakerAudioEnabled}
+        typeInput={typeInput}
+        typeInputRef={typeInputRef}
+      />
+    </div>
+  );
+
+  const floatingRightContent = showDesktopActionControls
+    ? renderKeyboardActionControl()
+    : undefined;
+
+  const containerClasses = isPreview
+    ? `stream-window-shell ${
+        borderless
+          ? 'stream-window-shell-borderless h-full rounded-none border-0 bg-black shadow-none'
+          : 'stream-window-shell-preview rounded-xl'
+      } relative overflow-hidden flex flex-col`
+    : `stream-window-shell ${
+        borderless
+          ? 'stream-window-shell-borderless rounded-none border-0 bg-black shadow-none'
+          : 'rounded-xl'
+      } flex h-full min-h-0 flex-col ${borderless ? 'overflow-hidden' : 'overflow-visible'}`;
+
+  const nativeConnectionDetails = import.meta.env.DEV && import.meta.env.VITE_SHOW_WEBRTC_CONNECTION_DETAILS === '1' && isCustomerHostGuestView() && (!webRtcConnected || !webRtcVideoRef.current?.videoWidth) ? (
+        <details className="absolute left-3 top-3 z-50 max-h-80 max-w-sm overflow-auto rounded bg-neutral-950 p-2 text-xs text-neutral-100 shadow">
+          <summary className="cursor-pointer">Connection details</summary>
+          <pre className="whitespace-pre-wrap">{JSON.stringify({
+            nativeGuestReady: isCustomerHostGuestView(),
+            hasSession: Boolean(webRtcSignalingSessionId),
+            hasStream: Boolean(webrtcStreamId),
+            hasAgent: Boolean(agentId),
+            deviceScoped: deviceDesktop,
+            viewerEligible: shouldUseDedicatedWebRtc,
+            viewerAttached: shouldAttachDedicatedWebRtc,
+            viewerClaimed: webRtcViewerClaimed,
+            requestEligible: shouldAttachOwnedDedicatedWebRtc && (!deviceDesktop || Boolean(agentId)),
+            clientActive: webRtcClientActive,
+            runtimeAuthReady: remoteRuntimeAuthReady,
+            connected: webRtcConnected,
+            hasRemoteStream: Boolean(webRtcRemoteStream),
+            hasVideoTrack: Boolean(webRtcRemoteStream?.getVideoTracks().length),
+            hasVideoDimensions: Boolean(webRtcVideoRef.current?.videoWidth && webRtcVideoRef.current?.videoHeight),
+            lastStep: connectionDetails?.step ?? 'none',
+            peer: connectionDetails?.peer ?? null,
+            ice: connectionDetails?.ice ?? null,
+            gathering: connectionDetails?.gathering ?? null,
+            signaling: connectionDetails?.signaling ?? null,
+            lastHttpStatus: connectionDetails?.lastHttpStatus ?? null,
+            lastErrorCode: connectionDetails?.lastErrorCode ?? null,
+          }, null, 2)}</pre>
+        </details>
+      ) : null;
+
+  if (shouldAttachDedicatedWebRtc && !shouldAttachOwnedDedicatedWebRtc) {
+    return nativeConnectionDetails;
+  }
+
+  if (!shouldAttachOwnedDedicatedWebRtc) {
+    return nativeConnectionDetails;
+  }
+
+  const cursorOverlay = localCursorOverlay.visible
+    ? {
+        ...localCursorOverlay,
+        cursorShape: remoteCursorOverlay.visible
+          ? remoteCursorOverlay.cursorShape
+          : localCursorOverlay.cursorShape,
+      }
+    : remoteCursorOverlay;
+
+  return (
+    <>
+      {nativeConnectionDetails}
+      <WebRTCLiveStreamPlayer
+        key={JSON.stringify([ webRtcSignalingSessionId, deviceId, webrtcStreamId])}
+        mediaScopeKey={mediaScopeKey}
+        deviceSelector={
+          streamType === 'desktop' ? (
+            <AssignedStreamDeviceSelector
+              devices={assignedDevices.devices}
+              selectedId={registeredDeviceId ?? deviceId}
+              error={assignedDevices.error}
+              onSelect={nextDeviceId => {
+                if (nextDeviceId === (registeredDeviceId ?? deviceId)) return;
+                assignedDevices.setSelectedId(nextDeviceId);
+              }}
+            />
+          ) : undefined
+        }
+        variant={variant}
+        showControls={showControls}
+        stream={selectedMediaEvent}
+        floatingRightContent={floatingRightContent}
+        onBack={onBack}
+        className={className}
+        borderless={borderless}
+        forceWindowChrome={forceWindowChrome}
+        fitPreviewToContent={fitPreviewToContent}
+        zIndex={zIndex}
+        containerClasses={containerClasses}
+        previewHeight={previewHeight}
+        previewBodyHeight={previewBodyHeight}
+        isPreview={isPreview}
+        isInteractive={isRtcInteractive && !appControlPickerOpen}
+        onNativeFullscreenChange={setIsNativePlayerFullscreen}
+        desktopInputControl={
+          streamType === 'desktop' && !selectedPeripheral ? desktopInputControl : undefined
+        }
+        onTakeDesktopControl={
+          streamType === 'desktop' && !selectedPeripheral
+            ? () => {
+                const requestTakeControl = takeDesktopInputControlRef.current;
+                if (requestTakeControl) {
+                  requestTakeControl();
+                  return;
+                }
+                void handleRetryWebRtcConnection();
+              }
+            : undefined
+        }
+        isDemoComputer={isDemoComputer}
+        onAskMillyAboutHiring={onAskMillyAboutHiring}
+        interactionBlocked={interactionBlocked || appControlPickerOpen}
+        suppressInteractionBlockedNotice={suppressInteractionBlockedNotice}
+        localCursorOverlay={cursorOverlay}
+        streamType={streamType}
+        interactiveContainerRef={interactiveContainerRef}
+        keyboardCaptureInputRef={keyboardCaptureInputRef}
+        onClick={isRtcInteractive && !appControlPickerOpen ? handleClick : undefined}
+        onMouseDown={isRtcInteractive && !appControlPickerOpen ? handleMouseDown : undefined}
+        onMouseMove={isRtcInteractive && !appControlPickerOpen ? handleMouseMove : undefined}
+        onMouseUp={isRtcInteractive && !appControlPickerOpen ? handleMouseUp : undefined}
+        onPointerDown={isRtcInteractive && !appControlPickerOpen ? handlePointerDown : undefined}
+        onPointerEnter={isRtcInteractive && !appControlPickerOpen ? handlePointerEnter : undefined}
+        onPointerLeave={isRtcInteractive && !appControlPickerOpen ? handlePointerLeave : undefined}
+        onPointerMove={isRtcInteractive && !appControlPickerOpen ? handlePointerMove : undefined}
+        onPointerUp={isRtcInteractive && !appControlPickerOpen ? handlePointerUp : undefined}
+        onPointerCancel={
+          isRtcInteractive && !appControlPickerOpen ? handlePointerCancel : undefined
+        }
+        onLostPointerCapture={
+          isRtcInteractive && !appControlPickerOpen ? handleLostPointerCapture : undefined
+        }
+        onDoubleClick={isRtcInteractive && !appControlPickerOpen ? handleDoubleClick : undefined}
+        onContextMenu={isRtcInteractive && !appControlPickerOpen ? handleContextMenu : undefined}
+        onWheel={isRtcInteractive && !appControlPickerOpen ? handleWheel : undefined}
+        onTouchStart={isRtcInteractive && !appControlPickerOpen ? handleTouchStart : undefined}
+        onTouchMove={isRtcInteractive && !appControlPickerOpen ? handleTouchMove : undefined}
+        onTouchEnd={isRtcInteractive && !appControlPickerOpen ? handleTouchEnd : undefined}
+        onTouchCancel={isRtcInteractive && !appControlPickerOpen ? handleTouchCancel : undefined}
+        onKeyDown={isRtcInteractive && !appControlPickerOpen ? handleKeyDown : undefined}
+        onKeyboardCaptureText={
+          isRtcInteractive && !appControlPickerOpen ? handleKeyboardCaptureInput : undefined
+        }
+        onKeyboardCaptureKey={
+          isRtcInteractive && !appControlPickerOpen ? key => handleFixedKey(key) : undefined
+        }
+        onDropFiles={
+          isRtcInteractive && !appControlPickerOpen ? handleDropFilesForStream : undefined
+        }
+        attachmentSessionId={attachmentSessionId}
+        webRtcConnected={webRtcConnected}
+        webRtcRemoteStream={webRtcRemoteStream}
+        speakerAudioEnabled={speakerAudioEnabled}
+        onAudioPlaybackBlocked={handleAudioPlaybackBlocked}
+        webRtcAudioWarnings={
+          selectedPeripheral
+            ? undefined
+            : Object.values(webRtcAudioWarnings).filter((message): message is string => Boolean(message))
+        }
+        webRtcBootstrapping={webRtcBootstrapping}
+        webRtcUnavailableMessage={webRtcUnavailableMessage}
+        webRtcVideoRef={webRtcVideoRef}
+        onLoadedMetadata={handleVideoLoadedMetadata}
+        onRenderableVideo={handleRenderableWebRtcVideo}
+        zoom={zoom}
+        panOffset={panOffset}
+        suppressInternalLandscapeRotation={suppressInternalLandscapeRotation}
+        manualLandscapeRotation={streamRotationEnabled}
+        suppressStatusOverlay={suppressStatusOverlay}
+        latestAnnotationReason={usesAssignedDeviceMedia ? undefined : latestAnnotation?.toolReason}
+        showTimeline={!usesAssignedDeviceMedia && showTimeline}
+        visualFrames={usesAssignedDeviceMedia ? [] : timelineFrames}
+        onSelectFrame={usesAssignedDeviceMedia ? undefined : onChangeStartFrame}
+        onSelectLive={usesAssignedDeviceMedia ? undefined : () => onChangeStartFrame?.(null)}
+        formatTimestamp={formatTimestamp}
+        footerText={footerText}
+        showFooter={showFooter}
+        onToggleFullscreen={onToggleFullscreen}
+        isFullscreenOverride={isFullscreenOverride}
+        fullBleed={fullBleed}
+        mobileKeyboardPanelOpen={showTypePanel}
+      />
+      <div
+        ref={setKeyboardPanelHost}
+        data-testid="webrtc-mobile-keyboard-panel-host"
+        className="relative z-40 w-full shrink-0 bg-black"
+      />
+      <AppControlPickerDialog
+        agentId={agentId}
+        deviceId={deviceId}
+        isOpen={appControlPickerOpen}
+        onClose={() => setAppControlPickerOpen(false)}
+        onSelectTarget={handleSelectAppControlTarget}
+        sessionId={sessionId}
+      />
+    </>
+  );
+});

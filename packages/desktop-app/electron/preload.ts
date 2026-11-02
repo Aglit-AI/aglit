@@ -1,7 +1,7 @@
 import type { NativeChatReadBridge } from '../shared/native/native-chat-read';
 import { contextBridge, ipcRenderer } from 'electron';
 
-import type { ApiAgent } from '../../runtime-ui/src/types/api';
+import type { ApiAgent } from '../src/types/api';
 import type { ScreenOverlayState } from '../shared/native/screen-overlay';
 
 type AgentConfig = ApiAgent & {
@@ -317,9 +317,6 @@ ipcRenderer.on('remote-desktop:webrtc-request', (_event, payload: Record<string,
 // Expose as electronAPI to match your working implementation
 contextBridge.exposeInMainWorld('electronAPI', {
   remoteSecurity: Object.freeze({ request: (action: 'get' | 'copy' | 'hide' | 'cancel') => ipcRenderer.invoke('remote-security-window', action) }),
-  // The isolated preload owns the runtime address; plain window assignments
-  // above are not visible to the renderer with context isolation enabled.
-  runtimeApiBaseUrl: apiBaseUrl,
   // Platform info for platform-specific UI adjustments (e.g., title bar, drag regions)
   platform: process.platform,
 
@@ -464,17 +461,17 @@ contextBridge.exposeInMainWorld('electronAPI', {
       ipcRenderer.invoke('terminal-controls:request', args),
   },
 
-  terminalStreams: {
-    start: (args: { streamId: string; terminalId: string; agentId?: string; sessionId?: string; deviceId?: string; routeKind?: 'terminal' | 'setup' | 'system_setup' }) =>
-      ipcRenderer.invoke('terminal-stream:start', args),
+  runtimeStreams: {
+    start: (args: { streamId: string; terminalId?: string; agentId?: string; sessionId?: string; deviceId?: string; routeKind?: 'terminal' | 'setup' | 'system_setup' | 'task_changes' }) =>
+      ipcRenderer.invoke('runtime-stream:start', args),
     onData: (streamId: string, callback: (payload: unknown) => void) => {
-      const channel = `terminal-stream:data:${streamId}`;
+      const channel = `runtime-stream:data:${streamId}`;
       const listener = (_event: unknown, payload: unknown) => callback(payload);
       ipcRenderer.on(channel, listener);
       return () => ipcRenderer.removeListener(channel, listener);
     },
-    pull: (streamId: string) => ipcRenderer.invoke('terminal-stream:pull', streamId),
-    cancel: (streamId: string) => ipcRenderer.invoke('terminal-stream:cancel', streamId),
+    pull: (streamId: string) => ipcRenderer.invoke('runtime-stream:pull', streamId),
+    cancel: (streamId: string) => ipcRenderer.invoke('runtime-stream:cancel', streamId),
   },
 
   agentSessions: {

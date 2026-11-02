@@ -1,4 +1,6 @@
 import { randomUUID } from 'node:crypto';
+import { PROVIDER_DEFAULT_MODEL_SELECTION } from '@aglit-ai/types';
+import { loginComputerUseCopilot, computerUseCopilotLoginState, restoreComputerUseCopilot } from './computer-use-copilot';
 import { listPackageReferences, resolveManagedWorkspacePrimaryAgentId } from '../api/src/services/workspace/workspace-service';
 import { app, shell } from 'electron';
 import { readRemoteDeviceIdentity } from '../api/src/services/remote/remote-device-identity';
@@ -15,6 +17,7 @@ import { OAuthStorageHelper, type UnifiedOAuthStorage } from '../api/src/service
 import { SystemSettingsService } from '../api/src/services/system-settings-service';
 import { RemoteAccessService } from '../api/src/services/remote/remote-access-service';
 import { RemoteSessionService } from '../api/src/services/remote/remote-session-service';
+import { getAppBaseUrl } from '../api/src/config/remote-config';
 import { UserOAuthRouter } from '../api/src/routers/user-oauth-router';
 import { createDesktopPublicApiClient, createBearerAuthHeaders } from '../api/src/utils/public-api-client';
 import { registerComputerUseNativeControl } from '../api/src/services/sdk/computer-use-control';
@@ -117,7 +120,7 @@ export function initializeComputerUse(setup: NativeSetup): void {
       requireTwoFactor: await settings.isAnywhereAccessTwoFactorRequired(),
       connected: config.enableAnywhereAccess === true && access.enabled && Boolean(access.tunnelUrl),
       nativeComputerUseHelperAvailable, permissions: await setup.permissions(), provider: config.providerSettings?.chatProvider || null,
-      consoleUrl: 'https://console.aglit.ai/',
+      consoleUrl: getAppBaseUrl() + '/',
       // This is intentionally not a security guarantee based on health/status.
       security: { transport: 'existing-device-bound-remote-access', endToEndAcceptance: 'requires-viewer-verification' },
     };
@@ -166,28 +169,39 @@ export function initializeComputerUse(setup: NativeSetup): void {
       }
       case 'permissions': return setup.requestPermissions();
       case 'browser-setup': {
-        await account();
         return setupComputerUseBrowser();
       }
       case 'browser-status': {
-        await account();
         return getComputerUseBrowserStatus();
       }
       case 'enable': {
-        await account();
+        const actor = await account();
         const config = await settings.getSettings();
         if (!config.remoteAccessDeviceName || !config.providerSettings?.chatProvider)
           throw new Error('Complete aglit init before enabling Anywhere Access');
         const permissions = await setup.permissions() as { supported?: boolean; screenRecording?: string; accessibility?: string };
         if (permissions.supported && (permissions.screenRecording !== 'granted' || permissions.accessibility !== 'granted'))
           throw new Error('Screen Recording and Accessibility permissions are required');
-        return { ready: true };
+        await settings.updateSettings({ enableAnywhereAccess: true });
+        try {
+          await remote.updateUserRemoteAccessSetting(actor.userId, true);
+        } catch (error) {
+          await settings.updateSettings({ enableAnywhereAccess: config.enableAnywhereAccess === true });
+          throw error;
+        }
+        await storage.put('computer-use', 'registration-owner', {
+          userId: actor.userId, deviceId: await remote.getRegisteredDeviceId(),
+        });
+        return status();
       }
       case 'disable': return disable();
+      case 'models-login': return loginComputerUseCopilot(storage,input.reauth==='true');
+      case 'models-login-status': return computerUseCopilotLoginState(storage,input.attempt_id);
       case 'models-list': return (await modelService()).snapshot();
       case 'models-test': {
         if (!/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,255}$/.test(input.model_id ?? '') ||
             input.connection_id && !/^[A-Za-z0-9._:-]{1,200}$/.test(input.connection_id)) throw Error('Model and optional connection required');
+        if(input.connection_id?.startsWith('local:copilot:'))await restoreComputerUseCopilot(storage);
         const service = await modelService();
         if (input.harness !== undefined) {
           if (input.harness !== 'true') throw Error('Invalid harness test option');
@@ -236,6 +250,7 @@ export function initializeComputerUse(setup: NativeSetup): void {
         catch (error) { if ((error as any)?.code === 'MODEL_AUTHENTICATION_REQUIRED') return { authentication_required: true, challenge_id: (error as any).challengeId, console_url: (error as any).consoleUrl }; throw error; }
       }
       case 'models-prefer': {
+        if(input.connection_id?.startsWith('local:copilot:'))await restoreComputerUseCopilot(storage);
         const service = await modelService(), view = await service.snapshot();
         const request = { connection_id: input.connection_id || null, expected_revision: view.revision };
         validateModelOperation('setModelConnectionPreference', request); const result = await service.prefer(request.connection_id, request.expected_revision); await prepareUserModelConnectionBroker(storage); return result;
@@ -273,7 +288,7 @@ export function initializeComputerUse(setup: NativeSetup): void {
           throw new Error('Selected provider has no usable local login. Sign in with that provider and rerun aglit init.');
         if (input.teamId) await publicRequest('/companies/teams/:teamId/access', { teamId: input.teamId });
         await settings.updateSettings({ remoteAccessDeviceName: input.name.trim() });
-        if (input.provider) await settings.updateSettings({ providerSettings: { chatProvider: input.provider as 'aglit' | 'codex' | 'claude', chatModel: 'system' } });
+        if (input.provider) await settings.updateSettings({ providerSettings: { chatProvider: input.provider as 'aglit' | 'codex' | 'claude', chatModel: PROVIDER_DEFAULT_MODEL_SELECTION } });
         // Selection is invitation context only. It cannot enroll a host in a team
         // or grant team members access to an independently owned computer.
         await storage.put('computer-use', 'team', { teamId: input.teamId || null });

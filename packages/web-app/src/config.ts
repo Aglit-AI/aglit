@@ -1,4 +1,8 @@
-import { isLocalDevHostname } from '@aglit-ai/types';
+import {
+  isLegacyLocalDevHostname,
+  isLocalAppHostname,
+  isLocalDevHostname,
+} from '../../types/src/local-dev-origins';
 import { matchesConfiguredLocalAppHostname } from './utils/localAppHostname';
 
 export { matchesConfiguredLocalAppHostname } from './utils/localAppHostname';
@@ -27,7 +31,9 @@ export const isLocalWebDevHost = (hostname: string): boolean =>
   matchesConfiguredLocalAppHostname(hostname, LOCAL_DEV_APP_HOSTNAME);
 
 export const isLocalWebAppHost = (hostname: string): boolean =>
-  hostname === 'app.aglit.ai' || hostname === 'console.aglit.ai' || hostname.startsWith('console.') || isLocalWebDevHost(hostname);
+  hostname === 'app.aglit.ai' || hostname === 'console.aglit.ai' ||
+  isLocalAppHostname(hostname) || isLegacyLocalDevHostname(hostname) ||
+  matchesConfiguredLocalAppHostname(hostname, LOCAL_DEV_APP_HOSTNAME);
 
 const isVanityWorkspaceHost = (hostname: string): boolean => {
   const normalized = hostname.trim().toLowerCase();

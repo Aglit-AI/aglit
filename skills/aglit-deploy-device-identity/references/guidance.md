@@ -107,6 +107,22 @@ Before publish:
 
 - Managed rollout archives one committed source revision (default checkout HEAD, or `AGLIT_DEPLOY_SOURCE_REVISION`). Deploy scripts, adapters, and support helpers must come from that revision together; launcher HEAD is separate provenance and must not override release tooling. Use a current release checkout to obtain the corrected deployment command. Dirty checkout files are excluded from the release archive.
 
+## Public API CLI recovery
+
+For an authorized Public API CLI fallback, verify the publisher's partial-operation
+recovery path before its first provider write. The November 1 private-tunnel
+cutover uploaded the gateway but timed out on verification; its CLI invocation
+had no original Package CD attempt journal required by canonical reconciliation.
+Preserve that pending receipt. Never switch build directories or replay uploads
+to evade it. Reviewed CLI recovery now uses `reconcile-cli-production.cjs` in the
+original frozen source, with native process/cwd quiescence under the publication
+lease, original Git descriptors and exact provider/content/secret checks. Inspect
+before apply; reconciliation never publishes. The November 1 local check rejected
+a live source process and reconciled a copied real receipt without production
+writes; the original production operation then reconciled successfully. Successful
+signed private health is separate from four-Worker publication completion and
+authenticated chat/mobile acceptance.
+
 ## Physical host pressure for managed VMs
 
 Guest metrics do not report pressure on the physical host. When a VM is slow, compare physical RAM, VM allocations and actual swap-in/out rates on its registered host. On macOS, `vmmap -summary <VM-process-PID>` includes the VM physical footprint that ordinary `ps` RSS can understate. Preserve active work and viewers while diagnosing.

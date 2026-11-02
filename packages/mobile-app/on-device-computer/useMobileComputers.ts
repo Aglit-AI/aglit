@@ -85,7 +85,15 @@ export function useMobileComputers(accountId: string | null, automatic: boolean,
     opening: Boolean(automatic && registry && !active && failure?.scope !== accountScope),
     error: failure?.scope === accountScope ? failure.message : '', close: () => { linuxPreviewDiagnostic('close-requested'); setVisible(false); },
     retry: () => setRetry(value => value + 1),
-    reopen: registry && active ? () => setVisible(true) : undefined,
+    reopen: registry ? () => {
+      explicitSelection.current = accountScope;
+      void (active ? Promise.resolve(active) : registry.defaultComputer()).then(ref => {
+        if (scope.current !== accountScope) return;
+        setActive(ref); setVisible(true);
+      }).catch(error => {
+        if (scope.current === accountScope) setFailure({ scope: accountScope, message: error.message });
+      });
+    } : undefined,
     async renamed(name: string) { if (!active || !registry || scope.current !== accountScope) throw new Error('Computer closed'); await registry.rename(active, name); },
   };
 }

@@ -27,12 +27,14 @@ const help = `Aglit Computer Use
   aglit console
   aglit update [--check] [--channel latest|canary|embedded] [--json]
   aglit updates on|off|status [--json]
-  aglit enable | disable
+  aglit enable [--two-factor on|off] | disable
   aglit teams [--open]
   aglit team --name "Team name" [--team TEAM_ID] [--workspace WORKSPACE_ID]
   aglit pipelines [--open]
   aglit providers
   aglit models list | choose
+  aglit models login copilot [--reauth] [--json]
+  aglit models login-status copilot --attempt ATTEMPT_ID [--json]
   aglit models publish | unpublish --connection CONNECTION_ID --model MODEL_ID
   aglit models register --device DEVICE_ID --fingerprint SHA256 [--name NAME]
   aglit models prefer CONNECTION_ID|auto
@@ -67,7 +69,7 @@ async function finishUninstall(receipt) {
 async function main() {
   const delegated = installation.development ? null : updates.delegate(__filename); if (delegated !== null) { process.exitCode = delegated; return; }
   const { values, positionals } = parseArgs({ options: {
-    connections: { type: 'string' },
+    'two-factor': { type: 'string' }, connections: { type: 'string' }, attempt: { type: 'string' }, reauth: {type:'boolean'},
     harness: { type: 'boolean' },
     device: { type: 'string' }, fingerprint: { type: 'string' }, challenge: { type: 'string' }, code: { type: 'string' }, connection: { type: 'string' }, model: { type: 'string' }, headed: { type: 'boolean' }, headless: { type: 'boolean' }, name: { type: 'string' }, provider: { type: 'string' }, account: { type: 'string' },
     team: { type: 'string' }, workspace: { type: 'string' }, check: { type: 'boolean' }, channel: { type: 'string' }, open: { type: 'boolean' }, json: { type: 'boolean' }, help: { type: 'boolean', short: 'h' },
@@ -76,11 +78,13 @@ async function main() {
   if (values.help || !positionals.length && !interactive) { process.stdout.write(help); return; }
   const [command = 'init', email, connectionId] = positionals;
   const options = {
-    models: ['device','fingerprint','name','json','challenge','code','connection','connections','model','harness'],
+    models: ['device','fingerprint','name','json','challenge','code','connection','connections','model','harness','attempt','reauth'],
     install: ['json', 'channel'], init: ['name', 'provider', 'account', 'json', 'channel', 'headed', 'headless'],
-    start: ['json', 'channel', 'headed', 'headless'], ui: ['json'], status: ['json'], update: ['check', 'channel', 'json'], updates: ['json'], enable: [], disable: [], rename: ['name', 'json'], console: ['json'], teams: ['json', 'open'], team: ['name', 'team', 'workspace', 'json'], pipelines: ['open', 'json'], providers: ['json'], invite: ['team'], uninstall: [],
+    start: ['json', 'channel', 'headed', 'headless'], ui: ['json'], status: ['json'], update: ['check', 'channel', 'json'], updates: ['json'], enable: ['two-factor'], disable: [], rename: ['name', 'json'], console: ['json'], teams: ['json', 'open'], team: ['name', 'team', 'workspace', 'json'], pipelines: ['open', 'json'], providers: ['json'], invite: ['team'], uninstall: [],
   };
   if (!Object.hasOwn(options, command) || Object.keys(values).some(key => !options[command].includes(key)) || positionals.length > (command === 'models' ? 3 : ['invite', 'updates'].includes(command) ? 2 : 1)) throw Error('Invalid command or options. Run aglit --help.');
+  if (values['two-factor'] !== undefined && !['on', 'off'].includes(values['two-factor']))
+    throw Error('Choose --two-factor on or off.');
   if (installation.development && !['models','status','init','providers','enable','disable','ui','start'].includes(command)) throw Error('Source profile supports model/setup, access and window commands; installed runtime management is separate');
   if (values.headed && values.headless) throw Error('Choose either --headed or --headless');
   if (command === 'updates' && !['on', 'off', 'status'].includes(email)) throw Error('Use aglit updates on|off|status');
@@ -219,17 +223,29 @@ async function main() {
     }
     if (values.account && state.email?.toLowerCase() !== values.account.toLowerCase())
       throw Error(`Signed in as ${state.email}; expected ${values.account}. Switch the browser sign-in account and rerun aglit init.`);
-    if (interactive && !values.account && !await ui.confirmAccount(state.email))
+    const reuseSavedSetup = Boolean(state.name) && (!interactive || await ui.reuseSetup(state));
+    if (interactive && !reuseSavedSetup && !values.account && !await ui.confirmAccount(state.email))
       throw Object.assign(Error('Setup cancelled before enabling remote access.'), { cancelled: true });
     ui.info(`Signed in as ${state.email}`);
-    if (!values.name && interactive) name = await ui.name(state.name || os.hostname());
+    if (!values.name && interactive && !reuseSavedSetup) name = await ui.name(state.name || os.hostname());
     name ||= state.name;
     if (!name) throw Error('Provide --name for unattended setup');
-    const selected = await require('../src/model-connections.cjs').chooseModelConnection(control, { provider: values.provider, question: modelQuestion });
-    for (const warning of selected.view.warnings || []) ui.info(warning);
+    const selected = reuseSavedSetup && !values.provider ? null :
+      await require('../src/model-connections.cjs').chooseModelConnection(control, { provider: values.provider, question: modelQuestion });
+    for (const warning of selected?.view.warnings || []) ui.info(warning);
     await ui.step('Save computer settings', () => control('configure', { name,
-      ...(selected.connectionId ? { provider: 'aglit', model_connection_id: selected.connectionId } : values.provider && values.provider !== 'auto' ? { provider: values.provider } : {}) }));
-    if (process.platform === 'darwin') ui.permissions();
+      ...(selected?.connectionId ? { provider: 'aglit', model_connection_id: selected.connectionId } : values.provider && values.provider !== 'auto' ? { provider: values.provider } : {}) }));
+    if (process.platform === 'darwin') {
+      try {
+        const audio = require('../src/mac-audio.cjs').setup({ interactive });
+        if (audio.actionRequired) ui.info(audio.actionRequired);
+        if (audio.restartRequired) ui.info('BlackHole is installed. Restart this Mac when convenient to enable the audio cable.');
+        if (!interactive) ui.result({ audio });
+      } catch (error) {
+        ui.info(`${error.message} Rerun aglit init to retry audio setup.`);
+      }
+      ui.permissions();
+    }
     const permissions = await ui.step('Waiting for screen recording and input permissions', () => control('permissions'));
     if (!interactive) ui.result(permissions);
     if (permissions.permissions?.supported && (permissions.permissions.screenRecording !== 'granted' || permissions.permissions.accessibility !== 'granted'))
@@ -250,18 +266,12 @@ async function main() {
     }
     state = await ui.step('Connect this computer to your account', async () => {
       await control('enable');
-      const deadline = Date.now() + 30000;
-      do {
-        const current = await control('status');
-        if (current.connected) return current;
-        await delay(1000);
-      } while (Date.now() < deadline);
-      throw Error('Anywhere Access is enabled but its connection is not ready. Check aglit status before retrying.');
+      return control('status');
     });
     if (!installation.development) updates.rememberStatus(state);
     if (typeof state.deviceId !== 'string' || !state.deviceId) throw Error('Registration returned no device ID. Check aglit status before retrying.');
     state = { ...state, ...await control('window', { mode }) };
-    state = { ...state, employeeUrl: `https://console.aglit.ai/employees/${encodeURIComponent(state.deviceId)}` };
+    state = { ...state, employeeUrl: new URL(`/employees/${encodeURIComponent(state.deviceId)}`, state.consoleUrl).href };
     ui.result(state); ui.finish('Anywhere Access enabled'); return;
   }
   if (command === 'invite') { ui.result(await control('invite', { teamId: values.team, email })); ui.finish('Invitation sent'); return; }
@@ -274,7 +284,15 @@ async function main() {
       ui.finish('Uninstalled'); return;
     } finally { unlock(); }
   }
-  ui.result(await control(command)); ui.finish('Done');
+  try {
+    ui.result(await control(command, command === 'enable' && values['two-factor'] !== undefined
+      ? { requireTwoFactor: String(values['two-factor'] === 'on') } : {}));
+  } catch (error) {
+    if (command === 'enable' && values['two-factor'] !== undefined && /Unknown Computer Use command or field/.test(error.message))
+      throw Error('This Desktop runtime needs an update to change two-factor settings. Run aglit update, then retry.');
+    throw error;
+  }
+  ui.finish('Done');
 }
 
 module.exports = {assertSetupRuntime};

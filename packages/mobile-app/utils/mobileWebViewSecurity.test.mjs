@@ -44,6 +44,7 @@ function pageAt(url, isSubframe = false) {
 function buildBridge() {
   const builder = load('../hooks/useMobileWebViewBridgeScript.ts', {
     Platform: { OS: 'ios' }, AppState: { currentState: 'active' },
+    MOBILE_WEB_AUTHN_SCRIPT: '',
     MOBILE_REMOTE_ROUTE_CHANGED_MESSAGE_TYPE: 'routeChanged', REMOTE_ROUTE_CHANGED_EVENT: 'routeChanged',
     inferSigningAlgorithm: () => 'Ed25519', TRUSTED_MOBILE_WEB_ORIGIN: trusted,
     ...Object.fromEntries(['guardMobileWebViewScript', 'publicMobileSigningMaterial', 'publicMobileEncryptionMaterial'].map(name => [name, security[name]])),
@@ -93,6 +94,38 @@ test('bridge crypto requests bind current native scope and return only correlate
   assert.equal(await promise, 'native:opaque');
 });
 
+test('a visible pairing challenge survives the hydration deadline without marking the chat ready', () => {
+  const recovery = load('./mobileWebViewRuntimeRecovery.ts');
+  for (const marker of ['[data-aglit-auth-challenge="true"]', 'input[autocomplete="one-time-code"]']) {
+    const page = pageAt(trusted);
+    const timers = [];
+    const intervals = [];
+    const cleared = [];
+    let challengeVisible = true;
+    page.context.setTimeout = callback => { timers.push(callback); return timers.length; };
+    page.context.setInterval = callback => { intervals.push(callback); return intervals.length; };
+    page.context.clearInterval = id => cleared.push(id);
+    page.document.querySelector = selector => challengeVisible && selector.includes(marker) ? {} : null;
+    vm.runInContext(buildBridge(), page.context);
+    const report = timers.find(callback => callback.toString().includes("type: 'webViewDocumentState'"));
+    assert.equal(typeof report, 'function');
+    report();
+    const state = page.messages.findLast(message => message.type === 'webViewDocumentState');
+    assert.equal(state.hasAuthChallenge, true);
+    assert.equal(state.hasMainDebug, false);
+    assert.equal(recovery.shouldRecoverMobileWebViewHydration({ ...state, bridgeElapsedMs: 120000 }), false);
+    const intervalIndex = intervals.findIndex(callback => callback.toString().includes('chatReadinessAttempts'));
+    assert.ok(intervalIndex >= 0);
+    for (let second = 0; second < 120; second++) intervals[intervalIndex]();
+    assert.equal(cleared.includes(intervalIndex + 1), false);
+    challengeVisible = false;
+    for (let second = 0; second < 60; second++) intervals[intervalIndex]();
+    assert.equal(cleared.includes(intervalIndex + 1), true);
+  }
+  assert.equal(recovery.shouldRecoverMobileWebViewHydration({ hasMainDebug: false, bridgeElapsedMs: 120000 }), true);
+  assert.equal(recovery.shouldRecoverMobileWebViewHydration({ hasMainDebug: false, hasAuthChallenge: 'true', bridgeElapsedMs: 120000 }), true);
+});
+
 test('all injected credential refreshes are guarded inside the destination document', () => {
   const injector = load('./mobileInjectedJavaScript.ts', { TRUSTED_MOBILE_WEB_ORIGIN: trusted, guardMobileWebViewScript: security.guardMobileWebViewScript });
   const script = injector.buildSafeMobileInjectedJavaScript('window.syntheticSecret = "private";', 'test');
@@ -117,6 +150,7 @@ test('actual WebView callbacks block redirects, externalize links/windows and sk
     mobileWebNavigationDecision: security.mobileWebNavigationDecision,
     externalMobileWebUrl: security.externalMobileWebUrl,
     Linking: { openURL: async url => opened.push(url) },
+    openLegalDocument: () => false,
     Platform: { OS: 'ios' },
     webViewRef: { current: { injectJavaScript: value => injected.push(value), stopLoading: () => { stops++; } } },
     documentBridgeInjectionPendingRef: pending, documentUrlRef: documentUrl,

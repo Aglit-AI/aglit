@@ -52,15 +52,18 @@ export function buildMobileWebViewInstanceKey({
 export function shouldRecoverMobileWebViewHydration({
   hasMainDebug,
   hasEmployeeSelector,
+  hasAuthChallenge,
   bridgeElapsedMs,
 }: {
   hasMainDebug: unknown;
   hasEmployeeSelector?: unknown;
+  hasAuthChallenge?: unknown;
   bridgeElapsedMs: unknown;
 }): boolean {
   return (
     hasMainDebug !== true &&
     hasEmployeeSelector !== true &&
+    hasAuthChallenge !== true &&
     Number.isFinite(Number(bridgeElapsedMs)) &&
     Number(bridgeElapsedMs) >= MOBILE_WEBVIEW_HYDRATION_TIMEOUT_MS
   );

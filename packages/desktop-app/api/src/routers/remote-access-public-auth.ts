@@ -1,3 +1,4 @@
+import { devicePairingConfirmation, type DevicePairingRequest } from '@aglit-ai/crypto/remote-device-pairing';
 import { Response } from 'express';
 import { checkManagedTeamEmailAccess } from '../services/auth/managed-team-email-access';
 import { container } from 'tsyringe';
@@ -21,6 +22,8 @@ import { RemoteAccessAssetsServer } from './remote-access-assets-server';
 import { createDesktopPublicApiClient } from '../utils/public-api-client';
 import { FileStorageManager } from '../services/core/file-storage-manager';
 import { SystemSettingsService } from '../services/system-settings-service';
+import type { AgentManagementService } from '../services/agent/agent-management-service';
+import { ROOT_AGENT_ID } from '../services/agent/system/root-agent';
 import { resolveKeyBoundEmployeeScope } from '../services/devices/employee-device-scope';
 
 const EMAIL_CANDIDATE_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -96,6 +99,18 @@ const resolveWorkspaceAuthAgentId = async (req: RemoteAccessRequest): Promise<st
     const scope = deviceId
       ? await resolveKeyBoundEmployeeScope(getStorageManager(), deviceId)
       : null;
+    const managedRuntime = process.env.AGLIT_MANAGED_DEVICE === '1' ||
+      process.env.AGLIT_MANAGED_RUNTIME === '1' ||
+      Boolean(process.env.AGLIT_MANAGED_DEVICE_ID || process.env.AGLIT_REMOTE_ACCESS_DEVICE_ID);
+    if (!scope && !managedRuntime && deviceId && getTrustedOAuthEmail(req)) {
+      const installed = await container.resolve(SystemSettingsService)
+        .getSetting<string>('remoteAccessDeviceId');
+      if (installed?.trim() === deviceId) {
+        const agent = await container.resolve<AgentManagementService>('AgentManagementService')
+          .getAgent(ROOT_AGENT_ID, { skipProviderHydration: true });
+        if (agent?.id) { req.agentId = agent.id; return agent.id; }
+      }
+    }
     // Cache only this request's authoritative device-bound assignment. A slow
     // lookup must not invent root-agent and return the wrong bootstrap identity.
     if (scope?.agentId) req.agentId = scope.agentId;
@@ -166,6 +181,8 @@ export interface PublicAuthRequestBody {
   requestCode?: boolean;
   cryptoEnabled?: boolean;
   challengeId?: string;
+  pairing?: DevicePairingRequest;
+  deviceId?: string;
   clientInstanceId?: string;
   deviceLabel?: string;
   signingPublicKey?: string;
@@ -282,6 +299,8 @@ const REMOTE_ACCESS_AGENT_OPTIONAL_PATHS = new Set([
   '/agents',
   '/chats',
   '/chats/active',
+  '/workspaces',
+  '/workspaces/sync-server',
   '/system/cli-auth-status',
   '/system/settings',
   '/system/user-settings',
@@ -737,7 +756,14 @@ const handleDeviceRemoteRouteAuthState = async (
     req.query?.resetChallenge === '1' ||
     sanitizeHeaderValue(req.headers?.['x-aglit-force-challenge-reset']) === '1';
 
-  if (!shouldResetChallenge && existingToken) {
+  const requirePairing = req.query?.pairDevice === '1';
+  if (requirePairing && (req.remoteUser?.email?.trim().toLowerCase() !== trustedOAuthEmail ||
+      !(await getSystemSettingsService().isAnywhereAccessEnabled()))) {
+    res.status(403).json({ authenticated: false, error: 'device_pairing_scope_denied' });
+    return true;
+  }
+
+  if (!shouldResetChallenge && !requirePairing && existingToken) {
     const tokenResult = await remoteSessionService.validateSessionToken({
       userEmail: trustedOAuthEmail,
       sessionToken: existingToken,
@@ -762,7 +788,7 @@ const handleDeviceRemoteRouteAuthState = async (
     }
   }
 
-  if (!shouldResetChallenge) {
+  if (!shouldResetChallenge && !requirePairing) {
     const deviceResult = await remoteSessionService.findActiveSessionForDevice({
       userEmail: trustedOAuthEmail,
       userAgent,
@@ -792,7 +818,7 @@ const handleDeviceRemoteRouteAuthState = async (
     }
   }
 
-  const twoFactorRequired = await getSystemSettingsService().isAnywhereAccessTwoFactorRequired();
+  const twoFactorRequired = requirePairing || await getSystemSettingsService().isAnywhereAccessTwoFactorRequired();
   if (!twoFactorRequired) {
     res.json({
       authenticated: false,
@@ -852,6 +878,79 @@ const handleDeviceRemoteRouteAuthState = async (
   return true;
 };
 
+/** Reuse account/ACL admission from the calling auth flow; PAKE never grants ownership. */
+const handleRemoteDevicePairing = async (
+  req: RemoteAccessRequest, res: Response, body: PublicAuthRequestBody,
+  authenticatedEmail: string, resolvedAgentId: string | null,
+  referenceAccess: AglitReferenceAccess | null
+): Promise<boolean> => {
+  if (body.pairing === undefined) return false;
+  // Require the principal minted by the existing admission middleware, never
+  // an email header or claimed device/account identifier by itself.
+  if (req.remoteUser?.email?.trim().toLowerCase() !== authenticatedEmail) {
+    res.status(401).json({ authenticated: false, error: 'authenticated_pairing_principal_required' });
+    return true;
+  }
+  const pairing = body.pairing;
+  if (Object.keys(body).some(key => !['challengeId', 'pairing', 'clientInstanceId', 'deviceLabel', 'deviceId',
+      'signingPublicKey', 'signingKeyAlgorithm', 'encryptionPublicKey', 'encryptionKeyAlgorithm'].includes(key)) ||
+      !pairing || typeof pairing !== 'object' || Array.isArray(pairing) ||
+      Object.keys(pairing).some(key => !['version', 'stage', 'message', 'exchangeId'].includes(key)) ||
+      pairing.version !== 1 || !['start', 'finish'].includes(pairing.stage) ||
+      typeof pairing.message !== 'string' || !/^[A-Za-z0-9_-]{1,2048}$/.test(pairing.message) ||
+      (pairing.stage === 'start' ? pairing.exchangeId !== undefined : typeof pairing.exchangeId !== 'string' || !/^[a-f0-9-]{36}$/.test(pairing.exchangeId)) ||
+      body.code !== undefined || body.apiKey !== undefined || body.requestCode === true ||
+      body.deviceLabel !== undefined && (typeof body.deviceLabel !== 'string' || body.deviceLabel.length > 256) ||
+      body.deviceId !== undefined && (typeof body.deviceId !== 'string' || !body.deviceId.trim()) ||
+      typeof body.challengeId !== 'string' || !body.challengeId.trim() ||
+      typeof body.signingPublicKey !== 'string' || !body.signingPublicKey.trim() ||
+      typeof body.encryptionPublicKey !== 'string' || !body.encryptionPublicKey.trim() ||
+      (body.encryptionKeyAlgorithm !== undefined && body.encryptionKeyAlgorithm !== 'ECDH-P256') ||
+      !['Ed25519', 'RSA-SHA256'].includes(body.signingKeyAlgorithm ?? '')) {
+    res.status(400).json({ authenticated: false, error: 'invalid_device_pairing' });
+    return true;
+  }
+  const localDeviceId = await getRemoteAccessService().getRegisteredDeviceId();
+  const requestedDeviceId = extractExpectedDeviceId(req, body);
+  const employee = requestedDeviceId && requestedDeviceId !== localDeviceId
+    ? await resolveKeyBoundEmployeeScope(getStorageManager(), requestedDeviceId) : null;
+  const deviceId = employee && requestedDeviceId ? requestedDeviceId : localDeviceId;
+  if (!deviceId || requestedDeviceId && requestedDeviceId !== deviceId ||
+      body.deviceId !== undefined && body.deviceId !== deviceId ||
+      !(await getSystemSettingsService().isAnywhereAccessEnabled())) {
+    res.status(403).json({ authenticated: false, error: 'device_pairing_scope_denied' });
+    return true;
+  }
+  const binding = { deviceId, authenticatedEmail, challengeId: body.challengeId.trim(),
+    clientInstanceId: getClientInstanceId(req, body) ?? '',
+    clientSigningPublicKey: body.signingPublicKey.trim(), clientEncryptionPublicKey: body.encryptionPublicKey.trim() };
+  const service = getRemoteSessionService();
+  try {
+    if (pairing.stage === 'start') {
+      const response = await service.beginDevicePairing(binding, pairing.message, req.get('user-agent'));
+      res.json({ authenticated: false, requiresTwoFactor: true, pairing: response });
+      return true;
+    }
+    const result = await service.finishDevicePairing(binding, pairing.exchangeId!, pairing.message, {
+      userAgent: req.get('user-agent'), ipAddress: getClientIpAddress(req), signingKeyAlgorithm: body.signingKeyAlgorithm });
+    if (!result.success || !result.session || !result.sessionToken) throw new Error('Pairing session unavailable');
+    // Native-only response context, never a request/body claim. The proof wrapper
+    // authenticates the exact signature/transcript it actually returns.
+    res.locals.devicePairing = { exchangeId: result.pairingExchangeId, sessionKey: result.pairingKey };
+    const ownerSession = await resolveScopedOwnerSessionPayload(req);
+    RemoteAccessAssetsServer.setRemoteSessionCookie(res, result.sessionToken, req.get('Host'));
+    res.json({ ...buildRemoteSessionAuthSuccessPayload(result.session, result.sessionToken, ownerSession),
+      ...(await buildRemoteResolvedContextPayload({ authenticatedEmail, deviceId, resolvedAgentId, referenceAccess })),
+      aglitAccess: referenceAccess,
+      serverEncryptionPublicKey: result.serverEncryptionPublicKey,
+      signingKeyRegistered: result.signingKeyRegistered === true, encryptionKeyRegistered: result.encryptionKeyRegistered === true });
+  } catch {
+    res.status(401).json({ authenticated: false, requiresTwoFactor: true, reason: 'pairing_failed',
+      message: 'Pairing failed. Check the code on the target computer or request a new code.' });
+  }
+  return true;
+};
+
 const handleDeviceRemoteRouteAuthSessionCreate = async (
   req: RemoteAccessRequest,
   res: Response,
@@ -870,6 +969,9 @@ const handleDeviceRemoteRouteAuthSessionCreate = async (
     });
     return true;
   }
+
+  if (body?.pairing !== undefined && await handleRemoteDevicePairing(req, res, body,
+    trustedOAuthEmail, await resolveWorkspaceAuthAgentId(req), await resolveReferenceAccessForRequest(req, body))) return true;
 
   // Account and device keys remain required, with an optional destination code.
   const twoFactorRequired = await getSystemSettingsService().isAnywhereAccessTwoFactorRequired();
@@ -2057,6 +2159,9 @@ const createPublicRouteAuthSession = async (
         return;
       }
 
+      if (body?.pairing !== undefined && await handleRemoteDevicePairing(req, res, body,
+        trustedOAuthEmail, resolvedAgentId, referenceAccess)) return;
+
       const encryptionPublicKey =
         typeof body?.encryptionPublicKey === 'string' ? body.encryptionPublicKey.trim() : '';
       if (!encryptionPublicKey) {
@@ -2245,7 +2350,14 @@ const identityProofResponse = (req: RemoteAccessRequest, res: Response): void =>
       const deviceId = installedEmployee && requestedDeviceId ? requestedDeviceId : localDeviceId;
       return getRemoteSessionService().createDeviceIdentityProof(sessionId, token, deviceId);
     })()
-      .then(deviceIdentityProof => json({ ...body, deviceIdentityProof }))
+      .then(deviceIdentityProof => {
+        const pairing = res.locals.devicePairing;
+        delete res.locals.devicePairing;
+        return json({ ...body, deviceIdentityProof, ...(pairing ? { devicePairingProof: {
+          version: 1, exchangeId: pairing.exchangeId,
+          confirmation: devicePairingConfirmation(pairing.sessionKey, pairing.exchangeId, deviceIdentityProof),
+        } } : {}) });
+      })
       .catch(() => { res.status(503); json({ error: 'identity_proof_unavailable', authenticated: false }); });
     return res;
   }) as Response['json'];

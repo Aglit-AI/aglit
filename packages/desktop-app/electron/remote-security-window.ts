@@ -38,7 +38,10 @@ export function initializeRemoteSecurityWindow(sessions: RemoteSessionService) {
     loading=true;
     const target = new URL(process.env.VITE_DEV_SERVER_URL || `http://127.0.0.1:${process.env.SERVER_PORT || '49117'}`);
     if(!['localhost','127.0.0.1'].includes(target.hostname)) {loading=false;return;}
-    target.pathname='/';target.search='?aglitSecurityCodeWindow=1';target.hash='';documentUrl=target.href;
+    // Keep the configured renderer base: a Vite redirect would change the
+    // document URL and correctly fail the exact IPC ownership check above.
+    target.pathname=process.env.VITE_DEV_SERVER_URL ? `${target.pathname.replace(/\/+$/, '')}/` : '/';
+    target.search='?aglitSecurityCodeWindow=1';target.hash='';documentUrl=target.href;
     const created = new BrowserWindow({width:460,height:450,frame:false,resizable:false,minimizable:false,maximizable:false,
       title:'Approve remote device',show:false,autoHideMenuBar:true,backgroundColor:'#ffffff',
       webPreferences:{preload:path.join(__dirname,'preload.js'),contextIsolation:true,nodeIntegration:false,sandbox:true}});

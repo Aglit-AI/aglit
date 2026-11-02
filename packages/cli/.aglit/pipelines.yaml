@@ -21,7 +21,6 @@ stages:
   - id: default
     name: Publish npm
     command: deploy
-    retry: automatic
     metadata:
       - label: npm
         url: https://www.npmjs.com/package/@aglit-ai/cli

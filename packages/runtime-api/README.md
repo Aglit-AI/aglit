@@ -37,6 +37,25 @@ checks. Sharing a pool uses the existing per-model opt-in, Remote Access
 authorization, security-code policy and E2E channel. Credentials stay on the
 serving device. The existing model-sharing settings list configured pools.
 
+Copilot has an explicit native device login rather than importing the separate
+Copilot CLI's Keychain item:
+
+```sh
+aglit models login copilot --json
+# Enter the returned user_code at verification_uri, then poll the same attempt:
+aglit models login-status copilot --attempt ATTEMPT_ID --json
+aglit models list --json
+```
+
+After login, select the returned `local:copilot:...` connection and test it with
+`aglit models test`. Add `--harness` after selecting it to exercise Codex itself.
+The original Desktop stores its own GitHub OAuth credential using OS encryption;
+only the expiring Copilot inference token reaches LiteLLM. Passive listing never
+starts login. Foreground test/preference commands may restore the existing
+encrypted credential, without reading vendor CLI credentials or cookies.
+Ordinary login reuses the saved account; use `--reauth` explicitly to replace it.
+Network or catalog failures do not silently start another authorization flow.
+
 `provider/expiring-credentials` is the shared access-token cache policy. The
 existing private Codex guest token handoff uses it: initial bootstrap, expiry
 (with 60 seconds of clock skew), or an explicit provider rejection may call the
@@ -56,11 +75,33 @@ Its SDK dependencies are pinned with hashes in `python/requirements.txt`.
 LiteLLM's core is MIT licensed; this integration uses no Enterprise features.
 Provider subscriptions and API usage retain their own billing and access rules.
 
-The original local Codex connection now uses this SDK path. Grok, Muse,
-Antigravity and Claude OAuth helper-backed connections retain their existing
-transport until equivalent provider-specific behavior is validated; a generic
-API-key fixture does not prove subscription OAuth parity. The centrally deployed
-model proxy has not been retired.
+The native local Codex connection and Mac guest Codex, Grok, Claude and Muse
+connections use this SDK path. Mac inference no longer creates a second HTTP
+server, RSA signer or model-grant layer after the enrolled guest has authenticated.
+The provider's native OAuth owner retains login and refresh custody; inference
+receives an access credential in process memory. Grok subscriber OAuth uses its
+CLI endpoint and required client-version headers, rather than the API-key endpoint.
+Antigravity is rejected according to the shared unsupported-provider contract;
+there is no legacy inference fallback. The centrally deployed model proxy and
+Windows grant transport have not been retired.
+
+Live acceptance: Grok and Gemini streamed text and real function-call/result
+roundtrips passed. Gemini uses the versioned SDK base
+`https://generativelanguage.googleapis.com/v1beta`. These checks exercised the
+owner-checked SDK, not complete native UI registration or the Codex CLI harness.
+Muse device login and nine-model discovery passed; real inference returned HTTP
+402. Claude's existing native token returned HTTP 401 and its browser account
+requires a paid Claude Code plan. Copilot Free passed direct device OAuth,
+streamed Responses, flat and namespaced tool roundtrips, and an actual Codex CLI
+test using `gpt-4.1`. No vendor CLI Keychain credential was read. Explicitly
+disabled policy models are excluded; catalog entries without endpoint metadata
+use the pinned SDK's known legacy chat mapping only when native account metadata
+admits chat/tools. The default ranks the verified `gpt-4.1` first when admitted.
+Some newer advertised models returned vendor `model_not_supported`; catalog
+presence alone does not prove working access. An unrelated GitHub CLI token
+exchange returning HTTP 403 does not establish a subscription limitation.
+Provider fixtures are SDK
+translation evidence, not live subscription or complete native-guest acceptance.
 
 Focused local checks:
 

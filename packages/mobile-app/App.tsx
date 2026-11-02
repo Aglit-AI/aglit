@@ -1,3 +1,4 @@
+import { BrowserAccount } from './on-device-computer/browserAccount';
 import { useMobileComputers } from './on-device-computer/useMobileComputers';
 import { MobileLegalDocuments, useMobileLegalDocuments } from './components/MobileLegalDocuments';
 import { createComputerDocumentBridge } from './on-device-computer/computerDocumentBridge';
@@ -1246,8 +1247,7 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
   const mobileComputerAccount = remoteAuthBootstrapReady && shouldShowNativeLogin ? DEVICE_LOCAL_COMPUTER_SCOPE
     : hasSession && userEmail && !isRestoringSession && remoteAuthBootstrapReady
       ? userEmail.trim().toLowerCase() : null;
-  const localComputers = useMobileComputers(mobileComputerAccount, Boolean(remoteAuthBootstrapReady && shouldShowNativeLogin) || Boolean(mobileComputerAccount && remoteDevicesLoaded &&
-    remoteDevicesAccountId === mobileComputerAccount && !remoteDevicesLoading && !remoteDevicesError && remoteDevices.length === 0), Boolean(remoteAuthBootstrapReady && !isRestoringSession && (!hasSession || userEmail)));
+  const localComputers = useMobileComputers(mobileComputerAccount, Boolean(mobileComputerAccount && !launchScopedChatTarget && !notificationChatTarget && !scopedChatTarget?.sessionId), Boolean(remoteAuthBootstrapReady && !isRestoringSession && (!hasSession || userEmail)));
   const remoteEmployeeAccount = hasSession && !shouldShowNativeLogin && !isRestoringSession && remoteAuthBootstrapReady
     ? userEmail?.trim().toLowerCase() ?? null : null;
   // The native local-computer document has no public-auth transport. Supply its
@@ -2951,8 +2951,8 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
     if (localComputers.visible && localComputers.active && localComputers.computers) {
       return <NativeComputerHostPage key={localComputers.active.accountNamespace + ':' + localComputers.active.id}
         computerRef={localComputers.active} computers={localComputers.computers} onNamed={localComputers.renamed}
-        sourceUrl={`${REMOTE_SURFACE_HOST_URL.replace(/\/+$/, '')}/setup/local-employee?client=mobile`}
-        onClose={localComputers.close} onSignIn={localComputers.close} />;
+        sourceUrl={`${((__DEV__ && process.env.EXPO_PUBLIC_NATIVE_RUNTIME_UI_URL) || REMOTE_SURFACE_HOST_URL).replace(/\/+$/, '')}/setup/local-employee?client=mobile`}
+        onClose={localComputers.close} />;
     }
     if (!localComputers.error && (!localComputers.computers || localComputers.opening)) {
       return <View style={[styles.safeArea, styles.mobileWebShellLoading]}>
@@ -3026,9 +3026,14 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
         />
       </SafeAreaView>
       <MobileAppModal visible={Boolean(mobileComputerAccount && localComputers.visible)} animationType="slide" presentationStyle="fullScreen" onRequestClose={localComputers.close}>
-        {mobileComputerAccount && localComputers.visible && localComputers.active && <NativeComputerHostPage key={localComputers.active.accountNamespace + ':' + localComputers.active.id}
+        {mobileComputerAccount && localComputers.visible && localComputers.active && <BrowserAccount.Provider value={hasSession && userEmail ? { account: userEmail.trim().toLowerCase(), cookies: {
+          aglit_access_token: (accessTokenRef.current ?? '').replace(/^Bearer /, ''),
+          aglit_session_id: publicSessionIdRef.current ?? '',
+          aglit_public_chat_session: publicSessionIdRef.current ?? '',
+          aglit_csrf_token: csrfTokenRef.current ?? '',
+        } } : null}><NativeComputerHostPage key={localComputers.active.accountNamespace + ':' + localComputers.active.id}
           computerRef={localComputers.active} computers={mobileEmployeeComputers} onNamed={localComputers.renamed}
-          sourceUrl={`${((__DEV__ && process.env.EXPO_PUBLIC_NATIVE_RUNTIME_UI_URL) || REMOTE_SURFACE_HOST_URL).replace(/\/+$/, '')}/setup/local-employee?client=mobile`} onClose={localComputers.close} />}
+          sourceUrl={`${((__DEV__ && process.env.EXPO_PUBLIC_NATIVE_RUNTIME_UI_URL) || REMOTE_SURFACE_HOST_URL).replace(/\/+$/, '')}/setup/local-employee?client=mobile`} onClose={localComputers.close} /></BrowserAccount.Provider>}
       </MobileAppModal>
       <MobileAuthenticatedWebViewPage
         styles={styles}

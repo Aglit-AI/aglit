@@ -19,6 +19,7 @@ import { Hono } from 'hono';
 import { CloudflareKVStorage } from '../core/cloudflare-kv-storage';
 import { shouldLogInfo } from '../core/info-logging';
 import { buildDeterministicDeviceApiOrigin } from './remote-access/device-registry';
+import { usesPrivateDeviceTransport } from './remote-access/private-device-transport';
 import { enrolledComputerIdentity } from './computer-identity';
 import { deviceHostedSiteHost } from '@aglit-ai/types';
 import { PRIVATE_SITES } from './sites-catalog';
@@ -759,6 +760,9 @@ app.all('*', async c => {
 
   const deterministicDeviceApiId = resolveDeterministicDeviceApiId(subdomainHash);
   if (deterministicDeviceApiId) {
+    if (usesPrivateDeviceTransport(c.env as Env)) {
+      return c.json({ error: 'Not Found' }, 404, { 'Cache-Control': 'no-store' });
+    }
     if (c.req.method === 'OPTIONS') {
       return new Response(null, {
         status: 204,

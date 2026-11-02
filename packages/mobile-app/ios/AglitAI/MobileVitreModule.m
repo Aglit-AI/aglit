@@ -21,4 +21,5 @@ RCT_EXPORT_VIEW_PROPERTY(tabId, NSString)
 
 @interface RCT_EXTERN_REMAP_MODULE(MobileVitreBrowserScope, MobileVitreBrowserScopeManager, RCTViewManager)
 RCT_EXPORT_VIEW_PROPERTY(linuxHandle, NSString)
+RCT_EXPORT_VIEW_PROPERTY(aglitCookies, NSString)
 @end

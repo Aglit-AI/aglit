@@ -1,9 +1,10 @@
+import { formatUntrustedToolData } from '@aglit-ai/runtime-api/provider/prompt';
 import type { CodexRuntimeTools } from './codex-runtime-tools';
 import { codexAmbientTurnContext, type CodexAmbientContext } from './codex-native-ambient-context';
 import { CodexAdapter, codexTextInput } from '@aglit-ai/runtime-api/provider/codex-adapter';
 import { ProviderRpc, type ProviderRpcMessage as RpcMessage } from '@aglit-ai/runtime-api/provider/rpc';
 import { isSuccessfulCodexReplyToolCall } from '@aglit-ai/runtime-api/provider/codex-reply';
-import { drainCodexLifecycleHooks } from './codex-native-lifecycle-hooks';
+import { drainCodexLifecycleHooks, writeCodexLifecycleHook } from './codex-native-lifecycle-hooks';
 import { spawn } from 'child_process';
 import { EventEmitter } from 'events';
 import { randomUUID } from 'crypto';
@@ -17,6 +18,7 @@ import type {
   NativeUserSubmissionBoundary,
 } from '../chat/pending-user-message-service';
 import type { CodexNativeGuard } from './codex-native-hooks';
+import { codexNativeGuardManifest } from './codex-native-hooks';
 import {
   beginCodexPendingMcpGeneration,
   type CodexPendingMcpGeneration,
@@ -678,11 +680,11 @@ export class CodexNativeConversation {
           void this.options.tools.execute(params.tool, params.arguments, callId).then(result => {
             if (!this.stopped) this.options.write({ id: message.id, result: {
               contentItems: (Array.isArray(result.content) ? result.content : []).filter((item: any) => item.type === 'text')
-                .map((item: any) => ({ type: 'inputText', text: item.text })), success: !result.isError,
+                .map((item: any) => ({ type: 'inputText', text: formatUntrustedToolData(String(item.text ?? '')) })), success: !result.isError,
             } });
           }).catch(error => {
             if (!this.stopped) this.options.write({ id: message.id, result: {
-              contentItems: [{ type: 'inputText', text: error instanceof Error ? error.message : 'Tool failed' }], success: false,
+              contentItems: [{ type: 'inputText', text: formatUntrustedToolData(error instanceof Error ? error.message : 'Tool failed') }], success: false,
             } });
           }).finally(() => {
             this.pendingMcpCalls.delete(callId);
@@ -1040,8 +1042,22 @@ export const spawnCodexNativeInvocation = (initialOptions: CodexNativeInvocation
   const cleanup = async () => { if (!cleaned) { cleaned = true; await lifetimeCleanup(); } };
   const emit = (event: Record<string, unknown>) => turn.emit(event);
   const nativeCommand = resolveCodexNativeCommand(options.command, options.args, options.env);
-  nativeCommand.env.AGLIT_CODEX_DYNAMIC_TOOL_NAMES = JSON.stringify(options.tools.definitions[0].tools
-    .flatMap(tool => [tool.name, `aglit.${tool.name}`, `aglit__${tool.name}`]));
+  // The native hook protocol also concatenates namespace and function names.
+  // Enumerate exact registered aliases; a shared prefix grants no authority.
+  nativeCommand.env.AGLIT_CODEX_DYNAMIC_TOOL_NAMES = JSON.stringify(options.tools.definitions
+    .flatMap(namespace => namespace.tools.flatMap(tool => [tool.name,
+      `${namespace.name}.${tool.name}`, `${namespace.name}__${tool.name}`, `${namespace.name}${tool.name}`])));
+  writeCodexLifecycleHook(nativeCommand.env, JSON.parse(nativeCommand.env.AGLIT_CODEX_DYNAMIC_TOOL_NAMES));
+  // Hook environments can be empty. Bind the exact host-owned registration and
+  // audit location into the trusted command, preserving shell inherit=none.
+  const guardPolicy = Buffer.from(JSON.stringify({
+    tools: JSON.parse(nativeCommand.env.AGLIT_CODEX_DYNAMIC_TOOL_NAMES),
+    nativeIoEnabled: nativeCommand.env.AGLIT_CODEX_NATIVE_IO_ENABLED === '1',
+    home: nativeCommand.env.CODEX_HOME,
+  })).toString('base64url');
+  options = { ...options, guard: { ...options.guard,
+    command: `${options.guard.command} ${guardPolicy}` } };
+  fs.writeFileSync(options.guard.manifestPath, codexNativeGuardManifest(options.guard));
   let child: ReturnType<typeof spawn>;
   try {
     child = spawn(

@@ -24,7 +24,6 @@ import { FileStorageManager } from './services/core/file-storage-manager';
 import path from 'node:path';
 import { readCustomerGuestLocalOwner } from './services/user/customer-guest-local-owner';
 import { initializeWindowsSystemPromptRuntime } from './services/core/system-prompt/windows-system-prompt-runtime';
-import { SessionManager } from './services/core/session-manager';
 import { BrowserProfileService } from './services/profile/browser-profile-service';
 import { DesktopAppProfileService } from './services/profile/desktop-app-profile-service';
 import { SystemSettingsService } from './services/system-settings-service';
@@ -84,7 +83,6 @@ export interface BootstrapOptions {
 
 export interface BootstrapResult {
   storageManager: FileStorageManager;
-  sessionManager: SessionManager;
   agentManagementService: AgentManagementService;
   toolsProviderService: ToolsProviderService;
   systemSettingsService: SystemSettingsService;
@@ -141,9 +139,6 @@ export async function bootstrapServices(options: BootstrapOptions = {}): Promise
     }).catch(() => console.warn('[Bootstrap] Windows system-prompt runtime: unavailable'));
   }
 
-  // Initialize SessionManager
-  const sessionManager = container.resolve<SessionManager>(SessionManager);
-  container.registerInstance('SessionManager', sessionManager);
 
   // Initialize live stream services before container/session backends. Several backends depend on
   // DesktopService, which resolves the live-stream controller during construction.
@@ -305,7 +300,7 @@ export async function bootstrapServices(options: BootstrapOptions = {}): Promise
     toolApprovalService,
     liveStreamControllerService,
     remoteAccessService,
-    sessionManager,
+
     systemSettingsService
   );
   await agentManagementService.initializeAsync();
@@ -440,7 +435,7 @@ export async function bootstrapServices(options: BootstrapOptions = {}): Promise
   isInitialized = true;
   bootstrapResult = {
     storageManager,
-    sessionManager,
+
     agentManagementService,
     toolsProviderService,
     systemSettingsService,

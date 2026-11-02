@@ -3134,7 +3134,7 @@ export class ChatHistoryService {
       let latest: number | null = null;
       for (const execution of allToolExecutions) {
         const toolId = execution.toolId || execution.toolName || '';
-        if (toolId !== 'p1_system') {
+        if (toolId !== 'p1_system' || execution.isError === true) {
           continue;
         }
         const args = execution.arguments as Record<string, unknown> | undefined;
@@ -3435,17 +3435,9 @@ export class ChatHistoryService {
       );
     const sessionWasFinalized =
       wasSessionFinalized(sessionId) ||
-      allToolExecutions.some(execution => {
-        if (execution.toolName !== 'p1_system' || execution.isError) {
-          return false;
-        }
-        const action =
-          execution.arguments && typeof execution.arguments === 'object'
-            ? (execution.arguments as Record<string, unknown>).action
-            : null;
-        return action === 'respond_to_user';
-      }) ||
-      (hasApprovalCandidate && (await this.hasPersistedRespondToUser(sessionPath)));
+      (lastRespondToUserTimestamp !== null &&
+        (lastUserMessageTimestamp === null ||
+          lastRespondToUserTimestamp >= lastUserMessageTimestamp));
     if (sessionWasFinalized) {
       pausedAction = null;
     }
@@ -5183,57 +5175,6 @@ ${toolsList}
       }
       targetMessage.subtasks = [...existing, summary];
     }
-  }
-
-  private async hasPersistedRespondToUser(sessionPath: string): Promise<boolean> {
-    const toolUseDir = path.join(sessionPath, 'tool-use');
-    if (!fs.existsSync(toolUseDir)) {
-      return false;
-    }
-
-    let fileNames: string[] = [];
-    try {
-      fileNames = (await fs.promises.readdir(toolUseDir))
-        .filter(fileName => fileName.endsWith('.json'))
-        .sort()
-        .slice(-40);
-    } catch {
-      return false;
-    }
-
-    for (let index = fileNames.length - 1; index >= 0; index -= 1) {
-      const filePath = path.join(toolUseDir, fileNames[index]);
-      try {
-        const parsed = JSON.parse(await fs.promises.readFile(filePath, 'utf8')) as Record<
-          string,
-          any
-        >;
-        const request =
-          parsed.request && typeof parsed.request === 'object'
-            ? (parsed.request as Record<string, any>)
-            : null;
-        const metadata =
-          parsed.metadata && typeof parsed.metadata === 'object'
-            ? (parsed.metadata as Record<string, any>)
-            : null;
-        if (request?.toolName !== 'p1_system') {
-          continue;
-        }
-        if (request?.arguments?.action !== 'respond_to_user') {
-          continue;
-        }
-        if (parsed.isError === true) {
-          return false;
-        }
-        if (metadata?.status === 'completed' || typeof metadata?.completedAt === 'string') {
-          return true;
-        }
-      } catch {
-        continue;
-      }
-    }
-
-    return false;
   }
 
   private sanitizeFinalizationSuggestions(value: unknown): string[] | undefined {

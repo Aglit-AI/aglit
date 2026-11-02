@@ -139,3 +139,18 @@ changes a disabled extension setting or browser policy. Installation detection i
 separate from browser-control connectivity.
 
 This release supports Apple Silicon Macs. Windows publication is deferred until its signed native runtime is available.
+
+On macOS, interactive `aglit init` also checks for the BlackHole 2ch audio cable
+and installs the official Homebrew cask when it is missing. Rerun `aglit init` to resume setup. Administrator
+approval happens in your terminal. Unattended setup reports the required action
+without waiting for a password. Audio setup preserves existing BlackHole variants,
+default audio devices and active CoreAudio sessions; restart macOS when the
+installer requires it. In the remote app, select BlackHole 2ch as the microphone
+for forwarded microphone audio. Browser speaker playback still requires a click
+when autoplay is blocked.
+
+When settings already exist, interactive `aglit init` shows the saved computer name,
+account and provider and offers to reuse them. Choosing reuse preserves the saved
+model connection without repeating discovery or selection. Explicit `--name` and
+`--provider` options override the corresponding saved values. Unattended init reuses
+saved settings by default. Permission and connection checks still run.

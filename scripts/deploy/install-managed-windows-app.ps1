@@ -360,7 +360,7 @@ function Install-ManagedChromeFileUrlPolicy {
     # Aglit/Codex file:// navigation grants below.
     # NopeCHA identity/source/permissions: docs/managed-default-chrome-extensions.md.
     $defaultStoreExtensions = @(
-      'hehggadaopoacecdllhhajmbjkdcmajg',
+      'bbobmchijgohbkajmidhccpdgmdfinno',
       'dknlfmjaanfblgfdfebhijalfmhmjjjo'
     )
     $replacementReady = $false

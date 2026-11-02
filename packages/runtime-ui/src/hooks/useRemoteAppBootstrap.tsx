@@ -8,9 +8,11 @@ import {
   createPublicApiClient,
 } from '@aglit-ai/public-api-client';
 import { type PublicApiSecurityBootstrapResult } from '@aglit-ai/public-api-client';
+import { requiresRemoteDevicePairing } from '@aglit-ai/public-api-client/browser-device-identity';
 import {
   getLocalPublicApiOrigin,
   getProductionAppOrigin,
+  isBrowserHostedAppHostname,
   isCloudflareTunnelTransportText,
 } from '@aglit-ai/types';
 import {
@@ -1288,6 +1290,7 @@ export interface RemoteAppBootstrapState {
   onTwoFactorComplete: () => void;
   onRetry: () => void;
   retryLabel: string;
+  oauthError?: string | null;
   error: string | null;
 }
 
@@ -1470,6 +1473,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
     effectiveRouteDeviceId ||
     localVanityRemoteWorkspaceHost ||
     localRemoteDevHost ||
+    (typeof window !== 'undefined' && isBrowserHostedAppHostname(window.location.hostname)) ||
     (typeof window !== 'undefined' && isRemoteWorkspaceLoginEntry(window.location.href))
   );
   const publicApiClient = useMemo(
@@ -2157,6 +2161,18 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
         if (!authenticatedAccountEmail) {
           throw new Error('Sign in to your account before verifying this device connection.');
         }
+        const targetDeviceId = payloadDeviceId || effectiveDeviceId;
+        if (targetDeviceId && requiresRemoteDevicePairing(targetDeviceId, authenticatedAccountEmail)) {
+          // A restored public login does not verify this browser's device identity.
+          // Let the existing code flow enroll it before starting runtime requests.
+          clearStaleRemoteWorkspaceSessionState();
+          setIsAuthenticated(false);
+          setRemoteRuntimeAuthReady(false);
+          setError(null);
+          setShowLoginDialog(false);
+          setShowTwoFactorPage(canPromptForRemoteLogin);
+          return;
+        }
         setHasAuthorizedWorkspaceShell(true);
         const validatedScope = {
           deviceId: payloadDeviceId || effectiveDeviceId || null,
@@ -2290,14 +2306,14 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
         // scoped key/session binding succeeds. They must not hold authentication
         // (and the first desktop frame) behind extra public API round trips.
         let bootstrap: PublicApiSecurityBootstrapResult | null = null;
-        if (
+        const requiresFreshKeyBinding =
           !payloadSessionId ||
           !payloadSessionToken ||
           !signingReady ||
           !encryptionReady ||
           !storedEncryptionMatchesServer ||
-          shouldEnrollMissingRemoteIdentityProof(payload)
-        ) {
+          shouldEnrollMissingRemoteIdentityProof(payload);
+        if (requiresFreshKeyBinding) {
           logHydrationPhase('key-bootstrap-start', {
             hasPayloadSessionId: Boolean(payloadSessionId),
             hasPayloadSessionToken: Boolean(payloadSessionToken),
@@ -2325,7 +2341,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
         }
 
         if (!isCurrentAuthCheck()) return;
-        if (!bootstrap) {
+        if (!bootstrap && !requiresFreshKeyBinding) {
           logHydrationPhase('apply-bootstrap-payload-start');
           bootstrap = await runtimeAPI.applySecurityBootstrapPayload(payload, {
             logPrefix: '[RemoteSurface]',
@@ -2340,9 +2356,9 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
 
         if (!isCurrentAuthCheck()) return;
         const finalRemoteSessionId =
-          bootstrap.sessionId ?? (requiresAuthorizedKeyEnrollment ? null : getRemoteSessionId());
+          bootstrap?.sessionId ?? (requiresFreshKeyBinding ? null : getRemoteSessionId());
         const finalRemoteSessionToken =
-          bootstrap.sessionToken ?? (requiresAuthorizedKeyEnrollment ? null : getRemoteSessionToken());
+          bootstrap?.sessionToken ?? (requiresFreshKeyBinding ? null : getRemoteSessionToken());
         if (!finalRemoteSessionId || !finalRemoteSessionToken) {
           const lastAuthenticationPayload =
             freshAuthenticationPayload as RemoteSurfaceAuthPayload | null;
@@ -3356,6 +3372,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
     onTwoFactorComplete: handleTwoFactorComplete,
     onRetry: handleRetry,
     retryLabel,
+    oauthError: hasOAuthCallbackFailed ? error : null,
     error: bootstrapError,
   };
 }

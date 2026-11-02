@@ -68,7 +68,7 @@ export const runWorkspaceTaskQualityReviewProcessHarness = async (): Promise<
     const storage = new FileStorageManager();
     const taskService = new TaskService(storage);
     const taskTool = new TaskTool(taskService, {} as never);
-    const chatTool = new ChatTool({} as never, {} as never, {} as never, {} as never);
+    const chatTool = new ChatTool({} as never, {} as never, {} as never);
     let reviewInvocationCount = 0;
 
     const reviewTransport = {

@@ -1,0 +1,13 @@
+/* Settings has a narrower content column than the full web/Host start page. */
+.aglit-subscription-introduction { container-type:inline-size; }
+.aglit-subscription-introduction .aglit-product-introduction .aglit-intro-hero { grid-template-columns:minmax(0,1.05fr) minmax(0,.95fr); gap:24px; padding:24px; }
+.aglit-subscription-introduction .aglit-product-introduction .aglit-intro-title { font-size:clamp(42px,6.5cqw,52px); line-height:1; margin-bottom:18px; }
+.aglit-subscription-introduction .aglit-product-introduction .aglit-intro-description { font-size:14px; line-height:1.55; }
+.aglit-subscription-introduction .aglit-product-introduction .aglit-intro-actions { margin-top:18px; }
+.aglit-subscription-introduction .aglit-product-introduction .aglit-intro-personal { margin-top:12px; }
+.aglit-subscription-introduction .aglit-product-introduction .aglit-intro-details { padding:0 24px 24px; }
+.aglit-subscription-introduction .aglit-product-introduction .aglit-intro-features { gap:20px; padding-top:24px; }
+@container (max-width:640px) {
+ .aglit-subscription-introduction .aglit-product-introduction .aglit-intro-hero { grid-template-columns:minmax(0,1fr); padding:20px; }
+ .aglit-subscription-introduction .aglit-product-introduction .aglit-intro-title { font-size:42px; }
+}

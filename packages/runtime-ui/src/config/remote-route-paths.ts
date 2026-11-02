@@ -5,6 +5,7 @@ import {
   type RemoteBrowserRouteId,
   type RemoteBrowserRoutePage,
 } from '@aglit-ai/types';
+import { isElectronDesktopContext } from './electron-desktop-context';
 
 declare const __AGLIT_SUBDOMAIN_PROXY_PORT__: string | undefined;
 
@@ -60,8 +61,16 @@ export const extractRemoteDeviceRouteParams = (
   };
 };
 
+// The source Electron renderer can share Vite's remote asset base. Only its
+// exact development entry is local; employee and nested remote routes stay remote.
+export const isLocalDesktopRoute = (pathname: string): boolean =>
+  typeof window !== 'undefined' && typeof window.electronAPI?.invoke === 'function' &&
+  (!/^\/(?:employees|remote-access)(?:\/|$)/.test(pathname) ||
+    (import.meta.env.DEV && isElectronDesktopContext() &&
+      pathname === '/remote-access/' && pathname === import.meta.env.BASE_URL));
+
 export const isRemoteBrowserRoutePath = (pathname: string): boolean =>
-  Boolean(matchRemoteBrowserRoute(pathname));
+  !isLocalDesktopRoute(pathname) && Boolean(matchRemoteBrowserRoute(pathname));
 
 export const isRemoteDevHostLocation = (
   locationLike:

@@ -1,37 +1,129 @@
 {
-  "manifest_version": 3,
-  "name": "Aglit AI",
-  "version": "1.2.69",
-  "minimum_chrome_version": "136",
-  "description": "Manage your website userscripts and forward FIDO2 requests through your connected Aglit desktop stream.",
-  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAoLn8Hbi033a5luIavxR3Q8U6x+hwQ9tbiyeuxlIzeRlNKBiF5jzX6GMNvcAAP7MGBROgfR8xtgmA2YXlApAWAiyglKw+Ij+fMdk9DCsJXiT+mpptGyChZ946h9rkGjb3Qyh4u6Rqn5KMtlwau2Ny4Qq6ekS1UFZVPCU8KHJhGLodOGBFHFrvpQQbkIoUKLY2npn9QdbwL8Fl/YkmJtWvWaclRrApF80gPmkbLZ5xL+VAIJEFcC8GzBQj0BXgq+JkGDb2K5K++wdC6wNzoF41FJwsw1xPl0i2hk5NCJZ6bBlFIsEUaVFiiwYS+Fq1TuEFEaluWzZlDtSOrunbn47RzwIDAQAB",
-  "permissions": [
-    "webAuthenticationProxy",
-    "nativeMessaging",
-    "alarms",
-    "userScripts",
-    "storage"
-  ],
-  "background": {
-    "service_worker": "background.js"
-  },
   "action": {
     "default_title": "Aglit scripts and passkeys",
     "default_popup": "popup.html"
   },
-  "options_ui": {
-    "page": "scripts.html",
-    "open_in_tab": true
+  "background": {
+    "service_worker": "background.js"
   },
-  "optional_host_permissions": [
-    "http://*/*",
-    "https://*/*",
-    "file:///*"
+  "commands": {
+    "_execute_action": {
+      "suggested_key": {
+        "default": "Ctrl+Shift+Period",
+        "mac": "Command+Shift+Period"
+      }
+    },
+    "open-codex-side-panel": {
+      "description": "Open ChatGPT side panel"
+    }
+  },
+  "content_scripts": [
+    {
+      "all_frames": false,
+      "js": [
+        "content-scripts/chatgpt-website.js"
+      ],
+      "matches": [
+        "https://chatgpt.com/*"
+      ],
+      "run_at": "document_start"
+    },
+    {
+      "all_frames": true,
+      "js": [
+        "content-scripts/codex-work-preload.js"
+      ],
+      "matches": [
+        "https://chatgpt.com/*"
+      ],
+      "run_at": "document_start",
+      "world": "MAIN"
+    },
+    {
+      "all_frames": true,
+      "include_globs": [
+        "*surface=browser_side_chat*"
+      ],
+      "js": [
+        "content-scripts/side-chat-tab-mentions.js"
+      ],
+      "matches": [
+        "https://chatgpt.com/*"
+      ],
+      "run_at": "document_start",
+      "world": "ISOLATED"
+    }
+  ],
+  "content_security_policy": {
+    "extension_pages": "script-src 'self'; object-src 'none'; connect-src 'self' http://127.0.0.1:* http://localhost:* ws://127.0.0.1:* ws://localhost:* https://ab.chatgpt.com https://chatgpt.com https://api.openai.com https://api.openai.org https://o33249.ingest.us.sentry.io https://*.blob.core.windows.net https://*.oaiusercontent.com https://*.s3.ap-northeast-1.amazonaws.com https://*.s3.ap-northeast-2.amazonaws.com https://*.s3.ap-south-1.amazonaws.com https://*.s3.ap-southeast-1.amazonaws.com https://*.s3.ap-southeast-2.amazonaws.com https://*.s3.ca-central-1.amazonaws.com https://*.s3.eu-central-1.amazonaws.com https://*.s3.eu-south-2.amazonaws.com https://*.s3.eu-west-1.amazonaws.com https://*.s3.eu-west-2.amazonaws.com https://*.s3.us-east-1.amazonaws.com https://*.s3.us-east-2.amazonaws.com https://*.s3.us-west-1.amazonaws.com; font-src 'self' https://cdn.openai.com;",
+    "sandbox": "sandbox allow-scripts; default-src 'none'; script-src 'self' 'unsafe-eval'; worker-src blob:; connect-src 'none';"
+  },
+  "description": "Browser control, website userscripts, and passkeys through your connected Aglit desktop.",
+  "host_permissions": [
+    "<all_urls>"
   ],
   "icons": {
     "16": "icons/icon-16x16.png",
     "32": "icons/icon-32x32.png",
     "48": "icons/icon-48x48.png",
     "128": "icons/icon-128x128.png"
+  },
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAoLn8Hbi033a5luIavxR3Q8U6x+hwQ9tbiyeuxlIzeRlNKBiF5jzX6GMNvcAAP7MGBROgfR8xtgmA2YXlApAWAiyglKw+Ij+fMdk9DCsJXiT+mpptGyChZ946h9rkGjb3Qyh4u6Rqn5KMtlwau2Ny4Qq6ekS1UFZVPCU8KHJhGLodOGBFHFrvpQQbkIoUKLY2npn9QdbwL8Fl/YkmJtWvWaclRrApF80gPmkbLZ5xL+VAIJEFcC8GzBQj0BXgq+JkGDb2K5K++wdC6wNzoF41FJwsw1xPl0i2hk5NCJZ6bBlFIsEUaVFiiwYS+Fq1TuEFEaluWzZlDtSOrunbn47RzwIDAQAB",
+  "manifest_version": 3,
+  "minimum_chrome_version": "136",
+  "name": "Aglit AI",
+  "optional_permissions": [
+    "downloads.open"
+  ],
+  "permissions": [
+    "alarms",
+    "bookmarks",
+    "debugger",
+    "declarativeNetRequestWithHostAccess",
+    "downloads",
+    "favicon",
+    "history",
+    "nativeMessaging",
+    "notifications",
+    "offscreen",
+    "scripting",
+    "sessions",
+    "storage",
+    "tabGroups",
+    "tabs",
+    "topSites",
+    "webNavigation",
+    "contextMenus",
+    "sidePanel",
+    "webAuthenticationProxy",
+    "userScripts"
+  ],
+  "sandbox": {
+    "pages": [
+      "js-kernel.html"
+    ]
+  },
+  "side_panel": {
+    "default_path": "side-panel-loading.html"
+  },
+  "version": "1.2.71",
+  "web_accessible_resources": [
+    {
+      "matches": [
+        "<all_urls>"
+      ],
+      "resources": [
+        "images/cursor-chat.png"
+      ]
+    }
+  ],
+  "optional_host_permissions": [
+    "http://*/*",
+    "https://*/*",
+    "file:///*"
+  ],
+  "options_ui": {
+    "page": "scripts.html",
+    "open_in_tab": true
   }
 }

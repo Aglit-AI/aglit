@@ -10,6 +10,11 @@ const transport: Transport = {
   async open(scope, signal) {
     const url = runtimeAPI.getTaskChangesStreamUrl(scope);
     const parsed = new URL(url, window.location.origin);
+    if (runtimeAPI.getContext() === 'desktop' && typeof window.electronAPI?.invoke === 'function') {
+      return runtimeAPI.fetchRaw('GET', '/chats/active?tasksOnly=true', undefined, {
+        headers: { Accept: 'text/event-stream' }, signal,
+      });
+    }
     if (runtimeAPI.getContext() === 'remote' || isMobileNativeRuntimeView()) {
       return runtimeAPI.fetchRaw('GET', parsed.pathname + parsed.search, undefined, {
         headers: { Accept: 'text/event-stream' },

@@ -1,4 +1,3 @@
-import { isSourceDevelopmentSdkRuntime } from '../../source-development-sdk-operator';
 import { customerGuestConsoleReceipt } from '../services/sdk/customer-guest-console-principal';
 import { admitCustomerHostPipelineExchange } from './customer-host-pipeline-admission';
 import { admitCustomerGuestConsole, customerGuestConsoleDenialReason, CustomerGuestToolInputError } from './customer-guest-console-authorization';
@@ -64,17 +63,16 @@ export const runtimeApiAuthorization = (req: Request, res: Response, next: NextF
     res.status(400).json({ error: 'malformed_query_parameter' });
     return;
   }
-  // Optional native alternatives preserve existing browser access. An operation
-  // that explicitly declares localSdk still requires it on local HTTP; encrypted
-  // remote callers retain their independently authenticated channel instead.
-  const requiredSchemes = definition.security;
-  const explicitlyRequiresLocalSdk = requiredSchemes.includes('localSdkAuthorization') || requiredSchemes.includes('localSdk');
-  if (definition.localSdkAlternative === true &&
-      (context === 'remote' || !isSourceDevelopmentSdkRuntime() && !explicitlyRequiresLocalSdk && !Object.prototype.hasOwnProperty.call(req.headers, 'x-aglit-sdk-authorization'))) {
+  // The remote router authenticates, authorizes and encrypts this request through
+  // its channel boundary. Local SDK credentials are not a second remote identity.
+  if (context === 'remote') {
     next();
     return;
   }
-  if (definition.localSdkAlternative !== true && !requiredSchemes.includes('localSdkAuthorization') && !requiredSchemes.includes('localSdk')) {
+  const requiredSchemes = definition.security;
+  const explicitlyRequiresLocalSdk = requiredSchemes.includes('localSdkAuthorization') || requiredSchemes.includes('localSdk');
+  if (!explicitlyRequiresLocalSdk && !(definition.localSdkAlternative &&
+      Object.prototype.hasOwnProperty.call(req.headers, 'x-aglit-sdk-authorization'))) {
     next();
     return;
   }

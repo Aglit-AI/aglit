@@ -46,7 +46,7 @@ const DEFAULT_REDIRECT_BASE = import.meta.env.VITE_APP_HOST || 'https://console.
 const OAUTH_CALLBACK_PATH = '/oauth/callback';
 const APPLE_OAUTH_CALLBACK_PATH = '/auth/apple/callback';
 const FACEBOOK_WEB_STATE_PREFIX = 'facebook::';
-const HOST_COOKIE_DOMAIN = '.aglit.ai';
+const HOST_COOKIE_DOMAINS = ['aglit.ai', 'aglit.app', 'aglit.test'] as const;
 
 const isBrowser = typeof window !== 'undefined';
 
@@ -71,7 +71,11 @@ const getCookieDomain = (): string | undefined => {
   if (!isBrowser) {
     return undefined;
   }
-  return window.location.hostname.endsWith('aglit.ai') ? HOST_COOKIE_DOMAIN : undefined;
+  const hostname = window.location.hostname.toLowerCase();
+  const domain = HOST_COOKIE_DOMAINS.find(
+    candidate => hostname === candidate || hostname.endsWith(`.${candidate}`)
+  );
+  return domain ? `.${domain}` : undefined;
 };
 
 const isSecureContext = () => isBrowser && window.location.protocol === 'https:';

@@ -19,7 +19,7 @@ import {
   CompanyEmailLoginDialog,
   type EmailLoginDialogRequestCodeResult,
   type EmailLoginDialogVerifyCodeResult,
-} from '@aglit-ai/shared-ui';
+} from '../../../shared-ui/src/components/CompanyEmailLoginDialog';
 import {
   REMOTE_ACCESS_SESSION_SYNC_PATH,
   getLocalAppPublicOrigin,

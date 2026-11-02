@@ -5,6 +5,7 @@ import { mobileNativeRuntimeBridge, isPrivateNativeRuntimeView, privateNativeRun
 import { decodeRemoteHttpResponse } from '@aglit-ai/crypto/remote-http-channel';
 import { verifyRemoteBootstrapIdentity, readVerifiedDeviceFingerprint } from './verified-device-identity';
 import { getRemoteUserEmail } from '../config/api-auth-storage';
+import { isLocalDesktopRoute } from '../config/remote-route-paths';
 import { commitNativeRemoteBootstrap, isNativeRemoteSessionContext } from '@aglit-ai/public-api-client/browser-native-bootstrap';
 import type { RemoteRequestProofContext } from '@aglit-ai/crypto/request-signing';
 /* eslint-disable max-lines */
@@ -898,6 +899,10 @@ const detectContext = (locationOverride?: {
   }
   if(mobileNativeRuntimeBridge() || isPrivateNativeRuntimeView())return 'desktop';
 
+  const runtimeLocation = locationOverride ?? window.location;
+  const pathname = typeof runtimeLocation?.pathname === 'string' ? runtimeLocation.pathname : '';
+  if (isLocalDesktopRoute(pathname)) return 'desktop';
+
   const runtime = getRemoteRuntime();
   if (runtime.enabled) {
     return 'remote';
@@ -911,8 +916,6 @@ const detectContext = (locationOverride?: {
     return 'remote';
   }
 
-  const runtimeLocation = locationOverride ?? window.location;
-  const pathname = typeof runtimeLocation?.pathname === 'string' ? runtimeLocation.pathname : '';
   // In Electron, prefer desktop context unless we're explicitly on a remote-access route.
   // This prevents leaked remote globals from forcing desktop pages into remote mode.
   if (
@@ -2664,17 +2667,18 @@ const makeRequest = async <T>(
 };
 
 /** Private local SSE transport. Credentials stay in Electron's main process. */
-const fetchLocalTerminalStream = async (path: string, signal?: AbortSignal): Promise<Response> => {
-  const bridge = typeof window !== 'undefined' ? (window as any).electronAPI?.terminalStreams : null;
+const fetchLocalRuntimeStream = async (path: string, signal?: AbortSignal): Promise<Response> => {
+  const bridge = typeof window !== 'undefined' ? (window as any).electronAPI?.runtimeStreams : null;
   if (!bridge?.start || !bridge?.onData || !bridge?.cancel || !bridge?.pull) throw new Error('Authenticated local terminal stream bridge is unavailable');
   const target = new URL(path, 'http://aglit.invalid');
   const standard = /^\/terminal\/sessions\/([^/]+)\/stream$/.exec(target.pathname);
   const setup = /^\/(system\/)?setup\/terminal\/([^/]+)\/stream$/.exec(target.pathname);
-  const routeKind = standard ? 'terminal' : setup?.[1] ? 'system_setup' : 'setup';
+  const tasks = target.pathname === '/chats/active' && target.search === '?tasksOnly=true';
+  const routeKind = tasks ? 'task_changes' : standard ? 'terminal' : setup?.[1] ? 'system_setup' : 'setup';
   const match = standard ?? setup;
-  if (!match || [...target.searchParams.keys()].some(key => !['agentId', 'sessionId', 'deviceId'].includes(key)) || target.hash) throw new Error('Invalid local terminal stream route');
+  if ((!tasks && (!match || [...target.searchParams.keys()].some(key => !['agentId', 'sessionId', 'deviceId'].includes(key)))) || target.hash) throw new Error('Invalid local terminal stream route');
   for (const key of ['agentId', 'sessionId', 'deviceId']) if (target.searchParams.getAll(key).length > 1) throw new Error('Duplicate terminal stream selector');
-  const terminalId = decodeURIComponent(standard ? match[1] : match[2]);
+  const terminalId = tasks ? undefined : decodeURIComponent(standard ? match![1] : match![2]);
   const agentId = target.searchParams.get('agentId') || undefined;
   const sessionId = target.searchParams.get('sessionId') || undefined;
   if (routeKind === 'terminal' && (!agentId || !sessionId)) throw new Error('Local terminal stream requires agent and chat scope');
@@ -2723,7 +2727,7 @@ const fetchLocalTerminalStream = async (path: string, signal?: AbortSignal): Pro
   signal?.addEventListener('abort', abort, { once: true });
   if (signal?.aborted) { abort(); throw new DOMException('Terminal stream aborted', 'AbortError'); }
   try {
-    const result = await bridge.start({ streamId, terminalId, ...(agentId ? { agentId } : {}), ...(sessionId ? { sessionId } : {}), ...(deviceId ? { deviceId } : {}), routeKind });
+    const result = await bridge.start({ streamId, ...(terminalId ? { terminalId } : {}), ...(agentId ? { agentId } : {}), ...(sessionId ? { sessionId } : {}), ...(deviceId ? { deviceId } : {}), routeKind });
     markStarted();
     if (signal?.aborted) throw new DOMException('Terminal stream aborted', 'AbortError');
     if (!Number.isInteger(result?.status) || result.status < 200 || result.status > 599) throw new Error('Invalid local terminal stream response');
@@ -2755,7 +2759,10 @@ const makeRawRequest = async (
   }
   if (context === 'desktop' && ((method === 'POST' && /^\/terminal\/sessions\/[^/]+\/stream(?:\?|$)/.test(path)) || (method === 'GET' && /^\/(?:system\/)?setup\/terminal\/[^/]+\/stream(?:\?|$)/.test(path)))) {
     if (body !== undefined && body !== null && (typeof body !== 'object' || Array.isArray(body) || Object.keys(body).length !== 0)) throw new Error('Terminal stream body must be empty');
-    return fetchLocalTerminalStream(path, options?.signal);
+    return fetchLocalRuntimeStream(path, options?.signal);
+  }
+  if (context === 'desktop' && method === 'GET' && path === '/chats/active?tasksOnly=true' && typeof window.electronAPI?.invoke === 'function') {
+    return fetchLocalRuntimeStream(path, options?.signal);
   }
   const assertRequestScope = context === 'remote' ? captureRemoteScope() : () => {};
   ({ method, path, body } = privateAssetRequest(method, path, body));

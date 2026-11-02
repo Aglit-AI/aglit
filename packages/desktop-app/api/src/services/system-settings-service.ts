@@ -1,5 +1,6 @@
 import { inject, singleton } from 'tsyringe';
 import { FileStorageManager } from './core/file-storage-manager';
+import { assertLocalSessionDeviceId, setLocalSessionDeviceId } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
 import {
   sanitizeAglitRouteTargets,
   Provider,
@@ -8,6 +9,14 @@ import {
   TTSProvider,
   STTProvider,
 } from '@aglit-ai/types';
+
+/** The persisted installation registration, never a request's selected device. */
+function registeredSessionDeviceId(settings: { remoteAccessDeviceId?: string }): string | null {
+  const installed = settings.remoteAccessDeviceId?.trim();
+  if (!installed) return null;
+  assertLocalSessionDeviceId(installed);
+  return installed;
+}
 
 export interface WorkerExecutionPolicy {
   workerMode?: boolean;
@@ -211,6 +220,8 @@ export class SystemSettingsService {
           for (const key of RETIRED_LEARNING_SETTINGS) delete resolved[key];
           // A read started before a write must not replace the committed cache.
           if (readGeneration !== this.committedSettingsGeneration && this.cachedSettings) return this.cachedSettings;
+          const installedDeviceId = registeredSessionDeviceId(resolved);
+          if (installedDeviceId) setLocalSessionDeviceId(installedDeviceId);
           if (this.cachedSettings && JSON.stringify([
             this.cachedSettings.runInVirtualMachine, this.cachedSettings.vmExecutionConfig,
             this.cachedSettings.remoteAccessDeviceId,
@@ -321,7 +332,9 @@ export class SystemSettingsService {
       updatedAt: new Date().toISOString(),
     };
 
+    const installedDeviceId = registeredSessionDeviceId(newSettings);
     await this.storageManager.put(SystemSettingsService.SETTINGS_DATABASE, 'settings', newSettings);
+    if (installedDeviceId) setLocalSessionDeviceId(installedDeviceId);
     this.committedSettingsGeneration++;
     this.cachedSettings = newSettings;
     this.cacheExpiresAt = Date.now() + SystemSettingsService.SETTINGS_CACHE_TTL_MS;
@@ -349,9 +362,8 @@ export class SystemSettingsService {
   async isAnywhereAccessTwoFactorRequired(): Promise<boolean> {
     const configured = await this.getSetting<boolean>('requireAnywhereAccessTwoFactor');
     if (typeof configured === 'boolean') return configured;
-    // Native guest role, never a display-name suffix, selects the VM default.
-    const guest = process.env.AGLIT_MANAGED_DEVICE === '1' || process.env.AGLIT_LOCAL_GUEST === '1';
-    return !guest;
+    // New installations do not require a code; preserve an explicit user choice.
+    return false;
   }
 
   /**

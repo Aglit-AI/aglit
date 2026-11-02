@@ -1,5 +1,6 @@
 import type { SessionConversation } from '@aglit-ai/types';
 import { decodeRemoteHttpResponse } from '@aglit-ai/crypto/remote-http-channel';
+import { authenticateRemoteDevicePairing, requiresRemoteDevicePairing } from '@aglit-ai/public-api-client/browser-device-identity';
 import { isNativeRemoteSessionContext } from '@aglit-ai/public-api-client/browser-native-bootstrap';
 import { verifyRemoteBootstrapIdentity } from './verified-device-identity';
 import { buildRuntimeApiPath, RuntimeApiEndpoint, privateAssetRequest } from '@aglit-ai/types';
@@ -23,10 +24,32 @@ import {
 import { remoteRequestPriority, scheduleRemoteAssetRead } from './remote-request-scheduling';
 import { withRemoteReadBackoff } from './remote-read-backoff';
 
+export function bindScopedRemoteDevicePath(deviceScope: string, path: string, body?: unknown, headers?: Record<string, string>): string {
+  const requestUrl = new URL(path, window.location.origin);
+  const deviceId = deviceScope.trim();
+  const bodyDeviceId = body && typeof body === 'object'
+    ? (body as { deviceId?: unknown }).deviceId : undefined;
+  const headerDeviceId = new Headers(headers).get('x-aglit-device-id');
+  if (!deviceId || requestUrl.searchParams.getAll('deviceId').some(value => value.trim() !== deviceId) ||
+      (bodyDeviceId !== undefined && bodyDeviceId !== deviceId) ||
+      (headerDeviceId !== null && headerDeviceId.trim() !== deviceId)) {
+    throw new Error('Remote request device scope does not match the selected device');
+  }
+  // The public gateway and desktop must authorize the same explicit scope. Include
+  // it before signing so neither gateway routing nor cookies alter the proof path.
+  requestUrl.searchParams.set('deviceId', deviceId);
+  requestUrl.searchParams.delete('workspaceId');
+  return /^https?:/i.test(path)
+    ? requestUrl.toString()
+    : requestUrl.pathname + requestUrl.search + requestUrl.hash;
+}
+
 export type ScopedRemoteTransportDependencies = {
   getRemoteUserEmail(): string | null;
   getRemotePublicApiAuthHeaders(): Record<string, string>;
   getScopeEpoch(): number;
+  requestDevicePairingCode?(deviceId: string): Promise<string | null>;
+  canAuthenticateDevice?(deviceId: string): boolean;
   /** Optional authorization revision, distinct from desktop presentation/cache epochs. */
   getAuthorizationEpoch?(): number;
   rememberWarmChatRead(account: string, device: string, conversation: SessionConversation, current: () => boolean): void;
@@ -102,6 +125,8 @@ async function responsePayload(response: Response, aesKey?: Uint8Array): Promise
 
 async function authenticate(scope: Scope, account: string, runtimeSessionId?: string): Promise<Session> {
   if (isNativeRemoteSessionContext()) throw new Error('Switch to this verified device in the native app before connecting.');
+  if (dependencies.canAuthenticateDevice && !dependencies.canAuthenticateDevice(scope.deviceId))
+    throw Object.assign(new Error('Connect this computer to view pipelines.'), { status: 401, code: 'device_pairing_required' });
   const authorizationEpoch = getAuthorizationEpoch();
   const assertAccount = () => {
     if (getRemoteUserEmail()?.trim().toLowerCase() !== account) throw new Error('Remote authentication account changed');
@@ -115,29 +140,45 @@ async function authenticate(scope: Scope, account: string, runtimeSessionId?: st
     window.location.origin
   );
   url.searchParams.set('deviceId', scope.deviceId);
-  const response = await fetch(url, {
-    method: 'POST',
-    ...remoteRequestPriority(url.pathname),
-    credentials: 'include',
-    signal: AbortSignal.timeout(30_000),
-    headers: {
-      ...publicHeaders(),
-      'Content-Type': 'application/json',
-      'X-Aglit-Client-Instance': clientInstanceId,
-      ...(runtimeSessionId ? { 'X-Aglit-Runtime-Session-Id': runtimeSessionId } : {}),
-      'X-Aglit-Remote-Session': '',
-      'X-Requested-With': 'XMLHttpRequest',
-    },
-    body: JSON.stringify({
-      clientInstanceId,
-      deviceId: scope.deviceId,
-      signingPublicKey: signing.publicKeyBase64,
-      signingKeyAlgorithm: signing.algorithm,
-      encryptionPublicKey: encryption.publicKeyBase64,
-      encryptionKeyAlgorithm: 'ECDH-P256',
-    }),
-  });
-  const payload = await responsePayload(response);
+  const authBody = {
+    clientInstanceId, deviceId: scope.deviceId,
+    signingPublicKey: signing.publicKeyBase64, signingKeyAlgorithm: signing.algorithm,
+    encryptionPublicKey: encryption.publicKeyBase64, encryptionKeyAlgorithm: 'ECDH-P256',
+  };
+  const request = async (body?: Record<string, unknown>, pairingChallenge = false) => {
+    assertAccount();
+    const endpoint = new URL(url);
+    if (pairingChallenge) endpoint.searchParams.set('pairDevice', '1');
+    const response = await fetch(endpoint, {
+      method: body ? 'POST' : 'GET', ...remoteRequestPriority(endpoint.pathname),
+      credentials: 'include', signal: AbortSignal.timeout(30_000),
+      headers: { ...publicHeaders(), 'Content-Type': 'application/json',
+        'X-Aglit-Client-Instance': clientInstanceId,
+        ...(runtimeSessionId ? { 'X-Aglit-Runtime-Session-Id': runtimeSessionId } : {}),
+        'X-Aglit-Remote-Session': '', 'X-Requested-With': 'XMLHttpRequest' },
+      ...(body ? { body: JSON.stringify(body) } : {}),
+    });
+    const payload = await responsePayload(response);
+    assertAccount();
+    return payload;
+  };
+  const needsPairing = requiresRemoteDevicePairing(scope.deviceId, account);
+  let payload = await request(needsPairing ? undefined : authBody, needsPairing);
+  if (payload?.requiresTwoFactor === true && payload.challenge?.challengeId) {
+    if (!dependencies.requestDevicePairingCode)
+      throw Object.assign(new Error('Pair this computer using the code shown on the target computer.'), { status: 401 });
+    const code = await dependencies.requestDevicePairingCode(scope.deviceId);
+    assertAccount();
+    if (!code) throw Object.assign(new Error('Computer pairing cancelled. Refresh to connect.'), { status: 401 });
+    if (!/^\d{6}$/.test(code)) throw new Error('Enter the six-digit code shown on the target computer.');
+    const challengeId = payload.challenge.challengeId;
+    payload = await authenticateRemoteDevicePairing({ code,
+      binding: { deviceId: scope.deviceId, authenticatedEmail: account, challengeId,
+        clientInstanceId, clientSigningPublicKey: signing.publicKeyBase64,
+        clientEncryptionPublicKey: encryption.publicKeyBase64 },
+      request: pairing => request({ ...authBody, challengeId, pairing }),
+    });
+  }
   assertAccount();
   if (
     payload.authenticated !== true ||
@@ -205,6 +246,7 @@ async function requestScopedRemote<T>(
     sessionId?: string;
     cache?: RequestCache;
     rawResponse?: boolean;
+    verifiedConnectionOnly?: boolean;
     protectedChatRead?: { sessionId: string; agentId: string | null };
   },
   authRecoveryAttempted = false
@@ -216,11 +258,7 @@ async function requestScopedRemote<T>(
       options?.signal ?? (options?.timeoutMs ? AbortSignal.timeout(options.timeoutMs) : undefined),
   };
   ({ method, path, body } = privateAssetRequest(method, path, body));
-  const requestUrl = new URL(path, window.location.origin);
-  requestUrl.searchParams.delete('workspaceId');
-  path = /^https?:/i.test(path)
-    ? requestUrl.toString()
-    : requestUrl.pathname + requestUrl.search + requestUrl.hash;
+  path = bindScopedRemoteDevicePath(scope.deviceId, path, body, options?.headers);
   if (isNativeRemoteSessionContext()) throw new Error('Switch to this verified device in the native app before connecting.');
   const account = getRemoteUserEmail()?.trim().toLowerCase();
   if (!account) throw new Error('Authenticated account is required for a scoped remote connection');
@@ -245,6 +283,9 @@ async function requestScopedRemote<T>(
       const cached =
         diskId && !authRecoveryAttempted ? await readScopedConnectionCache(diskId) : null;
       if (cached) return cached;
+      if (options?.verifiedConnectionOnly) {
+        throw new Error('A verified connection is required before loading this device media');
+      }
       // The handshake is shared by all readers in this scope. Each reader waits
       // within its own budget below; a short reader must not cancel the connection
       // that another reader or foreground retry is still waiting for.

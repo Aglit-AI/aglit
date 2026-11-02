@@ -405,10 +405,10 @@ module.exports = async function beforePack(context) {
         cwd: path.join(__dirname, '..'),
       });
       if (result.status !== 0) {
-        warn('⚠️  Python venv bundling failed, continuing without bundled venvs');
+        throw new Error('Required Python model runtime bundling failed');
       }
     } catch (error) {
-      warn(`⚠️  Python venv bundling error: ${error.message}`);
+      throw new Error(`Python venv bundling error: ${error.message}`);
     }
     endTimer('bundle python venvs');
 
@@ -996,7 +996,7 @@ function validateBundledVenvs({ platform }) {
 
   const bundles = Array.isArray(manifest.bundles) ? manifest.bundles : [];
   const bundleMap = new Map(bundles.map(bundle => [bundle.name, bundle]));
-  const requiredVenvs = [];
+  const requiredVenvs = ['litellm'];
   // Default behavior on Windows: keep the installer/bundle smaller and faster to produce by
   // downloading heavy Python venv archives at runtime (first run) if they aren't bundled.
   // CI/release pipelines can force strict bundling by setting AGLIT_REQUIRE_BUNDLED_VENVS=1.
@@ -1012,7 +1012,7 @@ function validateBundledVenvs({ platform }) {
     }
     const archivePath = path.join(venvRoot, entry.archive);
     if (!fs.existsSync(archivePath)) {
-      if (allowRuntimeDownload && entry.asset && String(entry.asset).trim()) {
+      if (name !== 'litellm' && allowRuntimeDownload && entry.asset && String(entry.asset).trim()) {
         warn(
           `⚠️  Required venv archive not bundled (${archivePath}). ` +
             `Will be downloaded at runtime as asset "${entry.asset}".`

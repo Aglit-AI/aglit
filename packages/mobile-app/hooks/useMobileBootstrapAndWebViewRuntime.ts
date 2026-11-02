@@ -7,12 +7,24 @@ import * as SecureStore from 'expo-secure-store';
 import { createMobilePublicApiClient } from '../lib/publicApiClient';
 import { injectSafeMobileJavaScript } from '../utils/mobileInjectedJavaScript';
 import { injectMobileWebViewBridgeRepair } from '../utils/mobileWebViewBridgeRepair';
+import { buildMobileWebViewAppStateScript } from '../utils/mobileWebViewDocumentBridge';
 import { readMobileBootstrapStorage, readVerifiedStoredRemoteSessions } from './mobileBootstrapStorage';
 import {
   deriveECDHPublicKeyBase64,
   generateECDHKeyPair,
   generateEd25519KeyPair,
 } from '@aglit-ai/public-api-client/mobile-remote-session-client';
+
+// An unreachable private origin must not hold the native startup screen forever.
+const probeBootstrapPublicSession = (
+  client: ReturnType<typeof createMobilePublicApiClient>,
+  options: { headers?: Record<string, string>; credentials?: RequestCredentials } = {}
+) => {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 8000);
+  return client.request('/users/me', {}, { ...options, signal: controller.signal })
+    .finally(() => clearTimeout(timer));
+};
 
 const resolveMountedTargetDeviceId = (
   target: { deviceId?: unknown } | null | undefined,
@@ -312,20 +324,11 @@ export function useMobileBootstrapAndWebViewRuntime(props: any) {
       window.__AGLIT_RESTORED_SIGNING_KEYS__ = signingKeys;
     }
     window.__AGLIT_RESTORED_ENCRYPTION_KEYS__ = ${JSON.stringify(publicMobileEncryptionMaterial(encryptionKeys))};
-    var mobileAppState = ${JSON.stringify(mobileAppState)};
-    window.__AGLIT_MOBILE_APP_STATE__ = mobileAppState;
+    ${buildMobileWebViewAppStateScript(mobileAppState, reason)}
     if (typeof window.dispatchEvent === 'function') {
       window.dispatchEvent(
         new CustomEvent('aglitMobileBridgeRuntimeUpdated', {
           detail: { reason: ${JSON.stringify(reason)} },
-        })
-      );
-      window.dispatchEvent(
-        new CustomEvent('aglitMobileAppStateChange', {
-          detail: {
-            state: mobileAppState,
-            reason: ${JSON.stringify(reason)}
-          },
         })
       );
     }
@@ -367,32 +370,10 @@ true;
         return false;
       }
 
-      const runtimeUpdateScript = `
-(function () {
-  try {
-    var mobileAppState = ${JSON.stringify(nextState)};
-    window.__AGLIT_MOBILE_APP_STATE__ = mobileAppState;
-    if (typeof window.dispatchEvent === 'function') {
-      window.dispatchEvent(
-        new CustomEvent('aglitMobileAppStateChange', {
-          detail: {
-            state: mobileAppState,
-            reason: ${JSON.stringify(reason)}
-          },
-        })
-      );
-    }
-  } catch (error) {
-    console.warn('aglit-mobile-app-state-sync-error', error);
-  }
-})();
-true;
-      `;
-
       return injectSafeMobileJavaScript(
         chatWebViewRef.current,
         `app-state-sync:${reason}`,
-        runtimeUpdateScript
+        buildMobileWebViewAppStateScript(nextState, reason)
       );
     },
     [chatWebViewRef, mountedChatTarget]
@@ -544,8 +525,7 @@ true;
                 publicSessionIdRef.current,
                 csrfTokenRef.current
               );
-              const pending = client
-                .request('/users/me', {}, { headers, credentials: 'omit' })
+              const pending = probeBootstrapPublicSession(client, { headers, credentials: 'omit' })
                 .then(
                   response => ({ response }),
                   error => ({ error })
@@ -928,7 +908,7 @@ true;
             );
           try {
             const publicApiClient = createMobilePublicApiClient(apiBaseUrl);
-            const response = await publicApiClient.request('/users/me', {});
+            const response = await probeBootstrapPublicSession(publicApiClient);
             if (response.ok) {
               const payload = await response.json().catch(() => null);
               const recoveredEmail =

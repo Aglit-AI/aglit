@@ -515,6 +515,7 @@ export function useMobileChatWebViewBridge(props: any) {
           shouldRecoverMobileWebViewHydration({
             hasMainDebug: parsed.hasMainDebug,
             hasEmployeeSelector: parsed.hasEmployeeSelector,
+            hasAuthChallenge: parsed.hasAuthChallenge,
             bridgeElapsedMs: parsed.bridgeElapsedMs,
           })
         ) {
@@ -609,6 +610,7 @@ export function useMobileChatWebViewBridge(props: any) {
         }
         console.log('[webViewDocumentState]', {
           hasMainDebug: parsed.hasMainDebug,
+          hasAuthChallenge: parsed.hasAuthChallenge,
           mainDebug: parsed.mainDebug,
           newChatStreamDebug: parsed.newChatStreamDebug,
           remoteAuthDebug: parsed.remoteAuthDebug,

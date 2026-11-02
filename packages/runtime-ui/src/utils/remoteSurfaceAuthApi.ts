@@ -32,6 +32,8 @@ export type RemoteSurfaceAuthResult = {
 
 type RemoteSurfaceAuthRequestOptions = {
   deviceId?: string | null;
+  pairDevice?: boolean;
+  resetChallenge?: boolean;
   includeRemoteSessionToken?: boolean;
   headers?: Record<string, string>;
   body?: Record<string, unknown>;
@@ -114,9 +116,9 @@ const requestRemoteSurfaceAuthEndpoint = async (
     const payload = (await runtimeAPI.requestEndpoint(endpoint, {
       method: endpoint === RuntimeApiEndpoint.AUTHENTICATE ? 'POST' : 'GET',
       params: {},
-      query: buildRemoteDeviceAuthQuery({
-        deviceId: options.deviceId ?? undefined,
-      }),
+      query: { ...buildRemoteDeviceAuthQuery({ deviceId: options.deviceId ?? undefined }),
+        ...(options.pairDevice ? { pairDevice: '1' } : {}),
+        ...(options.resetChallenge ? { resetChallenge: '1' } : {}) },
       headers: buildRemoteSurfaceAuthHeaders({
         ...options,
         includeRemoteSessionToken,

@@ -5,7 +5,7 @@ export const customerGuestBrowserPhases = ['owner','policy','receipt','first-run
 export const customerGuestBrowserPolicyPhases = ['preflight','policy-paths','managed-source','policy-write','managed-write','managed-refresh','preference-refresh','source-continuity','effective-read','effective-sync','effective-value','effective-forced','effective-format','effective-mismatch','transport'] as const;
 export const customerGuestBrowserPolicyReasons = ['validation','command','timeout','not-ready','missing','not-mandatory'] as const;
 
-/** The same official Store policy and managed source as managed Mac deploys. */
+/** Host initializes Chrome; Desktop owns the combined Aglit extension and its readiness. */
 export const customerGuestBrowserBootstrapSource = String.raw`
 function prepareCustomerGuestBrowser(chromeApp, launch=true) {
  let browserPhase='owner';
@@ -17,7 +17,7 @@ function prepareCustomerGuestBrowser(chromeApp, launch=true) {
  const fd=fs.openSync(path.join(profile,'native-local-owner.json'),fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW);
  try{const st=fs.fstatSync(fd);if(!st.isFile()||st.uid!==501||st.nlink!==1||(st.mode&0o777)!==0o600||st.size<1||st.size>4096)throw Error('Original customer VM required');const owner=JSON.parse(fs.readFileSync(fd,'utf8'));if(owner.kind!=='customer-local-guest-owner-v1'||owner.guestUid!==501)throw Error('Original customer VM required');}finally{fs.closeSync(fd)}
  browserPhase='policy';
- const result=cp.spawnSync('/bin/bash',['-s','--','--native-codex-only'],{input:${JSON.stringify(managedChromeBootstrap)},encoding:'utf8',maxBuffer:1024*1024,env:{HOME:os.homedir(),PATH:'/usr/bin:/bin:/usr/sbin:/sbin'}});
+ const result=cp.spawnSync('/bin/bash',['-s','--','--aglit-only'],{input:${JSON.stringify(managedChromeBootstrap)},encoding:'utf8',maxBuffer:1024*1024,env:{HOME:os.homedir(),PATH:'/usr/bin:/bin:/usr/sbin:/sbin'}});
  if(result.error||result.status!==0){
   const error=Error('Automatic guest browser setup failed');error.nativeCommand='bash';error.nativeStatus=result.status;error.timedOut=result.error?.code==='ETIMEDOUT';
   for(const line of String(result.stderr??'').slice(0,4096).split('\n'))try{
@@ -30,7 +30,7 @@ function prepareCustomerGuestBrowser(chromeApp, launch=true) {
  }
  browserPhase='receipt';
  const receipt=JSON.parse(result.stdout.trim());
- if(receipt.nativeCodexPolicyInstalled!==true||receipt.browserAcceptanceRequired!==true)throw Error('Automatic guest browser policy unavailable');
+ if(receipt.aglitStorePolicyInstalled!==true||receipt.browserAcceptanceRequired!==true)throw Error('Automatic guest browser policy unavailable');
  browserPhase='first-run';
  // --no-first-run suppresses only this launch; Chromium deliberately does not
  // create its sentinel in that mode. Login restoration otherwise shows Welcome
@@ -57,18 +57,18 @@ function prepareCustomerGuestBrowser(chromeApp, launch=true) {
     currentRoot.dev!==rootInfo.dev||currentRoot.ino!==rootInfo.ino)throw Error('Original guest browser first-run marker required');
  // Policy is prepared before first login completes, but Chrome must not cache
  // that login's incomplete managed-preference state on its first launch.
- if(!launch)return {extensionId:'hehggadaopoacecdllhhajmbjkdcmajg',installation:'automatic-store-policy',launch:'deferred'};
+ if(!launch)return {extensionId:'bbobmchijgohbkajmidhccpdgmdfinno',installation:'automatic-aglit-store-policy',launch:'deferred'};
  browserPhase='launch';
  const assistant='/System/Library/CoreServices/Setup Assistant.app';
  if(run('/bin/ps',['-ww','-axo','comm=']).split('\n').some(command=>command.trim().startsWith(assistant+'/Contents/MacOS/'))){
   run('/usr/bin/codesign',['--verify','--strict','-R','=identifier "com.apple.SetupAssistant" and anchor apple',assistant]);
-  return {extensionId:'hehggadaopoacecdllhhajmbjkdcmajg',installation:'automatic-store-policy',launch:'deferred'};
+  return {extensionId:'bbobmchijgohbkajmidhccpdgmdfinno',installation:'automatic-aglit-store-policy',launch:'deferred'};
  }
  const allowed=[path.join(os.homedir(),'Applications/Google Chrome.app'),'/Applications/Google Chrome.app'];
  if(!allowed.includes(chromeApp)||fs.realpathSync(chromeApp)!==chromeApp)throw Error('Original canonical guest browser required');
  run('/usr/bin/codesign',['--verify','--deep','--strict','-R','=identifier "com.google.Chrome" and anchor apple generic and certificate leaf[subject.OU] = "EQHXZ8M8AV"',chromeApp]);
  run('/usr/bin/open',['-g',chromeApp,'--args','--no-first-run','--no-default-browser-check']);
- return {extensionId:'hehggadaopoacecdllhhajmbjkdcmajg',installation:'automatic-store-policy',launch:'requested'};
+ return {extensionId:'bbobmchijgohbkajmidhccpdgmdfinno',installation:'automatic-aglit-store-policy',launch:'requested'};
  }catch(error){error.browserPhase=browserPhase;throw error;}
 }
 `;

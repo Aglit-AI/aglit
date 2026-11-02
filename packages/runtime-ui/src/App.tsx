@@ -40,7 +40,7 @@ import {
   isElectronDesktopContext,
 } from './config/app-execution-context';
 import { resolveInitialLocalView, resolveLocalViewPath } from './config/app-startup-paths';
-import { matchRemoteRoute } from './config/remote-route-paths';
+import { isLocalDesktopRoute, matchRemoteRoute } from './config/remote-route-paths';
 import {
   clearRemoteRuntimeWindowState,
   getRemoteRuntime,
@@ -253,7 +253,7 @@ const isRemoteScopedRouteLocation = (): boolean => {
     return false;
   }
   const pathname = window.location.pathname || '';
-  return pathname.startsWith('/employees/') || matchRemoteRoute(pathname).matched;
+  return !isLocalDesktopRoute(pathname) && (pathname.startsWith('/employees/') || matchRemoteRoute(pathname).matched);
 };
 
 export default function App(props: AppProps = {}) {
@@ -329,7 +329,12 @@ function RemoteScopedApp() {
   }, [shouldRedirectBrowserHostedRemoteLogin]);
 
   if (remote.status === 'needs_2fa') {
-    return <RemoteTwoFactorPage onComplete={remote.onTwoFactorComplete} />;
+    return <RemoteTwoFactorPage
+      onComplete={remote.onTwoFactorComplete}
+      targetDeviceName={remote.remoteHeaderDevices.find(
+        device => device.deviceId === remote.remoteHeaderSelectedDeviceId
+      )?.deviceName}
+    />;
   }
 
   // Employee connection failures must never replace account navigation. This
@@ -343,6 +348,8 @@ function RemoteScopedApp() {
           onSelect={remote.onSelectRemoteHeaderDevice}
           onRefresh={remote.onRefreshRemoteHeaderDevices}
           onRetry={remote.onRetry}
+          retryLabel={remote.retryLabel}
+          authError={remote.oauthError}
           error={remote.error}
           connecting={connectingAfterFailure}
         />
@@ -395,6 +402,8 @@ function RemoteScopedApp() {
           onSelect={remote.onSelectRemoteHeaderDevice}
           onRefresh={remote.onRefreshRemoteHeaderDevices}
           onRetry={remote.onRetry}
+          retryLabel={remote.retryLabel}
+          authError={remote.oauthError}
           error={remote.error}
           connecting={connectingAfterFailure}
         />
@@ -656,7 +665,7 @@ function AppShell({
   const [showProviderSetupDialog, setShowProviderSetupDialog] = useState(false);
   const [showVisionProviderSetupDialog, setShowVisionProviderSetupDialog] = useState(false);
   const [showWorkspacePlanUpgradeDialog, setShowWorkspacePlanUpgradeDialog] = useState(false);
-  const [initialSetupChecked, setInitialSetupChecked] = useState(() => remoteScoped);
+  const [initialSetupChecked, setInitialSetupChecked] = useState(() => remoteScoped || Boolean(privateNativeRuntimeBridge()));
   const [dependencyInstallChecked, setDependencyInstallChecked] = useState(() => remoteScoped || Boolean(privateNativeRuntimeBridge()));
   const [skipSetupFlag, setSkipSetupFlag] = useState(() =>
     remoteScoped ? true : resolveSkipSetupFlag()
@@ -1397,7 +1406,7 @@ function AppShell({
   }, [isNativeHostWindow, remoteScoped, t]);
 
   useEffect(() => {
-    if (remoteScoped) {
+    if (remoteScoped || isNativeHostWindow) {
       if (!initialSetupChecked) {
         setInitialSetupChecked(true);
       }
@@ -1429,7 +1438,7 @@ function AppShell({
     return () => {
       clearTimeout(setupCheckTimer);
     };
-  }, [initialSetupChecked, remoteScoped, skipSetupFlag]);
+  }, [initialSetupChecked, isNativeHostWindow, remoteScoped, skipSetupFlag]);
 
   useEffect(() => {
     if (remoteScoped) {

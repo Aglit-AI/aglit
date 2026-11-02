@@ -10,7 +10,8 @@ import type {
   SessionTodoProof,
 } from '@aglit-ai/types';
 
-import { SessionManager } from '../core/session-manager';
+import { FileStorageManager } from '../core/file-storage-manager';
+import { resolveSessionPath } from './session-path-resolver';
 import { stripPastedTags } from '../../utils/text-utils';
 
 interface TodoListFile {
@@ -60,10 +61,10 @@ export interface TodoCompletionCheck {
  */
 @singleton()
 export class SessionTodoService {
-  constructor(@inject('SessionManager') private sessionManager: SessionManager) {}
+  constructor(@inject('StorageManager') private storageManager: FileStorageManager) {}
 
   getSessionPath(agentId: string, sessionId: string): string {
-    return this.sessionManager.getSessionPath(agentId, sessionId, { ensureDirectory: false });
+    return resolveSessionPath(this.storageManager, { agentId, sessionId, ensureDirectory: false });
   }
 
   private getTodoPath(agentId: string, sessionId: string): string {

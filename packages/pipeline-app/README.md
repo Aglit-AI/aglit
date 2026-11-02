@@ -19,7 +19,9 @@ Release builds share the persistent area/cache convention documented in `docs/ar
 
 ## Deploy the Pipeline UI and configuration
 
-The current package release queue builds and deploys integrated changes through the Public API target. `pnpm --filter @aglit-ai/pipeline-app deploy:plan` describes the target without publishing. `pnpm --filter @aglit-ai/pipeline-app deploy` remains the package-owned release entry point. See [package CD](../../docs/agent-guidance/package-cd.md) for current release ownership and progression controls.
+The installed device Pipeline service polls registered Git repositories and discovers their committed package definitions. To run Pipelines with the existing checkout, use [repository Pipeline polling](../../docs/agent-guidance/repository-pipeline-polling.md). The legacy Package CD scheduler and installers are retired.
+
+Pipeline UI changes ship through the Public API target. `pnpm --filter @aglit-ai/pipeline-app deploy:plan` describes the target without publishing. `pnpm --filter @aglit-ai/pipeline-app deploy` remains the package-owned release entry point.
 
 The UI and release catalog share the existing `aglit-public-api` Worker and authentication boundary. Current queue reports and progression settings use the existing KV namespace. Historical controller records remain stored independently; their original device service is not a dependency of the current dashboard or queue.
 

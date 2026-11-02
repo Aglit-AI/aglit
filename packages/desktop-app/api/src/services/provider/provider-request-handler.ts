@@ -1,4 +1,5 @@
 import type { CodexAmbientContext } from './codex-native-ambient-context';
+import { hasUserModelConnectionBroker } from './model-connection-broker';
 import { referenceCodexTranscriptEntry } from '@aglit-ai/runtime-api/node/conversations/codex-transcript-reader';
 import { INTERNAL_PROVIDER_DISPATCH_HEADER, consumeInternalProviderDispatch } from '../../utils/internal-provider-dispatch';
 import { isAuthenticatedLocalSdkRequest } from '../sdk/local-sdk-authorization';
@@ -1023,8 +1024,6 @@ const appendAglitProxyDebugLog = (event: string, payload: Record<string, unknown
   } catch {}
 };
 
-const DEFAULT_LOCAL_CODEX_SIGNED_PROXY_BASE_URL = 'http://127.0.0.1:49281/backend-api/codex';
-
 export const resolveHealthyLocalCodexSignedProxy = async (options?: {
   expectedDeviceId?: string;
   baseUrl?: string;
@@ -1034,10 +1033,11 @@ export const resolveHealthyLocalCodexSignedProxy = async (options?: {
   const baseUrl = (
     options?.baseUrl ||
     process.env.AGLIT_LOCAL_MODEL_PROXY_BASE_URL ||
-    DEFAULT_LOCAL_CODEX_SIGNED_PROXY_BASE_URL
+    ''
   )
     .trim()
     .replace(/\/+$/, '');
+  if (!baseUrl) return null;
   // A busy native runtime can take longer than 350 ms to schedule a loopback
   // health response. Do not mistake that delay for missing proxy credentials.
   const timeoutMs = Math.max(50, options?.timeoutMs ?? 2_000);
@@ -1084,6 +1084,16 @@ const buildAglitModelProxyEnv = async (
   };
   if (provider !== 'codex' && provider !== 'grok') {
     return env;
+  }
+  // The admitted native broker already owns account selection and authentication.
+  // Never replace its private credential with a guessed loopback signer.
+  if (hasUserModelConnectionBroker()) {
+    const baseUrl = process.env.AGLIT_LOCAL_MODEL_PROXY_BASE_URL;
+    const token = process.env.AGLIT_PROXY_DUMMY_TOKEN;
+    if (!baseUrl || !token) throw new Error('Native model connection unavailable');
+    return { ...env, AGLIT_LOCAL_MODEL_PROXY_BASE_URL: baseUrl,
+      AGLIT_PROXY_DUMMY_TOKEN: token, AGLIT_PREFER_LOCAL_MODEL_PROXY: '1',
+      ...(provider === 'codex' ? { AGLIT_FORCE_CODEX_AGLIT_MODEL_PROVIDER: '1' } : {}) };
   }
   const localBaseUrl =
     resolvedLocalBaseUrl === undefined
@@ -4547,7 +4557,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         (process.env.AGLIT_RUNTIME_MODE === 'development'
           ? process.env.AGLIT_REMOTE_ACCESS_DEVICE_ID?.trim()
           : undefined);
-      if (effectiveProviderForAgent === 'codex' && codexSignerDeviceId) {
+      if (effectiveProviderForAgent === 'codex' && codexSignerDeviceId && !hasUserModelConnectionBroker()) {
         // Managed identity owns Codex authentication through the admitted gateway.
         const localBaseUrl = await resolveHealthyLocalCodexSignedProxy({
           expectedDeviceId: codexSignerDeviceId,
@@ -6529,7 +6539,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       terminalProviderFailureObserved = true;
 
       // Send error as SSE event
-      if (!res.headersSent && !res.writableEnded) {
+      if (!res.writableEnded) {
         try {
           res.write(
             `data: ${JSON.stringify({

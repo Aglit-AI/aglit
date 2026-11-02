@@ -1364,9 +1364,6 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
         ((req as any)?.cookies?.['aglit_remote_session'] as string | undefined)?.trim();
       const signatureInfo = getSignatureInfo(req);
 
-      // Step 3: Runtime flag validation (CRITICAL SECURITY CHECK)
-      let isAuthorized = false;
-
       if (requiredType === 'mcp') {
         if (!agent) {
           return res.status(404).json({
@@ -1375,8 +1372,7 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
             code: 'AGENT_NOT_FOUND',
           });
         }
-        isAuthorized = agent.remoteMcpEnabled === true;
-        if (!isAuthorized) {
+        if (agent.remoteMcpEnabled !== true) {
           console.warn(
             `🚫 [RemoteAccessSec] [${requestId}] Remote MCP not enabled for agent: ${agentId}`
           );
@@ -1384,32 +1380,6 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
             error: 'Forbidden',
             message: 'Remote MCP access is not enabled for this agent',
             code: 'REMOTE_MCP_DISABLED',
-          });
-        }
-      } else if (requiredType === 'remote') {
-        const remoteUserEmail = extractRemoteUserEmail(req);
-        const remoteUserToken = extractRemoteUserToken(req, mode, isRemoteAccessApiScope);
-        const hasRemoteAuthArtifacts = Boolean(
-          remoteUserEmail ||
-          remoteUserToken ||
-          remoteSessionToken ||
-          (signatureInfo.nonce && signatureInfo.signature && signatureInfo.source === 'header') ||
-          (signatureInfo.nonce &&
-            signatureInfo.signature &&
-            signatureInfo.timestamp &&
-            signatureInfo.source === 'query')
-        );
-
-        isAuthorized = hasRemoteAuthArtifacts || allowRemoteBootstrapWithoutAuth;
-
-        if (!isAuthorized) {
-          console.warn(
-            `🚫 [RemoteAccessSec] [${requestId}] Remote auth missing (hasArtifacts=${hasRemoteAuthArtifacts}, bootstrap=${allowRemoteBootstrapWithoutAuth}, requiredType=${requiredType})`
-          );
-          return res.status(403).json({
-            error: 'Forbidden',
-            message: 'Remote authentication is not enabled for this route',
-            code: 'REMOTE_CHAT_DISABLED',
           });
         }
       }
@@ -2003,6 +1973,7 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
       // is an implementation detail under this consolidated entry point.
       const nextWithRegisteredDeviceScope: NextFunction = async error => {
         if (error) return next(error);
+        const isActiveSessionStream = normalizedSecurityPath.replace(/\/$/, '') === '/chats/active';
         if (
           mode === 'remote' &&
           req.remoteUser?.email &&
@@ -2031,10 +2002,10 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
         }
         if (
           mode === 'remote' &&
-          normalizedSecurityPath.replace(/\/$/, '') === '/chats/active' &&
-          (!requestedDeviceId || !requestedWorkspaceId)
+          isActiveSessionStream &&
+          !requestedDeviceId
         ) {
-          res.status(403).json({ error: 'Authorized device/workspace scope is required.' });
+          res.status(403).json({ error: 'Authorized device scope is required.' });
           return;
         }
         // Registered-device authorization must see the authenticated plaintext,
@@ -2107,11 +2078,12 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
         const viewedUpdateMatch = normalizedSecurityPath.match(
           /^\/chats\/([^/]+)\/viewed-update\/?$/
         );
+        const isAgentSettingsWrite = req.method === 'PUT' && /^\/agents\/[^/]+\/(?:model-catalog|approval-settings)\/?$/.test(normalizedSecurityPath);
         let localOwnerEmail: string | undefined;
         try {
           if (
             mode === 'remote' &&
-            (viewedUpdateMatch || normalizedSecurityPath.replace(/\/$/, '') === '/chats/active' || /^\/pipelines(?:\/|$)/.test(normalizedSecurityPath) || /^\/agents\/[^/]+\/devices\/?$/.test(normalizedSecurityPath))
+            (viewedUpdateMatch || normalizedSecurityPath.replace(/\/$/, '') === '/chats/active' || /^\/pipelines(?:\/|$)/.test(normalizedSecurityPath) || /^\/agents\/[^/]+\/devices\/?$/.test(normalizedSecurityPath) || isAgentSettingsWrite)
           ) {
             localOwnerEmail = await resolveLocalAttentionOwner(
               attentionStorage,
@@ -2121,7 +2093,7 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
         } catch {
           /* Missing owner identity is deny-by-default for legacy chats. */
         }
-        if (/^\/agents\/[^/]+\/devices\/?$/.test(normalizedSecurityPath) && !customerGuestConsoleReceipt(req)) {
+        if ((/^\/agents\/[^/]+\/devices\/?$/.test(normalizedSecurityPath) || isAgentSettingsWrite) && !customerGuestConsoleReceipt(req)) {
           const actorEmail = req.remoteUser?.email?.trim().toLowerCase();
           const originalDeviceId = getLocalSessionDeviceId();
           const employee = await resolveKeyBoundEmployeeScope(attentionStorage, originalDeviceId);
@@ -2206,7 +2178,7 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
           if (
             mode === 'remote' &&
             requestedDeviceId &&
-            requestedWorkspaceId &&
+            getAuthenticatedRemoteChannel(req)?.kind === 'viewer' &&
             !isRemoteAccessAuthPath(req.path || req.originalUrl || '')
           ) {
             req.authorizedSessionEventScope = {

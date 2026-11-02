@@ -16,11 +16,11 @@ export function codexLifecycleDirectory(env: NodeJS.ProcessEnv): string {
 
 /** Generated command receives the vendor hook contract unchanged. It never executes
  * a browser, shell or file action. Routing scope is supplied by the host, not stdin. */
-export function writeCodexLifecycleHook(env: NodeJS.ProcessEnv): void {
+export function writeCodexLifecycleHook(env: NodeJS.ProcessEnv, runtimeToolNames: readonly string[] = []): void {
   const directory = codexLifecycleDirectory(env);
   fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
   const script = `const fs=require('fs'),path=require('path'),crypto=require('crypto');
-const directory=${JSON.stringify(directory)},limit=${MAX_HOOK_BYTES};
+const directory=${JSON.stringify(directory)},limit=${MAX_HOOK_BYTES},runtimeToolNames=new Set(${JSON.stringify(runtimeToolNames)});
 let raw='',bytes=0;
 process.stdin.setEncoding('utf8');
 process.stdin.on('data',chunk=>{bytes+=Buffer.byteLength(chunk);if(bytes>limit){process.stderr.write('Native hook exceeds the evidence limit');process.exit(2)}raw+=chunk});
@@ -28,7 +28,7 @@ process.stdin.on('end',()=>{try{
  const input=JSON.parse(raw);
  if(!['PreToolUse','PostToolUse'].includes(input.hook_event_name)||typeof input.tool_name!=='string'||typeof input.turn_id!=='string'||typeof input.tool_use_id!=='string'||typeof input.session_id!=='string')throw Error('Invalid native lifecycle event');
  // Aglit MCP calls already have their own canonical audit. Observe vendor tools only.
- if(input.tool_name.startsWith('mcp__aglit'))return;
+ if(runtimeToolNames.has(input.tool_name)||input.tool_name.startsWith('mcp__aglit'))return;
  if(fs.readdirSync(directory).length>=32)throw Error('Native lifecycle queue is full');
  const id=crypto.randomUUID(),tmp=path.join(directory,id+'.tmp'),target=path.join(directory,id+'.json');
  fs.writeFileSync(tmp,JSON.stringify({hook_event_name:input.hook_event_name,session_id:input.session_id,turn_id:input.turn_id,tool_use_id:input.tool_use_id,tool_name:input.tool_name,tool_input:input.tool_input,tool_response:input.tool_response}),{flag:'wx',mode:0o600});

@@ -67,11 +67,7 @@
     "dev:ui": "tsc -p tsconfig.app.json",
     "watch:ui": "tsc -p tsconfig.app.json --watch --preserveWatchOutput",
     "build:assets": "pnpm run build:managed-workspaces && pnpm run build:ui",
-    "cd:once": "node scripts/package-cd.cjs",
-    "cd:watch": "node scripts/package-cd.cjs --watch",
-    "cd:plan": "node scripts/package-cd.cjs --plan",
-    "cd:status": "node scripts/package-cd.cjs --status",
-    "cd:install": "node scripts/install-package-cd.cjs",
+    "pipelines:poll": "node scripts/poll-repository-pipelines.cjs",
     "pipelines:validate": "node scripts/package-pipeline-config.cjs --validate"
   },
   "exports": {

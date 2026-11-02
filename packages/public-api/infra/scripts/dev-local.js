@@ -1789,6 +1789,13 @@ function startWorker(worker) {
     wranglerArgs.push('--local');
     wranglerArgs.push('--persist-to', '.wrangler/state/dev');
   }
+  if (worker.name === 'public-api') {
+    // Wrangler otherwise rewrites the request origin to localhost, so the
+    // shared hosted-app router cannot recognize its root sign-in document.
+    const appOrigin = new URL(LOCAL_OVERRIDES.AGLIT_APP_ORIGIN);
+    wranglerArgs.push('--local-upstream', appOrigin.host, '--upstream-protocol',
+      appOrigin.protocol === 'https:' ? 'https' : 'http');
+  }
 
   // Default local-dev executes the worker locally with its own persisted KV.
   // Do not pass Wrangler `--remote`: that runs the worker on Cloudflare's edge,

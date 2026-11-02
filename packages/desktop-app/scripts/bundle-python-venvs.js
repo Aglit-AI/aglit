@@ -611,6 +611,9 @@ async function compressVenvAsync(venvName, platform) {
   }
   const layoutCheck = validateVenvLayout(venvPath, platform);
   if (!layoutCheck.ok) {
+    if (venvName === 'litellm') {
+      throw new Error(`Required venv "litellm" has invalid layout: ${layoutCheck.reason}`);
+    }
     const existingArchive = tryUseExistingArchive(`layout invalid (${layoutCheck.reason})`);
     if (existingArchive) {
       return existingArchive;

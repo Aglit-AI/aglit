@@ -8,15 +8,15 @@ set -euo pipefail
 KNOWN_EXTENSION_IDS="${AGLIT_CHROME_EXTENSION_IDS:-bbobmchijgohbkajmidhccpdgmdfinno,eachkimkigjndnpfnaonddkfhpmahpkf,iofbnhmcehcinljmjnjgmneadmpjchag}"
 
 AGLIT_CHROME_NATIVE_CODEX_ONLY=0
-if [[ "${1:-}" == "--native-codex-only" && $# -eq 1 ]]; then
+if [[ ( "${1:-}" == "--aglit-only" || "${1:-}" == "--native-codex-only" ) && $# -eq 1 ]]; then
   AGLIT_CHROME_NATIVE_CODEX_ONLY=1
 elif [[ $# -ne 0 ]]; then
-  echo "Usage: $0 [--native-codex-only]" >&2
+  echo "Usage: $0 [--aglit-only]" >&2
   exit 2
 fi
 export AGLIT_CHROME_NATIVE_CODEX_ONLY
 if [[ "$AGLIT_CHROME_NATIVE_CODEX_ONLY" == 1 && "$(uname -s)" != Darwin ]]; then
-  echo "Native Codex Chrome bootstrap requires macOS" >&2
+  echo "Aglit Chrome bootstrap requires macOS" >&2
   exit 1
 fi
 
@@ -39,10 +39,10 @@ known_ids = [
     if value.strip()
 ]
 
-# Native device migration needs the already-authorized official Codex extension,
+# Desktop browser setup uses the existing public combined Aglit extension,
 # without adding legacy IDs, unrelated Store defaults or file URL permissions.
 if os.environ.get("AGLIT_CHROME_NATIVE_CODEX_ONLY") == "1":
-    extension_id = "hehggadaopoacecdllhhajmbjkdcmajg"
+    extension_id = "bbobmchijgohbkajmidhccpdgmdfinno"
     update_url = "https://clients2.google.com/service/update2/crx"
     policy_user = pwd.getpwuid(os.getuid()).pw_name
     if os.getuid() == 0:
@@ -351,7 +351,7 @@ raise SystemExit(0 if ready else 44)
             raise RuntimeError("Native Codex Chrome effective source did not match")
     finally:
         cf.CFRelease(application)
-    print(json.dumps({"nativeCodexPolicyInstalled": True, "changed": changed,
+    print(json.dumps({"aglitStorePolicyInstalled": True, "changed": changed,
                       "browserAcceptanceRequired": True}))
     raise SystemExit(0)
 
@@ -459,7 +459,7 @@ try:
         replacement_ready = isinstance(receipt, dict) and isinstance(metadata, dict) and receipt.get("version") == metadata.get("version") and receipt.get("extensionId") == metadata.get("extensionId") and receipt.get("features") == ["userScripts", "webAuthenticationProxy"]
 except (OSError, ValueError):
     pass
-default_store_ids = ["hehggadaopoacecdllhhajmbjkdcmajg", "dknlfmjaanfblgfdfebhijalfmhmjjjo"]
+default_store_ids = ["bbobmchijgohbkajmidhccpdgmdfinno", "dknlfmjaanfblgfdfebhijalfmhmjjjo"]
 force_list = payload.get("ExtensionInstallForcelist", [])
 if not isinstance(force_list, list) or not all(isinstance(entry, str) for entry in force_list):
     raise ValueError("Existing ExtensionInstallForcelist must be a list of strings")
@@ -495,10 +495,6 @@ for extension_id in extension_ids:
     if not isinstance(file_record, dict):
         raise ValueError("Existing extension setting must be an object")
     file_record["file_url_navigation_allowed"] = True
-native_record = native_settings.setdefault("hehggadaopoacecdllhhajmbjkdcmajg", {})
-if not isinstance(native_record, dict):
-    raise ValueError("Existing native Codex extension setting must be an object")
-native_record.update(installation_mode="force_installed", update_url="https://clients2.google.com/service/update2/crx")
 managed_tmp_path = "/tmp/com.google.Chrome.aglit-nopecha-policy.plist"
 with open(managed_tmp_path, "wb") as handle:
     plistlib.dump(managed_payload, handle, sort_keys=True)
@@ -536,10 +532,6 @@ for extension_id in extension_ids:
     if not isinstance(file_record, dict):
         raise ValueError("Existing extension setting must be an object")
     file_record["file_url_navigation_allowed"] = True
-user_native = user_settings.setdefault("hehggadaopoacecdllhhajmbjkdcmajg", {})
-if not isinstance(user_native, dict):
-    raise ValueError("Existing per-user Codex setting must be an object")
-user_native.update(installation_mode="force_installed", update_url="https://clients2.google.com/service/update2/crx")
 subprocess.run(["sudo", "-n", "mkdir", "-p", os.path.dirname(user_policy_path)], check=True)
 with tempfile.NamedTemporaryFile(prefix="aglit-chrome-user-policy-", suffix=".plist") as temporary:
     plistlib.dump(user_payload, temporary)
@@ -678,7 +670,7 @@ for directory in (
             replacement_ready = isinstance(receipt, dict) and isinstance(metadata, dict) and receipt.get("version") == metadata.get("version") and receipt.get("extensionId") == metadata.get("extensionId") and receipt.get("features") == ["userScripts", "webAuthenticationProxy"]
     except (OSError, ValueError):
         pass
-    default_store_ids = ["hehggadaopoacecdllhhajmbjkdcmajg", "dknlfmjaanfblgfdfebhijalfmhmjjjo"]
+    default_store_ids = ["bbobmchijgohbkajmidhccpdgmdfinno", "dknlfmjaanfblgfdfebhijalfmhmjjjo"]
     force_list = policy.setdefault("ExtensionInstallForcelist", [])
     if not isinstance(force_list, list) or not all(isinstance(entry, str) for entry in force_list):
         raise ValueError("Existing ExtensionInstallForcelist must be a list of strings")

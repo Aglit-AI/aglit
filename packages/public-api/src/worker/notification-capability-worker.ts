@@ -1,5 +1,6 @@
 import type { Context } from 'hono';
 import { Hono } from 'hono';
+import { fetchDeviceRequest, type PrivateDeviceTransportEnv } from './remote-access/private-device-transport';
 import { buildDeterministicDeviceApiOrigin } from './remote-access/device-registry';
 
 type NotificationWorkerEnv = {
@@ -161,7 +162,7 @@ export const createNotificationCapabilityHandlers = (deps: NotificationCapabilit
     if (!/^[A-Za-z0-9_-]+$/.test(assetId) || token.length < 20 || token.length > 256) {
       return c.json({ error: 'not_found', message: 'Encrypted notification asset not found' }, 404);
     }
-    const env = deps.getEnv(c);
+    const env = deps.getEnv(c) as PrivateDeviceTransportEnv;
     const targetOrigin = deps.resolveDeviceTunnelUrl(deviceId, env);
     if (!targetOrigin) {
       return c.json({ error: 'not_found', message: 'Encrypted notification asset not found' }, 404);
@@ -180,7 +181,7 @@ export const createNotificationCapabilityHandlers = (deps: NotificationCapabilit
         workerIdentityEmail: 'notification-assets@aglit.ai',
         headers: new Headers({ Accept: 'application/json' }),
       });
-      const upstream = await fetch(request);
+      const upstream = await fetchDeviceRequest(env, deviceId, request);
       const headers = new Headers({
         'Cache-Control': 'no-store',
         'Content-Type': upstream.headers.get('content-type') || 'application/json',
@@ -226,7 +227,7 @@ export const createNotificationCapabilityHandlers = (deps: NotificationCapabilit
     if (!deviceId || (queryDeviceId && bodyDeviceId && queryDeviceId !== bodyDeviceId)) {
       return c.json({ success: false, error: 'Invalid notification action device scope' }, 400);
     }
-    const env = deps.getEnv(c);
+    const env = deps.getEnv(c) as PrivateDeviceTransportEnv;
     const targetOrigin = deps.resolveDeviceTunnelUrl(deviceId, env);
     if (!targetOrigin) {
       return c.json({ success: false, error: 'Notification action target is unavailable' }, 404);
@@ -246,7 +247,7 @@ export const createNotificationCapabilityHandlers = (deps: NotificationCapabilit
         }),
         body: bodyBuffer,
       });
-      const upstream = await fetch(request);
+      const upstream = await fetchDeviceRequest(env, deviceId, request);
       return new Response(upstream.body, {
         status: upstream.status,
         headers: {

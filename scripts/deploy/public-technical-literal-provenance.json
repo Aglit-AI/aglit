@@ -41,7 +41,7 @@
       "role": "startup-log-template-boundary",
       "category": "developer-profile",
       "sourcePath": "packages/desktop-app/electron/main.ts",
-      "sourceSnippet": "            console.log(`🤖 Agent endpoints: http://${host}:${port}/agents/*`);\n            console.log(`👤 User endpoints: http://${host}:${port}/users/*`);\n            console.log(`💬 Chat endpoints: http://${host}:${port}/chats/*`);",
+      "sourceSnippet": "            console.log(`\ud83e\udd16 Agent endpoints: http://${host}:${port}/agents/*`);\n            console.log(`\ud83d\udc64 User endpoints: http://${host}:${port}/users/*`);\n            console.log(`\ud83d\udcac Chat endpoints: http://${host}:${port}/chats/*`);",
       "sourceSnippetSha256": "6c6b0c12acce703f4064f37ebf5eee17e9289a2145007ee82752fbcf80a6c429",
       "context": "}/users/*`),console.log(`\\u{1F4AC} Chat endpoints: http://${",
       "contextSha256": "558543e9676263dd392162d896b2f846d54c0bb7d91623c32b8f22daa3142aae",
@@ -336,18 +336,6 @@
       "matchOffset": 59,
       "matchBytes": 13,
       "matchSha256": "80ee53485f0e61c9abd55dcfc699f8d2553c2441d929fab15a1fe0314e9b6fe1"
-    },
-    {
-      "role": "managed-invitation-manager-alias-template",
-      "category": "email-address",
-      "sourcePath": "packages/desktop-app/api/src/services/chat/managed-invitation-team.ts",
-      "sourceSnippet": "`${manager.deviceName.toLowerCase()}@aglit.ai`",
-      "sourceSnippetSha256": "5b1afd56774e8346d7f2e39e42fa69bde991dfe02819646127c1880020adcd72",
-      "context": ".toLowerCase()}@aglit.ai`",
-      "contextSha256": "e90542972084d8636fe94c11b09db92e34c1ef46d7f15a05ebe479b534c95085",
-      "matchOffset": 14,
-      "matchBytes": 10,
-      "matchSha256": "ae103706e066e74d5d17e4e8ed665a0e858fb5092504970d5c1f4ead8aed1a7a"
     }
   ]
 }

@@ -1,0 +1,5697 @@
+import { mobileNativeRuntimeBridge } from '../../../api/private-native-runtime';
+import { recordNativeInputStage } from './nativeInputDiagnostics';
+/* eslint-disable max-lines */
+import type {
+  KeyboardEvent as ReactKeyboardEvent,
+  MouseEvent,
+  PointerEvent,
+  TouchEvent,
+  WheelEvent,
+} from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+
+import { RuntimeApiEndpoint, type VisualFrame } from '@aglit-ai/types';
+
+import { runtimeAPI } from '../../../api/runtime-api';
+import { isCustomerHostGuestView } from '../../../api/customer-host-transport';
+import { detectMobileEmbed } from '../../../utils/mobileEmbed';
+import { type LiveStreamInteractionMode } from './live-stream-props';
+import type { RemoteDesktopInputTransport } from './cloudflareRealtimeProtocol';
+import { getVisualStreamType, useVisualStreamInteraction } from './useVisualStreamInteraction';
+import {
+  type MediaContentRect,
+  getContainedMediaContentRect,
+  getCoveredMediaContentRect,
+} from './mediaContentRect';
+import { getTouchCentroid, getTouchDistance } from './visualStreamTouchUtils';
+import {
+  type ActiveTouchGestureState,
+  type InteractionCoordinateSet,
+  type ResolvedInteractionTarget,
+  type WebRtcHostCursorShape,
+  fixedDesktopModifierKeyRows,
+  mapSpecialKeyFromKeyboardEvent,
+} from './webRtcLiveStreamShared';
+
+type UseWebRtcLiveStreamInteractionsOptions = {
+  agentId?: string | null;
+  appId?: string | null;
+  browserInteractionWindowId?: string | null;
+  browserTabId?: string | number | null;
+  currentFrame: VisualFrame | null;
+  desktopDisplayId?: number | null;
+  deviceId?: string | null;
+  registeredDeviceId?: string | null;
+  hasInteractionContext: boolean;
+  isInteractive: boolean;
+  isPreview: boolean;
+  sessionId?: string | null;
+  streamId?: string | null;
+  webrtcSessionId?: string | null;
+  streamType: ReturnType<typeof getVisualStreamType>;
+  remotePlatform?: string | null;
+  webRtcInputReliableChannelRef: React.MutableRefObject<RemoteDesktopInputTransport | null>;
+  webRtcInputVolatileChannelRef: React.MutableRefObject<RemoteDesktopInputTransport | null>;
+  webRtcInputReady?: boolean;
+  webRtcVideoRef: React.MutableRefObject<HTMLVideoElement | null>;
+};
+
+export type LocalCursorOverlayState = {
+  visible: boolean;
+  x: number;
+  y: number;
+  pressed: boolean;
+  pulseKey: number;
+  cursorShape: WebRtcHostCursorShape;
+  source: 'mouse' | 'touch' | 'trackpad' | 'host';
+};
+
+// Cloudflare Realtime exposes one ordered input DataChannel for both volatile pointer samples and
+// reliable clicks/keys. Cap pointer delivery to the display cadence so motion cannot queue ahead
+// of typing while retaining the latest sample each frame.
+const POINTER_MOVE_THROTTLE_MS = 16;
+const TWO_FINGER_PINCH_DISTANCE_THRESHOLD_PX = 12;
+const TWO_FINGER_SCROLL_THRESHOLD_PX = 6;
+const FOUR_FINGER_SPREAD_THRESHOLD_PX = 28;
+const FOUR_FINGER_SWIPE_THRESHOLD_PX = 44;
+const TOUCH_DRAG_THRESHOLD_PX = 4;
+// Keep the long-press fallback short enough to feel direct on iOS WebViews.
+// Pointer-capable paths still begin dragging immediately once movement crosses
+// the threshold; this only covers WebKit cases where pointer targeting lags.
+const TOUCH_HOLD_DRAG_DELAY_MS = 180;
+// Keep a tiny coalescing window so adjacent browser key events share one packet without making
+// the remote field visibly trail the user's keyboard. Host-side input remains ordered.
+// Two seconds of dropped hover after every key made the remote cursor freeze until refresh.
+const KEYBOARD_HOVER_SUPPRESS_MS = 32;
+const KEYBOARD_TYPE_BATCH_DELAY_MS = 24;
+const KEYBOARD_TYPE_BATCH_MAX_DELAY_MS = 64;
+const KEYBOARD_TYPE_BATCH_MAX_CHARS = 256;
+const KEYBOARD_TYPE_MAX_PENDING_CHARACTERS = 16 * 1024;
+const KEYBOARD_INPUT_FOCUS_LEASE_MS = 10 * 60_000;
+const WEBRTC_RELIABLE_INPUT_MAX_BUFFERED_AMOUNT = 64 * 1024;
+// Motion shares the ordered reliable channel with clicks. A 64 KiB motion backlog
+// can replay seconds of obsolete cursor positions before a click reaches the host.
+// Keep at most a few packets in flight and coalesce the rest to the latest position.
+const WEBRTC_VOLATILE_INPUT_MAX_BUFFERED_AMOUNT = 1024;
+const NATIVE_MOUSE_POINTER_MOVE_GRACE_MS = 64;
+
+const shouldSuppressHoverAfterRecentKeyboard = (lastKeyboardInputAt: number, now = Date.now()) =>
+  lastKeyboardInputAt > 0 && now - lastKeyboardInputAt < KEYBOARD_HOVER_SUPPRESS_MS;
+const WEBRTC_CRITICAL_RELIABLE_INPUT_TYPES = new Set([
+  'key',
+  'type',
+  'mouseDown',
+  'mouseUp',
+  'click',
+  'drag',
+]);
+const DESKTOP_DOUBLE_CLICK_MAX_INTERVAL_MS = 500;
+const DESKTOP_DOUBLE_CLICK_MAX_DISTANCE_PX = 8;
+const REMOTE_CLIPBOARD_COPY_INITIAL_DELAY_MS = 80;
+const REMOTE_CLIPBOARD_COPY_POLL_INTERVAL_MS = 80;
+const REMOTE_CLIPBOARD_COPY_TIMEOUT_MS = 1_600;
+// Chromium can deliver the native `paste` event on a later task than the shortcut keydown.
+// Keep the Clipboard API fallback behind a short grace period so both paths cannot dispatch
+// the same user paste. The native event remains immediate; only the compatibility fallback waits.
+const NATIVE_PASTE_EVENT_GRACE_MS = 100;
+type PendingKeyboardDispatch = {
+  kind: 'type' | 'backspace' | 'action';
+  text: string;
+  dispatch: (text: string) => Promise<void>;
+};
+type KeyboardTypeDispatchQueue = {
+  inFlight: boolean;
+  pendingCharacters: number;
+  jobs: PendingKeyboardDispatch[];
+};
+const isPositiveFiniteNumber = (value: unknown): value is number =>
+  typeof value === 'number' && Number.isFinite(value) && value > 0;
+
+const resolveDesktopInteractionNaturalSize = (
+  intrinsicSize: { width: number; height: number },
+  currentFrame: VisualFrame | null
+): { width: number; height: number } => {
+  const displayWidth = currentFrame?.displayBounds?.width;
+  const displayHeight = currentFrame?.displayBounds?.height;
+  if (isPositiveFiniteNumber(displayWidth) && isPositiveFiniteNumber(displayHeight)) {
+    return { width: displayWidth, height: displayHeight };
+  }
+
+  const viewportWidth = currentFrame?.viewportWidth;
+  const viewportHeight = currentFrame?.viewportHeight;
+  if (isPositiveFiniteNumber(viewportWidth) && isPositiveFiniteNumber(viewportHeight)) {
+    return { width: viewportWidth, height: viewportHeight };
+  }
+
+  const captureWidth = currentFrame?.captureWidth;
+  const captureHeight = currentFrame?.captureHeight;
+  if (isPositiveFiniteNumber(captureWidth) && isPositiveFiniteNumber(captureHeight)) {
+    return { width: captureWidth, height: captureHeight };
+  }
+
+  return intrinsicSize;
+};
+
+const getMediaIntrinsicSize = (
+  media: Element,
+  frameImageNaturalSize: { width: number; height: number },
+  currentFrame: VisualFrame | null
+): { width: number; height: number } => {
+  if (media instanceof HTMLVideoElement) {
+    return {
+      width: media.videoWidth || frameImageNaturalSize.width || currentFrame?.captureWidth || 0,
+      height: media.videoHeight || frameImageNaturalSize.height || currentFrame?.captureHeight || 0,
+    };
+  }
+  if (media instanceof HTMLImageElement) {
+    return {
+      width: media.naturalWidth || frameImageNaturalSize.width || currentFrame?.captureWidth || 0,
+      height:
+        media.naturalHeight || frameImageNaturalSize.height || currentFrame?.captureHeight || 0,
+    };
+  }
+  return {
+    width: frameImageNaturalSize.width || currentFrame?.captureWidth || 0,
+    height: frameImageNaturalSize.height || currentFrame?.captureHeight || 0,
+  };
+};
+
+const intersectMediaContentRect = (
+  mediaRect: MediaContentRect,
+  clipRect: DOMRect
+): MediaContentRect | null => {
+  const left = Math.max(mediaRect.left, clipRect.left);
+  const top = Math.max(mediaRect.top, clipRect.top);
+  const right = Math.min(mediaRect.right, clipRect.right);
+  const bottom = Math.min(mediaRect.bottom, clipRect.bottom);
+  const width = right - left;
+  const height = bottom - top;
+  if (width <= 0 || height <= 0) {
+    return null;
+  }
+  return {
+    left,
+    top,
+    right,
+    bottom,
+    width,
+    height,
+  };
+};
+
+const clipDesktopMediaContentRectToVisibleSurface = (
+  media: Element,
+  mediaRect: MediaContentRect,
+  streamType: ReturnType<typeof getVisualStreamType>
+): MediaContentRect => {
+  if (streamType !== 'desktop') {
+    return mediaRect;
+  }
+  const parent = media.parentElement;
+  if (!parent) {
+    return mediaRect;
+  }
+  const clipRect = parent.getBoundingClientRect();
+  if (clipRect.width <= 0 || clipRect.height <= 0) {
+    return mediaRect;
+  }
+  if (
+    mediaRect.left >= clipRect.left &&
+    mediaRect.top >= clipRect.top &&
+    mediaRect.right <= clipRect.right &&
+    mediaRect.bottom <= clipRect.bottom
+  ) {
+    return mediaRect;
+  }
+  return intersectMediaContentRect(mediaRect, clipRect) ?? mediaRect;
+};
+
+const resolveDesktopInteractionContentRect = (
+  media: Element,
+  transformedContentRect: MediaContentRect,
+  zoom: number,
+  panOffset: { x: number; y: number }
+): MediaContentRect => {
+  if (zoom <= 1) {
+    // Keep the full decoded desktop content rect as the normalization basis. The stream
+    // viewport may clip that rect because the chat shell reserves header/footer spacing;
+    // treating only the visible slice as the full display shifts every dispatched click.
+    return transformedContentRect;
+  }
+
+  const parentRect = media.parentElement?.getBoundingClientRect();
+  const transformedMediaRect = media.getBoundingClientRect();
+  if (
+    !parentRect ||
+    parentRect.width <= 0 ||
+    parentRect.height <= 0 ||
+    transformedMediaRect.width <= 0 ||
+    transformedMediaRect.height <= 0
+  ) {
+    return transformedContentRect;
+  }
+
+  // The desktop stream can already be cropped to its logical display surface before the
+  // viewer's zoom transform is applied. Recover that zoom=1 surface, clip it once, and then
+  // reapply the viewer transform. Clipping the already-zoomed rectangle would incorrectly map
+  // every visible tap across the entire remote display.
+  const transformedOriginX = transformedMediaRect.left + transformedMediaRect.width / 2;
+  const transformedOriginY = transformedMediaRect.top + transformedMediaRect.height / 2;
+  const baseOriginX = transformedOriginX - panOffset.x;
+  const baseOriginY = transformedOriginY - panOffset.y;
+  const baseContentRect: MediaContentRect = {
+    left: baseOriginX + (transformedContentRect.left - transformedOriginX) / zoom,
+    top: baseOriginY + (transformedContentRect.top - transformedOriginY) / zoom,
+    right: baseOriginX + (transformedContentRect.right - transformedOriginX) / zoom,
+    bottom: baseOriginY + (transformedContentRect.bottom - transformedOriginY) / zoom,
+    width: transformedContentRect.width / zoom,
+    height: transformedContentRect.height / zoom,
+  };
+  const baseVisibleRect = intersectMediaContentRect(baseContentRect, parentRect) ?? baseContentRect;
+  const left = baseOriginX + (baseVisibleRect.left - baseOriginX) * zoom + panOffset.x;
+  const top = baseOriginY + (baseVisibleRect.top - baseOriginY) * zoom + panOffset.y;
+  const right = baseOriginX + (baseVisibleRect.right - baseOriginX) * zoom + panOffset.x;
+  const bottom = baseOriginY + (baseVisibleRect.bottom - baseOriginY) * zoom + panOffset.y;
+  return {
+    left,
+    top,
+    right,
+    bottom,
+    width: right - left,
+    height: bottom - top,
+  };
+};
+
+const preventDefaultIfAllowed = (
+  event: Pick<Event, 'cancelable' | 'defaultPrevented' | 'preventDefault'>
+): void => {
+  if (event.cancelable && !event.defaultPrevented) {
+    event.preventDefault();
+  }
+};
+
+const delay = (ms: number): Promise<void> =>
+  new Promise(resolve => {
+    window.setTimeout(resolve, ms);
+  });
+
+const shouldLogInputDebug = (): boolean =>
+  typeof window !== 'undefined' &&
+  (window.location.search.includes('debugInputEvents=1') ||
+    window.localStorage.getItem('aglit.debugInputEvents') === '1');
+
+const logInputDebug = (event: string, details: Record<string, unknown>): void => {
+  if (!shouldLogInputDebug()) {
+    return;
+  }
+  console.log('[WebRtcInputDebug]', event, details);
+};
+
+let lastInputTransportUnavailableLogAt = 0;
+const logInputTransportUnavailable = (details: Record<string, unknown>): void => {
+  const now = Date.now();
+  if (now - lastInputTransportUnavailableLogAt < 2_000) {
+    return;
+  }
+  lastInputTransportUnavailableLogAt = now;
+  console.warn('[WebRTCLiveStreamInteractions] Direct input channel is not open', details);
+};
+
+const INPUT_COORDINATE_DEBUG_INTERVAL_MS = 250;
+
+const roundDebugNumber = (value: number): number => Math.round(value * 100) / 100;
+
+type TouchPointList = ArrayLike<{ clientX: number; clientY: number }>;
+
+const getTouchListCentroid = (touches: TouchPointList): { x: number; y: number } | null => {
+  if (touches.length === 0) {
+    return null;
+  }
+  let x = 0;
+  let y = 0;
+  for (let index = 0; index < touches.length; index += 1) {
+    x += touches[index]?.clientX ?? 0;
+    y += touches[index]?.clientY ?? 0;
+  }
+  return { x: x / touches.length, y: y / touches.length };
+};
+
+const getTouchListSpread = (
+  touches: TouchPointList,
+  centroid: { x: number; y: number }
+): number => {
+  let spread = 0;
+  for (let index = 0; index < touches.length; index += 1) {
+    const touch = touches[index];
+    if (!touch) {
+      continue;
+    }
+    spread += Math.hypot(touch.clientX - centroid.x, touch.clientY - centroid.y);
+  }
+  return spread / Math.max(1, touches.length);
+};
+
+const isEditableKeyboardTarget = (target: EventTarget | null): boolean => {
+  if (!(target instanceof HTMLElement)) {
+    return false;
+  }
+  const tagName = target.tagName.toLowerCase();
+  return (
+    tagName === 'input' ||
+    tagName === 'textarea' ||
+    tagName === 'select' ||
+    target.isContentEditable
+  );
+};
+
+const isLocalEditableElementFocused = (remoteKeyboardCapture?: Element | null): boolean => {
+  if (typeof document === 'undefined') {
+    return false;
+  }
+  const activeElement = document.activeElement;
+  if (remoteKeyboardCapture != null && activeElement === remoteKeyboardCapture) {
+    return false;
+  }
+  return isEditableKeyboardTarget(activeElement);
+};
+
+const isFnProxyKeyboardEvent = (event: Pick<globalThis.KeyboardEvent, 'key' | 'code'>): boolean => {
+  const key = event.key.trim().toLowerCase();
+  const code = event.code.trim().toLowerCase();
+  return key === 'fn' || key === 'function' || code === 'fn' || code === 'function';
+};
+
+const isElementVisiblyMeasurable = (element: Element | null | undefined): element is Element => {
+  if (!element) {
+    return false;
+  }
+  const rect = element.getBoundingClientRect();
+  if (rect.width <= 0 || rect.height <= 0) {
+    return false;
+  }
+  if (typeof window === 'undefined' || typeof window.getComputedStyle !== 'function') {
+    return true;
+  }
+  const style = window.getComputedStyle(element);
+  return style.display !== 'none' && style.visibility !== 'hidden' && style.opacity !== '0';
+};
+
+const resolveRemoteDesktopPlatform = (
+  remotePlatform: string | null | undefined
+): 'mac' | 'windows' | 'linux' | 'unknown' => {
+  const normalized = remotePlatform?.trim().toLowerCase() ?? '';
+  if (!normalized) {
+    return 'unknown';
+  }
+  if (
+    normalized === 'darwin' ||
+    normalized === 'mac' ||
+    normalized === 'macos' ||
+    normalized.includes('os x')
+  ) {
+    return 'mac';
+  }
+  if (normalized.startsWith('win') || normalized.includes('windows')) {
+    return 'windows';
+  }
+  if (normalized === 'linux' || normalized.includes('linux')) {
+    return 'linux';
+  }
+  return 'linux';
+};
+
+export const useWebRtcLiveStreamInteractions = ({
+  agentId,
+  appId,
+  browserInteractionWindowId,
+  browserTabId,
+  currentFrame,
+  desktopDisplayId,
+  deviceId,
+  registeredDeviceId,
+  hasInteractionContext,
+  isInteractive,
+  isPreview,
+  sessionId,
+  streamId,
+  webrtcSessionId,
+  streamType,
+  remotePlatform,
+  webRtcInputReliableChannelRef,
+  webRtcInputVolatileChannelRef,
+  webRtcInputReady = true,
+  webRtcVideoRef,
+}: UseWebRtcLiveStreamInteractionsOptions) => {
+  const nativeMobileInput = Boolean(mobileNativeRuntimeBridge());
+  const preferFallbackInputTransport = !nativeMobileInput && (detectMobileEmbed() ||
+    (Boolean(registeredDeviceId) && isCustomerHostGuestView()));
+  const defaultMode: LiveStreamInteractionMode =
+    !isPreview && hasInteractionContext ? 'interact' : 'replay';
+  const mode: LiveStreamInteractionMode = defaultMode;
+  const [zoom, setZoom] = useState(1);
+  const [panOffset, setPanOffset] = useState({ x: 0, y: 0 });
+  const [showTypePanel, setShowTypePanel] = useState(false);
+  const [typeInput, setTypeInput] = useState('');
+  const [pointerMode, setPointerMode] = useState<'touch' | 'trackpad'>('touch');
+  const [pendingModifier, setPendingModifier] = useState<string | null>(null);
+  const [frameImageNaturalSize, setFrameImageNaturalSize] = useState({ width: 0, height: 0 });
+  const [localCursorOverlay, setLocalCursorOverlay] = useState<LocalCursorOverlayState>({
+    visible: false,
+    x: 0,
+    y: 0,
+    pressed: false,
+    pulseKey: 0,
+    cursorShape: 'default',
+    source: 'mouse',
+  });
+
+  const zoomRef = useRef(1);
+  const panOffsetRef = useRef({ x: 0, y: 0 });
+  const interactiveContainerRef = useRef<HTMLDivElement | null>(null);
+  const keyboardCaptureInputRef = useRef<HTMLTextAreaElement | null>(null);
+  const focusKeyboardCapture = useCallback(() => {
+    const keyboardCapture = keyboardCaptureInputRef.current;
+    if (keyboardCapture) {
+      keyboardCapture.focus({ preventScroll: true });
+      return;
+    }
+    interactiveContainerRef.current?.focus({ preventScroll: true });
+  }, []);
+  const typeInputRef = useRef<HTMLInputElement | null>(null);
+  const activeTouchGestureRef = useRef<ActiveTouchGestureState | null>(null);
+  const nativePinchGestureRef = useRef<{
+    initialZoom: number;
+    initialPanX: number;
+    initialPanY: number;
+    initialClientX: number | null;
+    initialClientY: number | null;
+  } | null>(null);
+  // Pointer events continue after a pinch drops from two fingers to one on iOS.
+  // Keep the whole multi-touch sequence local until every finger is released so
+  // the surviving pointer cannot become a remote mouse drag or click.
+  const suppressRemoteTouchPointerUntilReleaseRef = useRef(false);
+  const activeTouchPointerIdsRef = useRef<Set<number>>(new Set());
+  const suppressNextClickRef = useRef(false);
+  const hoverFocusedRef = useRef(false);
+  const pointerCaptureRef = useRef<number | null>(null);
+  // Track recent pointer activity over the stream so keyboard (incl. Cmd+C/V) keeps
+  // working even if DOM focus drifts off the container div (common after clicks, video
+  // interactions, or page focus changes). This fixes "sudden typing stops" and "copy
+  // stays on host".
+  const lastPointerActivityRef = useRef<number>(0);
+  const remoteKeyboardOwnershipTargetRef = useRef<string | null>(null);
+  const resetTrackedTouchSequence = useCallback(() => {
+    activeTouchPointerIdsRef.current.clear();
+    suppressRemoteTouchPointerUntilReleaseRef.current = false;
+    nativePinchGestureRef.current = null;
+    activeTouchGestureRef.current = null;
+  }, []);
+  const releaseTrackedTouchPointer = useCallback((pointerId: number) => {
+    activeTouchPointerIdsRef.current.delete(pointerId);
+  }, []);
+  const pointerDragStartRef = useRef<{
+    x: number;
+    y: number;
+    coordinateSystem: 'viewport' | 'window' | 'display' | 'screen';
+  } | null>(null);
+  const pointerDragStartClientRef = useRef<{
+    pointerId: number;
+    x: number;
+    y: number;
+  } | null>(null);
+  const pointerMouseButtonDownRef = useRef(false);
+  const touchDragAtomicFallbackRef = useRef(false);
+  const mouseFallbackButtonDownRef = useRef(false);
+  const lastDesktopPrimaryClickRef = useRef<{
+    x: number;
+    y: number;
+    coordinateSystem: 'viewport' | 'window' | 'display' | 'screen';
+    timestamp: number;
+  } | null>(null);
+  const suppressNextDoubleClickRef = useRef(false);
+  const pointerDragLastTargetRef = useRef<{
+    x: number;
+    y: number;
+    coordinateSystem: 'viewport' | 'window' | 'display' | 'screen';
+  } | null>(null);
+  // Hover updates lastTarget. Button recovery must use the last mouseDown/drag
+  // point or a later click will finish the old resize at the new cursor.
+  const remoteButtonDownPointRef = useRef<{
+    x: number;
+    y: number;
+    coordinateSystem: 'viewport' | 'window' | 'display' | 'screen';
+  } | null>(null);
+  const pendingClickDragRef = useRef<{
+    startX: number;
+    startY: number;
+    endX: number;
+    endY: number;
+    expiresAt: number;
+  } | null>(null);
+  const mouseDragStartRef = useRef<{
+    x: number;
+    y: number;
+  } | null>(null);
+  const mouseDragActiveRef = useRef(false);
+  const pointerDragMovedRef = useRef(false);
+  const pendingMoveTimeoutRef = useRef<number | null>(null);
+  const pendingVolatilePayloadRef = useRef<Record<string, unknown> | null>(null);
+  const pendingVolatileFlushTimerRef = useRef<number | null>(null);
+  const lastPointerMoveSentAtRef = useRef(0);
+  const lastNativeMousePointerMoveAtRef = useRef(0);
+  const lastCoordinateDebugLoggedAtRef = useRef(0);
+  const pendingMoveEventRef = useRef<{
+    x: number;
+    y: number;
+    coordinateSystem: 'viewport' | 'window' | 'display' | 'screen';
+    screenX: number;
+    screenY: number;
+  } | null>(null);
+  const pendingMouseDragFrameRef = useRef<number | null>(null);
+  const pendingMouseDragEventRef = useRef<{
+    x: number;
+    y: number;
+    clickType: 'left' | 'right';
+    coordinateSystem: 'viewport' | 'window' | 'display' | 'screen';
+  } | null>(null);
+  const releaseCursorPressTimerRef = useRef<number | null>(null);
+  const pendingKeyboardTextRef = useRef('');
+  const pendingKeyboardTypeTimerRef = useRef<number | null>(null);
+  const pendingClipboardPasteFallbackTimerRef = useRef<number | null>(null);
+  const processedKeyboardEventsRef = useRef<WeakSet<Event>>(new WeakSet());
+  const pendingClipboardPasteKeyPayloadRef = useRef<{
+    key: string;
+    reason: string;
+    modifiers?: {
+      shift?: boolean;
+      control?: boolean;
+      option?: boolean;
+      command?: boolean;
+    };
+  } | null>(null);
+  const pendingKeyboardBatchStartedAtRef = useRef<number | null>(null);
+  const pendingKeyboardBatchGenerationRef = useRef(0);
+  const keyboardTypeDispatchQueuesRef = useRef(new Map<string, KeyboardTypeDispatchQueue>());
+  const lastKeyboardInputForwardedAtRef = useRef(0);
+  const fnProxyActiveRef = useRef(false);
+  const trackpadTouchStartTimerRef = useRef<number | null>(null);
+  const pendingTouchTapTimerRef = useRef<number | null>(null);
+  const pendingTouchTapRef = useRef<{ x: number; y: number; timestamp: number } | null>(null);
+  const touchDragHoldTimerRef = useRef<number | null>(null);
+  const touchDragStartRef = useRef<{
+    x: number;
+    y: number;
+    coordinateSystem: 'viewport' | 'window' | 'display' | 'screen';
+    clientX: number;
+    clientY: number;
+    active: boolean;
+  } | null>(null);
+  const remoteDesktopPlatform = useMemo(
+    () => resolveRemoteDesktopPlatform(remotePlatform),
+    [remotePlatform]
+  );
+  const remoteKeyboardTargetIdentity = useMemo(() => {
+    const normalizedSessionId = sessionId?.trim() ?? '';
+    const normalizedStreamId = streamId?.trim() ?? '';
+    if (!normalizedSessionId || !normalizedStreamId) {
+      return null;
+    }
+    // Full-desktop control owns the global OS input seat. A display id is capture metadata,
+    // not keyboard identity: stream-only sessions can legitimately omit it while the desktop
+    // video and input channel are already live. Requiring it here silently focused the hidden
+    // capture textarea but prevented its text from ever reaching the WebRTC input lane.
+    if (
+      streamType === 'app' &&
+      !(
+        appId?.trim() &&
+        typeof browserInteractionWindowId === 'string' &&
+        browserInteractionWindowId.trim().length > 0
+      )
+    ) {
+      return null;
+    }
+    if (
+      streamType === 'browser' &&
+      !(
+        (typeof browserInteractionWindowId === 'string' &&
+          browserInteractionWindowId.trim().length > 0) ||
+        (typeof browserTabId === 'number' && Number.isFinite(browserTabId))
+      )
+    ) {
+      return null;
+    }
+    return JSON.stringify({
+      chatSessionId: normalizedSessionId,
+      streamId: normalizedStreamId,
+      registeredDeviceId: registeredDeviceId ?? null,
+      streamType,
+      appId: appId?.trim() || null,
+      windowId: browserInteractionWindowId?.trim() || null,
+      tabId:
+        typeof browserTabId === 'number' && Number.isFinite(browserTabId) ? browserTabId : null,
+    });
+  }, [
+    appId,
+    browserInteractionWindowId,
+    browserTabId,
+    sessionId,
+    streamId,
+    streamType,
+    registeredDeviceId,
+  ]);
+
+  const platformModifierKeys = useMemo(() => {
+    const platform = remoteDesktopPlatform === 'mac' ? 'mac' : 'windows';
+    return new Set(
+      fixedDesktopModifierKeyRows(platform)
+        .map(item => item.key)
+        .filter(key => key !== 'escape')
+    );
+  }, [remoteDesktopPlatform]);
+  const schedulePendingVolatileFlush = useCallback(() => {
+    if (pendingVolatileFlushTimerRef.current != null) {
+      return;
+    }
+    const flush = () => {
+      pendingVolatileFlushTimerRef.current = null;
+      const pending = pendingVolatilePayloadRef.current;
+      const channel = webRtcInputVolatileChannelRef.current;
+      if (!pending) {
+        return;
+      }
+      if (
+        pending.type === 'move' &&
+        shouldSuppressHoverAfterRecentKeyboard(lastKeyboardInputForwardedAtRef.current)
+      ) {
+        pendingVolatilePayloadRef.current = null;
+        return;
+      }
+      if (!channel || channel.readyState !== 'open') {
+        pendingVolatilePayloadRef.current = null;
+        return;
+      }
+      if (channel.bufferedAmount > WEBRTC_VOLATILE_INPUT_MAX_BUFFERED_AMOUNT) {
+        schedulePendingVolatileFlush();
+        return;
+      }
+      pendingVolatilePayloadRef.current = null;
+      try {
+        channel.send(JSON.stringify(pending));
+        logInputDebug('transport-dispatch', {
+          transport: 'volatile',
+          outcome: 'flushed',
+          type: pending.type,
+          seq: pending.seq,
+          inputDebugId: pending.inputDebugId,
+          bufferedAmount: channel.bufferedAmount,
+        });
+      } catch {
+        pendingVolatilePayloadRef.current = pending;
+        schedulePendingVolatileFlush();
+      }
+    };
+    if (typeof requestAnimationFrame === 'function') {
+      pendingVolatileFlushTimerRef.current = requestAnimationFrame(flush);
+      return;
+    }
+    pendingVolatileFlushTimerRef.current = window.setTimeout(flush, 16);
+  }, [webRtcInputVolatileChannelRef]);
+
+  useEffect(
+    () => () => {
+      if (pendingVolatileFlushTimerRef.current != null) {
+        if (typeof cancelAnimationFrame === 'function') {
+          cancelAnimationFrame(pendingVolatileFlushTimerRef.current);
+        }
+        window.clearTimeout(pendingVolatileFlushTimerRef.current);
+        pendingVolatileFlushTimerRef.current = null;
+      }
+      pendingVolatilePayloadRef.current = null;
+    },
+    []
+  );
+
+  const keyPanelRows = useMemo(() => {
+    const platform = remoteDesktopPlatform === 'mac' ? 'mac' : 'windows';
+    return fixedDesktopModifierKeyRows(platform);
+  }, [remoteDesktopPlatform]);
+  const modifierPanelRows = useMemo(
+    () => keyPanelRows.filter(item => item.key !== 'escape'),
+    [keyPanelRows]
+  );
+  const interaction = useVisualStreamInteraction({
+    sessionId: sessionId ?? '',
+    streamId: streamId ?? '',
+    webrtcSessionId: webrtcSessionId ?? '',
+    agentId: agentId ?? '',
+    deviceId: deviceId ?? undefined,
+    registeredDeviceId: registeredDeviceId ?? undefined,
+    streamType,
+    windowId: browserInteractionWindowId ?? undefined,
+    appId: appId ?? undefined,
+    displayId: desktopDisplayId ?? undefined,
+    tabId: typeof browserTabId === 'number' ? browserTabId : undefined,
+    screenshotWidth:
+      currentFrame?.captureWidth ??
+      (frameImageNaturalSize.width > 0 ? frameImageNaturalSize.width : undefined),
+    screenshotHeight:
+      currentFrame?.captureHeight ??
+      (frameImageNaturalSize.height > 0 ? frameImageNaturalSize.height : undefined),
+    enabled: isInteractive && hasInteractionContext,
+    // Prefer the peer DataChannel, but keep the authenticated, target-scoped HTTP
+    // lane available while a mobile WebView repairs its input channel. The fallback
+    // scheduler preserves reliable ordering and target identity, so Send must not
+    // silently no-op while decoded video remains usable during a reconnect.
+    requireDirectInputTransport: nativeMobileInput,
+    directInputFallback: async payload => {
+      const resolvedAgentId = (agentId ?? '').trim();
+      if (!sessionId || !resolvedAgentId) {
+        throw new Error('Remote desktop input fallback requires a chat session and agent');
+      }
+      await runtimeAPI.requestEndpoint(RuntimeApiEndpoint.SUBMIT_REMOTE_DESKTOP_WEB_RTC_INPUT, {
+        input: {
+          sessionId,
+          body: {
+            ...payload,
+            agentId: resolvedAgentId,
+          },
+        },
+        query: {
+          agentId: resolvedAgentId,
+          ...(deviceId ? { deviceId } : {}),
+        },
+        transport: 'http',
+      });
+    },
+    preferFallbackInputTransport,
+    directInputTransport: {
+      isReady: transport => {
+        if (transport === 'volatile') {
+          const volatileChannel = webRtcInputVolatileChannelRef.current;
+          // Cloudflare Realtime exposes one ordered input DataChannel for the
+          // viewer. It is intentionally shared by reliable clicks/keys and
+          // coalesced pointer motion. Both traffic classes must share the same
+          // session lifecycle so media cannot silently outlive input.
+          return volatileChannel?.readyState === 'open';
+        }
+        return webRtcInputReliableChannelRef.current?.readyState === 'open';
+      },
+      sendReliable: payload => {
+        const channel = webRtcInputReliableChannelRef.current;
+        if (!channel || channel.readyState !== 'open') {
+          logInputTransportUnavailable({
+            transport: 'reliable',
+            type: payload.type,
+            seq: payload.seq,
+            handshakeReady: webRtcInputReady,
+            reliableReadyState: channel?.readyState ?? null,
+          });
+          return false;
+        }
+        const payloadType = typeof payload.type === 'string' ? payload.type : '';
+        const isCriticalReliableInput = WEBRTC_CRITICAL_RELIABLE_INPUT_TYPES.has(payloadType);
+        if (
+          channel.bufferedAmount > WEBRTC_RELIABLE_INPUT_MAX_BUFFERED_AMOUNT &&
+          !isCriticalReliableInput
+        ) {
+          logInputDebug('transport-backpressure', {
+            transport: 'reliable',
+            outcome: 'backpressured',
+            type: payload.type,
+            seq: payload.seq,
+            inputDebugId: payload.inputDebugId,
+            bufferedAmount: channel.bufferedAmount,
+            maxBufferedAmount: WEBRTC_RELIABLE_INPUT_MAX_BUFFERED_AMOUNT,
+          });
+          return false;
+        }
+        try {
+          channel.send(JSON.stringify(payload));
+          if (['click', 'mouseDown', 'mouseUp'].includes(String(payload.type))) recordNativeInputStage('reliable-sent');
+          logInputDebug('transport-dispatch', {
+            transport: 'reliable',
+            outcome: 'sent',
+            type: payload.type,
+            seq: payload.seq,
+            inputDebugId: payload.inputDebugId,
+            bufferedAmount: channel.bufferedAmount,
+          });
+          return true;
+        } catch {
+          return false;
+        }
+      },
+      subscribeReliableDeliveryFailures: handler =>
+        webRtcInputReliableChannelRef.current?.subscribeReliableDeliveryFailures?.(handler) ??
+        (() => undefined),
+      sendVolatile: payload => {
+        const volatileChannel = webRtcInputVolatileChannelRef.current;
+        const reliableChannel = webRtcInputReliableChannelRef.current;
+        if (!volatileChannel || volatileChannel.readyState !== 'open') {
+          logInputTransportUnavailable({
+            transport: 'volatile',
+            type: payload.type,
+            seq: payload.seq,
+            handshakeReady: webRtcInputReady,
+            reliableReadyState: reliableChannel?.readyState ?? null,
+            volatileReadyState: volatileChannel?.readyState ?? null,
+          });
+          logInputDebug('transport-state', {
+            transport: 'volatile',
+            outcome: 'unavailable',
+            type: payload.type,
+            seq: payload.seq,
+            inputDebugId: payload.inputDebugId,
+            reliableReadyState: reliableChannel?.readyState ?? null,
+            reliableBufferedAmount: reliableChannel?.bufferedAmount ?? null,
+            volatileReadyState: volatileChannel?.readyState ?? null,
+            volatileBufferedAmount: volatileChannel?.bufferedAmount ?? null,
+          });
+          return false;
+        }
+        // A shared reliable channel is the only direct control path provided by
+        // Cloudflare Realtime today. Keep the latest hover/drag/scroll even when
+        // the channel is over-buffered — dropping it froze the remote cursor
+        // until the next mousemove after drain, which often never came.
+        if (
+          payload.type === 'move' &&
+          shouldSuppressHoverAfterRecentKeyboard(lastKeyboardInputForwardedAtRef.current)
+        ) {
+          return true;
+        }
+        if (volatileChannel.bufferedAmount > WEBRTC_VOLATILE_INPUT_MAX_BUFFERED_AMOUNT) {
+          pendingVolatilePayloadRef.current = payload;
+          schedulePendingVolatileFlush();
+          logInputDebug('transport-backpressure', {
+            transport: 'volatile',
+            outcome: 'coalesced',
+            type: payload.type,
+            seq: payload.seq,
+            inputDebugId: payload.inputDebugId,
+            bufferedAmount: volatileChannel.bufferedAmount,
+            maxBufferedAmount: WEBRTC_VOLATILE_INPUT_MAX_BUFFERED_AMOUNT,
+          });
+          return true;
+        }
+        pendingVolatilePayloadRef.current = null;
+        try {
+          volatileChannel.send(JSON.stringify(payload));
+          logInputDebug('transport-dispatch', {
+            transport: 'volatile',
+            outcome: 'sent',
+            type: payload.type,
+            seq: payload.seq,
+            inputDebugId: payload.inputDebugId,
+            bufferedAmount: volatileChannel.bufferedAmount,
+          });
+          return true;
+        } catch {
+          pendingVolatilePayloadRef.current = payload;
+          schedulePendingVolatileFlush();
+          return true;
+        }
+      },
+    },
+  });
+  const interactionRef = useRef(interaction);
+  useEffect(() => {
+    interactionRef.current = interaction;
+  }, [interaction]);
+  useEffect(() => {
+    remoteKeyboardOwnershipTargetRef.current = null;
+    pendingVolatilePayloadRef.current = null;
+  }, [remoteKeyboardTargetIdentity]);
+  useEffect(() => {
+    return () => {
+      remoteKeyboardOwnershipTargetRef.current = null;
+    };
+  }, []);
+  const previousInteractionReadyRef = useRef(false);
+  useEffect(() => {
+    const becameReady = interaction.isReady && !previousInteractionReadyRef.current;
+    previousInteractionReadyRef.current = interaction.isReady;
+    if (becameReady && remoteKeyboardOwnershipTargetRef.current) {
+      focusKeyboardCapture();
+    }
+  }, [focusKeyboardCapture, interaction.isReady]);
+  useEffect(() => {
+    if (
+      !isInteractive ||
+      !remoteKeyboardTargetIdentity ||
+      remoteKeyboardOwnershipTargetRef.current !== remoteKeyboardTargetIdentity
+    ) {
+      return;
+    }
+    focusKeyboardCapture();
+  }, [focusKeyboardCapture, isInteractive, remoteKeyboardTargetIdentity]);
+  const acquireRemoteKeyboardOwnership = useCallback((): boolean => {
+    if (!remoteKeyboardTargetIdentity) {
+      logInputDebug('keyboard-ownership-rejected', {
+        reason: 'ambiguous-target',
+        interactionReady: interaction.isReady,
+        streamType,
+      });
+      remoteKeyboardOwnershipTargetRef.current = null;
+      return false;
+    }
+    if (!interaction.isReady) {
+      // Keep the existing seat while video/input is reconnecting. Clearing it here
+      // made typing die even after the desktop picture came back.
+      return Boolean(remoteKeyboardOwnershipTargetRef.current);
+    }
+    remoteKeyboardOwnershipTargetRef.current = remoteKeyboardTargetIdentity;
+    return true;
+  }, [interaction.isReady, remoteKeyboardTargetIdentity, streamType]);
+  const hasExplicitRemoteKeyboardOwnership = useCallback(
+    (): boolean =>
+      remoteKeyboardTargetIdentity != null &&
+      remoteKeyboardOwnershipTargetRef.current === remoteKeyboardTargetIdentity,
+    [remoteKeyboardTargetIdentity]
+  );
+  const prefersBrowserViewportCoordinates =
+    streamType === 'app' &&
+    typeof browserTabId === 'number' &&
+    Number.isFinite(browserTabId) &&
+    typeof browserInteractionWindowId === 'string' &&
+    browserInteractionWindowId.trim().length > 0;
+
+  const clearPendingKeyboardType = useCallback(() => {
+    if (pendingKeyboardTypeTimerRef.current != null) {
+      window.clearTimeout(pendingKeyboardTypeTimerRef.current);
+      pendingKeyboardTypeTimerRef.current = null;
+    }
+    pendingKeyboardTextRef.current = '';
+    pendingKeyboardBatchStartedAtRef.current = null;
+    pendingKeyboardBatchGenerationRef.current += 1;
+  }, []);
+
+  // A WebRTC session id identifies one transport connection, not a different
+  // keyboard target. Keep the queue stable while that connection is replaced
+  // so input accepted immediately before reconnect cannot be dropped or
+  // overtaken by input accepted immediately after reconnect.
+  const keyboardTargetIdentity = `${sessionId ?? ''}\u0000${streamId ?? ''}`;
+  const keyboardTargetIdentityRef = useRef(keyboardTargetIdentity);
+  useEffect(() => {
+    if (keyboardTargetIdentityRef.current === keyboardTargetIdentity) {
+      return;
+    }
+    clearPendingKeyboardType();
+    keyboardTypeDispatchQueuesRef.current.clear();
+    keyboardTargetIdentityRef.current = keyboardTargetIdentity;
+  }, [clearPendingKeyboardType, keyboardTargetIdentity]);
+
+  const enqueueKeyboardTypeDispatch = useCallback(
+    (
+      targetIdentity: string,
+      text: string,
+      dispatch: (text: string) => Promise<void>,
+      kind: PendingKeyboardDispatch['kind'] = 'type'
+    ): boolean => {
+      const queues = keyboardTypeDispatchQueuesRef.current;
+      let queue = queues.get(targetIdentity);
+      if (!queue) {
+        queue = { inFlight: false, pendingCharacters: 0, jobs: [] };
+        queues.set(targetIdentity, queue);
+      }
+      if (queue.pendingCharacters + text.length > KEYBOARD_TYPE_MAX_PENDING_CHARACTERS) {
+        console.warn('[WebRtcLiveStreamInteractions] Keyboard type queue reached its bound', {
+          targetIdentity,
+          pendingCharacters: queue.pendingCharacters,
+          rejectedCharacters: text.length,
+        });
+        return false;
+      }
+
+      const lastJob = queue.jobs[queue.jobs.length - 1];
+      if (
+        lastJob?.kind === kind &&
+        (kind === 'type' || (kind === 'backspace' && lastJob.text.length < 32))
+      ) {
+        lastJob.text += text;
+        lastJob.dispatch = dispatch;
+      } else {
+        queue.jobs.push({ kind, text, dispatch });
+      }
+      queue.pendingCharacters += text.length;
+      if (queue.inFlight) {
+        return true;
+      }
+
+      queue.inFlight = true;
+      void (async () => {
+        try {
+          while (queue.jobs.length > 0) {
+            const job = queue.jobs.shift();
+            if (!job) {
+              continue;
+            }
+            try {
+              await job.dispatch(job.text);
+            } catch (error) {
+              console.warn('[WebRtcLiveStreamInteractions] Keyboard type dispatch failed', {
+                targetIdentity,
+                textLength: job.text.length,
+                error,
+              });
+            } finally {
+              queue.pendingCharacters = Math.max(0, queue.pendingCharacters - job.text.length);
+            }
+          }
+        } finally {
+          queue.inFlight = false;
+          if (queue.jobs.length === 0) {
+            queues.delete(targetIdentity);
+          }
+        }
+      })();
+      return true;
+    },
+    []
+  );
+
+  const enqueueKeyboardActionDispatch = useCallback(
+    (dispatch: () => Promise<void>): boolean => {
+      if (!remoteKeyboardTargetIdentity) {
+        return false;
+      }
+      return enqueueKeyboardTypeDispatch(
+        remoteKeyboardTargetIdentity,
+        '',
+        async () => dispatch(),
+        'action'
+      );
+    },
+    [enqueueKeyboardTypeDispatch, remoteKeyboardTargetIdentity]
+  );
+
+  const flushPendingKeyboardType = useCallback(
+    (expectedGeneration?: number) => {
+      if (
+        expectedGeneration != null &&
+        expectedGeneration !== pendingKeyboardBatchGenerationRef.current
+      ) {
+        return;
+      }
+      const text = pendingKeyboardTextRef.current;
+      if (!text) {
+        return;
+      }
+      const currentInteraction = interactionRef.current;
+      if (!currentInteraction.isReady) {
+        return;
+      }
+      if (!remoteKeyboardTargetIdentity) {
+        return;
+      }
+      clearPendingKeyboardType();
+      enqueueKeyboardTypeDispatch(remoteKeyboardTargetIdentity, text, nextText =>
+        currentInteraction.type({ text: nextText })
+      );
+    },
+    [clearPendingKeyboardType, enqueueKeyboardTypeDispatch, remoteKeyboardTargetIdentity]
+  );
+
+  useEffect(() => {
+    if (!interaction.isReady || !remoteKeyboardTargetIdentity) {
+      return;
+    }
+    flushPendingKeyboardType();
+  }, [flushPendingKeyboardType, interaction.isReady, remoteKeyboardTargetIdentity]);
+
+  const enqueueKeyboardBackspaceDispatch = useCallback((): boolean => {
+    if (!remoteKeyboardTargetIdentity) {
+      return false;
+    }
+    return enqueueKeyboardTypeDispatch(
+      remoteKeyboardTargetIdentity,
+      '\b',
+      text =>
+        interaction.key({
+          key: 'backspace',
+          repeat: text.length,
+          reason: 'User Backspace key press',
+        }),
+      'backspace'
+    );
+  }, [enqueueKeyboardTypeDispatch, interaction, remoteKeyboardTargetIdentity]);
+
+  const queueKeyboardType = useCallback(
+    (text: string) => {
+      const now = Date.now();
+      if (
+        pendingKeyboardTextRef.current.length === 0 ||
+        pendingKeyboardBatchStartedAtRef.current == null
+      ) {
+        pendingKeyboardBatchStartedAtRef.current = now;
+        pendingKeyboardBatchGenerationRef.current += 1;
+      }
+      pendingKeyboardTextRef.current += text;
+      if (pendingKeyboardTypeTimerRef.current != null) {
+        window.clearTimeout(pendingKeyboardTypeTimerRef.current);
+      }
+      const batchStartedAt = pendingKeyboardBatchStartedAtRef.current;
+      const elapsedMs = Math.max(0, now - batchStartedAt);
+      if (
+        pendingKeyboardTextRef.current.length >= KEYBOARD_TYPE_BATCH_MAX_CHARS ||
+        elapsedMs >= KEYBOARD_TYPE_BATCH_MAX_DELAY_MS
+      ) {
+        flushPendingKeyboardType();
+        return;
+      }
+      const delayMs = Math.min(
+        KEYBOARD_TYPE_BATCH_DELAY_MS,
+        KEYBOARD_TYPE_BATCH_MAX_DELAY_MS - elapsedMs
+      );
+      const batchGeneration = pendingKeyboardBatchGenerationRef.current;
+      pendingKeyboardTypeTimerRef.current = window.setTimeout(() => {
+        flushPendingKeyboardType(batchGeneration);
+      }, delayMs);
+    },
+    [flushPendingKeyboardType]
+  );
+
+  useEffect(() => {
+    return () => {
+      if (trackpadTouchStartTimerRef.current != null) {
+        window.clearTimeout(trackpadTouchStartTimerRef.current);
+        trackpadTouchStartTimerRef.current = null;
+      }
+      if (pendingTouchTapTimerRef.current != null) {
+        window.clearTimeout(pendingTouchTapTimerRef.current);
+        pendingTouchTapTimerRef.current = null;
+      }
+      if (touchDragHoldTimerRef.current != null) {
+        window.clearTimeout(touchDragHoldTimerRef.current);
+        touchDragHoldTimerRef.current = null;
+      }
+      clearPendingKeyboardType();
+      pendingTouchTapRef.current = null;
+      touchDragStartRef.current = null;
+    };
+  }, [clearPendingKeyboardType]);
+
+  useEffect(() => {
+    return () => {
+      if (releaseCursorPressTimerRef.current != null) {
+        window.clearTimeout(releaseCursorPressTimerRef.current);
+        releaseCursorPressTimerRef.current = null;
+      }
+    };
+  }, []);
+
+  const clampPanOffset = useCallback((nextPan: { x: number; y: number }, zoomValue: number) => {
+    if (zoomValue <= 1) {
+      return { x: 0, y: 0 };
+    }
+    const containerRect = interactiveContainerRef.current?.getBoundingClientRect();
+    if (!containerRect || containerRect.width <= 0 || containerRect.height <= 0) {
+      return nextPan;
+    }
+    const maxX = (containerRect.width * (zoomValue - 1)) / 2;
+    const maxY = (containerRect.height * (zoomValue - 1)) / 2;
+    return {
+      x: Math.min(Math.max(nextPan.x, -maxX), maxX),
+      y: Math.min(Math.max(nextPan.y, -maxY), maxY),
+    };
+  }, []);
+
+  const setClampedPanOffset = useCallback(
+    (nextPan: { x: number; y: number }, zoomValue = zoomRef.current) => {
+      const clamped = clampPanOffset(nextPan, zoomValue);
+      panOffsetRef.current = clamped;
+      setPanOffset(prev => (prev.x === clamped.x && prev.y === clamped.y ? prev : clamped));
+    },
+    [clampPanOffset]
+  );
+
+  const updateZoom = useCallback(
+    (nextZoom: number) => {
+      const clamped = Math.min(3, Math.max(1, nextZoom));
+      zoomRef.current = clamped;
+      setZoom(prev => (prev === clamped ? prev : clamped));
+      setClampedPanOffset(panOffsetRef.current, clamped);
+    },
+    [setClampedPanOffset]
+  );
+
+  useEffect(() => {
+    zoomRef.current = 1;
+    panOffsetRef.current = { x: 0, y: 0 };
+    setZoom(1);
+    setPanOffset({ x: 0, y: 0 });
+  }, [
+    sessionId,
+    streamType,
+    appId,
+    browserInteractionWindowId,
+    browserTabId,
+    desktopDisplayId,
+    registeredDeviceId,
+  ]);
+
+  const handleVideoLoadedMetadata = useCallback(() => {
+    const video = webRtcVideoRef.current;
+    if (!video) {
+      return;
+    }
+    const nextWidth = video.videoWidth || 0;
+    const nextHeight = video.videoHeight || 0;
+    setFrameImageNaturalSize(prev =>
+      prev.width === nextWidth && prev.height === nextHeight
+        ? prev
+        : { width: nextWidth, height: nextHeight }
+    );
+  }, [webRtcVideoRef]);
+
+  const getMediaNaturalSize = useCallback(
+    (media: Element): { width: number; height: number } => {
+      const intrinsicSize = getMediaIntrinsicSize(media, frameImageNaturalSize, currentFrame);
+      return streamType === 'desktop'
+        ? resolveDesktopInteractionNaturalSize(intrinsicSize, currentFrame)
+        : intrinsicSize;
+    },
+    [currentFrame, frameImageNaturalSize, streamType]
+  );
+
+  const getMediaContentNaturalSize = useCallback(
+    (media: Element): { width: number; height: number } => {
+      return getMediaIntrinsicSize(media, frameImageNaturalSize, currentFrame);
+    },
+    [currentFrame, frameImageNaturalSize]
+  );
+
+  const getMediaContentRect = useCallback(
+    (media: Element): MediaContentRect | null => {
+      const rect = media.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) {
+        return null;
+      }
+      const rawRect = {
+        left: rect.left,
+        top: rect.top,
+        right: rect.right,
+        bottom: rect.bottom,
+        width: rect.width,
+        height: rect.height,
+      };
+      const objectFit =
+        typeof window !== 'undefined' && typeof window.getComputedStyle === 'function'
+          ? window.getComputedStyle(media).objectFit
+          : '';
+      if (objectFit === 'fill') {
+        return rawRect;
+      }
+      return objectFit === 'cover'
+        ? getCoveredMediaContentRect(rawRect, getMediaContentNaturalSize(media))
+        : getContainedMediaContentRect(rawRect, getMediaContentNaturalSize(media));
+    },
+    [getMediaContentNaturalSize, streamType]
+  );
+
+  const isRotatedSurfaceActive = useCallback((element: Element): boolean => {
+    if (typeof window === 'undefined') {
+      return false;
+    }
+    if (element.closest('[data-tiny-landscape-rotation="true"]')) {
+      return true;
+    }
+    if (!element.closest('[data-rotate-small="true"]')) {
+      return false;
+    }
+    return window.matchMedia?.('(orientation: portrait) and (max-width: 639px)').matches ?? false;
+  }, []);
+
+  const getMediaClientPosition = useCallback(
+    (
+      media: Element,
+      clientX: number,
+      clientY: number
+    ): { relX: number; relY: number; width: number; height: number } | null => {
+      if (!isRotatedSurfaceActive(media)) {
+        const fullRect = getMediaContentRect(media);
+        const rect =
+          fullRect && streamType === 'desktop'
+            ? resolveDesktopInteractionContentRect(
+                media,
+                fullRect,
+                zoomRef.current,
+                panOffsetRef.current
+              )
+            : fullRect;
+        if (!rect || rect.width === 0 || rect.height === 0) {
+          return null;
+        }
+        return {
+          relX: clientX - rect.left,
+          relY: clientY - rect.top,
+          width: rect.width,
+          height: rect.height,
+        };
+      }
+
+      const transformedRect = media.getBoundingClientRect();
+      if (transformedRect.width <= 0 || transformedRect.height <= 0) {
+        return null;
+      }
+      const localMediaWidth = transformedRect.height;
+      const localMediaHeight = transformedRect.width;
+      const localX = clientY - transformedRect.top;
+      const localY = transformedRect.right - clientX;
+      const objectFit =
+        typeof window.getComputedStyle === 'function'
+          ? window.getComputedStyle(media).objectFit
+          : '';
+      const contentRect =
+        objectFit === 'fill'
+          ? {
+              left: 0,
+              top: 0,
+              width: localMediaWidth,
+              height: localMediaHeight,
+            }
+          : objectFit === 'cover'
+            ? getCoveredMediaContentRect(
+                {
+                  left: 0,
+                  top: 0,
+                  right: localMediaWidth,
+                  bottom: localMediaHeight,
+                  width: localMediaWidth,
+                  height: localMediaHeight,
+                },
+                getMediaContentNaturalSize(media)
+              )
+            : getContainedMediaContentRect(
+                {
+                  left: 0,
+                  top: 0,
+                  right: localMediaWidth,
+                  bottom: localMediaHeight,
+                  width: localMediaWidth,
+                  height: localMediaHeight,
+                },
+                getMediaContentNaturalSize(media)
+              );
+      return {
+        relX: localX - contentRect.left,
+        relY: localY - contentRect.top,
+        width: contentRect.width,
+        height: contentRect.height,
+      };
+    },
+    [getMediaContentRect, getMediaContentNaturalSize, isRotatedSurfaceActive, streamType]
+  );
+
+  const updateLocalCursorOverlay = useCallback(
+    (
+      clientX: number,
+      clientY: number,
+      options?: {
+        visible?: boolean;
+        pressed?: boolean;
+        pulse?: boolean;
+        source?: LocalCursorOverlayState['source'];
+      }
+    ) => {
+      const containerRect = interactiveContainerRef.current?.getBoundingClientRect();
+      const video = webRtcVideoRef.current;
+      const fallbackMedia = interactiveContainerRef.current?.querySelector(
+        '[data-aglit-remote-stream-fallback-media="true"]'
+      );
+      const media = isElementVisiblyMeasurable(video)
+        ? video
+        : isElementVisiblyMeasurable(fallbackMedia)
+          ? fallbackMedia
+          : (video ?? fallbackMedia ?? interactiveContainerRef.current?.querySelector('img'));
+      const fullMediaRect = media ? getMediaContentRect(media) : null;
+      const mediaRect =
+        media && fullMediaRect
+          ? clipDesktopMediaContentRectToVisibleSurface(media, fullMediaRect, streamType)
+          : fullMediaRect;
+      if (!containerRect || !media || !mediaRect || mediaRect.width <= 0 || mediaRect.height <= 0) {
+        return;
+      }
+      const nextX =
+        Math.min(Math.max(clientX, mediaRect.left), mediaRect.right) - containerRect.left;
+      const nextY =
+        Math.min(Math.max(clientY, mediaRect.top), mediaRect.bottom) - containerRect.top;
+      setLocalCursorOverlay(prev => ({
+        visible: options?.visible ?? true,
+        x: nextX,
+        y: nextY,
+        pressed: options?.pressed ?? prev.pressed,
+        pulseKey: options?.pulse ? prev.pulseKey + 1 : prev.pulseKey,
+        cursorShape: prev.cursorShape,
+        source: options?.source ?? 'mouse',
+      }));
+    },
+    [getMediaContentRect, webRtcVideoRef]
+  );
+
+  const hideLocalCursorOverlay = useCallback(() => {
+    setLocalCursorOverlay(prev =>
+      prev.visible || prev.pressed ? { ...prev, visible: false, pressed: false } : prev
+    );
+  }, []);
+
+  const updateHoverFocus = useCallback((focused: boolean) => {
+    if (hoverFocusedRef.current === focused) {
+      return;
+    }
+    hoverFocusedRef.current = focused;
+    // Hover/focus is local viewer state only. It must never activate a remote
+    // application, browser tab, or OS window.
+  }, []);
+
+  const convertToVideoCoordinates = useCallback(
+    (clientX: number, clientY: number): InteractionCoordinateSet | null => {
+      const video = webRtcVideoRef.current;
+      const fallbackMedia = interactiveContainerRef.current?.querySelector(
+        '[data-aglit-remote-stream-fallback-media="true"]'
+      );
+      const media = isElementVisiblyMeasurable(video)
+        ? video
+        : isElementVisiblyMeasurable(fallbackMedia)
+          ? fallbackMedia
+          : (video ?? fallbackMedia ?? interactiveContainerRef.current?.querySelector('img'));
+      if (!media) {
+        return null;
+      }
+
+      const position = getMediaClientPosition(media, clientX, clientY);
+      if (!position || position.width === 0 || position.height === 0) {
+        return null;
+      }
+
+      const { relX, relY } = position;
+      if (relX < 0 || relY < 0 || relX > position.width || relY > position.height) {
+        return null;
+      }
+
+      const intrinsicSize = getMediaNaturalSize(media);
+      const intrinsicWidth = intrinsicSize.width;
+      const intrinsicHeight = intrinsicSize.height;
+      const naturalWidth =
+        intrinsicWidth ||
+        frameImageNaturalSize.width ||
+        currentFrame?.captureWidth ||
+        position.width;
+      const naturalHeight =
+        intrinsicHeight ||
+        frameImageNaturalSize.height ||
+        currentFrame?.captureHeight ||
+        position.height;
+      if (!naturalWidth || !naturalHeight) {
+        return null;
+      }
+
+      const normalizedX = relX / position.width;
+      const normalizedY = relY / position.height;
+      const captureX = Math.min(Math.max(normalizedX * naturalWidth, 0), naturalWidth);
+      const captureY = Math.min(Math.max(normalizedY * naturalHeight, 0), naturalHeight);
+      const isLiveWebRtcVideo =
+        media instanceof HTMLVideoElement && media.videoWidth > 0 && media.videoHeight > 0;
+
+      const clampValue = (value: number, max: number) => Math.min(Math.max(value, 0), max);
+      const coords: InteractionCoordinateSet = {};
+
+      if (isLiveWebRtcVideo && streamType === 'desktop') {
+        const displayWidth =
+          typeof currentFrame?.displayBounds?.width === 'number' &&
+          Number.isFinite(currentFrame.displayBounds.width) &&
+          currentFrame.displayBounds.width > 0
+            ? currentFrame.displayBounds.width
+            : typeof currentFrame?.viewportWidth === 'number' &&
+                Number.isFinite(currentFrame.viewportWidth) &&
+                currentFrame.viewportWidth > 0
+              ? currentFrame.viewportWidth
+              : naturalWidth;
+        const displayHeight =
+          typeof currentFrame?.displayBounds?.height === 'number' &&
+          Number.isFinite(currentFrame.displayBounds.height) &&
+          currentFrame.displayBounds.height > 0
+            ? currentFrame.displayBounds.height
+            : typeof currentFrame?.viewportHeight === 'number' &&
+                Number.isFinite(currentFrame.viewportHeight) &&
+                currentFrame.viewportHeight > 0
+              ? currentFrame.viewportHeight
+              : naturalHeight;
+
+        const displayPoint = {
+          x: Math.round(clampValue(normalizedX * displayWidth, displayWidth)),
+          y: Math.round(clampValue(normalizedY * displayHeight, displayHeight)),
+        };
+        coords.display = displayPoint;
+
+        const offsetX =
+          typeof currentFrame?.displayBounds?.x === 'number' &&
+          Number.isFinite(currentFrame.displayBounds.x)
+            ? currentFrame.displayBounds.x
+            : typeof currentFrame?.offsetX === 'number'
+              ? currentFrame.offsetX
+              : undefined;
+        const offsetY =
+          typeof currentFrame?.displayBounds?.y === 'number' &&
+          Number.isFinite(currentFrame.displayBounds.y)
+            ? currentFrame.displayBounds.y
+            : typeof currentFrame?.offsetY === 'number'
+              ? currentFrame.offsetY
+              : undefined;
+        if (offsetX !== undefined || offsetY !== undefined) {
+          coords.screen = {
+            x: Math.round(displayPoint.x + (offsetX ?? 0)),
+            y: Math.round(displayPoint.y + (offsetY ?? 0)),
+          };
+        }
+
+        if (shouldLogInputDebug()) {
+          const mediaRect = media.getBoundingClientRect();
+          logInputDebug('coordinateMapping.liveDesktop', {
+            client: { x: clientX, y: clientY },
+            relative: {
+              x: roundDebugNumber(relX),
+              y: roundDebugNumber(relY),
+              width: roundDebugNumber(position.width),
+              height: roundDebugNumber(position.height),
+            },
+            normalized: {
+              x: roundDebugNumber(normalizedX),
+              y: roundDebugNumber(normalizedY),
+            },
+            mediaRect: {
+              left: roundDebugNumber(mediaRect.left),
+              top: roundDebugNumber(mediaRect.top),
+              width: roundDebugNumber(mediaRect.width),
+              height: roundDebugNumber(mediaRect.height),
+            },
+            video: {
+              width: media.videoWidth,
+              height: media.videoHeight,
+            },
+            display: {
+              width: displayWidth,
+              height: displayHeight,
+              offsetX,
+              offsetY,
+            },
+            coords,
+          });
+        }
+
+        return coords;
+      }
+
+      if (!currentFrame || (isLiveWebRtcVideo && streamType !== 'desktop')) {
+        const directPoint = {
+          x: Math.round(clampValue(captureX, naturalWidth)),
+          y: Math.round(clampValue(captureY, naturalHeight)),
+        };
+        if (streamType === 'desktop') {
+          coords.display = directPoint;
+        } else if (streamType === 'app') {
+          coords.window = directPoint;
+        } else {
+          coords.viewport = directPoint;
+        }
+        return coords;
+      }
+
+      const devicePixelRatio =
+        typeof currentFrame.devicePixelRatio === 'number' && currentFrame.devicePixelRatio > 0
+          ? currentFrame.devicePixelRatio
+          : 1;
+      const resolveDimension = (value?: number | null, fallback?: number): number => {
+        if (typeof value === 'number' && Number.isFinite(value) && value > 0) {
+          return value;
+        }
+        if (typeof fallback === 'number' && Number.isFinite(fallback) && fallback > 0) {
+          return fallback;
+        }
+        return 0;
+      };
+
+      const surfaceWidth = resolveDimension(
+        currentFrame.displayBounds?.width,
+        currentFrame.viewportWidth ?? naturalWidth
+      );
+      const surfaceHeight = resolveDimension(
+        currentFrame.displayBounds?.height,
+        currentFrame.viewportHeight ?? naturalHeight
+      );
+      const encodedSurfaceWidth =
+        streamType === 'desktop' && surfaceWidth ? surfaceWidth * devicePixelRatio : naturalWidth;
+      const encodedSurfaceHeight =
+        streamType === 'desktop' && surfaceHeight
+          ? surfaceHeight * devicePixelRatio
+          : naturalHeight;
+      const sourceEncodedWidth =
+        isLiveWebRtcVideo && streamType !== 'desktop'
+          ? naturalWidth
+          : streamType === 'desktop'
+            ? resolveDimension(currentFrame.captureWidth, encodedSurfaceWidth || naturalWidth)
+            : encodedSurfaceWidth || naturalWidth;
+      const sourceEncodedHeight =
+        isLiveWebRtcVideo && streamType !== 'desktop'
+          ? naturalHeight
+          : streamType === 'desktop'
+            ? resolveDimension(currentFrame.captureHeight, encodedSurfaceHeight || naturalHeight)
+            : encodedSurfaceHeight || naturalHeight;
+      const encodedContentRect =
+        isLiveWebRtcVideo && streamType !== 'desktop'
+          ? {
+              left: 0,
+              top: 0,
+              width: naturalWidth,
+              height: naturalHeight,
+            }
+          : streamType === 'desktop' &&
+              sourceEncodedWidth > 0 &&
+              sourceEncodedHeight > 0 &&
+              naturalWidth > 0 &&
+              naturalHeight > 0
+            ? getContainedMediaContentRect(
+                {
+                  left: 0,
+                  top: 0,
+                  right: naturalWidth,
+                  bottom: naturalHeight,
+                  width: naturalWidth,
+                  height: naturalHeight,
+                },
+                { width: sourceEncodedWidth, height: sourceEncodedHeight }
+              )
+            : {
+                left: 0,
+                top: 0,
+                width: encodedSurfaceWidth || naturalWidth,
+                height: encodedSurfaceHeight || naturalHeight,
+              };
+      const activeCaptureX = Math.min(
+        Math.max(captureX - encodedContentRect.left, 0),
+        encodedContentRect.width || sourceEncodedWidth || naturalWidth
+      );
+      const activeCaptureY = Math.min(
+        Math.max(captureY - encodedContentRect.top, 0),
+        encodedContentRect.height || sourceEncodedHeight || naturalHeight
+      );
+
+      const viewportWidth = resolveDimension(
+        currentFrame.viewportWidth,
+        (sourceEncodedWidth || naturalWidth) / devicePixelRatio
+      );
+      const viewportHeight = resolveDimension(
+        currentFrame.viewportHeight,
+        (sourceEncodedHeight || naturalHeight) / devicePixelRatio
+      );
+      if (viewportWidth && viewportHeight) {
+        coords.viewport = {
+          x: Math.round(
+            clampValue(
+              ((activeCaptureX / (encodedContentRect.width || sourceEncodedWidth || naturalWidth)) *
+                (sourceEncodedWidth || naturalWidth)) /
+                devicePixelRatio,
+              viewportWidth
+            )
+          ),
+          y: Math.round(
+            clampValue(
+              ((activeCaptureY /
+                (encodedContentRect.height || sourceEncodedHeight || naturalHeight)) *
+                (sourceEncodedHeight || naturalHeight)) /
+                devicePixelRatio,
+              viewportHeight
+            )
+          ),
+        };
+      }
+
+      if (surfaceWidth && surfaceHeight) {
+        const coordinateSurfaceWidth =
+          encodedContentRect.width || sourceEncodedWidth || naturalWidth;
+        const coordinateSurfaceHeight =
+          encodedContentRect.height || sourceEncodedHeight || naturalHeight;
+        const rounded = {
+          x: Math.round(
+            clampValue((activeCaptureX / coordinateSurfaceWidth) * surfaceWidth, surfaceWidth)
+          ),
+          y: Math.round(
+            clampValue((activeCaptureY / coordinateSurfaceHeight) * surfaceHeight, surfaceHeight)
+          ),
+        };
+
+        if (streamType === 'desktop') {
+          coords.display = rounded;
+        } else if (streamType === 'app') {
+          coords.window = rounded;
+        }
+
+        const offsetX =
+          typeof currentFrame.displayBounds?.x === 'number' &&
+          Number.isFinite(currentFrame.displayBounds.x)
+            ? currentFrame.displayBounds.x
+            : typeof currentFrame.offsetX === 'number'
+              ? currentFrame.offsetX
+              : undefined;
+        const offsetY =
+          typeof currentFrame.displayBounds?.y === 'number' &&
+          Number.isFinite(currentFrame.displayBounds.y)
+            ? currentFrame.displayBounds.y
+            : typeof currentFrame.offsetY === 'number'
+              ? currentFrame.offsetY
+              : undefined;
+        if (offsetX !== undefined || offsetY !== undefined) {
+          coords.screen = {
+            x: Math.round(rounded.x + (offsetX ?? 0)),
+            y: Math.round(rounded.y + (offsetY ?? 0)),
+          };
+        }
+      }
+
+      if (shouldLogInputDebug()) {
+        const now = Date.now();
+        if (now - lastCoordinateDebugLoggedAtRef.current >= INPUT_COORDINATE_DEBUG_INTERVAL_MS) {
+          lastCoordinateDebugLoggedAtRef.current = now;
+          const mediaRect = media.getBoundingClientRect();
+          logInputDebug('coordinateMapping', {
+            streamType,
+            desktopDisplayId,
+            client: { x: clientX, y: clientY },
+            relative: {
+              x: roundDebugNumber(relX),
+              y: roundDebugNumber(relY),
+              width: roundDebugNumber(position.width),
+              height: roundDebugNumber(position.height),
+            },
+            mediaRect: {
+              left: roundDebugNumber(mediaRect.left),
+              top: roundDebugNumber(mediaRect.top),
+              width: roundDebugNumber(mediaRect.width),
+              height: roundDebugNumber(mediaRect.height),
+            },
+            natural: {
+              width: naturalWidth,
+              height: naturalHeight,
+              intrinsicWidth,
+              intrinsicHeight,
+              frameImageWidth: frameImageNaturalSize.width,
+              frameImageHeight: frameImageNaturalSize.height,
+            },
+            frame: currentFrame
+              ? {
+                  captureWidth: currentFrame.captureWidth,
+                  captureHeight: currentFrame.captureHeight,
+                  viewportWidth: currentFrame.viewportWidth,
+                  viewportHeight: currentFrame.viewportHeight,
+                  displayBounds: currentFrame.displayBounds,
+                  devicePixelRatio,
+                }
+              : null,
+            encoded: {
+              encodedSurfaceWidth,
+              encodedSurfaceHeight,
+              sourceEncodedWidth,
+              sourceEncodedHeight,
+              contentRect: {
+                left: roundDebugNumber(encodedContentRect.left),
+                top: roundDebugNumber(encodedContentRect.top),
+                width: roundDebugNumber(encodedContentRect.width),
+                height: roundDebugNumber(encodedContentRect.height),
+              },
+              activeCaptureX: roundDebugNumber(activeCaptureX),
+              activeCaptureY: roundDebugNumber(activeCaptureY),
+            },
+            coords,
+          });
+        }
+      }
+
+      return coords.viewport || coords.window || coords.display || coords.screen ? coords : null;
+    },
+    [
+      currentFrame,
+      desktopDisplayId,
+      frameImageNaturalSize.height,
+      frameImageNaturalSize.width,
+      getMediaClientPosition,
+      getMediaNaturalSize,
+      streamType,
+      webRtcVideoRef,
+    ]
+  );
+
+  const resolveInteractionPoints = useCallback(
+    (coordSet: InteractionCoordinateSet | null): ResolvedInteractionTarget => {
+      if (!coordSet) {
+        return { target: null, screen: null, coordinateSystem: 'screen' };
+      }
+
+      const screenPoint =
+        coordSet.screen ?? coordSet.display ?? coordSet.window ?? coordSet.viewport ?? null;
+
+      if (streamType === 'desktop') {
+        // A full-desktop stream owns the global input seat. Resolve the display offset while
+        // mapping the decoded frame, then send one absolute screen point end to end. Re-resolving
+        // a display- or window-relative point in the runtime can use stale capture metadata and
+        // shift a Dock click into a neighboring application.
+        return {
+          target: screenPoint,
+          screen: screenPoint,
+          coordinateSystem: 'screen',
+        };
+      }
+
+      if (prefersBrowserViewportCoordinates && coordSet.viewport) {
+        return {
+          target: coordSet.viewport,
+          screen: screenPoint,
+          coordinateSystem: 'viewport',
+        };
+      }
+
+      if (coordSet.window) {
+        return {
+          target: coordSet.window,
+          screen: screenPoint,
+          coordinateSystem: 'window',
+        };
+      }
+
+      if (coordSet.viewport) {
+        return {
+          target: coordSet.viewport,
+          screen: screenPoint,
+          coordinateSystem: 'viewport',
+        };
+      }
+
+      return {
+        target: screenPoint,
+        screen: screenPoint,
+        coordinateSystem: 'screen',
+      };
+    },
+    [desktopDisplayId, prefersBrowserViewportCoordinates, streamType]
+  );
+
+  const convertContainerPointToTarget = useCallback(
+    (localX: number, localY: number): ResolvedInteractionTarget => {
+      const containerRect = interactiveContainerRef.current?.getBoundingClientRect();
+      if (!containerRect) {
+        return { target: null, screen: null, coordinateSystem: 'screen' };
+      }
+      const coords = convertToVideoCoordinates(
+        containerRect.left + localX,
+        containerRect.top + localY
+      );
+      return resolveInteractionPoints(coords);
+    },
+    [convertToVideoCoordinates, resolveInteractionPoints]
+  );
+
+  // Coalesce trackpad cursor updates and move sends using RAF to avoid layout thrashing
+  // and excessive state updates / React renders during fast mouse movement (common source of "laggy" feel).
+  const trackpadRafRef = useRef<number | null>(null);
+  const pendingTrackpadDeltaRef = useRef({ x: 0, y: 0 });
+
+  const flushTrackpadCursor = useCallback(() => {
+    trackpadRafRef.current = null;
+    const delta = pendingTrackpadDeltaRef.current;
+    if (delta.x === 0 && delta.y === 0) return;
+
+    const containerRect = interactiveContainerRef.current?.getBoundingClientRect();
+    if (!containerRect || containerRect.width <= 0 || containerRect.height <= 0) {
+      pendingTrackpadDeltaRef.current = { x: 0, y: 0 };
+      return;
+    }
+
+    setLocalCursorOverlay(prev => {
+      const originX = prev.visible ? prev.x : containerRect.width / 2;
+      const originY = prev.visible ? prev.y : containerRect.height / 2;
+      const nextX = Math.min(Math.max(originX + delta.x, 0), containerRect.width);
+      const nextY = Math.min(Math.max(originY + delta.y, 0), containerRect.height);
+      const { target, coordinateSystem } = convertContainerPointToTarget(nextX, nextY);
+      if (
+        target &&
+        isInteractive &&
+        interaction.isReady &&
+        !shouldSuppressHoverAfterRecentKeyboard(lastKeyboardInputForwardedAtRef.current)
+      ) {
+        // Send the latest position; the host coalesces high-rate move input before dispatch.
+        void interaction.move({
+          x: target.x,
+          y: target.y,
+          coordinateSystem,
+        });
+      }
+      return {
+        visible: true,
+        x: nextX,
+        y: nextY,
+        pressed: false,
+        pulseKey: prev.pulseKey,
+        cursorShape: prev.cursorShape,
+        source: 'trackpad',
+      };
+    });
+
+    pendingTrackpadDeltaRef.current = { x: 0, y: 0 };
+  }, [convertContainerPointToTarget, interaction, isInteractive]);
+
+  const moveTrackpadCursor = useCallback(
+    (deltaX: number, deltaY: number) => {
+      pendingTrackpadDeltaRef.current.x += deltaX;
+      pendingTrackpadDeltaRef.current.y += deltaY;
+
+      if (trackpadRafRef.current == null) {
+        trackpadRafRef.current = window.requestAnimationFrame(flushTrackpadCursor);
+      }
+    },
+    [flushTrackpadCursor]
+  );
+
+  const cancelPendingMouseDrag = useCallback(() => {
+    if (pendingMouseDragFrameRef.current != null) {
+      window.cancelAnimationFrame(pendingMouseDragFrameRef.current);
+      pendingMouseDragFrameRef.current = null;
+    }
+    pendingMouseDragEventRef.current = null;
+  }, []);
+
+  const flushPendingMouseDrag = useCallback(() => {
+    pendingMouseDragFrameRef.current = null;
+    const pending = pendingMouseDragEventRef.current;
+    pendingMouseDragEventRef.current = null;
+    if (!pending || !interactionRef.current.isReady) {
+      return;
+    }
+    void interactionRef.current.mouseDrag(pending);
+  }, []);
+
+  const flushPendingMouseDragReliably = useCallback(() => {
+    if (pendingMouseDragFrameRef.current != null) {
+      window.cancelAnimationFrame(pendingMouseDragFrameRef.current);
+      pendingMouseDragFrameRef.current = null;
+    }
+    const pending = pendingMouseDragEventRef.current;
+    pendingMouseDragEventRef.current = null;
+    if (!pending || !interactionRef.current.isReady) {
+      return;
+    }
+    try {
+      void interactionRef.current.mouseDrag({ ...pending, reliable: true });
+    } catch {
+      // Keep the let-go path moving even if the last drag sample cannot be sent.
+    }
+  }, []);
+
+  const queueMouseDrag = useCallback(
+    (event: {
+      x: number;
+      y: number;
+      clickType?: 'left' | 'right';
+      coordinateSystem: 'viewport' | 'window' | 'display' | 'screen';
+    }) => {
+      remoteButtonDownPointRef.current = {
+        x: event.x,
+        y: event.y,
+        coordinateSystem: event.coordinateSystem,
+      };
+      pendingMouseDragEventRef.current = {
+        x: event.x,
+        y: event.y,
+        clickType: event.clickType ?? 'left',
+        coordinateSystem: event.coordinateSystem,
+      };
+      if (pendingMouseDragFrameRef.current != null) {
+        return;
+      }
+      pendingMouseDragFrameRef.current = window.requestAnimationFrame(flushPendingMouseDrag);
+    },
+    [flushPendingMouseDrag]
+  );
+
+  const getTouchClickType = useCallback(
+    (): 'left' | 'right' => (pointerMode === 'trackpad' ? 'right' : 'left'),
+    [pointerMode]
+  );
+
+  const suppressNextSyntheticClick = useCallback(() => {
+    suppressNextClickRef.current = true;
+    window.setTimeout(() => {
+      suppressNextClickRef.current = false;
+    }, 350);
+  }, []);
+
+  const shouldDeferSingleTouchToPointerPath = useCallback(
+    (touchCount: number): boolean => touchCount < 2 && pointerCaptureRef.current != null,
+    []
+  );
+
+  const triggerInteractionClick = useCallback(
+    (clientX: number, clientY: number, clickType: 'left' | 'double' | 'right', reason: string) => {
+      if (!isInteractive || !interaction.isReady) {
+        return;
+      }
+
+      const coords = convertToVideoCoordinates(clientX, clientY);
+      const { target, coordinateSystem } = resolveInteractionPoints(coords);
+      if (!target || !acquireRemoteKeyboardOwnership()) {
+        return;
+      }
+
+      void interaction.click({
+        x: target.x,
+        y: target.y,
+        clickType,
+        reason,
+        coordinateSystem,
+      });
+    },
+    [
+      acquireRemoteKeyboardOwnership,
+      convertToVideoCoordinates,
+      interaction,
+      isInteractive,
+      resolveInteractionPoints,
+    ]
+  );
+
+  const clearPendingTouchTap = useCallback(() => {
+    if (pendingTouchTapTimerRef.current != null) {
+      window.clearTimeout(pendingTouchTapTimerRef.current);
+      pendingTouchTapTimerRef.current = null;
+    }
+    pendingTouchTapRef.current = null;
+  }, []);
+
+  const handleClick = useCallback(
+    (event: MouseEvent<HTMLDivElement>) => {
+      if (!isInteractive || !interaction.isReady) {
+        return;
+      }
+      focusKeyboardCapture();
+      if (event.detail >= 2) {
+        return;
+      }
+      if (suppressNextClickRef.current) {
+        suppressNextClickRef.current = false;
+        return;
+      }
+      const now = Date.now();
+      const pendingDrag =
+        pendingClickDragRef.current && pendingClickDragRef.current.expiresAt >= now
+          ? pendingClickDragRef.current
+          : null;
+      const activeMouseDragStart =
+        mouseDragActiveRef.current && pointerDragStartClientRef.current?.pointerId === -1
+          ? pointerDragStartClientRef.current
+          : null;
+      const clickDrag =
+        pendingDrag ??
+        (activeMouseDragStart
+          ? {
+              startX: activeMouseDragStart.x,
+              startY: activeMouseDragStart.y,
+              endX: event.clientX,
+              endY: event.clientY,
+              expiresAt: now,
+            }
+          : null);
+      if (clickDrag) {
+        pendingClickDragRef.current = null;
+        mouseDragActiveRef.current = false;
+        // A streaming click-and-hold already sent mouseDown/mouseDrag/mouseUp.
+        // Never follow that with a second atomic drag on the synthetic click.
+      }
+      triggerInteractionClick(
+        event.clientX,
+        event.clientY,
+        event.button === 2 ? 'right' : 'left',
+        'User click'
+      );
+    },
+    [
+      convertToVideoCoordinates,
+      focusKeyboardCapture,
+      interaction,
+      isInteractive,
+      resolveInteractionPoints,
+      triggerInteractionClick,
+    ]
+  );
+
+  const handlePointerEnter = useCallback(
+    (event: PointerEvent<HTMLDivElement>) => {
+      if (!isInteractive || !interaction.isReady) {
+        return;
+      }
+      if (isLocalEditableElementFocused(keyboardCaptureInputRef.current)) {
+        return;
+      }
+      lastPointerActivityRef.current = Date.now();
+      updateLocalCursorOverlay(event.clientX, event.clientY, {
+        visible: true,
+        pressed: event.buttons === 1,
+        source: 'mouse',
+      });
+      updateHoverFocus(true);
+    },
+    [interaction.isReady, isInteractive, updateLocalCursorOverlay, updateHoverFocus]
+  );
+
+  const handleMouseDown = useCallback(
+    (event: MouseEvent<HTMLDivElement>) => {
+      if (!isInteractive || event.button !== 0) {
+        return;
+      }
+      focusKeyboardCapture();
+      acquireRemoteKeyboardOwnership();
+      lastPointerActivityRef.current = Date.now();
+      if (mouseFallbackButtonDownRef.current) {
+        const releasePoint = remoteButtonDownPointRef.current;
+        flushPendingMouseDragReliably();
+        mouseFallbackButtonDownRef.current = false;
+        remoteButtonDownPointRef.current = null;
+        if (releasePoint && interactionRef.current.isReady) {
+          void interactionRef.current.mouseUp({
+            x: releasePoint.x,
+            y: releasePoint.y,
+            clickType: 'left',
+            coordinateSystem: releasePoint.coordinateSystem,
+          });
+        }
+      }
+      logInputDebug('mouseDown', {
+        button: event.button,
+        buttons: event.buttons,
+        clientX: event.clientX,
+        clientY: event.clientY,
+        ready: interaction.isReady,
+      });
+      mouseDragStartRef.current = {
+        x: event.clientX,
+        y: event.clientY,
+      };
+      pointerDragMovedRef.current = false;
+      mouseFallbackButtonDownRef.current = false;
+      if (!interaction.isReady) {
+        return;
+      }
+      const coords = convertToVideoCoordinates(event.clientX, event.clientY);
+      const { target, coordinateSystem } = resolveInteractionPoints(coords);
+      if (!target) {
+        return;
+      }
+      pointerDragLastTargetRef.current = {
+        x: target.x,
+        y: target.y,
+        coordinateSystem,
+      };
+    },
+    [
+      acquireRemoteKeyboardOwnership,
+      convertToVideoCoordinates,
+      flushPendingMouseDragReliably,
+      focusKeyboardCapture,
+      interaction,
+      isInteractive,
+      resolveInteractionPoints,
+    ]
+  );
+
+  const handleMouseMove = useCallback(
+    (event: MouseEvent<HTMLDivElement>) => {
+      if (!isInteractive) {
+        return;
+      }
+      lastPointerActivityRef.current = Date.now();
+      updateHoverFocus(true);
+      updateLocalCursorOverlay(event.clientX, event.clientY, {
+        visible: true,
+        pressed: event.buttons === 1 || mouseFallbackButtonDownRef.current,
+        source: 'mouse',
+      });
+      if (mouseFallbackButtonDownRef.current && event.buttons !== 1) {
+        const releasePoint = remoteButtonDownPointRef.current;
+        flushPendingMouseDragReliably();
+        mouseFallbackButtonDownRef.current = false;
+        mouseDragStartRef.current = null;
+        pointerDragMovedRef.current = false;
+        remoteButtonDownPointRef.current = null;
+        if (releasePoint && interactionRef.current.isReady) {
+          logInputDebug('mouseMove.releaseMissedMouseUp', {
+            x: releasePoint.x,
+            y: releasePoint.y,
+            coordinateSystem: releasePoint.coordinateSystem,
+          });
+          void interactionRef.current.mouseUp({
+            x: releasePoint.x,
+            y: releasePoint.y,
+            clickType: 'left',
+            coordinateSystem: releasePoint.coordinateSystem,
+          });
+        }
+        pointerDragLastTargetRef.current = null;
+        return;
+      }
+      // Chrome emits a mousemove for the same physical motion after pointermove.
+      // The pointer handler already forwarded it; this handler is a fallback for
+      // browsers that stop producing pointer events.
+      if (
+        lastNativeMousePointerMoveAtRef.current > 0 &&
+        Date.now() - lastNativeMousePointerMoveAtRef.current < NATIVE_MOUSE_POINTER_MOVE_GRACE_MS
+      ) {
+        return;
+      }
+      if (!mouseDragStartRef.current || event.buttons !== 1) {
+        if (shouldSuppressHoverAfterRecentKeyboard(lastKeyboardInputForwardedAtRef.current)) {
+          return;
+        }
+        if (interaction.isReady) {
+          const coords = convertToVideoCoordinates(event.clientX, event.clientY);
+          const { target, coordinateSystem } = resolveInteractionPoints(coords);
+          if (target) {
+            pointerDragLastTargetRef.current = {
+              x: target.x,
+              y: target.y,
+              coordinateSystem,
+            };
+            void interaction.move({
+              x: target.x,
+              y: target.y,
+              coordinateSystem,
+            });
+          }
+        }
+        return;
+      }
+      const deltaX = event.clientX - mouseDragStartRef.current.x;
+      const deltaY = event.clientY - mouseDragStartRef.current.y;
+      if (Math.hypot(deltaX, deltaY) > 3) {
+        pointerDragMovedRef.current = true;
+        logInputDebug('mouseMove.dragThreshold', {
+          clientX: event.clientX,
+          clientY: event.clientY,
+          deltaX,
+          deltaY,
+        });
+      }
+      if (
+        pointerDragMovedRef.current &&
+        !mouseFallbackButtonDownRef.current &&
+        interaction.isReady
+      ) {
+        const startCoords = convertToVideoCoordinates(
+          mouseDragStartRef.current.x,
+          mouseDragStartRef.current.y
+        );
+        const { target: startTarget, coordinateSystem: startCoordinateSystem } =
+          resolveInteractionPoints(startCoords);
+        if (startTarget) {
+          pointerDragLastTargetRef.current = {
+            x: startTarget.x,
+            y: startTarget.y,
+            coordinateSystem: startCoordinateSystem,
+          };
+          mouseFallbackButtonDownRef.current = true;
+          remoteButtonDownPointRef.current = {
+            x: startTarget.x,
+            y: startTarget.y,
+            coordinateSystem: startCoordinateSystem,
+          };
+          void interaction.mouseDown({
+            x: startTarget.x,
+            y: startTarget.y,
+            clickType: 'left',
+            coordinateSystem: startCoordinateSystem,
+          });
+        }
+      }
+      if (mouseFallbackButtonDownRef.current && interaction.isReady) {
+        const coords = convertToVideoCoordinates(event.clientX, event.clientY);
+        const { target, coordinateSystem } = resolveInteractionPoints(coords);
+        if (target) {
+          pointerDragLastTargetRef.current = {
+            x: target.x,
+            y: target.y,
+            coordinateSystem,
+          };
+          queueMouseDrag({
+            x: target.x,
+            y: target.y,
+            clickType: 'left',
+            coordinateSystem,
+          });
+        }
+      }
+    },
+    [
+      convertToVideoCoordinates,
+      flushPendingMouseDragReliably,
+      interaction,
+      isInteractive,
+      queueMouseDrag,
+      resolveInteractionPoints,
+      updateHoverFocus,
+      updateLocalCursorOverlay,
+    ]
+  );
+
+  const releaseActiveRemoteMouseButton = useCallback(
+    (reason: string, clientX?: number, clientY?: number): boolean => {
+      // Flush the last coalesced drag before mouseUp so the remote pointer lands where the
+      // user released. Dropping that sample made click-and-hold overshoot or stay latched.
+      flushPendingMouseDragReliably();
+      const touchDragStart = touchDragStartRef.current;
+      const hadActiveDown =
+        pointerMouseButtonDownRef.current ||
+        mouseFallbackButtonDownRef.current ||
+        touchDragStart?.active === true;
+      if (!hadActiveDown) {
+        return false;
+      }
+
+      // Never use hover lastTarget. That is the current cursor and would finish
+      // a leftover resize at the next click instead of the last drag point.
+      const lastButtonPoint = remoteButtonDownPointRef.current;
+      const releaseTarget =
+        lastButtonPoint && typeof lastButtonPoint.x === 'number'
+          ? lastButtonPoint
+          : touchDragStart && typeof touchDragStart.x === 'number'
+            ? {
+                x: touchDragStart.x,
+                y: touchDragStart.y,
+                coordinateSystem: touchDragStart.coordinateSystem,
+              }
+            : null;
+
+      const currentInteraction = interactionRef.current;
+      try {
+        if (releaseTarget && currentInteraction.isReady) {
+          logInputDebug('releaseActiveRemoteMouseButton', {
+            reason,
+            x: releaseTarget.x,
+            y: releaseTarget.y,
+            coordinateSystem: releaseTarget.coordinateSystem,
+          });
+          suppressNextSyntheticClick();
+          void currentInteraction.mouseUp({
+            x: releaseTarget.x,
+            y: releaseTarget.y,
+            clickType: 'left',
+            coordinateSystem: releaseTarget.coordinateSystem,
+          });
+        }
+      } catch {
+        // Never let overlay/coordinate failures keep the remote button held.
+      } finally {
+        pointerMouseButtonDownRef.current = false;
+        mouseFallbackButtonDownRef.current = false;
+        mouseDragStartRef.current = null;
+        mouseDragActiveRef.current = false;
+        pointerDragStartRef.current = null;
+        pointerDragStartClientRef.current = null;
+        pointerDragLastTargetRef.current = null;
+        remoteButtonDownPointRef.current = null;
+        pointerCaptureRef.current = null;
+        pointerDragMovedRef.current = false;
+        touchDragStartRef.current = null;
+        if (touchDragHoldTimerRef.current != null) {
+          window.clearTimeout(touchDragHoldTimerRef.current);
+          touchDragHoldTimerRef.current = null;
+        }
+      }
+      if (typeof clientX === 'number' && typeof clientY === 'number') {
+        try {
+          updateLocalCursorOverlay(clientX, clientY, {
+            visible: true,
+            pressed: false,
+          });
+        } catch {
+          setLocalCursorOverlay(prev => (prev.pressed ? { ...prev, pressed: false } : prev));
+        }
+      } else {
+        setLocalCursorOverlay(prev => (prev.pressed ? { ...prev, pressed: false } : prev));
+      }
+      return true;
+    },
+    [flushPendingMouseDragReliably, suppressNextSyntheticClick, updateLocalCursorOverlay]
+  );
+
+  const handleMouseUp = useCallback(
+    (event: MouseEvent<HTMLDivElement>) => {
+      const hadStreamingButtonDown = mouseFallbackButtonDownRef.current;
+      if (hadStreamingButtonDown) {
+        // Click-and-hold already sent mouseDown. The let-go path must send mouseUp
+        // even when the data channel blips or the pointer left the video.
+        preventDefaultIfAllowed(event);
+        event.stopPropagation();
+        releaseActiveRemoteMouseButton('mouseup streaming', event.clientX, event.clientY);
+        return;
+      }
+      if (!isInteractive || !interaction.isReady) {
+        mouseDragStartRef.current = null;
+        return;
+      }
+      const start = mouseDragStartRef.current;
+      mouseDragStartRef.current = null;
+      flushPendingMouseDragReliably();
+      if (!start || event.button !== 0) {
+        logInputDebug('mouseUp.noStart', {
+          hasStart: Boolean(start),
+          button: event.button,
+          ready: interaction.isReady,
+        });
+        return;
+      }
+      const delta = Math.hypot(event.clientX - start.x, event.clientY - start.y);
+      const startCoords = convertToVideoCoordinates(start.x, start.y);
+      const endCoords = convertToVideoCoordinates(event.clientX, event.clientY);
+      const { target: startTarget } = resolveInteractionPoints(startCoords);
+      const { target: endTarget, coordinateSystem } = resolveInteractionPoints(endCoords);
+      if (!startTarget || !endTarget) {
+        logInputDebug('mouseUp.noTarget', {
+          startCoords,
+          endCoords,
+          hasStartTarget: Boolean(startTarget),
+          hasEndTarget: Boolean(endTarget),
+        });
+        return;
+      }
+      if (delta <= 3) {
+        logInputDebug('mouseUp.clickDistance', { delta });
+        preventDefaultIfAllowed(event);
+        event.stopPropagation();
+        suppressNextSyntheticClick();
+        if (streamType === 'desktop') {
+          if (!acquireRemoteKeyboardOwnership()) {
+            return;
+          }
+          const now = Date.now();
+          const lastClick = lastDesktopPrimaryClickRef.current;
+          const isDoubleClick =
+            lastClick != null &&
+            now - lastClick.timestamp <= DESKTOP_DOUBLE_CLICK_MAX_INTERVAL_MS &&
+            lastClick.coordinateSystem === coordinateSystem &&
+            Math.hypot(endTarget.x - lastClick.x, endTarget.y - lastClick.y) <=
+              DESKTOP_DOUBLE_CLICK_MAX_DISTANCE_PX;
+          lastDesktopPrimaryClickRef.current = isDoubleClick
+            ? null
+            : {
+                x: endTarget.x,
+                y: endTarget.y,
+                coordinateSystem,
+                timestamp: now,
+              };
+          if (isDoubleClick) {
+            suppressNextDoubleClickRef.current = true;
+          }
+          void interaction.click({
+            x: endTarget.x,
+            y: endTarget.y,
+            clickType: isDoubleClick ? 'double' : 'left',
+            reason: isDoubleClick ? 'User double-click' : 'User click',
+            coordinateSystem,
+          });
+        } else {
+          void interaction.mouseDown({
+            x: endTarget.x,
+            y: endTarget.y,
+            clickType: 'left',
+            coordinateSystem,
+          });
+          window.setTimeout(() => {
+            void interactionRef.current.mouseUp({
+              x: endTarget.x,
+              y: endTarget.y,
+              clickType: 'left',
+              coordinateSystem,
+            });
+          }, 16);
+        }
+        return;
+      }
+      logInputDebug('mouseUp.drag', {
+        fromX: startTarget.x,
+        fromY: startTarget.y,
+        toX: endTarget.x,
+        toY: endTarget.y,
+        coordinateSystem,
+      });
+      preventDefaultIfAllowed(event);
+      event.stopPropagation();
+      suppressNextSyntheticClick();
+      pointerDragMovedRef.current = false;
+      void interaction.drag({
+        fromX: startTarget.x,
+        fromY: startTarget.y,
+        toX: endTarget.x,
+        toY: endTarget.y,
+        coordinateSystem,
+      });
+    },
+    [
+      acquireRemoteKeyboardOwnership,
+      convertToVideoCoordinates,
+      flushPendingMouseDragReliably,
+      interaction,
+      isInteractive,
+      releaseActiveRemoteMouseButton,
+      resolveInteractionPoints,
+      suppressNextSyntheticClick,
+      streamType,
+    ]
+  );
+
+  const handlePointerLeave = useCallback(() => {
+    if (pointerCaptureRef.current != null) {
+      return;
+    }
+    updateHoverFocus(false);
+  }, [updateHoverFocus]);
+
+  const handlePointerDown = useCallback(
+    (event: PointerEvent<HTMLDivElement>) => {
+      recordNativeInputStage('pointer-down', { interactive: isInteractive, ready: interaction.isReady, bound: Boolean(sessionId), peer: Boolean(webrtcSessionId), reliable: webRtcInputReliableChannelRef.current?.readyState === 'open' });
+      if (!isInteractive) {
+        return;
+      }
+      if (event.pointerType === 'touch') {
+        if (event.isPrimary !== false) {
+          touchDragAtomicFallbackRef.current = false;
+        }
+        // A primary pointer starts a new touch sequence. Recover if iOS omitted
+        // the terminal event for the previous sequence during reconnect,
+        // rotation, or replacement of the interactive container.
+        if (
+          event.isPrimary !== false &&
+          (suppressRemoteTouchPointerUntilReleaseRef.current ||
+            activeTouchPointerIdsRef.current.size > 0)
+        ) {
+          releaseActiveRemoteMouseButton(
+            'stale touch sequence before primary pointer start',
+            event.clientX,
+            event.clientY
+          );
+          resetTrackedTouchSequence();
+          pointerCaptureRef.current = null;
+        }
+        activeTouchPointerIdsRef.current.add(event.pointerId);
+        if (
+          suppressRemoteTouchPointerUntilReleaseRef.current ||
+          event.isPrimary === false ||
+          activeTouchPointerIdsRef.current.size >= 2
+        ) {
+          suppressRemoteTouchPointerUntilReleaseRef.current = true;
+          touchDragAtomicFallbackRef.current = false;
+          cancelPendingMouseDrag();
+          suppressNextSyntheticClick();
+          releaseActiveRemoteMouseButton('multi-touch pointer start', event.clientX, event.clientY);
+          preventDefaultIfAllowed(event);
+          event.stopPropagation();
+          return;
+        }
+        lastPointerActivityRef.current = Date.now();
+        interactiveContainerRef.current?.focus();
+        updateHoverFocus(true);
+        updateLocalCursorOverlay(event.clientX, event.clientY, {
+          visible: true,
+          pressed: false,
+          source: 'touch',
+        });
+        pointerCaptureRef.current = event.pointerId;
+        pointerDragStartClientRef.current = {
+          pointerId: event.pointerId,
+          x: event.clientX,
+          y: event.clientY,
+        };
+        const coords = convertToVideoCoordinates(event.clientX, event.clientY);
+        const { target, coordinateSystem } = resolveInteractionPoints(coords);
+        pointerDragStartRef.current = target
+          ? {
+              x: target.x,
+              y: target.y,
+              coordinateSystem,
+            }
+          : null;
+        pointerDragLastTargetRef.current = target
+          ? {
+              x: target.x,
+              y: target.y,
+              coordinateSystem,
+            }
+          : null;
+        touchDragStartRef.current = target
+          ? {
+              x: target.x,
+              y: target.y,
+              coordinateSystem,
+              clientX: event.clientX,
+              clientY: event.clientY,
+              active: false,
+            }
+          : null;
+        pointerDragMovedRef.current = false;
+        pointerMouseButtonDownRef.current = false;
+        event.currentTarget.setPointerCapture?.(event.pointerId);
+        if (touchDragHoldTimerRef.current != null) {
+          window.clearTimeout(touchDragHoldTimerRef.current);
+          touchDragHoldTimerRef.current = null;
+        }
+        // Do not send a remote button-down while touch intent is ambiguous. A
+        // second finger can join at any point to begin a local pinch/pan, and a
+        // down followed by cancellation is still interpreted remotely as a click.
+        // Short stationary touches become one atomic click on pointer-up; moving
+        // a single finger only moves the remote pointer without holding a button.
+        preventDefaultIfAllowed(event);
+        event.stopPropagation();
+        return;
+      }
+      lastPointerActivityRef.current = Date.now();
+      interactiveContainerRef.current?.focus();
+      updateHoverFocus(true);
+      // A missed let-go leaves the remote button held, so a later click (for
+      // example on another window while a resize is still latched) must end the
+      // previous drag before this new press starts.
+      releaseActiveRemoteMouseButton('pointerdown ends stuck button', event.clientX, event.clientY);
+      updateLocalCursorOverlay(event.clientX, event.clientY, {
+        visible: true,
+        pressed: true,
+        pulse: true,
+        source: 'mouse',
+      });
+      logInputDebug('pointerDown', {
+        pointerId: event.pointerId,
+        pointerType: event.pointerType,
+        button: event.button,
+        buttons: event.buttons,
+        clientX: event.clientX,
+        clientY: event.clientY,
+        ready: interaction.isReady,
+      });
+      pointerCaptureRef.current = event.pointerId;
+      pointerDragStartClientRef.current = {
+        pointerId: event.pointerId,
+        x: event.clientX,
+        y: event.clientY,
+      };
+      const coords = convertToVideoCoordinates(event.clientX, event.clientY);
+      const { target, coordinateSystem } = resolveInteractionPoints(coords);
+      pointerDragStartRef.current =
+        target != null
+          ? {
+              x: target.x,
+              y: target.y,
+              coordinateSystem,
+            }
+          : null;
+      pointerDragLastTargetRef.current =
+        target != null
+          ? {
+              x: target.x,
+              y: target.y,
+              coordinateSystem,
+            }
+          : null;
+      pointerDragMovedRef.current = false;
+      pointerMouseButtonDownRef.current = false;
+      event.currentTarget.setPointerCapture?.(event.pointerId);
+    },
+    [
+      cancelPendingMouseDrag,
+      convertToVideoCoordinates,
+      interaction,
+      isInteractive,
+      releaseActiveRemoteMouseButton,
+      resolveInteractionPoints,
+      resetTrackedTouchSequence,
+      updateLocalCursorOverlay,
+      updateHoverFocus,
+      suppressNextSyntheticClick,
+    ]
+  );
+
+  const releaseActiveTouchMouseButton = useCallback(
+    (clientX?: number, clientY?: number): boolean => {
+      const touchDragStart = touchDragStartRef.current;
+      const hadActiveDown = pointerMouseButtonDownRef.current || touchDragStart?.active === true;
+      if (!hadActiveDown) {
+        return false;
+      }
+
+      const coords =
+        typeof clientX === 'number' && typeof clientY === 'number'
+          ? convertToVideoCoordinates(clientX, clientY)
+          : null;
+      const { target, coordinateSystem } = resolveInteractionPoints(coords);
+      const releaseTarget = target
+        ? { x: target.x, y: target.y, coordinateSystem }
+        : (pointerDragLastTargetRef.current ??
+          (touchDragStart
+            ? {
+                x: touchDragStart.x,
+                y: touchDragStart.y,
+                coordinateSystem: touchDragStart.coordinateSystem,
+              }
+            : null));
+
+      const currentInteraction = interactionRef.current;
+      if (releaseTarget && currentInteraction.isReady) {
+        flushPendingMouseDragReliably();
+        void currentInteraction.mouseUp({
+          x: releaseTarget.x,
+          y: releaseTarget.y,
+          clickType: 'left',
+          coordinateSystem: releaseTarget.coordinateSystem,
+        });
+      }
+      pointerMouseButtonDownRef.current = false;
+      if (touchDragStartRef.current) {
+        touchDragStartRef.current.active = false;
+      }
+      if (typeof clientX === 'number' && typeof clientY === 'number') {
+        updateLocalCursorOverlay(clientX, clientY, {
+          visible: true,
+          pressed: false,
+        });
+      }
+      return true;
+    },
+    [
+      convertToVideoCoordinates,
+      flushPendingMouseDragReliably,
+      resolveInteractionPoints,
+      updateLocalCursorOverlay,
+    ]
+  );
+
+  const handlePointerUp = useCallback(
+    (event: PointerEvent<HTMLDivElement>) => {
+      recordNativeInputStage('pointer-up', { interactive: isInteractive, ready: interaction.isReady, touch: event.pointerType === 'touch' });
+      if (event.pointerType === 'touch') {
+        const activeGesture = activeTouchGestureRef.current;
+        const wasSuppressingRemoteTouch = suppressRemoteTouchPointerUntilReleaseRef.current;
+        releaseTrackedTouchPointer(event.pointerId);
+        const cleanupTouchPointer = () => {
+          pointerDragStartRef.current = null;
+          pointerDragStartClientRef.current = null;
+          pointerMouseButtonDownRef.current = false;
+          pointerDragLastTargetRef.current = null;
+          pointerDragMovedRef.current = false;
+          if (pointerCaptureRef.current === event.pointerId) {
+            pointerCaptureRef.current = null;
+            event.currentTarget.releasePointerCapture?.(event.pointerId);
+          }
+        };
+        if (wasSuppressingRemoteTouch || activeGesture?.kind === 'two-finger') {
+          suppressNextSyntheticClick();
+          cleanupTouchPointer();
+          if (activeTouchPointerIdsRef.current.size === 0) {
+            resetTrackedTouchSequence();
+          }
+          preventDefaultIfAllowed(event);
+          event.stopPropagation();
+          return;
+        }
+        if (touchDragHoldTimerRef.current != null) {
+          window.clearTimeout(touchDragHoldTimerRef.current);
+          touchDragHoldTimerRef.current = null;
+        }
+        const coords = convertToVideoCoordinates(event.clientX, event.clientY);
+        const { target, coordinateSystem } = resolveInteractionPoints(coords);
+        const activeTouchDrag = touchDragStartRef.current;
+        if (touchDragAtomicFallbackRef.current && activeTouchDrag?.active && target) {
+          touchDragAtomicFallbackRef.current = false;
+          suppressNextSyntheticClick();
+          void interaction.drag({
+            fromX: activeTouchDrag.x,
+            fromY: activeTouchDrag.y,
+            toX: target.x,
+            toY: target.y,
+            coordinateSystem,
+          });
+          activeTouchGestureRef.current = null;
+          touchDragStartRef.current = null;
+          cleanupTouchPointer();
+          updateLocalCursorOverlay(event.clientX, event.clientY, {
+            visible: true,
+            pressed: false,
+            source: 'touch',
+          });
+          preventDefaultIfAllowed(event);
+          return;
+        }
+        if (activeTouchDrag?.active || pointerMouseButtonDownRef.current) {
+          suppressNextSyntheticClick();
+          releaseActiveTouchMouseButton(event.clientX, event.clientY);
+          activeTouchGestureRef.current = null;
+          touchDragStartRef.current = null;
+          cleanupTouchPointer();
+          preventDefaultIfAllowed(event);
+          return;
+        }
+        const clientStart = pointerDragStartClientRef.current;
+        const clientMoved =
+          clientStart?.pointerId === event.pointerId
+            ? Math.hypot(event.clientX - clientStart.x, event.clientY - clientStart.y) >
+              TOUCH_DRAG_THRESHOLD_PX
+            : false;
+        const shouldSendTouchClick =
+          isInteractive &&
+          interaction.isReady &&
+          target &&
+          !clientMoved &&
+          !pointerDragMovedRef.current &&
+          (activeGesture == null || (activeGesture.kind === 'tap' && !activeGesture.moved));
+        recordNativeInputStage('touch-tap', { accepted: Boolean(shouldSendTouchClick), target: Boolean(target), moved: Boolean(clientMoved || pointerDragMovedRef.current) });
+        if (shouldSendTouchClick && target) {
+          const clickType = getTouchClickType();
+          suppressNextSyntheticClick();
+          updateLocalCursorOverlay(event.clientX, event.clientY, {
+            visible: true,
+            pressed: true,
+            pulse: true,
+            source: 'touch',
+          });
+          if (releaseCursorPressTimerRef.current != null) {
+            window.clearTimeout(releaseCursorPressTimerRef.current);
+          }
+          releaseCursorPressTimerRef.current = window.setTimeout(() => {
+            setLocalCursorOverlay(prev => (prev.pressed ? { ...prev, pressed: false } : prev));
+          }, 120);
+          void interaction.click({
+            x: target.x,
+            y: target.y,
+            clickType,
+            reason: clickType === 'right' ? 'User trackpad right tap' : 'User touch tap',
+            coordinateSystem,
+          });
+          preventDefaultIfAllowed(event);
+        }
+        activeTouchGestureRef.current = null;
+        touchDragStartRef.current = null;
+        pointerDragStartRef.current = null;
+        cleanupTouchPointer();
+        return;
+      }
+      const coords = convertToVideoCoordinates(event.clientX, event.clientY);
+      const { target, coordinateSystem } = resolveInteractionPoints(coords);
+      let dragStart = pointerDragStartRef.current;
+      const clientStart = pointerDragStartClientRef.current;
+      const mouseStart = mouseDragStartRef.current;
+      const clientMoved =
+        clientStart && (clientStart.pointerId === event.pointerId || event.pointerType === 'mouse')
+          ? Math.hypot(event.clientX - clientStart.x, event.clientY - clientStart.y) > 3
+          : mouseStart && event.pointerType === 'mouse'
+            ? Math.hypot(event.clientX - mouseStart.x, event.clientY - mouseStart.y) > 3
+            : false;
+      if (!dragStart && mouseStart && event.pointerType === 'mouse') {
+        const startCoords = convertToVideoCoordinates(mouseStart.x, mouseStart.y);
+        const { target: startTarget, coordinateSystem: startCoordinateSystem } =
+          resolveInteractionPoints(startCoords);
+        dragStart =
+          startTarget != null
+            ? {
+                x: startTarget.x,
+                y: startTarget.y,
+                coordinateSystem: startCoordinateSystem,
+              }
+            : null;
+      }
+      logInputDebug('pointerUp.evaluate', {
+        pointerId: event.pointerId,
+        pointerType: event.pointerType,
+        button: event.button,
+        clientMoved,
+        movedRef: pointerDragMovedRef.current,
+        hasDragStart: Boolean(dragStart),
+        hasTarget: Boolean(target),
+        hasClientStart: Boolean(clientStart),
+        hasMouseStart: Boolean(mouseStart),
+        ready: interaction.isReady,
+      });
+      const skipPointerActionForMouse = event.pointerType === 'mouse';
+      // Mouse let-go is owned by mouseup so pointerup cannot race it or drop
+      // the following click. Touch/pen still release here.
+      const usedStreamingMouseButton = skipPointerActionForMouse
+        ? false
+        : releaseActiveRemoteMouseButton('pointerup', event.clientX, event.clientY);
+      if (!usedStreamingMouseButton && !dragStart && clientStart?.pointerId === event.pointerId) {
+        const startCoords = convertToVideoCoordinates(clientStart.x, clientStart.y);
+        const { target: startTarget, coordinateSystem: startCoordinateSystem } =
+          resolveInteractionPoints(startCoords);
+        dragStart =
+          startTarget != null
+            ? {
+                x: startTarget.x,
+                y: startTarget.y,
+                coordinateSystem: startCoordinateSystem,
+              }
+            : pointerDragLastTargetRef.current;
+      }
+      if (
+        !usedStreamingMouseButton &&
+        !skipPointerActionForMouse &&
+        isInteractive &&
+        interaction.isReady &&
+        dragStart &&
+        (pointerDragMovedRef.current || clientMoved) &&
+        target
+      ) {
+        logInputDebug('pointerUp.drag', {
+          fromX: dragStart.x,
+          fromY: dragStart.y,
+          toX: target.x,
+          toY: target.y,
+          coordinateSystem,
+        });
+        suppressNextSyntheticClick();
+        void interaction.drag({
+          fromX: dragStart.x,
+          fromY: dragStart.y,
+          toX: target.x,
+          toY: target.y,
+          coordinateSystem,
+        });
+      } else if (
+        !usedStreamingMouseButton &&
+        !skipPointerActionForMouse &&
+        isInteractive &&
+        interaction.isReady &&
+        target &&
+        !pointerDragMovedRef.current &&
+        event.button === 0
+      ) {
+        suppressNextSyntheticClick();
+        void interaction.click({
+          x: target.x,
+          y: target.y,
+          clickType: 'left',
+          reason: 'User click',
+          coordinateSystem,
+        });
+      }
+      pointerDragStartRef.current = null;
+      pointerDragStartClientRef.current = null;
+      pointerMouseButtonDownRef.current = false;
+      pointerDragLastTargetRef.current = null;
+      pointerDragMovedRef.current = false;
+      if (!skipPointerActionForMouse || usedStreamingMouseButton) {
+        mouseDragStartRef.current = null;
+        mouseDragActiveRef.current = false;
+        mouseFallbackButtonDownRef.current = false;
+      }
+      if (pointerCaptureRef.current === event.pointerId) {
+        pointerCaptureRef.current = null;
+        event.currentTarget.releasePointerCapture?.(event.pointerId);
+      }
+      const video = webRtcVideoRef.current;
+      const stillInside = video
+        ? (() => {
+            const rect = getMediaContentRect(video);
+            if (!rect) {
+              return false;
+            }
+            return (
+              event.clientX >= rect.left &&
+              event.clientX <= rect.right &&
+              event.clientY >= rect.top &&
+              event.clientY <= rect.bottom
+            );
+          })()
+        : false;
+      updateLocalCursorOverlay(event.clientX, event.clientY, {
+        visible: stillInside,
+        pressed: false,
+        source: 'mouse',
+      });
+      if (releaseCursorPressTimerRef.current != null) {
+        window.clearTimeout(releaseCursorPressTimerRef.current);
+      }
+      releaseCursorPressTimerRef.current = window.setTimeout(() => {
+        setLocalCursorOverlay(prev => (prev.pressed ? { ...prev, pressed: false } : prev));
+      }, 120);
+      updateHoverFocus(stillInside);
+    },
+    [
+      convertToVideoCoordinates,
+      getTouchClickType,
+      interaction,
+      isInteractive,
+      releaseActiveRemoteMouseButton,
+      releaseActiveTouchMouseButton,
+      releaseTrackedTouchPointer,
+      resetTrackedTouchSequence,
+      resolveInteractionPoints,
+      suppressNextSyntheticClick,
+      updateLocalCursorOverlay,
+      updateHoverFocus,
+      getMediaContentRect,
+      webRtcVideoRef,
+    ]
+  );
+
+  const handlePointerCancel = useCallback(
+    (event: PointerEvent<HTMLDivElement>) => {
+      if (event.pointerType === 'touch') {
+        // Cancellation is cleanup, never a gesture commit. Converting a cancelled touch into an
+        // atomic drag creates a ghost action during rotation, capture loss, and pinch takeover.
+        touchDragAtomicFallbackRef.current = false;
+        releaseTrackedTouchPointer(event.pointerId);
+        if (activeTouchPointerIdsRef.current.size === 0) {
+          resetTrackedTouchSequence();
+        }
+      }
+      cancelPendingMouseDrag();
+      releaseActiveRemoteMouseButton('pointer cancel', event.clientX, event.clientY);
+      activeTouchGestureRef.current = null;
+      clearPendingTouchTap();
+      pointerCaptureRef.current = null;
+      updateHoverFocus(false);
+      hideLocalCursorOverlay();
+      event.currentTarget.releasePointerCapture?.(event.pointerId);
+      preventDefaultIfAllowed(event);
+    },
+    [
+      cancelPendingMouseDrag,
+      clearPendingTouchTap,
+      hideLocalCursorOverlay,
+      releaseActiveRemoteMouseButton,
+      releaseTrackedTouchPointer,
+      resetTrackedTouchSequence,
+      updateHoverFocus,
+    ]
+  );
+
+  const handleLostPointerCapture = useCallback(
+    (event: PointerEvent<HTMLDivElement>) => {
+      const ownsCapture = pointerCaptureRef.current === event.pointerId;
+      const hasLatchedPointer =
+        pointerMouseButtonDownRef.current ||
+        mouseFallbackButtonDownRef.current ||
+        touchDragStartRef.current?.active === true;
+      // Normal pointerup clears pointerCaptureRef before intentionally releasing capture. Ignore
+      // that follow-on event; only unexpected capture loss needs recovery.
+      if (!ownsCapture && !hasLatchedPointer) {
+        return;
+      }
+      cancelPendingMouseDrag();
+      touchDragAtomicFallbackRef.current = false;
+      releaseActiveRemoteMouseButton('lost pointer capture', event.clientX, event.clientY);
+      if (event.pointerType === 'touch') {
+        releaseTrackedTouchPointer(event.pointerId);
+        if (activeTouchPointerIdsRef.current.size === 0) {
+          resetTrackedTouchSequence();
+        }
+      }
+      pointerCaptureRef.current = null;
+      activeTouchGestureRef.current = null;
+      clearPendingTouchTap();
+    },
+    [
+      cancelPendingMouseDrag,
+      clearPendingTouchTap,
+      releaseActiveRemoteMouseButton,
+      releaseTrackedTouchPointer,
+      resetTrackedTouchSequence,
+    ]
+  );
+
+  const flushPendingPointerMove = useCallback(() => {
+    pendingMoveTimeoutRef.current = null;
+    const pending = pendingMoveEventRef.current;
+    pendingMoveEventRef.current = null;
+    if (!pending || !isInteractive || !interaction.isReady) {
+      return;
+    }
+    if (shouldSuppressHoverAfterRecentKeyboard(lastKeyboardInputForwardedAtRef.current)) {
+      return;
+    }
+    lastPointerMoveSentAtRef.current =
+      typeof performance !== 'undefined' ? performance.now() : Date.now();
+    void interaction.move({
+      x: pending.x,
+      y: pending.y,
+      coordinateSystem: pending.coordinateSystem,
+    });
+  }, [interaction, isInteractive]);
+
+  const handlePointerMove = useCallback(
+    (event: PointerEvent<HTMLDivElement>) => {
+      if (!isInteractive) {
+        return;
+      }
+      lastPointerActivityRef.current = Date.now();
+      if (event.pointerType === 'mouse') {
+        lastNativeMousePointerMoveAtRef.current = Date.now();
+      }
+      if (event.pointerType === 'touch') {
+        if (suppressRemoteTouchPointerUntilReleaseRef.current) {
+          preventDefaultIfAllowed(event);
+          return;
+        }
+        const clientStart = pointerDragStartClientRef.current;
+        if (clientStart?.pointerId !== event.pointerId) {
+          return;
+        }
+        preventDefaultIfAllowed(event);
+        updateHoverFocus(true);
+        const coords = convertToVideoCoordinates(event.clientX, event.clientY);
+        const { target, coordinateSystem } = resolveInteractionPoints(coords);
+        if (!target) {
+          return;
+        }
+        pointerDragLastTargetRef.current = {
+          x: target.x,
+          y: target.y,
+          coordinateSystem,
+        };
+        const deltaX = event.clientX - clientStart.x;
+        const deltaY = event.clientY - clientStart.y;
+        const movedEnough = Math.hypot(deltaX, deltaY) > TOUCH_DRAG_THRESHOLD_PX;
+        if (movedEnough) {
+          pointerDragMovedRef.current = true;
+          if (touchDragHoldTimerRef.current != null) {
+            window.clearTimeout(touchDragHoldTimerRef.current);
+            touchDragHoldTimerRef.current = null;
+          }
+        }
+        if (movedEnough && interaction.isReady) {
+          const touchDragStart = touchDragStartRef.current;
+          if (touchDragStart && !touchDragStart.active) {
+            touchDragStart.active = true;
+            pointerMouseButtonDownRef.current = true;
+            pointerDragLastTargetRef.current = {
+              x: touchDragStart.x,
+              y: touchDragStart.y,
+              coordinateSystem: touchDragStart.coordinateSystem,
+            };
+            remoteButtonDownPointRef.current = {
+              x: touchDragStart.x,
+              y: touchDragStart.y,
+              coordinateSystem: touchDragStart.coordinateSystem,
+            };
+            void interaction.mouseDown({
+              x: touchDragStart.x,
+              y: touchDragStart.y,
+              clickType: 'left',
+              coordinateSystem: touchDragStart.coordinateSystem,
+            });
+          }
+          queueMouseDrag({
+            x: target.x,
+            y: target.y,
+            clickType: 'left',
+            coordinateSystem,
+          });
+        }
+        updateLocalCursorOverlay(event.clientX, event.clientY, {
+          visible: true,
+          pressed: pointerMouseButtonDownRef.current,
+          source: 'touch',
+        });
+        return;
+      }
+      updateHoverFocus(true);
+      const coords = convertToVideoCoordinates(event.clientX, event.clientY);
+      const { target, screen, coordinateSystem } = resolveInteractionPoints(coords);
+      if (!target) {
+        const clientStart = pointerDragStartClientRef.current;
+        if (clientStart?.pointerId === event.pointerId && event.buttons === 1) {
+          const deltaX = event.clientX - clientStart.x;
+          const deltaY = event.clientY - clientStart.y;
+          if (Math.hypot(deltaX, deltaY) > 3) {
+            pointerDragMovedRef.current = true;
+            logInputDebug('pointerMove.noTargetDragThreshold', {
+              pointerId: event.pointerId,
+              pointerType: event.pointerType,
+              clientX: event.clientX,
+              clientY: event.clientY,
+              deltaX,
+              deltaY,
+            });
+          }
+        }
+        return;
+      }
+      pointerDragLastTargetRef.current = {
+        x: target.x,
+        y: target.y,
+        coordinateSystem,
+      };
+      updateLocalCursorOverlay(event.clientX, event.clientY, { visible: true });
+      if (pointerCaptureRef.current == null && event.buttons === 1) {
+        pointerCaptureRef.current = event.pointerId;
+        pointerDragStartClientRef.current ??= {
+          pointerId: event.pointerId,
+          x: event.clientX,
+          y: event.clientY,
+        };
+        event.currentTarget.setPointerCapture?.(event.pointerId);
+      }
+      if (
+        pointerCaptureRef.current != null &&
+        pointerDragStartRef.current == null &&
+        event.buttons === 1
+      ) {
+        pointerDragStartRef.current = {
+          x: target.x,
+          y: target.y,
+          coordinateSystem,
+        };
+      }
+      if (event.buttons !== 1 && pointerCaptureRef.current != null) {
+        pointerCaptureRef.current = null;
+        pointerDragStartRef.current = null;
+      }
+      if (pointerCaptureRef.current != null && pointerDragStartRef.current && event.buttons === 1) {
+        const clientStart = pointerDragStartClientRef.current;
+        const deltaX =
+          clientStart?.pointerId === event.pointerId
+            ? event.clientX - clientStart.x
+            : target.x - pointerDragStartRef.current.x;
+        const deltaY =
+          clientStart?.pointerId === event.pointerId
+            ? event.clientY - clientStart.y
+            : target.y - pointerDragStartRef.current.y;
+        if (Math.hypot(deltaX, deltaY) > 3) {
+          pointerDragMovedRef.current = true;
+          logInputDebug('pointerMove.dragThreshold', {
+            pointerId: event.pointerId,
+            pointerType: event.pointerType,
+            clientX: event.clientX,
+            clientY: event.clientY,
+            deltaX,
+            deltaY,
+          });
+        }
+        if (
+          (pointerMouseButtonDownRef.current || mouseFallbackButtonDownRef.current) &&
+          interaction.isReady
+        ) {
+          queueMouseDrag({
+            x: target.x,
+            y: target.y,
+            clickType: 'left',
+            coordinateSystem,
+          });
+          return;
+        }
+        // Capture can outlive a missed mouseup. Still move the remote cursor.
+      }
+      if (!interaction.isReady) {
+        return;
+      }
+      pendingMoveEventRef.current = {
+        x: target.x,
+        y: target.y,
+        coordinateSystem,
+        screenX: screen?.x ?? target.x,
+        screenY: screen?.y ?? target.y,
+      };
+      const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+      const elapsedMs = now - lastPointerMoveSentAtRef.current;
+      if (elapsedMs >= POINTER_MOVE_THROTTLE_MS && pendingMoveTimeoutRef.current == null) {
+        flushPendingPointerMove();
+        return;
+      }
+      if (pendingMoveTimeoutRef.current != null) {
+        return;
+      }
+      pendingMoveTimeoutRef.current = window.setTimeout(
+        flushPendingPointerMove,
+        Math.max(0, POINTER_MOVE_THROTTLE_MS - elapsedMs)
+      );
+    },
+    [
+      convertToVideoCoordinates,
+      flushPendingPointerMove,
+      interaction,
+      isInteractive,
+      queueMouseDrag,
+      resolveInteractionPoints,
+      updateLocalCursorOverlay,
+      updateHoverFocus,
+    ]
+  );
+
+  useEffect(() => {
+    if (!isInteractive) {
+      return undefined;
+    }
+
+    let container: HTMLDivElement | null = null;
+    let cleanupListeners: (() => void) | null = null;
+    let retryTimer: number | null = null;
+    let cancelled = false;
+
+    const getActiveContainer = (): HTMLDivElement | null => interactiveContainerRef.current;
+
+    const beginDragTracking = (event: globalThis.PointerEvent): void => {
+      const activeContainer = getActiveContainer();
+      if (event.button !== 0 || event.pointerType === 'touch') {
+        return;
+      }
+      if (!activeContainer?.contains(event.target as Node | null)) {
+        return;
+      }
+      interactiveContainerRef.current?.focus();
+      updateHoverFocus(true);
+      pointerCaptureRef.current = event.pointerId;
+      pointerDragStartClientRef.current = {
+        pointerId: event.pointerId,
+        x: event.clientX,
+        y: event.clientY,
+      };
+      pointerDragMovedRef.current = false;
+      const coords = convertToVideoCoordinates(event.clientX, event.clientY);
+      const { target, coordinateSystem } = resolveInteractionPoints(coords);
+      pointerDragStartRef.current =
+        target != null
+          ? {
+              x: target.x,
+              y: target.y,
+              coordinateSystem,
+            }
+          : null;
+      pointerDragLastTargetRef.current =
+        target != null
+          ? {
+              x: target.x,
+              y: target.y,
+              coordinateSystem,
+            }
+          : null;
+      activeContainer.setPointerCapture?.(event.pointerId);
+    };
+
+    const updateDragTracking = (event: globalThis.PointerEvent): void => {
+      if (
+        event.pointerType === 'touch' ||
+        event.buttons !== 1 ||
+        pointerCaptureRef.current !== event.pointerId
+      ) {
+        return;
+      }
+      const coords = convertToVideoCoordinates(event.clientX, event.clientY);
+      const { target, coordinateSystem } = resolveInteractionPoints(coords);
+      if (!target) {
+        const clientStart = pointerDragStartClientRef.current;
+        if (clientStart?.pointerId === event.pointerId && event.buttons === 1) {
+          const deltaX = event.clientX - clientStart.x;
+          const deltaY = event.clientY - clientStart.y;
+          if (Math.hypot(deltaX, deltaY) > 3) {
+            pointerDragMovedRef.current = true;
+          }
+        }
+        return;
+      }
+      pointerDragLastTargetRef.current = {
+        x: target.x,
+        y: target.y,
+        coordinateSystem,
+      };
+      if (!pointerDragStartRef.current) {
+        pointerDragStartRef.current = {
+          x: target.x,
+          y: target.y,
+          coordinateSystem,
+        };
+        return;
+      }
+      const clientStart = pointerDragStartClientRef.current;
+      const deltaX =
+        clientStart?.pointerId === event.pointerId
+          ? event.clientX - clientStart.x
+          : target.x - pointerDragStartRef.current.x;
+      const deltaY =
+        clientStart?.pointerId === event.pointerId
+          ? event.clientY - clientStart.y
+          : target.y - pointerDragStartRef.current.y;
+      if (Math.hypot(deltaX, deltaY) > 3) {
+        pointerDragMovedRef.current = true;
+      }
+    };
+
+    const finishDragTracking = (event: globalThis.PointerEvent): void => {
+      if (event.pointerType === 'touch' || pointerCaptureRef.current !== event.pointerId) {
+        return;
+      }
+      const activeContainer = getActiveContainer();
+      const coords = convertToVideoCoordinates(event.clientX, event.clientY);
+      const { target, coordinateSystem } = resolveInteractionPoints(coords);
+      let dragStart = pointerDragStartRef.current;
+      const clientStart = pointerDragStartClientRef.current;
+      if (!dragStart && clientStart?.pointerId === event.pointerId) {
+        const startCoords = convertToVideoCoordinates(clientStart.x, clientStart.y);
+        const { target: startTarget, coordinateSystem: startCoordinateSystem } =
+          resolveInteractionPoints(startCoords);
+        dragStart =
+          startTarget != null
+            ? {
+                x: startTarget.x,
+                y: startTarget.y,
+                coordinateSystem: startCoordinateSystem,
+              }
+            : pointerDragLastTargetRef.current;
+      }
+      if (dragStart && pointerDragMovedRef.current && target) {
+        suppressNextSyntheticClick();
+        void interactionRef.current.drag({
+          fromX: dragStart.x,
+          fromY: dragStart.y,
+          toX: target.x,
+          toY: target.y,
+          coordinateSystem,
+        });
+        pointerDragStartRef.current = null;
+        pointerDragStartClientRef.current = null;
+        pointerDragLastTargetRef.current = null;
+        pointerCaptureRef.current = null;
+        activeContainer?.releasePointerCapture?.(event.pointerId);
+        return;
+      }
+      pointerDragStartRef.current = null;
+      pointerDragStartClientRef.current = null;
+      pointerDragLastTargetRef.current = null;
+      pointerDragMovedRef.current = false;
+      pointerCaptureRef.current = null;
+      activeContainer?.releasePointerCapture?.(event.pointerId);
+    };
+
+    const beginMouseDragTracking = (event: globalThis.MouseEvent): void => {
+      const activeContainer = getActiveContainer();
+      if (event.button !== 0 || !activeContainer?.contains(event.target as Node | null)) {
+        return;
+      }
+      mouseDragActiveRef.current = true;
+      pointerDragStartClientRef.current = {
+        pointerId: -1,
+        x: event.clientX,
+        y: event.clientY,
+      };
+      const coords = convertToVideoCoordinates(event.clientX, event.clientY);
+      const { target, coordinateSystem } = resolveInteractionPoints(coords);
+      pointerDragStartRef.current =
+        target != null
+          ? {
+              x: target.x,
+              y: target.y,
+              coordinateSystem,
+            }
+          : pointerDragStartRef.current;
+      pointerDragLastTargetRef.current =
+        target != null
+          ? {
+              x: target.x,
+              y: target.y,
+              coordinateSystem,
+            }
+          : pointerDragLastTargetRef.current;
+      pointerDragMovedRef.current = false;
+    };
+
+    const updateMouseDragTracking = (event: globalThis.MouseEvent): void => {
+      if (!mouseDragActiveRef.current || event.buttons !== 1) {
+        return;
+      }
+      const clientStart = pointerDragStartClientRef.current;
+      if (clientStart?.pointerId === -1) {
+        const deltaX = event.clientX - clientStart.x;
+        const deltaY = event.clientY - clientStart.y;
+        if (Math.hypot(deltaX, deltaY) > 3) {
+          pointerDragMovedRef.current = true;
+        }
+      }
+      const coords = convertToVideoCoordinates(event.clientX, event.clientY);
+      const { target, coordinateSystem } = resolveInteractionPoints(coords);
+      if (!target) {
+        return;
+      }
+      pointerDragLastTargetRef.current = {
+        x: target.x,
+        y: target.y,
+        coordinateSystem,
+      };
+      if (!pointerDragStartRef.current) {
+        pointerDragStartRef.current = {
+          x: target.x,
+          y: target.y,
+          coordinateSystem,
+        };
+      }
+    };
+
+    const finishMouseDragTracking = (event: globalThis.MouseEvent): void => {
+      if (!mouseDragActiveRef.current) {
+        return;
+      }
+      const coords = convertToVideoCoordinates(event.clientX, event.clientY);
+      const { target, coordinateSystem } = resolveInteractionPoints(coords);
+      let dragStart = pointerDragStartRef.current;
+      const clientStart = pointerDragStartClientRef.current;
+      if (pointerDragMovedRef.current && clientStart?.pointerId === -1) {
+        pendingClickDragRef.current = {
+          startX: clientStart.x,
+          startY: clientStart.y,
+          endX: event.clientX,
+          endY: event.clientY,
+          expiresAt: Date.now() + 600,
+        };
+      }
+      if (!dragStart && clientStart?.pointerId === -1) {
+        const startCoords = convertToVideoCoordinates(clientStart.x, clientStart.y);
+        const { target: startTarget, coordinateSystem: startCoordinateSystem } =
+          resolveInteractionPoints(startCoords);
+        dragStart =
+          startTarget != null
+            ? {
+                x: startTarget.x,
+                y: startTarget.y,
+                coordinateSystem: startCoordinateSystem,
+              }
+            : pointerDragLastTargetRef.current;
+      }
+      if (dragStart && pointerDragMovedRef.current && target) {
+        pendingClickDragRef.current = null;
+        suppressNextSyntheticClick();
+        void interactionRef.current.drag({
+          fromX: dragStart.x,
+          fromY: dragStart.y,
+          toX: target.x,
+          toY: target.y,
+          coordinateSystem,
+        });
+      }
+      mouseDragActiveRef.current = false;
+      pointerDragStartRef.current = null;
+      pointerDragStartClientRef.current = null;
+      pointerDragLastTargetRef.current = null;
+      pointerDragMovedRef.current = false;
+      pointerCaptureRef.current = null;
+    };
+
+    const attachListeners = (): void => {
+      // The stream element owns pointer capture. A window-level capture fallback
+      // races React pointer/mouse handlers and can downgrade drags into clicks.
+      return;
+      /* eslint-disable no-unreachable */
+      if (cancelled || cleanupListeners) {
+        return;
+      }
+      container = interactiveContainerRef.current;
+      if (!container) {
+        retryTimer = window.setTimeout(attachListeners, 100);
+        return;
+      }
+      window.addEventListener('pointerdown', beginDragTracking, true);
+      window.addEventListener('pointermove', updateDragTracking, true);
+      window.addEventListener('pointerup', finishDragTracking, true);
+      window.addEventListener('pointercancel', finishDragTracking, true);
+      window.addEventListener('mousedown', beginMouseDragTracking, true);
+      window.addEventListener('mousemove', updateMouseDragTracking, true);
+      window.addEventListener('mouseup', finishMouseDragTracking, true);
+      cleanupListeners = () => {
+        window.removeEventListener('pointerdown', beginDragTracking, true);
+        window.removeEventListener('pointermove', updateDragTracking, true);
+        window.removeEventListener('pointerup', finishDragTracking, true);
+        window.removeEventListener('pointercancel', finishDragTracking, true);
+        window.removeEventListener('mousedown', beginMouseDragTracking, true);
+        window.removeEventListener('mousemove', updateMouseDragTracking, true);
+        window.removeEventListener('mouseup', finishMouseDragTracking, true);
+      };
+      /* eslint-enable no-unreachable */
+    };
+
+    attachListeners();
+
+    return () => {
+      cancelled = true;
+      if (retryTimer != null) {
+        window.clearTimeout(retryTimer);
+      }
+      cleanupListeners?.();
+    };
+  }, [
+    convertToVideoCoordinates,
+    interactiveContainerRef,
+    isInteractive,
+    resolveInteractionPoints,
+    suppressNextSyntheticClick,
+    updateHoverFocus,
+  ]);
+
+  const handleDoubleClick = useCallback(
+    (event: MouseEvent<HTMLDivElement>) => {
+      if (!isInteractive || !interaction.isReady) {
+        return;
+      }
+      preventDefaultIfAllowed(event);
+      event.stopPropagation();
+      suppressNextSyntheticClick();
+      if (suppressNextDoubleClickRef.current) {
+        suppressNextDoubleClickRef.current = false;
+        return;
+      }
+      lastDesktopPrimaryClickRef.current = null;
+      triggerInteractionClick(event.clientX, event.clientY, 'double', 'User double-click');
+    },
+    [interaction.isReady, isInteractive, suppressNextSyntheticClick, triggerInteractionClick]
+  );
+
+  const handleContextMenu = useCallback(
+    (event: MouseEvent<HTMLDivElement>) => {
+      if (!isInteractive || !interaction.isReady) {
+        return;
+      }
+      preventDefaultIfAllowed(event);
+      releaseActiveRemoteMouseButton(
+        'context menu before right-click',
+        event.clientX,
+        event.clientY
+      );
+      triggerInteractionClick(event.clientX, event.clientY, 'right', 'User right-click');
+    },
+    [interaction.isReady, isInteractive, releaseActiveRemoteMouseButton, triggerInteractionClick]
+  );
+
+  const handleWheel = useCallback(
+    (event: WheelEvent<HTMLDivElement>) => {
+      if (!isInteractive || !interaction.isReady) {
+        return;
+      }
+
+      preventDefaultIfAllowed(event);
+      event.stopPropagation();
+      if (event.ctrlKey || event.metaKey) {
+        const zoomFactor = event.deltaY > 0 ? 0.92 : 1.08;
+        updateZoom(zoomRef.current * zoomFactor);
+        return;
+      }
+
+      const coords = convertToVideoCoordinates(event.clientX, event.clientY);
+      const { target, screen, coordinateSystem } = resolveInteractionPoints(coords);
+      const scrollOrigin =
+        coordinateSystem === 'viewport' ||
+        coordinateSystem === 'window' ||
+        coordinateSystem === 'display'
+          ? target
+          : screen;
+
+      const nextScroll = {
+        deltaX: event.deltaX,
+        deltaY: event.deltaY,
+        x: scrollOrigin?.x,
+        y: scrollOrigin?.y,
+        coordinateSystem,
+      };
+      void interactionRef.current.scroll(nextScroll);
+    },
+    [
+      convertToVideoCoordinates,
+      interaction.isReady,
+      isInteractive,
+      resolveInteractionPoints,
+      updateZoom,
+    ]
+  );
+
+  const handleTouchStart = useCallback(
+    (event: TouchEvent<HTMLDivElement>) => {
+      if (!isInteractive || !interaction.isReady) {
+        return;
+      }
+
+      interactiveContainerRef.current?.focus();
+
+      if (event.touches.length >= 2) {
+        suppressRemoteTouchPointerUntilReleaseRef.current = true;
+        touchDragAtomicFallbackRef.current = false;
+        cancelPendingMouseDrag();
+        suppressNextSyntheticClick();
+      }
+
+      if (shouldDeferSingleTouchToPointerPath(event.touches.length)) {
+        const firstTouch = event.touches[0];
+        const activeTouchDrag = touchDragStartRef.current;
+        if (firstTouch && activeTouchDrag?.active && pointerMouseButtonDownRef.current) {
+          const coords = convertToVideoCoordinates(firstTouch.clientX, firstTouch.clientY);
+          const { target, coordinateSystem } = resolveInteractionPoints(coords);
+          if (target) {
+            updateLocalCursorOverlay(firstTouch.clientX, firstTouch.clientY, {
+              visible: true,
+              pressed: true,
+            });
+            pointerDragMovedRef.current = true;
+            pointerDragLastTargetRef.current = {
+              x: target.x,
+              y: target.y,
+              coordinateSystem,
+            };
+            queueMouseDrag({
+              x: target.x,
+              y: target.y,
+              clickType: 'left',
+              coordinateSystem,
+            });
+          }
+        }
+        preventDefaultIfAllowed(event);
+        return;
+      }
+
+      if (event.touches.length >= 4) {
+        clearPendingTouchTap();
+        if (touchDragHoldTimerRef.current != null) {
+          window.clearTimeout(touchDragHoldTimerRef.current);
+          touchDragHoldTimerRef.current = null;
+        }
+        releaseActiveRemoteMouseButton('four-finger gesture start');
+        touchDragStartRef.current = null;
+        const centroid = getTouchListCentroid(event.touches);
+        if (!centroid) {
+          return;
+        }
+        activeTouchGestureRef.current = {
+          kind: 'four-finger',
+          initialSpread: getTouchListSpread(event.touches, centroid),
+          initialCentroidX: centroid.x,
+          initialCentroidY: centroid.y,
+          triggered: false,
+        };
+        preventDefaultIfAllowed(event);
+        return;
+      }
+
+      if (event.touches.length >= 2) {
+        clearPendingTouchTap();
+        if (touchDragHoldTimerRef.current != null) {
+          window.clearTimeout(touchDragHoldTimerRef.current);
+          touchDragHoldTimerRef.current = null;
+        }
+        releaseActiveRemoteMouseButton('two-finger gesture start');
+        touchDragStartRef.current = null;
+        const [firstTouch, secondTouch] = Array.from(event.touches);
+        if (!firstTouch || !secondTouch) {
+          return;
+        }
+        const centroid = getTouchCentroid(firstTouch, secondTouch);
+        activeTouchGestureRef.current = {
+          kind: 'two-finger',
+          initialDistance: getTouchDistance(firstTouch, secondTouch),
+          initialPanX: panOffsetRef.current.x,
+          initialPanY: panOffsetRef.current.y,
+          initialZoom: zoomRef.current,
+          initialCentroidX: centroid.x,
+          initialCentroidY: centroid.y,
+          lastCentroidX: centroid.x,
+          lastCentroidY: centroid.y,
+          mode: 'pending',
+        };
+        preventDefaultIfAllowed(event);
+        return;
+      }
+
+      const firstTouch = event.touches[0];
+      if (!firstTouch) {
+        return;
+      }
+      activeTouchGestureRef.current = {
+        kind: 'tap',
+        startX: firstTouch.clientX,
+        startY: firstTouch.clientY,
+        moved: false,
+      };
+      clearPendingTouchTap();
+      if (trackpadTouchStartTimerRef.current != null) {
+        window.clearTimeout(trackpadTouchStartTimerRef.current);
+      }
+      if (touchDragHoldTimerRef.current != null) {
+        window.clearTimeout(touchDragHoldTimerRef.current);
+        touchDragHoldTimerRef.current = null;
+      }
+      touchDragStartRef.current = null;
+      const coords = convertToVideoCoordinates(firstTouch.clientX, firstTouch.clientY);
+      const { target, coordinateSystem } = resolveInteractionPoints(coords);
+      if (target) {
+        touchDragStartRef.current = {
+          x: target.x,
+          y: target.y,
+          coordinateSystem,
+          clientX: firstTouch.clientX,
+          clientY: firstTouch.clientY,
+          active: false,
+        };
+        touchDragHoldTimerRef.current = window.setTimeout(() => {
+          touchDragHoldTimerRef.current = null;
+          const dragStart = touchDragStartRef.current;
+          const currentInteraction = interactionRef.current;
+          if (!dragStart || dragStart.active || !currentInteraction.isReady) {
+            return;
+          }
+          dragStart.active = true;
+          activeTouchGestureRef.current = {
+            kind: 'tap',
+            startX: dragStart.clientX,
+            startY: dragStart.clientY,
+            moved: true,
+          };
+          updateLocalCursorOverlay(dragStart.clientX, dragStart.clientY, {
+            visible: true,
+            pressed: true,
+            source: 'touch',
+          });
+          void currentInteraction.mouseDown({
+            x: dragStart.x,
+            y: dragStart.y,
+            clickType: 'left',
+            coordinateSystem: dragStart.coordinateSystem,
+          });
+        }, TOUCH_HOLD_DRAG_DELAY_MS);
+      }
+      updateLocalCursorOverlay(firstTouch.clientX, firstTouch.clientY, {
+        visible: true,
+        pressed: false,
+        source: 'touch',
+      });
+      preventDefaultIfAllowed(event);
+    },
+    [
+      cancelPendingMouseDrag,
+      clearPendingTouchTap,
+      convertToVideoCoordinates,
+      interaction.isReady,
+      interactiveContainerRef,
+      isInteractive,
+      releaseActiveRemoteMouseButton,
+      resolveInteractionPoints,
+      shouldDeferSingleTouchToPointerPath,
+      suppressNextSyntheticClick,
+      updateLocalCursorOverlay,
+    ]
+  );
+
+  const handleTouchMove = useCallback(
+    (event: TouchEvent<HTMLDivElement>) => {
+      if (!isInteractive || !interaction.isReady) {
+        return;
+      }
+
+      if (shouldDeferSingleTouchToPointerPath(event.touches.length)) {
+        const firstTouch = event.touches[0];
+        const pendingTouchDrag = touchDragStartRef.current;
+        if (firstTouch && pendingTouchDrag && !pointerDragMovedRef.current) {
+          const movementFromDragStart = Math.hypot(
+            firstTouch.clientX - pendingTouchDrag.clientX,
+            firstTouch.clientY - pendingTouchDrag.clientY
+          );
+          if (movementFromDragStart > TOUCH_DRAG_THRESHOLD_PX) {
+            if (touchDragHoldTimerRef.current != null) {
+              window.clearTimeout(touchDragHoldTimerRef.current);
+              touchDragHoldTimerRef.current = null;
+            }
+            const coords = convertToVideoCoordinates(firstTouch.clientX, firstTouch.clientY);
+            const { target, coordinateSystem } = resolveInteractionPoints(coords);
+            if (target) {
+              pointerDragMovedRef.current = true;
+              pointerDragLastTargetRef.current = {
+                x: target.x,
+                y: target.y,
+                coordinateSystem,
+              };
+              if (!pendingTouchDrag.active) {
+                pendingTouchDrag.active = true;
+                touchDragAtomicFallbackRef.current = true;
+              }
+              activeTouchGestureRef.current = {
+                kind: 'tap',
+                startX: firstTouch.clientX,
+                startY: firstTouch.clientY,
+                moved: true,
+              };
+              updateLocalCursorOverlay(firstTouch.clientX, firstTouch.clientY, {
+                visible: true,
+                pressed: true,
+                source: 'touch',
+              });
+            }
+          }
+        }
+        preventDefaultIfAllowed(event);
+        return;
+      }
+
+      const activeGesture = activeTouchGestureRef.current;
+      if (!activeGesture) {
+        return;
+      }
+
+      preventDefaultIfAllowed(event);
+
+      if (activeGesture.kind === 'two-finger') {
+        if (event.touches.length < 2) {
+          return;
+        }
+        const [firstTouch, secondTouch] = Array.from(event.touches);
+        if (!firstTouch || !secondTouch) {
+          return;
+        }
+        const nextDistance = getTouchDistance(firstTouch, secondTouch);
+        const centroid = getTouchCentroid(firstTouch, secondTouch);
+        const centroidDeltaX = centroid.x - activeGesture.initialCentroidX;
+        const centroidDeltaY = centroid.y - activeGesture.initialCentroidY;
+        const centroidMovement = Math.hypot(centroidDeltaX, centroidDeltaY);
+        let nextMode = activeGesture.mode;
+        if (nextMode === 'pending') {
+          if (
+            Math.abs(nextDistance - activeGesture.initialDistance) >=
+            TWO_FINGER_PINCH_DISTANCE_THRESHOLD_PX
+          ) {
+            nextMode = 'pinch';
+          } else if (centroidMovement >= TWO_FINGER_SCROLL_THRESHOLD_PX) {
+            nextMode = 'pan';
+          }
+        }
+        if (nextMode === 'pinch') {
+          if (nextDistance > 0 && activeGesture.initialDistance > 0) {
+            const nextZoom =
+              activeGesture.initialZoom * (nextDistance / activeGesture.initialDistance);
+            updateZoom(nextZoom);
+            setClampedPanOffset(
+              {
+                x: activeGesture.initialPanX + centroidDeltaX,
+                y: activeGesture.initialPanY + centroidDeltaY,
+              },
+              Math.min(3, Math.max(1, nextZoom))
+            );
+          }
+        } else if (nextMode === 'pan') {
+          setClampedPanOffset({
+            x: activeGesture.initialPanX + centroidDeltaX,
+            y: activeGesture.initialPanY + centroidDeltaY,
+          });
+        }
+        activeTouchGestureRef.current = {
+          ...activeGesture,
+          lastCentroidX: centroid.x,
+          lastCentroidY: centroid.y,
+          mode: nextMode,
+        };
+        preventDefaultIfAllowed(event);
+        return;
+      }
+
+      if (activeGesture.kind === 'four-finger') {
+        if (event.touches.length < 4 || activeGesture.triggered) {
+          return;
+        }
+        const centroid = getTouchListCentroid(event.touches);
+        if (!centroid) {
+          return;
+        }
+        const spreadDelta =
+          getTouchListSpread(event.touches, centroid) - activeGesture.initialSpread;
+        const deltaX = centroid.x - activeGesture.initialCentroidX;
+        const deltaY = centroid.y - activeGesture.initialCentroidY;
+        const absDeltaX = Math.abs(deltaX);
+        const absDeltaY = Math.abs(deltaY);
+        if (spreadDelta >= FOUR_FINGER_SPREAD_THRESHOLD_PX) {
+          const coords = convertToVideoCoordinates(centroid.x, centroid.y);
+          const { target, screen, coordinateSystem } = resolveInteractionPoints(coords);
+          const gestureOrigin =
+            coordinateSystem === 'viewport' ||
+            coordinateSystem === 'window' ||
+            coordinateSystem === 'display'
+              ? target
+              : screen;
+          if (gestureOrigin) {
+            void interaction.gesture({
+              gestureType: 'show_desktop',
+              x: gestureOrigin.x,
+              y: gestureOrigin.y,
+              coordinateSystem,
+            });
+          } else {
+            void interaction.gesture({ gestureType: 'show_desktop' });
+          }
+          activeTouchGestureRef.current = {
+            ...activeGesture,
+            triggered: true,
+          };
+        } else if (Math.max(absDeltaX, absDeltaY) >= FOUR_FINGER_SWIPE_THRESHOLD_PX) {
+          const horizontal = absDeltaX >= absDeltaY;
+          void interaction.key({
+            key: horizontal ? (deltaX < 0 ? 'right' : 'left') : deltaY < 0 ? 'up' : 'down',
+            reason: 'User four-finger swipe from live stream',
+            modifiers: { control: true },
+          });
+          activeTouchGestureRef.current = {
+            ...activeGesture,
+            triggered: true,
+          };
+        }
+        preventDefaultIfAllowed(event);
+        return;
+      }
+
+      if (activeGesture.kind !== 'tap') {
+        return;
+      }
+      const firstTouch = event.touches[0];
+      if (!firstTouch) {
+        return;
+      }
+      const pendingTouchDrag = touchDragStartRef.current;
+      if (pendingTouchDrag?.active) {
+        const coords = convertToVideoCoordinates(firstTouch.clientX, firstTouch.clientY);
+        const { target, coordinateSystem } = resolveInteractionPoints(coords);
+        if (target) {
+          updateLocalCursorOverlay(firstTouch.clientX, firstTouch.clientY, {
+            visible: true,
+            pressed: true,
+            source: 'touch',
+          });
+          queueMouseDrag({
+            x: target.x,
+            y: target.y,
+            clickType: 'left',
+            coordinateSystem,
+          });
+        }
+        activeTouchGestureRef.current = {
+          kind: 'tap',
+          startX: firstTouch.clientX,
+          startY: firstTouch.clientY,
+          moved: true,
+        };
+        preventDefaultIfAllowed(event);
+        return;
+      }
+      if (pendingTouchDrag && !pendingTouchDrag.active) {
+        const movementFromDragStart = Math.hypot(
+          firstTouch.clientX - pendingTouchDrag.clientX,
+          firstTouch.clientY - pendingTouchDrag.clientY
+        );
+        if (movementFromDragStart > TOUCH_DRAG_THRESHOLD_PX) {
+          if (touchDragHoldTimerRef.current != null) {
+            window.clearTimeout(touchDragHoldTimerRef.current);
+            touchDragHoldTimerRef.current = null;
+          }
+          const coords = convertToVideoCoordinates(firstTouch.clientX, firstTouch.clientY);
+          const { target, coordinateSystem } = resolveInteractionPoints(coords);
+          if (target) {
+            pendingTouchDrag.active = true;
+            updateLocalCursorOverlay(firstTouch.clientX, firstTouch.clientY, {
+              visible: true,
+              pressed: true,
+              source: 'touch',
+            });
+            void interaction.mouseDown({
+              x: pendingTouchDrag.x,
+              y: pendingTouchDrag.y,
+              clickType: 'left',
+              coordinateSystem: pendingTouchDrag.coordinateSystem,
+            });
+            queueMouseDrag({
+              x: target.x,
+              y: target.y,
+              clickType: 'left',
+              coordinateSystem,
+            });
+            activeTouchGestureRef.current = {
+              kind: 'tap',
+              startX: firstTouch.clientX,
+              startY: firstTouch.clientY,
+              moved: true,
+            };
+            preventDefaultIfAllowed(event);
+            return;
+          }
+          touchDragStartRef.current = null;
+        }
+      }
+      const movement = Math.hypot(
+        firstTouch.clientX - activeGesture.startX,
+        firstTouch.clientY - activeGesture.startY
+      );
+      const deltaX = firstTouch.clientX - activeGesture.startX;
+      const deltaY = firstTouch.clientY - activeGesture.startY;
+      if (movement >= TOUCH_DRAG_THRESHOLD_PX) {
+        moveTrackpadCursor(deltaX, deltaY);
+        activeTouchGestureRef.current = {
+          kind: 'tap',
+          startX: firstTouch.clientX,
+          startY: firstTouch.clientY,
+          moved: true,
+        };
+        preventDefaultIfAllowed(event);
+        return;
+      }
+    },
+    [
+      convertToVideoCoordinates,
+      interaction,
+      isInteractive,
+      moveTrackpadCursor,
+      queueMouseDrag,
+      resolveInteractionPoints,
+      setClampedPanOffset,
+      shouldDeferSingleTouchToPointerPath,
+      updateLocalCursorOverlay,
+      updateZoom,
+    ]
+  );
+
+  useEffect(() => {
+    const container = interactiveContainerRef.current;
+    if (!container || !isInteractive) {
+      return;
+    }
+
+    const preventPageZoom = (event: globalThis.TouchEvent) => {
+      // React delegates touch events through a passive document listener. Cancel the browser
+      // gesture here, on the explicitly non-passive stream listener, before React runs the remote
+      // input state machine. The synthetic handler sees defaultPrevented and does not attempt an
+      // illegal passive-listener preventDefault.
+      preventDefaultIfAllowed(event);
+    };
+    const preventGestureZoomStart = (event: Event) => {
+      const gestureEvent = event as Event & { clientX?: number; clientY?: number };
+      suppressRemoteTouchPointerUntilReleaseRef.current = true;
+      releaseActiveRemoteMouseButton('native gesture start');
+      nativePinchGestureRef.current = {
+        initialZoom: zoomRef.current,
+        initialPanX: panOffsetRef.current.x,
+        initialPanY: panOffsetRef.current.y,
+        initialClientX: Number.isFinite(gestureEvent.clientX) ? Number(gestureEvent.clientX) : null,
+        initialClientY: Number.isFinite(gestureEvent.clientY) ? Number(gestureEvent.clientY) : null,
+      };
+      preventDefaultIfAllowed(event);
+    };
+    const preventGestureZoomChange = (event: Event) => {
+      const gestureEvent = event as Event & {
+        clientX?: number;
+        clientY?: number;
+        scale?: number;
+      };
+      const gestureStart = nativePinchGestureRef.current;
+      const scale = Number(gestureEvent.scale);
+      if (gestureStart && Number.isFinite(scale) && scale > 0) {
+        const nextZoom = gestureStart.initialZoom * scale;
+        updateZoom(nextZoom);
+        const clientX = Number(gestureEvent.clientX);
+        const clientY = Number(gestureEvent.clientY);
+        setClampedPanOffset(
+          {
+            x:
+              gestureStart.initialPanX +
+              (gestureStart.initialClientX != null && Number.isFinite(clientX)
+                ? clientX - gestureStart.initialClientX
+                : 0),
+            y:
+              gestureStart.initialPanY +
+              (gestureStart.initialClientY != null && Number.isFinite(clientY)
+                ? clientY - gestureStart.initialClientY
+                : 0),
+          },
+          Math.min(3, Math.max(1, nextZoom))
+        );
+      }
+      preventDefaultIfAllowed(event);
+    };
+    const preventGestureZoomEnd = (event: Event) => {
+      // Safari ends its native gesture as soon as the second finger lifts, but
+      // continues sending pointer events for the surviving finger. Keep the
+      // whole sequence local; handleTouchEnd clears this only after every touch
+      // has been released.
+      nativePinchGestureRef.current = null;
+      preventDefaultIfAllowed(event);
+    };
+
+    container.addEventListener('touchstart', preventPageZoom, {
+      capture: true,
+      passive: false,
+    });
+    container.addEventListener('touchmove', preventPageZoom, {
+      capture: true,
+      passive: false,
+    });
+    container.addEventListener('gesturestart', preventGestureZoomStart, {
+      capture: true,
+      passive: false,
+    });
+    container.addEventListener('gesturechange', preventGestureZoomChange, {
+      capture: true,
+      passive: false,
+    });
+    container.addEventListener('gestureend', preventGestureZoomEnd, {
+      capture: true,
+      passive: false,
+    });
+
+    return () => {
+      container.removeEventListener('touchstart', preventPageZoom, { capture: true });
+      container.removeEventListener('touchmove', preventPageZoom, { capture: true });
+      container.removeEventListener('gesturestart', preventGestureZoomStart, { capture: true });
+      container.removeEventListener('gesturechange', preventGestureZoomChange, { capture: true });
+      container.removeEventListener('gestureend', preventGestureZoomEnd, { capture: true });
+    };
+  }, [isInteractive, releaseActiveRemoteMouseButton, setClampedPanOffset, updateZoom]);
+
+  const handleTouchEnd = useCallback(
+    (event: TouchEvent<HTMLDivElement>) => {
+      recordNativeInputStage('touch-end', { interactive: isInteractive, ready: interaction.isReady });
+      if (!isInteractive || !interaction.isReady) {
+        if (event.touches.length === 0) {
+          resetTrackedTouchSequence();
+        } else {
+          activeTouchGestureRef.current = null;
+        }
+        return;
+      }
+
+      if (trackpadTouchStartTimerRef.current != null) {
+        window.clearTimeout(trackpadTouchStartTimerRef.current);
+        trackpadTouchStartTimerRef.current = null;
+      }
+      if (touchDragHoldTimerRef.current != null) {
+        window.clearTimeout(touchDragHoldTimerRef.current);
+        touchDragHoldTimerRef.current = null;
+      }
+
+      if (suppressRemoteTouchPointerUntilReleaseRef.current) {
+        suppressNextSyntheticClick();
+        releaseActiveRemoteMouseButton('multi-touch gesture end');
+        if (event.touches.length === 0) {
+          resetTrackedTouchSequence();
+        }
+        if (event.touches.length < 2) {
+          activeTouchGestureRef.current = null;
+        }
+        touchDragStartRef.current = null;
+        preventDefaultIfAllowed(event);
+        return;
+      }
+
+      // Safari can deliver touchend without the matching pointerup. A normal
+      // final touch must still retire every pointer ID so the next tap cannot
+      // be mistaken for a second finger.
+      if (event.touches.length === 0) {
+        activeTouchPointerIdsRef.current.clear();
+      }
+
+      const touch = event.changedTouches[0] ?? event.touches[0];
+      const atomicDragStart = touchDragStartRef.current;
+      const atomicDragEnd = pointerDragLastTargetRef.current;
+      if (touch && touchDragAtomicFallbackRef.current && atomicDragStart?.active && atomicDragEnd) {
+        touchDragAtomicFallbackRef.current = false;
+        suppressNextSyntheticClick();
+        void interaction.drag({
+          fromX: atomicDragStart.x,
+          fromY: atomicDragStart.y,
+          toX: atomicDragEnd.x,
+          toY: atomicDragEnd.y,
+          coordinateSystem: atomicDragEnd.coordinateSystem,
+        });
+        pointerDragStartRef.current = null;
+        pointerDragStartClientRef.current = null;
+        pointerDragLastTargetRef.current = null;
+        pointerDragMovedRef.current = false;
+        pointerCaptureRef.current = null;
+        touchDragStartRef.current = null;
+        activeTouchGestureRef.current = null;
+        resetTrackedTouchSequence();
+        updateLocalCursorOverlay(touch.clientX, touch.clientY, {
+          visible: true,
+          pressed: false,
+          source: 'touch',
+        });
+        preventDefaultIfAllowed(event);
+        return;
+      }
+      if (touch && (touchDragStartRef.current?.active || pointerMouseButtonDownRef.current)) {
+        releaseActiveTouchMouseButton(touch.clientX, touch.clientY);
+        activeTouchGestureRef.current = null;
+        touchDragStartRef.current = null;
+        preventDefaultIfAllowed(event);
+        return;
+      }
+
+      // Mobile Safari can omit pointerup while still delivering the final touchend. Leaving the
+      // pointer capture and drag origin alive makes the next independent tap look like the end of
+      // the previous drag, which selects text instead of clicking the new target. When touchend is
+      // the only terminal event, commit the stationary tap once and retire every pointer-owned ref.
+      const deferredPointerId = pointerCaptureRef.current;
+      if (event.touches.length === 0 && deferredPointerId != null) {
+        const clientStart = pointerDragStartClientRef.current;
+        const moved =
+          pointerDragMovedRef.current ||
+          (touch && clientStart?.pointerId === deferredPointerId
+            ? Math.hypot(touch.clientX - clientStart.x, touch.clientY - clientStart.y) >
+              TOUCH_DRAG_THRESHOLD_PX
+            : false);
+        if (touch && !moved) {
+          const coords = convertToVideoCoordinates(touch.clientX, touch.clientY);
+          const { target, coordinateSystem } = resolveInteractionPoints(coords);
+          if (target) {
+            const clickType = getTouchClickType();
+            suppressNextSyntheticClick();
+            void interaction.click({
+              x: target.x,
+              y: target.y,
+              clickType,
+              reason:
+                clickType === 'right'
+                  ? 'User trackpad right tap fallback'
+                  : 'User touch tap fallback',
+              coordinateSystem,
+            });
+          }
+        }
+        pointerCaptureRef.current = null;
+        pointerDragStartRef.current = null;
+        pointerDragStartClientRef.current = null;
+        pointerDragLastTargetRef.current = null;
+        pointerDragMovedRef.current = false;
+        pointerMouseButtonDownRef.current = false;
+        touchDragStartRef.current = null;
+        activeTouchGestureRef.current = null;
+        event.currentTarget.releasePointerCapture?.(deferredPointerId);
+        resetTrackedTouchSequence();
+        if (touch) {
+          updateLocalCursorOverlay(touch.clientX, touch.clientY, {
+            visible: true,
+            pressed: false,
+            source: 'touch',
+          });
+        }
+        preventDefaultIfAllowed(event);
+        return;
+      }
+
+      if (shouldDeferSingleTouchToPointerPath(event.touches.length)) {
+        preventDefaultIfAllowed(event);
+        return;
+      }
+
+      const activeGesture = activeTouchGestureRef.current;
+      if (!activeGesture) {
+        return;
+      }
+
+      if (event.touches.length >= 2) {
+        const [firstTouch, secondTouch] = Array.from(event.touches);
+        if (!firstTouch || !secondTouch) {
+          return;
+        }
+        const centroid = getTouchCentroid(firstTouch, secondTouch);
+        activeTouchGestureRef.current = {
+          kind: 'two-finger',
+          initialDistance: getTouchDistance(firstTouch, secondTouch),
+          initialPanX: panOffsetRef.current.x,
+          initialPanY: panOffsetRef.current.y,
+          initialZoom: zoomRef.current,
+          initialCentroidX: centroid.x,
+          initialCentroidY: centroid.y,
+          lastCentroidX: centroid.x,
+          lastCentroidY: centroid.y,
+          mode: 'pending',
+        };
+        return;
+      }
+
+      if (activeGesture.kind === 'two-finger') {
+        activeTouchGestureRef.current = null;
+        preventDefaultIfAllowed(event);
+        return;
+      }
+
+      if (activeGesture.kind === 'tap') {
+        if (!activeGesture.moved) {
+          const tapClientX = touch?.clientX ?? activeGesture.startX;
+          const tapClientY = touch?.clientY ?? activeGesture.startY;
+          const coords = convertToVideoCoordinates(tapClientX, tapClientY);
+          const { target, coordinateSystem } = resolveInteractionPoints(coords);
+          const clickType = getTouchClickType();
+          updateLocalCursorOverlay(tapClientX, tapClientY, {
+            visible: true,
+            pressed: true,
+            pulse: true,
+            source: 'touch',
+          });
+          if (releaseCursorPressTimerRef.current != null) {
+            window.clearTimeout(releaseCursorPressTimerRef.current);
+          }
+          releaseCursorPressTimerRef.current = window.setTimeout(() => {
+            setLocalCursorOverlay(prev => (prev.pressed ? { ...prev, pressed: false } : prev));
+          }, 120);
+          if (target) {
+            suppressNextSyntheticClick();
+            void interaction.click({
+              x: target.x,
+              y: target.y,
+              clickType,
+              reason: clickType === 'right' ? 'User trackpad right tap' : 'User trackpad tap',
+              coordinateSystem,
+            });
+          }
+        }
+        activeTouchGestureRef.current = null;
+        touchDragStartRef.current = null;
+        preventDefaultIfAllowed(event);
+        return;
+      }
+
+      activeTouchGestureRef.current = null;
+      touchDragStartRef.current = null;
+      preventDefaultIfAllowed(event);
+    },
+    [
+      convertToVideoCoordinates,
+      getTouchClickType,
+      interaction,
+      isInteractive,
+      releaseActiveRemoteMouseButton,
+      releaseActiveTouchMouseButton,
+      resetTrackedTouchSequence,
+      resolveInteractionPoints,
+      shouldDeferSingleTouchToPointerPath,
+      suppressNextSyntheticClick,
+      updateLocalCursorOverlay,
+    ]
+  );
+
+  const handleTouchCancel = useCallback(
+    (event?: TouchEvent<HTMLDivElement>) => {
+      const touch = event?.changedTouches[0] ?? event?.touches[0];
+      // touchcancel is a lifecycle interruption, not touchend. Never synthesize a drag from it.
+      cancelPendingMouseDrag();
+      touchDragAtomicFallbackRef.current = false;
+      resetTrackedTouchSequence();
+      releaseActiveRemoteMouseButton('touch cancel', touch?.clientX, touch?.clientY);
+      if (event && shouldDeferSingleTouchToPointerPath(event.touches.length)) {
+        preventDefaultIfAllowed(event);
+      }
+      if (trackpadTouchStartTimerRef.current != null) {
+        window.clearTimeout(trackpadTouchStartTimerRef.current);
+        trackpadTouchStartTimerRef.current = null;
+      }
+      if (touchDragHoldTimerRef.current != null) {
+        window.clearTimeout(touchDragHoldTimerRef.current);
+        touchDragHoldTimerRef.current = null;
+      }
+      clearPendingTouchTap();
+      activeTouchGestureRef.current = null;
+      touchDragStartRef.current = null;
+      pointerMouseButtonDownRef.current = false;
+    },
+    [
+      cancelPendingMouseDrag,
+      clearPendingTouchTap,
+      releaseActiveRemoteMouseButton,
+      resetTrackedTouchSequence,
+      shouldDeferSingleTouchToPointerPath,
+    ]
+  );
+
+  useEffect(() => {
+    const container = interactiveContainerRef.current;
+    if (!container || !isInteractive || isPreview || (!nativeMobileInput && !detectMobileEmbed())) {
+      return;
+    }
+    let width = container.clientWidth;
+    let height = container.clientHeight;
+    const updateGeometry = () => {
+      const nextWidth = container.clientWidth;
+      const nextHeight = container.clientHeight;
+      if (width === nextWidth && height === nextHeight) return;
+      width = nextWidth;
+      height = nextHeight;
+
+      // A fold, rotation or keyboard resize invalidates gesture start coordinates.
+      // Retire the old press at its last remote point, then wait for fingers to lift.
+      const touchPointers = new Set(activeTouchPointerIdsRef.current);
+      const hadTouch = touchPointers.size > 0 || activeTouchGestureRef.current !== null;
+      const hadPress = hadTouch || pointerMouseButtonDownRef.current || mouseFallbackButtonDownRef.current;
+      handleTouchCancel();
+      activeTouchPointerIdsRef.current = touchPointers;
+      suppressRemoteTouchPointerUntilReleaseRef.current = hadTouch;
+      pendingClickDragRef.current = null;
+      pointerDragStartRef.current = null;
+      pointerDragStartClientRef.current = null;
+      pointerDragLastTargetRef.current = null;
+      mouseDragStartRef.current = null;
+      mouseDragActiveRef.current = false;
+      pointerDragMovedRef.current = false;
+      if (hadPress) suppressNextSyntheticClick();
+      if (trackpadRafRef.current !== null) {
+        window.cancelAnimationFrame(trackpadRafRef.current);
+        trackpadRafRef.current = null;
+      }
+      pendingTrackpadDeltaRef.current = { x: 0, y: 0 };
+      if (pendingMoveTimeoutRef.current !== null) {
+        window.clearTimeout(pendingMoveTimeoutRef.current);
+        pendingMoveTimeoutRef.current = null;
+      }
+      pendingMoveEventRef.current = null;
+      setClampedPanOffset(panOffsetRef.current);
+    };
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(updateGeometry);
+    observer?.observe(container);
+    window.addEventListener('resize', updateGeometry);
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener('resize', updateGeometry);
+    };
+  }, [handleTouchCancel, isInteractive, isPreview, nativeMobileInput, setClampedPanOffset, suppressNextSyntheticClick]);
+
+  useEffect(() => {
+    if (!isInteractive) {
+      return undefined;
+    }
+
+    const isEventInsideInteractiveContainer = (event: Event): boolean => {
+      const container = interactiveContainerRef.current;
+      return Boolean(container && event.target instanceof Node && container.contains(event.target));
+    };
+
+    const releaseForWindowEvent = (reason: string) => {
+      releaseActiveRemoteMouseButton(reason);
+      resetTrackedTouchSequence();
+      pointerCaptureRef.current = null;
+      fnProxyActiveRef.current = false;
+    };
+
+    const handleWindowMouseUp = (event: globalThis.MouseEvent) => {
+      // Always try to release. If the element mouseup already ran this is a no-op.
+      // If it was missed (pointer left the video, overlay ate the event), this is
+      // the let-go that stops a stuck click-and-hold / window resize.
+      releaseActiveRemoteMouseButton('window mouseup', event.clientX, event.clientY);
+    };
+    const handleWindowPointerUp = (event: globalThis.PointerEvent) => {
+      if (isEventInsideInteractiveContainer(event)) {
+        return;
+      }
+      releaseActiveRemoteMouseButton('window pointerup', event.clientX, event.clientY);
+      if (event.pointerType === 'touch') {
+        releaseTrackedTouchPointer(event.pointerId);
+        if (activeTouchPointerIdsRef.current.size === 0) {
+          resetTrackedTouchSequence();
+        }
+      }
+    };
+    const handleWindowPointerCancel = (event: globalThis.PointerEvent) => {
+      releaseActiveRemoteMouseButton('window pointercancel', event.clientX, event.clientY);
+      if (event.pointerType === 'touch' && !isEventInsideInteractiveContainer(event)) {
+        releaseTrackedTouchPointer(event.pointerId);
+        if (activeTouchPointerIdsRef.current.size === 0) {
+          resetTrackedTouchSequence();
+        }
+      }
+      pointerCaptureRef.current = null;
+    };
+    const handleBlur = () => releaseForWindowEvent('window blur');
+    const handleVisibilityChange = () => {
+      if (document.visibilityState !== 'visible') {
+        releaseForWindowEvent('document hidden');
+      }
+    };
+
+    window.addEventListener('mouseup', handleWindowMouseUp, true);
+    window.addEventListener('pointerup', handleWindowPointerUp, true);
+    window.addEventListener('pointercancel', handleWindowPointerCancel, true);
+    window.addEventListener('blur', handleBlur);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+
+    return () => {
+      window.removeEventListener('mouseup', handleWindowMouseUp, true);
+      window.removeEventListener('pointerup', handleWindowPointerUp, true);
+      window.removeEventListener('pointercancel', handleWindowPointerCancel, true);
+      window.removeEventListener('blur', handleBlur);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      releaseForWindowEvent('stream input cleanup');
+    };
+  }, [
+    isInteractive,
+    releaseActiveRemoteMouseButton,
+    releaseTrackedTouchPointer,
+    resetTrackedTouchSequence,
+  ]);
+
+  useEffect(() => {
+    return () => {
+      pointerDragStartRef.current = null;
+      pointerDragStartClientRef.current = null;
+      pointerDragLastTargetRef.current = null;
+      pendingClickDragRef.current = null;
+      mouseDragStartRef.current = null;
+      mouseDragActiveRef.current = false;
+      mouseFallbackButtonDownRef.current = false;
+      pointerDragMovedRef.current = false;
+      releaseActiveRemoteMouseButton('stream interaction unmount');
+      activeTouchPointerIdsRef.current.clear();
+      suppressRemoteTouchPointerUntilReleaseRef.current = false;
+      nativePinchGestureRef.current = null;
+      activeTouchGestureRef.current = null;
+      if (pendingMoveTimeoutRef.current != null) {
+        window.clearTimeout(pendingMoveTimeoutRef.current);
+      }
+      if (touchDragHoldTimerRef.current != null) {
+        window.clearTimeout(touchDragHoldTimerRef.current);
+      }
+      clearPendingKeyboardType();
+      clearPendingTouchTap();
+      touchDragStartRef.current = null;
+    };
+    // This cleanup must be unmount-only. Running it on ordinary re-renders clears
+    // active drag state between mousemove and mouseup, which turns drags into clicks.
+  }, [cancelPendingMouseDrag, clearPendingKeyboardType]);
+
+  const hasStreamInputFocus = useCallback(() => {
+    if (hasExplicitRemoteKeyboardOwnership()) {
+      return true;
+    }
+    const container = interactiveContainerRef.current;
+    const streamHasDomFocus =
+      typeof document !== 'undefined' &&
+      container != null &&
+      (document.activeElement === container || container.contains(document.activeElement));
+    const hover = hoverFocusedRef.current;
+    const capture = pointerCaptureRef.current != null;
+    const now = Date.now();
+    const recent = now - lastPointerActivityRef.current < 4000;
+    const recentKeyboard =
+      now - lastKeyboardInputForwardedAtRef.current < KEYBOARD_INPUT_FOCUS_LEASE_MS;
+    if (isLocalEditableElementFocused(keyboardCaptureInputRef.current)) {
+      return false;
+    }
+    return hover || capture || streamHasDomFocus || recent || recentKeyboard;
+  }, [hasExplicitRemoteKeyboardOwnership]);
+
+  const syncBrowserClipboardToRemote = useCallback(async (): Promise<void> => {
+    if (
+      !interaction.isReady ||
+      typeof navigator === 'undefined' ||
+      !navigator.clipboard?.readText
+    ) {
+      return;
+    }
+    try {
+      const text = await navigator.clipboard.readText();
+      await interaction.clipboard({
+        text,
+        sensitive: true,
+      });
+    } catch (error) {
+      console.warn('[WebRTCLiveStreamInteractions] Failed to sync browser clipboard to remote', {
+        error,
+      });
+    }
+  }, [interaction]);
+
+  const dispatchLocalClipboardPaste = useCallback(
+    (
+      keyPayload: {
+        key: string;
+        reason: string;
+        modifiers?: {
+          shift?: boolean;
+          control?: boolean;
+          option?: boolean;
+          command?: boolean;
+        };
+      },
+      clipboardText?: string
+    ) => {
+      flushPendingKeyboardType();
+      enqueueKeyboardActionDispatch(async () => {
+        if (clipboardText !== undefined) {
+          await interaction.clipboard({
+            text: clipboardText,
+            sensitive: true,
+          });
+        } else {
+          await syncBrowserClipboardToRemote();
+        }
+        await interaction.key(keyPayload);
+      });
+    },
+    [
+      enqueueKeyboardActionDispatch,
+      flushPendingKeyboardType,
+      interaction,
+      syncBrowserClipboardToRemote,
+    ]
+  );
+
+  const scheduleLocalClipboardPasteFallback = useCallback(
+    (keyPayload: NonNullable<typeof pendingClipboardPasteKeyPayloadRef.current>) => {
+      if (pendingClipboardPasteFallbackTimerRef.current != null) {
+        window.clearTimeout(pendingClipboardPasteFallbackTimerRef.current);
+      }
+      pendingClipboardPasteKeyPayloadRef.current = keyPayload;
+      // A native paste event exposes clipboardData without the permission and focus restrictions
+      // of navigator.clipboard. Give Chromium enough time to deliver that event before invoking
+      // the async Clipboard API fallback. A zero-delay timer can win that race, causing both paths
+      // to forward the same paste and briefly surfacing browser clipboard UI at the hidden input.
+      pendingClipboardPasteFallbackTimerRef.current = window.setTimeout(() => {
+        pendingClipboardPasteFallbackTimerRef.current = null;
+        const pendingKeyPayload = pendingClipboardPasteKeyPayloadRef.current;
+        pendingClipboardPasteKeyPayloadRef.current = null;
+        if (pendingKeyPayload) {
+          dispatchLocalClipboardPaste(pendingKeyPayload);
+        }
+      }, NATIVE_PASTE_EVENT_GRACE_MS);
+    },
+    [dispatchLocalClipboardPaste]
+  );
+
+  const readRemoteClipboardText = useCallback(async (): Promise<string> => {
+    if (!sessionId || !agentId) {
+      return '';
+    }
+    const response = await runtimeAPI.requestEndpoint(
+      RuntimeApiEndpoint.GET_REMOTE_DESKTOP_WEB_RTC_CLIPBOARD,
+      {
+        input: {
+          sessionId,
+        },
+        query: {
+          agentId,
+        },
+      }
+    );
+    return response &&
+      typeof response === 'object' &&
+      typeof (response as { text?: unknown }).text === 'string'
+      ? (response as { text: string }).text
+      : '';
+  }, [agentId, sessionId,]);
+
+  const readRemoteClipboardTextAfterCopy = useCallback(
+    async (sentinel: string): Promise<string> => {
+      const startedAt = Date.now();
+      await delay(REMOTE_CLIPBOARD_COPY_INITIAL_DELAY_MS);
+      while (Date.now() - startedAt < REMOTE_CLIPBOARD_COPY_TIMEOUT_MS) {
+        const text = await readRemoteClipboardText();
+        if (text !== sentinel) {
+          return text;
+        }
+        await delay(REMOTE_CLIPBOARD_COPY_POLL_INTERVAL_MS);
+      }
+      throw new Error('Remote clipboard did not change after copy shortcut');
+    },
+    [readRemoteClipboardText]
+  );
+
+  const writeRemoteClipboardPromiseToBrowser = useCallback(async (textPromise: Promise<string>) => {
+    if (typeof navigator === 'undefined' || !navigator.clipboard) {
+      return;
+    }
+    const rejectEmptyText = async (): Promise<Blob> => {
+      const text = await textPromise;
+      if (text.length === 0) {
+        throw new Error('Remote clipboard is empty after copy shortcut');
+      }
+      return new Blob([text], { type: 'text/plain' });
+    };
+    try {
+      if (typeof ClipboardItem !== 'undefined' && typeof navigator.clipboard.write === 'function') {
+        await navigator.clipboard.write([
+          new ClipboardItem({
+            'text/plain': rejectEmptyText(),
+          }),
+        ]);
+        return;
+      }
+      if (typeof navigator.clipboard.writeText === 'function') {
+        const text = await textPromise;
+        if (text.length > 0) {
+          await navigator.clipboard.writeText(text);
+        }
+      }
+    } catch (error) {
+      console.warn('[WebRTCLiveStreamInteractions] Failed to sync remote clipboard to browser', {
+        error,
+      });
+    }
+  }, []);
+
+  const copyRemoteSelectionToBrowserClipboard = useCallback(
+    async (keyPayload: {
+      key: string;
+      reason: string;
+      modifiers?: {
+        shift?: boolean;
+        control?: boolean;
+        option?: boolean;
+        command?: boolean;
+      };
+    }): Promise<void> => {
+      const sentinel = `__aglit_remote_copy_${Date.now().toString(36)}_${Math.random()
+        .toString(36)
+        .slice(2)}__`;
+      const textPromise = (async () => {
+        await interaction.clipboard({ text: sentinel, sensitive: true });
+        await interaction.key(keyPayload);
+        return readRemoteClipboardTextAfterCopy(sentinel);
+      })();
+      await writeRemoteClipboardPromiseToBrowser(textPromise);
+    },
+    [interaction, readRemoteClipboardTextAfterCopy, writeRemoteClipboardPromiseToBrowser]
+  );
+
+  const processKeyboardEvent = useCallback(
+    (
+      event: ReactKeyboardEvent<HTMLElement> | globalThis.KeyboardEvent,
+      options?: {
+        allowGlobalFnProxy?: boolean;
+        allowGlobalKeyboard?: boolean;
+        allowNativeCapture?: boolean;
+      }
+    ) => {
+      if (!isInteractive || !interaction.isReady) {
+        return;
+      }
+      // A DOM selection outside this stream belongs to the local page, even if a
+      // previous stream click still owns the keyboard lease. Let the browser emit
+      // its native copy event so the chat timeline can copy the selected text.
+      if ((event.metaKey || event.ctrlKey) && !event.altKey && event.key.toLowerCase() === 'c') {
+        const selection = window.getSelection();
+        const container = interactiveContainerRef.current;
+        if (
+          selection &&
+          !selection.isCollapsed &&
+          selection.toString() &&
+          selection.anchorNode &&
+          selection.focusNode &&
+          !container?.contains(selection.anchorNode) &&
+          !container?.contains(selection.focusNode)
+        ) {
+          return;
+        }
+      }
+      const hasExplicitOwnership = hasExplicitRemoteKeyboardOwnership();
+      if (event.defaultPrevented && !hasExplicitOwnership && !options?.allowNativeCapture) {
+        return;
+      }
+      const nativeEvent = 'nativeEvent' in event ? event.nativeEvent : event;
+      if (processedKeyboardEventsRef.current.has(nativeEvent)) {
+        return;
+      }
+      processedKeyboardEventsRef.current.add(nativeEvent);
+      const container = interactiveContainerRef.current;
+      const allowGlobalFnProxy = options?.allowGlobalFnProxy === true;
+      const isFnProxyEvent = isFnProxyKeyboardEvent(event);
+      if (isFnProxyEvent) {
+        fnProxyActiveRef.current = true;
+        return;
+      }
+      if (fnProxyActiveRef.current && !allowGlobalFnProxy) {
+        return;
+      }
+      const allowGlobalKeyboard = options?.allowGlobalKeyboard === true;
+      const isRemoteKeyboardCaptureTarget = event.target === keyboardCaptureInputRef.current;
+      const isRemoteKeyboardCaptureFocused =
+        document.activeElement === keyboardCaptureInputRef.current;
+      // The stream deliberately focuses this hidden textarea after a click. Its focus is
+      // sufficient ownership for physical special keys and modified chords; do not require the
+      // independently-derived stream identity to be ready before accepting those keydowns.
+      const allowNativeCapture =
+        options?.allowNativeCapture === true || isRemoteKeyboardCaptureTarget;
+      if (
+        container &&
+        event.target !== container &&
+        !allowNativeCapture &&
+        !allowGlobalFnProxy &&
+        !allowGlobalKeyboard
+      ) {
+        return;
+      }
+      const editableTarget = isEditableKeyboardTarget(event.target);
+      const editableFocused = isLocalEditableElementFocused(keyboardCaptureInputRef.current);
+      // Local editors always own their text. A prior click on the remote stream may leave
+      // explicit remote keyboard ownership active, but that must not mirror characters from
+      // the type panel (or any other local input) key-by-key before the panel sends the exact
+      // composed value through interaction.type().
+      if (
+        (editableTarget || editableFocused) &&
+        !allowGlobalFnProxy &&
+        !allowNativeCapture &&
+        !isRemoteKeyboardCaptureTarget &&
+        !isRemoteKeyboardCaptureFocused
+      ) {
+        return;
+      }
+      const wantsKeyboard = allowNativeCapture || hasStreamInputFocus();
+      const mappedSpecialKey = mapSpecialKeyFromKeyboardEvent(event.key);
+      const isUnmodifiedSpace =
+        mappedSpecialKey === 'space' && !event.metaKey && !event.ctrlKey && !event.altKey;
+      const isUnmodifiedPrintable =
+        !mappedSpecialKey &&
+        event.key.length === 1 &&
+        !event.metaKey &&
+        !event.ctrlKey &&
+        !event.altKey;
+      const nativeKeyboardEvent = 'nativeEvent' in event ? event.nativeEvent : event;
+      const isComposing =
+        ('isComposing' in event && event.isComposing === true) ||
+        ('isComposing' in nativeKeyboardEvent && nativeKeyboardEvent.isComposing === true) ||
+        ('keyCode' in nativeKeyboardEvent && nativeKeyboardEvent.keyCode === 229);
+      const requiresTextInputEvent =
+        isComposing ||
+        event.key === 'Dead' ||
+        event.key === 'Process' ||
+        event.key === 'Unidentified';
+      // Ordinary hardware keys have one authoritative, cancelable keydown. Dispatching that
+      // event and preventing its DOM default gives us exact-once remote text even when Chromium,
+      // native automation, or a focus transition never produces a later `input` event. IME/dead
+      // keys deliberately remain on the composition/input path because only that event contains
+      // the committed text. Mobile virtual keyboards commonly emit input without keydown and are
+      // handled by handleKeyboardCaptureInput below.
+      if (
+        (isRemoteKeyboardCaptureTarget || allowNativeCapture) &&
+        (isUnmodifiedPrintable || isUnmodifiedSpace) &&
+        requiresTextInputEvent
+      ) {
+        return;
+      }
+      const lowerKey = event.key.toLowerCase();
+      const isRemoteClipboardShortcut =
+        !event.altKey &&
+        (lowerKey === 'c' || lowerKey === 'v') &&
+        (remoteDesktopPlatform === 'mac'
+          ? event.metaKey
+          : remoteDesktopPlatform === 'windows' || remoteDesktopPlatform === 'linux'
+            ? event.metaKey || event.ctrlKey
+            : event.metaKey || event.ctrlKey);
+      const isPasteShortcut = isRemoteClipboardShortcut && lowerKey === 'v';
+      const isCopyShortcut = isRemoteClipboardShortcut && lowerKey === 'c';
+      const buildRemoteModifiers = () =>
+        isRemoteClipboardShortcut
+          ? remoteDesktopPlatform === 'mac'
+            ? {
+                shift: event.shiftKey || undefined,
+                control: undefined,
+                option: undefined,
+                command: true,
+              }
+            : remoteDesktopPlatform === 'windows' || remoteDesktopPlatform === 'linux'
+              ? {
+                  shift: event.shiftKey || undefined,
+                  control: true,
+                  option: undefined,
+                  command: undefined,
+                }
+              : {
+                  shift: event.shiftKey || undefined,
+                  control: event.ctrlKey || undefined,
+                  option: event.altKey || undefined,
+                  command: event.metaKey || undefined,
+                }
+          : {
+              shift: event.shiftKey || undefined,
+              control: event.ctrlKey || undefined,
+              option: event.altKey || undefined,
+              command: event.metaKey || undefined,
+            };
+      // For modified shortcuts (Cmd/Ctrl + letter like C/V for clipboard ops), be
+      // extra permissive: if we have an interactive container at all, forward the
+      // chord even if hover/focus detection is momentarily off.
+      const isModifiedShortcut =
+        (event.metaKey || event.ctrlKey || event.altKey) &&
+        (event.key.length === 1 || mappedSpecialKey != null);
+      // Editing keys like Backspace/Delete should also be lenient (common in remote
+      // desktop after a click to focus a field; user may not have recent pointer
+      // hover if they've moved the mouse away or are purely keyboard editing).
+      const isEditingKey = event.key === 'Backspace' || event.key === 'Delete';
+      const pageHasNoFocusedInput =
+        typeof document !== 'undefined' &&
+        (document.activeElement == null ||
+          document.activeElement === document.body ||
+          document.activeElement === document.documentElement);
+      if (
+        !wantsKeyboard &&
+        !pageHasNoFocusedInput &&
+        !(isModifiedShortcut && interactiveContainerRef.current != null) &&
+        !allowGlobalFnProxy &&
+        !isEditingKey
+      ) {
+        return;
+      }
+      // Preventing the paste keydown suppresses Chromium's native paste event. Let that event
+      // fire so clipboardData can be read reliably even when navigator.clipboard is denied.
+      if (!isPasteShortcut) {
+        preventDefaultIfAllowed(event);
+      }
+      event.stopPropagation();
+      if (
+        'stopImmediatePropagation' in event &&
+        typeof event.stopImmediatePropagation === 'function'
+      ) {
+        event.stopImmediatePropagation();
+      }
+
+      // Keep the hidden capture focused after a physical Ctrl chord (SIGINT, etc.).
+      // Do not steal focus from the stream container for Command+C clipboard chords.
+      if (
+        event.ctrlKey &&
+        !event.metaKey &&
+        document.activeElement !== keyboardCaptureInputRef.current &&
+        document.activeElement !== typeInputRef.current &&
+        !isEditableKeyboardTarget(event.target)
+      ) {
+        focusKeyboardCapture();
+      } else if (
+        interactiveContainerRef.current &&
+        document.activeElement !== interactiveContainerRef.current &&
+        document.activeElement !== keyboardCaptureInputRef.current &&
+        !isEditableKeyboardTarget(event.target)
+      ) {
+        interactiveContainerRef.current.focus();
+      }
+      lastKeyboardInputForwardedAtRef.current = Date.now();
+
+      if (mappedSpecialKey && platformModifierKeys.has(mappedSpecialKey)) {
+        if (mappedSpecialKey === 'fn') {
+          preventDefaultIfAllowed(event);
+        }
+        return;
+      }
+
+      if (isUnmodifiedSpace) {
+        preventDefaultIfAllowed(event);
+        queueKeyboardType(' ');
+      } else if (mappedSpecialKey) {
+        preventDefaultIfAllowed(event);
+        flushPendingKeyboardType();
+        if (
+          mappedSpecialKey === 'backspace' &&
+          !event.shiftKey &&
+          !event.ctrlKey &&
+          !event.altKey &&
+          !event.metaKey
+        ) {
+          enqueueKeyboardBackspaceDispatch();
+        } else {
+          enqueueKeyboardActionDispatch(() =>
+            interaction.key({
+              key: mappedSpecialKey,
+              reason: 'User key press',
+              modifiers: buildRemoteModifiers(),
+            })
+          );
+        }
+      } else if (event.key.length === 1 && (event.metaKey || event.ctrlKey || event.altKey)) {
+        if (!isPasteShortcut) {
+          preventDefaultIfAllowed(event);
+        }
+        flushPendingKeyboardType();
+        const keyPayload = {
+          key: event.key,
+          reason: 'User modified key press',
+          modifiers: buildRemoteModifiers(),
+        };
+        if (isPasteShortcut) {
+          scheduleLocalClipboardPasteFallback(keyPayload);
+        } else if (isCopyShortcut) {
+          enqueueKeyboardActionDispatch(async () => {
+            await copyRemoteSelectionToBrowserClipboard(keyPayload);
+          });
+        } else {
+          enqueueKeyboardActionDispatch(() => interaction.key(keyPayload));
+        }
+      } else if (event.key.length === 1) {
+        preventDefaultIfAllowed(event);
+        queueKeyboardType(event.key);
+      } else if (event.key === 'Enter') {
+        preventDefaultIfAllowed(event);
+        flushPendingKeyboardType();
+        enqueueKeyboardActionDispatch(() =>
+          interaction.key({
+            key: 'enter',
+            reason: 'User Enter key press',
+            modifiers: {
+              shift: event.shiftKey || undefined,
+              control: event.ctrlKey || undefined,
+              option: event.altKey || undefined,
+              command: event.metaKey || undefined,
+            },
+          })
+        );
+      } else if (event.key === 'Tab') {
+        preventDefaultIfAllowed(event);
+        flushPendingKeyboardType();
+        enqueueKeyboardActionDispatch(() =>
+          interaction.key({
+            key: 'tab',
+            reason: 'User Tab key press',
+            modifiers: {
+              shift: event.shiftKey || undefined,
+              control: event.ctrlKey || undefined,
+              option: event.altKey || undefined,
+              command: event.metaKey || undefined,
+            },
+          })
+        );
+      } else if (event.key === 'Backspace') {
+        preventDefaultIfAllowed(event);
+        flushPendingKeyboardType();
+        enqueueKeyboardActionDispatch(() =>
+          interaction.key({
+            key: 'backspace',
+            reason: 'User Backspace key press',
+            modifiers: {
+              shift: event.shiftKey || undefined,
+              control: event.ctrlKey || undefined,
+              option: event.altKey || undefined,
+              command: event.metaKey || undefined,
+            },
+          })
+        );
+      } else if (event.key === 'Delete') {
+        preventDefaultIfAllowed(event);
+        flushPendingKeyboardType();
+        enqueueKeyboardActionDispatch(() =>
+          interaction.key({
+            key: 'delete',
+            reason: 'User Delete key press',
+            modifiers: {
+              shift: event.shiftKey || undefined,
+              control: event.ctrlKey || undefined,
+              option: event.altKey || undefined,
+              command: event.metaKey || undefined,
+            },
+          })
+        );
+      }
+    },
+    [
+      flushPendingKeyboardType,
+      enqueueKeyboardActionDispatch,
+      enqueueKeyboardBackspaceDispatch,
+      focusKeyboardCapture,
+      hasExplicitRemoteKeyboardOwnership,
+      hasStreamInputFocus,
+      interaction,
+      isInteractive,
+      platformModifierKeys,
+      queueKeyboardType,
+      copyRemoteSelectionToBrowserClipboard,
+      remoteDesktopPlatform,
+      scheduleLocalClipboardPasteFallback,
+      syncBrowserClipboardToRemote,
+    ]
+  );
+
+  const handleKeyDown = useCallback(
+    (event: ReactKeyboardEvent<HTMLDivElement>) => {
+      processKeyboardEvent(event);
+    },
+    [processKeyboardEvent]
+  );
+
+  const handleNativeKeyboardKeyDown = useCallback(
+    (event: ReactKeyboardEvent<HTMLElement>) => {
+      const mappedSpecialKey = mapSpecialKeyFromKeyboardEvent(event.key);
+      // A physical Ctrl chord is always remote input. In particular, Ctrl+C on a Mac
+      // terminal must remain SIGINT and must never enter the browser clipboard-copy path.
+      if (event.ctrlKey && !event.metaKey && (event.key.length === 1 || mappedSpecialKey)) {
+        const nativeEvent = 'nativeEvent' in event ? event.nativeEvent : event;
+        processedKeyboardEventsRef.current.add(nativeEvent);
+        preventDefaultIfAllowed(event);
+        event.stopPropagation();
+        flushPendingKeyboardType();
+        lastKeyboardInputForwardedAtRef.current = Date.now();
+        if (
+          event.target === keyboardCaptureInputRef.current ||
+          (!isEditableKeyboardTarget(event.target) &&
+            document.activeElement !== typeInputRef.current)
+        ) {
+          focusKeyboardCapture();
+        }
+        enqueueKeyboardActionDispatch(() =>
+          interaction.key({
+            key: mappedSpecialKey ?? event.key,
+            reason: 'User physical control chord from native keyboard capture',
+            modifiers: {
+              shift: event.shiftKey || undefined,
+              control: true,
+              option: event.altKey || undefined,
+            },
+          })
+        );
+        return;
+      }
+      processKeyboardEvent(event, {
+        allowGlobalKeyboard: true,
+        allowNativeCapture: true,
+      });
+    },
+    [
+      enqueueKeyboardActionDispatch,
+      flushPendingKeyboardType,
+      focusKeyboardCapture,
+      interaction,
+      processKeyboardEvent,
+    ]
+  );
+
+  useEffect(() => {
+    if (!isInteractive) {
+      fnProxyActiveRef.current = false;
+      // Keep the keyboard seat across Take control / exclusive-input flips.
+      // Clearing it here forced another click after swapping employees.
+      return undefined;
+    }
+
+    const handleWindowKeyDown = (event: globalThis.KeyboardEvent) => {
+      if (!hasExplicitRemoteKeyboardOwnership() && !hasStreamInputFocus()) {
+        return;
+      }
+      if (isFnProxyKeyboardEvent(event)) {
+        if (!hasStreamInputFocus()) {
+          return;
+        }
+        fnProxyActiveRef.current = true;
+        return;
+      }
+      if (!fnProxyActiveRef.current) {
+        if (!hasStreamInputFocus()) {
+          return;
+        }
+        processKeyboardEvent(event, { allowGlobalKeyboard: true });
+        return;
+      }
+      processKeyboardEvent(event, { allowGlobalFnProxy: true, allowGlobalKeyboard: true });
+    };
+
+    const handleWindowKeyUp = (event: globalThis.KeyboardEvent) => {
+      if (isFnProxyKeyboardEvent(event)) {
+        fnProxyActiveRef.current = false;
+      }
+    };
+    const handleWindowPaste = (event: globalThis.ClipboardEvent) => {
+      const isRemoteKeyboardCaptureTarget = event.target === keyboardCaptureInputRef.current;
+      const isRemoteKeyboardCaptureFocused =
+        document.activeElement === keyboardCaptureInputRef.current;
+      if (
+        (!isRemoteKeyboardCaptureTarget &&
+          !isRemoteKeyboardCaptureFocused &&
+          isLocalEditableElementFocused(keyboardCaptureInputRef.current)) ||
+        (!hasExplicitRemoteKeyboardOwnership() && !hasStreamInputFocus())
+      ) {
+        return;
+      }
+      const clipboardText = event.clipboardData?.getData('text/plain');
+      if (clipboardText == null) {
+        return;
+      }
+      event.preventDefault();
+      event.stopPropagation();
+      if (pendingClipboardPasteFallbackTimerRef.current != null) {
+        window.clearTimeout(pendingClipboardPasteFallbackTimerRef.current);
+        pendingClipboardPasteFallbackTimerRef.current = null;
+      }
+      const keyPayload = pendingClipboardPasteKeyPayloadRef.current ?? {
+        key: 'v',
+        reason: 'User native paste event from live stream',
+        modifiers:
+          remoteDesktopPlatform === 'mac'
+            ? { command: true }
+            : remoteDesktopPlatform === 'windows' || remoteDesktopPlatform === 'linux'
+              ? { control: true }
+              : { command: true },
+      };
+      pendingClipboardPasteKeyPayloadRef.current = null;
+      dispatchLocalClipboardPaste(keyPayload, clipboardText);
+    };
+    const handleWindowPointerDown = (event: globalThis.PointerEvent) => {
+      const container = interactiveContainerRef.current;
+      if (!container || !(event.target instanceof Node) || !container.contains(event.target)) {
+        remoteKeyboardOwnershipTargetRef.current = null;
+      }
+    };
+
+    const handleWindowBlur = () => {
+      fnProxyActiveRef.current = false;
+    };
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState !== 'visible') {
+        fnProxyActiveRef.current = false;
+      }
+    };
+
+    window.addEventListener('keydown', handleWindowKeyDown, true);
+    window.addEventListener('keyup', handleWindowKeyUp, true);
+    window.addEventListener('paste', handleWindowPaste, true);
+    window.addEventListener('pointerdown', handleWindowPointerDown, true);
+    window.addEventListener('blur', handleWindowBlur);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+
+    return () => {
+      window.removeEventListener('keydown', handleWindowKeyDown, true);
+      window.removeEventListener('keyup', handleWindowKeyUp, true);
+      window.removeEventListener('paste', handleWindowPaste, true);
+      window.removeEventListener('pointerdown', handleWindowPointerDown, true);
+      window.removeEventListener('blur', handleWindowBlur);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      fnProxyActiveRef.current = false;
+      // Keep the keyboard seat when exclusive input flips isInteractive. Clearing
+      // it here made typing die after swapping employees until another click.
+      if (pendingClipboardPasteFallbackTimerRef.current != null) {
+        window.clearTimeout(pendingClipboardPasteFallbackTimerRef.current);
+        pendingClipboardPasteFallbackTimerRef.current = null;
+      }
+      pendingClipboardPasteKeyPayloadRef.current = null;
+    };
+  }, [
+    dispatchLocalClipboardPaste,
+    hasExplicitRemoteKeyboardOwnership,
+    hasStreamInputFocus,
+    isInteractive,
+    processKeyboardEvent,
+    remoteDesktopPlatform,
+  ]);
+
+  const handlePasswordSubmit = useCallback(async (text: string) => {
+    if (!isInteractive || !interaction.isReady || !text || text.length > 4096) {
+      throw new Error('Reconnect the desktop before filling a password.');
+    }
+    await interaction.type({ text, sensitive: true, directOnly: true });
+  }, [interaction, isInteractive]);
+
+  const handleTypeSubmit = useCallback(() => {
+    // Native mobile automation and some IME/secure-input paths can update the DOM value
+    // without React committing the controlled-input state before the user taps Send.
+    // Read the focused editor at the submission boundary so the entire visible value is
+    // dispatched once instead of sending stale/empty state or replaying character events.
+    const value = typeInputRef.current?.value || typeInput;
+    if (!value || !interaction.isReady) {
+      return;
+    }
+    if (pendingModifier) {
+      if (value.length === 1) {
+        void interaction.key({
+          key: value,
+          reason: 'User type from live stream key panel',
+          modifiers: {
+            command: pendingModifier === 'command' || undefined,
+            option: pendingModifier === 'option' || pendingModifier === 'alt' || undefined,
+            control: pendingModifier === 'control' || undefined,
+            shift: pendingModifier === 'shift' || undefined,
+          },
+        });
+      } else {
+        void interaction.type({
+          text: value,
+          reason: `User type from live stream key panel (${pendingModifier})`,
+        });
+      }
+      setTypeInput('');
+      setPendingModifier(null);
+      window.setTimeout(() => {
+        typeInputRef.current?.focus();
+      }, 0);
+      return;
+    }
+    void interaction.type({
+      text: value,
+      reason: 'User type from live stream key panel',
+    });
+    setTypeInput('');
+    window.setTimeout(() => {
+      typeInputRef.current?.focus();
+    }, 0);
+  }, [interaction, pendingModifier, typeInput]);
+
+  const handleKeyboardCaptureInput = useCallback(
+    (text: string) => {
+      if (!text || !interaction.isReady) return;
+      // Mobile WebViews usually emit one input event per character. Feed those events through
+      // the same bounded batching/serialization lane used by hardware keydown input. Sending
+      // every character directly lets async native HID calls overlap at the publisher, which
+      // drops/reorders fast text and races Backspace/Return behind printable characters.
+      queueKeyboardType(text);
+    },
+    [interaction.isReady, queueKeyboardType]
+  );
+
+  const handleReturnKeySubmit = useCallback(() => {
+    if (!interaction.isReady) {
+      return;
+    }
+
+    void interaction.key({
+      key: 'enter',
+      reason: 'User return key from live stream key panel',
+      modifiers: {
+        command: pendingModifier === 'command' || undefined,
+        option: pendingModifier === 'option' || pendingModifier === 'alt' || undefined,
+        control: pendingModifier === 'control' || undefined,
+        shift: pendingModifier === 'shift' || undefined,
+      },
+    });
+    setPendingModifier(null);
+    window.setTimeout(() => {
+      typeInputRef.current?.focus();
+    }, 0);
+  }, [interaction, pendingModifier]);
+
+  const buildPlatformClipboardModifiers = useCallback(
+    (shortcut: 'copy' | 'paste') => {
+      if (remoteDesktopPlatform === 'mac') {
+        return { command: true };
+      }
+      if (remoteDesktopPlatform === 'windows' || remoteDesktopPlatform === 'linux') {
+        return { control: true };
+      }
+      return shortcut === 'copy' ? { command: true } : { control: true };
+    },
+    [remoteDesktopPlatform]
+  );
+
+  const handleRemoteCopyShortcut = useCallback(() => {
+    if (!interaction.isReady) {
+      return;
+    }
+    void (async () => {
+      await copyRemoteSelectionToBrowserClipboard({
+        key: 'c',
+        reason: 'User copy shortcut from live stream key panel',
+        modifiers: buildPlatformClipboardModifiers('copy'),
+      });
+    })();
+  }, [buildPlatformClipboardModifiers, copyRemoteSelectionToBrowserClipboard, interaction.isReady]);
+
+  const handleRemoteControlCopyShortcut = useCallback(() => {
+    if (!interaction.isReady) {
+      return;
+    }
+    void interaction.key({
+      key: 'c',
+      reason: 'User Ctrl+C shortcut from live stream key panel',
+      modifiers: { control: true },
+    });
+  }, [interaction]);
+
+  const handleRemotePasteShortcut = useCallback(() => {
+    if (!interaction.isReady) {
+      return;
+    }
+    void (async () => {
+      await syncBrowserClipboardToRemote();
+      await interaction.key({
+        key: 'v',
+        reason: 'User paste shortcut from live stream key panel',
+        modifiers: buildPlatformClipboardModifiers('paste'),
+      });
+    })();
+  }, [buildPlatformClipboardModifiers, interaction, syncBrowserClipboardToRemote]);
+
+  const handleDeviceButton = useCallback(
+    (key: 'Home' | 'Escape' | 'Lock' | 'VolumeUp' | 'VolumeDown') => {
+      if (!interaction.isReady) return;
+      flushPendingKeyboardType();
+      setPendingModifier(null);
+      void interaction.key({ key, reason: 'User device navigation button', modifiers: {} });
+    },
+    [flushPendingKeyboardType, interaction]
+  );
+
+  const handleFixedKey = useCallback(
+    (key: string) => {
+      if (!interaction.isReady) {
+        return;
+      }
+      if (['command', 'control', 'option', 'alt', 'shift', 'fn'].includes(key)) {
+        setPendingModifier(current => (current === key ? null : key));
+        return;
+      }
+      if (key === 'backspace' && !pendingModifier) {
+        flushPendingKeyboardType();
+        enqueueKeyboardBackspaceDispatch();
+        return;
+      }
+      void interaction.key({
+        key,
+        reason: 'User fixed key from live stream key panel',
+        modifiers: {
+          command: pendingModifier === 'command' || undefined,
+          option: pendingModifier === 'option' || pendingModifier === 'alt' || undefined,
+          control: pendingModifier === 'control' || undefined,
+          shift: pendingModifier === 'shift' || undefined,
+        },
+      });
+      setPendingModifier(null);
+    },
+    [enqueueKeyboardBackspaceDispatch, flushPendingKeyboardType, interaction, pendingModifier]
+  );
+
+  // Support dropping local files onto the live stream viewer.
+  // - Forwards over webrtc so remote writes the file and feeds it to the focused
+  //   app/terminal (e.g. path appears in terminal, or file is placed for DnD into GUI app).
+  // - Caller with attachmentSessionId should also register the File(s) as pending
+  //   chat attachments ("treated as an attachment").
+  const handleFileDrop = useCallback(
+    async (files: File[], clientX: number, clientY: number) => {
+      if (!isInteractive || !interaction.isReady || files.length === 0) {
+        return;
+      }
+      const coords = convertToVideoCoordinates(clientX, clientY);
+      const { target, coordinateSystem } = resolveInteractionPoints(coords);
+      if (!target) {
+        return;
+      }
+
+      const fileToBase64 = (file: File): Promise<string> =>
+        new Promise((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onerror = () => reject(new Error('Failed to read dropped file'));
+          reader.onload = () => {
+            const result = reader.result as string;
+            const idx = result.indexOf(',');
+            resolve(idx >= 0 ? result.slice(idx + 1) : result);
+          };
+          reader.readAsDataURL(file);
+        });
+
+      for (const f of files) {
+        try {
+          const dataBase64 = await fileToBase64(f);
+          await interaction.fileDrop({
+            name: f.name,
+            mimeType: f.type || undefined,
+            size: f.size,
+            dataBase64,
+            x: target.x,
+            y: target.y,
+            coordinateSystem,
+            reason: 'User dropped file onto WebRTC live stream',
+          });
+        } catch (err) {
+          console.warn('[WebRtcLiveStreamInteractions] fileDrop send failed for', f.name, err);
+        }
+      }
+    },
+    [convertToVideoCoordinates, interaction, isInteractive, resolveInteractionPoints]
+  );
+
+  const handleSearchShortcut = useCallback(() => {
+    if (!interaction.isReady) {
+      return;
+    }
+    if (remoteDesktopPlatform === 'mac') {
+      void interaction.key({
+        key: 'space',
+        reason: 'User Finder search shortcut from live stream toolbar',
+        modifiers: { command: true },
+      });
+      return;
+    }
+    if (remoteDesktopPlatform === 'windows') {
+      void interaction.key({
+        key: 's',
+        reason: 'User Windows search shortcut from live stream toolbar',
+        modifiers: { command: true },
+      });
+      return;
+    }
+    void interaction.key({
+      key: 'command',
+      reason: 'User Linux app search shortcut from live stream toolbar',
+    });
+  }, [interaction, remoteDesktopPlatform]);
+
+  const handlePlatformShortcut = useCallback(
+    (shortcut: 'secure-attention') => {
+      if (!interaction.isReady) {
+        return;
+      }
+      if (shortcut === 'secure-attention' && remoteDesktopPlatform === 'windows') {
+        void interaction.key({
+          key: 'delete',
+          reason: 'User secure attention shortcut from live stream toolbar',
+          modifiers: {
+            control: true,
+            option: true,
+          },
+        });
+      }
+    },
+    [interaction, remoteDesktopPlatform]
+  );
+
+  return {
+    handlePasswordSubmit,
+    handleClick,
+    handleContextMenu,
+    handleDoubleClick,
+    handleFileDrop,
+    handleFixedKey,
+    handleDeviceButton,
+    handleKeyboardCaptureInput,
+    handleKeyDown,
+    handleNativeKeyboardKeyDown,
+    handleMouseDown,
+    handleMouseMove,
+    handleMouseUp,
+    handlePointerDown,
+    handlePointerEnter,
+    handlePointerLeave,
+    handleLostPointerCapture,
+    handlePointerMove,
+    handlePointerCancel,
+    handlePointerUp,
+    handlePlatformShortcut,
+    handleRemoteControlCopyShortcut,
+    handleRemoteCopyShortcut,
+    handleRemotePasteShortcut,
+    handleReturnKeySubmit,
+    handleSearchShortcut,
+    handleTouchCancel,
+    handleTouchEnd,
+    handleTouchMove,
+    handleTouchStart,
+    handleTypeSubmit,
+    handleVideoLoadedMetadata,
+    handleWheel,
+    interactiveContainerRef,
+    keyboardCaptureInputRef,
+    isInteractive: mode === 'interact' && !isPreview,
+    keyPanelRows,
+    localCursorOverlay,
+    modifierPanelRows,
+    pendingModifier,
+    pointerMode,
+    panOffset,
+    setPointerMode,
+    setShowTypePanel,
+    setTypeInput,
+    showTypePanel,
+    typeInput,
+    typeInputRef,
+    zoom,
+  };
+};

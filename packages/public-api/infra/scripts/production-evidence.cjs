@@ -40,7 +40,7 @@ function snapshot(){
   const manifest=JSON.parse(committed('packages/public-api/package.json'));
   if(manifest.name!=='@aglit-ai/public-api'||manifest.scripts?.deploy!=='pnpm run security-scan && node infra/scripts/deploy-hybrid.js'||
       manifest.scripts?.['deploy:verify-production']!=='node infra/scripts/verify-production.cjs'||manifest.scripts.predeploy!==undefined||manifest.scripts.postdeploy!==undefined)fail();
-  for(const name of ['deploy-hybrid.js','deployment-error.cjs','production-evidence.cjs','production-receipt.cjs','verify-production.cjs','verify-remote-ui.cjs'])committed('packages/public-api/infra/scripts/'+name);
+  for(const name of ['deploy-hybrid.js','deployment-error.cjs','production-evidence.cjs','production-receipt.cjs','verify-production.cjs','verify-remote-ui.cjs','reconcile-cli-production.cjs','cli-publication-quiescence.cjs'])committed('packages/public-api/infra/scripts/'+name);
   const workers=bindings.map(binding=>{
     const config=committed('packages/public-api/'+binding.config),top=config.toString('utf8').split(/^\s*\[/m)[0];
     if(top.match(/^name\s*=\s*"([^"]+)"\s*(?:#.*)?$/m)?.[1]!==binding.name||top.match(/^account_id\s*=\s*"([^"]+)"\s*(?:#.*)?$/m)?.[1]!==accountId)fail();
@@ -102,7 +102,7 @@ async function body(response,maximum){
 }
 async function provider(worker,suffix,credential,deadline){
   if(!bindings.some(binding=>binding.name===worker.name)||!/^\/(?:deployments|versions\/[a-f0-9-]{36}|content\/v2)$/.test(suffix))fail();
-  const response=await fetch('https://api.cloudflare.com/client/v4/accounts/'+accountId+'/workers/scripts/'+worker.name+suffix,{method:'GET',headers:{Authorization:'Bearer '+credential,Accept:'application/json'},redirect:'error',credentials:'omit',cache:'no-store',signal:AbortSignal.any([deadline,AbortSignal.timeout(12000)])});
+  const response=await fetch('https://api.cloudflare.com/client/v4/accounts/'+accountId+'/workers/scripts/'+worker.name+suffix,{method:'GET',headers:{Authorization:'Bearer '+credential,Accept:'application/json'},redirect:'error',credentials:'omit',cache:'no-store',signal:AbortSignal.any([deadline,AbortSignal.timeout(suffix==='/content/v2'?180000:12000)])});
   const serverTime=Date.parse(response.headers.get('date')||'');
   if(!response.ok||!Number.isFinite(serverTime)||Math.abs(Date.now()-serverTime)>120000){await response.body?.cancel();fail();}return response;
 }

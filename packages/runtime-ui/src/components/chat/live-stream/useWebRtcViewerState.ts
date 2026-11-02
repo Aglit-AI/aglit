@@ -36,13 +36,6 @@ export const useWebRtcViewerState = ({
     if (typeof window === 'undefined' || typeof document === 'undefined') {
       return true;
     }
-    const mobileState = (window as any).__AGLIT_MOBILE_APP_STATE__;
-    if (isNativeMobileViewer()) {
-      return true;
-    }
-    if (typeof mobileState === 'string') {
-      return true;
-    }
     // A viewer first mounted in a background tab or concealed layout slot has
     // no established peer to keep warm. Avoid creating one just to tear it
     // down after the hidden-viewer grace period.
@@ -124,30 +117,16 @@ export const useWebRtcViewerState = ({
       return;
     }
 
-    const computeIsActive = (): boolean => {
-      const mobileState = (window as any).__AGLIT_MOBILE_APP_STATE__;
-      // iOS may suspend WebKit while another app is foregrounded, but explicitly marking the
-      // viewer inactive tears down an otherwise healthy peer and its signaling session. Keep the
-      // native viewer mounted; foreground recovery will rebuild it only if suspension broke ICE.
-      if (isNativeMobileViewer()) {
-        return true;
-      }
-      if (typeof mobileState === 'string') {
-        return true;
-      }
-      return true;
-    };
-
     let hiddenTimer: ReturnType<typeof setTimeout> | undefined;
     const updateActiveState = () => {
       const mobileState = (window as any).__AGLIT_MOBILE_APP_STATE__;
+      const visible = readDocumentVisibility();
       if (
-        !computeIsActive() ||
-        (surfaceVisible && (typeof mobileState === 'string' || readDocumentVisibility()))
+        surfaceVisible && (typeof mobileState === 'string' || visible)
       ) {
         clearTimeout(hiddenTimer);
         hiddenTimer = undefined;
-        setWebRtcClientActive(computeIsActive());
+        setWebRtcClientActive(visible);
       } else if (hiddenTimer === undefined) {
         hiddenTimer = setTimeout(() => {
           setWebRtcClientActive(false);

@@ -1,5 +1,5 @@
 import * as crypto from 'crypto';
-import { Dirent, promises as fs } from 'fs';
+import { promises as fs } from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 
@@ -20,14 +20,12 @@ import type { SystemSettingsService } from '../system-settings-service';
 import type { TaskService } from '../task/task-service';
 import type { PendingUserMessageService } from './pending-user-message-service';
 import { persistSessionAgentSnapshot } from './session-agent-snapshot';
-import { patchSessionConfigFile, writeSessionConfigFile } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
+import { writeSessionConfigFile } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
 import { ensureSessionTimeline } from '@aglit-ai/runtime-api/node/conversations/session-timeline-log';
 import { getAgentSessionPath } from './session-path-resolver';
 import { perfLog } from '../../utils/perf-log';
 import { normalizeCodexCompatibleModel } from '../provider/codex-model-compat';
 import { readCustomerModelCatalog } from '../provider/customer-model-catalog';
-
-export function clearPrewarmSessionCache(_sessionId?: string): void {}
 
 export interface InitSessionDeps {
   agentManagementService: AgentManagementService;
@@ -55,8 +53,6 @@ export interface InitSessionResult {
   status: number;
   body: Record<string, any>;
 }
-
-const REMOTE_DESKTOP_SESSION_CONTEXT = 'remote-desktop';
 
 const normalizeProvider = (provider: string | undefined): Provider | undefined => {
   const shared = normalizeProviderInput(provider);
@@ -177,25 +173,6 @@ const normalizeRemoteAuthMetadata = (value: unknown): SessionContext['remoteAuth
   };
 };
 
-const humanPrincipal = (auth: unknown): string | null => {
-  const metadata = normalizeRemoteAuthMetadata(auth);
-  return (metadata?.authMode === 'email' || metadata?.authMode === 'user') && metadata.userEmail
-    ? metadata.userEmail
-    : null;
-};
-
-const matchesAcquisitionScope = (
-  config: Record<string, unknown>,
-  remoteAuth: SessionContext['remoteAuth'] | undefined
-): boolean =>
-  humanPrincipal(config.remoteAuth) === humanPrincipal(remoteAuth);
-
-type ReusableRemoteDesktopSession = {
-  sessionId: string;
-  provider: Provider | undefined;
-  model: string | null;
-};
-
 const buildToolIdsSnapshot = (agentConfig: Record<string, any> | null | undefined): string[] =>
   Array.from(
     new Set([
@@ -207,159 +184,6 @@ const buildToolIdsSnapshot = (agentConfig: Record<string, any> | null | undefine
       ...ALWAYS_ENABLED_TOOL_IDS,
     ])
   );
-
-const areToolSnapshotsEqual = (left: unknown, right: string[]): boolean => {
-  if (!Array.isArray(left)) {
-    return right.length === 0;
-  }
-  const normalizedLeft = left.filter(
-    (id: unknown): id is string => typeof id === 'string' && id.trim().length > 0
-  );
-  if (normalizedLeft.length !== right.length) {
-    return false;
-  }
-  const leftSet = new Set(normalizedLeft);
-  return right.every(id => leftSet.has(id));
-};
-
-const findReusableRemoteDesktopSession = async (
-  storageManager: FileStorageManager,
-  agentId: string,
-  options?: {
-    expectedToolIds?: string[];
-    autoApproveTools?: boolean;
-    remoteAuth?: SessionContext['remoteAuth'];
-  }
-): Promise<ReusableRemoteDesktopSession | null> => {
-  const sessionRoots = [
-    storageManager.getFullFilePath(['agents', agentId, 'sessions'], { ensureParent: false }),
-    // Compatibility for sessions created before chat initialization became agent-owned.
-    storageManager.getFullFilePath(['sessions'], { ensureParent: false }),
-  ];
-
-  let newestMatch:
-    | (ReusableRemoteDesktopSession & {
-        sortTimestamp: number;
-        configPath: string;
-        sessionConfig: Record<string, any>;
-      })
-    | null = null;
-
-  for (const sessionsRoot of sessionRoots) {
-    let sessionEntries: Dirent[] = [];
-    try {
-      sessionEntries = await fs.readdir(sessionsRoot, { withFileTypes: true });
-    } catch (error: any) {
-      if (error?.code === 'ENOENT') {
-        continue;
-      }
-      throw error;
-    }
-
-    for (const entry of sessionEntries) {
-      if (!entry.isDirectory()) {
-        continue;
-      }
-
-      const sessionId = entry.name.trim();
-      if (!sessionId) {
-        continue;
-      }
-
-      const configPath = path.join(sessionsRoot, sessionId, 'session-config.json');
-      let sessionConfig: Record<string, any> | null = null;
-      try {
-        const rawConfig = await fs.readFile(configPath, 'utf-8');
-        sessionConfig = JSON.parse(rawConfig) as Record<string, any>;
-      } catch {
-        continue;
-      }
-
-      if (typeof sessionConfig?.agentId === 'string' && sessionConfig.agentId !== agentId) {
-        continue;
-      }
-      if (sessionConfig?.context !== REMOTE_DESKTOP_SESSION_CONTEXT) {
-        continue;
-      }
-      if (sessionConfig?.remotelyInitiated !== true) {
-        continue;
-      }
-      if (!matchesAcquisitionScope(sessionConfig, options?.remoteAuth)) {
-        continue;
-      }
-
-      const updatedAtTimestamp = Date.parse(
-        typeof sessionConfig.updatedAt === 'string' ? sessionConfig.updatedAt : ''
-      );
-      const createdAtTimestamp = Date.parse(
-        typeof sessionConfig.createdAt === 'string' ? sessionConfig.createdAt : ''
-      );
-      const sortTimestamp = Number.isFinite(updatedAtTimestamp)
-        ? updatedAtTimestamp
-        : Number.isFinite(createdAtTimestamp)
-          ? createdAtTimestamp
-          : 0;
-
-      const provider = normalizeProvider(sessionConfig?.providerSettings?.chatProvider);
-      const model =
-        typeof sessionConfig?.providerSettings?.chatModel === 'string' &&
-        sessionConfig.providerSettings.chatModel.trim().length > 0
-          ? sessionConfig.providerSettings.chatModel.trim()
-          : null;
-
-      if (!newestMatch || sortTimestamp >= newestMatch.sortTimestamp) {
-        newestMatch = {
-          sessionId,
-          provider,
-          model,
-          sortTimestamp,
-          configPath,
-          sessionConfig,
-        };
-      }
-    }
-  }
-
-  if (!newestMatch) {
-    return null;
-  }
-
-  const expectedToolIds = options?.expectedToolIds ?? [];
-  let checked = false;
-  // Recheck ownership inside the write queue: selection is only a candidate, never authority.
-  await patchSessionConfigFile(newestMatch.configPath, current => {
-    if (
-      !matchesAcquisitionScope(current, options?.remoteAuth) ||
-      (typeof current.agentId === 'string' && current.agentId !== agentId) ||
-      current.context !== REMOTE_DESKTOP_SESSION_CONTEXT ||
-      current.remotelyInitiated !== true
-    ) {
-      throw new Error('Reusable session acquisition scope changed');
-    }
-    checked = true;
-    return {
-      ...(options?.remoteAuth ? { remoteAuth: options.remoteAuth } : {}),
-      ...(expectedToolIds.length > 0 && !areToolSnapshotsEqual(current.toolIds, expectedToolIds)
-        ? { toolIds: expectedToolIds }
-        : {}),
-      ...(typeof options?.autoApproveTools === 'boolean'
-        ? { autoApproveTools: options.autoApproveTools }
-        : {}),
-      // Clear only legacy inbox task linkage, preserving current unrelated fields.
-      ...('taskId' in current ? { taskId: undefined } : {}),
-      ...('task_id' in current ? { task_id: undefined } : {}),
-      updatedAt: new Date().toISOString(),
-    };
-  });
-  // patchSessionConfigFile resolves without invoking its callback on ENOENT.
-  if (!checked) throw new Error('Reusable session config is missing');
-
-  return {
-    sessionId: newestMatch.sessionId,
-    provider: newestMatch.provider,
-    model: newestMatch.model,
-  };
-};
 
 export async function initializeAgentSession(
   params: InitSessionParams,
@@ -390,7 +214,6 @@ export async function initializeAgentSession(
     }
 
     const normalizedRemoteAuth = normalizeRemoteAuthMetadata(remoteAuth);
-    const normalizedContext = sessionContext?.trim() || null;
 
     const agentFetchStart = performance.now();
     const [agentConfig, systemSettings] = await Promise.all([
@@ -408,7 +231,6 @@ export async function initializeAgentSession(
 
     const resolvedAgentConfig =
       agentConfig ?? (agentId === ROOT_AGENT_ID ? getDefaultRootAgent() : null);
-    let agentVersion: number | null = resolvedAgentConfig?.version ?? null;
     const resolvedAgentName =
       typeof resolvedAgentConfig?.name === 'string' && resolvedAgentConfig.name.trim().length > 0
         ? resolvedAgentConfig.name.trim()
@@ -465,37 +287,6 @@ export async function initializeAgentSession(
         : resolvedAgentConfig?.enableAutopilotByDefault === true
           ? true
           : undefined;
-
-    if (
-      remotelyInitiated === true &&
-      normalizedContext === REMOTE_DESKTOP_SESSION_CONTEXT
-    ) {
-      const reusableRemoteDesktopSession = await findReusableRemoteDesktopSession(
-        storageManager,
-        agentId,
-        {
-          expectedToolIds: toolIdsSnapshot,
-          autoApproveTools: resolvedAutoApproveTools,
-          remoteAuth: normalizedRemoteAuth,
-        }
-      );
-      if (reusableRemoteDesktopSession) {
-        perfLog(
-          `[PERF] Session init total (remote-desktop-reuse): ${(performance.now() - initStart).toFixed(1)}ms`
-        );
-        return {
-          status: 200,
-          body: {
-            success: true,
-            sessionId: reusableRemoteDesktopSession.sessionId,
-            agentId,
-            provider: reusableRemoteDesktopSession.provider ?? normalizedProvider,
-            model: reusableRemoteDesktopSession.model ?? normalizedModel,
-            agentVersion,
-          },
-        };
-      }
-    }
 
     const sessionId = crypto.randomUUID();
     // A session has one durable owner from creation onward. Provider execution, scoped history,

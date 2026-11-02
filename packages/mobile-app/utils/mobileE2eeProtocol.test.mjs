@@ -8,7 +8,6 @@ import { createHash, generateKeyPairSync, sign, webcrypto, createCipheriv, creat
 const read = path => fs.readFileSync(new URL(path, import.meta.url), 'utf8');
 const hash = data => new Uint8Array(createHash('sha256').update(data).digest());
 const quiet = { log() {}, warn() {}, error() {} };
-const ref = current => ({ current });
 function load(path, bindings = {}) {
   const source = read(path).replace(/^import[\s\S]*?;\s*$/gm, '');
   const exports = [...source.matchAll(/export\s+(?:async\s+)?(?:const|function)\s+(\w+)/g)].map(m => m[1]);
@@ -18,7 +17,7 @@ function load(path, bindings = {}) {
 }
 const proof = load('../../crypto/src/request-proof.ts');
 const channel = load('../../crypto/src/remote-channel-binding.ts');
-const identity = load('../../crypto/src/device-identity.ts');
+const identity = load('../../crypto/src/device-identity.ts', { managedDeviceIdentityAnchors: { fingerprints: {} } });
 const signing = load('./mobileRequestProof.ts', { sha256: hash, buildRemoteRequestProof: proof.buildRemoteRequestProof, requestProofExpiry: proof.requestProofExpiry });
 const aes = (key, nonce) => ({
   encrypt(data) { const c = createCipheriv('aes-256-gcm', key, nonce); return new Uint8Array(Buffer.concat([c.update(data), c.final(), c.getAuthTag()])); },
@@ -81,25 +80,17 @@ test('native requester always encrypts mutations, supplies full proof context an
   assert.equal(seen[1].init.body, undefined);
 });
 
-test('native parser rejects plaintext success, strips failure metadata and never adopts unsigned server key headers', async () => {
+test('shared mobile parser rejects plaintext success, strips failure metadata and ignores unsigned server key headers', async () => {
   const key = new Uint8Array(32).fill(7);
-  const encryption = ref({ privateKeyBase64: 'client-private', serverPublicKeyBase64: 'verified-server' });
-  const hook = load('../hooks/useMobileRemoteAuthTransport.ts', { useCallback: fn => fn,
-    deriveRemoteSessionAesKeyFromEcdh: () => key, ExpoCrypto: {}, SecureStore: {}, signRaw() {}, readRemoteSessionJsonResponse: common.readRemoteSessionJsonResponse });
-  const transport = hook.useMobileRemoteAuthTransport({ encryptionKeysRef: encryption, derivedAesKeyRef: ref(key),
-    isEncryptedEnvelope: common.isRemoteSessionEncryptedPayload,
-    decryptPayload: common.decryptRemoteSessionPayload,
-  });
   const fake = new Response('{"secret":"relay supplied"}', { headers: { 'x-aglit-server-encryption-public-key': 'attacker' } });
-  await assert.rejects(() => transport.parseRemoteJsonResponse(fake, common.createRemoteSessionResponseDecoder(key, nonce)), /Encrypted remote response required/);
-  assert.equal(encryption.current.serverPublicKeyBase64, 'verified-server');
-  const failure = await transport.parseRemoteJsonResponse(new Response('{"reason":"no_encryption_key","secret":"forged","serverPublicKey":"attacker"}', { status: 401 }));
+  await assert.rejects(() => common.readRemoteSessionJsonResponse(fake, common.createRemoteSessionResponseDecoder(key, nonce)), /Encrypted remote response required/);
+  const failure = await common.readRemoteSessionJsonResponse(new Response('{"reason":"no_encryption_key","secret":"forged","serverPublicKey":"attacker"}', { status: 401 }));
   assert.equal(failure.success, false);
   assert.equal(failure.secret, undefined);
   const envelope = common.encryptRemoteSessionPayload(channel.bindRemoteResponse({ success: true, private: 'synthetic' }, nonce), key, n => new Uint8Array(n).fill(2));
-  assert.equal((await transport.parseRemoteJsonResponse(new Response(JSON.stringify(envelope)), common.createRemoteSessionResponseDecoder(key, nonce))).private, 'synthetic');
+  assert.equal((await common.readRemoteSessionJsonResponse(new Response(JSON.stringify(envelope)), common.createRemoteSessionResponseDecoder(key, nonce))).private, 'synthetic');
   envelope.ciphertext = envelope.ciphertext.slice(0, -4) + 'AAAA';
-  await assert.rejects(() => transport.parseRemoteJsonResponse(new Response(JSON.stringify(envelope)), common.createRemoteSessionResponseDecoder(key, nonce)));
+  await assert.rejects(() => common.readRemoteSessionJsonResponse(new Response(JSON.stringify(envelope)), common.createRemoteSessionResponseDecoder(key, nonce)));
 });
 
 const rsa = generateKeyPairSync('rsa', { modulusLength: 2048 });
@@ -114,6 +105,7 @@ function makeProof(overrides = {}) {
 }
 function verifier(store = new Map()) {
   const module = load('./mobileDeviceIdentity.ts', { sha256: hash, forge: {}, SecureStore: {},
+    getManagedDeviceIdentityFingerprint: identity.getManagedDeviceIdentityFingerprint,
     normalizeDeviceFingerprint: identity.normalizeDeviceFingerprint, verifyDeviceIdentityProof: identity.verifyDeviceIdentityProof });
   const verify = module.createMobileDeviceIdentityVerifier({ getItemAsync: async k => store.get(k) ?? null, setItemAsync: async (k, v) => { store.set(k, v); } },
     (proof, expected, pin) => identity.verifyDeviceIdentityProof(proof, expected, pin));

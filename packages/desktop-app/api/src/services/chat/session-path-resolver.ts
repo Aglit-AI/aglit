@@ -81,42 +81,6 @@ export const readSessionAgentIdFromPath = (sessionPath: string): string | null =
   return null;
 };
 
-const resolveDevelopmentSiblingSessionPath = (
-  storageManager: FileStorageManager,
-  agentId: string,
-  sessionId: string
-): string | null => {
-  const currentRoot = path.resolve(storageManager.userDataPath);
-  if (path.basename(currentRoot) !== 'Aglit AI (Dev)') {
-    return null;
-  }
-
-  const siblingRoot = path.join(path.dirname(currentRoot), 'Aglit AI');
-  const candidate = path.join(siblingRoot, 'agents', agentId, 'sessions', sessionId);
-  if (!fs.existsSync(candidate) || !hasSessionConversationState(candidate)) {
-    return null;
-  }
-
-  // The production sibling is read-only fallback data for local product validation. Preserve
-  // the explicit agent boundary and never let a guessed session id cross into another agent.
-  return readSessionAgentIdFromPath(candidate) === agentId ? candidate : null;
-};
-
-const migrateLegacyCodexState = (legacySessionPath: string, ownedSessionPath: string): void => {
-  const legacyCodexPath = path.join(legacySessionPath, '.codex-home', '.codex');
-  if (!fs.existsSync(legacyCodexPath)) return;
-
-  const ownedCodexPath = path.join(ownedSessionPath, '.codex-home', '.codex');
-  for (const directory of ['sessions', 'archived_sessions', 'shell_snapshots']) {
-    const source = path.join(legacyCodexPath, directory);
-    if (!fs.existsSync(source)) continue;
-    fs.cpSync(source, path.join(ownedCodexPath, directory), {
-      recursive: true,
-      force: true,
-    });
-  }
-};
-
 export const resolveSessionPath = (
   storageManager: FileStorageManager,
   params: { sessionId: string; agentId?: string; ensureDirectory?: boolean }
@@ -144,38 +108,8 @@ export const resolveSessionPath = (
     ) {
       throw new Error('Session ownership conflicts with the requested agent');
     }
-    if (!params.ensureDirectory && !fs.existsSync(ownedSessionPath)) {
-      const developmentSiblingPath = resolveDevelopmentSiblingSessionPath(
-        storageManager,
-        normalizedAgentId,
-        params.sessionId
-      );
-      if (developmentSiblingPath) {
-        rememberSessionPath(params.sessionId, {
-          path: developmentSiblingPath,
-          found: true,
-          expiresAt: Date.now() + FOUND_SESSION_TTL_MS,
-        });
-        return developmentSiblingPath;
-      }
-    }
     if (params.ensureDirectory) {
       fs.mkdirSync(ownedSessionPath, { recursive: true });
-      const legacySessionPath = getLegacySessionPath(storageManager, params.sessionId, {
-        ensureParent: false,
-      });
-      const legacyAgentId = fs.existsSync(legacySessionPath)
-        ? readSessionAgentIdFromPath(legacySessionPath)
-        : null;
-      if (
-        legacySessionPath !== ownedSessionPath &&
-        fs.existsSync(legacySessionPath) &&
-        // The oldest global sessions predate persisted agent ownership. The explicit agent scope
-        // is authoritative for those records; a conflicting recorded owner is still rejected.
-        (!legacyAgentId || legacyAgentId === normalizedAgentId)
-      ) {
-        migrateLegacyCodexState(legacySessionPath, ownedSessionPath);
-      }
       rememberSessionPath(params.sessionId, {
         path: ownedSessionPath,
         found: true,
@@ -276,16 +210,4 @@ export const resolveSessionPath = (
     });
   }
   return ownedSessionPath;
-};
-
-export const discoverCanonicalSessionAgentIds = (
-  storageManager: FileStorageManager,
-  sessionId: string
-): string[] => {
-  const sessionPath = getLegacySessionPath(storageManager, sessionId, { ensureParent: false });
-  if (!fs.existsSync(sessionPath)) {
-    return [];
-  }
-  const agentId = readSessionAgentIdFromPath(sessionPath);
-  return agentId ? [agentId] : [];
 };

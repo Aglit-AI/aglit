@@ -270,9 +270,20 @@ function prepareNativeBrowser(options: LocalOptions | RelayOptions, local: boole
   }
   const server = object(servers.cua_repl, 'MCP server');
   const allowed = ['command', 'args', 'enabled', 'enabled_tools', 'omit_tools_from', 'startup_timeout_sec', 'tools', 'env_vars', 'env'];
+  const args = server.args;
+  const accessPreload = path.join(installed, 'require-browser-access.mjs');
+  // Preserve the installed vendor's access initializer. Only this reviewed preload
+  // beside the admitted plugin may precede the absolute REPL entry point.
+  const hasAccessPreload = Array.isArray(args) && args.length === 3 &&
+    args[0] === '--import' && args[1] === pathToFileURL(accessPreload).href &&
+    typeof args[2] === 'string' && path.isAbsolute(args[2]) &&
+    fs.realpathSync(accessPreload) === path.join(fs.realpathSync(installed), 'require-browser-access.mjs') &&
+    fs.readFileSync(accessPreload, 'utf8').trim() === 'process.env.BROWSER_USE_ACCESS_EXECUTOR_ID ??= "";';
+  const hasDirectEntry = Array.isArray(args) && args.length === 1 &&
+    typeof args[0] === 'string' && path.isAbsolute(args[0]);
   if (Object.keys(server).some(key => !allowed.includes(key)) || server.enabled !== true ||
     typeof server.command !== 'string' || !path.isAbsolute(server.command) ||
-    !Array.isArray(server.args) || server.args.length !== 1 || !path.isAbsolute(server.args[0])) {
+    (!hasDirectEntry && !hasAccessPreload)) {
     throw new Error('Unsupported installed native browser MCP command.');
   }
   const env = object(server.env, 'MCP environment');

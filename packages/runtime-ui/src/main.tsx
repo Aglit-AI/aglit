@@ -23,7 +23,7 @@ import {
   resolveBrowserHostedStartupPath,
   resolveInitialLocalView,
 } from './config/app-startup-paths';
-import { isRemoteBrowserRoutePath, isRemoteDevHostLocation } from './config/remote-route-paths';
+import { isLocalDesktopRoute, isRemoteBrowserRoutePath, isRemoteDevHostLocation } from './config/remote-route-paths';
 import { clearRemoteRuntimeWindowState, isRemoteRuntimeScoped } from './config/remote-runtime';
 import { installStaleChunkRecovery } from './config/stale-chunk-recovery';
 // Initialize i18n before rendering - must be imported early
@@ -80,8 +80,12 @@ const isRemotePageMode =
   isRemoteRuntimeScoped() ||
   (typeof window !== 'undefined' && isRemoteDevHostLocation(window.location)) ||
   startupPathname.startsWith('/employees/') ||
-  isRemoteAccessPath ||
+  (isRemoteAccessPath && !isLocalDesktopRoute(startupPathname)) ||
   isRemoteBrowserRoutePath(startupPathname);
+const isNativeSetupMode = startupPathname === '/setup/local-employee' ||
+  (Boolean(mobileNativeRuntimeBridge() || privateNativeRuntimeBridge()) &&
+    !startupSearchParams.has('cloud') && startupSearchParams.get('login') !== '1' &&
+    !startupPathname.startsWith('/remote-access/'));
 const shouldTreatAsRemoteChat = isTwoFactorMode || isRemotePageMode;
 
 if (
@@ -159,7 +163,7 @@ if (typeof window !== 'undefined' && effectiveStartupPathname !== startupPathnam
 }
 
 // Only add minimum splash time for desktop app, not remote chat (which had issues with delays)
-const MIN_STARTUP_SCREEN_MS = isRemotePageMode ? 0 : 5000;
+const MIN_STARTUP_SCREEN_MS = isRemotePageMode || isNativeSetupMode ? 0 : 5000;
 const splashShownAt = performance.now();
 const SPLASH_DEPENDENCY_STATUS_RATIO = 0.5;
 
@@ -267,11 +271,7 @@ root.render(
             <div data-testid="remote-desktop-webrtc-host-surface" />
           </RemoteDesktopWebRtcHostProvider>
         </Suspense>
-      ) : (window.location.pathname === '/setup/local-employee'||
-        ((mobileNativeRuntimeBridge() ||
-          privateNativeRuntimeBridge())&&
-          !startupSearchParams.has('cloud')&&startupSearchParams.get('login')!=='1'&&
-          !window.location.pathname.startsWith('/remote-access/'))) ? (
+      ) : isNativeSetupMode ? (
         <Suspense fallback={<div role="status" className="flex min-h-screen items-center justify-center">Loading setup…</div>}>
           <CustomerHostConsolePage />
         </Suspense>
@@ -315,7 +315,7 @@ if (typeof window !== 'undefined') {
 // For remote chat, RemoteChatPage now controls when splash hides so there is no
 // handoff to a second loading surface. Desktop app still hides after APIs load.
 scheduleDependencyStatusMessage();
-if (isRemotePageMode || startupSearchParams.get('aglitSecurityCodeWindow') === '1') {
+if (isRemotePageMode || isNativeSetupMode || startupSearchParams.get('aglitSecurityCodeWindow') === '1') {
   window.requestAnimationFrame(() => {
     window.requestAnimationFrame(() => {
       scheduleInitialSplashHide();

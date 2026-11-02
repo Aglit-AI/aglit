@@ -1,3 +1,6 @@
+// Hosted local apps use the public account bootstrap instead of a Desktop bridge.
+declare const __AGLIT_HOSTED_LOCAL_APP__: boolean | undefined;
+
 const DEFAULT_LOCAL_PUBLIC_API_PORT = '8787';
 const DEFAULT_LOCAL_SUBDOMAIN_PROXY_PORT = '8788';
 const DEFAULT_LOCAL_WEB_VITE_PORT = '5173';
@@ -159,6 +162,13 @@ export const isLocalAppHostname = (hostname: string): boolean => {
 
 export const isLocalDevHostname = (hostname: string): boolean => {
   const normalized = normalizeHostname(hostname);
+  if (
+    typeof __AGLIT_HOSTED_LOCAL_APP__ !== 'undefined' &&
+    __AGLIT_HOSTED_LOCAL_APP__ === true &&
+    isLocalAppHostname(normalized)
+  ) {
+    return false;
+  }
   return (
     isLegacyLocalDevHostname(normalized) ||
     isLocalDevDomainHostname(normalized) ||

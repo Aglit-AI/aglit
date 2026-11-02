@@ -191,8 +191,10 @@ export class NativeExecutionAdmission {
     try {
     await this.settings.getSettings();
     const beforeSettingsEpoch = this.settings.getExecutionSettingsEpoch();
-    if (beforeSettingsEpoch === null || isCustomerVmOnlyHost())
-      throw new NativeExecutionAdmissionError();
+    stage='settings-epoch';
+    if (beforeSettingsEpoch === null) throw new NativeExecutionAdmissionError();
+    stage='host-composition';
+    if (isCustomerVmOnlyHost()) throw new NativeExecutionAdmissionError();
     // Current enrolled-device authority selects the native proof, never an old
     // VM preference. A claimed managed identity only requires stricter proof.
     const managedNative = this.hasManagedClaims() || managedRuntimeRegistry.some(
@@ -239,7 +241,7 @@ export class NativeExecutionAdmission {
     this.until = Date.now() + 5000;
     if (changed) { this.epoch++; this.notify(); }
     }catch(error){
-      if(this.lastFailureStage!==stage||Date.now()-this.failureLoggedAt>30000){this.lastFailureStage=stage;this.failureLoggedAt=Date.now();console.warn('[NativeExecutionAdmission] denied',{stage});}
+      if(this.lastFailureStage!==stage||Date.now()-this.failureLoggedAt>30000){this.lastFailureStage=stage;this.failureLoggedAt=Date.now();console.error('[NativeExecutionAdmission] denied',{stage});}
       throw error;
     }
   }

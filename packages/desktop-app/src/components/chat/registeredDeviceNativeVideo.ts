@@ -1,0 +1,232 @@
+/** Continuous native H.264 wire v1; see runtime-api.openapi.yaml. */
+import {
+  avcCFromSpsPps,
+  findSpsPps,
+  nalsToLengthPrefixed,
+  splitAnnexBNals,
+} from './registeredDeviceNativeAnnexB';
+
+const NATIVE_VIDEO_CAPTURE_FPS = 15;
+
+function createOutputTrack(
+  width: number,
+  height: number
+): {
+  mediaStream: MediaStream;
+  push: (frame: VideoFrame) => Promise<void>;
+  stop: () => void;
+} {
+  // MediaStreamTrackGenerator is present in Electron but WebRTC does not
+  // send those tracks. canvas.captureStream is the publisher that actually
+  // produces RTP frames for the production viewer.
+  // Size the canvas from the H.264 config, draw the first decoded frame, then
+  // open captureStream. Capturing the initial fillRect leaves the sender on a
+  // black 1180x2556 surface even after later drawImage calls.
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.max(1, width);
+  canvas.height = Math.max(1, height);
+  const context = canvas.getContext('2d', { alpha: false });
+  if (!context || typeof canvas.captureStream !== 'function') {
+    throw new Error('Continuous native video decoding is unavailable');
+  }
+  let stream: MediaStream | null = null;
+  let track: (MediaStreamTrack & { requestFrame?: () => void }) | null = null;
+  const ensureStream = () => {
+    if (stream) return stream;
+    stream = canvas.captureStream(0);
+    track = (stream.getVideoTracks()[0] ?? null) as typeof track;
+    if (!track?.requestFrame) {
+      stream = canvas.captureStream(NATIVE_VIDEO_CAPTURE_FPS);
+      track = (stream.getVideoTracks()[0] ?? null) as typeof track;
+    }
+    if (track) track.contentHint = 'detail';
+    return stream;
+  };
+  return {
+    get mediaStream() {
+      return ensureStream();
+    },
+    push: async frame => {
+      context.drawImage(frame, 0, 0, canvas.width, canvas.height);
+      ensureStream();
+      track?.requestFrame?.();
+    },
+    stop: () => {
+      track?.stop();
+    },
+  };
+}
+
+export async function createRegisteredNativeVideo(
+  source: ReadableStream<Uint8Array>,
+  abort: () => void
+) {
+  if (typeof VideoDecoder === 'undefined') {
+    abort();
+    throw new Error('Continuous native video decoding is unavailable');
+  }
+  const reader = source.getReader();
+  let publisher: ReturnType<typeof createOutputTrack> | null = null;
+  let stopped = false;
+  let configured = false;
+  let needsKey = true;
+  let resolveReady!: (mediaStream: MediaStream) => void;
+  let rejectReady!: (error: unknown) => void;
+  const ready = new Promise<MediaStream>((resolve, reject) => {
+    resolveReady = resolve;
+    rejectReady = reject;
+  });
+  const cleanup = () => {
+    if (stopped) return;
+    stopped = true;
+    clearTimeout(startupTimer);
+    abort();
+    void reader.cancel().catch(() => undefined);
+    if (decoder.state !== 'closed') decoder.close();
+    publisher?.stop();
+  };
+  const fail = (error: unknown) => {
+    if (stopped) return;
+    rejectReady(error);
+    cleanup();
+    publisher?.mediaStream.getVideoTracks()[0]?.dispatchEvent(new Event('ended'));
+  };
+  const decoder = new VideoDecoder({
+    output: frame => {
+      if (stopped || !publisher) {
+        frame.close();
+        return;
+      }
+      const currentPublisher = publisher;
+      void currentPublisher
+        .push(frame)
+        .then(() => {
+          clearTimeout(startupTimer);
+          resolveReady(currentPublisher.mediaStream);
+        }, fail)
+        .finally(() => frame.close());
+    },
+    error: fail,
+  });
+  const startupTimer = setTimeout(() => fail(new Error('Native video produced no frame')), 30_000);
+  let chunk: Uint8Array = new Uint8Array(0);
+  let offset = 0;
+  const readExact = async (length: number) => {
+    const bytes = new Uint8Array(length);
+    let written = 0;
+    while (written < length) {
+      if (stopped) throw new Error('Native video stopped');
+      if (offset === chunk.length) {
+        const next = await reader.read();
+        if (next.done) throw new Error('Native video ended unexpectedly');
+        chunk = next.value;
+        offset = 0;
+        if (!chunk.length) continue;
+      }
+      const count = Math.min(length - written, chunk.length - offset);
+      bytes.set(chunk.subarray(offset, offset + count), written);
+      written += count;
+      offset += count;
+    }
+    return bytes;
+  };
+  const pump = async () => {
+    let codedWidth = 0;
+    let codedHeight = 0;
+    while (!stopped) {
+      const header = await readExact(16);
+      const view = new DataView(header.buffer);
+      const length = view.getUint32(0);
+      const kind = view.getUint8(4);
+      const timestamp = view.getBigUint64(8);
+      if (
+        length > 16 * 1024 * 1024 ||
+        view.getUint8(5) !== 1 ||
+        view.getUint16(6) !== 0 ||
+        timestamp > BigInt(Number.MAX_SAFE_INTEGER)
+      ) {
+        throw new Error('Invalid native video packet');
+      }
+      const payload = await readExact(length);
+      if (kind === 1) {
+        const config = JSON.parse(new TextDecoder().decode(payload)) as {
+          codec?: string;
+          codedWidth?: number;
+          codedHeight?: number;
+        };
+        const { codec } = config;
+        if (
+          !codec ||
+          !/^avc1\.[0-9a-f]{6}$/i.test(codec) ||
+          !config.codedWidth ||
+          !config.codedHeight ||
+          !Number.isInteger(config.codedWidth) ||
+          !Number.isInteger(config.codedHeight) ||
+          config.codedWidth < 1 ||
+          config.codedHeight < 1 ||
+          config.codedWidth > 8192 ||
+          config.codedHeight > 8192
+        ) {
+          throw new Error('Invalid native video configuration');
+        }
+        codedWidth = config.codedWidth;
+        codedHeight = config.codedHeight;
+        publisher ??= createOutputTrack(codedWidth, codedHeight);
+        needsKey = true;
+      } else if (kind === 2 || kind === 3) {
+        if (!codedWidth || !codedHeight || !length || (needsKey && kind !== 2)) {
+          throw new Error('Native video keyframe required');
+        }
+        const nals = splitAnnexBNals(payload);
+        if (!nals.length) throw new Error('Native video access unit was empty');
+        if (kind === 2) {
+          const sets = findSpsPps(nals);
+          if (!sets) throw new Error('Native video keyframe omitted SPS/PPS');
+          const description = avcCFromSpsPps(sets.sps, sets.pps);
+          const exactConfig = {
+            codec: `avc1.${Array.from(sets.sps.subarray(1, 4))
+              .map(value => value.toString(16).padStart(2, '0'))
+              .join('')}`,
+            codedWidth,
+            codedHeight,
+            description,
+            optimizeForLatency: true,
+          };
+          const support = await VideoDecoder.isConfigSupported(exactConfig);
+          if (!support.supported) throw new Error('Native H.264 configuration is unsupported');
+          if (stopped) return;
+          if (configured) await decoder.flush();
+          decoder.configure(exactConfig);
+          configured = true;
+        }
+        if (!configured) throw new Error('Native video keyframe required');
+        if (decoder.decodeQueueSize > 24) continue;
+        const sampleNals = nals.filter(nal => {
+          const type = nal[0] & 0x1f;
+          return type !== 9;
+        });
+        decoder.decode(
+          new EncodedVideoChunk({
+            type: kind === 2 ? 'key' : 'delta',
+            timestamp: Number(timestamp),
+            data: nalsToLengthPrefixed(sampleNals),
+          })
+        );
+        needsKey = false;
+      } else {
+        throw new Error(
+          kind === 4 && !length ? 'Native video ended' : 'Native video source failed'
+        );
+      }
+    }
+  };
+  void pump().catch(fail);
+  try {
+    const mediaStream = await ready;
+    if (stopped) throw new Error('Native video stopped during startup');
+    return { mediaStream, cleanup };
+  } catch (error) {
+    cleanup();
+    throw error;
+  }
+}

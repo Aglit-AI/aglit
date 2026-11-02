@@ -2,7 +2,8 @@ import { CallToolResult } from '@aglit-ai/types';
 import { container } from 'tsyringe';
 
 import { DesktopService } from '../../../../core/desktop-automation-service';
-import { SessionManager } from '../../../../core/session-manager';
+import { FileStorageManager } from '../../../../core/file-storage-manager';
+import { resolveSessionPath } from '../../../../chat/session-path-resolver';
 import {
   TerminalSecurityOptions,
   TerminalService,
@@ -592,8 +593,7 @@ Confirm the session is active with \`p1_terminal\` \`{"action":"list"}\`.`,
 
     if (agentId) {
       try {
-        const sessionManager = container.resolve<SessionManager>(SessionManager);
-        resolvedWorkingDirectory = sessionManager.getSessionPath(agentId, sessionId);
+        resolvedWorkingDirectory = resolveSessionPath(container.resolve<FileStorageManager>('StorageManager'), { agentId, sessionId, ensureDirectory: true });
       } catch (error) {
         console.warn(
           '⚠️ [TypeTool] Failed to resolve session path for auto-created terminal:',

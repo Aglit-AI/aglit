@@ -3157,10 +3157,9 @@ async function submitAppStoreVersionForReview(params) {
   if(params.packageRelease){
     const uploadCustody=require('./ios-package-upload.cjs');
     const selected=uploadCustody.packageSource(params.sourceReceipt).built;
-    if(selected.version!==version||selected.platform!=='ios')throw Error('Exact saved iOS release required before native evidence admission');
+    if(selected.version!==version||selected.platform!=='ios')throw Error('Exact saved iOS release required before review submission');
     const native=assertExportedIpaApnsEnvironment(selected.artifact);
-    if(native.version!==version||String(native.build)!==String(build)||native.bundleId!=='ai.aglit.mobile'||!(await uploadCustody.packageUpload(params.sourceReceipt,selected.artifact,native)).uploaded)throw Error('Exact completed iOS upload required before native evidence admission');
-    await require('../../../scripts/deploy/apple-native-review-evidence.cjs').admitNativeReviewEvidence({appId:String(config.appId),bundleId:'ai.aglit.mobile',source:selected.source,version,build:String(build),buildId:processedBuild.id,artifactSha256:selected.sha256,uploadedAt:Date.parse(processedBuild.attributes?.uploadedDate)});
+    if(native.version!==version||String(native.build)!==String(build)||native.bundleId!=='ai.aglit.mobile'||!(await uploadCustody.packageUpload(params.sourceReceipt,selected.artifact,native)).uploaded)throw Error('Exact completed iOS upload required before review submission');
   }
   token = createAppStoreConnectJwt(config);
   const reviewCompliance = require('../../../scripts/deploy/apple-subscription-review.cjs');

@@ -226,6 +226,27 @@ def consumer_pin(path, native):
     return str(pin)
 
 
+def remove_owned_cohort(path):
+    # Go module caches deliberately use read-only directories. Normalize only
+    # owner write permission before deletion, so rmtree cannot leave a cohort
+    # without its manifest/owner marker after hitting those directories.
+    if not owned_cohort(path):
+        raise RuntimeError('Owned native cache cohort required')
+    native = path.stat()
+    directories = []
+    def unreadable(error):
+        raise RuntimeError('Unreadable native cache preserved') from error
+    for directory, children, files in os.walk(path, followlinks=False, onerror=unreadable):
+        for entry in [Path(directory)] + [Path(directory) / name for name in children + files]:
+            value = entry.lstat()
+            if value.st_uid != os.getuid() or value.st_dev != native.st_dev:
+                raise RuntimeError('Unknown native cache ownership preserved')
+        directories.append(Path(directory))
+    for directory in directories:
+        directory.chmod(directory.stat().st_mode | 0o200)
+    shutil.rmtree(path)
+
+
 def prune(cohorts, current):
     completed, incomplete = [], []
     for path in cohorts.iterdir():
@@ -245,7 +266,7 @@ def prune(cohorts, current):
         candidate = next((path for path in reversed(completed) if not pinned(path)), None)
         if candidate is None:
             raise RuntimeError('Native cohort capacity protected by consumers/incomplete builds; verify native closure before explicit retirement')
-        shutil.rmtree(candidate)
+        remove_owned_cohort(candidate)
         completed.remove(candidate)
 
 
@@ -336,10 +357,16 @@ def main():
                 raise RuntimeError('Native archive consumer changed')
             manifest['consumerPinPath'] = consumer_pin(current, consumer)
             print(json.dumps(manifest)); return
+        device_sdk = output(['xcrun', '--sdk', 'iphoneos', '--show-sdk-path'])
+        device_clang = output(['xcrun', '--sdk', 'iphoneos', '--find', 'clang'])
         env = {**os.environ, 'JAVA_HOME': java, 'RUSTUP_TOOLCHAIN': '1.95.0', 'IPHONEOS_DEPLOYMENT_TARGET': '15.1',
                'PATH': str(Path(java) / 'bin') + os.pathsep + os.environ['PATH'],
                'GRADLE_USER_HOME': str(current / 'gradle-cache'), 'KONAN_DATA_DIR': str(current / 'konan-cache'),
-               'CARGO_HOME': str(current / 'cargo-cache'), 'CARGO_TARGET_DIR': str(current / 'rust-target')}
+               'CARGO_HOME': str(current / 'cargo-cache'), 'CARGO_TARGET_DIR': str(current / 'rust-target'),
+               # /usr/bin/python3 can supply a macOS SDKROOT. Pin the device
+               # compiler explicitly rather than inheriting that host default.
+               'SDKROOT': device_sdk, 'CC_aarch64_apple_ios': device_clang,
+               'CXX_aarch64_apple_ios': output(['xcrun', '--sdk', 'iphoneos', '--find', 'clang++'])}
         # Cargo/rustup executables remain installed toolchain inputs; Cargo registry
         # and all native compiler outputs belong to this bounded cohort.
         if not complete_archive(codex):

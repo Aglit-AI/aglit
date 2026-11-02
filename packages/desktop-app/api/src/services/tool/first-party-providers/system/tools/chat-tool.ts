@@ -230,7 +230,7 @@ import { container } from 'tsyringe';
 import { ChatHistoryTool } from './chat-history-tool';
 import { AgentManagementService } from '../../../../agent/agent-management-service';
 import { FileStorageManager } from '../../../../core/file-storage-manager';
-import { SessionManager } from '../../../../core/session-manager';
+import { getAgentSessionPath } from '../../../../chat/session-path-resolver';
 import { PendingUserMessageService } from '../../../../chat/pending-user-message-service';
 import { getTaskContinuationAuthor } from '../../../../chat/task-continuation-author';
 import { resolveMessageOrigin } from '../../../../chat/message-origin-runtime';
@@ -317,11 +317,10 @@ export class ChatTool extends ChatInvocationTool {
 
   constructor(
     agentService: AgentManagementService,
-    sessionManager: SessionManager,
     sessionOrchestrator: ChatOrchestratorService,
     chatHistoryTool: ChatHistoryTool
   ) {
-    super(agentService, sessionManager, sessionOrchestrator);
+    super(agentService, sessionOrchestrator);
     this.chatHistoryTool = chatHistoryTool;
   }
 
@@ -3110,13 +3109,7 @@ export class ChatTool extends ChatInvocationTool {
     preferredSessionId?: string
   ) {
     const sessionId = preferredSessionId ?? this.generateSessionId();
-    const sessionPath = await this.sessionManager.initializeSession({
-      agentId,
-      sessionId,
-      agentName: agentConfig.name,
-      agentDescription: agentConfig.description,
-      tools: agentConfig.toolIds ?? [],
-    });
+    const sessionPath = getAgentSessionPath(container.resolve<FileStorageManager>('StorageManager'), agentId, sessionId, { ensureDirectory: true });
     await this.ensureSessionIdentityConfig(sessionPath, {
       agentId,
       sessionId,

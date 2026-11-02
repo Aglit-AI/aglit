@@ -138,7 +138,7 @@ export function useAssignedStreamDevices(scope: {
           scopeKey,
           devices: result.devices,
           participants: result.participants ?? [],
-          ownerAgentId: result.assignment?.agentId,
+          ownerAgentId: result.assignment?.agentId ?? agentId,
         });
         setError(null);
       } catch {

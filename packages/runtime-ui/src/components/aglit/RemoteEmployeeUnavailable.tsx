@@ -17,6 +17,8 @@ export function RemoteEmployeeUnavailable({
   onSelect,
   onRefresh,
   onRetry,
+  retryLabel = 'Retry connection',
+  authError,
   error,
   connecting = false,
 }: {
@@ -25,6 +27,8 @@ export function RemoteEmployeeUnavailable({
   onSelect: (deviceId: string) => void;
   onRefresh: () => void | Promise<void>;
   onRetry: () => void;
+  retryLabel?: string;
+  authError?: string | null;
   error?: string | null;
   connecting?: boolean;
 }) {
@@ -110,13 +114,13 @@ export function RemoteEmployeeUnavailable({
         />
         <main className="flex flex-1 flex-col items-center justify-center gap-4 px-6 text-center">
           <h1 className="text-xl font-semibold" role="status">
-            {updateRequired ? 'An app update is required' : connecting ? `Connecting to ${name}…` : `${name} is unavailable`}
+            {authError ? 'Sign-in didn’t finish' : updateRequired ? 'An app update is required' : connecting ? `Connecting to ${name}…` : `${name} is unavailable`}
           </h1>
           <p className="max-w-md text-sm text-neutral-600">
-            {updateRequired
+            {authError || (updateRequired
               ? 'Your installed app needs a newer version to connect. You can use the web app in Safari or Chrome while waiting for the update.'
               : connecting ? 'Trying the connection again.'
-                : 'We can’t connect right now. You can switch employees above or try connecting again.'}
+                : 'We can’t connect right now. You can switch employees above or try connecting again.')}
           </p>
           {updateRequired && selectedDeviceId ? (
             <a className="rounded-lg bg-neutral-900 px-4 py-2 text-sm font-medium text-white hover:bg-neutral-700"
@@ -129,7 +133,7 @@ export function RemoteEmployeeUnavailable({
             onClick={onRetry}
             className="rounded-lg bg-neutral-900 px-4 py-2 text-sm font-medium text-white hover:bg-neutral-700"
           >
-            {connecting ? 'Connecting…' : 'Retry connection'}
+            {connecting ? 'Connecting…' : retryLabel}
           </button>
         </main>
       </div>

@@ -1,0 +1,90 @@
+# Private Aglit development client
+
+The separate iOS identity is `ai.aglit.mobile.dev`, displayed as **Aglit (Dev)**
+with a DEV badge. Its signed native shell opens an embedded development UI first,
+then switches to `https://metro.aglit.app` when the private server is reachable.
+Native changes require a new internal TestFlight build.
+Metro watches the existing checkout, including shared UI changes. This is a
+private development environment with its own accounts and storage.
+
+## Local services
+
+All service listeners bind to `127.0.0.1`. Tailscale Serve forwards tailnet TCP
+443 to the local TLS gateway on 58443, preserving `aglit.app` in the address bar.
+Cloudflare supplies DNS only for this stack. No Cloudflare Tunnel or Funnel is
+used. DNS points apex and wildcard names to Agle's Tailscale address. Existing
+explicit legacy DNS records are separate and are not changed by these helpers.
+
+- `scripts/dev/tailscale-dev-gateway.cjs <private gateway.json>`: TLS and hostname
+  routing over HTTP/2 with bounded stream concurrency; rejects production proxy
+  shortcuts and production redirects.
+- `scripts/dev/start-private-dev-api.cjs`: local Wrangler Worker, new signing
+  keys, isolated KV/R2/DO persistence under
+  `~/.aglit-ai/development/private-dev-api`.
+- `scripts/dev/start-private-dev-web.cjs`: existing website, app and Desktop Vite
+  configurations, isolated caches, source aliases and private HMR routing.
+- `packages/mobile-app/scripts/prepare-development-client.cjs <new output>`:
+  snapshots authored native files into a fresh Pipeline directory; replaces Dev
+  bundle identifiers, app group, callback scheme, icon and pinned Metro URL.
+  JavaScript source remains linked to the checkout. This does not build/upload.
+- `packages/mobile-app/scripts/start-development-client.cjs <prepared output>`:
+  starts a separate watching Metro on 57882 with development-only endpoints.
+  Expo CLI 54.0.24 omits the actual bind host despite `--localhost`; this helper
+  supplies loopback to its server in this process only. Revalidate the adapter
+  when upgrading Expo. Verify the real listener, not just the advertised URL.
+
+The private web runner defines `__AGLIT_HOSTED_LOCAL_APP__=true`. This selects
+public account bootstrap for the configured local app hostname, instead of the
+legacy Desktop-injected-device bootstrap. The default remains the existing
+local development behavior; this setting changes routing, not authorization.
+
+The installed launch agents are `ai.aglit.development.{tls-gateway,private-api,
+private-web,metro}`. Their logs and generated native outputs live under the
+owning Pipeline directory. Restart only the relevant owned agent after a helper
+change. Ordinary source changes use Vite HMR or Metro Fast Refresh.
+
+## Native scene lifecycle
+
+The iOS 27 SDK requires scene adoption. The isolated Dev preparer declares a
+single window scene and appends the owned development scene adapter to its
+native snapshot, preserving the production Xcode project. Expo SDK 54 requires
+its root preparation before the app-delegate launch subscribers run. The scene
+adapter attaches that prepared window to the UIWindowScene, forwards links and
+lifecycle events through the existing Expo app delegate. The Dev-only generated
+provider removes Expo launcher hooks while retaining DevMenu and normal React
+startup. The bundle phase embeds production-mode JavaScript with private development
+endpoints in the Debug native shell. Expo development devtools require a server
+URL and throw for an embedded file bundle; the private Metro source still uses
+development JavaScript and Fast Refresh. The normal native packager provider is
+also pinned to private HTTPS rather than guessing a LAN address.
+After React loads, the connection adapter checks the private manifest, admits
+only HTTPS Metro assets on `metro.aglit.app`, and uses React Native reload to
+connect live source. It retries while active and shows bundled/live status.
+An unreachable private server keeps the bundled UI; private API operations still
+require Tailscale. A manifest alone does not prove a visible Aglit window. Verify native startup on a
+physical phone before uploading, and distinguish its OS from the reporting phone.
+
+## Signing and operation
+
+Builds must use the canonical heavy-build admission, native input preparation,
+compiler cache ownership and existing distribution keychain. The native input
+helper pins the device SDK and target C/C++ compilers through `xcrun --sdk
+iphoneos`; `/usr/bin/python3` can otherwise supply a host macOS SDKROOT.
+Export only with
+Dev profiles and `testFlightInternalTestingOnly=true`. Never call production
+release defaults or change the shared production Xcode project for Dev signing.
+App Store Connect has a separate Aglit (Dev) app and internal tester group.
+A successful upload does not establish processing, tester availability or an
+installed phone test; verify each separately. Use physical authorized phones,
+never mobile simulators.
+
+The local API starts with no production identities or devices. Initialize only
+an authorized development owner, then use the normal email challenge/session
+flow. Without separate development mail credentials, email codes are logged
+locally; there is no fixed code or authentication bypass. Do not copy production
+mail credentials into the development environment.
+
+TLS material is private under `~/.aglit-ai/development/private-dev-access`.
+The initial certificate expires January 30, 2027. Renewal is not automated;
+`scripts/dev/issue-private-dev-certificate.cjs` supports the DNS challenge flow.
+TestFlight builds also require periodic replacement before their normal expiry.

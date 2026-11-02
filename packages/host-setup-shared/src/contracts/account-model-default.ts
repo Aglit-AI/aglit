@@ -9,6 +9,7 @@ export function accountModelDefault(provider: string, models: readonly { id: str
     codex: ['gpt-6.1-sol', 'gpt-6-sol', 'gpt-6-luna', 'gpt-5.6-sol', 'gpt-5.6-luna'],
     grok: ['grok-4.7-build-fast', 'grok-4.7', 'grok-4.6'],
     claude: ['claude-sonnet-4-6', 'claude-sonnet-4.6', 'claude-haiku-4-6', 'claude-haiku-4.6'],
+    copilot: ['gpt-4.1', 'gpt-4o-mini'],
   };
   return preferences[provider]?.find(id => available.has(id)) ?? models[0]?.id ?? null;
 }

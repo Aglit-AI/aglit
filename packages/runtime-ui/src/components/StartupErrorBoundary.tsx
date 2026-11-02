@@ -33,6 +33,11 @@ export class StartupErrorBoundary extends Component<{ children: ReactNode }, { f
       const errors = (diagnostics.__AGLIT_ERROR_LOG__ ??= []);
       if (errors.length < 20) {
         errors.push({ type: 'render', message: error.message, stack: error.stack });
+        void fetch('/__aglit_dev_startup_error', {
+          method: 'POST', credentials: 'omit', headers: {'content-type': 'application/json'},
+          body: JSON.stringify({kind: 'error', message: `${error.name}: ${error.message}`.slice(0, 1800),
+            file: `${error.stack || ''} ${info.componentStack || ''}`.slice(0, 500)}),
+        }).catch(() => {});
       }
     }
     reportMobileWebViewRenderError(error, info);

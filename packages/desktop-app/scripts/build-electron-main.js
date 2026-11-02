@@ -244,6 +244,10 @@ async function build() {
             build.onResolve({ filter: /^@aglit-ai\/types$/ }, () => ({
               path: path.resolve(packageDir, '../types/src/index.ts'),
             }));
+            build.onResolve({ filter: /^@aglit-ai\/runtime-api\/node\/approvals\// }, args => ({
+              path: path.resolve(packageDir, '../runtime-api/src/node',
+                args.path.slice('@aglit-ai/runtime-api/node/'.length) + '.ts'),
+            }));
           },
         },
         {

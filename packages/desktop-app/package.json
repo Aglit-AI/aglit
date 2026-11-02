@@ -116,11 +116,12 @@
     "maintenance:managed:access:add-email": "node ../../scripts/deploy/add-managed-remote-access-email.mjs",
     "enterprise:vanity:check": "node scripts/validate-enterprise-vanity-workspaces.mjs",
     "enterprise:share-links": "node scripts/generate-enterprise-share-links.mjs",
-    "build:deps:raw": "pnpm --filter @aglit-ai/types run build && pnpm --filter @aglit-ai/runtime-api run build:node && pnpm --filter @aglit-ai/crypto run build && pnpm --filter @aglit-ai/public-api-client run build && pnpm --filter @aglit-ai/sdk run build && pnpm --filter @aglit-ai/host-setup-shared run build:native",
-    "build:deps:source:raw": "pnpm --filter @aglit-ai/types run generate:interfaces && pnpm --filter @aglit-ai/types run dev && pnpm --filter @aglit-ai/runtime-api run build:node && pnpm --filter @aglit-ai/crypto run build && pnpm --filter @aglit-ai/public-api-client run build && pnpm --filter @aglit-ai/sdk run build && pnpm --filter @aglit-ai/host-setup-shared run build:native",
+    "build:deps:raw": "pnpm --filter @aglit-ai/types run build && pnpm --filter @aglit-ai/crypto run build && pnpm --filter @aglit-ai/public-api-client run build && pnpm --filter @aglit-ai/sdk run build && pnpm --filter @aglit-ai/host-setup-shared run build:native",
+    "build:deps:source:raw": "pnpm --filter @aglit-ai/types run generate:interfaces && pnpm --filter @aglit-ai/types run dev && pnpm --filter @aglit-ai/crypto run build && pnpm --filter @aglit-ai/public-api-client run build && pnpm --filter @aglit-ai/sdk run build && pnpm --filter @aglit-ai/host-setup-shared run build:native",
     "build:control-plane": "node scripts/build-electron-main.js --control-plane-only",
     "build:pipeline": "node scripts/build-pipeline.cjs",
     "package:pipeline": "node scripts/load-env.js \"NODE_ENV=production pnpm run build:pipeline && node scripts/run-electron-builder-with-retry.js --config electron-builder.config.cjs\"",
+    "release:github": "node ../../scripts/deploy/github-package-release.cjs desktop-app",
     "prebuild:app": "node ../../scripts/dev/low-resource-run.js -- node scripts/run-prebuild.js",
     "build:app": "pnpm run build:ui && pnpm run build:api && pnpm run build:electron && pnpm run prepare:runtime && node scripts/write-build-info.js",
     "repair:dev-native": "node scripts/postdeploy.js"
@@ -129,7 +130,6 @@
     "@aglit-ai/crypto": "workspace:*",
     "@aglit-ai/public-api-client": "workspace:*",
     "@aglit-ai/runtime-api": "workspace:*",
-    "@aglit-ai/runtime-ui": "workspace:*",
     "@aglit-ai/sdk": "workspace:*",
     "@aglit-ai/shared-ui": "workspace:*",
     "@aglit-ai/types": "workspace:*",
@@ -231,7 +231,6 @@
     "@img/sharp-win32-x64": "0.35.5"
   },
   "devDependencies": {
-    "npm": "11.21.1",
     "@aglit-ai/pipeline-app": "workspace:*",
     "7zip-bin": "^5.2.0",
     "@electron/notarize": "^3.1.1",

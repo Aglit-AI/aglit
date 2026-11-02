@@ -117,7 +117,6 @@ import {
   DesktopService,
   stopRecordingForSessionFromRegistry,
 } from '../../../core/desktop-automation-service';
-import { SessionManager } from '../../../core/session-manager';
 import { FileStorageManager } from '../../../core/file-storage-manager';
 import { resolveSessionPath, getAgentSessionPath } from '../../../chat/session-path-resolver';
 import { WindowRecordingService } from '../../../core/window/window-recording-service';
@@ -307,7 +306,6 @@ export class SystemToolsProvider {
 
   constructor(
     @inject('AgentManagementService') private agentService: AgentManagementService,
-    @inject('SessionManager') private sessionManager: SessionManager,
     @inject(ChatOrchestratorService) private sessionOrchestrator: ChatOrchestratorService,
     @inject(RemoteMcpSessionService) private remoteMcpSessionService: RemoteMcpSessionService,
     @inject(StreamStateRepository) private streamStateRepository: StreamStateRepository,
@@ -355,7 +353,6 @@ export class SystemToolsProvider {
     );
     this.chatTool = new ChatTool(
       this.agentService,
-      this.sessionManager,
       this.sessionOrchestrator,
       this.chatHistoryTool
     );

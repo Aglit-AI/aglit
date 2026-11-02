@@ -1,4 +1,5 @@
 import { randomUUID } from 'crypto';
+import { isDeviceMaintenanceTask } from './default-device-tasks';
 import { persistTaskLifecycleEvent } from '../chat/task-lifecycle-presentation';
 import * as fs from 'fs';
 import * as path from 'path';
@@ -3170,7 +3171,10 @@ export class TaskService {
       localTaskReads.push(
         ...(await Promise.all(
           localTaskEntries.slice(start, start + 16).map(async ([key, task]) => {
-            if (getTaskDefinitionAgentId(task) === 'myra-personalization') {
+            // Retire the removed built-in schedule while retaining its chat and run history.
+            // Match the code-owned identity, never a user task's display name.
+            if (isDeviceMaintenanceTask(task) ||
+                getTaskDefinitionAgentId(task) === 'myra-personalization') {
               await this.storageManager.delete(TASK_DATABASE, key);
               return { task: null, expiredTaskId: null as string | null };
             }

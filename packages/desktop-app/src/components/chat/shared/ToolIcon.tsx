@@ -1,0 +1,74 @@
+import React, { memo } from 'react';
+
+import type { ToolPresentation } from '@aglit-ai/types';
+import { Wrench } from 'lucide-react';
+
+import type { ToolPresentationModel } from '../../../stores/toolPresentationStore';
+import { normalizeToolIdentifier } from '../toolIdentifiers';
+import { resolveCoreToolPillGlyph } from './ToolPillGlyph';
+import { ToolPillIcon } from './ToolPillIcon';
+
+type ToolIconProps = {
+  presentation?:
+    | (Pick<ToolPresentationModel, 'glyph' | 'icon'> &
+        Partial<Pick<ToolPresentationModel, 'rawToolName' | 'execution'>>)
+    | null;
+  toolPresentation?: Pick<ToolPresentation, 'resolvedToolId' | 'appIcon'> | null;
+  src?: string | null;
+  iconClassName?: string;
+  glyphClassName?: string;
+  fallback?: React.ReactNode;
+  tone?: 'default' | 'dark';
+};
+
+const applyTone = (node: React.ReactNode, tone: ToolIconProps['tone']): React.ReactNode => {
+  if (tone !== 'dark' || !React.isValidElement(node)) {
+    return node;
+  }
+  const existingStyle = (node.props as { style?: React.CSSProperties }).style;
+  return React.cloneElement(node as React.ReactElement<{ style?: React.CSSProperties }>, {
+    style: { ...existingStyle, color: '#0a0a0a' },
+  });
+};
+
+export const ToolIcon = memo(function ToolIcon({
+  presentation,
+  toolPresentation,
+  src,
+  iconClassName = 'rounded-sm',
+  glyphClassName = 'h-3.5 w-3.5 shrink-0 text-white',
+  fallback = null,
+  tone = 'default',
+}: ToolIconProps) {
+  if (presentation?.glyph) {
+    return <>{applyTone(presentation.glyph, tone)}</>;
+  }
+
+  const fallbackIcon = fallback ?? (
+    <Wrench className="h-3.5 w-3.5 shrink-0 text-slate-600" aria-hidden="true" />
+  );
+  const toolId = presentation?.rawToolName ?? toolPresentation?.resolvedToolId;
+  const normalizedToolId = normalizeToolIdentifier(toolId);
+  const action = presentation?.execution?.arguments?.action;
+  const normalizedAction = typeof action === 'string' ? action.trim().toLowerCase() : null;
+  if (
+    normalizedToolId === 'p1_wait' ||
+    normalizedToolId === 'p1_system_wait' ||
+    (normalizedToolId === 'p1_system' && normalizedAction === 'wait')
+  ) {
+    return (
+      <>{applyTone(resolveCoreToolPillGlyph(toolId, glyphClassName, normalizedAction), tone)}</>
+    );
+  }
+  const iconSrc = src ?? presentation?.icon ?? toolPresentation?.appIcon ?? null;
+  if (iconSrc) {
+    return <ToolPillIcon src={iconSrc} className={iconClassName} fallback={fallbackIcon} />;
+  }
+
+  const semanticGlyph = resolveCoreToolPillGlyph(toolId, glyphClassName);
+  if (semanticGlyph) {
+    return <>{applyTone(semanticGlyph, tone)}</>;
+  }
+
+  return <>{applyTone(fallbackIcon, tone)}</>;
+});

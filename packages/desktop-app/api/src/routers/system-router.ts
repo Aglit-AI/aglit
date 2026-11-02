@@ -4063,8 +4063,10 @@ export function createSystemRouter(
   const ttsPreviewHandler = async (req: Request, res: Response): Promise<void> => {
     const { text, voice } = req.body as { text?: string; voice?: string };
 
-    if (!text) {
-      res.status(400).json({ success: false, error: 'Text is required' });
+    if (typeof text !== 'string' || !text.trim() ||
+        Object.keys(req.body).some(key => key !== 'text' && key !== 'voice') ||
+        (voice !== undefined && typeof voice !== 'string')) {
+      res.status(400).json({ success: false, error: 'Provide text and an optional voice only' });
       return;
     }
 

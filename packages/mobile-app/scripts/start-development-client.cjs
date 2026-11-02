@@ -1,0 +1,51 @@
+#!/usr/bin/env node
+'use strict';
+const fs = require('node:fs');
+const path = require('node:path');
+const os = require('node:os');
+const {spawn} = require('node:child_process');
+
+function start(output) {
+  const sourceRoot = path.resolve(__dirname, '../../..');
+  const pipeline = fs.realpathSync(path.join(os.homedir(), '.aglit-ai/pipelines'));
+  if (!path.isAbsolute(output) || !output.startsWith(pipeline + path.sep) || fs.realpathSync(output) !== output) throw Error('Canonical isolated development output required');
+  const manifest = JSON.parse(fs.readFileSync(path.join(output, 'development-client.json'), 'utf8'));
+  if (manifest.kind !== 'aglit-isolated-ios-development-client-v1' || manifest.sourceRoot !== sourceRoot || manifest.bundleId !== 'ai.aglit.mobile.dev' || manifest.scheme !== 'aglit-ai-dev' || manifest.metroOrigin !== 'https://metro.aglit.app') throw Error('Separate Aglit Dev client required');
+  const env = {...process.env};
+  // Platform overrides and Expo's dotenv loader must not restore production.
+  for (const key of Object.keys(env)) if (key.startsWith('EXPO_PUBLIC_') || key === 'CI') delete env[key];
+  const filename = path.join(output, 'metro.env');
+  const stat = fs.lstatSync(filename);
+  if (!stat.isFile() || stat.isSymbolicLink() || stat.uid !== process.getuid() || stat.mode & 0o077 || stat.size > 16384) throw Error('Private development environment required');
+  for (const line of fs.readFileSync(filename, 'utf8').trim().split('\n')) {
+    const index = line.indexOf('='), key = line.slice(0, index), value = line.slice(index + 1);
+    if (index < 1 || !/^(EXPO_PUBLIC_[A-Z_]+|EXPO_PACKAGER_PROXY_URL|EXPO_NO_DOTENV)$/.test(key) || /aglit\.ai|[\r\0]/.test(value)) throw Error('Development-only public configuration required');
+    env[key] = value;
+  }
+  if (env.EXPO_PUBLIC_ENVIRONMENT_IOS !== 'development' || env.EXPO_PUBLIC_API_BASE_URL_IOS !== 'https://console.aglit.app/api' || env.EXPO_PACKAGER_PROXY_URL !== manifest.metroOrigin || env.EXPO_NO_DOTENV !== '1') throw Error('Private development endpoints required');
+  Object.assign(env, {NODE_ENV: 'development', EXPO_OFFLINE: '1', EXPO_NO_TELEMETRY: '1', TMPDIR: path.join(output, 'metro-tmp')});
+  fs.mkdirSync(env.TMPDIR, {recursive: true, mode: 0o700});
+  const child = spawn(process.execPath, [__filename, '--metro-child', 'start', '--dev-client', '--scheme', manifest.scheme, '--localhost', '--port', '57882', '--max-workers', '1'], {cwd: path.join(output, 'source/packages/mobile-app'), env, stdio: 'inherit'});
+  for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, () => child.kill(signal));
+  child.once('error', error => {console.error(error.message); process.exitCode = 1;});
+  child.once('exit', code => process.exit(code ?? 1));
+  return child;
+}
+module.exports = {start};
+if (require.main === module && process.argv[2] === '--metro-child') {
+  // Expo 54's --localhost changes advertised URLs but omits the listen host.
+  // Scope the missing bind option to this process, preserving shared installs.
+  const cliPackage = require.resolve('@expo/cli/package.json');
+  if (JSON.parse(fs.readFileSync(cliPackage, 'utf8')).version !== '54.0.24') throw Error('Revalidate private Metro binding for the installed Expo CLI');
+  const forkFile = path.join(path.dirname(cliPackage), 'build/src/start/server/metro/runServer-fork.js');
+  const fork = require(forkFile);
+  const runServer = fork.runServer;
+  const privateRunServer = (bundler, config, options, ...rest) => {
+    if (config.server.port !== 57882) throw Error('Private Metro port required');
+    return runServer(bundler, config, {...options, host: '127.0.0.1'}, ...rest);
+  };
+  require.cache[forkFile].exports = {...fork, runServer: privateRunServer};
+  const cli = path.join(path.resolve(__dirname, '../../..'), 'node_modules/expo/bin/cli');
+  process.argv = [process.execPath, cli, ...process.argv.slice(3)];
+  require(cli);
+} else if (require.main === module) start(path.resolve(process.argv[2]));

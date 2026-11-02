@@ -509,7 +509,7 @@ export async function startElectronBridgeServer(
   });
 
   // Execute JavaScript in renderer
-  // Optional: pass `targetWindow: "main" | "session-overlay"` or a concrete `windowId`
+  // Optional: target a concrete windowId; otherwise use the main window.
   bridgeApp.post('/bridge/execute-js', async (req: Request, res: Response) => {
     if (!executeJsBridgeEnabled) {
       return res.status(403).json({
@@ -550,19 +550,14 @@ export async function startElectronBridgeServer(
 
       if (normalizedWindowId !== null) {
         targetWindow = windows.find(win => win.id === normalizedWindowId) || null;
-      } else if (targetWindowType === 'session-overlay') {
-        // Explicitly target the session overlay
-        targetWindow =
-          windows.find(win => win.webContents.getURL().includes('session-overlay')) || null;
       } else {
-        // Default ('main'): target main window (not session-overlay)
+        // Default: target the main window.
         // First check if mainWindow reference is valid
         if (mainWindow && !mainWindow.isDestroyed()) {
           targetWindow = mainWindow;
         } else {
-          // Find main window by URL (not session-overlay)
+          // Use the remaining product window.
           targetWindow =
-            windows.find(win => !win.webContents.getURL().includes('session-overlay')) ||
             windows[0] ||
             null;
         }

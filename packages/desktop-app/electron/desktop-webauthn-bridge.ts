@@ -3,6 +3,7 @@ import * as fs from 'node:fs/promises';
 import * as net from 'node:net';
 import * as os from 'node:os';
 import * as path from 'node:path';
+import { inspect as inspectCombinedExtension } from '../../chrome-extension/browser-host.cjs';
 
 const DEVELOPMENT_EXTENSION_ID = 'iofbnhmcehcinljmjnjgmneadmpjchag';
 const LEASE_MS = 12_000;
@@ -77,7 +78,7 @@ export class DesktopWebAuthnBridge {
   private readonly secret = crypto.randomBytes(32).toString('hex');
   private readonly configPath: string;
   private extensionId = DEVELOPMENT_EXTENSION_ID;
-  private expectedVersion = '1.2.67';
+  private expectedVersion = '';
   private socketId: string | null = null;
   private socketObservations = false;
   private socketFocus = false;
@@ -232,11 +233,19 @@ export class DesktopWebAuthnBridge {
     return { success: true };
   }
 
+  private matchesExtensionIdentity(id: unknown, version: unknown): boolean {
+    if (id === this.extensionId && version === this.expectedVersion) return true;
+    try {
+      const installed = inspectCombinedExtension(this.userDataPath);
+      return installed.installed && installed.enabled && installed.id === id && installed.version === version;
+    } catch { return false; }
+  }
+
   private async start(): Promise<void> {
     // An idle bridge can reopen after an update. Derive identity afresh rather
     // than retaining managed metadata that may have been removed or replaced.
     this.extensionId = DEVELOPMENT_EXTENSION_ID;
-    this.expectedVersion = '1.2.67';
+    this.expectedVersion = '';
     const root = path.join(this.userDataPath, 'deploy', 'chrome-extension-managed');
     const metadataPath = path.join(root, 'metadata.json');
     let metadataExists = true;
@@ -256,6 +265,10 @@ export class DesktopWebAuthnBridge {
           !/^\d+(\.\d+){2,3}$/.test(metadata.version)) throw new Error('Managed extension identity does not match its original key.');
       this.extensionId = id;
       this.expectedVersion = metadata.version;
+    } else {
+      const prepared = inspectCombinedExtension(this.userDataPath);
+      this.extensionId = prepared.id;
+      this.expectedVersion = prepared.version;
     }
     await fs.mkdir(path.dirname(this.configPath), { recursive: true, mode: 0o700 });
     // Serialize generation startup. A live predecessor retains its descriptor and socket.
@@ -354,7 +367,7 @@ export class DesktopWebAuthnBridge {
         if (!authenticated) {
           if (!record(message) || !keys(message, ['type', 'version', 'extensionId', 'extensionVersion', 'secret', 'supported', 'observationProtocol', 'focusProtocol']) ||
               message.type !== 'hello' || message.version !== 1 || message.supported !== true ||
-              message.extensionId !== this.extensionId || typeof message.extensionVersion !== 'string' ||
+              !this.matchesExtensionIdentity(message.extensionId, message.extensionVersion) || typeof message.extensionVersion !== 'string' ||
               !/^\d+(\.\d+){2,3}$/.test(message.extensionVersion) || typeof message.secret !== 'string' ||
               !/^[0-9a-f]{64}$/.test(message.secret) ||
               !crypto.timingSafeEqual(Buffer.from(message.secret), Buffer.from(this.secret)) || this.socket ||
@@ -363,6 +376,8 @@ export class DesktopWebAuthnBridge {
             socket.destroy(); return;
           }
           authenticated = true;
+          this.extensionId = message.extensionId as string;
+          this.expectedVersion = message.extensionVersion as string;
           clearTimeout(timer);
           this.socket = socket;
           this.socketId = crypto.randomUUID();

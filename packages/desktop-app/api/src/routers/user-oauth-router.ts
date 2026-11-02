@@ -3,6 +3,7 @@
  */
 
 import { SuccessTemplates } from '@aglit-ai/types';
+import { createDesktopOAuthState } from '../../../../host-setup-shared/src/contracts/desktop-oauth-callback';
 import type { PublicApiRouteInput } from '@aglit-ai/public-api-client';
 import { createHash, randomBytes } from 'crypto';
 import * as fs from 'fs';
@@ -35,7 +36,6 @@ const APPLE_CLIENT_ID = process.env.APPLE_CLIENT_ID || 'ai.aglit.signin'; // Ser
 const APPLE_OAUTH_REDIRECT_URI = 'https://console.aglit.ai/auth/apple/callback';
 const FACEBOOK_OAUTH_REDIRECT_URI =
   process.env.AGLIT_FACEBOOK_OAUTH_REDIRECT_URI || 'https://console.aglit.ai/oauth/callback';
-const FACEBOOK_DESKTOP_STATE_MARKER = '::facebook-desktop::';
 const GOOGLE_LOGIN_SCOPES = [
   'openid',
   'https://www.googleapis.com/auth/userinfo.profile',
@@ -199,7 +199,8 @@ interface OAuthRequestSession {
   state: string;
   redirectUrl?: string;
   createdAt: Date;
-  provider?: 'google' | 'facebook' | 'x' | 'microsoft';
+  provider?: 'google' | 'facebook' | 'x' | 'microsoft' | 'apple';
+  oauthRedirectUri?: string;
   requestedScopes?: string[];
   codeVerifier?: string;
   oauthTokenSecret?: string;
@@ -209,7 +210,8 @@ interface StoredOAuthRequestSession {
   state: string;
   redirectUrl?: string;
   createdAt: string;
-  provider?: 'google' | 'facebook' | 'x' | 'microsoft';
+  provider?: 'google' | 'facebook' | 'x' | 'microsoft' | 'apple';
+  oauthRedirectUri?: string;
   requestedScopes?: string[];
   codeVerifier?: string;
   oauthTokenSecret?: string;
@@ -241,9 +243,6 @@ type SpoofState = {
 
 const BUILTIN_COMPANY_DOMAIN = 'aglit.ai';
 const BUILTIN_COMPANY_NAME = 'Aglit AI, Inc.';
-const getDefaultDesktopAppScheme = (): string =>
-  process.env.AGLIT_APP_SCHEME ||
-  (process.env.NODE_ENV === 'development' ? 'aglit-ai-dev' : 'aglit-ai');
 
 const ENV_LINE_PATTERN = /^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)\s*$/;
 
@@ -298,11 +297,12 @@ const findMonorepoRoot = (startDir: string): string | null => {
   return null;
 };
 
-const buildFacebookDesktopOAuthState = (): string => {
-  const nonce = Math.random().toString(36).substring(7);
-  const port = process.env.SERVER_PORT || '49117';
-  return `${nonce}${FACEBOOK_DESKTOP_STATE_MARKER}${getDefaultDesktopAppScheme()}::${port}`;
-};
+// The hosted callback is registered once; state routes its result back to the
+// original runtime. Only that runtime holds and validates the nonce/attempt.
+const buildDesktopOAuthState = (provider: 'google' | 'facebook'): string =>
+  createDesktopOAuthState(provider,
+    process.env.AGLIT_RUNTIME_SUPERVISOR_MAIN_PORT || process.env.SERVER_PORT || '49117',
+    randomBytes(32).toString('base64url'));
 
 const deriveBuiltinCompanyAssociation = (email: string): AssociatedCompanyInfo | null => {
   const normalized = typeof email === 'string' ? email.trim().toLowerCase() : '';
@@ -350,14 +350,10 @@ export class UserOAuthRouter {
     return envValues;
   }
 
-  /**
-   * Use the stable supervisor port for packaged runtimes so Google OAuth survives
-   * generation changes; standalone development uses its local server port.
-   */
+  /** Google registers the hosted callback once; the existing console relay
+   * returns the code/state to the originating runtime's loopback callback. */
   public static get DEFAULT_REDIRECT_URI(): string {
-    const port =
-      process.env.AGLIT_RUNTIME_SUPERVISOR_MAIN_PORT || process.env.SERVER_PORT || '49117';
-    return `http://localhost:${port}/oauth/google/callback`;
+    return 'https://console.aglit.ai/oauth/callback';
   }
 
   public static get FACEBOOK_REDIRECT_URI(): string {
@@ -452,7 +448,7 @@ export class UserOAuthRouter {
     process.env.AGLIT_FACEBOOK_APP_ID ||
     process.env.FACEBOOK_APP_ID ||
     process.env.META_APP_ID ||
-    '';
+    '1457037565868722';
   private static readonly MICROSOFT_CLIENT_ID =
     process.env.AGLIT_MICROSOFT_LOGIN_CLIENT_ID ||
     process.env.AGLIT_MICROSOFT_CLIENT_ID ||
@@ -721,7 +717,7 @@ export class UserOAuthRouter {
       csrfToken?: string;
     };
   }): UserOAuthSession {
-    const sessionId = Math.random().toString(36).substring(7);
+    const sessionId = randomBytes(32).toString('base64url');
     const now = new Date();
     const sessionExpiry = new Date(now.getTime() + 24 * 60 * 60 * 1000);
     const tokenExpiresIn =
@@ -848,6 +844,7 @@ export class UserOAuthRouter {
       requestedScopes: session.requestedScopes,
       codeVerifier: session.codeVerifier,
       oauthTokenSecret: session.oauthTokenSecret,
+      oauthRedirectUri: session.oauthRedirectUri,
     };
     await this.saveRequestSessionsToStorage(stored);
   }
@@ -855,6 +852,11 @@ export class UserOAuthRouter {
   private async getOAuthRequestSession(state: string): Promise<OAuthRequestSession | null> {
     const existing = UserOAuthRouter.sessions.get(state);
     if (existing) {
+      const age = Date.now() - existing.createdAt.getTime();
+      if (!Number.isFinite(age) || age < 0 || age > 15 * 60_000) {
+        await this.removeOAuthRequestSession(state);
+        return null;
+      }
       return existing;
     }
 
@@ -872,7 +874,13 @@ export class UserOAuthRouter {
       requestedScopes: entry.requestedScopes,
       codeVerifier: entry.codeVerifier,
       oauthTokenSecret: entry.oauthTokenSecret,
+      oauthRedirectUri: entry.oauthRedirectUri,
     };
+    const age = Date.now() - session.createdAt.getTime();
+    if (!Number.isFinite(age) || age < 0 || age > 15 * 60_000) {
+      await this.removeOAuthRequestSession(state);
+      return null;
+    }
     UserOAuthRouter.sessions.set(state, session);
     return session;
   }
@@ -1151,7 +1159,7 @@ export class UserOAuthRouter {
    */
   private async getGoogleAuthUrl(req: Request, res: Response) {
     try {
-      const state = randomBytes(32).toString('base64url');
+      const state = buildDesktopOAuthState('google');
       const redirectUrl = req.query.redirect as string;
       const requestedScopes = this.withGoogleIdentityScopesForOAuth(
         this.resolveRequestedGoogleScopes(req.query.scopes, GOOGLE_LOGIN_SCOPES)
@@ -1163,6 +1171,8 @@ export class UserOAuthRouter {
         redirectUrl,
         createdAt: new Date(),
         requestedScopes,
+        provider: 'google',
+        oauthRedirectUri: UserOAuthRouter.DEFAULT_REDIRECT_URI,
       };
       await this.storeOAuthRequestSession(session);
 
@@ -1298,16 +1308,16 @@ export class UserOAuthRouter {
    */
   private async handleGoogleCallback(req: Request, res: Response) {
     try {
-      const { code, state } = req.query;
+      const { code, state, error } = req.query;
 
-      if (!code || !state) {
+      if (typeof state !== 'string' || typeof code !== 'string' && typeof error !== 'string') {
         return res.status(400).json({ error: 'Missing authorization code or state' });
       }
 
       // Verify state
       const session = await this.getOAuthRequestSession(state as string);
 
-      if (!session) {
+      if (!session || session.provider !== 'google') {
         return res.status(400).json({
           error: 'Invalid or expired state',
           message:
@@ -1322,10 +1332,18 @@ export class UserOAuthRouter {
       const googleClientConfig = UserOAuthRouter.resolveGoogleOAuthClientConfig(
         session.requestedScopes ?? GOOGLE_LOGIN_SCOPES
       );
+      if (typeof error === 'string') {
+        await this.removeOAuthRequestSession(state);
+        return res.status(400).json({ error: 'Sign-in was cancelled or denied. Start sign-in again.' });
+      }
+      if (req.query.iss !== undefined && req.query.iss !== 'https://accounts.google.com') {
+        return res.status(400).json({ error: 'Unexpected OAuth issuer' });
+      }
+
       const requestPayload = {
         provider: 'google',
         authorizationCode: code as string,
-        redirectUri: UserOAuthRouter.DEFAULT_REDIRECT_URI,
+        redirectUri: session.oauthRedirectUri,
         oauthClientId: googleClientConfig.clientId,
         oauthCredentialSource: googleClientConfig.credentialSource,
       };
@@ -1405,13 +1423,14 @@ export class UserOAuthRouter {
 
   private async getFacebookAuthUrl(req: Request, res: Response) {
     try {
-      const state = buildFacebookDesktopOAuthState();
+      const state = buildDesktopOAuthState('facebook');
       const redirectUrl = req.query.redirect as string;
 
       const session: OAuthRequestSession = {
         state,
         redirectUrl,
         createdAt: new Date(),
+        provider: 'facebook',
       };
       await this.storeOAuthRequestSession(session);
 
@@ -1428,19 +1447,24 @@ export class UserOAuthRouter {
 
   private async handleFacebookCallback(req: Request, res: Response) {
     try {
-      const { code, state } = req.query;
+      const { code, state, error } = req.query;
 
-      if (!code || !state) {
+      if (typeof state !== 'string' || typeof code !== 'string' && typeof error !== 'string') {
         return res.status(400).json({ error: 'Missing authorization code or state' });
       }
 
       const session = await this.getOAuthRequestSession(state as string);
-      if (!session) {
+      if (!session || session.provider !== 'facebook') {
         return res.status(400).json({
           error: 'Invalid or expired state',
           message:
             'OAuth session has expired or is invalid. Please start the sign-in process again.',
         });
+      }
+
+      if (typeof error === 'string') {
+        await this.removeOAuthRequestSession(state);
+        return res.status(400).json({ error: 'Sign-in was cancelled or denied. Start sign-in again.' });
       }
 
       const requestPayload = {
@@ -1465,7 +1489,7 @@ export class UserOAuthRouter {
         throw new Error('No user data returned from Cloudflare Worker');
       }
 
-      const sessionId = Math.random().toString(36).substring(7);
+      const sessionId = randomBytes(32).toString('base64url');
       const now = new Date();
       const sessionExpiry = new Date(now.getTime() + 24 * 60 * 60 * 1000);
       const tokenExpiresIn = workerData.expiresIn || 3600;
@@ -1569,7 +1593,7 @@ export class UserOAuthRouter {
         });
       }
 
-      const state = Math.random().toString(36).substring(7);
+      const state = randomBytes(32).toString('base64url');
       const redirectUrl = req.query.redirect as string;
       const pkcePair = createPkcePair();
 
@@ -1619,7 +1643,7 @@ export class UserOAuthRouter {
       }
 
       const session = await this.getOAuthRequestSession(state as string);
-      if (!session) {
+      if (!session || session.provider !== 'microsoft') {
         return res.status(400).json({
           error: 'Invalid or expired state',
           message:
@@ -1648,7 +1672,7 @@ export class UserOAuthRouter {
         throw new Error('No user data returned from Cloudflare Worker');
       }
 
-      const sessionId = Math.random().toString(36).substring(7);
+      const sessionId = randomBytes(32).toString('base64url');
       const now = new Date();
       const sessionExpiry = new Date(now.getTime() + 24 * 60 * 60 * 1000);
       const tokenExpiresIn = workerData.expiresIn || 3600;
@@ -1778,7 +1802,7 @@ export class UserOAuthRouter {
       }
 
       const session = await this.getOAuthRequestSession(oauthToken as string);
-      if (!session) {
+      if (!session || session.provider !== 'x') {
         return res.status(400).json({
           error: 'Invalid or expired oauth_token',
           message:
@@ -1814,7 +1838,7 @@ export class UserOAuthRouter {
         throw new Error('No user data returned from Cloudflare Worker');
       }
 
-      const sessionId = Math.random().toString(36).substring(7);
+      const sessionId = randomBytes(32).toString('base64url');
       const now = new Date();
       const sessionExpiry = new Date(now.getTime() + 24 * 60 * 60 * 1000);
       const tokenExpiresIn =
@@ -1889,7 +1913,7 @@ export class UserOAuthRouter {
         });
       }
 
-      const state = `apple::desktop::${Math.random().toString(36).substring(7)}`;
+      const state = `apple::desktop::${randomBytes(32).toString('base64url')}`;
       const redirectUrl = req.query.redirect as string;
 
       // Store session for callback validation (shared with Google OAuth sessions)
@@ -1897,6 +1921,7 @@ export class UserOAuthRouter {
         state,
         redirectUrl,
         createdAt: new Date(),
+        provider: 'apple',
       };
       await this.storeOAuthRequestSession(session);
 
@@ -1969,14 +1994,11 @@ export class UserOAuthRouter {
         return res.status(400).json({ error: 'Missing id_token' });
       }
 
-      // Verify the state matches our stored session (if provided)
-      if (state) {
-        const session = await this.getOAuthRequestSession(state);
-        if (session) {
-          // Clean up the session
-          await this.removeOAuthRequestSession(state);
-        }
+      const session = typeof state === 'string' ? await this.getOAuthRequestSession(state) : null;
+      if (!session || session.provider !== 'apple') {
+        return res.status(400).json({ error: 'Invalid or expired state' });
       }
+      await this.removeOAuthRequestSession(state);
 
       // Call the Cloudflare Worker API to validate the token and get/create the user
       const response = await createDesktopPublicApiClient().request('/users/create-with-oauth', {

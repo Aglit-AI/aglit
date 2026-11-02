@@ -3369,7 +3369,7 @@ export const TasksPage = React.memo(function TasksPage() {
           });
     return source.filter(
       summary =>
-        (creatorScope === 'all' ||
+        (isMobileNativeRuntimeView() || creatorScope === 'all' ||
           taskMatchesCreator(getTaskSettingsRecord(summary), currentUserEmail)) &&
         summaryMatchesSearch(summary, taskSearch) &&
         (selectedTaskTag === 'all' ||

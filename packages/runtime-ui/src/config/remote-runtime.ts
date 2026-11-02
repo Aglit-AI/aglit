@@ -2,7 +2,7 @@ import { isPrivateNativeRuntimeView } from '../api/private-native-runtime';
 import { isVanityWorkspaceHostname } from '@aglit-ai/types';
 
 import { isRemoteAccessPagePath, REMOTE_API_PREFIX, resolveRemoteRuntimeApiBaseUrl } from './api';
-import { isRemoteDevHostLocation, matchRemoteRoute } from './remote-route-paths';
+import { isLocalDesktopRoute, isRemoteDevHostLocation, matchRemoteRoute } from './remote-route-paths';
 import { useRemoteScopeStore } from '../stores/remoteScopeStore';
 
 export interface RemoteRuntimeState {
@@ -163,6 +163,11 @@ export const isRemoteRuntimeScoped = (
 
 export const getRemoteRuntime = (): RemoteRuntimeState => {
   if (isPrivateNativeRuntimeView()) return {enabled:false,pageBasePath:null,apiBasePath:null,authReady:false};
+  // Shared page paths such as /tasks exist locally too. Only explicit remote
+  // routes may select remote transport inside the native Desktop renderer.
+  if (typeof window !== 'undefined' && isLocalDesktopRoute(window.location.pathname)) {
+    return { enabled: false, pageBasePath: null, apiBasePath: null, authReady: false };
+  }
   const remoteScopeState = useRemoteScopeStore.getState();
   const apiBasePath =
     normalizeText(remoteScopeState.apiBasePath) ?? inferRemoteApiBasePathFromLocation();

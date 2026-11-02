@@ -1,4 +1,4 @@
-import { isCustomerHostGuestView } from '../api/customer-host-transport';
+import { privateNativeRuntimeBridge } from '../api/private-native-runtime';
 import { useTypedTranslation } from '@/i18n';
 import {
   type DependencySetupStatus,
@@ -544,7 +544,7 @@ export const Sidebar = memo(function Sidebar({
   }, [consumeNavigation, onNavigate, openChatDialog, pendingNavigation, remoteScoped, savedModel]);
 
   const refreshSetupStatus = React.useCallback(async () => {
-    if (remoteScoped || isCustomerHostGuestView()) {
+    if (remoteScoped || privateNativeRuntimeBridge()) {
       return;
     }
     try {
@@ -605,7 +605,7 @@ export const Sidebar = memo(function Sidebar({
 
   // Fetch user settings and agent remote access states on component mount
   React.useEffect(() => {
-    if (remoteScoped || isCustomerHostGuestView()) {
+    if (remoteScoped || privateNativeRuntimeBridge()) {
       return;
     }
 

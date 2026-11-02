@@ -94,10 +94,16 @@ export function useTaskEmployeeDirectory(scope: TaskCollectionScope, enabled: bo
   const directory = manager ? managerDirectory.data : source.data;
   const error = source.error || (manager ? managerDirectory.error : null);
   const owner = directory?.self;
+  const employees = directory
+    ? Array.from(new Map(
+        [...(owner ? [owner] : []), ...directory.employees, ...directory.teammates]
+          .map(employee => [employee.employeeId, employee] as const)
+      ).values())
+    : [];
   return {
     collectionScope,
     owner,
-    employees: directory ? [...(owner ? [owner] : []), ...directory.employees] : [],
+    employees,
     sourceEmployee: source.data?.self,
     ready: !enabled || Boolean(ready && directory && !error),
     tasksReady: !enabled || ready,

@@ -7,7 +7,7 @@ import { registerNativeChatReads } from './native-chat-read';
 import { initializeComputerUse, isComputerUse, isComputerUseHeaded } from './computer-use';
 import { setComputerUseWindowMode } from './computer-use-window';
 import { getComputerUsePermissionStatus, requestComputerUsePermissions } from './computer-use-permissions';
-import { executeComputerUseControl } from '../api/src/services/sdk/computer-use-control';
+import { configureComputerUseTray } from './computer-use-tray';
 import { configureSourceDevelopmentSdkOperator, isSourceDevelopmentSdkRuntime } from '../api/source-development-sdk-operator';
 import { runtimeApiAuthorization } from '../api/src/middleware/local-sdk-http-authorization';
 import { admitLocalSdkVoiceUpgrade } from '../api/src/middleware/local-sdk-voice-authorization';
@@ -3014,7 +3014,7 @@ import {
   PushNotificationService,
   RemoteAccessService,
   RouteRegistry,
-  SessionManager,
+
   setupCSRFMiddleware,
   startRemoteAccessServer,
   startRemoteWebhookServer,
@@ -3398,7 +3398,7 @@ const ensureSelfAutomationDebugging = () => {
 // RSA services
 
 // Tool approval service
-import { PausedToolService } from '@aglit-ai/runtime-api/node/approvals/paused-tool-service';
+import { PausedToolService } from '../api/src/runtime/desktop-approvals';
 
 // Agent management service
 import { AgentManagementService } from '../api/src/services/agent/agent-management-service';
@@ -5399,27 +5399,7 @@ const refreshStatusTrayMenu = async () => {
   }
 
   if (isComputerUse()) {
-    try {
-      const command = (action: string) => executeComputerUseControl({ method: 'POST', path: '/computer-use/control', body: { action } });
-      const status = await command('status') as { name?: string; enabled: boolean; connected: boolean };
-      statusTray.setToolTip(`Aglit Computer Use — ${status.connected ? 'Connected' : status.enabled ? 'Connecting' : 'Disabled'}`);
-      statusTray.setContextMenu(Menu.buildFromTemplate([
-        { label: status.name || 'Aglit Computer Use', enabled: false },
-        { label: status.connected ? 'Anywhere Access connected' : status.enabled ? 'Anywhere Access enabled; connecting' : 'Anywhere Access disabled', enabled: false },
-        { label: status.enabled ? 'Disable Anywhere Access' : 'Enable Anywhere Access', click: () => {
-          void command(status.enabled ? 'disable' : 'enable').then(() => refreshStatusTrayMenu()).catch(error => {
-            showTrayNotification('Aglit Computer Use', error instanceof Error ? error.message : 'Access update failed');
-          });
-        } },
-        { label: 'Open Console', click: () => { void shell.openExternal('https://console.aglit.ai/'); } },
-        { type: 'separator' },
-        { label: 'Quit Aglit Computer Use', click: () => app.quit() },
-      ]));
-    } catch (error) {
-      console.warn('[ComputerUse] Tray status unavailable:', error);
-    } finally {
-      scheduleTrayMenuRefresh();
-    }
+    configureComputerUseTray(statusTray);
     return;
   }
 
@@ -7820,10 +7800,6 @@ async function initializeServices() {
 
       registerSessionAssetProtocol(storageManager);
 
-      // Initialize and register SessionManager (depends on StorageManager)
-      const sessionManager = container.resolve<SessionManager>(SessionManager);
-      container.registerInstance('SessionManager', sessionManager);
-      console.log('✅ SessionManager initialized and registered');
 
       // Initialize and register SessionHistoryService (depends on StorageManager)
       const sessionService = container.resolve<ChatHistoryService>(ChatHistoryService);
@@ -7921,6 +7897,7 @@ async function initializeServices() {
       container.registerInstance('TerminalService', terminalService);
       container.registerInstance('SystemSettingsService', systemSettingsService);
       container.registerInstance(SystemSettingsService, systemSettingsService);
+      await systemSettingsService.getSettings();
       const nativeExecutionAdmission = new NativeExecutionAdmission(storageManager, systemSettingsService);
       systemSettingsService.registerExecutionAdmission(nativeExecutionAdmission);
 
@@ -7965,7 +7942,7 @@ async function initializeServices() {
         toolApprovalService,
         liveStreamControllerService,
         remoteAccessService,
-        sessionManager,
+
         systemSettingsService
       );
       {
@@ -8252,7 +8229,7 @@ async function initializeServices() {
       // IMPORTANT: Keep in sync with index.html meta CSP - browsers enforce the intersection of both
       expressApp.use((req: any, res: any, next: any) => {
         const csp =
-          "default-src 'self'; script-src 'self' 'unsafe-inline' blob: http://localhost:* http://127.0.0.1:* https://static.cloudflareinsights.com https://www.googletagmanager.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https: file: http://localhost:* http://127.0.0.1:* aglit-ai: https://www.google-analytics.com; media-src 'self' data: blob: http://localhost:* http://127.0.0.1:* https: file: aglit-ai:; connect-src 'self' blob: http://localhost:* http://127.0.0.1:* ws://localhost:* ws://127.0.0.1:* https://api.anthropic.com https://*.googleapis.com https://accounts.google.com https://cloudflareinsights.com https://www.google-analytics.com https://region1.google-analytics.com https://analytics.google.com https://region1.analytics.google.com https://stats.g.doubleclick.net https://www.googletagmanager.com https://*.aglit.ai wss://*.aglit.ai https://*.trycloudflare.com wss://*.trycloudflare.com; worker-src 'self' blob:; frame-src 'self' http://localhost:* http://127.0.0.1:* https://drive.google.com https://*.googleapis.com https://accounts.google.com https://*.aglit.ai https://*.trycloudflare.com; form-action 'self' 'unsafe-inline' https://*.aglit.ai https://54742686000f9a2d5423f70e6b01761ebb160ce5.aglit.ai https://*.trycloudflare.com https://claude.ai https://chatgpt.com https://playground.ai.cloudflare.com https://claude.ai;";
+          "default-src 'self'; script-src 'self' 'wasm-unsafe-eval' 'unsafe-inline' blob: http://localhost:* http://127.0.0.1:* https://static.cloudflareinsights.com https://www.googletagmanager.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https: file: http://localhost:* http://127.0.0.1:* aglit-ai: https://www.google-analytics.com; media-src 'self' data: blob: http://localhost:* http://127.0.0.1:* https: file: aglit-ai:; connect-src 'self' blob: http://localhost:* http://127.0.0.1:* ws://localhost:* ws://127.0.0.1:* https://api.anthropic.com https://*.googleapis.com https://accounts.google.com https://cloudflareinsights.com https://www.google-analytics.com https://region1.google-analytics.com https://analytics.google.com https://region1.analytics.google.com https://stats.g.doubleclick.net https://www.googletagmanager.com https://*.aglit.ai wss://*.aglit.ai https://*.trycloudflare.com wss://*.trycloudflare.com; worker-src 'self' blob:; frame-src 'self' http://localhost:* http://127.0.0.1:* https://drive.google.com https://*.googleapis.com https://accounts.google.com https://*.aglit.ai https://*.trycloudflare.com; form-action 'self' 'unsafe-inline' https://*.aglit.ai https://54742686000f9a2d5423f70e6b01761ebb160ce5.aglit.ai https://*.trycloudflare.com https://claude.ai https://chatgpt.com https://playground.ai.cloudflare.com https://claude.ai;";
         res.setHeader('Content-Security-Policy', csp);
 
         // DEBUG: Log CSP for HTML requests to help diagnose VRM loading issues
@@ -9191,7 +9168,7 @@ async function initializeServices() {
         ownsFrame: isOwnedLocalProductFrame,
         routingEpoch: () => localChatSettings.getLocalChatReadEpoch(),
         admitRead: () => localChatSettings.admitLocalExecution(),
-        deviceId: () => remoteAccessService.getRegisteredDeviceId(),
+        deviceId: async () => getLocalSessionDeviceId(),
         subscribeRouting: listener => localChatSettings.subscribeLocalChatRouting(listener),
         read: path => BaseRouter.handleApiRequest({ method: 'GET', path }, { isIpc: true }),
       });
@@ -9950,7 +9927,7 @@ async function initializeServices() {
 
             // Renderer receives SSE bytes, never the local SDK credential. Requests
             // still pass the real HTTP authorization middleware and route guards.
-            const terminalIpcStreams = new Map<string, { senderId: number; controller: AbortController; credit: boolean; resume?: () => void }>();
+            const runtimeIpcStreams = new Map<string, { senderId: number; controller: AbortController; credit: boolean; resume?: () => void }>();
             const assertTerminalStreamRenderer = (event: any): void => {
               if (!mainWindow || mainWindow.isDestroyed() || event.sender !== mainWindow.webContents ||
                   event.senderFrame !== mainWindow.webContents.mainFrame) throw new Error('Terminal stream requires the owned main renderer');
@@ -9960,32 +9937,34 @@ async function initializeServices() {
               const origins = new Set([`http://localhost:${port}`, `http://127.0.0.1:${port}`, ...(isDev && ['localhost', '127.0.0.1'].includes(dev.hostname) ? [dev.origin] : [])]);
               if (!origins.has(current.origin) || current.username || current.password || current.searchParams.has('aglitRemoteDesktopHost')) throw new Error('Untrusted terminal stream renderer origin');
             };
-            ipcMain.removeHandler('terminal-stream:start');
-            ipcMain.handle('terminal-stream:start', async (event: any, args: unknown) => {
+            ipcMain.removeHandler('runtime-stream:start');
+            ipcMain.handle('runtime-stream:start', async (event: any, args: unknown) => {
               assertTerminalStreamRenderer(event);
               if (!args || typeof args !== 'object' || Array.isArray(args)) throw new Error('Invalid terminal stream request');
               const input = args as Record<string, unknown>;
               if (Object.keys(input).some(key => !['streamId', 'terminalId', 'agentId', 'sessionId', 'deviceId', 'routeKind'].includes(key))) throw new Error('Unknown terminal stream input');
               if (typeof input.streamId !== 'string' || !/^[a-f0-9-]{36}$/i.test(input.streamId)) throw new Error('Invalid stream receipt');
               const routeKind = input.routeKind ?? 'terminal';
-              if (!['terminal', 'setup', 'system_setup'].includes(routeKind as string)) throw new Error('Invalid terminal stream route kind');
+              if (!['terminal', 'setup', 'system_setup', 'task_changes'].includes(routeKind as string)) throw new Error('Invalid terminal stream route kind');
+              if (routeKind === 'task_changes' && ['terminalId', 'agentId', 'sessionId', 'deviceId'].some(key => input[key] !== undefined)) throw new Error('Task changes require the original local runtime scope');
               for (const key of ['terminalId', 'agentId', 'sessionId']) {
+                if (routeKind === 'task_changes') continue;
                 if (routeKind !== 'terminal' && key !== 'terminalId' && input[key] === undefined) continue;
                 if (typeof input[key] !== 'string' || !(input[key] as string).trim() || (input[key] as string).length > 256 || /[\x00-\x1f]/.test(input[key] as string)) throw new Error('Invalid terminal stream scope');
               }
               if (input.deviceId !== undefined && (typeof input.deviceId !== 'string' || !/^[a-f0-9]{16}$/i.test(input.deviceId))) throw new Error('Invalid terminal device selector');
-              if (terminalIpcStreams.has(input.streamId) || terminalIpcStreams.size >= 16) throw new Error('Terminal stream capacity exceeded');
+              if (runtimeIpcStreams.has(input.streamId) || runtimeIpcStreams.size >= 16) throw new Error('Terminal stream capacity exceeded');
               const streamId = input.streamId;
               const controller = new AbortController();
               const sender = event.sender;
               const frame = event.senderFrame;
               const receipt = { senderId: sender.id, controller, credit: false } as { senderId: number; controller: AbortController; credit: boolean; resume?: () => void };
-              terminalIpcStreams.set(streamId, receipt);
+              runtimeIpcStreams.set(streamId, receipt);
               const cancel = () => controller.abort();
               sender.once('destroyed', cancel);
               sender.once('did-start-navigation', cancel);
               const cleanup = () => {
-                controller.abort(); terminalIpcStreams.delete(streamId);
+                controller.abort(); runtimeIpcStreams.delete(streamId);
                 sender.removeListener('destroyed', cancel); sender.removeListener('did-start-navigation', cancel);
               };
               const waitForPull = async (): Promise<void> => {
@@ -9999,13 +9978,14 @@ async function initializeServices() {
               };
               const deliver = (payload: unknown): void => {
                 if (sender.isDestroyed() || frame.detached || sender.mainFrame !== frame) { cancel(); return; }
-                frame.send(`terminal-stream:data:${streamId}`, payload);
+                frame.send(`runtime-stream:data:${streamId}`, payload);
               };
               const port = Number(process.env.SERVER_PORT || 49117);
               if (!Number.isInteger(port) || port < 1 || port > 65535) { cleanup(); throw new Error('Invalid local runtime port'); }
-              const routePath = routeKind === 'terminal' ? `/terminal/sessions/${encodeURIComponent(input.terminalId as string)}/stream`
+              const routePath = routeKind === 'task_changes' ? '/chats/active' : routeKind === 'terminal' ? `/terminal/sessions/${encodeURIComponent(input.terminalId as string)}/stream`
                 : `${routeKind === 'system_setup' ? '/system' : ''}/setup/terminal/${encodeURIComponent(input.terminalId as string)}/stream`;
               const url = new URL(routePath, `http://127.0.0.1:${port}`);
+              if (routeKind === 'task_changes') url.searchParams.set('tasksOnly', 'true');
               if (input.agentId) url.searchParams.set('agentId', input.agentId as string);
               if (input.sessionId) url.searchParams.set('sessionId', input.sessionId as string);
               if (input.deviceId) url.searchParams.set('deviceId', input.deviceId as string);
@@ -10037,11 +10017,11 @@ async function initializeServices() {
                 return { status: response.status };
               } catch (error) { clearTimeout(connectTimeout); cleanup(); throw error; }
             });
-            ipcMain.removeHandler('terminal-stream:pull');
-            ipcMain.handle('terminal-stream:pull', (event: any, streamId: unknown) => {
+            ipcMain.removeHandler('runtime-stream:pull');
+            ipcMain.handle('runtime-stream:pull', (event: any, streamId: unknown) => {
               assertTerminalStreamRenderer(event);
               if (typeof streamId !== 'string' || !/^[a-f0-9-]{36}$/i.test(streamId)) throw new Error('Invalid stream receipt');
-              const receipt = terminalIpcStreams.get(streamId);
+              const receipt = runtimeIpcStreams.get(streamId);
               // A final pull can race the end event after owned cleanup. This is
               // a read-only no-op and does not create or authorize a stream.
               if (!receipt) return { active: false };
@@ -10049,11 +10029,11 @@ async function initializeServices() {
               if (receipt.resume) receipt.resume(); else receipt.credit = true;
               return { active: true };
             });
-            ipcMain.removeHandler('terminal-stream:cancel');
-            ipcMain.handle('terminal-stream:cancel', (event: any, streamId: unknown) => {
+            ipcMain.removeHandler('runtime-stream:cancel');
+            ipcMain.handle('runtime-stream:cancel', (event: any, streamId: unknown) => {
               assertTerminalStreamRenderer(event);
               if (typeof streamId !== 'string' || !/^[a-f0-9-]{36}$/i.test(streamId)) throw new Error('Invalid stream receipt');
-              const stream = terminalIpcStreams.get(streamId);
+              const stream = runtimeIpcStreams.get(streamId);
               if (stream && stream.senderId !== event.sender.id) throw new Error('Terminal stream receipt is not owned by this renderer');
               stream?.controller.abort();
             });

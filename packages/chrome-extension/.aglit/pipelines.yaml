@@ -1,0 +1,117 @@
+version: 1
+name: Chrome extension
+description: Prepare the combined Aglit extension, reconcile Chrome Web Store review, and hold publication for an explicit release.
+selfUpdate: true
+cache:
+  directory: ~/.aglit-ai/pipelines/chrome-extension
+inputs:
+  - ../../scripts/deploy/prepare-chrome-extension-submission.cjs
+  - ../../docs/chrome-extension/HOW-TO-PUBLISH-CHROME-EXTENSION.md
+  - ../../assets/icons/icon-128x128.png
+  - ../store-screenshots/images/catalog.json
+  - ../store-screenshots/images/apple/mac/01-multiple-chats.png
+  - ../store-screenshots/images/apple/mac/02-desktop-controls.png
+  - ../store-screenshots/images/apple/mac/04-computers.png
+  - ../store-screenshots/images/apple/mac/05-files.png
+  - ../store-screenshots/images/apple/mac/09-wide-chat.png
+stages:
+  - id: prepare
+    name: Prepare store candidate
+    command: submission:prepare
+    runner:
+      platform: darwin
+      employeeId: employee-6274c588cc041450
+    metadata:
+      - label: Chrome Web Store
+        url: https://chromewebstore.google.com/detail/bbobmchijgohbkajmidhccpdgmdfinno
+      - label: Publisher dashboard
+        url: https://chrome.google.com/webstore/devconsole/7767c08c-ee13-44ac-b013-7a20d8f9511b/bbobmchijgohbkajmidhccpdgmdfinno/edit/status
+    workflows:
+      - id: submit-review
+        name: Reconcile and submit for review
+        agent: |
+          Advance this admitted Chrome extension candidate on Agle. Read the
+          package README and docs/chrome-extension/HOW-TO-PUBLISH-CHROME-EXTENSION.md.
+          Use the exact pipeline-candidate.json path printed by the owning command;
+          never pick the newest artifact from another run. Verify sourceCommit,
+          version, content digest, archive hash, and ordered listing asset hashes.
+
+          The human authorized future extension updates through this pipeline.
+          The only destination is publisher 7767c08c-ee13-44ac-b013-7a20d8f9511b,
+          item bbobmchijgohbkajmidhccpdgmdfinno. Use its pinned public identity.
+          Use the existing release service account stored in Apple Passwords,
+          Aglit Labs, as the two aglit-chrome-webstore-service-account entries.
+          Concatenate password parts in order and base64-decode privately. Never
+          log credentials, save them in source, or include them in screenshots.
+          Use short-lived tokens; remove owned temporary keys after use. Missing
+          vault access requires the human; never create another key or access grant.
+
+          Before any store write, read the actual upload, submitted, staged and
+          published versions using API v2 fetchStatus. Version 1.2.70 was already
+          submitted on October 31, 2026 with STAGED_PUBLISH. Its verified content
+          digest is bd4204389d20870dd1913ab21b174996b24c82b06a58a729da7ba5b82de52f33.
+          This is the SHA-256 of compact JSON for path-sorted file inventory rows
+          with path, bytes and sha256, matching candidate.json. Reconcile that first
+          run against the actual review and saved gallery. The human explicitly
+          requested resubmission: 1.2.70 was withdrawn and 1.2.71 submitted with
+          STAGED_PUBLISH on October 31. Its content digest is
+          97e4ac05903de79f5b05af424987c8fc7bcdb867831123b622c7d8889d22020b.
+          Reconcile 1.2.71 before any new write. Never cancel an existing
+          review, overwrite a newer candidate, or resubmit after an uncertain response.
+          If this exact version is already pending review, staged, or published,
+          record that state and make no duplicate submission. A changed candidate
+          at an occupied version requires a source version bump; never edit the
+          admitted source or manufacture a successful new upload. Preserve an
+          unrelated active review and continue the same task when the store unlocks.
+
+          Inspect all five Mac listing images together and compare the reopened
+          gallery with the candidate's ordered files. Preserve their desktop-app
+          provenance. Remove legacy screenshot associations when replacing the
+          gallery; five library uploads alone do not prove five correct placements.
+          Use the prepared Aglit icon. Reconcile image hashes and prior placements
+          before writes, and preserve concurrent manual release ownership.
+
+          For a new version, upload the exact ZIP, wait for SUCCEEDED, update and
+          read back the listing assets, and reconcile permission explanations and
+          truthful data disclosures with the actual bundled code. Never claim no
+          user data handling or local-only processing. Do not invent compliance
+          attestations; surface a real mismatch or required human agreement.
+          Submit with publishType STAGED_PUBLISH, skipReview false, and
+          blockOnWarnings true. Read back PENDING_REVIEW and the exact submitted
+          version. Approval/publication is separate; do not publish in this workflow.
+
+          Store atomic non-secret receipts under the pipeline cache delivery/
+          directory with source commit, version, content digest, ZIP and image
+          hashes/order, item ID, observed store state, and proof paths. An upload,
+          saved draft, or locked review is not a new completed submission. Report
+          the actual state and any adoption, device, auth, or reviewer blocker.
+  - id: publish
+    name: Publish approved candidate
+    enabledByDefault: false
+    command: publication:prepare
+    runner:
+      platform: darwin
+      employeeId: employee-6274c588cc041450
+    workflows:
+      - id: publish-approved
+        name: Verify approval and release
+        agent: |
+          This stage is disabled by default. Proceed only when the human explicitly
+          enables this publication stage for this exact version. Read the package
+          publishing guide and the owning command's pipeline-candidate.json.
+          Reconcile the matching review delivery receipt and actual Store status.
+          Require that this exact content/version is staged and approved, and that
+          the compatible Desktop/Host rollout and real browser/userscript/passkey
+          acceptance are complete on the applicable original devices. Never infer
+          acceptance from compilation, packaging, review approval, or another run.
+          Preserve any remaining release hold and report it in the same task.
+          Version 1.2.70 is held: local acceptance found its Chrome minimum was
+          too low. The 1.2.71 follow-up still requires HTTPS credential, userscript,
+          Windows and fresh Host acceptance. Never publish 1.2.70 as that fix.
+          Use the existing saved service account; never change credentials or
+          publisher access. Publish only the approved item
+          bbobmchijgohbkajmidhccpdgmdfinno under publisher
+          7767c08c-ee13-44ac-b013-7a20d8f9511b. Do not skip review or upload new
+          bytes in this stage. Read back the exact live version and keep a
+          non-secret publication receipt. An already published matching version
+          is an idempotent no-op. An uncertain result must be read before retry.

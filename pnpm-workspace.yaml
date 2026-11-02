@@ -27,7 +27,6 @@ allowBuilds:
   esbuild: true
   gl: true
   keytar: true
-  # Optional binding requires system liblzma and pkg-config.
   node-liblzma: false
   node-pty: true
   nx: true

@@ -1,3 +1,4 @@
+import { authenticateRemoteDevicePairing, requiresRemoteDevicePairing } from '@aglit-ai/public-api-client/browser-device-identity';
 import { useTypedTranslation } from '@/i18n';
 
 import { FormEvent, useCallback, useEffect, useId, useRef, useState } from 'react';
@@ -6,6 +7,7 @@ import { CheckCircle2, Loader2, ShieldCheck } from 'lucide-react';
 
 import { runtimeAPI } from '../api/runtime-api';
 import { OneTimeCodeField } from '../components/shared/OneTimeCodeField';
+import { loadRemoteDeviceInventory } from '../stores/remoteDeviceInventory';
 import {
   getRemoteDeviceId,
   getRemoteSessionClientId,
@@ -103,6 +105,7 @@ const postToMobile = (message: Record<string, unknown>): void => {
 };
 
 interface RemoteTwoFactorPageProps {
+  targetDeviceName?: string;
   /** Optional callback for when 2FA completes successfully (used when embedded) */
   onComplete?: (result: {
     sessionToken: string;
@@ -124,7 +127,7 @@ interface RemoteTwoFactorPageProps {
  * When an external public key is provided (from mobile), it skips browser
  * keypair generation and uses the provided key instead.
  */
-export function RemoteTwoFactorPage({ onComplete, externalPublicKey }: RemoteTwoFactorPageProps) {
+export function RemoteTwoFactorPage({ onComplete, externalPublicKey, targetDeviceName }: RemoteTwoFactorPageProps) {
   const { t } = useTypedTranslation();
   const twoFactorCodeInputId = useId();
   const clientInstanceIdRef = useRef(getRemoteSessionClientId());
@@ -144,10 +147,14 @@ export function RemoteTwoFactorPage({ onComplete, externalPublicKey }: RemoteTwo
   const [requestingNewCode, setRequestingNewCode] = useState(false);
   const [isComplete, setIsComplete] = useState(false);
   const [isInitializing, setIsInitializing] = useState(true);
+  const [namedTarget, setNamedTarget] = useState<{ deviceId: string; name: string } | null>(null);
+  const selectedDeviceId = getRemoteDeviceId();
+  const targetName = targetDeviceName?.trim() ||
+    (namedTarget?.deviceId === selectedDeviceId ? namedTarget.name : null);
 
   // Request 2FA challenge on mount
   const runSessionValidation = useCallback(
-    async (options?: { silent?: boolean }) => {
+    async (options?: { silent?: boolean; resetChallenge?: boolean }) => {
       const silent = options?.silent ?? false;
       if (!silent) {
         setIsInitializing(true);
@@ -156,11 +163,19 @@ export function RemoteTwoFactorPage({ onComplete, externalPublicKey }: RemoteTwo
       try {
         const headers: Record<string, string> = {};
 
-        await fetchRemoteAuthenticatedAccountEmail();
+        const account = await fetchRemoteAuthenticatedAccountEmail();
 
         const deviceId = getRemoteDeviceId();
+        void loadRemoteDeviceInventory().then(inventory => {
+          const target = inventory.devices?.find(device => device.deviceId === deviceId);
+          if (target?.deviceName?.trim() && deviceId) {
+            setNamedTarget({ deviceId, name: target.deviceName.trim() });
+          }
+        }).catch(() => {});
         const { ok, payload } = await checkRemoteSurfaceAuth({
           deviceId,
+          pairDevice: Boolean(deviceId && requiresRemoteDevicePairing(deviceId, account)),
+          resetChallenge: options?.resetChallenge === true,
           headers,
         });
 
@@ -307,7 +322,7 @@ export function RemoteTwoFactorPage({ onComplete, externalPublicKey }: RemoteTwo
     setTwoFactorError(null);
 
     try {
-      await runSessionValidation({ silent: true });
+      await runSessionValidation({ silent: true, resetChallenge: true });
       setTwoFactorCode('');
     } catch (error) {
       console.error('[RemoteTwoFactor] Failed to request new code:', error);
@@ -346,38 +361,35 @@ export function RemoteTwoFactorPage({ onComplete, externalPublicKey }: RemoteTwo
 
         const clientInstanceId = clientInstanceIdRef.current;
         const deviceId = getRemoteDeviceId();
+        const account = await fetchRemoteAuthenticatedAccountEmail();
+        if (!deviceId || !account) throw new Error('An authenticated account and target computer are required for pairing.');
         let payload: any = null;
         const authResult = await runtimeAPI.authenticateAndCommitSecurityBootstrap({
           clientInstanceId,
           logPrefix: '[RemoteTwoFactor]',
           externalSigningPublicKey: useExternalKey ? externalPublicKey : null,
           request: async authBody => {
-            const requestBody: Record<string, string | undefined> = {
-              challengeId: twoFactorChallenge.challengeId,
+            return authenticateRemoteDevicePairing({
               code: digits,
-              deviceLabel: resolvedLabel,
-              clientInstanceId,
-              signingPublicKey: authBody.signingPublicKey,
-              signingKeyAlgorithm: authBody.signingKeyAlgorithm ?? undefined,
-              encryptionPublicKey: authBody.encryptionPublicKey,
-              ...(deviceId ? { deviceId } : {}),
-            };
-            const authResponse = await authenticateRemoteSurface({
-              deviceId,
-              headers: {
-                'X-Aglit-Device-Label': resolvedLabel,
+              binding: { deviceId, authenticatedEmail: account, challengeId: twoFactorChallenge.challengeId,
+                clientInstanceId, clientSigningPublicKey: authBody.signingPublicKey,
+                clientEncryptionPublicKey: authBody.encryptionPublicKey },
+              request: async pairing => {
+                const authResponse = await authenticateRemoteSurface({
+                  deviceId,
+                  headers: { 'X-Aglit-Device-Label': resolvedLabel },
+                  body: { ...authBody, signingKeyAlgorithm: authBody.signingKeyAlgorithm ?? 'Ed25519', challengeId: twoFactorChallenge.challengeId,
+                    deviceLabel: resolvedLabel, deviceId, pairing },
+                });
+                payload = authResponse.payload;
+                return authResponse.ok ? authResponse.payload : null;
               },
-              body: requestBody,
             });
-            payload = authResponse.payload;
-            return authResponse.ok && authResponse.payload?.authenticated
-              ? authResponse.payload
-              : null;
           },
         });
         payload = authResult?.payload ?? payload;
 
-        if (payload?.authenticated) {
+        if (authResult?.bootstrap && payload?.authenticated) {
           const sessionToken =
             authResult?.bootstrap?.sessionToken ?? authPayloadString(payload.sessionToken);
           const sessionId =
@@ -498,13 +510,15 @@ export function RemoteTwoFactorPage({ onComplete, externalPublicKey }: RemoteTwo
               {t('security.twoFactor.verifyDevice')}
             </h1>
             <p className="text-xs text-neutral-600">
-              {t('security.twoFactor.enterCodeDescription')}
+              {targetName
+                ? t('security.twoFactor.enterCodeForDeviceDescription', { deviceName: targetName })
+                : t('security.twoFactor.enterCodeDescription')}
             </p>
           </div>
         </div>
 
         {twoFactorChallenge ? (
-          <form className="space-y-6" onSubmit={handleSubmitTwoFactor}>
+          <form data-aglit-auth-challenge="true" className="space-y-6" onSubmit={handleSubmitTwoFactor}>
             <OneTimeCodeField
               inputId={twoFactorCodeInputId}
               label={t('security.twoFactor.sixDigitCode')}

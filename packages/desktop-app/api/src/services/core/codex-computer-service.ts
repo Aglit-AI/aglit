@@ -477,6 +477,18 @@ export class CodexComputerService {
     // browser execution uses the upstream local driver without model credentials.
     const developmentAccount = usesCustomerDevelopmentCodexAccount();
     const localBrowser = this.browserOnly && (process.env.AGLIT_LOCAL_GUEST !== '1' || developmentAccount);
+    if (localBrowser && process.platform === 'darwin') {
+      // Launch once per browser runtime; LaunchServices reuses the user's Chrome.
+      await new Promise<void>((resolve, reject) => execFile('/usr/bin/open',
+        ['-g', '-b', 'com.google.Chrome'], { timeout: 10_000, signal }, error => error ? reject(error) : resolve()));
+    } else if (localBrowser && process.platform === 'win32') {
+      const { container } = await import('tsyringe');
+      const { DesktopService } = await import('./desktop-automation-service');
+      const launched = await container.resolve(DesktopService).openApplicationWithAutomation({
+        appName: 'chrome.exe', activate: false, waitForLaunch: true,
+      });
+      if (!launched?.success) throw new Error(launched?.error || 'Google Chrome could not be opened.');
+    }
     let relayBaseUrl: string | undefined;
     let customerBrowser: Awaited<ReturnType<typeof resolveCustomerNativeBrowserClient>> | undefined;
     let customerCancellation: AbortController | undefined;

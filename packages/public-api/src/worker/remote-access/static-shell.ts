@@ -133,7 +133,6 @@ const transformViteTemplate = async (
   useAbsoluteUrls: boolean
 ): Promise<string> => {
   const viteOrigin = withoutTrailingSlash(viteServerUrl);
-  const cacheBust = Date.now().toString();
   const rewriter = new HTMLRewriter();
 
   for (const attribute of ['src', 'href'] as const) {
@@ -152,9 +151,6 @@ const transformViteTemplate = async (
           path = `${parsed.pathname}${parsed.search}${parsed.hash}`;
         } catch {
           return;
-        }
-        if (path.startsWith('/src/main.tsx')) {
-          path = `/src/main.tsx?aglitRemoteDevBust=${cacheBust}`;
         }
         element.setAttribute(attribute, useAbsoluteUrls ? `${viteOrigin}${path}` : path);
       },

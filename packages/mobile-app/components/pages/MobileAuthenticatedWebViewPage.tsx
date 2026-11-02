@@ -171,7 +171,7 @@ export function MobileAuthenticatedWebViewPage({
   }, [reloadKey, source]);
   useEffect(() => {
     setLoadTimedOut(false);
-    if (ready || noEmployees) {
+    if (ready || noEmployees || shellVisible) {
       if (ready) {
         retryDocumentOnForeground.current = false;
         setWebViewFailed(false);
@@ -184,7 +184,7 @@ export function MobileAuthenticatedWebViewPage({
       setLoadTimedOut(true);
     }, 60_000);
     return () => clearTimeout(timer);
-  }, [ready, reloadKey, source, noEmployees]);
+  }, [ready, reloadKey, source, noEmployees, shellVisible]);
   const failureMessage =
     (noEmployees ? null : loadingError) ||
     (webViewFailed || loadTimedOut
@@ -282,6 +282,7 @@ export function MobileAuthenticatedWebViewPage({
           url?: unknown;
           token?: unknown;
           hasEmployeeSelector?: unknown;
+          hasAuthChallenge?: unknown;
         };
         if (message.type === 'mobileOpenExternalUrl' && Object.keys(message).length === 2 && typeof message.url === 'string' && message.url.length <= 8192) {
           if (!openLegalDocument(message.url)) {
@@ -294,7 +295,8 @@ export function MobileAuthenticatedWebViewPage({
           openSubscriptionPlans?.();
           return;
         }
-        if (message.type === 'webViewDocumentState' && message.hasEmployeeSelector === true) {
+        if (message.type === 'webViewDocumentState' &&
+            (message.hasEmployeeSelector === true || message.hasAuthChallenge === true)) {
           // Only reveal the shell; the shared handler still gates chat/voice readiness.
           setShellVisible(true);
           setWebViewFailed(false);

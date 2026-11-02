@@ -2710,6 +2710,51 @@ paths:
                         type: string
                         nullable: true
 
+  /system/voice/tts/preview:
+    post:
+      operationId: previewVoiceSpeech
+      summary: Synthesize speech using the configured Cartesia voice service
+      tags: [System]
+      security:
+        - oauthBearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [text]
+              properties:
+                text:
+                  type: string
+                  minLength: 1
+                voice:
+                  type: string
+      responses:
+        '200':
+          description: Synthesized audio
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [success, audio, mimeType]
+                properties:
+                  success:
+                    type: boolean
+                  audio:
+                    type: string
+                  mimeType:
+                    type: string
+        '400':
+          description: Invalid speech request
+        '401':
+          description: Authentication required
+        '403':
+          description: Device access denied
+        '500':
+          description: Speech synthesis unavailable
+
   # --------------------------------------------------------------------------
   # OAUTH
   # --------------------------------------------------------------------------

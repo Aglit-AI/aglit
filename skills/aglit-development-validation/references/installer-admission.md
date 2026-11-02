@@ -286,34 +286,6 @@ verification; keep it separate from the server directory, project no administrat
 grants, and reject unknown, retired, ambiguous and wrong-key targets. Verify the
 normal packaged runtime closure includes any newly imported shared helper.
 
-For parallel native pipelines, verify the next Git observation after a completed
-platform branch while another native runner is unavailable. An unstarted missing
-runner must not permanently retain the previous source. Supersession must preserve
-finished branch outcomes and old artifacts, mark only never-admitted continuations
-skipped, and claim no success for the absent platform. Active/uncertain attempts,
-external continuations, retries, ready paused stages and explicit repository or
-controller holds retain custody. Check real next-source admission after adopting
-this change, not merely a successful first build.
-
-A public template moved to another emitted module needs its exact authored-source
-and compiled-context provenance updated together. Exercise the actual emitted
-member with positive and altered/private-input negative cases, then scan the real
-archive before another native build. Never exempt an entire member.
-
-A currently captured native Pipeline publication may finish its frozen source
-while newer Git observations queue. Verify the real supervisor ancestry, private
-ledger, attempt capability and frozen configuration; copied selectors alone are
-not admission. Exercise a real native command plus a foreign process, forged
-capability, wrong scope and revoked run. Preserve artifact, signing, privacy and
-qualification checks. Later source changes belong to the next admitted run.
-
-When renderer consumers move into runtime-ui, update both native source-input
-capture and exact renderer provenance paths. Keep complete source pairs required;
-missing proof must not become a whole-file exemption. Run source provenance
-preflight before allocating/signing a native build, then inspect the actual ZIP.
-After route retirement, retain its regenerated canonical API contract so normal
-schema generation does not dirty the frozen source during packaging.
-
 For guest Desktop npm update changes, verify the selected runtime tag and its
 matching `.qualification` package before attempting activation. On October 31,
 the Mac stable tag selected `5.0.16763-runtime.darwin-arm64`, but its qualification
@@ -329,13 +301,3 @@ acquisition must use the same qualified npm release source. Local Electron
 execution of the source updater can validate unavailable-release handling without
 activating a candidate; keep it isolated, stop its exact process, and distinguish
 that outcome from full VM promotion acceptance.
-
-Publish and verification steps must progress with bounded automatic command
-retries. A CLI publication waiting on a qualified native runtime should wait in
-its command instead of failing before the producer completes. Exercise actual
-build -> dependency wait -> publish -> verification progression with native
-supervisors; no manual advancement should be needed. Retain inspected native
-plans across transport failures. Trusted recovery of an older failed command
-must acknowledge the exact current run and verify closure of both runs, source
-preparation and native output receipts before restoring that source. Ordinary
-viewer retries keep their existing current-run boundary.

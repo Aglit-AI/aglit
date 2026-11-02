@@ -2,6 +2,7 @@ import { runtimeAPI, type PendingToolApprovalResponse } from '../api/runtime-api
 import type { ApprovalOwnerScope } from '../api/sessionRequestScope';
 import { getRemoteRuntime } from '../config/remote-runtime';
 import { executeTool, type ToolExecutionResult } from '../hooks/useToolsAPI';
+import { isPrivateNativeRuntimeView } from '../api/private-native-runtime';
 
 type ApprovePendingToolOptions = {
   ownerScope?: ApprovalOwnerScope;
@@ -29,6 +30,7 @@ type ApproveAllPendingToolsOptions = {
 };
 
 const isRemoteApprovalContext = (): boolean => {
+  if (isPrivateNativeRuntimeView()) return true;
   if (typeof window !== 'undefined') {
     const runtime = getRemoteRuntime();
     if (runtime.enabled) {
@@ -39,6 +41,9 @@ const isRemoteApprovalContext = (): boolean => {
 };
 
 const executeIdempotentRemoteApproval = async <T>(request: () => Promise<T>): Promise<T> => {
+  // Native decisions consume a pending one-use approval. An uncertain response
+  // must not replay that decision through the legacy desktop tool path.
+  if (isPrivateNativeRuntimeView()) return request();
   try {
     return await request();
   } catch (firstError) {

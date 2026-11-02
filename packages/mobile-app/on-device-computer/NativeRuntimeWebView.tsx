@@ -3,7 +3,8 @@ import { createComputerDocumentBridge } from './computerDocumentBridge';
 import { MOBILE_WEB_SURFACE_CSS } from '../utils/mobileWebSurface';
 import type { MobileComputersBridge } from '../../host-setup-shared/src/contracts/mobile-computers';
 import { useEffect, useMemo, useRef } from 'react';
-import { BackHandler, Keyboard, Linking, NativeModules, Platform, StyleSheet } from 'react-native';
+import { AppState, BackHandler, Keyboard, Linking, NativeModules, Platform, StyleSheet } from 'react-native';
+import { buildMobileWebViewAppStateScript } from '../utils/mobileWebViewDocumentBridge';
 import { useMobileLegalDocuments } from '../components/MobileLegalDocuments';
 import { externalMobileWebUrl, mobileWebNavigationDecision } from '../utils/mobileWebViewSecurity';
 import * as Crypto from 'expo-crypto';
@@ -133,6 +134,11 @@ export function NativeRuntimeWebView({ nativeRuntime, sourceUrl, computers, acti
   const origin = useMemo(() => pinnedOrigin(sourceUrl), [sourceUrl]);
   const secret = useMemo(() => Crypto.randomUUID(), [nativeRuntime, sourceUrl]);
   const ref = useRef<WebView>(null);
+  const syncAppState = (state = AppState.currentState) => ref.current?.injectJavaScript(buildMobileWebViewAppStateScript(state, 'native-runtime'));
+  useEffect(() => {
+    const subscription = AppState.addEventListener('change', syncAppState);
+    return () => subscription.remove();
+  }, []);
   const activeRef = useRef(active); activeRef.current = active;
   const canGoBack = useRef(false);
   useEffect(() => {
@@ -259,6 +265,7 @@ export function NativeRuntimeWebView({ nativeRuntime, sourceUrl, computers, acti
     if (frame.method === 'hello') {
       if (frame.id !== 'bootstrap' || frame.payload !== undefined) return;
       if (state.document !== frame.document) { reset(); state.document = frame.document; }
+      syncAppState();
       return;
     }
     if (frame.document !== state.document) return;

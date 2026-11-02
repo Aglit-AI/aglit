@@ -1,0 +1,1098 @@
+import { useTypedTranslation } from '@/i18n';
+
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { createPortal, flushSync } from 'react-dom';
+
+import {
+  AppWindow,
+  Camera,
+  ChevronLeft,
+  Clipboard,
+  ClipboardPaste,
+  Copy,
+  History,
+  Home,
+  Keyboard,
+  LockKeyhole,
+  Maximize,
+  MessageCircle,
+  Mic,
+  MicOff,
+  Minimize,
+  Mouse,
+  Power,
+  RotateCw,
+  Terminal,
+  Volume,
+  Volume2,
+  VolumeX,
+} from 'lucide-react';
+
+import { detectMobileEmbed } from '../../../utils/mobileEmbed';
+import { readDesktopCredentialAuthFingerprint } from './useDesktopWebAuthnViewer';
+import {
+  EDITING_KEYS,
+  FUNCTION_KEYS,
+  NAVIGATION_KEYS,
+  isKeyboardCaptureEnterInputType,
+} from './webRtcLiveStreamShared';
+
+type WebRtcLiveStreamHeaderControlsProps = {
+  deviceSelector?: React.ReactNode;
+  handleFixedKey: (key: string) => void;
+  handleNativeKeyboardKeyDown: (event: React.KeyboardEvent<HTMLElement>) => void;
+  handlePlatformShortcut: (shortcut: 'secure-attention') => void;
+  handleRemoteControlCopyShortcut: () => void;
+  handleRemoteCopyShortcut: () => void;
+  handleRemotePasteShortcut: () => void;
+  handleReturnKeySubmit: () => void;
+  handleSearchShortcut: () => void;
+  handleTypeSubmit: () => void;
+  framesVisible?: boolean;
+  isInteractive: boolean;
+  isPreview: boolean;
+  modifierPanelRows: Array<{ key: string; label: string }>;
+  onOpenAppPicker?: () => void;
+  onOpenChat?: () => void;
+  onOpenComputer?: () => void;
+  onOpenTerminal?: () => void;
+  onToggleFullscreen?: () => void;
+  onToggleStreamRotation?: () => void;
+  onToggleFramesVisible?: () => void;
+  onToggleMicrophone?: () => void;
+  onToggleSpeaker?: () => void;
+  onFillPassword?: (value: string) => Promise<void>;
+  passwordScopeKey?: string;
+  pendingModifier: string | null;
+  pendingModifierLabel: string | null;
+  panelPlacement?: 'header' | 'dock-left';
+  pointerMode: 'touch' | 'trackpad';
+  sendPreviewLabel: string;
+  setPointerMode: React.Dispatch<React.SetStateAction<'touch' | 'trackpad'>>;
+  setShowTypePanel: React.Dispatch<React.SetStateAction<boolean>>;
+  setTypeInput: React.Dispatch<React.SetStateAction<string>>;
+  showTypePanel: boolean;
+  isFullscreenLike?: boolean;
+  isStreamRotated?: boolean;
+  keyboardPanelHost?: HTMLElement | null;
+  showDesktopActionControls?: boolean;
+  showAppPickerControl?: boolean;
+  hidePointerMode?: boolean;
+  deviceHardwareButtons?: Array<{
+    id: 'home' | 'back' | 'lock' | 'volume-up' | 'volume-down';
+    label: string;
+  }>;
+  onDeviceHardwareButton?: (id: 'home' | 'back' | 'lock' | 'volume-up' | 'volume-down') => void;
+  onCaptureScreenshot?: () => void;
+  microphoneEnabled?: boolean;
+  speakerEnabled?: boolean;
+  typeInput: string;
+  typeInputRef: React.MutableRefObject<HTMLInputElement | null>;
+};
+
+export function WebRtcLiveStreamHeaderControls({
+  deviceSelector,
+  handleFixedKey,
+  handleNativeKeyboardKeyDown,
+  handlePlatformShortcut,
+  handleRemoteControlCopyShortcut,
+  handleRemoteCopyShortcut,
+  handleRemotePasteShortcut,
+  handleReturnKeySubmit,
+  handleTypeSubmit,
+  framesVisible = false,
+  isInteractive,
+  isPreview,
+  modifierPanelRows,
+  onOpenAppPicker,
+  onOpenChat,
+  onOpenTerminal,
+  onToggleFullscreen,
+  onToggleStreamRotation,
+  onToggleFramesVisible,
+  onToggleMicrophone,
+  onToggleSpeaker,
+  onFillPassword,
+  passwordScopeKey,
+  pendingModifier,
+  pendingModifierLabel,
+  panelPlacement = 'header',
+  pointerMode,
+  sendPreviewLabel,
+  setPointerMode,
+  setShowTypePanel,
+  setTypeInput,
+  showTypePanel,
+  isFullscreenLike = false,
+  isStreamRotated = false,
+  keyboardPanelHost = null,
+  showDesktopActionControls = true,
+  showAppPickerControl = true,
+  hidePointerMode = false,
+  deviceHardwareButtons,
+  onDeviceHardwareButton,
+  onCaptureScreenshot,
+  microphoneEnabled = false,
+  speakerEnabled = false,
+  typeInput,
+  typeInputRef,
+}: WebRtcLiveStreamHeaderControlsProps) {
+  const { t } = useTypedTranslation();
+  const [showAdvancedKeys, setShowAdvancedKeys] = useState(false);
+  const [showPasswordPanel, setShowPasswordPanel] = useState(false);
+  const [passwordStatus, setPasswordStatus] = useState('');
+  const passwordInputRef = useRef<HTMLInputElement | null>(null);
+  const passwordInputId = useId();
+  const passwordSendingRef = useRef(false);
+  const passwordScopeRef = useRef(0);
+  const passwordAuthRef = useRef<string | null>(null);
+  useEffect(() => {
+    const clear = () => {
+      if (passwordInputRef.current) passwordInputRef.current.value = '';
+      passwordScopeRef.current += 1;
+      passwordAuthRef.current = null;
+      setShowPasswordPanel(false);
+    };
+    if (!isInteractive) clear();
+    const onHidden = () => {
+      if (!document.hidden) return;
+      // A native AutoFill provider may briefly cover the WebView. Keep its
+      // target mounted, but retain no already-entered secret while hidden.
+      if (passwordInputRef.current) passwordInputRef.current.value = '';
+      passwordScopeRef.current += 1;
+    };
+    document.addEventListener('visibilitychange', onHidden);
+    window.addEventListener('pagehide', clear);
+    return () => {
+      if (passwordInputRef.current) passwordInputRef.current.value = '';
+      passwordScopeRef.current += 1;
+      document.removeEventListener('visibilitychange', onHidden);
+      window.removeEventListener('pagehide', clear);
+    };
+  }, [isInteractive, passwordScopeKey]);
+  useEffect(() => {
+    if (!showPasswordPanel) return;
+    const timer = window.setInterval(() => {
+      if (passwordAuthRef.current !== readDesktopCredentialAuthFingerprint()) {
+        if (passwordInputRef.current) passwordInputRef.current.value = '';
+        passwordAuthRef.current = null;
+        passwordScopeRef.current += 1;
+        setShowPasswordPanel(false);
+      }
+    }, 250);
+    return () => window.clearInterval(timer);
+  }, [showPasswordPanel]);
+  const nativeKeyboardInputRef = useRef<HTMLTextAreaElement | null>(null);
+  const keyboardPanelRef = useRef<HTMLDivElement | null>(null);
+  const isWindowsLike = modifierPanelRows.some(item => item.key === 'alt');
+  const isTouchLayout = useMemo(() => {
+    if (typeof window === 'undefined') {
+      return false;
+    }
+    if (detectMobileEmbed()) {
+      return true;
+    }
+    const coarsePointer = window.matchMedia?.('(pointer: coarse)').matches ?? false;
+    const noHover = window.matchMedia?.('(hover: none)').matches ?? false;
+    const touchPoints =
+      typeof navigator !== 'undefined' && typeof navigator.maxTouchPoints === 'number'
+        ? navigator.maxTouchPoints
+        : 0;
+    return coarsePointer || noHover || touchPoints > 0;
+  }, []);
+  const [isPhysicalLandscapeViewport, setIsPhysicalLandscapeViewport] = useState(() =>
+    typeof window === 'undefined' ? false : window.innerWidth > window.innerHeight
+  );
+  const [viewportWidth, setViewportWidth] = useState(() =>
+    typeof window === 'undefined' ? Number.POSITIVE_INFINITY : window.innerWidth
+  );
+  useEffect(() => {
+    if (typeof window === 'undefined') {
+      return;
+    }
+    const updateOrientation = () => {
+      setIsPhysicalLandscapeViewport(window.innerWidth > window.innerHeight);
+      setViewportWidth(window.innerWidth);
+    };
+    updateOrientation();
+    window.addEventListener('resize', updateOrientation);
+    window.addEventListener('orientationchange', updateOrientation);
+    return () => {
+      window.removeEventListener('resize', updateOrientation);
+      window.removeEventListener('orientationchange', updateOrientation);
+    };
+  }, []);
+  const visualViewportBaseHeightRef = useRef(0);
+  const [visualViewportBottomInset, setVisualViewportBottomInset] = useState(0);
+  useEffect(() => {
+    if (!isTouchLayout || typeof window === 'undefined') {
+      setVisualViewportBottomInset(0);
+      return;
+    }
+    const viewport = window.visualViewport;
+    const resetBaseHeight = () => {
+      visualViewportBaseHeightRef.current = Math.max(
+        window.innerHeight,
+        (viewport?.height ?? 0) + (viewport?.offsetTop ?? 0)
+      );
+    };
+    const updateKeyboardInset = () => {
+      if (!viewport) {
+        setVisualViewportBottomInset(0);
+        return;
+      }
+      const visibleBottom = viewport.offsetTop + viewport.height;
+      const baseHeight = Math.max(visualViewportBaseHeightRef.current, window.innerHeight);
+      const inset = Math.max(0, Math.round(baseHeight - visibleBottom));
+      setVisualViewportBottomInset(inset);
+      document.documentElement.style.setProperty('--aglit-mobile-keyboard-inset', `${inset}px`);
+    };
+    resetBaseHeight();
+    updateKeyboardInset();
+    viewport?.addEventListener('resize', updateKeyboardInset);
+    viewport?.addEventListener('scroll', updateKeyboardInset);
+    window.addEventListener('orientationchange', resetBaseHeight);
+    return () => {
+      viewport?.removeEventListener('resize', updateKeyboardInset);
+      viewport?.removeEventListener('scroll', updateKeyboardInset);
+      window.removeEventListener('orientationchange', resetBaseHeight);
+      document.documentElement.style.removeProperty('--aglit-mobile-keyboard-inset');
+    };
+  }, [isTouchLayout]);
+  useEffect(() => {
+    if (!isTouchLayout || !showTypePanel) {
+      document.documentElement.style.removeProperty('--aglit-mobile-type-panel-height');
+      return;
+    }
+    const panel = keyboardPanelRef.current;
+    if (!panel) {
+      return;
+    }
+    const updatePanelHeight = () => {
+      document.documentElement.style.setProperty(
+        '--aglit-mobile-type-panel-height',
+        `${Math.ceil(panel.getBoundingClientRect().height)}px`
+      );
+    };
+    updatePanelHeight();
+    const observer =
+      typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(updatePanelHeight);
+    observer?.observe(panel);
+    return () => {
+      observer?.disconnect();
+      document.documentElement.style.removeProperty('--aglit-mobile-type-panel-height');
+    };
+  }, [isTouchLayout, showTypePanel]);
+  const useHorizontalDockLayout =
+    panelPlacement === 'dock-left' &&
+    (isTouchLayout ? !isPhysicalLandscapeViewport : isStreamRotated);
+  // Manual stream rotation changes the viewer's visual orientation without
+  // changing the device orientation. Keep the actions legible in that same
+  // orientation on both touch and pointer layouts.
+  const rotateDockItems = panelPlacement === 'dock-left' && isStreamRotated;
+  const useLargePortraitTouchActions =
+    panelPlacement === 'dock-left' && isTouchLayout && !isPhysicalLandscapeViewport;
+  const shouldPortalKeyboardPanelBelowStream =
+    isTouchLayout &&
+    !isPhysicalLandscapeViewport &&
+    !isFullscreenLike &&
+    !isStreamRotated &&
+    keyboardPanelHost != null;
+  const panelActionButtonClass = isTouchLayout
+    ? 'min-w-0 rounded-md border border-white/25 bg-black px-2.5 py-1.5 text-xs font-semibold text-white shadow-sm hover:bg-zinc-900'
+    : 'stream-window-control-button rounded px-2 py-1 text-xs';
+  const keyboardKeyButtonClass = isTouchLayout
+    ? 'min-w-0 rounded-md border border-white/25 bg-black px-2 py-1.5 text-xs font-semibold text-white shadow-sm active:bg-white active:text-black'
+    : 'stream-window-control-button min-w-0 rounded px-1.5 py-1 text-[11px]';
+  const typePanelInputClass = isTouchLayout
+    ? 'min-w-0 flex-1 rounded border border-white/30 bg-black px-2 py-1 text-base leading-6 text-white outline-none placeholder:text-white/45 focus:border-white focus:ring-0'
+    : 'aglit-accent-input min-w-0 flex-1 rounded border bg-black px-2 py-1 text-xs text-white outline-none';
+  const panelPositionClass =
+    panelPlacement === 'dock-left' ? 'left-[calc(100%+0.5rem)] top-0' : 'right-0 top-11';
+  const dockLeftTouchPanelWidthClass = 'w-[min(34rem,calc(100vw-4.75rem))]';
+  const typePanelWidthClass =
+    panelPlacement === 'dock-left' && isTouchLayout
+      ? dockLeftTouchPanelWidthClass
+      : isTouchLayout
+        ? 'w-[min(28rem,calc(100vw-1.5rem))]'
+        : 'w-[24rem]';
+
+  useEffect(() => {
+    if (!showTypePanel) {
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      typeInputRef.current?.focus({ preventScroll: true });
+      if (!isTouchLayout) {
+        typeInputRef.current?.select();
+      }
+    }, 0);
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [isTouchLayout, showTypePanel, typeInputRef]);
+
+  const canUseAppPicker = Boolean(onOpenAppPicker);
+  const isMobileBrowser =
+    typeof navigator !== 'undefined' &&
+    /(android|iphone|ipad|ipod|mobile|iemobile|blackberry|opera mini)/i.test(navigator.userAgent);
+  const shouldShowStreamRotation =
+    showDesktopActionControls &&
+    isFullscreenLike &&
+    Boolean(onToggleStreamRotation) &&
+    (detectMobileEmbed() || isMobileBrowser) &&
+    isTouchLayout &&
+    !isPhysicalLandscapeViewport &&
+    viewportWidth < 640;
+
+  useEffect(() => {
+    if (!showDesktopActionControls && showTypePanel) {
+      setShowTypePanel(false);
+    }
+  }, [setShowTypePanel, showDesktopActionControls, showTypePanel]);
+
+  useEffect(() => {
+    if (!isTouchLayout && pointerMode !== 'touch') {
+      setPointerMode('touch');
+    }
+  }, [isTouchLayout, pointerMode, setPointerMode]);
+
+  if (!showDesktopActionControls && !onToggleFullscreen) {
+    return undefined;
+  }
+
+  if (
+    !isInteractive &&
+    !onToggleFramesVisible &&
+    !canUseAppPicker &&
+    !onOpenChat &&
+    !onOpenTerminal &&
+    !onToggleFullscreen &&
+    !onToggleMicrophone &&
+    !onToggleSpeaker &&
+    !onCaptureScreenshot &&
+    !(deviceHardwareButtons && deviceHardwareButtons.length > 0)
+  ) {
+    return undefined;
+  }
+
+  const handlePasteIntoTypeInput = async () => {
+    if (typeof navigator === 'undefined' || !navigator.clipboard?.readText) {
+      return;
+    }
+    try {
+      const value = await navigator.clipboard.readText();
+      if (!value) {
+        return;
+      }
+      setTypeInput(current => `${current}${value}`);
+      setShowTypePanel(true);
+    } catch {
+      // Clipboard access can be denied in embedded webviews; ignore quietly.
+    }
+  };
+
+  const actionButtonClass = (isActive = false) =>
+    [
+      `group flex ${useLargePortraitTouchActions ? 'h-11 w-11 [&_svg]:h-5 [&_svg]:w-5' : 'h-9 w-9'} shrink-0 select-none items-center justify-center rounded-full border transition`,
+      'focus:outline-none focus:ring-2 focus:ring-white focus:ring-offset-2 focus:ring-offset-black',
+      isActive
+        ? 'border-white bg-white text-black hover:bg-white hover:text-black'
+        : 'border-white/45 bg-black text-white hover:border-white hover:bg-white hover:text-black',
+    ].join(' ');
+  const interactiveActionButtonClass = (isActive = false) =>
+    `${actionButtonClass(isActive)} disabled:cursor-not-allowed disabled:border-white/20 disabled:bg-black disabled:text-white disabled:opacity-45`;
+  const lastPointerActivationRef = useRef(0);
+  const rootDockClass =
+    panelPlacement === 'dock-left'
+      ? 'relative flex h-full w-full min-w-0 justify-center'
+      : 'relative min-w-0 pr-1';
+  const stopControlEvent = (event: React.SyntheticEvent<HTMLElement>) => {
+    event.stopPropagation();
+  };
+
+  const buildActionButtonHandlers = (action: () => void) => {
+    const runAction = (event: React.SyntheticEvent<HTMLButtonElement>) => {
+      event.preventDefault();
+      event.stopPropagation();
+      action();
+    };
+    const runDedupedAction = (event: React.SyntheticEvent<HTMLButtonElement>) => {
+      if (Date.now() - lastPointerActivationRef.current < 250) {
+        event.preventDefault();
+        event.stopPropagation();
+        return;
+      }
+      lastPointerActivationRef.current = Date.now();
+      runAction(event);
+    };
+
+    return {
+      onPointerUp: (event: React.PointerEvent<HTMLButtonElement>) => {
+        runDedupedAction(event);
+      },
+      onTouchEnd: (event: React.TouchEvent<HTMLButtonElement>) => {
+        runDedupedAction(event);
+      },
+      onClick: (event: React.MouseEvent<HTMLButtonElement>) => {
+        if (Date.now() - lastPointerActivationRef.current < 750) {
+          event.preventDefault();
+          event.stopPropagation();
+          return;
+        }
+        runAction(event);
+      },
+    };
+  };
+
+  const renderActionContent = (label: string, icon: React.ReactNode): React.ReactNode => (
+    <span className="flex items-center justify-center leading-none">
+      <span className="sr-only">{label}</span>
+      <span className="flex h-4 w-4 items-center justify-center transition-transform group-hover:scale-105">
+        {icon}
+      </span>
+    </span>
+  );
+
+  const actionItems: React.ReactNode[] = [];
+  const pushAction = (key: string, node: React.ReactNode) => {
+    actionItems.push(
+      <div
+        key={key}
+        className={`flex ${useLargePortraitTouchActions ? 'h-11 w-11' : 'h-9 w-9'} shrink-0 items-center justify-center leading-none ${
+          rotateDockItems ? 'rotate-90' : ''
+        }`}
+      >
+        {node}
+      </div>
+    );
+  };
+
+  if (onToggleFullscreen) {
+    pushAction(
+      'fullscreen',
+      <button
+        type="button"
+        {...buildActionButtonHandlers(onToggleFullscreen)}
+        className={actionButtonClass(isFullscreenLike)}
+        title={isFullscreenLike ? 'Exit full screen' : 'Enter full screen'}
+        aria-label={isFullscreenLike ? 'Exit full screen' : 'Enter full screen'}
+      >
+        {renderActionContent(
+          isFullscreenLike ? 'Collapse' : 'Expand',
+          isFullscreenLike ? (
+            <Minimize className="h-4 w-4" aria-hidden="true" />
+          ) : (
+            <Maximize className="h-4 w-4" aria-hidden="true" />
+          )
+        )}
+      </button>
+    );
+  }
+  if (shouldShowStreamRotation && onToggleStreamRotation) {
+    pushAction(
+      'rotate-stream',
+      <button
+        type="button"
+        {...buildActionButtonHandlers(onToggleStreamRotation)}
+        className={actionButtonClass(isStreamRotated)}
+        title={isStreamRotated ? 'Restore stream orientation' : 'Rotate stream'}
+        aria-label={isStreamRotated ? 'Restore stream orientation' : 'Rotate stream'}
+        aria-pressed={isStreamRotated}
+      >
+        {renderActionContent('Rotate', <RotateCw className="h-4 w-4" aria-hidden="true" />)}
+      </button>
+    );
+  }
+  if (showDesktopActionControls && isTouchLayout && !hidePointerMode) {
+    pushAction(
+      'pointer-mode',
+      <button
+        type="button"
+        disabled={!isInteractive}
+        {...buildActionButtonHandlers(() =>
+          setPointerMode(value => (value === 'touch' ? 'trackpad' : 'touch'))
+        )}
+        className={interactiveActionButtonClass(pointerMode !== 'touch')}
+        title={pointerMode === 'touch' ? 'Switch to right click' : 'Switch to left click'}
+        aria-label={pointerMode === 'touch' ? 'Switch to right click' : 'Switch to left click'}
+      >
+        {renderActionContent(
+          pointerMode === 'touch' ? 'Left' : 'Right',
+          <span className="relative inline-flex h-4 w-4 items-center justify-center">
+            <Mouse className="h-4 w-4" aria-hidden="true" />
+            <span
+              data-testid={`active-${pointerMode === 'touch' ? 'left' : 'right'}-click-indicator`}
+              className={`absolute top-[2px] h-1.5 w-1.5 rounded-full bg-red-500 ring-1 ring-black ${
+                pointerMode === 'touch' ? 'left-[2px]' : 'right-[2px]'
+              }`}
+              aria-hidden="true"
+            />
+          </span>
+        )}
+      </button>
+    );
+  }
+  if (onCaptureScreenshot) {
+    pushAction(
+      'screenshot',
+      <button
+        type="button"
+        {...buildActionButtonHandlers(onCaptureScreenshot)}
+        className={actionButtonClass()}
+        title="Screenshot"
+        aria-label="Screenshot"
+      >
+        {renderActionContent('Screenshot', <Camera className="h-4 w-4" aria-hidden="true" />)}
+      </button>
+    );
+  }
+  if (showDesktopActionControls && !isPreview) {
+    pushAction(
+      'keyboard',
+      <button
+        type="button"
+        disabled={!isInteractive}
+        onClick={event => {
+          event.stopPropagation();
+          const opening = !showTypePanel;
+          setShowAdvancedKeys(false);
+          setShowTypePanel(opening);
+        }}
+        className={interactiveActionButtonClass(showTypePanel)}
+        title={t('liveStream.visualWindow.typeAndKeysTitle')}
+        aria-label={t('liveStream.visualWindow.typeAndKeysTitle')}
+      >
+        {renderActionContent(
+          'Type',
+          <Keyboard className="h-4 w-4" aria-hidden="true" />
+        )}
+      </button>
+    );
+    if (isTouchLayout) {
+      pushAction(
+        'native-keyboard',
+        <button
+          type="button"
+          disabled={!isInteractive}
+          {...buildActionButtonHandlers(() => {
+            setShowTypePanel(false);
+            nativeKeyboardInputRef.current?.focus({ preventScroll: true });
+          })}
+          className={interactiveActionButtonClass()}
+          title="Show native keyboard"
+          aria-label="Show native keyboard"
+        >
+          {renderActionContent('Native keyboard', <b aria-hidden="true">T</b>)}
+        </button>
+      );
+    }
+  }
+  for (const button of deviceHardwareButtons ?? []) {
+    const icon =
+      button.id === 'home' ? (
+        <Home className="h-4 w-4" aria-hidden="true" />
+      ) : button.id === 'back' ? (
+        <ChevronLeft className="h-4 w-4" aria-hidden="true" />
+      ) : button.id === 'lock' ? (
+        <Power className="h-4 w-4" aria-hidden="true" />
+      ) : button.id === 'volume-up' ? (
+        <Volume2 className="h-4 w-4" aria-hidden="true" />
+      ) : (
+        <Volume className="h-4 w-4" aria-hidden="true" />
+      );
+    pushAction(
+      button.id,
+      <button
+        type="button"
+        disabled={!isInteractive}
+        {...buildActionButtonHandlers(() => onDeviceHardwareButton?.(button.id))}
+        className={interactiveActionButtonClass()}
+        title={button.label}
+        aria-label={button.label}
+      >
+        {renderActionContent(button.label, icon)}
+      </button>
+    );
+  }
+  if (showDesktopActionControls && onFillPassword && !isPreview) {
+    pushAction('passwords', <button type="button" disabled={!isInteractive}
+      {...buildActionButtonHandlers(() => {
+        setShowTypePanel(false);
+        setPasswordStatus('');
+        if (passwordInputRef.current) passwordInputRef.current.value = '';
+        passwordAuthRef.current = readDesktopCredentialAuthFingerprint();
+        flushSync(() => setShowPasswordPanel(value => !value));
+        passwordInputRef.current?.focus({ preventScroll: true });
+      })}
+      className={interactiveActionButtonClass(showPasswordPanel)} title="Passwords" aria-label="Passwords"
+      aria-expanded={showPasswordPanel}>
+      {renderActionContent('Passwords', <LockKeyhole className="h-4 w-4" aria-hidden="true" />)}
+    </button>);
+  }
+
+  if (showDesktopActionControls && onToggleSpeaker && !isTouchLayout) {
+    pushAction(
+      'speaker',
+      <button
+        type="button"
+        {...buildActionButtonHandlers(onToggleSpeaker)}
+        className={actionButtonClass(speakerEnabled)}
+        title={speakerEnabled ? 'Mute remote audio' : 'Play remote audio'}
+        aria-pressed={speakerEnabled}
+        aria-label={speakerEnabled ? 'Mute remote audio' : 'Play remote audio'}
+      >
+        {renderActionContent(
+          'Speaker',
+          speakerEnabled ? (
+            <Volume2 className="h-4 w-4" aria-hidden="true" />
+          ) : (
+            <VolumeX className="h-4 w-4" aria-hidden="true" />
+          )
+        )}
+      </button>
+    );
+  }
+  if (showDesktopActionControls && onToggleMicrophone && !isTouchLayout) {
+    pushAction(
+      'microphone',
+      <button
+        type="button"
+        {...buildActionButtonHandlers(onToggleMicrophone)}
+        className={actionButtonClass(microphoneEnabled)}
+        title={microphoneEnabled ? 'Stop sharing microphone' : 'Share microphone'}
+        aria-pressed={microphoneEnabled}
+        aria-label={microphoneEnabled ? 'Stop sharing microphone' : 'Share microphone'}
+      >
+        {renderActionContent(
+          'Microphone',
+          microphoneEnabled ? (
+            <Mic className="h-4 w-4" aria-hidden="true" />
+          ) : (
+            <MicOff className="h-4 w-4" aria-hidden="true" />
+          )
+        )}
+      </button>
+    );
+  }
+  if (showDesktopActionControls && onOpenTerminal && !isTouchLayout) {
+    pushAction(
+      'terminal',
+      <button
+        type="button"
+        {...buildActionButtonHandlers(onOpenTerminal)}
+        className={actionButtonClass()}
+        title="Open terminal"
+        aria-label="Open terminal"
+      >
+        {renderActionContent('Terminal', <Terminal className="h-4 w-4" aria-hidden="true" />)}
+      </button>
+    );
+  }
+  if (showDesktopActionControls && showAppPickerControl && !isPreview) {
+    pushAction(
+      'app-picker',
+      <button
+        type="button"
+        disabled={!canUseAppPicker}
+        {...buildActionButtonHandlers(() => {
+          setShowTypePanel(false);
+          onOpenAppPicker?.();
+        })}
+        className={interactiveActionButtonClass()}
+        title="Select app to control"
+        aria-label="Select app to control"
+      >
+        {renderActionContent('App', <AppWindow className="h-4 w-4" aria-hidden="true" />)}
+      </button>
+    );
+  }
+  if (showDesktopActionControls && onToggleFramesVisible) {
+    pushAction(
+      'audit',
+      <button
+        type="button"
+        {...buildActionButtonHandlers(onToggleFramesVisible)}
+        className={actionButtonClass(framesVisible)}
+        title={
+          framesVisible
+            ? t('liveStream.windowHeader.hideFrames')
+            : t('liveStream.windowHeader.showFrames')
+        }
+        aria-pressed={framesVisible}
+        aria-label={
+          framesVisible
+            ? t('liveStream.windowHeader.hideFrames')
+            : t('liveStream.windowHeader.showFrames')
+        }
+      >
+        {renderActionContent('Audit', <History className="h-4 w-4" aria-hidden="true" />)}
+      </button>
+    );
+  }
+  if (showDesktopActionControls && onOpenChat) {
+    pushAction(
+      'chat',
+      <button
+        type="button"
+        {...buildActionButtonHandlers(onOpenChat)}
+        className={actionButtonClass()}
+        title="Open chat"
+        aria-label="Open chat"
+      >
+        {renderActionContent('Chat', <MessageCircle className="h-4 w-4" aria-hidden="true" />)}
+      </button>
+    );
+  }
+
+  if (actionItems.length === 0) {
+    return undefined;
+  }
+
+  return (
+    <div
+      data-testid="webrtc-live-stream-header-controls"
+      className={rootDockClass}
+      onPointerDownCapture={stopControlEvent}
+      onPointerMoveCapture={stopControlEvent}
+      onPointerUpCapture={stopControlEvent}
+      onMouseDownCapture={stopControlEvent}
+      onMouseMoveCapture={stopControlEvent}
+      onMouseUpCapture={stopControlEvent}
+      onTouchStartCapture={stopControlEvent}
+      onTouchMoveCapture={stopControlEvent}
+      onTouchEndCapture={stopControlEvent}
+      onWheelCapture={stopControlEvent}
+    >
+      <div
+        data-testid="webrtc-live-stream-header-control-list"
+        className={`flex min-w-0 items-center gap-2 py-0.5 scrollbar-none ${
+          useHorizontalDockLayout
+            ? 'h-full w-full max-w-[calc(100vw-1rem)] flex-row overflow-x-auto px-1 [&>*:first-child]:ml-auto [&>*:last-child]:mr-auto'
+            : 'h-full w-full max-h-[calc(100vh-2rem)] flex-col overflow-y-auto [&>*:first-child]:mt-auto [&>*:last-child]:mb-auto'
+        }`}
+      >
+        {deviceSelector}
+        {actionItems}
+      </div>
+      {showPasswordPanel && onFillPassword && isInteractive && createPortal(
+        <form role="dialog" aria-label="Passwords" style={{ bottom: 'calc(1rem + var(--aglit-mobile-keyboard-inset, 0px))' }} className="fixed left-4 right-4 z-[100] mx-auto max-w-md rounded-xl border border-white/30 bg-zinc-950 p-4 text-white shadow-xl"
+          onPointerDown={event => event.stopPropagation()}
+          onKeyDown={event => event.stopPropagation()}
+          onSubmit={async event => {
+            event.preventDefault(); event.stopPropagation();
+            if (document.hidden || passwordSendingRef.current || !passwordInputRef.current?.value) return;
+            if (passwordAuthRef.current !== readDesktopCredentialAuthFingerprint()) {
+              passwordInputRef.current.value = ''; setShowPasswordPanel(false); return;
+            }
+            let value = passwordInputRef.current.value;
+            passwordInputRef.current.value = '';
+            const scope = passwordScopeRef.current;
+            passwordSendingRef.current = true;
+            try {
+              await onFillPassword(value);
+              if (scope === passwordScopeRef.current) setShowPasswordPanel(false);
+            } catch {
+              if (scope === passwordScopeRef.current) setPasswordStatus('Password not sent. Reconnect the desktop, then select it again.');
+            } finally { value = ''; passwordSendingRef.current = false; }
+          }}>
+          <label htmlFor={passwordInputId} className="mb-2 block font-medium">Passwords</label>
+          <p className="mb-3 text-sm text-white/75">Focus the password field on the remote desktop first. Use Password AutoFill on this device to select a saved password, then tap Fill remote field.</p>
+          <input ref={passwordInputRef} id={passwordInputId} name="password" type="password"
+            autoComplete="current-password" autoCapitalize="none" autoCorrect="off" spellCheck={false}
+            maxLength={4096} required aria-label="Select a saved password" className="w-full rounded border border-white/40 bg-black px-3 py-2 text-base text-white" />
+          {passwordStatus && <p role="status" className="mt-2 text-sm">{passwordStatus}</p>}
+          <div className="mt-3 flex justify-end gap-3">
+            <button type="button" className="rounded px-3 py-2" onClick={() => {
+              if (passwordInputRef.current) passwordInputRef.current.value = '';
+              passwordScopeRef.current += 1; setShowPasswordPanel(false);
+            }}>Close</button>
+            <button type="submit" className="rounded bg-white px-3 py-2 font-medium text-black">Fill remote field</button>
+          </div>
+        </form>, document.fullscreenElement ?? document.body)}
+      {isTouchLayout ? (
+        <textarea
+          ref={nativeKeyboardInputRef}
+          value={typeInput}
+          onChange={event => setTypeInput(event.target.value)}
+          onInput={event => {
+            const nativeInput = event.nativeEvent as InputEvent;
+            const isNativeReturn =
+              isKeyboardCaptureEnterInputType(nativeInput.inputType) ||
+              nativeInput.data === '\n' ||
+              event.currentTarget.value.includes('\n');
+            if (!isNativeReturn) {
+              return;
+            }
+            if (typeInput.length > 0) {
+              handleTypeSubmit();
+            } else {
+              handleReturnKeySubmit();
+            }
+          }}
+          onKeyDown={event => {
+            handleNativeKeyboardKeyDown(event);
+            if (event.defaultPrevented) {
+              return;
+            }
+            if (event.key === 'Enter') {
+              event.preventDefault();
+              if (typeInput.length > 0) {
+                handleTypeSubmit();
+              } else {
+                handleReturnKeySubmit();
+              }
+            }
+          }}
+          aria-label="Native keyboard input"
+          autoCapitalize="none"
+          autoCorrect="off"
+          autoComplete="off"
+          spellCheck={false}
+          inputMode="text"
+          enterKeyHint="send"
+          rows={1}
+          className="pointer-events-none fixed left-0 top-0 h-px w-px border-0 bg-transparent p-0 text-base opacity-0 outline-none"
+        />
+      ) : null}
+      {showDesktopActionControls && showTypePanel
+        ? (() => {
+            const keyboardPanel = (
+              <div
+                ref={keyboardPanelRef}
+                data-testid="webrtc-keyboard-panel"
+                className={`stream-window-panel z-40 rounded-2xl p-2 shadow-2xl ${
+                  isTouchLayout
+                    ? shouldPortalKeyboardPanelBelowStream
+                      ? 'relative w-full rounded-none border-x-0 border-b-0'
+                      : isStreamRotated && !isPhysicalLandscapeViewport
+                        ? 'fixed left-1/2 top-1/2 w-[min(30rem,calc(100dvh-1.5rem))] -translate-x-1/2 -translate-y-1/2 rotate-90'
+                        : 'fixed bottom-[max(0.5rem,var(--aglit-native-safe-area-bottom,env(safe-area-inset-bottom,0px)))] left-1/2 w-[min(30rem,calc(100vw-1.5rem))] -translate-x-1/2'
+                    : `absolute ${panelPositionClass} ${typePanelWidthClass}`
+                } ${isTouchLayout ? 'border-white/20 bg-black text-white' : ''}`}
+                style={
+                  shouldPortalKeyboardPanelBelowStream
+                    ? {
+                        paddingBottom:
+                          'max(0.5rem, var(--aglit-native-safe-area-bottom, env(safe-area-inset-bottom, 0px)))',
+                      }
+                    : isTouchLayout && !(isStreamRotated && !isPhysicalLandscapeViewport)
+                      ? {
+                          bottom:
+                            visualViewportBottomInset > 0
+                              ? `${visualViewportBottomInset}px`
+                              : isPhysicalLandscapeViewport
+                                ? 'max(0.5rem, var(--aglit-native-safe-area-bottom, env(safe-area-inset-bottom, 0px)))'
+                                : 'calc(3.5rem + max(var(--aglit-native-safe-area-bottom, 0px), env(safe-area-inset-bottom, 0px)))',
+                        }
+                      : undefined
+                }
+                onPointerDownCapture={stopControlEvent}
+                onPointerMoveCapture={stopControlEvent}
+                onPointerUpCapture={stopControlEvent}
+                onMouseDownCapture={stopControlEvent}
+                onMouseMoveCapture={stopControlEvent}
+                onMouseUpCapture={stopControlEvent}
+                onTouchStartCapture={stopControlEvent}
+                onTouchMoveCapture={stopControlEvent}
+                onTouchEndCapture={stopControlEvent}
+                onWheelCapture={stopControlEvent}
+              >
+                {showTypePanel && showAdvancedKeys ? (
+                  <div className="mb-2">
+                    <div className="mb-1 text-[10px] font-semibold uppercase tracking-wide text-white/60">
+                      Function keys
+                    </div>
+                    <div className="flex max-w-full gap-1 overflow-x-auto pb-1 scrollbar-none">
+                      <button
+                        onClick={() => handleFixedKey('escape')}
+                        className={`${keyboardKeyButtonClass} shrink-0`}
+                        title="Escape"
+                      >
+                        Esc
+                      </button>
+                      {FUNCTION_KEYS.map(fnKey => (
+                        <button
+                          key={fnKey}
+                          onClick={() => handleFixedKey(fnKey.toLowerCase())}
+                          className={`${keyboardKeyButtonClass} min-w-10 shrink-0`}
+                          title={fnKey}
+                        >
+                          {fnKey}
+                        </button>
+                      ))}
+                      <button
+                        onClick={() => handleFixedKey('delete')}
+                        className={`${keyboardKeyButtonClass} shrink-0`}
+                        title="Delete"
+                      >
+                        Del
+                      </button>
+                    </div>
+                  </div>
+                ) : null}
+                <div className="flex min-w-0 flex-wrap gap-2">
+                  {pendingModifierLabel ? (
+                    <span className="stream-window-panel inline-flex items-center rounded px-2 py-1 text-[11px]">
+                      {pendingModifierLabel}+
+                    </span>
+                  ) : null}
+                  <input
+                    ref={typeInputRef}
+                    value={typeInput}
+                    onChange={event => setTypeInput(event.target.value)}
+                    onKeyDown={event => {
+                      if (event.key === 'Enter') {
+                        event.preventDefault();
+                        if (typeInput.length > 0) {
+                          handleTypeSubmit();
+                        } else {
+                          handleReturnKeySubmit();
+                        }
+                      }
+                    }}
+                    placeholder={
+                      pendingModifierLabel
+                        ? t('liveStream.visualWindow.typeWithModifierPlaceholder', {
+                            modifier: pendingModifierLabel,
+                          })
+                        : t('liveStream.visualWindow.typeTextPlaceholder')
+                    }
+                    autoCapitalize="none"
+                    autoCorrect="off"
+                    autoComplete="off"
+                    spellCheck={false}
+                    inputMode="text"
+                    enterKeyHint="send"
+                    className={typePanelInputClass}
+                  />
+                  <button
+                    onClick={() => {
+                      const submittedValue = typeInputRef.current?.value || typeInput;
+                      if (submittedValue.length > 0) {
+                        handleTypeSubmit();
+                      } else {
+                        handleReturnKeySubmit();
+                      }
+                    }}
+                    className={panelActionButtonClass}
+                  >
+                    {typeInput.length > 0 ? sendPreviewLabel : 'Return'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setShowAdvancedKeys(value => !value)}
+                    className={`${keyboardKeyButtonClass} inline-flex items-center justify-center`}
+                    title={
+                      showAdvancedKeys
+                        ? 'Hide advanced keyboard controls'
+                        : 'Show advanced keyboard controls'
+                    }
+                    aria-label={
+                      showAdvancedKeys
+                        ? 'Hide advanced keyboard controls'
+                        : 'Show advanced keyboard controls'
+                    }
+                    aria-expanded={showAdvancedKeys}
+                  >
+                    <Keyboard className="h-4 w-4" aria-hidden="true" />
+                  </button>
+                </div>
+                {showTypePanel && showAdvancedKeys ? (
+                  <>
+                    <div className="mt-2 grid grid-cols-2 gap-1">
+                      <button
+                        onClick={() => void handlePasteIntoTypeInput()}
+                        className={panelActionButtonClass}
+                        title="Paste from clipboard"
+                      >
+                        <Clipboard className="mx-auto h-3.5 w-3.5" />
+                      </button>
+                      <button onClick={handleReturnKeySubmit} className={panelActionButtonClass}>
+                        Return
+                      </button>
+                    </div>
+                    <div className="mt-2 grid grid-cols-3 gap-1">
+                      <button
+                        onClick={handleRemoteCopyShortcut}
+                        className={panelActionButtonClass}
+                        title="Copy from remote"
+                        aria-label="Copy from remote"
+                      >
+                        <Copy className="h-3.5 w-3.5" />
+                      </button>
+                      <button
+                        onClick={handleRemotePasteShortcut}
+                        className={panelActionButtonClass}
+                        title="Paste to remote"
+                        aria-label="Paste to remote"
+                      >
+                        <ClipboardPaste className="h-3.5 w-3.5" />
+                      </button>
+                      <button
+                        onClick={handleRemoteControlCopyShortcut}
+                        className={panelActionButtonClass}
+                        title="Ctrl+C"
+                        aria-label="Ctrl+C"
+                      >
+                        Ctrl+C
+                      </button>
+                    </div>
+                    <div className="mt-2 grid grid-cols-6 gap-1">
+                      {modifierPanelRows.map(item => (
+                        <button
+                          key={item.key}
+                          onClick={() => handleFixedKey(item.key)}
+                          className={`${keyboardKeyButtonClass} overflow-hidden text-ellipsis whitespace-nowrap ${
+                            pendingModifier === item.key ? 'border-white bg-white text-black' : ''
+                          }`}
+                          title={item.key}
+                        >
+                          {item.label}
+                        </button>
+                      ))}
+                    </div>
+                    <div className="mt-2 grid grid-cols-5 gap-1">
+                      {EDITING_KEYS.map(([key, label]) => (
+                        <button
+                          key={key}
+                          onClick={() => handleFixedKey(key)}
+                          className={keyboardKeyButtonClass}
+                          title={key}
+                        >
+                          {label}
+                        </button>
+                      ))}
+                    </div>
+                    <div className="mt-2 grid grid-cols-3 gap-1">
+                      {NAVIGATION_KEYS.map(([key, label]) => (
+                        <button
+                          key={key}
+                          onClick={() => handleFixedKey(key)}
+                          className={`${keyboardKeyButtonClass} overflow-hidden text-ellipsis whitespace-nowrap`}
+                          title={key}
+                        >
+                          {label}
+                        </button>
+                      ))}
+                      {isWindowsLike ? (
+                        <button
+                          onClick={() => handlePlatformShortcut('secure-attention')}
+                          className={`${keyboardKeyButtonClass} col-span-3 overflow-hidden text-ellipsis whitespace-nowrap`}
+                        >
+                          Ctrl+Alt+Del
+                        </button>
+                      ) : null}
+                    </div>
+                  </>
+                ) : null}
+              </div>
+            );
+            return shouldPortalKeyboardPanelBelowStream && keyboardPanelHost
+              ? createPortal(keyboardPanel, keyboardPanelHost)
+              : keyboardPanel;
+          })()
+        : null}
+    </div>
+  );
+}

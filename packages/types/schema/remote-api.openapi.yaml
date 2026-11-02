@@ -1696,6 +1696,20 @@ paths:
       tags:
         - Auth
       parameters:
+        - name: resetChallenge
+          in: query
+          required: false
+          description: Explicitly cancel the prior code and issue a replacement; ordinary identity pairing requests reuse the pending code.
+          schema:
+            type: string
+            enum: ['1']
+        - name: pairDevice
+          in: query
+          required: false
+          description: Request identity pairing even when a legacy session exists or recurring 2FA is disabled. Never grants access or resets the challenge.
+          schema:
+            type: string
+            enum: ['1']
         - $ref: '#/components/parameters/RemoteUserEmailHeader'
         - $ref: '#/components/parameters/RemoteUserEmailQuery'
         - $ref: '#/components/parameters/RemoteSessionQuery'
@@ -1748,10 +1762,38 @@ paths:
             schema:
               type: object
               properties:
+                deviceId:
+                  type: string
+                  minLength: 1
+                  maxLength: 128
+                  description: Explicit target; must match the independently authorized query/device scope.
+                deviceLabel:
+                  type: string
+                  maxLength: 256
                 challengeId:
                   type: string
                 code:
                   type: string
+                pairing:
+                  type: object
+                  additionalProperties: false
+                  required: [version, stage, message]
+                  properties:
+                    version:
+                      type: integer
+                      enum: [1]
+                    stage:
+                      type: string
+                      enum: [start, finish]
+                    message:
+                      type: string
+                      minLength: 1
+                      maxLength: 2048
+                    exchangeId:
+                      type: string
+                      minLength: 1
+                      maxLength: 128
+                  description: OPAQUE exchange using the locally displayed code; never send the code with this field.
                 apiKey:
                   type: string
                 cryptoEnabled:
@@ -1786,6 +1828,35 @@ paths:
                 properties:
                   authenticated:
                     type: boolean
+                  pairing:
+                    type: object
+                    additionalProperties: false
+                    required: [version, exchangeId, message]
+                    properties:
+                      version:
+                        type: integer
+                        enum: [1]
+                      exchangeId:
+                        type: string
+                        maxLength: 128
+                      message:
+                        type: string
+                        maxLength: 2048
+                  devicePairingProof:
+                    type: object
+                    additionalProperties: false
+                    required: [version, exchangeId, confirmation]
+                    properties:
+                      version:
+                        type: integer
+                        enum: [1]
+                      exchangeId:
+                        type: string
+                        maxLength: 128
+                      confirmation:
+                        type: string
+                        pattern: '^[a-f0-9]{64}$'
+
                   sessionId:
                     type: string
                   sessionToken:
@@ -1935,7 +2006,7 @@ paths:
     get:
       operationId: activeChatsStream
       summary: SSE stream for active session updates
-      description: Requires consolidated remote authentication and an authorized device/workspace scope. Initial snapshots and live/replayed session events are filtered against current session ownership or explicit shared recipients; workspace membership alone does not authorize private session metadata. Missing resolved scope is rejected before streaming. Internal notification audiences and action credentials are not returned to browser clients.
+      description: Requires consolidated remote authentication and an authorized device scope. Initial snapshots and live/replayed session events are filtered against current session ownership or explicit shared recipients; device routing identifiers alone do not authorize private session metadata. Missing resolved device scope is rejected before streaming. Internal notification audiences and action credentials are not returned to browser clients.
       tags:
         - Streaming
       parameters:
@@ -2446,3 +2517,28 @@ paths:
               schema:
                 type: string
                 format: binary
+
+  /models/connections: {"get":{"$ref":"runtime-api.openapi.yaml#/paths/~1models~1connections/get"},"post":{"$ref":"runtime-api.openapi.yaml#/paths/~1models~1connections/post"}}
+  /models/connections/preference: {"put":{"$ref":"runtime-api.openapi.yaml#/paths/~1models~1connections~1preference/put"}}
+  /models/connections/publication: {"put":{"$ref":"runtime-api.openapi.yaml#/paths/~1models~1connections~1publication/put"}}
+  /models/connections/{connection_id}: {"delete":{"$ref":"runtime-api.openapi.yaml#/paths/~1models~1connections~1{connection_id}/delete"}}
+  /models/catalog: {"post":{"$ref":"runtime-api.openapi.yaml#/paths/~1models~1catalog/post"}}
+  /models/responses: {"post":{"$ref":"runtime-api.openapi.yaml#/paths/~1models~1responses/post"}}
+
+  /agents/{agentId}/memories:
+    $ref: './runtime-api.openapi.yaml#/paths/~1agents~1{agentId}~1memories'
+
+  /agents/{agentId}/skills:
+    $ref: './runtime-api.openapi.yaml#/paths/~1agents~1{agentId}~1skills'
+
+  /agents/{agentId}/memories/overall:
+    $ref: './runtime-api.openapi.yaml#/paths/~1agents~1{agentId}~1memories~1overall'
+
+  /agents/{agentId}/memories/apps/{appId}/{memoryId}:
+    $ref: './runtime-api.openapi.yaml#/paths/~1agents~1{agentId}~1memories~1apps~1{appId}~1{memoryId}'
+
+  /agents/{agentId}/memories/websites/{memoryId}:
+    $ref: './runtime-api.openapi.yaml#/paths/~1agents~1{agentId}~1memories~1websites~1{memoryId}'
+
+  /agents/{agentId}/approval-settings:
+    $ref: './runtime-api.openapi.yaml#/paths/~1agents~1{agentId}~1approval-settings'

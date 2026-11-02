@@ -182,6 +182,13 @@ export const getSessionFileActivityItems = (
       if (!isFileActivityStreamSource(stream)) {
         return false;
       }
+      // Native file streams exist while an action is merely requested. Only
+      // successful mutation receipts produce update/delete frames; a denied
+      // approval or file read must not claim that a file was modified.
+      if (stream.streamId.startsWith('mini-files:') &&
+          !getFileFrames(stream).some(frame => frame.operation === 'update' || frame.operation === 'delete' || frame.operation === 'create')) {
+        return false;
+      }
       if (!normalizedSessionId) {
         return true;
       }

@@ -535,9 +535,6 @@ export default defineConfig(async ({ mode, command }): Promise<UserConfig> => {
       hmr: {
         overlay: true,
         path: LOCAL_DESKTOP_VITE_HMR_PATH,
-        ...(sourceHostUi
-          ? { protocol: 'ws' as const, host: '127.0.0.1', clientPort: desktopPort }
-          : {}),
       },
       watch: {
         // Native file watching (FSEvents/inotify) is fast on macOS/Linux but unreliable on Windows

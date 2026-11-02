@@ -1310,6 +1310,7 @@ function isToolError(result: unknown): boolean {
 
 function isTaskSchedulingDisabled(task: Task): boolean {
   return (
+    isDeviceMaintenanceTask(task) ||
     task.delegatedExecution?.role === 'manager' ||
     task.status === 'paused' ||
     task.status === 'draft'

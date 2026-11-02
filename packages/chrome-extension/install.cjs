@@ -49,6 +49,7 @@ function main() {
   }
   fs.mkdirSync(installDir, { recursive: true, mode: 0o700 });
   fs.copyFileSync(path.join(resources, 'native-host.cjs'), helperPath);
+  fs.copyFileSync(path.join(resources, 'store-identity.json'), path.join(installDir, 'store-identity.json'));
   let wrapper;
   if (process.platform === 'win32') {
     wrapper = path.join(installDir, 'native-host.cmd');
@@ -71,12 +72,14 @@ function main() {
   const manifestPath = path.join(manifestDir, `${HOST}.json`);
   fs.writeFileSync(manifestPath, JSON.stringify({
     name: HOST, description: 'Aglit FIDO2 desktop stream native transport',
-    path: wrapper, type: 'stdio', allowed_origins: [`chrome-extension://${prepared.extensionId}/`],
+    path: wrapper, type: 'stdio', allowed_origins: [...new Set([prepared.extensionId, require('./store-identity.json').extensionId])].map(id => `chrome-extension://${id}/`),
   }, null, 2) + '\n', { mode: 0o600 });
   if (process.platform === 'win32') {
     const key = { chrome: 'Google\\Chrome', chromium: 'Chromium', edge: 'Microsoft\\Edge' }[browser];
     execFileSync('reg.exe', ['add', `HKCU\\Software\\${key}\\NativeMessagingHosts\\${HOST}`, '/ve', '/t', 'REG_SZ', '/d', manifestPath, '/f'], { stdio: 'pipe' });
   }
+  try { require('./browser-host.cjs').register(userData, require('./browser-host.cjs').nativeManifest(browser)); }
+  catch { process.stderr.write('Combined browser host registration is pending; complete native runtime setup.\n'); }
   if (options['--update'] === '1' && browser === 'chrome') {
     const chromeRoot = process.platform === 'darwin'
       ? path.join(os.homedir(), 'Library/Application Support/Google/Chrome')
@@ -103,22 +106,7 @@ function main() {
       for (const name of ['Preferences', 'Secure Preferences']) {
         try { Object.assign(settings, read(path.join(chromeRoot, profile, name)).extensions?.settings || {}); } catch {}
       }
-      const codexIds = ['hehggadaopoacecdllhhajmbjkdcmajg', 'odlomjlbamekndcpllcnffbgeohgkmjh'];
-      const missingFileAccess = codexIds.filter(id => settings[id] && settings[id].newAllowFileAccess !== true);
-      const url = `chrome-extension://${prepared.extensionId}/managed-update.html?id=${prepared.extensionId}&version=${encodeURIComponent(prepared.version)}`;
-      const executable = process.platform === 'darwin' ? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
-        : process.platform === 'win32' ? path.join(process.env.PROGRAMFILES || 'C:\\Program Files', 'Google/Chrome/Application/chrome.exe') : '/usr/bin/google-chrome';
-      if (fs.existsSync(executable)) {
-        const child = spawn(executable, [`--profile-directory=${profile}`, url], { stdio: 'ignore' });
-        child.on('error', () => { process.stderr.write('Chrome updater could not be opened.\n'); });
-        child.unref();
-        for (const id of missingFileAccess) {
-          const setup = spawn(executable, [`--profile-directory=${profile}`, `chrome://extensions/?id=${id}`], { stdio: 'ignore' });
-          setup.on('error', () => { process.stderr.write('Chrome file URL access setup could not be opened.\n'); });
-          setup.unref();
-          process.stderr.write(`Enable Allow access to file URLs for Codex (${id}) in this Chrome profile.\n`);
-        }
-      }
+
     } else process.stderr.write('Prepared extension is not installed in an existing Chrome profile; initial setup is required.\n');
   }
   // Release-owner acceptance follows visible script and FIDO2 checks. Ordinary

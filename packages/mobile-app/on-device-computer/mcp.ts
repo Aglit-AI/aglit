@@ -4,7 +4,7 @@ import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js';
 import { RUNTIME_API_ROUTE_DEFS, type ExecuteOnDeviceComputerToolInput, type OnDeviceComputerToolResult } from '@aglit-ai/types/generated/runtime-api-types';
 import { validateNativeInput } from './schemaValidation';
-import { executeApprovedMobileTool } from './toolTrust';
+import { executeApprovedMobileTool, MOBILE_TOOL_APPROVAL_TIMEOUT_MS } from './toolTrust';
 import { requestMobileToolApproval } from './toolApproval';
 
 /** Hermes/RN supplies AbortSignal but older native versions omit this standard
@@ -31,7 +31,7 @@ export class MiniComputerMcp {
     const body = RUNTIME_API_ROUTE_DEFS.executeOnDeviceComputerTool.requestBodySchema!;
     const inputSchema = { type: 'object' as const, properties: { request: body }, required: ['request'], additionalProperties: false };
     this.server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: [{
-      name: 'local_tool', description: 'Read, write and edit local files, run the virtual Bash terminal, or control the browser through Vitre.', inputSchema,
+      name: 'local_tool', description: 'Read, write and edit workspace files or user-selected iPhone documents, select and save Photos, open app links, run the virtual Bash terminal, or control the browser through Vitre.', inputSchema,
     }] }));
     this.server.setRequestHandler(CallToolRequestSchema, async (request, context) => {
       if (request.params.name !== 'local_tool') throw new Error('Unknown local tool');
@@ -59,7 +59,7 @@ export class MiniComputerMcp {
     if (present) this.approvals.set(approvalId, present);
     let result;
     try {
-      result = await this.client.callTool({ name: 'local_tool', arguments: { request: input }, _meta: { aglitApprovalId: approvalId } }, undefined, { signal: signal ? compatibleSignal(signal) : undefined, timeout: 120000 });
+      result = await this.client.callTool({ name: 'local_tool', arguments: { request: input }, _meta: { aglitApprovalId: approvalId } }, undefined, { signal: signal ? compatibleSignal(signal) : undefined, timeout: MOBILE_TOOL_APPROVAL_TIMEOUT_MS + 120000 });
     } finally { this.approvals.delete(approvalId); }
     const content = result.content as Array<{ type: string; text?: string }>;
     const text = content.filter(item => item.type === 'text').map(item => item.text ?? '').join('\n');

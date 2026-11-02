@@ -1,0 +1,925 @@
+import {isCustomerHostGuestView} from './customer-host-transport';
+import { decodeRemoteHttpResponse } from '@aglit-ai/crypto/remote-http-channel';
+import { createPublicApiClient } from '@aglit-ai/public-api-client';
+
+import {
+  getApiUrl,
+  getRemoteAuthSessionId,
+  getRemoteOwnerSessionContext,
+  getRemoteDeviceId,
+  REMOTE_API_PREFIX,
+  getRemoteSessionClientId,
+  getRemoteSessionToken,
+  getRemotePublicApiAuthHeaders,
+  getRemoteUserAuthHeaders,
+} from '../config/api';
+import { setRemoteSessionOwnerToken } from '../config/api-auth-storage';
+import { getRemoteRuntime, isUserRemoteRuntime } from '../config/remote-runtime';
+import {
+  decryptBody as decryptSymmetricBody,
+  encryptBody as encryptSymmetricBody,
+  getSigningHeaders as getSymmetricSigningHeaders,
+  hasCryptoKey,
+  isEncryptedPayload as isSymmetricEncryptedPayload,
+} from '../utils/symmetricCrypto';
+
+import {
+  hasHeader,
+  IpcCache,
+  isExpectedSubscriptionAuthIpcEnvelope,
+  isRecord,
+  isSessionOwnerTokenError,
+  type APIRequest,
+} from './api-client-helpers';
+import { runtimeAPI, isPrivateTerminalControlRequest, requestPrivateTerminalControl, type RuntimeEncryptedPayloadEnvelope } from './runtime-api';
+
+const HOST_CSRF_COOKIE_NAME = 'aglit_csrf_token';
+const LEGACY_CSRF_COOKIE_NAME = '_csrf';
+
+const readBrowserCookie = (name: string): string | null => {
+  if (typeof document === 'undefined') {
+    return null;
+  }
+
+  try {
+    const cookies = document.cookie.split(';');
+    for (const cookie of cookies) {
+      const [cookieName, ...valueParts] = cookie.trim().split('=');
+      if (cookieName !== name) {
+        continue;
+      }
+      const value = decodeURIComponent(valueParts.join('=')).trim();
+      return value.length > 0 ? value : null;
+    }
+  } catch {
+    // Ignore cookie parsing failures.
+  }
+
+  return null;
+};
+
+const resolvePublicApiBaseUrl = (): string => {
+  if (typeof window !== 'undefined' && typeof window.location?.origin === 'string') {
+    return window.location.origin;
+  }
+  return '';
+};
+
+/**
+ * API client that automatically chooses between IPC (Electron) and REST (web)
+ * based on the environment, without the calling code needing to know.
+ */
+class ApiClient {
+  private ipcCache: IpcCache = new IpcCache();
+  private static readonly REMOTE_SESSION_HEADER = 'x-aglit-public-chat-session';
+  private static readonly TUNNEL_RETRY_MAX_ATTEMPTS = 4;
+  private static readonly TUNNEL_RETRY_DELAY_MS = 1200;
+  private publicApiClient = createPublicApiClient({
+    baseUrl: resolvePublicApiBaseUrl(),
+    credentials: 'include',
+    resolveHeaders: () => getRemotePublicApiAuthHeaders(),
+  });
+
+  private async refreshHostCsrfCookie(): Promise<boolean> {
+    if (typeof window === 'undefined') return false;
+    try {
+      const response = await this.publicApiClient.request('/users/me', {});
+      return response.ok && Boolean(readBrowserCookie(HOST_CSRF_COOKIE_NAME));
+    } catch {
+      return false;
+    }
+  }
+
+  private async refreshPublicSessionOwnerToken(
+    sessionId: string,
+    requestHeaders?: Record<string, string>,
+    requestPath?: string
+  ): Promise<boolean> {
+    const trimmedSessionId = sessionId.trim();
+    if (!trimmedSessionId || typeof window === 'undefined') {
+      return false;
+    }
+
+    const extractDeviceContextFromPath = (
+      candidatePath?: string
+    ): string | null => {
+      const fallbackDeviceId = getRemoteDeviceId();
+      if (!candidatePath || typeof candidatePath !== 'string') {
+        return fallbackDeviceId;
+      }
+      try {
+        const parsed = new URL(candidatePath, 'http://localhost');
+        const deviceId = parsed.searchParams.get('deviceId')?.trim() || fallbackDeviceId;
+        return deviceId || null;
+      } catch {
+        return fallbackDeviceId;
+      }
+    };
+    const deviceId = extractDeviceContextFromPath(requestPath);
+    if (isUserRemoteRuntime(getRemoteRuntime())) {
+      return false;
+    }
+    const authPath = (() => {
+      const searchParams = new URLSearchParams();
+      if (deviceId) {
+        searchParams.set('deviceId', deviceId);
+      }
+      const search = searchParams.toString();
+      return `/auth?${search}`;
+    })();
+    const headers: Record<string, string> = {
+      Accept: 'application/json',
+      ...getRemoteUserAuthHeaders(),
+    };
+
+    if (requestHeaders) {
+      for (const [key, value] of Object.entries(requestHeaders)) {
+        const lower = key.toLowerCase();
+        if (lower === 'x-aglit-session-owner') {
+          continue;
+        }
+        if (!hasHeader(headers, key)) {
+          headers[key] = value;
+        }
+      }
+    }
+
+    try {
+      const response = await fetch(this.getApiUrl(authPath), {
+        method: 'GET',
+        headers,
+        credentials: 'include',
+      });
+      if (!response.ok) {
+        return false;
+      }
+
+      const payload = (await response.json().catch(() => null)) as Record<string, unknown> | null;
+      if (!payload || typeof payload !== 'object') {
+        return false;
+      }
+
+      const ownerToken =
+        typeof payload.sessionOwnerToken === 'string' && payload.sessionOwnerToken.trim().length > 0
+          ? payload.sessionOwnerToken.trim()
+          : null;
+      const ownerSessionId =
+        typeof payload.sessionOwnerSessionId === 'string' &&
+        payload.sessionOwnerSessionId.trim().length > 0
+          ? payload.sessionOwnerSessionId.trim()
+          : trimmedSessionId;
+
+      if (!ownerToken) {
+        return false;
+      }
+
+      setRemoteSessionOwnerToken(ownerSessionId, ownerToken);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  private isWebRtcViewerEventsPath(path: string): boolean {
+    return (
+      path.includes('/remote-desktop/webrtc/sessions/') &&
+      path.includes('/events') &&
+      path.includes('role=viewer')
+    );
+  }
+
+  private shouldSuppressWebRtcViewerPollError(path: string, error: unknown): boolean {
+    if (!this.isWebRtcViewerEventsPath(path)) {
+      return false;
+    }
+    const message =
+      error instanceof Error
+        ? error.message
+        : typeof error === 'string'
+          ? error
+          : typeof error === 'object' && error && 'message' in error
+            ? String((error as { message?: unknown }).message ?? '')
+            : String(error ?? '');
+    const normalized = message.toLowerCase();
+    return (
+      normalized.includes('agent_error') ||
+      normalized.includes('tunnel_unreachable') ||
+      normalized.includes('bad gateway') ||
+      normalized.includes('gateway timeout') ||
+      normalized.includes('http 502') ||
+      normalized.includes('http 504')
+    );
+  }
+
+  private shouldAttemptJsonParse(responseText: string, isJsonResponse: boolean): boolean {
+    if (isJsonResponse) {
+      return true;
+    }
+    const trimmed = responseText.trim();
+    return trimmed.startsWith('{') || trimmed.startsWith('[');
+  }
+
+  private async parseEncryptedResponseBody(
+    payload: unknown,
+    isSymmetricRemoteMode: boolean
+  ): Promise<unknown> {
+    if (isSymmetricRemoteMode) {
+      const remoteAuthSessionId = getRemoteAuthSessionId();
+      if (!remoteAuthSessionId) {
+        throw new Error('Remote session is missing for encrypted response');
+      }
+      if (!isSymmetricEncryptedPayload(payload)) {
+        throw new Error('Encrypted remote response payload was malformed');
+      }
+      return decryptSymmetricBody(remoteAuthSessionId, payload);
+    }
+
+    if (!runtimeAPI.isSecurityEncryptedEnvelope(payload)) {
+      throw new Error('Encrypted response payload was malformed');
+    }
+    return runtimeAPI.decryptSecurityPayload(payload as RuntimeEncryptedPayloadEnvelope);
+  }
+
+  private shouldRetryTunnelBootstrap(
+    request: APIRequest,
+    path: string,
+    errorBody: unknown
+  ): boolean {
+    if (request.method !== 'GET') {
+      return false;
+    }
+    const runtime = getRemoteRuntime();
+    if (!runtime.enabled) {
+      return false;
+    }
+    const normalizedPath = path.startsWith('/') ? path : `/${path}`;
+    const isWorkspaceBootstrapPath =
+      normalizedPath.startsWith('/workspaces') ||
+      normalizedPath.startsWith(`${REMOTE_API_PREFIX}/workspaces`);
+    if (!isWorkspaceBootstrapPath) {
+      return false;
+    }
+    const reason =
+      isRecord(errorBody) && typeof errorBody.error === 'string'
+        ? errorBody.error.toLowerCase()
+        : '';
+    const message =
+      isRecord(errorBody) && typeof errorBody.message === 'string'
+        ? errorBody.message.toLowerCase()
+        : typeof errorBody === 'string'
+          ? errorBody.toLowerCase()
+          : '';
+    return reason === 'tunnel_unreachable' || message.includes('tunnel not ready');
+  }
+
+  private async waitForTunnelRetry(attempt: number): Promise<void> {
+    const multiplier = Math.max(1, attempt);
+    const delayMs = ApiClient.TUNNEL_RETRY_DELAY_MS * multiplier;
+    await new Promise(resolve => {
+      window.setTimeout(resolve, delayMs);
+    });
+  }
+
+  private shouldAttachRemoteApiKey(resolvedPath: string): boolean {
+    const normalized = resolvedPath.startsWith('/') ? resolvedPath : `/${resolvedPath}`;
+    const runtime = typeof window !== 'undefined' ? getRemoteRuntime() : null;
+    const isRemoteChatMode = Boolean(runtime?.enabled);
+    if (isRemoteChatMode && !normalized.startsWith(REMOTE_API_PREFIX)) {
+      return true;
+    }
+    return normalized.startsWith(REMOTE_API_PREFIX);
+  }
+
+  private extractChatSessionIdFromPath(path: string): string | null {
+    const match = path.match(/\/chats\/([^/?#]+)/i);
+    if (!match || typeof match[1] !== 'string') {
+      return null;
+    }
+    try {
+      return decodeURIComponent(match[1]).trim() || null;
+    } catch {
+      return match[1].trim() || null;
+    }
+  }
+
+  private isElectron(): boolean {
+    return !!(window.electronAPI && typeof (window.electronAPI as {invoke?:unknown}).invoke === 'function');
+  }
+
+  private getApiUrl(path: string): string {
+    // Use the centralized getApiUrl which handles context detection via window globals
+    // This properly handles: desktop (Electron), local dev (Vite), and remote contexts
+    return getApiUrl(path);
+  }
+
+  private normalizePathForElectronIpc(path: string): string {
+    return path;
+  }
+
+  /**
+   * Generic method to call IPC endpoint (Electron) or REST endpoint (web)
+   * Respects environment mode - no fallback behavior for security
+   */
+  async call<T = unknown, TBody = unknown>(request: APIRequest<TBody>): Promise<T> {
+    if(isCustomerHostGuestView()){
+      let path=request.path;for(const [key,value]of Object.entries(request.params??{}))path=path.replace(':'+key,encodeURIComponent(value)).replace('{'+key+'}',encodeURIComponent(value));
+      return (request.rawResponse?await runtimeAPI.fetchRaw(request.method,path,request.body):await runtimeAPI.fetchJson<T>(request.method,path,request.body)) as T;
+    }
+    const assertRequestScope = runtimeAPI.captureSecurityScope();
+    // Use IPC in Electron environment (handle FormData conversion)
+    if (this.isElectron() && !request.rawResponse) {
+      const electronAPI = window.electronAPI as
+        | { invoke?: (channel: string, payload: APIRequest<unknown>) => Promise<unknown> }
+        | undefined;
+      if (!electronAPI?.invoke) {
+        throw new Error('Electron IPC not available');
+      }
+
+      // Check cache for GET requests (replaces HTTP caching)
+      const ipcPath = this.normalizePathForElectronIpc(request.path);
+      const controlPath = Object.entries(request.params ?? {}).reduce((current, [key, value]) =>
+        current.replace(`:${key}`, encodeURIComponent(value)).replace(`{${key}}`, encodeURIComponent(value)), ipcPath);
+      if (runtimeAPI.getContext() === 'desktop' && isPrivateTerminalControlRequest(request.method, controlPath)) {
+        if (request.isFormData || Object.keys(request.headers ?? {}).length) throw new Error('Private terminal controls do not accept renderer request headers or form data');
+        const result = await requestPrivateTerminalControl<T>(request.method, controlPath, request.body);
+        assertRequestScope();
+        return result;
+      }
+      if (!request.skipCache && request.method === 'GET') {
+        const cached = this.ipcCache.get(request.method, ipcPath);
+        if (cached !== null) {
+          return cached as T;
+        }
+      }
+
+      // Invalidate cache for mutations
+      if (request.method !== 'GET' && request.method !== 'HEAD' && request.method !== 'OPTIONS') {
+        this.ipcCache.invalidate(ipcPath);
+      }
+
+      try {
+        let ipcRequest: APIRequest<unknown> = {
+          ...(request as APIRequest<unknown>),
+          path: ipcPath,
+        };
+
+        // Convert FormData to base64 for IPC transmission
+        if (request.isFormData && request.body instanceof FormData) {
+          const formData = request.body;
+          const entries: Record<
+            string,
+            | { type: 'file'; data: string; filename: string; mimetype: string }
+            | { type: 'string'; data: string }
+          > = {};
+
+          // Extract files and convert to base64 using efficient chunked approach
+          for (const [key, value] of formData.entries()) {
+            if (value instanceof Blob) {
+              const arrayBuffer = await value.arrayBuffer();
+              const bytes = new Uint8Array(arrayBuffer);
+              // Process in 32KB chunks to avoid stack overflow and O(n²) string concat
+              const chunkSize = 32768;
+              const chunks: string[] = [];
+              for (let i = 0; i < bytes.length; i += chunkSize) {
+                const chunk = bytes.subarray(i, i + chunkSize);
+                chunks.push(String.fromCharCode.apply(null, chunk as unknown as number[]));
+              }
+              const base64 = btoa(chunks.join(''));
+              entries[key] = {
+                type: 'file',
+                data: base64,
+                filename: (value as File).name || 'recording.webm',
+                mimetype: value.type || 'audio/webm',
+              };
+            } else {
+              entries[key] = { type: 'string', data: String(value) };
+            }
+          }
+
+          ipcRequest = {
+            ...request,
+            body: { _formData: entries } as unknown as TBody,
+          };
+        }
+
+        const result = await electronAPI.invoke('api', ipcRequest);
+        if (isExpectedSubscriptionAuthIpcEnvelope(request.path, result)) {
+          const expectedError = new Error(result.message);
+          (expectedError as Error & { status?: number; code?: string }).status = result.status;
+          (expectedError as Error & { status?: number; code?: string }).code = result.code;
+          throw expectedError;
+        }
+        // Cache successful GET responses
+        if (request.method === 'GET' && !request.skipCache) {
+          this.ipcCache.set(request.method, ipcPath, result);
+        }
+        return result as T;
+      } catch (ipcError) {
+        const isOptionalFeature = this.isOptionalFeature(request.path);
+        const is404Error = this.is404Error(ipcError);
+        const isExpectedSubscriptionAuthError =
+          (request.path.startsWith('/subscriptions/status') ||
+            request.path.startsWith('/subscriptions/receipts')) &&
+          ipcError instanceof Error &&
+          (ipcError.message.includes('ACCESS_TOKEN_EXPIRED') ||
+            ipcError.message.includes('Authentication required') ||
+            ipcError.message.includes('Unauthorized') ||
+            ipcError.message.includes('HTTP 401'));
+
+        if (isExpectedSubscriptionAuthError) {
+          throw ipcError;
+        }
+
+        if (isOptionalFeature && is404Error) {
+          console.warn(
+            `⚠️ [API] Optional feature not available (IPC): ${request.method} ${request.path}`
+          );
+        } else {
+          console.error(`❌ [API] ${request.method} ${request.path} IPC failed:`, ipcError);
+        }
+        throw ipcError;
+      }
+    }
+
+    // Use REST in web environment or for FormData uploads
+    try {
+      // Substitute parameters in path for REST
+      let resolvedPath = request.path;
+      if (request.params) {
+        for (const [key, value] of Object.entries(request.params)) {
+          resolvedPath = resolvedPath.replace(`:${key}`, value);
+        }
+      }
+
+      const remoteRuntime = typeof window !== 'undefined' ? getRemoteRuntime() : null;
+      const shouldDelegateToRuntimeApi =
+        Boolean(remoteRuntime?.enabled) &&
+        !request.isFormData &&
+        !/^https?:\/\//i.test(resolvedPath);
+      if (shouldDelegateToRuntimeApi) {
+        const runtimeRequestOptions = {
+          headers: request.headers,
+          cache: request.skipCache ? ('no-store' as RequestCache) : undefined,
+          skipRemoteContext: request.skipRemoteContext,
+        };
+        if (request.rawResponse) {
+          return (await runtimeAPI.fetchRaw(
+            request.method,
+            resolvedPath,
+            request.body,
+            runtimeRequestOptions
+          )) as T;
+        }
+        return runtimeAPI.fetchJson<T>(
+          request.method,
+          resolvedPath,
+          request.body,
+          runtimeRequestOptions
+        );
+      }
+
+      // Handle headers based on body type
+      const headers: Record<string, string> = {
+        ...(request.headers || {}),
+      };
+
+      const remoteAuthHeaders = getRemoteUserAuthHeaders();
+      for (const [key, value] of Object.entries(remoteAuthHeaders)) {
+        if (!(key in headers) && !(key.toLowerCase() in headers)) {
+          headers[key] = value;
+        }
+      }
+
+      const isWorkspaceRemotePath =
+        typeof window !== 'undefined' && window.location.pathname.startsWith('/employees/');
+      const isRemoteSessionMode = Boolean(
+        remoteRuntime?.enabled && isUserRemoteRuntime(remoteRuntime)
+      );
+
+      if (typeof window !== 'undefined' && isRemoteSessionMode) {
+        const remoteSessionToken = getRemoteSessionToken();
+        if (remoteSessionToken && !hasHeader(headers, 'x-aglit-remote-session')) {
+          headers['X-Aglit-Remote-Session'] = remoteSessionToken;
+        }
+      }
+      const normalizedResolvedPath = resolvedPath.startsWith('/')
+        ? resolvedPath
+        : `/${resolvedPath}`;
+      const isDeviceRemoteMode =
+        typeof window !== 'undefined' &&
+        isWorkspaceRemotePath;
+      const isRemoteChatMode =
+        typeof window !== 'undefined' &&
+        (!isWorkspaceRemotePath || Boolean(remoteRuntime?.enabled));
+      if (isRemoteSessionMode) {
+        const clientInstanceId = getRemoteSessionClientId();
+        if (clientInstanceId && !hasHeader(headers, 'x-aglit-client-instance')) {
+          headers['X-Aglit-Client-Instance'] = clientInstanceId;
+        }
+      }
+      const chatSessionId = this.extractChatSessionIdFromPath(normalizedResolvedPath);
+      const ownerContext = getRemoteOwnerSessionContext(chatSessionId);
+      const ownerAuthSessionId = ownerContext.authSessionId;
+      const ownerTokenForSession = ownerContext.sessionOwnerToken;
+      const hasAuthenticatedOwner = ownerContext.hasAuthenticatedOwner;
+      const ownerAuthenticatedDeviceMode = isDeviceRemoteMode && hasAuthenticatedOwner;
+      // workspaceId is filtering/branding context only; it does not select an auth mode.
+      const usesOwnerScopedRemoteAuth = isRemoteChatMode || ownerAuthenticatedDeviceMode;
+      const isSymmetricRemoteMode = usesOwnerScopedRemoteAuth;
+      const hasPublicSymmetricKey =
+        isSymmetricRemoteMode && ownerAuthSessionId
+          ? await hasCryptoKey(ownerAuthSessionId)
+          : false;
+      const useSymmetricRemoteCrypto =
+        isSymmetricRemoteMode &&
+        !isRemoteSessionMode &&
+        Boolean(ownerAuthSessionId) &&
+        hasPublicSymmetricKey;
+      const isPublicAuthPath =
+        normalizedResolvedPath === '/auth' ||
+        normalizedResolvedPath === `${REMOTE_API_PREFIX}/auth`;
+      if (useSymmetricRemoteCrypto) {
+        if (
+          ownerAuthSessionId &&
+          !hasHeader(headers, ApiClient.REMOTE_SESSION_HEADER) &&
+          this.shouldAttachRemoteApiKey(resolvedPath)
+        ) {
+          headers[ApiClient.REMOTE_SESSION_HEADER] = ownerAuthSessionId;
+        }
+        if (
+          chatSessionId &&
+          !hasHeader(headers, 'x-aglit-session-owner') &&
+          usesOwnerScopedRemoteAuth
+        ) {
+          if (ownerTokenForSession) {
+            headers['x-aglit-session-owner'] = ownerTokenForSession;
+          }
+        }
+      }
+
+      if (
+        typeof window !== 'undefined' &&
+        normalizedResolvedPath.includes('/live-streams/desktop/start')
+      ) {
+        console.debug('[apiClient] desktop-start request headers', {
+          path: normalizedResolvedPath,
+          pathname: window.location.pathname,
+          search: window.location.search,
+          hasAuthorization: hasHeader(headers, 'authorization'),
+          hasRemoteUserEmail: hasHeader(headers, 'x-aglit-user-email'),
+          hasRemoteSession: hasHeader(headers, 'x-aglit-remote-session'),
+          hasClientInstance: hasHeader(headers, 'x-aglit-client-instance'),
+          headerKeys: Object.keys(headers),
+        });
+      }
+      let body: BodyInit | undefined;
+
+      if (
+        !this.isElectron() &&
+        request.method !== 'GET' &&
+        request.method !== 'HEAD' &&
+        request.method !== 'OPTIONS'
+      ) {
+        const csrfToken =
+          readBrowserCookie(HOST_CSRF_COOKIE_NAME) ?? readBrowserCookie(LEGACY_CSRF_COOKIE_NAME);
+        if (csrfToken && !hasHeader(headers, 'x-aglit-csrf')) {
+          headers['X-AGLIT-CSRF'] = csrfToken;
+        }
+      }
+
+      // Add request signing headers for ALL requests in remote session mode (2FA)
+      // This protects both read (GET) and write (POST/PUT/DELETE) operations
+      // For requests in remote session mode, we need to ensure body consistency:
+      // - Sign {} for empty bodies on mutating requests
+      // - Send {} as actual body so server receives what was signed
+      // This is critical because Express json() middleware parses {} from the wire,
+      // and the server must verify JSON.stringify(req.body) + nonce matches the signature
+      const isMutatingRequest =
+        request.method !== 'GET' && request.method !== 'HEAD' && request.method !== 'OPTIONS';
+      const shouldSignRemoteRequests =
+        !request.isFormData &&
+        !isPublicAuthPath &&
+        (isRemoteSessionMode || (useSymmetricRemoteCrypto && isMutatingRequest));
+      const shouldEncryptRemoteRequests =
+        !request.isFormData &&
+        !isPublicAuthPath &&
+        (isRemoteSessionMode || useSymmetricRemoteCrypto);
+      const shouldDefaultEmptyBody =
+        isMutatingRequest &&
+        shouldSignRemoteRequests &&
+        (request.body === undefined || request.body === null);
+      const canonicalBody: unknown = shouldDefaultEmptyBody ? {} : request.body;
+      let payloadToSend: unknown = canonicalBody;
+
+      if (shouldEncryptRemoteRequests && payloadToSend !== undefined) {
+        try {
+          if (useSymmetricRemoteCrypto && ownerAuthSessionId) {
+            payloadToSend = await encryptSymmetricBody(ownerAuthSessionId, payloadToSend);
+          } else {
+            payloadToSend = await runtimeAPI.encryptSecurityPayload(payloadToSend);
+          }
+        } catch (encryptionError) {
+          console.warn('[API] Failed to encrypt request payload:', encryptionError);
+          throw encryptionError;
+        }
+      }
+
+      if (
+        payloadToSend &&
+        typeof payloadToSend === 'object' &&
+        (payloadToSend as Partial<RuntimeEncryptedPayloadEnvelope>)._aglitEncrypted === true
+      ) {
+        headers['X-Aglit-Encrypted'] = '1';
+      }
+
+      if (request.isFormData) {
+        // For FormData, don't set Content-Type (browser will set it with boundary)
+        body = request.body as BodyInit;
+      } else if (payloadToSend !== undefined) {
+        // For JSON, set Content-Type and stringify
+        if (!('Content-Type' in headers) && !('content-type' in headers)) {
+          headers['Content-Type'] = 'application/json';
+        }
+        body = JSON.stringify(payloadToSend);
+      } else {
+        // No body (non-mutating or non-remote session)
+        body = undefined;
+      }
+
+      const requestUrl = this.getApiUrl(resolvedPath);
+      if (shouldSignRemoteRequests) {
+        try {
+          // Sign the body object (not stringified) - server does the same
+          // For GET requests, sign {} to match Express json() behavior
+          const signingTarget =
+            payloadToSend !== undefined
+              ? payloadToSend
+              : canonicalBody !== undefined
+                ? canonicalBody
+                : {};
+          const signingHeaders =
+            useSymmetricRemoteCrypto && ownerAuthSessionId
+              ? await getSymmetricSigningHeaders(ownerAuthSessionId, signingTarget ?? {})
+              : await runtimeAPI.getSecuritySigningHeaders(signingTarget ?? {}, {
+                  method: request.method, path: requestUrl,
+                  sessionToken: headers['X-Aglit-Remote-Session'] ?? headers['x-aglit-remote-session'] ?? '',
+                });
+          if (signingHeaders) {
+            Object.assign(headers, signingHeaders);
+          } else {
+            console.warn(
+              `[API] No signing key found for request (${request.method} ${resolvedPath})`
+            );
+          }
+        } catch (signingError) {
+          throw signingError;
+        }
+      }
+
+      const fetchOptions: RequestInit = {
+        method: request.method,
+        headers,
+        body,
+      };
+
+      if (request.skipCache) {
+        fetchOptions.cache = 'no-store';
+        if (!hasHeader(headers, 'cache-control')) {
+          headers['Cache-Control'] = 'no-cache';
+        }
+        if (!hasHeader(headers, 'pragma')) {
+          headers.Pragma = 'no-cache';
+        }
+      }
+
+      if (typeof window !== 'undefined') {
+        fetchOptions.credentials = 'include';
+      }
+
+      const responseKeySnapshot = isRemoteSessionMode && !isPublicAuthPath
+        ? await runtimeAPI.tryGetSecurityDerivedAesKeyBase64() : null;
+      if (isRemoteSessionMode) assertRequestScope();
+      let response = await fetch(requestUrl, fetchOptions);
+      if (isRemoteSessionMode) assertRequestScope();
+      if (isRemoteSessionMode && !isPublicAuthPath) {
+        response = await decodeRemoteHttpResponse(response, {
+          requestNonce: headers['x-aglit-request-nonce'] ?? headers['X-Aglit-Request-Nonce'] ?? '',
+          isEnvelope: runtimeAPI.isSecurityEncryptedEnvelope,
+          decrypt: async envelope => {
+            assertRequestScope();
+            const value = await runtimeAPI.decryptSecurityPayloadWithAesKeyBase64(envelope, responseKeySnapshot);
+            assertRequestScope(); return value;
+          },
+        });
+      }
+
+      if (isRemoteSessionMode) assertRequestScope();
+
+      // NOTE: We intentionally do NOT update the server encryption public key from API responses.
+      // The key is only set during 2FA completion to avoid race conditions where old in-flight
+      // responses could overwrite the new key with a stale value.
+
+      if (request.rawResponse) {
+        return response as unknown as T;
+      }
+
+      const contentType = response.headers.get('content-type') || '';
+      const isJsonResponse = contentType.includes('application/json');
+      const encryptedHeader = response.headers.get('x-aglit-encrypted');
+      const isEncryptedResponse =
+        encryptedHeader === '1' ||
+        (typeof encryptedHeader === 'string' && encryptedHeader.toLowerCase() === 'true');
+      const responseText = await response.text();
+      if (isRemoteSessionMode) assertRequestScope();
+      let parsedBody: unknown = null;
+
+      if (this.shouldAttemptJsonParse(responseText, isJsonResponse)) {
+        if (responseText.trim().length > 0) {
+          let jsonPayload: unknown;
+          try {
+            jsonPayload = JSON.parse(responseText);
+          } catch (parseError) {
+            if (isJsonResponse) {
+              console.error('[API] Failed to parse JSON response:', parseError, responseText);
+              throw new Error('Invalid JSON response received from server');
+            }
+            parsedBody = responseText;
+            jsonPayload = undefined;
+          }
+
+          if (jsonPayload !== undefined) {
+            const isEncryptedPayload = !isRemoteSessionMode && (
+              isEncryptedResponse ||
+              runtimeAPI.isSecurityEncryptedEnvelope(jsonPayload) ||
+              isSymmetricEncryptedPayload(jsonPayload));
+            parsedBody = isEncryptedPayload
+              ? await this.parseEncryptedResponseBody(jsonPayload, useSymmetricRemoteCrypto)
+              : jsonPayload;
+          }
+        } else {
+          parsedBody = null;
+        }
+      } else {
+        parsedBody = responseText;
+      }
+
+      if (!response.ok) {
+        const errorBody = parsedBody;
+        let errorMessage: string;
+
+        if (isRecord(errorBody)) {
+          const errorSection = isRecord(errorBody.error) ? errorBody.error : undefined;
+          errorMessage =
+            (errorSection?.message as string | undefined) ||
+            (errorBody.error as string | undefined) ||
+            (errorBody.message as string | undefined) ||
+            `REST API error: ${response.status} ${response.statusText}`;
+        } else if (typeof errorBody === 'string' && errorBody.trim().length > 0) {
+          const trimmed = errorBody.trim();
+          const normalized = trimmed.toLowerCase();
+          const isHtmlError =
+            normalized.startsWith('<!doctype') ||
+            normalized.startsWith('<html') ||
+            trimmed.includes('502 Bad Gateway') ||
+            trimmed.includes('504 Gateway Timeout') ||
+            trimmed.includes('Connecting to desktop agent');
+          errorMessage = isHtmlError ? `Tunnel Error (HTTP ${response.status})` : trimmed;
+        } else {
+          errorMessage = `REST API error: ${response.status} ${response.statusText}`;
+        }
+
+        const shouldRetryWithFreshOwnerToken =
+          usesOwnerScopedRemoteAuth &&
+          Boolean(chatSessionId) &&
+          request.sessionOwnerRetryAttempted !== true &&
+          !normalizedResolvedPath.includes('/auth') &&
+          response.status === 403 &&
+          isSessionOwnerTokenError(errorBody);
+        if (shouldRetryWithFreshOwnerToken && chatSessionId) {
+          const refreshed = await this.refreshPublicSessionOwnerToken(
+            chatSessionId,
+            headers,
+            normalizedResolvedPath
+          );
+          if (refreshed) {
+            return this.call({
+              ...request,
+              sessionOwnerRetryAttempted: true,
+            });
+          }
+        }
+
+        const csrfErrorCode = isRecord(errorBody)
+          ? typeof errorBody.error === 'string'
+            ? errorBody.error
+            : typeof errorBody.code === 'string'
+              ? errorBody.code
+              : null
+          : null;
+        const isInvalidCsrf =
+          response.status === 403 &&
+          (csrfErrorCode === 'csrf_invalid' || errorMessage.toLowerCase().includes('invalid csrf'));
+        if (isInvalidCsrf && request.publicAuthRecoveryAttempted !== true) {
+          const refreshed = await this.refreshHostCsrfCookie();
+          if (refreshed) {
+            return this.call({
+              ...request,
+              publicAuthRecoveryAttempted: true,
+            });
+          }
+        }
+
+        const currentTunnelRetryCount = request.tunnelRetryCount ?? 0;
+        const shouldRetryTunnelBootstrap =
+          currentTunnelRetryCount < ApiClient.TUNNEL_RETRY_MAX_ATTEMPTS &&
+          this.shouldRetryTunnelBootstrap(request, normalizedResolvedPath, errorBody);
+        if (shouldRetryTunnelBootstrap) {
+          await this.waitForTunnelRetry(currentTunnelRetryCount + 1);
+          return this.call({
+            ...request,
+            tunnelRetryCount: currentTunnelRetryCount + 1,
+          });
+        }
+
+        const error = new Error(errorMessage);
+        const hint =
+          isRecord(errorBody) &&
+          isRecord(errorBody.error) &&
+          isRecord(errorBody.error.data) &&
+          typeof errorBody.error.data.hint === 'string'
+            ? errorBody.error.data.hint
+            : undefined;
+        if (typeof hint === 'string' && hint.trim().length > 0) {
+          (error as any).hint = hint.trim();
+        }
+        throw error;
+      }
+
+      return parsedBody as T;
+    } catch (restError) {
+      // Suppress console errors for known optional features with 404 errors
+      const isOptionalFeature = this.isOptionalFeature(request.path);
+      const is404Error = this.is404Error(restError);
+      const suppressWebRtcViewerPollError = this.shouldSuppressWebRtcViewerPollError(
+        request.path,
+        restError
+      );
+
+      if ((!isOptionalFeature || !is404Error) && !suppressWebRtcViewerPollError) {
+        console.error(`❌ [API] ${request.method} ${request.path} REST failed:`, restError);
+      }
+
+      throw restError;
+    }
+  }
+
+  private isOptionalFeature(path: string): boolean {
+    const optionalFeaturePaths = [
+      '/terminals/profiles',
+      '/terminals',
+      '/mcp/experimental',
+      '/system/read-tool-file',
+    ];
+    const isScopedRemoteMode = getRemoteRuntime().enabled;
+    const remoteScopedOnlyPaths = [
+      '/system/settings',
+      '/system/user-settings',
+      '/system/cli-auth-status',
+      '/system/setup/dependencies',
+    ];
+    return (
+      optionalFeaturePaths.some(optionalPath => path.includes(optionalPath)) ||
+      (isScopedRemoteMode &&
+        remoteScopedOnlyPaths.some(optionalPath => path.includes(optionalPath)))
+    );
+  }
+
+  private is404Error(error: unknown): boolean {
+    if (!error) return false;
+    const message = error instanceof Error ? error.message : String(error);
+    return message.includes('404') || message.toLowerCase().includes('not found');
+  }
+
+  resolveUrl(path: string): string {
+    if (/^https?:\/\//i.test(path)) {
+      return path;
+    }
+    return this.getApiUrl(path);
+  }
+
+  /**
+   * Invalidate cached responses for a specific path prefix.
+   * Call this when you know external changes occurred (e.g., agent updated via another window).
+   */
+  invalidateCache(path?: string): void {
+    if (path) {
+      this.ipcCache.invalidate(path);
+    } else {
+      this.ipcCache.invalidateAll();
+    }
+  }
+}
+
+// Export singleton instance
+export const apiClient = new ApiClient();
+export default apiClient;

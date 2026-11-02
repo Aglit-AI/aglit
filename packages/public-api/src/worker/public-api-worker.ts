@@ -1,4 +1,5 @@
 import { loadStaticChatTemplate } from './remote-access/static-shell';
+import { desktopOAuthCallbackTarget } from '../../../host-setup-shared/src/contracts/desktop-oauth-callback';
 import type { MobileBillingEnv } from './mobile-subscription-service';
 import { handlePrivateSites, normalizeSitesLoginCookies } from './sites-integration';
 import { isSitesHostname } from './sites-catalog';
@@ -99,6 +100,7 @@ interface Env extends DatadogMetricsEnv, DatadogLogsEnv, MusicEnv, PipelineEnv, 
   USER_NOTIFICATION_EVENTS?: DurableObjectNamespace;
   TEAM_ACCESS_STATE?: DurableObjectNamespace;
   USER_REGISTRY: KVNamespace;
+  USER_TUNNELS: KVNamespace;
   USER_SESSIONS: KVNamespace;
   REALTIME_SESSION_STATE?: DurableObjectNamespace;
   PUSH_DEVICES: KVNamespace;
@@ -175,7 +177,7 @@ const userManagementApiRoutes = [...userManagementApp.routes, ...userManagementA
 const SECURITY_HEADERS: Record<string, string> = {
   'Strict-Transport-Security': 'max-age=31536000; includeSubDomains; preload',
   'Content-Security-Policy':
-    "default-src 'self'; script-src 'self' 'unsafe-inline' blob: https://accounts.google.com https://apis.google.com https://appleid.cdn-apple.com https://static.cloudflareinsights.com https://www.googletagmanager.com; connect-src 'self' blob: https://console.aglit.ai https://api.github.com https://accounts.google.com https://oauth2.googleapis.com https://www.googleapis.com https://appleid.apple.com https://cloudflareinsights.com https://www.google-analytics.com https://region1.google-analytics.com https://analytics.google.com https://region1.analytics.google.com https://stats.g.doubleclick.net https://www.googletagmanager.com https://*.aglit.ai https://*.trycloudflare.com wss://*.aglit.ai wss://*.trycloudflare.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https: aglit-ai: https://lh3.googleusercontent.com https://lh4.googleusercontent.com https://lh5.googleusercontent.com https://lh6.googleusercontent.com https://www.google-analytics.com; media-src 'self' data: blob: https: aglit-ai:; frame-src 'self' https://accounts.google.com https://appleid.apple.com https://*.aglit.ai https://*.trycloudflare.com; frame-ancestors 'none'; base-uri 'self'; form-action 'self' https://accounts.google.com https://appleid.apple.com https://*.aglit.ai https://*.trycloudflare.com; object-src 'none'; upgrade-insecure-requests",
+    "default-src 'self'; script-src 'self' 'wasm-unsafe-eval' 'unsafe-inline' blob: https://accounts.google.com https://apis.google.com https://appleid.cdn-apple.com https://static.cloudflareinsights.com https://www.googletagmanager.com; connect-src 'self' blob: https://console.aglit.ai https://api.github.com https://accounts.google.com https://oauth2.googleapis.com https://www.googleapis.com https://appleid.apple.com https://cloudflareinsights.com https://www.google-analytics.com https://region1.google-analytics.com https://analytics.google.com https://region1.analytics.google.com https://stats.g.doubleclick.net https://www.googletagmanager.com https://*.aglit.ai https://*.trycloudflare.com wss://*.aglit.ai wss://*.trycloudflare.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https: aglit-ai: https://lh3.googleusercontent.com https://lh4.googleusercontent.com https://lh5.googleusercontent.com https://lh6.googleusercontent.com https://www.google-analytics.com; media-src 'self' data: blob: https: aglit-ai:; frame-src 'self' https://accounts.google.com https://appleid.apple.com https://*.aglit.ai https://*.trycloudflare.com; frame-ancestors 'none'; base-uri 'self'; form-action 'self' https://accounts.google.com https://appleid.apple.com https://*.aglit.ai https://*.trycloudflare.com; object-src 'none'; upgrade-insecure-requests",
   'Referrer-Policy': 'strict-origin-when-cross-origin',
   'X-Content-Type-Options': 'nosniff',
   'X-Frame-Options': 'DENY',
@@ -279,6 +281,7 @@ const authenticateManagedDeviceApiRequest = async (
   const isDeviceConnectorRegistration =
     method === 'POST' && pathname === '/api/subdomains/register-device';
   const isDeviceHeartbeat = method === 'POST' && pathname === '/api/devices/heartbeat';
+  const isDeviceTransportHealth = method === 'GET' && pathname === '/api/subdomains/device-health';
   const isManagedEmployeeEmailAccess =
     method === 'POST' && pathname === '/api/companies/email-access';
   const isManagedModelRequest =
@@ -286,6 +289,7 @@ const authenticateManagedDeviceApiRequest = async (
   if (
     (!isDeviceConnectorRegistration &&
       !isDeviceHeartbeat &&
+      !isDeviceTransportHealth &&
       !isManagedNotificationDelivery &&
       !isManagedModelRequest &&
       !isManagedEmployeeEmailAccess) ||
@@ -449,6 +453,7 @@ const DEV_REMOTE_SURFACE_ROOT_ASSET_PATHS = new Set([
 ]);
 
 const isLocalViteAssetPath = (pathname: string): boolean =>
+  pathname.startsWith('/.cache/vite/') ||
   pathname.startsWith('/src/') ||
   pathname.startsWith('/shared/') ||
   pathname.startsWith('/@vite/') ||
@@ -795,8 +800,17 @@ app.on('HEAD', '/favicon.png', c => serveRemoteDeviceSurfaceAsset(c));
 // OAuth providers return the browser to this SPA route before an Aglit session
 // exists. Serve only document navigations here; every other /oauth request stays
 // behind the consolidated API authentication boundary.
-app.get('/oauth/callback', c => serveRemoteDeviceSurfaceAsset(c, '/'));
-app.on('HEAD', '/oauth/callback', c => serveRemoteDeviceSurfaceAsset(c, '/'));
+app.on(['GET', 'HEAD'], '/oauth/callback', async c => {
+  c.header('Cache-Control', 'no-store');
+  c.header('Referrer-Policy', 'no-referrer');
+  try {
+    const target = desktopOAuthCallbackTarget(c.req.url);
+    if (target) return c.redirect(target, 302);
+  } catch {
+    return c.text('Invalid desktop sign-in callback', 400);
+  }
+  return c.html(await loadStaticChatTemplate(c.env));
+});
 app.post('/api/demo-requests', handleDemoRequest);
 // Recovery is executed by the consolidated signed boundary; handlers fail closed
 // if that boundary ever stops recognizing the route.

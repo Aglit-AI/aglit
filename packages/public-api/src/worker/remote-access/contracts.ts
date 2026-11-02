@@ -5,6 +5,7 @@ import type {
 } from '@cloudflare/workers-types';
 
 import type { AgentEmailBox } from '../remote-access-device-types';
+import type { PrivateDeviceTransportEnv } from './private-device-transport';
 
 /**
  * Single device registration for multi-device support.
@@ -123,7 +124,7 @@ export type ProxiedRequestOptions = {
   };
 };
 
-export interface RemoteChatEnv {
+export interface RemoteChatEnv extends PrivateDeviceTransportEnv {
   USER_REGISTRY: KVNamespace;
   EMAIL_TO_USER_ID: KVNamespace;
   USER_TUNNELS: KVNamespace;

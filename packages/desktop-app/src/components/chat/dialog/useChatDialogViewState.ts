@@ -1,0 +1,711 @@
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type Dispatch,
+  type SetStateAction,
+} from 'react';
+
+import type {
+  SessionConversation,
+  SessionPausedAction,
+  SessionTodoItem,
+  ToolExecutionRecord,
+} from '@aglit-ai/types';
+import { isHiddenAgentId, isHiddenSessionId } from '@aglit-ai/types';
+import { useProviderSettingsStore } from '../../../stores/providerSettingsStore';
+import { useSessionConversationStore } from '../../../stores/sessionConversationStore';
+import {
+  sseSubscriptionManager,
+  type SSEConnectionState,
+} from '../../../hooks/internal/sseSubscriptionManager';
+import {
+  detectMobileEmbed,
+  persistMobileComposerDraftToNative,
+  requestMobileComposerDraftFromNative,
+} from '../../../utils/mobileEmbed';
+
+type UseChatDialogViewStateParams = {
+  autoLaunch: boolean;
+  initialMessage?: string | null;
+  sessionId?: string | null;
+  initialSession?: SessionConversation | null;
+  forkSessionId?: string | null;
+  sessionContext?: string | null;
+  agentId: string;
+  autoApproveToolsOverride?: boolean;
+  areEquivalentTextChatFillerPhrases: (
+    current: string | null | undefined,
+    marker: string | null | undefined
+  ) => boolean;
+};
+
+const approvalNotificationCacheGlobalKey = '__aglit_tool_approval_notification_cache__';
+const CHAT_DRAFT_STORAGE_PREFIX = 'aglit:chat-draft:';
+
+const normalizeDraftSessionId = (value?: string | null): string | null =>
+  typeof value === 'string' && value.trim() ? value.trim() : null;
+
+const getChatDraftStorage = (mobileEmbedded = detectMobileEmbed()): Storage | null => {
+  if (typeof window === 'undefined') {
+    return null;
+  }
+  return mobileEmbedded ? window.localStorage : window.sessionStorage;
+};
+
+const readSessionDraft = (sessionId?: string | null): string | null => {
+  const normalizedSessionId = normalizeDraftSessionId(sessionId);
+  if (!normalizedSessionId) {
+    return null;
+  }
+  try {
+    return (
+      getChatDraftStorage()?.getItem(`${CHAT_DRAFT_STORAGE_PREFIX}${normalizedSessionId}`) ?? null
+    );
+  } catch {
+    return null;
+  }
+};
+
+const persistSessionDraft = (
+  sessionId: string | null,
+  message: string,
+  mobileEmbedded: boolean
+): void => {
+  if (!sessionId) {
+    return;
+  }
+  const storageKey = `${CHAT_DRAFT_STORAGE_PREFIX}${sessionId}`;
+  try {
+    const storage = getChatDraftStorage(mobileEmbedded);
+    if (!storage) {
+      return;
+    }
+    if (message) {
+      storage.setItem(storageKey, message);
+    } else {
+      storage.removeItem(storageKey);
+    }
+    persistMobileComposerDraftToNative(storageKey, message);
+  } catch {
+    // Draft persistence is best effort when browser storage is unavailable.
+  }
+};
+
+type GlobalWithApprovalNotificationCache = typeof globalThis & {
+  [approvalNotificationCacheGlobalKey]?: Set<string>;
+};
+
+const getApprovalNotificationCache = (): Set<string> => {
+  const globalValue = globalThis as GlobalWithApprovalNotificationCache;
+  if (!globalValue[approvalNotificationCacheGlobalKey]) {
+    globalValue[approvalNotificationCacheGlobalKey] = new Set<string>();
+  }
+  return globalValue[approvalNotificationCacheGlobalKey];
+};
+
+const resolveNotificationAgentLabel = (
+  initialSession: SessionConversation | null | undefined,
+  agentId: string
+): string => {
+  const sessionAgentName = initialSession?.agentName?.trim();
+  if (sessionAgentName) {
+    return sessionAgentName;
+  }
+  return agentId;
+};
+
+export const useChatDialogViewState = ({
+  autoLaunch,
+  initialMessage,
+  sessionId: explicitSessionId,
+  initialSession,
+  forkSessionId,
+  sessionContext,
+  agentId,
+  autoApproveToolsOverride,
+  areEquivalentTextChatFillerPhrases,
+}: UseChatDialogViewStateParams) => {
+  const [message, setMessageState] = useState(() =>
+    autoLaunch ? '' : (readSessionDraft(explicitSessionId) ?? initialMessage ?? '')
+  );
+  const messageRef = useRef(message);
+  const [loading, setLoading] = useState(false);
+  const biometricToolApprovalEnabled = useProviderSettingsStore(
+    state => state.biometricToolApprovalEnabled
+  );
+  const normalizeSessionId = useCallback((value?: string | null): string | null => {
+    if (typeof value !== 'string') {
+      return null;
+    }
+    const trimmed = value.trim();
+    const normalized = trimmed.toLowerCase();
+    if (!trimmed || normalized === 'hidden' || normalized === 'wake-word-summon-listener') {
+      return null;
+    }
+    return trimmed;
+  }, []);
+
+  const [sessionId, setSessionId] = useState<string | null>(() => {
+    return (
+      normalizeSessionId(explicitSessionId) ??
+      normalizeSessionId(initialSession?.id) ??
+      normalizeSessionId(forkSessionId) ??
+      null
+    );
+  });
+  const sessionIdRef = useRef<string | null>(sessionId);
+  const draftSessionId = normalizeSessionId(explicitSessionId) ?? sessionId;
+  const draftSessionIdRef = useRef<string | null>(draftSessionId);
+  draftSessionIdRef.current = draftSessionId;
+  const draftStorageKeyRef = useRef<string | null>(null);
+  const [mobileEmbedRevision, setMobileEmbedRevision] = useState(0);
+  useEffect(() => {
+    if (typeof window === 'undefined') {
+      return;
+    }
+    const handleMobileBridgeReady = () => {
+      setMobileEmbedRevision(previous => previous + 1);
+    };
+    window.addEventListener('aglitMobileBridgeReady', handleMobileBridgeReady);
+    window.addEventListener('aglitMobileBridgeRuntimeUpdated', handleMobileBridgeReady);
+    return () => {
+      window.removeEventListener('aglitMobileBridgeReady', handleMobileBridgeReady);
+      window.removeEventListener('aglitMobileBridgeRuntimeUpdated', handleMobileBridgeReady);
+    };
+  }, []);
+  const mobileEmbedded = detectMobileEmbed();
+  const setMessage = useCallback<Dispatch<SetStateAction<string>>>(nextValue => {
+    const nextMessage = typeof nextValue === 'function' ? nextValue(messageRef.current) : nextValue;
+    // Persist before scheduling React state. A tab switch or stream teardown can unmount this
+    // dialog in the same event turn, before an effect for the new state gets a chance to run.
+    messageRef.current = nextMessage;
+    persistSessionDraft(draftSessionIdRef.current, nextMessage, detectMobileEmbed());
+    setMessageState(nextMessage);
+  }, []);
+  useEffect(() => {
+    if (!draftSessionId) {
+      draftStorageKeyRef.current = null;
+      return;
+    }
+    const storageKey = `${CHAT_DRAFT_STORAGE_PREFIX}${draftSessionId}`;
+    try {
+      const storage = getChatDraftStorage(mobileEmbedded);
+      if (!storage) {
+        return;
+      }
+      if (draftStorageKeyRef.current !== storageKey) {
+        const previousStorageKey = draftStorageKeyRef.current;
+        draftStorageKeyRef.current = storageKey;
+        const storedDraft = storage.getItem(storageKey);
+        if (storedDraft !== null) {
+          messageRef.current = storedDraft;
+          setMessageState(storedDraft);
+          return;
+        }
+        if (previousStorageKey !== null) {
+          // The previous session's draft was already persisted synchronously by setMessage. Do
+          // not carry it into a newly selected session while its own draft is being restored.
+          messageRef.current = '';
+          setMessageState('');
+        }
+        if (mobileEmbedded) {
+          void requestMobileComposerDraftFromNative(storageKey).then(restoredDraft => {
+            if (draftStorageKeyRef.current === storageKey && restoredDraft !== null) {
+              messageRef.current = restoredDraft;
+              setMessageState(restoredDraft);
+            }
+          });
+          return;
+        }
+        if (previousStorageKey !== null) {
+          return;
+        }
+      }
+      persistSessionDraft(draftSessionId, messageRef.current, mobileEmbedded);
+    } catch {
+      // Draft persistence is best effort when browser storage is unavailable.
+    }
+  }, [draftSessionId, mobileEmbedded, mobileEmbedRevision]);
+  const [currentSession, setCurrentSession] = useState<SessionConversation | null>(null);
+  const [providerQuotaDialog, setProviderQuotaDialog] = useState<any>(null);
+  const [providerQuotaDialogOpen, setProviderQuotaDialogOpen] = useState(false);
+  const lastQuotaDialogSignatureRef = useRef<Record<string, string>>({});
+  const lastProviderErrorSignatureRef = useRef<Record<string, string>>({});
+  const dismissProviderQuotaDialog = useCallback(() => {
+    setProviderQuotaDialogOpen(false);
+    setProviderQuotaDialog(null);
+  }, []);
+
+  const openProviderQuotaDialog = useCallback(() => {
+    if (providerQuotaDialog) {
+      setProviderQuotaDialogOpen(true);
+    }
+  }, [providerQuotaDialog]);
+
+  const normalizedSessionContext = useCallback(() => {
+    if (typeof sessionContext !== 'string') {
+      return null;
+    }
+    const trimmed = sessionContext.trim();
+    return trimmed.length > 0 ? trimmed : null;
+  }, [sessionContext])();
+
+  const [forkedFromSessionId, setForkedFromSessionId] = useState<string | null>(
+    forkSessionId ?? null
+  );
+  const [streamingOutput, setStreamingOutput] = useState('');
+  const [slowTextFillerText, setSlowTextFillerText] = useState('');
+  const streamingBufferRef = useRef('');
+  const streamingOutputRef = useRef('');
+  const streamingThrottleRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const syntheticFillerTextRef = useRef<string | null>(null);
+  const [slowTextFillerPending, setSlowTextFillerPending] = useState(false);
+  const isSyntheticFillerOutput = useCallback(
+    (value: string | null | undefined): boolean => {
+      if (typeof value !== 'string') {
+        return false;
+      }
+      const marker = syntheticFillerTextRef.current;
+      if (!marker) {
+        return false;
+      }
+      return areEquivalentTextChatFillerPhrases(value, marker);
+    },
+    [areEquivalentTextChatFillerPhrases]
+  );
+
+  const fillerTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const fillerIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const fillerRotationIndexRef = useRef(0);
+  const FILLER_INITIAL_DELAY_MS = 1200;
+  const FILLER_ROTATION_INTERVAL_MS = 5000;
+
+  const clearSlowTextFillers = useCallback((options: { clearText?: boolean } = {}) => {
+    const { clearText = true } = options;
+    if (fillerTimerRef.current) {
+      clearTimeout(fillerTimerRef.current);
+      fillerTimerRef.current = null;
+    }
+    if (fillerIntervalRef.current) {
+      clearInterval(fillerIntervalRef.current);
+      fillerIntervalRef.current = null;
+    }
+    if (clearText) {
+      setSlowTextFillerPending(false);
+      setSlowTextFillerText('');
+      syntheticFillerTextRef.current = null;
+      fillerRotationIndexRef.current = 0;
+    }
+  }, []);
+
+  const [streamHealthTick, setStreamHealthTick] = useState(0);
+  const [activeSessionsConnectionState, setActiveSessionsConnectionState] =
+    useState<SSEConnectionState>(() => sseSubscriptionManager.getConnectionState());
+  const isConnectionDegraded =
+    activeSessionsConnectionState === 'reconnecting' ||
+    activeSessionsConnectionState === 'disconnected';
+
+  useEffect(() => {
+    streamingOutputRef.current = streamingOutput;
+  }, [streamingOutput]);
+
+  useEffect(
+    () => sseSubscriptionManager.subscribeToConnectionState(setActiveSessionsConnectionState),
+    []
+  );
+
+  const [pendingToolApproval, setPendingToolApproval] = useState<SessionPausedAction | null>(null);
+  const resolvedApprovalIdsRef = useRef<string[]>([]);
+  const resolvedApprovalIdSetRef = useRef<Set<string>>(new Set());
+  const [resolvedApprovalVersion, setResolvedApprovalVersion] = useState(0);
+  const rememberResolvedApproval = useCallback((id: string) => {
+    if (!id) {
+      return;
+    }
+    if (resolvedApprovalIdSetRef.current.has(id)) {
+      return;
+    }
+    resolvedApprovalIdSetRef.current.add(id);
+    resolvedApprovalIdsRef.current.push(id);
+    if (resolvedApprovalIdsRef.current.length > 50) {
+      const removed = resolvedApprovalIdsRef.current.shift();
+      if (removed) {
+        resolvedApprovalIdSetRef.current.delete(removed);
+      }
+    }
+    setResolvedApprovalVersion(version => version + 1);
+  }, []);
+  const wasResolvedApproval = useCallback(
+    (id: string) => resolvedApprovalIdSetRef.current.has(id),
+    []
+  );
+
+  const [locallyAborted, setLocallyAborted] = useState(false);
+  const [awaitingUserMessage, setAwaitingUserMessage] = useState(false);
+  const [errorBanner, setErrorBanner] = useState<string | null>(null);
+  const [approvingToolId, setApprovingToolId] = useState<string | null>(null);
+  const [rejectingToolId, setRejectingToolId] = useState<string | null>(null);
+  const [queuedMessages, setQueuedMessages] = useState<SessionTodoItem[]>([]);
+  const [queuedPendingCount, setQueuedPendingCount] = useState<number>(0);
+  const [queueSubmitting, setQueueSubmitting] = useState(false);
+  const sessionEndedRef = useRef(false);
+  const endedSessionIdRef = useRef<string | null>(null);
+
+  const initialMessageRef = useRef(initialMessage || '');
+  const autoLaunchTriggeredRef = useRef(false);
+  const previousIsOpenRef = useRef(false);
+  const sessionResetOpenRef = useRef(false);
+  const hydratedSessionsRef = useRef<Set<string>>(new Set());
+  const [historyPaginationBySession, setHistoryPaginationBySession] = useState<Record<string, any>>(
+    {}
+  );
+  const activeStreamIdRef = useRef<string | null>(null);
+  const activeStreamControllerRef = useRef<AbortController | null>(null);
+  const sessionStreamRecoveryAttemptAtRef = useRef<Record<string, number>>({});
+  const retryBackoffSessionsRef = useRef<Set<string>>(new Set());
+  const approvalTimeoutRef = useRef<NodeJS.Timeout | null>(null);
+  const lastToolApprovalAuthAtRef = useRef<number | null>(null);
+  const isSendingRef = useRef(false);
+  const forkHydratedRef = useRef(false);
+
+  useEffect(() => {
+    initialMessageRef.current = initialMessage || '';
+    if (!autoLaunch) {
+      autoLaunchTriggeredRef.current = false;
+    }
+  }, [autoLaunch, initialMessage]);
+
+  const [hydratingSession, setHydratingSession] = useState(false);
+  const [stopLatchActive, setStopLatchActive] = useState(false);
+  const stopLatchTimerRef = useRef<number | null>(null);
+  const stopLatchExpiresAtRef = useRef<number | null>(null);
+  const liveStreamHydrationStateRef = useRef<Record<string, any>>({});
+
+  const clearStopLatch = useCallback(() => {
+    setStopLatchActive(false);
+    stopLatchExpiresAtRef.current = null;
+    if (stopLatchTimerRef.current) {
+      clearTimeout(stopLatchTimerRef.current);
+      stopLatchTimerRef.current = null;
+    }
+  }, []);
+
+  const activateStopLatch = useCallback((durationMs = 12000) => {
+    stopLatchExpiresAtRef.current = Date.now() + durationMs;
+    setStopLatchActive(true);
+    if (stopLatchTimerRef.current) {
+      clearTimeout(stopLatchTimerRef.current);
+    }
+    stopLatchTimerRef.current = window.setTimeout(() => {
+      setStopLatchActive(false);
+      stopLatchExpiresAtRef.current = null;
+      stopLatchTimerRef.current = null;
+    }, durationMs);
+  }, []);
+
+  useEffect(() => () => clearStopLatch(), [clearStopLatch]);
+
+  const updateToolExecutionRecord = useCallback(
+    (
+      targetSessionId: string,
+      executionId: string,
+      updater: (previous?: ToolExecutionRecord) => ToolExecutionRecord | null
+    ) => {
+      if (!executionId) {
+        return;
+      }
+
+      setCurrentSession(prev => {
+        if (!prev || prev.id !== targetSessionId) {
+          return prev;
+        }
+
+        const existingExecutions = prev.toolExecutions ?? [];
+        const index = existingExecutions.findIndex(exec => exec.id === executionId);
+        const previousRecord = index >= 0 ? existingExecutions[index] : undefined;
+        const nextRecord = updater(previousRecord);
+
+        if (!nextRecord) {
+          if (index === -1) {
+            return prev;
+          }
+          const reducedExecutions = [...existingExecutions];
+          reducedExecutions.splice(index, 1);
+          return {
+            ...prev,
+            toolExecutions: reducedExecutions,
+          };
+        }
+
+        const nextExecutions = [...existingExecutions];
+        if (index >= 0) {
+          nextExecutions[index] = nextRecord;
+        } else {
+          nextExecutions.push(nextRecord);
+        }
+
+        return {
+          ...prev,
+          toolExecutions: nextExecutions,
+        };
+      });
+
+      const storeState = useSessionConversationStore.getState();
+      const storeConvo = storeState.conversations[targetSessionId];
+      if (storeConvo) {
+        const existingExecutions = storeConvo.toolExecutions ?? [];
+        const index = existingExecutions.findIndex(exec => exec.id === executionId);
+        const previousRecord = index >= 0 ? existingExecutions[index] : undefined;
+        const nextRecord = updater(previousRecord);
+
+        if (nextRecord) {
+          const nextExecutions = [...existingExecutions];
+          if (index >= 0) {
+            nextExecutions[index] = nextRecord;
+          } else {
+            nextExecutions.push(nextRecord);
+          }
+          storeState.updateConversation(targetSessionId, {
+            ...storeConvo,
+            toolExecutions: nextExecutions,
+          });
+        } else if (index >= 0) {
+          const reducedExecutions = [...existingExecutions];
+          reducedExecutions.splice(index, 1);
+          storeState.updateConversation(targetSessionId, {
+            ...storeConvo,
+            toolExecutions: reducedExecutions,
+          });
+        }
+      }
+    },
+    []
+  );
+
+  const showToolApprovalNotification = useCallback(
+    (approvalId: string, trackedSessionId: string) => {
+      if (isHiddenSessionId(trackedSessionId) || isHiddenAgentId(agentId)) {
+        return;
+      }
+      const cache = getApprovalNotificationCache();
+      const notificationKey = `${trackedSessionId}:${approvalId}`;
+      if (cache.has(notificationKey)) {
+        return;
+      }
+      cache.add(notificationKey);
+
+      const agentLabel = resolveNotificationAgentLabel(initialSession, agentId);
+      const notificationTitle = `${agentLabel} needs approval`;
+      const notificationBody = 'A tool is asking for your approval';
+
+      if (window.electronAPI?.showNotification) {
+        window.electronAPI
+          .showNotification({
+            title: notificationTitle,
+            body: notificationBody,
+            silent: false,
+          })
+          .catch(error => {
+            console.error('📢 [ToolApproval] Notification error:', error);
+          });
+        return;
+      }
+
+      if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
+        const chatUrl = `${window.location.origin}/chat?agentId=${encodeURIComponent(agentId)}&sessionId=${encodeURIComponent(trackedSessionId)}`;
+        const notification = new Notification(notificationTitle, {
+          body: notificationBody,
+          icon: '/logo.png',
+          tag: `tool-approval-${approvalId}`,
+        });
+        notification.onclick = () => {
+          window.focus();
+          window.location.href = chatUrl;
+          notification.close();
+        };
+      }
+    },
+    [agentId, initialSession]
+  );
+  const handleApproveToolRef = useRef<any>(undefined);
+  const handleStreamRef = useRef<any>(null);
+
+  useEffect(() => {
+    const targetSessionId = normalizeSessionId(explicitSessionId);
+    if (!targetSessionId) {
+      return;
+    }
+    if (sessionIdRef.current !== targetSessionId) {
+      sessionIdRef.current = targetSessionId;
+    }
+    if (sessionId !== targetSessionId) {
+      setSessionId(targetSessionId);
+    }
+  }, [explicitSessionId, normalizeSessionId, sessionId]);
+
+  useEffect(() => {
+    const targetInitialId = normalizeSessionId(initialSession?.id);
+    if (!targetInitialId) {
+      return;
+    }
+    if (!sessionIdRef.current) {
+      sessionIdRef.current = targetInitialId;
+    }
+    if (!sessionId) {
+      setSessionId(targetInitialId);
+    }
+  }, [initialSession?.id, normalizeSessionId, sessionId]);
+
+  useEffect(() => {
+    const normalizedCurrentSessionId = normalizeSessionId(sessionId);
+    if (!normalizedCurrentSessionId) {
+      return;
+    }
+    if (endedSessionIdRef.current && endedSessionIdRef.current !== normalizedCurrentSessionId) {
+      sessionEndedRef.current = false;
+      endedSessionIdRef.current = null;
+    }
+  }, [normalizeSessionId, sessionId]);
+
+  useEffect(() => {
+    const normalizedCurrentSessionId = normalizeSessionId(sessionId);
+    if (!normalizedCurrentSessionId || !currentSession?.id) {
+      return;
+    }
+    if (normalizeSessionId(currentSession.id) === normalizedCurrentSessionId) {
+      return;
+    }
+    setCurrentSession(null);
+    setStreamingOutput('');
+    syntheticFillerTextRef.current = null;
+    streamingBufferRef.current = '';
+  }, [currentSession?.id, normalizeSessionId, sessionId]);
+
+  useEffect(() => {
+    if (!pendingToolApproval) {
+      return;
+    }
+    if (pendingToolApproval.type === 'manual' || pendingToolApproval.type === 'permission') {
+      return;
+    }
+    const isAgentModeEnabled = autoApproveToolsOverride === true;
+    if (!isAgentModeEnabled) {
+      return;
+    }
+    if (approvingToolId === pendingToolApproval.id) {
+      return;
+    }
+    if (handleApproveToolRef.current) {
+      void handleApproveToolRef.current(pendingToolApproval.id, {
+        silent: true,
+        skipBiometric: !biometricToolApprovalEnabled,
+        pendingApproval: pendingToolApproval,
+      });
+    }
+  }, [
+    pendingToolApproval?.id,
+    pendingToolApproval?.type,
+    autoApproveToolsOverride,
+    approvingToolId,
+    biometricToolApprovalEnabled,
+  ]);
+
+  return {
+    message,
+    setMessage,
+    loading,
+    setLoading,
+    biometricToolApprovalEnabled,
+    normalizeSessionId,
+    sessionId,
+    setSessionId,
+    sessionIdRef,
+    currentSession,
+    setCurrentSession,
+    providerQuotaDialog,
+    setProviderQuotaDialog,
+    providerQuotaDialogOpen,
+    setProviderQuotaDialogOpen,
+    lastQuotaDialogSignatureRef,
+    lastProviderErrorSignatureRef,
+    dismissProviderQuotaDialog,
+    openProviderQuotaDialog,
+    normalizedSessionContext,
+    forkedFromSessionId,
+    setForkedFromSessionId,
+    streamingOutput,
+    setStreamingOutput,
+    slowTextFillerText,
+    setSlowTextFillerText,
+    streamingBufferRef,
+    streamingOutputRef,
+    streamingThrottleRef,
+    syntheticFillerTextRef,
+    slowTextFillerPending,
+    setSlowTextFillerPending,
+    isSyntheticFillerOutput,
+    clearSlowTextFillers,
+    fillerTimerRef,
+    fillerIntervalRef,
+    fillerRotationIndexRef,
+    FILLER_INITIAL_DELAY_MS,
+    FILLER_ROTATION_INTERVAL_MS,
+    streamHealthTick,
+    setStreamHealthTick,
+    activeSessionsConnectionState,
+    isConnectionDegraded,
+    pendingToolApproval,
+    setPendingToolApproval,
+    resolvedApprovalVersion,
+    rememberResolvedApproval,
+    wasResolvedApproval,
+    locallyAborted,
+    setLocallyAborted,
+    awaitingUserMessage,
+    setAwaitingUserMessage,
+    errorBanner,
+    setErrorBanner,
+    approvingToolId,
+    setApprovingToolId,
+    rejectingToolId,
+    setRejectingToolId,
+    queuedMessages,
+    setQueuedMessages,
+    queuedPendingCount,
+    setQueuedPendingCount,
+    queueSubmitting,
+    setQueueSubmitting,
+    sessionEndedRef,
+    endedSessionIdRef,
+    initialMessageRef,
+    autoLaunchTriggeredRef,
+    previousIsOpenRef,
+    sessionResetOpenRef,
+    hydratedSessionsRef,
+    historyPaginationBySession,
+    setHistoryPaginationBySession,
+    activeStreamIdRef,
+    activeStreamControllerRef,
+    sessionStreamRecoveryAttemptAtRef,
+    retryBackoffSessionsRef,
+    approvalTimeoutRef,
+    lastToolApprovalAuthAtRef,
+    isSendingRef,
+    forkHydratedRef,
+    hydratingSession,
+    setHydratingSession,
+    stopLatchActive,
+    setStopLatchActive,
+    clearStopLatch,
+    activateStopLatch,
+    stopLatchTimerRef,
+    stopLatchExpiresAtRef,
+    liveStreamHydrationStateRef,
+    updateToolExecutionRecord,
+    showToolApprovalNotification,
+    handleApproveToolRef,
+    handleStreamRef,
+  };
+};

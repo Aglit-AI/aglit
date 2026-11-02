@@ -990,7 +990,7 @@ export class RemoteAccessService extends EventEmitter {
 
     if (!enabled) {
       await this.shutdownAllAgentTunnels();
-      await this.disableUserRemoteAccessForOwner(true);
+      await this.stopUserRemoteAccessRuntime();
       this.agentTunnelProvisioningAllowed = false;
       this.stopAllAgentHeartbeats();
       return;
@@ -1183,7 +1183,7 @@ export class RemoteAccessService extends EventEmitter {
         verboseLog(
           `ℹ️ [RemoteAccess] User remote access is disabled for ${userId} and user does not have anywhere access enabled; skipping tunnel ensure`
         );
-        await this.disableUserRemoteAccessForOwner(true);
+        await this.stopUserRemoteAccessRuntime();
         this.agentTunnelProvisioningAllowed = false;
         return;
       }
@@ -1231,31 +1231,6 @@ export class RemoteAccessService extends EventEmitter {
     }
 
     return null;
-  }
-
-  private async disableUserRemoteAccessForOwner(force: boolean = false): Promise<void> {
-    try {
-      const userId = await this.resolveUserRemoteAccessOwnerId();
-      if (!userId) {
-        this.agentTunnelProvisioningAllowed = false;
-        return;
-      }
-      if (!force) {
-        const currentlyEnabled = await this.getUserRemoteAccessSetting(userId);
-        if (!currentlyEnabled) {
-          this.agentTunnelProvisioningAllowed = false;
-          return;
-        }
-      }
-      await this.disableUserRemoteAccess(userId);
-      this.agentTunnelProvisioningAllowed = false;
-    } catch (error) {
-      this.log(
-        `⚠️ [RemoteAccess] Failed to disable user remote access: ${
-          error instanceof Error ? error.message : error
-        }`
-      );
-    }
   }
 
   private generatePlaceholderSubdomain(agentId: string): string {
@@ -4088,7 +4063,7 @@ export class RemoteAccessService extends EventEmitter {
       if (hasAnywhereAccess) {
         await this.ensureUserRemoteAccessForOwner();
       } else {
-        await this.disableUserRemoteAccessForOwner();
+        await this.stopUserRemoteAccessRuntime();
       }
 
       // Emit event for UI updates
@@ -5067,11 +5042,12 @@ export class RemoteAccessService extends EventEmitter {
           this.log(
             'ℹ️ [RemoteAccess] No published agents or anywhere access enabled; skipping user tunnel provisioning'
           );
-          await this.disableUserRemoteAccessForOwner(true);
+          await this.stopUserRemoteAccessRuntime();
         }
       } else {
         verboseLog('📖 [RemoteAccess] No existing remote access mappings found, starting fresh');
-        await this.disableUserRemoteAccessForOwner(true);
+        if (await this.shouldProvisionUserTunnel([])) await this.ensureUserRemoteAccessForOwner();
+        else await this.stopUserRemoteAccessRuntime();
       }
     } catch (error) {
       console.error('⚠️ [RemoteAccess] Failed to check mappings:', error);
@@ -6140,6 +6116,22 @@ export class RemoteAccessService extends EventEmitter {
     }
 
     const isManagedTunnelHostname = this.isManagedTunnelHostname(hostname);
+    if (isManagedTunnelHostname) {
+      // Private device hostnames are routing labels. Probe via the gateway using
+      // this computer's installed identity, never an unauthenticated public URL.
+      const registeredDevice = await this.getRegisteredDeviceInfo();
+      const key = await this.getOrGenerateAppRSAKeypair();
+      const route = GENERATED_PUBLIC_API_ROUTE_SPECS['/subdomains/device-health'].pathTemplate;
+      const target = new URL(route.replace(/^\//, ''), `${this.managementServiceUrl.replace(/\/+$/, '')}/`);
+      try {
+        const result = await signedManagedDeviceRequest({
+          baseUrl: target.origin, path: target.pathname, method: 'GET',
+          deviceId: registeredDevice.deviceId, privateKey: key.privateKey,
+          fetchImpl: (await getFetch()) as typeof fetch, timeoutMs: TUNNEL_HEALTH_CHECK_TIMEOUT_MS,
+        }) as { success?: boolean };
+        return result.success === true;
+      } catch { return false; }
+    }
     const healthPath =
       isManagedTunnelHostname && agentId === USER_REMOTE_ACCESS_AGENT_ID
         ? MANAGED_TUNNEL_ORIGIN_HEALTH_PATH
@@ -6729,6 +6721,7 @@ export class RemoteAccessService extends EventEmitter {
           deviceId: registeredDevice.deviceId,
           deviceName: registeredDevice.deviceName,
           cloudflareTunnelToken: deviceTunnel.connectorToken,
+          cloudflareTunnelTransport: deviceTunnel.transport ?? 'public',
         },
       };
       const configuredTunnelUrl = provider.getConfiguredTunnelUrl?.(tunnelOptions) ?? null;
@@ -7199,6 +7192,7 @@ export class RemoteAccessService extends EventEmitter {
 
       if (needsNewTunnel) {
         try {
+          if (!this.isManagedRemoteAccessRuntime()) await this.refreshUserRemoteAccessDevice(userId);
           this.logUserTunnelDiagnostics('monitor-starting-new-tunnel');
           const info = await this.ensureUserRemoteAccessTunnelInitialized(userId);
           tunnelUrl = info.url;
@@ -7509,6 +7503,9 @@ export class RemoteAccessService extends EventEmitter {
 
       let publicUrl: string | undefined;
       if (enableAnywhereAccess) {
+        // Account enrollment is independent of the optional network connector.
+        if (!this.isManagedRemoteAccessRuntime()) await this.refreshUserRemoteAccessDevice(userId);
+        if (!this.remoteInfraConfig.features.tunnelsEnabled) return { success: true, user };
         if (!this.ensureWorkerModeEnabled('update user remote access setting')) {
           this.log('⚠️ Worker mode disabled; skipping tunnel enablement');
           return {
@@ -7603,6 +7600,9 @@ export class RemoteAccessService extends EventEmitter {
       throw new TunnelError('Anywhere access is not enabled for this user', userId);
     }
 
+    // The connector authenticates with this enrollment key. Publish the existing
+    // owner's device before asking for a connector, including first enrollment.
+    if (!managedRuntime) await this.refreshUserRemoteAccessDevice(userId);
     let tunnelInfo: TunnelInfo;
     try {
       tunnelInfo = await this.ensureUserRemoteAccessTunnelInitialized(userId);
@@ -7613,8 +7613,7 @@ export class RemoteAccessService extends EventEmitter {
       throw new TunnelError(`Failed to enable user remote access: ${errorMessage}`, userId);
     }
     const tunnelUrl = tunnelInfo.url;
-    // Register once per identity/metadata; subsequent ensures only refresh presence.
-    await this.refreshUserRemoteAccessDevice(userId);
+    if (managedRuntime) await this.refreshUserRemoteAccessDevice(userId);
 
     this.startUserRemoteAccessHeartbeat();
     this.agentTunnelProvisioningAllowed = true;
@@ -7626,6 +7625,12 @@ export class RemoteAccessService extends EventEmitter {
    * Cloud deletion is acknowledged separately before CLI uninstall destroys keys. */
   public async stopComputerUseRemoteAccess(): Promise<void> {
     if (!process.argv.includes('--computer-use')) throw new Error('Computer Use runtime required');
+    await this.stopUserRemoteAccessRuntime();
+  }
+
+  /** Runtime reconciliation must never revoke the owner's enrolled identity.
+   * Only an explicit disable/uninstall removes the public registration. */
+  private async stopUserRemoteAccessRuntime(): Promise<void> {
     this.stopUserRemoteAccessHeartbeat();
     this.agentTunnelProvisioningAllowed = false;
     await this.cleanupUserRemoteAccessTunnel();
@@ -7712,6 +7717,7 @@ export class RemoteAccessService extends EventEmitter {
         signature,
         timestamp,
         deviceTunnel: {
+          private_transport_version: 1,
           deviceId: registeredDevice.deviceId,
           deviceName: registeredDevice.deviceName,
           localPort: this.tunnelConfig.localPort,
@@ -7939,13 +7945,10 @@ export class RemoteAccessService extends EventEmitter {
       );
     }
 
-    try {
-      await this.deregisterUserRemoteAccessFromAPI(userId);
-    } catch (error) {
-      this.log(
-        `⚠️ Failed to deregister broken user remote access for ${userId}: ${error instanceof Error ? error.message : 'Unknown error'}`
-      );
-    }
+    // A failed connector is transport state, not owner revocation. Preserve the
+    // enrolled key so a later authenticated retry can recover this same device.
+    this.userRemoteAccessRegistrationAt = null;
+    this.userRemoteAccessRegistrationSignature = null;
   }
 
   destroy(): void {

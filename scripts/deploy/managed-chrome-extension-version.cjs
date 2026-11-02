@@ -168,8 +168,9 @@ function assertResourceClosure(directory) {
       if (expected.size || !same(fs.lstatSync(root), before)) throw denied();
     } finally { handle.closeSync(); }
   };
-  inspectNames(directory, [...new Set(resourceFiles.map(name => name.split('/')[0])), receiptName]);
-  inspectNames(path.join(directory, 'icons'), resourceFiles.filter(name => name.startsWith('icons/')).map(name => name.slice(6)));
+  const files = [...resourceFiles, receiptName], directories = new Set(['']);
+  for (const file of files) { let parent = path.posix.dirname(file); while (parent !== '.') { directories.add(parent); parent = path.posix.dirname(parent); } }
+  for (const dir of directories) inspectNames(path.join(directory, dir), [...new Set(files.filter(name => name.startsWith(dir ? dir + '/' : '')).map(name => name.slice(dir ? dir.length + 1 : 0).split('/')[0]))]);
 }
 function inspectPackagedExtension(value) {
   options(value, ['directory', 'expectedReceipt']);

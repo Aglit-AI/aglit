@@ -3,7 +3,7 @@ import * as path from 'path';
 import * as crypto from 'crypto';
 import sharp from 'sharp';
 import { observeCustomerGuestNativeReadiness } from '../user/customer-guest-native-readiness-authority';
-import type { LiveStream } from '@aglit-ai/types';
+import { COMPUTER_APP_ICONS, COMPUTER_TOOL_ICONS, getDefaultAppName, type LiveStream } from '@aglit-ai/types';
 import {
   CodexBrowserExtensionService, nativeIcon, nativeRecord, nativeString,
   type CodexNativeTarget, type NativeRecord,
@@ -275,8 +275,7 @@ export class CodexNativeControlService {
     return {
       agentId: context.agentId, sessionId: context.sessionId,
       streamId: target.streamId, appId: target.appId, appName: target.appName,
-      appIcon: nativeIcon(target.streamType === 'browser' ? target.faviconUrl : undefined) ??
-        nativeIcon(target.appIcon),
+      appIcon: target.streamType === 'browser' ? COMPUTER_APP_ICONS.chrome : nativeIcon(target.appIcon),
       ...(context.nativeCaptureTransport ? { captureTransport: 'native-screenshot-frames' as const } : {}),
       windowId: target.windowId, windowName: target.windowName,
       type: target.streamType, tabId: target.tabId, tabName: target.tabId ? target.windowName : undefined,
@@ -362,9 +361,12 @@ export class CodexNativeControlService {
     const title = nativeString(nativeRecord(item.arguments).title) ?? 'Native control action';
     const metadata = {
       provider: 'codex', source: 'codex_native_control', previewKind: 'live_stream',
-      displayName: browser ? 'Browser' : 'Desktop', actionLabel: title, toolReason: title,
+      displayName: target?.appName && target.appName !== target.appId
+        ? target.appName : target?.appId ? getDefaultAppName(target.appId) : browser ? 'Browser' : 'Desktop',
+      actionLabel: title, toolReason: title,
       streamId: target?.streamId, appId: target?.appId, windowId: target?.windowId,
-      appIcon: nativeIcon(target?.appIcon),
+      appIcon: browser ? COMPUTER_APP_ICONS.chrome : process.platform === 'darwin' ? COMPUTER_APP_ICONS.apple
+        : process.platform === 'win32' ? COMPUTER_APP_ICONS.windows : COMPUTER_TOOL_ICONS.desktop,
       tabId: target?.tabId, url: target?.url, imageAssetUri: proof, screenshotPath: proof,
       nativeDurationMs: meta['codex/nodeReplExecutionDurationMs'],
       projectionDurationMs: Math.round(performance.now() - started),

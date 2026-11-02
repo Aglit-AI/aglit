@@ -21,7 +21,7 @@ OPTIONAL_SOURCE_PATHS = (
     'packages/host-setup-shared/src/ui/product-intro-copy.json',
     'packages/host-setup-shared/src/ui/ProductIntroduction.tsx',
     'packages/host-setup-shared/src/ui/subscription-copy.json',
-    'packages/runtime-ui/src/components/settings/SharedSubscriptionSettings.tsx',
+    'packages/desktop-app/src/components/settings/SharedSubscriptionSettings.tsx',
 )
 _IDENTIFIER = rb'[A-Za-z_$][A-Za-z0-9_$]{0,63}'
 _INTRO_KEYS = ('titleLead', 'titleEnd', 'description', 'platformTitle',

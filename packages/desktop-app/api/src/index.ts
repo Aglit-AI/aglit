@@ -66,7 +66,6 @@ export { WindowRecordingService } from './services/core/window';
 export { DesktopService } from './services/core/desktop-automation-service';
 export { DesktopAppSecurityService } from './services/core/desktop/desktop-app-security-service';
 export { PerformanceMetricsService } from './services/core/performance-metrics-service';
-export { SessionManager } from './services/core/session-manager';
 export { TerminalService } from './services/core/terminal/terminal-automation-service';
 export { LiveStreamControllerService } from './services/live-stream/live-stream-controller-service';
 export { LiveStreamEventStore } from './runtime/desktop-streams';

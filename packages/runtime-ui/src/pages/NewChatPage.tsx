@@ -34,8 +34,8 @@ import {
 } from '@/components/chat/remoteDesktopSessionIds';
 import {
   buildRemoteAccessViewPath,
-  getPublicChatAuthSessionId,
   getRemoteDeviceId,
+  getRemoteUserEmail,
   getRemoteSessionClientId,
   getRemoteSessionId,
   getRemoteSessionToken,
@@ -1611,7 +1611,10 @@ const buildDevNewChatDebugPayload = (payload: unknown): string => {
 };
 
 export const NewChatPage = React.memo(function NewChatPage() {
-  const { visible: vmDisplayVisible } = React.useContext(VmDisplayVisibilityContext);
+  const { visible: vmDisplayVisible, setVisible: setVmDisplayVisible } = React.useContext(VmDisplayVisibilityContext);
+  React.useEffect(() => {
+    if (new URLSearchParams(window.location.search).get('desktopFullscreen') === '1') setVmDisplayVisible?.(true);
+  }, [setVmDisplayVisible]);
   // Keep the header anchored even while connection/loading replaces the composer.
   useMobileChatViewport();
   const isDocumentVisible = useDocumentVisibility();
@@ -4238,20 +4241,17 @@ export const NewChatPage = React.memo(function NewChatPage() {
     };
 
     const deviceId = getRemoteDeviceId();
-    const scopedAuthSessionId = getPublicChatAuthSessionId()?.trim() || '';
     const existingSessionToken = getRemoteSessionToken()?.trim() || '';
     const existingSessionId = getRemoteSessionId()?.trim() || '';
     if (
       existingSessionToken.length > 0 &&
       existingSessionId.length > 0 &&
-      scopedAuthSessionId.length > 0 &&
       hasMobileRemoteAuthMaterial(deviceId)
     ) {
       await ensureRemoteScopedEncryptionReady('reuse-mobile-bootstrap');
       console.log('[NewChatPage] ensureRemoteScopedSession:reuse-mobile-bootstrap', {
         hasSessionToken: true,
         hasSessionId: true,
-        hasScopedAuthSession: true,
         mobileAuthMaterial: true,
         authReady: isRemoteAccessAuthReady(),
       });
@@ -4261,9 +4261,15 @@ export const NewChatPage = React.memo(function NewChatPage() {
       runtimeAPI.hasSecuritySigningKey().catch(() => false),
       runtimeAPI.hasSecurityEncryptionKey().catch(() => false),
     ]);
+    const remoteScope = useRemoteScopeStore.getState();
+    const account = getRemoteUserEmail()?.trim().toLowerCase();
+    const verifiedSelectedScope = Boolean(deviceId && account &&
+      remoteScope.deviceId === deviceId && remoteScope.activeContext?.deviceId === deviceId &&
+      remoteScope.activeContext?.authenticatedEmail?.trim().toLowerCase() === account);
     if (
       existingSessionToken.length > 0 &&
-      scopedAuthSessionId.length > 0 &&
+      existingSessionId.length > 0 &&
+      verifiedSelectedScope &&
       existingSigningKey &&
       existingEncryptionKey &&
       isRemoteAccessAuthReady()
@@ -4273,7 +4279,6 @@ export const NewChatPage = React.memo(function NewChatPage() {
         authReady: isRemoteAccessAuthReady(),
         hasSessionToken: existingSessionToken.length > 0,
         hasSessionId: existingSessionId.length > 0,
-        hasScopedAuthSession: scopedAuthSessionId.length > 0,
         hasSigningKey: existingSigningKey,
         hasEncryptionKey: existingEncryptionKey,
       });
@@ -4284,7 +4289,6 @@ export const NewChatPage = React.memo(function NewChatPage() {
 
     console.log('[NewChatPage] ensureRemoteScopedSession:authenticate:start', {
       deviceId: deviceId ?? null,
-      hasScopedAuthSession: scopedAuthSessionId.length > 0,
       hasExistingSessionToken: existingSessionToken.length > 0,
       hasExistingSessionId: existingSessionId.length > 0,
       hasExistingSigningKey: existingSigningKey,
@@ -4480,7 +4484,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
       (!isRemoteScopedLocation() && concreteRouteSessionId) ||
       !agentId ||
       !remoteScopedChatAgentReady ||
-      (isRemoteScopedRoute && !remoteScopedAgentReady)
+      (isRemoteScopedRoute && (!remoteScopedAgentReady || !remoteScopedDesktopStreamAuthReady))
     ) {
       return;
     }
@@ -4550,14 +4554,6 @@ export const NewChatPage = React.memo(function NewChatPage() {
       setDesktopStreamStartState('starting');
       setDesktopStreamStartMessage(null);
       try {
-        if (isRemoteScopedRoute && !remoteScopedDesktopStreamAuthReady) {
-          console.log('[NewChatPage] desktop autostart waiting for remote session bootstrap', {
-            remoteScopedAgentReady,
-            remoteScopedDesktopStreamAuthReady,
-            hasMobileRemoteAuthMaterial: hasMobileRemoteAuthMaterial(routeDeviceId),
-          });
-          await ensureRemoteScopedSession();
-        }
         // Remote desktop transport is independent of chat creation. A failed
         // draft chat must never replace or disable the authorized stream input
         // scope while the visual stream remains connected.
@@ -6778,6 +6774,18 @@ export const NewChatPage = React.memo(function NewChatPage() {
       if (isCompactStreamViewport) setFullscreenLiveStreamId(compactDesktopStream.streamId);
     }
   }, [participantDesktopScope, compactDesktopStream?.streamId, isCompactStreamViewport]);
+  // Apply the URL launch intent once per route; closing fullscreen stays closed.
+  const desktopFullscreenLaunchRef = React.useRef<string | null>(null);
+  React.useEffect(() => {
+    if (new URLSearchParams(window.location.search).get('desktopFullscreen') !== '1') return;
+    const launchScope = `${window.location.pathname}:${participantDesktopScope}`;
+    if (desktopFullscreenLaunchRef.current === launchScope || !compactDesktopStream) return;
+    desktopFullscreenLaunchRef.current = launchScope;
+    if (openNativeMobileDesktop(compactDesktopStream)) return;
+    setParticipantDesktopOpenScope(participantDesktopScope);
+    setFocusedLiveStreamId(compactDesktopStream.streamId);
+    setFullscreenLiveStreamId(compactDesktopStream.streamId);
+  }, [participantDesktopScope, compactDesktopStream]);
   const compactDesktopPreview =
     chatDesktopParticipants.participants.length > 0 ? (
       <>

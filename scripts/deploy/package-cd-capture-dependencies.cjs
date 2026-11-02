@@ -21,8 +21,8 @@ function heldPackageLane(stateDirectory,owner){
  try{const identity=fs.fstatSync(fd,{bigint:true}),keys=['dev','ino','mode','uid','gid','nlink','birthtimeNs'];need(identity.isFile()&&identity.uid===BigInt(process.getuid())&&identity.nlink===1n&&!(identity.mode&0o077n),'Original private package lane required');const binding=[{fd,file,identity,keys}];assertHeld(binding);return {check(){need(!closed,'Original package lane guard closed');assertHeld(binding);},close(){if(!closed){closed=true;fs.closeSync(fd);}}};}catch(error){fs.closeSync(fd);throw error;}
 }
 function dispatchContract(){
- const relative='../../packages/pipeline-app/scripts/package-cd-dispatch-reservation.cjs',filename=require.resolve(relative),before=read(filename),module=require(relative);
- need(module.supportsDispatchReservation('darwin')===true&&module.supportsDispatchReservation('win32')===false&&module.supportsDispatchReservation('linux')===false,'Reviewed native package-lane dispatch contract required');
+ const relative='../../packages/pipeline-app/scripts/package-cd-dispatcher.cjs',filename=require.resolve(relative),before=read(filename),module=require(relative);
+ need(process.platform==='darwin'&&typeof module.acquirePackageLane==='function'&&typeof module.nativeProcessIdentity==='function','Reviewed native package-lane contract required');
  // A metadata coordinator intentionally keeps runner-lock.sqlite open while
  // normal workers run under their separate canonical package SQLite lanes.
  // Never block cleanup on that coordinator or wait on its read transaction.

@@ -1,4 +1,6 @@
 import { customerPhoneScope } from '../services/devices/customer-phone-scope';
+import { isSourceDevelopmentSdkOperator } from '../../source-development-sdk-operator';
+import { isAuthenticatedLocalSdkRequest } from '../services/sdk/local-sdk-authorization';
 import { customerGuestConsoleReceipt } from '../middleware/customer-guest-console-authorization';
 import { resolveInitSessionAgentId } from '../services/chat/session-init-agent-resolver';
 import { createChatViewedUpdateHandler } from './chat-viewed-update-handler';
@@ -2168,6 +2170,30 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
     const registeredLaptop = managedDeviceRegistrations.devices.find(
       candidate => candidate.descriptor.deviceId === primaryLaptopDeviceId
     );
+    if (!registeredLaptop) {
+      const installedDeviceId = await systemSettingsService.getSetting<string>('remoteAccessDeviceId');
+      const admittedDevice = (req as RemoteAccessRequest).authorizedSessionEventScope?.deviceId;
+      const originalOperator = isAuthenticatedLocalSdkRequest(req) &&
+        isSourceDevelopmentSdkOperator(req, storageManager.userDataPath);
+      if (installedDeviceId?.trim() !== primaryLaptopDeviceId ||
+          (!originalOperator && admittedDevice !== primaryLaptopDeviceId)) {
+        return res.status(403).json({ error: 'Authenticated original installation required' });
+      }
+      const name = await systemSettingsService.getSetting<string>('remoteAccessDeviceName');
+      return res.json({
+        assignment: null,
+        devices: [{
+          deviceId: primaryLaptopDeviceId,
+          displayName: name?.trim() || os.hostname(),
+          kind: 'laptop',
+          platform: process.platform === 'darwin' ? 'mac' : process.platform === 'win32' ? 'win' :
+            process.platform === 'linux' ? 'linux' : 'other',
+          capabilities: ['screen_view', 'pointer_input', 'text_input', 'terminal', 'files'],
+          availability: 'online',
+        }],
+        participants: [],
+      });
+    }
     const registeredWorkspaceIds = registeredLaptop?.workspaceIds ?? [];
     if (registeredWorkspaceIds.length !== 1) {
       return res.status(403).json({

@@ -51,6 +51,10 @@ export const customerHostConfiguredAgentId=()=>isCustomerHostGuestView()?configu
 /** Compare native presentation scope only after the original guest authenticated the read. */
 export function customerHostChatDeviceMatches(expected:string|null|undefined,observed:string|null|undefined,agentId:string|null|undefined):boolean{
  if(!observed||observed===expected)return true;
+ // Local Electron reads already pass the native owner boundary. Their UI agent alias
+ // is a presentation scope, while persisted history carries the computer identity.
+ const nativeInvoke=typeof window!=='undefined'&&typeof (window as {electronAPI?:{invoke?:unknown}}).electronAPI?.invoke==='function';
+ if(nativeInvoke&&agentId&&(!expected||expected===`agent:${agentId}`))return true;
  return isCustomerHostGuestView()&&configuredLocalAgent!==null&&agentId===configuredLocalAgent&&expected===`agent:${configuredLocalAgent}`&&/^[a-f0-9]{16}$/.test(observed);
 }
 export function customerHostBridge():HostBridge|null {

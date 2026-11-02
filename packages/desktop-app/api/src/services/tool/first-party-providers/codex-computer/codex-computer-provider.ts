@@ -1,7 +1,7 @@
 import { DesktopService } from '../../../core/desktop-automation-service';
 import { readManagedSystemCredential } from '../system/tools/passwords-tool';
 import { container, singleton } from 'tsyringe';
-import { COMPUTER_TOOL_ICONS, getToolSchema, DEFAULT_BROWSER_PROFILE_IDS, DEFAULT_DESKTOP_APP_PROFILE_IDS } from '@aglit-ai/types';
+import { COMPUTER_APP_ICONS, COMPUTER_TOOL_ICONS, getToolSchema, DEFAULT_BROWSER_PROFILE_IDS, DEFAULT_DESKTOP_APP_PROFILE_IDS } from '@aglit-ai/types';
 import type { FirstPartyToolProvider } from '../../first-party-tools-provider-service';
 import { deriveProviderMetadata, type ProviderTool, type ToolExecutionContext } from '../../tool-provider-types';
 import { AgentManagementService } from '../../../agent/agent-management-service';
@@ -54,7 +54,8 @@ export class CodexComputerProvider implements FirstPartyToolProvider {
     if (!schema) return [];
     return [{ id, name: id, displayName: schema.displayName,
       description: schema.description, categories: schema.categories,
-      appIcon: COMPUTER_TOOL_ICONS[id === 'p1_codex_browser' ? 'browser' : 'desktop'],
+      appIcon: id === 'p1_codex_browser' ? COMPUTER_APP_ICONS.chrome : process.platform === 'darwin'
+        ? COMPUTER_APP_ICONS.apple : process.platform === 'win32' ? COMPUTER_APP_ICONS.windows : COMPUTER_TOOL_ICONS.desktop,
       ...deriveProviderMetadata(id), providerId: 'first-party', requiresAuth: false,
       inputSchema: schema.inputSchema as any, outputSchema: schema.outputSchema as any,
       isReadOnly: false, defaultTimeout: 45_000, maxTimeout: 45_000 }];

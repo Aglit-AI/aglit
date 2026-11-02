@@ -1,0 +1,140 @@
+import { runtimeAPI, type PendingToolApprovalResponse } from '../api/runtime-api';
+import type { ApprovalOwnerScope } from '../api/sessionRequestScope';
+import { getRemoteRuntime } from '../config/remote-runtime';
+import { executeTool, type ToolExecutionResult } from '../hooks/useToolsAPI';
+
+type ApprovePendingToolOptions = {
+  ownerScope?: ApprovalOwnerScope;
+  toolExecutionId: string;
+  agentId?: string;
+  sessionId?: string;
+  manualActionId?: string;
+  reason?: string;
+  skipTouchId?: boolean;
+};
+
+type RejectPendingToolOptions = {
+  ownerScope?: ApprovalOwnerScope;
+  toolExecutionId: string;
+  agentId?: string;
+  sessionId?: string;
+  reason: string;
+};
+
+type ApproveAllPendingToolsOptions = {
+  sessionId: string;
+  agentId?: string;
+  reason?: string;
+  skipTouchId?: boolean;
+};
+
+const isRemoteApprovalContext = (): boolean => {
+  if (typeof window !== 'undefined') {
+    const runtime = getRemoteRuntime();
+    if (runtime.enabled) {
+      return true;
+    }
+  }
+  return runtimeAPI.getContext() !== 'desktop';
+};
+
+const executeIdempotentRemoteApproval = async <T>(request: () => Promise<T>): Promise<T> => {
+  try {
+    return await request();
+  } catch (firstError) {
+    try {
+      return await request();
+    } catch {
+      throw firstError;
+    }
+  }
+};
+
+export async function approvePendingToolRequest(
+  options: ApprovePendingToolOptions
+): Promise<ToolExecutionResult & Pick<PendingToolApprovalResponse, 'result'>> {
+  const { toolExecutionId, agentId, sessionId, manualActionId, reason } = options;
+
+  if (isRemoteApprovalContext()) {
+    // Approval endpoints are idempotent: once consumed, the same ID returns
+    // alreadyResolved. Retry once so a lost/decryption-failed success response
+    // does not leave the UI showing a false failure for an approved tool.
+    const response = await executeIdempotentRemoteApproval(() =>
+      runtimeAPI.approvePendingTool(toolExecutionId, {
+        agentId,
+        sessionId,
+        manualActionId,
+        reason,
+        ...(options.ownerScope ? { ownerScope: options.ownerScope } : {}),
+      })
+    );
+    return response;
+  }
+
+  return executeTool({
+    toolName: 'p1_approvals',
+    args: {
+      action: 'approve',
+      toolExecutionId,
+      sessionId,
+      ...(manualActionId ? { manualActionId } : {}),
+      ...(reason ? { reason } : {}),
+    },
+    agentId: 'root-agent',
+    x_aglit_ai_tool_reason: 'UI: Approve pending tool',
+  });
+}
+
+export async function rejectPendingToolRequest(
+  options: RejectPendingToolOptions
+): Promise<ToolExecutionResult> {
+  const { toolExecutionId, agentId, sessionId, reason } = options;
+
+  if (isRemoteApprovalContext()) {
+    await executeIdempotentRemoteApproval(() =>
+      runtimeAPI.rejectPendingTool(toolExecutionId, {
+        agentId,
+        sessionId,
+        reason,
+        ...(options.ownerScope ? { ownerScope: options.ownerScope } : {}),
+      })
+    );
+    return { success: true };
+  }
+
+  return executeTool({
+    toolName: 'p1_approvals',
+    args: {
+      action: 'reject',
+      toolExecutionId,
+      reason,
+      sessionId,
+    },
+    agentId: 'root-agent',
+    x_aglit_ai_tool_reason: 'UI: Reject pending tool',
+  });
+}
+
+export async function approveAllPendingToolsRequest(
+  options: ApproveAllPendingToolsOptions
+): Promise<ToolExecutionResult> {
+  const { agentId, sessionId, reason, skipTouchId } = options;
+
+  if (isRemoteApprovalContext()) {
+    return executeIdempotentRemoteApproval(() =>
+      runtimeAPI.approveAllPendingTools(sessionId, { agentId, reason, skipTouchId })
+    );
+  }
+
+  return executeTool({
+    toolName: 'p1_approvals',
+    args: {
+      action: 'approve_all',
+      sessionId,
+      ...(reason ? { reason } : {}),
+      ...(skipTouchId ? { skipTouchId: true } : {}),
+    },
+    agentId: 'root-agent',
+    x_aglit_ai_tool_reason: 'UI: Approve all pending tools',
+  });
+}

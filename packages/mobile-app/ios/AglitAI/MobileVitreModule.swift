@@ -76,10 +76,32 @@ private final class WorkspaceWebsite: NSObject, WKURLSchemeHandler {
 }
 
 /** One ephemeral cookie/storage partition per mounted computer Browser window.
- * Tabs share it; another Browser scope can never adopt this instance by ID. */
+ * Tabs share it; another Browser scope can never adopt this instance by ID.
+ * Native account changes remount the partition; Aglit sign-in cookies alone
+ * are seeded by the native composition, never by MCP or web content. */
 private final class MobileVitreBrowserScope: UIView {
   let dataStore = WKWebsiteDataStore.nonPersistent()
   @objc var linuxHandle: String = ""
+  private var cookieUpdates = DispatchGroup()
+  @objc var aglitCookies: String = "{}" {
+    didSet {
+      // Host-only cookies: never copy Safari storage or authenticate arbitrary sites.
+      let values = (aglitCookies.data(using: .utf8).flatMap { try? JSONDecoder().decode([String: String].self, from: $0) }) ?? [:]
+      let names = ["aglit_access_token", "aglit_session_id", "aglit_public_chat_session", "aglit_csrf_token"]
+      let group = DispatchGroup(); cookieUpdates = group
+      for name in names {
+        let value = values[name] ?? ""
+        guard let encoded = value.addingPercentEncoding(withAllowedCharacters: CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_.!~*'()")),
+              let cookie = HTTPCookie(properties: [
+                .domain: "console.aglit.ai", .path: "/", .name: name, .value: encoded,
+                .secure: "TRUE", .expires: value.isEmpty ? Date(timeIntervalSince1970: 0) : Date().addingTimeInterval(86400),
+              ]) else { continue }
+        group.enter()
+        dataStore.httpCookieStore.setCookie(cookie) { group.leave() }
+      }
+    }
+  }
+  func afterCookies(_ action: @escaping () -> Void) { cookieUpdates.notify(queue: .main, execute: action) }
   func admitsLoopback(_ url: URL?) -> Bool {
     guard let url, let origin = AglitLinuxOriginForHandle(linuxHandle), let admitted = URL(string: origin),
       url.scheme == "http", url.host == admitted.host, url.port == admitted.port,
@@ -278,6 +300,10 @@ final class MobileVitreView: UIView, WKNavigationDelegate {
     reject("unavailable", "Build the Vitre framework to enable browser MCP", nil)
     #endif
   }
+  func afterAccountCookies(_ action: @escaping () -> Void) {
+    guard let scope = boundScope else { return }
+    scope.afterCookies(action)
+  }
   func cancel(_ id: String) {
     #if AGLIT_VITRE_EMBEDDED
     if let call = calls.removeValue(forKey: id) { host?.cancel(id: call) }
@@ -323,7 +349,10 @@ final class MobileVitreModule: RCTEventEmitter {
   func exchangeForTab(_ tabId: String, identifier: String, message: String, resolve: @escaping RCTPromiseResolveBlock, reject: @escaping RCTPromiseRejectBlock) {
     DispatchQueue.main.async {
       guard let view = MobileVitreView.tab(tabId) else { reject("unavailable", "Browser tab is closed", nil); return }
-      view.exchange(identifier, message: message, resolve: resolve, reject: reject)
+      view.afterAccountCookies { [weak view] in
+        guard let view, MobileVitreView.tab(tabId) === view else { reject("unavailable", "Browser tab is closed", nil); return }
+        view.exchange(identifier, message: message, resolve: resolve, reject: reject)
+      }
     }
   }
   @objc(cancelForTab:identifier:) func cancelForTab(_ tabId: String, identifier: String) {

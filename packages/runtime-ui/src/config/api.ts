@@ -7,6 +7,7 @@ import { useRemoteBootstrapStore } from '../stores/remoteBootstrapStore';
 import { useRemoteScopeStore } from '../stores/remoteScopeStore';
 import {
   REMOTE_DEVICE_PATH_PREFIX,
+  isLocalDesktopRoute,
   isRemoteChatRoutePath,
   isRemoteDevHostLocation,
   isRemoteDeviceRoutePath,
@@ -41,6 +42,7 @@ const isRemoteRuntimeSurfaceRoute = (): boolean => {
   }
 
   const pathname = typeof window.location?.pathname === 'string' ? window.location.pathname : '';
+  if (isLocalDesktopRoute(pathname)) return false;
   if (
     isRemoteDevHostLocation(window.location) ||
     matchRemoteRoute(pathname).matched ||
@@ -251,6 +253,7 @@ const sanitizePathPrefix = (value: string): string => {
 };
 
 export const isRemoteAccessPagePath = (pathname: string): boolean => {
+  if (isLocalDesktopRoute(pathname)) return false;
   if (typeof window !== 'undefined' && isRemoteDevHostLocation(window.location)) {
     return true;
   }

@@ -978,6 +978,9 @@ export function buildMobileWebViewBridgeScript(params: any): string {
     }
 
     try {
+      var hasAuthChallenge = function() {
+        return Boolean(document.querySelector('[data-aglit-auth-challenge="true"], input[autocomplete="one-time-code"]'));
+      };
       var postDocumentState = function() {
         try {
           if (!window.ReactNativeWebView || typeof window.ReactNativeWebView.postMessage !== 'function') {
@@ -1012,6 +1015,7 @@ export function buildMobileWebViewBridgeScript(params: any): string {
               text: bodyText,
               hasMainDebug: Boolean(window.__AGLIT_MAIN_DEBUG__),
               hasEmployeeSelector: Boolean(document.querySelector('button[aria-label="Select employee"]')),
+              hasAuthChallenge: hasAuthChallenge(),
               mainDebug: window.__AGLIT_MAIN_DEBUG__ || null,
               remoteAuthDebug: window.__AGLIT_REMOTE_AUTH_DEBUG__ || null,
               remoteTerminalDebug: window.__AGLIT_REMOTE_TERMINAL_DEBUG__ || null,
@@ -1065,7 +1069,7 @@ export function buildMobileWebViewBridgeScript(params: any): string {
       if (${JSON.stringify(surfaceMode === 'chat')}) {
         var chatReadinessAttempts = 0;
         var chatReadinessInterval = setInterval(function() {
-          chatReadinessAttempts += 1;
+          chatReadinessAttempts = hasAuthChallenge() ? 0 : chatReadinessAttempts + 1;
           postDocumentState();
           if (window.__AGLIT_MAIN_DEBUG__ || chatReadinessAttempts >= 60) {
             clearInterval(chatReadinessInterval);
