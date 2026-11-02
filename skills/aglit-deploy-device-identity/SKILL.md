@@ -15,6 +15,14 @@ For SSH transport failures, rejected guest credentials, blocked generation admis
 
 ## Release handoff
 
+Aglit (Dev) internal iOS/TestFlight builds are an explicit exception: use the
+existing Dev runner directly on Brian, without requiring the Pipeline UI or
+registration. Build periodically for native validation and TestFlight renewal;
+keep all build work off Agle. Retain native admission, signing, physical-phone
+validation and tester-availability checks from the
+[Dev client guide](../../docs/development/private-tailscale-dev-client.md).
+Production release control remains subject to the Pipeline rules below.
+
 Use [the pipeline UI](https://pipelines.aglit.ai/) for new manual builds, deployments, promotions, workflow runs and rollbacks. Complete routine sign-in using existing authorized browser sessions or credentials configured for the target service; human sign-in is not a prerequisite. Ask only when credentials are unavailable, MFA, CAPTCHA or an external approval requires the user, or a new permission is outside the authorized task. Never expose credentials, extract session tokens or copy another device's identity. Preserve disabled switches and QA/time gates. If a pipeline adapter is not connected, access is unavailable, or recovery requires CLI, report the limitation and obtain explicit scoped fallback authorization. Finish validation of an already running release before changing its control path. The runner's existing CLI adapters remain implementation details, not an alternative approval path.
 
 A signed-out in-app browser does not establish that operator access is unavailable. Use the user’s requested browser and its existing authorized profile before reporting a sign-in blocker; never extract or transfer session credentials.

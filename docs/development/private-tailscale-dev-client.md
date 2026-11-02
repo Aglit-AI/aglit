@@ -82,6 +82,15 @@ physical phone before uploading, and distinguish its OS from the reporting phone
 
 ## Signing and operation
 
+Aglit (Dev) internal TestFlight builds run directly on Brian; they do not require
+the Pipeline UI or runner registration. Build periodically when native changes
+need phone validation or the installed TestFlight build needs replacement. Keep
+compilation, native libraries, archives and signing on Brian, with generated
+outputs under his `~/.aglit-ai/pipelines` directory. That directory name does not
+require Pipeline orchestration. Agle coordinates and may perform physical-phone
+QA, but must not run builds. Production mobile releases retain their Pipeline
+workflow and gates.
+
 Builds must use the canonical heavy-build admission, native input preparation,
 compiler cache ownership and existing distribution keychain. The native input
 helper pins the device SDK and target C/C++ compilers through `xcrun --sdk
