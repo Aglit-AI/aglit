@@ -9,7 +9,7 @@ export function UpgradePlanButton({ onClick }: { onClick: () => void }) {
     aria-label="Upgrade to Pro"
     aria-haspopup="dialog"
     onClick={onClick}
-  ><Sparkles className="h-3.5 w-3.5" aria-hidden="true" />Upgrade</button>;
+  ><Sparkles className="h-3.5 w-3.5" aria-hidden="true" />Upgrade to Pro</button>;
 }
 
 export function ProPlanOverview() {
