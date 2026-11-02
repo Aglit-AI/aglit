@@ -5,8 +5,24 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { fenceToolUseWrite, fenceToolUseWriteSync } from '../approvals/native-mcp-approval-projection';
 
+let registeredInstallationDeviceId: string | null = null;
+
+export function assertLocalSessionDeviceId(deviceId: string): void {
+  const installed = deviceId.trim();
+  const configured = registeredInstallationDeviceId || process.env.AGLIT_REMOTE_ACCESS_DEVICE_ID?.trim();
+  if (!installed || (configured && configured !== installed)) {
+    throw new Error('Configured runtime device identity conflicts with this installation registration');
+  }
+}
+
+/** Bind chat provenance to loaded installation settings without changing runtime mode. */
+export function setLocalSessionDeviceId(deviceId: string): void {
+  assertLocalSessionDeviceId(deviceId);
+  registeredInstallationDeviceId = deviceId.trim();
+}
+
 export const getLocalSessionDeviceId = (): string =>
-  process.env.AGLIT_REMOTE_ACCESS_DEVICE_ID?.trim() ||
+  registeredInstallationDeviceId || process.env.AGLIT_REMOTE_ACCESS_DEVICE_ID?.trim() ||
   createHash('sha256')
     .update([os.hostname(), os.platform(), os.arch()].join(':'))
     .digest('hex')
