@@ -7222,7 +7222,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       <X className="h-4 w-4" />
     </button>
   );
-  const mobileLandscapeStreamBackButton = isMobileLandscapeSplitViewport ? (
+  const mobileLandscapeStreamBackButton = isMobileLandscapeSplitViewport && !isMobileNativeRuntimeView() ? (
     <button
       type="button"
       onClick={event => {
@@ -7240,7 +7240,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     </button>
   ) : null;
   const mobileStreamOnlyBackButton =
-    isCompactPublicViewport && shouldRenderPublicStreamOnlyLayout ? (
+    isCompactPublicViewport && shouldRenderPublicStreamOnlyLayout && !isMobileNativeRuntimeView() ? (
       <button
         type="button"
         onClick={event => {

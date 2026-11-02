@@ -1,3 +1,4 @@
+import { ToolPillIcon } from '../shared/ToolPillIcon';
 import { mobileNativeRuntimeBridge, isMobileNativeRuntimeView } from '../../../api/private-native-runtime';
 import { SecureImage, resolveSessionAssetSrc } from '@/components/shared/SecureMedia';
 import { useTypedTranslation } from '@/i18n';
@@ -1517,7 +1518,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
     if (mobileClient && controlsContent) {
       return (
         <>
-          {hideWindowChrome && onBack ? (
+          {hideWindowChrome && onBack && !isMobileNativeRuntimeView() ? (
             <button
               type="button"
               data-dock-action="true"
@@ -1547,7 +1548,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
     if (shouldUseTinyLandscapeStreamLayout) {
       return (
         <>
-          {onBack ? (
+          {onBack && !isMobileNativeRuntimeView() ? (
             <button
               type="button"
               data-dock-action="true"
@@ -1589,7 +1590,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
     }
     return (
       <>
-        {hideWindowChrome && onBack ? (
+        {hideWindowChrome && onBack && !isMobileNativeRuntimeView() ? (
           <button
             type="button"
             data-dock-action="true"
@@ -1854,10 +1855,15 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
           onClick={handleFullscreenButtonEvent}
           data-testid="webrtc-live-stream-expand-button"
           className="absolute top-2 right-2 z-[60] flex h-11 w-11 items-center justify-center rounded-lg bg-black/60 text-white hover:bg-black/80 focus:outline-none focus:ring-2 focus:ring-white/50"
-          title={isFullscreenLike ? 'Exit full screen' : 'Enter full screen'}
-          aria-label={isFullscreenLike ? 'Exit full screen' : 'Enter full screen'}
+          title={isFullscreenLike && isMobileNativeRuntimeView() ? 'Back' : isFullscreenLike ? 'Exit full screen' : 'Enter full screen'}
+          aria-label={isFullscreenLike && isMobileNativeRuntimeView() ? 'Back' : isFullscreenLike ? 'Exit full screen' : 'Enter full screen'}
         >
-          {isFullscreenLike ? <Minimize size={20} /> : <Maximize size={20} />}
+          {isFullscreenLike && isMobileNativeRuntimeView() ? (
+            <span className="flex flex-col items-center gap-0.5 leading-none">
+              <ToolPillIcon src="/logo-icon.png" sizeClassName="h-6 w-6" />
+              <span className="text-[10px]">Back</span>
+            </span>
+          ) : isFullscreenLike ? <Minimize size={20} /> : <Maximize size={20} />}
         </button>
       )}
       {deviceSelector && !isFullscreenLike ? (

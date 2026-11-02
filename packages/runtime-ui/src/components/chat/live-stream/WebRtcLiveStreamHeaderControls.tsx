@@ -1,3 +1,5 @@
+import { isMobileNativeRuntimeView } from '../../../api/private-native-runtime';
+import { ToolPillIcon } from '../shared/ToolPillIcon';
 import { useTypedTranslation } from '@/i18n';
 
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
@@ -471,6 +473,7 @@ export function WebRtcLiveStreamHeaderControls({
     );
   };
 
+  const showNativeBack = isFullscreenLike && isMobileNativeRuntimeView();
   if (onToggleFullscreen) {
     pushAction(
       'fullscreen',
@@ -478,10 +481,15 @@ export function WebRtcLiveStreamHeaderControls({
         type="button"
         {...buildActionButtonHandlers(onToggleFullscreen)}
         className={actionButtonClass(isFullscreenLike)}
-        title={isFullscreenLike ? 'Exit full screen' : 'Enter full screen'}
-        aria-label={isFullscreenLike ? 'Exit full screen' : 'Enter full screen'}
+        title={showNativeBack ? 'Back' : isFullscreenLike ? 'Exit full screen' : 'Enter full screen'}
+        aria-label={showNativeBack ? 'Back' : isFullscreenLike ? 'Exit full screen' : 'Enter full screen'}
       >
-        {renderActionContent(
+        {showNativeBack ? (
+          <span className="flex flex-col items-center justify-center gap-0.5 leading-none">
+            <ToolPillIcon src="/logo-icon.png" sizeClassName="h-6 w-6" />
+            <span className="text-[10px]">Back</span>
+          </span>
+        ) : renderActionContent(
           isFullscreenLike ? 'Collapse' : 'Expand',
           isFullscreenLike ? (
             <Minimize className="h-4 w-4" aria-hidden="true" />
