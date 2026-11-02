@@ -12,11 +12,11 @@ import json
 import pathlib
 import re
 
-_PACKET_SHA256 = 'ad0f66eec43afe280ad686150cfb2182c444af78cacf683eff93069121775480'
+_PACKET_SHA256 = 'cae9ada4d4a22928aa2ca1a82651ca975409418456e7ca62970bb073d0443e6e'
 SOURCE_PATHS = ('packages/desktop-app/api/src/middleware/remote-api-access-security-middleware.ts', 'packages/desktop-app/api/src/remote-access-server.ts', 'packages/desktop-app/api/src/routers/workspaces-router.ts', 'packages/desktop-app/api/src/services/chat/invitation-email-sender.ts', 'packages/desktop-app/api/src/services/core/auto-updater-service.ts', 'packages/desktop-app/api/src/services/core/telemetry-proxy-service.ts', 'packages/desktop-app/api/src/services/provider/model-proxy-token.ts', 'packages/desktop-app/api/src/services/task/task-email-relay-service.ts', 'packages/desktop-app/api/src/services/tool/shared/tool-git.ts', 'packages/desktop-app/electron/main.ts', 'packages/public-api/src/worker/team-access-catalog-shared.ts', 'packages/types/schema/api.openapi.yaml', 'packages/types/schema/runtime-api.openapi.yaml', 'packages/types/src/i18n/translations/en.ts', 'packages/types/src/social-links.ts', 'packages/pipeline-app/src/pipeline-controller-manifest.cjs', 'packages/pipeline-app/src/pipeline-controller-source.cjs', 'packages/host-app/electron/customer-mac-vendor-consumer.ts', 'scripts/deploy/npm-runtime-readiness.cjs')
-OPTIONAL_SOURCE_PATHS = ('packages/desktop-app/api/src/services/chat/managed-invitation-team.ts',)
+OPTIONAL_SOURCE_PATHS = ('packages/desktop-app/api/src/services/chat/managed-invitation-team.ts', 'packages/chrome-extension/codex-background.js', 'packages/chrome-extension/chunks/sentry-DA6_M-2w.js')
 
-_ROLES = frozenset(('tool-git-author', 'reserved-websocket-fallback', 'telemetry-template-boundary', 'startup-log-template-boundary', 'schema-sender-email-pattern-example', 'schema-recipient-email-pattern-example', 'checkout-email-placeholder', 'public-support-question', 'public-support-billing', 'public-support-seat-upgrade', 'public-support-subscription-status', 'public-support-plan-change', 'public-tiktok-link', 'inline-message-content-id', 'synthetic-intro-message-id', 'public-github-ssh-host', 'default-local-user-sentinel', 'worker-api-key-identity-sentinel', 'gmail-send-as-endpoint', 'gmail-send-endpoint', 'local-provider-models-get-route', 'local-computer-metrics-get-route', 'legacy-release-api-path-check', 'runtime-manager-alias-template', 'managed-invitation-manager-alias-template', 'pipeline-controller-public-repository', 'pipeline-controller-public-source-repository', 'customer-vendor-existing-profile-guard', 'mobile-workspace-preview-uri', 'public-npm-publisher-main', 'public-npm-publisher-activation', 'npm-runtime-diagnostic-main-unavailable', 'npm-runtime-diagnostic-main-platform', 'npm-runtime-diagnostic-activation-unavailable', 'npm-runtime-diagnostic-activation-platform', 'npm-runtime-diagnostic-retry'))
+_ROLES = frozenset(('codex-extension-public-sentry-chunk-dsn', 'codex-extension-public-sentry-dsn', 'tool-git-author', 'reserved-websocket-fallback', 'telemetry-template-boundary', 'startup-log-template-boundary', 'schema-sender-email-pattern-example', 'schema-recipient-email-pattern-example', 'checkout-email-placeholder', 'public-support-question', 'public-support-billing', 'public-support-seat-upgrade', 'public-support-subscription-status', 'public-support-plan-change', 'public-tiktok-link', 'inline-message-content-id', 'synthetic-intro-message-id', 'public-github-ssh-host', 'default-local-user-sentinel', 'worker-api-key-identity-sentinel', 'gmail-send-as-endpoint', 'gmail-send-endpoint', 'local-provider-models-get-route', 'local-computer-metrics-get-route', 'legacy-release-api-path-check', 'runtime-manager-alias-template', 'managed-invitation-manager-alias-template', 'pipeline-controller-public-repository', 'pipeline-controller-public-source-repository', 'customer-vendor-existing-profile-guard', 'mobile-workspace-preview-uri', 'public-npm-publisher-main', 'public-npm-publisher-activation', 'npm-runtime-diagnostic-main-unavailable', 'npm-runtime-diagnostic-main-platform', 'npm-runtime-diagnostic-activation-unavailable', 'npm-runtime-diagnostic-activation-platform', 'npm-runtime-diagnostic-retry'))
 _WINDOWS_SCHEMA_SUPPORT_ROLES = frozenset((
     'schema-sender-email-pattern-example', 'schema-recipient-email-pattern-example',
     'checkout-email-placeholder', 'public-support-question', 'public-support-billing',
@@ -249,6 +249,7 @@ _MAC_MEMBER_ROLES = {
             'tool-git-author', 'inline-message-content-id', 'synthetic-intro-message-id',
             'default-local-user-sentinel', 'worker-api-key-identity-sentinel',
             'public-github-ssh-host', 'runtime-manager-alias-template',
+            'managed-invitation-manager-alias-template',
             'telemetry-template-boundary', 'gmail-send-as-endpoint', 'gmail-send-endpoint',
         )),
 }
@@ -258,6 +259,11 @@ def _member_matches(source_path, member, platform, role=None):
     if platform not in ('mac', 'win') or type(member) is not str:
         return False
     root = 'Contents/Resources/app.asar.unpacked/' if platform == 'mac' else 'resources/app.asar.unpacked/'
+    if role in ('codex-extension-public-sentry-dsn', 'codex-extension-public-sentry-chunk-dsn'):
+        leaf = ('codex-background.js' if role == 'codex-extension-public-sentry-dsn'
+                else 'chunks/sentry-DA6_M-2w.js')
+        return (source_path == 'packages/chrome-extension/' + leaf
+                and member == ('Contents/Resources/' if platform == 'mac' else 'resources/') + 'chrome-extension/' + leaf)
     if role.startswith('npm-runtime-diagnostic-'):
         leaves = ('main.js', 'public-desktop-activation-worker.js') if role == 'npm-runtime-diagnostic-retry' else ('main.js',) if role.startswith('npm-runtime-diagnostic-main-') else ('public-desktop-activation-worker.js',)
         return (platform == 'mac' and source_path == 'scripts/deploy/npm-runtime-readiness.cjs'
@@ -317,14 +323,14 @@ def _member_matches(source_path, member, platform, role=None):
 class Provenance:
     def __init__(self, source, blobs):
         if (type(source) is not str or not re.fullmatch('[a-f0-9]{40}', source)
-                or type(blobs) is not dict or set(blobs) != set(SOURCE_PATHS)
+                or type(blobs) is not dict or not set(SOURCE_PATHS) <= set(blobs) <= set(SOURCE_PATHS + OPTIONAL_SOURCE_PATHS)
                 or any(type(body) is not bytes or not 0 < len(body) <= 2 * 1024**2
                        for body in blobs.values())):
             raise ValueError('Exact immutable release source blobs required')
         self._source = source
         self._hashes = {name: _sha(body) for name, body in blobs.items()}
         self._rules = tuple(rule for rule in _packet()
-                            if rule['_snippet'] in blobs[rule['sourcePath']])
+                            if rule['_snippet'] in blobs.get(rule['sourcePath'], b''))
 
     def applies(self, member, platform):
         return any(_member_matches(rule['sourcePath'], member, platform, rule['role'])

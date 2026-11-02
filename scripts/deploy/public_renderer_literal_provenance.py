@@ -22,6 +22,7 @@ OPTIONAL_SOURCE_PATHS = (
     'packages/host-setup-shared/src/ui/ProductIntroduction.tsx',
     'packages/host-setup-shared/src/ui/subscription-copy.json',
     'packages/desktop-app/src/components/settings/SharedSubscriptionSettings.tsx',
+    'packages/runtime-ui/src/components/settings/SharedSubscriptionSettings.tsx',
 )
 _IDENTIFIER = rb'[A-Za-z_$][A-Za-z0-9_$]{0,63}'
 _INTRO_KEYS = ('titleLead', 'titleEnd', 'description', 'platformTitle',
@@ -93,8 +94,9 @@ class Provenance:
         if (type(source) is not str or not re.fullmatch('[a-f0-9]{40}', source)
                 or type(blobs) is not dict
                 or not set(SOURCE_PATHS) <= set(blobs) <= set(SOURCE_PATHS + OPTIONAL_SOURCE_PATHS)
-                or any(len(set(blobs) & set(pair)) not in (0, 2)
-                       for pair in (OPTIONAL_SOURCE_PATHS[:2], OPTIONAL_SOURCE_PATHS[2:]))
+                or len(set(blobs) & set(OPTIONAL_SOURCE_PATHS[:2])) not in (0, 2)
+                or (OPTIONAL_SOURCE_PATHS[2] in blobs) != (sum(name in blobs for name in OPTIONAL_SOURCE_PATHS[3:]) == 1)
+                or sum(name in blobs for name in OPTIONAL_SOURCE_PATHS[3:]) > 1
                 or any(type(value) is not bytes or not 0 < len(value) <= 2 * 1024**2
                        for value in blobs.values())):
             raise ValueError('Exact bounded renderer source blobs required')
@@ -123,16 +125,17 @@ class Provenance:
                 self._rules.append(('product-intro-public-contact', OPTIONAL_SOURCE_PATHS[0],
                     _INTRO_CONTACT, re.compile(rb'(?<![A-Za-z0-9_$])enterpriseEmail:'
                     rb'(?P<quote>[`\"\'])(?P<public1>support@aglit\.ai)(?P=quote)')))
+        self._subscription_consumer = next((name for name in OPTIONAL_SOURCE_PATHS[3:] if name in blobs), None)
         self._subscription_keys = ({
             _SUBSCRIPTION_COPY_SHA256: _SUBSCRIPTION_KEYS,
             _SUBSCRIPTION_REMOTE_LOGIN_COPY_SHA256:
                 _SUBSCRIPTION_KEYS + ('remoteLoginDescription', 'remoteLoginRequirement'),
         }.get(_sha(blobs[OPTIONAL_SOURCE_PATHS[2]]))
-            if all(name in blobs for name in OPTIONAL_SOURCE_PATHS[2:]) else None)
+            if self._subscription_consumer else None)
         self._subscription_contact = (self._subscription_keys is not None
-            and _SUBSCRIPTION_IMPORT in blobs[OPTIONAL_SOURCE_PATHS[3]]
-            and b'{subscriptionCopy.title}' in blobs[OPTIONAL_SOURCE_PATHS[3]]
-            and b'{subscriptionCopy.description}' in blobs[OPTIONAL_SOURCE_PATHS[3]])
+            and _SUBSCRIPTION_IMPORT in blobs[self._subscription_consumer]
+            and b'{subscriptionCopy.title}' in blobs[self._subscription_consumer]
+            and b'{subscriptionCopy.description}' in blobs[self._subscription_consumer])
 
     def applies(self, member, platform):
         return (bool(self._rules) or self._subscription_contact) and _renderer(member, platform)
@@ -206,8 +209,8 @@ class Provenance:
                 name = OPTIONAL_SOURCE_PATHS[2]
                 return {'role': 'subscription-hoisted-public-contact', 'sourceCommit': self._source,
                         'sourcePath': name, 'sourceBlobSha256': self._hashes[name],
-                        'consumerPath': OPTIONAL_SOURCE_PATHS[3],
-                        'consumerBlobSha256': self._hashes[OPTIONAL_SOURCE_PATHS[3]],
+                        'consumerPath': self._subscription_consumer,
+                        'consumerBlobSha256': self._hashes[self._subscription_consumer],
                         'sourceExpressionSha256': _sha(match['expression']),
                         'contextSha256': _sha(match.group()), 'matchSha256': _sha(body[start:end]),
                         'start': start, 'end': end, 'maskStart': begin, 'maskEnd': finish}
