@@ -8,6 +8,9 @@ function ensurePackageDependencies(directory){
  if(!relative||relative==='..'||relative.startsWith('..'+path.sep)||path.isAbsolute(relative)||fs.realpathSync(pkg)!==pkg||fs.realpathSync(root)!==root)throw Error('Original workspace package directory required');
  const manifest=JSON.parse(fs.readFileSync(path.join(pkg,'package.json'),'utf8'));
  if(typeof manifest.name!=='string'||!/^(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/.test(manifest.name))throw Error('Named workspace package required');
+ // The Windows Desktop producer prepares its complete workspace closure once.
+ // Nested library prebuilds must not replace links held by the running build.
+ if(process.platform==='win32'&&process.env.AGLIT_WINDOWS_DESKTOP_DEPENDENCIES_ROOT===root)return;
  if(process.platform==='darwin'&&manifest.name==='@aglit-ai/desktop-app'&&relative===path.join('packages','desktop-app')&&/^[a-f0-9]{40}$/.test(process.env.AGLIT_PACKAGE_CD_SOURCE_COMMIT||'')){
   const checked=spawnSync(process.execPath,[path.join(__dirname,'npm-desktop-runtime-release.cjs'),'--publisher-ready'],{cwd:root,stdio:'pipe',shell:false,env:process.env});
   if(checked.error||checked.status!==0)throw Error('Company npm publisher unavailable; dependency preparation has not started.');
