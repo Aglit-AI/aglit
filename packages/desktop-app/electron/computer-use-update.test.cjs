@@ -29,6 +29,7 @@ test('native updater validates continuity and retains busy or mismatched candida
     hold.sourceCommit=installation.sourceCommit;save();
     assert.equal((await control('update-accept')).accepted,true); assert.equal(fs.existsSync(file),false);
     assert.equal((await control('update-accept')).pid,42);
+    current.deviceId='changed-after-accept';await assert.rejects(control('update-accept'),/continuity/);current.deviceId=hold.deviceId;
     busy=0;assert.equal((await control('update-prepare')).quitting,true);
     busy=1;timers.shift()();await new Promise(setImmediate);assert.equal(quit,0);
     busy=0;await control('update-prepare');timers.shift()();await new Promise(setImmediate);assert.equal(quit,1);

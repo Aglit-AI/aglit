@@ -12,7 +12,7 @@ export function createComputerUseUpdateControl(deps: {
   drain: () => Promise<{ activeProviderInvocations: number; activeWebRtcSessions: number }>;
   quit: () => void;
 }) {
-  let accepted = false;
+  let accepted: Record<string, unknown> | null = null;
   const readiness = async () => {
     const drain = await deps.drain();
     const busy = !Number.isSafeInteger(drain.activeProviderInvocations) || drain.activeProviderInvocations < 0 ||
@@ -32,13 +32,12 @@ export function createComputerUseUpdateControl(deps: {
     }
     if (action !== 'update-accept') throw Error('Unsupported updater command');
     const current = await deps.status();
-    if (accepted) return { accepted: true, pid: deps.pid, version: current.version };
     const file = path.join(deps.root, 'update-activation.json');
-    const stat = fs.lstatSync(file);
-    if (!stat.isFile() || stat.isSymbolicLink() || stat.nlink !== 1 || stat.size > 65536 ||
-      (process.platform !== 'win32' && (stat.uid !== process.getuid() || stat.mode & 0o077)))
+    const stat = accepted ? null : fs.lstatSync(file);
+    if (stat && (!stat.isFile() || stat.isSymbolicLink() || stat.nlink !== 1 || stat.size > 65536 ||
+      (process.platform !== 'win32' && (stat.uid !== process.getuid() || stat.mode & 0o077))))
       throw Error('Private update activation receipt required');
-    const hold = JSON.parse(fs.readFileSync(file, 'utf8'));
+    const hold = accepted || JSON.parse(fs.readFileSync(file, 'utf8'));
     if (hold.kind !== 'aglit-computer-use-update-activation-v1' || hold.root !== deps.root || hold.profile !== deps.profile ||
       ['executable', 'sha256', 'sourceCommit', 'version'].some(key => hold[key] !== deps.installation[key]) ||
       current.running !== true || current.pid !== deps.pid || current.version !== hold.version ||
@@ -46,8 +45,8 @@ export function createComputerUseUpdateControl(deps: {
       throw Error('Updated runtime continuity differs');
     // This native occurrence acknowledges restored account/device state. The CLI
     // retains its transaction until this acknowledgement reaches it.
-    fs.unlinkSync(file);
-    accepted = true;
+    if (!accepted) fs.unlinkSync(file);
+    accepted = hold;
     return { accepted: true, pid: deps.pid, version: current.version };
   };
 }
