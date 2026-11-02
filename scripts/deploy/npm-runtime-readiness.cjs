@@ -21,7 +21,7 @@ async function request(url, options = {}) {
 }
 async function manifest(selector) {
   need(typeof selector === 'string' && /^[a-zA-Z0-9.-]{1,180}$/.test(selector), 'NPM_RUNTIME_SELECTOR');
-  const response = await request(registry + '@aglit-ai%2fcli/' + encodeURIComponent(selector));
+  const response = await request(registry + '@aglit-ai%2fcli/' + encodeURIComponent(selector) + '?readback=' + Date.now());
   if (response.status === 404) return null;
   need(response.ok && response.body, 'NPM_RUNTIME_REGISTRY_UNAVAILABLE');
   let size = 0; const chunks = [];

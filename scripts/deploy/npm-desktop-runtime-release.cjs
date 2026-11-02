@@ -40,6 +40,7 @@ function capturePublicationSource(directory, source, reviewDirectory = directory
   const changed = () => git(directory, ['diff','--name-only','-z','HEAD']).split('\0').filter(Boolean).sort();
   need(git(directory,['rev-parse','HEAD']) === source, 'NPM_RUNTIME_CLEAN_SOURCE_REQUIRED');
   const paths = changed(), allowed = ['scripts/deploy/npm-desktop-runtime-release.cjs','scripts/deploy/scan-npm-runtime.py',
+    'scripts/deploy/npm-runtime-readiness.cjs',
     'scripts/deploy/github-package-release.cjs','scripts/deploy/scan-github-release.py',
     'scripts/deploy/public_technical_literal_provenance.py','scripts/deploy/public-technical-literal-provenance.json',
     'scripts/deploy/pipeline-publication-source-admission.cjs'];
