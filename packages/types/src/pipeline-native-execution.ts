@@ -4,6 +4,8 @@ export type { PipelineNativeAdmission, PipelineNativeAuthorizationRequest, Pipel
 const uuid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/;
 const id = /^[a-z0-9][a-z0-9-]{0,127}$/;
 const digest = /^[a-f0-9]{64}$/;
+const device = /^(?:[a-f0-9]{16}|[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})$/;
+export const isPipelineDeviceId = (value: unknown): value is string => typeof value === 'string' && device.test(value);
 const text = (value: unknown, maximum: number): value is string =>
   typeof value === 'string' && Boolean(value) && value.length <= maximum && !/[\x00-\x1f\x7f]/.test(value);
 function exact(value: unknown, keys: string[]): asserts value is Record<string, unknown> {
@@ -30,7 +32,7 @@ export function parsePipelineNativeReceiptRead(value: unknown): PipelineNativeRe
 }
 export function parsePipelineNativeAuthorizationRequest(value: unknown): PipelineNativeAuthorizationRequest {
   exact(value, ['sourceDeviceId', 'sourcePipelineId', 'repositoryUrl', 'branch', 'configPath']);
-  if (!/^[a-f0-9]{16}$/.test(String(value.sourceDeviceId)) || !id.test(String(value.sourcePipelineId)) ||
+  if (!isPipelineDeviceId(value.sourceDeviceId) || !id.test(String(value.sourcePipelineId)) ||
       !text(value.repositoryUrl, 2048) || !text(value.branch, 200) ||
       !/^[A-Za-z0-9][A-Za-z0-9._/-]*$/.test(value.branch) || value.branch.includes('..') || value.branch.includes('//') || value.branch.endsWith('/') || value.branch.endsWith('.lock') ||
       !text(value.configPath, 1024) || !/^(?:[a-zA-Z0-9._-]+\/)*\.aglit\/pipelines\.yaml$/.test(value.configPath) ||
@@ -42,7 +44,7 @@ export function parsePipelineNativeAuthorizationRequest(value: unknown): Pipelin
 export function parsePipelineNativeBindingRequest(value: unknown): PipelineNativeBindingRequest {
   exact(value, ['sourcePipelineId','platform','targetDeviceId','workspaceId','authorizationId']);
   if (!id.test(String(value.sourcePipelineId)) || !['darwin','win32','linux'].includes(String(value.platform)) ||
-      !/^[a-f0-9]{16}$/.test(String(value.targetDeviceId)) || !/^[A-Za-z0-9_-]{1,256}$/.test(String(value.workspaceId)) ||
+      !isPipelineDeviceId(value.targetDeviceId) || !/^[A-Za-z0-9_-]{1,256}$/.test(String(value.workspaceId)) ||
       !uuid.test(String(value.authorizationId))) throw Error('Invalid native pipeline binding');
   return value as unknown as PipelineNativeBindingRequest;
 }

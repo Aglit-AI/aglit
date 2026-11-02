@@ -7,7 +7,7 @@ const {spawn}=require('node:child_process');
 const {redactPipelineResult}=require('./device-pipeline-result.cjs');
 const {createHostPipelineQueue}=require('./device-pipeline-host-queue.cjs');
 const uuid=/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
-const hex=/^[a-f0-9]{64}$/,device=/^[a-f0-9]{16}$/;
+const hex=/^[a-f0-9]{64}$/,device=/^(?:[a-f0-9]{16}|[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})$/;
 const sha=value=>crypto.createHash('sha256').update(value).digest('hex');
 const copy=value=>JSON.parse(JSON.stringify(value));
 const instant=()=>new Date().toISOString();
