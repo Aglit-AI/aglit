@@ -388,7 +388,7 @@ export interface TTSModelInfo {
 /** Cartesia voice-agent presets recommended for stable conversational assistants. */
 export { CARTESIA_VOICE_AGENT_VOICE_IDS } from './realtime-voice-selection';
 
-export const DEFAULT_CHAT_PROVIDER = 'aglit' as const;
+export const DEFAULT_CHAT_PROVIDER = 'codex' as const;
 export const DEFAULT_TTS_PROVIDER: TTSProvider = 'cartesia';
 export const DEFAULT_TTS_MODEL = 'sonic-3.5';
 export const DEFAULT_TTS_VOICE = CARTESIA_VOICE_AGENT_VOICE_IDS.feminine;

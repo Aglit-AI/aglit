@@ -4814,6 +4814,9 @@ components:
       properties:
         chatProvider:
           $ref: '#/components/schemas/Provider'
+        useModelProxy:
+          type: boolean
+          description: Use the user-configured model proxy connection.
         chatModel:
           type: string
         aglitRoutedProvider:

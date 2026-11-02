@@ -105,7 +105,7 @@ export async function createCustomerLocalInference(deps: {
     unmount=mountLocalModelConnection(deps.ownerId,connectionId,async()=>{await live();const view=await catalog();admittedModels=view.models;const bytes=await credentialBytes();let revision:string,expiresAt:number|undefined;
       try{revision=createHash('sha256').update(bytes).digest('hex');if(sdk)expiresAt=nativeInferenceBinding(deps,bytes,view.models).expiresAt}finally{bytes.fill(0)}
       return {id:connectionId,name:deps.provider+' account',kind:'local',available:view.models.length>0&&(expiresAt??Infinity)>Date.now(),accountRevision:revision,expiresAt,
-        models:view.models.map(model=>({...model,provider:deps.provider})),async dispatch(request,signal){await live();const sessionId=randomUUID();ownerSessions.add(sessionId);
+        models:view.models.map(model=>({...model,provider:deps.provider})),async readCredential(model){await live();const current=await binding();if(!current.models.some(value=>value.id===model))throw unavailable();return current},async dispatch(request,signal){await live();const sessionId=randomUUID();ownerSessions.add(sessionId);
           try{const result=await endpoint.dispatch(sessionId,'/v1/responses',Buffer.from(JSON.stringify(request)),signal);return {response:result.response,release:async()=>{try{await result.release()}finally{ownerSessions.delete(sessionId)}}}}
           catch(error){ownerSessions.delete(sessionId);throw error}}};
     },lifetime.signal);

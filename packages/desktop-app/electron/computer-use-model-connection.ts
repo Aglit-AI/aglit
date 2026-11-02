@@ -10,6 +10,9 @@ import { readCodexAccountModels } from '../../model-proxy-service/src/codex-acco
 import { getVenvPythonPath } from '../api/src/utils/python-env';
 import { PathManager } from '../api/src/utils/path-manager';
 
+const catalogs = new Map<string,{models:{id:string;name:string}[];until:number}>();
+const catalogReads = new Map<string,Promise<{id:string;name:string}[]>>();
+
 /** Original user's existing CLI home only. No account import, home scan, login or
  * credential copy. Access is supplied by the native owner composition. */
 export async function localCodexModelConnection(ownerId: string, assertOwner: () => Promise<unknown>): Promise<LocalModelConnection | null> {
@@ -29,7 +32,18 @@ export async function localCodexModelConnection(ownerId: string, assertOwner: ()
   };
   const credential = readCredential();
   let models: { id: string; name: string }[];
-  try { models = (await readCodexAccountModels(credential, AbortSignal.timeout(15000), assertOwner)).models; }
+  try {
+    const key=ownerId+':'+createHash('sha256').update(credential).digest('hex');
+    const cached=catalogs.get(key);
+    if(cached&&cached.until>Date.now())models=cached.models;
+    else {
+      let pending=catalogReads.get(key);
+      if(!pending){const bytes=Buffer.from(credential);pending=readCodexAccountModels(bytes,AbortSignal.timeout(15000),assertOwner)
+        .then(view=>{if(catalogs.size>=32)catalogs.delete(catalogs.keys().next().value!);catalogs.set(key,{models:view.models,until:Date.now()+60000});return view.models})
+        .finally(()=>{bytes.fill(0);catalogReads.delete(key)});catalogReads.set(key,pending);}
+      models=await pending;
+    }
+  }
   finally { credential.fill(0); }
   await assertOwner();
   const lifetime = new AbortController();
@@ -63,6 +77,11 @@ export async function localCodexModelConnection(ownerId: string, assertOwner: ()
   return { id: 'local:codex', name: 'Local Codex account', kind: 'local', available: models.length > 0 && account.available && (account.expiresAt ?? Infinity) > Date.now(),
     accountRevision: account.revision, expiresAt: account.expiresAt,
     models: models.map(value => ({ ...value, provider: 'codex' })),
+    async readCredential(model) {
+      await assertOwner(); const binding = await readBinding(); const account = await readAccount();
+      if (!binding.models.some(value => value.id === model) || (account.expiresAt ?? Infinity) <= Date.now()) throw Error('Current Codex credential unavailable');
+      return { ...binding, expiresAt: account.expiresAt };
+    },
     async dispatch(request, signal) {
       await assertOwner();
       if (!models.some(value => value.id === request.model) || signal.aborted) throw Error('Model unavailable for this account');

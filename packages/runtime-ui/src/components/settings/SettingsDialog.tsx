@@ -1,5 +1,5 @@
 import { SubscriptionIntroduction } from './SubscriptionIntroduction';
-import { ModelSharingSettings } from '../setup/ModelSharingSettings';
+import { ModelProxySettings } from '../setup/ModelProxySettings';
 import releasePolicy from '../../../../host-setup-shared/src/billing/release-policy.json';
 import {
   LANGUAGE_METADATA,
@@ -1261,12 +1261,12 @@ export const SettingsDialog = memo(function SettingsDialog({
             description: 'Task, todo, approval, and chat notification preferences.',
             Icon: Bell,
           },
-          ...(isElectron && !getRemoteRuntime().enabled ? [{
+          {
             id: 'account-model-sharing',
-            label: 'Shared Models',
-            description: 'Choose models on this computer for your other devices.',
+            label: 'Model proxying',
+            description: 'Manage provider accounts, account pools, and private endpoints.',
             Icon: BrainCircuit,
-          }] : []),
+          },
           {
             id: 'mobile-download',
             label: 'Mobile Download',
@@ -2745,7 +2745,7 @@ export const SettingsDialog = memo(function SettingsDialog({
           </div>
         );
       case 'account-model-sharing':
-        return <div className={settingsCardClassName}><ModelSharingSettings standalone /></div>;
+        return <div className={settingsCardClassName}><ModelProxySettings standalone /></div>;
       case 'ai-chat':
         return (
           <div className={settingsCardClassName}>

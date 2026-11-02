@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+import { selectAccountIndex } from '../../../provider/account-pool.cjs';
 import { createModelAccountPool, createModelAccountPoolPolicyState, type ModelAccountPoolPolicyState } from './model-account-pool';
 import type { LocalModelConnection } from './model-connection-service';
 import type { ModelAccountPool } from './model-connection-store';
@@ -24,6 +26,20 @@ export function localModelPools(deps: {
       if (JSON.stringify(await deps.readPool(config.id)) !== signature) throw Error('Model account pool changed');
     };
     return { id: config.id, name: config.name, kind: 'local', available: models.size > 0, models: [...models.values()],
+      async readCredential(model, requestId) {
+        await assertPool();
+        const accounts = (await deps.readAccounts()).filter(value => config.connection_ids.includes(value.id));
+        const key = requestId ? createHash('sha256').update(config.id+'\n'+requestId).digest('hex') : undefined;
+        const pinned = key ? policy.sticky.get(key) : undefined;
+        const index = selectAccountIndex({ count: accounts.length, hash: key ? Number.parseInt(key.slice(0,8),16) : policy.cursor++ >>> 0,
+          sticky: pinned ? accounts.findIndex(value => value.id === pinned) : undefined,
+          available: index => { const value = accounts[index]; return value.available && Boolean(value.readCredential) &&
+            (value.expiresAt ?? Infinity) > Date.now() && value.models.some(item => item.id === model); } });
+        if (index < 0) throw Error('Model account pool unavailable');
+        const credential = await accounts[index].readCredential!(model, requestId); await assertPool();
+        if (key) { if (policy.sticky.size >= 4096 && !policy.sticky.has(key)) policy.sticky.delete(policy.sticky.keys().next().value!); policy.sticky.set(key, accounts[index].id); }
+        return credential;
+      },
       async dispatch(request, signal) {
         const lifetime = new AbortController();
         const combined = AbortSignal.any([signal, lifetime.signal]);

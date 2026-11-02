@@ -7,6 +7,19 @@ description: Use when deploying, versioning, smoke-testing, or debugging the Agl
 
 Use this skill when chat responses are missing, model dispatch is frozen, trusted worker signing changed, or the model proxy needs deployment.
 
+## Current model proxying architecture
+
+Read [the current routing contract](../../docs/model-proxy-inference-routing.md)
+before diagnosing a response failure. The user dialog owns **Model proxying**;
+agent/chat settings select a real provider/model plus `useModelProxy`. “Aglit”
+is migration metadata, not a selectable provider. Named providers share current
+access credentials through the authenticated E2E channel and run inference on
+the requesting device. Custom endpoints preserve private tunnel forwarding.
+Account pools retain multiple explicitly connected accounts. Do not repair this
+path by minting a legacy worker model-proxy token or restoring public inference
+fallback. The signer/worker procedures below apply only to separately authorized
+legacy installed-service operations, not the current device inference path.
+
 ## Invariants
 
 - Only one trusted worker keypair should be active at a time.

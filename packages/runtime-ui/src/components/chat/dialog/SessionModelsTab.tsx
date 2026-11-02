@@ -21,6 +21,7 @@ export function SessionModelsTab({
 }: SessionModelsTabProps) {
   const [provider, setProvider] = useState<Provider | null>(settings?.chatProvider ?? null);
   const [model, setModel] = useState(settings?.chatModel ?? '');
+  const [useModelProxy,setUseModelProxy]=useState(settings?.useModelProxy===true||settings?.chatProvider==='aglit');
   const [dirty, setDirty] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -29,6 +30,7 @@ export function SessionModelsTab({
     if (dirty) return;
     setProvider(settings?.chatProvider ?? null);
     setModel(settings?.chatModel ?? '');
+    setUseModelProxy(settings?.useModelProxy===true||settings?.chatProvider==='aglit');
   }, [dirty, settings]);
 
   const save = async () => {
@@ -39,6 +41,7 @@ export function SessionModelsTab({
       await onChange({
         ...settings,
         chatProvider: provider,
+        useModelProxy,
         chatModel: model,
       });
       setDirty(false);
@@ -62,6 +65,8 @@ export function SessionModelsTab({
         provider={provider}
         model={model}
         disabled={disabled || saving}
+        useModelProxy={useModelProxy}
+        onModelProxyChange={enabled=>{setUseModelProxy(enabled);setDirty(true)}}
         onChange={(nextProvider, nextModel) => {
           setProvider(nextProvider);
           setModel(nextModel);

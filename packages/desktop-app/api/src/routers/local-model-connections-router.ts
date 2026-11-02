@@ -1,3 +1,4 @@
+import { prepareSelectedUserModelConnection } from '../services/provider/model-connection-broker';
 import { RUNTIME_API_ROUTE_DEFS } from '@aglit-ai/types/generated/runtime-api-types';
 import { container } from 'tsyringe';
 import { BaseRouter } from '../utils/base-router';
@@ -13,16 +14,25 @@ import { validateModelOperation } from './model-connections-router';
 export function createLocalModelConnectionsRouter(storage: FileStorageManager) {
   if (RUNTIME_API_ROUTE_DEFS.getLocalModelHostSettings?.desktopSettingsOnly !== true || RUNTIME_API_ROUTE_DEFS.publishLocalModelEndpoint?.desktopSettingsOnly !== true || RUNTIME_API_ROUTE_DEFS.saveLocalModelAccountPool?.desktopSettingsOnly !== true)
     throw Error('Original Desktop model settings admission metadata is unavailable');
+  const preparedService=async()=>{await prepareSelectedUserModelConnection(storage);return userModelConnections(storage)};
   const router = new BaseRouter({ prefix: 'models', executionScopeDefault: 'local-control' });
+  for (const [path,operation] of [['/local-proxying','setLocalModelProxying'],['/local-preference','setLocalModelProxyPreference']] as const) {
+    router.registerRoute({path,method:'PUT',handler:async(req,res)=>{
+      try { validateModelOperation(operation,req.body); } catch {res.status(400).json({error:'Invalid model proxy settings'});return;}
+      try { const service=await preparedService();res.json(path==='/local-proxying'
+        ?await service.setProxying(req.body.enabled,req.body.expected_revision):await service.prefer(req.body.connection_id,req.body.expected_revision)); }
+      catch {res.status(409).json({error:'Model proxy settings changed; refresh and retry'});}
+    }});
+  }
   router.registerRoute({ path: '/local-pool', method: 'PUT', handler: async (req,res) => {
     try { validateModelOperation('saveLocalModelAccountPool', req.body); }
     catch { res.status(400).json({error:'Invalid model account pool'}); return; }
-    try { res.json(await (await userModelConnections(storage)).savePool(req.body)); }
+    try { res.json(await (await preparedService()).savePool(req.body)); }
     catch (error) { res.status(/^Model connections changed/.test(error instanceof Error ? error.message : '') ? 409 : 403).json({error:'Model account pool changed or is unavailable'}); }
   } });
   router.registerRoute({ path: '/local-settings', method: 'GET', handler: async (_req,res) => {
     try {
-      const service = await userModelConnections(storage);
+      const service = await preparedService();
       const settings = container.resolve(SystemSettingsService);
       const config = await settings.getSettings();
       const access = await container.resolve<RemoteAccessService>('RemoteAccessService').getUserRemoteAccessInfo({repairManagedTunnel:false});
@@ -42,7 +52,7 @@ export function createLocalModelConnectionsRouter(storage: FileStorageManager) {
       if (req.body.published && !settings.enableAnywhereAccess) {
         res.status(403).json({error:'Enable Anywhere Access on this computer before sharing models.'});return;
       }
-      const service = await userModelConnections(storage);
+      const service = await preparedService();
       res.json(await service.publish(req.body));
     } catch(error) {
       const conflict = /^Model connections changed/.test(error instanceof Error ? error.message : '');
