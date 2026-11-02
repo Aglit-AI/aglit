@@ -20,6 +20,7 @@ import { useMobileChatViewport } from '../shared/useMobileChatViewport';
 import { VoiceWaveButton } from '../voice/VoiceWaveButton';
 import { NewChatAttachmentChip } from './NewChatAttachmentChip';
 import { shouldShowNewChatSpeakAction } from './newChatComposerState';
+import { isElectronDesktopContext } from '../../../config/app-execution-context';
 
 interface NewChatComposerProps {
   agentId: string;
@@ -37,6 +38,7 @@ interface NewChatComposerProps {
   connectionPending?: boolean;
   activeSessionLaunch?: boolean;
   canSend: boolean;
+  voiceAvailable?: boolean;
   autoFocus?: boolean;
 }
 
@@ -56,6 +58,7 @@ export const NewChatComposer = React.memo(function NewChatComposer({
   connectionPending = false,
   activeSessionLaunch = false,
   canSend,
+  voiceAvailable = false,
   autoFocus = false,
 }: NewChatComposerProps) {
   useMobileChatViewport();
@@ -91,6 +94,7 @@ export const NewChatComposer = React.memo(function NewChatComposer({
     setListening(false);
   }, [recorder.cancelRecording]);
   const toggleListening = async () => {
+    if (!voiceAvailable) return;
     if (acceptingTranscriptRef.current) {
       cancelListening();
       return;
@@ -121,6 +125,9 @@ export const NewChatComposer = React.memo(function NewChatComposer({
     }
   };
   React.useEffect(() => {
+    if (!voiceAvailable) cancelListening();
+  }, [voiceAvailable, cancelListening]);
+  React.useEffect(() => {
     if (!recorder.error) return;
     cancelListening();
     showError(recorder.error);
@@ -148,7 +155,7 @@ export const NewChatComposer = React.memo(function NewChatComposer({
   const hasTextDraft = effectiveDraft.trim().length > 0;
   const hasPendingAttachments = pendingAttachments.length > 0;
   const canSendNow = canSend || effectiveDraft.trim().length > 0 || hasPendingAttachments;
-  const shouldShowSpeakAction = shouldShowNewChatSpeakAction({
+  const shouldShowSpeakAction = voiceAvailable && shouldShowNewChatSpeakAction({
     hasTextDraft,
     hasPendingAttachments,
   });
@@ -704,12 +711,15 @@ export const NewChatComposer = React.memo(function NewChatComposer({
           />
         </div>
 
-        {shouldShowSpeakAction || listening ? (
+        {(voiceAvailable && !isElectronDesktopContext()) || listening ? (
           <VoiceWaveButton
             onClick={() => {
               void toggleListening();
             }}
-            disabled={primaryDisabled}
+            disabled={
+              !listening &&
+              (connectionPending || startupPending || launchingText || launchingVoice || initializingSession || activeSessionLaunch)
+            }
             recordingState={
               listening
                 ? startupPending && recorder.recordingState === 'idle'
@@ -732,7 +742,8 @@ export const NewChatComposer = React.memo(function NewChatComposer({
             className="aglit-new-chat-speak-action shrink-0"
             captureConfirmed={listening && recorder.recordingState === 'recording'}
           />
-        ) : (
+        ) : null}
+        {!shouldShowSpeakAction && !listening ? (
           <button
             type="button"
             onClick={submitWithLiveDraft}
@@ -756,7 +767,7 @@ export const NewChatComposer = React.memo(function NewChatComposer({
           >
             <Send className="shrink-0" size={14} />
           </button>
-        )}
+        ) : null}
       </div>
     </div>
   );

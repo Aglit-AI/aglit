@@ -8,18 +8,28 @@ import {
   type RealtimeVoiceEvent,
   type RealtimeVoicePeer,
 } from '@aglit-ai/types';
+import type { PrivateNativeRuntimeBridge } from '../../../host-setup-shared/src/contracts/private-native-runtime';
 import { getRemotePublicApiAuthHeaders } from '../config/api-auth-storage';
 
 export type { RealtimeVoiceEvent } from '@aglit-ai/types';
 
 /** Browser adapter. Native calls use the same protocol with native audio and auth adapters. */
 export class OAuthRealtimeVoice extends RealtimeVoiceSession {
+  private stopNativeCall: (() => void) | undefined;
   constructor(
     emit: (event: RealtimeVoiceEvent) => void,
     settings?: Pick<ProviderModelSettings, 'voiceGender' | 'realtimeVoice' | 'ttsVoice'> | null
   ) {
     // Settings come from the authorized employee read; invalid preferences fail before capture.
     const { voice } = selectEmployeeRealtimeVoice(settings, OPENAI_CODEX_REALTIME_VOICE_CATALOG);
+    const native = (window as unknown as { aglitNativeRuntime?: PrivateNativeRuntimeBridge }).aglitNativeRuntime;
+    const callId = native ? crypto.randomUUID() : null;
+    let nativeStopped = false;
+    const stopNative = () => {
+      if (nativeStopped) return;
+      nativeStopped = true;
+      if (callId && native?.voice) void native.voice.stop(callId).catch(() => {});
+    };
     super(emit, {
       capture: constraints => navigator.mediaDevices.getUserMedia(constraints),
       createPeer: () => new RTCPeerConnection() as unknown as RealtimeVoicePeer,
@@ -45,6 +55,12 @@ export class OAuthRealtimeVoice extends RealtimeVoiceSession {
       incomingStream: event =>
         event.streams[0] ?? new MediaStream([event.track as MediaStreamTrack]),
       answerOffer: (sdp, signal) => {
+        if (native) {
+          if (!native.voice || !callId) throw new Error('This installation needs a mobile update to connect Codex Voice.');
+          if (signal.aborted) throw new Error('Voice start was cancelled.');
+          signal.addEventListener('abort', stopNative, { once: true });
+          return native.voice.answerOffer({ callId, sdp, voice });
+        }
         const client = createPublicApiClient({
           baseUrl: window.location.origin,
           credentials: 'include',
@@ -57,5 +73,11 @@ export class OAuthRealtimeVoice extends RealtimeVoiceSession {
         );
       },
     });
+    this.stopNativeCall = native ? stopNative : undefined;
+  }
+
+  override stop(): void {
+    super.stop();
+    this.stopNativeCall?.();
   }
 }

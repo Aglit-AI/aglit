@@ -4,6 +4,10 @@
   "private": true,
   "description": "Platform-neutral provider runtime; native transport and authorization stay with the host",
   "exports": {
+    "./provider/codex-voice": {
+      "types": "./provider/codex-voice.d.cts",
+      "default": "./provider/codex-voice.cjs"
+    },
     "./provider/expiring-credentials": {
       "types": "./provider/expiring-credentials.d.cts",
       "default": "./provider/expiring-credentials.cjs"
@@ -74,6 +78,9 @@
   },
   "typesVersions": {
     "*": {
+      "provider/codex-voice": [
+        "provider/codex-voice.d.cts"
+      ],
       "provider/rpc": [
         "provider/rpc.d.cts"
       ],

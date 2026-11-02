@@ -77,12 +77,27 @@ async function prepare(output, options = {}) {
   for (const filename of [info, path.join(appRoot, 'ios/NotificationService/Info.plist')]) {
     execFileSync('/usr/libexec/PlistBuddy', ['-c', `Set :CFBundleVersion ${preparedSettings.build}`, '-c', `Set :CFBundleShortVersionString ${preparedSettings.version}`, filename]);
   }
-  const sceneAdapter = fs.readFileSync(path.join(__dirname, 'templates/development-scene-lifecycle.swift'), 'utf8');
+  // A committed native baseline must also freeze every executable preparation
+  // transform. Never mix a historical delegate with live, unreviewed adapters.
+  const recipeFiles = ['patch-development-bundle.cjs', 'configure-development-bundle.cjs',
+    'templates/development-scene-lifecycle.swift', 'templates/development-bundle-connection.swift'];
+  const recipeRoot = nativeRef ? path.join(output, 'native-preparation') : __dirname;
+  const preparationSources = [];
+  if (nativeRef) {
+    for (const relative of recipeFiles) {
+      const file = 'packages/mobile-app/scripts/' + relative;
+      const bytes = nativeBytes(file), destination = path.join(recipeRoot, relative);
+      fs.mkdirSync(path.dirname(destination), {recursive: true});
+      fs.writeFileSync(destination, bytes, {flag: 'wx', mode: 0o600});
+      preparationSources.push({file, sha256: hash(bytes)});
+    }
+  }
+  const sceneAdapter = fs.readFileSync(path.join(recipeRoot, 'templates/development-scene-lifecycle.swift'), 'utf8');
   const delegateFile = path.join(appRoot, 'ios/AglitAI/AppDelegate.swift');
   const nativeDelegate = fs.readFileSync(delegateFile, 'utf8');
   if (!nativeDelegate.includes('window = UIWindow(frame: UIScreen.main.bounds)') || nativeDelegate.includes('class AglitDevSceneDelegate')) throw Error('Revalidate the Expo SDK 54 scene adapter for the current native startup');
   fs.writeFileSync(delegateFile, nativeDelegate + sceneAdapter);
-  require('./patch-development-bundle.cjs').patch(path.join(appRoot, 'ios'));
+  require(path.join(recipeRoot, 'patch-development-bundle.cjs')).patch(path.join(appRoot, 'ios'));
   execFileSync('python3', ['-c', `import plistlib,sys
 p=sys.argv[1]
 with open(p,'rb') as f: info=plistlib.load(f)
@@ -99,9 +114,9 @@ with open(p,'wb') as f: plistlib.dump(info,f)
   const scheme = path.join(appRoot, 'ios/AglitAI.xcodeproj/xcshareddata/xcschemes/AglitAI.xcscheme');
   fs.writeFileSync(scheme, fs.readFileSync(scheme, 'utf8').replace(/(<ArchiveAction\s+buildConfiguration = ")Release("[\s\S]*?<\/ArchiveAction>)/, '$1Debug$2'));
   const badge = Buffer.from('<svg width="1024" height="1024" xmlns="http://www.w3.org/2000/svg"><rect x="96" y="780" width="832" height="164" rx="50" fill="#111827"/><text x="512" y="900" font-family="Helvetica,Arial,sans-serif" font-weight="bold" font-size="128" text-anchor="middle" fill="white">DEV</text></svg>');
-  const icon = await sharp(path.join(sourceRoot, 'packages/mobile-app/assets/icon-ios.png')).resize(1024, 1024).composite([{input: badge}]).removeAlpha().png().toBuffer();
+  const icon = await sharp(nativeBytes('packages/mobile-app/assets/icon-ios.png')).resize(1024, 1024).composite([{input: badge}]).removeAlpha().png().toBuffer();
   fs.writeFileSync(path.join(appRoot, 'ios/AglitAI/Images.xcassets/AppIcon.appiconset/App-Icon-1024x1024@1x.png'), icon);
-  fs.writeFileSync(path.join(output, 'development-client.json'), JSON.stringify({kind: 'aglit-isolated-ios-development-client-v1', ...preparedSettings, sourceRoot, nativeRef, javascriptSource: 'live-checkout', javascriptHeadAtPreparation: execFileSync('git', ['rev-parse', 'HEAD'], {cwd: sourceRoot, encoding: 'utf8'}).trim(), metadataSources: ['packages/mobile-app/app.json', 'packages/mobile-app/package.json'].map(file => ({file, sha256: hash(nativeBytes(file))})), sources, sceneAdapterSha256: hash(sceneAdapter), connectionAdapterSha256: hash(fs.readFileSync(path.join(__dirname, 'templates/development-bundle-connection.swift'))), createdAt: new Date().toISOString()}, null, 2) + '\n', {mode: 0o600});
+  fs.writeFileSync(path.join(output, 'development-client.json'), JSON.stringify({kind: 'aglit-isolated-ios-development-client-v1', ...preparedSettings, sourceRoot, nativeRef, javascriptSource: 'live-checkout', javascriptHeadAtPreparation: execFileSync('git', ['rev-parse', 'HEAD'], {cwd: sourceRoot, encoding: 'utf8'}).trim(), metadataSources: ['packages/mobile-app/app.json', 'packages/mobile-app/package.json', 'packages/mobile-app/assets/icon-ios.png'].map(file => ({file, sha256: hash(nativeBytes(file))})), sources, preparationSources, sceneAdapterSha256: hash(sceneAdapter), connectionAdapterSha256: hash(fs.readFileSync(path.join(recipeRoot, 'templates/development-bundle-connection.swift'))), createdAt: new Date().toISOString()}, null, 2) + '\n', {mode: 0o600});
   const endpoints = {
     ENVIRONMENT: 'development', DOMAIN: 'aglit.app',
     API_BASE_URL: `${preparedSettings.appOrigin}/api`,

@@ -6,6 +6,7 @@ export type PrivateNativeRuntimeState = {
   state: 'setup' | 'ready' | 'unavailable' | 'disconnected';
   /** The native installation's actual persistent device ID; required when ready. */
   deviceId?: string;
+  voiceAvailable?: boolean;
 };
 
 export type PrivateNativeRuntimeRequest = {
@@ -28,6 +29,12 @@ export type PrivateNativeRuntimeStreamEvent =
   | { type: 'end' }
   | { type: 'error' };
 
+/** Negotiation only; provider credentials never cross into the WebView. */
+export interface PrivateNativeVoiceGateway {
+  answerOffer(input: { callId: string; sdp: string; voice: string }): Promise<{ sdp: string }>;
+  stop(callId: string): Promise<void>;
+}
+
 export interface PrivateNativeRuntimeBridge {
   version: 1;
   kind: 'mobile';
@@ -38,6 +45,7 @@ export interface PrivateNativeRuntimeBridge {
   onInvalidated(listener: () => void): () => void;
   connect?(): Promise<void>;
   setup?: MobileAgentSetupAdapter;
+  voice?: PrivateNativeVoiceGateway;
   openComputer?(): Promise<void>;
   /** Opens the app-owned account flow from the existing shared account control. */
   signIn?(): Promise<void>;

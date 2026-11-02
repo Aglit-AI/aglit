@@ -49,7 +49,7 @@ function pinnedOrigin(sourceUrl: string) {
 }
 function record(value: unknown): value is Record<string, unknown> { return value !== null && typeof value === 'object' && !Array.isArray(value); }
 
-function bootstrap(origin: string, secret: string, openComputer: boolean, connect: boolean, diagnostics: boolean, setup: boolean) {
+function bootstrap(origin: string, secret: string, openComputer: boolean, connect: boolean, diagnostics: boolean, setup: boolean, voice: boolean) {
   return `(function(){
     if(window!==window.top||location.origin!==${JSON.stringify(origin)})return;
     if(window.aglitNativeRuntime){dispatchEvent(new CustomEvent('aglitNativeRuntimeBootstrap',{detail:${JSON.stringify(secret)}}));return;}
@@ -105,6 +105,7 @@ function bootstrap(origin: string, secret: string, openComputer: boolean, connec
       });},onInvalidated:function(listener){invalidated.add(listener);return function(){invalidated.delete(listener);};}
       ${openComputer ? ",openComputer:function(){return call('openComputer');}" : ''}
       ${connect ? ",connect:function(){return call('connect');}" : ''}
+      ${voice ? ",voice:{answerOffer:function(input){return call('voiceOffer',input);},stop:function(callId){return call('voiceStop',{callId:callId});}}" : ''}
       ${setup ? ",setup:{version:1,kind:'mobile',getState:function(input){return call('setupState',input);},connectProvider:function(input){return call('setupConnect',input);},saveConfiguration:function(input){return call('setupSave',input);},cancel:function(){return call('setupCancel');}}" : ''}
     };
     Object.defineProperty(window,'aglitNativeRuntime',{configurable:false,value:Object.freeze(bridge)});
@@ -167,9 +168,11 @@ export function NativeRuntimeWebView({ nativeRuntime, sourceUrl, computers, acti
     if (url) void Linking.openURL(url).catch(error => console.warn('[native-webview] Unable to open link', error));
   }
   const host = useRef<{
-    document: string | null; generation: number; live: boolean; requests: Set<string>; streams: Map<string, Stream>;
+    document: string | null; generation: number; live: boolean; voiceCalls: Set<string>; requests: Set<string>; streams: Map<string, Stream>;
     queue: Packet[]; inFlight: Packet | null; backlog: number; sequence: number; timer: ReturnType<typeof setTimeout> | null;
-  }>({ document: null, generation: 0, live: true, requests: new Set(), streams: new Map(), queue: [], inFlight: null, backlog: 0, sequence: 0, timer: null });
+  }>({ document: null, generation: 0, live: true, voiceCalls: new Set(), requests: new Set(), streams: new Map(), queue: [], inFlight: null, backlog: 0, sequence: 0, timer: null });
+  // Fast Refresh retains refs created before native voice was added.
+  host.current.voiceCalls ??= new Set();
 
   const computerDocument = useMemo(() => computers ? createComputerDocumentBridge({ origin, token: secret, computers,
     current: () => host.current.live,
@@ -229,6 +232,8 @@ export function NativeRuntimeWebView({ nativeRuntime, sourceUrl, computers, acti
     onFullscreenChange?.(false);
     const state = host.current;
     state.generation++; state.requests.clear();
+    for (const callId of state.voiceCalls) void nativeRuntime.voice?.stop(callId).catch(() => {});
+    state.voiceCalls.clear();
     for (const stream of state.streams.values()) { stream.closed = true; stream.close?.(); }
     state.streams.clear(); state.queue = []; state.inFlight = null; state.backlog = 0;
     if (state.timer) clearTimeout(state.timer); state.timer = null; state.document = null;
@@ -301,7 +306,7 @@ export function NativeRuntimeWebView({ nativeRuntime, sourceUrl, computers, acti
       if (frame.payload !== undefined) return;
       state.requests.delete(frame.id); terminateStream(frame.id); return;
     }
-    if (!['state', 'request', 'openStream', 'openComputer', 'connect', 'setupState', 'setupConnect', 'setupSave', 'setupCancel'].includes(frame.method) || state.requests.has(frame.id) || state.streams.has(frame.id) || state.requests.size + state.streams.size >= 32) return;
+    if (!['state', 'request', 'openStream', 'openComputer', 'connect', 'setupState', 'setupConnect', 'setupSave', 'setupCancel', 'voiceOffer', 'voiceStop'].includes(frame.method) || state.requests.has(frame.id) || state.streams.has(frame.id) || state.requests.size + state.streams.size >= 32) return;
     if (['state', 'openComputer', 'connect', 'setupCancel'].includes(frame.method) && frame.payload !== undefined) return;
     if (frame.method === 'request' || frame.method === 'openStream') {
       const input = frame.payload;
@@ -317,7 +322,22 @@ export function NativeRuntimeWebView({ nativeRuntime, sourceUrl, computers, acti
     const current = () => state.live && state.generation === generation && state.document === document && state.requests.has(frame.id);
     try {
       let result: unknown;
-      if (frame.method === 'state') result = await nativeRuntime.getConnectionState();
+      if (frame.method === 'voiceOffer' || frame.method === 'voiceStop') {
+        if (!activeRef.current || !nativeRuntime.voice || !record(frame.payload)) throw new Error('Native voice is unavailable');
+        if (frame.method === 'voiceOffer') {
+          const callId = frame.payload.callId;
+          if (typeof callId !== 'string' || !ID.test(callId)) throw new Error('Invalid voice call');
+          state.voiceCalls.add(callId);
+          try { result = await nativeRuntime.voice.answerOffer(frame.payload as never); }
+          catch (error) { state.voiceCalls.delete(callId); throw error; }
+        }
+        else {
+          if (Object.keys(frame.payload).join(',') !== 'callId' || typeof frame.payload.callId !== 'string') throw new Error('Invalid voice call');
+          await nativeRuntime.voice.stop(frame.payload.callId);
+          state.voiceCalls.delete(frame.payload.callId);
+        }
+      }
+      else if (frame.method === 'state') result = await nativeRuntime.getConnectionState();
       else if (frame.method === 'request') result = await nativeRuntime.request(frame.payload as PrivateNativeRuntimeRequest);
       else if (frame.method.startsWith('setup')) {
         if (!nativeRuntime.setup) throw new Error('Native setup is unavailable');
@@ -343,7 +363,7 @@ export function NativeRuntimeWebView({ nativeRuntime, sourceUrl, computers, acti
     } finally { if (state.generation === generation && state.document === document) state.requests.delete(frame.id); }
   }
 
-  const documentBootstrap = bootstrap(origin, secret, Boolean(onOpenComputer), Boolean(nativeRuntime.connect), Boolean(onViewerDiagnostic), Boolean(nativeRuntime.setup)) +
+  const documentBootstrap = bootstrap(origin, secret, Boolean(onOpenComputer), Boolean(nativeRuntime.connect), Boolean(onViewerDiagnostic), Boolean(nativeRuntime.setup), Boolean(nativeRuntime.voice)) +
     computerBootstrap;
   return <WebView key={secret} ref={ref} style={styles.webview} source={{ uri: sourceUrl }}
     originWhitelist={['*']} injectedJavaScriptBeforeContentLoaded={documentBootstrap}

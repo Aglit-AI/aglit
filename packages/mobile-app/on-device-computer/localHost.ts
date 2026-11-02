@@ -10,7 +10,9 @@ import { openComputerPersistence, openNativeSessionPersistence, openNativeTaskPe
 import { computerStorageBinding, type LocalComputerRef } from './computerRegistry';
 import { NativeSessionStore, normalizeNativeHarnessEvents } from './sessionStore';
 import { createMobileNativeRuntime, nativeRuntimeBase64 } from './nativeRuntime';
-import { bindNativeCodexAccount, mobileComputerInstructions } from './provider';
+import { bindNativeCodexAccount, mobileComputerInstructions, mobileCodexVoiceRpc } from './provider';
+import { createCodexVoiceGateway } from '@aglit-ai/runtime-api/provider/codex-voice';
+import { OPENAI_CODEX_REALTIME_VOICES } from '@aglit-ai/types';
 import { validateNativeInput } from './schemaValidation';
 import { createMobileNativeStreamRuntime } from './nativeStreamRuntime';
 import { createMobileForegroundPublisher, type MobileStreamInput } from './mobileLiveStream';
@@ -186,7 +188,8 @@ export async function openLocalHost(report?: (event: NativeRuntimeDiagnostic) =>
     }
   });
   const base = createMobileNativeRuntime({ computer: runtime, sessions: store, tasks, state: () => runtime.state(), validate: validateNativeInput, report });
-  const bridge = { ...base,
+  const voice = createCodexVoiceGateway(mobileCodexVoiceRpc, () => alive && runtime.state().configured && runtime.state().provider_connected, OPENAI_CODEX_REALTIME_VOICES);
+  const bridge = { ...base, voice: voice.gateway,
     async openStream(input: Parameters<typeof base.openStream>[0], listener: Parameters<typeof base.openStream>[1]) {
       try { return await base.openStream(input, listener); }
       catch (error) { report?.({ operationId: input.operationId, status: 400, error: error instanceof Error ? error.message : 'Native stream failed' }); throw error; }
@@ -221,7 +224,7 @@ export async function openLocalHost(report?: (event: NativeRuntimeDiagnostic) =>
         ...(typeof action === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(action) ? { action } : {}) });
       return result;
     },
-    invalidate() { if (!alive) return; alive = false; clearPreviewRetry(); void tasks.close(); if (taskStores.get(key) === openingTasks) { taskStores.delete(key); taskTools.delete(key); } taskForeground.remove(); previewRevision++; queuedPreview = null; pendingPreview = null; unsubscribeBrowserStreams(); unsubscribeActivity(); activity.invalidate(); base.invalidate(); void streams.invalidate().catch(() => {}); surface = null; windowSurface = null; },
+    invalidate() { if (!alive) return; alive = false; voice.close(); clearPreviewRetry(); void tasks.close(); if (taskStores.get(key) === openingTasks) { taskStores.delete(key); taskTools.delete(key); } taskForeground.remove(); previewRevision++; queuedPreview = null; pendingPreview = null; unsubscribeBrowserStreams(); unsubscribeActivity(); activity.invalidate(); base.invalidate(); void streams.invalidate().catch(() => {}); surface = null; windowSurface = null; },
   };
   return { computer: runtime, bridge, releaseViewers: () => streams.releaseViewers(),
     setWindowSurface(value: WindowSurface | null) {

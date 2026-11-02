@@ -2726,9 +2726,9 @@ body.aglit-stream-fullscreen-active [contenteditable='true'] {
   }
 
   .aglit-new-chat-composer-input.pasted-content-input--clamped:empty::before {
-    -webkit-line-clamp: 1;
-    white-space: nowrap;
-    text-overflow: ellipsis;
+    -webkit-line-clamp: 3;
+    white-space: normal;
+    text-overflow: clip;
   }
 
   .aglit-new-chat-composer-dock .aglit-new-chat-composer-input:empty {
@@ -2894,9 +2894,9 @@ body.aglit-stream-fullscreen-active [contenteditable='true'] {
   }
 
   .aglit-new-chat-composer-dock .aglit-new-chat-composer-input:empty {
-    height: 48px !important;
-    min-height: 48px !important;
-    max-height: 48px !important;
+    height: auto !important;
+    min-height: 72px !important;
+    max-height: 96px !important;
     overflow: hidden !important;
   }
 
@@ -3179,7 +3179,7 @@ body.aglit-stream-fullscreen-active [contenteditable='true'] {
   html.aglit-mobile-webview-embed .aglit-new-chat-composer,
   body.aglit-mobile-webview-embed .aglit-new-chat-composer {
     display: block;
-    min-height: 56px !important;
+    min-height: 80px !important;
     border-radius: 12px !important;
     padding: 6px !important;
   }
@@ -3202,9 +3202,9 @@ body.aglit-stream-fullscreen-active [contenteditable='true'] {
     .aglit-new-chat-composer-dock
     .aglit-new-chat-composer-input:empty {
     box-sizing: border-box;
-    min-height: 44px !important;
-    height: 44px !important;
-    max-height: 44px !important;
+    min-height: 68px !important;
+    height: auto !important;
+    max-height: 92px !important;
     padding: 10px 6.75rem 10px 12px !important;
     overflow-y: hidden !important;
   }
@@ -4539,11 +4539,11 @@ html.aglit-mobile-webview-embed:not([data-aglit-mobile-stream-fullscreen='true']
   }
 }
 
-/* Give the phone composer room for two lines without hiding its actions. */
+/* Give the phone composer room for suggested phrases without hiding its actions. */
 @media (max-width: 960px) and (orientation: portrait) {
   html.aglit-mobile-webview-embed .aglit-new-chat-composer {
     display: block;
-    min-height: 92px !important;
+    min-height: 116px !important;
     padding: 8px !important;
   }
 
@@ -4551,7 +4551,7 @@ html.aglit-mobile-webview-embed:not([data-aglit-mobile-stream-fullscreen='true']
   html.aglit-mobile-webview-embed
     .aglit-new-chat-composer-dock
     .aglit-new-chat-composer-input:empty {
-    min-height: 76px !important;
+    min-height: 100px !important;
     max-height: 8rem !important;
     padding: 14px 6.75rem 14px 16px !important;
   }
@@ -4559,8 +4559,8 @@ html.aglit-mobile-webview-embed:not([data-aglit-mobile-stream-fullscreen='true']
   html.aglit-mobile-webview-embed
     .aglit-new-chat-composer-dock
     .aglit-new-chat-composer-input:empty {
-    height: 76px !important;
-    max-height: 76px !important;
+    height: auto !important;
+    max-height: 100px !important;
     overflow: hidden !important;
   }
 

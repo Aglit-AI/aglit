@@ -52,8 +52,11 @@ class ProviderRpc {
     const request = this.pending.get(message.id);
     if (request) {
       clearTimeout(request.timer); this.pending.delete(message.id);
-      if (message.error) request.reject(new Error(message.error.message));
-      else request.resolve(message.result);
+      if (message.error) {
+        const error = new Error(message.error.message);
+        if (typeof message.error.code === 'number') error.code = message.error.code;
+        request.reject(error);
+      } else request.resolve(message.result);
     }
     return Boolean(late || request);
   }

@@ -99,6 +99,7 @@ export interface ChatInputPanelProps {
   followUpHelperText?: string;
   layout?: 'default' | 'inline';
   voiceInputMode?: 'dictation' | 'voice';
+  voiceAvailable?: boolean;
   voiceModeActiveOverride?: boolean;
   isLoadingOverride?: boolean;
   attachment?: AttachmentProps;
@@ -126,6 +127,7 @@ export const ChatInputPanel = memo(function ChatInputPanel({
   followUpHelperText,
   layout,
   voiceModeActiveOverride,
+  voiceAvailable = false,
   isLoadingOverride,
   attachment,
   allowAppCapture = true,
@@ -447,13 +449,13 @@ export const ChatInputPanel = memo(function ChatInputPanel({
   const hasAttachment = pendingAttachments.length > 0;
   const keepVoiceAction = isVoiceActive && !hasContent && !hasAttachment;
   const shouldShowSpeakAction =
-    keepVoiceAction || (!hasContent && !hasAttachment && !onAbort && !activeSessionHasRun);
+    voiceAvailable && (keepVoiceAction || (!hasContent && !hasAttachment && !onAbort && !activeSessionHasRun));
   const primaryActionMode = resolveChatInputPrimaryActionMode({
     hasAbortAction: Boolean(onAbort),
     canEnqueueMessage: shouldShowEnqueueButton,
     hasPendingAttachments: hasAttachment,
     showSpeakAction: shouldShowSpeakAction,
-    keepVoiceAction,
+    keepVoiceAction: voiceAvailable && keepVoiceAction,
   });
   const primaryActionDisabled = shouldShowSpeakAction ? false : followUpDisabled;
   const actionButtonSizeClass = isInlineLayout
@@ -587,19 +589,15 @@ export const ChatInputPanel = memo(function ChatInputPanel({
       })
     );
   }, [sessionId, sketchStreamId]);
+  const handleVoiceActionClick = useCallback(() => {
+    analyticsService.trackEvent('chat_speak_button_clicked', {
+      session_id: sessionId,
+      is_voice_active: isVoiceActive ? 1 : 0,
+    });
+    if (isVoiceActive) requestVoiceStop(sessionId);
+    else requestVoiceStart(sessionId);
+  }, [isVoiceActive, requestVoiceStart, requestVoiceStop, sessionId]);
   const handlePrimaryActionClick = useCallback(() => {
-    if (shouldShowSpeakAction) {
-      analyticsService.trackEvent('chat_speak_button_clicked', {
-        session_id: sessionId,
-        is_voice_active: isVoiceActive ? 1 : 0,
-      });
-      if (isVoiceActive) {
-        requestVoiceStop(sessionId);
-      } else {
-        requestVoiceStart(sessionId);
-      }
-      return;
-    }
     analyticsService.trackEvent('chat_send_button_clicked', {
       session_id: sessionId,
       message_length: followUpMessage.trim().length,
@@ -611,13 +609,9 @@ export const ChatInputPanel = memo(function ChatInputPanel({
   }, [
     attachmentCount,
     followUpMessage,
-    isVoiceActive,
     onSendClick,
     pendingAttachment,
-    requestVoiceStart,
-    requestVoiceStop,
     sessionId,
-    shouldShowSpeakAction,
   ]);
   const renderSuggestionChips = () => {
     if (!hasSuggestedFollowUps || !suggestions?.onSuggestionClick) return null;
@@ -784,6 +778,24 @@ export const ChatInputPanel = memo(function ChatInputPanel({
                 ) : null}
               </button>
             )}
+            {voiceAvailable && <VoiceWaveButton
+              onClick={handleVoiceActionClick}
+              disabled={false}
+              recordingState={recordingState}
+              audioLevel={audioLevel}
+              size={isInlineLayout ? 34 : 32}
+              isVoiceMode={isVoiceActive}
+              captureConfirmed={recordingState === 'recording'}
+              iconOnly
+              label={
+                recordingState === 'recording'
+                  ? 'Microphone on · End voice session'
+                  : isVoiceActive
+                    ? 'Voice session active · End voice session'
+                    : 'Start voice session'
+              }
+            />}
+
             {/* Stop button or Send button */}
             {primaryActionMode === 'stop' ? (
               <button
@@ -822,25 +834,7 @@ export const ChatInputPanel = memo(function ChatInputPanel({
                   >
                     <Send className="shrink-0" size={actionIconSize} />
                   </button>
-                ) : primaryActionMode === 'speak' ? (
-                  <VoiceWaveButton
-                    onClick={handlePrimaryActionClick}
-                    disabled={false}
-                    recordingState={recordingState}
-                    audioLevel={audioLevel}
-                    size={isInlineLayout ? 34 : 32}
-                    isVoiceMode={isVoiceActive}
-                    captureConfirmed={recordingState === 'recording'}
-                    iconOnly
-                    label={
-                      recordingState === 'recording'
-                        ? 'Microphone on · End voice session'
-                        : isVoiceActive
-                          ? 'Voice session active · End voice session'
-                          : 'Start voice session'
-                    }
-                  />
-                ) : (
+                ) : primaryActionMode !== 'speak' ? (
                   <button
                     onClick={handlePrimaryActionClick}
                     disabled={primaryActionDisabled}
@@ -865,7 +859,7 @@ export const ChatInputPanel = memo(function ChatInputPanel({
                   >
                     <Send className="shrink-0" size={actionIconSize} />
                   </button>
-                )}
+                ) : null}
               </>
             )}
           </div>

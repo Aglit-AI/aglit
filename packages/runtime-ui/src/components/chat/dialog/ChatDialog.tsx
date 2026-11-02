@@ -1,5 +1,6 @@
+import { supportsCodexVoice } from '@aglit-ai/runtime-api/provider/codex-voice';
 import { ToolPreviewScopeContext } from '../tool-previews/ToolPreviewScopeContext';
-import { isMobileNativeRuntimeView, mobileNativeRuntimeBridge } from '../../../api/private-native-runtime';
+import { isMobileNativeRuntimeView, mobileNativeRuntimeBridge, mobileNativeRuntimeVoiceAvailable } from '../../../api/private-native-runtime';
 import { resolveSessionAssetSrc } from '@/components/shared/SecureMedia';
 import { SessionAudioPlayer } from './SessionAudioPlayer';
 import { useSessionAudioPlayback } from './useSessionAudioPlayback';
@@ -33,7 +34,7 @@ import { isElectronDesktopContext } from '../../../config/app-execution-context'
 import { sessionEventsManager } from '../../../hooks/internal/sessionEventsManager';
 import { useConversationPipeline } from '../../../hooks/useConversationPipeline';
 import { useEscapeToClose } from '../../../hooks/useEscapeToClose';
-import { useVoiceWithFallback } from '../../../hooks/useVoiceWithFallback';
+import { useOAuthRealtimeVoice } from '../../../hooks/useOAuthRealtimeVoice';
 import { createDesktopPublicApiClient } from '../../../lib/publicApiClient';
 import { resolveTeamRealtimeVoiceSettings } from '../../../utils/teamRealtimeVoiceSettings';
 import { useOAuthVoiceTimeline } from '../../../hooks/useOAuthVoiceTimeline';
@@ -3094,6 +3095,14 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const autopilotConfirmResolverRef = useRef<((value: boolean) => void) | null>(null);
   const skipIntroOnToggleRef = useRef(false);
   const systemChatProvider = useProviderSettingsStore(state => state.chatProvider);
+  const configuredVoiceProvider: string | undefined = resolvedApiAgent?.providerSettings?.chatProvider ?? agent?.providerSettings?.chatProvider;
+  const voiceAvailable = supportsCodexVoice(
+    !configuredVoiceProvider || configuredVoiceProvider === 'system' ? systemChatProvider : configuredVoiceProvider,
+    mobileNativeRuntimeVoiceAvailable()
+  );
+  useEffect(() => {
+    if (!voiceAvailable) setIsVoiceMode(false);
+  }, [voiceAvailable, setIsVoiceMode]);
   const systemVisionProvider = useProviderSettingsStore(state => state.visionProvider);
   const setPreferredUIMode = useProviderSettingsStore(state => state.setPreferredUIMode);
   const remoteCameraControlsRef = useRef<RemoteCameraApprovalControls | null>(null);
@@ -3814,7 +3823,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     connectWebSocket,
     disconnectWebSocket,
     sendTextMessage: sendTextMessageViaWs, // Send text through voice websocket for TTS
-  } = useVoiceWithFallback({
+  } = useOAuthRealtimeVoice({
     sessionId: sessionIdForStreams ?? '',
     agentId, // Required prop - validation is done before starting voice mode
     agentName: resolvedAgentName, // For intent classification context
@@ -3824,7 +3833,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     ttsSpeedOverride: agent?.providerSettings?.ttsSpeed ?? null,
     deviceId: selectedAudioDeviceId, // User-selected microphone
     debug: false,
-    disabled: false,
+    disabled: !voiceAvailable,
     isTTSPlaying, // Pause audio capture while TTS is playing to avoid echo
     serverLoop: voiceServerLoopEnabled,
     wakeWords: resolvedWakeWords, // Prefer prop (from overlay init) over agent config
@@ -7079,6 +7088,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           showEnqueueButtonOverride={showQueuePendingButton}
           layout={inlineMode ? 'inline' : 'default'}
           voiceInputMode={resolvedVoiceInputMode}
+          voiceAvailable={voiceAvailable}
           voiceModeActiveOverride={isVoiceMode}
           allowAppCapture={resolvedAllowAppCapture}
           allowCameraCapture={resolvedAllowCameraCapture}
