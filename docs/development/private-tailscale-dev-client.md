@@ -95,6 +95,7 @@ Builds must use the canonical heavy-build admission, native input preparation,
 compiler cache ownership and existing distribution keychain. The native input
 helper pins the device SDK and target C/C++ compilers through `xcrun --sdk
 iphoneos`; `/usr/bin/python3` can otherwise supply a host macOS SDKROOT.
+
 Generated Dev projects may reuse image and launch resources only through
 `scripts/deploy/ios-development-compiled-resources.cjs`. Its admission pins the
 verified Dev4 public resource bytes and requires unchanged generated icon and
