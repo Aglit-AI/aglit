@@ -42,3 +42,8 @@ export const createBearerAuthHeaders = (accessToken?: string | null): HeadersIni
     Authorization: normalized.startsWith('Bearer ') ? normalized : `Bearer ${normalized}`,
   };
 };
+
+export const normalizeRequestScopedAccessToken = (value: string | null | undefined): string | null => {
+  const token = typeof value === 'string' ? value.trim().replace(/^Bearer\s+/i, '') : '';
+  return token || null;
+};
