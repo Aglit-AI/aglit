@@ -32,7 +32,7 @@ test('uncertain admission survives restart without duplicate task creation',asyn
  const noAdmission=fixture();noAdmission.adapter.start=async()=>{throw Object.assign(Error('No original owner'),{pipelineAgentAdmissionNotStarted:true});};assert.equal((await noAdmission.step()).active,false);assert.equal(noAdmission.holder.repair.phase,'blocked');
 });
 test('read-only diagnosis cannot turn unknown native closure into a safe retry',async()=>{
- const f=fixture();const readOnly={...context,readOnly:true};await f.step({context:readOnly});assert.match(f.starts[0].instruction,/READ ONLY/);
+ const f=fixture();const readOnly={...context,readOnly:true};await f.step({context:readOnly});assert.match(f.starts[0].instruction,/READ ONLY/);assert.match(f.starts[0].instruction,/Do not delete files or perform cleanup/);
  f.setReceipt({status:'succeeded',closureConfirmed:true,result:{message:JSON.stringify(report()),truncated:false}});const value=await f.step({context:readOnly});assert.equal(value.retry,undefined);assert.equal(f.holder.repair.phase,'blocked');assert.equal(f.holder.repair.result.retrySafe,false);
 });
 test('provider closure can be observed later without re-admission; malformed outcomes never retry',async()=>{
