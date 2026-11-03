@@ -611,7 +611,6 @@ async function startController() {
       const request = parseCustomerHostComputersRequest(input);
       if(request.action!=='list'&&await downloadObserver.qualification())throw Error('Original public qualification owns the selected computer');
       if (request.action === 'list') return computers!.list();
-      if (request.action === 'create') return computers!.create();
       if (request.action === 'select') return computers!.select(request.computerId);
       if (request.action === 'shutdown') return computers!.shutdown(request.computerId);
       throw Error('Unknown mini computer action');

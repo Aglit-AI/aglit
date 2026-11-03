@@ -3,14 +3,16 @@ const OSC_SEQUENCE_REGEX = /\u001b\][^\u0007]*(?:\u0007|\u001b\\)/g;
 // eslint-disable-next-line no-control-regex
 const CSI_SEQUENCE_REGEX = /\u001b\[[0-?]*[ -/]*[@-~]/g;
 // eslint-disable-next-line no-control-regex
-const ESC_SEQUENCE_REGEX = /\u001b[@-Z\\-_]/g;
+const ESC_SEQUENCE_REGEX = /\u001b(?:[=>]|[@-Z\\-_])/g;
 // eslint-disable-next-line no-control-regex
 const CONTROL_CHARS_REGEX = /[\u0000-\u001f\u007f]/g;
+// eslint-disable-next-line no-control-regex
+const DISPLAY_CONTROL_CHARS_REGEX = /[\u0000-\u0008\u000b-\u001f\u007f]/g;
 const AGLIT_QUERY_MARKER_REGEX = /__AGLIT_QUERY_[A-Za-z0-9_]+_(?:START|END)__(?::\d+)?/;
 const LITERAL_OSC_SEQUENCE_REGEX =
   /(?:\\u001[bB]|\\x1[bB])\][^\r\n]*(?:(?:\\u0007|\\x07|\\a)|(?:\\u001[bB]|\\x1[bB])\\\\)?/g;
 const LITERAL_CSI_SEQUENCE_REGEX = /(?:\\u001[bB]|\\x1[bB])\[[0-?]*[ -/]*[@-~]/g;
-const LITERAL_ESC_SEQUENCE_REGEX = /(?:\\u001[bB]|\\x1[bB])[@-Z\\-_]/g;
+const LITERAL_ESC_SEQUENCE_REGEX = /(?:\\u001[bB]|\\x1[bB])(?:[=>]|[@-Z\\-_])/g;
 const SIMPLE_PROMPT_REGEX = /^(?:\([^)]+\)\s*)?[#$%>❯λ]$/;
 const POWERSHELL_PROMPT_REGEX = /^PS\s+.+>$/;
 
@@ -49,13 +51,13 @@ export function sanitizeTerminalContentForDisplay(value: string): string {
     .replace(LITERAL_ESC_SEQUENCE_REGEX, '');
 }
 
-export function stripTerminalFormatting(value: string): string {
+export function stripTerminalFormatting(value: string, preserveLineBreaks = false): string {
   if (!value) return '';
   const displayContent = sanitizeTerminalContentForDisplay(value);
   const withoutOsc = displayContent.replace(OSC_SEQUENCE_REGEX, '');
   const withoutCsi = withoutOsc.replace(CSI_SEQUENCE_REGEX, '');
   const withoutEsc = withoutCsi.replace(ESC_SEQUENCE_REGEX, '');
-  return withoutEsc.replace(CONTROL_CHARS_REGEX, '');
+  return withoutEsc.replace(preserveLineBreaks ? DISPLAY_CONTROL_CHARS_REGEX : CONTROL_CHARS_REGEX, '');
 }
 
 /**

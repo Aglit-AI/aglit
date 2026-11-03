@@ -21,6 +21,7 @@ import {
   Video,
 } from 'lucide-react';
 
+import { useLiveStreamStore } from '../../../stores/liveStreamStore';
 import { useToolPresentationStore } from '../../../stores/toolPresentationStore';
 import { openExternalUrl } from '../../../utils/externalLinks';
 import { requesterEmailFromSession } from '../../../utils/sessionParticipants';
@@ -30,7 +31,7 @@ import MarkdownRenderer, {
 } from '../../MarkdownRenderer';
 import { ExpandableSecureImage, ExpandableSecureVideo } from '../../shared/ExpandableSecureMedia';
 import { SecureAudio, SecureImage } from '../../shared/SecureMedia';
-import { hasFormattedView } from '../FormattedToolRequestAndResponse';
+import { FormattedToolRequestAndResponse, hasFormattedView } from '../FormattedToolRequestAndResponse';
 import { stripPastedTags } from '../PastedContentInput';
 import { ChatParticipantAvatar } from '../shared/ChatParticipantAvatar';
 import { ToolExecutionPill, isToolExecutionHiddenFromPill } from '../shared/ToolExecutionPill';
@@ -54,6 +55,7 @@ import { getChatCardKind, isAgentOutputCard } from './chatCardModel';
 import {
   collectAssistantMessageAttachments,
   resolveCompletedTodoProofItemsFromMetadata,
+  resolveTodoProofImagePath,
 } from './completedTodoProofItems';
 import { getMessageAuthor, resolveMessageSenderLabel } from './messageAuthor';
 import {
@@ -821,6 +823,7 @@ const ConversationMessageItem = memo(function ConversationMessageItem({
   const isTodoCompletionCard = cardKind === 'todo-completion';
   const isRespondToUserReply = cardKind === 'reply';
   const isRequestClarificationReply = cardKind === 'clarification';
+  const completionProofStreams = useLiveStreamStore(state => state.streams[session.id]);
   const completedTodoProofItems = useMemo(() => {
     // Green completion chrome is reserved for todo cards. A task-complete
     // respond_to_user reply is the final card and must not grow a nested banner.
@@ -1276,7 +1279,14 @@ const ConversationMessageItem = memo(function ConversationMessageItem({
               className={`${isTodoCompletedOnlyCard ? '' : 'mt-3 '}rounded-lg border border-neutral-200 bg-neutral-50 px-3 py-2 text-xs text-neutral-700`}
             >
               <ul className="space-y-1">
-                {completedTodoProofItems.map(item => (
+                {completedTodoProofItems.map(storedItem => {
+                  const proofExecution = session.toolExecutions?.find(tool => tool.id === storedItem.proofExecutionId);
+                  const imagePath = storedItem.proofImagePath ?? resolveTodoProofImagePath(proofExecution, Object.values(completionProofStreams ?? {}));
+                  const item = { ...storedItem, proofImagePath: imagePath };
+                  const useSourcePreview = proofExecution && hasFormattedView(proofExecution) &&
+                    (normalizeToolIdentifier(proofExecution.toolId || proofExecution.toolName || '') === 'p1_terminal' ||
+                      proofExecution.toolName === 'mini_computer.local_tool' && proofExecution.arguments?.action === 'terminal_execute');
+                  return (
                   <li
                     key={item.id}
                     data-completion-kind={item.kind ?? 'todo'}
@@ -1292,7 +1302,11 @@ const ConversationMessageItem = memo(function ConversationMessageItem({
                           </p>
                         ) : null}
                       </div>
-                      {item.proofAssetPath || item.proofImagePath ? (
+                      {useSourcePreview ? (
+                        <div className="mt-2 min-w-0 overflow-hidden rounded-md border border-neutral-200">
+                          <FormattedToolRequestAndResponse execution={proofExecution} showResponse={true} hideStreamPreview={true} />
+                        </div>
+                      ) : item.proofAssetPath || item.proofImagePath ? (
                         <div className="mt-2 overflow-hidden rounded-md border border-neutral-200 bg-white/70">
                           {item.proofMimeType?.startsWith('video/') ||
                           /\.(?:mp4|m4v|mov|webm|ogv)(?:[?#]|$)/i.test(
@@ -1338,7 +1352,7 @@ const ConversationMessageItem = memo(function ConversationMessageItem({
                               alt={item.content}
                               dialogTitle={item.content}
                               containerClassName="w-full"
-                              className="aspect-video max-h-48 w-full object-contain"
+                              className="h-auto w-full object-contain"
                               loading="lazy"
                             />
                           ) : (
@@ -1353,10 +1367,15 @@ const ConversationMessageItem = memo(function ConversationMessageItem({
                             </a>
                           )}
                         </div>
+                      ) : proofExecution && hasFormattedView(proofExecution) ? (
+                        <div className="mt-2 min-w-0 overflow-hidden rounded-md border border-neutral-200">
+                          <FormattedToolRequestAndResponse execution={proofExecution} showResponse={true} hideStreamPreview={true} />
+                        </div>
                       ) : null}
                     </div>
                   </li>
-                ))}
+                  );
+                })}
               </ul>
             </div>
           ) : null}

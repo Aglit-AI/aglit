@@ -862,10 +862,7 @@ export const SettingsDialog = memo(function SettingsDialog({
             setBuilderAccessEnabled(response.settings.enableAnywhereAccess);
           }
 
-          if (typeof response.settings.remoteAccessDeviceName === 'string') {
-            const deviceName = response.settings.remoteAccessDeviceName.trim();
-            setBuilderAccessDeviceName(deviceName);
-          }
+
         }
       } catch (error) {
         console.error('Failed to fetch user settings:', error);
@@ -1516,8 +1513,8 @@ export const SettingsDialog = memo(function SettingsDialog({
           },
           {
             id: 'developer-extension-setup',
-            label: t('settingsDialog.enterpriseExtensionSetup'),
-            description: t('settingsDialog.enterpriseExtensionSetupDescription'),
+            label: t('settingsDialog.browserExtensionSetup'),
+            description: t('settingsDialog.browserExtensionSetupDescription'),
             Icon: Eye,
           },
         ];
@@ -3229,15 +3226,15 @@ export const SettingsDialog = memo(function SettingsDialog({
               </div>
               <div className="min-w-0 flex-1">
                 <p className="text-sm font-medium text-slate-100">
-                  {t('settingsDialog.enterpriseExtensionSetup')}
+                  {t('settingsDialog.browserExtensionSetup')}
                 </p>
                 <p className="mt-1 text-[11px] leading-5 text-slate-400">
-                  {t('settingsDialog.enterpriseExtensionSetupDescription')}
+                  {t('settingsDialog.browserExtensionSetupDescription')}
                 </p>
               </div>
             </div>
             <p className="mt-5 text-[11px] leading-5 text-slate-400">
-              {t('settingsDialog.enterpriseExtensionSetupHint')}
+              {t('settingsDialog.browserExtensionSetupHint')}
             </p>
             <button
               type="button"

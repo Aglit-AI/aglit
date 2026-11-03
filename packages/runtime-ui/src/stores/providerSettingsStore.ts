@@ -1,3 +1,4 @@
+import { isMobileNativeRuntimeView, mobileNativeRuntimeDeviceId } from '../api/private-native-runtime';
 import { create } from 'zustand';
 import { CARTESIA_VOICE_AGENT_VOICE_IDS } from '@aglit-ai/types';
 import type { Provider, STTProvider, TTSProvider, RegisteredEndpoint } from '@aglit-ai/types';
@@ -550,10 +551,15 @@ export const useProviderSettingsStore = create<ProviderSettingsState>()(
 
     setPreferredUIMode: async (mode: 'text' | 'voice') => {
       const previousMode = get().preferredUIMode;
+      if (previousMode === mode) return;
       const runtime = getRemoteRuntime();
       try {
         // Update local state immediately for responsiveness
         set({ preferredUIMode: mode });
+        if (isMobileNativeRuntimeView()) {
+          localStorage.setItem(`aglit.native.preferred-ui-mode:${mobileNativeRuntimeDeviceId()}`, mode);
+          return;
+        }
 
         if (runtime.enabled && !runtime.authReady) {
           return;

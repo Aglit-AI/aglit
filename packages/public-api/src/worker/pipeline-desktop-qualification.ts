@@ -1,10 +1,15 @@
+import { pipelineDeviceBinding } from './pipeline-device-bindings';
 import type {components} from '@aglit-ai/types/generated/public-api-types';
 import {strictObject} from './pipeline-contract';
 import type {PipelineJob} from './pipeline-contract';
 export type NativeDesktopQualification=components['schemas']['PipelineNativeDesktopQualification'];
 export type WindowsDesktopProfile=components['schemas']['PipelineWindowsDesktopProfile'];
-export const windowsDesktopDevice='ecc0ab8810cb1ebf';
-export const windowsDesktopHost='allens-windows.tailnet.ts.net';
+const windowsBinding = pipelineDeviceBinding('desktop-win');
+const macBinding = pipelineDeviceBinding('desktop-mac');
+export const windowsDesktopDevice=windowsBinding.deviceId;
+export const windowsDesktopHost=windowsBinding.physicalHost;
+export const macDesktopDevice=macBinding.deviceId;
+export const macDesktopHost=macBinding.physicalHost;
 /** Routing only: an authenticated worker may narrow eligible native targets.
  * Never infer authority from platform/device identifiers. */
 export function nativeCommandScopeMatches(deviceIds:readonly string[],platform:unknown,targets:readonly {deviceId:string;platform:string}[]):boolean{
@@ -27,7 +32,7 @@ export function originalNativeListenerPlatform(job:PipelineJob):'mac'|'win'|null
  if(job.action!=='resource-release'||job.resourceId!=='public-worker'||job.flowId!=='public-api'||job.channel!=='production'||!job.listenerUpdateOnly||job.listenerHandoffInspection||
    !uuid.test(job.id)||!u||!['waiting-idle','staging-build','handoff-build','build-ready','staging','handoff','verified'].includes(u.state)||
    typeof job.sha!=='string'||!/^[a-f0-9]{40}$/.test(job.sha)||u.source!==job.sha)return null;
- if(job.listenerPlatform===undefined&&u.version===2&&u.deviceId==='6274c588cc041450'&&u.physicalHost==='allens-macbook-pro.tailnet.ts.net')return 'mac';
+ if(job.listenerPlatform===undefined&&u.version===2&&u.deviceId===macDesktopDevice&&u.physicalHost===macDesktopHost)return 'mac';
  if(job.listenerPlatform!=='win'||u.version!==3||u.deviceId!==windowsDesktopDevice||u.physicalHost!==windowsDesktopHost||!u.profile)return null;
  try{parseWindowsDesktopProfile(u.profile);return 'win';}catch{return null;}
 }
@@ -64,5 +69,5 @@ export function nativeDesktopAdmissionMatches(job:PipelineJob|undefined,stage:{p
  const u=job?.listenerUpdate,build=channel==='builds';
  if(!job?.listenerUpdateOnly||u?.state!=='verified'||job.sha!==proof.source||u.source!==proof.source||!stage||stage.plan_digest!==proof.planDigest||ticket!==undefined&&stage.ticket!==ticket||proof.pid!==(build?u.buildNewPid:u.newPid)||proof.birthDigest!==(build?u.buildBirthDigest:u.newBirthDigest))return false;
  if(proof.platform==='win')return job.listenerPlatform==='win'&&u.version===3&&u.deviceId===windowsDesktopDevice&&u.physicalHost===windowsDesktopHost&&Boolean(u.profile&&sameWindowsDesktopProfile(u.profile,proof));
- return job.listenerPlatform===undefined&&u.version===2&&u.deviceId==='6274c588cc041450'&&u.physicalHost==='allens-macbook-pro.tailnet.ts.net';
+ return job.listenerPlatform===undefined&&u.version===2&&u.deviceId===macDesktopDevice&&u.physicalHost===macDesktopHost;
 }

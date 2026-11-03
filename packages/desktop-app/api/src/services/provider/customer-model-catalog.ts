@@ -89,16 +89,16 @@ export const hasCustomerModelCatalog = () => shared.binding !== undefined;
 export const readCustomerModelCatalog = (connectionId?: string): Promise<CustomerModelCatalog | null> => shared.binding ? shared.binding.read(connectionId) : Promise.resolve(null);
 export const customerModelCatalogSnapshot = (): CustomerModelCatalog | null => shared.binding?.snapshot ?? null;
 
-export async function assertCustomerModelSelection(provider: unknown, model: unknown, useModelProxy?: boolean): Promise<void> {
+export async function assertCustomerModelSelection(provider: unknown, model: unknown, useModelProxy?: boolean, connectionId?: string): Promise<void> {
   if (!shared.binding) return;
-  let connectionId:string|undefined;
+  let selectedConnectionId:string|undefined;
   const {hasUserModelConnectionBroker,resolveUserModelConnectionId}=await import('./model-connection-broker');
   if(hasUserModelConnectionBroker()&&typeof provider==='string'){
     const {container}=await import('tsyringe');
     const {FileStorageManager}=await import('../core/file-storage-manager');
-    connectionId=await resolveUserModelConnectionId(container.resolve(FileStorageManager),provider,useModelProxy===true);
+    selectedConnectionId=await resolveUserModelConnectionId(container.resolve(FileStorageManager),provider,useModelProxy===true,connectionId);
   }
-  const catalog=await readCustomerModelCatalog(connectionId);
+  const catalog=await readCustomerModelCatalog(selectedConnectionId);
   if(typeof model!=='string'||!catalog?.models.some(value=>value.id===model&&value.provider===provider))
     throw new Error('Selected model is unavailable for the connected account');
 }

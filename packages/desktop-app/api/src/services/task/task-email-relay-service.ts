@@ -20,7 +20,6 @@ import {
   normalizePublicApiRefreshProvider,
 } from '../../utils/public-api-client';
 import { AgentManagementService } from '../agent/agent-management-service';
-import { resolveEnterpriseAgentDisplayName } from '../agent/enterprise-agent-display-name';
 import { FileStorageManager } from '../core/file-storage-manager';
 import { OAuthStorageHelper, type UnifiedOAuthStorage } from '../core/oauth-storage-schema';
 import {
@@ -388,40 +387,6 @@ function getEmailRelayLoopRecipient(
     return deliveryEmail;
   }
   return null;
-}
-
-function normalizeEmailAgentLabel(value: unknown): string {
-  const direct = toNonEmptyString(value);
-  const normalizedDirect = direct?.trim().toLowerCase() ?? '';
-  if (
-    !normalizedDirect ||
-    normalizedDirect === 'agle' ||
-    normalizedDirect === 'aglit' ||
-    normalizedDirect === 'aglit ai'
-  ) {
-    return 'Assistant';
-  }
-
-  const enterpriseDisplayName = resolveEnterpriseAgentDisplayName(direct);
-  if (enterpriseDisplayName) {
-    return enterpriseDisplayName;
-  }
-
-  return direct!;
-}
-
-function resolveEmailAgentDisplayName(value: unknown): string | null {
-  const direct = toNonEmptyString(value);
-  if (!direct) {
-    return null;
-  }
-
-  const normalized = normalizeEmailAgentLabel(direct);
-  if (normalized === 'Assistant' && direct.trim().toLowerCase() !== 'assistant') {
-    return null;
-  }
-
-  return normalized;
 }
 
 function normalizeEmailPatternList(value: unknown): string[] {
@@ -870,7 +835,7 @@ function markdownToEmailHtml(
   >
 ): string {
   return renderAglitTaskEmail(markdown, {
-    agentName: normalizeEmailAgentLabel(options?.agentName),
+    agentName: toNonEmptyString(options?.agentName) ?? undefined,
     subject: target.subject,
     auditUrl: buildMobileAuditLinkUrl(options) ?? options?.auditLink?.url,
     auditLabel: options?.auditLinkLabel,
@@ -1446,7 +1411,7 @@ function buildAddressHeader(displayName: string | null | undefined, email: strin
   if (!toNonEmptyString(displayName)) {
     return sanitizedEmail;
   }
-  const normalizedDisplayName = normalizeEmailAgentLabel(displayName);
+  const normalizedDisplayName = toNonEmptyString(displayName);
   if (!normalizedDisplayName) {
     return sanitizedEmail;
   }
@@ -2720,9 +2685,9 @@ export class TaskEmailRelayService {
       auditLink,
       auditLinkLabel: request.userInputRequest ? 'Answer in conversation' : 'Approve',
       workspaceLink,
-      agentName:
-        resolveEmailAgentLabelFromAddress(target.replyMailboxEmail ?? target.toEmail) ??
-        request.presentation.displayName,
+      agentName: trimmedAgentId
+        ? (await container.resolve(AgentManagementService).getAgent(trimmedAgentId, { skipProviderHydration: true }))?.name
+        : undefined,
     });
     if (result.sent) {
       this.emailedToolApprovalRequestIds.add(dedupeKey);
@@ -2815,9 +2780,7 @@ export class TaskEmailRelayService {
     );
     const senderIdentityEmail =
       replyToEmail ?? connectedMailboxEmail ?? normalizeEmailAddress(target.toEmail);
-    const senderDisplayName =
-      resolveEmailAgentDisplayName(options?.agentName) ??
-      resolveEmailAgentLabelFromAddress(senderIdentityEmail);
+    const senderDisplayName = toNonEmptyString(options?.agentName);
     // Every thread retains its configured reply identity, including ordinary inbound email.
     // The team mailbox is the transport account, not permission to impersonate an alias.
     let fromEmail = connectedMailboxEmail ?? senderIdentityEmail;

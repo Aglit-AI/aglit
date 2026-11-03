@@ -143,9 +143,9 @@ async function manifest(name, selector) {
     try { await response.body?.cancel(); } catch {}
   }
   if (response.status === 404) {
-    if (/^runtime-(?:darwin-arm64|win32-x64)-/.test(selector)) throw Error('No published signed Desktop runtime is available for ' + process.platform + ' ' + process.arch + ' in npm channel ' + selector);
+    if (/^runtime-(?:darwin-arm64|win32-x64)-/.test(selector)) throw Error('No published verified Desktop runtime is available for ' + process.platform + ' ' + process.arch + ' in npm channel ' + selector);
     if (name === '@aglit-ai/cli') throw Error('The Aglit CLI npm release ' + selector + ' has not been published yet');
-    if (name === runtimePackage()) throw Error('No published signed Desktop runtime is available for ' + process.platform + ' ' + process.arch + ' in npm channel/version ' + selector);
+    if (name === runtimePackage()) throw Error('No published verified Desktop runtime is available for ' + process.platform + ' ' + process.arch + ' in npm channel/version ' + selector);
     throw Error('A required verified Desktop runtime part is not published yet');
   }
   need(response.ok && response.body, 'Published npm release is unavailable');
@@ -461,7 +461,7 @@ async function update({check = false, channel} = {}) {
       need(bundle && compareVersions(bundle.release.version, installed.version) > 0, 'Desktop update would not advance this computer');
       const generations = path.join(installation.root, 'runtimes'); fs.mkdirSync(generations, {recursive: true, mode: 0o700});
       const generation = fs.mkdtempSync(path.join(generations, bundle.release.version + '-')); fs.chmodSync(generation, 0o700);
-      const runtime = await installation.stageRuntime(bundle, path.join(generation, 'runtime')); cancelled();
+      const runtime = await installation.stageRuntime(bundle, path.join(generation, 'runtime'), installed.windowsSigningPolicy === 'unsigned-user-accepted'); cancelled();
       prepared = {kind: 'aglit-cli-pending-update-v1', cliVersion: cli.version, runtimeVersion: runtime.version, previousArchive: installed.sha256, candidate, runtime};
       writeJson(pendingFile, prepared);
     }

@@ -1,5 +1,5 @@
-import { reserveCodexHistoryHomeForLaunch } from './codex-history-home-custody';
 import { singleton } from 'tsyringe';
+import { reserveCodexHistoryHomeForLaunch } from './codex-history-home-custody';
 import fs from 'fs';
 import { createCodexNativeGuard } from './codex-native-hooks';
 import { PathManager } from '../../utils/path-manager';
@@ -98,9 +98,10 @@ export class ProviderProcessManagerService {
       const digest = createHash('sha256');
       digest.update(JSON.stringify({command, args, cwd, agentId: options.codexNative.agentId,
         sessionId: options.codexNative.sessionId, guard: nativeOptions.guard,
+        tools: nativeOptions.tools.definitions,
         developerInstructions: options.codexNative.input.developerInstructions,
         env: Object.entries(nativeOptions.env).sort(([a], [b]) => a.localeCompare(b))}));
-      for (const name of ['config.toml', 'native-plugin.json', 'mcp-only-guard.cjs',
+      for (const name of ['config.toml', 'hooks.json', 'native-plugin.json', 'mcp-only-guard.cjs',
         'native-lifecycle.cjs', 'pending-native-mcp-stop.cjs', 'hooks/native-search-guard.cjs']) {
         const file = path.join(home, name); digest.update(name);
         try {
@@ -139,9 +140,19 @@ export class ProviderProcessManagerService {
               const handle = await previous.handle.reattachNative(nativeOptions);
               previous.handle = handle;
               return handle;
-            } catch {
+            } catch (error) {
               await this.retireResident(key, previous);
-              throw new Error('Original native owner could not be reattached');
+              const known = ['Original native owner is not idle', 'Original idle native owner required',
+                'Original native process identity changed', 'Native owner changed before next turn',
+                'Changed developer policy requires a new native process', 'Cannot load the Codex command guard',
+                'Codex command guard differs from the runtime-owned policy',
+                'Cannot trust the Codex command guard', 'Codex command guard trust was not confirmed'];
+              const reason = error instanceof Error && (known.includes(error.message) ||
+                /^Codex command guard differs from the runtime-owned policy \((?:hook_count|command|handler|matcher|enabled|async|timeout|key|hash)(?:,(?:command|handler|matcher|enabled|async|timeout|key|hash))*\)$/.test(error.message))
+                ? error.message : 'Original native guard could not be revalidated';
+              const code = typeof (error as {code?: unknown})?.code === 'number'
+                ? ` (RPC ${(error as {code: number}).code})` : '';
+              throw new Error(`Original native owner could not be reattached: ${reason}${code}`);
             }
           }
           await this.retireResident(key, previous);

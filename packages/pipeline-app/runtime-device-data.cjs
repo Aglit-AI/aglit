@@ -1,6 +1,6 @@
 'use strict';
 const registry=require('./data/managed-device-registry.json');
-const workspaces=require('./data/generated-enterprise-workspaces.json');
+const workspaces=require('./data/team-device-roster.json');
 const catalog=require('./data/registered-device-catalog.json');
 function withoutSecrets(value){
  if(Array.isArray(value))return value.map(withoutSecrets);

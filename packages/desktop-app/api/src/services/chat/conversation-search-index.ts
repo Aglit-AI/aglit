@@ -2,7 +2,6 @@ import type { Database as DatabaseType } from 'better-sqlite3';
 import { createHash } from 'node:crypto';
 import * as fs from 'fs';
 import * as path from 'path';
-import { resolveEnterpriseAgentDisplayName } from '../agent/enterprise-agent-display-name';
 import type { FileStorageManager } from '../core/file-storage-manager';
 import { stripPastedTags } from '../../utils/text-utils';
 import {
@@ -251,7 +250,6 @@ export class ConversationSearchIndex {
           return {
             sessionId: row.session_id,
             agentId: row.agent_id,
-            agentName: resolveEnterpriseAgentDisplayName(row.agent_id),
             title: sanitizedTitle,
             snippet: row.snippet,
             lastActivity: new Date(row.last_activity),

@@ -39,6 +39,9 @@ import { COMPUTER_PREVIEW, PRODUCT_SCENES, ProductPreview, type ProductScene } f
 import { HomeHeroActions } from '../components/HomeHeroActions';
 import {
   APP_CHAT_BASE_URL,
+  APP_ORIGIN,
+  DOMAIN_NAME,
+  HOME_ORIGIN,
   LOCAL_DEV_APP_HOSTNAME,
   isLocalWebAppHost,
   isLocalWebDevHost,
@@ -83,7 +86,7 @@ const TEAM_LOGIN_RETURN_COOKIE = 'aglit_team_login_return';
 const MANAGEMENT_LOGIN_RETURN_COOKIE = 'aglit_management_login_return';
 const isManagementReturn = (value: string) => {
   const normalized = normalizePostLoginRedirect(value);
-  return Boolean(normalized && ['https://pipelines.aglit.ai', 'https://teams.aglit.ai'].includes(new URL(normalized).origin));
+  return Boolean(normalized && [`https://pipelines.${DOMAIN_NAME}`, `https://teams.${DOMAIN_NAME}`].includes(new URL(normalized).origin));
 };
 const REMOTE_LAUNCHED_QUERY_PARAM = 'remoteLaunched';
 const ALLOWED_LOCAL_POST_LOGIN_HOSTNAMES = LOCAL_DEV_APP_HOSTNAME ? [LOCAL_DEV_APP_HOSTNAME] : [];
@@ -91,13 +94,13 @@ const normalizeConfiguredPostLoginRedirect = (value: string | null | undefined):
   normalizePostLoginRedirect(value, ALLOWED_LOCAL_POST_LOGIN_HOSTNAMES);
 const isLocalWebHost = (hostname: string): boolean => isLocalWebDevHost(hostname);
 const isAuthenticatedWebAppHost = (hostname: string): boolean =>
-  hostname === 'console.aglit.ai' || isLocalWebAppHost(hostname);
+  hostname === new URL(APP_ORIGIN).hostname || isLocalWebAppHost(hostname);
 const isWorkspaceVanityHost = (): boolean => {
   if (typeof window === 'undefined') {
     return false;
   }
   const hostname = (window.location.hostname || '').trim().toLowerCase();
-  return hostname.endsWith('.aglit.ai') && hostname !== 'console.aglit.ai';
+  return hostname.endsWith(`.${DOMAIN_NAME}`) && hostname !== new URL(APP_ORIGIN).hostname;
 };
 const VANITY_HOST_DISPLAY_NAMES: Record<string, string> = {
   a16z: 'a16z',
@@ -176,7 +179,7 @@ const resolveVanityWorkspaceBootstrap = (): GeneratedEnterpriseWorkspaceBootstra
   );
 };
 
-type DemoModalMode = 'login' | 'ineligible' | 'request' | 'hire';
+type DemoModalMode = 'login' | 'ineligible' | 'request';
 type EffectiveAglitsPayload = {
   effectiveReferences?: Array<{
     id?: string;
@@ -235,12 +238,12 @@ const readStoredPostLoginRedirect = (): string | null => {
     );
     if (stored) return stored;
   } catch { /* Cookie fallback also works when session storage is unavailable. */ }
-  if (['aglit.ai','console.aglit.ai'].includes(window.location.hostname)) {
+  if ([DOMAIN_NAME, new URL(APP_ORIGIN).hostname].includes(window.location.hostname)) {
     const shared = normalizeConfiguredPostLoginRedirect(readCurrentOriginCookie(MANAGEMENT_LOGIN_RETURN_COOKIE));
     if (shared && isManagementReturn(shared)) return shared;
     // Compatibility for login journeys started before this update.
-    if (readCurrentOriginCookie(TEAM_LOGIN_RETURN_COOKIE) === '1') return 'https://teams.aglit.ai/';
-    if (readCurrentOriginCookie(PIPELINE_LOGIN_RETURN_COOKIE) === '1') return 'https://pipelines.aglit.ai/';
+    if (readCurrentOriginCookie(TEAM_LOGIN_RETURN_COOKIE) === '1') return `https://teams.${DOMAIN_NAME}/`;
+    if (readCurrentOriginCookie(PIPELINE_LOGIN_RETURN_COOKIE) === '1') return `https://pipelines.${DOMAIN_NAME}/`;
   }
   return null;
 };
@@ -250,14 +253,14 @@ const writeStoredPostLoginRedirect = (value: string | null): void => {
     return;
   }
 
-  if (['aglit.ai','console.aglit.ai'].includes(window.location.hostname) && window.location.protocol === 'https:') {
+  if ([DOMAIN_NAME, new URL(APP_ORIGIN).hostname].includes(window.location.hostname) && window.location.protocol === 'https:') {
     const destination = normalizeConfiguredPostLoginRedirect(value);
     const managementReturn = destination && isManagementReturn(destination) ? destination : null;
     // Navigation hint only: the receiving site still validates the session and
     // CSRF. Store one closed destination so stale Teams/Pipeline flags cannot win.
-    document.cookie = `${MANAGEMENT_LOGIN_RETURN_COOKIE}=${managementReturn ? encodeURIComponent(managementReturn) : ''}; Path=/; Domain=.aglit.ai; Secure; SameSite=Lax; Max-Age=${managementReturn ? 300 : 0}`;
+    document.cookie = `${MANAGEMENT_LOGIN_RETURN_COOKIE}=${managementReturn ? encodeURIComponent(managementReturn) : ''}; Path=/; Domain=.${DOMAIN_NAME}; Secure; SameSite=Lax; Max-Age=${managementReturn ? 300 : 0}`;
     for (const name of [TEAM_LOGIN_RETURN_COOKIE, PIPELINE_LOGIN_RETURN_COOKIE])
-      document.cookie = `${name}=; Path=/; Domain=.aglit.ai; Secure; SameSite=Lax; Max-Age=0`;
+      document.cookie = `${name}=; Path=/; Domain=.${DOMAIN_NAME}; Secure; SameSite=Lax; Max-Age=0`;
   }
   try {
     if (value) {
@@ -314,7 +317,7 @@ const getRemoteAccessAppOrigin = (): string => {
 
 const getAppEntryUrl = (): string => {
   if (typeof window === 'undefined') {
-    return APP_CHAT_BASE_URL || 'https://console.aglit.ai/';
+    return APP_CHAT_BASE_URL || `${APP_ORIGIN}/`;
   }
 
   const hostname = window.location.hostname.trim().toLowerCase();
@@ -322,7 +325,7 @@ const getAppEntryUrl = (): string => {
     return `${getRemoteAccessAppOrigin()}/`;
   }
 
-  return APP_CHAT_BASE_URL || 'https://console.aglit.ai/';
+  return APP_CHAT_BASE_URL || `${APP_ORIGIN}/`;
 };
 
 const getFacebookDesktopCallbackPort = (state: string): string => {
@@ -977,9 +980,6 @@ function MarketingHomePage() {
   const [isDemoModalOpen, setIsDemoModalOpen] = useState(false);
   const [demoModalMode, setDemoModalMode] = useState<DemoModalMode>('login');
   const [demoEmail, setDemoEmail] = useState('');
-  const [demoBudgetInput, setDemoBudgetInput] = useState('');
-  const [demoWorkflowDescriptionInput, setDemoWorkflowDescriptionInput] = useState('');
-  const [demoWorkflowFrequencyInput, setDemoWorkflowFrequencyInput] = useState('');
   const [isDemoRequestSubmitting, setIsDemoRequestSubmitting] = useState(false);
   const [demoRequestError, setDemoRequestError] = useState<string | null>(null);
   const [demoRequestSuccess, setDemoRequestSuccess] = useState<string | null>(null);
@@ -1097,7 +1097,8 @@ function MarketingHomePage() {
       authLoading ||
       user ||
       typeof window === 'undefined' ||
-      window.location.hostname !== 'console.aglit.ai' ||
+      isLocalWebDevHost(window.location.hostname) ||
+      window.location.hostname !== new URL(APP_ORIGIN).hostname ||
       window.location.pathname !== '/'
     ) {
       return;
@@ -1116,7 +1117,7 @@ function MarketingHomePage() {
       return;
     }
 
-    window.location.replace('https://aglit.ai/');
+    window.location.replace(`${HOME_ORIGIN}/`);
   }, [authLoading, user]);
 
   useEffect(() => {
@@ -1260,7 +1261,7 @@ function MarketingHomePage() {
       setIsCompletingPostLoginRedirect(true);
       try {
         const targetUrl = new URL(redirectTo);
-        if (targetUrl.origin === 'https://sites.aglit.ai') {
+        if (targetUrl.origin === `https://sites.${DOMAIN_NAME}`) {
           // Sites owns its login cookie and per-site challenge. Resume that
           // journey without posting a console session to its origin.
           writeStoredPostLoginRedirect(null);
@@ -1328,32 +1329,6 @@ function MarketingHomePage() {
     pendingPostLoginRedirect,
     user,
   ]);
-
-  useEffect(() => {
-    const shouldForceLoginDialog =
-      typeof window !== 'undefined' &&
-      new URLSearchParams(window.location.search).get('login') === '1';
-    if (
-      authLoading ||
-      user ||
-      isCompletingPostLoginRedirect ||
-      !shouldForceLoginDialog ||
-      typeof window === 'undefined' ||
-      hasOAuthCallbackParams(window.location.search)
-    ) {
-      return;
-    }
-
-    if (isWorkspaceVanityHost()) {
-      setIsDemoModalOpen(true);
-      setDemoModalMode('login');
-      return;
-    }
-
-    setIsLoginDialogOpen(true);
-    setLoginAuthError(null);
-    setLoginAuthProvider(null);
-  }, [authLoading, isCompletingPostLoginRedirect, user]);
 
   useEffect(() => {
     if (
@@ -2128,9 +2103,6 @@ function MarketingHomePage() {
     setDemoEmail('');
     setDemoRequestError(null);
     setDemoRequestSuccess(null);
-    setDemoBudgetInput('');
-    setDemoWorkflowDescriptionInput('');
-    setDemoWorkflowFrequencyInput('');
   }, [isDemoRequestSubmitting]);
 
   const handleConsoleClick = useCallback(async () => {
@@ -2195,38 +2167,11 @@ function MarketingHomePage() {
     async (event: FormEvent<HTMLFormElement>) => {
       event.preventDefault();
       const normalizedEmail = demoEmail.trim().toLowerCase();
-      const isHireEmployeeRequest = demoModalMode === 'hire';
       const isValidEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail);
       if (!isValidEmail) {
         setDemoRequestError('Please enter a valid email address.');
         setDemoRequestSuccess(null);
         return;
-      }
-
-      const normalizedBudget = demoBudgetInput.trim();
-      const normalizedWorkflowDescription = demoWorkflowDescriptionInput.trim();
-      const normalizedWorkflowFrequency = demoWorkflowFrequencyInput.trim();
-      const parsedBudget =
-        normalizedBudget.length > 0 ? Number.parseInt(normalizedBudget, 10) : Number.NaN;
-
-      if (isHireEmployeeRequest) {
-        if (!Number.isInteger(parsedBudget) || parsedBudget <= 0) {
-          setDemoRequestError('Please enter how much you are willing to pay per year.');
-          setDemoRequestSuccess(null);
-          return;
-        }
-      }
-      if (isHireEmployeeRequest) {
-        if (!normalizedWorkflowDescription) {
-          setDemoRequestError('Please describe the workflows you want handled.');
-          setDemoRequestSuccess(null);
-          return;
-        }
-        if (!normalizedWorkflowFrequency) {
-          setDemoRequestError('Please describe how often these workflows happen.');
-          setDemoRequestSuccess(null);
-          return;
-        }
       }
 
       setIsDemoRequestSubmitting(true);
@@ -2236,27 +2181,14 @@ function MarketingHomePage() {
       try {
         await webPublicApiClient.invoke('/demo-requests', {
           email: normalizedEmail,
-          requestType: isHireEmployeeRequest ? 'hire_employee' : 'whitelist',
-          ...(Number.isInteger(parsedBudget) && parsedBudget > 0
-            ? { maxAnnualCommitUsd: parsedBudget }
-            : {}),
-          ...(isHireEmployeeRequest
-            ? {
-                workflowDescription: normalizedWorkflowDescription,
-                workflowFrequency: normalizedWorkflowFrequency,
-              }
-            : {}),
+          requestType: 'whitelist',
         });
 
         trackEvent('request_demo_submit', {
           surface: 'marketing_nav',
           status: 'success',
         });
-        setDemoRequestSuccess(
-          isHireEmployeeRequest
-            ? 'Thanks - we received your hire request and will reach out soon.'
-            : 'Thanks - we received your whitelist request and will reach out soon.'
-        );
+        setDemoRequestSuccess('Thanks - we received your whitelist request and will reach out soon.');
       } catch (error) {
         console.error('Demo request failed:', error);
         trackEvent('request_demo_submit', {
@@ -2268,13 +2200,7 @@ function MarketingHomePage() {
         setIsDemoRequestSubmitting(false);
       }
     },
-    [
-      demoBudgetInput,
-      demoEmail,
-      demoModalMode,
-      demoWorkflowDescriptionInput,
-      demoWorkflowFrequencyInput,
-    ]
+    [demoEmail]
   );
 
   const syncPublicApiSession = useCallback(async (payload: SessionTransferPayload) => {
@@ -2812,14 +2738,7 @@ function MarketingHomePage() {
                       </p>
                     </>
                   )}
-                  {demoModalMode === 'hire' && (
-                    <>
-                      <h2 className="text-lg font-semibold text-black">Hire Employee</h2>
-                      <p className="mt-1 text-sm text-black/62">
-                        Share the workflows you want handled and what they are worth annually.
-                      </p>
-                    </>
-                  )}
+
                 </div>
                 <button
                   type="button"
@@ -2875,7 +2794,7 @@ function MarketingHomePage() {
               </div>
             )}
 
-            {(demoModalMode === 'request' || demoModalMode === 'hire') && (
+            {demoModalMode === 'request' && (
               <form onSubmit={handleDemoRequestSubmit} className="space-y-3">
                 <label
                   htmlFor="demo-request-email"
@@ -2895,69 +2814,8 @@ function MarketingHomePage() {
                   required
                 />
 
-                {demoModalMode === 'hire' && (
-                  <>
-                    <div>
-                      <label
-                        htmlFor="demo-request-budget"
-                        className="block text-xs font-medium text-black/62"
-                      >
-                        How much are you willing to pay per year?
-                      </label>
-                      <input
-                        id="demo-request-budget"
-                        type="number"
-                        min="1"
-                        inputMode="numeric"
-                        value={demoBudgetInput}
-                        onChange={event => setDemoBudgetInput(event.target.value)}
-                        disabled={isDemoRequestSubmitting}
-                        className="mt-1 w-full rounded-lg border border-black/15 bg-white px-3 py-2 text-base text-black outline-none transition-colors focus:border-black sm:text-sm"
-                        placeholder="25000"
-                        required
-                      />
-                    </div>
-                  </>
-                )}
-                {demoModalMode === 'hire' && (
-                  <>
-                    <div>
-                      <label
-                        htmlFor="demo-request-workflows"
-                        className="block text-xs font-medium text-black/62"
-                      >
-                        Describe the workflows
-                      </label>
-                      <textarea
-                        id="demo-request-workflows"
-                        value={demoWorkflowDescriptionInput}
-                        onChange={event => setDemoWorkflowDescriptionInput(event.target.value)}
-                        disabled={isDemoRequestSubmitting}
-                        className="mt-1 min-h-24 w-full resize-y rounded-lg border border-black/15 bg-white px-3 py-2 text-base text-black outline-none transition-colors focus:border-black sm:text-sm"
-                        placeholder="What should your agent do?"
-                        required
-                      />
-                    </div>
-                    <div>
-                      <label
-                        htmlFor="demo-request-frequency"
-                        className="block text-xs font-medium text-black/62"
-                      >
-                        Workflow frequency
-                      </label>
-                      <input
-                        id="demo-request-frequency"
-                        type="text"
-                        value={demoWorkflowFrequencyInput}
-                        onChange={event => setDemoWorkflowFrequencyInput(event.target.value)}
-                        disabled={isDemoRequestSubmitting}
-                        className="mt-1 w-full rounded-lg border border-black/15 bg-white px-3 py-2 text-base text-black outline-none transition-colors focus:border-black sm:text-sm"
-                        placeholder="Daily, weekly, monthly, or as needed"
-                        required
-                      />
-                    </div>
-                  </>
-                )}
+
+
 
                 {demoRequestError && <p className="text-sm text-rose-300">{demoRequestError}</p>}
                 {demoRequestSuccess && (

@@ -12,7 +12,7 @@ const {localizeMacAppDisplayName,assertMacAppHelperLookup}=require('../../script
 const {assertPublicHostBytes}=require('../../scripts/deploy/host-release-privacy.cjs');
 const {oauthProxyLibraryRelease,checkOAuthProxyExecutable}=require('../host-setup-shared/src/contracts/oauth-proxy-release.cjs');
 const {preparePublicPayload,assertPublicPayload}=require('./scripts/mac-store-public-payload.cjs');
-const mode=process.env.AGLIT_MAC_STORE_MODE||'development',team='JXF6MR68Q8',bundle='ai.aglit.desktop.store';
+const mode=process.env.AGLIT_MAC_STORE_MODE||'development',team='JXF6MR68Q8',bundle='ai.aglit.mobile';
 // A development number is not an App Store upload reservation. Distribution
 // publication separately requires the canonical upload intent for this sequence.
 const buildNumber=process.env.AGLIT_MAC_STORE_BUILD_NUMBER;
@@ -111,7 +111,7 @@ const signing={identity:mode==='distribution'?team:identity,provisioningProfile:
 module.exports={appId:bundle,productName:'Aglit',executableName:'Aglit',buildVersion:buildNumber,electronVersion:'43.4.1',artifactName:'Aglit-${version}-${arch}.${ext}',forceCodeSigning:true,asar:true,asarUnpack:[],publish:null,
   extraMetadata:{version:entry.version},directories:{app:controller.app,output},files:[{from:controller.app,to:'.',filter:controller.manifest.files.map(row=>row.path)}],
   mac:{target:[{target:mode==='development'?'mas-dev':'mas',arch:['arm64']}],category:'public.app-category.productivity',icon:path.join(repo,'assets/icons/icon.icns'),minimumSystemVersion:'14.0',bundleVersion:buildNumber,bundleShortVersion:entry.version,
-    extendInfo:{CFBundleName:'Aglit',CFBundleDisplayName:'Aglit',CFBundleDevelopmentRegion:'en',ElectronTeamID:team,LSUIElement:false}},
+    extendInfo:{CFBundleName:'Aglit',CFBundleDisplayName:'Aglit',CFBundleDevelopmentRegion:'en',ElectronTeamID:team,LSUIElement:false,ITSAppUsesNonExemptEncryption:false}},
   mas:{...signing,type:'distribution'},masDev:{...signing,type:'development',timestamp:'none'},
   beforeBuild:async options=>{
     if(options.appDir!==controller.app||options.electronVersion!=='43.4.1'||options.platform?.nodeName!=='darwin'||options.arch!=='arm64')throw Error('Admitted thin MAS controller build required');

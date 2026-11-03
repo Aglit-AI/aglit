@@ -55,6 +55,8 @@ export class AccountTeamDirectory {
       }
       case 'save': {
         const { actor, requestId, team } = operation;
+        if (typeof team?.teamId !== 'string' || !/^[A-Za-z0-9._:-]{1,128}$/.test(team.teamId))
+          throw Error('A stable team ID is required');
         if (!actor.userId || !actor.email || team.ownerUserId !== actor.userId || !team.initialAdmins.includes(actor.email.trim().toLowerCase()))
           throw Error('Verified account-owned team required');
         return this.ctx.storage.transactionSync(() => {
@@ -66,6 +68,12 @@ export class AccountTeamDirectory {
             if (existing.definition !== definition) throw Error('Team setup request identity conflict');
             return [JSON.parse(existing.definition) as TeamDefinition];
           }
+          const name = team.teamName?.trim();
+          if (!name) throw Error('Team name is required');
+          const siblings = [...sql.exec<{ team_id: string; definition: string }>(
+            'SELECT team_id, definition FROM account_teams WHERE owner_user_id = ? AND team_id <> ? LIMIT 101', actor.userId, team.teamId)];
+          if (siblings.some(row => (JSON.parse(row.definition) as TeamDefinition).teamName?.trim().toLowerCase() === name.toLowerCase()))
+            throw Error('Team name already exists for this owner');
           const count = [...sql.exec<{ count: number }>('SELECT COUNT(*) AS count FROM account_teams WHERE owner_user_id = ?', actor.userId)][0].count;
           if (!existing && count >= 100) throw Error('Account team limit exceeded');
           sql.exec('INSERT INTO account_teams(team_id,owner_user_id,definition,request_id) VALUES (?,?,?,?) ON CONFLICT(team_id) DO UPDATE SET definition=excluded.definition,request_id=excluded.request_id', team.teamId, actor.userId, definition, requestId);

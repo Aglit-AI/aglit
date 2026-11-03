@@ -1,15 +1,10 @@
 import type { AglitWorkspace } from '@/components/aglit/aglitWorkspaceModel';
 import { isDeviceLatestFrameRequest } from '@/components/shared/deviceLatestFrame';
 
-import { Faker, en } from '@faker-js/faker';
 
 import type { RemoteHeaderDeviceOption } from './RemoteDeviceSelector';
 
 const DEVICE_OFFLINE_AFTER_MS = 5 * 60 * 1000;
-const PERSONAL_DEVICE_NAME_RE =
-  /^[A-Z][A-Za-z.'-]+(?:\s+[A-Z][A-Za-z.'-]+){0,2}['’]s\s+(?:MacBook|Mac|iMac|Windows|PC|Computer|Laptop|Desktop)\b/i;
-const personalEmployeeNameCache = new Map<string, string>();
-
 export const mergeCanonicalDeviceOptions = (
   devices: readonly RemoteHeaderDeviceOption[]
 ): RemoteHeaderDeviceOption[] => {
@@ -88,8 +83,6 @@ export const mergeCanonicalDeviceOptions = (
 };
 
 export const toPrimaryWorkspaceName = (workspace: AglitWorkspace): string => workspace.label;
-export const toWorkspaceEmployeeName = (workspace: AglitWorkspace): string =>
-  workspace.primaryAssistantName?.trim() || toPrimaryWorkspaceName(workspace);
 
 export const isDeviceLatestFramePreviewSrc = (src: string | null | undefined): boolean =>
   typeof src === 'string' && isDeviceLatestFrameRequest(src);
@@ -314,35 +307,9 @@ export const getDeviceEmployeeAgentId = (
   return null;
 };
 
-export const toEmployeeNameFromDevice = (device: RemoteHeaderDeviceOption): string => {
-  const normalizedName = device.deviceName.trim();
-  if (!normalizedName) {
-    return toFallbackDeviceLabel(device.deviceId);
-  }
-  if (
-    device.registrationType === 'personal' &&
-    device.shared !== true &&
-    PERSONAL_DEVICE_NAME_RE.test(normalizedName)
-  ) {
-    const seedSource = device.deviceId || normalizedName;
-    const cachedName = personalEmployeeNameCache.get(seedSource);
-    if (cachedName) {
-      return cachedName;
-    }
-    const faker = new Faker({ locale: [en] });
-    let seed = 0;
-    for (let index = 0; index < seedSource.length; index += 1) {
-      seed = (seed * 31 + seedSource.charCodeAt(index)) >>> 0;
-    }
-    faker.seed(seed || 1);
-    const generatedName = faker.person.fullName();
-    personalEmployeeNameCache.set(seedSource, generatedName);
-    return generatedName;
-  }
-  return (
-    normalizedName.replace(/\s+(mac|windows|linux|computer|pc)$/i, '').trim() || normalizedName
-  );
-};
+/** Registration carries the current employee profile name; UI never renames it. */
+export const toEmployeeNameFromDevice = (device: RemoteHeaderDeviceOption): string =>
+  device.deviceName.trim();
 
 export const toEmailLocalPart = (value: string): string =>
   value

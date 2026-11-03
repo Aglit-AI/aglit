@@ -47,7 +47,7 @@ export async function admitCustomerMacStoreRuntime(resources:string,sourceCommit
   const options={encoding:'utf8' as const,timeout:30000,maxBuffer:8192,env:{PATH:'/usr/bin:/bin:/usr/sbin:/sbin'}};
   try {
     await execute('/usr/bin/codesign',['--verify','--deep','--strict',bundle],options);
-    await execute('/usr/bin/codesign',['--verify','--strict','-R','=anchor apple generic and identifier "ai.aglit.desktop.store.vm-engine" and entitlement["com.apple.security.app-sandbox"] exists and entitlement["com.apple.security.inherit"] exists and entitlement["com.apple.security.virtualization"] exists',helper],options);
+    await execute('/usr/bin/codesign',['--verify','--strict','-R','=anchor apple generic and identifier "ai.aglit.mobile.vm-engine" and entitlement["com.apple.security.app-sandbox"] exists and entitlement["com.apple.security.inherit"] exists and entitlement["com.apple.security.virtualization"] exists',helper],options);
     const result=await execute(helper,['--context'],options);
     if(result.stderr.length||result.stdout.length>8192)throw denied();
     const value=parseMacStoreEngineEvent(parseFactoryJson(result.stdout.trim()));

@@ -18,6 +18,14 @@ When a Recent tap closes the list but returns to new chat, capture the canonical
 
 Persistent snapshots are performance hints, never authorization. Test exact account/device/agent/session isolation, permission revocation, logout, account change, credential rotation and expired/missing cache. Protected transcripts require a current successful scoped permission read before mounting. Cache failure must fall back promptly to the normal path. Do not persist pending approvals, full tool data, live stream objects or reusable secrets in plaintext. Reopen should preserve safe presentation state and reuse valid scoped material without repeating repairs or serial history requests.
 
+## Saved local sessions after an upgrade
+
+A combined “missing or exceeds the mobile limit” error does not prove a large file. Inspect only the exact app container’s session-file metadata before reading contents or changing limits. The November 2 production check found six files with a maximum of 56,956 bytes. Distinguish a missing committed slot, an oversized snapshot, invalid JSON and an account/device mismatch; preserve both snapshots and never reset history to hide the failure. When recovering the alternate slot, commit that pointer before the next write and verify that a failed commit followed by process restart still reopens the recovered data.
+
+When both snapshot files are absent but Keychain settings survive, startup must remain usable. Preserve the existing employee identity and configuration, establish an empty committed baseline so a failed next save cannot resurrect an uncommitted slot, and show a dismissible missing-data notice. Reproduce this with the actual persistence/store path and verify new-chat creation plus restart; healthy-device cold launch alone does not cover a different phone after reinstall. Do not claim missing histories were recovered.
+
+Verify that explicit local-employee selection persists as that account’s startup default. Cold-launch the upgraded app without uninstalling and inspect the configured employee, desktop and composer; a successful installation or a persistence unit check alone does not establish phone acceptance. Keep signed-out device-local and authenticated account storage separate.
+
 ## Evidence and release
 
 Treat a physical app installation as an exclusive phone operation. When the installer yields a running terminal session, wait for that exact session to finish before launch, source, screenshot or other control calls. After an upload error, read the exact installed bundle/version through the bridge and confirm the owned installer has exited before retrying. Keep the original host, account and app data; do not uninstall or start a second installer to recover an uncertain result.

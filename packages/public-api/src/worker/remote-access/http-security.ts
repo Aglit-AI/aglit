@@ -16,7 +16,7 @@ export const SAFE_HTTP_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
  * Allowed WebSocket paths for remote access.
  * WebSocket upgrades to paths not in this list will be rejected.
  */
-export const ALLOWED_WEBSOCKET_PATHS = new Set(['/voice/ws', '/remote-access/api/voice/ws']);
+export const ALLOWED_WEBSOCKET_PATHS = new Set(['/voice/ws', '/remote-access/api/voice/ws', '/ssh/stream', '/remote-access/api/ssh/stream']);
 
 /**
  * Check if a WebSocket path is allowed.
@@ -52,7 +52,7 @@ export const generateNonce = (): string => {
  * Parse DEV_ALLOWED_ORIGINS env var into an array of origin strings.
  * Returns empty array if not set (production mode).
  */
-export const parseAllowedOrigins = (env: RemoteChatEnv): string[] => {
+export const parseAllowedOrigins = (env: Pick<RemoteChatEnv, 'DEV_ALLOWED_ORIGINS'>): string[] => {
   if (!env.DEV_ALLOWED_ORIGINS) {
     return [];
   }
@@ -80,7 +80,7 @@ export const isLocalDevHostname = (hostname: string): boolean => isSharedLocalDe
  * In dev mode, redirect to the web-app dev server (port 6173).
  * In production, use the production app URL.
  */
-export const getAppBaseUrl = (env: RemoteChatEnv): string => {
+export const getAppBaseUrl = (env: Pick<RemoteChatEnv, 'DEV_ALLOWED_ORIGINS' | 'DOMAIN_NAME'>): string => {
   const isDev = hasDevOrigins(parseAllowedOrigins(env));
   if (isDev) {
     // Keep browser auth and scoped app routes on the canonical local Public API surface.
@@ -93,7 +93,7 @@ export const getAppBaseUrl = (env: RemoteChatEnv): string => {
       allowedOrigins.find(o => o.includes(':6173'));
     return webAppOrigin || getLocalAppPublicOrigin();
   }
-  return 'https://console.aglit.ai';
+  return `https://console.${env.DOMAIN_NAME || 'aglit.ai'}`;
 };
 
 export const buildSecurityHeaders = (

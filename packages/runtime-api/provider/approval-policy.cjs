@@ -9,7 +9,11 @@ function consumerToolRequiresApproval(input) {
   if (input.mode === 'all') return true;
   if (input.sensitive) return true;
   if (input.mode === 'read_only') return !input.readOnly;
-  if (input.riskScore !== null && input.riskScore > 75) return true;
+  // A validated score resolves the intelligent-mode fallback only. Explicit
+  // sensitive actions and the user's stricter modes have already taken precedence.
+  if (Number.isInteger(input.riskScore) && input.riskScore >= 0 && input.riskScore <= 100) {
+    return input.riskScore > 75;
+  }
   return !input.readOnly && input.policyRequiresApproval !== false;
 }
 

@@ -1,6 +1,6 @@
 import type { SessionPausedAction, ToolExecutionRecord } from '@aglit-ai/types';
 
-const TOOL_REASON_KEYS = ['x_aglit_ai_tool_reason', 'toolReason', 'description', 'note'];
+const TOOL_REASON_KEYS = ['x_aglit_ai_tool_reason', 'toolReason'];
 const TOOL_REASON_CHILD_SEPARATOR = ' | ';
 
 const toRecord = (value: unknown): Record<string, unknown> | null => {
@@ -103,32 +103,12 @@ const gatherExecutionReasonSources = (
 
 export const resolveToolReason = (execution: ToolExecutionRecord): string | null => {
   const canonicalActionLabel = toNonEmptyString(execution.presentation?.actionLabel);
-  const canonicalDisplayName = toNonEmptyString(execution.presentation?.displayName);
-  if (
-    canonicalActionLabel &&
-    canonicalDisplayName &&
-    canonicalActionLabel.toLowerCase().startsWith(`${canonicalDisplayName.toLowerCase()} `)
-  ) {
-    return canonicalActionLabel;
-  }
   const sources = gatherExecutionReasonSources(execution);
   for (const source of sources) {
     // Completed tool presentation consumes backend-owned metadata only. Raw model arguments may
     // contain chain-of-thought-like implementation detail and must never become UI copy.
     const reason = extractReasonString(source.toolReason);
     if (reason) {
-      if (canonicalActionLabel) {
-        const normalizedReason = reason.toLowerCase();
-        const normalizedActionLabel = canonicalActionLabel.toLowerCase();
-        const reasonWordCount = reason.trim().split(/\s+/).length;
-        const actionLabelWordCount = canonicalActionLabel.trim().split(/\s+/).length;
-        if (
-          normalizedActionLabel.endsWith(` ${normalizedReason}`) ||
-          (reasonWordCount === 1 && actionLabelWordCount > 1)
-        ) {
-          return canonicalActionLabel;
-        }
-      }
       return reason;
     }
   }
@@ -142,7 +122,7 @@ export const resolveToolReason = (execution: ToolExecutionRecord): string | null
   if (argumentReason) {
     return argumentReason;
   }
-  return null;
+  return canonicalActionLabel;
 };
 
 export const formatToolReasonText = (value?: string | null): string | null => {

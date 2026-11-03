@@ -290,7 +290,7 @@
         },
         "jobDirectory": {
           "type": "string",
-          "pattern": "^/Users/admin/\\.aglit-ai/(?:purgeable-artifacts|pipelines/artifacts)/customer-vendor-bootstrap-[0-9a-f-]{36}$"
+          "pattern": "^/Users/[A-Za-z0-9][A-Za-z0-9._-]{0,63}/\\.aglit-ai/(?:purgeable-artifacts|pipelines/artifacts)/customer-vendor-bootstrap-[0-9a-f-]{36}$"
         }
       }
     },
@@ -350,11 +350,11 @@
         },
         "compilerPath": {
           "type": "string",
-          "pattern": "^/Applications/Xcode[^/]*\\.app/Contents/Developer/Toolchains/[^\\r\\n]+/swiftc$"
+          "pattern": "^(?:/Applications/Xcode[^/]*\\.app/Contents/Developer/Toolchains/[^\\r\\n]+|/Library/Developer/CommandLineTools/usr/bin)/swiftc$"
         },
         "compilerRealPath": {
           "type": "string",
-          "pattern": "^/Applications/Xcode[^/]*\\.app/Contents/Developer/Toolchains/[^\\r\\n]+/swift-frontend$"
+          "pattern": "^(?:/Applications/Xcode[^/]*\\.app/Contents/Developer/Toolchains/[^\\r\\n]+|/Library/Developer/CommandLineTools/usr/bin)/swift-frontend$"
         },
         "compilerBinarySha256": {
           "type": "string",
@@ -366,7 +366,7 @@
         },
         "sdkPath": {
           "type": "string",
-          "pattern": "^/Applications/Xcode[^/]*\\.app/Contents/Developer/Platforms/MacOSX\\.platform/Developer/SDKs/MacOSX[^/]*\\.sdk$"
+          "pattern": "^(?:/Applications/Xcode[^/]*\\.app/Contents/Developer/Platforms/MacOSX\\.platform/Developer|/Library/Developer/CommandLineTools)/SDKs/MacOSX[^/]*\\.sdk$"
         },
         "compilerArgumentsSha256": {
           "type": "string",
@@ -390,6 +390,33 @@
         },
         "installed": {
           "const": false
+        }
+      }
+    },
+    "producerInputWithKeychain": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "sourceCommit",
+        "jobDirectory",
+        "signingKeychain"
+      ],
+      "properties": {
+        "kind": {
+          "const": "aglit-customer-vendor-bootstrap-producer-input-v2"
+        },
+        "sourceCommit": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{40}$"
+        },
+        "jobDirectory": {
+          "type": "string",
+          "pattern": "^/Users/[A-Za-z0-9][A-Za-z0-9._-]{0,63}/\\.aglit-ai/(?:purgeable-artifacts|pipelines/artifacts)/customer-vendor-bootstrap-[0-9a-f-]{36}$"
+        },
+        "signingKeychain": {
+          "type": "string",
+          "pattern": "^/Users/[A-Za-z0-9][A-Za-z0-9._-]{0,63}/Library/Keychains/aglit-desktop-developer-id\\.keychain-db$"
         }
       }
     }

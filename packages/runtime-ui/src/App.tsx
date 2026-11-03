@@ -24,7 +24,6 @@ import { ErrorToastContainer } from './components/ErrorToast';
 import { installEmployeeChatLinkInterceptor } from './components/employeeChatLinkNavigation';
 import { ToastContainer } from './components/ToastNotification';
 import { UpdateDialogContainer } from './components/UpdateDialog';
-import { UpgradePlanDialog } from './components/UpgradePlanDialog';
 import { UniversalChatDock } from './components/chat/multi-chat/UniversalChatDock';
 import { RemoteWorkspaceShellBoundary } from './components/aglit/RemoteWorkspaceShellBoundary';
 import { RemoteEmployeeUnavailable } from './components/aglit/RemoteEmployeeUnavailable';
@@ -52,7 +51,7 @@ import {
   useRemoteAppBootstrap,
 } from './hooks/useRemoteAppBootstrap';
 import { useToastStore } from './hooks/useToast';
-import { useSubscriptionSync, useUserContext } from './hooks/useUser';
+import { useSubscriptionSync } from './hooks/useUser';
 import { useUserNotificationAttention } from './hooks/useUserNotificationAttention';
 import { useWebChatAttentionNotifications } from './hooks/useWebChatAttentionNotifications';
 import { useWebPushNotifications } from './hooks/useWebPushNotifications';
@@ -79,7 +78,6 @@ import { syncRemoteScopedUrlForView } from './utils/remoteScopedNavigation';
 import { TeamInvitationPage } from './components/settings/TeamInvitationPage';
 import { buildRemoteWorkspaceHomepageLoginUrl } from './utils/remoteWorkspaceAuthRedirect';
 import { type SetupStepKey } from './utils/setupChecks';
-import { getUserTierFromPlan } from './utils/subscriptionPlans';
 
 // Load secondary pages only when the user opens them.
 const Sidebar = lazy(() => import('./components/Sidebar').then(module => ({ default: module.Sidebar })));
@@ -670,7 +668,6 @@ function AppShell({
   // Guided setup dialogs
   const [showProviderSetupDialog, setShowProviderSetupDialog] = useState(false);
   const [showVisionProviderSetupDialog, setShowVisionProviderSetupDialog] = useState(false);
-  const [showWorkspacePlanUpgradeDialog, setShowWorkspacePlanUpgradeDialog] = useState(false);
   const [initialSetupChecked, setInitialSetupChecked] = useState(() => remoteScoped || Boolean(privateNativeRuntimeBridge()));
   const [dependencyInstallChecked, setDependencyInstallChecked] = useState(() => remoteScoped || Boolean(privateNativeRuntimeBridge()));
   const [skipSetupFlag, setSkipSetupFlag] = useState(() =>
@@ -874,6 +871,27 @@ function AppShell({
   }, [remoteScoped, setCurrentView]);
 
   useEffect(() => {
+    if (!isDesktop || remoteScoped || !window.electronAPI?.onOpenChat) return;
+    return window.electronAPI.onOpenChat(data => {
+      if (data.focus === false || typeof data.sessionId !== 'string' ||
+          typeof data.agentId !== 'string') return;
+      const sessionId = data.sessionId.trim();
+      const agentId = data.agentId.trim();
+      if (!sessionId || !agentId) return;
+      // Navigation selects a target; the runtime still authorizes every chat read.
+      useRemoteRouteStore.getState().pushRoute({
+        deviceId: null,
+        view: 'chat',
+        sessionId,
+        agentId,
+        sessionInitAgentId: agentId,
+        mode: data.mode === 'voice' ? 'voice' : 'text',
+      });
+      setCurrentView('new-chat');
+    });
+  }, [isDesktop, remoteScoped, setCurrentView]);
+
+  useEffect(() => {
     if (!remoteScoped || typeof window === 'undefined') {
       return;
     }
@@ -916,7 +934,6 @@ function AppShell({
 
   // Subscription sync
   const { syncNow } = useSubscriptionSync();
-  const subscription = useUserContext(state => state.subscription);
 
   const setPendingAgentImport = usePageStore(state => state.setPendingAgentImport);
 
@@ -2462,18 +2479,7 @@ function AppShell({
         cancelText={t('dialogs.unsavedChanges.stayHere')}
       />
 
-      <UpgradePlanDialog
-        currentTier={getUserTierFromPlan(subscription.plan)}
-        currentPlan={subscription.plan}
-        open={showWorkspacePlanUpgradeDialog}
-        onOpenChange={setShowWorkspacePlanUpgradeDialog}
-        hideTrigger
-        visiblePlanIds={
-          remoteScoped
-            ? (['Business', 'EnterpriseBasic', 'EnterprisePro'] as const)
-            : (['Free', 'Business', 'EnterpriseBasic', 'EnterprisePro'] as const)
-        }
-      />
+
 
       {shouldRedirectBrowserHostedLogin ? (
         <div className="fixed inset-0 z-[2000] bg-white" aria-hidden="true" />

@@ -18,7 +18,7 @@ stages:
       - label: iPhone and iPad
         url: https://appstoreconnect.apple.com/apps/6754395814/distribution
       - label: Mac
-        url: https://appstoreconnect.apple.com/apps/6826745396/distribution
+        url: https://appstoreconnect.apple.com/apps/6754395814/distribution
       - label: Google Play
         url: https://play.google.com/console/u/0/developers/6130251203413683381/app/4974019664912457771/publishing
       - label: Windows
@@ -59,7 +59,8 @@ stages:
           A failed visual audit must stay blocked with the exact finding.
 
           Use only Agle's existing authenticated store tools or browser profile.
-          Destinations are iOS/iPad app 6754395814, Mac app 6826745396, Play package
+          Destinations are the shared Apple app 6754395814 (separate IOS and MAC_OS
+          platform versions), Play package
           ai.aglit.mobile (developer 6130251203413683381, app 4974019664912457771),
           and Microsoft product 9NXF276M579P. Match each catalog locale and group.
           Do not create credentials, change accounts/permissions, build binaries,

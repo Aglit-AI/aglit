@@ -7,12 +7,12 @@ import type {
 } from './useVoiceService';
 import { selectEmployeeRealtimeVoice, OPENAI_CODEX_REALTIME_VOICE_CATALOG, type ProviderModelSettings } from '@aglit-ai/types';
 import { useVoiceServiceStore } from '../stores/voiceServiceStore';
-import { filterVoiceTranscription } from '../../../desktop-app/shared/chat/voice-transcription-filter';
 
 // Stop the previous microphone synchronously before opening another chat's call.
 let stopActiveBrowserVoice: (() => void) | null = null;
 
 export type UseOAuthRealtimeVoiceOptions = UseVoiceServiceOptions & {
+  runtimeDeviceId?: string | null;
   /** Settings from the authorized employee record rendered by the chat. */
   providerSettings?: ProviderModelSettings | null;
   /** Resolve persisted cosmetic preferences before microphone/native ownership. */
@@ -70,6 +70,7 @@ export function useOAuthRealtimeVoice(
         request === preferenceRequest.current && !callbacks.current.disabled && !call.current &&
         callbacks.current.agentId === starting.agentId &&
         callbacks.current.sessionId === starting.sessionId &&
+        callbacks.current.runtimeDeviceId === starting.runtimeDeviceId &&
         callbacks.current.resolveProviderSettings === starting.resolveProviderSettings;
       let providerSettings = starting.providerSettings;
       if (starting.resolveProviderSettings) {
@@ -119,16 +120,9 @@ export function useOAuthRealtimeVoice(
             // Realtime endpointing is authoritative; partials are display-only.
             break;
           case 'request':
-            if (!nativeBridge && filterVoiceTranscription(event.text).isGibberish) break;
             setTranscription(event.text);
-            if (nativeBridge) {
-              // Native already persisted and queued this completed turn. Display recognition only.
-              (
-                callbacks.current.onRealtimeTranscript ?? callbacks.current.onPartialTranscription
-              )?.(event.text);
-            } else {
-              (callbacks.current.onRealtimeTurn ?? callbacks.current.onTranscription)?.(event.text);
-            }
+            // The native conversation owns this turn. Recognition is presentation only.
+            (callbacks.current.onRealtimeTranscript ?? callbacks.current.onPartialTranscription)?.(event.text);
             break;
           case 'error':
             stop();
@@ -139,7 +133,8 @@ export function useOAuthRealtimeVoice(
       };
       const next = nativeBridge
         ? new MobileNativeRealtimeVoice(receive, nativeBridge)
-        : new OAuthRealtimeVoice(receive, voiceSettings);
+        : new OAuthRealtimeVoice(receive, voiceSettings, { agentId: starting.agentId, sessionId,
+            runtimeDeviceId: starting.runtimeDeviceId });
       call.current = next;
       try {
         if (next instanceof MobileNativeRealtimeVoice) {
@@ -163,6 +158,9 @@ export function useOAuthRealtimeVoice(
     },
     [stop]
   );
+  useEffect(() => {
+    return stop;
+  }, [options.runtimeDeviceId, stop]);
   useEffect(() => {
     const endWhenHidden = () => {
       if (

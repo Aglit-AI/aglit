@@ -29,7 +29,8 @@ import { RUNTIME_API_ROUTE_DEFS, TOOL_SCHEMAS, parseSessionAssetReference, type 
 // These operations are explicitly declared localSdk in runtime-api.openapi.yaml.
 // Routing values only locate records after the private SDK and OS enrollment checks.
 const operations = new Set([
-  'getAgentModelCatalog', 'updateAgentModelSelection', 'updateAgentApprovalSettings',
+  'answerCodexVoiceOffer', 'stopCodexVoiceCall',
+  'getAgentCodexMemories', 'updateAgentCodexMemory', 'getAgentModelCatalog', 'updateAgentModelSelection', 'updateAgentApprovalSettings', 'updateAgentName', 'updateAgentSystemPrompt', 'getAgentSkillOverview', 'updateAgentSkills', 'updateAgentSkill',
   'getAgentDevices','attachAgentDevice','listEmployeeStreamDevices',
   'getUserSettings','updateUserSettings','getSystemSettings','updateAnywhereAccess',
   'approveToolPublic','rejectToolPublic','getSessionQueue','executeAgentTool','startRemoteCamera','uploadRemoteCameraFrame','stopRemoteCamera','listChats','activeChatsStream','providerStreamPublic','getSessionLiveStreams','listAgents','getAgent','initSession','getAgentChatConfig','getChat','stopChat',

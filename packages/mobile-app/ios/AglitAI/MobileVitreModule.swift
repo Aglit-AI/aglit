@@ -1,6 +1,9 @@
 import Foundation
 import React
 import WebKit
+#if AGLIT_FIREFOX_PROTOTYPE
+import WebEngine
+#endif
 #if AGLIT_VITRE_EMBEDDED
 import AglitVitre
 #endif
@@ -9,6 +12,71 @@ private func mobileWebsite(_ url: URL?) -> Bool {
   guard let url else { return false }
   return url.scheme == "https" && url.host != nil && url.user == nil && url.password == nil && url.absoluteString.count <= 2048
 }
+
+// Inline child documents are normal website content. Address-bar/MCP navigation
+// remains HTTPS-only, and workspace previews use their own stricter policy.
+private func mobileSubframeDocument(_ url: URL?, isMainFrame: Bool?) -> Bool {
+  guard isMainFrame == false, let url else { return false }
+  switch url.scheme?.lowercased() {
+  case "about": return url.absoluteString == "about:blank" || url.absoluteString == "about:srcdoc"
+  case "data", "blob": return true
+  default: return false
+  }
+}
+
+// Page observations are untrusted, just like the DOM snapshot. Never collect
+// headers, bodies, query strings, fragments, console text or credential values.
+private let mobileBrowserNetworkScript = #"""
+(() => {
+  if (Object.prototype.hasOwnProperty.call(window, '__aglitNetworkSnapshot')) return;
+  const entries = [], limit = 80;
+  const origin = value => {
+    try { const u = new URL(value, location.href); return ['https:', 'http:'].includes(u.protocol) ? u.origin : null; }
+    catch { return null; }
+  };
+  const clock = () => performance.now();
+  const record = (kind, destination, status, started, outcome) => {
+    entries.push({kind, origin: origin(destination), status: Number.isInteger(status) && status >= 0 && status <= 599 ? status : null,
+      duration_ms: Math.max(0, Math.round(clock() - started)), outcome});
+    if (entries.length > limit) entries.shift();
+  };
+  const requestUrl = input => { try { return typeof input === 'string' || input instanceof URL ? String(input) : input.url; } catch { return ''; } };
+  const originalFetch = window.fetch;
+  if (originalFetch) window.fetch = function(...args) {
+    const started = clock(), url = requestUrl(args[0]);
+    const promise = Reflect.apply(originalFetch, this, args);
+    promise.then(response => record('fetch', response.url || url, response.status, started, response.ok ? 'completed' : 'http-error'),
+      () => record('fetch', url, null, started, 'failed'));
+    return promise;
+  };
+  const xhrs = new WeakMap(), open = XMLHttpRequest.prototype.open, send = XMLHttpRequest.prototype.send;
+  XMLHttpRequest.prototype.open = function(...args) {
+    const result = Reflect.apply(open, this, args);
+    xhrs.set(this, {url: requestUrl(args[1]), started: clock()});
+    return result;
+  };
+  XMLHttpRequest.prototype.send = function(...args) {
+    const info = xhrs.get(this);
+    if (info) {
+      info.started = clock();
+      this.addEventListener('loadend', () => {
+        record('xhr', this.responseURL || info.url, this.status, info.started,
+          this.status === 0 ? 'failed' : this.status >= 400 ? 'http-error' : 'completed');
+      }, {once: true});
+    }
+    return Reflect.apply(send, this, args);
+  };
+  try {
+    new PerformanceObserver(list => {
+      for (const item of list.getEntries()) record('resource', item.name, item.responseStatus, clock() - item.duration, 'observed');
+    }).observe({type: 'resource', buffered: true});
+  } catch {}
+  Object.defineProperty(window, '__aglitNetworkSnapshot', {value: () => JSON.stringify({
+    coverage: 'Top-frame fetch/XHR status and resource timing only; no headers, bodies or WebSocket messages. Cross-origin status may be unavailable. Page observations are untrusted.',
+    entries
+  })});
+})();
+"""#
 
 /** An immutable, bounded project snapshot. No native paths, HTTP port or JS bridge. */
 private final class WorkspaceWebsite: NSObject, WKURLSchemeHandler {
@@ -133,6 +201,9 @@ final class MobileVitreView: UIView, WKNavigationDelegate {
     }
   }
   private var web: WKWebView?
+  #if AGLIT_FIREFOX_PROTOTYPE
+  private var firefoxTab: AglitFirefoxTab?
+  #endif
   private weak var boundScope: MobileVitreBrowserScope?
   private func enclosingScope() -> MobileVitreBrowserScope? {
     var parent = superview
@@ -180,8 +251,22 @@ final class MobileVitreView: UIView, WKNavigationDelegate {
     let configuration = WKWebViewConfiguration()
     configuration.websiteDataStore = scope.dataStore
     configuration.preferences.javaScriptCanOpenWindowsAutomatically = false
+    configuration.userContentController.addUserScript(WKUserScript(source: mobileBrowserNetworkScript, injectionTime: .atDocumentStart, forMainFrameOnly: true))
     configuration.setURLSchemeHandler(website, forURLScheme: "aglit-workspace")
+    #if AGLIT_FIREFOX_PROTOTYPE
+    guard let tab = try? AglitFirefoxTab(configuration: configuration) else {
+      changed("Firefox prototype tab creation failed")
+      return
+    }
+    firefoxTab = tab
+    let web = tab.webView
+    web.frame = bounds
+    #else
     let web = WKWebView(frame: bounds, configuration: configuration)
+    #endif
+    #if DEBUG
+    if #available(iOS 16.4, *) { web.isInspectable = true }
+    #endif
     self.web = web; boundScope = scope
     addSubview(web)
     Self.current = self
@@ -214,7 +299,7 @@ final class MobileVitreView: UIView, WKNavigationDelegate {
       guard website.admits(action.request.url) else { decisionHandler(.cancel); return }
       decisionHandler(.allow); return
     }
-    guard admittedWebsite(action.request.url) else { decisionHandler(.cancel); return }
+    guard admittedWebsite(action.request.url) || mobileSubframeDocument(action.request.url, isMainFrame: action.targetFrame?.isMainFrame) else { decisionHandler(.cancel); return }
     if let delegate = vitreDelegate, delegate.responds(to: NSSelectorFromString("webView:decidePolicyForNavigationAction:decisionHandler:")) {
       delegate.webView?(webView, decidePolicyFor: action, decisionHandler: decisionHandler)
     } else { decisionHandler(.allow) }
@@ -304,6 +389,39 @@ final class MobileVitreView: UIView, WKNavigationDelegate {
     guard let scope = boundScope else { return }
     scope.afterCookies(action)
   }
+  func networkDiagnostics(_ resolve: @escaping RCTPromiseResolveBlock, reject: @escaping RCTPromiseRejectBlock) {
+    guard let web, Self.tab(tabId) === self else { reject("unavailable", "Browser tab is closed", nil); return }
+    let document = web.url
+    var finished = false
+    let fail: () -> Void = {
+      guard !finished else { return }; finished = true
+      reject("unavailable", "Network diagnostics unavailable for this document", nil)
+    }
+    DispatchQueue.main.asyncAfter(deadline: .now() + 3, execute: fail)
+    web.evaluateJavaScript("typeof window.__aglitNetworkSnapshot === 'function' ? window.__aglitNetworkSnapshot() : null") { [weak self] value, error in
+      guard !finished else { return }
+      guard let self, Self.tab(self.tabId) === self, self.web === web, web.url == document, error == nil,
+            let text = value as? String, text.utf8.count <= 65536,
+            let data = text.data(using: .utf8), let snapshot = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+            let entries = snapshot["entries"] as? [[String: Any]], entries.count <= 80 else { fail(); return }
+      // Revalidate the page-owned result, including removal of URL credentials.
+      let sanitized = entries.compactMap { item -> [String: Any]? in
+        guard let kind = item["kind"] as? String, ["fetch", "xhr", "resource"].contains(kind),
+              let outcome = item["outcome"] as? String, ["completed", "http-error", "failed", "observed"].contains(outcome),
+              let duration = item["duration_ms"] as? Double, duration.isFinite, duration >= 0 else { return nil }
+        var entry: [String: Any] = ["kind": kind, "outcome": outcome, "duration_ms": min(duration, 86400000)]
+        if let raw = item["origin"] as? String, raw.utf8.count <= 2048,
+           let url = URL(string: raw), let scheme = url.scheme, ["https", "http"].contains(scheme), let host = url.host {
+          var origin = URLComponents(); origin.scheme = url.scheme; origin.host = host; origin.port = url.port
+          entry["origin"] = origin.string
+        }
+        if let status = item["status"] as? Int, (0...599).contains(status) { entry["status"] = status }
+        return entry
+      }
+      finished = true
+      resolve(["coverage": "Untrusted top-frame fetch/XHR status and resource timing; no headers, bodies, URL paths/queries or WebSocket messages. Cross-origin status may be unavailable.", "entries": sanitized])
+    }
+  }
   func cancel(_ id: String) {
     #if AGLIT_VITRE_EMBEDDED
     if let call = calls.removeValue(forKey: id) { host?.cancel(id: call) }
@@ -331,6 +449,13 @@ final class MobileVitreViewManager: RCTViewManager {
 @objc(MobileVitreModule)
 final class MobileVitreModule: RCTEventEmitter {
   static weak var current: MobileVitreModule?
+  @objc(networkDiagnosticsForTab:resolver:rejecter:)
+  func networkDiagnosticsForTab(_ tabId: String, resolve: @escaping RCTPromiseResolveBlock, reject: @escaping RCTPromiseRejectBlock) {
+    DispatchQueue.main.async {
+      guard let view = MobileVitreView.tab(tabId) else { reject("unavailable", "Browser tab is closed", nil); return }
+      view.networkDiagnostics(resolve, reject: reject)
+    }
+  }
   private var listening = false
   override init() { super.init(); Self.current = self }
   override static func requiresMainQueueSetup() -> Bool { true }

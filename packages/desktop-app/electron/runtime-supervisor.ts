@@ -3,6 +3,7 @@ import { protectConsoleOutput } from '../shared/runtime/console-output';
 import 'reflect-metadata';
 import path from 'path';
 import fs from 'fs';
+import { installRuntimeSupervisorErrorReporting } from './runtime-supervisor-errors';
 
 import { app, BrowserWindow, desktopCapturer, ipcMain, session, systemPreferences } from 'electron';
 import { createDesktopCaptureSourceQuery } from './desktop-capture-source-query';
@@ -171,6 +172,8 @@ const configureUserDataPath = (): void => {
 };
 
 configureUserDataPath();
+if (process.platform === 'darwin' && process.env.AGLIT_LOCAL_GUEST === '1')
+  installRuntimeSupervisorErrorReporting(app.getPath('userData'));
 
 app
   .whenReady()

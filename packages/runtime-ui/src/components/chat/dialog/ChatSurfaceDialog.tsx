@@ -8,6 +8,7 @@ type ChatSurfaceDialogProps = {
   title: string;
   headerExtra?: ReactNode;
   children: ReactNode;
+  fitContent?: boolean;
 };
 
 export const ChatSurfaceDialog = memo(function ChatSurfaceDialog({
@@ -16,6 +17,7 @@ export const ChatSurfaceDialog = memo(function ChatSurfaceDialog({
   title,
   headerExtra,
   children,
+  fitContent = false,
 }: ChatSurfaceDialogProps) {
   return (
     <Dialog
@@ -27,7 +29,7 @@ export const ChatSurfaceDialog = memo(function ChatSurfaceDialog({
       fullScreenOnCompact
       contentScrollable={false}
       contentClassName="flex min-h-0 flex-1 flex-col p-0"
-      className="min-h-[min(70vh,640px)]"
+      className={fitContent ? 'min-h-0' : 'min-h-[min(70vh,640px)]'}
       headerContent={
         <div className="flex flex-shrink-0 items-center gap-3 border-b border-neutral-200 bg-white py-4 pl-4 pr-14 sm:py-5 sm:pl-6">
           <h2 className="min-w-0 flex-1 truncate text-base font-semibold leading-tight text-neutral-950 sm:text-lg">

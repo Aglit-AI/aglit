@@ -1,6 +1,6 @@
 import { useTypedTranslation } from '@/i18n';
 
-import { type ReactNode, memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { type ReactNode, Suspense, lazy, memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { LiveStream, type VisualFrame } from '@aglit-ai/types';
 import log from 'electron-log/renderer';
@@ -25,6 +25,7 @@ import { hasVisibleTerminalText, resolveTerminalPreviewContent } from './termina
 import { selectBestToolLiveStreamPreviewStream } from './toolLiveStreamPreviewSelection';
 
 export type ClickOverlay = { xPercent: number; yPercent: number };
+const FileLiveStreamWindow = lazy(() => import('./FileLiveStreamWindow').then(module => ({ default: module.FileLiveStreamWindow })));
 
 const normalizeTerminalIdentifier = (value: unknown): string | null => {
   if (typeof value !== 'string') {
@@ -273,20 +274,11 @@ export const ToolLiveStreamPreview = memo(function ToolLiveStreamPreview({
           }
         }
 
-        // Check for non-.ansi terminal frames (might be screenshots)
-        for (let i = stream.frames.length - 1; i >= 0; i--) {
-          const frame = stream.frames[i];
-          if ('path' in frame && frame.path && !isTerminalTranscriptPath(frame.path)) {
-            const src = resolveAssetUrl ? resolveAssetUrl(frame.path) : frame.path;
-            return { type: 'visual' as const, src, terminalPath: null, assetId: frame.path };
-          }
-        }
-
         if (!streamIsFile) {
-          // Find the most recent terminal frame with .ansi content
+          // Both ANSI and plain terminal frames are text, regardless of extension.
           for (let i = stream.frames.length - 1; i >= 0; i--) {
             const frame = stream.frames[i];
-            if (frame?.type === 'terminal' && 'path' in frame && frame.path) {
+            if (frame?.type === 'terminal' && frame.path) {
               return { type: 'terminal' as const, src: null, terminalPath: frame.path };
             }
           }
@@ -646,6 +638,15 @@ export const ToolLiveStreamPreview = memo(function ToolLiveStreamPreview({
     }
     return resolveAssetUrl ? resolveAssetUrl(proofImagePath) : proofImagePath;
   }, [proofImagePath, resolveAssetUrl, failedFrameSrc]);
+
+  if (isFilePreviewStream && liveStreamEntry?.frames.some(frame => frame?.type === 'file')) {
+    return (
+      <Suspense fallback={null}>
+        <FileLiveStreamWindow event={liveStreamEntry} variant="preview" showControls={false}
+          hideWindowHeader borderless fitPreviewToContent compact />
+      </Suspense>
+    );
+  }
 
   // Keep stream subscriptions and receipt hydration mounted while empty.
   if (!loadedFrameSrc && !proofImageSrc && !terminalPreviewState.hasRenderableContent) return null;

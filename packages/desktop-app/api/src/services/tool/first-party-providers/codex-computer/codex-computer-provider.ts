@@ -63,21 +63,28 @@ export class CodexComputerProvider implements FirstPartyToolProvider {
   }
 
   private async authorize(name: string, context: ToolExecutionContext): Promise<void> {
-    const agent = await container.resolve(AgentManagementService).getAgent(context.agentId!);
-    if (!agent) throw new Error('Authenticated native agent required.');
-    const security = agent.securityConfig ?? (agent as any).security;
-    const [browser, desktop] = await Promise.all([
-      container.resolve(BrowserProfileService).getProfile(security?.browserProfileId ?? DEFAULT_BROWSER_PROFILE_IDS.NO_SANDBOX),
-      name === 'p1_codex_computer' ? container.resolve(DesktopAppProfileService).getProfile(
-        security?.desktopAppProfileId ?? DEFAULT_DESKTOP_APP_PROFILE_IDS.ALL_APPS_AND_DESKTOP) : Promise.resolve(null),
-    ]);
-    if (!browser || (browser.settings.securitySettings?.allowedOrigins?.length ?? 0) > 0 ||
-      (browser.settings.networkAccessControls?.allowedDomains?.length ?? 0) > 0 ||
-      browser.settings.networkAccessControls?.allowAllByDefault === false ||
-      (name === 'p1_codex_computer' && (!desktop || !desktop.settings.securitySettings.allowedAppIds.includes('*')))) {
-      throw new Error('Native code requires unrestricted control profiles.');
+    try {
+      const agent = await container.resolve(AgentManagementService).getAgent(context.agentId!);
+      if (!agent) throw new Error('Authenticated native agent required.');
+      const security = agent.securityConfig ?? (agent as any).security;
+      const [browser, desktop] = await Promise.all([
+        container.resolve(BrowserProfileService).getProfile(security?.browserProfileId ?? DEFAULT_BROWSER_PROFILE_IDS.NO_SANDBOX),
+        name === 'p1_codex_computer' ? container.resolve(DesktopAppProfileService).getProfile(
+          security?.desktopAppProfileId ?? DEFAULT_DESKTOP_APP_PROFILE_IDS.ALL_APPS_AND_DESKTOP) : Promise.resolve(null),
+      ]);
+      if (!browser || (browser.settings.securitySettings?.allowedOrigins?.length ?? 0) > 0 ||
+        (browser.settings.networkAccessControls?.allowedDomains?.length ?? 0) > 0 ||
+        browser.settings.networkAccessControls?.allowAllByDefault === false ||
+        (name === 'p1_codex_computer' && (!desktop || !desktop.settings.securitySettings.allowedAppIds.includes('*')))) {
+        throw new Error('Native code requires unrestricted control profiles.');
+      }
+    } catch (error) {
+      if (context.agentId && context.sessionId) {
+        await Promise.allSettled([this.service.revoke(context.agentId, context.sessionId),
+          this.browserService.revoke(context.agentId, context.sessionId)]);
+      }
+      throw error;
     }
-
   }
   async executeTool(name: string, args: Record<string, any>, context?: ToolExecutionContext) {
     try {
@@ -237,7 +244,7 @@ export class CodexComputerProvider implements FirstPartyToolProvider {
       const capture = async (code: string, title: string, signal?: AbortSignal, nativeFrameStream = false, receiptPrefix?: string) => {
         await this.authorize(name, context); // Revalidate background capture after profile changes.
         const started = performance.now();
-        const { result, invocationId } = await service.execute(context.agentId!, context.sessionId!, code, title, signal, Boolean(receiptPrefix));
+        const { result, invocationId } = await service.execute(context.agentId!, context.sessionId!, code, title, signal, Boolean(receiptPrefix), () => this.authorize(name, context));
         if (signal?.aborted) throw new Error('Native capture cancelled.');
         let capturedTabId: string | undefined;
         let capturedWindowName: string | undefined;

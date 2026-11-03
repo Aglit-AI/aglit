@@ -1,7 +1,7 @@
 import { resolveSessionAssetSrc } from '@/components/shared/SecureMedia';
 import { useTypedTranslation } from '@/i18n';
 
-import { memo } from 'react';
+import { memo, type ReactNode } from 'react';
 
 import { CheckCircle2, XCircle } from 'lucide-react';
 
@@ -36,6 +36,8 @@ const resolveProofPreviewUri = (proof: Record<string, unknown> | null): string |
 
 /** Actual tool output format from mark-todo-done.ts */
 interface MarkTodoDoneToolOutput {
+  success?: boolean;
+  error?: unknown;
   todoId: string;
   content: string;
   status: string;
@@ -57,12 +59,13 @@ interface MarkTodoDoneToolOutput {
 }
 
 /** Response preview for p1_todo action=mark_done - shows success/failure */
-export const MarkTodoDoneResponse = memo(({ args, result, isError, _meta }: ToolResponseProps) => {
+export const MarkTodoDoneResponse = memo(({ args, result, isError, _meta, proofPreview }: ToolResponseProps & { proofPreview?: ReactNode }) => {
   const { t } = useTypedTranslation();
   // Extract typed output from execution._meta.result (first-party tools nest data here)
   const typedResult = extractTypedOutput<MarkTodoDoneToolOutput>(result, _meta);
 
-  const success = !isError;
+  const resultIsError = Boolean(result && typeof result === 'object' && (result as { isError?: boolean }).isError);
+  const success = !isError && !resultIsError && typedResult?.success !== false && !typedResult?.error;
   const content = typedResult?.content;
   const completionSummary =
     typedResult?.completionSummary ||
@@ -86,7 +89,7 @@ export const MarkTodoDoneResponse = memo(({ args, result, isError, _meta }: Tool
 
   return (
     <ScreenshotPreview
-      screenshotUrl={proofFrameUrl ?? undefined}
+      screenshotUrl={success && !proofPreview ? proofFrameUrl ?? undefined : undefined}
       icon={
         success ? (
           isCancelled ? (
@@ -108,7 +111,9 @@ export const MarkTodoDoneResponse = memo(({ args, result, isError, _meta }: Tool
           : t('toolResponse.failedToUpdateTodo')
       }
     >
-      {todoLabel || completionSummary || proofLabel ? (
+      {!success ? <div role="alert" className="text-[10px] text-rose-700">{t('toolResponse.failedToUpdateTodo')}</div> : null}
+      {success && proofPreview ? <div className="min-w-0 overflow-hidden rounded-md border border-border">{proofPreview}</div> : null}
+      {success && (todoLabel || completionSummary || proofLabel) ? (
         <div className="space-y-1 rounded-md border border-border bg-muted/40 px-2 py-1.5 text-[10px] text-foreground">
           {todoLabel ? (
             <div className="leading-relaxed">

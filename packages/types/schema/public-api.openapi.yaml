@@ -3699,7 +3699,7 @@ components:
           type: string
           format: uri
           enum:
-            - https://apps.apple.com/app/id6826745396
+            - https://apps.apple.com/app/id6754395814
             - https://apps.microsoft.com/detail/9NXF276M579P
         available:
           type: boolean
@@ -6477,7 +6477,7 @@ components:
         requestId: { type: string, format: uuid }
         teamId: { type: string, minLength: 1, maxLength: 128, description: Existing team to update; omission creates a new account-owned team. }
         companyId: { type: string, minLength: 1, maxLength: 128, description: Existing policy scope when importing an existing team. The backend independently verifies accepted administration and device ownership; this identifier grants no access. }
-        teamName: { type: string, minLength: 1, maxLength: 120 }
+        teamName: { type: string, minLength: 1, maxLength: 120, description: Unique for this owner after trimming and case folding. Different owners may use the same name; presentation disambiguates them by owner email. }
         workspaceId: { type: string, minLength: 1, maxLength: 128 }
         managerAgentId: { type: string, minLength: 1, maxLength: 128 }
         managerDeviceId: { type: string, minLength: 1, maxLength: 128 }
@@ -7325,8 +7325,9 @@ components:
           required: [id, name, role]
           description: Code-owned team presentation. Does not grant workspace or device access.
           properties:
-            id: { type: string }
+            id: { type: string, minLength: 1 }
             name: { type: string }
+            ownerEmail: { type: string, format: email, description: Verified team owner email for duplicate-name disambiguation. }
             role: { type: string, enum: [Manager, IC] }
         deviceId:
           type: string
@@ -7555,6 +7556,7 @@ components:
             - email_code
     PublicApiDemoRequest:
       type: object
+      additionalProperties: false
       required:
         - email
       properties:
@@ -7565,19 +7567,6 @@ components:
           type: string
           enum:
             - whitelist
-            - hire_employee
-        maxAnnualCommitUsd:
-          type: integer
-          minimum: 1
-        computerCount:
-          type: integer
-          minimum: 1
-        workflowDescription:
-          type: string
-          maxLength: 4000
-        workflowFrequency:
-          type: string
-          maxLength: 1000
     PublicApiDemoRequestResponse:
       type: object
       required:
@@ -7600,7 +7589,6 @@ components:
           type: string
           enum:
             - whitelist
-            - hire_employee
     PublicApiRefreshTokenRequest:
       type: object
       required:

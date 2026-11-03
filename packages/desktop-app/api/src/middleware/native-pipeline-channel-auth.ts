@@ -12,13 +12,14 @@ import { resolveWorkspaceScope } from '../services/tool/first-party-providers/sy
 import { resolveLocalAttentionOwner } from '../services/remote/notification-session-scope';
 import { getLocalSessionDeviceId } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
 import { prepareRemoteChannelResponse, admitPreparedRemoteChannel } from './remote-channel-principal';
+import { resolveOwnerPipelineEndpoints, ownerPipelineAgentId } from '../services/core/native-pipeline-owner-scope';
 
 const { verifyThirdPartyDeviceRequest } = require('../../../../public-api/src/worker/third-party-api/device-signature-auth') as {
   verifyThirdPartyDeviceRequest(input: Record<string, unknown>): Promise<any>;
 };
 const routes = /^\/remote-access\/api\/pipelines\/native\/(admissions|receipts|logs)$/;
 export type NativePipelinePeer = Readonly<{
-  sourceDeviceId: string; targetDeviceId: string; workspaceId: string; sourceKeyFingerprint: string;
+  sourceDeviceId: string; targetDeviceId: string; workspaceId?: string; scopeKind?: 'workspace' | 'owner-account'; ownerId?: string; targetKeyFingerprint?: string; sourceKeyFingerprint: string;
 }>;
 type Principal = NativePipelinePeer & { payload: unknown; targetOwnerEmail: string };
 const principals = new WeakMap<Request, Principal>();
@@ -26,9 +27,21 @@ export const getAuthenticatedNativePipelineRequest = (req: Request): Principal |
 
 /** Installed roster keys prove endpoints only. Target owner grants authorize
  * native application operations later; transport membership never grants execution. */
-export async function resolveNativePipelinePeer(storage: FileStorageManager, sourceDeviceId: string) {
-  const scope = await resolveWorkspaceScope(storage, {});
+export async function resolveNativePipelinePeer(storage: FileStorageManager, sourceDeviceId: string, scopeKind?: 'workspace' | 'owner-account') {
   const targetDeviceId = getLocalSessionDeviceId();
+  if (!isPipelineDeviceId(sourceDeviceId) || !isPipelineDeviceId(targetDeviceId) || sourceDeviceId === targetDeviceId)
+    throw Error('Native pipeline endpoint scope denied');
+  if (scopeKind === 'owner-account') {
+    const owner = await resolveOwnerPipelineEndpoints(storage, [sourceDeviceId, targetDeviceId]);
+    const privateKey = await fs.readFile(path.join(storage.userDataPath, 'app-rsa-key.pem'), 'utf8');
+    if (!createPublicKey(privateKey).export({ type: 'spki', format: 'der' }).equals(createPublicKey(owner.keys.get(targetDeviceId)!).export({ type: 'spki', format: 'der' })))
+      throw Error('Native pipeline target identity denied');
+    return { sourceDeviceId, targetDeviceId, scopeKind: 'owner-account' as const, ownerId: owner.ownerId,
+      workspaceId: undefined, targetKeyFingerprint: createHash('sha256').update(createPublicKey(owner.keys.get(targetDeviceId)!).export({ type: 'spki', format: 'der' })).digest('hex'), keys: owner.keys, privateKey, targetOwnerEmail: owner.email,
+      sourceKeyFingerprint: createHash('sha256').update(createPublicKey(owner.keys.get(sourceDeviceId)!).export({ type: 'spki', format: 'der' })).digest('hex'),
+      targetAgentId: ownerPipelineAgentId(targetDeviceId) };
+  }
+  const scope = await resolveWorkspaceScope(storage, {});
   if (!scope.workspaceId || !/^[A-Za-z0-9_-]{1,256}$/.test(scope.workspaceId) ||
       !isPipelineDeviceId(sourceDeviceId) || !isPipelineDeviceId(targetDeviceId) ||
       sourceDeviceId === targetDeviceId) throw Error('Native pipeline endpoint scope denied');
@@ -60,7 +73,8 @@ export async function authenticateNativePipelineChannel(req: Request, res: Respo
     const envelope = parseManagedDeviceEnvelope(req.body);
     if (JSON.stringify(envelope) !== rawBody || envelope.method !== 'POST' || envelope.path !== routePath)
       return deny(403, 'Sealed native pipeline route mismatch');
-    const peer = await resolveNativePipelinePeer(container.resolve<FileStorageManager>('StorageManager'), envelope.sourceDeviceId);
+    const peer = await resolveNativePipelinePeer(container.resolve<FileStorageManager>('StorageManager'), envelope.sourceDeviceId,
+      envelope.agentId === ownerPipelineAgentId(envelope.targetDeviceId) ? 'owner-account' : undefined);
     if (peer.targetDeviceId !== envelope.targetDeviceId || peer.targetAgentId !== envelope.agentId)
       return deny(403, 'Sealed native pipeline destination mismatch');
     const headers = new Headers();
@@ -81,7 +95,7 @@ export async function authenticateNativePipelineChannel(req: Request, res: Respo
     catch { return deny(400, 'Invalid native pipeline request'); }
     principals.set(req, Object.freeze({
       sourceDeviceId: peer.sourceDeviceId, targetDeviceId: peer.targetDeviceId,
-      workspaceId: peer.workspaceId, sourceKeyFingerprint: peer.sourceKeyFingerprint, targetOwnerEmail: peer.targetOwnerEmail, payload,
+      workspaceId: peer.workspaceId, ...('scopeKind' in peer ? { scopeKind: peer.scopeKind, ownerId: peer.ownerId, targetKeyFingerprint: peer.targetKeyFingerprint } : {}), sourceKeyFingerprint: peer.sourceKeyFingerprint, targetOwnerEmail: peer.targetOwnerEmail, payload,
     }));
     req.body = payload;
     return true;
@@ -91,11 +105,11 @@ export async function authenticateNativePipelineChannel(req: Request, res: Respo
 /** Revalidate at actual admission opening, including after a durable queue wait. */
 export async function revalidateNativePipelineAuthorization(grant: NativePipelinePeer & { actorEmail: string; revokedAt?: string }): Promise<NativePipelinePeer> {
   if (grant.revokedAt) throw Error('Native pipeline authorization revoked');
-  const peer = await resolveNativePipelinePeer(container.resolve<FileStorageManager>('StorageManager'), grant.sourceDeviceId);
+  const peer = await resolveNativePipelinePeer(container.resolve<FileStorageManager>('StorageManager'), grant.sourceDeviceId, grant.scopeKind);
   if (peer.sourceDeviceId !== grant.sourceDeviceId || peer.targetDeviceId !== grant.targetDeviceId ||
-      peer.workspaceId !== grant.workspaceId || peer.sourceKeyFingerprint !== grant.sourceKeyFingerprint ||
+      peer.workspaceId !== grant.workspaceId || ('ownerId' in peer ? peer.ownerId : undefined) !== grant.ownerId || ('targetKeyFingerprint' in peer ? peer.targetKeyFingerprint : undefined) !== grant.targetKeyFingerprint || peer.sourceKeyFingerprint !== grant.sourceKeyFingerprint ||
       peer.targetOwnerEmail !== grant.actorEmail)
     throw Error('Native pipeline owner or endpoint authorization changed');
   return { sourceDeviceId: peer.sourceDeviceId, targetDeviceId: peer.targetDeviceId,
-    workspaceId: peer.workspaceId, sourceKeyFingerprint: peer.sourceKeyFingerprint };
+    workspaceId: peer.workspaceId, ...('scopeKind' in peer ? { scopeKind: peer.scopeKind, ownerId: peer.ownerId, targetKeyFingerprint: peer.targetKeyFingerprint } : {}), sourceKeyFingerprint: peer.sourceKeyFingerprint };
 }

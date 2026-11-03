@@ -1,10 +1,13 @@
 import type {
+  LiveStream,
   SessionMessageAttachment,
   SessionTodoItem,
   ToolExecutionRecord,
 } from '@aglit-ai/types';
 
 import { normalizeToolIdentifier } from '../toolIdentifiers';
+import { extractTypedOutput } from '../tools/shared';
+import { resolveToolPreviewFrame, resolveToolPreviewMetadata } from '../utils/toolPreview';
 
 export type CompletedTodoProofItem = {
   id: string;
@@ -12,6 +15,7 @@ export type CompletedTodoProofItem = {
   kind?: 'todo' | 'task';
   completionSummary?: string;
   proofLabel?: string;
+  proofExecutionId?: string;
   /** Original playable/downloadable proof asset. */
   proofAssetPath?: string;
   proofMimeType?: string;
@@ -38,13 +42,12 @@ const resolveProofFields = (
   proof: Record<string, unknown> | null
 ): Pick<
   CompletedTodoProofItem,
-  'proofLabel' | 'proofAssetPath' | 'proofMimeType' | 'proofImagePath'
+  'proofLabel' | 'proofAssetPath' | 'proofMimeType' | 'proofImagePath' | 'proofExecutionId'
 > => {
   if (!proof) return {};
   const proofLabel =
     readTrimmedString(proof.displayName) ??
-    readTrimmedString(proof.caption) ??
-    readTrimmedString(proof.toolName);
+    readTrimmedString(proof.caption);
   const proofAssetUri =
     readTrimmedString(proof.assetUri) ??
     readTrimmedString(proof.sourceImageAssetUri) ??
@@ -59,13 +62,27 @@ const resolveProofFields = (
     readTrimmedString(proof.sessionAssetUri) ??
     readTrimmedString(proof.screenshotPath);
   const proofAssetPath = proofAssetUri ?? proofImagePath;
+  const proofExecutionId = readTrimmedString(proof.toolExecutionId) ?? readTrimmedString(proof.id);
   return {
+    ...(proofExecutionId ? { proofExecutionId } : {}),
     ...(proofLabel ? { proofLabel } : {}),
     ...(proofAssetPath ? { proofAssetPath } : {}),
     ...(proofMimeType ? { proofMimeType } : {}),
     ...(proofImagePath ? { proofImagePath } : {}),
   };
 };
+
+/** Use the same persisted screenshot selection as the source tool card on every client. */
+export const resolveTodoProofImagePath = (
+  execution: ToolExecutionRecord | null | undefined,
+  streams: LiveStream[] = []
+): string | undefined => execution ? resolveToolPreviewFrame({
+  normalizedToolId: normalizeToolIdentifier(execution.toolId || execution.toolName || ''),
+  args: (execution.arguments ?? {}) as Record<string, unknown>,
+  metadata: resolveToolPreviewMetadata(execution),
+  executionId: execution.id,
+  streams,
+}).frame?.path : undefined;
 
 const resolveToolAction = (tool: ToolExecutionRecord): string => {
   const rawArgs =
@@ -94,10 +111,7 @@ export const resolveCompletedTodoProofItem = (
   if (tool.isError || !isTodoMarkDoneTool(tool)) {
     return null;
   }
-  const resultEnvelope = asRecord(tool.result);
-  // Persisted BaseTool results wrap the tool's canonical payload in `_meta.result`.
-  // Prefer that payload while retaining support for older unwrapped executions.
-  const rawResult = asRecord(asRecord(resultEnvelope?._meta)?.result) ?? resultEnvelope;
+  const rawResult = extractTypedOutput<Record<string, unknown>>(tool.result, tool.metadata);
   const rawArgs =
     tool.arguments && typeof tool.arguments === 'object'
       ? (tool.arguments as Record<string, unknown>)
@@ -299,6 +313,7 @@ export const resolveCompletedTodoProofItemsFromMetadata = (
       }
       const kind = record.kind === 'todo' ? 'todo' : undefined;
       const completionSummary = readTrimmedString(record.completionSummary);
+      const proofExecutionId = readTrimmedString(record.proofExecutionId);
       const storedProofImagePath = readTrimmedString(record.proofImagePath);
       const storedProofAssetPath = readTrimmedString(record.proofAssetPath);
       const proofMimeType = readTrimmedString(record.proofMimeType);
@@ -314,6 +329,7 @@ export const resolveCompletedTodoProofItemsFromMetadata = (
         content,
         ...(kind ? { kind } : {}),
         ...(completionSummary ? { completionSummary } : {}),
+        ...(proofExecutionId ? { proofExecutionId } : {}),
         ...(proofLabel ? { proofLabel } : {}),
         ...(proofAssetPath ? { proofAssetPath } : {}),
         ...(proofMimeType ? { proofMimeType } : {}),

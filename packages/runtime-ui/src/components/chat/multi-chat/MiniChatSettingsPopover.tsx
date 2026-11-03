@@ -1,3 +1,4 @@
+import { isMobileNativeRuntimeView } from '../../../api/private-native-runtime';
 import { type ReactNode, useEffect, useMemo, useState } from 'react';
 
 import {
@@ -57,6 +58,7 @@ type Props = {
 };
 type Tab = 'participants' | 'tasks' | 'task' | 'audit' | 'models' | 'permissions' | 'approvals';
 type AgentConfig = {
+  connectionId?: string | null;
   useModelProxy?: boolean;
   model?: string;
   provider?: string;
@@ -173,6 +175,9 @@ export function MiniChatSettingsPopover({ chat, buttonClassName, children, open:
   const [provider, setProvider] = useState<Provider>('codex');
   const [model, setModel] = useState(DEFAULT_CODEX_MODEL);
   const [useModelProxy, setUseModelProxy] = useState(false);
+  const [connectionId, setConnectionId] = useState<string | null>(null);
+  const [accountSelectionSupported, setAccountSelectionSupported] = useState(false);
+  const [modelsValid, setModelsValid] = useState(false);
   const [nativeModels, setNativeModels] = useState<boolean | null>(null);
   const [approvalMode, setApprovalMode] = useState<'intelligent' | 'read_only' | 'all'>(
     'intelligent'
@@ -199,17 +204,18 @@ export function MiniChatSettingsPopover({ chat, buttonClassName, children, open:
     setNativeModels(null);
     setConfig(null);
     void (async () => {
-      const view = await apiClient.call<{ success: boolean; catalog: unknown; settings: { provider: Provider | null; model: string | null; useModelProxy?: boolean } }>({
+      const view = await apiClient.call<{ success: boolean; catalog: unknown; accounts?: unknown[]; settings: { provider: Provider | null; model: string | null; useModelProxy?: boolean; connectionId?: string | null } }>({
         method: 'GET', path: `/agents/${encodeURIComponent(chat.agentId)}/model-catalog`, skipCache: true,
       });
       if (disposed) return;
       if (!view?.success || !Object.hasOwn(view, 'catalog')) throw Error('Could not check model account.');
       setNativeModels(view.catalog !== null);
+      setAccountSelectionSupported(Array.isArray(view.accounts));
       if (view.catalog !== null) {
         if (!view.settings || typeof view.settings.provider !== 'string' || typeof view.settings.model !== 'string')
           throw Error('Configured model unavailable.');
-        const next = { provider: view.settings.provider, model: view.settings.model, useModelProxy: view.settings.useModelProxy === true };
-        setConfig(next); setProvider(next.provider); setModel(next.model); setUseModelProxy(next.useModelProxy); return;
+        const next = { provider: view.settings.provider, model: view.settings.model, useModelProxy: view.settings.useModelProxy === true, connectionId: view.settings.connectionId ?? null };
+        setConfig(next); setProvider(next.provider); setModel(next.model); setUseModelProxy(next.useModelProxy); setConnectionId(next.connectionId); return;
       }
       const result = await executeTool({
         agentId: 'root-agent',
@@ -225,6 +231,7 @@ export function MiniChatSettingsPopover({ chat, buttonClassName, children, open:
       const next = (result.data as { agent?: AgentConfig }).agent ?? null;
       setConfig(next);
       setUseModelProxy(next?.useModelProxy === true);
+      setConnectionId(next?.connectionId ?? null);
       const nextProvider = (next?.provider as Provider | undefined) ?? 'codex';
       setProvider(nextProvider);
       setModel(next?.model || getProviderModels(nextProvider)[0]?.id || '');
@@ -364,7 +371,7 @@ export function MiniChatSettingsPopover({ chat, buttonClassName, children, open:
       if (nativeModels && changes.provider && changes.model) {
         const result = await apiClient.call<{ success: boolean }>({
           method: 'PUT', path: `/agents/${encodeURIComponent(chat.agentId)}/model-catalog`,
-          body: { provider: changes.provider, model: changes.model, useModelProxy: changes.useModelProxy === true },
+          body: { provider: changes.provider, model: changes.model, useModelProxy: changes.useModelProxy === true, ...(accountSelectionSupported ? { connectionId: changes.connectionId ?? null } : {}) },
         });
         if (!result.success) throw Error('Could not save account model.');
       } else {
@@ -420,7 +427,7 @@ export function MiniChatSettingsPopover({ chat, buttonClassName, children, open:
       >
         <div className="grid gap-4 sm:min-h-[430px] sm:grid-cols-[170px_minmax(0,1fr)]">
           <nav className="flex gap-1 overflow-x-auto border-b pb-2 sm:flex-col sm:border-b-0 sm:border-r sm:pr-3">
-            {tabs.map(({ id, label, Icon }) => (
+            {tabs.filter(({ id }) => !isMobileNativeRuntimeView() || !['participants', 'permissions', 'approvals'].includes(id)).map(({ id, label, Icon }) => (
               <button
                 key={id}
                 type="button"
@@ -648,16 +655,17 @@ export function MiniChatSettingsPopover({ chat, buttonClassName, children, open:
                 <div className="rounded-xl border p-4">
                   <ProviderModelSelector appearance="light" agentId={chat.agentId} provider={provider} model={model}
                     disabled={busy || nativeModels === null || !config}
+                    connectionId={connectionId} onConnectionChange={accountSelectionSupported ? setConnectionId : undefined} onValidityChange={setModelsValid}
                     useModelProxy={useModelProxy} onModelProxyChange={nativeModels ? setUseModelProxy : undefined}
                     onChange={(nextProvider, nextModel) => { setProvider(nextProvider); setModel(nextModel); }} />
                   <button
                     type="button"
                     disabled={
-                      busy || !config || nativeModels === null || !model || (model === config?.model && provider === config?.provider && useModelProxy === (config?.useModelProxy === true))
+                      busy || !modelsValid || !config || nativeModels === null || !model || (model === config?.model && provider === config?.provider && connectionId === (config?.connectionId ?? null) && useModelProxy === (config?.useModelProxy === true))
                     }
                     onClick={() =>
                       void saveConfig(
-                        { provider, model, ...(nativeModels ? { useModelProxy } : {}) },
+                        { provider, model, connectionId, ...(nativeModels ? { useModelProxy } : {}) },
                         'Model saved. New runs will use this model.'
                       )
                     }

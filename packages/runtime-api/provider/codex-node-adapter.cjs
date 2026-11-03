@@ -613,6 +613,11 @@ function createCodexSystemAdapter(bindings) {
             const selectedConnection = directDevelopmentAccount ? null : resolveNativeModelConnection(env);
             const modelConnectionEnvKey = 'AGLIT_PROXY_DUMMY_TOKEN';
             const modelConnectionBaseUrl = selectedConnection?.baseUrl ?? '';
+            const realtimeBroker = selectedConnection ? new URL(modelConnectionBaseUrl) : null;
+            const nativeVoiceConfig = realtimeBroker && realtimeBroker.protocol === 'http:' &&
+                realtimeBroker.hostname === '127.0.0.1'
+                ? `experimental_realtime_webrtc_call_base_url = ${JSON.stringify(realtimeBroker.origin + '/backend-api/codex')}\nexperimental_realtime_ws_base_url = ${JSON.stringify(realtimeBroker.origin + '/v1')}\n`
+                : '';
             env.OPENAI_BASE_URL = (0, exports.resolveCodexOpenAiCompatibleBaseUrl)(modelConnectionBaseUrl);
             if (selectedConnection) env.OPENAI_API_KEY = selectedConnection.token;
             // Attribution belongs to this native session, never the shared relay process. These
@@ -634,6 +639,12 @@ function createCodexSystemAdapter(bindings) {
             const modelProviderConfigLine = directDevelopmentAccount
                 ? 'model_provider = "openai"\ncli_auth_credentials_store = "ephemeral"\n'
                 : 'model_provider = "model_connection"\n';
+            // A local development model can spend several minutes prefilling before
+            // its first event. Keep the normal inactive-stream deadline everywhere else.
+            const streamIdleTimeoutMs = process.env.NODE_ENV === 'development' &&
+                process.env.AGLIT_LOCAL_MODEL_STREAM_IDLE_MS === '600000' &&
+                /^http:\/\/127\.0\.0\.1:[0-9]{1,5}\/v1\/?$/.test(modelConnectionBaseUrl)
+                ? 600000 : 180000;
             const modelConnectionConfig = directDevelopmentAccount ? '' : `[model_providers.model_connection]
 name = "Model connection"
 base_url = "${escapeTomlString(modelConnectionBaseUrl)}"
@@ -643,7 +654,7 @@ requires_openai_auth = false
 supports_websockets = false
 # Bound inactive response streams, not tool execution or the whole agent turn.
 # Each retry is surfaced by the native conversation as persisted chat progress.
-stream_idle_timeout_ms = 180000
+stream_idle_timeout_ms = ${streamIdleTimeoutMs}
 stream_max_retries = 2
 http_headers = { ${attributionHeaderConfig} }
 
@@ -695,7 +706,7 @@ enabled = true
                 ? `service_tier = "${defaultSettings.serviceTier}"\n`
                 : '';
             const developerInstructions = params.developerInstructions ?? '';
-            return `${modelProviderConfigLine}trust_level = "trusted"
+            return `${modelProviderConfigLine}${nativeVoiceConfig}trust_level = "trusted"
 model_reasoning_effort = "${defaultSettings.reasoningEffort}"
 ${serviceTierConfigLine}${nativeSearchEnabled ? 'approval_policy = "never"\nallow_login_shell = false\n' : ''}experimental_use_exec_command_tool = ${nativeSearchEnabled ? 'true' : 'false'}
 include_apply_patch_tool = ${nativeIoEnabled ? 'true' : 'false'}

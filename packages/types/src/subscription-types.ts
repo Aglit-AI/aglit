@@ -1,5 +1,5 @@
 /**
- * Subscription Service Types for Enterprise Desktop
+ * Subscription service types
  *
  * Provides TypeScript definitions for Stripe-based subscription management
  * including plans, checkout, customer information, and payment processing.
@@ -67,15 +67,6 @@ export interface CheckoutURLResponse {
   url?: string;
   errorCode?: CheckoutErrorCode;
   seatWarning?: string;
-}
-
-export interface EnterpriseSeatRecord {
-  domain: string;
-  totalSeats: number;
-  usedSeats: number;
-  updatedAt: string;
-  lastSeatChangeAt?: string;
-  notes?: string;
 }
 
 export interface CheckoutSessionOptions {

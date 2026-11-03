@@ -90,10 +90,9 @@ export const selectBestToolLiveStreamPreviewStream = (
       : null;
 
   if (normalizedPreferredSessionId) {
-    const sessionMatch = streamsBySession[normalizedPreferredSessionId]?.[streamId];
-    if (sessionMatch) {
-      return sessionMatch;
-    }
+    // Stream IDs (notably mobile-browser and display-1) repeat across chats.
+    // Missing hydration in an explicit chat must not borrow another chat's pixels.
+    return streamsBySession[normalizedPreferredSessionId]?.[streamId] ?? null;
   }
 
   let bestMatch: LiveStream | null = null;

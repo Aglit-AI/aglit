@@ -1,3 +1,5 @@
+import { closeTopDialog } from '../hooks/useEscapeToClose';
+
 export const detectMobileEmbed = (): boolean => {
   if (typeof window === 'undefined') {
     return false;
@@ -340,6 +342,7 @@ export const requestMobileRemoteSessionMaterial = (
 };
 
 export const handleMobileBackNavigation = (): void => {
+  if (closeTopDialog()) return;
   if (typeof window === 'undefined') {
     return;
   }

@@ -47,11 +47,14 @@ class AppleToolchainCustody:
 
     def hold(self, path, directory=False, maximum=512 * 1024 * 1024):
         path = Path(path)
+        xcode = (len(path.parts) > 4 and path.parts[1] == 'Applications' and
+                 re.fullmatch(r'Xcode[^/\r\n\x00]*\.app', path.parts[2]) and
+                 path.parts[3:5] == ('Contents', 'Developer'))
+        command_line_tools = Path('/Library/Developer/CommandLineTools')
+        clt = path == command_line_tools or command_line_tools in path.parents
         require(path.is_absolute() and os.path.normpath(str(path)) == str(path) and
-                len(path.parts) > 4 and path.parts[1] == 'Applications' and
-                re.fullmatch(r'Xcode[^/\r\n\x00]*\.app', path.parts[2]) and
-                path.parts[3:5] == ('Contents', 'Developer'), 'compiler-custody')
-        bundle = Path(*path.parts[:3])
+                (xcode or clt), 'compiler-custody')
+        bundle = Path(*path.parts[:3]) if xcode else command_line_tools
         require(self.bundle in (None, bundle), 'compiler-custody')
         self.bundle = bundle
         for current in [Path('/'), *reversed(path.parents), path]:

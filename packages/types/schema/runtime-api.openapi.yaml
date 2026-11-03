@@ -147,7 +147,7 @@ components:
     ModelEndpointRegistration: {"type":"object","additionalProperties":false,"required":["device_id","name","identity_fingerprint","expected_revision"],"properties":{"device_id":{"type":"string","minLength":1,"maxLength":200,"pattern":"^[A-Za-z0-9._:-]+$"},"name":{"type":"string","minLength":1,"maxLength":100},"identity_fingerprint":{"type":"string","pattern":"^[a-f0-9]{64}$"},"expected_revision":{"type":"integer","minimum":0},"challenge_id":{"type":"string","minLength":1,"maxLength":256},"code":{"type":"string","pattern":"^[0-9]{4,12}$"}}}
     ModelConnectionPreference: {"type":"object","additionalProperties":false,"required":["connection_id","expected_revision"],"properties":{"connection_id":{"anyOf":[{"type":"string","minLength":1,"maxLength":200,"pattern":"^[A-Za-z0-9._:-]+$"},{"type":"null"}]},"expected_revision":{"type":"integer","minimum":0}}}
     ModelEndpointPublication: {"type":"object","additionalProperties":false,"required":["connection_id","model_id","published","expected_revision"],"properties":{"connection_id":{"type":"string","pattern":"^local:[A-Za-z0-9._:-]{1,180}$"},"model_id":{"type":"string","pattern":"^[A-Za-z0-9][A-Za-z0-9._:/-]{0,255}$"},"published":{"type":"boolean"},"expected_revision":{"type":"integer","minimum":0}}}
-    ModelConnection: {"type":"object","additionalProperties":false,"required":["id","name","kind","available","models"],"properties":{"id":{"type":"string","minLength":1,"maxLength":200,"pattern":"^[A-Za-z0-9._:-]+$"},"name":{"type":"string"},"kind":{"type":"string","enum":["local","remote"]},"device_id":{"type":"string","minLength":1,"maxLength":200,"pattern":"^[A-Za-z0-9._:-]+$"},"identity_fingerprint":{"type":"string","pattern":"^[a-f0-9]{64}$"},"available":{"type":"boolean"},"models":{"type":"array","maxItems":512,"items":{"type":"object","additionalProperties":false,"required":["id","name","provider"],"properties":{"id":{"type":"string","minLength":1,"maxLength":256},"name":{"type":"string","maxLength":200},"provider":{"type":"string","minLength":1,"maxLength":200,"pattern":"^[A-Za-z0-9._:-]+$"},"transport":{"type":"string","enum":["provider-credential","private-endpoint"]}}}}}}
+    ModelConnection: {"type":"object","additionalProperties":false,"required":["id","name","kind","available","models"],"properties":{"id":{"type":"string","minLength":1,"maxLength":200,"pattern":"^[A-Za-z0-9._:-]+$"},"name":{"type":"string"},"kind":{"type":"string","enum":["local","remote"]},"device_id":{"type":"string","minLength":1,"maxLength":200,"pattern":"^[A-Za-z0-9._:-]+$"},"identity_fingerprint":{"type":"string","pattern":"^[a-f0-9]{64}$"},"available":{"type":"boolean"},"models":{"type":"array","maxItems":512,"items":{"type":"object","additionalProperties":false,"required":["id","name","provider"],"properties":{"id":{"type":"string","minLength":1,"maxLength":256},"name":{"type":"string","maxLength":200},"provider":{"type":"string","minLength":1,"maxLength":200,"pattern":"^[A-Za-z0-9._:-]+$"},"transport":{"type":"string","enum":["provider-credential","private-endpoint"]}}}},"native_voice":{"type":"boolean","description":"Original-device native Codex voice transport is available; remote Responses support alone does not imply voice access."}}}
     ModelAccountPool: {"type":"object","additionalProperties":false,"required":["id","name","connection_ids"],"properties":{"id":{"type":"string","pattern":"^local:pool:[A-Za-z0-9._-]{1,80}$"},"name":{"type":"string","minLength":1,"maxLength":100},"connection_ids":{"type":"array","minItems":1,"maxItems":32,"uniqueItems":true,"items":{"type":"string","pattern":"^local:[A-Za-z0-9._:-]{1,180}$"}}}}
     ModelConnectionSnapshot: {"type":"object","additionalProperties":false,"required":["revision","serving_enabled","preferred_connection_id","connections","selection","published_models","pools","proxying_enabled"],"properties":{"revision":{"type":"integer"},"serving_enabled":{"type":"boolean"},"preferred_connection_id":{"anyOf":[{"type":"string","minLength":1,"maxLength":200,"pattern":"^[A-Za-z0-9._:-]+$"},{"type":"null"}]},"connections":{"type":"array","maxItems":96,"items":{"$ref":"#/components/schemas/ModelConnection"}},"selection":{"type":"object","additionalProperties":false,"required":["status","connection_id"],"properties":{"status":{"type":"string","enum":["selected","setup-required","choice-required","preferred-unavailable"]},"connection_id":{"anyOf":[{"type":"string","minLength":1,"maxLength":200,"pattern":"^[A-Za-z0-9._:-]+$"},{"type":"null"}]}}},"endpoint":{"type":"object","additionalProperties":false,"required":["device_id","name","identity_fingerprint"],"properties":{"device_id":{"type":"string"},"name":{"type":"string"},"identity_fingerprint":{"type":"string","pattern":"^[a-f0-9]{64}$"},"model_id":{"type":"string","pattern":"^[A-Za-z0-9][A-Za-z0-9._:/-]{0,255}$"}}},"published_models":{"type":"array","maxItems":256,"items":{"type":"object","additionalProperties":false,"required":["connection_id","model_id"],"properties":{"connection_id":{"type":"string","pattern":"^local:[A-Za-z0-9._:-]{1,180}$"},"model_id":{"type":"string","pattern":"^[A-Za-z0-9][A-Za-z0-9._:/-]{0,255}$"}}}},"pools":{"type":"array","maxItems":32,"items":{"$ref":"#/components/schemas/ModelAccountPool"}},"proxying_enabled":{"type":"boolean"}}}
     ModelEndpointCatalog: {"type":"object","additionalProperties":false,"required":["object","data"],"properties":{"object":{"type":"string","const":"list"},"data":{"type":"array","maxItems":512,"items":{"type":"object","additionalProperties":false,"required":["id","name","provider"],"properties":{"id":{"type":"string","minLength":1,"maxLength":256},"name":{"type":"string","maxLength":200},"provider":{"type":"string","minLength":1,"maxLength":200,"pattern":"^[A-Za-z0-9._:-]+$"},"transport":{"type":"string","enum":["provider-credential","private-endpoint"]}}}}}}
@@ -230,15 +230,15 @@ components:
           type: array
           maxItems: 16
           items: {$ref: '#/components/schemas/RegisteredDeviceDescriptor'}
-    PipelineNativeAuthorizationRequest: {"type":"object","additionalProperties":false,"required":["sourceDeviceId","sourcePipelineId","repositoryUrl","branch","configPath"],"properties":{"sourceDeviceId":{"type":"string","pattern":"^(?:[a-f0-9]{16}|[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})$"},"sourcePipelineId":{"type":"string","pattern":"^[a-z0-9][a-z0-9-]{0,127}$"},"repositoryUrl":{"type":"string","minLength":1,"maxLength":2048},"branch":{"type":"string","minLength":1,"maxLength":200},"configPath":{"type":"string","minLength":1,"maxLength":1024,"pattern":"^(?:[a-zA-Z0-9._-]+/)*\\.aglit/pipelines\\.yaml$"}}}
-    PipelineNativeAuthorization: {"type":"object","additionalProperties":false,"required":["sourceDeviceId","sourcePipelineId","repositoryUrl","branch","configPath","id","workspaceId","actorEmail","sourceKeyFingerprint","targetDeviceId","createdAt"],"properties":{"sourceDeviceId":{"type":"string","pattern":"^(?:[a-f0-9]{16}|[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})$"},"sourcePipelineId":{"type":"string","pattern":"^[a-z0-9][a-z0-9-]{0,127}$"},"repositoryUrl":{"type":"string","minLength":1,"maxLength":2048},"branch":{"type":"string","minLength":1,"maxLength":200},"configPath":{"type":"string","minLength":1,"maxLength":1024,"pattern":"^(?:[a-zA-Z0-9._-]+/)*\\.aglit/pipelines\\.yaml$"},"id":{"type":"string","format":"uuid"},"workspaceId":{"type":"string","pattern":"^[A-Za-z0-9_-]{1,256}$"},"actorEmail":{"type":"string","format":"email","maxLength":254},"sourceKeyFingerprint":{"type":"string","pattern":"^[a-f0-9]{64}$"},"targetDeviceId":{"type":"string","pattern":"^(?:[a-f0-9]{16}|[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})$"},"createdAt":{"type":"string","format":"date-time"},"revokedAt":{"type":"string","format":"date-time"}}}
+    PipelineNativeAuthorizationRequest: {"type":"object","additionalProperties":false,"required":["sourceDeviceId","sourcePipelineId","repositoryUrl","branch","configPath"],"properties":{"sourceDeviceId":{"type":"string","pattern":"^(?:[a-f0-9]{16}|[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})$"},"sourcePipelineId":{"type":"string","pattern":"^[a-z0-9][a-z0-9-]{0,127}$"},"repositoryUrl":{"type":"string","minLength":1,"maxLength":2048},"branch":{"type":"string","minLength":1,"maxLength":200},"configPath":{"type":"string","minLength":1,"maxLength":1024,"pattern":"^(?:[a-zA-Z0-9._-]+/)*\\.aglit/pipelines\\.yaml$"},"scopeKind":{"type":"string","enum":["workspace","owner-account"]}}}
+    PipelineNativeAuthorization: {"type":"object","additionalProperties":false,"required":["sourceDeviceId","sourcePipelineId","repositoryUrl","branch","configPath","id","actorEmail","sourceKeyFingerprint","targetDeviceId","createdAt"],"properties":{"sourceDeviceId":{"type":"string","pattern":"^(?:[a-f0-9]{16}|[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})$"},"sourcePipelineId":{"type":"string","pattern":"^[a-z0-9][a-z0-9-]{0,127}$"},"repositoryUrl":{"type":"string","minLength":1,"maxLength":2048},"branch":{"type":"string","minLength":1,"maxLength":200},"configPath":{"type":"string","minLength":1,"maxLength":1024,"pattern":"^(?:[a-zA-Z0-9._-]+/)*\\.aglit/pipelines\\.yaml$"},"id":{"type":"string","format":"uuid"},"workspaceId":{"type":"string","pattern":"^[A-Za-z0-9_-]{1,256}$"},"actorEmail":{"type":"string","format":"email","maxLength":254},"sourceKeyFingerprint":{"type":"string","pattern":"^[a-f0-9]{64}$"},"targetDeviceId":{"type":"string","pattern":"^(?:[a-f0-9]{16}|[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})$"},"createdAt":{"type":"string","format":"date-time"},"revokedAt":{"type":"string","format":"date-time"},"scopeKind":{"type":"string","enum":["workspace","owner-account"]},"ownerId":{"type":"string","minLength":1,"maxLength":256},"targetKeyFingerprint":{"type":"string","pattern":"^[a-f0-9]{64}$"}},"oneOf":[{"required":["sourceDeviceId","sourcePipelineId","repositoryUrl","branch","configPath","id","actorEmail","sourceKeyFingerprint","targetDeviceId","createdAt","scopeKind","ownerId","targetKeyFingerprint"],"properties":{"sourceDeviceId":{"type":"string","pattern":"^(?:[a-f0-9]{16}|[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})$"},"sourcePipelineId":{"type":"string","pattern":"^[a-z0-9][a-z0-9-]{0,127}$"},"repositoryUrl":{"type":"string","minLength":1,"maxLength":2048},"branch":{"type":"string","minLength":1,"maxLength":200},"configPath":{"type":"string","minLength":1,"maxLength":1024,"pattern":"^(?:[a-zA-Z0-9._-]+/)*\\.aglit/pipelines\\.yaml$"},"id":{"type":"string","format":"uuid"},"workspaceId":{"type":"string","pattern":"^[A-Za-z0-9_-]{1,256}$"},"actorEmail":{"type":"string","format":"email","maxLength":254},"sourceKeyFingerprint":{"type":"string","pattern":"^[a-f0-9]{64}$"},"targetDeviceId":{"type":"string","pattern":"^(?:[a-f0-9]{16}|[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})$"},"createdAt":{"type":"string","format":"date-time"},"revokedAt":{"type":"string","format":"date-time"},"scopeKind":{"const":"owner-account"},"ownerId":{"type":"string","minLength":1,"maxLength":256},"targetKeyFingerprint":{"type":"string","pattern":"^[a-f0-9]{64}$"}},"not":{"required":["workspaceId"]},"type":"object","additionalProperties":false},{"required":["sourceDeviceId","sourcePipelineId","repositoryUrl","branch","configPath","id","actorEmail","sourceKeyFingerprint","targetDeviceId","createdAt","workspaceId"],"properties":{"sourceDeviceId":{"type":"string","pattern":"^(?:[a-f0-9]{16}|[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})$"},"sourcePipelineId":{"type":"string","pattern":"^[a-z0-9][a-z0-9-]{0,127}$"},"repositoryUrl":{"type":"string","minLength":1,"maxLength":2048},"branch":{"type":"string","minLength":1,"maxLength":200},"configPath":{"type":"string","minLength":1,"maxLength":1024,"pattern":"^(?:[a-zA-Z0-9._-]+/)*\\.aglit/pipelines\\.yaml$"},"id":{"type":"string","format":"uuid"},"workspaceId":{"type":"string","pattern":"^[A-Za-z0-9_-]{1,256}$"},"actorEmail":{"type":"string","format":"email","maxLength":254},"sourceKeyFingerprint":{"type":"string","pattern":"^[a-f0-9]{64}$"},"targetDeviceId":{"type":"string","pattern":"^(?:[a-f0-9]{16}|[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})$"},"createdAt":{"type":"string","format":"date-time"},"revokedAt":{"type":"string","format":"date-time"},"scopeKind":{"const":"workspace"},"ownerId":{"type":"string","minLength":1,"maxLength":256},"targetKeyFingerprint":{"type":"string","pattern":"^[a-f0-9]{64}$"}},"not":{"anyOf":[{"required":["ownerId"]},{"required":["targetKeyFingerprint"]}]},"type":"object","additionalProperties":false}]}
     PipelineNativeAdmission: {"type":"object","additionalProperties":false,"required":["authorizationId","pipelineId","runId","nodeKey","sourceCommit","configRevision","sourceAttemptId","kind"],"properties":{"authorizationId":{"type":"string","format":"uuid"},"pipelineId":{"type":"string","pattern":"^[a-z0-9][a-z0-9-]{0,127}$"},"runId":{"type":"string","format":"uuid"},"nodeKey":{"type":"string","pattern":"^[a-z0-9][a-z0-9-]{0,63}(?:/[a-z0-9][a-z0-9-]{0,63}){0,8}$"},"sourceCommit":{"type":"string","pattern":"^[a-f0-9]{40}$"},"configRevision":{"type":"string","pattern":"^[a-f0-9]{64}$"},"command":{"type":"string","pattern":"^[a-z0-9][a-z0-9:-]{0,127}$"},"scriptSha256":{"type":"string","pattern":"^[a-f0-9]{64}$"},"sourceAttemptId":{"type":"string","format":"uuid"},"kind":{"type":"string","enum":["command","agent"]},"instructionSha256":{"type":"string","pattern":"^[a-f0-9]{64}$"}},"oneOf":[{"required":["authorizationId","pipelineId","runId","nodeKey","sourceCommit","configRevision","sourceAttemptId","kind","command","scriptSha256"],"properties":{"authorizationId":{"type":"string","format":"uuid"},"pipelineId":{"type":"string","pattern":"^[a-z0-9][a-z0-9-]{0,127}$"},"runId":{"type":"string","format":"uuid"},"nodeKey":{"type":"string","pattern":"^[a-z0-9][a-z0-9-]{0,63}(?:/[a-z0-9][a-z0-9-]{0,63}){0,8}$"},"sourceCommit":{"type":"string","pattern":"^[a-f0-9]{40}$"},"configRevision":{"type":"string","pattern":"^[a-f0-9]{64}$"},"command":{"type":"string","pattern":"^[a-z0-9][a-z0-9:-]{0,127}$"},"scriptSha256":{"type":"string","pattern":"^[a-f0-9]{64}$"},"sourceAttemptId":{"type":"string","format":"uuid"},"kind":{"type":"string","enum":["command"]},"instructionSha256":{"type":"string","pattern":"^[a-f0-9]{64}$"}},"not":{"required":["instructionSha256"]},"type":"object","additionalProperties":false},{"required":["authorizationId","pipelineId","runId","nodeKey","sourceCommit","configRevision","sourceAttemptId","kind","instructionSha256"],"properties":{"authorizationId":{"type":"string","format":"uuid"},"pipelineId":{"type":"string","pattern":"^[a-z0-9][a-z0-9-]{0,127}$"},"runId":{"type":"string","format":"uuid"},"nodeKey":{"type":"string","pattern":"^[a-z0-9][a-z0-9-]{0,63}(?:/[a-z0-9][a-z0-9-]{0,63}){0,8}$"},"sourceCommit":{"type":"string","pattern":"^[a-f0-9]{40}$"},"configRevision":{"type":"string","pattern":"^[a-f0-9]{64}$"},"command":{"type":"string","pattern":"^[a-z0-9][a-z0-9:-]{0,127}$"},"scriptSha256":{"type":"string","pattern":"^[a-f0-9]{64}$"},"sourceAttemptId":{"type":"string","format":"uuid"},"kind":{"type":"string","enum":["agent"]},"instructionSha256":{"type":"string","pattern":"^[a-f0-9]{64}$"}},"not":{"anyOf":[{"required":["command"]},{"required":["scriptSha256"]}]},"type":"object","additionalProperties":false}]}
     PipelineNativeAuthorizationRevokeRequest: {"type":"object","additionalProperties":false,"required":["authorizationId"],"properties":{"authorizationId":{"type":"string","format":"uuid"}}}
     PipelineNativeReceiptRead: {"type":"object","additionalProperties":false,"required":["authorizationId","receiptId"],"properties":{"authorizationId":{"type":"string","format":"uuid"},"receiptId":{"type":"string","format":"uuid"}}}
     PipelineNativeReceipt: {"type":"object","additionalProperties":false,"required":["id","sourceDeviceId","targetDeviceId","pipelineId","runId","nodeKey","sourceCommit","configRevision","status","sourceAttemptId","authorizationId","kind","createdAt"],"properties":{"id":{"type":"string","format":"uuid"},"sourceDeviceId":{"type":"string","pattern":"^[a-f0-9]{16}$"},"targetDeviceId":{"type":"string","pattern":"^[a-f0-9]{16}$"},"pipelineId":{"type":"string","pattern":"^[a-z0-9][a-z0-9-]{0,127}$"},"runId":{"type":"string","format":"uuid"},"nodeKey":{"type":"string","pattern":"^[a-z0-9][a-z0-9-]{0,63}(?:/[a-z0-9][a-z0-9-]{0,63}){0,8}$"},"sourceCommit":{"type":"string","pattern":"^[a-f0-9]{40}$"},"configRevision":{"type":"string","pattern":"^[a-f0-9]{64}$"},"command":{"type":"string","pattern":"^[a-z0-9][a-z0-9:-]{0,127}$"},"scriptSha256":{"type":"string","pattern":"^[a-f0-9]{64}$"},"status":{"enum":["preparing","running","waiting","succeeded","failed","interrupted"]},"startedAt":{"type":"string","format":"date-time"},"completedAt":{"type":"string","format":"date-time"},"exitCode":{"type":"integer"},"closureConfirmed":{"type":"boolean"},"reason":{"type":"string","maxLength":2000},"sourceAttemptId":{"type":"string","format":"uuid"},"authorizationId":{"type":"string","format":"uuid"},"kind":{"type":"string","enum":["command","agent"]},"instructionSha256":{"type":"string","pattern":"^[a-f0-9]{64}$"},"task":{"type":"object","additionalProperties":false,"required":["taskId","runId"],"properties":{"taskId":{"type":"string","maxLength":256},"runId":{"type":"string","maxLength":256},"sessionId":{"type":"string","maxLength":256},"status":{"type":"string","maxLength":256},"nativeStatus":{"type":"string","maxLength":256},"agentId":{"type":"string","maxLength":256},"workspaceId":{"type":"string","maxLength":256},"deviceId":{"type":"string","maxLength":256}}},"createdAt":{"type":"string","format":"date-time"},"executionStarted":{"type":"boolean","description":"False only when the destination positively proves no native command or agent admission began."},"result":{"type":"object","additionalProperties":false,"required":["message","truncated"],"properties":{"message":{"type":"string","maxLength":49152},"truncated":{"type":"boolean"}}}},"oneOf":[{"required":["id","sourceDeviceId","targetDeviceId","pipelineId","runId","nodeKey","sourceCommit","configRevision","status","sourceAttemptId","authorizationId","kind","createdAt","command","scriptSha256"],"properties":{"id":{"type":"string","format":"uuid"},"sourceDeviceId":{"type":"string","pattern":"^[a-f0-9]{16}$"},"targetDeviceId":{"type":"string","pattern":"^[a-f0-9]{16}$"},"pipelineId":{"type":"string","pattern":"^[a-z0-9][a-z0-9-]{0,127}$"},"runId":{"type":"string","format":"uuid"},"nodeKey":{"type":"string","pattern":"^[a-z0-9][a-z0-9-]{0,63}(?:/[a-z0-9][a-z0-9-]{0,63}){0,8}$"},"sourceCommit":{"type":"string","pattern":"^[a-f0-9]{40}$"},"configRevision":{"type":"string","pattern":"^[a-f0-9]{64}$"},"command":{"type":"string","pattern":"^[a-z0-9][a-z0-9:-]{0,127}$"},"scriptSha256":{"type":"string","pattern":"^[a-f0-9]{64}$"},"status":{"enum":["preparing","running","waiting","succeeded","failed","interrupted"]},"startedAt":{"type":"string","format":"date-time"},"completedAt":{"type":"string","format":"date-time"},"exitCode":{"type":"integer"},"closureConfirmed":{"type":"boolean"},"reason":{"type":"string","maxLength":2000},"sourceAttemptId":{"type":"string","format":"uuid"},"authorizationId":{"type":"string","format":"uuid"},"kind":{"type":"string","enum":["command"]},"instructionSha256":{"type":"string","pattern":"^[a-f0-9]{64}$"},"task":{"type":"object","additionalProperties":false,"required":["taskId","runId"],"properties":{"taskId":{"type":"string","maxLength":256},"runId":{"type":"string","maxLength":256},"sessionId":{"type":"string","maxLength":256},"status":{"type":"string","maxLength":256},"nativeStatus":{"type":"string","maxLength":256},"agentId":{"type":"string","maxLength":256},"workspaceId":{"type":"string","maxLength":256},"deviceId":{"type":"string","maxLength":256}}},"createdAt":{"type":"string","format":"date-time"},"executionStarted":{"type":"boolean","description":"False only when the destination positively proves no native command or agent admission began."},"result":{"type":"object","additionalProperties":false,"required":["message","truncated"],"properties":{"message":{"type":"string","maxLength":49152},"truncated":{"type":"boolean"}}}},"not":{"required":["instructionSha256"]},"type":"object","additionalProperties":false},{"required":["id","sourceDeviceId","targetDeviceId","pipelineId","runId","nodeKey","sourceCommit","configRevision","status","sourceAttemptId","authorizationId","kind","createdAt","instructionSha256"],"properties":{"id":{"type":"string","format":"uuid"},"sourceDeviceId":{"type":"string","pattern":"^[a-f0-9]{16}$"},"targetDeviceId":{"type":"string","pattern":"^[a-f0-9]{16}$"},"pipelineId":{"type":"string","pattern":"^[a-z0-9][a-z0-9-]{0,127}$"},"runId":{"type":"string","format":"uuid"},"nodeKey":{"type":"string","pattern":"^[a-z0-9][a-z0-9-]{0,63}(?:/[a-z0-9][a-z0-9-]{0,63}){0,8}$"},"sourceCommit":{"type":"string","pattern":"^[a-f0-9]{40}$"},"configRevision":{"type":"string","pattern":"^[a-f0-9]{64}$"},"command":{"type":"string","pattern":"^[a-z0-9][a-z0-9:-]{0,127}$"},"scriptSha256":{"type":"string","pattern":"^[a-f0-9]{64}$"},"status":{"enum":["preparing","running","waiting","succeeded","failed","interrupted"]},"startedAt":{"type":"string","format":"date-time"},"completedAt":{"type":"string","format":"date-time"},"exitCode":{"type":"integer"},"closureConfirmed":{"type":"boolean"},"reason":{"type":"string","maxLength":2000},"sourceAttemptId":{"type":"string","format":"uuid"},"authorizationId":{"type":"string","format":"uuid"},"kind":{"type":"string","enum":["agent"]},"instructionSha256":{"type":"string","pattern":"^[a-f0-9]{64}$"},"task":{"type":"object","additionalProperties":false,"required":["taskId","runId"],"properties":{"taskId":{"type":"string","maxLength":256},"runId":{"type":"string","maxLength":256},"sessionId":{"type":"string","maxLength":256},"status":{"type":"string","maxLength":256},"nativeStatus":{"type":"string","maxLength":256},"agentId":{"type":"string","maxLength":256},"workspaceId":{"type":"string","maxLength":256},"deviceId":{"type":"string","maxLength":256}}},"createdAt":{"type":"string","format":"date-time"},"executionStarted":{"type":"boolean","description":"False only when the destination positively proves no native command or agent admission began."},"result":{"type":"object","additionalProperties":false,"required":["message","truncated"],"properties":{"message":{"type":"string","maxLength":49152},"truncated":{"type":"boolean"}}}},"not":{"anyOf":[{"required":["command"]},{"required":["scriptSha256"]}]},"type":"object","additionalProperties":false}]}
     PipelineNativeLog: {"type":"object","required":["available","chunks","complete","truncated"],"properties":{"available":{"type":"boolean"},"chunks":{"type":"array","maxItems":256,"items":{"type":"object","required":["sequence","stream","text"],"properties":{"sequence":{"type":"integer","minimum":1},"stream":{"enum":["stdout","stderr"]},"text":{"type":"string","maxLength":4096}}}},"complete":{"type":"boolean"},"truncated":{"type":"boolean"}}}
-    PipelineNativeBindingRequest: {"type":"object","additionalProperties":false,"required":["sourcePipelineId","targetDeviceId","workspaceId","platform","authorizationId"],"properties":{"sourcePipelineId":{"type":"string","pattern":"^[a-z0-9][a-z0-9-]{0,127}$"},"targetDeviceId":{"type":"string","pattern":"^(?:[a-f0-9]{16}|[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})$"},"workspaceId":{"type":"string","pattern":"^[A-Za-z0-9_-]{1,256}$"},"platform":{"type":"string","enum":["darwin","win32","linux"]},"authorizationId":{"type":"string","format":"uuid"}}}
-    PipelineNativeBinding: {"type":"object","additionalProperties":false,"required":["sourcePipelineId","targetDeviceId","workspaceId","platform","authorizationId","sourceDeviceId","sourceKeyFingerprint","actorEmail","createdAt"],"properties":{"sourcePipelineId":{"type":"string","pattern":"^[a-z0-9][a-z0-9-]{0,127}$"},"targetDeviceId":{"type":"string","pattern":"^(?:[a-f0-9]{16}|[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})$"},"workspaceId":{"type":"string","pattern":"^[A-Za-z0-9_-]{1,256}$"},"platform":{"type":"string","enum":["darwin","win32","linux"]},"authorizationId":{"type":"string","format":"uuid"},"sourceDeviceId":{"type":"string","pattern":"^(?:[a-f0-9]{16}|[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})$"},"sourceKeyFingerprint":{"type":"string","pattern":"^[a-f0-9]{64}$"},"actorEmail":{"type":"string","format":"email","maxLength":254},"createdAt":{"type":"string","format":"date-time"}}}
+    PipelineNativeBindingRequest: {"type":"object","additionalProperties":false,"required":["sourcePipelineId","targetDeviceId","platform","authorizationId"],"properties":{"sourcePipelineId":{"type":"string","pattern":"^[a-z0-9][a-z0-9-]{0,127}$"},"targetDeviceId":{"type":"string","pattern":"^(?:[a-f0-9]{16}|[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})$"},"workspaceId":{"type":"string","pattern":"^[A-Za-z0-9_-]{1,256}$"},"platform":{"type":"string","enum":["darwin","win32","linux"]},"authorizationId":{"type":"string","format":"uuid"},"scopeKind":{"type":"string","enum":["workspace","owner-account"]},"nodeKey":{"type":"string","pattern":"^[a-z0-9][a-z0-9-]{0,63}(?:/[a-z0-9][a-z0-9-]{0,63}){0,8}$"}},"oneOf":[{"required":["sourcePipelineId","targetDeviceId","platform","authorizationId","scopeKind"],"properties":{"sourcePipelineId":{"type":"string","pattern":"^[a-z0-9][a-z0-9-]{0,127}$"},"targetDeviceId":{"type":"string","pattern":"^(?:[a-f0-9]{16}|[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})$"},"workspaceId":{"type":"string","pattern":"^[A-Za-z0-9_-]{1,256}$"},"platform":{"type":"string","enum":["darwin","win32","linux"]},"authorizationId":{"type":"string","format":"uuid"},"scopeKind":{"const":"owner-account"},"nodeKey":{"type":"string","pattern":"^[a-z0-9][a-z0-9-]{0,63}(?:/[a-z0-9][a-z0-9-]{0,63}){0,8}$"}},"not":{"required":["workspaceId"]},"type":"object","additionalProperties":false},{"required":["sourcePipelineId","targetDeviceId","platform","authorizationId","workspaceId"],"properties":{"sourcePipelineId":{"type":"string","pattern":"^[a-z0-9][a-z0-9-]{0,127}$"},"targetDeviceId":{"type":"string","pattern":"^(?:[a-f0-9]{16}|[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})$"},"workspaceId":{"type":"string","pattern":"^[A-Za-z0-9_-]{1,256}$"},"platform":{"type":"string","enum":["darwin","win32","linux"]},"authorizationId":{"type":"string","format":"uuid"},"scopeKind":{"const":"workspace"},"nodeKey":{"type":"string","pattern":"^[a-z0-9][a-z0-9-]{0,63}(?:/[a-z0-9][a-z0-9-]{0,63}){0,8}$"}},"not":{"required":["ownerId"]},"type":"object","additionalProperties":false}]}
+    PipelineNativeBinding: {"type":"object","additionalProperties":false,"required":["sourcePipelineId","targetDeviceId","platform","authorizationId","sourceDeviceId","sourceKeyFingerprint","actorEmail","createdAt"],"properties":{"sourcePipelineId":{"type":"string","pattern":"^[a-z0-9][a-z0-9-]{0,127}$"},"targetDeviceId":{"type":"string","pattern":"^(?:[a-f0-9]{16}|[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})$"},"workspaceId":{"type":"string","pattern":"^[A-Za-z0-9_-]{1,256}$"},"platform":{"type":"string","enum":["darwin","win32","linux"]},"authorizationId":{"type":"string","format":"uuid"},"sourceDeviceId":{"type":"string","pattern":"^(?:[a-f0-9]{16}|[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})$"},"sourceKeyFingerprint":{"type":"string","pattern":"^[a-f0-9]{64}$"},"actorEmail":{"type":"string","format":"email","maxLength":254},"createdAt":{"type":"string","format":"date-time"},"scopeKind":{"type":"string","enum":["workspace","owner-account"]},"ownerId":{"type":"string","minLength":1,"maxLength":256},"nodeKey":{"type":"string","pattern":"^[a-z0-9][a-z0-9-]{0,63}(?:/[a-z0-9][a-z0-9-]{0,63}){0,8}$"},"targetKeyFingerprint":{"type":"string","pattern":"^[a-f0-9]{64}$"}},"oneOf":[{"required":["sourcePipelineId","targetDeviceId","platform","authorizationId","sourceDeviceId","sourceKeyFingerprint","actorEmail","createdAt","scopeKind","ownerId","targetKeyFingerprint"],"properties":{"sourcePipelineId":{"type":"string","pattern":"^[a-z0-9][a-z0-9-]{0,127}$"},"targetDeviceId":{"type":"string","pattern":"^(?:[a-f0-9]{16}|[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})$"},"workspaceId":{"type":"string","pattern":"^[A-Za-z0-9_-]{1,256}$"},"platform":{"type":"string","enum":["darwin","win32","linux"]},"authorizationId":{"type":"string","format":"uuid"},"sourceDeviceId":{"type":"string","pattern":"^(?:[a-f0-9]{16}|[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})$"},"sourceKeyFingerprint":{"type":"string","pattern":"^[a-f0-9]{64}$"},"actorEmail":{"type":"string","format":"email","maxLength":254},"createdAt":{"type":"string","format":"date-time"},"scopeKind":{"const":"owner-account"},"ownerId":{"type":"string","minLength":1,"maxLength":256},"nodeKey":{"type":"string","pattern":"^[a-z0-9][a-z0-9-]{0,63}(?:/[a-z0-9][a-z0-9-]{0,63}){0,8}$"},"targetKeyFingerprint":{"type":"string","pattern":"^[a-f0-9]{64}$"}},"not":{"required":["workspaceId"]},"type":"object","additionalProperties":false},{"required":["sourcePipelineId","targetDeviceId","platform","authorizationId","sourceDeviceId","sourceKeyFingerprint","actorEmail","createdAt","workspaceId"],"properties":{"sourcePipelineId":{"type":"string","pattern":"^[a-z0-9][a-z0-9-]{0,127}$"},"targetDeviceId":{"type":"string","pattern":"^(?:[a-f0-9]{16}|[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})$"},"workspaceId":{"type":"string","pattern":"^[A-Za-z0-9_-]{1,256}$"},"platform":{"type":"string","enum":["darwin","win32","linux"]},"authorizationId":{"type":"string","format":"uuid"},"sourceDeviceId":{"type":"string","pattern":"^(?:[a-f0-9]{16}|[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})$"},"sourceKeyFingerprint":{"type":"string","pattern":"^[a-f0-9]{64}$"},"actorEmail":{"type":"string","format":"email","maxLength":254},"createdAt":{"type":"string","format":"date-time"},"scopeKind":{"const":"workspace"},"ownerId":{"type":"string","minLength":1,"maxLength":256},"nodeKey":{"type":"string","pattern":"^[a-z0-9][a-z0-9-]{0,63}(?:/[a-z0-9][a-z0-9-]{0,63}){0,8}$"},"targetKeyFingerprint":{"type":"string","pattern":"^[a-f0-9]{64}$"}},"not":{"anyOf":[{"required":["ownerId"]},{"required":["targetKeyFingerprint"]}]},"type":"object","additionalProperties":false}]}
     CustomerHostPipelineOwner: {"type":"object","additionalProperties":false,"required":["deviceId","hostBinding","vmId","runtimeSid","publicKeyFingerprint","enrollmentSha256"],"properties":{"deviceId":{"type":"string","pattern":"^[a-f0-9]{16}$"},"hostBinding":{"type":"string","pattern":"^customer-windows:[a-f0-9]{64}$"},"vmId":{"type":"string","format":"uuid"},"runtimeSid":{"type":"string","pattern":"^S-1-5-21-(?:[0-9]+-){3}[0-9]+$"},"publicKeyFingerprint":{"type":"string","pattern":"^[a-f0-9]{64}$"},"enrollmentSha256":{"type":"string","pattern":"^[a-f0-9]{64}$"}}}
     CustomerHostPipelineCommandAdmission: {"required":["authorizationId","pipelineId","runId","nodeKey","sourceCommit","configRevision","sourceAttemptId","kind","command","scriptSha256"],"properties":{"authorizationId":{"type":"string","format":"uuid"},"pipelineId":{"type":"string","pattern":"^[a-z0-9][a-z0-9-]{0,127}$"},"runId":{"type":"string","format":"uuid"},"nodeKey":{"type":"string","pattern":"^[a-z0-9][a-z0-9-]{0,63}(?:/[a-z0-9][a-z0-9-]{0,63}){0,8}$"},"sourceCommit":{"type":"string","pattern":"^[a-f0-9]{40}$"},"configRevision":{"type":"string","pattern":"^[a-f0-9]{64}$"},"command":{"type":"string","pattern":"^[a-z0-9][a-z0-9:-]{0,127}$"},"scriptSha256":{"type":"string","pattern":"^[a-f0-9]{64}$"},"sourceAttemptId":{"type":"string","format":"uuid"},"kind":{"type":"string","enum":["command"]},"instructionSha256":{"type":"string","pattern":"^[a-f0-9]{64}$"}},"not":{"required":["instructionSha256"]},"type":"object","additionalProperties":false}
     CustomerHostPipelineCommand: {"type":"object","additionalProperties":false,"required":["receiptId","admissionSha256","authorization","admission"],"properties":{"receiptId":{"type":"string","format":"uuid"},"admissionSha256":{"type":"string","pattern":"^[a-f0-9]{64}$"},"authorization":{"$ref":"#/components/schemas/PipelineNativeAuthorization"},"admission":{"$ref":"#/components/schemas/CustomerHostPipelineCommandAdmission"}}}
@@ -276,6 +276,8 @@ components:
         updatedAt: { type: string }
         pipelineIds: { type: array, items: { type: string } }
         configurationErrors: { type: array, items: { type: object, additionalProperties: true } }
+        admissionHold: { type: string, minLength: 1, maxLength: 1000 }
+        admissionHoldRevision: { type: integer, minimum: 0 }
     DevicePipeline:
       type: object
       required: [id, repositoryId, name, packagePath, configPath, sourceCommit, configRevision, status]
@@ -317,11 +319,13 @@ components:
         pipelines:
           type: array
           items: { $ref: '#/components/schemas/DevicePipeline' }
+    DevicePipelineAdmissionHoldReleaseRequest: {"type":"object","additionalProperties":false,"required":["expectedRevision","expectedHold"],"properties":{"expectedRevision":{"type":"integer","minimum":0},"expectedHold":{"type":"string","minLength":1,"maxLength":1000}}}
     DevicePipelineRegistrationRequest:
       type: object
       additionalProperties: false
       required: [repositoryUrl]
       properties:
+        held: { type: boolean, default: false }
         repositoryUrl: { type: string, minLength: 1, maxLength: 2048 }
         branch: { type: string, minLength: 1, maxLength: 256 }
         name: { type: string, minLength: 1, maxLength: 120 }
@@ -3172,6 +3176,7 @@ paths:
 
   /chats/init:
     post:
+      security: [{localSdk: []}]
       operationId: initSession
       x-aglit-local-sdk-alternative: true
       summary: Initialize a new chat session
@@ -3233,6 +3238,7 @@ paths:
 
   /chats/{sessionId}:
     get:
+      security: [{localSdk: []}]
       operationId: getChat
       x-aglit-local-sdk-alternative: true
       summary: Get chat history and details
@@ -3317,6 +3323,7 @@ paths:
 
   /chats/{sessionId}/stop:
     post:
+      security: [{localSdk: []}]
       operationId: stopChat
       x-aglit-local-sdk-alternative: true
       summary: Stop a running chat session
@@ -3360,6 +3367,7 @@ paths:
 
   /chats/{sessionId}/agent-mode:
     patch:
+      security: [{localSdk: []}]
       operationId: updateAgentMode
       x-aglit-local-sdk-alternative: true
       summary: Update agent mode settings for a session
@@ -3397,7 +3405,7 @@ paths:
       summary: Connect native Codex voice to the authorized existing chat
       tags: [Voice, Session]
       x-aglit-local-sdk-alternative: true
-      security: [{ oauth: [], twoFactor: [], requestSigning: [] }]
+      security: [{"oauth":[],"twoFactor":[],"requestSigning":[]},{"localSdk":[]}]
       parameters:
         - { name: sessionId, in: path, required: true, schema: { $ref: '#/components/schemas/SessionId' } }
       requestBody:
@@ -3424,14 +3432,25 @@ paths:
                 required: [sdp]
                 properties: { sdp: { type: string, maxLength: 65536 } }
         '403': { description: Existing authenticated chat scope required }
-        '409': { description: Original native Codex conversation is unavailable or busy }
+        '409':
+          description: Native voice connection failed without exposing credentials or upstream payloads
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [error, category]
+                properties:
+                  error: { type: string }
+                  category: { type: string, enum: [not_ready, unsupported, feature_disabled, invalid_request, authorization, not_found, timeout, cancelled, native_error] }
+                  nativeCode: { type: integer }
   /chats/{sessionId}/voice/stop:
     post:
       operationId: stopCodexVoiceCall
       summary: Stop the original native Codex voice call while leaving its chat open
       tags: [Voice, Session]
       x-aglit-local-sdk-alternative: true
-      security: [{ oauth: [], twoFactor: [], requestSigning: [] }]
+      security: [{"oauth":[],"twoFactor":[],"requestSigning":[]},{"localSdk":[]}]
       parameters:
         - { name: sessionId, in: path, required: true, schema: { $ref: '#/components/schemas/SessionId' } }
       requestBody:
@@ -3458,6 +3477,7 @@ paths:
         '403': { description: Existing authenticated chat scope required }
   /chats/{sessionId}/voice-mode:
     post:
+      security: [{localSdk: []}]
       operationId: updateVoiceMode
       x-aglit-local-sdk-alternative: true
       summary: Update voice mode for a session
@@ -3492,6 +3512,7 @@ paths:
 
   /chats/{sessionId}/pending-message:
     get:
+      security: [{localSdk: []}]
       operationId: getPendingMessage
       x-aglit-local-sdk-alternative: true
       summary: Get pending user message for a session
@@ -3517,6 +3538,7 @@ paths:
         '404':
           description: Pending message not found
     post:
+      security: [{localSdk: []}]
       operationId: queuePendingMessage
       x-aglit-local-sdk-alternative: true
       summary: Queue a pending user message for a session
@@ -3717,6 +3739,7 @@ paths:
   # ---------------------------------------------------------------------------
   /chats/{sessionId}/events/stream:
     get:
+      security: [{localSdk: []}]
       operationId: sessionEventsStream
       x-aglit-local-sdk-alternative: true
       summary: SSE stream for session events
@@ -3771,10 +3794,10 @@ paths:
     get:
       operationId: getAgentModelCatalog
       security:
-        - oauth: []
+        [{"oauth":[]},{"localSdk":[]}]
       x-aglit-local-sdk-alternative: true
       summary: Read model choices for an authorized agent
-      description: Returns the live native account model catalog without account identifiers or credentials. A null catalog identifies a runtime using standard provider settings. Caller IDs never grant agent or account access.
+      description: Original device owner only. Returns the authorized account model catalog and saved connection labels, never credentials. A null catalog identifies a runtime using standard provider settings. Connection IDs are routing metadata and never grant account access.
       tags: [Agents]
       parameters:
         - name: agentId
@@ -3785,6 +3808,10 @@ paths:
           in: query
           required: false
           schema: { type: boolean }
+        - name: connectionId
+          in: query
+          required: false
+          schema: { type: string, minLength: 1, maxLength: 200, pattern: '^[A-Za-z0-9._:-]+$' }
       responses:
         '200':
           description: Authorized model choices
@@ -3797,6 +3824,10 @@ paths:
                 properties:
                   success: { const: true }
                   proxyingEnabled: { type: boolean }
+                  accounts:
+                    type: array
+                    maxItems: 96
+                    items: { $ref: '#/components/schemas/ModelConnection' }
                   settings:
                     type: object
                     additionalProperties: false
@@ -3805,6 +3836,7 @@ paths:
                       provider: { type: [string, 'null'] }
                       model: { type: [string, 'null'] }
                       useModelProxy: { type: boolean }
+                      connectionId: { type: [string, 'null'], maxLength: 200 }
                   catalog:
                     oneOf:
                       - type: 'null'
@@ -3831,7 +3863,7 @@ paths:
     put:
       operationId: updateAgentModelSelection
       security:
-        - oauth: []
+        [{"oauth":[]},{"localSdk":[]}]
       x-aglit-local-sdk-alternative: true
       summary: Select a model for an authorized agent
       parameters:
@@ -3850,6 +3882,7 @@ paths:
               properties:
                 provider: { type: string, enum: [claude, codex, gemini, grok, muse, antigravity, qwen, copilot, ollama, mock, custom] }
                 useModelProxy: { type: boolean }
+                connectionId: { type: [string, 'null'], minLength: 1, maxLength: 200, pattern: '^[A-Za-z0-9._:-]+$' }
                 model: { type: string, pattern: '^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$' }
       responses:
         '200':
@@ -3867,6 +3900,7 @@ paths:
         '503': { description: Connected account unavailable }
   /agents/{agentId}/chat-config:
     get:
+      security: [{localSdk: []}]
       operationId: getAgentChatConfig
       x-aglit-local-sdk-alternative: true
       summary: Get agent chat configuration
@@ -3902,6 +3936,7 @@ paths:
 
   /agents/{agentId}/tools/execute:
     post:
+      security: [{localSdk: []}]
       operationId: executeAgentTool
       x-aglit-local-sdk-alternative: true
       summary: Execute an agent tool
@@ -4190,6 +4225,7 @@ paths:
   # ---------------------------------------------------------------------------
   /chats/{sessionId}/remote-camera/start:
     post:
+      security: [{localSdk: []}]
       operationId: startRemoteCamera
       x-aglit-local-sdk-alternative: true
       summary: Start remote camera capture (client confirms camera access)
@@ -4249,6 +4285,7 @@ paths:
 
   /chats/{sessionId}/remote-camera/frames:
     post:
+      security: [{localSdk: []}]
       operationId: uploadRemoteCameraFrame
       x-aglit-local-sdk-alternative: true
       summary: Upload a captured frame from remote camera
@@ -4333,6 +4370,7 @@ paths:
 
   /chats/{sessionId}/remote-camera/stop:
     post:
+      security: [{localSdk: []}]
       operationId: stopRemoteCamera
       x-aglit-local-sdk-alternative: true
       summary: Stop remote camera capture
@@ -4441,6 +4479,7 @@ paths:
 
   /chats/{sessionId}/live-streams/desktop/start:
     post:
+      security: [{localSdk: []}]
       operationId: startDesktopLiveStream
       x-aglit-local-sdk-alternative: true
       summary: Start desktop live stream
@@ -4515,6 +4554,7 @@ paths:
 
   /chats/{sessionId}/live-streams/desktop/stop:
     post:
+      security: [{localSdk: []}]
       operationId: stopDesktopLiveStream
       x-aglit-local-sdk-alternative: true
       summary: Stop desktop live stream
@@ -4606,6 +4646,7 @@ paths:
 
   /chats/remote-desktop/webrtc/connect:
     post:
+      security: [{localSdk: []}]
       operationId: connectRemoteDesktopWebRtcHost
       x-aglit-local-sdk-alternative: true
       summary: Connect to a remote desktop WebRTC host (initiates capture for the given stream for viewer)
@@ -4675,6 +4716,7 @@ paths:
 
   /chats/{sessionId}/remote-desktop/webrtc/sessions:
     post:
+      security: [{localSdk: []}]
       operationId: createRemoteDesktopWebRtcSession
       x-aglit-local-sdk-alternative: true
       summary: Create a remote desktop WebRTC signaling session
@@ -4790,6 +4832,7 @@ paths:
 
   /chats/{sessionId}/remote-desktop/webrtc/sessions/{webrtcSessionId}/device-video:
     get:
+      security: [{localSdk: []}]
       operationId: getRegisteredDeviceWebRtcVideo
       x-aglit-local-sdk-alternative: true
       summary: Stream continuous native video for an authorized registered device
@@ -4844,6 +4887,7 @@ paths:
 
   /chats/{sessionId}/remote-desktop/webrtc/sessions/{webrtcSessionId}/device-frame:
     get:
+      security: [{localSdk: []}]
       operationId: getRegisteredDeviceWebRtcFrame
       x-aglit-local-sdk-alternative: true
       summary: Capture the exact registered screen bound to a WebRTC session
@@ -4900,6 +4944,7 @@ paths:
 
   /chats/{sessionId}/remote-desktop/webrtc/input:
     post:
+      security: [{localSdk: []}]
       operationId: submitRemoteDesktopWebRtcInput
       x-aglit-local-sdk-alternative: true
       summary: Submit remote desktop WebRTC input events
@@ -4926,6 +4971,7 @@ paths:
 
   /chats/{sessionId}/remote-desktop/webrtc/clipboard:
     get:
+      security: [{localSdk: []}]
       operationId: getRemoteDesktopWebRtcClipboard
       x-aglit-local-sdk-alternative: true
       summary: Read the remote desktop text clipboard
@@ -4960,6 +5006,7 @@ paths:
 
   /chats/{sessionId}/remote-desktop/webrtc/sessions/{webrtcSessionId}/offer:
     post:
+      security: [{localSdk: []}]
       operationId: setRemoteDesktopWebRtcOffer
       x-aglit-local-sdk-alternative: true
       summary: Submit WebRTC offer SDP
@@ -5016,6 +5063,7 @@ paths:
 
   /chats/{sessionId}/remote-desktop/webrtc/sessions/{webrtcSessionId}/answer:
     post:
+      security: [{localSdk: []}]
       operationId: setRemoteDesktopWebRtcAnswer
       x-aglit-local-sdk-alternative: true
       summary: Submit WebRTC answer SDP
@@ -5072,6 +5120,7 @@ paths:
 
   /chats/{sessionId}/remote-desktop/webrtc/sessions/{webrtcSessionId}/ice:
     post:
+      security: [{localSdk: []}]
       operationId: addRemoteDesktopWebRtcIceCandidate
       x-aglit-local-sdk-alternative: true
       summary: Submit WebRTC ICE candidate
@@ -5129,6 +5178,7 @@ paths:
 
   /chats/{sessionId}/remote-desktop/webrtc/sessions/{webrtcSessionId}/events:
     get:
+      security: [{localSdk: []}]
       operationId: getRemoteDesktopWebRtcEvents
       x-aglit-local-sdk-alternative: true
       summary: Poll WebRTC signaling events
@@ -5186,6 +5236,7 @@ paths:
 
   /chats/{sessionId}/remote-desktop/webrtc/sessions/{webrtcSessionId}:
     get:
+      security: [{localSdk: []}]
       operationId: getRemoteDesktopWebRtcSession
       x-aglit-local-sdk-alternative: true
       summary: Get a remote desktop WebRTC signaling session
@@ -5222,6 +5273,7 @@ paths:
               schema:
                 type: object
     delete:
+      security: [{localSdk: []}]
       operationId: deleteRemoteDesktopWebRtcSession
       x-aglit-local-sdk-alternative: true
       summary: Delete a remote desktop WebRTC signaling session
@@ -5317,6 +5369,7 @@ paths:
 
   /session-assets/sessions/{sessionId}/live-streams/state.json:
     get:
+      security: [{localSdk: []}]
       x-remote-access: true
       operationId: getLiveStreamState
       x-aglit-local-sdk-alternative: true
@@ -5347,6 +5400,7 @@ paths:
 
   /session-assets/{agentId}/{sessionId}/{assetPath}:
     get:
+      security: [{localSdk: []}]
       x-remote-access: true
       operationId: getAgentSessionAsset
       x-aglit-local-sdk-alternative: true
@@ -5457,6 +5511,7 @@ paths:
 
   /session-assets/sessions/{sessionId}/{assetPath}:
     get:
+      security: [{localSdk: []}]
       x-remote-access: true
       operationId: getSessionAsset
       x-aglit-local-sdk-alternative: true
@@ -5869,18 +5924,27 @@ paths:
 
   /system/user-settings:
     get:
+      x-remote-access: true
+      security: [{oauth: []}, {localSdk: []}]
       operationId: getUserSettings
       summary: Read settings of the authenticated original runtime
       x-aglit-local-sdk-alternative: true
       x-aglit-reject-unknown-query: true
+      parameters:
+        - { in: query, name: deviceId, required: false, description: 'Routing selector only; remote authorization binds the actual device.', schema: { type: string } }
+        - { in: query, name: agentId, required: false, description: 'Routing selector only; does not grant access to runtime settings.', schema: { type: string } }
       responses:
         '200':
           $ref: 'api.openapi.yaml#/paths/~1system~1user-settings/get/responses/200'
     put:
+      security: [{localSdk: []}]
       operationId: updateUserSettings
       summary: Update presentation mode of the authenticated original runtime
       x-aglit-local-sdk-alternative: true
       x-aglit-reject-unknown-query: true
+      parameters:
+        - { in: query, name: deviceId, required: false, description: 'Routing selector only; remote authorization binds the actual device.', schema: { type: string } }
+        - { in: query, name: agentId, required: false, description: 'Routing selector only; does not grant access to runtime settings.', schema: { type: string } }
       requestBody:
         required: true
         content:
@@ -5923,6 +5987,7 @@ paths:
 
   /agents:
     get:
+      security: [{localSdk: []}]
       operationId: listAgents
       summary: List locally authorized agent metadata
       description: Private local SDK operator access. Enrolled customer guests return only their persisted configured agent; request IDs cannot widen that scope.
@@ -5949,6 +6014,7 @@ paths:
                   agents: { type: array, items: { type: object } }
   /agents/{agentId}:
     get:
+      security: [{localSdk: []}]
       operationId: getAgent
       summary: Read locally authorized agent settings
       x-aglit-local-sdk-alternative: true
@@ -5993,6 +6059,7 @@ paths:
 
   /chats/stream:
     post:
+      security: [{localSdk: []}]
       operationId: providerStreamPublic
       x-aglit-local-sdk-alternative: true
       summary: SSE stream for LLM provider responses (agent determined by API key)
@@ -6056,6 +6123,7 @@ paths:
 
   /chats:
     get:
+      security: [{localSdk: []}]
       operationId: listChats
       x-aglit-local-sdk-alternative: true
       summary: List an authorized page of chats
@@ -6179,6 +6247,7 @@ paths:
 
   /chats/active:
     get:
+      security: [{localSdk: []}]
       operationId: activeChatsStream
       x-aglit-local-sdk-alternative: true
       summary: SSE stream for active session updates
@@ -6213,6 +6282,7 @@ paths:
 
   /session-live-streams/sessions/{sessionId}:
     get:
+      security: [{localSdk: []}]
       operationId: getSessionLiveStreams
       x-aglit-local-sdk-alternative: true
       summary: Get real-time session stream data (terminal, browser, desktop)
@@ -6274,6 +6344,7 @@ paths:
 
   /tools/approval/{toolExecutionId}/approve:
     post:
+      security: [{localSdk: []}]
       operationId: approveToolPublic
       x-aglit-local-sdk-alternative: true
       summary: Approve a pending tool execution
@@ -6321,6 +6392,7 @@ paths:
 
   /tools/approval/{toolExecutionId}/reject:
     post:
+      security: [{localSdk: []}]
       operationId: rejectToolPublic
       x-aglit-local-sdk-alternative: true
       summary: Reject a pending tool execution
@@ -6364,6 +6436,7 @@ paths:
 
   /chats/{sessionId}/queue:
     get:
+      security: [{localSdk: []}]
       operationId: getSessionQueue
       x-aglit-local-sdk-alternative: true
       summary: Get pending messages and approvals for a session
@@ -6423,7 +6496,7 @@ paths:
         required: true
         content:
           application/json:
-            schema: {"type":"object","additionalProperties":false,"required":["name","assistant_name","model"],"properties":{"name":{"type":"string","minLength":1,"maxLength":100},"assistant_name":{"type":"string","minLength":1,"maxLength":100},"provider":{"type":"string","enum":["codex","claude","grok","muse"],"default":"codex"},"model":{"type":"string","minLength":1,"maxLength":128},"system_prompt":{"type":"string","maxLength":16000}}}
+            schema: {"type":"object","additionalProperties":false,"required":["name","assistant_name","model"],"properties":{"name":{"type":"string","minLength":1,"maxLength":100},"assistant_name":{"type":"string","minLength":1,"maxLength":100},"provider":{"type":"string","enum":["codex","claude","grok","muse"],"default":"codex"},"model":{"type":"string","minLength":1,"maxLength":128},"system_prompt":{"type":"string","maxLength":16000},"enable_autopilot_by_default":{"type":"boolean"},"risk_instructions":{"type":"string","maxLength":20000},"skill_notes":{"type":"string","maxLength":65536}}}
       responses:
         '200':
           description: Saved local configuration
@@ -6534,15 +6607,24 @@ paths:
   /models/local-publication: {"put":{"operationId":"publishLocalModelEndpoint","tags":["Model Connections"],"summary":"Share one connected model with other devices","x-aglit-desktop-settings-only":true,"security":[{"localSdk":[]}],"requestBody":{"required":true,"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ModelEndpointPublication"}}}},"responses":{"200":{"description":"Saved model publication","content":{"application/json":{"schema":{"$ref":"#/components/schemas/ModelConnectionSnapshot"}}}},"403":{"description":"Original Desktop owner or Anywhere Access required"},"409":{"description":"Model settings changed; refresh before retry"}}}}
 
   # Agent settings use the generated runtime client, without model tool invocation.
-  /agents/{agentId}/memories: {"get":{"operationId":"getAgentMemoryOverview","tags":["Agent Settings"],"security":[{"oauth":[]}],"x-aglit-local-sdk-alternative":true,"parameters":[{"name":"agentId","in":"path","required":true,"schema":{"type":"string","minLength":1}}],"responses":{"200":{"description":"Authorized agent settings result","content":{"application/json":{"schema":{"type":"object","additionalProperties":false,"required":["success","agentId","memories","memoryEnabled"],"properties":{"success":{"type":"boolean"},"agentId":{"type":"string"},"memories":{"type":"object","additionalProperties":false,"required":["overall","apps","websites"],"properties":{"overall":{"type":["object","null"],"properties":{"text":{"type":["string","null"]},"updatedAt":{"type":["string","null"]},"sizeBytes":{"type":"integer"}},"required":["text","updatedAt","sizeBytes"]},"apps":{"type":"object","additionalProperties":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["id","content","createdAt","updatedAt"],"properties":{"id":{"type":"string"},"content":{"type":"string"},"createdAt":{"type":"string"},"updatedAt":{"type":"string"}}}}},"websites":{"type":"object","additionalProperties":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["id","content","createdAt","updatedAt"],"properties":{"id":{"type":"string"},"content":{"type":"string"},"createdAt":{"type":"string"},"updatedAt":{"type":"string"}}}}}}},"memoryEnabled":{"type":"boolean"}}}}}}}}}
-  /agents/{agentId}/skills: {"get":{"operationId":"getAgentSkillOverview","tags":["Agent Settings"],"security":[{"oauth":[]}],"x-aglit-local-sdk-alternative":true,"parameters":[{"name":"agentId","in":"path","required":true,"schema":{"type":"string","minLength":1}}],"responses":{"200":{"description":"Authorized agent settings result","content":{"application/json":{"schema":{"type":"object","additionalProperties":false,"required":["success","agentId","skills"],"properties":{"success":{"type":"boolean"},"agentId":{"type":"string"},"skills":{"type":"object","required":["text","globalSkills"],"properties":{"text":{"type":"string"},"projectRoot":{"type":"string"},"globalSkills":{"type":"array","items":{"type":"object","required":["id","name","kind"],"properties":{"id":{"type":"string"},"name":{"type":"string"},"kind":{"enum":["website","app","general"]},"description":{"type":"string"},"website":{"type":"string"},"appId":{"type":"string"},"content":{"type":"string"},"readOnly":{"type":"boolean"},"actions":{"type":"array","items":{"type":"object","required":["id","name"],"properties":{"id":{"type":"string"},"name":{"type":"string"},"description":{"type":"string"},"content":{"type":"string"}}}}}}}}}}}}}}}}}
-  /agents/{agentId}/memories/overall: {"put":{"operationId":"updateAgentOverallMemory","tags":["Agent Settings"],"security":[{"oauth":[]}],"x-aglit-local-sdk-alternative":true,"parameters":[{"name":"agentId","in":"path","required":true,"schema":{"type":"string","minLength":1}}],"responses":{"200":{"description":"Authorized agent settings result","content":{"application/json":{"schema":{"type":"object","additionalProperties":false,"required":["success","agentId","overall"],"properties":{"success":{"type":"boolean"},"agentId":{"type":"string"},"overall":{"type":["object","null"],"properties":{"text":{"type":["string","null"]},"updatedAt":{"type":["string","null"]},"sizeBytes":{"type":"integer"}},"required":["text","updatedAt","sizeBytes"]}}}}}}},"requestBody":{"required":true,"content":{"application/json":{"schema":{"type":"object","additionalProperties":false,"required":["text"],"properties":{"text":{"type":"string"}}}}}}},"delete":{"operationId":"deleteAgentOverallMemory","tags":["Agent Settings"],"security":[{"oauth":[]}],"x-aglit-local-sdk-alternative":true,"parameters":[{"name":"agentId","in":"path","required":true,"schema":{"type":"string","minLength":1}}],"responses":{"200":{"description":"Authorized agent settings result","content":{"application/json":{"schema":{"type":"object","additionalProperties":false,"required":["success","agentId"],"properties":{"success":{"type":"boolean"},"agentId":{"type":"string"}}}}}}}}}
-  /agents/{agentId}/memories/apps/{appId}/{memoryId}: {"put":{"operationId":"updateAgentAppMemory","tags":["Agent Settings"],"security":[{"oauth":[]}],"x-aglit-local-sdk-alternative":true,"parameters":[{"name":"agentId","in":"path","required":true,"schema":{"type":"string","minLength":1}},{"name":"appId","in":"path","required":true,"schema":{"type":"string","minLength":1}},{"name":"memoryId","in":"path","required":true,"schema":{"type":"string","minLength":1}}],"responses":{"200":{"description":"Authorized agent settings result","content":{"application/json":{"schema":{"type":"object","additionalProperties":false,"required":["success","memory"],"properties":{"success":{"type":"boolean"},"memory":{"type":"object","additionalProperties":false,"required":["id","content","createdAt","updatedAt"],"properties":{"id":{"type":"string"},"content":{"type":"string"},"createdAt":{"type":"string"},"updatedAt":{"type":"string"}}}}}}}}},"requestBody":{"required":true,"content":{"application/json":{"schema":{"type":"object","additionalProperties":false,"required":["content"],"properties":{"content":{"type":"string","minLength":1}}}}}}},"delete":{"operationId":"deleteAgentAppMemory","tags":["Agent Settings"],"security":[{"oauth":[]}],"x-aglit-local-sdk-alternative":true,"parameters":[{"name":"agentId","in":"path","required":true,"schema":{"type":"string","minLength":1}},{"name":"appId","in":"path","required":true,"schema":{"type":"string","minLength":1}},{"name":"memoryId","in":"path","required":true,"schema":{"type":"string","minLength":1}}],"responses":{"200":{"description":"Authorized agent settings result","content":{"application/json":{"schema":{"type":"object","additionalProperties":false,"required":["success"],"properties":{"success":{"type":"boolean"}}}}}}}}}
-  /agents/{agentId}/memories/websites/{memoryId}: {"put":{"operationId":"updateAgentWebsiteMemory","tags":["Agent Settings"],"security":[{"oauth":[]}],"x-aglit-local-sdk-alternative":true,"parameters":[{"name":"agentId","in":"path","required":true,"schema":{"type":"string","minLength":1}},{"name":"memoryId","in":"path","required":true,"schema":{"type":"string","minLength":1}}],"responses":{"200":{"description":"Authorized agent settings result","content":{"application/json":{"schema":{"type":"object","additionalProperties":false,"required":["success","memory"],"properties":{"success":{"type":"boolean"},"memory":{"type":"object","additionalProperties":false,"required":["id","content","createdAt","updatedAt"],"properties":{"id":{"type":"string"},"content":{"type":"string"},"createdAt":{"type":"string"},"updatedAt":{"type":"string"}}}}}}}}},"requestBody":{"required":true,"content":{"application/json":{"schema":{"type":"object","additionalProperties":false,"required":["urlKey","content"],"properties":{"urlKey":{"type":"string","minLength":1},"content":{"type":"string","minLength":1}}}}}}},"delete":{"operationId":"deleteAgentWebsiteMemory","tags":["Agent Settings"],"security":[{"oauth":[]}],"x-aglit-local-sdk-alternative":true,"parameters":[{"name":"agentId","in":"path","required":true,"schema":{"type":"string","minLength":1}},{"name":"memoryId","in":"path","required":true,"schema":{"type":"string","minLength":1}}],"responses":{"200":{"description":"Authorized agent settings result","content":{"application/json":{"schema":{"type":"object","additionalProperties":false,"required":["success"],"properties":{"success":{"type":"boolean"}}}}}}},"requestBody":{"required":true,"content":{"application/json":{"schema":{"type":"object","additionalProperties":false,"required":["urlKey"],"properties":{"urlKey":{"type":"string","minLength":1}}}}}}}}
+  /agents/{agentId}/codex-memories: {"get":{"operationId":"getAgentCodexMemories","summary":"Read the authorized computer\u2019s native Codex memories","security":[{"oauth":[]},{"localSdk":[]}],"x-aglit-local-sdk-alternative":true,"tags":["Agent Settings"],"parameters":[{"name":"agentId","in":"path","required":true,"schema":{"type":"string","minLength":1}}],"responses":{"200":{"description":"Read-only native memory documents; no provider credentials or arbitrary paths","content":{"application/json":{"schema":{"type":"object","additionalProperties":false,"required":["status","documents"],"properties":{"status":{"type":"string","enum":["available","empty","unsupported","unavailable"]},"documents":{"type":"array","maxItems":32,"items":{"type":"object","additionalProperties":false,"required":["name","text"],"properties":{"name":{"type":"string","minLength":1,"maxLength":256},"text":{"type":"string","maxLength":131072}}}}}}}}},"400":{"description":"Unknown input"},"403":{"description":"Agent access denied"},"503":{"description":"Native memories unavailable"}}},"put":{"operationId":"updateAgentCodexMemory","summary":"Edit a native memory document belonging to the authorized agent","tags":["Agent Settings"],"security":[{"oauth":[]},{"localSdk":[]}],"x-aglit-local-sdk-alternative":true,"parameters":[{"name":"agentId","in":"path","required":true,"schema":{"type":"string","minLength":1}}],"requestBody":{"required":true,"content":{"application/json":{"schema":{"type":"object","additionalProperties":false,"required":["name","text","expectedText"],"properties":{"name":{"type":"string","minLength":1,"maxLength":256},"text":{"type":"string","maxLength":131072},"expectedText":{"type":"string","maxLength":131072}}}}}},"responses":{"200":{"description":"Saved memory","content":{"application/json":{"schema":{"type":"object","additionalProperties":false,"required":["success"],"properties":{"success":{"const":true}}}}}},"400":{"description":"Invalid system prompt"},"403":{"description":"Original agent owner required"},"404":{"description":"Agent unavailable"},"503":{"description":"System prompt unavailable"}}}}
+  /agents/{agentId}/memories: {"get":{"operationId":"getAgentMemoryOverview","tags":["Agent Settings"],"security":[{"oauth":[]},{"localSdk":[]}],"x-aglit-local-sdk-alternative":true,"parameters":[{"name":"agentId","in":"path","required":true,"schema":{"type":"string","minLength":1}}],"responses":{"200":{"description":"Authorized agent settings result","content":{"application/json":{"schema":{"type":"object","additionalProperties":false,"required":["success","agentId","memories","memoryEnabled"],"properties":{"success":{"type":"boolean"},"agentId":{"type":"string"},"memories":{"type":"object","additionalProperties":false,"required":["overall","apps","websites"],"properties":{"overall":{"type":["object","null"],"properties":{"text":{"type":["string","null"]},"updatedAt":{"type":["string","null"]},"sizeBytes":{"type":"integer"}},"required":["text","updatedAt","sizeBytes"]},"apps":{"type":"object","additionalProperties":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["id","content","createdAt","updatedAt"],"properties":{"id":{"type":"string"},"content":{"type":"string"},"createdAt":{"type":"string"},"updatedAt":{"type":"string"}}}}},"websites":{"type":"object","additionalProperties":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["id","content","createdAt","updatedAt"],"properties":{"id":{"type":"string"},"content":{"type":"string"},"createdAt":{"type":"string"},"updatedAt":{"type":"string"}}}}}}},"memoryEnabled":{"type":"boolean"}}}}}}}}}
+  /agents/{agentId}/skills: {"get":{"operationId":"getAgentSkillOverview","tags":["Agent Settings"],"security":[{"oauth":[]},{"localSdk":[]}],"x-aglit-local-sdk-alternative":true,"parameters":[{"name":"agentId","in":"path","required":true,"schema":{"type":"string","minLength":1}}],"responses":{"200":{"description":"Authorized agent settings result","content":{"application/json":{"schema":{"type":"object","additionalProperties":false,"required":["success","agentId","skills"],"properties":{"success":{"type":"boolean"},"agentId":{"type":"string"},"skills":{"type":"object","required":["text","globalSkills"],"properties":{"text":{"type":"string"},"projectRoot":{"type":"string"},"globalSkills":{"type":"array","items":{"type":"object","required":["id","name","kind"],"properties":{"id":{"type":"string"},"name":{"type":"string"},"kind":{"enum":["website","app","general"]},"description":{"type":"string"},"website":{"type":"string"},"appId":{"type":"string"},"content":{"type":"string"},"readOnly":{"type":"boolean"},"actions":{"type":"array","items":{"type":"object","required":["id","name"],"properties":{"id":{"type":"string"},"name":{"type":"string"},"description":{"type":"string"},"content":{"type":"string"},"tags":{"type":"array","items":{"type":"string"}}}}}}}}}}}}}}}}},"put":{"operationId":"updateAgentSkills","summary":"Save an authorized agent skill notes","tags":["Agent Settings"],"security":[{"oauth":[]},{"localSdk":[]}],"x-aglit-local-sdk-alternative":true,"parameters":[{"name":"agentId","in":"path","required":true,"schema":{"type":"string","minLength":1}}],"requestBody":{"required":true,"content":{"application/json":{"schema":{"type":"object","additionalProperties":false,"required":["text"],"properties":{"text":{"type":"string","maxLength":65536}}}}}},"responses":{"200":{"description":"Saved skill notes","content":{"application/json":{"schema":{"type":"object","required":["success","agentId","skills"],"properties":{"success":{"const":true},"agentId":{"type":"string"},"skills":{"type":"object","required":["text"],"properties":{"text":{"type":"string"}}}}}}}},"400":{"description":"Invalid system prompt"},"403":{"description":"Original agent owner required"},"404":{"description":"Agent unavailable"},"503":{"description":"System prompt unavailable"}}}}
+  /agents/{agentId}/memories/overall: {"put":{"operationId":"updateAgentOverallMemory","tags":["Agent Settings"],"security":[{"oauth":[]},{"localSdk":[]}],"x-aglit-local-sdk-alternative":true,"parameters":[{"name":"agentId","in":"path","required":true,"schema":{"type":"string","minLength":1}}],"responses":{"200":{"description":"Authorized agent settings result","content":{"application/json":{"schema":{"type":"object","additionalProperties":false,"required":["success","agentId","overall"],"properties":{"success":{"type":"boolean"},"agentId":{"type":"string"},"overall":{"type":["object","null"],"properties":{"text":{"type":["string","null"]},"updatedAt":{"type":["string","null"]},"sizeBytes":{"type":"integer"}},"required":["text","updatedAt","sizeBytes"]}}}}}}},"requestBody":{"required":true,"content":{"application/json":{"schema":{"type":"object","additionalProperties":false,"required":["text"],"properties":{"text":{"type":"string"}}}}}}},"delete":{"operationId":"deleteAgentOverallMemory","tags":["Agent Settings"],"security":[{"oauth":[]},{"localSdk":[]}],"x-aglit-local-sdk-alternative":true,"parameters":[{"name":"agentId","in":"path","required":true,"schema":{"type":"string","minLength":1}}],"responses":{"200":{"description":"Authorized agent settings result","content":{"application/json":{"schema":{"type":"object","additionalProperties":false,"required":["success","agentId"],"properties":{"success":{"type":"boolean"},"agentId":{"type":"string"}}}}}}}}}
+  /agents/{agentId}/memories/apps/{appId}/{memoryId}: {"put":{"operationId":"updateAgentAppMemory","tags":["Agent Settings"],"security":[{"oauth":[]},{"localSdk":[]}],"x-aglit-local-sdk-alternative":true,"parameters":[{"name":"agentId","in":"path","required":true,"schema":{"type":"string","minLength":1}},{"name":"appId","in":"path","required":true,"schema":{"type":"string","minLength":1}},{"name":"memoryId","in":"path","required":true,"schema":{"type":"string","minLength":1}}],"responses":{"200":{"description":"Authorized agent settings result","content":{"application/json":{"schema":{"type":"object","additionalProperties":false,"required":["success","memory"],"properties":{"success":{"type":"boolean"},"memory":{"type":"object","additionalProperties":false,"required":["id","content","createdAt","updatedAt"],"properties":{"id":{"type":"string"},"content":{"type":"string"},"createdAt":{"type":"string"},"updatedAt":{"type":"string"}}}}}}}}},"requestBody":{"required":true,"content":{"application/json":{"schema":{"type":"object","additionalProperties":false,"required":["content"],"properties":{"content":{"type":"string","minLength":1}}}}}}},"delete":{"operationId":"deleteAgentAppMemory","tags":["Agent Settings"],"security":[{"oauth":[]},{"localSdk":[]}],"x-aglit-local-sdk-alternative":true,"parameters":[{"name":"agentId","in":"path","required":true,"schema":{"type":"string","minLength":1}},{"name":"appId","in":"path","required":true,"schema":{"type":"string","minLength":1}},{"name":"memoryId","in":"path","required":true,"schema":{"type":"string","minLength":1}}],"responses":{"200":{"description":"Authorized agent settings result","content":{"application/json":{"schema":{"type":"object","additionalProperties":false,"required":["success"],"properties":{"success":{"type":"boolean"}}}}}}}}}
+  /agents/{agentId}/memories/websites/{memoryId}: {"put":{"operationId":"updateAgentWebsiteMemory","tags":["Agent Settings"],"security":[{"oauth":[]},{"localSdk":[]}],"x-aglit-local-sdk-alternative":true,"parameters":[{"name":"agentId","in":"path","required":true,"schema":{"type":"string","minLength":1}},{"name":"memoryId","in":"path","required":true,"schema":{"type":"string","minLength":1}}],"responses":{"200":{"description":"Authorized agent settings result","content":{"application/json":{"schema":{"type":"object","additionalProperties":false,"required":["success","memory"],"properties":{"success":{"type":"boolean"},"memory":{"type":"object","additionalProperties":false,"required":["id","content","createdAt","updatedAt"],"properties":{"id":{"type":"string"},"content":{"type":"string"},"createdAt":{"type":"string"},"updatedAt":{"type":"string"}}}}}}}}},"requestBody":{"required":true,"content":{"application/json":{"schema":{"type":"object","additionalProperties":false,"required":["urlKey","content"],"properties":{"urlKey":{"type":"string","minLength":1},"content":{"type":"string","minLength":1}}}}}}},"delete":{"operationId":"deleteAgentWebsiteMemory","tags":["Agent Settings"],"security":[{"oauth":[]},{"localSdk":[]}],"x-aglit-local-sdk-alternative":true,"parameters":[{"name":"agentId","in":"path","required":true,"schema":{"type":"string","minLength":1}},{"name":"memoryId","in":"path","required":true,"schema":{"type":"string","minLength":1}}],"responses":{"200":{"description":"Authorized agent settings result","content":{"application/json":{"schema":{"type":"object","additionalProperties":false,"required":["success"],"properties":{"success":{"type":"boolean"}}}}}}},"requestBody":{"required":true,"content":{"application/json":{"schema":{"type":"object","additionalProperties":false,"required":["urlKey"],"properties":{"urlKey":{"type":"string","minLength":1}}}}}}}}
 
-  /agents/{agentId}/approval-settings: {"put":{"operationId":"updateAgentApprovalSettings","summary":"Save approval defaults for new agent conversations","tags":["Agent Settings"],"security":[{"oauth":[]}],"x-aglit-local-sdk-alternative":true,"parameters":[{"name":"agentId","in":"path","required":true,"schema":{"type":"string","minLength":1}}],"requestBody":{"required":true,"content":{"application/json":{"schema":{"type":"object","additionalProperties":false,"required":["enableAutopilotByDefault","riskInstructions"],"properties":{"enableAutopilotByDefault":{"type":"boolean"},"riskInstructions":{"type":"string","maxLength":20000}}}}}},"responses":{"200":{"description":"Saved approval defaults","content":{"application/json":{"schema":{"type":"object","additionalProperties":false,"required":["success","settings"],"properties":{"success":{"const":true},"settings":{"type":"object","additionalProperties":false,"required":["enableAutopilotByDefault","riskInstructions"],"properties":{"enableAutopilotByDefault":{"type":"boolean"},"riskInstructions":{"type":"string","maxLength":20000}}}}}}}},"400":{"description":"Invalid or unknown approval settings input"},"403":{"description":"Original agent owner access required"},"404":{"description":"Agent unavailable"},"503":{"description":"Approval settings unavailable"}}}}
+  /agents/{agentId}/name: {"put":{"operationId":"updateAgentName","summary":"Rename an authorized agent","tags":["Agent Settings"],"security":[{"oauth":[]},{"localSdk":[]}],"x-aglit-local-sdk-alternative":true,"parameters":[{"name":"agentId","in":"path","required":true,"schema":{"type":"string","minLength":1}}],"requestBody":{"required":true,"content":{"application/json":{"schema":{"type":"object","additionalProperties":false,"required":["name"],"properties":{"name":{"type":"string","minLength":1,"maxLength":100,"pattern":".*\\S.*"}}}}}},"responses":{"200":{"description":"Saved agent name","content":{"application/json":{"schema":{"type":"object","additionalProperties":false,"required":["success","name"],"properties":{"success":{"const":true},"name":{"type":"string","minLength":1,"maxLength":100,"pattern":".*\\S.*"}}}}}},"400":{"description":"Invalid name"},"403":{"description":"Original agent owner required"},"404":{"description":"Agent unavailable"},"503":{"description":"Name unavailable"}}}}
+  /agents/{agentId}/system-prompt: {"put":{"operationId":"updateAgentSystemPrompt","summary":"Update an authorized agent system prompt","tags":["Agent Settings"],"security":[{"oauth":[]},{"localSdk":[]}],"x-aglit-local-sdk-alternative":true,"parameters":[{"name":"agentId","in":"path","required":true,"schema":{"type":"string","minLength":1}}],"requestBody":{"required":true,"content":{"application/json":{"schema":{"type":"object","additionalProperties":false,"required":["systemPrompt"],"properties":{"systemPrompt":{"type":"string","maxLength":16000}}}}}},"responses":{"200":{"description":"Saved system prompt","content":{"application/json":{"schema":{"type":"object","additionalProperties":false,"required":["success","systemPrompt"],"properties":{"success":{"const":true},"systemPrompt":{"type":"string","maxLength":16000}}}}}},"400":{"description":"Invalid system prompt"},"403":{"description":"Original agent owner required"},"404":{"description":"Agent unavailable"},"503":{"description":"System prompt unavailable"}}}}
+  /agents/{agentId}/approval-settings: {"put":{"operationId":"updateAgentApprovalSettings","summary":"Save approval defaults for new agent conversations","tags":["Agent Settings"],"security":[{"oauth":[]},{"localSdk":[]}],"x-aglit-local-sdk-alternative":true,"parameters":[{"name":"agentId","in":"path","required":true,"schema":{"type":"string","minLength":1}}],"requestBody":{"required":true,"content":{"application/json":{"schema":{"type":"object","additionalProperties":false,"required":["enableAutopilotByDefault","riskInstructions"],"properties":{"enableAutopilotByDefault":{"type":"boolean"},"riskInstructions":{"type":"string","maxLength":20000}}}}}},"responses":{"200":{"description":"Saved approval defaults","content":{"application/json":{"schema":{"type":"object","additionalProperties":false,"required":["success","settings"],"properties":{"success":{"const":true},"settings":{"type":"object","additionalProperties":false,"required":["enableAutopilotByDefault","riskInstructions"],"properties":{"enableAutopilotByDefault":{"type":"boolean"},"riskInstructions":{"type":"string","maxLength":20000}}}}}}}},"400":{"description":"Invalid or unknown approval settings input"},"403":{"description":"Original agent owner access required"},"404":{"description":"Agent unavailable"},"503":{"description":"Approval settings unavailable"}}}}
   /models/responses: {"post":{"operationId":"proxyModelResponses","tags":["Model Connections"],"summary":"proxyModelResponses","description":"Owner-only. Remote requests and responses use the existing authenticated E2E device channel. Registration is routing metadata, never an access grant.","requestBody":{"required":true,"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ModelResponseRequest"}}}},"responses":{"200":{"description":"Private custom endpoint Responses JSON or SSE; account providers use credentials instead. Remote SSE records remain encrypted by the existing response channel.","content":{"application/json":{"schema":{"type":"object"}},"text/event-stream":{"schema":{"type":"string"}}}},"403":{"description":"Model inference denied"},"409":{"description":"Choose an authorized model connection"},"503":{"description":"Saved connection unavailable"}}}}
   /models/local-proxying: {"put":{"operationId":"setLocalModelProxying","tags":["Model Connections"],"summary":"setLocalModelProxying","x-aglit-desktop-settings-only":true,"security":[{"localSdk":[]}],"requestBody":{"required":true,"content":{"application/json":{"schema":{"type":"object","additionalProperties":false,"required":["enabled","expected_revision"],"properties":{"enabled":{"type":"boolean"},"expected_revision":{"type":"integer","minimum":0}}}}}},"responses":{"200":{"description":"Model proxy settings","content":{"application/json":{"schema":{"$ref":"#/components/schemas/ModelConnectionSnapshot"}}}},"403":{"description":"Model owner authorization required"},"409":{"description":"Settings changed"}}}}
   /models/connections/proxying: {"put":{"operationId":"setModelProxying","tags":["Model Connections"],"summary":"setModelProxying","requestBody":{"required":true,"content":{"application/json":{"schema":{"type":"object","additionalProperties":false,"required":["enabled","expected_revision"],"properties":{"enabled":{"type":"boolean"},"expected_revision":{"type":"integer","minimum":0}}}}}},"responses":{"200":{"description":"Model proxy settings","content":{"application/json":{"schema":{"$ref":"#/components/schemas/ModelConnectionSnapshot"}}}},"403":{"description":"Model owner authorization required"},"409":{"description":"Settings changed"}}}}
   /models/local-preference: {"put":{"operationId":"setLocalModelProxyPreference","tags":["Model Connections"],"summary":"setLocalModelProxyPreference","x-aglit-desktop-settings-only":true,"security":[{"localSdk":[]}],"requestBody":{"required":true,"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ModelConnectionPreference"}}}},"responses":{"200":{"description":"Model proxy settings","content":{"application/json":{"schema":{"$ref":"#/components/schemas/ModelConnectionSnapshot"}}}},"403":{"description":"Model owner authorization required"},"409":{"description":"Settings changed"}}}}
   /models/connections/pools: {"put":{"operationId":"saveModelAccountPool","tags":["Model Connections"],"summary":"Save an owner account pool on the original Desktop","requestBody":{"required":true,"content":{"application/json":{"schema":{"type":"object","additionalProperties":false,"required":["id","name","connection_ids","expected_revision"],"properties":{"id":{"type":"string","pattern":"^local:pool:[A-Za-z0-9._-]{1,80}$"},"name":{"type":"string","minLength":1,"maxLength":100},"connection_ids":{"type":"array","minItems":1,"maxItems":32,"uniqueItems":true,"items":{"type":"string","pattern":"^local:[A-Za-z0-9._:-]{1,180}$"}},"expected_revision":{"type":"integer","minimum":0}}}}}},"responses":{"200":{"description":"Saved pool","content":{"application/json":{"schema":{"$ref":"#/components/schemas/ModelConnectionSnapshot"}}}}}}}
+  /ssh/open: {"post":{"operationId":"openSshTunnel","tags":["SSH"],"summary":"Owner-only private SSH open","description":"Explicit SSH opt-in and signed encrypted owner viewer channel required. Prepares or closes a loopback-only OpenSSH session carried through the existing private tunnel.","requestBody":{"required":true,"content":{"application/json":{"schema":{"type":"object","additionalProperties":false,"required":["public_key"],"properties":{"public_key":{"type":"string","pattern":"^ssh-ed25519 [A-Za-z0-9+/]{68}={0,2}$","maxLength":100}}}}}},"responses":{"200":{"description":"Encrypted SSH result","content":{"application/json":{"schema":{"type":"object"}}}},"400":{"description":"Unknown or invalid input"},"403":{"description":"SSH owner access denied"}}}}
+  /ssh/close: {"post":{"operationId":"closeSshTunnel","tags":["SSH"],"summary":"Owner-only private SSH close","description":"Explicit SSH opt-in and signed encrypted owner viewer channel required. Prepares or closes a loopback-only OpenSSH session carried through the existing private tunnel.","requestBody":{"required":true,"content":{"application/json":{"schema":{"type":"object","additionalProperties":false,"required":["tunnel_id"],"properties":{"tunnel_id":{"type":"string","pattern":"^[a-f0-9-]{36}$"}}}}}},"responses":{"200":{"description":"Encrypted SSH result","content":{"application/json":{"schema":{"type":"object"}}}},"400":{"description":"Unknown or invalid input"},"403":{"description":"SSH owner access denied"}}}}
+  /ssh/stream: {"get":{"operationId":"streamSshTunnel","tags":["SSH"],"summary":"Signed owner-only SSH WebSocket stream","description":"Authenticated WebSocket upgrade through a private VPC binding only. Carries standard SSH wire bytes. Native destination verifies a one-use URL signature, matching prepared viewer session and current SSH opt-in before upgrading. No public SSH ingress or arbitrary host/port input.","parameters":[{"name":"tunnel_id","in":"query","required":true,"schema":{"type":"string","pattern":"^[a-f0-9-]{36}$"}}],"responses":{"101":{"description":"Authorized SSH WebSocket stream"},"401":{"description":"Signed viewer session required"},"403":{"description":"SSH owner access or private transport denied"}}}}
+
+  /ssh/access: {"get": {"operationId": "getSshAccess", "tags": ["SSH"], "summary": "Read private SSH setup and eligible account device candidates", "description": "Read-only discovery. Personal same-account candidates do not imply target SSH opt-in. No caller host, port or identity fields.", "responses": {"200": {"description": "SSH discovery", "content": {"application/json": {"schema": {"type": "object"}}}}, "403": {"description": "Owner viewer required"}}}}
+  /agents/{agentId}/skills/{skillId}: {"put":{"operationId":"updateAgentSkill","summary":"Edit a skill assigned to the authorized agent","tags":["Agent Settings"],"security":[{"oauth":[]},{"localSdk":[]}],"x-aglit-local-sdk-alternative":true,"parameters":[{"name":"agentId","in":"path","required":true,"schema":{"type":"string","minLength":1}},{"name":"skillId","in":"path","required":true,"schema":{"type":"string","minLength":1,"maxLength":128}}],"requestBody":{"required":true,"content":{"application/json":{"schema":{"type":"object","additionalProperties":false,"required":["name","content"],"properties":{"name":{"type":"string","minLength":1,"maxLength":120},"description":{"type":"string","maxLength":400},"content":{"type":"string","maxLength":65536},"actions":{"type":"array","maxItems":100,"items":{"type":"object","additionalProperties":false,"required":["id","name"],"properties":{"id":{"type":"string","maxLength":128},"name":{"type":"string","minLength":1,"maxLength":120},"description":{"type":"string","maxLength":400},"content":{"type":"string","maxLength":32768},"tags":{"type":"array","maxItems":64,"items":{"type":"string","maxLength":128}}}}}}}}}},"responses":{"200":{"description":"Saved skill","content":{"application/json":{"schema":{"type":"object","required":["success","skill"],"properties":{"success":{"const":true},"skill":{"type":"object","required":["id","name","content"],"properties":{"id":{"type":"string"},"name":{"type":"string"},"content":{"type":"string"},"description":{"type":"string"}}}}}}}},"400":{"description":"Invalid system prompt"},"403":{"description":"Original agent owner required"},"404":{"description":"Agent unavailable"},"503":{"description":"System prompt unavailable"}}}}

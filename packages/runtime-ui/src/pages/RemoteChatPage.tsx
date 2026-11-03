@@ -5396,6 +5396,11 @@ function ResolvedRemoteChatPage({
 
     const fetchChatConfig = async () => {
       try {
+        if (isMobileNativeRuntimeView()) {
+          const result = await getRuntimeAPI().getAgentChatConfig(agentId);
+          if (result?.success && result.chatConfig) setPersistedSnapshotConfig(result.chatConfig as RemoteChatConfigPayload);
+          return;
+        }
         const result = await executeTool({
           toolName: 'p1_chat',
           args: { action: 'get_config', agent_id: agentId },

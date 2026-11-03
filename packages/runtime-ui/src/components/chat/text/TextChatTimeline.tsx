@@ -854,8 +854,13 @@ export function buildTimelineItems(
       typeof metadata.completionSummary === 'string'
         ? metadata.completionSummary.trim()
         : resolveContentText(message.content).split('\n').slice(1).join('\n').trim();
+    const canonicalProofItem = completedTodoProofItemsById.get(todoId) ??
+      (options?.todos ?? []).map(resolveCompletedTodoProofItemFromTodo).find(item => item?.id === todoId);
     const persistedItem = {
+      ...canonicalProofItem,
       ...persistedBaseItem,
+      ...(canonicalProofItem?.proofExecutionId && !persistedBaseItem.proofExecutionId
+        ? { proofExecutionId: canonicalProofItem.proofExecutionId } : {}),
       ...(completionSummary ? { completionSummary } : {}),
     };
     const retainedAttachments = message.attachments?.filter(candidate => candidate !== attachment);
@@ -942,6 +947,15 @@ export function buildTimelineItems(
           };
           messageText = resolveContentText(displayMessage.content).trim();
         }
+      }
+
+      // A completed native turn can end with empty text after a speech/tool reply.
+      // Keep streaming placeholders and entries with attachments or tool activity.
+      if (displayMessage.role === 'assistant' && displayMessage.finalized === true &&
+          typeof displayMessage.content === 'string' && messageText.length === 0 &&
+          !displayMessage.attachments?.length &&
+          !((displayMessage as AssistantChainMessage).tools?.length)) {
+        return;
       }
 
       if (displayMessage.role === 'assistant' && messageText.length > 0) {

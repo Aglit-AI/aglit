@@ -157,3 +157,24 @@ test('canonical chat schema accepts device routing and rejects unknown sources o
  assert.equal(validate({action:'send_message',message:'Unknown alias',modelConnectionSource:'device'}),false);
  assert.equal(validate({action:'send_message',message:'Unknown authority',model_connection_id:'untrusted-account'}),false);
 });
+test('device reasoning defaults bypass employee effort while preserving explicit and ordinary precedence',()=>{
+ const esbuild=require('esbuild'),handler=fs.readFileSync(path.resolve(__dirname,'../../desktop-app/api/src/services/provider/provider-request-handler.ts'),'utf8');
+ const start=handler.indexOf('      const effectiveReasoningEffort ='),end=handler.indexOf('      const resolvedChatModel =',start);
+ const scope={sessionModelConnectionSource:'device',connectionSettings:{},normalizedRequestBodyReasoningEffort:null,sessionReasoningEffortOverride:null,
+  hasSessionReasoningEffortOverride:false,agentConfig:{},sessionConfigReasoningEffort:'xhigh',agentReasoningEffort:'xhigh',systemDefaultReasoningEffort:'medium',
+  normalizeProviderReasoningEffort:value=>['low','medium','high','xhigh'].includes(value)?value:null};
+ vm.runInNewContext(esbuild.transformSync('this.resolve=()=>{'+handler.slice(start,end)+'return effectiveReasoningEffort;};',{loader:'ts'}).code,scope);
+ const envStart=handler.indexOf('      const getAdditionalEnvForInvocationAttempt ='),envEnd=handler.indexOf('      let observedProviderSessionFinalized',envStart);
+ const environment={buildTaskWorkflowContextEnvironment:()=>({}),sessionConfigTaskId:undefined,sessionConfigParentTaskId:undefined,sessionConfigTaskRunId:undefined,
+  actualSessionId:'isolated-session',directCodexConnectionId:undefined,sessionAutoApproveTools:false,modelConnectionEnv:undefined,effectiveReasoningEffort:null};
+ vm.runInNewContext(esbuild.transformSync(handler.slice(envStart,envEnd)+';this.resolve=getAdditionalEnvForInvocationAttempt;',{loader:'ts'}).code,environment);
+ const check=(expected)=>{const actual=scope.resolve();assert.equal(actual,expected);environment.effectiveReasoningEffort=actual;
+  const env=environment.resolve('codex');assert.equal(env?.AGLIT_CODEX_REASONING_EFFORT,expected??undefined);return env;};
+ const defaultEnv=check(null);
+ assert.equal(require('../../runtime-api/provider/codex-config.cjs').resolveCodexDefaultSettings(defaultEnv).reasoningEffort,'medium');
+ scope.connectionSettings={reasoningEffort:'high'};check('high');
+ scope.normalizedRequestBodyReasoningEffort='low';check('low');
+ scope.normalizedRequestBodyReasoningEffort=null;scope.sessionReasoningEffortOverride='medium';check('medium');
+ scope.sessionReasoningEffortOverride=null;scope.sessionModelConnectionSource=undefined;scope.sessionConfigReasoningEffort=null;check('xhigh');
+ scope.sessionConfigReasoningEffort='high';check('high');
+});

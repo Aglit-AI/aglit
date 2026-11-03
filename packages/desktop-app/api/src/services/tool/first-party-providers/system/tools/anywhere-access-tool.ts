@@ -10,7 +10,8 @@ type AnywhereAccessAction =
   | 'disable_anywhere_access'
   | 'enable_anywhere_access_two_factor'
   | 'disable_anywhere_access_two_factor'
-  | 'get_device_metadata';
+  | 'get_device_metadata'
+  | 'get_ssh_access';
 
 type AnywhereAccessToolInput = {
   action: AnywhereAccessAction;
@@ -69,6 +70,14 @@ export class AnywhereAccessTool extends BaseTool {
         case 'enable_anywhere_access_two_factor':
         case 'disable_anywhere_access_two_factor':
           return this.createErrorResult('Change Anywhere Access in desktop agent settings. Remote access uses your signed-in account and device signing.', { windowId: 'system' });
+        case 'get_ssh_access': {
+          const allowed = new Set(['action', 'x_aglit_ai_tool_reason', 'x_aglit_ai_risk_score', 'x_aglit_ai_approval_request', 'x_aglit_ai_tool_approval_image']);
+          if (Object.keys(rawArgs).some(key => !allowed.has(key))) throw Error('Unknown SSH discovery input');
+          const { FileStorageManager } = await import('../../../../core/file-storage-manager');
+          const { sshTunnels } = await import('../../../../remote/ssh-tunnel-service');
+          result = await sshTunnels(container.resolve(FileStorageManager)).discovery();
+          break;
+        }
         case 'get_device_metadata':
           result = await this.getDeviceMetadata();
           break;
@@ -101,9 +110,8 @@ export class AnywhereAccessTool extends BaseTool {
       '/system/remote-user-access'
     )) as RemoteUserAccessResponse;
     const status = remoteStatus.status ?? {};
-    const localDeviceInfo = getDeviceInfo(
-      typeof status.deviceName === 'string' ? status.deviceName : undefined
-    );
+    if (!status.deviceName?.trim()) throw new Error('Employee profile name unavailable');
+    const localDeviceInfo = getDeviceInfo(status.deviceName);
 
     return {
       deviceId:
@@ -111,10 +119,7 @@ export class AnywhereAccessTool extends BaseTool {
           ? status.deviceId
           : await container.resolve(RemoteAccessService).getRegisteredDeviceId(),
       persistentDeviceIdHash: localDeviceInfo.deviceId,
-      deviceName:
-        typeof status.deviceName === 'string' && status.deviceName.trim().length > 0
-          ? status.deviceName
-          : localDeviceInfo.deviceName,
+      deviceName: status.deviceName,
       enabled: status.enabled === true,
       tunnelUrl: typeof status.tunnelUrl === 'string' ? status.tunnelUrl : undefined,
       status,

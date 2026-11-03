@@ -6,12 +6,12 @@
   "requiredAccess": "After your free trial, Pro is required for Anywhere Access. Personal use of the app stays free.",
   "personalUse": "Free for personal use.",
   "proPlan": "Pro enables Anywhere Access.",
-  "enterprise": "One plan for individuals, teams, and enterprises.",
   "remoteLoginDescription": "Sign in to control your other computers.",
   "remoteLoginRequirement": "Anywhere Access requires a subscription after your 30-day account trial.",
   "benefits": [
     "Control employees from desktop or mobile.",
     "Connect as many devices as you need.",
     "Encrypted connections with optional two-factor security codes."
-  ]
+  ],
+  "planScope": "One plan for individuals and teams."
 }

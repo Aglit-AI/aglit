@@ -21,6 +21,7 @@ import { VoiceWaveButton } from '../voice/VoiceWaveButton';
 import { NewChatAttachmentChip } from './NewChatAttachmentChip';
 import { shouldShowNewChatSpeakAction } from './newChatComposerState';
 import { isElectronDesktopContext } from '../../../config/app-execution-context';
+import { isMobileNativeRuntimeView } from '../../../api/private-native-runtime';
 
 interface NewChatComposerProps {
   agentId: string;
@@ -95,6 +96,14 @@ export const NewChatComposer = React.memo(function NewChatComposer({
   }, [recorder.cancelRecording]);
   const toggleListening = async () => {
     if (!voiceAvailable) return;
+    if (isMobileNativeRuntimeView()) {
+      if (launchingVoice || initializingSession || connectionPending) return;
+      inputRef.current?.blur();
+      // Native voice starts in its real chat; the first utterance must not be
+      // transcribed in a separate conversation and submitted a second time.
+      onStartVoice('');
+      return;
+    }
     if (acceptingTranscriptRef.current) {
       cancelListening();
       return;

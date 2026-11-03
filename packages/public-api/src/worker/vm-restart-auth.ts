@@ -1,10 +1,6 @@
 import { createHash } from "node:crypto";
 import { Buffer } from "node:buffer";
-import {
-  employeeTeamPublicKeys,
-  selectEmployeeTeamAssignments,
-} from "@aglit-ai/types/employee-task-delegation";
-import workspaces from "../../../pipeline-app/data/generated-enterprise-workspaces.json";
+import { enrolledTeamForDevice, type EnrolledTeamEnv } from './enrolled-team';
 import managedRaw from "../../../pipeline-app/data/managed-device-registry.json";
 import { normalizeManagedDeviceRegistry } from "./managed-device-registry-types";
 import { verifyThirdPartyDeviceRequest } from "./third-party-api/device-signature-auth";
@@ -27,6 +23,7 @@ const ID = /^[A-Za-z0-9._:-]{1,128}$/;
 /** Exact signed routes only. Called by the consolidated pre-dispatch boundary. */
 export async function authenticateVmRestartRequest(
   request: Request,
+  env: EnrolledTeamEnv,
 ): Promise<VmRestartPrincipal | Response | null> {
   const url = new URL(request.url);
   const operation = ROUTES.get(url.pathname);
@@ -84,25 +81,9 @@ export async function authenticateVmRestartRequest(
     ) {
       return deny(400, "Invalid or unknown recovery input");
     }
-    const teams = workspaces.workspaces.filter(
-      (entry) =>
-        "employeeTeams" in entry &&
-        entry.employeeTeams?.some(
-          (team) =>
-            team.managerDeviceId === sourceDeviceId ||
-            team.icDeviceIds.includes(sourceDeviceId),
-        ),
-    );
-    if (teams.length !== 1) return deny(403, "Employee team is unavailable");
-    const workspace = teams[0];
-    const assignments = selectEmployeeTeamAssignments(
-      "deviceAssignments" in workspace
-        ? (workspace.deviceAssignments ?? [])
-        : [],
-      "employeeTeams" in workspace ? (workspace.employeeTeams ?? []) : [],
-      sourceDeviceId,
-    );
-    const keys = employeeTeamPublicKeys(assignments);
+    const enrolled = await enrolledTeamForDevice(env, sourceDeviceId);
+    if (!enrolled) return deny(403, 'Employee team is unavailable');
+    const keys = enrolled.keys;
     const signed = await verifyThirdPartyDeviceRequest({
       request,
       bodySha256: createHash("sha256").update(bytes).digest("hex"),
@@ -111,19 +92,11 @@ export async function authenticateVmRestartRequest(
       env: {},
     });
     if (!signed.ok) return deny(signed.status, signed.code);
-    const caller = assignments.find(
-      (entry) => entry.primaryLaptopDeviceId === signed.deviceId,
-    );
-    const target =
-      operation === "enqueue"
-        ? assignments.find((entry) => entry.employeeId === body.employee_id)
-        : caller;
-    if (!caller || !target || !keys.has(target.primaryLaptopDeviceId))
-      return deny(403, "Same-team employee required");
     const registry = normalizeManagedDeviceRegistry(managedRaw);
-    const device = registry.find(
-      (entry) => entry.deviceId === target.primaryLaptopDeviceId,
-    );
+    const device = registry.find(entry => operation === 'enqueue'
+      ? entry.deviceId === body.employee_id || entry.employeeId === body.employee_id
+      : entry.deviceId === signed.deviceId);
+    if (!device?.deviceId || !keys.has(device.deviceId)) return deny(403, 'Same-team enrolled employee required');
     const source = registry.find((entry) => entry.deviceId === signed.deviceId);
     if (
       !device ||

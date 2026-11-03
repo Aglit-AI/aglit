@@ -62,7 +62,12 @@ export async function setupAccountTeam(env: Env, actor: TeamDirectoryActor, inpu
     deviceAgentIds: { ...existing?.deviceAgentIds, [manager.deviceId]: agentId },
     initialAdmins: existing?.initialAdmins ?? existingPolicy?.members.filter(member => member.status === 'accepted' && member.role === 'team_admin').map(member => member.email) ?? [actor.email],
   };
-  await accountTeamDirectory(env, { action: 'save', actor, requestId: body.requestId, team });
+  try { await accountTeamDirectory(env, { action: 'save', actor, requestId: body.requestId, team }); }
+  catch (error) {
+    if (error instanceof Error && error.message.includes('Team name already exists for this owner'))
+      throw new TeamPolicyError('A team with this name already exists for this owner', 409);
+    throw error;
+  }
   const policy = await requestTeamPolicy<TeamPolicy>(env, team, { action: 'view', email: actor.email });
   await accountTeamDirectory(env, { action: 'index_members', teamId: team.teamId,
     emails: policy.members.filter(member => member.status !== 'revoked').map(member => member.email) });
