@@ -681,8 +681,7 @@ function ToolDetailDialogComponent({
   const dialogHeaderPresentation = !isExecuteToolsBatch
     ? {
         label: formatToolPresentationCaption({
-          ...presentation,
-          reason: null,
+          displayName: presentation.displayName,
         }),
         icon: presentation.icon,
       }
