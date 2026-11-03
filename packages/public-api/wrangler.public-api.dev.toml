@@ -103,7 +103,6 @@ APPLE_KEY_ID = "4CPP7PZ7NH"
 STRIPE_WEB_PRO_PRICE_ID = "price_1UXTVYLqXkUkNp42cX6In75k"
 STRIPE_PRO_PRICE_ID = "price_1SDqBKEwtBHbiQViocR5Gk2u"
 STRIPE_BUSINESS_PRICE_ID = "price_1SDqBqEwtBHbiQViKLbgxrND"
-STRIPE_ENTERPRISE_PRICE_ID = "price_1SDqGkEwtBHbiQViEw0ty6rd"
 # Public customer downloads resolve admitted GitHub releases.
 PUBLIC_API_CUSTOMER_RELEASE_STORAGE = "github"
 MODEL_WORKER_BASE_URL = "https://models.aglit.ai"
