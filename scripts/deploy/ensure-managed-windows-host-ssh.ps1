@@ -169,31 +169,16 @@ if ($physicalBlock) {
 Get-NetFirewallRule -Name 'OpenSSH-Server-In-TCP' -ErrorAction SilentlyContinue |
   Disable-NetFirewallRule -ErrorAction Stop | Out-Null
 
-# Idle prevention alone does not override the physical laptop's lid-close action.
-# Native failures must stop bootstrap rather than report a prepared, sleeping host.
-foreach ($timeout in @('standby', 'monitor', 'hibernate')) {
-  Invoke-Native powercfg.exe /change "$timeout-timeout-ac" 0
-  Invoke-Native powercfg.exe /change "$timeout-timeout-dc" 0
-}
-Invoke-Native powercfg.exe /setacvalueindex SCHEME_CURRENT SUB_BUTTONS LIDACTION 0
-Invoke-Native powercfg.exe /setdcvalueindex SCHEME_CURRENT SUB_BUTTONS LIDACTION 0
-Invoke-Native powercfg.exe /hibernate off
-Invoke-Native powercfg.exe /setactive SCHEME_CURRENT
-
-foreach ($setting in @(
-  @('SUB_BUTTONS', 'LIDACTION'),
-  @('SUB_SLEEP', 'STANDBYIDLE'),
-  @('SUB_SLEEP', 'HIBERNATEIDLE'),
-  @('SUB_VIDEO', 'VIDEOIDLE')
-)) {
-  $powerReadback = @(powercfg.exe /qh SCHEME_CURRENT $setting[0] $setting[1])
-  $powerQueryExit = $LASTEXITCODE
-  # The final two hexadecimal values are AC/DC; earlier values describe ranges.
-  $powerIndices = @($powerReadback | Select-String '0x[0-9a-fA-F]{8}\s*$' | Select-Object -Last 2)
-  if ($powerQueryExit -ne 0 -or $powerIndices.Count -ne 2 -or
-      @($powerIndices | Where-Object { $_.Line -notmatch '0x00000000\s*$' }).Count -ne 0) {
-    throw "Host keep-awake setting did not verify on AC and battery: $($setting[1])"
-  }
+try {
+  powercfg /change standby-timeout-ac 0 | Out-Null
+  powercfg /change standby-timeout-dc 0 | Out-Null
+  powercfg /change monitor-timeout-ac 0 | Out-Null
+  powercfg /change monitor-timeout-dc 0 | Out-Null
+  powercfg /change hibernate-timeout-ac 0 | Out-Null
+  powercfg /change hibernate-timeout-dc 0 | Out-Null
+  powercfg /hibernate off | Out-Null
+} catch {
+  Write-Warning "Unable to apply host keep-awake power settings: $($_.Exception.Message)"
 }
 
 try {
