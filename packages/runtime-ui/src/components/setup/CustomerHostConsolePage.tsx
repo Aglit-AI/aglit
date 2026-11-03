@@ -5,7 +5,7 @@ import {AgentMemoryDialog} from '../chat/dialog/AgentMemoryDialog';
 import {CustomerHostConnectionRecovery} from '../../../../host-setup-shared/src/ui/CustomerHostConnectionRecovery';
 import type {CustomerHostConnectionState} from '../../../../host-setup-shared/src/contracts/customer-host-sdk';
 import {QueryClient,QueryClientProvider} from '@tanstack/react-query';
-import {useEffect,useState,Suspense,lazy} from 'react';
+import {useEffect,useState,useRef,Suspense,lazy} from 'react';
 import {CustomerSetupEntry} from '../../../../host-setup-shared/src/ui/CustomerSetupEntry';
 import {getCustomerLocalSetupBridge} from '../../../../host-setup-shared/src/ui/customerSetupBridge';
 import { privateNativeRuntimeBridge, readPrivateNativeRuntimeState, leavePrivateNativeRuntimeView, privateNativeRuntimeConfiguredAgent, subscribePrivateNativeRuntimeInvalidation } from '../../api/private-native-runtime';
@@ -36,6 +36,19 @@ export function NativeRuntimeConsolePage(){
  const [connectionState,setConnectionState]=useState<CustomerHostConnectionState['state']>('unavailable');
  const [connecting,setConnecting]=useState(false);
  const [connectFailed,setConnectFailed]=useState(false);
+ const handledSettingsRequest=useRef(0);
+ useEffect(()=>{
+  const openRequestedSettings=()=>{
+   const request=(window as Window & {__aglitAgentSettingsRequest?:number}).__aglitAgentSettingsRequest;
+   if(!nativeAgent||connectionState!=='ready'||typeof request!=='number'||!Number.isSafeInteger(request)||request<=handledSettingsRequest.current)return;
+   handledSettingsRequest.current=request;
+   useAgentConfigStore.getState().openForTarget({agentId:nativeAgent.id,agentName:nativeAgent.name,initialAgentConfig:nativeAgent as unknown as Record<string,unknown>});
+  };
+  window.addEventListener('aglit-agent-settings-request',openRequestedSettings);
+  openRequestedSettings();
+  return()=>window.removeEventListener('aglit-agent-settings-request',openRequestedSettings);
+ },[nativeAgent,connectionState]);
+
  const connect=()=>{
   if(!host?.connect||connecting)return;
   setConnecting(true);setConnectFailed(false);
