@@ -1,5 +1,7 @@
-import { resolveInitSessionAgentId } from '../chat/session-init-agent-resolver';
-import { getConfiguredTeamId } from '../tool/first-party-providers/system/tools/workspace-scope';
+import { getLocalSessionDeviceId } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
+import { resolveKeyBoundEmployeeScope } from '../devices/employee-device-scope';
+import { managedRuntimeRegistry } from '../core/managed-runtime-data';
+import { readCustomerGuestLocalOwner, matchesCustomerGuestLocalConfigurationReceipt } from '../user/customer-guest-local-owner';
 import { isSourceDevelopmentSdkRuntime } from '../../../source-development-sdk-operator';
 import { executeToolCall } from '@aglit-ai/runtime-api/provider/tools';
 import { EmployeeProfileStore, normalizeEmployeeAssets, validateEmployeeProfileConfig } from '@aglit-ai/runtime-api/provider/employee-profiles';
@@ -1712,9 +1714,24 @@ export class AgentManagementService {
   // Get agent data (includes hidden agents)
   /** The installed employee profile owns the device's product name. */
   async getInstalledEmployee(): Promise<AgentConfig> {
-    const id = await resolveInitSessionAgentId(this, this.storageManager, ROOT_AGENT_ID,
-      isSourceDevelopmentSdkRuntime() ? null : (await getConfiguredTeamId(this.storageManager)) ?? null);
-    const employee = id ? await this.getAgent(id, { skipProviderHydration: true }) : null;
+    let id: string = ROOT_AGENT_ID;
+    if (!isSourceDevelopmentSdkRuntime()) {
+      const localOwner = readCustomerGuestLocalOwner(this.storageManager.userDataPath);
+      if (localOwner) {
+        const configured = await this.storageManager.get<{ agentId: string }>('customer-local-guest-configuration-v1', 'agent');
+        if (!matchesCustomerGuestLocalConfigurationReceipt(configured, localOwner))
+          throw new Error('Installed employee assignment unavailable');
+        id = configured!.agentId;
+      } else {
+        const deviceId = getLocalSessionDeviceId();
+        if (managedRuntimeRegistry.length > 0) {
+          const installed = await resolveKeyBoundEmployeeScope(this.storageManager, deviceId);
+          if (!installed) throw new Error('Installed employee assignment unavailable');
+          id = installed.agentId;
+        }
+      }
+    }
+    const employee = await this.getAgent(id, { skipProviderHydration: true });
     if (!employee?.name?.trim()) throw new Error('Installed employee profile unavailable');
     return employee;
   }
@@ -6966,9 +6983,7 @@ export class AgentManagementService {
       const sessionScope = options?.sessionId
         ? this.resolveNotificationSessionScope(agentId, options.sessionId)
         : {};
-      const notificationAgentName = await this.resolveNotificationAgentName(agentId, agentName, {
-        sessionId: options?.sessionId,
-      });
+      const notificationAgentName = await this.resolveNotificationAgentName(agentId);
       const results = await this.pushNotificationService.sendTaskCreatedNotification(
         accessToken,
         agentId,
@@ -7041,9 +7056,7 @@ export class AgentManagementService {
       const sessionScope = options?.sessionId
         ? this.resolveNotificationSessionScope(agentId, options.sessionId)
         : {};
-      const notificationAgentName = await this.resolveNotificationAgentName(agentId, agentName, {
-        sessionId: options?.sessionId,
-      });
+      const notificationAgentName = await this.resolveNotificationAgentName(agentId);
       const results = await this.pushNotificationService.sendTaskUpdatedNotification(
         accessToken,
         agentId,
@@ -7106,7 +7119,7 @@ export class AgentManagementService {
         agentId,
         sessionId,
         {
-          agentName: await this.resolveNotificationAgentName(agentId, agentName, { sessionId }),
+          agentName: await this.resolveNotificationAgentName(agentId),
           todoId,
           todoContent,
           cancelledReason,
@@ -7155,9 +7168,7 @@ export class AgentManagementService {
     try {
       // Relay credentials are optional for publishing authorized in-app attention.
       const accessToken = await this.getCurrentUserAccessToken();
-      const notificationAgentName = await this.resolveNotificationAgentName(agentId, agentName, {
-        sessionId,
-      });
+      const notificationAgentName = await this.resolveNotificationAgentName(agentId);
       const taskContext = await this.resolveNotificationTaskContext(sessionId);
       const isStillPending = () => {
         const entry = this.toolApprovalService.getPendingApproval(toolExecutionId);

@@ -1568,6 +1568,10 @@ export class RemoteAccessService extends EventEmitter {
     );
     this.loadPersistedPublicChatSessionsFromDisk();
     this.initializeTunnelEventHandlers();
+  }
+
+  /** Registration names depend on the initialized employee profile service. */
+  startAfterEmployeeInitialization(): void {
     if (process.env.AGLIT_REMOTE_ACCESS_SKIP_AUTO_INIT !== '1') {
       void this.loadMappingsFromDisk();
       void this.refreshWorkerModeFromSettings()

@@ -16,8 +16,9 @@ export async function currentModelOwner(storage: FileStorageManager) {
   const token = await UserOAuthRouter.getAccessTokenAndRefreshIfExpired(storage);
   const data = await storage.get<UnifiedOAuthStorage>(OAuthStorageHelper.STORAGE_KEY, 'sessions');
   const current = data && OAuthStorageHelper.getExplicitCurrentSession(data);
+  // The canonical refresh owner above validates freshness; the original desktop
+  // session timestamp does not revoke an explicitly active refreshed identity.
   if (!token || !current?.session.isActive || current.tokens.accessToken !== token ||
-      !Number.isFinite(Date.parse(current.session.expiresAt)) || Date.parse(current.session.expiresAt) <= Date.now() ||
       !Number.isFinite(Date.parse(current.tokens.expiresAt)) || Date.parse(current.tokens.expiresAt) <= Date.now()) throw Error('Model account owner sign-in required');
   return { ownerId: current.user.id, email: current.user.email.trim().toLowerCase(), token, sessionId: current.sessionId };
 }

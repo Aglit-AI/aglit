@@ -305,6 +305,7 @@ export async function bootstrapServices(options: BootstrapOptions = {}): Promise
   await agentManagementService.initializeAsync();
   container.registerInstance('AgentManagementService', agentManagementService);
   container.registerInstance(AgentManagementService, agentManagementService);
+  remoteAccessService.startAfterEmployeeInitialization();
   console.log('[Bootstrap] Agent management service initialized');
 
   // AgentSyncService is needed by SystemToolsProvider
