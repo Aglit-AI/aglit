@@ -119,4 +119,8 @@ if (serial) {
   run('pnpm run sync:interfaces');
 }
 
+// Electron and provider adapters consume this package's declared dist/node exports.
+// Build it after Types on clean runners, rather than relying on a developer cache.
+run('pnpm --filter @aglit-ai/runtime-api run build:node');
+
 run('pnpm run smart-rebuild');
