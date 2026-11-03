@@ -20,6 +20,13 @@ function held(file,maximum=2*1024*1024){
 function absent(file){files.canonical(file);try{fs.lstatSync(file);need(false);}catch(error){if(error.code!=='ENOENT')throw error;}}
 function identity(pid){const actual=nativeProcessIdentity(pid);need(typeof actual.birth==='string'&&actual.birth);return actual;}
 function exited(pid){try{process.kill(pid,0);return false;}catch(error){return error.code==='ESRCH';}}
+function previousBoot(parent){
+ try{
+  const value=require('node:child_process').execFileSync('/usr/sbin/sysctl',['-n','kern.boottime'],{encoding:'utf8',timeout:3000,maxBuffer:1024}).trim();
+  const match=/^\{ sec = (\d+), usec = \d+ \} .+$/.exec(value),birth=Date.parse(parent.birth),boot=match&&Number(match[1])*1000;
+  return Number.isFinite(birth)&&Number.isSafeInteger(boot)&&boot<=Date.now()&&birth+1000<boot;
+ }catch{return false;}
+}
 function priorParentsClosed(stateRoot,current){
  const root=path.join(stateRoot,'controller-parents');files.directory(root,true);
  const names=fs.readdirSync(root),deadline=performance.now()+5000;need(names.length<=512);
@@ -31,7 +38,9 @@ function priorParentsClosed(stateRoot,current){
   if(same(record.parent,current))continue;
   need(['held','closed'].includes(record.phase)&&performance.now()<=deadline);const prior=nativeProcessIdentity(record.parent.pid);
   need(performance.now()<=deadline&&prior.birth!==record.parent.birth);
-  if(record.phase==='held')need(closed(record.worker,['pid','entry','manifestSha256'])&&Number.isSafeInteger(record.worker.pid)&&record.worker.pid>1&&path.isAbsolute(record.worker.entry)&&/^[a-f0-9]{64}$/.test(record.worker.manifestSha256)&&exited(record.worker.pid));
+  // A worker cannot survive its parent's prior OS boot. Its PID may now belong
+  // to an unrelated system service; retain same-boot and unknown occurrences.
+  if(record.phase==='held')need(closed(record.worker,['pid','entry','manifestSha256'])&&Number.isSafeInteger(record.worker.pid)&&record.worker.pid>1&&path.isAbsolute(record.worker.entry)&&/^[a-f0-9]{64}$/.test(record.worker.manifestSha256)&&(exited(record.worker.pid)||previousBoot(record.parent)));
  }
 }
 function emptyCatalog(stateRoot,state,binding){
