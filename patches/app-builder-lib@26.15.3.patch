@@ -184,3 +184,26 @@ diff --git a/out/targets/archive.d.ts b/out/targets/archive.d.ts
 +    installTimeDecodable?: boolean;
  }
  export declare function compute7zCompressArgs(format: string, options?: ArchiveOptions): string[];
+diff --git a/out/targets/nsis/nsisScriptGenerator.js b/out/targets/nsis/nsisScriptGenerator.js
+--- a/out/targets/nsis/nsisScriptGenerator.js
++++ b/out/targets/nsis/nsisScriptGenerator.js
+@@ -3,6 +3,7 @@
+ exports.NsisScriptGenerator = void 0;
+ exports.nsisEscapeString = nsisEscapeString;
+ const builder_util_1 = require("builder-util");
++const path = require("path");
+ class NsisScriptGenerator {
+     constructor() {
+         this.lines = [];
+@@ -14,7 +15,10 @@
+         this.lines.push(`!addplugindir /${pluginArch} "${dir}"`);
+     }
+     include(file) {
+-        this.lines.push(`!include "${file}"`);
++        // Native Windows runner paths can exceed NSIS's ordinary MAX_PATH limit.
++        // Preserve relative built-in includes and cross-platform packaging.
++        const includeFile = process.platform === "win32" && path.isAbsolute(file) ? path.toNamespacedPath(file) : file;
++        this.lines.push(`!include "${includeFile}"`);
+     }
+     macro(name, lines) {
+         this.lines.push(`!macro ${name}`, `  ${(Array.isArray(lines) ? lines : lines.lines).join("\n  ")}`, `!macroend\n`);
