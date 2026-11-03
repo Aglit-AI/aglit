@@ -324,3 +324,34 @@ Enumeration completion remains distinct from full projection/log visibility and 
 At 07:45 UTC the Android production UI still showed v1.2.13644 (93) Active in 178 countries/regions; managed publishing was off and last publication was October 20. The new App Store tab could not restore its session, and a bounded company-mail search returned no matching Apple/Aglit submission message for October 20–21. This does not establish a current iOS review outcome or a rejection reason. No release/store setting was changed.
 
 The configured Agle LAN SSH route became unresponsive during source checks. The same VM remained Running on its original physical host; accessing its current Tailscale address with the existing SSH host-key alias restored access and the original private-key-derived device fingerprint was verified again. No VM, service, identity, queue, gate or production setting was changed. Interrupted source commands were inspected before continuation, and unconfirmed checks were rerun only after their source state was known.
+
+### Automatic blocked-command repair
+
+Package configurations default to original-device repair and owner notifications:
+
+```yaml
+repair:
+  enabled: true
+  notify: true
+```
+
+The existing controller admits one durable repair task per blocked command/run on
+its original execution device. It reports task creation, verified repair, source
+changes requiring a new run, unresolved blockers, and a failed repair retry through
+the authenticated owner's task notifications. Delivery failures remain recorded in
+the repair state; notification preferences still apply. Set `enabled: false` to
+stop new repair admission, or `notify: false` to silence these notifications.
+
+Repair preserves failed native receipts and frozen source. A source-bound structured
+outcome, positive native closure, positive repair-provider closure, and verified
+local evidence are required before one fresh ordinary command attempt. Unknown
+closure permits read-only diagnosis. Uncertain task admission is retained without
+replay. Normal capacity waits, operator pauses and Store review/processing do not
+create repair loops. Missing original-device agent capability stays blocked; the
+controller does not substitute another computer. Physical-host delegated commands
+require an agent on that physical host; they cannot use a guest repair agent.
+
+This behavior requires the updated installed Desktop/controller runtime. Merging
+configuration alone does not activate it on older runners or prove notification
+delivery. Installer canaries remain reserved for released-app acceptance, never
+source builds or repair development.
