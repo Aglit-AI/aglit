@@ -55,7 +55,6 @@ stages:
               name: Installed app regression checks
               runner:
                 platform: darwin
-                employeeId: employee-6274c588cc041450
               acceptance:
                 target: ios
               agent: |
@@ -99,7 +98,6 @@ stages:
               name: Installed app regression checks
               runner:
                 platform: darwin
-                employeeId: employee-6274c588cc041450
               acceptance:
                 target: android
               agent: |
