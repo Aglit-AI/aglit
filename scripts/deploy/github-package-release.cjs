@@ -272,6 +272,11 @@ function latestSourceAdmission(packageName,platform,source,admission){
     // These inspection-only files are reloaded from reviewed source by the npm
     // publisher; changing them does not change the retained native app bytes.
     const inspectionOnly=new Set(['scripts/deploy/github-package-release.cjs','scripts/deploy/scan-github-release.py','scripts/deploy/public_technical_literal_provenance.py','scripts/deploy/public_renderer_literal_provenance.py']);
+    if(packageName==='desktop-app'&&platform==='mac') {
+      // The broad scripts scope also contains the independent CLI scanner and
+      // device-only iOS/Android producers. None produces Mac Desktop bytes.
+      for(const file of ['scripts/deploy/scan-npm-release.py','scripts/mobile/build-codex-embed.py','scripts/mobile/release-native-inputs.py'])inspectionOnly.add(file);
+    }
     need(Boolean(admission)||![...names].some(file=>!inspectionOnly.has(file)&&affectsRelease(inputs,file)),'release-source-superseded');
     admission?.assertUnchanged();
     if(head()===current){admission?.assertUnchanged();return;}
