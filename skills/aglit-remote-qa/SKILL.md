@@ -202,3 +202,8 @@ check for remote-router overrides. Exercise All employees with Anyone selected,
 a native chat absent from Aglit's transcript cache, and cold reads long enough to
 measure the client deadline. Forks must not inherit another thread's outbox,
 approvals, tool audits or live events.
+
+Native catalogue proof must include an exact known Codex desktop/CLI chat from
+the original OS user's own Codex home, not only provider threads created inside
+Aglit chat folders. A native marker and passing Aglit-home fixtures do not prove
+that the device's Codex app history is included.
