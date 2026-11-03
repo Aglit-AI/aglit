@@ -245,7 +245,10 @@ function latestSourceAdmission(packageName,platform,source,admission){
     }
     // This compares the source and current trees, so a reverted change with no
     // net input difference does not discard an otherwise genuine candidate.
-    need(Boolean(admission)||![...names].some(file=>affectsRelease(inputs,file)),'release-source-superseded');
+    // These inspection-only files are reloaded from reviewed source by the npm
+    // publisher; changing them does not change the retained native app bytes.
+    const inspectionOnly=new Set(['scripts/deploy/github-package-release.cjs','scripts/deploy/scan-github-release.py','scripts/deploy/public_technical_literal_provenance.py']);
+    need(Boolean(admission)||![...names].some(file=>!inspectionOnly.has(file)&&affectsRelease(inputs,file)),'release-source-superseded');
     admission?.assertUnchanged();
     if(head()===current){admission?.assertUnchanged();return;}
   }
@@ -265,7 +268,6 @@ function sourceInspectionInput(source,platform) {
     'packages/desktop-app/api/src/routers/workspaces-router.ts',
     'packages/desktop-app/api/src/services/chat/invitation-email-sender.ts',
     'packages/desktop-app/api/src/services/core/auto-updater-service.ts',
-    'packages/desktop-app/api/src/services/provider/model-proxy-token.ts',
     'packages/desktop-app/api/src/services/task/task-email-relay-service.ts',
     'packages/types/src/i18n/translations/en.ts',
     'packages/types/src/social-links.ts',
@@ -289,7 +291,7 @@ function sourceInspectionInput(source,platform) {
   if(platform==='mac') paths.push('packages/sdk/LICENSE','packages/sdk/package.json','assets/icons/icon.icns','packages/desktop-app/resources/assets/icons/aglit-trayTemplate@2x.png');
   if(platform==='win') paths.push('assets/icons/icon.ico','packages/desktop-app/resources/assets/icons/aglit-trayTemplate@2x.png');
   const owned=Object.fromEntries(paths.map(name=>[name,sourceBlob(source,name,2*1024**2).toString('base64')]));
-  for(const name of ['packages/desktop-app/api/src/services/chat/managed-invitation-team.ts', 'packages/chrome-extension/codex-background.js', 'packages/chrome-extension/chunks/sentry-DA6_M-2w.js', ...(platform==='mac'?['packages/desktop-app/scripts/utils/codex-computer-use-release.json']:[]), 'packages/host-setup-shared/src/ui/product-intro-copy.json',
+  for(const name of ['packages/desktop-app/api/src/services/provider/model-proxy-token.ts', 'packages/desktop-app/api/src/services/chat/managed-invitation-team.ts', 'packages/chrome-extension/codex-background.js', 'packages/chrome-extension/chunks/sentry-DA6_M-2w.js', ...(platform==='mac'?['packages/desktop-app/scripts/utils/codex-computer-use-release.json']:[]), 'packages/host-setup-shared/src/ui/product-intro-copy.json',
     'packages/host-setup-shared/src/ui/ProductIntroduction.tsx',
     'packages/host-setup-shared/src/ui/subscription-copy.json',
     'packages/desktop-app/src/components/settings/SharedSubscriptionSettings.tsx',
