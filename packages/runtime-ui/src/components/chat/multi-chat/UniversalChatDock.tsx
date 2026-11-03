@@ -89,7 +89,8 @@ export function UniversalChatDock({
       key={accountScopeKey ?? 'unscoped'}
       chats={visibleDockChats}
       reservePendingPositions={restoring || layoutRestoring}
-      layoutChats={dockChats}
+      layoutChats={dockChats.filter(chat => chat.openReason !== 'restored' ||
+        authorizedChatKeys.includes(miniChatIdentityKey(chat)))}
       excludedChatKey={excludedIdentity ? miniChatIdentityKey(excludedIdentity) : null}
       onClose={handleCloseDockChat}
       onExpand={handleExpandDockChat}
