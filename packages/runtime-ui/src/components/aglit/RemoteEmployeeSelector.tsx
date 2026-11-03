@@ -317,14 +317,14 @@ export const RemoteEmployeeSelector = memo(function RemoteEmployeeSelector({
       .filter(option => option.device.deviceId !== mobileNativeRuntimeDeviceId())
       .reduce((sections, option) => {
         const team = option.device.employeeTeam;
-        const key = team?.id ?? 'other';
+        const key = team ? `team:${team.id}` : 'personal';
         const teamName = team?.name?.trim() || PERSONAL_TEAM_NAME;
         const label = team?.ownerEmail ? `${teamName} (${team.ownerEmail})` : teamName;
-        const section = sections.get(key) ?? { label, options: [] };
+        const section = sections.get(key) ?? { id: key, label, options: [] };
         section.options.push(option);
         sections.set(key, section);
         return sections;
-      }, new Map<string, { label: string; options: typeof visibleFlattenedWorkspaceOptions }>())
+      }, new Map<string, { id: string; label: string; options: typeof visibleFlattenedWorkspaceOptions }>())
       .values()
   )
     .sort((a, b) => a.label.localeCompare(b.label))
@@ -563,7 +563,7 @@ export const RemoteEmployeeSelector = memo(function RemoteEmployeeSelector({
               <HostComputerOptions onClose={() => setIsOpen(false)} />
               <MobileComputerEmployees onClose={() => setIsOpen(false)} />
               {employeeSections.map(section => (
-                <section key={section.label} aria-label={section.label} className="space-y-1">
+                <section key={section.id} aria-label={section.label} className="space-y-1">
                   <h3 className="px-3 pb-1 pt-3 text-xs font-semibold text-neutral-500">
                     {section.label}
                   </h3>
