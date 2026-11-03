@@ -401,7 +401,7 @@ test("unmanaged global records and invented identifiers do not grant access; own
   assert.equal(dispatched, 1);
 });
 
-test("app-root sticky device cookies cannot bypass the boundary", async () => {
+test("app-root stale selection recovers without granting device access", async () => {
   for (const email of ["no-access@security.invalid", approvedEmail]) {
     const env = createEnv();
     const cookie = `${await cookieFor(env, email)}; aglit_chat_device_id=${deviceId}`;
@@ -412,7 +412,7 @@ test("app-root sticky device cookies cannot bypass the boundary", async () => {
       },
       env as never,
     );
-    assert.equal(response.status, email === approvedEmail ? 200 : 403);
+    assert.equal(response.status, email === approvedEmail ? 200 : 302);
     if (email === approvedEmail)
       assert.equal(
         bootstrapFrom(await response.text()).selectedDeviceId,
