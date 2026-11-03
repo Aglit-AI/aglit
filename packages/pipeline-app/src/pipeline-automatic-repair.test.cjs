@@ -32,7 +32,7 @@ test('uncertain admission survives restart without duplicate task creation',asyn
  const noAdmission=fixture();noAdmission.adapter.start=async()=>{throw Object.assign(Error('No original owner'),{pipelineAgentAdmissionNotStarted:true});};assert.equal((await noAdmission.step()).active,false);assert.equal(noAdmission.holder.repair.phase,'blocked');
 });
 test('read-only diagnosis cannot turn unknown native closure into a safe retry',async()=>{
- const f=fixture();const readOnly={...context,readOnly:true};await f.step({context:readOnly});assert.match(f.starts[0].instruction,/READ ONLY/);
+ const f=fixture();const readOnly={...context,readOnly:true};await f.step({context:readOnly});assert.match(f.starts[0].instruction,/READ ONLY/);assert.match(f.starts[0].instruction,/Do not delete files or perform cleanup/);
  f.setReceipt({status:'succeeded',closureConfirmed:true,result:{message:JSON.stringify(report()),truncated:false}});const value=await f.step({context:readOnly});assert.equal(value.retry,undefined);assert.equal(f.holder.repair.phase,'blocked');assert.equal(f.holder.repair.result.retrySafe,false);
 });
 test('provider closure can be observed later without re-admission; malformed outcomes never retry',async()=>{
@@ -40,10 +40,12 @@ test('provider closure can be observed later without re-admission; malformed out
  f.setReceipt({status:'succeeded',closureConfirmed:true,result:{message:'I fixed it',truncated:false}});assert.equal((await f.step()).retry,undefined);assert.equal(f.starts.length,1);assert.equal(f.holder.repair.phase,'failed');
  for(const value of [report({sourceCommit:'c'.repeat(40)}),report({commandId:'other'}),report({outcome:'blocked'}),{...report(),unknown:true}])assert.throws(()=>parseRepairResult({message:JSON.stringify(value),truncated:false},context));
 });
-test('healthy capacity/review waits and operator pauses are not repair loops',()=>{
+test('capacity blocks are diagnosable while healthy review waits and operator pauses stay idle',()=>{
  assert.equal(repairable({status:'pending',waitReason:'Stage paused',attempts:[]}),false);
  assert.equal(repairable({status:'pending',waitReason:'Waiting for App Store review',attempts:[{exitCode:0}]}),false);
- assert.equal(repairable({status:'pending',waitReason:'No disk headroom',capacityWait:{},attempts:[]}),false);
+ assert.equal(repairable({status:'pending',waitReason:'No disk headroom',capacityWait:{},capacityRetryAt:Date.now()+30000,attempts:[]}),true);
+ assert.equal(repairable({status:'succeeded',attempts:[]}),false);
+ assert.equal(repairable({status:'pending',waitReason:'Waiting for publication',capacityRetryAt:Date.now(),attempts:[{exitCode:0}]}),false);
  assert.equal(repairable({status:'failed',attempts:[{closureConfirmed:true}]}),true);
 });
 test('actual destination reconciliation preserves failed native receipt while its same-device repair runs',async()=>{
@@ -63,7 +65,7 @@ test('actual origin reconciliation retains repair ownership and retries only the
  const ownerCode=code.slice(code.indexOf('  function controllerOwnerReferences(){'),code.indexOf('  async function controllerDrainInspection()'));
  const f=fixture(),node={key:context.commandId,enabledByDefault:true,employeeId:'original-worker'},command={id:node.key,key:node.key,status:'failed',attempts:[{id:'attempt',kind:'command',status:'failed',closureConfirmed:true}]};
  const run={...context,id:context.runId,config:{repair:{enabled:true,notify:true}},packagePath:'',nodes:[node],commands:[command]},value={id:context.pipelineId,activeRunId:run.id,gates:{}};
- const scope={stepRepair,repairable,isRepairActive,parseRepairResult,path,process,clone:structuredClone,now:()=>new Date().toISOString(),saveRun(){},state:{pipelines:{pipeline:value}},getRunRecord:()=>run,external:()=>({controllerOwnerReferences:()=>[]}),options:{agentAdapter:f.adapter,executionAdapter:{requiresRemote:async()=>false}}};
+ const scope={stepRepair,repairable,isRepairActive,parseRepairResult,path,process,clone:structuredClone,now:()=>new Date().toISOString(),saveRun(){},repo:()=>({}),attemptDirectory:(_run,a)=>'/owned/commands/'+a.id,state:{pipelines:{pipeline:value}},getRunRecord:()=>run,external:()=>({controllerOwnerReferences:()=>[]}),options:{agentAdapter:f.adapter,executionAdapter:{requiresRemote:async()=>false}}};
  vm.runInNewContext(repairCode+ownerCode+';this.repairRun=repairRun;this.owners=controllerOwnerReferences;',scope);
  await scope.repairRun(value,run);assert.equal(f.starts.length,1);assert.equal(command.status,'failed');assert.equal(scope.owners()[0].reference.task.taskId,'repair-task');
  f.setReceipt({status:'succeeded',closureConfirmed:true,result:{message:JSON.stringify(report()),truncated:false}});
@@ -177,4 +179,31 @@ test('device reasoning defaults bypass employee effort while preserving explicit
  scope.normalizedRequestBodyReasoningEffort=null;scope.sessionReasoningEffortOverride='medium';check('medium');
  scope.sessionReasoningEffortOverride=null;scope.sessionModelConnectionSource=undefined;scope.sessionConfigReasoningEffort=null;check('xhigh');
  scope.sessionConfigReasoningEffort='high';check('high');
+});
+
+test('actual capacity repair admits once, needs original closed pre-spawn records, and retries once',async()=>{
+ const source=fs.readFileSync(path.join(__dirname,'device-pipeline-service.cjs'),'utf8');
+ const code=source.slice(source.indexOf('  async function repairRun(value,run){'),source.indexOf('  async function advance(value)'));
+ for(const proof of ['closed','unknown','mismatched-token','missing-token','empty-token']){
+  const f=fixture(),id='aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa',node={key:context.commandId,command:'build',enabledByDefault:true};
+  const command={id:node.key,key:node.key,status:'pending',waitReason:'Native disk admission is waiting',capacityRetryAt:Date.now()+30000,capacityWait:{attemptId:id,reason:'Available disk below ordinary floor'},attempts:[]};
+  const run={...context,id:context.runId,config:{repair:{enabled:true,notify:true}},packagePath:'',nodes:[node],commands:[command]},value={gates:{}};
+  const launch={token:'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb',runId:run.id,sourceCommit:run.sourceCommit,configRevision:run.configRevision,script:'build'};
+  const receipt={token:proof==='mismatched-token'?'cccccccc-cccc-cccc-cccc-cccccccccccc':'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb',status:'waiting',closureConfirmed:proof!=='unknown',executionStarted:false,capacityReason:'disk'};
+  if(proof==='missing-token'){delete launch.token;delete receipt.token;}if(proof==='empty-token'){launch.token=receipt.token='';}
+  const scope={stepRepair,repairable,isRepairActive,parseRepairResult,path,process,clone:structuredClone,now:()=>new Date().toISOString(),saveRun(){},repo:()=>({}),state:{},attemptDirectory:(_run,a)=>'/owned/commands/'+a.id,read:file=>file.endsWith('launch.json')?launch:receipt,options:{agentAdapter:f.adapter,executionAdapter:{requiresRemote:async()=>false}}};
+  vm.runInNewContext(code+';this.repairRun=repairRun;',scope);
+  await scope.repairRun(value,run);await scope.repairRun(value,run);assert.equal(f.starts.length,1);
+  const launchLoop=source.slice(source.indexOf("    for(const node of run.nodes){const command=run.commands.find(item=>item.id===node.key);if(command.status!=='pending'||isRepairActive(command.repair))continue;"),source.indexOf("    if(run.commands.every(item=>['succeeded','failed','interrupted','skipped'].includes(item.status)"));
+  let launches=0;const ready={run,value,isRepairActive,Date,launch:async()=>{launches++;}};vm.runInNewContext('this.admitReady=async()=>{'+launchLoop+'};',ready);await ready.admitReady();assert.equal(launches,0);
+  assert.equal(f.starts[0].readOnly,proof!=='closed');assert.match(f.starts[0].instruction,/exact before\/after deletion ledger/);assert.match(f.starts[0].instruction,/Never reduce disk\/memory floors/);assert.match(f.starts[0].instruction,/Preserve needed source, compiler dependencies/);
+  f.setReceipt({status:'succeeded',closureConfirmed:true,result:{message:JSON.stringify(report()),truncated:false}});
+  await scope.repairRun(value,run);await scope.repairRun(value,run);assert.equal(f.starts.length,1);
+  if(proof==='closed'){assert.equal(command.repair.retried,true);assert.equal(command.capacityRetryAt,undefined);assert.equal(command.status,'pending');}
+  else{assert.equal(command.repair.retried,undefined);assert.equal(command.repair.result.retrySafe,false);assert.equal(command.repair.phase,'blocked');}
+ }
+});
+test('failed workflow diagnosis is eligible but successful workflow needs no repair',()=>{
+ assert.equal(repairable({status:'failed',attempts:[{kind:'agent',closureConfirmed:true}]}),true);
+ assert.equal(repairable({status:'succeeded',attempts:[{kind:'agent',closureConfirmed:true}]}),false);
 });

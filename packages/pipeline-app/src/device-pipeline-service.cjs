@@ -481,7 +481,7 @@ function createDevicePipelineService(options = {}) {
         if(receipt?.status==='waiting'&&receipt.closureConfirmed!==true){command.status=attempt.status='interrupted';attempt.error='Native admission closure is unconfirmed';}
         else if(receipt?.status==='waiting'&&receipt.executionStarted===true&&receipt.exitCode===0&&receipt.result){retainResult(run,attempt,receipt);command.status=attempt.status='pending';attempt.closureConfirmed=true;attempt.exitCode=0;attempt.completedAt=receipt.completedAt;command.waitReason=attempt.resultPreview||'Waiting for external progress';command.capacityRetryAt=Date.now()+300000;}
         else if(receipt?.status==='waiting'){command.status='pending';command.attempts.pop();command.waitReason=receipt.error;command.capacityRetryAt=Date.now()+30000;
-          command.capacityWait={observations:(command.capacityWait?.observations||0)+1,lastObservedAt:receipt.completedAt,reason:receipt.capacityReason};}
+          command.capacityWait={observations:(command.capacityWait?.observations||0)+1,lastObservedAt:receipt.completedAt,reason:receipt.capacityReason,attemptId:attempt.id};}
         else if (receipt && terminal.has(receipt.status)) {retainResult(run,attempt,receipt);attempt.closureConfirmed=receipt.closureConfirmed===true;command.status=attempt.status=attempt.closureConfirmed?receipt.status:'interrupted';attempt.completedAt=receipt.completedAt;
           if(Number.isInteger(receipt.exitCode))attempt.exitCode=receipt.exitCode;if(receipt.error)attempt.error=receipt.error;
         } else if (!alive(receipt?.supervisorPid || attempt.supervisorPid)) {
@@ -577,9 +577,20 @@ function createDevicePipelineService(options = {}) {
     for(const command of run.commands){
       const node=run.nodes.find(item=>item.key===command.key),last=command.attempts.at(-1);
       if(!node||(state.controllerDrain||repo(value.repositoryId).admissionHold)&&!isRepairActive(command.repair)||!isRepairActive(command.repair)&&((value.gates[node.key]??node.enabledByDefault)===false||!repairable(command)))continue;
+      // Capacity selectors locate only this service's original private records; metadata alone never proves closure.
+      const capacityId=command.status==='pending'?command.capacityWait?.attemptId:undefined;
+      let capacityClosed=false;
+      if(typeof capacityId==='string'&&/^[a-f0-9-]{36}$/.test(capacityId)){
+        const directory=attemptDirectory(run,{id:capacityId}),launch=read(path.join(directory,'launch.json'),null),receipt=read(path.join(directory,'receipt.json'),null);
+        capacityClosed=!!(launch&&receipt&&typeof launch.token==='string'&&/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(launch.token)&&launch.token===receipt.token&&launch.runId===run.id&&launch.sourceCommit===run.sourceCommit&&launch.configRevision===run.configRevision&&launch.script===node.command&&
+          receipt.status==='waiting'&&receipt.closureConfirmed===true&&receipt.executionStarted===false&&typeof receipt.capacityReason==='string');
+      }
+      const originalAttemptId=capacityClosed?capacityId:last?.id;
       const context={pipelineId:run.pipelineId,runId:run.id,commandId:node.key,sourceCommit:run.sourceCommit,configRevision:run.configRevision,node:clone(node),
         cwd:path.resolve(run.buildDirectory,run.packagePath),cacheDirectory:run.cacheDirectory,buildDirectory:run.buildDirectory,
-        reason:last?.error||command.waitReason||command.reason||'Pipeline execution failed',attemptId:last?.id,failedRetry:!!command.repair?.retried&&last?.id!==command.repair.originalAttemptId&&command.status==='failed',readOnly:last?.closureConfirmed!==true};
+        reason:last?.error||command.capacityWait?.reason||command.waitReason||command.reason||'Pipeline execution failed',attemptId:originalAttemptId,
+        ...(originalAttemptId?{logPath:path.join(attemptDirectory(run,{id:originalAttemptId}),'log.json'),receiptPath:path.join(attemptDirectory(run,{id:originalAttemptId}),'receipt.json')}:{}),
+        failedRetry:!!command.repair?.retried&&last?.id!==command.repair.originalAttemptId&&command.status==='failed',readOnly:!capacityClosed&&last?.closureConfirmed!==true};
       // A destination-owned repair result never authorizes running its repair on this controller.
       if(last?.kind==='remote'&&!command.repair&&last.closureConfirmed===true){
         try{
@@ -593,7 +604,7 @@ function createDevicePipelineService(options = {}) {
       if(local&&(node.employeeId||options.executionAdapter?.requiresRemote)){try{local=!!options.executionAdapter?.requiresRemote&&await options.executionAdapter.requiresRemote({pipelineId:run.pipelineId,node:clone(node)})===false;}catch{local=false;}}
       const result=await stepRepair({holder:command,policy,context,adapter:options.agentAdapter,save:()=>saveRun(run),now,local});
       if(last&&command.repair?.task)last.repairTask=clone(command.repair.task);
-      if(result.retry){command.status='pending';delete command.retryAt;delete command.waitReason;saveRun(run);}
+      if(result.retry){command.status='pending';delete command.retryAt;delete command.capacityRetryAt;delete command.waitReason;saveRun(run);}
     }
   }
   async function advance(value) {
@@ -628,7 +639,7 @@ function createDevicePipelineService(options = {}) {
     }
     // Save all admission decisions before starting children. Distinct ready
     // branches may run together; joins wait for every predecessor's outcome.
-    for(const node of run.nodes){const command=run.commands.find(item=>item.id===node.key);if(command.status!=='pending')continue;
+    for(const node of run.nodes){const command=run.commands.find(item=>item.id===node.key);if(command.status!=='pending'||isRepairActive(command.repair))continue;
       if(!node.needs.every(key=>run.commands.find(item=>item.id===key).status==='succeeded'))continue;
       if(command.capacityRetryAt && Date.now()<command.capacityRetryAt)continue;
       delete command.capacityRetryAt;
