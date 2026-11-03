@@ -1,5 +1,8 @@
 version: 1
 name: Host
+repair:
+  enabled: true
+  notify: true
 cache:
   directory: ~/.aglit-ai/pipelines/host-app
 inputs:
