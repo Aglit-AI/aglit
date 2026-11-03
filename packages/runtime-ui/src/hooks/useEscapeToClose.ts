@@ -13,6 +13,20 @@ interface DialogEntry {
 const dialogStack: DialogEntry[] = [];
 let nextDialogId = 0;
 
+/** Shared web/native Back handling: dismiss the top overlay before navigation. */
+export function closeTopDialog(): boolean {
+  if (!dialogStack.length) return false;
+  const top = dialogStack.reduce((previous, current) =>
+    current.zIndex >= previous.zIndex ? current : previous
+  );
+  top.onClose();
+  return true;
+}
+
+function nativeBackHandler(event: Event) {
+  if (closeTopDialog()) event.preventDefault();
+}
+
 /**
  * Global escape handler - only closes the topmost dialog
  */
@@ -37,6 +51,7 @@ let globalListenerActive = false;
 function ensureGlobalListener() {
   if (!globalListenerActive && typeof document !== 'undefined') {
     document.addEventListener('keydown', globalEscapeHandler, { capture: true });
+    window.addEventListener('aglit-native-back', nativeBackHandler);
     globalListenerActive = true;
   }
 }
@@ -44,6 +59,7 @@ function ensureGlobalListener() {
 function removeGlobalListenerIfEmpty() {
   if (globalListenerActive && dialogStack.length === 0 && typeof document !== 'undefined') {
     document.removeEventListener('keydown', globalEscapeHandler, { capture: true });
+    window.removeEventListener('aglit-native-back', nativeBackHandler);
     globalListenerActive = false;
   }
 }

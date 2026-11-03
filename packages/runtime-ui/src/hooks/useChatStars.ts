@@ -1,3 +1,4 @@
+import { isMobileNativeRuntimeView, mobileNativeRuntimeDeviceId } from '../api/private-native-runtime';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPublicApiClient } from '@aglit-ai/public-api-client';
 import type { components } from '@aglit-ai/types/generated/public-api-types';
@@ -38,6 +39,18 @@ const client = createPublicApiClient({
   credentials: 'include',
   resolveHeaders: () => getRemotePublicApiAuthHeaders(),
 });
+const nativeStarsKey = (deviceId: string) => `aglit.native.chat-stars:${deviceId}`;
+function readNativeStarChoices(deviceId: string): Choice[] {
+  const value: unknown = JSON.parse(localStorage.getItem(nativeStarsKey(deviceId)) ?? '[]');
+  if (!Array.isArray(value) || value.length > 1000 || value.some(choice =>
+    !choice || typeof choice !== 'object' || Array.isArray(choice) ||
+    Object.keys(choice).some(key => !['deviceId', 'agentId', 'sessionId', 'starred'].includes(key)) ||
+    choice.deviceId !== deviceId || typeof choice.agentId !== 'string' || !choice.agentId ||
+    choice.agentId.length > 256 || typeof choice.sessionId !== 'string' || !choice.sessionId ||
+    choice.sessionId.length > 256 || typeof choice.starred !== 'boolean'
+  )) throw new Error('Invalid local star preferences');
+  return value as Choice[];
+}
 const STARS_CHANGED = 'aglit-chat-stars-changed';
 const ACKNOWLEDGED_CHOICE_GRACE_MS = 10_000;
 
@@ -54,7 +67,10 @@ export function useChatStars(
   // isolates client state; the preference API authenticates the actual user.
   // Require the authenticated bootstrap email, never a generic display label.
   const remoteEmail = remoteAccountLabel?.trim().toLowerCase() || '';
-  const accountKey = isRemoteBrowserContext()
+  const nativeDeviceId = isMobileNativeRuntimeView() ? mobileNativeRuntimeDeviceId() : null;
+  const localDeviceId = nativeDeviceId && (!scope.deviceId || scope.deviceId === nativeDeviceId)
+    ? nativeDeviceId : null;
+  const accountKey = localDeviceId ? `native:${localDeviceId}` : isRemoteBrowserContext()
     ? remoteAuthenticated && remoteEmail.includes('@')
       ? `remote:${remoteEmail}`
       : ''
@@ -75,7 +91,9 @@ export function useChatStars(
     if (!enabled || !accountKey) return;
     const epoch = ++generation.current;
     try {
-      const response = await client.invoke('/users/me/chat-stars', {});
+      const response = localDeviceId
+        ? { choices: readNativeStarChoices(localDeviceId) }
+        : await client.invoke('/users/me/chat-stars', {});
       if (!('choices' in response)) throw new Error('Invalid star list response');
       if (epoch !== generation.current || accountRef.current !== accountKey) return;
       const next = new Map(response.choices.map(choice => [chatStarIdentity(choice), choice]));
@@ -95,7 +113,7 @@ export function useChatStars(
       if (epoch === generation.current && accountRef.current === accountKey)
         setError('Could not load starred chats. Try again.');
     }
-  }, [enabled, accountKey]);
+  }, [enabled, accountKey, localDeviceId]);
   useEffect(() => {
     setState({ accountKey, choices: [], ready: false });
     setHydrated([]);
@@ -200,11 +218,17 @@ export function useChatStars(
       setPending(items => [...items, key]);
       setError(null);
       try {
-        const response = await client.invoke('/users/me/chat-stars', {
-          ...ref,
-          starred,
-        });
-        if (!('starred' in response)) throw new Error('Invalid star choice response');
+        let response: Choice;
+        if (localDeviceId) {
+          if (ref.deviceId !== localDeviceId) throw new Error('Foreign local star scope');
+          response = { ...ref, starred };
+          const next = [...readNativeStarChoices(localDeviceId).filter(choice => chatStarIdentity(choice) !== key), response];
+          localStorage.setItem(nativeStarsKey(localDeviceId), JSON.stringify(next));
+        } else {
+          const result = await client.invoke('/users/me/chat-stars', { ...ref, starred });
+          if (!('starred' in result)) throw new Error('Invalid star choice response');
+          response = result;
+        }
         if (accountRef.current !== accountKey) return;
         setState(current => ({
           accountKey,
@@ -225,7 +249,7 @@ export function useChatStars(
           setPending(items => items.filter(item => item !== key));
       }
     },
-    [ready, pending, accountKey]
+    [ready, pending, accountKey, localDeviceId]
   );
   return { choices, hydrated: ready ? hydrated : [], ready, pending, error, refresh, setStarred };
 }

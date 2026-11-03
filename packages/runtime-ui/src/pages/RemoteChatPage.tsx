@@ -1,3 +1,4 @@
+import { closeTopDialog } from '../hooks/useEscapeToClose';
 import { authenticateRemoteDevicePairing, requiresRemoteDevicePairing } from '@aglit-ai/public-api-client/browser-device-identity';
 import { fetchRemoteAuthenticatedAccountEmail } from '../utils/remoteAuthenticatedAccount';
 import { subscribeWarmChatReads, warmChatReadRevision, warmChatReadInvalidation, revokeWarmChatRead } from '../utils/warmChatRead';
@@ -29,7 +30,7 @@ import { Loader2, Monitor, ShieldCheck } from 'lucide-react';
 
 import analyticsService from '../analytics';
 import type { SendMessageAttachmentInput } from '../api/runtime-api';
-import { isMobileNativeRuntimeView, isPrivateNativeRuntimeView } from '../api/private-native-runtime';
+import { isMobileNativeRuntimeView, isPrivateNativeRuntimeView, mobileNativeRuntimeDeviceId } from '../api/private-native-runtime';
 import { NativeRuntimeAgentContext } from '../components/setup/CustomerHostAgentContext';
 import { getRuntimeAPI } from '../api/runtime-api';
 import { runtimeAPI } from '../api/runtime-api';
@@ -1584,14 +1585,48 @@ function ResolvedRemoteChatPage({
     window.addEventListener('resize', updateViewport);
     return () => window.removeEventListener('resize', updateViewport);
   }, []);
+  const [initialSessionSnapshot, setInitialSessionSnapshot] = useState<SessionConversation | null>(
+    () => {
+      const snapshot = readEmbeddedInitialSessionSnapshot();
+      if (!initialRouteSessionId) {
+        return snapshot;
+      }
+      if (
+        snapshot?.id === initialRouteSessionId &&
+        (!remoteRouteDeviceId ||
+          (authenticatedScopeAgentId &&
+            selectScopedConversation({ [snapshot.id]: snapshot }, snapshot.id, {
+              deviceId: remoteRouteDeviceId,
+              agentId: authenticatedScopeAgentId,
+            })))
+      ) {
+        return snapshot;
+      }
+      const cached = readPageConversation(initialRouteSessionId);
+      if (cached?.id === initialRouteSessionId) {
+        return cached;
+      }
+      return null;
+    }
+  );
   const compactDockChat = useMemo<MiniChatDescriptor | null>(() => {
     const sessionId = sessionIdParam?.trim();
     if (!sessionId) {
       return null;
     }
-    const conversationRecord = sessionConversation as
-      | (SessionConversation & { taskId?: string | null })
-      | undefined;
+    // Native history hydrates through the page snapshot before the shared store.
+    // Use that same scoped receipt so the compact header survives hydration.
+    const snapshotConversation = initialSessionSnapshot?.id === sessionId
+      ? remoteRouteDeviceId
+        ? authenticatedScopeAgentId
+          ? selectScopedConversation({ [sessionId]: initialSessionSnapshot }, sessionId, {
+              deviceId: remoteRouteDeviceId,
+              agentId: authenticatedScopeAgentId,
+            })
+          : undefined
+        : initialSessionSnapshot
+      : undefined;
+    const conversationRecord = sessionConversation ?? snapshotConversation;
     const taskId = resolveSessionTaskId(conversationRecord) || null;
     const ticketLabel = ticketLabelFromSession(conversationRecord?.sessionContext);
     const requestedByEmail = requesterEmailFromSession(conversationRecord?.sessionContext);
@@ -1604,6 +1639,7 @@ function ResolvedRemoteChatPage({
     if (existing) {
       return {
         ...existing,
+        deviceId: existing.deviceId ?? mobileNativeRuntimeDeviceId(),
         taskId: existing.taskId?.trim() || taskId,
         ticketLabel: existing.ticketLabel?.trim() || ticketLabel,
         requestedByEmail: existing.requestedByEmail?.trim() || requestedByEmail,
@@ -1611,11 +1647,11 @@ function ResolvedRemoteChatPage({
     }
     const ownerAgentId = remoteRouteDeviceId
       ? authenticatedScopeAgentId
-      : sessionConversation?.agentId;
+      : conversationRecord?.agentId;
     if (!ownerAgentId) return null;
     const agentId = ownerAgentId;
     const participantName =
-      sessionConversation?.agentName?.trim() || agent?.name?.trim() || 'Assistant';
+      conversationRecord?.agentName?.trim() || agent?.name?.trim() || 'Assistant';
     const title = resolveMiniChatTitle(
       conversationRecord?.title,
       conversationRecord?.sessionContext,
@@ -1632,7 +1668,7 @@ function ResolvedRemoteChatPage({
       taskId,
       ticketLabel,
       requestedByEmail,
-      deviceId: remoteRouteDeviceId,
+      deviceId: remoteRouteDeviceId ?? mobileNativeRuntimeDeviceId(),
       returnView: 'new-chat',
     };
   }, [
@@ -1644,6 +1680,7 @@ function ResolvedRemoteChatPage({
     remoteRouteAgentId,
     remoteRouteDeviceId,
     sessionConversation,
+    initialSessionSnapshot,
     sessionIdParam,
     floatingChatViewport,
   ]);
@@ -1672,30 +1709,6 @@ function ResolvedRemoteChatPage({
   const missingDeviceVerificationRecoveryRef = useRef(false);
   const auditRefreshTriggeredRef = useRef(false);
   const consumedRouteHistoryRef = useRef<AuthorizedChatHistorySnapshot | null>(null);
-  const [initialSessionSnapshot, setInitialSessionSnapshot] = useState<SessionConversation | null>(
-    () => {
-      const snapshot = readEmbeddedInitialSessionSnapshot();
-      if (!initialRouteSessionId) {
-        return snapshot;
-      }
-      if (
-        snapshot?.id === initialRouteSessionId &&
-        (!remoteRouteDeviceId ||
-          (authenticatedScopeAgentId &&
-            selectScopedConversation({ [snapshot.id]: snapshot }, snapshot.id, {
-              deviceId: remoteRouteDeviceId,
-              agentId: authenticatedScopeAgentId,
-            })))
-      ) {
-        return snapshot;
-      }
-      const cached = readPageConversation(initialRouteSessionId);
-      if (cached?.id === initialRouteSessionId) {
-        return cached;
-      }
-      return null;
-    }
-  );
   const [isInitialSessionSnapshotLoading, setIsInitialSessionSnapshotLoading] = useState(false);
   const [isInitialSessionSnapshotReady, setIsInitialSessionSnapshotReady] = useState(true);
   const [initialSessionLoadError, setInitialSessionLoadError] = useState<{
@@ -2350,6 +2363,7 @@ function ResolvedRemoteChatPage({
   }, [agentId]);
 
   const handleMobileBack = useCallback(() => {
+    if (closeTopDialog()) return;
     trackRemoteEvent('remote_chat_back_click');
     if (typeof window === 'undefined') {
       return;
@@ -2365,7 +2379,6 @@ function ResolvedRemoteChatPage({
     if (bridge && typeof bridge.postMessage === 'function') {
       trackRemoteEvent('remote_chat_back_navigate', { target: 'native_bridge' });
       bridge.postMessage(JSON.stringify({ type: 'mobileBackTapped' }));
-      navigateToNativeCloseTarget();
       return;
     }
     // Check if we're in mobile via query param - if so, don't fall back to history.back()
@@ -6655,10 +6668,7 @@ function ResolvedRemoteChatPage({
                 ? 'aglit-new-chat-embedded-chat aglit-remote-chat-layout flex flex-1 min-h-0 max-h-full bg-transparent'
                 : 'aglit-remote-chat-layout flex flex-1 min-h-0 max-h-full bg-transparent'
             }
-            hideHeader={
-              (embeddedPanel || Boolean(sessionIdParam)) &&
-              (!isMobileNativeRuntimeView() || Boolean(compactDockChat))
-            }
+            hideHeader={embeddedPanel || Boolean(sessionIdParam)}
             headerOverride={
               compactDockChat ? (
                 <div className="shrink-0">
@@ -6670,8 +6680,8 @@ function ResolvedRemoteChatPage({
                         .isRunActive ||
                       compactDockChat.participants.some(participant => participant.isActive)
                     }
-                    onMinimize={floatingChatViewport ? handleMinimizeCompactChat : undefined}
-                    onClose={floatingChatViewport ? handleCloseCompactChat : undefined}
+                    onMinimize={floatingChatViewport && !isMobileEmbed ? handleMinimizeCompactChat : undefined}
+                    onClose={floatingChatViewport && !isMobileEmbed ? handleCloseCompactChat : undefined}
                   />
                   {compactDockChat.taskId ? (
                     <div className="px-2 py-1">
