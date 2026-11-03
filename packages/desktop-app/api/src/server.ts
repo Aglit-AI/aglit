@@ -31,7 +31,6 @@ import { RouteRegistry } from './utils/route-registry';
 // Router imports
 import { createAgentRouter } from './routers/agent-router';
 import { createUserToolsRouter as createUserRouter } from './routers/user-tools-router';
-import { createToolProvidersRouter } from './routers/tool-providers-router';
 import { createUserOAuthRouter, UserOAuthRouter } from './routers/user-oauth-router';
 import { createSubscriptionRouter } from './routers/subscription-router';
 import { createUserSettingsRouter } from './routers/user-settings-router';
@@ -65,8 +64,6 @@ import { container } from 'tsyringe';
 import { LiveStreamEventStore } from './runtime/desktop-streams';
 import { StreamStateRepository } from './runtime/desktop-streams';
 import { getTelemetryProxyService } from './services/core/telemetry-proxy-service';
-import { LocalToolsProviderService } from './services/tool/local-tools-provider-service';
-import { startActionToolsBundleAutoUpdateJob } from './services/tool/action-tools-bundle-auto-update-service';
 import {
   startLocalSdkServer,
   stopLocalSdkServer,
@@ -131,8 +128,6 @@ export function buildRouterFactories(services: BootstrapResult): RouterFactoryEn
       { oauthManager, toolsProviderService, toolMetricsService },
       { prefix: 'user' }
     );
-  const buildToolProvidersRouter = () =>
-    createToolProvidersRouter({ toolsProviderService }, { prefix: 'tool-providers' });
   const buildOauthRouter = () => createUserOAuthRouter({ storageManager });
   const buildSubscriptionRouter = () => createSubscriptionRouter({ storageManager });
   const buildUserSettingsRouter = () =>
@@ -223,7 +218,6 @@ export function buildRouterFactories(services: BootstrapResult): RouterFactoryEn
       name: 'Session Live Streams',
       build: buildSessionLiveStreamRouter,
     },
-    { path: '/tool-providers', name: 'Tool Providers', build: buildToolProvidersRouter },
     { path: '/terminal/sessions', name: 'Terminal Sessions', build: buildTerminalSessionsRouter },
     { path: '/performance', name: 'Performance Metrics', build: buildPerformanceMetricsRouter },
     { path: '/skills', name: 'Skills', aliases: ['/api/skills'], build: buildSkillsRouter },
@@ -712,12 +706,6 @@ export async function startServer(options: ServerOptions = {}): Promise<ServerIn
   const stopPackageReferencesAutoRefresh = startPackageReferencesAutoRefreshJob(
     services.storageManager
   );
-  const localToolsProviderService = container.resolve(LocalToolsProviderService);
-  const stopActionToolsAutoUpdate = startActionToolsBundleAutoUpdateJob({
-    storageManager: services.storageManager,
-    localToolsProviderService,
-    toolsProviderService: services.toolsProviderService,
-  });
   let localSdkServer: LocalSdkServerHandle['server'] | null = null;
   try {
     const sdkHandle = startLocalSdkServer();
@@ -763,7 +751,6 @@ export async function startServer(options: ServerOptions = {}): Promise<ServerIn
     console.log('[API Server] Shutting down...');
 
     stopPackageReferencesAutoRefresh();
-    stopActionToolsAutoUpdate();
     stopLocalSdkServer(localSdkServer);
     await closeDevicePipelineRuntime();
     await shutdownNativeIoBackend();

@@ -1,4 +1,3 @@
-import { randomUUID } from 'crypto';
 import { inject, singleton } from 'tsyringe';
 
 import {
@@ -43,18 +42,6 @@ export interface DesktopAppProfile {
     /** Optional source URL/identifier */
     sourceUrl?: string;
   };
-}
-
-export interface CreateDesktopAppProfileRequest {
-  name: string;
-  description?: string;
-  allowedAppIds: string[];
-}
-
-export interface UpdateDesktopAppProfileRequest {
-  name?: string;
-  description?: string;
-  allowedAppIds?: string[];
 }
 
 import { BaseProfileService, ProfileResource } from './base-profile-service';
@@ -132,103 +119,9 @@ export class DesktopAppProfileService extends BaseProfileService<DesktopAppProfi
     return filtered.length > 0 ? filtered : undefined;
   }
 
-  async listProfiles(): Promise<DesktopAppProfile[]> {
-    await this.ensureInitialized();
-    return Array.from(this.profiles.values()).map(profile => ({ ...profile }));
-  }
-
   async getProfile(profileId: string): Promise<DesktopAppProfile | null> {
     await this.ensureInitialized();
     return this.profiles.get(profileId) || null;
-  }
-
-  async createProfile(request: CreateDesktopAppProfileRequest): Promise<DesktopAppProfile> {
-    await this.ensureInitialized();
-    const sanitizedName = (request.name || '').trim();
-    if (!sanitizedName) {
-      throw new Error('Profile name is required');
-    }
-
-    const allowedAppIds = this.normalizeAllowedAppIds(request.allowedAppIds);
-    if (allowedAppIds.length === 0) {
-      throw new Error('Provide at least one bundle ID or "*" wildcard');
-    }
-
-    const now = new Date();
-    const profile: DesktopAppProfile = {
-      id: randomUUID(),
-      name: sanitizedName,
-      description: request.description?.trim() || '',
-      createdAt: now,
-      updatedAt: now,
-      isActive: true,
-      isDefault: false,
-      version: 1,
-      settings: {
-        securitySettings: {
-          allowedAppIds,
-        },
-      },
-    };
-
-    await this.saveProfile(profile);
-    this.profiles.set(profile.id, profile);
-    return profile;
-  }
-
-  async updateProfile(
-    profileId: string,
-    updates: UpdateDesktopAppProfileRequest
-  ): Promise<DesktopAppProfile> {
-    await this.ensureInitialized();
-    const existing = this.profiles.get(profileId);
-    if (!existing) {
-      throw new Error('Desktop app profile not found');
-    }
-    if (this.isManagedProfile(existing.settings)) {
-      throw new Error('Managed profiles cannot be updated');
-    }
-
-    let nextName = existing.name;
-    if (typeof updates.name === 'string') {
-      const trimmed = updates.name.trim();
-      if (!trimmed) {
-        throw new Error('Profile name cannot be empty');
-      }
-      nextName = trimmed;
-    }
-
-    let nextDescription = existing.description || '';
-    if (typeof updates.description === 'string') {
-      nextDescription = updates.description.trim();
-    }
-
-    let nextAllowedAppIds = existing.settings.securitySettings.allowedAppIds;
-    if (updates.allowedAppIds !== undefined) {
-      const normalized = this.normalizeAllowedAppIds(updates.allowedAppIds);
-      if (normalized.length === 0) {
-        throw new Error('Provide at least one bundle ID or "*" wildcard');
-      }
-      nextAllowedAppIds = normalized;
-    }
-
-    const updatedProfile: DesktopAppProfile = {
-      ...existing,
-      name: nextName,
-      description: nextDescription,
-      updatedAt: new Date(),
-      version: (existing.version ?? 1) + 1,
-      settings: {
-        ...(existing.settings || {}),
-        securitySettings: {
-          allowedAppIds: nextAllowedAppIds,
-        },
-      },
-    };
-
-    await this.saveProfile(updatedProfile);
-    this.profiles.set(profileId, updatedProfile);
-    return updatedProfile;
   }
 
   async upsertImportedProfile(
@@ -304,20 +197,6 @@ export class DesktopAppProfileService extends BaseProfileService<DesktopAppProfi
     return profile;
   }
 
-  async deleteProfile(profileId: string): Promise<void> {
-    await this.ensureInitialized();
-    const existing = this.profiles.get(profileId);
-    if (!existing) {
-      throw new Error('Desktop app profile not found');
-    }
-    if (this.isManagedProfile(existing.settings)) {
-      throw new Error('Managed profiles cannot be deleted');
-    }
-
-    await this.storageManager.delete(this.databaseKey, profileId);
-    this.profiles.delete(profileId);
-  }
-
   async getAllowedAppIds(profileId?: string | null): Promise<string[]> {
     await this.ensureInitialized();
 
@@ -343,10 +222,6 @@ export class DesktopAppProfileService extends BaseProfileService<DesktopAppProfi
     }
 
     return profile.settings.securitySettings.allowedAppIds;
-  }
-
-  getDefaultProfileId(): string {
-    return DEFAULT_DESKTOP_APP_PROFILE_IDS.ALL_APPS_AND_DESKTOP;
   }
 
   /**

@@ -95,11 +95,7 @@ export class FirstPartyToolsProviderService implements ToolProviderAdapter {
       matchPaths: ['file'],
       loader: async () => require('./first-party-providers/file/file-provider').FileProvider,
     },
-    {
-      key: 'draw',
-      matchPaths: ['draw'],
-      loader: async () => require('./first-party-providers/draw/draw-provider').DrawProvider,
-    },
+
     {
       key: 'pdf',
       matchPaths: ['pdf'],
@@ -112,39 +108,13 @@ export class FirstPartyToolsProviderService implements ToolProviderAdapter {
         require('./first-party-providers/terminal/terminal-provider').TerminalProvider,
     },
     {
-      key: 'agentbuilder',
-      matchPaths: ['system/agent-builder-provider'],
-      loader: async () =>
-        require('./first-party-providers/system/agent-builder-provider').AgentBuilderProvider,
-    },
-    {
       key: 'system',
       matchPaths: ['system/system-tools', 'system/tools'],
       loader: async () =>
         require('./first-party-providers/system/system-tools').SystemToolsProvider,
     },
-    {
-      key: 'custom',
-      matchPaths: ['custom'],
-      loader: async () => require('./first-party-providers/custom/custom-provider').CustomProvider,
-    },
-    {
-      key: 'tv',
-      matchPaths: ['tv'],
-      loader: async () => require('./first-party-providers/tv/tv-provider').TvProvider,
-    },
-    {
-      key: 'printers',
-      matchPaths: ['printers'],
-      loader: async () =>
-        require('./first-party-providers/printers/printers-provider').PrintersProvider,
-    },
-    {
-      key: 'smart-home',
-      matchPaths: ['smart-home'],
-      loader: async () =>
-        require('./first-party-providers/smart-home/smart-home-provider').SmartHomeProvider,
-    },
+
+
   ];
   private static readonly PROVIDER_CATEGORY_MAP: Record<
     string,
@@ -153,7 +123,6 @@ export class FirstPartyToolsProviderService implements ToolProviderAdapter {
     system: 'System',
     asset: 'System',
     agent: 'System',
-    agentbuilder: 'System',
     appbuilder: 'System',
     apple: 'App',
     browser: 'Browser',
@@ -169,8 +138,6 @@ export class FirstPartyToolsProviderService implements ToolProviderAdapter {
     pdf: 'System',
     terminal: 'Shell',
     mobile: 'App',
-    tv: 'App',
-    printers: 'App',
     custom: 'System',
     // 'osa-browser': 'Browser', // Removed - OSA browser is now integrated into the unified BrowserProvider
   };

@@ -37,7 +37,6 @@ const VENV_ASSET_OVERRIDES = {};
 // null = all platforms, array = specific platforms only
 const VENV_CONFIGS = {
   'litellm': { platforms: null, description: 'Local model provider translation' },
-  'home-assistant': { platforms: null, description: 'Smart home' },
 };
 
 function log(msg) {

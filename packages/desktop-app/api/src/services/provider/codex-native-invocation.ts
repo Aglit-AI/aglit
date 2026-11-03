@@ -1,5 +1,5 @@
 import { projectCodexResponse } from '@aglit-ai/runtime-api/provider/codex-response-stream';
-import { formatUntrustedToolData } from '@aglit-ai/runtime-api/provider/prompt';
+import { formatUntrustedToolData, visibleUserMessage } from '@aglit-ai/runtime-api/provider/prompt';
 import { holdClosingCodexHistoryHome, releaseCodexHistoryHomeLaunch } from './codex-history-home-custody';
 import { createCodexVoiceGateway } from '@aglit-ai/runtime-api/provider/codex-voice';
 import type { CodexHistoryOwner } from '@aglit-ai/runtime-api/provider/codex-history';
@@ -431,7 +431,7 @@ export class CodexNativeConversation {
       if (message?.method === 'item/completed' && item?.type === 'userMessage' && typeof item.id === 'string') {
         const content = (item.content ?? []).filter((part: any) => part.type === 'text' && typeof part.text === 'string')
           .map((part: any) => part.text).join('\n');
-        if (content) events.push({ type: 'message_added', message: { id: item.id, role: 'user', content,
+        if (content) events.push({ type: 'message_added', message: { id: item.id, role: 'user', content: visibleUserMessage(content),
           sessionId: this.options.sessionId, timestamp: new Date().toISOString(),
           metadata: { nativeThreadId: params.threadId, nativeTurnId: params.turnId, nativeItemId: item.id } } });
       }

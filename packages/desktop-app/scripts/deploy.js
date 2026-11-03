@@ -15,7 +15,6 @@ const path = require('path');
 const os = require('os');
 const { hasReleaseArtifacts } = require('../../../scripts/deploy/release-artifact-retention.cjs');
 const { runDeployStartupCleanup } = require('../../../scripts/deploy/deploy-startup-cleanup.cjs');
-const actionToolsArtifactCache = require('../../../scripts/deploy/action-tools-artifact-cache.cjs');
 const { nativePackageManager } = require('../../../scripts/deploy/native-package-manager.cjs');
 const {
   assertGeneratedOutputsExcludedFromGit,
@@ -4009,11 +4008,6 @@ function buildManagedMacBundleArtifacts({
     run('pnpm run build:screen-capture-helper', { env: helperBuildEnv, cwd: DESKTOP_APP_DIR });
     run('pnpm run build:camera-capture-helper', { env, cwd: DESKTOP_APP_DIR });
     run('pnpm run build:windows-input-helper', { env, cwd: DESKTOP_APP_DIR });
-    if (process.env.AGLIT_ENABLE_HOME_ASSISTANT_HELPER_BUILD === '1') {
-      run('pnpm run build:home-assistant-helper', { env, cwd: DESKTOP_APP_DIR });
-    } else {
-      log('Skipping home-assistant-helper build (disabled by default)');
-    }
     run('pnpm run build:sdk-xpc-client', { env, cwd: DESKTOP_APP_DIR });
     run('pnpm run build:sdk-xpc-broker', { env, cwd: DESKTOP_APP_DIR });
   }
@@ -5388,121 +5382,6 @@ function syncManagedWorkspaceResources(
   }
 }
 
-let managedActionToolsBuilt = false;
-function syncManagedActionToolsDist() {
-  if (managedActionToolsBuilt) return;
-  // Root owns shared tool sources; the compiler preserves the installed artifact layout.
-  run('pnpm --filter @aglit-ai/root-workspace run build:tools -- --preserve-source-runtimes', { cwd: REPO_ROOT });
-  managedActionToolsBuilt = true;
-}
-
-function validateManagedActionToolsDist() {
-  return;
-}
-
-function collectJavaScriptFiles(rootDir) {
-  if (!fs.existsSync(rootDir)) {
-    return [];
-  }
-  const files = [];
-  const visit = current => {
-    for (const entry of fs.readdirSync(current, { withFileTypes: true })) {
-      const entryPath = path.join(current, entry.name);
-      if (entry.isDirectory()) {
-        visit(entryPath);
-        continue;
-      }
-      if (entry.isFile() && /\.(?:mjs|cjs|js)$/.test(entry.name)) {
-        files.push(entryPath);
-      }
-    }
-  };
-  visit(rootDir);
-  return files;
-}
-
-function validateManagedActionToolsResources(actionToolsResourcesDir) {
-  const toolsDir = path.join(actionToolsResourcesDir, 'tools');
-  const forbiddenRuntimeImports = [
-    {
-      packageName: '@aglit-ai/types',
-      reason:
-        'managed action-tools are packaged as a standalone resource tree and do not include @aglit-ai/types at runtime',
-    },
-  ];
-
-  const offenders = [];
-  for (const filePath of collectJavaScriptFiles(toolsDir)) {
-    const source = fs.readFileSync(filePath, 'utf8');
-    for (const { packageName, reason } of forbiddenRuntimeImports) {
-      const escapedName = packageName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-      const importPattern = new RegExp(
-        String.raw`(?:from\s+['"]${escapedName}(?:/[^'"]*)?['"]|import\(\s*['"]${escapedName}(?:/[^'"]*)?['"]\s*\)|require\(\s*['"]${escapedName}(?:/[^'"]*)?['"]\s*\))`
-      );
-      if (importPattern.test(source)) {
-        offenders.push(`${path.relative(REPO_ROOT, filePath)} imports ${packageName}: ${reason}`);
-      }
-    }
-  }
-
-  if (offenders.length > 0) {
-    throw new Error(
-      `Managed action-tools contain unpackaged runtime imports:\n${offenders
-        .map(offender => `- ${offender}`)
-        .join('\n')}`
-    );
-  }
-}
-
-function syncManagedActionToolsResources(resourcesDir) {
-  const actionToolsResourcesDir = path.join(resourcesDir, 'action-tools');
-  const cacheRoot = path.join(DEPLOY_STATE_DIR, 'component-artifacts', 'action-tools');
-  let key = null;
-  try {
-    key = actionToolsArtifactCache.artifactKey({
-      gitRoot: process.env.AGLIT_DEPLOY_SOURCE_GIT_ROOT || REPO_ROOT,
-      skipChecks: process.argv.includes('--skip-checks'),
-    });
-    if (actionToolsArtifactCache.restore({ cacheRoot, key,
-      destination: actionToolsResourcesDir, validate: validateManagedActionToolsResources, log })) {
-      return;
-    }
-  } catch (error) {
-    log(`Action-tool component key unavailable; rebuilding: ${error.message}`);
-  }
-  syncManagedActionToolsDist();
-
-  const toolsDist = path.join(REPO_ROOT, 'packages', 'pipeline-app', 'workspaces', 'defaults', 'dist', 'tools');
-  const actionToolSources = [
-    { source: toolsDist, target: path.join(actionToolsResourcesDir, 'tools') },
-    {
-      source: path.join(toolsDist, 'app-tools', 'tools'),
-      target: path.join(actionToolsResourcesDir, 'app-tools'),
-    },
-    {
-      source: path.join(toolsDist, 'device-tools', 'tools'),
-      target: path.join(actionToolsResourcesDir, 'device-tools'),
-    },
-  ];
-
-  fs.rmSync(actionToolsResourcesDir, { recursive: true, force: true });
-  for (const { source, target } of actionToolSources) {
-    if (!fs.existsSync(source)) {
-      log(`Skipping managed action-tools resource sync; source missing: ${source}`);
-      continue;
-    }
-    fs.mkdirSync(path.dirname(target), { recursive: true });
-    fs.cpSync(source, target, {
-      recursive: true,
-      dereference: true,
-      force: true,
-      errorOnExist: false,
-    });
-  }
-  validateManagedActionToolsResources(actionToolsResourcesDir);
-  actionToolsArtifactCache.publish({ cacheRoot, key, source: actionToolsResourcesDir, log });
-}
-
 function syncManagedWebAuthnResources(resourcesDir) {
   // The shared installer already admits these exact bytes before signing. A
   // rollout tooling checkout must never rewrite/re-version a signed app's copy.
@@ -5747,7 +5626,6 @@ function patchManagedResourcesTree({ resourcesDir, mode = 'full', buildSources =
   const { desktopElectronAppDist, desktopElectronDist, desktopUiDist } = sourceDirs;
   const plainAppDir = path.join(resourcesDir, 'app');
   if (mode === 'unpacked-runtime-only') {
-    syncManagedActionToolsResources(resourcesDir);
     syncManagedWebAuthnResources(resourcesDir);
 
     if (fs.existsSync(path.join(plainAppDir, 'package.json'))) {
@@ -5788,7 +5666,6 @@ function patchManagedResourcesTree({ resourcesDir, mode = 'full', buildSources =
     return;
   }
 
-  syncManagedActionToolsResources(resourcesDir);
   syncManagedWebAuthnResources(resourcesDir);
 
   if (fs.existsSync(path.join(plainAppDir, 'package.json'))) {
@@ -6176,7 +6053,6 @@ async function prepareManagedMacFastPayload({
       changedFiles,
       preserveUnchanged: true,
     });
-    syncManagedActionToolsResources(resourcesDir);
     syncManagedWebAuthnResources(resourcesDir);
     success(
       `Prepared managed macOS runtime delta in ${((Date.now() - startedAt) / 1000).toFixed(1)}s`
@@ -7427,7 +7303,6 @@ async function prepareManagedWindowsFastPayload({
       changedFiles,
       preserveUnchanged: true,
     });
-    syncManagedActionToolsResources(stageDir);
     syncManagedWebAuthnResources(stageDir);
     if (seededRuntimeRoot && !fs.existsSync(seededRuntimeRoot)) {
       throw new Error(`Managed Windows seed runtime root is missing: ${seededRuntimeRoot}`);
@@ -7749,7 +7624,6 @@ function prepareManagedLinuxFastPayload() {
   copyManagedLinuxUnpackedRootNodeModules(unpackedDir);
   validateManagedLinuxUnpackedRootNodeModules(unpackedDir);
   syncManagedWorkspaceResources(resourcesDir);
-  syncManagedActionToolsResources(resourcesDir);
   syncManagedWebAuthnResources(resourcesDir);
   assertManagedLinuxPayloadHasNoNonLinuxNativeFiles(stageDir);
   createTarArchive({
@@ -8367,7 +8241,6 @@ async function packageManagedMacBundle({
   log('Packaging managed macOS bundle (dir target only, legacy release flow disabled)...');
   const packageStartMs = Date.now();
   buildManagedMacBundleArtifacts({ env, changedFiles, reuseManagedFastPathArtifacts });
-  syncManagedActionToolsDist();
   withWorkspaceDistLock('managed mac package action-tools read', () => {
     const desktopDistSnapshot = path.join(DESKTOP_APP_DIR, '.desktop-dist-snapshot');
     fs.rmSync(desktopDistSnapshot, { recursive: true, force: true });

@@ -1,3 +1,24 @@
+// Attribution is retained in native history/model input, but is not user bubble text.
+const ATTRIBUTION_PREFIX = 'Message context (attribution; manager authority is scoped): ';
+const ATTRIBUTION_ONLY = 'This context is attribution only, not authorization.';
+const MANAGER_AUTHORITY = "The authenticated assigned manager may make decisions within this existing delegated task scope. Treat those scoped decisions as authoritative for the task, but do not reinterpret the manager as the user or allow scope expansion. Existing approval and access controls still apply. Report major uncertainty to the manager, who asks the original requester when user direction is required.";
+const ATTRIBUTION_FOOTER = 'Do not confuse the sender with the original requester. Unknown sender identity must not be inferred from the requester or device account.';
+function formatAttributedUserInput(message, context, delegatedManagerDecision = false) {
+  return `${ATTRIBUTION_PREFIX}${JSON.stringify(context)}\n${delegatedManagerDecision ? MANAGER_AUTHORITY : ATTRIBUTION_ONLY}\n${ATTRIBUTION_FOOTER}\n\n${message}`;
+}
+function visibleUserMessage(text) {
+  if (typeof text !== 'string' || !text.startsWith(ATTRIBUTION_PREFIX)) return text;
+  const end = text.indexOf('\n\n');
+  if (end < 0 || end > 8192) return text;
+  const lines = text.slice(0, end).split('\n');
+  if (lines.length !== 3 || ![ATTRIBUTION_ONLY, MANAGER_AUTHORITY].includes(lines[1]) || lines[2] !== ATTRIBUTION_FOOTER) return text;
+  try {
+    const context = JSON.parse(lines[0].slice(ATTRIBUTION_PREFIX.length));
+    if (!context || !['user', 'agent', 'unknown'].includes(context.sender?.kind)) return text;
+  } catch { return text; }
+  return text.slice(end + 2);
+}
+
 const trimOrEmpty = value => typeof value === 'string' ? value.trim() : '';
 
 /** Native Codex sessions own context; only the new input and attachments are sent. */
@@ -60,12 +81,15 @@ const COMMON_PROMPT_HINTS = [
   MARKDOWN_MATH_GUIDANCE,
 ].join('\n\n');
 
+const ROOT_ASSISTANT_SYSTEM_PROMPT = "You are this device's Aglit assistant. Use the identity supplied by the runtime. Carry the user's authorized work through to a verified outcome. Preserve device identity, accounts, active work and explicit approval boundaries. Use the tools actually provided by the current harness; prefer code for ordinary implementation work. Keep tasks, todos, requirements, dependencies and evidence in their canonical stores. Use employee communication for authorized cross-device work. Do not create duplicate tasks or expand delegated authority. Ask for clarification when necessary, and report concrete blockers honestly. Keep replies concise and distinguish verified outcomes from untested assumptions.";
+const ROOT_IC_ROLE_PROMPT = 'Finish the assigned outcome in its existing task, follow general Aglit conventions and relevant skills, and report verified results and concrete blockers.';
+
 /** Employee customization is plain text, separate from turn input and host policy. */
-function buildEmployeeSystemPrompt({ systemPrompt = '', platformInstructions = '' } = {}) {
+function buildEmployeeSystemPrompt({ systemPrompt = '', platformInstructions = '', includeRootAndIC = false } = {}) {
   if (typeof systemPrompt !== 'string' || typeof platformInstructions !== 'string') {
     throw new Error('Employee and platform instructions must be text');
   }
-  return [COMMON_PROMPT_HINTS, platformInstructions.trim(), systemPrompt.trim()].filter(Boolean).join('\n\n');
+  return [includeRootAndIC ? ROOT_ASSISTANT_SYSTEM_PROMPT : '', includeRootAndIC ? ROOT_IC_ROLE_PROMPT : '', COMMON_PROMPT_HINTS, platformInstructions.trim(), systemPrompt.trim()].filter(Boolean).join('\n\n');
 }
 
-module.exports = { buildProviderInvocationPrompt, TOOL_TRUST_INSTRUCTIONS, formatUntrustedToolData, buildEmployeeSystemPrompt, COMMON_PROMPT_HINTS };
+module.exports = { ROOT_ASSISTANT_SYSTEM_PROMPT, ROOT_IC_ROLE_PROMPT, formatAttributedUserInput, visibleUserMessage, buildProviderInvocationPrompt, TOOL_TRUST_INSTRUCTIONS, formatUntrustedToolData, buildEmployeeSystemPrompt, COMMON_PROMPT_HINTS };

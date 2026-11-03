@@ -133,15 +133,11 @@ import { CameraTool } from './tools/camera-tool';
 import { ChatHistoryTool } from './tools/chat-history-tool';
 import { ChatTool } from './tools/chat-tool';
 import { DesktopSessionTool } from './tools/desktop-session-tool';
-import { ExecuteToolsTool } from './tools/execute-tools';
-import { ListToolNamesTool } from './tools/list-tool-names';
 import { PublicChatTool } from './tools/public-chat-tool';
 import { ApprovalsTool } from './tools/approvals-tool';
-import { DeviceTool } from './tools/device-tool';
 import { AnywhereAccessTool } from './tools/anywhere-access-tool';
 import { TranscribeAudioTool } from './tools/transcribe-audio-tool';
 import { PasswordsTool } from './tools/passwords-tool';
-import { ProfileTool } from './tools/profile-tool';
 import { TaskTool } from './tools/task-tool';
 import { EmployeeTool } from './tools/employee-tool';
 import { openWindowedChats } from './tools/open-windowed-chats';
@@ -246,8 +242,6 @@ export class SystemToolsProvider {
   name = 'System';
   requiresAuth = false;
   // System runtime tools (used by agents at runtime)
-  private listToolsTool: ListToolNamesTool;
-  private executeToolsTool: ExecuteToolsTool;
   // Wait for runtime updates; Codex owns user-facing messages and speech.
   private waitTool: WaitTool;
   private updateSystemTool: UpdateSystemTool;
@@ -255,8 +249,6 @@ export class SystemToolsProvider {
   private cameraTool: CameraTool;
   private transcribeAudioTool: TranscribeAudioTool;
   private passwordsTool: PasswordsTool;
-  private profileTool: ProfileTool;
-  private deviceTool: DeviceTool;
   private anywhereAccessTool: AnywhereAccessTool;
 
   // Consolidated tools
@@ -309,16 +301,12 @@ export class SystemToolsProvider {
     @inject('SystemSettingsService') private readonly systemSettingsService: SystemSettingsService,
   ) {
     // System runtime tools
-    this.listToolsTool = new ListToolNamesTool();
-    this.executeToolsTool = new ExecuteToolsTool();
     this.waitTool = new WaitTool();
     this.viewLiveStreamsTool = new ViewLiveStreamsTool(this.streamStateRepository);
     this.updateSystemTool = new UpdateSystemTool();
     this.cameraTool = new CameraTool(this.cameraCaptureService, this.remoteCameraService);
     this.transcribeAudioTool = new TranscribeAudioTool();
     this.passwordsTool = new PasswordsTool();
-    this.profileTool = new ProfileTool();
-    this.deviceTool = new DeviceTool();
     this.anywhereAccessTool = new AnywhereAccessTool();
     // Consolidated tools
     // ChatHistoryTool must be created first since ChatTool delegates to it
@@ -395,14 +383,6 @@ export class SystemToolsProvider {
    */
   public setToolsProviderService(service: ToolsProviderService): void {
     this.toolsProviderService = service;
-    this.listToolsTool.setDependencies?.(service, undefined, undefined, undefined, undefined);
-    this.executeToolsTool.setDependencies?.(
-      service,
-      this.agentService,
-      undefined,
-      undefined,
-      this.chatHistoryService
-    );
   }
 
   getTools(): ProviderTool[] {
@@ -410,7 +390,6 @@ export class SystemToolsProvider {
     const systemRuntimeTools = [
       this.cameraTool,
       this.passwordsTool,
-      this.deviceTool,
       this.viewLiveStreamsTool,
     ].map(tool => this.toProviderTool(tool));
 
@@ -425,7 +404,6 @@ export class SystemToolsProvider {
       { ...this.toProviderTool(this.aglitTool), categories: ['Builder'] },
       // NOTE: publicChatTool is NOT registered separately - its publish/unpublish actions
       // are handled by chatTool which delegates to publicChatTool internally
-      { ...this.toProviderTool(this.profileTool), categories: ['System'] },
     ];
 
     // Entity memory tools (consolidated action-based tool)
@@ -482,8 +460,6 @@ export class SystemToolsProvider {
           return {content:[{type:'text',text:JSON.stringify(result)}],_meta:{result}};
         }catch{return this.createErrorResult('Original mini computer resize is unavailable or has an unresolved request. Inspect status before retrying.',{action:args?.action});}
       }
-      case 'p1_device':
-        return this.deviceTool.execute(args, context);
       case 'p1_livestream': {
         const action = typeof args?.action === 'string' ? args.action : 'view';
         switch (action) {
@@ -515,8 +491,6 @@ export class SystemToolsProvider {
           }
           case 'open_windowed_chats':
             return openWindowedChats(args, context, this.taskTool);
-          case 'list_tools':
-            return this.listToolsTool.execute(args, context);
           case 'enable_anywhere_access':
           case 'disable_anywhere_access':
           case 'enable_anywhere_access_two_factor':
@@ -807,8 +781,6 @@ export class SystemToolsProvider {
 
       // NOTE: p1_system_agent is handled by AgentBuilderProvider
 
-      case 'p1_profile':
-        return this.profileTool.execute(args, context);
 
       case 'p1_passwords':
         return this.passwordsTool.execute(args, context);

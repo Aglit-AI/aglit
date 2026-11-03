@@ -15,14 +15,14 @@ import { linuxPreviewDiagnostic } from './linuxPreviewDiagnostics';
 type Host = Awaited<ReturnType<typeof openLocalHost>>;
 
 /** Native host shell. Chat, history and tool presentation belong to the shared product App. */
-type Props = { editRequest?: number; sourceUrl: string; onClose(): void; computerRef?: LocalComputerRef; computers?: MobileComputersBridge; onNamed?(name: string): Promise<void>; onDiagnostic?(event: NativeRuntimeDiagnostic): void };
+type Props = { employeeTool?: import('./employeeTool').MobileEmployeeTool; editRequest?: number; sourceUrl: string; onClose(): void; computerRef?: LocalComputerRef; computers?: MobileComputersBridge; onNamed?(name: string): Promise<void>; onDiagnostic?(event: NativeRuntimeDiagnostic): void };
 
 export function NativeComputerHostPage(props: Props) {
   const [reviewTerms, setReviewTerms] = useState(false);
   return <MobileComputerTermsGate review={reviewTerms} onContinue={() => setReviewTerms(false)}><ReadyNativeComputerHostPage {...props} onReviewTerms={() => setReviewTerms(true)} /></MobileComputerTermsGate>;
 }
 
-function ReadyNativeComputerHostPage({ editRequest = 0, sourceUrl, onClose, onDiagnostic, computerRef, computers, onNamed, onReviewTerms }: Props & { onReviewTerms(): void }) {
+function ReadyNativeComputerHostPage({ editRequest = 0, sourceUrl, onClose, onDiagnostic, computerRef, computers, onNamed, onReviewTerms, employeeTool }: Props & { onReviewTerms(): void }) {
   const [taskRoute, setTaskRoute] = useState<string | null>(null);
   useEffect(() => {
     setTaskRoute(null);
@@ -49,7 +49,7 @@ function ReadyNativeComputerHostPage({ editRequest = 0, sourceUrl, onClose, onDi
     let cancelled = false, opened: Host | undefined, disposeSetup: (() => void) | undefined;
     setError(''); setStorageNotice(''); setConfigured(false);
     linuxPreviewDiagnostic('host-opening');
-    void openLocalHost(onDiagnostic, computerRef).then(value => {
+    void openLocalHost(onDiagnostic, computerRef, employeeTool).then(value => {
       opened = value;
       linuxPreviewDiagnostic('host-opened');
       if (cancelled) { value.bridge.invalidate(); return; }
@@ -81,7 +81,7 @@ function ReadyNativeComputerHostPage({ editRequest = 0, sourceUrl, onClose, onDi
       setHost(value);
     }).catch(failure => { linuxPreviewDiagnostic('host-open-failed'); if (!cancelled) setError(failure.message); });
     return () => { linuxPreviewDiagnostic('host-disposed'); cancelled = true; disposeSetup?.(); opened?.bridge.invalidate(); opened?.computer.stop(); };
-  }, [attempt, computerRef]);
+  }, [attempt, computerRef, employeeTool]);
   const showDesktop = desktop;
   const back = () => { if (configured) onClose(); else onReviewTerms(); };
   return <View style={[s.root, { backgroundColor: showDesktop ? '#143448' : fullscreen ? '#000' : '#fff' }]}>

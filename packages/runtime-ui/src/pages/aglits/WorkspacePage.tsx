@@ -38,13 +38,11 @@ import { useAuth } from '../../hooks/useAuth';
 import { useToast } from '../../hooks/useToast';
 import { useTypedTranslation } from '../../i18n';
 import { usePageStore } from '../../stores/pageStore';
-import { useProfileNavigationStore } from '../../stores/profileNavigationStore';
 import {
   type WorkspaceSourceMode,
   useSelectedWorkspaceStore,
 } from '../../stores/selectedWorkspaceStore';
 import { getInternalAdminEmail, isInternalAdminEmail } from '../../utils/internalAdmin';
-import { ApiKeyGenerator } from '../agent/components/shared/ApiKeyGenerator';
 
 type UpdatePreference = 'manual' | 'latest';
 type PublishScopeType = 'company' | 'organization' | 'team';
@@ -233,16 +231,6 @@ type DetailsTabProps = {
   };
   onOpenDiff: () => void;
   onCreateDemo: (workspaceId: string, demoFor?: string) => Promise<void>;
-  onGenerateApiKey: (
-    workspaceId: string,
-    apiKeyName: string
-  ) => Promise<{
-    id: string;
-    name: string;
-    key: string;
-    createdAt: string;
-    lastUsed?: string;
-  }>;
   onDeleteDemoLink: (workspaceId: string, apiKeyId: string) => Promise<void>;
   apiKeysBusyReferenceId: string | null;
   buildDemoLinkForApiKey: (workspaceId: string, apiKey: string) => string;
@@ -520,7 +508,6 @@ function DetailsTab({
   diffState,
   onOpenDiff,
   onCreateDemo,
-  onGenerateApiKey,
   onDeleteDemoLink,
   apiKeysBusyReferenceId,
   buildDemoLinkForApiKey,
@@ -744,7 +731,7 @@ function DetailsTab({
           Remote Access
         </div>
         <p className="mt-1 text-xs text-slate-400">
-          Generate scoped API keys for this Aglit and create a shareable remote-access link.
+          Create a shareable remote-access link for this Aglit.
         </p>
 
         <div className="mt-3 flex flex-col gap-2">
@@ -766,14 +753,6 @@ function DetailsTab({
             {creatingDemo ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Globe size={12} />}
             Create Remote Access Link
           </button>
-        </div>
-
-        <div className="mt-3 rounded-lg border border-slate-700/70 bg-slate-950/60 p-3">
-          <ApiKeyGenerator
-            variant="inline"
-            onGenerateApiKey={apiKeyName => onGenerateApiKey(reference.id, apiKeyName)}
-            className="w-full"
-          />
         </div>
 
         <div className="mt-3 rounded-lg border border-slate-700/70 bg-slate-950/60 p-3">
@@ -1189,7 +1168,6 @@ export function WorkspacePage() {
   const setCurrentView = usePageStore(state => state.setCurrentView);
   const pendingAglitNavigation = usePageStore(state => state.pendingAglitNavigation);
   const consumeAglitNavigation = usePageStore(state => state.consumeAglitNavigation);
-  const requestProfileNavigation = useProfileNavigationStore(state => state.requestNavigation);
   const selectedSourceMode = useSelectedWorkspaceStore(state => state.sourceMode);
   const setSelectedSourceMode = useSelectedWorkspaceStore(state => state.setSourceMode);
 
@@ -1801,53 +1779,6 @@ export function WorkspacePage() {
     [executeWorkspaceTool, loadReferenceApiKeys, toast]
   );
 
-  const generateReferenceApiKey = useCallback(
-    async (
-      workspaceId: string,
-      apiKeyName: string
-    ): Promise<{
-      id: string;
-      name: string;
-      key: string;
-      createdAt: string;
-      lastUsed?: string;
-    }> => {
-      const response = await executeWorkspaceTool<{
-        success: boolean;
-        error?: string;
-        apiKey?: {
-          id: string;
-          name: string;
-          key: string;
-          createdAt: string;
-          lastUsed?: string;
-        };
-      }>(
-        {
-          action: 'create_api_key',
-          workspaceId,
-          name: apiKeyName,
-        },
-        `UI: Create Aglit API key ${workspaceId}`
-      );
-
-      if (!response?.success || !response.apiKey?.key) {
-        throw new Error(response?.error || t('aglitsPage.errors.createApiKeyFailed'));
-      }
-
-      await loadReferenceApiKeys(workspaceId);
-
-      return {
-        id: response.apiKey.id,
-        name: response.apiKey.name,
-        key: response.apiKey.key,
-        createdAt: response.apiKey.createdAt,
-        lastUsed: response.apiKey.lastUsed,
-      };
-    },
-    [executeWorkspaceTool, loadReferenceApiKeys, t]
-  );
-
   const importPackage = useCallback(
     async (
       overridePath?: string,
@@ -1948,24 +1879,9 @@ export function WorkspacePage() {
         return;
       }
 
-      if (kind === 'browser_profile') {
-        requestProfileNavigation({
-          type: 'browser',
-          profileId: resourceId,
-          createdAt: Date.now(),
-        });
-        setCurrentView('browser');
-        return;
-      }
-
-      requestProfileNavigation({
-        type: 'desktop',
-        profileId: resourceId,
-        createdAt: Date.now(),
-      });
-      setCurrentView('apps');
+      setCurrentView('new-chat');
     },
-    [requestProfileNavigation, setCurrentView]
+    [setCurrentView]
   );
 
   const references = useMemo(
@@ -2230,7 +2146,6 @@ export function WorkspacePage() {
             }
           },
           onCreateDemo: createDemo,
-          onGenerateApiKey: generateReferenceApiKey,
           onDeleteDemoLink: deleteDemoLink,
           apiKeysBusyReferenceId,
           buildDemoLinkForApiKey: (workspaceId: string, apiKey: string) =>
@@ -2280,7 +2195,6 @@ export function WorkspacePage() {
     cloneRepository,
     cloningReferenceId,
     downloadZipSource,
-    generateReferenceApiKey,
     historyLoadingReferenceId,
     highlightedResourceId,
     apiKeysBusyReferenceId,

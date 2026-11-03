@@ -1942,50 +1942,6 @@ paths:
           description: Missing required parameters
         '500':
           description: Server error
-  /desktop-app-profiles:
-    get:
-      operationId: listDesktopAppProfiles
-      summary: List desktop app profiles
-      tags:
-        - Management
-      responses:
-        '200':
-          description: List of profiles
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  success:
-                    type: boolean
-                  profiles:
-                    type: array
-                    items:
-                      type: object
-  /desktop-app-profiles/{profileId}:
-    get:
-      operationId: getDesktopAppProfile
-      summary: Get a desktop app profile
-      tags:
-        - Management
-      parameters:
-        - name: profileId
-          in: path
-          required: true
-          schema:
-            type: string
-      responses:
-        '200':
-          description: Profile details
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  success:
-                    type: boolean
-                  profile:
-                    type: object
   /chats/{sessionId}/title:
     put:
       operationId: updateChatTitle

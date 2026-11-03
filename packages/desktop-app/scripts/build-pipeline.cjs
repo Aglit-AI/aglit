@@ -36,7 +36,6 @@ if (process.platform === 'darwin' && env.SKIP_CODE_SIGNING !== '1') {
 for (const script of ['install:electron','build:screen-capture-helper','build:camera-capture-helper','build:windows-audio-capture-helper','build:windows-window-enumeration-helper','build:windows-input-helper','build:sdk-xpc-client','build:sdk-xpc-broker','patch:gradient-string','smart-rebuild']) {
   run(['--filter', '@aglit-ai/desktop-app', 'run', script], script.replace(/:/g, '-'));
 }
-if (env.AGLIT_ENABLE_HOME_ASSISTANT_HELPER_BUILD === '1') run(['--filter','@aglit-ai/desktop-app','run','build:home-assistant-helper'], 'home-assistant-helper');
 for (const target of ['sync-interfaces', 'build-ui']) nx('@aglit-ai/desktop-app', target);
 // Interface-cache restoration owns the generated directory. Recreate the native
 // identity afterward and before Nx hashes either compiler's inputs, including on

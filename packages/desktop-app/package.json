@@ -35,7 +35,7 @@
     "iphone:mcp": "node scripts/iphone/host-ios-device-client.js mcp-manifest",
     "host-ios:bridge": "node scripts/iphone/host-ios-device-bridge.js",
     "host-ios:install-bridge": "node scripts/iphone/install-host-ios-device-bridge.js",
-    "dev:bootstrap": "pnpm run build:deps && pnpm run prepare:runtime && node ../../scripts/install/install-node-runtime.js && pnpm run rebuild && pnpm run install:electron && pnpm run build:screen-capture-helper && pnpm run build:camera-capture-helper && pnpm run build:windows-audio-capture-helper && pnpm run build:windows-window-enumeration-helper && pnpm run build:windows-input-helper && node -e \"const {spawnSync}=require('child_process'); if (process.env.AGLIT_ENABLE_HOME_ASSISTANT_HELPER_BUILD==='1') { const r=spawnSync('pnpm',['run','build:home-assistant-helper'],{stdio:'inherit',shell:process.platform==='win32'}); process.exit(typeof r.status==='number'?r.status:1); } console.log('[dev:bootstrap] Skipping home-assistant-helper build (disabled by default)');\" && pnpm run build:sdk-xpc-client && pnpm run build:sdk-xpc-broker && pnpm run patch:gradient-string && pnpm run sync:interfaces",
+    "dev:bootstrap": "pnpm run build:deps && pnpm run prepare:runtime && node ../../scripts/install/install-node-runtime.js && pnpm run rebuild && pnpm run install:electron && pnpm run build:screen-capture-helper && pnpm run build:camera-capture-helper && pnpm run build:windows-audio-capture-helper && pnpm run build:windows-window-enumeration-helper && pnpm run build:windows-input-helper && pnpm run build:sdk-xpc-client && pnpm run build:sdk-xpc-broker && pnpm run patch:gradient-string && pnpm run sync:interfaces",
     "dev:aglit-packages": "pnpm --filter @aglit-ai/pipeline-app run workspaces:aglit:watch",
     "dev:public-chat": "node scripts/build-ui-dev.js --watch --current",
     "dev:interfaces": "node ../../scripts/sync/watch-interfaces.js",
@@ -60,7 +60,6 @@
     "build:windows-audio-capture-helper": "node scripts/build-windows-audio-capture-helper.js",
     "build:windows-window-enumeration-helper": "node scripts/build-windows-window-enumeration-helper.js",
     "build:windows-input-helper": "node scripts/build-windows-input-helper.js",
-    "build:home-assistant-helper": "node scripts/build-home-assistant-helper.js",
     "build:sdk-xpc-client": "node scripts/build-sdk-ipc-client.js",
     "build:sdk-xpc-broker": "node scripts/build-sdk-xpc-broker.js",
     "sync:runtime-scripts": "node scripts/sync-runtime-scripts.js",
@@ -441,14 +440,7 @@
         "NSDownloadsFolderUsageDescription": "Aglit accesses your Downloads folder only when you run a workflow that reads or writes files there.",
         "NSNetworkVolumesUsageDescription": "Aglit accesses network volumes to read and write automation artifacts.",
         "NSRemovableVolumesUsageDescription": "Aglit accesses removable volumes to read and write automation artifacts.",
-        "NSLocalNetworkUsageDescription": "Aglit discovers and controls local smart home devices on your network.",
-        "NSBluetoothAlwaysUsageDescription": "Aglit uses Bluetooth to discover and control nearby smart home devices.",
-        "NSBonjourServices": [
-          "_services._dns-sd._udp",
-          "_homeassistant._tcp",
-          "_hap._tcp",
-          "_govee._tcp"
-        ]
+        "NSLocalNetworkUsageDescription": "Aglit connects to computers and devices on your local network."
       }
     },
     "dmg": {
