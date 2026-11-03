@@ -27,6 +27,8 @@ import { configureBundledComputerUseHelper } from './computer-use-bundled-helper
 import { setupComputerUseBrowser, getComputerUseBrowserStatus } from './computer-use-browser-setup';
 import { createComputerUseUpdateControl } from './computer-use-update';
 import { getRuntimeDrainStatus } from '../api/src/services/deploy/deployment-continuity';
+import { runtimeReleasePublicKey } from '../api/src/services/deploy/runtime-release-key';
+import { getDesktopBuildInfo } from '../api/src/build-info';
 
 export const isComputerUse = (): boolean => process.argv.includes('--computer-use');
 let headed = false;
@@ -114,6 +116,7 @@ export function initializeComputerUse(setup: NativeSetup): void {
     try { email = (await account()).email; } catch { /* Signed out is a real status. */ }
     return {
       product: 'Aglit Computer Use', setupVersion: 2, version: app.getVersion(), running: true, pid: process.pid,
+      applicationSource: getDesktopBuildInfo()?.gitCommit || null,
       mode: headed ? 'headed' : 'headless', windowVisible: setup.windowVisible(),
       email, name: config.remoteAccessDeviceName || null, deviceId: config.remoteAccessDeviceId || null,
       teamId: (await storage.get<{ teamId?: string }>('computer-use', 'team'))?.teamId || null,
@@ -164,8 +167,24 @@ export function initializeComputerUse(setup: NativeSetup): void {
     root, profile, installation, pid: process.pid, status,
     drain: getRuntimeDrainStatus, quit: () => app.quit(),
   });
+  const nativeRoot = path.join(process.resourcesPath, 'app.asar.unpacked');
+  const applicationControl = require('./computer-use-application.cjs').createApplicationControl({
+    profile, nativeRoot, publicKey: runtimeReleasePublicKey,
+    baseline: development ? {} : JSON.parse(fs.readFileSync(path.join(nativeRoot, 'dist-electron/desktop-app/build-info.json'), 'utf8')),
+    drain: getRuntimeDrainStatus,
+    relaunch: () => { setTimeout(() => { void getRuntimeDrainStatus().then(drain => {
+      if (drain.activeProviderInvocations !== 0 || drain.activeWebRtcSessions !== 0) {
+        require('./computer-use-application.cjs').cancelApplicationActivation(profile); return;
+      }
+      app.relaunch({ args: ['--computer-use'] }); app.quit();
+    }).catch(() => { /* Keep the running owner and activation receipt for recovery. */ }); }, 500); },
+  });
   registerComputerUseNativeControl(async input => {
     switch (input.action) {
+      case 'application-status':
+      case 'application-accept':
+      case 'application-prepare':
+      case 'application-activate': return applicationControl(input);
       case 'update-status':
       case 'update-prepare':
       case 'update-accept': return updateControl(input.action);

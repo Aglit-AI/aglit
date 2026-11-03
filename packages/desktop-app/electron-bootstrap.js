@@ -245,13 +245,27 @@ try {
     Module._initPaths();
     writeBootstrapLog(`nodePath=${process.env.NODE_PATH}`);
   }
-  // Packaged Windows Electron ignores a positional application root. Resolve
-  // supervised signed generations through installed native verification instead.
-  if (process.platform === 'win32' && process.env.AGLIT_PRODUCTION_RUNTIME_RELEASE !== undefined) {
-    if (computerUseRequested || wantsRuntimeSupervisor) throw new Error('Conflicting signed runtime launch mode');
+  const applicationSelector = path.join(computerUseRoot, 'profile', 'deploy', 'computer-use-application.json');
+  let computerUseApplication = null;
+  if (computerUseRequested && fs.existsSync(applicationSelector)) {
     const nativeEntry = path.join(process.resourcesPath, 'app.asar.unpacked',
       'dist-electron', 'desktop-app', 'electron', 'runtime-native-entry.js');
-    const verified = require(nativeEntry).loadSignedRuntimeEntry();
+    computerUseApplication = require(nativeEntry).loadComputerUseApplication(path.join(computerUseRoot, 'profile'));
+    if (computerUseApplication) Object.assign(process.env, {
+      AGLIT_RUNTIME_ROOT: computerUseApplication.root,
+      AGLIT_PRODUCTION_RUNTIME_RELEASE: '1',
+      AGLIT_ELECTRON_DIST_DIR: path.join(computerUseApplication.root, 'dist-electron'),
+      AGLIT_DESKTOP_DIST_DIR: path.join(computerUseApplication.root, 'dist'),
+      AGLIT_DESKTOP_BUILD_INFO_PATH: path.join(computerUseApplication.root, 'dist-electron/desktop-app/build-info.json'),
+    });
+  }
+  // Packaged Windows Electron ignores a positional application root. Resolve
+  // supervised signed generations through installed native verification instead.
+  if (computerUseApplication || process.platform === 'win32' && process.env.AGLIT_PRODUCTION_RUNTIME_RELEASE !== undefined) {
+    if (!computerUseApplication && (computerUseRequested || wantsRuntimeSupervisor)) throw new Error('Conflicting signed runtime launch mode');
+    const nativeEntry = path.join(process.resourcesPath, 'app.asar.unpacked',
+      'dist-electron', 'desktop-app', 'electron', 'runtime-native-entry.js');
+    const verified = computerUseApplication || require(nativeEntry).loadSignedRuntimeEntry();
     if (Module._cache[verified.entryPath]) throw new Error('Signed runtime entry was already loaded');
     // Compile the exact signed buffer, retaining ordinary CommonJS filenames,
     // relative resolution, parent linkage and cycle/cache behavior.

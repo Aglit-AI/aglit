@@ -26,6 +26,7 @@ export function validateComputerUseInput(value: unknown): Record<string, string>
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Invalid Computer Use command');
   const input = value as Record<string, string>;
   const fields: Record<string, string[]> = {
+    'application-status': [], 'application-prepare': ['archive_sha256'], 'application-activate': ['archive_sha256'], 'application-accept': ['source'],
     'update-status': [], 'update-prepare': [], 'update-accept': [], status: [], login: [], 'account-sign-out': [], 'pipelines-list': [], 'pipelines-init': ['repository_url','branch'], permissions: [], providers: [], 'browser-setup': [], 'browser-status': [], configure: ['name', 'teamId', 'provider', 'model_connection_id'], window: ['mode'],
     'models-list': [], 'models-setup': ['connection_id'], 'models-import': ['provider_id','home','name'], 'models-proxying': ['enabled'], 'models-login': ['provider_id','reauth'], 'models-login-status': ['provider_id','attempt_id'], 'models-register': ['device_id','name','identity_fingerprint','challenge_id','code'],
     'models-prefer': ['connection_id'], 'models-remove': ['connection_id'], 'models-publish': ['connection_id','model_id','published'], 'models-unpublish-all': [],
@@ -35,6 +36,11 @@ export function validateComputerUseInput(value: unknown): Record<string, string>
   };
   if (typeof input.action !== 'string' || !Object.hasOwn(fields, input.action) || Object.keys(input).some(key => key !== 'action' && !fields[input.action].includes(key)))
     throw new Error('Unknown Computer Use command or field');
+  if (['application-prepare', 'application-activate'].includes(input.action) &&
+      (typeof input.archive_sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(input.archive_sha256)))
+    throw new Error('Application archive SHA-256 required');
+  if (input.action === 'application-accept' && (typeof input.source !== 'string' || !/^[a-f0-9]{40}$/.test(input.source)))
+    throw new Error('Application source required');
   if (input.action === 'pipelines-init' && (typeof input.repository_url !== 'string' || !input.repository_url || input.repository_url.length > 2048 || /[\r\n\0]/.test(input.repository_url) || typeof input.branch !== 'string' || !input.branch || input.branch.length > 256 || /[\r\n\0]/.test(input.branch)))
     throw new Error('Expected repository URL and branch');
   if (input.action === 'enable' && input.requireTwoFactor !== undefined && !['true', 'false'].includes(input.requireTwoFactor))
