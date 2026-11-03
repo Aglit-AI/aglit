@@ -368,7 +368,8 @@ export const useProviderErrorEvents = (params: UseProviderErrorEventsParams) => 
       if (
         event.type !== 'provider_error' &&
         event.type !== 'provider_quota_exceeded' &&
-        event.type !== 'providerError'
+        event.type !== 'providerError' &&
+        event.type !== 'error'
       ) {
         return false;
       }
@@ -417,9 +418,10 @@ export const useProviderErrorEvents = (params: UseProviderErrorEventsParams) => 
       const providerDisplay =
         normalizedProvider !== null ? providerDisplayLabel(normalizedProvider) : null;
       const providerLabel = providerDisplay ?? providerNameRaw ?? 'Provider';
+      const errorMessage = event.message ?? event.error;
       const messageTextRaw =
-        typeof event.message === 'string' && event.message.trim().length > 0
-          ? event.message.trim()
+        typeof errorMessage === 'string' && errorMessage.trim().length > 0
+          ? errorMessage.trim()
           : null;
       const detailText = extractProviderEventDetailText(event.details);
       const details = asProviderEventMap(event.details);
