@@ -60,7 +60,7 @@ function sealBuild({configFile,targetId,sourceCommit}){
  validate(manifest,schema.$defs.manifest);buildEvidence(manifest);assertClosedSource();
  const dir=capsule(sourceCommit,manifest.runId);need(!fs.existsSync(dir));directory(dir,true);exclusive(path.join(dir,'files.txt'),Buffer.from(manifest.files.map(f=>f.path).join('\n')+'\n'));
  cp.execFileSync('/usr/bin/tar',['--format=ustar','-czf',path.join(dir,'artifacts.tar.gz'),'-C',root,'-T',path.join(dir,'files.txt')],{env:{...process.env,COPYFILE_DISABLE:'1'},timeout:120000});fs.chmodSync(path.join(dir,'artifacts.tar.gz'),0o600);
- const archive=held(path.join(dir,'artifacts.tar.gz'),134217728,true);manifest.archive={bytes:archive.length,sha256:sha(archive)};validate(manifest,schema.$defs.manifest);
+ const archive=held(path.join(dir,'artifacts.tar.gz'),134217728,true);manifest.archive={bytes:archive.length,sha256:sha(archive)};validate(manifest,schema.$defs.manifest);unpack(archive,manifest);
  need(held(configFile,98304,true).equals(configBytes)&&held(stateFile,786432,true).equals(stateBytes)&&held(path.join(path.dirname(root),'source-owner.json'),24576,true).equals(sourceOwnerBytes));for(const f of manifest.files)need(sha(held(path.join(root,f.path),67108864))===f.sha256);assertClosedSource();
  exclusive(path.join(dir,'manifest.json'),Buffer.from(JSON.stringify(manifest)+'\n'));return manifest;
 }
@@ -85,13 +85,17 @@ async function importBuild({sourceCommit,builderRunId,targetId}){
  need(await require('./verify-public-api-release-source.cjs').verifyReleaseSource(root)===sourceCommit);
  const bytes=sshRead('manifest',sourceCommit,builderRunId),manifest=JSON.parse(bytes);validate(manifest,schema.$defs.manifest);need(manifest.sourceCommit===sourceCommit&&manifest.runId===builderRunId&&manifest.builder.host===policy.host&&manifest.builder.hardwareUuid===policy.hardwareUuid&&manifest.builder.uid===policy.uid);buildEvidence(manifest,root);
  const archive=sshRead('archive',sourceCommit,builderRunId),files=unpack(archive,manifest);need(sshRead('manifest',sourceCommit,builderRunId).equals(bytes));
+ // SSH transfer can outlive the original source/command observation.
+ need(await require('./verify-public-api-release-source.cjs').verifyReleaseSource(root)===sourceCommit);
+ const assertCurrentImport=()=>{const current=JSON.parse(held(path.join(stateDirectory,targetId+'.json'),786432,true)),active=current.execution?.attempts.at(-1);need(current.sha===sourceCommit&&current.phase==='building'&&current.execution.run.id===state.execution.run.id&&active?.id===attempt.id&&active.status==='running'&&active.executionKind==='artifact-import'&&git(['rev-parse','HEAD'])===sourceCommit,'Original import source or running attempt changed');};
+ assertCurrentImport();
  const provenance={kind:'artifact-import',builderHost:policy.host,sourceCommit,builderRunId,builderAttemptId:manifest.buildAttemptId,manifestSha256:sha(bytes)};
  const receipt={version:1,kind:'aglit-public-api-artifact-import-v1',sourceCommit,localRunId:state.execution.run.id,localAttemptId:attempt.id,importedAt:new Date().toISOString(),manifestSha256:sha(bytes),provenance};validate(receipt,schema.$defs.importReceipt);
  const total=[...files.values()].reduce((n,b)=>n+b.length,archive.length);require('./pipeline-disk-budget.cjs').assertBuildCapacity({stateDirectory,artifactDirectory:stateDirectory,releasePipelineDirectory:root},{minimum:10000000000+total});
  const readers=()=>{const result=cp.spawnSync('/usr/sbin/lsof',['-nP','-Fpn'],{encoding:'utf8',maxBuffer:32*1024*1024});need(result.status===0);let pid;for(const line of result.stdout.split('\n')){if(line[0]==='p')pid=Number(line.slice(1));if(line[0]==='n'&&roots.some(prefix=>line.slice(1).startsWith(path.join(root,prefix)+'/')))need(pid===process.pid,'Existing publication artifacts have a native reader');}};
  readers();
  await require('../../packages/public-api/infra/scripts/production-receipt.cjs').withArtifactImport(async()=>{
-  readers();for(const prefix of roots){const destination=path.join(root,prefix);parentCustody(destination);if(fs.existsSync(destination))need(fs.lstatSync(destination).isDirectory()&&!fs.lstatSync(destination).isSymbolicLink()&&fs.realpathSync(destination)===destination);}
+  assertCurrentImport();readers();for(const prefix of roots){const destination=path.join(root,prefix);parentCustody(destination);if(fs.existsSync(destination))need(fs.lstatSync(destination).isDirectory()&&!fs.lstatSync(destination).isSymbolicLink()&&fs.realpathSync(destination)===destination);}
   const dir=path.join(stateDirectory,'artifact-imports',attempt.id);need(!fs.existsSync(dir));directory(dir,true);exclusive(path.join(dir,'manifest.json'),bytes);exclusive(path.join(dir,'archive.tar.gz'),archive);
   const stage=path.join(dir,'staged');directory(stage,true);for(const [relativePath,data]of files){const p=path.join(stage,relativePath);fs.mkdirSync(path.dirname(p),{recursive:true,mode:0o700});exclusive(p,data);}
   exclusive(path.join(dir,'intent.json'),Buffer.from(JSON.stringify({sourceCommit,localAttemptId:attempt.id,roots,manifestSha256:sha(bytes)})+'\n'));
