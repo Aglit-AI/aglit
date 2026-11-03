@@ -195,6 +195,21 @@ async function install(channel) {
   if (bootstrap) require('./updates.cjs').adoptBootstrap(bootstrap);
   return { installed: true, ...receipt };
 }
+function runtimePorts() {
+  const file = path.join(root, 'runtime-ports.json');
+  if (fs.existsSync(file)) {
+    const stat = fs.lstatSync(file);
+    if (!stat.isFile() || stat.isSymbolicLink() || stat.nlink !== 1 || stat.size > 1024 ||
+        process.platform !== 'win32' && (stat.uid !== process.getuid() || stat.mode & 0o077)) throw Error('Private runtime ports required');
+    const ports = JSON.parse(fs.readFileSync(file, 'utf8'));
+    if (!Array.isArray(ports) || ports.length !== 5 || new Set(ports).size !== 5 || ports.some(port => !Number.isInteger(port) || port < 1024 || port > 65535)) throw Error('Runtime ports differ');
+    return ports;
+  }
+  const probe = `const net=require('node:net');(async()=>{for(let base=49117;base<50117;base+=10){const servers=[];try{for(let i=0;i<5;i++){const server=net.createServer();servers.push(server);await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(base+i,'127.0.0.1',resolve);});}console.log(JSON.stringify(servers.map(server=>server.address().port)));return;}catch{}finally{for(const server of servers)server.close();}}process.exitCode=1;})()`;
+  const ports = JSON.parse(run(process.execPath, ['-e', probe]));
+  fs.writeFileSync(file, JSON.stringify(ports) + '\n', {flag:'wx',mode:0o600});
+  return ports;
+}
 function start() {
   if (development) throw Error('Start the source runtime with scripts/dev/run-computer-use.cjs before invoking this CLI');
   if (fs.existsSync(path.join(root, 'uninstalling.json'))) throw Error('Computer Use is uninstalling. Run aglit uninstall to finish cleanup.');
@@ -202,6 +217,7 @@ function start() {
     '$p=[Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent()); if($p.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)){throw "Run aglit init from a non-elevated interactive user terminal"}']);
   const installed = readInstallation();
   verifyPublisher(installed.executable);
+  runtimePorts();
   const log = fs.openSync(path.join(root, 'runtime.log'), 'a', 0o600);
   const env = { ...process.env };
   // Do not let an operator's guest/development environment adopt another identity.
@@ -222,10 +238,10 @@ function start() {
     // Bind the result to the exact installed executable and current OS user.
     const deadline = Date.now() + 10000;
     do {
-      const rows = execFileSync('/bin/ps', ['-axo', 'pid=,uid=,comm='], {encoding: 'utf8', timeout: 15000, maxBuffer: 8 * 1024 ** 2});
+      const rows = execFileSync('/bin/ps', ['-axo', 'pid=,uid=,args='], {encoding: 'utf8', timeout: 15000, maxBuffer: 8 * 1024 ** 2});
       const matches = rows.split('\n').flatMap(line => {
         const row = /^\s*(\d+)\s+(\d+)\s+(.+)$/.exec(line);
-        return row && Number(row[2]) === process.getuid() && row[3].trim() === installed.executable ? [Number(row[1])] : [];
+        return row && Number(row[2]) === process.getuid() && row[3].trim() === installed.executable + ' --computer-use' ? [Number(row[1])] : [];
       });
       if (matches.length > 1) throw Error('Multiple installed Desktop processes; activation remains pending');
       if (matches.length === 1) return { pid: matches[0] };
@@ -278,4 +294,4 @@ function readUninstall() {
       !Number.isSafeInteger(receipt.pid) || receipt.pid <= 0) throw Error('Invalid uninstall receipt');
   return receipt;
 }
-module.exports = { development, root, profile, readInstallation, install, start, purge, purgeIncomplete, readUninstall, privateRoot, canonical, verifyPublisher, embeddedRelease, copyArchive, stageRuntime, verifyRuntime };
+module.exports = { runtimePorts, development, root, profile, readInstallation, install, start, purge, purgeIncomplete, readUninstall, privateRoot, canonical, verifyPublisher, embeddedRelease, copyArchive, stageRuntime, verifyRuntime };

@@ -205,3 +205,19 @@ The account inventory is retained in `cutover/tunnel-exposure-inventory.json`
 under the Pipeline task directory. Browser-client signing fixes are still owned
 by the coordinated remote-auth task; backend E2EE acceptance does not establish
 browser/mobile release acceptance or restoration of the offline fleet.
+
+## CLI runner enrollment recovery (November 2)
+
+Mike Host retains device `f7a52289-a221-4bb9-adaf-c4e79e73c0b0` on original
+`mike.tailnet.ts.net`. Its private tunnel is
+`908787fa-94ee-4150-a1c0-7ed6eef1b145`, forwarding to its verified loopback
+API port 49118. Gateway, alias and notification bindings were added through
+settings-only updates, inheriting all other bindings and secrets. The runtime's
+ordinary retry then reported connected without restarting or changing identity.
+New CLI enrollment is not sufficient while its private binding is absent.
+
+A coexisting employee application can also own the default loopback ports.
+The CLI persists five available ports in its private `runtime-ports.json`; the
+installed runtime reconstructs the same ports on login-item launch. Existing
+employee listeners must remain intact. Provision the private binding only for
+the actual CLI-owned remote listener, never another profile's occupied port.
