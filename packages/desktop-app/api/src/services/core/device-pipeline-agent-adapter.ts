@@ -95,7 +95,7 @@ export function createDevicePipelineAgentAdapter(dependencies: DependencyContain
             config: {
               toolId: 'p1_chat', agentId: owner.agentId,
               arguments: { action: 'send_message', message, create_session_id: '{{workflow.sessionId}}',
-                provider, chat_model: chatModel, ...(reasoningEffort ? { reasoning_effort: reasoningEffort } : {}) },
+                provider, chat_model: chatModel, model_connection_source: 'device', ...(reasoningEffort ? { reasoning_effort: reasoningEffort } : {}) },
               metadata: { taskExecution: { autoApproveTools: false } },
             },
           },

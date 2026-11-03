@@ -3644,6 +3644,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       let hasSessionReasoningEffortOverride = false;
       let sessionConfigProviderSource: string | undefined;
       let sessionConfigUseModelProxy: boolean | undefined;
+      let sessionModelConnectionSource: 'device' | undefined;
       let sessionConfigProviderTransport: 'local' | 'public-model-proxy' | undefined;
       let sessionConfigWorkingDirectory: string | undefined;
       let sessionAglitReferenceId: string | undefined;
@@ -3662,6 +3663,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
               reasoningEffort?: string | null;
             };
             providerSource?: string;
+            modelConnectionSource?: 'device';
             reasoningEffortOverride?: ProviderReasoningEffort | null;
             providerRouter?: string;
             providerTransport?: string;
@@ -3681,6 +3683,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
             parsed.reasoningEffortOverride
           );
           sessionConfigUseModelProxy = parsed.providerSettings?.useModelProxy;
+          sessionModelConnectionSource = parsed.modelConnectionSource === 'device' ? 'device' : undefined;
           sessionConfigProviderTransport =
             parsed.providerTransport === 'public-model-proxy' ||
             parsed.providerTransport === 'local'
@@ -3909,10 +3912,13 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         providerSource === 'session' ? sessionConfigModel :
           providerSource === 'agent' ? agentModel : systemDefaultModel;
       await prepareSelectedUserModelConnection(storageManager);
-      const useModelProxy=resolveModelProxyPreference({session:sessionConfigUseModelProxy,agent:effectiveAgentProviderSettings?.useModelProxy});
+      const connectionSettings: ProviderModelSettings | undefined = sessionModelConnectionSource === 'device'
+        ? (await (systemSettingsService ?? container.resolve(SystemSettingsService)).getSettings()).providerSettings
+        : effectiveAgentProviderSettings;
+      const useModelProxy=resolveModelProxyPreference({session:sessionModelConnectionSource === 'device' ? connectionSettings?.useModelProxy === true : sessionConfigUseModelProxy,agent:connectionSettings?.useModelProxy});
       let selectedAccountProvider = effectiveProviderForAgent;
       const directCodexConnectionId = hasUserModelConnectionBroker()
-        ? await resolveUserModelConnectionId(storageManager,selectedAccountProvider,useModelProxy,effectiveAgentProviderSettings?.chatEndpointId) : undefined;
+        ? await resolveUserModelConnectionId(storageManager,selectedAccountProvider,useModelProxy,connectionSettings?.chatEndpointId) : undefined;
       const catalogSelection = await resolveCustomerHarnessSelection({
         provider: effectiveProviderForAgent,
         model: sourceModel,
