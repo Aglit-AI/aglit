@@ -1,4 +1,4 @@
-import { AppState } from 'react-native';
+import { AppState, Platform } from 'react-native';
 import { NativeTaskStore } from './taskStore';
 import { createNativeTaskNotifications, requestNativeTaskNotificationPermission } from './taskNotifications';
 import { requireMobileComputerTerms } from './mobileComputerTerms';
@@ -293,7 +293,11 @@ export async function openLocalHost(report?: (event: NativeRuntimeDiagnostic) =>
     },
   };
   const voice = { gateway: voiceGateway, close() { if (voiceCall) void voiceGateway.stop(voiceCall.callId); } };
-  const bridge = { ...base, voice: voice.gateway,
+  const bridge = { ...base, voice: Platform.OS === 'android' ? undefined : voice.gateway,
+    async getConnectionState() {
+      const state = await base.getConnectionState();
+      return Platform.OS === 'android' ? { ...state, voiceAvailable: false } : state;
+    },
     async openStream(input: Parameters<typeof base.openStream>[0], listener: Parameters<typeof base.openStream>[1]) {
       try { return await base.openStream(input, listener); }
       catch (error) { report?.({ operationId: input.operationId, status: 400, error: error instanceof Error ? error.message : 'Native stream failed' }); throw error; }
