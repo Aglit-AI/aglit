@@ -610,6 +610,9 @@ async function release(config, target, retry, stopped, recovery = {}) {
       let admittedHead;
       const admitBuild = async () => {
         if(state.sourcePolicyEligible===true)admittedHead=await latestRemoteHead(directory,config.branch,config.stateDirectory,config.sourceReadTransport);
+        if(config.sourceReadTransport!==undefined&&state.sourcePolicyEligible===true&&admittedHead!==sha){
+          state.phase='waiting';state.error='Original owner source head differs from the frozen native build';await save();return false;
+        }
         if (stopped()) { state.phase = 'waiting'; await save(); return false; }
         const gate = await readGate(config, target, 'build');
         state.gateObservations = [...state.gateObservations.filter(value => value.stage !== 'build'), gate];
@@ -635,7 +638,7 @@ async function release(config, target, retry, stopped, recovery = {}) {
         // A changed head before native admission retains the strict legacy
         // publication rule; it cannot retrospectively qualify this build.
         const current=config.sourceReadTransport===undefined ? git(directory,['ls-remote','--exit-code','--refs','origin','refs/heads/'+config.branch]).split(/\s+/)[0]
-          : sourceReadTransport.observe(directory,config.branch,config.sourceReadTransport);
+          : sourceReadTransport.admissionHead(directory,config.branch,config.sourceReadTransport,sha,admittedHead);
         if(current!==sha||admittedHead!==sha)return;
         state.sourceAdmission=sourcePolicy.admit({state,target,stateFile:statusFile});persist();
         env[sourcePolicy.ENV]=JSON.stringify(state.sourceAdmission);
