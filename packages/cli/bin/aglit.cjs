@@ -25,6 +25,7 @@ const help = `Aglit Computer Use
   aglit rename --name "Computer name"
   aglit console
   aglit update [--check] [--channel latest|canary|embedded] [--json]
+  aglit update --application ABSOLUTE_SIGNED_RUNTIME_ARCHIVE [--json]
   aglit updates on|off|status [--json]
   aglit enable [--two-factor on|off] | disable
   aglit teams list
@@ -72,7 +73,7 @@ async function main() {
   const delegated = installation.development ? null : updates.delegate(__filename); if (delegated !== null) { process.exitCode = delegated; return; }
   const { values, positionals } = parseArgs({ options: {
     'two-factor': { type: 'string' }, connections: { type: 'string' }, attempt: { type: 'string' }, reauth: {type:'boolean'},
-    harness: { type: 'boolean' },
+    harness: { type: 'boolean' }, application: {type: 'string'},
     device: { type: 'string' }, fingerprint: { type: 'string' }, challenge: { type: 'string' }, code: { type: 'string' }, connection: { type: 'string' }, model: { type: 'string' }, name: { type: 'string' }, provider: { type: 'string' }, account: { type: 'string' },
     home: { type: 'string' }, repo: { type: 'string' }, branch: { type: 'string' }, team: { type: 'string' }, workspace: { type: 'string' }, check: { type: 'boolean' }, channel: { type: 'string' }, json: { type: 'boolean' }, help: { type: 'boolean', short: 'h' },
   }, allowPositionals: true, strict: true });
@@ -82,7 +83,7 @@ async function main() {
   const options = {
     models: ['home','device','fingerprint','name','json','challenge','code','connection','connections','model','harness','attempt','reauth'],
     install: ['json', 'channel'], init: ['name', 'provider', 'account', 'json', 'channel'],
-    ui: ['json', 'channel'], status: ['json'], update: ['check', 'channel', 'json'], updates: ['json'], enable: ['two-factor'], disable: [], rename: ['name', 'json'], console: ['json'], teams: ['json'], team: ['name', 'team', 'workspace', 'json'], pipelines: ['json'], 'pipelines-list': ['json'], 'pipelines-init': ['repo','branch','json'], 'models-accounts': ['json'], browser: ['json'], invite: ['team'], uninstall: [],
+    ui: ['json', 'channel'], status: ['json'], update: ['check', 'channel', 'json', 'application'], updates: ['json'], enable: ['two-factor'], disable: [], rename: ['name', 'json'], console: ['json'], teams: ['json'], team: ['name', 'team', 'workspace', 'json'], pipelines: ['json'], 'pipelines-list': ['json'], 'pipelines-init': ['repo','branch','json'], 'models-accounts': ['json'], browser: ['json'], invite: ['team'], uninstall: [],
   };
   if (!Object.hasOwn(options, command) || Object.keys(values).some(key => !options[command].includes(key)) || require('../src/command-groups.cjs').commandGroups(positionals).length > (command === 'models' ? 3 : ['invite', 'updates', 'browser'].includes(command) ? 2 : 1)) throw Error('Invalid command or options. Run aglit --help.');
   if (values['two-factor'] !== undefined && !['on', 'off'].includes(values['two-factor']))
@@ -103,6 +104,11 @@ async function main() {
   const ui = await createUi(interactive);
   const installed = () => fs.existsSync(path.join(installation.root, 'installation.json'));
   if (command === 'update') {
+    if (values.application !== undefined) {
+      if (values.check || values.channel) throw Error('Signed application activation does not accept --check or --channel');
+      ui.result(await ui.step('Verify and activate application update', () => require('../src/application-updates.cjs').applyApplication(values.application)));
+      ui.finish('Application update'); return;
+    }
     ui.result(await ui.step(values.check ? 'Check npm updates' : 'Update Aglit from npm', () => updates.update({check: Boolean(values.check), channel: values.channel})));
     ui.finish('Update check complete'); return;
   }

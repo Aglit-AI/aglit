@@ -4,6 +4,18 @@ import { runtimeReleasePublicKey } from '../api/src/services/deploy/runtime-rele
 
 const { verifyRuntimeDirectory, regularFile, sha, ENTRY } = require('../api/src/services/deploy/runtime-release.cjs');
 
+/** Fixed Computer Use profile selector, independent of operator environment. */
+export function loadComputerUseApplication(profile: string) {
+  if (!process.argv.includes('--computer-use')) throw Error('Computer Use native shell required');
+  const nativeRoot = path.join(process.resourcesPath, 'app.asar.unpacked');
+  const baseline = JSON.parse(regularFile(path.join(nativeRoot, 'dist-electron/desktop-app/build-info.json')).toString('utf8'));
+  const application = require('./computer-use-application.cjs');
+  application.beginApplicationBoot(profile, baseline);
+  return application.selectedApplication({
+    profile, nativeRoot, baseline, publicKey: runtimeReleasePublicKey,
+  });
+}
+
 /** Installed native code resolves selectors only after the existing signed admission. */
 export function loadSignedRuntimeEntry() {
   if (process.platform !== 'win32' || process.env.AGLIT_SUPERVISED_GENERATION !== '1' ||
