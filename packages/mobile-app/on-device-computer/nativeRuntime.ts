@@ -12,14 +12,12 @@ type RuntimeOptions = {
   computer?: { state(): unknown; desktopState(): unknown };
   models?(): Promise<Array<{ id: string; name: string }>>;
   updateModelSelection?(provider: string, model: string): Promise<void>;
-  updateSystemPrompt?(text: string): Promise<void>;
   report?(event: { operationId: string; status: number; error?: string }): void;
   state(): { configured: boolean; assistant_name: string; model: string; provider?: string; provider_connected?: boolean; system_prompt?: string };
   validate(schema: Schema, input: unknown): void;
 };
-const operations = new Set(['getAgentModelCatalog', 'updateAgentModelSelection', 'getAgentMemoryOverview', 'getAgentSkillOverview', 'updateAgentOverallMemory', 'deleteAgentOverallMemory', 'approveToolPublic', 'rejectToolPublic', 'executeAgentTool', 'getOnDeviceComputer', 'getOnDeviceComputerDesktop', 'listAgents', 'getAgent', 'getAgentChatConfig', 'initSession', 'getChat', 'providerStreamPublic', 'sessionEventsStream', 'listChats', 'activeChatsStream', 'stopChat']);
+const operations = new Set(['getAgentModelCatalog', 'updateAgentModelSelection', 'getAgentMemoryOverview', 'getAgentSkillOverview', 'approveToolPublic', 'rejectToolPublic', 'executeAgentTool', 'getOnDeviceComputer', 'getOnDeviceComputerDesktop', 'listAgents', 'getAgent', 'getAgentChatConfig', 'initSession', 'getChat', 'providerStreamPublic', 'sessionEventsStream', 'listChats', 'activeChatsStream', 'stopChat']);
 const streams = new Set(['providerStreamPublic', 'sessionEventsStream', 'activeChatsStream']);
-const utf8Length = (text: string) => encodeURIComponent(text).replace(/%[0-9A-F]{2}|[^%]/g, 'x').length;
 const jsonHeaders = { 'content-type': 'application/json' };
 const streamHeaders = { 'content-type': 'text/event-stream', 'cache-control': 'no-store' };
 
@@ -59,7 +57,7 @@ export function createMobileNativeRuntime(options: RuntimeOptions): PrivateNativ
   const invalidationListeners = new Set<() => void>();
   const openStreams = new Set<() => void>();
   const agent = () => ({ id: sessions.agentId, name: options.state().assistant_name,
-    shortDescription: 'Assistant on this phone', memoryEnabled: false,
+    shortDescription: 'Assistant on this phone', memoryEnabled: false, systemPrompt: options.state().system_prompt ?? '',
     examplePhrases: DEFAULT_AGENT_EXAMPLE_PHRASES.map(example => ({ ...example })),
     providerSettings: { chatProvider: options.state().provider ?? 'codex', chatModel: options.state().model } });
   function admit(input: PrivateNativeRuntimeRequest) {
@@ -79,7 +77,7 @@ export function createMobileNativeRuntime(options: RuntimeOptions): PrivateNativ
     if (input.pathParams.sessionId) sessions.conversation(input.pathParams.sessionId);
     if (input.operationId === 'executeAgentTool') { if (!options.tasks || !object(input.body)) throw new Error('Native task tools unavailable'); }
     else if ('requestBodySchema' in route) options.validate({ ...(route.requestBodySchema as Schema), additionalProperties: false }, input.body);
-    else if (route.method !== 'GET' && input.operationId !== 'deleteAgentOverallMemory') throw new Error('Generated input schema is unavailable');
+    else if (route.method !== 'GET') throw new Error('Generated input schema is unavailable');
     else if (input.body !== undefined) throw new Error('Unexpected native request body');
     if (object(input.body) && input.operationId !== 'executeAgentTool') {
       const body = input.body;
@@ -206,24 +204,13 @@ export function createMobileNativeRuntime(options: RuntimeOptions): PrivateNativ
             await options.updateModelSelection(body.provider, body.model);
             return response(200, { success: true });
           }
-          // This phone stores manual instructions in its configuration. It has
-          // no learned app/site memories or separately installed skill store.
-          case 'getAgentMemoryOverview': {
-            const text = options.state().system_prompt ?? '';
+          // Manual instructions belong to the agent configuration above. This
+          // phone has no learned memory or separately installed skill store.
+          case 'getAgentMemoryOverview':
             return response(200, { success: true, agentId: sessions.agentId, memoryEnabled: false,
-              memories: { overall: { text, updatedAt: null, sizeBytes: utf8Length(text) }, apps: {}, websites: {} } });
-          }
+              memories: { overall: null, apps: {}, websites: {} } });
           case 'getAgentSkillOverview':
             return response(200, { success: true, agentId: sessions.agentId, skills: { text: '', globalSkills: [] } });
-          case 'updateAgentOverallMemory':
-          case 'deleteAgentOverallMemory': {
-            if (!options.updateSystemPrompt) throw new Error('System prompt editing unavailable');
-            const text = input.operationId === 'deleteAgentOverallMemory' ? '' : (input.body as { text: string }).text;
-            if (text.length > 16000) throw new Error('System prompt exceeds the mobile configuration limit');
-            const overall = { text, updatedAt: null, sizeBytes: utf8Length(text) };
-            await options.updateSystemPrompt(text);
-            return response(200, { success: true, agentId: sessions.agentId, ...(input.operationId === 'updateAgentOverallMemory' ? { overall } : {}) });
-          }
           case 'getAgentChatConfig': return response(200, { success: true, agentId: sessions.agentId, chatConfig: { suggestedPrompts: [] } });
           case 'initSession': {
             const conversation = await sessions.create();

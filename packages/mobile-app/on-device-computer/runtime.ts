@@ -162,10 +162,6 @@ export class OnDeviceComputer {
     if (!(await this.providerModels()).some(candidate => candidate.id === model)) throw new Error('Choose an available account model');
     await this.configure({ ...this.configuration, model });
   }
-  async updateSystemPrompt(system_prompt: string) {
-    if (!this.configuration) throw new Error('Finish computer setup first');
-    await this.configure({ ...this.configuration, system_prompt });
-  }
   get supportsChatGPT() { return this.adapter.available; }
   clearConversation() { if (this.activeTurn) throw new Error('Stop the current turn first'); this.adapter.clear(); this.events = []; }
 
