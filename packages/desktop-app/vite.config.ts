@@ -731,6 +731,7 @@ export default defineConfig(async ({ mode, command }): Promise<UserConfig> => {
         // Workspace uses hoisted node_modules; pin these to root to avoid false missing-path errors.
         'highlight.js': highlightJsPath,
         // Workspace packages - resolve to source for HMR
+        '@aglit-ai/runtime-api/provider/codex-voice': path.resolve(__dirname, '../runtime-api/provider/codex-voice.cjs'),
         '@aglit-ai/crypto': path.resolve(__dirname, '../crypto/src'),
         '@aglit-ai/shared-ui': path.resolve(__dirname, '../shared-ui/src/index.ts'),
         '@aglit-ai/public-api-client/browser-remote-session-client': path.resolve(

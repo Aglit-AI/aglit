@@ -1345,7 +1345,9 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
     });
   const shouldRotateMobileFullscreenLayout =
     mobileClient && shouldUseTinyLandscapeStreamLayout && isFullscreenLike;
-  const fullscreenActionRailWidth = floatingRightContent ? (mobileClient ? 48 : 92) : 0;
+  const useDesktopBottomActionRail = !mobileClient && isFullscreenLike;
+  const desktopBottomActionRailHeight = floatingRightContent ? 56 : 0;
+  const fullscreenActionRailWidth = floatingRightContent ? (mobileClient ? 48 : 0) : 0;
   const mobilePortraitActionRailHeight =
     'calc(3.5rem + max(var(--aglit-native-safe-area-bottom, 0px), env(safe-area-inset-bottom, 0px)))';
   const mobileLandscapeCutoutInset =
@@ -1378,9 +1380,9 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
                 : '100dvw',
             }
           : {
-              height: '100dvh',
-              minHeight: '100dvh',
-              width: `calc(100dvw - ${fullscreenActionRailWidth}px)`,
+              height: `calc(100dvh - ${desktopBottomActionRailHeight}px)`,
+              minHeight: 0,
+              width: '100dvw',
             }
         : mobileClient && floatingRightContent
           ? {
@@ -1396,10 +1398,10 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
                 : '100%',
             }
           : {
-              height: '100%',
-              minHeight: '100%',
-              width: `calc(100% - ${fullscreenActionRailWidth}px)`,
-              maxWidth: `calc(100% - ${fullscreenActionRailWidth}px)`,
+              height: `calc(100% - ${desktopBottomActionRailHeight}px)`,
+              minHeight: 0,
+              width: '100%',
+              maxWidth: '100%',
             }
     : null;
   const alignedFullscreenMediaViewportStyle =
@@ -1608,7 +1610,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
             data-aglit-fixed-action-rail="true"
             className={`pointer-events-none z-[70] touch-none max-h-[calc(100%-4.5rem)] ${
               usesViewportFullscreen ? 'fixed' : 'absolute'
-            } ${dockPositionClassName}`}
+            } ${useDesktopBottomActionRail ? 'bottom-0 left-0 right-0 h-14' : dockPositionClassName}`}
             onPointerDown={stopControlEvent}
             onPointerUp={stopControlEvent}
             onClick={stopControlEvent}
@@ -1620,7 +1622,11 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
             onMouseUp={stopControlEvent}
           >
             <div
-              className="pointer-events-auto flex max-h-[inherit] w-14 flex-col items-center overflow-visible rounded-2xl bg-black px-1 py-1"
+              className={`pointer-events-auto flex items-center bg-black px-1 py-1 ${
+                useDesktopBottomActionRail
+                  ? 'h-full w-full flex-row border-t border-white/25'
+                  : 'max-h-[inherit] w-14 flex-col overflow-visible rounded-2xl'
+              }`}
               style={{
                 background: '#000000',
                 border: '1px solid rgba(255, 255, 255, 0.34)',
@@ -1645,6 +1651,9 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
     shouldUseTinyLandscapeStreamLayout,
     isPhysicalLandscapeViewport,
     mobileLandscapeActionRailSide,
+    isFullscreenLike,
+    usesViewportFullscreen,
+    useDesktopBottomActionRail,
     t,
   ]);
 
@@ -1833,10 +1842,10 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
                 zIndex: zIndex ?? 0,
               }
           : {}),
-        ...(isPreview && !borderless
+        ...(!isFullscreenLike && isPreview && !borderless
           ? { height: `${previewHeight - 10}px`, minHeight: `${previewHeight - 10}px` }
           : {}),
-        ...(fitPreviewToContent && isPreview
+        ...(!isFullscreenLike && fitPreviewToContent && isPreview
           ? { width: 'fit-content', maxWidth: '100%' }
           : { width: '100%' }),
         ...(!isFullscreenLike && (!isPreview || hideWindowChrome || zIndex !== undefined)
@@ -1889,12 +1898,12 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
         } ${isInteractive ? 'cursor-none' : 'cursor-default'} ${streamSurfaceRadiusClass} relative flex items-center justify-center overflow-hidden bg-transparent outline-none`}
         style={{
           ...(alignedFullscreenMediaViewportStyle ?? {}),
-          // The native phone desktop is portrait-shaped. Respect the media
-          // height reserved above its action rail so contain keeps the dock visible.
-          ...(isMobileNativeRuntimeView() && streamType === 'desktop' && isFullscreenLike
+          // Fullscreen reserves a separate action rail. A flex-growing media
+          // box would ignore that height and place the desktop behind its controls.
+          ...(isFullscreenLike
             ? { flex: 'none', minHeight: 0 }
             : {}),
-          ...(isPreview && !borderless ? { height: `${previewBodyHeight}px` } : {}),
+          ...(!isFullscreenLike && isPreview && !borderless ? { height: `${previewBodyHeight}px` } : {}),
           ...(isInteractive
             ? {
                 touchAction: 'none' as const,

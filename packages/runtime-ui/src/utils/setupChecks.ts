@@ -2,7 +2,6 @@ import { typedApi } from '@/api/desktop-api';
 import { getRemoteRuntime } from '@/config/remote-runtime';
 import type { Provider, ProviderModelSettings } from '@aglit-ai/types';
 import {
-  getAglitRouteTargets,
   isProviderDefaultModelSelection,
   normalizeProviderInput,
   resolveProviderModelSelection,
@@ -81,7 +80,6 @@ export async function fetchProviderSetupStatus(): Promise<ProviderSetupStatus> {
         chatModel: providerSettings.chatModel ?? DEFAULT_MODEL_SELECTION,
         visionProvider: normalizedVisionProvider ?? undefined,
         visionModel: providerSettings.visionModel ?? DEFAULT_MODEL_SELECTION,
-        aglitRouteTargets: getAglitRouteTargets(providerSettings),
       }
     : null;
   const providerAuthenticated = isProviderAuthenticated(
@@ -185,9 +183,6 @@ async function fetchProviderSettingsSafe(): Promise<{
           chatModel: model ?? DEFAULT_MODEL_SELECTION,
           visionProvider: resolvedVisionProvider ?? undefined,
           visionModel: resolvedVisionModel ?? DEFAULT_MODEL_SELECTION,
-          aglitRouteTargets: getAglitRouteTargets(
-            (response.settings.providerSettings ?? null) as ProviderModelSettings | null
-          ),
         },
       };
     }

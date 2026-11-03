@@ -9,7 +9,6 @@
       },
       "outputs": [
         "{projectRoot}/workspaces/aglit/dist",
-        "{projectRoot}/workspaces/enterprise/dist",
         "{projectRoot}/dist"
       ]
     }

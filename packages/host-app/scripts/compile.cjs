@@ -44,9 +44,9 @@ function browserSourceAllowed(relative){
  if(relative==='packages/host-setup-shared/src/billing/release-policy.json')return true;
  if(['packages/host-app/src/setup-renderer.tsx','packages/types/src/provider-types.ts','packages/types/src/realtime-voice-selection.ts'].includes(relative))return true;
  if(['CustomerSetupFields.tsx','CustomerSetupEntry.tsx','CustomerLocalSetupPage.tsx','ComputerSetupAdvancedSettings.tsx','CustomerProgressRing.tsx','CustomerSetupStateHeader.tsx','CustomerVmResourceSettings.tsx','CustomerVmControls.tsx','customerSetupBridge.ts','customerSetupFailureMessage.ts','customerProviderImages.ts','ProductIntroduction.tsx','product-intro-copy.json','product-intro-assets.ts','subscription-copy.json'].some(name=>relative==='packages/host-setup-shared/src/ui/'+name))return true;
- if(['customer-local-setup-contract.ts','customer-windows-configured-agent.ts','customer-windows-setup-save-failure.ts','customer-guest-app-install-failure.ts','customer-oauth-account.ts','customer-computer-resources.ts','customer-computer-setup.ts'].some(name=>relative==='packages/host-setup-shared/src/contracts/'+name))return true;
- // Only React's browser renderer closure; no Node, Electron or provider runtime.
- return /(?:^|\/)node_modules\/(?:react|react-dom|scheduler)\//.test(relative);
+ if(['customer-local-setup-contract.ts','customer-employee-name.ts','customer-windows-configured-agent.ts','customer-windows-setup-save-failure.ts','customer-guest-app-install-failure.ts','customer-oauth-account.ts','customer-computer-resources.ts','customer-computer-setup.ts'].some(name=>relative==='packages/host-setup-shared/src/contracts/'+name))return true;
+ // React's browser renderer and the pure name generator; no Node, Electron or provider runtime.
+ return /(?:^|\/)node_modules\/(?:react|react-dom|scheduler|unique-names-generator)\//.test(relative);
 }
 function managedViewerPolicyInputs(source){
  const policy='packages/host-app/src/managed-viewer-route-policy.ts';

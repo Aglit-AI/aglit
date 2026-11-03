@@ -23,7 +23,7 @@ def require(value):
 
 
 WRAPPER = '@openai/codex'
-VERSION = '0.159.2'
+VERSION = '0.166.0'
 ALIAS = '@openai/codex-win32-x64'
 TARGET = WRAPPER + '@' + VERSION + '-win32-x64'
 VENDOR = 'vendor/x86_64-pc-windows-msvc/'
@@ -91,7 +91,7 @@ def packet():
     closed(wrapper, ('package', 'version', 'integrity', 'importer', 'specifier', 'alias', 'target'))
     require({key: item for key, item in wrapper.items() if key != 'integrity'} == {
         'package': WRAPPER, 'version': VERSION, 'importer': 'packages/desktop-app',
-        'specifier': '^' + VERSION, 'alias': ALIAS, 'target': TARGET})
+        'specifier': VERSION, 'alias': ALIAS, 'target': TARGET})
     sri(wrapper['integrity'])
     source = value['source']
     closed(source, ('package', 'version', 'url', 'tarballBytes', 'tarballSha256', 'integrity'))
@@ -103,7 +103,7 @@ def packet():
     upstream = value['upstream']
     closed(upstream, ('repository', 'commit', 'packagerPath', 'packagerSha256'))
     require(upstream['repository'] == 'https://github.com/openai/codex' and
-            upstream['commit'] == 'ff6aec96948b70d94983af2641a6b67c94faeff5' and
+            upstream['commit'] == '6ff1e1ca3b30fc8b914720681fcf5fe62e95f856' and
             upstream['packagerPath'] == 'codex-cli/scripts/build_npm_package.py')
     digest(upstream['packagerSha256'])
     require(type(value['files']) is list and len(value['files']) == len(MEMBERS))

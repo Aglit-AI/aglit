@@ -16,8 +16,7 @@ proxying** page configures provider connections, private endpoints, account pool
 and whether proxying is enabled. Agent and chat model settings expose **Use
 model proxy** only when configured (or to clear an older enabled selection).
 The persisted `useModelProxy` boolean is independent of `chatProvider` and
-`chatModel`. The provider picker never offers “Aglit.” Legacy `aglit` provider
-values migrate to the catalog's actual provider with proxying selected.
+`chatModel`. The provider picker never offers “Aglit.” The `aglit` provider and its fallback-router settings are removed.
 
 With **Use model proxy** enabled, dispatch uses the configured connection or
 account pool. The account host owns login, refresh, account selection, expiry,
@@ -67,9 +66,7 @@ of the model-proxy preference. Enabling Use model proxy selects that saved
 proxy connection or pool. Both run through the
 native broker; a public Console bearer is owner authentication, not a provider
 inference credential. Old sessions carrying `public-model-proxy` no longer select a transport. An
-explicit `useModelProxy` setting controls new dispatch; legacy selections that
-actually used `chatProvider: aglit` migrate to their underlying provider. A
-Codex session carrying only an old router hint remains direct Codex.
+explicit `useModelProxy` setting controls new dispatch; provider identity never selects proxying or an automatic fallback.
 
 The old `https://console.aglit.ai/api/models/v1/responses` route, worker-minted
 model-proxy bearer tokens, signer health probes and automatic public-proxy
@@ -91,3 +88,42 @@ Validation must separately prove direct Codex credential reuse, shared-account
 credential delivery with device-local inference, multi-account selection and
 expiry, and private custom-endpoint forwarding. A listening port, saved session
 label or successful catalog alone does not prove a completed chat response.
+
+## One employee, one Codex harness
+
+A registered device resolves its single employee configuration on the server.
+Existing chats are addressed by the device and session ID; clients do not need
+to select an independent agent ID. Supplied conflicting IDs are denied. Device
+routing never grants access: the existing viewer authentication, signing,
+encryption and device authorization still apply. Managed devices with missing
+employee assignments fail closed.
+
+The shared `runtime-api/provider/codex-node-adapter` is the sole file-backed Codex
+adapter. Desktop supplies native capabilities through `desktop-codex-platform`;
+there is no second Desktop implementation. The native broker is configured as
+`model_connection`, which names a transport rather than a model provider.
+
+
+## Employee configuration and execution
+
+Employee configuration is saved data: name, system prompt, provider/model and
+optional model proxy preference. Profiles have no base-agent inheritance or
+version-history engine. Creating an employee may copy defaults once; later
+changes belong to that employee. Tool execution uses the current authorized
+profile and the existing session permissions, not an older configuration selected
+by a versioned URL. Removed version actions and inheritance inputs are rejected
+by the generated tool contract.
+
+`runtime-api/provider/prompt` assembles common hints, platform capabilities and
+the saved system prompt for Desktop and mobile. An empty saved prompt clears the
+employee customization; it does not remove runtime approval enforcement. Root
+profile prompt text can be saved or cleared while its tool permissions remain
+code-owned. Desktop context such as active windows stays platform-specific.
+
+Mobile Codex callbacks validate the generated input contract and call the local
+executor through `runtime-api/provider/approval-policy` directly. There is no
+second in-memory MCP client/server. The shared helper snapshots input, consumes
+one approval decision when required, and checks cancellation before execution.
+Mobile supplies native approval presentation and Files, terminal and browser
+implementations. Desktop still owns its durable tool approvals, audit recording
+and native integrations; removing profile versioning does not bypass those checks.

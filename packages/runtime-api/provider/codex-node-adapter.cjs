@@ -1,3 +1,4 @@
+const { resolveNativeModelConnection } = require('./model-connections.cjs');
 const { recordCodexFailureEvent } = require('../dist/node/conversations/codex-failure-state.js');
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
@@ -235,8 +236,8 @@ function replaceGeneratedImageAttachmentLinks(content, context, sinceMs) {
         return `${prefix}${markdownUrl}${suffix}`;
     });
 }
-const resolveCodexOpenAiCompatibleBaseUrl = (aglitModelProviderBaseUrl) => {
-    const trimmed = (aglitModelProviderBaseUrl ?? '').trim().replace(/\/+$/, '');
+const resolveCodexOpenAiCompatibleBaseUrl = (modelConnectionBaseUrl) => {
+    const trimmed = (modelConnectionBaseUrl ?? '').trim().replace(/\/+$/, '');
     if (!trimmed) {
         return 'http://127.0.0.1:49281/v1';
     }
@@ -283,6 +284,7 @@ function createCodexSystemAdapter(bindings) {
                 runtime = new codex_invocation_cjs_1.CodexInvocationRuntime(context, {
                     randomUUID: () => crypto.randomUUID(),
                     observeLifecycleHook: hook => observeCodexLifecycleHook(context, hook),
+                    completeNativeFinal: item => bindings.completeNativeFinal?.(context, item),
                     recordProviderEvent: event => {
                         recordCodexFailureEvent(context.sessionPath, event);
                         return recordDelegatedRepairProviderEvent(context.sessionId, 'codex', event);
@@ -356,7 +358,7 @@ function createCodexSystemAdapter(bindings) {
                     if (key === 'developer_instructions' || key.startsWith('developer_instructions.')) {
                         throw new Error('Codex developer instructions are managed by the Aglit session config.');
                     }
-                    if ((key === 'model_provider' && !/^(?:aglit|"aglit"|'aglit')$/.test(value)) ||
+                    if ((key === 'model_provider' && !/^(?:model_connection|"model_connection"|'model_connection')$/.test(value)) ||
                         key.startsWith('model_provider.') ||
                         key === 'model_providers' ||
                         key.startsWith('model_providers.') ||
@@ -476,8 +478,8 @@ function createCodexSystemAdapter(bindings) {
             const hasImageGenerationOverride = sanitizedProviderArgs.some(arg => /features\.image_generation\s*=/i.test(arg));
             if (!hasImageGenerationOverride) {
                 sanitizedProviderArgs.push('-c', 'features.image_generation=true');
-                sanitizedProviderArgs.push('-c', 'features.default_mode_request_user_input=false');
             }
+            sanitizedProviderArgs.push('-c', `features.default_mode_request_user_input=${!disableAllTools}`);
             const enableProviderApplyPatch = (enableNativeEditTools || nativeIoEnabled) && !disableAllTools;
             sanitizedProviderArgs.push('-c', `features.apply_patch_freeform=${enableProviderApplyPatch ? 'true' : 'false'}`);
             sanitizedProviderArgs.push('-c', `include_apply_patch_tool=${enableProviderApplyPatch ? 'true' : 'false'}`);
@@ -608,33 +610,16 @@ function createCodexSystemAdapter(bindings) {
             const defaultSettings = (0, codex_config_cjs_1.resolveCodexDefaultSettings)({
                 AGLIT_CODEX_REASONING_EFFORT: env.AGLIT_CODEX_REASONING_EFFORT ?? process.env.AGLIT_CODEX_REASONING_EFFORT,
             });
-            const publicModelProxyToken = env.AGLIT_PUBLIC_API_ACCESS_TOKEN?.trim();
-            const localProxyDummyToken = env.AGLIT_PROXY_DUMMY_TOKEN?.trim();
-            const localModelProxyBaseUrl = env.AGLIT_LOCAL_MODEL_PROXY_BASE_URL?.trim();
-            if (!directDevelopmentAccount && !publicModelProxyToken && !localProxyDummyToken) {
-                throw new Error('Codex requires Aglit model proxy authentication; direct provider access is disabled.');
-            }
-            const preferLocalModelProxy = Boolean(localProxyDummyToken) && (Boolean(localModelProxyBaseUrl) || !publicModelProxyToken);
-            const aglitModelProviderEnvKey = preferLocalModelProxy
-                ? 'AGLIT_PROXY_DUMMY_TOKEN'
-                : 'AGLIT_PUBLIC_API_ACCESS_TOKEN';
-            const aglitModelProviderBaseUrl = (preferLocalModelProxy
-                ? localModelProxyBaseUrl || 'http://127.0.0.1:49281/backend-api/codex'
-                : env.AGLIT_PUBLIC_MODEL_PROXY_BASE_URL || 'https://console.aglit.ai/api/models/v1')
-                .trim()
-                .replace(/\/+$/, '')
-                // Native customer brokers publish their origin. Codex appends /responses
-                // to this config value, so retain the broker's versioned API boundary.
-                .replace(/^http:\/\/127\.0\.0\.1:49281$/, 'http://127.0.0.1:49281/v1');
-            env.OPENAI_BASE_URL = (0, exports.resolveCodexOpenAiCompatibleBaseUrl)(aglitModelProviderBaseUrl);
-            const openAiApiKey = preferLocalModelProxy ? localProxyDummyToken : publicModelProxyToken;
-            if (openAiApiKey) {
-                env.OPENAI_API_KEY = openAiApiKey;
-            }
+            const selectedConnection = directDevelopmentAccount ? null : resolveNativeModelConnection(env);
+            const modelConnectionEnvKey = 'AGLIT_PROXY_DUMMY_TOKEN';
+            const modelConnectionBaseUrl = selectedConnection?.baseUrl ?? '';
+            env.OPENAI_BASE_URL = (0, exports.resolveCodexOpenAiCompatibleBaseUrl)(modelConnectionBaseUrl);
+            if (selectedConnection) env.OPENAI_API_KEY = selectedConnection.token;
             // Attribution belongs to this native session, never the shared relay process. These
             // identifiers describe requests only; authentication and account pools remain server-owned.
             const attributionHeaders = {
                 'x-aglit-session-id': params.sessionId,
+                ...(env.AGLIT_MODEL_CONNECTION_ID ? { 'x-aglit-model-connection-id': env.AGLIT_MODEL_CONNECTION_ID } : {}),
                 ...(env.AGLIT_WORKSPACE_ID?.trim()
                     ? { 'x-aglit-workspace-id': env.AGLIT_WORKSPACE_ID.trim() }
                     : {}),
@@ -648,12 +633,12 @@ function createCodexSystemAdapter(bindings) {
                 removeDevelopmentCodexProxyEnvironment(env);
             const modelProviderConfigLine = directDevelopmentAccount
                 ? 'model_provider = "openai"\ncli_auth_credentials_store = "ephemeral"\n'
-                : 'model_provider = "aglit"\n';
-            const aglitModelProviderConfig = directDevelopmentAccount ? '' : `[model_providers.aglit]
-name = "Aglit"
-base_url = "${escapeTomlString(aglitModelProviderBaseUrl)}"
+                : 'model_provider = "model_connection"\n';
+            const modelConnectionConfig = directDevelopmentAccount ? '' : `[model_providers.model_connection]
+name = "Model connection"
+base_url = "${escapeTomlString(modelConnectionBaseUrl)}"
 wire_api = "responses"
-env_key = "${escapeTomlString(aglitModelProviderEnvKey)}"
+env_key = "${escapeTomlString(modelConnectionEnvKey)}"
 requires_openai_auth = false
 supports_websockets = false
 # Bound inactive response streams, not tool execution or the whole agent turn.
@@ -755,7 +740,7 @@ ${computerUsePluginConfig}
 [projects."${escapedProject}"]
 trust_level = "${projectTrustLevel}"
 
-${aglitModelProviderConfig}`;
+${modelConnectionConfig}`;
         }
         writeConfigToHost(params) {
             PathManager.assertRuntimeOwnedSessionPath(params.sessionPath);
@@ -876,19 +861,10 @@ ${aglitModelProviderConfig}`;
             if (localModelProxyBaseUrl) {
                 env.AGLIT_LOCAL_MODEL_PROXY_BASE_URL = localModelProxyBaseUrl;
             }
-            const processOpenAiBaseUrl = env.AGLIT_LOCAL_MODEL_PROXY_BASE_URL?.trim() ||
-                env.AGLIT_PUBLIC_MODEL_PROXY_BASE_URL?.trim() ||
-                'http://127.0.0.1:49281/backend-api/codex';
-            env.OPENAI_BASE_URL = (0, exports.resolveCodexOpenAiCompatibleBaseUrl)(processOpenAiBaseUrl);
-            if (!env.OPENAI_API_KEY?.trim()) {
-                const dummyToken = env.AGLIT_PROXY_DUMMY_TOKEN?.trim();
-                const publicToken = env.AGLIT_PUBLIC_API_ACCESS_TOKEN?.trim();
-                if (dummyToken) {
-                    env.OPENAI_API_KEY = dummyToken;
-                }
-                else if (publicToken) {
-                    env.OPENAI_API_KEY = publicToken;
-                }
+            if (env.AGLIT_LOCAL_MODEL_PROXY_BASE_URL && env.AGLIT_PROXY_DUMMY_TOKEN) {
+                const connection = resolveNativeModelConnection(env);
+                env.OPENAI_BASE_URL = (0, exports.resolveCodexOpenAiCompatibleBaseUrl)(connection.baseUrl);
+                env.OPENAI_API_KEY = connection.token;
             }
             if (usesCustomerDevelopmentCodexAccount())
                 removeDevelopmentCodexProxyEnvironment(env);
@@ -1197,6 +1173,8 @@ ${aglitModelProviderConfig}`;
         }
         async flushPostToolResults(context) {
             await context.runtimeState.nativeHookProjectionQueue;
+            await context.runtimeState.nativeFinalCompletionQueue;
+            if (context.runtimeState.nativeFinalCompletionError) throw context.runtimeState.nativeFinalCompletionError;
             if (context.runtimeState.nativeHookProjectionError)
                 throw context.runtimeState.nativeHookProjectionError;
             if (context.runtimeState.codexNativeControlObserved === true) {

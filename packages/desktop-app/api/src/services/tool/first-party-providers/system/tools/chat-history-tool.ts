@@ -602,9 +602,6 @@ const normalizeConversation = (conversation: SessionConversation) => {
     ...(conversation.liveStreamSnapshots
       ? { liveStreamSnapshots: conversation.liveStreamSnapshots }
       : {}),
-    ...(conversation.followUpSuggestions
-      ? { followUpSuggestions: conversation.followUpSuggestions }
-      : {}),
     ...(conversation.bugs ? { bugs: conversation.bugs } : {}),
   };
 };

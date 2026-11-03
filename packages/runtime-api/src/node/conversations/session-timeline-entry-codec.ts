@@ -55,6 +55,18 @@ export const serializeTimelineEntry = (
     });
   }
 
+  if (entry.role === 'tool') {
+    // Large tool payloads have one lossless body, referenced by the timeline index.
+    const digest = createHash('sha256').update(original).digest('hex');
+    const target = path.join(path.dirname(chunkPath), 'tool-entries', digest + '.json');
+    fs.mkdirSync(path.dirname(target), { recursive: true });
+    const temporary = target + '.tmp-' + randomUUID();
+    fs.writeFileSync(temporary, original, { encoding: 'utf8', mode: 0o600 });
+    fs.renameSync(temporary, target);
+    return JSON.stringify({ role: entry.role, timestamp: entry.timestamp, sequence: entry.sequence,
+      tool_use_id: entry.tool_use_id, timelineToolEntryDigest: digest });
+  }
+
   const compacted = compactTimelineValue(entry) as SessionTimelineLogEntry;
   const metadata =
     compacted.metadata && typeof compacted.metadata === 'object'
@@ -98,7 +110,7 @@ export const parseTimelineLine = (
   chunkPath: string,
   readNativeContent?: (reference: unknown) => string
 ): SessionTimelineLogEntry | null => {
-  let entry: SessionTimelineLogEntry & { timelineUserEntryDigest?: string; codexTranscript?: unknown };
+  let entry: SessionTimelineLogEntry & { timelineUserEntryDigest?: string; timelineToolEntryDigest?: string; codexTranscript?: unknown };
   try {
     entry = JSON.parse(line);
   } catch (error) {
@@ -137,6 +149,23 @@ export const parseTimelineLine = (
         'Cannot load the complete user message: ' +
           (error instanceof Error ? error.message : String(error))
       );
+    }
+  }
+  if (entry.timelineToolEntryDigest !== undefined) {
+    const digest = entry.timelineToolEntryDigest;
+    if (entry.role !== 'tool' || !/^[a-f0-9]{64}$/.test(digest)) {
+      throw new TimelineMessageIntegrityError('Invalid tool timeline reference');
+    }
+    try {
+      const original = fs.readFileSync(path.join(path.dirname(chunkPath), 'tool-entries', digest + '.json'), 'utf8');
+      if (createHash('sha256').update(original).digest('hex') !== digest) throw new Error('Tool result digest mismatch');
+      const full = JSON.parse(original) as SessionTimelineLogEntry;
+      if (full.role !== entry.role || full.sequence !== entry.sequence || full.timestamp !== entry.timestamp ||
+          full.tool_use_id !== entry.tool_use_id) throw new Error('Tool result identity mismatch');
+      return full;
+    } catch (error) {
+      throw new TimelineMessageIntegrityError('Cannot load the complete tool result: ' +
+        (error instanceof Error ? error.message : String(error)));
     }
   }
   if (entry.codexTranscript !== undefined) {

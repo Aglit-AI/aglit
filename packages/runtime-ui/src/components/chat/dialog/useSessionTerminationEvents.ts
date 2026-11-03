@@ -51,7 +51,6 @@ export const useSessionTerminationEvents = (params: UseSessionTerminationEventsP
     (event: any, trackedSessionId: string): boolean => {
       if (event.type === 'session_finalized') {
         const finalMessage = (event as any)?.finalMessage;
-        const followUpSuggestions = (event as any)?.followUpSuggestions as string[] | undefined;
         const bugReports = sanitizeBugReportPayload((event as any)?.bugs);
         const hasFinalMessage =
           typeof finalMessage === 'string' &&
@@ -63,20 +62,13 @@ export const useSessionTerminationEvents = (params: UseSessionTerminationEventsP
             {
               sessionId: trackedSessionId,
               hasFinalMessage,
-              followUpCount: Array.isArray(followUpSuggestions) ? followUpSuggestions.length : 0,
             },
           ]);
         }
 
         // Finalization changes lifecycle and reply metadata. The persisted message is
         // delivered by message_added/history; creating a row here invents a second ID.
-        const normalizedSuggestions = Array.isArray(followUpSuggestions)
-          ? followUpSuggestions.filter(
-              (s): s is string => typeof s === 'string' && s.trim().length > 0
-            )
-          : [];
-        const shouldUpdateSessionMeta =
-          hasFinalMessage || normalizedSuggestions.length > 0 || bugReports !== undefined;
+        const shouldUpdateSessionMeta = hasFinalMessage || bugReports !== undefined;
         if (shouldUpdateSessionMeta) {
           setCurrentSession((prev: any) => {
             if (!prev) return prev;
@@ -84,12 +76,6 @@ export const useSessionTerminationEvents = (params: UseSessionTerminationEventsP
               ...prev,
               lastActivity: new Date(),
             };
-            if (hasFinalMessage) {
-              nextSession.followUpSuggestions =
-                normalizedSuggestions.length > 0 ? normalizedSuggestions : undefined;
-            } else if (normalizedSuggestions.length > 0) {
-              nextSession.followUpSuggestions = normalizedSuggestions;
-            }
             if (bugReports !== undefined) {
               nextSession.bugs = bugReports;
             }

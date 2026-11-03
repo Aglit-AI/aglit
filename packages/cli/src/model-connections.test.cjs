@@ -51,3 +51,23 @@ test('invalid login providers, attempts and credential overrides fail before nat
   ])await assert.rejects(modelCommand(control,command,id,values));
   assert.equal(calls,0);
 });
+test('interactive setup preselects the saved provider and lets the user change it',async()=>{
+ const connections=[{id:'local:codex',name:'Codex',kind:'local',available:true,models:[{id:'model',provider:'codex'}]},{id:'local:other',name:'Other account',kind:'local',available:true,models:[{id:'other',provider:'codex'}]}];const calls=[];
+ const result=await chooseModelConnection(async(action,input)=>{calls.push([action,input]);return{connections,preferred_connection_id:'local:codex',selection:{status:'selected',connection_id:input?.connection_id||'local:codex'}};},{selectChoice:async(values,preferred)=>{assert.equal(preferred,'local:codex');assert.equal(values.length,2);return 'local:other'}});
+ assert.equal(result.connectionId,'local:other');assert.deepEqual(calls,[['models-list',undefined],['models-prefer',{connection_id:'local:other'}]]);
+});
+
+test('Codex import and proxying use explicit native actions without credential inputs',async()=>{
+ const calls=[];const control=async(...args)=>{calls.push(args);return{}};
+ await modelCommand(control,'import','codex',{home:'/private/codex-brian',name:'Brian'});
+ await modelCommand(control,'proxying','on',{});
+ assert.deepEqual(calls,[['models-import',{provider_id:'codex',home:'/private/codex-brian',name:'Brian'}],['models-proxying',{enabled:'true'}]]);
+ for(const values of [{home:'relative',name:'Brian'},{home:'/private/home',name:'Brian',token:'no'},{home:'/private/home',name:'\nBrian'}])
+  await assert.rejects(modelCommand(control,'import','codex',values));
+ await assert.rejects(modelCommand(control,'proxying','true',{}));assert.equal(calls.length,2);
+});
+test('models setup invokes native activation rather than saving only a preference',async()=>{
+ const calls=[];const view={connections:[{id:'local:codex',kind:'local',available:true,models:[{provider:'codex',id:'gpt-test'}]}],selection:{status:'selected',connection_id:'local:codex'}};
+ const result=await modelCommand(async(action,fields)=>{calls.push([action,fields]);return action==='models-list'?view:{useModelProxy:true}},'setup',undefined,{});
+ assert.equal(result.useModelProxy,true);assert.deepEqual(calls,[['models-list',undefined],['models-setup',{connection_id:'local:codex'}]]);
+});

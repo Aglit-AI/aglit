@@ -40,15 +40,12 @@ async function createUi(interactive) {
       return teams;
     },
     pipelines(value) {
-      p.note((value.devices.length ? value.devices.map(device => `${clean(device.name)}${device.platform ? ' · ' + clean(device.platform) : ''}`).join('\n') + '\n\n' : 'No authorized pipeline devices.\n\n') +
-        'https://pipelines.aglit.ai/\nOpen the encrypted viewer with aglit pipelines --open.', 'Pipeline devices');
+      p.note((value.devices.length ? value.devices.map(device => `${clean(device.name)}${device.platform ? ' · ' + clean(device.platform) : ''}`).join('\n') + '\n\n' : 'No authorized pipeline devices.\n\n'), 'Pipeline devices');
     },
-    reuseSetup: state => {
-      p.note([`Computer  ${clean(state.name)}`, `Account   ${clean(state.email)}`,
-        state.provider && `Provider  ${clean(state.provider)}`].filter(Boolean).join('\n'), 'Saved setup');
-      return answer(p.confirm({ message: 'Reuse these settings?', initialValue: true }));
-    },
-    confirmAccount: email => answer(p.confirm({ message: `Register with ${clean(email)}?`, initialValue: true })),
+    account: email => answer(p.select({ message: 'Aglit account', initialValue: 'keep',
+      options: [{value:'keep',label:clean(email)},{value:'change',label:'Use a different account'}] })),
+    modelConnection: (connections, preferred) => answer(p.select({ message:'AI provider', initialValue:preferred,
+      options:connections.map(value=>({value:value.id,label:clean(value.name),hint:value.kind==='remote'?'Shared account':'This computer'})) })),
     async step(label, action) {
       const spinner = p.spinner(); spinner.start(label);
       try { const value = await action(); spinner.stop(label); return value; }

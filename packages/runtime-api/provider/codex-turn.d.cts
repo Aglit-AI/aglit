@@ -1,4 +1,4 @@
-import type { CodexAdapter } from './codex-adapter.cjs';
+import type { CodexAdapter, CodexUserInputRequest, CodexUserInputResponse } from './codex-adapter.cjs';
 import type { ProviderRpcMessage } from './rpc.cjs';
 export type CodexTurnEvent =
   | { type: 'text_delta'; delta: string; id?: string }
@@ -7,10 +7,12 @@ export type CodexTurnEvent =
 export function runCodexTurn<Event extends { type: string } = CodexTurnEvent>(options: {
   harness: CodexAdapter;
   threadId: string;
+  clientUserMessageId?: string;
   signal: AbortSignal;
   subscribe(listener: (message: ProviderRpcMessage) => void): () => void;
   reply(id: string | number, result?: unknown): Promise<void>;
   publish?(event: CodexTurnEvent | Event): Promise<void>;
+  requestUserInput?(request: CodexUserInputRequest, signal: AbortSignal): Promise<CodexUserInputResponse>;
   handleServerRequest?(message: ProviderRpcMessage, signal: AbortSignal, publish: (event: CodexTurnEvent | Event) => Promise<void>): Promise<unknown>;
   progress?(): void;
   firstResponse?(): void;

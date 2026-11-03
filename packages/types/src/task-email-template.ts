@@ -11,9 +11,9 @@ export interface AglitTaskEmailTemplateOptions {
   auditLabel?: string | null;
   workspaceUrl?: string | null;
   replyToEmail?: string;
-  followUpSuggestions?: string[];
   sharedDemoAccount?: boolean;
   continueConversation?: boolean;
+  allowReplies?: boolean;
 }
 const DEFAULT_EMAIL_RENDER_MAX_WIDTH_PX = 640;
 const DEFAULT_EMAIL_CARD_CONTENT_MAX_WIDTH_PX = 560;
@@ -23,15 +23,6 @@ function toNonEmptyString(value: unknown): string | null {
 }
 function normalizeLineEndings(value: string): string {
   return value.replace(/\r\n?/g, '\n');
-}
-function normalizeEmailCtaPhrases(phrases?: string[]): string[] {
-  return Array.from(
-    new Map(
-      (phrases ?? [])
-        .filter(p => typeof p === 'string' && p.trim())
-        .map(p => [p.trim().toLowerCase(), p.trim()])
-    ).values()
-  ).slice(0, 4);
 }
 function buildEmailHeaderBrandImage(agentLabel: string): string {
   return `<span class="email-logo-wrap" style="display:inline-block;line-height:0;">${buildAglitEmailLogoHtml({ alt: agentLabel.replace(/[\r\n]+/g, ' ').trim(), width: 44, height: 44, style: 'display:block;width:44px;height:44px;object-fit:contain;border-radius:12px;' })}</span>`;
@@ -78,20 +69,6 @@ export function markdownToAglitEmailText(markdown: string): string {
     .replace(/^\s*[-*+]\s+/gm, '• ')
     .replace(/\n{3,}/g, '\n\n')
     .trim();
-}
-
-function buildMailtoHref(toEmail: string, subject: string, body: string): string {
-  const params = new URLSearchParams();
-  const normalizedSubject = toNonEmptyString(subject);
-  const normalizedBody = toNonEmptyString(body);
-  if (normalizedSubject) {
-    params.set('subject', normalizedSubject);
-  }
-  if (normalizedBody) {
-    params.set('body', normalizedBody);
-  }
-  const query = params.toString();
-  return query ? `mailto:${toEmail}?${query}` : `mailto:${toEmail}`;
 }
 
 function replaceLocalMarkdownImages(markdown: string): string {
@@ -316,34 +293,14 @@ export function renderAglitTaskEmail(
           '</tr>',
         ].join('')
       : '';
-  const examplePhrases = normalizeEmailCtaPhrases(options.followUpSuggestions);
   const useDemoAccountNotice = options.sharedDemoAccount !== false;
-  const examplePhraseHtml =
-    examplePhrases.length > 0
-      ? [
-          '<tr>',
-          '<td style="padding-top:0;">',
-          cardInnerOpen,
-          '<div style="font-size:13px;line-height:18px;font-weight:600;color:#475569;margin-bottom:12px;">Try asking next</div>',
-          '<div style="font-size:0;line-height:0;">',
-          examplePhrases
-            .map(phrase =>
-              options.replyToEmail
-                ? `<a href="${escapeHtml(buildMailtoHref(options.replyToEmail ?? '', options.subject ?? '', phrase))}" style="display:inline-block;vertical-align:top;margin:0 8px 8px 0;background:#f8fafc;color:#0f172a;text-decoration:none;font-size:13px;line-height:18px;font-weight:500;padding:10px 14px;border-radius:12px;border:1px solid #cbd5e1;">&quot;${escapeHtml(phrase)}&quot;</a>`
-                : `<div style="padding:10px 14px;background:#f8fafc;border-radius:12px;margin-bottom:8px;color:#0f172a;">${escapeHtml(phrase)}</div>`
-            )
-            .join(''),
-          '</div>',
-          cardInnerClose,
-          '</td>',
-          '</tr>',
-        ].join('')
-      : '';
   const warningHtml = [
     '<tr>',
-    `<td class="email-footnote" style="padding-top:${examplePhrases.length > 0 ? 18 : 0}px;font-size:12px;line-height:18px;color:#64748b;">`,
+    `<td class="email-footnote" style="padding-top:0px;font-size:12px;line-height:18px;color:#64748b;">`,
     cardInnerOpen,
-    options.continueConversation
+    options.allowReplies === false
+      ? 'This mailbox does not accept replies. '
+      : options.continueConversation
       ? 'Reply to this email to send a follow-up and continue the same conversation. '
       : 'Reply to this email to follow up. ',
     useDemoAccountNotice ? 'This is a shared demo account. ' : '',
@@ -367,7 +324,7 @@ export function renderAglitTaskEmail(
       actionCtaHtml: actionCtaHtml,
       cardRailClose: cardRailClose,
       infoCardOpen: infoCardOpen,
-      examplePhraseHtml: examplePhraseHtml,
+      examplePhraseHtml: '',
       warningHtml: warningHtml,
     },
     false

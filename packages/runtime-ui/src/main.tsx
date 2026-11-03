@@ -1,4 +1,5 @@
 import { mobileNativeRuntimeBridge, privateNativeRuntimeBridge } from './api/private-native-runtime';
+import { startStartupTiming, reportStartupTiming } from './utils/startupTiming';
 import { Suspense, lazy } from 'react';
 import ReactDOM from 'react-dom/client';
 import { BrowserRouter, Route, Routes } from 'react-router-dom';
@@ -29,13 +30,14 @@ import { installStaleChunkRecovery } from './config/stale-chunk-recovery';
 // Initialize i18n before rendering - must be imported early
 import i18n from './i18n';
 import './index.css';
-import { RemoteTwoFactorPage } from './pages/RemoteTwoFactorPage';
 import { useThemeStore } from './stores/themeStore';
 
 // Keep the isolated WebRTC host genuinely lightweight. A static App import
 // makes Vite transform the entire desktop UI graph in the hidden host renderer
 // even though that branch never renders App, which can get the host killed
 // before it answers a viewer offer on constrained managed VMs.
+const RemoteTwoFactorPage = lazy(() => import('./pages/RemoteTwoFactorPage').then(module => ({ default: module.RemoteTwoFactorPage })));
+
 const App = lazy(() => import('./App'));
 const RemoteSecurityWindow = lazy(() => import('./components/settings/RemoteSecurityWindow'));
 const CustomerHostConsolePage = lazy(() => import('./components/setup/CustomerHostConsolePage').then(module => ({
@@ -57,6 +59,8 @@ const RemoteAppLoader = () => {
 };
 
 if (typeof window !== 'undefined') {
+  startStartupTiming();
+  reportStartupTiming('Main module evaluated');
   installStaleChunkRecovery(window);
   (window as { __AGLIT_WINDOW_ROLE__?: string }).__AGLIT_WINDOW_ROLE__ = 'main';
   (window as { __AGLIT_MAIN_STAGE__?: string }).__AGLIT_MAIN_STAGE__ = 'module-start';
@@ -280,7 +284,7 @@ root.render(
           <Routes>
             <Route
               path="*"
-              element={<RemoteTwoFactorPage externalPublicKey={externalPublicKey} />}
+              element={<Suspense fallback={<div className="flex h-screen items-center justify-center"><div className="aglit-remote-loading-mark" aria-label="Loading Aglit" /></div>}><RemoteTwoFactorPage externalPublicKey={externalPublicKey} /></Suspense>}
             />
           </Routes>
         </BrowserRouter>
@@ -310,6 +314,7 @@ root.render(
 
 if (typeof window !== 'undefined') {
   (window as { __AGLIT_MAIN_STAGE__?: string }).__AGLIT_MAIN_STAGE__ = 'after-root-render-call';
+  window.setTimeout(() => reportStartupTiming('Main render task completed'), 0);
 }
 
 // For remote chat, RemoteChatPage now controls when splash hides so there is no

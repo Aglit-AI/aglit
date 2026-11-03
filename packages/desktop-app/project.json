@@ -25,7 +25,6 @@
       "{workspaceRoot}/packages/crypto/**/*",
       "{workspaceRoot}/packages/public-api/company-assets/**/*",
       "{workspaceRoot}/packages/pipeline-app/workspaces/aglit/src/**/*",
-      "{workspaceRoot}/packages/pipeline-app/workspaces/enterprise/src/**/*",
       "{projectRoot}/scripts/ui-build-environment-fingerprint.cjs",
       {
         "runtime": "node packages/desktop-app/scripts/ui-build-environment-fingerprint.cjs"
@@ -46,7 +45,6 @@
       "{workspaceRoot}/packages/public-api-client/**/*",
       "{workspaceRoot}/packages/crypto/**/*",
       "{workspaceRoot}/packages/pipeline-app/workspaces/defaults/**/*",
-      "{workspaceRoot}/packages/pipeline-app/workspaces/enterprise/**/*",
       "{projectRoot}/scripts/build-api.js",
       "{projectRoot}/scripts/prepare-windows-system-prompt-identity.cjs",
       "{projectRoot}/scripts/build-windows-system-prompt-broker.cjs",

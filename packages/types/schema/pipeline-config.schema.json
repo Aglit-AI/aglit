@@ -69,6 +69,25 @@
     },
     "stages": {
       "$ref": "#/$defs/sequence"
+    },
+    "repair": {
+      "type": "object",
+      "additionalProperties": false,
+      "default": {
+        "enabled": true,
+        "notify": true
+      },
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "default": true
+        },
+        "notify": {
+          "type": "boolean",
+          "default": true
+        }
+      },
+      "description": "Automatically diagnose and repair blocked execution on its original device, with owner notifications. Never bypasses native custody, operator pauses or approvals."
     }
   },
   "$defs": {
@@ -158,6 +177,23 @@
             },
             "runner": {
               "$ref": "#/$defs/runner"
+            },
+            "acceptance": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "target"
+              ],
+              "properties": {
+                "target": {
+                  "enum": [
+                    "miki",
+                    "joe",
+                    "ios",
+                    "android"
+                  ]
+                }
+              }
             }
           }
         }

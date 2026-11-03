@@ -2,7 +2,9 @@ import { useEffect, useRef, useState } from 'react';
 import type { SessionConversation } from '@aglit-ai/types';
 
 import { getRuntimeAPI } from '../api/runtime-api';
-import { customerHostChatDeviceMatches } from '../api/customer-host-transport';
+import { customerHostChatDeviceMatches, subscribeCustomerHostTransport } from '../api/customer-host-transport';
+import { privateNativeRuntimeBridge, subscribePrivateNativeRuntimeInvalidation } from '../api/private-native-runtime';
+import { isConfirmedMissingChatError } from '../utils/restoredChatRead';
 import { IdentityBoundedQueue } from '../components/chat/multi-chat/identityBoundedQueue';
 import {
   REMOTE_SESSION_CREDENTIALS_CHANGED_EVENT,
@@ -10,7 +12,7 @@ import {
   REMOTE_SESSION_ID_STORAGE_KEY,
   REMOTE_SESSION_CLIENT_ID_STORAGE_KEY,
 } from '../config/api-auth-storage';
-import { type MiniChatDescriptor, miniChatIdentityKey } from '../stores/webChatDockStore';
+import { type MiniChatDescriptor, miniChatIdentityKey, useWebChatDockStore } from '../stores/webChatDockStore';
 import {
   type AuthorizedRemoteScope,
   isAuthorizedRemoteScope,
@@ -32,6 +34,7 @@ export function useRestoredDockChatState(
   const [deviceQueues] = useState(() => new Map<string, IdentityBoundedQueue>());
   const deviceRequests = useRef(new Map<string, Promise<void>>());
   const generation = useRef(0);
+  const nativeOwnerGeneration = useRef(0);
   const restorationInFlight = useRef(false);
   const checked = useRef({ account: accountScopeKey, epoch: 0, keys: new Set<string>() });
   const accountRef = useRef(accountScopeKey);
@@ -67,6 +70,7 @@ export function useRestoredDockChatState(
         // Cancelling their batch here makes successful restores restart indefinitely.
         return;
       }
+      nativeOwnerGeneration.current++;
       const empty = { account: accountRef.current, keys: [] };
       verifiedRef.current = empty;
       setVerified(empty);
@@ -77,10 +81,15 @@ export function useRestoredDockChatState(
     const onVisible = () => {
       if (document.visibilityState === 'visible') refresh();
     };
+    const nativeInvalidated = () => resetCredentials(new Event('native-owner-invalidated'));
+    const unsubscribeNative = subscribePrivateNativeRuntimeInvalidation(nativeInvalidated);
+    const unsubscribeHost = subscribeCustomerHostTransport(nativeInvalidated);
     window.addEventListener('focus', refresh);
     document.addEventListener('visibilitychange', onVisible);
     window.addEventListener(REMOTE_SESSION_CREDENTIALS_CHANGED_EVENT, resetCredentials);
     return () => {
+      unsubscribeNative();
+      unsubscribeHost();
       window.removeEventListener('focus', refresh);
       document.removeEventListener('visibilitychange', onVisible);
       window.removeEventListener(REMOTE_SESSION_CREDENTIALS_CHANGED_EVENT, resetCredentials);
@@ -102,6 +111,11 @@ export function useRestoredDockChatState(
     let cancelled = false;
     const controller = new AbortController();
     const requestGeneration = ++generation.current;
+    const ownerGeneration = nativeOwnerGeneration.current;
+    const nativeBridge = privateNativeRuntimeBridge();
+    const currentRequest = () => !cancelled && accountRef.current === accountScopeKey &&
+      generation.current === requestGeneration && nativeOwnerGeneration.current === ownerGeneration &&
+      privateNativeRuntimeBridge() === nativeBridge;
     restorationInFlight.current = true;
     const current = verifiedRef.current;
     const identities = new Set(chatsRef.current.map(miniChatIdentityKey));
@@ -130,11 +144,11 @@ export function useRestoredDockChatState(
       chat =>
         chat.deviceId &&
         !checkedKeys.has(miniChatIdentityKey(chat)) &&
-        !scopesRef.current?.some(scope =>
+        (chat.openReason === 'restored' || !scopesRef.current?.some(scope =>
           isAuthorizedRemoteScope(scope, {
             deviceId: chat.deviceId ?? null,
           })
-        )
+        ))
     );
     const publish = () => {
       const next = {
@@ -157,23 +171,23 @@ export function useRestoredDockChatState(
         const deviceQueue = queue;
         const previous = deviceRequests.current.get(deviceKey) ?? Promise.resolve();
         const request = previous.then(async () => {
-          if (cancelled || accountRef.current !== accountScopeKey) return;
+          if (!currentRequest()) return;
           const key = miniChatIdentityKey(chat);
           try {
             const result = await deviceQueue.run(
               JSON.stringify([accountScopeKey, key, requestGeneration]),
               () =>
-                cancelled || accountRef.current !== accountScopeKey
+                !currentRequest()
                   ? Promise.resolve(null)
                   : getRuntimeAPI().getChat(
                       chat.sessionId,
                       chat.agentId,
-                      { includeMessages: false, includeToolExecutions: false },
+                      { includeMessages: false, includeToolExecutions: false, includeFullToolData: false },
                       chat.deviceId,
                       { revalidateAuthorization: true, timeoutMs: 8_000, signal: controller.signal }
                     )
             );
-            if (cancelled || accountRef.current !== accountScopeKey) return;
+            if (!currentRequest()) return;
             if (!result || result.success === false) {
               checkedKeys.add(key);
               revoke(key);
@@ -201,8 +215,11 @@ export function useRestoredDockChatState(
             // Publish each authenticated identity in saved layout order without
             // waiting for another device. The dock reserves pending positions.
             publish();
-          } catch {
-            if (cancelled || accountRef.current !== accountScopeKey) return;
+          } catch (error) {
+            if (!currentRequest()) return;
+            if (isConfirmedMissingChatError(error)) {
+              useWebChatDockStore.getState().forgetMissingRestoredChat(accountScopeKey, chat);
+            }
             checkedKeys.add(key);
             // Saved descriptors are layout only. Failed reads never grant or retain visibility.
             revoke(key);
@@ -216,7 +233,7 @@ export function useRestoredDockChatState(
         deviceRequests.current.set(deviceKey, request);
         return request;
       }));
-      if (!cancelled && accountRef.current === accountScopeKey) {
+      if (currentRequest()) {
         // These grants remain in memory and are reset on credential changes.
         keys.forEach(key => checkedKeys.add(key));
         publish();
@@ -241,11 +258,11 @@ export function useRestoredDockChatState(
         chats.some(
           chat =>
             chat.deviceId &&
-            !authorizedScopes.some(scope =>
+            (chat.openReason === 'restored' || !authorizedScopes.some(scope =>
               isAuthorizedRemoteScope(scope, {
                 deviceId: chat.deviceId ?? null,
               })
-            ) &&
+            )) &&
             !(
               checked.current.account === accountScopeKey &&
               checked.current.keys.has(miniChatIdentityKey(chat))

@@ -38,11 +38,9 @@ function ReadyNativeComputerHostPage({ editRequest = 0, sourceUrl, onClose, onDi
   const [fullscreen, setFullscreen] = useState(false);
   const desktopView = useRef<View>(null);
   const inputSurface = useRef<DesktopInputSurfaceHandle>(null);
-  const editing = useRef(Boolean(editRequest));
+  const editing = useRef(false);
   useEffect(() => {
     if (!editRequest) return;
-    editing.current = true;
-    setTaskRoute(null);
     setDesktop(false);
   }, [editRequest]);
   const surfaceSize = useRef({ width: 0, height: 0 });
@@ -54,7 +52,7 @@ function ReadyNativeComputerHostPage({ editRequest = 0, sourceUrl, onClose, onDi
       opened = value;
       linuxPreviewDiagnostic('host-opened');
       if (cancelled) { value.bridge.invalidate(); return; }
-      editing.current = Boolean(editRequest) || !value.computer.state().configured;
+      editing.current = !value.computer.state().configured;
       const setup = createMobileAgentSetup(value.computer, {
         editing: () => editing.current,
         async saved(name) { if (cancelled) throw new Error('Computer closed'); await onNamed?.(name); editing.current = false; setConfigured(value.computer.state().configured); },
@@ -102,7 +100,7 @@ function ReadyNativeComputerHostPage({ editRequest = 0, sourceUrl, onClose, onDi
         </DesktopInputSurface>
       </View>
       {<View style={showDesktop ? s.hidden : [s.flex, { backgroundColor: '#fff' }]} pointerEvents={showDesktop ? 'none' : 'auto'}>
-        <NativeRuntimeWebView key={`settings-${editRequest}`} onClose={back} active={!showDesktop} onFullscreenChange={setFullscreen} onViewerDiagnostic={onDiagnostic ? stage => onDiagnostic({ operationId: 'viewer', status: 0, error: stage }) : undefined} onDocumentReset={() => { void host.releaseViewers(); }} nativeRuntime={host.bridge} computers={computers} sourceUrl={taskRoute ?? sourceUrl} onOpenComputer={() => { if (!host.computer.state().configured) throw new Error('Finish setup first'); setDesktop(true); }} />
+        <NativeRuntimeWebView agentSettingsRequest={configured ? editRequest : 0} onClose={back} active={!showDesktop} onFullscreenChange={setFullscreen} onViewerDiagnostic={onDiagnostic ? stage => onDiagnostic({ operationId: 'viewer', status: 0, error: stage }) : undefined} onDocumentReset={() => { void host.releaseViewers(); }} nativeRuntime={host.bridge} computers={computers} sourceUrl={taskRoute ?? sourceUrl} onOpenComputer={() => { if (!host.computer.state().configured) throw new Error('Finish setup first'); setDesktop(true); }} />
       </View>}
     </> : <View style={[s.content, { flex: 1, justifyContent: 'center', alignItems: 'center' }]}>
       {!error && <ActivityIndicator color="#171717" accessibilityLabel="Opening computer" />}

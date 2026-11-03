@@ -2,6 +2,8 @@
 import {
   type MouseEvent as ReactMouseEvent,
   memo,
+  lazy,
+  Suspense,
   useCallback,
   useEffect,
   useMemo,
@@ -31,18 +33,17 @@ import { useProviderSettingsStore } from '../../../stores/providerSettingsStore'
 import { findManagedAgentByIdentity } from '../../../utils/aglitWorkspace';
 import type { PersistedTaskPresentationMetadata } from '../../../utils/persistedTaskTitle';
 import { AnchoredLauncherMenu, LauncherMenuItem } from '../../AnchoredLauncherMenu';
-import {
-  type HomeAgentSettingsDialogKey,
-  HomeAgentSettingsDialogs,
-} from '../../home/HomeAgentSettingsDialogs';
+import type { HomeAgentSettingsDialogKey } from '../../home/HomeAgentSettingsDialogs';
 import { stripPastedTags } from '../PastedContentInput';
 import { ChatHeaderStar } from '../shared/ChatHeaderStar';
 import { HoverScrollTitle } from '../shared/HoverScrollTitle';
 import { TaskHeaderIcon } from '../shared/TaskHeaderIcon';
 import { ProjectHeaderIcon } from '../shared/ProjectHeaderIcon';
-import { AgentMemoryDialog } from './AgentMemoryDialog';
 import { useChatSettingsStore } from './chatSettingsStore';
 import type { ChatAgentSummary } from './types';
+
+const AgentMemoryDialog = lazy(() => import('./AgentMemoryDialog').then(module => ({ default: module.AgentMemoryDialog })));
+const HomeAgentSettingsDialogs = lazy(() => import('../../home/HomeAgentSettingsDialogs').then(module => ({ default: module.HomeAgentSettingsDialogs })));
 
 type DesktopChatHeaderBarProps = {
   agent: ChatAgentSummary | null;
@@ -816,19 +817,19 @@ export function DesktopChatHeader({
         compactMobilePublicHeader={compactMobilePublicHeader}
       />
 
-      <AgentMemoryDialog
+      {memoryDialogOpen ? <Suspense fallback={null}><AgentMemoryDialog
         isOpen={memoryDialogOpen}
         onClose={() => setMemoryDialogOpen(false)}
         agentId={agentId}
         agentName={resolvedAgentName?.trim() || 'Assistant'}
         initialAgentConfig={agentForDialogs}
-      />
+      /></Suspense> : null}
 
-      <HomeAgentSettingsDialogs
+      {activeAgentDialog ? <Suspense fallback={null}><HomeAgentSettingsDialogs
         agent={agentForDialogs}
         activeDialog={activeAgentDialog}
         onClose={() => setActiveAgentDialog(null)}
-      />
+      /></Suspense> : null}
     </>
   );
 }

@@ -20,6 +20,17 @@ path by minting a legacy worker model-proxy token or restoring public inference
 fallback. The signer/worker procedures below apply only to separately authorized
 legacy installed-service operations, not the current device inference path.
 
+## Device account acceptance
+
+Keep account-host availability independent of the requester’s Python runtime.
+Require the pinned LiteLLM environment where inference executes. A successful
+transport smoke is not proof of native account registration or cross-device
+pooling. Exercise explicit account import, retained pool membership, revision
+checked publication, the root assistant’s real provider and `useModelProxy`,
+and owner revocation before qualifying the installed route. A generic
+`discovery-unavailable` may hide a missing packaged SQLite model-store module;
+check the native CLI error and the actual packaged worker before retrying login.
+
 ## Invariants
 
 - Only one trusted worker keypair should be active at a time.

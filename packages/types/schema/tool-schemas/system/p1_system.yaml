@@ -4,8 +4,6 @@ p1_system:
   x_aglit_ai_autoexecute:
     - speak
     - wait
-    - request_clarification
-    - respond_to_user
     - set_chat_title
     - execute_app_js
     - view_app_logs
@@ -26,8 +24,6 @@ p1_system:
       - $ref: ./native_mcp_reconcile.yaml#/$defs/P1SystemNativeMcpReconcileInput
       - $ref: ./native_mcp_legacy_cancel.yaml#/$defs/P1SystemNativeMcpLegacyCancelInput
       - $ref: ./native_mcp_approval_coverage.yaml#/$defs/P1SystemNativeMcpApprovalCoverageInput
-      - $ref: ./request_clarification.yaml#/$defs/P1SystemRequestClarificationInput
-      - $ref: ./respond_to_user.yaml#/$defs/P1SystemRespondToUserInput
       - $ref: ./get_chat_config.yaml#/$defs/P1SystemGetChatConfigInput
       - $ref: ./update_chat_config.yaml#/$defs/P1SystemUpdateChatConfigInput
       - $ref: ./host_vm_control.yaml#/$defs/P1SystemHostVmControlInput
@@ -67,8 +63,6 @@ p1_system:
         native_mcp_reconcile: ./native_mcp_reconcile.yaml#/$defs/P1SystemNativeMcpReconcileInput
         native_mcp_legacy_cancel: ./native_mcp_legacy_cancel.yaml#/$defs/P1SystemNativeMcpLegacyCancelInput
         native_mcp_approval_coverage: ./native_mcp_approval_coverage.yaml#/$defs/P1SystemNativeMcpApprovalCoverageInput
-        request_clarification: ./request_clarification.yaml#/$defs/P1SystemRequestClarificationInput
-        respond_to_user: ./respond_to_user.yaml#/$defs/P1SystemRespondToUserInput
         get_chat_config: ./get_chat_config.yaml#/$defs/P1SystemGetChatConfigInput
         update_chat_config: ./update_chat_config.yaml#/$defs/P1SystemUpdateChatConfigInput
         host_vm_control: ./host_vm_control.yaml#/$defs/P1SystemHostVmControlInput

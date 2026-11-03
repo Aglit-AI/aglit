@@ -325,40 +325,6 @@ export const useToolStateEvents = (params: UseToolStateEventsParams) => {
           setStreamingOutput('');
           streamingOutputRef.current = '';
           syntheticFillerTextRef.current = null;
-          const toolFailed =
-            (event as { isError?: unknown }).isError === true ||
-            (toolData as { isError?: unknown }).isError === true ||
-            toolMeta?.isError === true ||
-            toolMeta?.status === 'error';
-          if (
-            normalizedEventType === 'tool_complete' &&
-            !toolFailed
-          ) {
-            // Tool completion updates status and suggestions. Message delivery belongs
-            // to the persisted message_added event, never the tool's input arguments.
-
-            const toolFollowUpSuggestionsRaw =
-              toolArgs && typeof toolArgs === 'object'
-                ? (toolArgs as { followUpSuggestions?: unknown }).followUpSuggestions
-                : undefined;
-            const toolFollowUpSuggestions = Array.isArray(toolFollowUpSuggestionsRaw)
-              ? toolFollowUpSuggestionsRaw.filter(
-                  (entry): entry is string => typeof entry === 'string' && entry.trim().length > 0
-                )
-              : [];
-            if (toolFollowUpSuggestions.length > 0) {
-              setCurrentSession((prev: any) => {
-                if (!prev) {
-                  return prev;
-                }
-                return {
-                  ...prev,
-                  followUpSuggestions: toolFollowUpSuggestions,
-                  lastActivity: new Date(),
-                };
-              });
-            }
-          }
         }
         const isAwaitingUserMessage = awaitingUserMessageRef.current[trackedSessionId] === true;
         const shouldHoldStop =

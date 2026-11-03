@@ -558,17 +558,6 @@ body,
   box-shadow: 0 0 0 2px rgb(14 165 233 / 0.3);
 }
 
-.chat-follow-up-suggestion-chip {
-  border-color: rgb(56 189 248 / 0.4);
-  background: rgb(14 165 233 / 0.1);
-  color: #ffffff;
-}
-
-.chat-follow-up-suggestion-chip:hover {
-  border-color: rgb(56 189 248 / 0.7);
-  background: rgb(14 165 233 / 0.2);
-}
-
 .chat-message-agent-bubble {
   border-color: rgb(30 41 59 / 0.6);
   background: rgb(15 23 42 / 0.74);
@@ -2462,7 +2451,7 @@ html.aglit-mobile-webview-embed
 
 /* Keep one chat and live-stream subtree mounted while switching between chat-only and split
    presentation. Hiding the stage preserves its video element and WebRTC viewer client. */
-.aglit-new-chat-desktop-frame.is-chat-only.is-chat-open .aglit-new-chat-stream-stage {
+.aglit-new-chat-desktop-frame.is-chat-only.is-chat-open:not(.is-stream-fullscreen):not(.is-mobile-stream-expanded) .aglit-new-chat-stream-stage {
   position: absolute;
   inset: 0;
   visibility: hidden;
@@ -2529,7 +2518,7 @@ body.aglit-stream-fullscreen-active [contenteditable='true'] {
 }
 
 @media (min-width: 961px) {
-  .aglit-new-chat-desktop-frame.is-stream-fullscreen.is-chat-open
+  .aglit-new-chat-desktop-frame.is-stream-fullscreen.is-chat-open:not(.is-mobile-stream-expanded)
     .aglit-new-chat-stream-stage.is-chat-open {
     right: min(var(--aglit-new-chat-panel-width, 380px), calc(100vw - 2rem));
     width: auto;
@@ -2726,6 +2715,15 @@ body.aglit-stream-fullscreen-active [contenteditable='true'] {
   }
 
   .aglit-new-chat-composer-input.pasted-content-input--clamped:empty::before {
+    -webkit-line-clamp: 1;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+
+  html.aglit-mobile-webview-embed
+    .aglit-new-chat-composer-input.pasted-content-input--clamped:empty::before {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
     -webkit-line-clamp: 3;
     white-space: normal;
     text-overflow: clip;
@@ -2894,10 +2892,17 @@ body.aglit-stream-fullscreen-active [contenteditable='true'] {
   }
 
   .aglit-new-chat-composer-dock .aglit-new-chat-composer-input:empty {
+    height: 48px !important;
+    min-height: 48px !important;
+    max-height: 48px !important;
+    overflow: hidden !important;
+  }
+
+  html.aglit-mobile-webview-embed
+    .aglit-new-chat-composer-dock .aglit-new-chat-composer-input:empty {
     height: auto !important;
     min-height: 72px !important;
     max-height: 96px !important;
-    overflow: hidden !important;
   }
 
   .aglit-remote-chat-layout .aglit-public-stream-chat-layout {
@@ -3683,20 +3688,6 @@ body.aglit-stream-fullscreen-active [contenteditable='true'] {
 .aglit-new-chat-embedded-panel [class*='bg-blue-']:not([data-voice-control]),
 .aglit-new-chat-embedded-panel [class*='bg-cyan-'] {
   background: rgb(245 245 245 / 0.9) !important;
-}
-
-.aglit-new-chat-embedded-panel .chat-follow-up-suggestion-chip,
-.aglit-remote-chat-light-theme .chat-follow-up-suggestion-chip {
-  border-color: rgb(212 212 212 / 0.95) !important;
-  background: rgb(245 245 245 / 0.95) !important;
-  color: #171717 !important;
-}
-
-.aglit-new-chat-embedded-panel .chat-follow-up-suggestion-chip:hover,
-.aglit-remote-chat-light-theme .chat-follow-up-suggestion-chip:hover {
-  border-color: rgb(163 163 163 / 0.95) !important;
-  background: #ffffff !important;
-  color: #0a0a0a !important;
 }
 
 /* The remote chat shell is intentionally monochrome. Legacy timeline and
@@ -4542,8 +4533,7 @@ html.aglit-mobile-webview-embed:not([data-aglit-mobile-stream-fullscreen='true']
 /* Give the phone composer room for suggested phrases without hiding its actions. */
 @media (max-width: 960px) and (orientation: portrait) {
   html.aglit-mobile-webview-embed .aglit-new-chat-composer {
-    display: block;
-    min-height: 116px !important;
+    min-height: 0 !important;
     padding: 8px !important;
   }
 
@@ -4551,25 +4541,51 @@ html.aglit-mobile-webview-embed:not([data-aglit-mobile-stream-fullscreen='true']
   html.aglit-mobile-webview-embed
     .aglit-new-chat-composer-dock
     .aglit-new-chat-composer-input:empty {
-    min-height: 100px !important;
+    min-height: 64px !important;
     max-height: 8rem !important;
-    padding: 14px 6.75rem 14px 16px !important;
+    padding: 8px 16px !important;
   }
 
   html.aglit-mobile-webview-embed
     .aglit-new-chat-composer-dock
     .aglit-new-chat-composer-input:empty {
     height: auto !important;
-    max-height: 100px !important;
+    max-height: 64px !important;
     overflow: hidden !important;
   }
 
-  html.aglit-mobile-webview-embed .aglit-new-chat-composer-actions {
-    position: absolute !important;
-    right: 8px !important;
-    bottom: 12px !important;
-    margin-top: 0 !important;
+}
+
+/* Native new chat keeps the full text width above its controls. */
+@media (max-width: 960px) {
+  html.aglit-mobile-webview-embed .aglit-new-chat-composer {
+    display: flex !important;
+    flex-direction: column;
   }
+
+  html.aglit-mobile-webview-embed .aglit-new-chat-composer-dock .aglit-new-chat-composer-input,
+  html.aglit-mobile-webview-embed .aglit-new-chat-composer-dock .aglit-new-chat-composer-input:empty {
+    padding-right: 16px !important;
+  }
+
+  html.aglit-mobile-webview-embed .aglit-new-chat-composer-input.pasted-content-input--clamped:empty::before {
+    -webkit-line-clamp: 2;
+  }
+
+  html.aglit-mobile-webview-embed .aglit-new-chat-composer-actions {
+    position: static !important;
+    align-self: flex-end;
+    margin: 4px 4px 0 !important;
+  }
+
+  html.aglit-mobile-webview-embed .aglit-new-chat-composer-actions > button,
+  html.aglit-mobile-webview-embed .aglit-new-chat-composer-actions [data-chat-attachment-trigger='true'] {
+    min-width: 40px !important;
+    width: 40px !important;
+    min-height: 40px !important;
+    height: 40px !important;
+  }
+
 }
 
 @media (max-width: 960px) and (orientation: landscape) {

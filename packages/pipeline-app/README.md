@@ -2,7 +2,7 @@
 
 Pipeline owns private managed-device configuration, workspace presets, workspace exports and release operations. The desktop runtime receives the configured resources for its own enrolled device; it does not receive the complete fleet configuration as part of its code update.
 
-`data/managed-device-workspaces.json` maps enrolled devices to their deployed workspaces; `data/managed-device-registry.json` binds device identities. `workspaces.config.json` selects the managed workspace builders. `workspaces/aglit` and `workspaces/enterprise` contain the private workspace definitions and assets. `workspaces/defaults` builds/exports the shared sources owned by `root-workspace`. These directories are internal modules, not independent pnpm workspace packages; their `package.json` files only declare ESM interpretation.
+`data/managed-device-workspaces.json` maps enrolled devices to their deployed workspaces; `data/managed-device-registry.json` binds device identities. `workspaces.config.json` selects the managed workspace builders. `workspaces/aglit` contains the private Aglit workspace definitions and assets. Company-specific agent presets have been removed. `data/generated-enterprise-workspaces.json` retains its legacy filename for deployed readers; it is now a checked-in identity/access roster, not generated company agent configuration. Public API builds consume that roster directly and do not compile private employee presets. `workspaces/defaults` builds/exports the shared sources owned by `root-workspace`. These directories are internal modules, not independent pnpm workspace packages; their `package.json` files only declare ESM interpretation.
 
 - `pnpm --filter @aglit-ai/pipeline-app run build:managed-workspaces` compiles and exports the configured managed workspaces.
 - `pnpm --filter @aglit-ai/pipeline-app run workspaces:defaults:build` builds generic default resources.
@@ -27,16 +27,15 @@ The UI and release catalog share the existing `aglit-public-api` Worker and auth
 
 ## Frontend ownership
 
-`src/` owns the Pipeline browser controller and nonce-protected HTML renderer.
-`@aglit-ai/shared-ui/management` supplies the common page, theme, buttons, dialogs
-and status badges used by Teams. `pnpm --filter @aglit-ai/pipeline-app build:ui`
-compiles only this frontend to `dist/`; managed workspace builds stay separate.
+The Pipeline UI and scoped browser transport are owned by
+`packages/runtime-ui/src/management/pipelines`. `ManagementSettings` mounts them
+inside the shared user-settings dialog, using the existing session, device keys
+and scoped remote transport on the app origin. No independent app path is needed.
 
-The public API imports `@aglit-ai/pipeline-app/ui` after its existing authentication
-and operator checks. Backend policy helpers and generated API route metadata stay
-authoritative. The package rename preserves `/pipeline`, hosted URLs, flow IDs,
-runtime state, device identities and historical release artifact directories.
-
+This package retains native execution, workspace configuration and compatibility
+UI exports. `build:ui` prepares the shared management modules before compiling
+those exports. Old hosted document links redirect to Console settings; machine
+API paths and signed publication origins retain their existing contracts.
 
 ## Employee execution
 

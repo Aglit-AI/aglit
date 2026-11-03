@@ -17,7 +17,7 @@ export const resolveRemoteEmployeeDocumentTitle = (
   );
   const employeeName =
     access?.resolvedAgentName?.trim() ||
-    (isPrimaryAssistant ? access?.primaryAssistantName?.trim() : undefined);
+    access?.primaryAssistantName?.trim();
   const shortDescription =
     access?.resolvedAgentShortDescription?.trim() ||
     (isPrimaryAssistant ? access?.primaryAssistantShortDescription?.trim() : undefined);

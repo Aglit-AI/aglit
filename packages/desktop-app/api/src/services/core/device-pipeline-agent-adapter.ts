@@ -6,6 +6,7 @@ import { TaskRunEnqueueService } from '../task/task-run-enqueue-service';
 import { DurableTaskRuntimeStore } from '../../runtime/desktop-task-runtime';
 import { FileStorageManager } from './file-storage-manager';
 import { DefaultAgentService } from '../agent/default-agent-service';
+import { APP_SCHEME } from '../../config/app-scheme';
 import { ROOT_AGENT_ID } from '@aglit-ai/types/root-agent-contexts';
 import { resolveLocalAttentionOwner } from '../remote/notification-session-scope';
 import { resolveWorkspaceScope } from '../tool/first-party-providers/system/tools/workspace-scope';
@@ -20,7 +21,7 @@ import { readTaskRunActivity } from '../task/task-run-activity';
 type PipelineAgentTask = { taskId: string; runId: string; sessionId?: string; status?: string; nativeStatus?: string; agentId?: string; workspaceId?: string; deviceId?: string; ownerEmail?: string };
 type PipelineAgentAdmission = {
   instruction: string; admissionKey: string; pipelineId: string; runId: string;
-  commandId: string; sourceCommit: string; configRevision: string; cwd: string; node?: {employeeId?:string};
+  commandId: string; sourceCommit: string; configRevision: string; cwd: string; repair?: boolean; node?: {employeeId?:string};
 };
 
 /** Agent workflows use the same durable admission and outcomes as local tasks.
@@ -47,6 +48,8 @@ export function createDevicePipelineAgentAdapter(dependencies: DependencyContain
   }
   return {
     async start(input: PipelineAgentAdmission): Promise<PipelineAgentTask> {
+      let admissionStarted=false;
+      try {
       const owner=await localOwner(), deviceId=owner.deviceId;
       if(input.node?.employeeId!==undefined){
         if (!owner.workspaceId) throw Error('Explicit employee runner requires its original workspace');
@@ -67,8 +70,9 @@ export function createDevicePipelineAgentAdapter(dependencies: DependencyContain
         'Preserve other active work, task identity, credentials, and deployment gates.',
         'Collect actual command or store evidence. Report unavailable evidence precisely; do not invent outcomes.',
       ].join('\n');
+      admissionStarted=true;
       const task = await tasks.createTask({
-        name: `Pipeline: ${input.commandId}`,
+        name: input.repair ? 'Repair blocked pipeline' : `Pipeline: ${input.commandId}`,
         workspaceId: owner.workspaceId,
         description: message,
         status: 'active',
@@ -92,11 +96,25 @@ export function createDevicePipelineAgentAdapter(dependencies: DependencyContain
           pipelineId: input.pipelineId, pipelineRunId: input.runId, commandId: input.commandId,
           sourceCommit: input.sourceCommit, configRevision: input.configRevision, cwd: input.cwd,
         } },
-        priority: 'p2', resourceKey: `pipeline:${input.pipelineId}:${input.commandId}`,
+        priority: 'p2', resourceKey: `${input.repair?'pipeline-repair':'pipeline'}:${input.pipelineId}:${input.commandId}`,
       });
       return { taskId: task.id, runId: result.run.id,
         ...(result.run.sessionId ? { sessionId: result.run.sessionId } : {}), status: result.run.state,nativeStatus:result.run.state,
         agentId:owner.agentId,workspaceId:owner.workspaceId,deviceId,ownerEmail:owner.ownerEmail };
+      } catch(error) {if(!admissionStarted&&error instanceof Error)Object.assign(error,{pipelineAgentAdmissionNotStarted:true});throw error;}
+    },
+    async notifyRepair(input: {task?: PipelineAgentTask;event: string;pipelineId: string;runId: string;commandId: string;summary?: string}) {
+      const owner=await localOwner(),reference=input.task;
+      if(reference&&(reference.deviceId!==owner.deviceId||reference.agentId!==owner.agentId||reference.workspaceId!==owner.workspaceId||reference.ownerEmail!==owner.ownerEmail))throw Error('Original repair notification owner differs');
+      const {PushNotificationService}=await import('../remote/push-notification-service');
+      const push=dependencies.resolve(PushNotificationService);
+      const labels:Record<string,string>={started:'task created',repaired:'verified',blocked:'needs attention','source-change':'needs a new source run','retry-failed':'retry failed'};
+      const messages:Record<string,string>={started:'Automatic repair was admitted on its original computer. Open the task for progress.',repaired:'The local fix is verified; a fresh command may retry once after closure.',blocked:'Open the original repair task or Pipelines page for the blocker.','source-change':'Open the repair task for the reviewed source change; the frozen run was preserved.','retry-failed':'The repaired command failed again. No further automatic retry was started.'};
+      const query=new URLSearchParams({deviceId:owner.deviceId,...(reference?.taskId?{taskId:reference.taskId}:{})});
+      const data={agentId:owner.agentId,deviceId:owner.deviceId,...(reference?.taskId?{taskId:reference.taskId}:{}),...(reference?.sessionId?{sessionId:reference.sessionId}:{}),preferenceCategory:'taskUpdates' as const,deepLink:`${APP_SCHEME}://dashboard?${query}`};
+      const title='Pipeline repair '+(labels[input.event]||labels.blocked),body=messages[input.event]||messages.blocked;
+      const result=await push.sendToUser(null,{type:'task_updated',title,body,actionable:false,data},{type:'task_updated',title,body,...data},{recipientEmails:[owner.ownerEmail]});
+      return {delivered:result.some(item=>item.success)};
     },
     async poll(reference: PipelineAgentTask) {
       const deviceId=getLocalSessionDeviceId(),owner=await localOwner().catch(()=>null);

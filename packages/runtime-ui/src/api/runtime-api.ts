@@ -3,6 +3,7 @@ import { rememberNativeWarmChatRead, nativeChatReadScope, rememberWarmChatRead, 
 import {isCustomerHostGuestView,customerHostResponse,customerHostChatReceipt} from './customer-host-transport';
 import { mobileNativeRuntimeBridge, isPrivateNativeRuntimeView, privateNativeRuntimeResponse } from './private-native-runtime';
 import { decodeRemoteHttpResponse } from '@aglit-ai/crypto/remote-http-channel';
+import { canRepairRemoteChannelRead } from '../utils/remoteChannelReadRecovery';
 import { verifyRemoteBootstrapIdentity, readVerifiedDeviceFingerprint } from './verified-device-identity';
 import { getRemoteUserEmail } from '../config/api-auth-storage';
 import { isLocalDesktopRoute } from '../config/remote-route-paths';
@@ -2376,7 +2377,8 @@ const makeRequest = async <T>(
     void publicAuthRecoveryAttempted;
     if (
       isRemoteSessionContext &&
-      parseErrorCode === 'encrypted_response_decrypt_failed' &&
+      (parseErrorCode === 'encrypted_response_decrypt_failed' ||
+        canRepairRemoteChannelRead(method, parseError, remoteDecryptRecoveryAttempted)) &&
       typeof window !== 'undefined'
     ) {
       if (!remoteDecryptRecoveryAttempted) {
@@ -3459,10 +3461,10 @@ export class RuntimeAPI {
     appendNumberParam('messageOffset', options?.messageOffset);
     appendNumberParam('toolExecutionLimit', options?.toolExecutionLimit);
     appendNumberParam('toolExecutionOffset', options?.toolExecutionOffset);
-    // null explicitly asks the authenticated scoped chat read to resolve ownership;
-    // omitted arguments retain the instance default for existing callers.
+    // A device-scoped read resolves its employee on the server. An explicit
+    // value is retained only for local configuration readers.
     const normalizedAgentId = normalizeRuntimeAgentId(
-      agentId === undefined ? (this.agentId ?? null) : agentId
+      agentId === undefined ? this.agentId : agentId
     );
     if (normalizedAgentId) {
       queryParams.set('agentId', normalizedAgentId);
@@ -4611,6 +4613,7 @@ export class RuntimeAPI {
       sessionId?: string;
       reason?: string;
       manualActionId?: string;
+      userInputAnswers?: import('@aglit-ai/types').NativeUserInputAnswers;
       ownerScope?: ApprovalOwnerScope;
     }
   ): Promise<PendingToolApprovalResponse> {
@@ -4642,6 +4645,7 @@ export class RuntimeAPI {
         ...(options?.sessionId ? { targetSessionId: options.sessionId } : {}),
         ...(options?.reason ? { reason: options.reason } : {}),
         ...(options?.manualActionId ? { manualActionId: options.manualActionId } : {}),
+        ...(options?.userInputAnswers ? { userInputAnswers: options.userInputAnswers } : {}),
       },
       {
         sessionId: options?.sessionId,
@@ -5255,6 +5259,7 @@ export const runtimeAPI = {
       sessionId?: string;
       reason?: string;
       manualActionId?: string;
+      userInputAnswers?: import('@aglit-ai/types').NativeUserInputAnswers;
     }
   ): Promise<PendingToolApprovalResponse> {
     return getRuntimeAPI().approvePendingTool(toolExecutionId, options);

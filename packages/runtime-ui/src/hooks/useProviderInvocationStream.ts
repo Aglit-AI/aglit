@@ -209,6 +209,7 @@ export async function streamProviderInvocation(
     const reader = response.body.getReader();
     const decoder = new TextDecoder();
     let buffer = '';
+    let receivedEvents = 0;
     const isEncryptedStream = response.headers.get('x-aglit-encrypted') === '1';
 
     while (true) {
@@ -262,6 +263,7 @@ export async function streamProviderInvocation(
           ) {
             event = await decryptSymmetricBody(publicAuthSessionId, event);
           }
+          receivedEvents += 1;
           onEvent(event);
         } catch (error) {
           console.warn('⚠️ [ProviderInvocationStream] SSE event parse failed:', error, segment);
@@ -304,6 +306,7 @@ export async function streamProviderInvocation(
           ) {
             event = await decryptSymmetricBody(publicAuthSessionId, event);
           }
+          receivedEvents += 1;
           onEvent(event);
         } catch (error) {
           console.warn(
@@ -313,6 +316,14 @@ export async function streamProviderInvocation(
           );
         }
       }
+    }
+    if (receivedEvents === 0 && !controller.signal.aborted) {
+      // An admitted request may still exist on the device. Report the missing
+      // response without throwing into the caller's automatic resend loop.
+      onEvent({
+        type: 'error',
+        error: 'The model request ended without returning a response. Check the provider connection and try again.',
+      });
     }
   } finally {
     if (signal) {

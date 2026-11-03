@@ -1,3 +1,4 @@
+import { ManagementSettings } from './ManagementSettings';
 import { SubscriptionIntroduction } from './SubscriptionIntroduction';
 import { ModelProxySettings } from '../setup/ModelProxySettings';
 import {
@@ -43,6 +44,7 @@ import {
   Loader2,
   Mic,
   Monitor,
+  Users,
   Smartphone,
   Speaker,
   Trash2,
@@ -776,8 +778,6 @@ export const SettingsDialog = memo(function SettingsDialog({
 
   const chatProvider = providerSetupStatus?.providerSettings?.chatProvider;
   const chatModel = providerSetupStatus?.providerSettings?.chatModel;
-  const aglitRoutedProvider = providerSetupStatus?.providerSettings?.aglitRoutedProvider;
-  const aglitRoutedModel = providerSetupStatus?.providerSettings?.aglitRoutedModel;
   const visionProvider = providerSetupStatus?.providerSettings?.visionProvider;
   const visionModel = providerSetupStatus?.providerSettings?.visionModel;
 
@@ -1254,6 +1254,8 @@ export const SettingsDialog = memo(function SettingsDialog({
             Icon: Crown,
             status: hasEffectiveAccount ? 'Signed in' : 'Signed out',
           },
+          { id: 'account-teams', label: 'Teams', description: 'People, workspaces and employee access.', Icon: Users },
+          { id: 'account-pipelines', label: 'Pipelines', description: 'Pipelines on your authorized computers.', Icon: Monitor },
           {
             id: 'account-notifications',
             label: 'Notifications',
@@ -1523,10 +1525,18 @@ export const SettingsDialog = memo(function SettingsDialog({
         return [];
     }
   })();
+  const settingsSectionIds = settingsSectionItems.map(item => item.id).join("|");
   const selectedSettingsSectionMeta =
     settingsSectionItems.find(item => item.id === activeSettingsSectionId) ??
     settingsSectionItems[0];
   const SettingsHeaderIcon = selectedSettingsSectionMeta?.Icon ?? selectedSettingsTabMeta.Icon;
+  useEffect(() => {
+    if (!isOpen) return;
+    const previous = document.title;
+    document.title = `${selectedSettingsSectionMeta?.label ?? 'Settings'} · Aglit`;
+    return () => { document.title = previous; };
+  }, [isOpen, selectedSettingsSectionMeta?.label]);
+
   const canNavigateToOrganizationStep = Boolean(selectedCompanyId);
   const canNavigateToTeamStep = Boolean(selectedCompanyId && selectedOrganizationId);
   const companyCrumbActive = companyHierarchyStep === 'company';
@@ -1534,7 +1544,8 @@ export const SettingsDialog = memo(function SettingsDialog({
   const teamCrumbActive = companyHierarchyStep === 'team';
 
   useEffect(() => {
-    if (!isOpen || settingsSectionItems.length === 0) {
+    const sectionIds = settingsSectionIds.split("|").filter(Boolean);
+    if (!isOpen || sectionIds.length === 0) {
       return;
     }
 
@@ -1544,14 +1555,14 @@ export const SettingsDialog = memo(function SettingsDialog({
         : null;
 
     setActiveSettingsSectionId(previous => {
-      if (requestedSection && settingsSectionItems.some(item => item.id === requestedSection)) {
+      if (requestedSection && sectionIds.includes(requestedSection)) {
         return requestedSection;
       }
-      return settingsSectionItems.some(item => item.id === previous)
+      return sectionIds.includes(previous)
         ? previous
-        : settingsSectionItems[0]?.id || '';
+        : sectionIds[0] || '';
     });
-  }, [defaultSection, isOpen, settingsSectionItems, settingsTab]);
+  }, [defaultSection, isOpen, settingsSectionIds, settingsTab]);
 
   const selectedTeamUsers = useMemo(() => {
     if (!selectedTeamId) {
@@ -2087,6 +2098,10 @@ export const SettingsDialog = memo(function SettingsDialog({
 
   const renderActiveSettingsContent = () => {
     switch (activeSettingsSectionId) {
+      case 'account-teams':
+        return <ManagementSettings view="teams" />;
+      case 'account-pipelines':
+        return <ManagementSettings view="pipelines" />;
       case 'account-management-profile':
         return (
           <div className="space-y-4">
@@ -2332,7 +2347,7 @@ export const SettingsDialog = memo(function SettingsDialog({
           </div>
         );
       case 'billing-overview':
-        return <SubscriptionIntroduction userId={user?.id} client={settingsPublicApiClient} nativeStatus={isCustomerHostGuestView() || typeof window.electronAPI?.invoke === 'function' ? readNativeSubscription : undefined} openExternal={isCustomerHostGuestView() || typeof window.electronAPI?.invoke === 'function' ? handleOpenExternalUrl : undefined} />;
+        return <SubscriptionIntroduction nativeCheckout={typeof window.electronAPI?.invoke === 'function' ? () => typedApi.post('/subscriptions/checkout', { plan: 'Pro' }) : undefined} userId={user?.id} client={settingsPublicApiClient} nativeStatus={isCustomerHostGuestView() || typeof window.electronAPI?.invoke === 'function' ? readNativeSubscription : undefined} openExternal={isCustomerHostGuestView() || typeof window.electronAPI?.invoke === 'function' ? handleOpenExternalUrl : undefined} />;
       case 'account-spoof':
         return (
           <div className={settingsWarningCardClassName}>
@@ -2764,13 +2779,7 @@ export const SettingsDialog = memo(function SettingsDialog({
                 <p className="text-sm font-medium text-slate-100">{t('settings.chatAi')}</p>
                 <p className="mt-1 text-[11px] leading-5 text-slate-400">
                   {chatProvider
-                    ? `${providerDisplayLabel(chatProvider)}${chatModel ? ` (${chatModel})` : ''}${
-                        chatProvider === 'aglit' && aglitRoutedProvider
-                          ? ` → ${providerDisplayLabel(aglitRoutedProvider)}${
-                              aglitRoutedModel ? ` (${aglitRoutedModel})` : ''
-                            }`
-                          : ''
-                      }`
+                    ? `${providerDisplayLabel(chatProvider)}${chatModel ? ` (${chatModel})` : ''}`
                     : t('settings.notConfigured')}
                 </p>
               </div>
@@ -3248,8 +3257,9 @@ export const SettingsDialog = memo(function SettingsDialog({
     <>
       <Dialog
         isOpen={isOpen && !isLoginDialogOpen}
+        zIndex={defaultSection === 'account-model-sharing' ? 100030 : undefined}
         onClose={onClose}
-        maxWidth={selectedSettingsSectionMeta?.id === 'billing-overview' ? '6xl' : '3xl'}
+        maxWidth={['billing-overview', 'account-teams', 'account-pipelines'].includes(selectedSettingsSectionMeta?.id ?? '') ? '6xl' : '3xl'}
         title={selectedSettingsSectionMeta?.label ?? selectedSettingsTabMeta.label}
         description={
           selectedSettingsSectionMeta?.description ?? selectedSettingsTabMeta.description

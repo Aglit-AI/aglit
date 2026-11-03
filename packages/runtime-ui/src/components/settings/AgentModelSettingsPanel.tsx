@@ -11,7 +11,7 @@ export function AgentModelsSettings({ agentId, providerSettings }: {
   providerSettings?: ApiAgent['providerSettings'];
 }) {
   const [provider, setProvider] = useState<Provider | null>(providerSettings?.chatProvider ?? null);
-  const [useModelProxy,setUseModelProxy]=useState(providerSettings?.useModelProxy===true||providerSettings?.chatProvider==='aglit');
+  const [useModelProxy,setUseModelProxy]=useState(providerSettings?.useModelProxy===true);
   const [model, setModel] = useState(providerSettings?.chatModel ?? '');
   const [attempt, setAttempt] = useState(0);
   const [proxySettingsSupported,setProxySettingsSupported]=useState(false);
@@ -61,10 +61,11 @@ export function AgentModelsSettings({ agentId, providerSettings }: {
 
   return <div className="space-y-5">
     <p className="text-sm text-neutral-500">Choose the provider and model for new chats.</p>
-    {ready ? <ProviderModelSelector agentId={agentId} provider={provider} model={model}
-      appearance="light" useModelProxy={useModelProxy} onModelProxyChange={setUseModelProxy} disabled={saving} onValidityChange={setValid} onChange={(nextProvider, nextModel) => {
+    <ProviderModelSelector agentId={agentId} provider={provider} model={model}
+      appearance="light" useModelProxy={useModelProxy} onModelProxyChange={setUseModelProxy} disabled={!ready || saving} onValidityChange={setValid} onChange={(nextProvider, nextModel) => {
         setProvider(nextProvider); setModel(nextModel); setMessage(null);
-      }} /> : !error && <p role="status">Loading model settings…</p>}
+      }} />
+    {!ready && !error && <p role="status">Loading model settings…</p>}
     {error && <div role="alert" className="text-sm text-red-700">{error} {!ready && <button type="button" className="underline" onClick={() => setAttempt(value => value + 1)}>Try again</button>}</div>}
     {message && <p role="status" className="text-sm text-neutral-600">{message}</p>}
     <button type="button" className={customerSetupPrimaryButton} disabled={!ready || !valid || !provider || !model || saving}

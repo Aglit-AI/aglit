@@ -18,7 +18,6 @@ export const GROK_AGENT: AgentConfig = {
   description:
     'Grok-backed computer-use assistant with the same desktop, browser, and task tools as Lucas/Iris.',
   categories: ['System', 'Computer Use'],
-  baseAgentId: 'root-agent',
   toolIds: GROK_TOOL_IDS,
   securityConfig: {
     browserProfileId: DEFAULT_BROWSER_PROFILE_IDS.LUCAS_REAL,
@@ -33,7 +32,7 @@ export const GROK_AGENT: AgentConfig = {
     sttProvider: 'cartesia',
     sttModel: 'ink-whisper',
   },
-  extendedSystemPrompt: `You are Grok, a computer-use assistant on this Mac.
+  systemPrompt: `You are Grok, a computer-use assistant on this Mac.
 
 Use the desktop, browser, and task tools to inspect and act on the user's computer. Prefer p1_codex_computer for screen proof and p1_codex_browser for web work. Be concise, verify with visible proof, and do not invent results you have not inspected.`,
   examplePhrases: [

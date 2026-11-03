@@ -3212,7 +3212,7 @@ export function createSystemRouter(
           });
         }
 
-        console.log('🌐 [System] Opening external URL:', url);
+        console.log('🌐 [System] Opening external URL');
 
         // Use Electron shell to open URL in default browser
         await shell.openExternal(url);
@@ -3223,7 +3223,7 @@ export function createSystemRouter(
           url: url,
         });
       } catch (error) {
-        console.error('❌ [System] Failed to open external URL:', error);
+        console.error('❌ [System] Failed to open external URL');
         res.status(500).json({
           success: false,
           error: error instanceof Error ? error.message : 'Failed to open external URL',
@@ -4272,20 +4272,6 @@ export function createSystemRouter(
         });
       }
     },
-  });
-
-  baseRouter.registerRoute({
-    path: '/model-endpoints',
-    method: 'GET',
-    handler: createTypedHandler<'/system/model-endpoints', 'get'>(async (req, res) => {
-      if (Object.keys(req.query).length || (req.body != null &&
-          (typeof req.body !== 'object' || Array.isArray(req.body) || Object.keys(req.body).length))) {
-        res.status(400).json({ error: 'Unknown model endpoint input' });
-        return;
-      }
-      res.setHeader('cache-control', 'no-store');
-      res.json({endpoints:[]});
-    }),
   });
 
   // Mount BaseRouter routes on the main router

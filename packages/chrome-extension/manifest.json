@@ -1,6 +1,6 @@
 {
   "action": {
-    "default_title": "Aglit scripts and passkeys",
+    "default_title": "Aglit Browser Use",
     "default_popup": "popup.html"
   },
   "background": {
@@ -71,7 +71,7 @@
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAoLn8Hbi033a5luIavxR3Q8U6x+hwQ9tbiyeuxlIzeRlNKBiF5jzX6GMNvcAAP7MGBROgfR8xtgmA2YXlApAWAiyglKw+Ij+fMdk9DCsJXiT+mpptGyChZ946h9rkGjb3Qyh4u6Rqn5KMtlwau2Ny4Qq6ekS1UFZVPCU8KHJhGLodOGBFHFrvpQQbkIoUKLY2npn9QdbwL8Fl/YkmJtWvWaclRrApF80gPmkbLZ5xL+VAIJEFcC8GzBQj0BXgq+JkGDb2K5K++wdC6wNzoF41FJwsw1xPl0i2hk5NCJZ6bBlFIsEUaVFiiwYS+Fq1TuEFEaluWzZlDtSOrunbn47RzwIDAQAB",
   "manifest_version": 3,
   "minimum_chrome_version": "136",
-  "name": "Aglit AI",
+  "name": "Aglit Browser Use",
   "optional_permissions": [
     "downloads.open"
   ],
@@ -106,7 +106,7 @@
   "side_panel": {
     "default_path": "side-panel-loading.html"
   },
-  "version": "1.2.71",
+  "version": "1.2.72",
   "web_accessible_resources": [
     {
       "matches": [

@@ -1,4 +1,6 @@
-import { Router } from 'express';
+import { Router, type Request, type Response } from 'express';
+import { isSourceDevelopmentSdkOperator } from '../../source-development-sdk-operator';
+import { isAuthenticatedLocalSdkRequest, hasValidLocalSdkHttpAuthorization } from '../services/sdk/local-sdk-authorization';
 import { container } from 'tsyringe';
 import { customerGuestConsoleReceipt } from '../services/sdk/customer-guest-console-principal';
 import { PausedToolService, type PendingApprovalEntry } from '../runtime/desktop-approvals';
@@ -13,14 +15,66 @@ import { readSessionConfig } from '../services/chat/chat-history-service';
 import { resolveSessionPath } from '../services/chat/session-path-resolver';
 import { requireBiometricToolApproval } from '../services/tool/first-party-providers/system/tools/biometric-approval';
 
+/** The enrolled source operator may answer an existing native question, never approve a tool. */
+async function answerSourceOperatorQuestion(req: Request, res: Response, action: 'approve' | 'reject'): Promise<boolean> {
+ if (!isAuthenticatedLocalSdkRequest(req) || !hasValidLocalSdkHttpAuthorization(req.headers)) return false;
+ const storage = container.resolve<FileStorageManager>('StorageManager');
+ if (!isSourceDevelopmentSdkOperator(req, storage.userDataPath)) return false;
+ try {
+  const body = req.body;
+  if (!body || typeof body !== 'object' || Array.isArray(body) ||
+      Object.keys(body).some(key => !['agentId', 'targetSessionId', 'reason', 'userInputAnswers'].includes(key)) ||
+      typeof body.agentId !== 'string' || typeof body.targetSessionId !== 'string' ||
+      body.reason !== undefined && (typeof body.reason !== 'string' || body.reason.length > 4096))
+    throw Error('Exact native question answer required');
+  const paused = container.resolve<PausedToolService>('PausedToolService');
+  await paused.ensureStorageLoaded();
+  const original = paused.getPendingApproval(req.params.toolExecutionId);
+  if (!original?.userInputRequest) throw Error('Original native question unavailable');
+  const validate = (entry: PendingApprovalEntry) => {
+   if (entry !== original || entry.status !== 'pending' || entry.id !== req.params.toolExecutionId ||
+       entry.agentId !== body.agentId || entry.sessionId !== body.targetSessionId ||
+       entry.requestedAt !== original.requestedAt || !entry.userInputRequest ||
+       !paused.hasExecutionOwner(entry.id) || !isAuthenticatedLocalSdkRequest(req) ||
+       !hasValidLocalSdkHttpAuthorization(req.headers) ||
+       !isSourceDevelopmentSdkOperator(req, storage.userDataPath)) throw Error('Original native question unavailable');
+   if (wasSessionUserCancelled(body.targetSessionId) ||
+       readSessionTerminalReason(body.targetSessionId, body.agentId) !== null)
+     throw Error('Stopped chat cannot be resumed by an answer');
+  };
+  const assertScope = async (entry: PendingApprovalEntry) => {
+   validate(entry);
+   const config = readSessionConfig(resolveSessionPath(storage, {sessionId: body.targetSessionId, agentId: body.agentId}));
+   if (config?.taskId) {
+    const task = await container.resolve(TaskService).getTask(config.taskId);
+    if (!task || task.status !== 'active') throw Error('Held task cannot be resumed by an answer');
+   }
+   validate(entry);
+  };
+  const guard = async () => { const entry = paused.getPendingApproval(original.id);
+   if (!entry) throw Error('Original native question unavailable'); await assertScope(entry); };
+  await guard();
+  const management = container.resolve<AgentManagementService>('AgentManagementService');
+  if (action === 'approve') {
+   const result = await management.approvePendingTool(original.agentId, original.id, undefined,
+    {validate, beforeDecision: assertScope}, guard, body.userInputAnswers);
+   res.json({success: result.isError !== true});
+  } else {
+   await management.rejectPendingTool(original.agentId, original.id, body.reason, {decisionGuard: guard});
+   res.json({success: true});
+  }
+ } catch { res.status(403).json({success: false, error: 'Original native question answer is unavailable or invalid'}); }
+ return true;
+}
+
 /** Mount on the local API only, after runtimeApiAuthorization. Remote encrypted routes stay separate. */
 export function createCustomerGuestConsoleRouter(){
  const router=Router();
  for(const action of ['approve','reject'] as const)router.post(`/tools/approval/:toolExecutionId/${action}`,async(req,res,next)=>{
-  const principal=customerGuestConsoleReceipt(req);if(!principal){next();return;}
+  const principal=customerGuestConsoleReceipt(req);if(!principal){if(await answerSourceOperatorQuestion(req,res,action))return;next();return;}
   try{
    const body=req.body;
-   if(!principal||!body||typeof body!=='object'||Array.isArray(body)||Object.keys(body).some(key=>!['agentId','targetSessionId','reason','manualActionId'].includes(key))||
+   if(!principal||!body||typeof body!=='object'||Array.isArray(body)||Object.keys(body).some(key=>!['agentId','targetSessionId','reason','manualActionId','userInputAnswers'].includes(key))||
       body.agentId!==principal.agentId||typeof body.targetSessionId!=='string'||typeof req.params.toolExecutionId!=='string'||
       body.reason!==undefined&&(typeof body.reason!=='string'||body.reason.length>4096)||
       body.manualActionId!==undefined&&(typeof body.manualActionId!=='string'||body.manualActionId.length>256)||action==='reject'&&body.manualActionId!==undefined)throw Error('Exact native decision required');
@@ -45,16 +99,16 @@ export function createCustomerGuestConsoleRouter(){
     const current=paused.getPendingApproval(original.id);if(!current)throw Error('Pending request resolved');validate(current);
    };
    await guard();
-   if(action==='approve'){
+   if(action==='approve'&&!original.userInputRequest){
     const admission=await requireBiometricToolApproval({cacheKey:`native-console:${principal.deviceId}:${original.id}`,reason:'Approve this mini computer action',systemSettingsService:container.resolve(SystemSettingsService)});
     if(!admission.success)return res.status(403).json({success:false,error:'Native approval confirmation required'});
    }
    await guard();const management=container.resolve(AgentManagementService);
    if(action==='approve'){
-    const result=await management.approvePendingTool(principal.agentId,original.id,undefined,body.manualActionId,
+    const result=await management.approvePendingTool(principal.agentId,original.id,body.manualActionId,
       // After durable consumption there is no pending-map entry. Recheck live
       // principal/task/stop scope without requiring the consumed entry to reappear.
-      {validate,beforeDecision:assertScope},guard);
+      {validate,beforeDecision:assertScope},guard,body.userInputAnswers);
     return res.json({success:result.isError!==true,...(result.isError?{error:'Approved action did not complete successfully'}:{})});
    }
    await management.rejectPendingTool(principal.agentId,original.id,body.reason,{decisionGuard:guard});

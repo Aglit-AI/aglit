@@ -157,19 +157,6 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
     return agentManagementService.executeAgentTool(req, res);
   };
 
-  // Versioned tool execution endpoints
-  const executeVersionedToolHandler = (req: any, res: any) => {
-    // Add version to request for processing
-    req.body._meta = { ...req.body._meta, agentVersion: req.params.version };
-    return agentManagementService.executeAgentTool(req, res);
-  };
-
-  const executeLatestToolHandler = (req: any, res: any) => {
-    // Add 'latest' version to request for processing
-    req.body._meta = { ...req.body._meta, agentVersion: 'latest' };
-    return agentManagementService.executeAgentTool(req, res);
-  };
-
   // Read the settings memory overview.
   const getAgentMemoriesHandler = async (req: any, res: any) => {
     try {
@@ -427,12 +414,7 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
   const toolExecutionRoutes: RouteDefinition[] = [
     // Tool execution endpoints are mounted on REST for the local SDK HTTP transport.
     { path: '/:agentId/tools/execute', method: 'POST', handler: executeToolHandler },
-    {
-      path: '/:agentId/v:version/tools/execute',
-      method: 'POST',
-      handler: executeVersionedToolHandler,
-    },
-    { path: '/:agentId/latest/tools/execute', method: 'POST', handler: executeLatestToolHandler },
+
   ];
 
   // Consolidated remote authentication validates these routing selectors. They
@@ -489,7 +471,7 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
         const agent = await agentManagementService.getAgent(req.params.agentId,{skipProviderHydration:true});
         if (!agent) return res.status(404).json({error:'Agent unavailable'});
         const settings = agent.id===ROOT_AGENT_ID ? (await container.resolve(SystemSettingsService).getSettings()).providerSettings : agent.providerSettings;
-        const useModelProxy = req.query.useModelProxy===undefined ? settings?.useModelProxy===true || settings?.chatProvider==='aglit' : req.query.useModelProxy==='true';
+        const useModelProxy = req.query.useModelProxy===undefined ? settings?.useModelProxy===true : req.query.useModelProxy==='true';
         await prepareSelectedUserModelConnection(storageManager);
         let proxyingEnabled=false;
         if(hasUserModelConnectionBroker())proxyingEnabled=(await(await userModelConnections(storageManager)).snapshot()).proxying_enabled;
@@ -503,7 +485,7 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
             catalog={models,defaultModel:models.find(model=>model.id===settings?.chatModel)?.id??models[0]?.id??null};
           }
         }
-        const provider=settings?.chatProvider==='aglit' ? catalog?.models.find(model=>model.id===settings.chatModel)?.provider??catalog?.models[0]?.provider??'codex' : settings?.chatProvider??null;
+        const provider=settings?.chatProvider??null;
         await customerGuestConsoleReceipt(req)?.assertCurrent();res.setHeader('cache-control','no-store');
         return res.json({success:true,catalog,proxyingEnabled,settings:{provider,model:settings?.chatModel??null,useModelProxy}});
       } catch {return res.status(503).json({error:'Connected account model catalog unavailable'});}

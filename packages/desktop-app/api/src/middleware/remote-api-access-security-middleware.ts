@@ -1136,7 +1136,30 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
         const userQueryAgentId = sanitizeAgentIdCandidate(rawQueryAgentId);
         const userBodyAgentId = explicitBodyAgentId;
         const userParamAgentId = sanitizeAgentIdCandidate(req.params?.agentId);
-        if (userBodyAgentId) {
+        // A registered device has one employee. Its installed identity selects
+        // configuration; a caller-supplied agent ID is never another selector.
+        // Authentication, signed-channel and device access checks still run below.
+        let installedEmployeeId: string | null = null;
+        if (requestedDeviceId === getLocalSessionDeviceId() &&
+            !isRemoteAuthBootstrapRoute && !allowRemoteWithoutAgent) {
+          const registeredEmployee = await resolveKeyBoundEmployeeScope(
+            container.resolve(FileStorageManager), requestedDeviceId
+          );
+          const managedDevice = normalizeRegisteredDeviceCatalog(registeredDeviceCatalogSource).devices.some(
+            device => device.descriptor.deviceId === requestedDeviceId
+          );
+          if (managedDevice && !registeredEmployee) {
+            return res.status(403).json({error:'The device employee configuration is unavailable.'});
+          }
+          installedEmployeeId = registeredEmployee?.agentId ?? 'root-agent';
+        }
+        const claimedAgentId = userBodyAgentId ?? userQueryAgentId ?? userParamAgentId ?? explicitPathAgentId;
+        if (installedEmployeeId) {
+          if (claimedAgentId && claimedAgentId !== installedEmployeeId) {
+            return res.status(403).json({error:'The selected device has one employee.'});
+          }
+          agentId = installedEmployeeId;
+        } else if (userBodyAgentId) {
           agentId = userBodyAgentId;
           if (
             req.body &&

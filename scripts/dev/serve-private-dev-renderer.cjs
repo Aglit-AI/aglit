@@ -43,6 +43,24 @@ function start(){
   if(!fs.existsSync(published)){res.status(503).set('Cache-Control','no-store').send('Development renderer is building.');return;}
   res.type('html').set('Cache-Control','no-store').set('X-Aglit-Renderer','bundled');fs.createReadStream(published).on('error',()=>res.destroy()).pipe(res);
  });
+ // The source document imports Vite modules, not only bundled /assets files.
+ // Keep these requests on the loopback Vite server behind the existing Worker auth.
+ app.use('/remote-access',async(req,res,next)=>{
+  if(mode!=='hmr'||!['GET','HEAD'].includes(req.method)||
+     !/^\/(?:@(?:fs|id|vite|react-refresh)(?:\/|$)|src\/|node_modules\/)/.test(req.path))return next();
+  try{
+   const upstream=await fetch(`http://127.0.0.1:58884/remote-access${req.url}`,{
+    method:req.method,signal:AbortSignal.timeout(15000),
+   });
+   res.status(upstream.status).set('Cache-Control','no-store');
+   const contentType=upstream.headers.get('content-type');
+   if(contentType)res.set('Content-Type',contentType);
+   if(req.method==='HEAD')return res.end();
+   res.send(Buffer.from(await upstream.arrayBuffer()));
+  }catch{
+   res.status(503).set('Cache-Control','no-store').end('Vite source module unavailable');
+  }
+ });
  const assets=express.static(path.join(output,'dist'),{index:false,fallthrough:false,setHeaders(res,file){
   res.setHeader('Cache-Control',/[/\\][A-Za-z0-9_-]{8,}\.(?:js|css|woff2?)$/.test(file)?'public, max-age=31536000, immutable':'no-cache');
  }});

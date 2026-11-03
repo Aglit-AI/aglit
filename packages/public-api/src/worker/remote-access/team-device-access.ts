@@ -41,3 +41,39 @@ export async function authorizedTeamDeviceIds(env: Env, deviceIds: string[], ema
   }
   return allowed;
 }
+
+/** Reuse authoritative reads only inside one remote request; never across requests. */
+export function createRequestTeamAccess(env: Env, email: string) {
+  let teams: Promise<TeamDefinition[]> | undefined;
+  const readTeams = () => teams ??= teamsForEmail(env, email);
+  const decisions = new Map<string, Promise<Set<string>>>();
+  const authorize = (team: TeamDefinition, ids: string[]) => {
+    const missing = ids.filter(id => team.deviceIds.includes(id) && !decisions.has(JSON.stringify([team.teamId, id])));
+    if (missing.length) {
+      const pending = authorizedDevicesInTeam(env, team, missing, email);
+      for (const id of missing) decisions.set(JSON.stringify([team.teamId, id]), pending);
+    }
+    return Promise.all(ids.map(async id => decisions.has(JSON.stringify([team.teamId, id])) &&
+      (await decisions.get(JSON.stringify([team.teamId, id]))!).has(id)));
+  };
+  return {
+    teams: readTeams,
+    async devices(ids: string[], workspaceId?: string | null): Promise<Set<string>> {
+      const allowed = new Set<string>();
+      if (!email.trim()) return allowed;
+      for (const team of await readTeams()) {
+        if (workspaceId && team.workspaceId !== workspaceId) continue;
+        const results = await authorize(team, ids);
+        ids.forEach((id, index) => { if (results[index]) allowed.add(id); });
+      }
+      return allowed;
+    },
+    async workspaces(deviceId: string): Promise<Set<string>> {
+      const scopes = new Set<string>();
+      for (const team of await readTeams()) {
+        if ((await authorize(team, [deviceId]))[0]) scopes.add(team.workspaceId);
+      }
+      return scopes;
+    },
+  };
+}

@@ -12,10 +12,11 @@ import React, { useCallback, useRef } from 'react';
 import { ListTodo, MessageCircle, Plus, SquarePen, User } from 'lucide-react';
 
 import { AnchoredMenu } from '../AnchoredMenu';
-import { AgentMemoryDialog } from '../chat/dialog/AgentMemoryDialog';
-import { SettingsDialog } from '../settings/SettingsDialog';
 import { EmployeeDesktopPreviewPrefetch } from './EmployeeStreamThumbnail';
 import { UpgradeToProButton } from './UpgradeToProButton';
+
+const AgentMemoryDialog = React.lazy(() => import('../chat/dialog/AgentMemoryDialog').then(module => ({ default: module.AgentMemoryDialog })));
+const SettingsDialog = React.lazy(() => import('../settings/SettingsDialog').then(module => ({ default: module.SettingsDialog })));
 
 type RemoteWorkspaceHeaderProps = {
   selector: React.ReactNode;
@@ -248,21 +249,21 @@ export function RemoteWorkspaceHeader({
           </button>
         </div>
       </header>
-      <SettingsDialog
+      {showSettingsDialog ? <React.Suspense fallback={null}><SettingsDialog
         isOpen={showSettingsDialog}
         onClose={closeSettings}
         remoteAccountLabel={remoteAccountLabel}
         onRemoteAccountLogout={onRemoteAccountLogout}
-      />
+      /></React.Suspense> : null}
       {agentConfigTarget ? (
-        <AgentMemoryDialog
+        <React.Suspense fallback={null}><AgentMemoryDialog
           isOpen={agentConfigOpen}
           onClose={closeAgentConfig}
           agentId={agentConfigTarget.agentId}
           agentName={agentConfigTarget.agentName ?? undefined}
           initialAgentConfig={agentConfigTarget.initialAgentConfig ?? null}
           equipmentDevices={agentConfigTarget.device ? [agentConfigTarget.device] : []}
-        />
+        /></React.Suspense>
       ) : null}
     </>
   );

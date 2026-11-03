@@ -10,10 +10,11 @@ function text(value, maximum, label) {
   if (typeof value !== 'string' || !value.trim() || value.length > maximum || /[\x00-\x1f\x7f]/.test(value)) throw Error('Invalid pipeline ' + label);
 }
 function parsePipelineConfig(value) {
-  object(value, ['version', 'name', 'selfUpdate', 'description', 'cache', 'inputs', 'watch', 'stages'], 'configuration');
+  object(value, ['version', 'name', 'selfUpdate', 'description', 'cache', 'inputs', 'watch', 'stages', 'repair'], 'configuration');
   if (value.version !== 1) throw Error('Unsupported pipeline config version');
   text(value.name, 160, 'name');
   if(value.selfUpdate!==undefined&&typeof value.selfUpdate!=='boolean')throw Error('Invalid pipeline self-update policy');
+  if(value.repair!==undefined){object(value.repair,['enabled','notify'],'repair policy');if(Object.values(value.repair).some(item=>typeof item!=='boolean'))throw Error('Invalid pipeline repair policy');}
   if (value.description !== undefined) text(value.description, 2000, 'description');
   object(value.cache, ['directory'], 'cache');
   text(value.cache.directory, 1024, 'cache directory');
@@ -27,10 +28,11 @@ function parsePipelineConfig(value) {
   let commands = 0, branches = 0;
   const keys = new Set();
   function command(item, workflow, scope) {
-    object(item, workflow ? ['id','name','command','agent','runner','retry'] : ['id','name','command','runner','url','text','metadata','workflows','retry','enabledByDefault','needs'], workflow ? 'workflow' : 'stage');
+    object(item, workflow ? ['id','name','command','agent','runner','retry','acceptance'] : ['id','name','command','runner','url','text','metadata','workflows','retry','enabledByDefault','needs'], workflow ? 'workflow' : 'stage');
     if (!id.test(item.id || '') || (workflow ? Number(Object.hasOwn(item,'command')) + Number(Object.hasOwn(item,'agent')) !== 1 : !Object.hasOwn(item,'command'))) throw Error('Pipeline commands require an id and exactly one execution kind');
     if (item.command !== undefined && !script.test(item.command)) throw Error('Invalid pipeline package script');
     if (item.agent !== undefined && (typeof item.agent !== 'string' || !item.agent.trim() || item.agent.length > 16000 || item.agent.includes('\0'))) throw Error('Invalid pipeline agent instruction');
+    if(item.acceptance!==undefined){object(item.acceptance,['target'],'agent acceptance');if(!workflow||!item.agent||!['miki','joe','ios','android'].includes(item.acceptance.target))throw Error('Invalid pipeline agent acceptance');}
     if (item.retry !== undefined && !['manual','automatic'].includes(item.retry)) throw Error('Invalid pipeline retry policy');
     if (item.enabledByDefault !== undefined && typeof item.enabledByDefault !== 'boolean') throw Error('Invalid pipeline initial gate');
     const key = scope + '/' + item.id;
@@ -85,7 +87,7 @@ function parsePipelineConfig(value) {
   }
   sequence(value.stages, '', 0);
   // Clone so a caller cannot mutate a validated persisted plan through aliases.
-  return JSON.parse(JSON.stringify({...value,selfUpdate:value.selfUpdate ?? true}));
+  return JSON.parse(JSON.stringify({...value,selfUpdate:value.selfUpdate ?? true,repair:{enabled:value.repair?.enabled ?? true,notify:value.repair?.notify ?? true}}));
 }
 /** Lists are sequential, named parallel members split, following entries join.
  * Workflows are sequential commands belonging to their enclosing stage. */
@@ -108,7 +110,7 @@ function compilePipelineConfig(input) {
           const workflowKey = (scope ? scope + '/' : '') + workflow.id;
           const workflowPlatform=workflow.runner?.platform ?? platform, workflowEmployee=workflow.runner ? workflow.runner.employeeId : employeeId;
           nodes.push({key:workflowKey, branch:scope, stageId:item.id, workflow:true,
-            ...(workflow.command ? {command:workflow.command} : {agent:workflow.agent}), name:workflow.name ?? workflow.id, retry:workflow.retry ?? 'manual', needs:[...tail], ...(workflowPlatform ? {platform:workflowPlatform} : {}), ...(workflowEmployee ? {employeeId:workflowEmployee} : {})});
+            ...(workflow.command ? {command:workflow.command} : {agent:workflow.agent}), ...(workflow.acceptance?{acceptance:{...workflow.acceptance}}:{}), name:workflow.name ?? workflow.id, retry:workflow.retry ?? 'manual', needs:[...tail], ...(workflowPlatform ? {platform:workflowPlatform} : {}), ...(workflowEmployee ? {employeeId:workflowEmployee} : {})});
           tail = [workflowKey];
         }
       }

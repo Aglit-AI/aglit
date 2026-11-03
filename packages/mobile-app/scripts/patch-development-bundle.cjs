@@ -30,9 +30,44 @@ function patch(ios) {
   project = project.replace('export SKIP_BUNDLING=1', 'unset SKIP_BUNDLING');
   const marker = 'expo-configure-project.sh\\\"\\n';
   if (project.split(marker).length !== 2) throw Error('Expected one Expo configure phase');
-  const command = `\"${process.execPath}\" \"${configure}\" \"$SRCROOT\"\n`;
+  const command = `"${process.execPath}" "${configure}" "$SRCROOT"\n`;
   project = project.replace(marker, marker + JSON.stringify(command).slice(1,-1));
   fs.writeFileSync(projectPath, patchEmbeddedFallback(project));
+  const podfile = path.join(ios, 'Podfile');
+  fs.writeFileSync(podfile, patchExpoPostIntegrate(fs.readFileSync(podfile, 'utf8'), command));
+}
+// CocoaPods recreates Expo's app build phase after this preparation patch.
+// Reattach the Dev-only filter after integration so it runs after generation.
+function patchExpoPostIntegrate(podfile, command, node = process.execPath,
+  configure = path.join(__dirname, 'configure-development-bundle.cjs')) {
+  const marker = '# Aglit Dev provider filter after CocoaPods integration';
+  if (podfile.includes(marker)) {
+    if (!podfile.includes(JSON.stringify(command))) throw Error('Existing Dev filter command changed');
+    return podfile;
+  }
+  const hooks = [...podfile.matchAll(/^[ \t]*post_integrate\s+do\s*\|([a-z_]\w*)\|[ \t]*$/gm)];
+  if (hooks.length > 1 || (!hooks.length && /^\s*post_integrate\b/m.test(podfile))) {
+    throw Error('Unrecognized Podfile post_integrate must be reviewed');
+  }
+  const installer = hooks[0]?.[1] || 'installer';
+  const body = `  ${marker}
+  aglit_projects = ${installer}.aggregate_targets.map(&:user_project).compact.uniq { |project| project.path.to_s }
+  aglit_targets = aglit_projects.flat_map { |project| project.targets.select { |target| target.name == 'AglitAI' } }
+  raise 'Exact Dev app target required' unless aglit_targets.length == 1
+  aglit_phases = aglit_targets.first.shell_script_build_phases.select { |phase| phase.name == '[Expo] Configure project' }
+  raise 'Exact Expo generation phase required' unless aglit_phases.length == 1
+  aglit_command = ${JSON.stringify(command)}
+  unless aglit_phases.first.shell_script.include?(aglit_command)
+    aglit_phases.first.shell_script += "\\n" unless aglit_phases.first.shell_script.end_with?("\\n")
+    aglit_phases.first.shell_script += aglit_command
+  end
+  aglit_targets.first.project.save
+  aglit_ios = File.dirname(${installer}.sandbox.root.to_s)
+  raise 'Dev provider filtering failed after Pods' unless system(${JSON.stringify(node)}, ${JSON.stringify(configure)}, aglit_ios)
+`;
+  // Preserve the caller's existing integration callback rather than replacing it.
+  if (hooks.length) return podfile.replace(hooks[0][0], hooks[0][0] + '\n' + body);
+  return podfile + '\npost_integrate do |installer|\n' + body + 'end\n';
 }
 // Expo's devtools socket rejects file bundles. Embed production JavaScript in
 // the Debug native shell; the private Metro source still serves development JS.
@@ -50,5 +85,5 @@ function patchEmbeddedFallback(project) {
   const offset = start + match.index + 'shellScript = '.length;
   return project.slice(0, offset) + JSON.stringify(script) + project.slice(offset + match[1].length);
 }
-module.exports = {patch, patchEmbeddedFallback};
+module.exports = {patch, patchEmbeddedFallback, patchExpoPostIntegrate};
 if (require.main === module) patch(process.argv[2]);

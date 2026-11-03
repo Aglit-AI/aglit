@@ -1,4 +1,4 @@
-import { useCallback, useMemo } from 'react';
+import { lazy, Suspense, useCallback, useMemo } from 'react';
 
 import { isCustomerHostGuestView } from '../../../api/customer-host-transport';
 
@@ -15,8 +15,9 @@ import {
   useWebChatDockStore,
 } from '../../../stores/webChatDockStore';
 import type { AuthorizedRemoteScope } from '../../../utils/remoteBootstrapFailurePolicy';
-import { WebChatDock } from './WebChatDock';
 import { closeMiniChat, expandMiniChat } from './miniChatNavigation';
+
+const WebChatDock = lazy(() => import('./WebChatDock').then(module => ({ default: module.WebChatDock })));
 
 export function UniversalChatDock({
   authorizedScopes,
@@ -81,17 +82,18 @@ export function UniversalChatDock({
     expandMiniChat(chat);
   }, []);
 
-  if (activeAccountScopeKey !== accountScopeKey) return null;
+  if (activeAccountScopeKey !== accountScopeKey || dockChats.length === 0) return null;
 
   return (
-    <WebChatDock
+    <Suspense fallback={null}><WebChatDock
       key={accountScopeKey ?? 'unscoped'}
       chats={visibleDockChats}
       reservePendingPositions={restoring || layoutRestoring}
-      layoutChats={dockChats}
+      layoutChats={dockChats.filter(chat => chat.openReason !== 'restored' ||
+        authorizedChatKeys.includes(miniChatIdentityKey(chat)))}
       excludedChatKey={excludedIdentity ? miniChatIdentityKey(excludedIdentity) : null}
       onClose={handleCloseDockChat}
       onExpand={handleExpandDockChat}
-    />
+    /></Suspense>
   );
 }

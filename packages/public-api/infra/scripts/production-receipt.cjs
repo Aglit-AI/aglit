@@ -92,21 +92,25 @@ function validateClosure(value,operationId,sourceCommit){
     if(value.kind!=='aglit-public-api-publisher-closure-v1'||!proof.uuid.test(value.attemptId||'')||!Number.isSafeInteger(value.workerPid)||value.workerPid<2||typeof value.workerBirth!=='string'||!value.workerBirth||!Number.isFinite(Date.parse(value.finishedAt))||Date.parse(value.finishedAt)>value.observedAt)proof.fail();
   }
 }
-function reconciledPublication(prior,before){
+function reconciledPublication(prior,expectedAfter){
   const capsule=path.join(store,prior.id),file=path.join(capsule,'reconciliation.json'),held=required(file),saved=json(held.bytes);
   proof.closed(saved,['kind','id','sourceCommit','intentSha256','previousSelectionSha256','reconciledAt','outcome','steps','after','nativeClosure']);
-  if(held.sha256!==prior.receiptSha256||saved.kind!=='aglit-public-api-production-reconciliation-v1'||saved.id!==prior.id||saved.sourceCommit!==prior.sourceCommit||!['partial','rejected','unchanged','complete'].includes(saved.outcome)||prior.status!==reconciliationStatus(saved.outcome)||!proof.equal(saved.after,before)||!Array.isArray(saved.steps)||saved.steps.length<1||saved.steps.length>4||(saved.outcome==='complete')!==(saved.steps.length===4))proof.fail();
+  if(held.sha256!==prior.receiptSha256||saved.kind!=='aglit-public-api-production-reconciliation-v1'||saved.id!==prior.id||saved.sourceCommit!==prior.sourceCommit||!['partial','rejected','unchanged','complete'].includes(saved.outcome)||prior.status!==reconciliationStatus(saved.outcome)||expectedAfter!==undefined&&!proof.equal(saved.after,expectedAfter)||!Array.isArray(saved.steps)||saved.steps.length<1||saved.steps.length>4||(saved.outcome==='complete')!==(saved.steps.length===4))proof.fail();
+  // A closed reconciliation proves historical state, not permanent ownership of live versions.
+  // Pending recovery still supplies expectedAfter to require exact fresh provider equality.
+  const after=saved.after;
+  if(!Array.isArray(after)||after.length!==proof.bindings.length||after.some((worker,index)=>worker?.name!==proof.bindings[index].name))proof.fail();
   const original=required(path.join(capsule,'intent.json')),pending=required(path.join(capsule,'pending-selection.json')),selected=selection(pending),intent=json(original.bytes);
   if(original.sha256!==saved.intentSha256||pending.sha256!==saved.previousSelectionSha256||selected.status!=='pending'||selected.id!==prior.id||selected.sourceCommit!==prior.sourceCommit||intent.id!==prior.id||intent.snapshot?.sourceCommit!==prior.sourceCommit)proof.fail();
   validTime(intent.startedAt,saved.reconciledAt);
-  const inactive=['rejected','unchanged'].includes(saved.outcome);if(inactive&&(saved.steps.length!==1||!proof.equal(intent.before,before)))proof.fail();
+  const inactive=['rejected','unchanged'].includes(saved.outcome);if(inactive&&(saved.steps.length!==1||!proof.equal(intent.before,after)))proof.fail();
   for(let index=0;index<saved.steps.length;index++){
     const step=saved.steps[index];proof.closed(step,['number','config','intentSha256','outputSha256','resultSha256','versionId']);
     if(step.number!==index+1||step.config!==proof.bindings[index].config||saved.outcome==='complete'&&step.resultSha256===null||[step.intentSha256,step.outputSha256,...(step.resultSha256===null?[]:[step.resultSha256])].some(value=>!/^[a-f0-9]{64}$/.test(value||'')))proof.fail();
     if(inactive){
       const paths=stepFiles(capsule,1),input=required(paths.intent),failed=required(paths.output);
       if(step.versionId!==null||step.resultSha256!==null||input.sha256!==step.intentSha256||failed.sha256!==step.outputSha256||inactiveOutput(failed,deploymentArgs(intent.snapshot.workers[0]))!==saved.outcome)proof.fail();
-    }else if(!proof.uuid.test(step.versionId||'')||step.versionId!==before[index].versionId)proof.fail();
+    }else if(!proof.uuid.test(step.versionId||'')||step.versionId!==after[index].versionId)proof.fail();
   }
   validateClosure(saved.nativeClosure,prior.id,prior.sourceCommit);
   if(saved.nativeClosure.observedAt>saved.reconciledAt)proof.fail();
@@ -127,7 +131,7 @@ async function beginPublication(options={}){
   if(prior?.status==='pending')proof.fail();
   const deadline=AbortSignal.timeout(180000),before=[];
   for(const worker of snapshot.workers){preflightPhase='provider-active-'+worker.name;const observed=await proof.active(worker,credential,deadline);preflightPhase='provider-enrollment-'+worker.name;enrolled(worker,observed,requireAPNs);before.push(observed);}
-  preflightPhase='publication-reconciliation';if(['reconciled-partial','reconciled-rejected','reconciled-unchanged','reconciled-complete'].includes(prior?.status))reconciledPublication(prior,before);
+  preflightPhase='publication-reconciliation';if(['reconciled-partial','reconciled-rejected','reconciled-unchanged','reconciled-complete'].includes(prior?.status))reconciledPublication(prior);
   preflightPhase='publication-source-unchanged';proof.unchanged(snapshot);
   preflightPhase='publication-intent';
   const id=crypto.randomUUID(),capsule=path.join(store,id);files.exclusiveDirectory(capsule);

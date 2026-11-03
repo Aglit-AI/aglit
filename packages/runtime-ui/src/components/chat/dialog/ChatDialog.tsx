@@ -2015,16 +2015,19 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const agent = resolvedAgent;
   const agentConfig = resolvedApiAgent;
   const resolvedAgentName = useMemo(() => {
+    const sessionName =
+      (currentSession?.agentId === agentId ? currentSession.agentName?.trim() : '') ||
+      (initialSession?.agentId === agentId ? initialSession.agentName?.trim() : '');
+    if (sessionName) {
+      return sessionName;
+    }
     const name = agent?.name?.trim();
     if (name && name.length > 0) {
       return name;
     }
-    const sessionName = currentSession?.agentName?.trim() || initialSession?.agentName?.trim();
-    if (sessionName) {
-      return sessionName;
-    }
     return 'Assistant';
-  }, [agent?.name, currentSession?.agentName, initialSession?.agentName]);
+  }, [agent?.name, agentId, currentSession?.agentId, currentSession?.agentName,
+    initialSession?.agentId, initialSession?.agentName]);
   const queueing = queueSubmitting;
   useProviderQuotaDialogSync({
     currentSession,
@@ -5922,22 +5925,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     setSessionMetadata(sessionIdForStreams, agentId, resolvedAgentName ?? null);
   }, [sessionIdForStreams, agentId, resolvedAgentName, setSessionMetadata]);
 
-  const handleFollowUpSuggestionClick = useCallback(
-    (suggestion: string) => {
-      const normalizedSuggestion = suggestion.trim();
-      if (normalizedSuggestion.length > 0) {
-        trackChatInteraction('chat_follow_up_suggestion_selected', {
-          suggestion_length: normalizedSuggestion.length,
-        });
-      }
-      if (isVoiceMode && normalizedSuggestion) {
-        showTransientLastUserMessage(normalizedSuggestion);
-      }
-      handleExamplePhraseClick(suggestion);
-    },
-    [handleExamplePhraseClick, isVoiceMode, showTransientLastUserMessage, trackChatInteraction]
-  );
-
   useEffect(() => {
     const pendingMessage = pendingWakeWordMessageDirect?.trim();
     if (!sessionIdForStreams || !pendingMessage) return;
@@ -6675,14 +6662,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         onClick: openProviderQuotaDialog,
       }
     : null;
-  const suppressInputSuggestions =
-    stopAvailable ||
-    isChatActive ||
-    chatSessionRecordActive ||
-    hasRemoteChatSessionContext ||
-    loading ||
-    hydratingSession ||
-    localSendPending;
   // Empty new chats hydrate with zero messages. Treating that as input loading
   // turns Send into Stop and swallows the first user message.
   const shouldShowHydrationAsInputLoading =
@@ -7101,21 +7080,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
             localSendPending ||
             stopAvailable
           }
-          suggestions={{
-            followUpSuggestions: suppressInputSuggestions
-              ? []
-              : sessionForTimeline?.followUpSuggestions,
-            prewarmSuggestions: [],
-            learnedSuggestions: [],
-            awaitingUserMessage:
-              !suppressInputSuggestions &&
-              userMessageSentCounter === 0 &&
-              !sessionForTimeline.messages?.some(
-                message => message.role === 'user' && !message.hidden
-              ) &&
-              awaitingUserMessage,
-            onSuggestionClick: handleFollowUpSuggestionClick,
-          }}
           quotaNotice={providerQuotaNotice ?? undefined}
           todo={{
             onQueueClick: handleQueue,

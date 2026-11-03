@@ -394,3 +394,5 @@ original immutable ASIF directory while appending new chunks. The ASIF metadata
 chunk in the admitted image is `0xffffffff`, not an all-ones 64-bit sentinel.
 Fixture success is separate from the canonical tool request, real guest APFS
 growth, positive OS shutdown and subsequent normal application reopen.
+
+When moving management UI into the shared renderer, exercise its actual Vite imports as well as the compatibility module compiler. A relative CommonJS file can pass an isolated bundle but fail browser HMR with a missing named export; use the canonical contract through the prepared ESM management dependency. Verify tab unmount and real authorization failures, and keep an unauthenticated component check distinct from signed-in acceptance.

@@ -43,10 +43,6 @@ const generatedWorkspacesPath = path.resolve(
   __dirname,
   '../../pipeline-app/data/generated-enterprise-workspaces.json'
 );
-const enterpriseWorkspaceAssetsRoot = path.resolve(
-  __dirname,
-  '../../pipeline-app/workspaces/enterprise/dist/defaults/workspaces'
-);
 const publicApiCompanyAssetsRoot = path.resolve(__dirname, '../company-assets');
 const standaloneWorkspaceRoots = {
   'aglit-workspace': path.resolve(__dirname, '../../pipeline-app/workspaces/aglit/dist/defaults'),
@@ -648,18 +644,7 @@ for (const workspaceEntry of generatedWorkspaces.workspaces || []) {
     );
     continue;
   }
-  const copiedFromKey = workspaceKey
-    ? copyWorkspaceCompanyAssets(
-        workspaceEntry,
-        path.join(enterpriseWorkspaceAssetsRoot, workspaceKey, 'assets')
-      )
-    : false;
-  if (workspaceSlug && !copiedFromKey) {
-    copyWorkspaceCompanyAssets(
-      workspaceEntry,
-      path.resolve(__dirname, '../../pipeline-app/workspaces/enterprise/dist/defaults/assets', workspaceSlug)
-    );
-  }
+
 }
 
 if (existsSync(publicApiCompanyAssetsRoot)) {

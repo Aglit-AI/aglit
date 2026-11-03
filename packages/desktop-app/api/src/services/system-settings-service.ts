@@ -2,7 +2,6 @@ import { inject, singleton } from 'tsyringe';
 import { FileStorageManager } from './core/file-storage-manager';
 import { assertLocalSessionDeviceId, setLocalSessionDeviceId } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
 import {
-  sanitizeAglitRouteTargets,
   Provider,
   ProviderModelSettings,
   RegisteredEndpoint,
@@ -499,6 +498,10 @@ export class SystemSettingsService {
     if (updates.providerSettings && typeof updates.providerSettings === 'object') {
       const ps: ProviderModelSettings = {};
 
+      if ('useModelProxy' in updates.providerSettings) {
+        if (typeof updates.providerSettings.useModelProxy !== 'boolean') throw Error('Invalid model proxy selection');
+        ps.useModelProxy = updates.providerSettings.useModelProxy;
+      }
       // Chat provider settings
       if ('chatProvider' in updates.providerSettings) {
         const val = updates.providerSettings.chatProvider;
@@ -507,18 +510,6 @@ export class SystemSettingsService {
       if ('chatModel' in updates.providerSettings) {
         const val = updates.providerSettings.chatModel;
         ps.chatModel = typeof val === 'string' ? val : undefined;
-      }
-      if ('aglitRoutedProvider' in updates.providerSettings) {
-        const val = updates.providerSettings.aglitRoutedProvider;
-        ps.aglitRoutedProvider = typeof val === 'string' ? (val as Provider) : undefined;
-      }
-      if ('aglitRoutedModel' in updates.providerSettings) {
-        const val = updates.providerSettings.aglitRoutedModel;
-        ps.aglitRoutedModel = typeof val === 'string' ? val : undefined;
-      }
-      if ('aglitRouteTargets' in updates.providerSettings) {
-        const val = updates.providerSettings.aglitRouteTargets;
-        ps.aglitRouteTargets = Array.isArray(val) ? sanitizeAglitRouteTargets(val) : undefined;
       }
       if ('chatEndpointId' in updates.providerSettings) {
         const val = updates.providerSettings.chatEndpointId;

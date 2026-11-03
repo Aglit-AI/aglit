@@ -502,8 +502,6 @@ export const useSessionLifecycle = (params: UseSessionLifecycleParams) => {
             // null must invalidate an older sessionStorage approval after refresh.
             pausedAction: resolveAuthoritativePausedAction(toolChunk),
             sessionContext: mergedContext,
-            followUpSuggestions:
-              baseConversation.followUpSuggestions ?? toolChunk.followUpSuggestions,
             bugs: baseConversation.bugs ?? toolChunk.bugs,
           })
         );

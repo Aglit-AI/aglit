@@ -642,8 +642,6 @@ interface AvatarToolArgs {
   force_file?: boolean;
   /** Optional custom output path for pre-caching audio (internal use) */
   output_path?: string;
-  /** Follow-up suggestions to show after speaking (1-3 contextual prompts) */
-  suggestions?: string[];
   /** Optional avatar ID - uses avatar's voice for speak action */
   avatarId?: string;
   /** Sample text for test_avatar action */
@@ -825,7 +823,6 @@ export class AvatarTool extends BaseTool {
         use_cached,
         force_file,
         output_path,
-        suggestions,
         proof,
         __remoteAccess,
       } = args as AvatarToolArgs;
@@ -875,6 +872,12 @@ export class AvatarTool extends BaseTool {
         });
       }
 
+      const nativeSpeechOwner = action === 'speak' && context?.sessionId && context.agentId && context.id
+        ? (await import('../../../../provider/codex-native-invocation')).nativeFinalOwnerForTool(
+            context.sessionId, context.agentId, context.id
+          )
+        : null;
+      let nativeSpeechReceipt: Record<string, unknown> | undefined;
       let resolvedSpeakProof: { imageAssetUri: string; caption?: string } | undefined;
       if (action === 'speak' && proof !== undefined) {
         if (!proof || typeof proof !== 'object' || Array.isArray(proof)) {
@@ -1612,15 +1615,6 @@ export class AvatarTool extends BaseTool {
             resultData.streamed = true;
             resultData.playedLocally = true;
           }
-          // Include follow-up suggestions if provided
-          if (suggestions && Array.isArray(suggestions) && suggestions.length > 0) {
-            const validSuggestions = suggestions
-              .filter((s): s is string => typeof s === 'string' && s.trim().length > 0)
-              .slice(0, 3); // Max 3 suggestions
-            if (validSuggestions.length > 0) {
-              resultData.followUpSuggestions = validSuggestions;
-            }
-          }
           // Include animation timeline if TTS returned any
           if (ttsResult?.animations && ttsResult.animations.length > 0) {
             resultData.animations = ttsResult.animations;
@@ -1651,6 +1645,19 @@ export class AvatarTool extends BaseTool {
               updatedAt: Date.now(),
             });
           }
+          if (nativeSpeechOwner) {
+            nativeSpeechReceipt = {
+              executionId: context!.id,
+              ...nativeSpeechOwner,
+              ...(!streamed && !audioSkipped && !ttsDegradedReason && audioPath ? { audioPath } : {}),
+              ...(resolvedSpeakProof ? { proof: {
+                assetUri: resolvedSpeakProof.imageAssetUri,
+                mimeType: 'image/png',
+                thumbnailAssetUri: resolvedSpeakProof.imageAssetUri,
+                caption: resolvedSpeakProof.caption,
+              } } : {}),
+            };
+          } else {
           deliverAssistantTimelineMessage({
             agentId: context?.agentId,
             sessionId: context?.sessionId,
@@ -1662,6 +1669,9 @@ export class AvatarTool extends BaseTool {
                 : 'avatar_speak',
             metadata: {
               fromVoiceSpeech: true,
+              ...(typeof context?.id === 'string' && context.id.trim()
+                ? { toolExecutionId: context.id.trim() }
+                : {}),
               ...(streamed || audioSkipped || ttsDegradedReason || !audioPath ? {} : { audioPath }),
             },
             proof: resolvedSpeakProof
@@ -1674,6 +1684,7 @@ export class AvatarTool extends BaseTool {
               : undefined,
           });
           void this.postEmailRelayForSpeak(displayText, context);
+          }
           break;
         }
         case 'look_at':
@@ -1788,7 +1799,7 @@ export class AvatarTool extends BaseTool {
 
       // Debug: log resultData before returning to trace animation flow
       if (action === 'speak') {
-        if (typeof resultData.text === 'string') {
+        if (!nativeSpeechOwner && typeof resultData.text === 'string') {
           // The visible acknowledgement is already persisted by this point. Push delivery can
           // involve durable-store and network work, so it must never delay the speak response.
           setImmediate(() => {
@@ -1808,7 +1819,6 @@ export class AvatarTool extends BaseTool {
                     context.sessionId,
                     resultData.text,
                     '',
-                    undefined,
                     resolvedSpeakProof?.imageAssetUri,
                     'speak'
                   );
@@ -1832,7 +1842,9 @@ export class AvatarTool extends BaseTool {
         });
       }
 
-      return this.createSuccessResult(resultData, 'system', message);
+      const result = this.createSuccessResult(resultData, 'system', message);
+      if (nativeSpeechReceipt) result._meta = { ...result._meta, nativeSpeechReceipt };
+      return result;
     } catch (error: any) {
       console.error('[AvatarTool] Error:', error);
       return this.createErrorResult(error.message || 'Avatar action failed', {

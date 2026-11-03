@@ -140,7 +140,7 @@ export async function handleTaskApprovalAction(
     },
     sanitize: sanitizeToolResponseForStorage,
     approve: (entry, decisionActor, validate) =>
-      management.approvePendingTool(entry.agentId, entry.id, undefined, undefined, {
+      management.approvePendingTool(entry.agentId, entry.id, undefined, {
         decisionActor,
         validate,
         beforeDecision,

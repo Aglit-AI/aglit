@@ -48,9 +48,17 @@ function start(filename) {
     return {host: '127.0.0.1', port: hostname === 'metro.aglit.app' ? config.metroPort : hostname === 'aglit.app' || hostname === 'www.aglit.app' ? config.webPort : config.appPort};
   }
   // Multiplex module requests over HTTPS; WebSocket clients retain HTTP/1.1 upgrades.
-  const diagnosticUntil = Date.now() + 10 * 60_000;
+  let diagnosticUntil = Date.now() + 10 * 60_000;
   let diagnosticRemaining = 100;
+  let moduleErrorRemaining = 30;
+  let pendingRemaining = 20;
   const requestBudget = {phone: 500, metro: 100, other: 150};
+  const renewDiagnostics = () => {
+    diagnosticUntil = Date.now() + 10 * 60_000;
+    diagnosticRemaining = 100; moduleErrorRemaining = 30; pendingRemaining = 20;
+    requestBudget.phone = 500; requestBudget.metro = 100; requestBudget.other = 150;
+  };
+  process.on('SIGUSR2', renewDiagnostics);
   const server = http2.createSecureServer({cert, key, minVersion: 'TLSv1.2', allowHTTP1: true, settings: {maxConcurrentStreams: 128}}, (request, response) => {
     const forwardedHost = request.headers.host || request.headers[':authority'];
     const forwardedHeaders = Object.fromEntries(Object.entries(request.headers).filter(([name]) => !name.startsWith(':')));
@@ -79,7 +87,17 @@ function start(filename) {
     let upstreamMs = null, sentBytes = 0, logged = false;
     const phone = /iphone|aglit-mobile/i.test(request.headers['user-agent'] || '');
     const client = phone ? 'phone' : metroBundle ? 'metro' : 'other';
-    if (phone && Date.now() < diagnosticUntil && requestBudget.phone-- > 0)
+    const pendingTimer = setTimeout(() => {
+      if ((metroBundle || /^\/remote-access\/(?:@|src\/|node_modules\/)/.test(request.url.split('?')[0])) &&
+          Date.now() < diagnosticUntil && pendingRemaining-- > 0)
+        console.error(JSON.stringify({event:'private-dev-pending',at:new Date().toISOString(),
+          client, path:request.url.split('?')[0], ms:Math.round(performance.now()-started),
+          upstreamMs, headersSent:response.headersSent, sentBytes}));
+    }, 15000);
+    pendingTimer.unref();
+    response.once('finish', () => clearTimeout(pendingTimer));
+    response.once('close', () => clearTimeout(pendingTimer));
+    if (phone && Date.now() < diagnosticUntil && requestBudget.phone > 0)
       console.log(JSON.stringify({event:'private-dev-request-start',at:new Date().toISOString(),host:forwardedHost,path:request.url.split('?')[0],client}));
     for (const name of ['write', 'end']) {
       const original = response[name].bind(response);
@@ -92,6 +110,13 @@ function start(filename) {
       if (logged) return;
       logged = true;
       const ms = Math.round(performance.now() - started);
+      const moduleFailure = /^\/remote-access\/(?:@|src\/|node_modules\/)/.test(request.url.split('?')[0]) &&
+        (response.statusCode >= 400 || !complete || String(response.getHeader('content-type') || '').includes('text/html'));
+      if (Date.now() < diagnosticUntil && moduleFailure && moduleErrorRemaining-- > 0) {
+        console.error(JSON.stringify({event: 'private-dev-module-failure', at: new Date().toISOString(),
+          host: forwardedHost, path: request.url.split('?')[0], client, status: response.statusCode,
+          complete, ms, upstreamMs, sentBytes, contentType: response.getHeader('content-type') || null}));
+      }
       if (Date.now() > diagnosticUntil || requestBudget[client] <= 0 ||
           !(phone || metroBundle || response.statusCode >= 500 || ms > 1500 && /\.(?:js|mjs|css)$/.test(request.url.split('?')[0]))) return;
       requestBudget[client]--;
@@ -105,7 +130,10 @@ function start(filename) {
     // React Native accepts a plain bundle too. Metro's multipart progress
     // envelope hides its cache validator and prevents native cache reuse.
     if (metroBundle) forwardedHeaders.accept = 'application/javascript';
-    const upstream = http.request({...destination, method: request.method, path: destination.path || request.url,
+    let upstream;
+    const moduleRequest = /^\/remote-access\/(?:@|src\/|node_modules\/|assets\/)/.test(request.url.split('?')[0]);
+    const forward = (retry = false) => {
+    const current = http.request({...destination, agent: retry ? false : undefined, method: request.method, path: destination.path || request.url,
       headers: {...forwardedHeaders, host: forwardedHost, 'x-forwarded-proto': 'https', 'x-forwarded-host': forwardedHost}}, result => {
       upstreamMs = Math.round(performance.now() - started);
       for (const name of ['connection', 'keep-alive', 'transfer-encoding', 'upgrade', 'proxy-connection']) delete result.headers[name];
@@ -149,7 +177,23 @@ function start(filename) {
       }
       result.on('error', () => response.destroy());
     });
-    upstream.on('error', () => {
+    upstream = current;
+    current.on('error', error => {
+      if (request.aborted || response.destroyed) return;
+      // Vite can close an idle keep-alive socket just as the gateway reuses it.
+      // Retry only an unread module GET/HEAD, once, on a fresh connection.
+      if (!retry && moduleRequest && ['GET', 'HEAD'].includes(request.method) &&
+          current.reusedSocket && error.code === 'ECONNRESET' && !response.headersSent &&
+          !request.aborted && !response.destroyed) {
+        forward(true);
+        return;
+      }
+      if (Date.now() < diagnosticUntil && moduleErrorRemaining-- > 0) {
+        console.error(JSON.stringify({event: 'private-dev-upstream-error', at: new Date().toISOString(),
+          host: forwardedHost, path: request.url.split('?')[0], method: request.method,
+          code: error.code || error.name, reusedSocket: current.reusedSocket === true,
+          headersSent: response.headersSent, upstreamPort: destination.port}));
+      }
       if (response.headersSent) {response.destroy(); return;}
       const document = request.method === 'GET' &&
         (request.headers['sec-fetch-dest'] === 'document' || String(request.headers.accept || '').includes('text/html'));
@@ -158,8 +202,10 @@ function start(filename) {
         response.end('<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="refresh" content="2"><title>Aglit Dev is restarting</title><p>Development server is restarting. Retrying…</p>');
       } else response.writeHead(503).end('Development service unavailable');
     });
-    request.on('aborted', () => upstream.destroy()); response.on('close', () => upstream.destroy());
-    request.pipe(upstream);
+    if (retry) current.end(); else request.pipe(current);
+    };
+    request.on('aborted', () => upstream?.destroy()); response.on('close', () => upstream?.destroy());
+    forward();
   });
   server.on('upgrade', (request, socket, head) => {
     const destination = target(request);
@@ -177,6 +223,7 @@ function start(filename) {
     upstream.on('error', close); socket.on('error', close); socket.on('close', () => upstream.destroy());
   });
   server.headersTimeout = 15000;
+  server.once('close', () => process.removeListener('SIGUSR2', renewDiagnostics));
   server.listen(config.tlsPort, '127.0.0.1', () => console.log('Private development TLS gateway ready'));
   for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, () => server.close(() => process.exit(0)));
   return server;

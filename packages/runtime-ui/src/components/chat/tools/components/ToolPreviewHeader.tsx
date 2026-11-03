@@ -21,6 +21,7 @@ const ToolPreviewBodyContext = createContext(false);
 
 /** Artifact renderers retain their details/actions; the shared shell owns identity. */
 export const ToolPreviewBodyProvider = ToolPreviewBodyContext.Provider;
+export const useIsToolPreviewBody = (): boolean => useContext(ToolPreviewBodyContext);
 
 export const ToolPreviewHeaderActionProvider = ToolPreviewHeaderActionContext.Provider;
 

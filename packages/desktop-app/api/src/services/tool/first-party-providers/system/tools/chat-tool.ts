@@ -703,7 +703,7 @@ export class ChatTool extends ChatInvocationTool {
       !getTaskContinuationAuthor(context)
     ) {
       return this.createErrorResult(
-        'queue_message cannot deliver an assistant reply to its own session. Use p1_system respond_to_user with responseIntent reply to answer the user without completing the task.'
+        'queue_message cannot deliver an assistant reply to its own session. Answer the user in the native assistant response.'
       );
     }
     const clientMessageId = (

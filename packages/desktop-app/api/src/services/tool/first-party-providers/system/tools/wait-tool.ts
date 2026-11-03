@@ -1,16 +1,13 @@
-import { replaceJsonFileDurably } from '@aglit-ai/runtime-api/node/approvals/native-mcp-durable-json';
+import { readRecentSessionTimelineEntries } from '@aglit-ai/runtime-api/node/conversations/session-timeline-log';
 import type { CallToolResult } from '@aglit-ai/types';
 
 import { container } from 'tsyringe';
-import * as fs from 'fs';
 import * as path from 'path';
-import { fenceToolUseWrite, inspectApprovalRecordStatus } from '@aglit-ai/runtime-api/node/approvals/native-mcp-approval-projection';
 
 import { BaseTool } from '../../base-tool';
 import type { ToolExecutionContext } from '../../../tool-provider-types';
 import { PendingUserMessageService } from '../../../../chat/pending-user-message-service';
 import { isInternalQueuedMessageSource } from '../../../../chat/hidden-user-message-projection';
-import { isPendingNativeApprovalRecord } from '../../../deferred-tool-result-contract';
 import { PathManager } from '../../../../../utils/path-manager';
 import { LocalTaskTrigger } from '../../../../triggers/local-task-trigger';
 import { EmployeeRunTrigger } from '../../../../triggers/employee-run-trigger';
@@ -21,8 +18,6 @@ const DEFAULT_WAIT_SECONDS = 30;
 const DEFAULT_POLL_INTERVAL_MS = 250;
 const MIN_POLL_INTERVAL_MS = 25;
 const MAX_POLL_INTERVAL_MS = 5000;
-const ORPHANED_EXECUTION_MIN_AGE_MS = 90_000;
-const DEFAULT_WAIT_TOOL_PREVIEW_CHARS = 600;
 
 const sleep = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
 
@@ -45,139 +40,6 @@ function formatUserInterruptNotice(message: string, internalMessage: boolean): s
     '',
     '[USER MESSAGE] ' + message,
   ].join('\n');
-}
-
-function summarizeToolResponse(response: unknown, maxChars: number = 2000): string {
-  if (!response) return '';
-  if (typeof response === 'string') return response.slice(0, maxChars);
-
-  if (typeof response === 'object') {
-    const content = (response as any).content;
-    if (Array.isArray(content)) {
-      const text = content
-        .map((item: any) => (item && typeof item === 'object' ? item.text : ''))
-        .filter((t: any) => typeof t === 'string' && t.trim().length > 0)
-        .join('\n');
-      if (text.trim()) {
-        return text.slice(0, maxChars);
-      }
-    }
-  }
-
-  try {
-    return JSON.stringify(response, null, 2).slice(0, maxChars);
-  } catch {
-    return String(response).slice(0, maxChars);
-  }
-}
-
-function shouldIncludeWaitToolPreview(): boolean {
-  return process.env.AGLIT_WAIT_TOOL_INCLUDE_RESPONSE_PREVIEW === '1';
-}
-
-const normalizeIdentifier = (value: unknown): string | null => {
-  if (typeof value === 'string') {
-    const trimmed = value.trim();
-    return trimmed.length > 0 ? trimmed : null;
-  }
-  if (typeof value === 'number' && Number.isFinite(value)) {
-    return String(Math.trunc(value));
-  }
-  return null;
-};
-
-const buildCustomWebFallbackHint = (params: {
-  toolName: string | null;
-  tabId: string | null;
-  windowId: string | null;
-}): string | null => {
-  if (!params.toolName || !/^custom_web_/i.test(params.toolName)) {
-    return null;
-  }
-  if (params.tabId) {
-    return `Fallback hint: use p1_codex_browser on tabId="${params.tabId}" to finish the flow from the current page (upload/submit/download) instead of re-running the same custom_web tool blindly.`;
-  }
-  if (params.windowId) {
-    return `Fallback hint: use p1_codex_browser on windowId="${params.windowId}" to finish the flow from the current page (upload/submit/download) instead of re-running the same custom_web tool blindly.`;
-  }
-  return 'Fallback hint: use p1_codex_browser to inspect the existing provider tab and finish the flow manually (upload/submit/download) instead of re-running the same custom_web tool blindly.';
-};
-
-const resolveToolRecordAgeMs = (
-  parsed: Record<string, unknown>,
-  toolUseFilePath: string | null
-): number | null => {
-  const timestamp = typeof parsed.timestamp === 'string' ? Date.parse(parsed.timestamp) : NaN;
-  if (Number.isFinite(timestamp)) {
-    return Math.max(0, Date.now() - timestamp);
-  }
-  if (!toolUseFilePath) {
-    return null;
-  }
-  try {
-    const stat = fs.statSync(toolUseFilePath);
-    return Math.max(0, Date.now() - stat.mtimeMs);
-  } catch {
-    return null;
-  }
-};
-
-const markToolExecutionOrphaned = async (
-  parsed: Record<string, unknown>,
-  toolUseFilePath: string,
-  message: string,
-  isStillActive: () => boolean | null
-): Promise<boolean> => fenceToolUseWrite(toolUseFilePath, async () => {
-  const current = JSON.parse(await fs.promises.readFile(toolUseFilePath, 'utf-8'));
-  if (!current || typeof current !== 'object' || Array.isArray(current) ||
-      JSON.stringify(current) !== JSON.stringify(parsed) ||
-      current.metadata?.isExecuting !== true ||
-      inspectApprovalRecordStatus(current) !== 'running' ||
-      isPendingNativeApprovalRecord(current) ||
-      [current.metadata?.status, current.response?.status].some(status =>
-        ['pending', 'pending_approval', 'approved', 'rejected', 'expired', 'cancelled',
-         'completed', 'failed', 'error'].includes(String(status).toLowerCase())) ||
-      current.metadata?.approvalStatus != null || isStillActive() !== false) return false;
-  const metadata =
-    current.metadata && typeof current.metadata === 'object'
-      ? ({ ...(current.metadata as Record<string, unknown>) } as Record<string, unknown>)
-      : {};
-  metadata.isExecuting = false;
-  metadata.status = 'failed';
-  metadata.orphanedExecution = true;
-  metadata.completedAt = new Date().toISOString();
-  const nextRecord = {
-    ...current,
-    isError: true,
-    response: {
-      isError: true,
-      content: [{ type: 'text', text: message }],
-    },
-    metadata,
-  };
-  await replaceJsonFileDurably(toolUseFilePath, JSON.stringify(nextRecord, null, 2));
-  return true;
-});
-
-async function findToolUseFilePath(params: {
-  sessionPaths: string[];
-  toolExecutionId: string;
-}): Promise<string | null> {
-  const suffix = `_${params.toolExecutionId}.json`;
-  for (const sessionPath of [...new Set(params.sessionPaths)]) {
-    const toolUseDir = path.join(sessionPath, 'tool-use');
-    try {
-      const entries = await fs.promises.readdir(toolUseDir);
-      // Prefer the latest match if multiple exist.
-      const matches = entries.filter(name => name.endsWith(suffix)).sort();
-      if (matches.length > 0) {
-        return path.join(toolUseDir, matches[matches.length - 1]!);
-      }
-    } catch (error: any) {
-      if (error?.code !== 'ENOENT') throw error;
-    }
-  }
-  return null;
 }
 
 export class WaitTool extends BaseTool {
@@ -420,187 +282,30 @@ export class WaitTool extends BaseTool {
         : null;
       const deadline = Date.now() + seconds * 1000;
 
-      let toolUseFilePath: string | null = null;
       let lastKnownIsExecuting: boolean | null = null;
       let lastKnownIsError: boolean | null = null;
       let lastKnownToolName: string | null = null;
-      let lastKnownTabId: string | null = null;
-      let lastKnownWindowId: string | null = null;
-
       while (Date.now() < deadline) {
-        if (!toolUseFilePath) {
-          try {
-            toolUseFilePath = await findToolUseFilePath({ sessionPaths, toolExecutionId });
-          } catch (error: any) {
-            return this.createErrorResult(
-              `Failed to locate tool-use file for tool_execution_id ${toolExecutionId}: ${
-                error instanceof Error ? error.message : String(error)
-              }`,
-              { windowId: 'system', toolExecutionId }
-            );
+        if (context?.abortSignal?.aborted) return this.createErrorResult('Wait interrupted (session cancelled).', { windowId: 'system', toolExecutionId });
+        for (const sessionPath of [...sessionPaths].reverse()) {
+          const entry = readRecentSessionTimelineEntries(sessionPath, {
+            limit: 1, newestFirst: true,
+            predicate: value => value.role === 'tool' && value.tool_use_id === toolExecutionId,
+          })[0];
+          if (!entry) continue;
+          lastKnownIsExecuting = entry.content === 'PENDING_APPROVAL' || entry.content === 'PENDING_EXECUTION' ||
+            entry.metadata?.isExecuting === true || entry.metadata?.approvalStatus === 'pending';
+          lastKnownIsError = entry.is_error === true;
+          lastKnownToolName = entry.tool_name ?? null;
+          if (!lastKnownIsExecuting) {
+            const waitedSeconds = (Date.now() - startTime) / 1000;
+            return { isError: false, content: [{ type: 'text', text: 'Tool execution finished. Inspect its result with p1_system action="view_tool_result".' }],
+              _meta: { windowId: 'system', toolName: this.name, result: {
+                action: 'wait', mode: 'tool_execution', toolExecutionId, toolName: lastKnownToolName,
+                isExecuting: false, isError: lastKnownIsError, waitedSeconds,
+              } } };
           }
-        }
-
-        if (toolUseFilePath) {
-          try {
-            const raw = await fs.promises.readFile(toolUseFilePath, 'utf-8');
-            const parsed = JSON.parse(raw) as any;
-            const metadata =
-              parsed?.metadata && typeof parsed.metadata === 'object' ? parsed.metadata : {};
-            const isExecuting = metadata?.isExecuting === true;
-            const isError = parsed?.isError === true || parsed?.response?.isError === true;
-            const requestArgs =
-              parsed?.request?.arguments && typeof parsed.request.arguments === 'object'
-                ? (parsed.request.arguments as Record<string, unknown>)
-                : {};
-            const resolvedToolName =
-              typeof parsed?.request?.toolName === 'string'
-                ? parsed.request.toolName
-                : typeof metadata?.resolvedToolId === 'string'
-                  ? metadata.resolvedToolId
-                  : null;
-
-            lastKnownIsExecuting = isExecuting;
-            lastKnownIsError = isError;
-            lastKnownToolName = resolvedToolName;
-            lastKnownTabId = normalizeIdentifier(requestArgs.tabId) || lastKnownTabId;
-            lastKnownWindowId = normalizeIdentifier(requestArgs.windowId) || lastKnownWindowId;
-
-            if (isPendingNativeApprovalRecord(parsed as Record<string, unknown>)) {
-              lastKnownIsExecuting = true;
-              lastKnownIsError = false;
-            } else if (isExecuting) {
-              const agentService =
-                (container.isRegistered('AgentManagementService')
-                  ? (container.resolve('AgentManagementService') as {
-                      isToolExecutionActiveForSession?: (
-                        sessionId: string,
-                        toolExecutionId: string
-                      ) => boolean;
-                    })
-                  : null) ?? null;
-              const isStillActive =
-                typeof agentService?.isToolExecutionActiveForSession === 'function'
-                  ? agentService.isToolExecutionActiveForSession(sessionId, toolExecutionId)
-                  : null;
-              const ageMs = resolveToolRecordAgeMs(
-                parsed as Record<string, unknown>,
-                toolUseFilePath
-              );
-              if (
-                isStillActive === false &&
-                ageMs !== null &&
-                ageMs >= ORPHANED_EXECUTION_MIN_AGE_MS
-              ) {
-                // Avoid racing a just-finished tool execution that has not yet
-                // updated the first read of the tool-use file.
-                await sleep(Math.min(DEFAULT_POLL_INTERVAL_MS, 100));
-                try {
-                  const refreshedRaw = await fs.promises.readFile(toolUseFilePath, 'utf-8');
-                  const refreshedParsed = JSON.parse(refreshedRaw) as any;
-                  const refreshedMetadata =
-                    refreshedParsed?.metadata && typeof refreshedParsed.metadata === 'object'
-                      ? refreshedParsed.metadata
-                      : {};
-                  if (refreshedMetadata?.isExecuting === false) {
-                    continue;
-                  }
-                } catch {
-                  // Fall through to orphan handling if the refresh read fails.
-                }
-                const fallbackHint =
-                  buildCustomWebFallbackHint({
-                    toolName: resolvedToolName,
-                    tabId: lastKnownTabId,
-                    windowId: lastKnownWindowId,
-                  }) ?? '';
-                const orphanedMessage = [
-                  `Tool execution appears orphaned after ${(ageMs / 1000).toFixed(1)}s (isExecuting=true but no active execution is registered).`,
-                  `tool_execution_id: ${toolExecutionId}`,
-                  resolvedToolName ? `tool: ${resolvedToolName}` : null,
-                  fallbackHint || null,
-                  'Treat this execution as failed and continue with recovery.',
-                ]
-                  .filter(Boolean)
-                  .join('\n');
-                if (toolUseFilePath) {
-                  const marked = await markToolExecutionOrphaned(
-                    parsed as Record<string, unknown>,
-                    toolUseFilePath,
-                    orphanedMessage,
-                    () => typeof agentService?.isToolExecutionActiveForSession === 'function'
-                      ? agentService.isToolExecutionActiveForSession(sessionId, toolExecutionId)
-                      : null
-                  ).catch(() => false);
-                  if (!marked) continue;
-                }
-                return this.createErrorResult(orphanedMessage, {
-                  windowId: 'system',
-                  toolExecutionId,
-                  toolUseFilePath,
-                  isExecuting: false,
-                  orphanedExecution: true,
-                });
-              }
-            }
-
-            if (
-              metadata?.isExecuting === false &&
-              !isPendingNativeApprovalRecord(parsed as Record<string, unknown>)
-            ) {
-              const actualWaitMs = Date.now() - startTime;
-              const actualWaitSeconds = (actualWaitMs / 1000).toFixed(2);
-
-              const responsePreview = shouldIncludeWaitToolPreview()
-                ? summarizeToolResponse(parsed?.response, DEFAULT_WAIT_TOOL_PREVIEW_CHARS)
-                : '';
-              const messageLines = [
-                `Tool execution finished after ${actualWaitSeconds}s.`,
-                `tool_execution_id: ${toolExecutionId}`,
-                resolvedToolName ? `tool: ${resolvedToolName}` : null,
-                `status: ${isError ? 'error' : 'completed'}`,
-                toolUseFilePath ? `toolUseFile: ${toolUseFilePath}` : null,
-                responsePreview ? 'responsePreview: enabled' : null,
-                responsePreview ? responsePreview : null,
-              ].filter(Boolean) as string[];
-
-              return {
-                content: [{ type: 'text', text: messageLines.join('\n') }],
-                isError: false,
-                _meta: {
-                  windowId: 'system',
-                  toolName: this.name,
-                  result: {
-                    action: 'wait',
-                    mode: 'tool_execution',
-                    toolExecutionId,
-                    toolName: resolvedToolName,
-                    toolUseFilePath,
-                    isExecuting: false,
-                    isError,
-                    waitedSeconds: parseFloat(actualWaitSeconds),
-                  },
-                },
-              };
-            }
-          } catch (error: any) {
-            // If the file is mid-write or temporarily invalid JSON, just retry.
-            if (
-              typeof error?.message === 'string' &&
-              error.message.includes('Unexpected end of JSON')
-            ) {
-              // fall through to polling delay
-            } else if (error?.code === 'ENOENT') {
-              toolUseFilePath = null;
-            } else {
-              return this.createErrorResult(
-                `Failed to read tool-use status for ${toolExecutionId}: ${
-                  error instanceof Error ? error.message : String(error)
-                }`,
-                { windowId: 'system', toolExecutionId, toolUseFilePath }
-              );
-            }
-          }
+          break;
         }
 
         const remainingMs = deadline - Date.now();
@@ -660,11 +365,6 @@ export class WaitTool extends BaseTool {
         }
       }
 
-      const fallbackHint = buildCustomWebFallbackHint({
-        toolName: lastKnownToolName,
-        tabId: lastKnownTabId,
-        windowId: lastKnownWindowId,
-      });
       const timeoutMessageLines = (
         lastKnownIsExecuting === null
           ? [
@@ -678,11 +378,9 @@ export class WaitTool extends BaseTool {
               lastKnownToolName ? `tool: ${lastKnownToolName}` : null,
               `isExecuting: ${String(lastKnownIsExecuting)}`,
               lastKnownIsError === null ? null : `lastKnownIsError: ${String(lastKnownIsError)}`,
-              toolUseFilePath ? `toolUseFile: ${toolUseFilePath}` : null,
               lastKnownIsExecuting
                 ? 'The execution still appears active. This is not a failure. Keep waiting on the same tool_execution_id and then call p1_system action="view_tool_result" again.'
                 : null,
-              !lastKnownIsExecuting && lastKnownIsError ? fallbackHint || null : null,
               lastKnownIsExecuting
                 ? 'Call p1_system wait again on the same execution to continue.'
                 : 'The execution no longer appears active. Do not call wait again; inspect the persisted result once with p1_system action="view_tool_result" or recover deliberately.',
@@ -701,7 +399,6 @@ export class WaitTool extends BaseTool {
               mode: 'tool_execution',
               toolExecutionId,
               toolName: lastKnownToolName,
-              toolUseFilePath,
               isExecuting: true,
               timedOut: true,
               seconds,
@@ -721,7 +418,6 @@ export class WaitTool extends BaseTool {
             mode: 'tool_execution',
             toolExecutionId,
             toolName: lastKnownToolName,
-            toolUseFilePath,
             isExecuting: true,
             executionStatusUnknown: true,
             timedOut: true,

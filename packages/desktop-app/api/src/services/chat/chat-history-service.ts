@@ -1,3 +1,4 @@
+import { NativeSessionStore } from '@aglit-ai/runtime-api/provider/session-store';
 import { providerMessageType } from './provider-message-type';
 import { assertCanonicalChatScope } from '../../middleware/canonical-chat-scope';
 import { TerminalService } from '../core/terminal/terminal-automation-service';
@@ -96,7 +97,6 @@ const VERBOSE_PROVIDER_LOGS = process.env.AGLIT_VERBOSE_PROVIDER_LOGS === 'true'
 const verboseLog: (...args: Parameters<typeof console.log>) => void = VERBOSE_PROVIDER_LOGS
   ? (...args) => console.log(...args)
   : () => {};
-const MAX_FINALIZE_FOLLOW_UPS = 6;
 const RECENT_PREVIEW_TEXT_LIMIT = 200;
 const TOOL_USE_PREVIEW_SCAN_LIMIT = 40;
 const LIVE_STREAM_SNAPSHOT_FRAME_LIMIT = 12;
@@ -3321,70 +3321,6 @@ export class ChatHistoryService {
         }
       }
 
-      for (let index = allToolExecutions.length - 1; index >= 0; index -= 1) {
-        const execution = allToolExecutions[index];
-        if (
-          resolvedApprovalTargetIds.has(execution.id) ||
-          supersededPendingApprovalIds.has(execution.id)
-        ) {
-          continue;
-        }
-        if (execution.approvalStatus === 'pending') {
-          const executionResult = typeof execution.result === 'string' ? execution.result : '';
-          if (executionResult === 'PENDING_APPROVAL' || executionResult === '') {
-            const metadata = execution.metadata as Record<string, any> | undefined;
-            const message =
-              metadata && typeof metadata.message === 'string' ? metadata.message : undefined;
-            const approvalRequest =
-              execution.arguments &&
-              typeof execution.arguments === 'object' &&
-              typeof (execution.arguments as Record<string, unknown>)
-                .x_aglit_ai_approval_request === 'string'
-                ? (
-                    (execution.arguments as Record<string, unknown>)
-                      .x_aglit_ai_approval_request as string
-                  ).trim()
-                : undefined;
-            const presentation = execution.presentation;
-            const appIcon = presentation.appIcon ?? undefined;
-            const preview =
-              metadata &&
-              (metadata.previewPayload || metadata.preview) &&
-              typeof (metadata.previewPayload || metadata.preview) === 'object' &&
-              !Array.isArray(metadata.previewPayload || metadata.preview)
-                ? ((metadata.previewPayload || metadata.preview) as Record<string, unknown>)
-                : undefined;
-            const pausedTool: NonNullable<SessionPausedAction['tool']> = {
-              name: presentation.resolvedToolId || execution.toolName || 'Tool',
-              presentation,
-              arguments: execution.arguments || {},
-            };
-            const pausedToolMetadata: Record<string, unknown> = {
-              displayName: presentation.displayName,
-              resolvedToolId: presentation.resolvedToolId,
-              ...(presentation.actionLabel ? { actionLabel: presentation.actionLabel } : {}),
-              ...(appIcon ? { appIcon } : {}),
-              ...(preview ? { preview } : {}),
-            };
-            if (Object.keys(pausedToolMetadata).length > 0) {
-              pausedTool.metadata = pausedToolMetadata;
-            }
-            pausedAction = {
-              id: execution.id,
-              type: 'tool',
-              status: 'pending',
-              createdAt: execution.timestamp,
-              agentId,
-              sessionId,
-              tool: pausedTool,
-              message,
-              approvalRequest: approvalRequest || undefined,
-              ...(appIcon ? { appIcon } : {}),
-            };
-            break;
-          }
-        }
-      }
     }
 
     const livePausedActionIsStale =
@@ -3417,22 +3353,16 @@ export class ChatHistoryService {
         );
       });
 
-    if (isNativeApprovalPausedAction(livePausedAction) && !livePausedActionIsStale) {
+    // Only the original live resolver can make an audit request actionable.
+    // Native questions stay manual inputs; they never become tool approvals.
+    const liveQuestion = livePausedAction?.type === 'manual' && Boolean(livePausedAction.userInputRequest);
+    if ((isNativeApprovalPausedAction(livePausedAction) || liveQuestion) &&
+        livePausedAction && livePausedAction.agentId === agentId &&
+        livePausedAction.sessionId === sessionId &&
+        this.pausedToolService.hasExecutionOwner(livePausedAction.id) && !livePausedActionIsStale) {
       pausedAction = livePausedAction;
     }
 
-    const hasApprovalCandidate =
-      Boolean(pausedAction) ||
-      allToolExecutions.some(
-        execution =>
-          [execution.approvalStatus, execution.metadata?.approvalStatus].some(
-            status =>
-              typeof status === 'string' &&
-              ['pending', 'pending_approval', 'awaiting_approval'].includes(
-                status.trim().toLowerCase()
-              )
-          ) || execution.result === 'PENDING_APPROVAL'
-      );
     const sessionWasFinalized =
       wasSessionFinalized(sessionId) ||
       (lastRespondToUserTimestamp !== null &&
@@ -3442,9 +3372,6 @@ export class ChatHistoryService {
       pausedAction = null;
     }
 
-    if (hasApprovalCandidate && !sessionWasFinalized) {
-      await this.pausedToolService.rehydratePendingApprovalsForSession(sessionId);
-    }
     const pendingApprovals = sessionWasFinalized
       ? []
       : this.pausedToolService
@@ -3525,6 +3452,7 @@ export class ChatHistoryService {
         return {
           ...execution,
           approvalStatus: normalizedApprovalStatus,
+          requiresApproval: false,
           metadata,
           toolExecutionContext,
         };
@@ -3818,13 +3746,6 @@ ${toolsList}
         Object.keys(liveStreamSnapshots).length > 0 ? liveStreamSnapshots : undefined,
     };
 
-    if (
-      finalizationMetadata.followUpSuggestions &&
-      finalizationMetadata.followUpSuggestions.length > 0
-    ) {
-      conversation.followUpSuggestions = finalizationMetadata.followUpSuggestions;
-    }
-
     if (finalizationMetadata.bugs) {
       conversation.bugs = finalizationMetadata.bugs;
     }
@@ -4005,78 +3926,17 @@ ${toolsList}
             continue;
           }
 
-          const entryMetadata = this.normalizeFollowUpSuggestionsMetadata(
-            entry.metadata && typeof entry.metadata === 'object'
-              ? ({ ...(entry.metadata as Record<string, any>) } as Record<string, unknown>)
-              : undefined
-          ) as Record<string, any> | undefined;
-          const approvalStatus = entryMetadata?.approvalStatus as
-            | 'pending'
-            | 'approved'
-            | 'rejected'
-            | undefined;
-          const provider = (entryMetadata?.provider || '').toLowerCase();
-          const entryToolName = entry.tool_name || entry.toolName || 'unknown';
-          const isPendingApproval = entry.content === 'PENDING_APPROVAL';
-          const isPendingExecution =
-            entry.content === 'PENDING_EXECUTION' || entryMetadata?.isExecuting === true;
-          const requiresApprovalFlag =
-            entryMetadata?.requiresApproval === true ||
-            entryMetadata?.approvalRequired === true ||
-            approvalStatus === 'pending' ||
-            isPendingApproval;
-          const toolExecutionStatus = isPendingApproval
-            ? ('pending' as const)
-            : isPendingExecution
-              ? ('executing' as const)
-              : entry.is_error
-                ? ('error' as const)
-                : ('completed' as const);
-          const toolRecord: ToolExecutionRecord = {
-            id: entry.tool_use_id || entry.toolUseId || `tool-${Date.now()}`,
-            toolName: entryToolName,
-            presentation: createToolPresentation({
-              toolName: entryToolName,
-              resolvedToolId: entryMetadata?.resolvedToolId,
-              displayName:
-                (entryMetadata?.displayName as string) ||
-                getToolSchema(entryToolName)?.displayName ||
-                entryToolName,
-              actionLabel: entryMetadata?.actionLabel,
-              appIcon: entryMetadata?.appIcon,
-              appId: entryMetadata?.appId,
+          const toolRecord = NativeSessionStore.toolFromEntry(entry, {
+            sessionPath, includeFullToolData: options.includeFullToolData,
+            sanitize: sanitizeToolResponseForStorage,
+            normalizeMetadata: value => value ?? {},
+            presentation: (toolName, metadata, meta) => resolvePresentationFromExecutionRecords({
+              toolName, metadata, meta,
+              displayName: metadata.displayName ?? getToolSchema(toolName)?.displayName,
             }),
-            arguments: entry.arguments || {},
-            result: entry.content || '',
-            isError: entry.is_error || entry.isError || false,
-            timestamp: new Date(entry.timestamp),
-            filePath: sessionPath,
-            metadata: entryMetadata,
-            provider,
-            toolExecutionContext: {
-              status: toolExecutionStatus,
-            },
-            approvalStatus: approvalStatus || (isPendingApproval ? 'pending' : undefined),
-            requiresApproval: requiresApprovalFlag,
-          };
-
-          const structuredContent =
-            entry.content && typeof entry.content === 'object' && !Array.isArray(entry.content)
-              ? (sanitizeToolResponseForStorage(entry.content) as Record<string, any>)
-              : null;
-          if (structuredContent) {
-            attachMeta(toolRecord, structuredContent._meta as Record<string, any> | undefined);
-            toolRecord.metadata = this.normalizeFollowUpSuggestionsMetadata(
-              mergeMetadata(
-                toolRecord.metadata as Record<string, any> | undefined,
-                structuredContent.metadata as Record<string, any> | undefined
-              ) as Record<string, unknown> | undefined
-            ) as Record<string, any> | undefined;
-            if (isBlankResult(toolRecord.result) && structuredContent.content !== undefined) {
-              toolRecord.result = structuredContent.content;
-            }
-          }
-
+          });
+          const entryToolName = toolRecord.toolName;
+          const entryMetadata = toolRecord.metadata as Record<string, any> | undefined;
           const toolUseFilePath =
             typeof entryMetadata?.toolUseFilePath === 'string'
               ? entryMetadata.toolUseFilePath
@@ -4136,12 +3996,10 @@ ${toolsList}
                   : null;
               if (responsePayload) {
                 attachMeta(toolRecord, responsePayload._meta as Record<string, any> | undefined);
-                toolRecord.metadata = this.normalizeFollowUpSuggestionsMetadata(
-                  mergeMetadata(
+                toolRecord.metadata = mergeMetadata(
                     toolRecord.metadata as Record<string, any> | undefined,
                     responsePayload.metadata as Record<string, any> | undefined
-                  ) as Record<string, unknown> | undefined
-                ) as Record<string, any> | undefined;
+                  ) as Record<string, unknown> | undefined as Record<string, any> | undefined;
                 if (isBlankResult(toolRecord.result) && responsePayload.content !== undefined) {
                   toolRecord.result = responsePayload.content;
                 }
@@ -4173,10 +4031,10 @@ ${toolsList}
             toolMeta?.displayName
           );
           if (resolvedDisplayName) {
-            toolRecord.metadata = this.normalizeFollowUpSuggestionsMetadata({
+            toolRecord.metadata = {
               ...(metadataRecord ?? {}),
               displayName: resolvedDisplayName,
-            }) as Record<string, any>;
+            } as Record<string, any>;
           }
           const normalizedMetadata =
             toolRecord.metadata && typeof toolRecord.metadata === 'object'
@@ -4204,23 +4062,7 @@ ${toolsList}
 
           if (existingIndex !== undefined) {
             const existing = executions[existingIndex];
-            executions[existingIndex] = {
-              ...existing,
-              ...toolRecord,
-              // Completion enriches the execution; it must not move its timeline anchor.
-              timestamp:
-                existing.timestamp.getTime() <= toolRecord.timestamp.getTime()
-                  ? existing.timestamp
-                  : toolRecord.timestamp,
-              presentation: mergeToolPresentation(
-                existing.presentation,
-                toolRecord.presentation ?? {}
-              ),
-              metadata: {
-                ...(existing.metadata as Record<string, any> | undefined),
-                ...(toolRecord.metadata as Record<string, any> | undefined),
-              },
-            } as ToolExecutionRecord;
+            executions[existingIndex] = NativeSessionStore.mergeTool(existing, toolRecord);
           } else {
             toolRecord.arguments = sanitizeToolResponseForStorage(toolRecord.arguments) as Record<
               string,
@@ -4812,11 +4654,9 @@ ${toolsList}
         const messageType = providerMessageType(entry.role, entry.metadata);
         // Preserve metadata for user action messages (terminal typing, desktop interactions, etc.)
         const preservedMetadata =
-          this.normalizeFollowUpSuggestionsMetadata(
-            entry.metadata && typeof entry.metadata === 'object'
+          entry.metadata && typeof entry.metadata === 'object'
               ? ({ ...entry.metadata } as Record<string, unknown>)
-              : undefined
-          ) ?? {};
+              : undefined ?? {};
         // Remove internal fields from preserved metadata
         delete preservedMetadata.attachments;
         delete preservedMetadata.toolUse;
@@ -4878,10 +4718,8 @@ ${toolsList}
   }
 
   private extractFinalizationMetadata(messages: SessionMessage[]): {
-    followUpSuggestions?: string[];
     bugs?: SessionBugReport[];
   } {
-    let followUpSuggestions: string[] | undefined;
     let bugs: SessionBugReport[] | undefined;
 
     for (let index = messages.length - 1; index >= 0; index -= 1) {
@@ -4894,18 +4732,6 @@ ${toolsList}
         continue;
       }
 
-      if (!followUpSuggestions) {
-        const rawFollowUps = Array.isArray(metadata.followUpSuggestions)
-          ? metadata.followUpSuggestions
-          : null;
-        if (rawFollowUps) {
-          const sanitized = this.sanitizeFinalizationSuggestions(rawFollowUps);
-          if (sanitized) {
-            followUpSuggestions = sanitized;
-          }
-        }
-      }
-
       if (!bugs && Object.prototype.hasOwnProperty.call(metadata, 'bugs')) {
         const bugResult = sanitizeBugReports(metadata.bugs, { required: false });
         if (!bugResult.error) {
@@ -4913,12 +4739,12 @@ ${toolsList}
         }
       }
 
-      if (followUpSuggestions && bugs) {
+      if (bugs) {
         break;
       }
     }
 
-    return { followUpSuggestions, bugs };
+    return { bugs };
   }
 
   private buildMessageId(sessionId: string, agentId: string, entry: ConversationLogEntry): string {
@@ -5175,55 +5001,6 @@ ${toolsList}
       }
       targetMessage.subtasks = [...existing, summary];
     }
-  }
-
-  private sanitizeFinalizationSuggestions(value: unknown): string[] | undefined {
-    if (!Array.isArray(value)) {
-      return undefined;
-    }
-    const seen = new Set<string>();
-    const normalized: string[] = [];
-    value.forEach(entry => {
-      if (typeof entry !== 'string') {
-        return;
-      }
-      const trimmed = entry.trim();
-      if (!trimmed) {
-        return;
-      }
-      const key = trimmed.toLowerCase();
-      if (seen.has(key)) {
-        return;
-      }
-      seen.add(key);
-      normalized.push(trimmed);
-    });
-    if (normalized.length === 0) {
-      return [];
-    }
-    return normalized.slice(0, MAX_FINALIZE_FOLLOW_UPS);
-  }
-
-  private normalizeFollowUpSuggestionsMetadata(
-    metadata: Record<string, unknown> | undefined
-  ): Record<string, unknown> | undefined {
-    if (!metadata) {
-      return undefined;
-    }
-
-    const normalized = { ...metadata };
-    const legacySuggestions = normalized.follow_up_suggestions;
-    if (
-      !Array.isArray(normalized.followUpSuggestions) &&
-      Array.isArray(legacySuggestions) &&
-      legacySuggestions.length > 0
-    ) {
-      normalized.followUpSuggestions = legacySuggestions;
-    }
-    if (Object.prototype.hasOwnProperty.call(normalized, 'follow_up_suggestions')) {
-      delete normalized.follow_up_suggestions;
-    }
-    return normalized;
   }
 
   /**

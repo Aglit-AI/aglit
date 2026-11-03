@@ -2182,15 +2182,14 @@ function toManagedAgentResource(
   )?.primaryLaptopDeviceId;
   const employeeName = resolveManagedDeviceDisplayName(assignedDeviceId);
   if (employeeName) clonedAgent.name = employeeName;
-  clonedAgent.extendedSystemPrompt = withManagerRolePrompt(
-    clonedAgent.extendedSystemPrompt,
+  clonedAgent.systemPrompt = withManagerRolePrompt(
+    clonedAgent.systemPrompt,
     originalId,
     deviceAssignments
   );
   if (workspaceMemories.length > 0) {
     const shared = workspaceMemories.map(memory => `- ${memory.content}`).join('\n');
-    const promptField =
-      typeof clonedAgent.systemPrompt === 'string' ? 'systemPrompt' : 'extendedSystemPrompt';
+    const promptField = 'systemPrompt';
     const current = typeof clonedAgent[promptField] === 'string' ? clonedAgent[promptField] : '';
     clonedAgent[promptField] = [current, `Workspace memories (shared, code-owned):\n${shared}`]
       .filter(Boolean)

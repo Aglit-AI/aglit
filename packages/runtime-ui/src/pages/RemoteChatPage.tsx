@@ -378,7 +378,6 @@ const PUBLIC_MODE_MAX_AUTO_RETRIES = 12;
 const REMOTE_CHAT_CACHE_VERSION = 2;
 const REMOTE_CHAT_CACHE_KEY_PREFIX = 'aglit:remote-chat-cache:v1';
 const REMOTE_CHAT_CACHE_MAX_MESSAGES = 40;
-const REMOTE_CHAT_CACHE_MAX_FOLLOW_UP_SUGGESTIONS = 6;
 const REMOTE_CHAT_CACHE_MAX_STRING_LENGTH = 2000;
 const REMOTE_CHAT_CACHE_MAX_ARRAY_ITEMS = 12;
 const REMOTE_CHAT_CACHE_MAX_OBJECT_KEYS = 20;
@@ -558,11 +557,6 @@ const sanitizeConversationForCache = (
     toolExecutions: sanitizedToolExecutions,
     pausedAction: null,
     sessionContext: sanitizedSessionContext,
-    followUpSuggestions: Array.isArray(conversation.followUpSuggestions)
-      ? conversation.followUpSuggestions
-          .slice(0, REMOTE_CHAT_CACHE_MAX_FOLLOW_UP_SUGGESTIONS)
-          .map(sanitizeStringForCache)
-      : undefined,
     bugs: sanitizeValueForCache(conversation.bugs) as SessionConversation['bugs'],
   };
 };
@@ -625,7 +619,6 @@ const buildSessionPlaceholderSnapshot = (
       __aglitPlaceholderSnapshot: true,
     },
     ...(previous?.liveStreamSnapshots ? { liveStreamSnapshots: previous.liveStreamSnapshots } : {}),
-    ...(previous?.followUpSuggestions ? { followUpSuggestions: previous.followUpSuggestions } : {}),
     ...(previous?.bugs ? { bugs: previous.bugs } : {}),
   };
 };
@@ -2996,10 +2989,6 @@ function ResolvedRemoteChatPage({
               ? {
                   ...payload.initialSessionSnapshot,
                   toolExecutions: [],
-                  followUpSuggestions: payload.initialSessionSnapshot.followUpSuggestions?.slice(
-                    0,
-                    3
-                  ),
                   bugs: undefined,
                 }
               : null,
@@ -6010,9 +5999,8 @@ function ResolvedRemoteChatPage({
             error: error instanceof Error ? error.message : String(error),
           });
           const fallbackName =
-            readRemoteChatTitleParam() ||
             (remoteResolvedContext?.resolvedAgentName ?? '').trim() ||
-            attemptedAgentId;
+            'Assistant';
           const fallbackDescription =
             (remoteResolvedContext?.resolvedAgentShortDescription ?? '').trim() || undefined;
           setAgent(

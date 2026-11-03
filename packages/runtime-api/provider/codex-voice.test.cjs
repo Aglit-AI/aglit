@@ -1,0 +1,42 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { createCodexVoiceGateway } = require('./codex-voice.cjs');
+const offer = { callId: '24385558-d08a-4ec4-bce7-b651aeebc225', sdp: 'v=0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\n', voice: 'juniper' };
+
+test('builtin voice starts and stops on the original native thread without a second chat or client dispatcher', async () => {
+  const requests = []; let receive;
+  const rpc = { generation: 1, provider: 'codex', subscribe: listener => { receive = listener; return () => {}; },
+    request: async (method, params) => {
+      requests.push({ method, params });
+      if (method === 'thread/realtime/start') queueMicrotask(() => receive({ method: 'thread/realtime/sdp', params: { threadId: 'original', sdp: 'v=0\r\nanswer' } }));
+      return {};
+    } };
+  const voice = createCodexVoiceGateway(rpc, () => true, ['juniper'], { getThreadId: async () => 'original' });
+  assert.deepEqual(await voice.gateway.answerOffer(offer), { sdp: 'v=0\r\nanswer' });
+  const start = requests[0];
+  assert.equal(start.method, 'thread/realtime/start');
+  assert.equal(start.params.threadId, 'original');
+  for (const legacy of ['model', 'prompt', 'clientManagedHandoffs', 'includeStartupContext']) assert.equal(start.params[legacy], undefined);
+  await voice.gateway.stop(offer.callId);
+  assert.deepEqual(requests.map(request => request.method), ['thread/realtime/start', 'thread/realtime/stop']);
+  assert.equal(requests[1].params.threadId, 'original');
+});
+
+test('voice startup diagnostics identify native failure stage without logging credentials, SDP or account details', async context => {
+  const diagnostics = [];
+  context.mock.method(console, 'warn', (...values) => diagnostics.push(values));
+  const voice = createCodexVoiceGateway({ generation: 1, provider: 'codex', subscribe: () => () => {},
+    request: async method => {
+      if (method === 'thread/realtime/start') throw Object.assign(Error('HTTP 404 at https://example.invalid?token=fixture-secret account@example.invalid'), { code: -32603 });
+      return {};
+    } }, () => true, ['juniper'], { getThreadId: async () => 'original' });
+  await assert.rejects(voice.gateway.answerOffer(offer));
+  assert.equal(diagnostics.length, 1);
+  assert.equal(diagnostics[0][1].stage, 'thread/realtime/start');
+  assert.equal(diagnostics[0][1].category, 'not_found');
+  assert.equal(diagnostics[0][1].status, 404);
+  assert.equal(diagnostics[0][1].code, -32603);
+  assert.equal(JSON.stringify(diagnostics).includes('fixture-secret'), false);
+  assert.equal(JSON.stringify(diagnostics).includes('account@'), false);
+  assert.equal(JSON.stringify(diagnostics).includes(offer.sdp), false);
+});

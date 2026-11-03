@@ -98,8 +98,6 @@ import {
   CloseDesktopSessionResponse,
   CloseTerminalProfileResourcesRequest,
   CloseTerminalProfileResourcesResponse,
-  CompareAgentVersionsRequest,
-  CompareAgentVersionsResponse,
   // System (publishing)
   CreateApiKeyRequest,
   CreateApiKeyResponse,
@@ -147,10 +145,6 @@ import {
   FinalizeMessageResponse,
   GetAgentRequest,
   GetAgentResponse,
-  GetAgentVersionRequest,
-  GetAgentVersionResponse,
-  GetAgentVersionsRequest,
-  GetAgentVersionsResponse,
   GetBrowserProfileRequest,
   GetBrowserProfileResourcesRequest,
   GetBrowserProfileResourcesResponse,
@@ -459,11 +453,24 @@ export const hasFormattedView = (execution: ToolExecutionRecord): boolean => {
   return Boolean(resolveExecutionToolId(execution)?.trim());
 };
 
+/** Prompt inspections have an exact window image only after the action runs. */
+export const isImageOnlySystemPromptRequest = (execution: ToolExecutionRecord | null): boolean =>
+  Boolean(execution && resolveExecutionToolId(execution) === 'p1_codex_computer' &&
+    ['inspect_system_prompt', 'respond_system_prompt'].includes(String(execution.arguments?.action ?? '')));
+
 export const hasMeaningfulFormattedRequest = (execution: ToolExecutionRecord): boolean => {
-  if (!hasFormattedView(execution)) {
+  if (!hasFormattedView(execution) || isImageOnlySystemPromptRequest(execution)) {
     return false;
   }
   const executionToolId = resolveExecutionToolId(execution);
+  // These legacy request renderers contain only a heading. The dialog owns
+  // that heading, so show the saved target arguments through its safe fallback.
+  if (executionToolId === 'p1_desktop' &&
+      ['', 'view', 'screenshot', 'close', 'list_apps', 'get_displays'].includes(
+        String(execution.arguments?.action ?? '')
+      )) {
+    return false;
+  }
   if (executionToolId === 'p1_custom') {
     const args =
       execution.arguments && typeof execution.arguments === 'object'
@@ -1843,46 +1850,6 @@ function FormattedToolRequestAndResponseComponent({
           );
         }
         return <CreateApiKeyRequest args={args} />;
-      }
-      // Version actions (consolidated from p1_system_agent_version)
-      if (agentAction === 'list_versions') {
-        if (showResponse) {
-          return (
-            <GetAgentVersionsResponse
-              args={args}
-              result={result}
-              isError={execution.isError}
-              _meta={componentPreviewMeta}
-            />
-          );
-        }
-        return <GetAgentVersionsRequest args={args} />;
-      }
-      if (agentAction === 'get_version') {
-        if (showResponse) {
-          return (
-            <GetAgentVersionResponse
-              args={args}
-              result={result}
-              isError={execution.isError}
-              _meta={componentPreviewMeta}
-            />
-          );
-        }
-        return <GetAgentVersionRequest args={args} />;
-      }
-      if (agentAction === 'compare_versions') {
-        if (showResponse) {
-          return (
-            <CompareAgentVersionsResponse
-              args={args}
-              result={result}
-              isError={execution.isError}
-              _meta={componentPreviewMeta}
-            />
-          );
-        }
-        return <CompareAgentVersionsRequest args={args} />;
       }
       // Store actions (consolidated from p1_system_agent_store)
       if (agentAction === 'publish') {

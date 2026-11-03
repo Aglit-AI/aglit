@@ -26,8 +26,9 @@ export function validateComputerUseInput(value: unknown): Record<string, string>
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Invalid Computer Use command');
   const input = value as Record<string, string>;
   const fields: Record<string, string[]> = {
-    'update-status': [], 'update-prepare': [], 'update-accept': [], status: [], login: [], permissions: [], providers: [], 'browser-setup': [], 'browser-status': [], configure: ['name', 'teamId', 'provider', 'model_connection_id'], window: ['mode'],
-    'models-list': [], 'models-login': ['provider_id','reauth'], 'models-login-status': ['provider_id','attempt_id'], 'models-register': ['device_id','name','identity_fingerprint','challenge_id','code'],
+    'application-status': [], 'application-prepare': ['archive_sha256'], 'application-activate': ['archive_sha256'], 'application-accept': ['source'],
+    'update-status': [], 'update-prepare': [], 'update-accept': [], status: [], login: [], 'account-sign-out': [], 'pipelines-list': [], 'pipelines-init': ['repository_url','branch'], permissions: [], providers: [], 'browser-setup': [], 'browser-status': [], configure: ['name', 'teamId', 'provider', 'model_connection_id'], window: ['mode'],
+    'models-list': [], 'models-setup': ['connection_id'], 'models-import': ['provider_id','home','name'], 'models-proxying': ['enabled'], 'models-login': ['provider_id','reauth'], 'models-login-status': ['provider_id','attempt_id'], 'models-register': ['device_id','name','identity_fingerprint','challenge_id','code'],
     'models-prefer': ['connection_id'], 'models-remove': ['connection_id'], 'models-publish': ['connection_id','model_id','published'], 'models-unpublish-all': [],
     'models-pool-save': ['pool_id', 'name', 'connection_ids'],
     'models-test': ['connection_id', 'model_id', 'harness'],
@@ -35,10 +36,20 @@ export function validateComputerUseInput(value: unknown): Record<string, string>
   };
   if (typeof input.action !== 'string' || !Object.hasOwn(fields, input.action) || Object.keys(input).some(key => key !== 'action' && !fields[input.action].includes(key)))
     throw new Error('Unknown Computer Use command or field');
+  if (['application-prepare', 'application-activate'].includes(input.action) &&
+      (typeof input.archive_sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(input.archive_sha256)))
+    throw new Error('Application archive SHA-256 required');
+  if (input.action === 'application-accept' && (typeof input.source !== 'string' || !/^[a-f0-9]{40}$/.test(input.source)))
+    throw new Error('Application source required');
+  if (input.action === 'pipelines-init' && (typeof input.repository_url !== 'string' || !input.repository_url || input.repository_url.length > 2048 || /[\r\n\0]/.test(input.repository_url) || typeof input.branch !== 'string' || !input.branch || input.branch.length > 256 || /[\r\n\0]/.test(input.branch)))
+    throw new Error('Expected repository URL and branch');
   if (input.action === 'enable' && input.requireTwoFactor !== undefined && !['true', 'false'].includes(input.requireTwoFactor))
     throw new Error('Two-factor preference must be true or false');
-  if (input.action.startsWith('models-') && Object.entries(input).some(([key,value]) => typeof value !== 'string' || value.length > (key === 'connection_ids' ? 8192 : 512) || /[\x00-\x1f\x7f]/.test(value)))
+  if (input.action.startsWith('models-') && Object.entries(input).some(([key,value]) => typeof value !== 'string' || value.length > (key === 'connection_ids' ? 8192 : key === 'home' ? 4096 : 512) || /[\x00-\x1f\x7f]/.test(value)))
     throw new Error('Invalid model connection control input');
+  if(input.action==='models-setup' && (typeof input.connection_id!=='string'||! /^(?:local|remote):[A-Za-z0-9._:-]{1,180}$/.test(input.connection_id)))throw Error('Choose a model connection');
+  if(input.action==='models-import' && (input.provider_id!=='codex'||typeof input.home!=='string'||!input.home||typeof input.name!=='string'||!input.name.trim()||input.name.length>100))throw Error('Choose a Codex home and account name');
+  if(input.action==='models-proxying'&&!['true','false'].includes(input.enabled))throw Error('Choose whether model proxying is enabled');
   if(['models-login','models-login-status'].includes(input.action)&&(input.provider_id!=='copilot'||input.action==='models-login-status'&&!/^[a-f0-9-]{36}$/.test(input.attempt_id??'')))throw Error('Invalid model login request');
   if(input.action==='models-login'&&input.reauth!==undefined&&input.reauth!=='true')throw Error('Invalid model reauthentication request');
   if (['configure', 'setup-team'].includes(input.action) && (typeof input.name !== 'string' || !input.name.trim() || input.name.length > 100 || /[\x00-\x1f\x7f]/.test(input.name)))

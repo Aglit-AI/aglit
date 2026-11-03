@@ -102,6 +102,48 @@ components:
         enrolled guest, employee identity, managed-device or model-proxy authority.
 
   schemas:
+    NativeUserInputRequest:
+      type: object
+      additionalProperties: false
+      required: [threadId, turnId, itemId, isBlocking, questions]
+      properties:
+        threadId: {type: string, minLength: 1}
+        turnId: {type: string, minLength: 1}
+        itemId: {type: string, minLength: 1}
+        isBlocking: {type: boolean}
+        autoResolutionMs: {type: [integer, 'null'], minimum: 0}
+        questions:
+          type: array
+          minItems: 1
+          items:
+            type: object
+            additionalProperties: false
+            required: [id, header, question]
+            properties:
+              id: {type: string, minLength: 1}
+              header: {type: string, minLength: 1}
+              question: {type: string, minLength: 1}
+              isOther: {type: boolean}
+              isSecret: {type: boolean}
+              options:
+                type: [array, 'null']
+                items:
+                  type: object
+                  additionalProperties: false
+                  required: [label, description]
+                  properties:
+                    label: {type: string, minLength: 1}
+                    description: {type: string}
+    NativeUserInputAnswers:
+      type: object
+      additionalProperties:
+        type: object
+        additionalProperties: false
+        required: [answers]
+        properties:
+          answers:
+            type: array
+            items: {type: string}
     ModelEndpointRegistration: {"type":"object","additionalProperties":false,"required":["device_id","name","identity_fingerprint","expected_revision"],"properties":{"device_id":{"type":"string","minLength":1,"maxLength":200,"pattern":"^[A-Za-z0-9._:-]+$"},"name":{"type":"string","minLength":1,"maxLength":100},"identity_fingerprint":{"type":"string","pattern":"^[a-f0-9]{64}$"},"expected_revision":{"type":"integer","minimum":0},"challenge_id":{"type":"string","minLength":1,"maxLength":256},"code":{"type":"string","pattern":"^[0-9]{4,12}$"}}}
     ModelConnectionPreference: {"type":"object","additionalProperties":false,"required":["connection_id","expected_revision"],"properties":{"connection_id":{"anyOf":[{"type":"string","minLength":1,"maxLength":200,"pattern":"^[A-Za-z0-9._:-]+$"},{"type":"null"}]},"expected_revision":{"type":"integer","minimum":0}}}
     ModelEndpointPublication: {"type":"object","additionalProperties":false,"required":["connection_id","model_id","published","expected_revision"],"properties":{"connection_id":{"type":"string","pattern":"^local:[A-Za-z0-9._:-]{1,180}$"},"model_id":{"type":"string","pattern":"^[A-Za-z0-9][A-Za-z0-9._:/-]{0,255}$"},"published":{"type":"boolean"},"expected_revision":{"type":"integer","minimum":0}}}
@@ -3343,6 +3385,71 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
 
+  /chats/{sessionId}/voice/offer:
+    post:
+      operationId: answerCodexVoiceOffer
+      summary: Connect native Codex voice to the authorized existing chat
+      tags: [Voice, Session]
+      x-aglit-local-sdk-alternative: true
+      security: [{ oauth: [], twoFactor: [], requestSigning: [] }]
+      parameters:
+        - { name: sessionId, in: path, required: true, schema: { $ref: '#/components/schemas/SessionId' } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [agentId, callId, sdp, voice]
+              properties:
+                agentId: { $ref: '#/components/schemas/AgentId' }
+                callId: { type: string, format: uuid }
+                sdp: { type: string, minLength: 1, maxLength: 65536 }
+                voice: { type: string, enum: [juniper, maple, spruce, ember, vale, breeze, arbor, sol, cove] }
+      responses:
+        '200':
+          description: Native Codex WebRTC answer; credentials remain on the employee device
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [sdp]
+                properties: { sdp: { type: string, maxLength: 65536 } }
+        '403': { description: Existing authenticated chat scope required }
+        '409': { description: Original native Codex conversation is unavailable or busy }
+  /chats/{sessionId}/voice/stop:
+    post:
+      operationId: stopCodexVoiceCall
+      summary: Stop the original native Codex voice call while leaving its chat open
+      tags: [Voice, Session]
+      x-aglit-local-sdk-alternative: true
+      security: [{ oauth: [], twoFactor: [], requestSigning: [] }]
+      parameters:
+        - { name: sessionId, in: path, required: true, schema: { $ref: '#/components/schemas/SessionId' } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [agentId, callId]
+              properties:
+                agentId: { $ref: '#/components/schemas/AgentId' }
+                callId: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Call stopped; chat history and native thread retained
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [success]
+                properties: { success: { type: boolean } }
+        '403': { description: Existing authenticated chat scope required }
   /chats/{sessionId}/voice-mode:
     post:
       operationId: updateVoiceMode
@@ -3631,6 +3738,14 @@ paths:
             type: string
             minLength: 1
             maxLength: 256
+        - name: eventCursor
+          in: query
+          required: false
+          description: Last delivered event cursor for bounded reconnect replay; never grants access.
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 128
       responses:
         '200':
           description: SSE stream
@@ -5746,27 +5861,6 @@ paths:
     put:
       $ref: 'api.openapi.yaml#/paths/~1system~1settings~1anywhere-access/put'
 
-  /system/model-endpoints:
-    get:
-      operationId: getManagedModelEndpoints
-      summary: Discover managed endpoints in the authenticated device scope
-      x-aglit-local-sdk-alternative: true
-      x-aglit-reject-unknown-query: true
-      responses:
-        '200':
-          description: Verified managed endpoint configurations
-          content:
-            application/json:
-              schema:
-                $ref: 'api.openapi.yaml#/components/schemas/ManagedModelEndpointsResponse'
-        '400':
-          description: Unknown input
-        '401':
-          description: Authentication required
-        '403':
-          description: Device access denied
-        '503':
-          description: Managed model endpoint unavailable
   /system/user-settings:
     get:
       operationId: getUserSettings
@@ -6201,6 +6295,8 @@ paths:
                   type: string
                 manualActionId:
                   type: string
+                userInputAnswers:
+                  $ref: '#/components/schemas/NativeUserInputAnswers'
       responses:
         '200':
           description: Approval result

@@ -82,6 +82,7 @@ import type {
   VisualFrame,
 } from '@aglit-ai/types';
 import {
+  DEFAULT_AGENT_EXAMPLE_PHRASES,
   RuntimeApiEndpoint,
   WELL_KNOWN_APP_IDS,
   buildRemoteBrowserRoutePath,
@@ -92,7 +93,6 @@ import { AlertTriangle, Globe2, Loader2, Mail, RefreshCw, X } from 'lucide-react
 import { NativeRuntimeAgentContext } from '../components/setup/CustomerHostAgentContext';
 import { type SendMessageAttachmentInput, runtimeAPI } from '../api/runtime-api';
 import { RecentConversationsPanel } from '../components/RecentConversationsPanel';
-import { ChatDialog } from '../components/chat/dialog/ChatDialog';
 import { deriveQueuedTodoPendingCount } from '../components/chat/dialog/todoPendingCount';
 import { chatPresentationTransitionName } from '../components/chat/multi-chat/chatPresentationTransition';
 import { NewChatComposer } from '../components/chat/new-chat/NewChatComposer';
@@ -116,7 +116,6 @@ import {
 import { isSelectedDeviceUnavailableError } from '../hooks/useRemoteAppBootstrap';
 import { useRemoteWorkspaceSelection } from '../hooks/useRemoteWorkspaceSelection';
 import { useToast } from '../hooks/useToast';
-import { RemoteChatPage } from '../pages/RemoteChatPage';
 import { useAgentStore } from '../stores/agentStore';
 import {
   type PendingAttachmentState,
@@ -181,6 +180,9 @@ import {
   shouldShowConversationTextOnly,
   shouldUseCompactStreamThumbnails,
 } from './newChatCompactStreamViewport';
+
+const ChatDialog = React.lazy(() => import('../components/chat/dialog/ChatDialog').then(module => ({ default: module.ChatDialog })));
+const RemoteChatPage = React.lazy(() => import('../pages/RemoteChatPage').then(module => ({ default: module.RemoteChatPage })));
 
 const hasLiveStreamEntries = (streams: Record<string, LiveStream> | null | undefined): boolean =>
   Boolean(streams && Object.keys(streams).length > 0);
@@ -2570,7 +2572,12 @@ export const NewChatPage = React.memo(function NewChatPage() {
       selectedAssistant?.examplePhrases,
     ]
   );
-  const rotatingComposerExamplePhrases = agentExamplePhrases;
+  const rotatingComposerExamplePhrases = React.useMemo(
+    () => agentExamplePhrases.length > 0
+      ? agentExamplePhrases
+      : collectConfiguredExamplePhraseStrings(DEFAULT_AGENT_EXAMPLE_PHRASES),
+    [agentExamplePhrases]
+  );
   const rotatingComposerExamplePhrase = useIntervalRotation(
     rotatingComposerExamplePhrases,
     EXAMPLE_PHRASE_ROTATION_INTERVAL_MS
@@ -7577,7 +7584,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
                   </button>
                 ) : null}
                 {activeChatSessionId ? (
-                  <RemoteChatPage
+                  <React.Suspense fallback={localSubmittedTurn ? <NewChatSubmissionPreview submission={localSubmittedTurn} /> : pendingSubmission ? <NewChatSubmissionPreview submission={pendingSubmission} /> : null}><RemoteChatPage
                     key={activeChatIdentityKey}
                     localSubmissionPreview={localSubmittedTurn ? (
                       <NewChatSubmissionPreview submission={localSubmittedTurn} />
@@ -7600,7 +7607,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
                       isActive: participant.isActive,
                     }))}
                     onEmbeddedClose={closeActiveChatPanel}
-                  />
+                  /></React.Suspense>
                 ) : pendingSubmission && !pendingSubmission.windowed ? (
                   <NewChatSubmissionPreview submission={pendingSubmission} />
                 ) : null}
@@ -7613,7 +7620,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
       </div>
       {inlineVoiceSession ? (
         <div className="fixed inset-0 z-50 bg-slate-950">
-          <ChatDialog
+          <React.Suspense fallback={<div className="flex h-full items-center justify-center"><div className="aglit-remote-loading-mark" aria-label="Loading Aglit" /></div>}><ChatDialog
             isOpen={true}
             onClose={() => setInlineVoiceSession(null)}
             agentId={inlineVoiceSession.agentId}
@@ -7628,7 +7635,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
             headerVariant="publicChat"
             voiceInputModeOverride="voice"
             allowAppCapture={true}
-          />
+          /></React.Suspense>
         </div>
       ) : null}
 

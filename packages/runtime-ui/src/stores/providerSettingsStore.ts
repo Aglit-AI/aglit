@@ -13,8 +13,6 @@ interface ProviderSettingsState {
   // LLM Provider settings
   chatProvider: Provider | null;
   chatModel: string | null;
-  aglitRoutedProvider: Provider | null;
-  aglitRoutedModel: string | null;
   chatEndpointId: string | null;
   visionProvider: Provider | null;
   visionModel: string | null;
@@ -168,8 +166,6 @@ export const useProviderSettingsStore = create<ProviderSettingsState>()(
     // LLM Provider settings
     chatProvider: null,
     chatModel: null,
-    aglitRoutedProvider: null,
-    aglitRoutedModel: null,
     chatEndpointId: null,
     visionProvider: null,
     visionModel: null,
@@ -236,8 +232,6 @@ export const useProviderSettingsStore = create<ProviderSettingsState>()(
         set({
           chatProvider: settings.chatProvider,
           chatModel: settings.chatModel ?? null,
-          aglitRoutedProvider: (settings as any).aglitRoutedProvider ?? null,
-          aglitRoutedModel: (settings as any).aglitRoutedModel ?? null,
           chatEndpointId: (settings as any).chatEndpointId ?? null,
           visionProvider: settings.visionProvider,
           visionModel: settings.visionModel ?? null,

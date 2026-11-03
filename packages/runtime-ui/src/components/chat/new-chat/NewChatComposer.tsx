@@ -311,6 +311,47 @@ export const NewChatComposer = React.memo(function NewChatComposer({
   }, [autoFocus]);
 
   React.useEffect(() => {
+    if (typeof window === 'undefined') return;
+    if (!document.documentElement.classList.contains('aglit-mobile-webview-embed') && !('ReactNativeWebView' in window)) return;
+    const isBackgroundTapTarget = (target: EventTarget | null) => {
+      if (!(target instanceof Element)) return false;
+      return !target.closest(
+        'button, a, input, textarea, select, [contenteditable], [tabindex], [role="button"], [role="link"], [role="checkbox"], [role="radio"], [role="slider"], [role="switch"], [role="tab"], [role="menuitem"], [role="dialog"], [role="menu"], canvas, video, iframe, [data-remote-stream-surface]'
+      );
+    };
+    const keepKeyboardForBackgroundTap = (event: Event) => {
+      if (document.activeElement !== inputRef.current || !event.cancelable) return;
+      if (isBackgroundTapTarget(event.target)) event.preventDefault();
+    };
+    let touchOrigin: { x: number; y: number } | null = null;
+    const onBackgroundTouchStart = (event: TouchEvent) => {
+      const touch = event.touches.length === 1 ? event.touches[0] : null;
+      touchOrigin = touch && document.activeElement === inputRef.current && isBackgroundTapTarget(event.target)
+        ? { x: touch.clientX, y: touch.clientY }
+        : null;
+    };
+    const onBackgroundTouchEnd = (event: TouchEvent) => {
+      const origin = touchOrigin;
+      touchOrigin = null;
+      const touch = event.changedTouches[0];
+      if (!origin || !touch || Math.hypot(touch.clientX - origin.x, touch.clientY - origin.y) > 8) return;
+      // WKWebView can apply its focus-changing compatibility mouse event after
+      // pointerdown. Cancel only stationary background taps, never a scroll.
+      keepKeyboardForBackgroundTap(event);
+    };
+    document.addEventListener('pointerdown', keepKeyboardForBackgroundTap, true);
+    document.addEventListener('mousedown', keepKeyboardForBackgroundTap, true);
+    document.addEventListener('touchstart', onBackgroundTouchStart, { capture: true, passive: true });
+    document.addEventListener('touchend', onBackgroundTouchEnd, { capture: true, passive: false });
+    return () => {
+      document.removeEventListener('pointerdown', keepKeyboardForBackgroundTap, true);
+      document.removeEventListener('mousedown', keepKeyboardForBackgroundTap, true);
+      document.removeEventListener('touchstart', onBackgroundTouchStart, true);
+      document.removeEventListener('touchend', onBackgroundTouchEnd, true);
+    };
+  }, []);
+
+  React.useEffect(() => {
     if (!autoFocus || typeof window === 'undefined') return;
     const root = document.documentElement;
     if (

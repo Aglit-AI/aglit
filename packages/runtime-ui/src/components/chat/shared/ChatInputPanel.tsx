@@ -66,15 +66,6 @@ export interface TodoProps {
   queuedPendingCount?: number;
   dialogProps?: Omit<TodoListDialogProps, 'isOpen' | 'onClose' | 'todos'>;
 }
-export interface SuggestionProps {
-  suggestedFollowUps?: readonly string[] | null;
-  followUpSuggestions?: readonly string[] | null;
-  prewarmSuggestions?: readonly string[] | null;
-  learnedSuggestions?: readonly string[] | null;
-  examplePhrases?: readonly string[] | null;
-  awaitingUserMessage?: boolean;
-  onSuggestionClick?: (value: string) => void;
-}
 export interface QuotaNoticeProps {
   label: string;
   onClick: () => void;
@@ -109,7 +100,6 @@ export interface ChatInputPanelProps {
   allowVideoCapture?: boolean;
   allowSketchCapture?: boolean;
   todo?: TodoProps;
-  suggestions?: SuggestionProps;
   quotaNotice?: QuotaNoticeProps;
   provider?: ProviderSelectorProps;
 }
@@ -136,47 +126,17 @@ export const ChatInputPanel = memo(function ChatInputPanel({
   allowVideoCapture = true,
   allowSketchCapture = true,
   todo,
-  suggestions,
   quotaNotice,
   provider,
 }: ChatInputPanelProps) {
   const defaultAttachmentStorageKey = useAttachmentStorageKey(sessionId);
   const attachmentStorageKey = suppliedAttachmentStorageKey ?? defaultAttachmentStorageKey;
-  const MAX_FOLLOW_UP_SUGGESTIONS = 6;
-  const sanitizeSuggestionList = (input: readonly string[] | null | undefined): string[] => {
-    if (!Array.isArray(input)) {
-      return [];
-    }
-    const seen = new Set<string>();
-    const normalized: string[] = [];
-    input.forEach(entry => {
-      if (typeof entry !== 'string') {
-        return;
-      }
-      const trimmed = entry.trim();
-      if (!trimmed) {
-        return;
-      }
-      const key = trimmed.toLowerCase();
-      if (seen.has(key)) {
-        return;
-      }
-      seen.add(key);
-      normalized.push(trimmed);
-    });
-    return normalized.slice(0, MAX_FOLLOW_UP_SUGGESTIONS);
-  };
-
   const { t } = useTypedTranslation();
   useMobileChatViewport();
   const { error: showError } = useToast();
   const requestVoiceStart = useVoiceSessionStore(state => state.requestVoiceStart);
   const requestVoiceStop = useVoiceSessionStore(state => state.requestVoiceStop);
-  const clearSuggestion = useVoiceSessionStore(state => state.clearSuggestion);
   const voiceState = useVoiceSession(sessionId);
-  const pendingSuggestion = useVoiceSessionStore(
-    state => state.sessions[sessionId]?.pendingSuggestion ?? null
-  );
   const recordingState = useMemo((): RecordingState => {
     const storeState = voiceState.recordingState;
     if (storeState === 'recording') return 'recording';
@@ -288,32 +248,6 @@ export const ChatInputPanel = memo(function ChatInputPanel({
     [isStreaming, sessionId]
   );
   const trimmedMessage = followUpMessage.trim();
-  const visibleFollowUpSuggestions = useMemo(() => {
-    const directSuggestions = sanitizeSuggestionList(
-      suggestions?.suggestedFollowUps ?? suggestions?.followUpSuggestions
-    );
-    if (directSuggestions.length > 0) {
-      return directSuggestions;
-    }
-    if (!suggestions?.awaitingUserMessage) {
-      return [];
-    }
-    const prewarmSuggestions = sanitizeSuggestionList(suggestions?.prewarmSuggestions);
-    if (prewarmSuggestions.length > 0) {
-      return prewarmSuggestions;
-    }
-    const learnedSuggestions = sanitizeSuggestionList(suggestions?.learnedSuggestions);
-    if (learnedSuggestions.length > 0) {
-      return learnedSuggestions;
-    }
-    return [];
-  }, [
-    suggestions?.awaitingUserMessage,
-    suggestions?.followUpSuggestions,
-    suggestions?.learnedSuggestions,
-    suggestions?.prewarmSuggestions,
-  ]);
-  const hasSuggestedFollowUps = visibleFollowUpSuggestions.length > 0;
   const canQueueCurrentMessage =
     !todo?.queueing &&
     todo?.queueDisabled !== true &&
@@ -343,13 +277,6 @@ export const ChatInputPanel = memo(function ChatInputPanel({
     setQueueDialogOpen(true);
     void todo?.onOpenDialogRequest?.();
   }, [sessionId, textTimelineTodoDialogOpenRequestNonce, todo]);
-  useEffect(() => {
-    if (!sessionId || !pendingSuggestion) {
-      return;
-    }
-    clearSuggestion(sessionId);
-    suggestions?.onSuggestionClick?.(pendingSuggestion);
-  }, [clearSuggestion, pendingSuggestion, sessionId, suggestions]);
   const handleQueueButton = useCallback(() => {
     const latestMessage = composerRef.current?.textContent ?? followUpMessage;
     if (canQueueCurrentMessage && todo?.onEnqueueClick) {
@@ -613,34 +540,6 @@ export const ChatInputPanel = memo(function ChatInputPanel({
     pendingAttachment,
     sessionId,
   ]);
-  const renderSuggestionChips = () => {
-    if (!hasSuggestedFollowUps || !suggestions?.onSuggestionClick) return null;
-    return (
-      <div className="flex flex-col gap-2">
-        <div className="-mx-1 flex overflow-x-auto pb-1">
-          <div className="flex flex-nowrap items-center gap-2 px-1">
-            {visibleFollowUpSuggestions.map((suggestion, index) => (
-              <button
-                key={`${suggestion}-${index}`}
-                type="button"
-                onClick={() => {
-                  analyticsService.trackEvent('chat_suggestion_chip_clicked', {
-                    session_id: sessionId,
-                    suggestion_index: index,
-                    suggestion_length: suggestion.trim().length,
-                  });
-                  suggestions.onSuggestionClick!(suggestion);
-                }}
-                className="chat-follow-up-suggestion-chip shrink-0 rounded-full border px-3 py-1.5 text-xs font-medium transition-colors"
-              >
-                {`"${suggestion}"`}
-              </button>
-            ))}
-          </div>
-        </div>
-      </div>
-    );
-  };
   return (
     <div
       className={`flex-shrink-0 ${isInlineLayout ? 'space-y-2 pb-2' : 'space-y-4'}`}
@@ -678,7 +577,6 @@ export const ChatInputPanel = memo(function ChatInputPanel({
             {quotaNotice.label}
           </button>
         )}
-        {renderSuggestionChips()}
         {hasAttachment ? (
           <div className="-mx-1 flex overflow-x-auto pb-2">
             <div className="flex flex-nowrap items-center gap-2 px-1">

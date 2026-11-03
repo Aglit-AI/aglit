@@ -21,7 +21,6 @@ import {
   ShieldAlert,
   Sparkles,
   SquareTerminal,
-  Users,
 } from 'lucide-react';
 
 import { p1_profileTools } from '../../generated/tool-client';
@@ -33,10 +32,6 @@ import { usePageStore } from '../../stores/pageStore';
 import { useProfileNavigationStore } from '../../stores/profileNavigationStore';
 import { resolveManagedAgentSource } from '../../utils/aglitWorkspace';
 import { requireTouchId, shouldRequireTouchId } from '../../utils/touchId';
-import { useRemoteWorkspaceSelection } from '../../hooks/useRemoteWorkspaceSelection';
-import { useRemoteBootstrapStore } from '../../stores/remoteBootstrapStore';
-import { AgentAnywhereAccessSettings } from '../settings/AgentAnywhereAccessSettings';
-import { TeamAccessSettings } from '../settings/TeamAccessSettings';
 import { Dialog } from '../Dialog';
 import { AgentMemoryDialog } from '../chat/dialog/AgentMemoryDialog';
 import { ProviderModelSelector } from '../settings/ProviderModelSelector';
@@ -49,7 +44,7 @@ import {
 export type HomeAgentSettingsDialogKey = 'details' | 'security' | 'intelligence' | null;
 
 type HomeAgentDetailsItemKey = 'name' | 'description' | 'instructions' | 'startDirectory';
-type HomeAgentSecurityItemKey = 'websites' | 'folders' | 'terminal' | 'apps' | 'people';
+type HomeAgentSecurityItemKey = 'websites' | 'folders' | 'terminal' | 'apps';
 type HomeAgentIntelligenceItemKey = 'models' | 'voice' | 'memories' | 'instructions' | 'risk';
 
 interface HomeAgentSettingsDialogsProps {
@@ -158,7 +153,6 @@ const detailsItems: SettingsSectionShellItem[] = [
 ];
 
 const securityItems: SettingsSectionShellItem[] = [
-  { id: 'people', label: 'Access', description: 'Allowed emails and team invitations.', Icon: Users },
   {
     id: 'websites',
     label: 'Websites',
@@ -588,11 +582,6 @@ export function HomeAgentSettingsDialogs({
 }: HomeAgentSettingsDialogsProps) {
   const { t } = useTypedTranslation();
   const toast = useToast();
-  const { deviceId: selectedRemoteDeviceId, selectedWorkspace } = useRemoteWorkspaceSelection();
-  const deviceTeamId = useRemoteBootstrapStore(state =>
-    state.remoteHeaderDevices.find(device => device.deviceId === selectedRemoteDeviceId)?.employeeTeam?.id
-  );
-  const teamId = resolveManagedAgentSource(agent)?.teamId || selectedWorkspace.teamId?.trim() || deviceTeamId;
   const setCurrentView = usePageStore(state => state.setCurrentView);
   const requestProfileNavigation = useProfileNavigationStore(state => state.requestNavigation);
   const updateAgent = useUpdateAgent();
@@ -627,6 +616,7 @@ export function HomeAgentSettingsDialogs({
     agent.providerSettings?.chatProvider ?? null
   );
   const [agentModel, setAgentModel] = useState(agent.providerSettings?.chatModel ?? '');
+  const [agentUseModelProxy, setAgentUseModelProxy] = useState(agent.providerSettings?.useModelProxy === true);
   const [agentVoice, setAgentVoice] = useState(agent.providerSettings?.realtimeVoice ?? '');
 
   useEffect(() => {
@@ -658,6 +648,7 @@ export function HomeAgentSettingsDialogs({
     setDetailsStartDirectory(agent.startDirectory ?? '');
     setAgentProvider(agent.providerSettings?.chatProvider ?? null);
     setAgentModel(agent.providerSettings?.chatModel ?? '');
+    setAgentUseModelProxy(agent.providerSettings?.useModelProxy === true);
   }, [
     agent.description,
     agent.name,
@@ -678,6 +669,7 @@ export function HomeAgentSettingsDialogs({
             ...agent.providerSettings,
             chatProvider: agentProvider,
             chatModel: agentModel,
+            useModelProxy: agentUseModelProxy,
           },
         },
       });
@@ -691,6 +683,7 @@ export function HomeAgentSettingsDialogs({
     agent.id,
     agent.providerSettings,
     agentModel,
+    agentUseModelProxy,
     agentProvider,
     agentReadOnly,
     toast,
@@ -1126,10 +1119,6 @@ export function HomeAgentSettingsDialogs({
 
   let securityFooter: ReactNode = null;
   const securityContent = (() => {
-    if (activeSecurityItem === 'people') {
-      securityFooter = <HomeDialogActions onClose={onClose} />;
-      return <div className="space-y-5"><AgentAnywhereAccessSettings /><TeamAccessSettings teamId={teamId} /></div>;
-    }
     if (activeSecurityItem === 'websites') {
       securityFooter = (
         <HomeDialogActions
@@ -1332,6 +1321,8 @@ export function HomeAgentSettingsDialogs({
           agentId={agent.id}
           provider={agentProvider}
           model={agentModel}
+          useModelProxy={agentUseModelProxy}
+          onModelProxyChange={setAgentUseModelProxy}
           disabled={agentReadOnly || updateAgent.isPending}
           onChange={(provider, model) => {
             setAgentProvider(provider);

@@ -34,7 +34,7 @@ Registered package Pipelines own normal production delivery after reviewed chang
 
 The [Mobile definition](../../packages/mobile-app/.aglit/pipelines.yaml) runs iOS Build → TestFlight → App Store, and Android Build → Internal testing → Google Play. Production publication follows store approval. A successful merge, local native build or TestFlight upload does not establish production availability.
 
-For release questions, inspect the authenticated [Pipelines dashboard](https://pipelines.aglit.ai/) and the package's source-bound live run, stage outcomes and store/publication evidence. Report queued, running, blocked, uploaded and published states separately. A later source can include the merged change; verify ancestry. If the live reader is unavailable, say the release state is unverified rather than assuming it is idle because this chat did not start a build. Historical checkpoints below do not replace a current observation.
+For release questions, open Account → Pipelines in the authenticated [Console](https://console.aglit.ai/) and inspect the package's source-bound live run, stage outcomes and store/publication evidence. The consolidated settings view shares Console's origin, session and device keys. Verify that production actually serves this view; a working local Console or the older standalone dashboard does not prove production adoption. Report queued, running, blocked, uploaded and published states separately. A later source can include the merged change; verify ancestry. If the live reader is unavailable, say the release state is unverified rather than assuming it is idle because this chat did not start a build. Historical checkpoints below do not replace a current observation.
 
 Manual deployment, retries, progression changes and release-hold overrides retain their explicit-request requirements. This delivery policy does not register a new pipeline, enable a disabled stage or certify an installed runner's health.
 
@@ -48,6 +48,14 @@ installed successor only after the receipt, SQL closure and actual child exit.
 Never replace this state using the uncommitted-activation recovery path. After
 restoring a selected worker, automatic adoption must still reconcile the current
 installed candidate; restoring an old worker alone does not finish adoption.
+
+An interrupted parent can also leave a newer prepared intent over an earlier
+committed activation of the same worker. When the exact prepared catalog digest
+and generation still match, reopen the catalog's saved binding for the normal
+drain/owner handoff. This path preserves nonempty repositories, queues and gates;
+it never activates the stranded intent or uses the empty-catalog replacement.
+Verify the worker-issued handoff receipt and actual child exit before successor
+admission. A live prior parent or worker remains protected.
 
 For the original Agle's empty-catalog case, the source-owned
 `packages/pipeline-app/scripts/reconcile-agle-controller.cjs` supports
@@ -80,13 +88,16 @@ already been provisioned.
 | Windows Store Host | Iris | Isolated native Windows build profile; preserve the employee runtime |
 | Mac App Store Host | Mike | Native macOS build profile and unattended Store signing |
 | iOS / TestFlight / App Store | Brian | Existing device SDK; no simulators |
-| Android / Google Play | Brian | Reuse Brian's mobile source/dependency caches |
+| Android / Google Play | Mike | Separate bounded Android lane; preserve existing desktop/Mac Store ownership and use Mike's own compiler caches |
+| Android emulator QA | Brian | Explicitly authorized task-owned emulator; stop after verification |
 | Installer acceptance | Miki | Canary only; no source builds or development Host installs |
 
 Run independent computers concurrently. Bound compiler workers on each computer
 so native builds leave memory and CPU available for the interactive desktop.
-Brian may run iOS and Android concurrently when measured memory and disk capacity
-allow it; serialize only those native phases that exceed his capacity. Reuse his
+Brian may run iOS builds and explicitly requested Android emulator QA when measured
+memory and disk capacity allow it. Mike may run his separate Android lane alongside
+other releases only while actual compiler, memory and disk capacity permit it;
+otherwise wait without interrupting the existing owner. Reuse his
 pnpm store and platform-specific Cargo, Gradle, CocoaPods and compiler caches;
 never share mutable compiler outputs between computers. Keep one pipeline/run
 view and one publication owner for each exact source, version and store target.
@@ -94,6 +105,32 @@ A runner must finish with positive native closure before its work is reassigned.
 Mike needs disk headroom before admission. CLI installation on Miki must preserve
 its submitted TestFlight Host and original canary identity. Joe remains the
 reserved Windows installer canary; this assignment does not change it.
+
+## Installed-app regression gates
+
+Desktop's canary publication checks are followed by agent workflows on original
+Agle that exercise the installed candidate on Miki (submitted TestFlight Host)
+and Joe (released Windows installer). Host Mac upload runs Miki acceptance before
+App Review; Windows retains its signed Joe acceptance and publication hold.
+Mobile's TestFlight and Play internal releases run on an existing registered
+physical phone before production submission. No build/source services run on
+canaries and no simulators are permitted. These checks use the [canary acceptance
+runbook](../../skills/aglit-remote-qa/references/pipeline-canary-acceptance.md).
+
+Agent workflows may declare `acceptance: {target: miki}` (`joe`, `ios`, `android`
+are the other targets). The frozen controller requires a complete source-bound
+`aglit-canary-acceptance-v1` report after actual provider closure. A task that
+finishes successfully while reporting a failed/blocked check, missing evidence,
+or a different installed version fails that workflow and stops its dependent
+promotion. Existing workflows without acceptance retain their current behavior.
+Access/channel waits are distinguished from regressions in the saved case report;
+neither is a passing test. Do not automatically retry a failed test on unchanged
+source or replace the original workflow task.
+
+The config/parser and installed controller must be released together before
+claiming these gates are active. A merged definition or passing local fixture is
+not proof of live task admission, device access or a passed installed-app journey.
+Record the actual Pipeline run, canary build and evidence after activation.
 
 ## Pipeline definition
 
@@ -298,3 +335,34 @@ Enumeration completion remains distinct from full projection/log visibility and 
 At 07:45 UTC the Android production UI still showed v1.2.13644 (93) Active in 178 countries/regions; managed publishing was off and last publication was October 20. The new App Store tab could not restore its session, and a bounded company-mail search returned no matching Apple/Aglit submission message for October 20–21. This does not establish a current iOS review outcome or a rejection reason. No release/store setting was changed.
 
 The configured Agle LAN SSH route became unresponsive during source checks. The same VM remained Running on its original physical host; accessing its current Tailscale address with the existing SSH host-key alias restored access and the original private-key-derived device fingerprint was verified again. No VM, service, identity, queue, gate or production setting was changed. Interrupted source commands were inspected before continuation, and unconfirmed checks were rerun only after their source state was known.
+
+### Automatic blocked-command repair
+
+Package configurations default to original-device repair and owner notifications:
+
+```yaml
+repair:
+  enabled: true
+  notify: true
+```
+
+The existing controller admits one durable repair task per blocked command/run on
+its original execution device. It reports task creation, verified repair, source
+changes requiring a new run, unresolved blockers, and a failed repair retry through
+the authenticated owner's task notifications. Delivery failures remain recorded in
+the repair state; notification preferences still apply. Set `enabled: false` to
+stop new repair admission, or `notify: false` to silence these notifications.
+
+Repair preserves failed native receipts and frozen source. A source-bound structured
+outcome, positive native closure, positive repair-provider closure, and verified
+local evidence are required before one fresh ordinary command attempt. Unknown
+closure permits read-only diagnosis. Uncertain task admission is retained without
+replay. Normal capacity waits, operator pauses and Store review/processing do not
+create repair loops. Missing original-device agent capability stays blocked; the
+controller does not substitute another computer. Physical-host delegated commands
+require an agent on that physical host; they cannot use a guest repair agent.
+
+This behavior requires the updated installed Desktop/controller runtime. Merging
+configuration alone does not activate it on older runners or prove notification
+delivery. Installer canaries remain reserved for released-app acceptance, never
+source builds or repair development.
