@@ -53,6 +53,7 @@
   "author": "Aglit AI",
   "dependencies": {
     "@aglit-ai/public-api-client": "workspace:*",
+    "@aglit-ai/runtime-api": "workspace:*",
     "@aglit-ai/sdk": "workspace:*",
     "@aglit-ai/types": "file:../types",
     "fflate": "^0.8.3",

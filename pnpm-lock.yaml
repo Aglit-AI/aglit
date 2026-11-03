@@ -1466,6 +1466,9 @@ importers:
       '@aglit-ai/public-api-client':
         specifier: workspace:*
         version: link:../public-api-client
+      '@aglit-ai/runtime-api':
+        specifier: workspace:*
+        version: link:../runtime-api
       '@aglit-ai/sdk':
         specifier: workspace:*
         version: link:../sdk
