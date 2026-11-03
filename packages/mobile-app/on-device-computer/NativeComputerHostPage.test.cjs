@@ -8,13 +8,13 @@ function evaluate(file,imports,globals={}){
  vm.runInNewContext(code,{module,exports:module.exports,require:name=>{if(Object.hasOwn(imports,name))return imports[name];throw Error('Unexpected dependency '+name);},AbortController,console,...globals},{filename:file});
  return module.exports;
 }
-function host({configured=false}={}){
+function host({configured=false,recoveryNotice=''}={}){
  const contracts=evaluate(path.join(shared,'mobile-agent-setup.ts'),{}),defaults=evaluate(path.join(shared,'account-model-default.ts'),{});
  const {createMobileAgentSetup}=evaluate(path.join(directory,'mobileSetup.ts'),{
   '../../host-setup-shared/src/contracts/mobile-agent-setup':contracts,'../../host-setup-shared/src/contracts/account-model-default':defaults,
   '@aglit-ai/types/generated/runtime-api-types':{RUNTIME_API_ROUTE_DEFS:{}},'./schemaValidation':{validateNativeInput(){throw Error('Cancellation must not configure');}},
  });
- const effects=[],choices=[];let closed=0,reviewedTerms=0,stopped=0,configuredWrites=0,providerAborted=false;
+ const effects=[],choices=[];let closed=0,reviewedTerms=0,stopped=0,configuredWrites=0,providerAborted=false,noticeDismissed=0;
  const snapshot={configured,provider_connected:false,assistant_name:'Existing name',model:'',system_prompt:'Preserve instructions'};
  const computer={state:()=>snapshot,configuredProvider:'codex',selectProvider:provider=>choices.push(provider),
   stop:()=>stopped++,client:{execute(){configuredWrites++;throw Error('Cancellation must not save');}},
@@ -25,21 +25,22 @@ function host({configured=false}={}){
  const bridge={invalidate(){},getConnectionState:async()=>({state:'setup'})};
  const jsx=(type,props)=>({type,props});
  let stateIndex=0;
- const React={useState:value=>{const index=stateIndex++;return [value,next=>{if(index===0&&next===true)reviewedTerms++;}];},useRef:current=>({current}),useEffect:effect=>effects.push(effect)};
+ const values=[];
+ const React={useState:value=>{const index=stateIndex++;if(!(index in values))values[index]=value;return [values[index],next=>{values[index]=typeof next==='function'?next(values[index]):next;if(index===0&&values[index]===true)reviewedTerms++;}];},useRef:current=>({current}),useEffect:effect=>effects.push(effect)};
  const {NativeComputerHostPage}=evaluate(path.join(directory,'NativeComputerHostPage.tsx'),{
   react:React,'react/jsx-runtime':{jsx,jsxs:jsx},
   'react-native':{findNodeHandle:()=>null,Platform:{OS:'ios'},StyleSheet:{create:value=>value,absoluteFill:{}},Pressable:'Pressable',SafeAreaView:'SafeAreaView',StatusBar:'StatusBar',Text:'Text',View:'View'},
   'react-native-svg':{default:'Svg',Circle:'Circle',Path:'Path'},
   './MobileComputerTermsGate':{MobileComputerTermsGate:'TermsGate'},'./mobileSetup':{createMobileAgentSetup},
-  './localHost':{openLocalHost:async()=>({bridge,computer})},'./OnDeviceComputerPage':{ComputerDesktop:'ComputerDesktop'},
+  './localHost':{openLocalHost:async()=>({bridge,computer,storageRecoveryNotice:recoveryNotice,dismissStorageRecoveryNotice:()=>noticeDismissed++})},'./OnDeviceComputerPage':{ComputerDesktop:'ComputerDesktop'},
   './NativeRuntimeWebView':{NativeRuntimeWebView:'NativeRuntimeWebView'},'./DesktopInputSurface':{DesktopInputSurface:'DesktopInputSurface'},
   './styles':{computerStyles:{}},'./linuxPreviewDiagnostics':{linuxPreviewDiagnostic(){}},
   './taskNotifications':{consumeNativeTaskNotificationTarget:()=>null,subscribeNativeTaskNotificationTarget:()=>()=>{}},
  });
- const tree=NativeComputerHostPage({sourceUrl:'https://console.aglit.ai/setup/local-employee',onClose:()=>closed++});
- tree.props.children.type(tree.props.children.props);
+ function render(){stateIndex=0;const tree=NativeComputerHostPage({sourceUrl:'https://console.aglit.ai/setup/local-employee',onClose:()=>closed++});return tree.props.children.type(tree.props.children.props);}
+ render();
  const cleanup=effects.map(effect=>effect());
- return {bridge,snapshot,choices,cleanup,get closed(){return closed;},get reviewedTerms(){return reviewedTerms;},get stopped(){return stopped;},get configuredWrites(){return configuredWrites;},get providerAborted(){return providerAborted;}};
+ return {bridge,snapshot,choices,cleanup,render,get noticeDismissed(){return noticeDismissed;},get closed(){return closed;},get reviewedTerms(){return reviewedTerms;},get stopped(){return stopped;},get configuredWrites(){return configuredWrites;},get providerAborted(){return providerAborted;}};
 }
 const flush=()=>new Promise(resolve=>setImmediate(resolve));
 test('Back from unconfigured native setup returns to terms without saving or disconnecting its computer',async()=>{
@@ -57,6 +58,18 @@ test('Back aborts the owned sign-in while preserving the original provider and c
  const failure=assert.rejects(pending,/Sign-in cancelled/);await h.bridge.setup.cancel();await failure;
  assert.equal(h.closed,0);assert.equal(h.reviewedTerms,1);assert.equal(h.providerAborted,true);assert.equal(h.configuredWrites,0);
  assert(h.choices.every(provider=>provider==='codex'));assert.equal(h.snapshot.configured,false);
+ h.cleanup.forEach(close=>close?.());
+});
+
+test('missing saved data notice keeps the configured employee open and can be dismissed without setup',async()=>{
+ const notice='Saved chats weren’t found on this device. Your settings have been kept.';
+ const h=host({configured:true,recoveryNotice:notice});await flush();
+ const flatten=node=>Array.isArray(node)?node.flatMap(flatten):node&&typeof node==='object'?[node,...flatten(node.props?.children)]:[node];
+ const nodes=flatten(h.render());assert(nodes.includes(notice));
+ assert(nodes.some(node=>node?.type==='NativeRuntimeWebView'));assert(!nodes.includes('Unable to open computer'));
+ const dismiss=nodes.find(node=>node?.props?.accessibilityLabel==='Dismiss missing saved data notice');assert(dismiss);
+ dismiss.props.onPress();assert.equal(h.noticeDismissed,1);assert(!flatten(h.render()).includes(notice));
+ assert.equal(h.snapshot.configured,true);assert.equal(h.configuredWrites,0);assert.equal(h.closed,0);
  h.cleanup.forEach(close=>close?.());
 });
 

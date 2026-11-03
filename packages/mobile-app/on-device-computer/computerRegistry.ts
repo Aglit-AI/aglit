@@ -94,6 +94,14 @@ export async function openLocalComputerRegistry(nativeAccountId: string) {
         return load(ref.id);
       });
     },
+    select(ref: LocalComputerRef) {
+      own(ref);
+      return serial(namespace, async () => {
+        const current = await load(ref.id);
+        await write(prefix + 'default', current.id);
+        return current;
+      });
+    },
     defaultComputer() {
       return serial(namespace, async () => {
         const selected = await read(prefix + 'default');
