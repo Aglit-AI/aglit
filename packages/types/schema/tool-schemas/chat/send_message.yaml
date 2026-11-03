@@ -84,6 +84,11 @@ $defs:
       chat_model:
         type: string
         description: Chat model override for this invocation.
+      model_connection_source:
+        type: string
+        enum:
+          - device
+        description: Use this device's saved model connection, account or pool settings for this chat. This selects existing authorized connections only.
       reasoning_effort:
         type: string
         enum:
