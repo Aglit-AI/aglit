@@ -20,6 +20,7 @@ const {automaticRetryDecision,capacityWaitRecord}=require('./package-cd-automati
 const dispatch = require('./package-cd-dispatcher.cjs');
 const sourcePolicy = require('../../../scripts/deploy/package-source-policy.cjs');
 const receiptFiles = require('../../../scripts/deploy/package-receipt-files.cjs');
+const sourceReadTransport = require('../../../scripts/deploy/package-source-read-transport.cjs');
 const {targetPipeline}=require('./package-pipeline-config.cjs');
 const {reportingMobileReleaseCapability}=require('./package-cd-mobile.cjs');
 const {readMobileCandidate}=require('./package-cd-mobile-candidate.cjs');
@@ -45,10 +46,15 @@ function object(value, keys, label) {
   if (!value || typeof value !== 'object' || Array.isArray(value) || Object.keys(value).some(key => !keys.includes(key))) throw Error(`Invalid ${label}`);
 }
 function configAt(file) {
-  const config = JSON.parse(fs.readFileSync(file, 'utf8'));
-  object(config, ['branch', 'stateDirectory', 'intervalSeconds', 'targets', 'report'], 'CD config');
+  const configBytes = fs.readFileSync(file, 'utf8'), config = JSON.parse(configBytes);
+  object(config, ['branch', 'stateDirectory', 'intervalSeconds', 'targets', 'report', 'sourceReadTransport'], 'CD config');
   if (!/^[A-Za-z0-9][A-Za-z0-9._/-]*$/.test(config.branch || '') || !path.isAbsolute(config.stateDirectory || '') || !Array.isArray(config.targets) || !config.targets.length) throw Error('Set branch, absolute stateDirectory and targets');
   if (!Number.isInteger(config.intervalSeconds) || config.intervalSeconds < 15 || config.intervalSeconds > 3600) throw Error('intervalSeconds must be 15–3600');
+  if (config.sourceReadTransport !== undefined) {
+    sourceReadTransport.validate(config.sourceReadTransport);
+    const held = receiptFiles.read(file);
+    if (config.branch !== 'master' || !held || !held.bytes.equals(Buffer.from(configBytes))) throw Error('Private original master source transport configuration required');
+  }
   if (config.report !== undefined) {
     if(config.report?.runner!==undefined) {
       object(config.report,['runner','credentialPath'],'CD runner report config');
@@ -210,9 +216,10 @@ function affected(directory, packagePath, previous, current, extraInputs = [], r
   include([...packages.values()].find(entry => entry.path === packagePath));
   return changed.some(file => included.size === 0 || [...included, ...extraInputs].some(prefix => file === prefix || file.startsWith(`${prefix.replace(/\/$/, '')}/`)) || (rootScriptScope === 'all' && file.startsWith('scripts/')) || /^(package.json|pnpm-lock.yaml|pnpm-workspace.yaml|nx.json|tsconfig[^/]*|\.npmrc)$/.test(file));
 }
-async function latestRemoteHead(directory, branch, stateDirectory) {
+async function latestRemoteHead(directory, branch, stateDirectory, transport) {
   const ref = `refs/heads/${branch}`;
   const observe = () => {
+    if (transport !== undefined) return sourceReadTransport.observe(directory, branch, transport);
     const rows = git(directory, ['ls-remote', '--exit-code', '--refs', 'origin', ref]).split('\n');
     if (rows.length !== 1) throw Error('Release branch head is unavailable');
     const [sha, name] = rows[0].split(/\s+/);
@@ -223,7 +230,8 @@ async function latestRemoteHead(directory, branch, stateDirectory) {
     const sha = observe();
     // Import objects only. Keep the frozen checkout, index, FETCH_HEAD and
     // remote-tracking refs unchanged while inspecting a newer release source.
-    await storage.run('git', ['fetch', '--no-tags', '--no-auto-maintenance', '--no-recurse-submodules',
+    if (transport !== undefined) sourceReadTransport.localCommit(directory, sha);
+    else await storage.run('git', ['fetch', '--no-tags', '--no-auto-maintenance', '--no-recurse-submodules',
       '--no-write-fetch-head', '--refmap=', 'origin', sha],{cwd:directory,stdio:'inherit',shell:false,env:{...process.env,GIT_TERMINAL_PROMPT:'0'}},storage.configuration(directory,stateDirectory));
     if (observe() === sha) return sha;
   }
@@ -469,7 +477,7 @@ async function readBuildCurrent(config, target) {
 }
 function releaseSignature(config, target) {
   const buildScript = target.buildScript ?? 'build', rootScriptScope = target.rootScriptScope ?? 'all';
-  return JSON.stringify([target.package, path.resolve(target.directory), config.branch, target.stages, target.inputs || [], ...(buildScript === 'build' ? [] : [buildScript]), ...(rootScriptScope === 'all' ? [] : [{ rootScriptScope }]),...(target.nativeBuildInput===undefined?[]:[{nativeBuildInput:target.nativeBuildInput}]),...(target.macNotaryProfile===undefined?[]:[{macNotaryProfile:target.macNotaryProfile}]),...(sourcePolicy.selected(target)?[process.platform==='win32'?{windowsPublicationSourcePolicy:sourcePolicy.MODE}:{macPublicationSourcePolicy:sourcePolicy.MODE}]:[]),...(target.pipelinePlan&&(target.pipelinePlan.steps.some(step=>step.employeeId)||target.pipelinePlan.steps.slice(1).some(step=>step.script!==stageScript(step.id)))?[{pipelineCommands:target.pipelinePlan.steps}]:[]),...(target.pipelinePlan?.dependencies?[{pipelineDependencies:target.pipelinePlan.dependencies}]:[])]);
+  return JSON.stringify([target.package, path.resolve(target.directory), config.branch, target.stages, target.inputs || [], ...(buildScript === 'build' ? [] : [buildScript]), ...(rootScriptScope === 'all' ? [] : [{ rootScriptScope }]),...(config.sourceReadTransport===undefined?[]:[{sourceReadTransport:config.sourceReadTransport}]),...(target.nativeBuildInput===undefined?[]:[{nativeBuildInput:target.nativeBuildInput}]),...(target.macNotaryProfile===undefined?[]:[{macNotaryProfile:target.macNotaryProfile}]),...(sourcePolicy.selected(target)?[process.platform==='win32'?{windowsPublicationSourcePolicy:sourcePolicy.MODE}:{macPublicationSourcePolicy:sourcePolicy.MODE}]:[]),...(target.pipelinePlan&&(target.pipelinePlan.steps.some(step=>step.employeeId)||target.pipelinePlan.steps.slice(1).some(step=>step.script!==stageScript(step.id)))?[{pipelineCommands:target.pipelinePlan.steps}]:[]),...(target.pipelinePlan?.dependencies?[{pipelineDependencies:target.pipelinePlan.dependencies}]:[])]);
 }
 async function release(config, target, retry, stopped, recovery = {}) {
   target={...target}; // Freeze this invocation; later config reads cannot alter it.
@@ -601,7 +609,7 @@ async function release(config, target, retry, stopped, recovery = {}) {
       state.phase = 'building'; state.stage = 'build'; await save();
       let admittedHead;
       const admitBuild = async () => {
-        if(state.sourcePolicyEligible===true)admittedHead=await latestRemoteHead(directory,config.branch,config.stateDirectory);
+        if(state.sourcePolicyEligible===true)admittedHead=await latestRemoteHead(directory,config.branch,config.stateDirectory,config.sourceReadTransport);
         if (stopped()) { state.phase = 'waiting'; await save(); return false; }
         const gate = await readGate(config, target, 'build');
         state.gateObservations = [...state.gateObservations.filter(value => value.stage !== 'build'), gate];
@@ -626,7 +634,8 @@ async function release(config, target, retry, stopped, recovery = {}) {
         if(state.sourcePolicyEligible!==true||!sourcePolicy.selected(target))return;
         // A changed head before native admission retains the strict legacy
         // publication rule; it cannot retrospectively qualify this build.
-        const current=git(directory,['ls-remote','--exit-code','--refs','origin','refs/heads/'+config.branch]).split(/\s+/)[0];
+        const current=config.sourceReadTransport===undefined ? git(directory,['ls-remote','--exit-code','--refs','origin','refs/heads/'+config.branch]).split(/\s+/)[0]
+          : sourceReadTransport.observe(directory,config.branch,config.sourceReadTransport);
         if(current!==sha||admittedHead!==sha)return;
         state.sourceAdmission=sourcePolicy.admit({state,target,stateFile:statusFile});persist();
         env[sourcePolicy.ENV]=JSON.stringify(state.sourceAdmission);
@@ -647,7 +656,7 @@ async function release(config, target, retry, stopped, recovery = {}) {
       let newest;
       try {
         storage.assertCapacity(storage.configuration(directory, config.stateDirectory));
-        newest = await latestRemoteHead(directory, config.branch, config.stateDirectory);
+        newest = await latestRemoteHead(directory, config.branch, config.stateDirectory, config.sourceReadTransport);
       } catch (error) {
         if(pausedCanary)assertPausedState();
         if(error.nativeClosureUnconfirmed){state.stage=stage;throw error;}
