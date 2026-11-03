@@ -3,6 +3,8 @@
 Computer Use makes a signed-in desktop remotely controllable from the user's Aglit
 account. Aglit Mini Computer remains the separate VM host application.
 
+License agreement: [Aglit AI Terms of Service](https://aglit.ai/terms/).
+
 After the CLI and a compatible verified Desktop release have been published:
 
 ```sh
