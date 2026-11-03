@@ -8,13 +8,14 @@ const APPLICATION_ROOTS = [
   'packages/sdk/src/', 'packages/crypto/src/', 'packages/public-api-client/src/',
   'packages/shared-ui/src/', 'packages/root-workspace/src/', 'packages/default-workspace/src/',
 ];
-// These leaves enter the updateable application/controller worker, not the
-// retained native supervisor. Other Pipeline sources stay conservative.
-const MUTABLE_PIPELINE_IMPLEMENTATION = new Set([
+// Measured in the 17471 compiled native supervisor/entry closure. These are
+// application-looking leaves, but changing them changes retained native bytes.
+const RETAINED_ENTRY_INPUTS = new Set([
   'packages/pipeline-app/src/pipeline-controller-activation-recovery.cjs',
   'packages/pipeline-app/src/pipeline-automatic-repair.cjs',
+  'packages/desktop-app/api/src/services/core/device-pipeline-agent-adapter.ts',
+  'packages/desktop-app/electron/computer-use-application.cjs',
 ]);
-const RUNTIME_SOURCE_POLICY = 'packages/desktop-app/scripts/utils/runtime-source-compatibility.cjs';
 // Separate applications are not desktop runtime dependencies. Their lockfile or
 // shared-package changes are still classified below; final controller/publisher
 // byte comparison remains mandatory for every runtime archive.
@@ -43,9 +44,7 @@ const NATIVE_CONTRACT = /(?:^|\/)(?:deployment-control|customer-local-setup-cont
 function changedSourceNeedsNativeRelease(name) {
   if (typeof name !== 'string' || !name || name.startsWith('/') || name.includes('\\') ||
       name.split('/').some(part => !part || part === '.' || part === '..')) return true;
-  // This policy does not enter shipped runtime bytes. The packager still checks
-  // every retained controller/publisher byte against the installed baseline.
-  if (name === RUNTIME_SOURCE_POLICY) return false;
+  if (RETAINED_ENTRY_INPUTS.has(name)) return true;
   // Source/build/packaging configuration can change the shipped native closure.
   if (name === 'package.json' || name === 'pnpm-lock.yaml' || name === 'pnpm-workspace.yaml' ||
       name.startsWith('patches/') || name.startsWith('scripts/install/') ||
@@ -55,7 +54,6 @@ function changedSourceNeedsNativeRelease(name) {
   if (!name.startsWith('packages/')) return false;
   if (INDEPENDENT_APPLICATION_ROOTS.some(root => name.startsWith(root))) return false;
   if (!APPLICATION_ROOTS.some(root => name.startsWith(root)) &&
-      !MUTABLE_PIPELINE_IMPLEMENTATION.has(name) &&
       !/^packages\/pipeline\/workspaces\/[^/]+\/src\//.test(name) &&
       !GUEST_MODEL_PROXY_IMPLEMENTATION.has(name)) return true;
   return NATIVE_FORMAT.test(name) || IMMUTABLE_BOUNDARY.test(name) ||
