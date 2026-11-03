@@ -4,6 +4,7 @@ import {
   Bug,
   CalendarClock,
   File,
+  Globe,
   Hourglass,
   Image,
   Layers,
@@ -36,6 +37,12 @@ export const resolveCoreToolPillGlyph = (
 
   const normalized = normalizeToolIdentifier(toolName) || toolName.trim().toLowerCase();
   const normalizedAction = action?.trim().toLowerCase();
+  if (['exec_command', 'write_stdin', 'bash', 'shell_command', 'shell'].includes(normalized.toLowerCase())) {
+    return <Terminal className={className} aria-hidden="true" />;
+  }
+  if (normalized === 'p1_codex_browser') {
+    return <Globe className={className} aria-hidden="true" />;
+  }
   if (!normalized || !normalized.startsWith('p1_')) {
     return null;
   }
@@ -72,10 +79,9 @@ export const resolveCoreToolPillGlyph = (
   if (normalized === 'p1_custom' || normalized.startsWith('p1_custom_')) {
     return null;
   }
-  // Browser pills use the canonical presentation appIcon when available.
-  // Returning null here lets the shared preview render that backend value.
+  // Browser application images take precedence; use a browser glyph if an image fails.
   if (normalized.startsWith('p1_browser_') || normalized === 'p1_browser') {
-    return null;
+    return <Globe className={className} aria-hidden="true" />;
   }
   if (
     normalized.startsWith('p1_terminal_') ||

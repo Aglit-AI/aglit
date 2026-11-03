@@ -6,7 +6,6 @@ import {
   type ToolPresentation,
   createToolPresentation,
   getToolActionInputSchema,
-  getToolSchema,
 } from '@aglit-ai/types';
 import { create } from 'zustand';
 
@@ -74,38 +73,6 @@ const resolveCanonicalSchemaActionLabel = (toolName: string, args: unknown): str
   );
 };
 
-const resolveLegacyContextualPresentation = ({
-  rawToolName,
-  displayName,
-  actionLabel,
-}: {
-  rawToolName: string;
-  displayName: string;
-  actionLabel: string | null;
-}): { displayName: string; actionLabel: string | null } => {
-  const canonicalDisplayName = normalizeOptionalString(getToolSchema(rawToolName)?.displayName);
-  if (!canonicalDisplayName || !actionLabel || canonicalDisplayName === displayName) {
-    return { displayName, actionLabel };
-  }
-
-  const contextualSuffix = ` in ${displayName}`;
-  if (!actionLabel.toLowerCase().endsWith(contextualSuffix.toLowerCase())) {
-    return { displayName, actionLabel };
-  }
-
-  const canonicalActionLabel = normalizeOptionalString(
-    actionLabel.slice(0, -contextualSuffix.length)
-  );
-  if (!canonicalActionLabel) {
-    return { displayName, actionLabel };
-  }
-
-  return {
-    displayName: canonicalDisplayName,
-    actionLabel: canonicalActionLabel,
-  };
-};
-
 /**
  * Persisted sessions created before ToolPresentation became required can still
  * contain sparse execution records. Keep that compatibility conversion at the
@@ -114,21 +81,20 @@ const resolveLegacyContextualPresentation = ({
  */
 const normalizePresentation = (
   presentation: ToolPresentation | null | undefined,
-  fallbackToolName?: unknown
+  fallbackToolName?: unknown,
+  metadata?: Record<string, unknown> | null
 ): ToolPresentation => {
   const resolvedToolId = normalizeOptionalString(presentation?.resolvedToolId);
   const displayName = normalizeOptionalString(presentation?.displayName);
-  if (presentation && resolvedToolId && displayName) {
-    return presentation;
-  }
-
   return createToolPresentation({
     toolName: fallbackToolName,
-    resolvedToolId,
-    displayName,
-    actionLabel: presentation?.actionLabel,
-    appIcon: presentation?.appIcon,
-    appId: presentation?.appId,
+    resolvedToolId: resolvedToolId ?? metadata?.resolvedToolId,
+    displayName: displayName ?? metadata?.displayName,
+    actionLabel: presentation?.actionLabel ?? metadata?.actionLabel,
+    appIcon: presentation?.appIcon ?? metadata?.appIcon,
+    appId: presentation?.appId ?? metadata?.appId,
+    previewKind: presentation?.previewKind ?? metadata?.previewKind,
+    nativeToolName: metadata?.nativeToolName,
   });
 };
 
@@ -140,11 +106,11 @@ export const buildExecutionFromPendingApprovalModel = (
   }
 
   const pendingTool = pendingApproval.tool;
-  const presentation = normalizePresentation(pendingTool.presentation, pendingTool.name);
   const pendingMetadata =
     pendingTool.metadata && typeof pendingTool.metadata === 'object'
       ? (pendingTool.metadata as Record<string, unknown>)
       : {};
+  const presentation = normalizePresentation(pendingTool.presentation, pendingTool.name, pendingMetadata);
   const pendingSessionId =
     normalizeOptionalString(pendingApproval.sessionId) ??
     normalizeOptionalString(pendingMetadata.sessionId) ??
@@ -184,16 +150,12 @@ export const resolveToolPresentationModel = ({
 
   const presentation = normalizePresentation(
     normalizedExecution.presentation,
-    normalizedExecution.toolId ?? normalizedExecution.toolName
+    normalizedExecution.toolId ?? normalizedExecution.toolName,
+    normalizedExecution.metadata
   );
   const rawToolName = presentation.resolvedToolId.trim();
-  const legacyCompatiblePresentation = resolveLegacyContextualPresentation({
-    rawToolName,
-    displayName: presentation.displayName.trim(),
-    actionLabel: normalizeOptionalString(presentation.actionLabel),
-  });
-  const displayName = legacyCompatiblePresentation.displayName;
-  const persistedActionLabel = legacyCompatiblePresentation.actionLabel;
+  const displayName = presentation.displayName.trim();
+  const persistedActionLabel = normalizeOptionalString(presentation.actionLabel);
   const icon = normalizeOptionalString(presentation.appIcon);
   const approvalRequest = pendingApproval
     ? resolvePendingApprovalRequest(pendingApproval)
