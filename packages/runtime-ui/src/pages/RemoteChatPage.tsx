@@ -2424,7 +2424,9 @@ function ResolvedRemoteChatPage({
       // Update local state immediately
       setChatModeParam(newMode);
 
-      if (typeof window !== 'undefined' && isScopedRemoteChatRoute()) {
+      if (isMobileNativeRuntimeView() || (typeof window !== 'undefined' && isScopedRemoteChatRoute())) {
+        // Session mode uses the native session API; the mobile runtime has no
+        // separate model-facing agent-default chat configuration tool.
         return;
       }
 

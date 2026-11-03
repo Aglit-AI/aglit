@@ -39,6 +39,7 @@ import {
 } from 'lucide-react';
 
 import { resolveTodoProofImagePath } from '../text/completedTodoProofItems';
+import { resolveToolPreviewMetadata } from '../utils/toolPreview';
 import { useLiveStreamStore } from '../../../stores/liveStreamStore';
 import { useSessionConversationStore } from '../../../stores/sessionConversationStore';
 import {
@@ -169,8 +170,7 @@ const extractFramePathFromRecord = (
 };
 
 const extractFramePathFromExecution = (
-  execution: ToolExecutionRecord | null,
-  stream: LiveStream | null
+  execution: ToolExecutionRecord | null
 ): string | undefined => {
   if (!execution) {
     return undefined;
@@ -197,7 +197,8 @@ const extractFramePathFromExecution = (
 
 const resolveProofFrameSrc = (
   proof: SessionTodoProof | undefined,
-  execution: ToolExecutionRecord | null
+  execution: ToolExecutionRecord | null,
+  stream: LiveStream | null
 ): string | undefined => {
   const framePath = pickFirstNonEmptyString(
     proof?.framePath,
@@ -566,9 +567,12 @@ export const TodoListDialog = memo(function TodoListDialog({
 
       const execution = effectiveToolExecutions.find(e => e.id === proof.id);
       if (execution) {
-        const meta = (execution as Record<string, unknown>)._meta as
-          | Record<string, unknown>
-          | undefined;
+        const meta = resolveToolPreviewMetadata(execution);
+        const sourceStreamId = typeof meta?.streamId === 'string' ? meta.streamId : undefined;
+        if (sourceStreamId) {
+          const stream = resolveStream(sourceStreamId);
+          if (stream) return stream;
+        }
         const windowId = meta?.windowId as string | undefined;
         if (windowId) {
           const stream = resolveStream(windowId);
