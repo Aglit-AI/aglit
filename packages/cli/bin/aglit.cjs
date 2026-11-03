@@ -28,7 +28,6 @@ const help = `Aglit Computer Use
   aglit rename --name "Computer name"
   aglit console
   aglit update [--check] [--channel latest|canary|embedded] [--json]
-  aglit update --application ABSOLUTE_SIGNED_RUNTIME_ARCHIVE [--json]
   aglit updates on|off|status [--json]
   aglit enable [--two-factor on|off] | disable
   aglit teams list
@@ -109,11 +108,7 @@ async function main() {
   const ui = await createUi(interactive && !(command === 'ssh' && !['on','off','status','list'].includes(email)));
   const installed = () => fs.existsSync(path.join(installation.root, 'installation.json'));
   if (command === 'update') {
-    if (values.application !== undefined) {
-      if (values.check || values.channel) throw Error('Signed application activation does not accept --check or --channel');
-      ui.result(await ui.step('Verify and activate application update', () => require('../src/application-updates.cjs').applyApplication(values.application)));
-      ui.finish('Application update'); return;
-    }
+    if (values.application !== undefined) throw Error('Standalone application archives are retired. Run aglit update to install the paired Desktop release.');
     ui.result(await ui.step(values.check ? 'Check npm updates' : 'Update Aglit from npm', () => updates.update({check: Boolean(values.check), channel: values.channel})));
     ui.finish('Update check complete'); return;
   }

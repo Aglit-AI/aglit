@@ -58,6 +58,12 @@ function prepare(directory, {revision} = {}) {
   fs.writeFileSync(manifestFile, JSON.stringify(manifest, null, 2) + '\n');
   return manifest;
 }
+async function pairRuntime(manifest, revision, manifestFile) {
+  const runtimes = await require('./npm-runtime-readiness.cjs').assertLatestReady(manifest.os?.includes('win32') ? ['mac', 'win'] : ['mac']);
+  need(runtimes.every(runtime => runtime.sourceCommit === revision), 'RELEASE_RUNTIME_SOURCE_MISMATCH');
+  manifest.aglitDesktopRuntimeVersions = Object.fromEntries(runtimes.map(runtime => [runtime.platform === 'mac' ? 'darwin-arm64' : 'win32-x64', runtime.runtimeVersion]));
+  fs.writeFileSync(manifestFile, JSON.stringify(manifest, null, 2) + '\n');
+}
 function registryMetadata(value, manifest, receipt) {
   const version = value?.versions?.[manifest.version];
   need(version?.dist?.integrity === receipt.integrity && value['dist-tags']?.latest === manifest.version, 'RELEASE_REGISTRY_INTEGRITY');
@@ -92,6 +98,7 @@ async function main() {
   const config = path.join(directory, 'npmrc');
   try {
     const manifest = prepare(stage, check ? {} : {revision});
+    if (!check) await pairRuntime(manifest, revision, path.join(stage, 'package.json'));
     fs.writeFileSync(config, 'registry=' + registry + '\n', {flag: 'wx', mode: 0o600});
     const options = {cwd: stage, env: {...env, NPM_CONFIG_USERCONFIG: config}};
     const packed = JSON.parse(run('npm', ['pack', '--ignore-scripts', '--json', '--logs-max=0', '--pack-destination', directory], options));
@@ -103,7 +110,7 @@ async function main() {
     fs.writeFileSync(path.join(directory, 'checked-package.json'), JSON.stringify(checked) + '\n', {flag: 'wx', mode: 0o600});
     if (check) { console.log(JSON.stringify({...receipt, published: false})); return; }
     need(run('git', ['rev-parse', 'HEAD'], {cwd: root}).trim() === revision, 'RELEASE_SOURCE_CHANGED');
-    // CLI publication is independent of native runtime build/publication readiness.
+    // Publish the CLI only after the same-source qualified Desktop runtimes.
     const existing = await fetch(registry + '@aglit-ai%2fcli', {signal: AbortSignal.timeout(15000)});
     if (existing.ok) {
       const value = await existing.json();
@@ -144,5 +151,5 @@ async function main() {
     throw Object.assign(Error('RELEASE_REGISTRY_SCAN_PENDING'), {code: 'RELEASE_REGISTRY_SCAN_PENDING'});
   } finally { fs.writeFileSync(config, 'registry=' + registry + '\n', {mode: 0o600}); }
 }
-module.exports = {prepare, registryMetadata};
+module.exports = {prepare, registryMetadata, pairRuntime};
 if (require.main === module) main().catch(error => { console.error('npm release stopped: ' + (/^RELEASE_[A-Z_]+$/.test(error.code || '') ? error.code : 'RELEASE_INSPECTION_INCOMPLETE')); if (Array.isArray(error.runtimeFailures) && error.runtimeFailures.length <= 2 && error.runtimeFailures.every(value => ['mac','win'].includes(value.platform) && /^NPM_RUNTIME_[A-Z_]+$/.test(value.reason))) console.error(JSON.stringify({runtimeFailures:error.runtimeFailures})); process.exitCode = 1; });

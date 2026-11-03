@@ -102,11 +102,13 @@ be inspected without installation using `node packages/cli/bin/aglit.cjs --help`
 
 ## Updates
 
-CLI releases publish to npm independently of Desktop builds. macOS Desktop
-releases require the Aglit Developer ID signature and verify it locally; they do
-not submit to Apple notarization or wait for a notarization ticket. Native
-permissions still belong to the signed app. Host/Store releases have separate
-policies. A CLI update does not add missing backend commands to an older runtime.
+The CLI is the supported Desktop install and update path: use `aglit install`
+and `aglit update`. Standalone Desktop installers and legacy managed source
+deployment are retired. A CLI release pins qualified Desktop runtimes built from
+the same source; publication waits until those runtimes are available. Updates
+verify and adopt the paired runtime while preserving the account and device.
+macOS runtimes require the Aglit Developer ID signature. Host/Store products have
+separate policies.
 
 One CLI installation includes the correct verified Desktop runtime for this
 computer. The runtime assets are bundled internally through npm; no separate
@@ -144,7 +146,7 @@ unattended setup returns the current browser status without waiting for a person
 It never changes a disabled extension setting or browser policy. Installation
 detection is separate from browser-control connectivity.
 
-This CLI supports Apple silicon Macs and Windows x64. Native runtime installation requires a qualified release for that platform; CLI publication is independent.
+This CLI supports Apple silicon Macs and Windows x64. Installation and updates require the qualified Desktop runtime paired with the CLI release.
 
 Run `aglit init` again to edit setup with the saved account, computer name, and AI provider preselected. Choose a different account in the account step to switch; cloud access is revoked before the previous account signs out.
 

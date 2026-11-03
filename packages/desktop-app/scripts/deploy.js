@@ -11486,6 +11486,12 @@ async function deploySharedInstallerArchive(args) {
 
 async function main() {
   const args = process.argv.slice(2);
+  if (args.includes('--help') || args.includes('-h')) {
+    console.log('Legacy Desktop installation is retired. Use aglit install and aglit update. Native npm asset production supports --build-only.');
+    return;
+  }
+  const buildFlags = new Set(['--build-only', '--no-bump', '--no-pull', '--skip-startup-cleanup', '--skip-checks', '--no-sign', '--sign']);
+  if (!args.includes('--build-only') || args.some(arg => !buildFlags.has(arg))) throw new Error('Legacy Desktop deployment is retired. Install with aglit install; update with aglit update. Publish verified runtime assets through the Desktop npm Pipeline.');
   if (await require('../../../scripts/deploy/pipeline-native-cache-adoption.cjs').runCachedNative(args)) return;
 
   // The shared release route is artifact-only. Dispatch before all legacy source

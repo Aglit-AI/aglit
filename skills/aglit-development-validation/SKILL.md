@@ -75,14 +75,14 @@ plain and UTF-16 credential rejection before normal publication.
 
 For CLI updater edits, exercise the real Git-source npm pack and complete privacy scan. Its public company-publisher predicate is admitted by an exact reviewed updater hash; update that narrow hash after reviewing the changed module, and verify a modified updater still fails at that gate. Syntax checks do not exercise this boundary.
 
-CLI npm delivery and Desktop native adoption are separate lanes. Do not hold a
-CLI-only publication on a Desktop release or Apple notarization. Run the actual
-npm pack/privacy, company-publisher and registry readback checks. Apply runtime
-availability, company-signing and custody checks at installation/adoption under
-the current package policy; Host Store requirements remain separate. Verify CLI
-installation separately from `runtimeUpdated` and native process adoption. New
-native control actions and the signed-application loader still require a
-compatible installed Desktop; their CLI client does not establish compatibility.
+CLI is the canonical Desktop installation and update path. Publish qualified
+same-source Desktop runtimes before the CLI and pin them in its public manifest.
+Do not publish a CLI whose required Desktop runtime is unavailable. Run real npm
+pack/privacy, company-publisher and registry readback checks. Exercise aglit update
+and verify native runtime adoption and required control actions, preserving device
+identity, profiles, active work, signing, integrity and custody. Legacy standalone
+Desktop installers and managed source deployment are retired installation routes.
+Host/Store product policies remain separately scoped.
 
 The npm-delivered Desktop policy requires the company Developer ID signature,
 source/integrity/privacy inspection and native custody, without app or DMG

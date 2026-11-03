@@ -257,7 +257,10 @@ function lock(file) {
 async function offers(selected) {
   const cli = await manifest('@aglit-ai/cli', selected);
   need(cli.bin?.aglit === 'bin/aglit.cjs' && !/-runtime\.(?:darwin-arm64|win32-x64)/.test(cli.version), 'Selected channel does not identify the CLI launcher');
-  const runtime = await manifest('@aglit-ai/cli', runtimeTag(selected));
+  const pin = cli.aglitDesktopRuntimeVersions?.[process.platform + '-' + process.arch];
+  const match = /^(\d+\.\d+\.\d+-runtime\.(?:darwin-arm64|win32-x64))$/.exec(pin || '');
+  need(match, 'Published CLI is missing its compatible Desktop runtime; release is incomplete. Current installation preserved.');
+  const runtime = await manifest('@aglit-ai/cli', match[1]);
   runtimeVersion(runtime);
   return {cli, runtime};
 }

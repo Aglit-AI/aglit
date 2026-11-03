@@ -838,6 +838,7 @@ async function main(argv) {
   if(argv[0]==='--native-write'){need(argv.length===3,'native-publication-input');await writeNativePublication(argv[1],argv[2]);return;}
   const {packageName,platform,options} = parse(argv);
   const mode = options['--mode'] ?? 'deploy';
+  need(packageName !== 'desktop-app' || mode === 'verify', 'desktop-installation-requires-aglit-cli');
   if (mode === 'deploy' || mode==='publish') await stage(packageName,platform,options);
   else if (mode==='verify'){const source=options['--source'],version=options['--version'];sourceAdmission(packageName,version,source);need(path.isAbsolute(options['--release-dir']??''),'absolute-release-directory-required');if(platform==='win')require('./package-publication-windows-retirement.cjs').readonlyPreflight({sourceRoot:root,directory:options['--release-dir'],packageName,platform,version,source});inspect(options['--release-dir'],packageName,platform,version,source,options['--windows-signing-policy']);}
   else throw Error('mode');
