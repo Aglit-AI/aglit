@@ -20,6 +20,7 @@ import { withMobileComputerExecution, type MobileComputerExecution } from './bac
 export type BrowserAction = Extract<ExecuteOnDeviceComputerToolInput, { action: `browser_${string}` }>;
 export type ComputerPersistence = {
   deviceId: string;
+  employeeName?: string;
   providerNamespace?: string;
   platform: OnDeviceComputerState['platform'];
   loadWorkspace(): Promise<unknown>;
@@ -105,7 +106,7 @@ export class OnDeviceComputer {
 
   state(): OnDeviceComputerState {
     return { device_id: this.storage.deviceId, name: this.configuration?.name ?? 'This phone',
-      assistant_name: this.configuration?.assistant_name ?? resolveCustomerDefaultEmployeeName('mobile'), system_prompt: this.configuration?.system_prompt ?? '', model: this.configuration?.model ?? '',
+      assistant_name: this.configuration?.assistant_name ?? this.storage.employeeName ?? resolveCustomerDefaultEmployeeName('mobile'), system_prompt: this.configuration?.system_prompt ?? '', model: this.configuration?.model ?? '',
       configured: Boolean(this.configuration), provider: this.selectedProvider, provider_connected: this.providerConnected,
       execution_target: 'on-device-computer', platform: this.storage.platform };
   }

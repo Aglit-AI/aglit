@@ -33,6 +33,7 @@ export async function openComputerPersistence(computer?: LocalComputerRef): Prom
   }
   return {
     ...(computer ? { providerNamespace: computer.accountNamespace } : {}),
+    ...(computer ? { employeeName: computer.name } : {}),
     deviceId, platform: Platform.OS === 'ios' ? 'ios' : Platform.OS === 'android' ? 'android' : 'web',
     async loadWorkspace() {
       if (Platform.OS === 'web') { const saved = await readValue('workspace'); return saved === null ? null : JSON.parse(saved); }
