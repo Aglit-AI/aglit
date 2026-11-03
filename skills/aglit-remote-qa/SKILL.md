@@ -207,3 +207,8 @@ Native catalogue proof must include an exact known Codex desktop/CLI chat from
 the original OS user's own Codex home, not only provider threads created inside
 Aglit chat folders. A native marker and passing Aglit-home fixtures do not prove
 that the device's Codex app history is included.
+
+Exercise the actual global Recent Chats request without an `agentId` query. Each
+authenticated device endpoint must resolve its installed primary employee from
+backend configuration; a successful explicitly filtered SDK request does not
+prove the browser's default all-employee path works.
