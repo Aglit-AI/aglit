@@ -464,6 +464,14 @@ export const hasMeaningfulFormattedRequest = (execution: ToolExecutionRecord): b
     return false;
   }
   const executionToolId = resolveExecutionToolId(execution);
+  // These legacy request renderers contain only a heading. The dialog owns
+  // that heading, so show the saved target arguments through its safe fallback.
+  if (executionToolId === 'p1_desktop' &&
+      ['', 'view', 'screenshot', 'close', 'list_apps', 'get_displays'].includes(
+        String(execution.arguments?.action ?? '')
+      )) {
+    return false;
+  }
   if (executionToolId === 'p1_custom') {
     const args =
       execution.arguments && typeof execution.arguments === 'object'
