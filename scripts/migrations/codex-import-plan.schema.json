@@ -24,7 +24,7 @@
         "required": ["sourcePath", "sourceFormat", "sourceSha256", "targetHome", "cwd", "startedAt"],
         "properties": {
           "sourcePath": { "type": "string", "minLength": 1 },
-          "sourceFormat": { "enum": ["codex", "claude"] },
+          "sourceFormat": { "enum": ["codex", "claude", "grok", "pi", "omp", "opencode", "muse", "qwen", "kilo"] },
           "sourceSha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
           "targetHome": { "type": "string", "minLength": 1 },
           "cwd": { "type": "string", "minLength": 1 },

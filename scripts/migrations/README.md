@@ -1,12 +1,38 @@
-# Offline provider history conversion
+# Provider history import
 
-`import-provider-codex.py` consumes an **explicit plan issued by the original
-employee/device owner**, using `codex-import-plan.schema.json`. Plan IDs are
-routing metadata, not authorization. The caller must resolve the profile,
-employee, admitted provider account namespace, original source files and target native home through the existing
-owner capability before calling it. It must run on that original device.
+The original employee/device owner supplies an explicit bounded plan using
+`codex-import-plan.schema.json`. Plan IDs and filesystem paths are routing data,
+not authorization. Backend callers must resolve the employee root, account
+namespace, source files and target homes through their existing native owner
+capability. Run the operation on that original device. Do not transfer real
+histories, auth files or native homes between machines.
 
-The command is dry-run only:
+The installer converts each selected source automatically, installs the native
+Codex history without overwriting an existing conversation, verifies the exact
+thread through official Codex read/resume/list, and writes a verified binding
+receipt alongside the imported rollout:
+
+```sh
+node scripts/migrations/import-provider-codex.cjs \
+  --plan /absolute/path/to/owner-plan.json \
+  --upstream-source /absolute/path/to/reviewed/session-migrate-source \
+  --python /absolute/path/to/python3 \
+  --codex /absolute/path/to/native/codex
+```
+
+This local operator command inherits the original device user's OS access; its
+ownership check is not a remote authorization adapter. Native/backend callers
+use `installOwnerPlan()` with a fresh `authorize()` callback that returns the
+admitted owner and `admittedTargetHomes`. Every native RPC checks that capability
+before and after the request. A supplied `requestFactory` can reuse the retained
+native owner; its `close()` must release only the import lease. The standalone
+command starts a bounded native reader on the explicitly selected original home
+and stops it before returning. It never starts a model turn or executes historical
+tools. This does not add browser/provider-switch discovery or change Recents
+admission: those consumers must use the persisted exact native binding through
+their existing authorized owner, never infer ownership from an import receipt.
+
+For a dry run with no native process or history writes:
 
 ```sh
 python3 scripts/migrations/import-provider-codex.py \
@@ -14,42 +40,43 @@ python3 scripts/migrations/import-provider-codex.py \
   --upstream-source /absolute/path/to/reviewed/session-migrate-source
 ```
 
-Use a clean source directory for upstream commit
+Use clean library source at commit
 `45351ff95ce79684c23377920b92026ecbe9759b` from
-<https://github.com/xhluca/session-migrate>. `session-migrate-pin.json` verifies
-all Python module bytes and its MIT license before importing library functions.
-Already-loaded library modules must also resolve to these verified source files.
-There is no downloaded installer, package installation, provider CLI invocation,
-discovery, credential transfer, network operation, resume or model turn.
+<https://github.com/xhluca/session-migrate>. The pin verifies every Python module
+and the MIT license before importing library functions. No installer, package
+installation, discovery, credential copy, model-based translation or historical
+replay is used. The pure Python converter denies network and subprocess calls.
 
-`convert_owner_plan()` returns converted bytes and a content-free manifest in
-memory. It preserves existing Codex histories without rewriting or relocating
-them. The deterministic new ID binds the original device, employee, admitted account namespace, source
-format/path and original source session ID. Source hashes detect edits and make
-repeated identical inputs reproducible. The native owner must reject conflicting
-existing artifacts rather than overwrite them when an original source changes.
-Proof references stay at their existing employee-scoped session asset locations.
-The manifest records upstream omissions, source/target hashes and limitations;
-it is an import/rollback receipt, never a chat discovery index.
+Supported source plans include Claude, Grok, Pi, OMP, exported OpenCode/Kilo,
+Muse and Qwen. Grok selects one native session directory containing
+`summary.json` and `updates.jsonl`; its source hash is SHA-256 of those exact bytes
+joined by one NUL byte, matching the pinned library. Other admitted formats use
+one explicitly hashed native transcript/export. Database adapters and formats
+requiring undeclared companion files remain outside this bounded source contract.
+Existing Codex histories are preserved in place, with no rewrite or relocation.
 
-Only the qualified Claude transcript adapter and preservation of existing Codex
-histories are admitted initially. Other providers, database/multi-file formats,
-Aglit-only projected histories and Gemini need explicit qualified adapters; they fail closed rather than silently lose chats. Upstream advertises
-Linux support. An authored Claude fixture converted on macOS and the pinned
-Codex legacy writer were qualified with an isolated official Codex 0.166
-`thread/list` and `thread/read`, with no credentials or inference. This is not a
-Windows or real-history migration acceptance claim. The legacy writer retains
-tool records, but Codex may omit those records from its native UI items. Titles
-and private reasoning may be omitted; scoped Aglit proof/notification artifacts
-must remain accessible alongside the native thread.
+IDs are deterministic over the original device, employee, account namespace,
+source format/path and source session ID. Changed source content conflicts rather
+than replacing an existing import. A repeated import preserves the original
+imported byte prefix and any native continuation appended after it. A native
+verification failure retains the exact target for diagnosis/retry and publishes
+no verified binding; it never deletes a provider-owned file or changes source.
+A competing same-thread import is rejected by its exclusive per-target lock.
+An interrupted stale lock requires original-owner inspection, not automatic
+lock theft. This is per-entry atomic admission, not an all-plan transaction.
 
-Installation is intentionally absent until the shared native owner supplies its
-exact thread/home binding, source snapshot validation, create-if-absent install,
-rollback and post-import native read/index validation. No real history has been
-migrated by this command.
+The receipt retains source/target hashes, original account/home/thread binding,
+proof references, library warnings and omission counts. It is private import
+metadata, not a discovery index or access grant. The Python dry-run proposal
+remains explicitly unverified. Do not surface private home paths through HTTP.
+Tools stay historical records and are never executed during import. The pinned
+writer truthfully emits its legacy 0.144.4 schema; do not relabel its version or
+invent native item IDs. Private reasoning is omitted and recorded as an omission.
+Codex may omit legacy tool records from native UI items; Aglit proof references
+remain at their original session-scoped locations. Missing tool IDs fail closed.
 
-The manifest’s version-1 `targetBindingProposal` is explicitly unverified. It
-does not issue native ownership; only the original admitted owner can verify the
-import through Codex and register the exact thread/home/account binding. Inputs
-with missing tool IDs fail closed until a deterministic repair is qualified.
-Missing/invalid source timestamps use the explicit stable owner-plan timestamp.
+Brian qualification used authored Grok history and official Codex 0.166:
+conversion, native read, original imported thread resume and index listing passed
+without credentials or inference. Repeated installation preserved native resume
+metadata. This does not establish Windows, signed-in Aglit UI, automatic startup
+migration, or real-history acceptance for every library adapter.
