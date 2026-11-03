@@ -7960,6 +7960,7 @@ async function initializeServices() {
       }
       container.registerInstance('AgentManagementService', agentManagementService);
       container.registerInstance(AgentManagementService, agentManagementService);
+      remoteAccessService.startAfterEmployeeInitialization();
       logTiming('AgentManagementService', agentMgmtStart);
       console.log('✅ Agent management service initialized and agents loaded from disk');
 

@@ -4,7 +4,18 @@
 const fs=require('node:fs'),path=require('node:path'),os=require('node:os'),vm=require('node:vm');
 const assert=require('node:assert/strict'),cp=require('node:child_process');
 const {createDevicePipelineService}=require('../../packages/pipeline-app/src/device-pipeline-service.cjs');
+async function assertLegacyControlRefusal(){
+ const worker=fs.readFileSync(path.resolve(__dirname,'../../packages/pipeline-app/src/pipeline-controller-worker.ts'),'utf8');
+ const begin=worker.indexOf(" if(!service||!initialized)"),end=worker.indexOf(" if(method==='closeControllerForHandoff')",begin);
+ let writes=0;
+ const scope={service:{setAdmissionHold:()=>{writes++;}},initialized:true,closed:false,
+  methods:require('../../packages/pipeline-app/src/pipeline-controller-protocol.cjs').methods.filter(method=>method!=='releaseAdmissionHold')};
+ vm.runInNewContext(require('esbuild').transformSync('this.dispatch=async(method,args)=>{'+worker.slice(begin,end)+'return result;};',{loader:'ts'}).code,scope);
+ await assert.rejects(scope.dispatch('releaseAdmissionHold',['fixture-repository',{expectedRevision:1,expectedHold:'Repository setup pending'}]),/Controller method unavailable/);
+ assert.equal(writes,0);
+}
 async function main(){
+ await assertLegacyControlRefusal();
  const parent=path.join(os.homedir(),'.aglit-ai/pipelines/validation');fs.mkdirSync(parent,{recursive:true,mode:0o700});
  const root=fs.mkdtempSync(path.join(parent,'held-repository-')),source=path.join(root,'source'),origin=path.join(root,'origin.git'),stateRoot=path.join(root,'state'),bin=path.join(root,'bin');
  for(const directory of [source,stateRoot,bin])fs.mkdirSync(directory,{mode:0o700});
@@ -67,4 +78,5 @@ async function main(){
   console.log(JSON.stringify({atomicHeldRegistration:true,ownerOnlyCASRelease:true,staleAndUnknownReleaseRejected:true,unrelatedHoldPreserved:true,heldBuildPreparations:0,fullyDisabledBuildPreparations:0,commandsBeforeReleaseAndGate:0,explicitBindingWithoutEmployeeRouted:true,remoteFixtureStarts:remoteStarts,localFallbacks:localStarts,liveDeviceOrGrantChanges:0}));
  }finally{if(server){server.closeAllConnections();await new Promise(resolve=>server.close(resolve));}await service?.close();process.env.PATH=priorPath;fs.rmSync(root,{recursive:true,force:true});}
 }
-main().catch(error=>{console.error(error.stack);process.exitCode=1;});
+if(require.main===module)main().catch(error=>{console.error(error.stack);process.exitCode=1;});
+module.exports={assertLegacyControlRefusal};

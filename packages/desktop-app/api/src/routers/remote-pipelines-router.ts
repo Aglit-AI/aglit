@@ -82,7 +82,7 @@ export function createRemotePipelinesRouter(): Router {
     if (!exactBody(body, ['expectedRevision', 'expectedHold']) || !Number.isSafeInteger(body.expectedRevision) ||
         (body.expectedRevision as number) < 0 || typeof body.expectedHold !== 'string' || !body.expectedHold || body.expectedHold.length > 1000)
       return res.status(400).json({ error: 'Expected the current hold and hold revision' });
-    return res.json(await pipelines().setAdmissionHold(req.params.repositoryId, null, {
+    return res.json(await pipelines().releaseAdmissionHold(req.params.repositoryId, {
       expectedRevision: body.expectedRevision as number, expectedHold: body.expectedHold,
     }));
   }));

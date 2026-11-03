@@ -95,7 +95,8 @@ export interface DevicePipelineService {
   getLegacyHistoryArchiveRequest(id:string):Promise<LegacyHistoryArchiveRequest|null>;
   appendLegacyHistoryPage(input:{request:LegacyHistoryArchiveRequest;remoteEvidence:import('./legacy-pipeline-adoption.cjs').LegacyRemoteEvidence}):Promise<{pageSha256:string;importedRuns:number;enrichedRuns:number;enumerationComplete:boolean}>;
   adoptRepository(input:{directory:string;repositoryUrl:string;branch:string;name?:string;holdReason?:string}):Promise<DevicePipelineRepository>;
-  setAdmissionHold(id:string,reason:string|null,expected?:{expectedRevision:number;expectedHold:string}):Promise<DevicePipelineRepository>;
+  setAdmissionHold(id:string,reason:string|null):Promise<DevicePipelineRepository>;
+  releaseAdmissionHold(id:string,expected:{expectedRevision:number;expectedHold:string}):Promise<DevicePipelineRepository>;
   seedHistory(input:{pipelineId:string;runs:DevicePipelineRun[];completedSourceCommit?:string;gates?:Record<string,boolean>}):Promise<DevicePipeline>;
 }
 export function createDevicePipelineService(options?:DevicePipelineServiceOptions):DevicePipelineService;
