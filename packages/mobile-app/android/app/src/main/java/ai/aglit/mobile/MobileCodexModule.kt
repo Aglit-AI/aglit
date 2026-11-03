@@ -22,6 +22,7 @@ import java.util.concurrent.atomic.AtomicLong
     }
   }
   private val worker = Executors.newSingleThreadExecutor()
+  private val signInBrowser = MobileSignInBrowser()
   private val generation = AtomicLong(0)
   @Volatile private var invalidated = false
   @Volatile private var observing = 0
@@ -215,8 +216,10 @@ import java.util.concurrent.atomic.AtomicLong
         val activity = context.currentActivity ?: error("App is not active")
         require(context.lifecycleState == LifecycleState.RESUMED && !activity.isFinishing && !activity.isDestroyed)
         signInState = states[0]; signInGeneration = generation.get(); browserAway = false
-        CustomTabsIntent.Builder().setShowTitle(true).build().launchUrl(activity, uri)
-        promise.resolve(null)
+        signInBrowser.launch(activity, uri, { promise.resolve(null) }, {
+          signInState = null
+          promise.reject("CODEX_BROWSER", "Unable to open ChatGPT sign-in")
+        })
       } catch (_: Exception) { signInState = null; promise.reject("CODEX_BROWSER", "Unable to open ChatGPT sign-in") }
     }
   }
@@ -239,6 +242,7 @@ import java.util.concurrent.atomic.AtomicLong
   }
   @ReactMethod fun closeSignIn() {
     UiThreadUtil.runOnUiThread {
+      signInBrowser.close()
       if (signInState == null) return@runOnUiThread
       signInState = null; browserAway = false
       context.startActivity(Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP))
@@ -249,12 +253,14 @@ import java.util.concurrent.atomic.AtomicLong
   override fun onHostResume() {
     val state = signInState ?: return
     if (!browserAway) return
+    signInBrowser.close()
     signInState = null; browserAway = false
     if (signInGeneration == generation.get() && observing > 0 && context.hasActiveReactInstance())
       context.getJSModule(DeviceEventManagerModule.RCTDeviceEventEmitter::class.java).emit("MobileCodexSignInDismissed", Arguments.createMap().apply { putString("state", state) })
   }
   override fun onHostDestroy() {}
   override fun invalidate() {
+    UiThreadUtil.runOnUiThread { signInBrowser.close() }
     invalidated = true; context.removeLifecycleEventListener(this); signInState = null
     stop(); worker.shutdown(); super.invalidate()
   }
