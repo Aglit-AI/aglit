@@ -137,6 +137,14 @@ function createDevicePipelineService(options = {}) {
   function readOnly(action){try{initialize();return Promise.resolve(action());}catch(error){return Promise.reject(error);}}
   const save = () => atomic(catalogPath,state);
   function repo(id) { if (!safeId(id) || !state.repositories[id]) throw Error('Repository not found'); return state.repositories[id]; }
+  function changeAdmissionHold(id,reason,expected){
+    if(reason!==null&&(typeof reason!=='string'||!reason||reason.length>1000))throw Error('Invalid admission hold');
+    const record=repo(id),revision=record.admissionHoldRevision??0;
+    if(!Number.isSafeInteger(revision)||revision<0||revision>=Number.MAX_SAFE_INTEGER)throw Error('Invalid admission hold revision');
+    if(expected&&(expected.expectedRevision!==revision||expected.expectedHold!==record.admissionHold))throw Object.assign(Error('Repository admission hold changed; refresh before releasing it'),{code:'PIPELINE_CONFLICT'});
+    if(reason===null)delete record.admissionHold;else record.admissionHold=reason;
+    record.admissionHoldRevision=revision+1;record.updatedAt=now();save();return clone(record);
+  }
   function pipeline(id) { if (!safeId(id) || !state.pipelines[id]) throw Error('Pipeline not found'); return state.pipelines[id]; }
   function runPath(pipelineId, runId) {
     if (!safeId(pipelineId) || !safeId(runId)) throw Error('Invalid pipeline run identity');
@@ -866,7 +874,7 @@ function createDevicePipelineService(options = {}) {
     getLegacyHistoryArchiveRequest:id=>readOnly(()=>legacyHistory.request(id)),
     appendLegacyHistoryPage:input=>exclusive(()=>legacyHistory.append(input)),
     setNativeBinding:input=>readOnly(()=>external().setNativeBinding(input)),
-    getNativeBinding:(pipelineId,platform)=>readOnly(()=>external().getNativeBinding(pipelineId,platform)),
+    getNativeBinding:(pipelineId,platform,nodeKey)=>readOnly(()=>external().getNativeBinding(pipelineId,platform,nodeKey)),
     revokeNativeAuthorization:id=>readOnly(()=>external().revokeNativeAuthorization(id)),
     createNativeAuthorization:input=>readOnly(()=>external().createNativeAuthorization(input)),
     getNativeAuthorization:id=>readOnly(()=>external().getNativeAuthorization(id)),
@@ -891,15 +899,11 @@ function createDevicePipelineService(options = {}) {
       const record={id,repositoryUrl:url,directory,branch,name:input.name||path.basename(directory),createdAt:now(),updatedAt:now(),pipelineIds:[],configurationErrors:[],admissionHold:input.holdReason||'Migration ownership handoff pending'};
       state.repositories[id]=record;save();await refresh(record);return clone(record);
     }),
-    setAdmissionHold:(id,reason,expected)=>exclusive(()=>{
-      if(reason!==null&&(typeof reason!=='string'||!reason||reason.length>1000))throw Error('Invalid admission hold');
-      if(expected!==undefined&&(reason!==null||!expected||Object.keys(expected).sort().join(',')!=='expectedHold,expectedRevision'||
-          !Number.isSafeInteger(expected.expectedRevision)||expected.expectedRevision<0||typeof expected.expectedHold!=='string'||!expected.expectedHold||expected.expectedHold.length>1000))throw Error('Invalid admission hold release');
-      const record=repo(id),revision=record.admissionHoldRevision??0;
-      if(!Number.isSafeInteger(revision)||revision<0||revision>=Number.MAX_SAFE_INTEGER)throw Error('Invalid admission hold revision');
-      if(expected&&(expected.expectedRevision!==revision||expected.expectedHold!==record.admissionHold))throw Object.assign(Error('Repository admission hold changed; refresh before releasing it'),{code:'PIPELINE_CONFLICT'});
-      if(reason===null)delete record.admissionHold;else record.admissionHold=reason;
-      record.admissionHoldRevision=revision+1;record.updatedAt=now();save();return clone(record);
+    setAdmissionHold:(id,reason)=>exclusive(()=>changeAdmissionHold(id,reason)),
+    releaseAdmissionHold:(id,expected)=>exclusive(()=>{
+      if(!expected||Object.keys(expected).sort().join(',')!=='expectedHold,expectedRevision'||
+          !Number.isSafeInteger(expected.expectedRevision)||expected.expectedRevision<0||typeof expected.expectedHold!=='string'||!expected.expectedHold||expected.expectedHold.length>1000)throw Error('Invalid admission hold release');
+      return changeAdmissionHold(id,null,expected);
     }),
     seedHistory:input=>exclusive(()=>{const value=pipeline(input.pipelineId);if(value.activeRunId)throw Error('Cannot seed history while a generalized run is active');if(!Array.isArray(input.runs)||input.runs.length>1000)throw Error('Invalid imported history');
       for(const run of input.runs){if(!safeId(run.id)||run.pipelineId!==value.id||!commitId(run.sourceCommit)||!terminal.has(run.status)||!Array.isArray(run.commands)||run.commands.some(command=>!['succeeded','failed','interrupted','skipped'].includes(command.status)))throw Error('Imported history requires terminal authoritative outcomes');saveRun({...clone(run),imported:true});}
