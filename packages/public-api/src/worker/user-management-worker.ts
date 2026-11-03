@@ -5925,7 +5925,7 @@ app.get('/me/devices', requireAuth, async c => {
     for (let offset = 0; offset < duplicateTeams.length; offset += 8) {
       await Promise.all(duplicateTeams.slice(offset, offset + 8).map(async team => {
         if (!team.ownerUserId) throw new Error('Team owner is required');
-        const owner = await users.getUser(team.ownerUserId);
+        const { user: owner } = await users.getUser(team.ownerUserId);
         if (!owner?.email) throw new Error('Team owner email unavailable');
         ownerEmails.set(team.teamId, owner.email);
       }));
