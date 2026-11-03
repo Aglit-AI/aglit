@@ -9,8 +9,9 @@ This guide now lives in the [aglit-development-validation skill](../../skills/ag
 Keep the existing signed sandbox Host, original VM, signed native helpers,
 development account and profile for ordinary Desktop JavaScript changes. Reuse
 the running development owner; do not start a second API against its profile or
-ports. Host rebuilds, native signing and notarization belong to native changes
-and release validation, not the renderer/API edit loop.
+ports. Host rebuilds and native signing belong to native changes and release
+validation, not the renderer/API edit loop. npm-delivered Desktop releases retain
+company signing without Apple notarization; Host and Store policies are separate.
 
 ### Per-edit loop
 
