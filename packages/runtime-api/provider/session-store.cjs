@@ -177,7 +177,7 @@ class NativeSessionStore {
         const saved = await options.persistence.load();
         if (saved != null) {
             const snapshot = saved;
-            if (snapshot.version !== 1 || !Array.isArray(snapshot.sessions) || snapshot.sessions.length > 100 || JSON.stringify(saved).length > 8_000_000)
+            if (snapshot.version !== 1 || !Array.isArray(snapshot.sessions) || snapshot.sessions.length > 100)
                 throw new Error('Invalid saved sessions');
             for (const entry of snapshot.sessions) {
                 const conversation = entry?.conversation;
@@ -214,8 +214,6 @@ class NativeSessionStore {
             try {
                 const result = operation();
                 const snapshot = { version: 1, sessions: clone([...this.sessions.values()]) };
-                if (JSON.stringify(snapshot).length > 8_000_000)
-                    throw new Error('Chat storage is full');
                 await this.persistence.save(snapshot);
                 return result;
             }
