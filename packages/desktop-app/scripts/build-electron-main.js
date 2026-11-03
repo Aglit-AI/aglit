@@ -66,8 +66,23 @@ if (controlPlaneOnly) {
 const publisherRendererEntry = path.join(electronDir, 'persistent-desktop-publisher-renderer.ts');
 const publisherHtmlEntry = path.join(electronDir, 'persistent-desktop-publisher.html');
 const isProd = process.env.NODE_ENV === 'production';
-const sourceStartupBanner = !isProd && process.env.AGLIT_LOCAL_GUEST === '1'
-  ? `(${installCustomerDevelopmentStartupDiagnostics.toString()})();`
+const sourceStartupBanner = !isProd
+  ? `// Source generations live outside the checkout; resolve their existing task
+     // dependencies before bundled imports evaluate, including native externals.
+     if (process.type === 'browser' && process.env.AGLIT_DEV_SOURCE_ROOT) {
+       const sourcePath = require('path');
+       const sourceFs = require('fs');
+       const sourceRoot = process.env.AGLIT_DEV_SOURCE_ROOT;
+       if (!sourcePath.isAbsolute(sourceRoot) || sourceFs.realpathSync(sourceRoot) !== sourceRoot)
+         throw new Error('Canonical development source root required');
+       const dependencies = sourcePath.join(sourceRoot, 'node_modules');
+       // Parent-directory installs otherwise win before NODE_PATH (for example
+       // an unrelated ~/node_modules/ws), changing behavior across build hosts.
+       module.paths = [dependencies, ...module.paths.filter(entry => entry !== dependencies)];
+       process.env.NODE_PATH = [dependencies, process.env.NODE_PATH].filter(Boolean).join(sourcePath.delimiter);
+       require('module').Module._initPaths();
+     }
+     ${process.env.AGLIT_LOCAL_GUEST === '1' ? `(${installCustomerDevelopmentStartupDiagnostics.toString()})();` : ''}`
   : '';
 const runtimeReleaseKey = (process.env.AGLIT_RUNTIME_RELEASE_PUBLIC_KEY || '').trim();
 const runtimeReleaseFeed = ''; // GitHub runtime pulls are retired.
