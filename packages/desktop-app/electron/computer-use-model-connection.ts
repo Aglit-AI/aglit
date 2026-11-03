@@ -66,7 +66,7 @@ export async function localCodexModelConnection(ownerId: string, assertOwner: ()
         if (typeof claims.exp === 'number' && Number.isFinite(claims.exp)) expiresAt = claims.exp * 1000;
       } catch { /* Claims only determine skipping, never admission. */ }
       return { ownerId, id: accountId, revision: createHash('sha256').update(binding.apiKey).digest('hex'),
-        available: fs.existsSync(getVenvPythonPath('litellm')), expiresAt, models: models.map(value => value.id) };
+        available: models.length > 0, expiresAt, models: models.map(value => value.id) };
   };
   const pool = createModelAccountPool({ ownerId, poolId: 'local:codex', signal: lifetime.signal, assertOwner,
     readAccounts: async () => [await readAccount()],
@@ -85,6 +85,7 @@ export async function localCodexModelConnection(ownerId: string, assertOwner: ()
     async dispatch(request, signal) {
       await assertOwner();
       if (!models.some(value => value.id === request.model) || signal.aborted) throw Error('Model unavailable for this account');
+      if (!fs.existsSync(getVenvPythonPath('litellm'))) throw Error('Install the local model runtime to run inference on this computer');
       return pool.dispatch(Buffer.from(JSON.stringify(request)), signal);
     } };
 }
