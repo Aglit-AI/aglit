@@ -3,12 +3,9 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { changedSourceNeedsNativeRelease, sourceChangesSupportRuntimeRelease } = require('./runtime-source-compatibility.cjs');
 
-test('reviewed Pipeline repair leaves and their classification policy support signed application delivery', () => {
+test('ordinary application changes remain candidates for final compiled-byte qualification', () => {
   const files = [
-    'packages/pipeline-app/src/pipeline-controller-activation-recovery.cjs',
-    'packages/pipeline-app/src/pipeline-automatic-repair.cjs',
-    'packages/desktop-app/scripts/utils/runtime-source-compatibility.cjs',
-    'packages/desktop-app/api/src/services/core/device-pipeline-agent-adapter.ts',
+    'packages/desktop-app/src/App.tsx',
     'packages/desktop-app/electron/computer-use-update.ts',
   ];
   assert.equal(sourceChangesSupportRuntimeRelease(files), true);
@@ -17,6 +14,11 @@ test('reviewed Pipeline repair leaves and their classification policy support si
 
 test('native custody, supervisor, contracts and build inputs still require an installer', () => {
   const files = [
+    'packages/pipeline-app/src/pipeline-controller-activation-recovery.cjs',
+    'packages/pipeline-app/src/pipeline-automatic-repair.cjs',
+    'packages/desktop-app/api/src/services/core/device-pipeline-agent-adapter.ts',
+    'packages/desktop-app/electron/computer-use-application.cjs',
+    'packages/desktop-app/scripts/utils/runtime-source-compatibility.cjs',
     'packages/pipeline-app/src/pipeline-controller-custody.cjs',
     'packages/pipeline-app/src/pipeline-controller-supervisor.cjs',
     'packages/pipeline-app/src/pipeline-automatic-repair.schema.json',
