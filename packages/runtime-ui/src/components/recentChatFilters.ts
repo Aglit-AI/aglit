@@ -22,7 +22,7 @@ export type RecentChatFilters = TaskFilterPreference & {
 };
 export const DEFAULT_RECENT_CHAT_FILTERS: RecentChatFilters = {
   employee: 'all',
-  participants: 'me',
+  participants: 'anyone',
   status: 'all',
   projectId: 'all',
   tag: 'all',
@@ -159,7 +159,7 @@ export function readRecentChatFilters(scope: string | null): RecentChatFilters {
     return {
       ...DEFAULT_RECENT_CHAT_FILTERS,
       employee: value.employee === 'selected' ? 'selected' : 'all',
-      participants: value.participants === 'anyone' ? 'anyone' : 'me',
+      participants: value.participants === 'me' ? 'me' : 'anyone',
       status: value.status === 'active' || value.status === 'completed' ? value.status : 'all',
       projectId: string(value.projectId) || 'all',
       tag: string(value.tag) || 'all',

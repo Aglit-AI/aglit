@@ -86,6 +86,14 @@
     "./provider/session-store": {
       "types": "./provider/session-store.d.cts",
       "default": "./provider/session-store.cjs"
+    },
+    "./provider/history-import": {
+      "types": "./provider/history-import/import-provider-codex.d.cts",
+      "default": "./provider/history-import/import-provider-codex.cjs"
+    },
+    "./provider/codex-history": {
+      "types": "./provider/codex-history.d.cts",
+      "default": "./provider/codex-history.cjs"
     }
   },
   "typesVersions": {
@@ -143,6 +151,12 @@
       ],
       "provider/session-store": [
         "provider/session-store.d.cts"
+      ],
+      "provider/codex-history": [
+        "provider/codex-history.d.cts"
+      ],
+      "provider/history-import": [
+        "provider/history-import/import-provider-codex.d.cts"
       ]
     }
   },

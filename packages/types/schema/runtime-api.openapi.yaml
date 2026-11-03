@@ -3285,6 +3285,12 @@ paths:
             type: integer
             minimum: 0
             default: 0
+        - name: messageCursor
+          in: query
+          description: Opaque native Codex item cursor returned by the previous history page.
+          schema:
+            type: string
+            maxLength: 8192
         - name: toolExecutionLimit
           in: query
           description: Newest tool execution window to hydrate.
@@ -6140,6 +6146,10 @@ paths:
                   total:
                     type: integer
                     deprecated: true
+                  historySource:
+                    type: string
+                    enum: [codex]
+                    description: Summaries come from admitted native Codex homes, not Aglit transcript or starred-chat stores.
                   messageAcceptanceVersion:
                     type: integer
                     enum: [1]
@@ -6162,6 +6172,7 @@ paths:
                     type: boolean
                 required:
                   - success
+                  - historySource
                   - summaries
                   - totalCount
                   - hasMore

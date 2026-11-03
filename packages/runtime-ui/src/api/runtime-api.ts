@@ -489,6 +489,7 @@ export interface GetChatOptions {
   includeFullToolData?: boolean;
   messageLimit?: number;
   messageOffset?: number;
+  messageCursor?: string;
   toolExecutionLimit?: number;
   toolExecutionOffset?: number;
 }
@@ -3459,6 +3460,7 @@ export class RuntimeAPI {
     appendBooleanParam('includeFullToolData', options?.includeFullToolData, false);
     appendNumberParam('messageLimit', options?.messageLimit);
     appendNumberParam('messageOffset', options?.messageOffset);
+    if (options?.messageCursor) queryParams.set('messageCursor', options.messageCursor);
     appendNumberParam('toolExecutionLimit', options?.toolExecutionLimit);
     appendNumberParam('toolExecutionOffset', options?.toolExecutionOffset);
     // A device-scoped read resolves its employee on the server. An explicit

@@ -1,3 +1,4 @@
+import { nativeHistoryRequestBinding } from '../../middleware/native-history-routing';
 import { captureSessionEvent } from '../chat/chat-orchestrator-service';
 import { resolveModelProxyPreference } from '@aglit-ai/runtime-api/provider/account-model';
 import type { CodexAmbientContext } from './codex-native-ambient-context';
@@ -4673,7 +4674,8 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       // provider-native thread id. Recover it from the canonical agent-owned
       // session before dispatch so one Aglit session always resumes one Codex
       // thread across refreshes and exited provider processes.
-      const effectiveCodexResumeSessionId =
+      const selectedNativeHistory = nativeHistoryRequestBinding(req, actualSessionId);
+      const effectiveCodexResumeSessionId = selectedNativeHistory?.binding.threadId ??
         normalizedCodexResumeSessionId ??
         (effectiveProviderForAgent === 'codex' && hasSessionTimelineEntries(sessionPath)
           ? readCodexNativeSessionId(sessionPath)
