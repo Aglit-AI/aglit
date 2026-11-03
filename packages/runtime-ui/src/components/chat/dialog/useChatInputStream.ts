@@ -672,6 +672,7 @@ export const useChatInputStream = (
       updateStreamingOutput(() => '');
 
       let receivedStreamEvent = false;
+      let receivedProviderError = false;
 
       const handleError = (error: unknown) => {
         const domExceptionCtor: typeof DOMException | undefined =
@@ -714,6 +715,12 @@ export const useChatInputStream = (
         const message =
           error instanceof Error ? error.message : 'Agent reported an error while processing.';
         setErrorBanner(message);
+        receivedProviderError = true;
+        receivedStreamEvent = true;
+        processStreamEvent(
+          { type: 'error', error: message, timestamp: new Date().toISOString() },
+          { sessionId: resolvedSessionId! }
+        );
         updateStreamingOutput(() => '');
         clearStopLatch();
       };
@@ -725,6 +732,9 @@ export const useChatInputStream = (
 
         try {
           receivedStreamEvent = true;
+          if (['error', 'provider_error', 'providerError', 'provider_quota_exceeded'].includes(event?.type)) {
+            receivedProviderError = true;
+          }
           const signature = serializeEvent(event);
           if (signature) {
             const buffer =
@@ -886,7 +896,9 @@ export const useChatInputStream = (
         for (let attempt = 0; attempt <= maxRetries; attempt += 1) {
           try {
             await invokeProvider();
-            await hydrateSession(resolvedSessionId, { force: true });
+            if (!receivedProviderError) {
+              await hydrateSession(resolvedSessionId, { force: true });
+            }
             if (resolvedSessionId) {
               const hydratedConversation = useSessionConversationStore
                 .getState()
