@@ -1,8 +1,8 @@
-import { listNativeEmployeeConversations, hydrateNativeConversation } from '../services/provider/codex-session-history';
-import { assertNativeHistoryRequestAccess, nativeHistoryRequestBinding } from '../middleware/native-history-routing';
+import { listNativeEmployeeConversations, hydrateNativeConversation, NativeHistoryAccessError } from '../services/provider/codex-session-history';
+import { assertNativeHistoryRequestAccess, nativeHistoryRequestBinding, normalizeNativeHistorySelectors, projectNativeHistoryResponse } from '../middleware/native-history-routing';
 import { subscribeSessionEvents, sessionEventReplayState } from '../services/chat/chat-orchestrator-service';
 import { customerPhoneScope } from '../services/devices/customer-phone-scope';
-import { isSourceDevelopmentSdkOperator } from '../../source-development-sdk-operator';
+import { isSourceDevelopmentSdkOperator, isSourceDevelopmentSdkRuntime } from '../../source-development-sdk-operator';
 import { isAuthenticatedLocalSdkRequest } from '../services/sdk/local-sdk-authorization';
 import { customerGuestConsoleReceipt } from '../middleware/customer-guest-console-authorization';
 import { resolveInitSessionAgentId } from '../services/chat/session-init-agent-resolver';
@@ -1266,8 +1266,10 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
           : undefined);
       const authenticatedRequest = req as RemoteAccessRequest;
       await assertNativeHistoryRequestAccess(req, storageManager);
-      const nativeAgentId = localScope?.agentId ?? authenticatedRequest.agentId ?? agentId;
-      if (!nativeAgentId) throw new Error('An admitted employee is required for native history');
+      const nativeAgentId = localScope?.agentId ?? authenticatedRequest.agentId ?? agentId ??
+        await resolveInitSessionAgentId(agentManagementService, storageManager, 'root-agent',
+          isSourceDevelopmentSdkRuntime() ? null : (await getConfiguredTeamId(storageManager)) ?? null);
+      if (!nativeAgentId) throw new NativeHistoryAccessError('The installed employee is unavailable for native history');
       const result = await listNativeEmployeeConversations(storageManager, nativeAgentId, { limit, offset, signal: cancellation.signal });
 
       const employee = await agentManagementService.getAgent(nativeAgentId, { skipProviderHydration: true });
@@ -1316,6 +1318,10 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
 
   const getChatHandler = async (req: Request, res: Response) => {
     try {
+      // Nested remote routers match URL params after surface admission. Resolve
+      // the native pointer here too, before looking up its Aglit metadata alias.
+      await normalizeNativeHistorySelectors(req, storageManager, (req as RemoteAccessRequest).agentId, 'getChat');
+      projectNativeHistoryResponse(req, res);
       const sessionId = req.params.sessionId?.trim();
       if (!sessionId) {
         return res.status(400).json({
