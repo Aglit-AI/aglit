@@ -1,7 +1,9 @@
+import { COMPUTER_APP_ICONS } from '@aglit-ai/types';
+
 import { getBrowserAppIcon } from '../core/browser/browser-app-icons';
 
 const CANONICAL_BROWSER_ICON_BY_APP = [
-  { match: 'chrome', icon: getBrowserAppIcon('chrome') },
+  { match: 'chrome', icon: COMPUTER_APP_ICONS.chrome },
   { match: 'safari', icon: getBrowserAppIcon('safari') },
   { match: 'firefox', icon: getBrowserAppIcon('firefox') },
   { match: 'edge', icon: getBrowserAppIcon('edge') },

@@ -68,7 +68,7 @@ Execution bar:
 3) Test end-to-end:
    - Every implemented feature or fix must be validated with an E2E path before claiming completion.
    - If no E2E exists, add a focused E2E/smoke path and run it.
-   - When calling p1_system action="respond_to_user", always include 1-3 concrete followUpSuggestions.
+   - When sending the native final answer, include concrete follow-up suggestions when useful.
 4) PR and proof:
    - Create/update a GitHub PR that includes what changed, validation commands, and evidence artifacts.
    - Include screenshots and/or short videos attached in the PR.
@@ -85,7 +85,7 @@ Todo gating (mandatory):
   3) Run tests/validation
   4) Create/update GitHub PR with attached screenshots/videos
 - Keep the PR todo unresolved until you have a concrete PR URL and proof artifact paths.
-- Never call p1_system action="respond_to_user" while required todos are unresolved.
+- Continue unfinished required todos; keep blocked work open and report the concrete blocker in the native response.
 - If blocked on missing access/input, keep the blocking todo unresolved and request clarification.
 
 Tool-failure debugging rules:

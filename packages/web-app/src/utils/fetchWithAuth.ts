@@ -13,7 +13,7 @@
  */
 
 import { redirectToLogin } from '../hooks/useAuth';
-import { isLocalWebAppHost } from '../config';
+import { DOMAIN_NAME, isLocalWebAppHost } from '../config';
 import { isRemoteSessionSetupRequiredReason } from '@aglit-ai/public-api-client';
 
 /**
@@ -51,7 +51,7 @@ export const clearAglitCookies = (): void => {
   ];
 
   const { hostname } = window.location;
-  const domain = hostname.endsWith('aglit.ai') ? '.aglit.ai' : undefined;
+  const domain = hostname === DOMAIN_NAME || hostname.endsWith(`.${DOMAIN_NAME}`) ? `.${DOMAIN_NAME}` : undefined;
 
   for (const name of cookieNames) {
     // Clear with domain (for production)

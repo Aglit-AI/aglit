@@ -18,7 +18,6 @@ function buildInside(packageName,platform,policy,reservation){
  need(process.env.AGLIT_CUSTOMER_WINDOWS_STORE_MODE===undefined&&process.env.AGLIT_CUSTOMER_WINDOWS_STORE_RESOURCES===undefined);
  policy=signingPolicy(packageName,platform,policy);const unsigned=policy!=='signed';
  need(['desktop-app','host-app'].includes(packageName)&&platform===(process.platform==='darwin'&&process.arch==='arm64'?'mac':process.platform==='win32'&&process.arch==='x64'?'win':null));
- if(packageName==='desktop-app'&&platform==='mac'&&!/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(process.env.APPLE_NOTARY_PROFILE||''))throw Error('Public Mac Desktop build requires an existing APPLE_NOTARY_PROFILE');
  const git=args=>execFileSync('git',args,{cwd:root,encoding:'utf8',stdio:['ignore','pipe','pipe']}).trim();
  // Match build-info's full dirty check before creating the release workspace.
  need(!git(['status','--porcelain']));

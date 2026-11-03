@@ -2,7 +2,8 @@
 function createCodexVoiceGateway(rpc, ready, supportedVoices, thread) {
   let closed = false;
   let active = null;
-  const stopThread = (threadId) => rpc.request('thread/realtime/stop', { threadId }).then(() => {}, () => {});
+  const stopThread = (threadId, generation) => rpc.provider === 'codex' && rpc.generation === generation
+    ? rpc.request('thread/realtime/stop', { threadId }).then(() => {}, () => {}) : Promise.resolve();
   const gateway = {
     async answerOffer(input) {
       if (!input || typeof input !== 'object' || Object.keys(input).some(key => !['callId', 'sdp', 'voice'].includes(key)) ||
@@ -37,11 +38,14 @@ function createCodexVoiceGateway(rpc, ready, supportedVoices, thread) {
       const timer = setTimeout(() => rejectAnswer(new Error('Codex voice took too long to connect. Please try again.')), 20000);
       try {
         generation = rpc.generation;
+        call.generation = generation;
         if (!thread || typeof thread.getThreadId !== 'function') throw new Error('Open the native chat before starting Voice.');
         call.threadId = await thread.getThreadId();
         if (typeof call.threadId !== 'string' || !call.threadId) throw new Error('Native chat is not ready for Voice.');
         if (!current()) throw new Error('Voice start was cancelled.');
         stage = 'thread/realtime/start';
+        // AVAS requires the quicksilver=v2 header emitted by native realtime v3.
+        // The phone's pinned client supports this protocol; WebRTC's v1 default does not.
         await Promise.all([
           answer,
           rpc.request('thread/realtime/start', {
@@ -62,9 +66,10 @@ function createCodexVoiceGateway(rpc, ready, supportedVoices, thread) {
         console.warn('[CodexVoice]', { stage, category,
           ...(typeof error?.code === 'number' ? { code: error.code } : {}),
           ...(status ? { status: Number(status) } : {}), elapsedMs: Date.now() - startedAt });
-        if (call.threadId) await stopThread(call.threadId);
+        if (call.threadId) await stopThread(call.threadId, generation);
         if (active === call) active = null;
         if (error?.code === -32601) throw new Error('This installation needs an update to connect Codex Voice.');
+        if (category === 'not_found') throw Object.assign(new Error('Codex Voice is unavailable on this account or installation.'), { code: 'CODEX_VOICE_UNAVAILABLE' });
         throw error;
       } finally {
         clearTimeout(timer);
@@ -77,7 +82,7 @@ function createCodexVoiceGateway(rpc, ready, supportedVoices, thread) {
       if (!call || call.id !== callId) return;
       active = null;
       call.cancel();
-      if (call.threadId) await stopThread(call.threadId);
+      if (call.threadId) await stopThread(call.threadId, call.generation);
     },
   };
   return { gateway, close() { closed = true; if (active) void gateway.stop(active.id); } };
@@ -87,4 +92,7 @@ function createCodexVoiceGateway(rpc, ready, supportedVoices, thread) {
 function supportsCodexVoice(provider, nativeAvailable) {
   return typeof nativeAvailable === 'boolean' ? nativeAvailable : provider === 'codex';
 }
-module.exports = { createCodexVoiceGateway, supportsCodexVoice };
+function codexVoicePlanEligible(plan) {
+  return typeof plan === 'string' && ['plus', 'pro', 'prolite', 'pro_lite', 'team', 'business', 'enterprise', 'edu', 'ent26'].includes(plan);
+}
+module.exports = { createCodexVoiceGateway, supportsCodexVoice, codexVoicePlanEligible };

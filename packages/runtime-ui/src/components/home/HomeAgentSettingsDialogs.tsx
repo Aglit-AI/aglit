@@ -615,6 +615,8 @@ export function HomeAgentSettingsDialogs({
   const [agentProvider, setAgentProvider] = useState<Provider | null>(
     agent.providerSettings?.chatProvider ?? null
   );
+  const [agentConnectionId, setAgentConnectionId] = useState<string | null>(agent.providerSettings?.chatEndpointId || null);
+  const [agentModelValid, setAgentModelValid] = useState(false);
   const [agentModel, setAgentModel] = useState(agent.providerSettings?.chatModel ?? '');
   const [agentUseModelProxy, setAgentUseModelProxy] = useState(agent.providerSettings?.useModelProxy === true);
   const [agentVoice, setAgentVoice] = useState(agent.providerSettings?.realtimeVoice ?? '');
@@ -648,6 +650,7 @@ export function HomeAgentSettingsDialogs({
     setDetailsStartDirectory(agent.startDirectory ?? '');
     setAgentProvider(agent.providerSettings?.chatProvider ?? null);
     setAgentModel(agent.providerSettings?.chatModel ?? '');
+    setAgentConnectionId(agent.providerSettings?.chatEndpointId || null);
     setAgentUseModelProxy(agent.providerSettings?.useModelProxy === true);
   }, [
     agent.description,
@@ -660,7 +663,7 @@ export function HomeAgentSettingsDialogs({
   ]);
 
   const handleSaveModels = useCallback(async () => {
-    if (agentReadOnly || !agentProvider || !agentModel) return;
+    if (agentReadOnly || !agentModelValid || !agentProvider || !agentModel) return;
     try {
       await updateAgent.mutateAsync({
         agentId: agent.id,
@@ -670,6 +673,7 @@ export function HomeAgentSettingsDialogs({
             chatProvider: agentProvider,
             chatModel: agentModel,
             useModelProxy: agentUseModelProxy,
+            chatEndpointId: agentConnectionId ?? '',
           },
         },
       });
@@ -684,6 +688,8 @@ export function HomeAgentSettingsDialogs({
     agent.providerSettings,
     agentModel,
     agentUseModelProxy,
+    agentConnectionId,
+    agentModelValid,
     agentProvider,
     agentReadOnly,
     toast,
@@ -1321,6 +1327,9 @@ export function HomeAgentSettingsDialogs({
           agentId={agent.id}
           provider={agentProvider}
           model={agentModel}
+          connectionId={agentConnectionId}
+          onConnectionChange={setAgentConnectionId}
+          onValidityChange={setAgentModelValid}
           useModelProxy={agentUseModelProxy}
           onModelProxyChange={setAgentUseModelProxy}
           disabled={agentReadOnly || updateAgent.isPending}

@@ -6,7 +6,6 @@ const PRIVACY = 'https://aglit.ai/privacy/';
 const releasePolicy = require('../../packages/host-setup-shared/src/billing/release-policy.json');
 const products = {
   '6754395814': { group: '22505646', subscription: '6826048181', product: 'ai.aglit.anywhere.monthly' },
-  '6826745396': { group: '22511758', subscription: '6826746381', product: 'ai.aglit.desktop.monthly' },
 };
 async function list(request, route) {
   const rows = [];

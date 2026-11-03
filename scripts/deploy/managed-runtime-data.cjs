@@ -40,7 +40,7 @@ function runtimeDataBase64(repoRoot, deviceId) {
       publicKeyFingerprint: entry.deviceIdentity.publicKeyFingerprint,
     },
   }));
-  const workspaces = read('generated-enterprise-workspaces');
+  const workspaces = read('team-device-roster');
   const catalog = read('registered-device-catalog');
   if (registry.length > 50 || !Array.isArray(workspaces.workspaces) || !Array.isArray(catalog.devices) ||
       !catalog.devices.some(entry => entry.descriptor?.deviceId === deviceId)) {

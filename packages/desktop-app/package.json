@@ -114,8 +114,6 @@
     "fix:unused-api": "pnpm run fix:unused",
     "maintenance:managed:email-groups:check": "node ../../scripts/deploy/check-managed-email-groups.mjs",
     "maintenance:managed:access:add-email": "node ../../scripts/deploy/add-managed-remote-access-email.mjs",
-    "enterprise:vanity:check": "node scripts/validate-enterprise-vanity-workspaces.mjs",
-    "enterprise:share-links": "node scripts/generate-enterprise-share-links.mjs",
     "build:deps:raw": "pnpm --filter @aglit-ai/types run build && pnpm --filter @aglit-ai/crypto run build && pnpm --filter @aglit-ai/public-api-client run build && pnpm --filter @aglit-ai/sdk run build && pnpm --filter @aglit-ai/host-setup-shared run build:native",
     "build:deps:source:raw": "pnpm --filter @aglit-ai/types run generate:interfaces && pnpm --filter @aglit-ai/types run dev && pnpm --filter @aglit-ai/crypto run build && pnpm --filter @aglit-ai/public-api-client run build && pnpm --filter @aglit-ai/sdk run build && pnpm --filter @aglit-ai/host-setup-shared run build:native",
     "build:control-plane": "node scripts/build-electron-main.js --control-plane-only",
@@ -231,6 +229,7 @@
     "@img/sharp-win32-x64": "0.35.5"
   },
   "devDependencies": {
+    "@aglit-ai/runtime-ui": "workspace:*",
     "@aglit-ai/pipeline-app": "workspace:*",
     "7zip-bin": "^5.2.0",
     "@electron/notarize": "^3.1.1",

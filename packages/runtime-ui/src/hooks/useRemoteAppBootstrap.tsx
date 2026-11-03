@@ -831,7 +831,7 @@ const normalizeRemoteHeaderDevices = (
         : undefined;
       const employeeTeam =
         rawTeam &&
-        typeof rawTeam.id === 'string' &&
+        typeof rawTeam.id === 'string' && rawTeam.id.trim().length > 0 &&
         typeof rawTeam.name === 'string' &&
         (rawTeam.role === 'Manager' || rawTeam.role === 'IC')
           ? rawTeam

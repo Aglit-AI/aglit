@@ -27,7 +27,7 @@ function plan(action = 'build', selection) {
           node('--experimental-strip-types', path.join(repoRoot, 'scripts/tools/generate-action-tool-types.ts'));
           node('--experimental-strip-types', path.join(repoRoot, 'packages/root-workspace/scripts/sync-generated-shared-runtime.ts'));
         }
-        if (name !== 'aglit') script('clean-dist.ts');
+        script('clean-dist.ts');
         compiler();
         if (action === 'build-dev') compiler('-p', 'tsconfig.dev.json');
       }

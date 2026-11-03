@@ -31,7 +31,7 @@ export type PrivateNativeRuntimeStreamEvent =
 
 /** Negotiation only; provider credentials never cross into the WebView. */
 export interface PrivateNativeVoiceGateway {
-  answerOffer(input: { callId: string; sdp: string; voice: string }): Promise<{ sdp: string }>;
+  answerOffer(input: { agentId: string; sessionId: string; callId: string; sdp: string; voice: string }): Promise<{ sdp: string }>;
   stop(callId: string): Promise<void>;
 }
 

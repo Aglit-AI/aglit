@@ -71,6 +71,129 @@ import java.util.concurrent.atomic.AtomicLong
       }
     }
   }
+  private fun accountHome(namespace: String): File {
+    require(namespace.matches(Regex("[a-f0-9]{64}")) && namespace == this.namespace)
+    return File(context.noBackupFilesDir.canonicalFile, "OnDeviceCodex/$namespace/codex")
+  }
+  private fun privateAccountBytes(file: File): ByteArray {
+    require(file.canonicalFile == file.absoluteFile && file.length() in 1..65536)
+    val stat = android.system.Os.lstat(file.absolutePath)
+    require(android.system.OsConstants.S_ISREG(stat.st_mode) && stat.st_uid == android.os.Process.myUid() && (stat.st_mode and 63) == 0)
+    return file.readBytes()
+  }
+  private fun accountIdentity(bytes: ByteArray): Pair<String, String> {
+    val tokens = org.json.JSONObject(String(bytes, Charsets.UTF_8)).getJSONObject("tokens")
+    val account = tokens.getString("account_id"); require(account.length in 1..256)
+    val id = java.security.MessageDigest.getInstance("SHA-256").digest(account.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it.toInt() and 255) }
+    var label = "ChatGPT account ${id.take(8)}"
+    try {
+      val parts = tokens.getString("id_token").split('.'); require(parts.size == 3 && parts[1].length <= 32768)
+      val claims = org.json.JSONObject(String(android.util.Base64.decode(parts[1], android.util.Base64.URL_SAFE), Charsets.UTF_8))
+      claims.optString("email").takeIf { it.length in 1..256 }?.let { label = it }
+    } catch (_: Exception) { /* Account labels never authorize access. */ }
+    return id to label
+  }
+  private fun saveAccountBytes(bytes: ByteArray, file: File) {
+    if (file.exists()) privateAccountBytes(file)
+    val temporary = File.createTempFile("account-", ".incoming", file.parentFile)
+    try {
+      android.system.Os.chmod(temporary.absolutePath, 384)
+      java.io.FileOutputStream(temporary).use { it.write(bytes); it.fd.sync() }
+      check(temporary.renameTo(file))
+    } finally { temporary.delete() }
+  }
+  private fun rememberCurrentAccount(home: File): String? {
+    val auth = File(home, "auth.json"); if (!auth.exists()) return null
+    val bytes = privateAccountBytes(auth); val identity = accountIdentity(bytes)
+    val directory = File(home, "saved-accounts"); require(directory.mkdirs() || directory.isDirectory)
+    require(directory.canonicalFile == directory.absoluteFile)
+    android.system.Os.chmod(directory.absolutePath, 448)
+    saveAccountBytes(bytes, File(directory, "${identity.first}.json")); return identity.first
+  }
+  @ReactMethod fun accounts(namespace: String, promise: Promise) {
+    worker.execute {
+      try {
+        val home = accountHome(namespace); val selected = rememberCurrentAccount(home)
+        val files = File(home, "saved-accounts").listFiles() ?: emptyArray(); require(files.size <= 32)
+        promise.resolve(Arguments.createArray().apply {
+          files.forEach { file ->
+            val identity = accountIdentity(privateAccountBytes(file)); require(file.name == "${identity.first}.json")
+            pushMap(Arguments.createMap().apply { putString("id", identity.first); putString("label", identity.second); putBoolean("selected", identity.first == selected) })
+          }
+        })
+      } catch (_: Exception) { promise.reject("CODEX_ACCOUNTS", "Stored ChatGPT accounts are unavailable") }
+    }
+  }
+  @ReactMethod fun selectAccount(namespace: String, id: String, promise: Promise) {
+    worker.execute {
+      try {
+        val home = accountHome(namespace); require(id.matches(Regex("[a-f0-9]{64}")))
+        rememberCurrentAccount(home)
+        val bytes = privateAccountBytes(File(home, "saved-accounts/$id.json")); require(accountIdentity(bytes).first == id)
+        nativeStop(); saveAccountBytes(bytes, File(home, "auth.json")); promise.resolve(null)
+      } catch (_: Exception) { promise.reject("CODEX_ACCOUNT", "The selected ChatGPT account is unavailable") }
+    }
+  }
+  @ReactMethod fun writeMemory(namespace: String, name: String, text: String, expectedText: String, promise: Promise) {
+    val names = setOf("memories/memory_summary.md", "memories/MEMORY.md", "memories_v2/memory_summary.md", "memories_v2/MEMORY.md")
+    if (!namespace.matches(Regex("[a-f0-9]{64}")) || namespace != this.namespace || name !in names ||
+      text.toByteArray(Charsets.UTF_8).size > 131072 || expectedText.toByteArray(Charsets.UTF_8).size > 131072) {
+      promise.reject("CODEX_SCOPE", "Original native memory required"); return
+    }
+    val epoch = generation.get()
+    worker.execute {
+      try {
+        val home = File(context.noBackupFilesDir, "OnDeviceCodex/$namespace/codex")
+        val file = File(home, name)
+        check(home.canonicalFile == home.absoluteFile && file.canonicalFile == file.absoluteFile && file.isFile && file.length() <= 131072)
+        val bytes = file.inputStream().use { input ->
+          val buffer = ByteArray(131073)
+          var count = 0
+          while (count < buffer.size) {
+            val read = input.read(buffer, count, buffer.size - count)
+            if (read < 0) break
+            check(read > 0); count += read
+          }
+          buffer.copyOf(count)
+        }; check(bytes.size <= 131072)
+        val before = Charsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(bytes)).toString()
+        check(before == expectedText && epoch == generation.get() && namespace == this.namespace)
+        val atomic = android.util.AtomicFile(file)
+        val output = atomic.startWrite()
+        try { output.write(text.toByteArray(Charsets.UTF_8)); atomic.finishWrite(output) }
+        catch (error: Exception) { atomic.failWrite(output); throw error }
+        check(epoch == generation.get() && namespace == this.namespace)
+        promise.resolve(null)
+      } catch (_: Exception) { promise.reject("CODEX_MEMORIES", "Memory changed or could not be saved. Refresh before retrying.") }
+    }
+  }
+
+  @ReactMethod fun readMemories(namespace: String, promise: Promise) {
+    if (!namespace.matches(Regex("[a-f0-9]{64}")) || namespace != this.namespace) { promise.reject("CODEX_SCOPE", "Original native account required"); return }
+    val epoch = generation.get()
+    worker.execute {
+      try {
+        val home = File(context.noBackupFilesDir, "OnDeviceCodex/$namespace/codex")
+        check(home.canonicalFile == home.absoluteFile)
+        val documents = Arguments.createArray()
+        for (directory in listOf("memories", "memories_v2")) for (name in listOf("memory_summary.md", "MEMORY.md")) {
+          val relative = "$directory/$name"; val file = File(home, relative)
+          if (!file.exists()) continue
+          check(file.canonicalFile == file.absoluteFile && file.isFile && file.length() <= 131072)
+          val bytes = file.inputStream().use { input ->
+            val output = java.io.ByteArrayOutputStream(); val chunk = ByteArray(8192)
+            while (true) { val count = input.read(chunk); if (count < 0) break; check(output.size() + count <= 131072); output.write(chunk, 0, count) }
+            output.toByteArray()
+          }
+          val text = Charsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(bytes)).toString()
+          if (text.isNotBlank()) documents.pushMap(Arguments.createMap().apply { putString("name", relative); putString("text", text) })
+        }
+        check(epoch == generation.get() && namespace == this.namespace)
+        promise.resolve(Arguments.createMap().apply { putString("status", if (documents.size() == 0) "empty" else "available"); putArray("documents", documents) })
+      } catch (_: Exception) { promise.reject("CODEX_MEMORIES", "Native memories could not be read") }
+    }
+  }
+
   @ReactMethod fun send(message: String, promise: Promise) {
     if (!linked || message.toByteArray(Charsets.UTF_8).size > 512 * 1024) { promise.reject("CODEX_INPUT", "Invalid native Codex request"); return }
     val epoch = generation.get()

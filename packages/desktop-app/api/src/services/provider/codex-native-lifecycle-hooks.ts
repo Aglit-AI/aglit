@@ -1,7 +1,7 @@
 import fs from 'fs';
 import path from 'path';
 import { createHash } from 'node:crypto';
-import type { CallToolResult, LiveStream } from '@aglit-ai/types';
+import { COMPUTER_TOOL_ICONS, type CallToolResult, type LiveStream } from '@aglit-ai/types';
 import type { AdapterInvocationContext } from '@aglit-ai/runtime-api/provider/contracts';
 
 export const CODEX_LIFECYCLE_HOOK_FILENAME = 'native-lifecycle.cjs';
@@ -84,8 +84,13 @@ export async function observeCodexLifecycleHook(context: AdapterInvocationContex
   if (!/^[a-zA-Z0-9_-]+$/.test(invocationId) || typeof hook.tool_use_id !== 'string' || typeof hook.tool_name !== 'string') {
     throw new Error('Native hook has invalid invocation identity');
   }
+  if (hook.tool_name === 'apply_patch' && typeof hook.tool_input === 'string' &&
+      Buffer.byteLength(hook.tool_input, 'utf8') > MAX_HOOK_BYTES) {
+    throw new Error('Native patch evidence exceeds the receipt limit');
+  }
   const input = hook.tool_input && typeof hook.tool_input === 'object' && !Array.isArray(hook.tool_input)
-    ? hook.tool_input : {};
+    ? hook.tool_input : hook.tool_name === 'apply_patch' && typeof hook.tool_input === 'string'
+      ? { patch: hook.tool_input } : {};
   const output = hook.tool_response;
   if (hook.tool_name === 'mcp__cua_repl__js' && output && typeof output === 'object') {
     if (getCodexNativeControlService().enqueue({ ...scope, invocationId }, {
@@ -107,7 +112,7 @@ export async function observeCodexLifecycleHook(context: AdapterInvocationContex
   await container.resolve(AgentManagementService).recordProviderNativeToolResult({ ...scope,
     executionId, toolName: hook.tool_name, arguments: input, result,
     metadata: { displayName, source: 'codex-lifecycle-hook', nativeToolName: hook.tool_name,
-      ...(terminal ? { terminal, streamId, appId: 'terminal', windowId: streamId } : {}),
+      ...(terminal ? { terminal, streamId, appId: 'terminal', appIcon: COMPUTER_TOOL_ICONS.terminal, windowId: streamId } : {}),
     },
   });
   if (terminal) {
@@ -117,7 +122,7 @@ export async function observeCodexLifecycleHook(context: AdapterInvocationContex
     await fs.promises.mkdir(path.dirname(target), { recursive: true, mode: 0o700 });
     await fs.promises.writeFile(target, terminal.output, { mode: 0o600 });
     const now = Date.now();
-    const snapshot: LiveStream = { streamId, appId: 'terminal', appName: 'Terminal',
+    const snapshot: LiveStream = { streamId, appId: 'terminal', appName: 'Terminal', appIcon: COMPUTER_TOOL_ICONS.terminal,
       windowId: streamId, windowName: terminal.command?.slice(0, 120) || 'Terminal',
       type: 'terminal', status: 'ended', timestamp: now, updatedAt: now,
       frames: [{ type: 'terminal', format: 'ansi', timestamp: now,

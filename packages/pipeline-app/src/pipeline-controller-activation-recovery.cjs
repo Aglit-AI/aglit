@@ -1,6 +1,6 @@
 'use strict';
-// Recovery of an uncommitted, owner-free activation only. No execution grant or
-// substitute handoff receipt is created; the original prepared intent is kept.
+// Recover stranded prepared intents through original committed custody or the
+// owner-free replacement path. Never synthesize an execution grant or handoff.
 const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
 const {performance}=require('node:perf_hooks');
 const {nativeProcessIdentity}=require('../scripts/package-cd-dispatcher.cjs');
@@ -20,6 +20,14 @@ function held(file,maximum=2*1024*1024){
 function absent(file){files.canonical(file);try{fs.lstatSync(file);need(false);}catch(error){if(error.code!=='ENOENT')throw error;}}
 function identity(pid){const actual=nativeProcessIdentity(pid);need(typeof actual.birth==='string'&&actual.birth);return actual;}
 function exited(pid){try{process.kill(pid,0);return false;}catch(error){return error.code==='ESRCH';}}
+function previousBoot(parent){
+ try{
+  if(!/^[A-Za-z]{3} [A-Za-z]{3}\s+\d{1,2} \d{2}:\d{2}:\d{2} \d{4}$/.test(parent.birth))return false;
+  const value=require('node:child_process').execFileSync('/usr/sbin/sysctl',['-n','kern.boottime'],{encoding:'utf8',timeout:3000,maxBuffer:1024}).trim();
+  const match=/^\{ sec = (\d+), usec = \d+ \} .+$/.exec(value),birth=Date.parse(parent.birth),boot=match&&Number(match[1])*1000;
+  return Number.isFinite(birth)&&Number.isSafeInteger(boot)&&boot<=Date.now()&&birth+1000<boot;
+ }catch{return false;}
+}
 function priorParentsClosed(stateRoot,current){
  const root=path.join(stateRoot,'controller-parents');files.directory(root,true);
  const names=fs.readdirSync(root),deadline=performance.now()+5000;need(names.length<=512);
@@ -31,7 +39,9 @@ function priorParentsClosed(stateRoot,current){
   if(same(record.parent,current))continue;
   need(['held','closed'].includes(record.phase)&&performance.now()<=deadline);const prior=nativeProcessIdentity(record.parent.pid);
   need(performance.now()<=deadline&&prior.birth!==record.parent.birth);
-  if(record.phase==='held')need(closed(record.worker,['pid','entry','manifestSha256'])&&Number.isSafeInteger(record.worker.pid)&&record.worker.pid>1&&path.isAbsolute(record.worker.entry)&&/^[a-f0-9]{64}$/.test(record.worker.manifestSha256)&&exited(record.worker.pid));
+  // A worker cannot survive its parent's prior OS boot. Its PID may now belong
+  // to an unrelated system service; retain same-boot and unknown occurrences.
+  if(record.phase==='held')need(closed(record.worker,['pid','entry','manifestSha256'])&&Number.isSafeInteger(record.worker.pid)&&record.worker.pid>1&&path.isAbsolute(record.worker.entry)&&/^[a-f0-9]{64}$/.test(record.worker.manifestSha256)&&(exited(record.worker.pid)||previousBoot(record.parent)));
  }
 }
 function emptyCatalog(stateRoot,state,binding){
@@ -59,6 +69,32 @@ function recoveryRecord(proof){
  for(const key of ['parent','worker'])need(closed(proof[key],['pid','birth'])&&Number.isSafeInteger(proof[key].pid)&&proof[key].pid>1&&typeof proof[key].birth==='string'&&proof[key].birth.length>0&&proof[key].birth.length<=96&&!/[\x00-\x1f\x7f]/.test(proof[key].birth));
  need(proof.parent.pid!==proof.worker.pid);
  const old=prepared(proof.previousSelection);need(sha(json(proof.previousSelection))===proof.previousSelectionSha256&&old.previousStateSha256===proof.catalogSha256&&old.manifestSha256!==proof.manifestSha256);
+}
+// Reopen an earlier committed activation of the SAME installed worker only for
+// its normal drain/owner handoff. The newer prepared intent never reached the
+// catalog. Nonempty history and admitted owners belong to the worker protocol;
+// they must not be replaced by the empty-catalog activation recovery below.
+function committedPreparedActivation(stateRoot,selected){
+ need(process.platform==='darwin');
+ if(selected.handoff!==null)return;
+ files.directory(stateRoot,true);
+ const selection=held(path.join(stateRoot,'controller-selection.json')),catalog=held(path.join(stateRoot,'state.json'));
+ need(same(selection.value,selected)&&selection.bytes.equals(Buffer.from(json(selected))));
+ const intent=prepared(selected),state=catalog.value,prior=state.controllerActivation;
+ if(!state.controllerDrain||same(prior,intent))return;
+ need(intent.previousStateSha256===catalog.sha256);
+ need(closed(prior,['version','id','manifestSha256','previousStateSha256'])&&prior.version===1&&uuid.test(prior.id)&&prior.id!==intent.id&&
+  prior.manifestSha256===intent.manifestSha256&&/^[a-f0-9]{64}$/.test(prior.previousStateSha256));
+ const drain=state.controllerDrain;
+ need(closed(drain,['drainId','requestedAt'])&&uuid.test(drain.drainId)&&typeof drain.requestedAt==='string'&&Number.isFinite(Date.parse(drain.requestedAt)));
+ const parent=identity(process.pid);
+ const assertCurrent=()=>{
+  selection.assertCurrent();catalog.assertCurrent();
+  need(verifyManifest(selected.candidate.root,selected.candidate.manifest).manifestSha256===intent.manifestSha256);
+  absent(path.join(stateRoot,'controller-handoffs',drain.drainId+'.json'));
+  need(same(identity(process.pid),parent));priorParentsClosed(stateRoot,parent);
+ };
+ assertCurrent();return {binding:prior,stateSha256:catalog.sha256,assertCurrent};
 }
 function prepareReplacement(stateRoot,selected,candidate){
  need(process.platform==='darwin');
@@ -106,4 +142,4 @@ function recoverPreparedActivation(stateRoot,binding,state){
  const assertCurrent=()=>{selection.assertCurrent();catalog.assertCurrent();checkpoint.assertCurrent();retention.assertCurrent();verifyManifest(proof.previousSelection.candidate.root,proof.previousSelection.candidate.manifest);verifyManifest(selection.value.candidate.root,selection.value.candidate.manifest);assertEmpty();need(process.connected===true&&same(identity(process.pid),worker)&&same(identity(process.ppid),parent));priorParentsClosed(stateRoot,parent);};
  assertCurrent();return {commit(next){need(same(next,{...state,controllerActivation:binding,controllerDrain:undefined}));assertCurrent();const before=files.read(path.join(stateRoot,'state.json'));need(before.sha256===catalog.sha256);files.replace(path.join(stateRoot,'state.json'),json(next),before,assertCurrent);}};
 }
-module.exports={prepareReplacement,recoverPreparedActivation};
+module.exports={committedPreparedActivation,prepareReplacement,recoverPreparedActivation};

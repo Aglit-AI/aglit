@@ -58,7 +58,7 @@ import { randomUUID } from 'crypto';
 import {
   stripNamespaceMarkers,
   substituteVariables,
-} from '../tool/first-party-providers/system/tools/avatar-tool';
+} from './speech-text-variables';
 import { container } from 'tsyringe';
 import { checkCompleteness } from './voice-utterance-completeness';
 import {

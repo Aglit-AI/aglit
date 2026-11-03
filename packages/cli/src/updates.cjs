@@ -143,9 +143,9 @@ async function manifest(name, selector) {
     try { await response.body?.cancel(); } catch {}
   }
   if (response.status === 404) {
-    if (/^runtime-(?:darwin-arm64|win32-x64)-/.test(selector)) throw Error('No published signed Desktop runtime is available for ' + process.platform + ' ' + process.arch + ' in npm channel ' + selector);
+    if (/^runtime-(?:darwin-arm64|win32-x64)-/.test(selector)) throw Error('No published verified Desktop runtime is available for ' + process.platform + ' ' + process.arch + ' in npm channel ' + selector);
     if (name === '@aglit-ai/cli') throw Error('The Aglit CLI npm release ' + selector + ' has not been published yet');
-    if (name === runtimePackage()) throw Error('No published signed Desktop runtime is available for ' + process.platform + ' ' + process.arch + ' in npm channel/version ' + selector);
+    if (name === runtimePackage()) throw Error('No published verified Desktop runtime is available for ' + process.platform + ' ' + process.arch + ' in npm channel/version ' + selector);
     throw Error('A required verified Desktop runtime part is not published yet');
   }
   need(response.ok && response.body, 'Published npm release is unavailable');
@@ -269,6 +269,25 @@ async function status() {
     runtimeVersion: installedRuntimeVersion, availableRuntimeVersion: runtimeVersion(latest.runtime),
     updateAvailable: compareVersions(latest.cli.version, version) > 0 || installedRuntimeVersion !== null && compareVersions(runtimeVersion(latest.runtime), installedRuntimeVersion) > 0};
 }
+function verifiedOtherMacProfile(pid, executable) {
+  try {
+    const identity = () => execFileSync('/bin/ps', ['-p', String(pid), '-o', 'pid=,uid=,lstart=,comm='], {encoding: 'utf8', timeout: 5000, maxBuffer: 8192}).trim();
+    const before = identity(), fields = before.split(/\s+/);
+    if (fields[0] !== String(pid) || fields[1] !== String(process.getuid()) || fields.slice(7).join(' ') !== executable) return false;
+    const args = execFileSync('/bin/ps', ['-p', String(pid), '-o', 'command='], {encoding: 'utf8', timeout: 5000, maxBuffer: 16384});
+    if (/(?:^|\s)--computer-use(?:\s|=|$)/.test(args)) return false;
+    const profile = fs.realpathSync(installation.profile);
+    const database = path.join(os.homedir(), 'Library/Application Support/Aglit AI/storage-v2.sqlite');
+    const stat = fs.lstatSync(database);
+    if (!stat.isFile() || stat.isSymbolicLink() || stat.nlink !== 1 || stat.uid !== process.getuid() || fs.realpathSync(database) !== database || database.startsWith(profile + path.sep)) return false;
+    const rows = execFileSync('/usr/sbin/lsof', ['-nP', '-a', '-p', String(pid), '-Fn'], {encoding: 'utf8', timeout: 5000, maxBuffer: 2 * 1024**2}).trim().split('\n');
+    if (rows[0] !== 'p' + pid) return false;
+    const opened = rows.filter(row => row.startsWith('n')).map(row => row.slice(1));
+    // Ignore only a positively separate legacy owner. Unknown/starting apps,
+    // Computer Use launches and any handle in our protected profile still hold.
+    return opened.includes(database) && !opened.some(file => file === profile || file.startsWith(profile + path.sep)) && identity() === before;
+  } catch { return false; }
+}
 function runtimeStopped(installed) {
   installation.canonical(installed.executable);
   if (process.platform === 'darwin') {
@@ -276,7 +295,8 @@ function runtimeStopped(installed) {
     const lines = output.trim().split('\n'); need(lines.length > 1, 'Native process inventory unavailable');
     return !lines.some(line => {
       const found = /^\s*(\d+)\s+(-?\d+)\s+(.+)$/.exec(line); need(found, 'Native process inventory is incomplete');
-      return found[3].trim() === installed.executable;
+      return found[3].trim() === installed.executable &&
+        (found[2] !== String(process.getuid()) || !verifiedOtherMacProfile(Number(found[1]), installed.executable));
     });
   }
   if (process.platform === 'win32') {
@@ -441,7 +461,7 @@ async function update({check = false, channel} = {}) {
       need(bundle && compareVersions(bundle.release.version, installed.version) > 0, 'Desktop update would not advance this computer');
       const generations = path.join(installation.root, 'runtimes'); fs.mkdirSync(generations, {recursive: true, mode: 0o700});
       const generation = fs.mkdtempSync(path.join(generations, bundle.release.version + '-')); fs.chmodSync(generation, 0o700);
-      const runtime = await installation.stageRuntime(bundle, path.join(generation, 'runtime')); cancelled();
+      const runtime = await installation.stageRuntime(bundle, path.join(generation, 'runtime'), installed.windowsSigningPolicy === 'unsigned-user-accepted'); cancelled();
       prepared = {kind: 'aglit-cli-pending-update-v1', cliVersion: cli.version, runtimeVersion: runtime.version, previousArchive: installed.sha256, candidate, runtime};
       writeJson(pendingFile, prepared);
     }

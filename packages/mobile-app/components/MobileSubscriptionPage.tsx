@@ -70,7 +70,7 @@ export function MobileSubscriptionPage({ accountEmail, accessStatus, checking, b
       </View>
     </View>
     <Text style={s.details}>{subscriptionCopy.aiCredits}</Text>
-    <Text style={s.details}>{productIntro.enterpriseLabel} <Text accessibilityRole="link" style={s.legalLink} onPress={() => void open(`mailto:${productIntro.enterpriseEmail}`)}>{productIntro.enterpriseEmail}</Text>.</Text>
+    <Text style={s.details}>{productIntro.supportLabel} <Text accessibilityRole="link" style={s.legalLink} onPress={() => void open(`mailto:${productIntro.supportEmail}`)}>{productIntro.supportEmail}</Text>.</Text>
     <Text style={s.details}>{subscriptionCopy.accountTrial} The account trial and any eligible store trial are separate.</Text>
     <TouchableOpacity accessibilityRole="link" style={s.action} onPress={() => void open(Platform.OS === 'ios' ? 'https://apps.apple.com/account/subscriptions' : 'https://play.google.com/store/account/subscriptions')}><Text style={s.actionText}>Manage or cancel subscription</Text></TouchableOpacity>
     {Platform.OS === 'ios' ? <Text accessibilityRole="link" style={[s.legal, s.legalLink]} onPress={() => void open('https://www.apple.com/legal/internet-services/itunes/dev/stdeula/')}>Apple EULA</Text> : null}

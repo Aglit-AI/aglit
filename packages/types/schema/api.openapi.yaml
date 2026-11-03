@@ -849,8 +849,6 @@ paths:
                         type: boolean
                       remoteAccessDeviceId:
                         type: string
-                      remoteAccessDeviceName:
-                        type: string
                       isDemoComputer:
                         type: boolean
                       requireTwoFactor:
@@ -1091,8 +1089,6 @@ paths:
                         type: boolean
                       remoteAccessDeviceId:
                         type: string
-                      remoteAccessDeviceName:
-                        type: string
                       developerModeEnabled:
                         type: boolean
                       isDemoComputer:
@@ -1162,8 +1158,6 @@ paths:
                       enableAnywhereAccess:
                         type: boolean
                       remoteAccessDeviceId:
-                        type: string
-                      remoteAccessDeviceName:
                         type: string
                       developerModeEnabled:
                         type: boolean
@@ -4777,6 +4771,7 @@ components:
           type: string
         chatEndpointId:
           type: string
+          description: Configured model connection ID or legacy custom endpoint ID. The original device validates account ownership and model access.
         visionProvider:
           $ref: '#/components/schemas/Provider'
         visionModel:
@@ -7088,8 +7083,6 @@ components:
         anywhereAccessEnabled:
           type: boolean
         remoteAccessDeviceId:
-          type: string
-        remoteAccessDeviceName:
           type: string
         developerModeEnabled:
           type: boolean

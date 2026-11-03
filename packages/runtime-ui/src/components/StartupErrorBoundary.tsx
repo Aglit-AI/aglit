@@ -1,6 +1,7 @@
 import { Component, type ErrorInfo, type ReactNode } from 'react';
+import { recoverStartupRenderError } from '../config/stale-chunk-recovery';
 
-const reportMobileWebViewRenderError = (error: Error, info: ErrorInfo): void => {
+export const reportMobileWebViewRenderError = (error: Error, info: ErrorInfo): void => {
   const bridge = (
     window as typeof window & {
       ReactNativeWebView?: { postMessage?: (message: string) => void };
@@ -33,6 +34,7 @@ export class StartupErrorBoundary extends Component<{ children: ReactNode }, { f
     }).__AGLIT_REPORT_STARTUP_ERROR__;
     report?.(`${error.name}: ${error.message}`, error.stack || info.componentStack || '');
     reportMobileWebViewRenderError(error, info);
+    recoverStartupRenderError(error, Boolean(import.meta.hot));
   }
 
   render() {

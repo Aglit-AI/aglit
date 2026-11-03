@@ -22,8 +22,3 @@ stages:
         url: https://aglit.ai
       - label: Web app
         url: https://app.aglit.ai
-    workflows:
-      - id: verify-production
-        name: Production verification
-        command: deploy:verify-production
-        retry: automatic

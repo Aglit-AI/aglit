@@ -70,7 +70,7 @@ RULES = (
     ('private-identity', rb'(?!)'),
 )
 RULES = tuple((name, re.compile(pattern, re.I)) for name, pattern in RULES)
-FORBIDDEN = re.compile(r'(^|/)(?:\.env(?:\.[^/]*)?|\.git|credentials\.json|app-rsa-key\.pem|id_rsa|id_ed25519|managed-device-data\.json|managed-device-registry\.json|generated-enterprise-workspaces\.json|registered-device-catalog\.json|managed-vm-images\.json|.*\.(?:sqlite|sqlite3|db|p12|pfx|key))($|/)|(^|/)(?:enterprise-workspaces|company-assets)(/|$)|/workspaces/enterprise(/|$)', re.I)
+FORBIDDEN = re.compile(r'(^|/)(?:\.env(?:\.[^/]*)?|\.git|credentials\.json|app-rsa-key\.pem|id_rsa|id_ed25519|managed-device-data\.json|managed-device-registry\.json|(?:generated-enterprise-workspaces|team-device-roster|hosted-sites)\.json|registered-device-catalog\.json|managed-vm-images\.json|.*\.(?:sqlite|sqlite3|db|p12|pfx|key))($|/)|(^|/)(?:enterprise-workspaces|company-assets)(/|$)|/workspaces/enterprise(/|$)', re.I)
 PRIVATE_STATE_NAMES = {
     '.codex', '.ssh', '.aglit-ai', '.aws', '.azure', '.gnupg',
     '.npmrc', '.netrc', '.pypirc', 'codex-home', 'codex-proxy-home',
@@ -120,7 +120,6 @@ OWNED_SOURCE_PATHS = (
     'packages/desktop-app/api/src/routers/workspaces-router.ts',
     'packages/desktop-app/api/src/services/chat/invitation-email-sender.ts',
     'packages/desktop-app/api/src/services/core/auto-updater-service.ts',
-    'packages/desktop-app/api/src/services/provider/model-proxy-token.ts',
     'packages/desktop-app/api/src/services/task/task-email-relay-service.ts',
     'packages/types/src/i18n/translations/en.ts',
     'packages/types/src/social-links.ts',
@@ -269,7 +268,7 @@ def read_source_input(raw, source):
     try:
         value = json.loads(raw, object_pairs_hook=unique)
         expected = set(owned_source_paths())
-        optional = set(public_renderer.OPTIONAL_SOURCE_PATHS) | {'packages/desktop-app/api/src/services/chat/managed-invitation-team.ts', 'packages/chrome-extension/codex-background.js', 'packages/chrome-extension/chunks/sentry-DA6_M-2w.js'}
+        optional = set(public_renderer.OPTIONAL_SOURCE_PATHS) | {'packages/desktop-app/api/src/services/provider/model-proxy-token.ts', 'packages/desktop-app/api/src/services/chat/managed-invitation-team.ts', 'packages/chrome-extension/codex-background.js', 'packages/chrome-extension/chunks/sentry-DA6_M-2w.js'}
         if TARGET_PLATFORM == 'mac':
             optional.add(public_cua.SOURCE_PATH)
         if TARGET_PLATFORM in ('mac', 'win'):
@@ -321,7 +320,7 @@ def configure_source(source, lock_bytes=None, owned_blobs=None, builder_patch=No
         owned_blobs = {name: release_source_blob(source, name, 2 * 1024**2)
                        for name in owned_source_paths()}
         repo = pathlib.Path(__file__).resolve().parents[2]
-        for name in ('packages/desktop-app/api/src/services/chat/managed-invitation-team.ts', 'packages/chrome-extension/codex-background.js', 'packages/chrome-extension/chunks/sentry-DA6_M-2w.js', *public_renderer.OPTIONAL_SOURCE_PATHS, *((public_cua.SOURCE_PATH,) if TARGET_PLATFORM == 'mac' else ())):
+        for name in ('packages/desktop-app/api/src/services/provider/model-proxy-token.ts', 'packages/desktop-app/api/src/services/chat/managed-invitation-team.ts', 'packages/chrome-extension/codex-background.js', 'packages/chrome-extension/chunks/sentry-DA6_M-2w.js', *public_renderer.OPTIONAL_SOURCE_PATHS, *((public_cua.SOURCE_PATH,) if TARGET_PLATFORM == 'mac' else ())):
             found = subprocess.run(['git', '--no-replace-objects', '-C', str(repo),
                 'ls-tree', '-z', source, '--', name], stdin=subprocess.DEVNULL,
                 stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=30)

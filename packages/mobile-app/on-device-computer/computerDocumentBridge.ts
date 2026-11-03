@@ -8,14 +8,20 @@ export function createComputerDocumentBridge(options: {
 }) {
   let document: string | null = null, generation = 0;
   const pending = new Set<string>();
+  // Installation identity only; native admission still requires the pinned origin and token.
+  const installationId = Date.now().toString(36) + '-' + Math.random().toString(36).slice(2);
   const script = `(() => {
+    if(window!==window.top||location.origin!==${JSON.stringify(options.origin)})return;
+    const installationId=${JSON.stringify(installationId)};
+    if(window.__aglitMobileComputersBootstrap?.(${JSON.stringify(options.token)},installationId))return;
     const token=${JSON.stringify(options.token)},documentId=Array.from(crypto.getRandomValues(new Uint8Array(16)),byte=>byte.toString(16).padStart(2,'0')).join('');let sequence=0,alive=true;const pending=new Map();
     window.__aglitMobileComputersInvalidate?.();
     window.__aglitMobileComputersInvalidate=()=>{alive=false;for(const item of pending.values()){clearTimeout(item.timer);item.reject(new Error('Mobile account changed'));}pending.clear();};
     function post(id,method,payload){window.ReactNativeWebView.postMessage(JSON.stringify({type:'aglit-mobile-computers',version:1,token,document:documentId,id,method,...(payload===undefined?{}:{payload})}));}
     function call(method,payload){return new Promise((resolve,reject)=>{if(!alive){reject(new Error('Mobile account changed'));return;}const id='computer-'+(++sequence),timer=setTimeout(()=>{pending.delete(id);reject(new Error('Computer request timed out'));},60000);pending.set(id,{resolve,reject,timer});post(id,method,payload);});}
     window.__aglitMobileComputersReceive=frame=>{if(!alive||frame.token!==token||frame.document!==documentId)return;const item=pending.get(frame.id);if(!item)return;pending.delete(frame.id);clearTimeout(item.timer);if(frame.error)item.reject(new Error(frame.error));else item.resolve(frame.result);};
-    Object.defineProperty(window,'aglitMobileComputers',{configurable:true,value:Object.freeze({version:1,kind:'mobile-computers',list:input=>call('list',input),create:()=>call('create'),select:input=>call('select',input)${options.computers.edit ? ",edit:input=>call('edit',input)" : ''}${options.computers.listRemote && options.computers.selectRemote ? ",listRemote:()=>call('listRemote'),selectRemote:input=>call('selectRemote',input)" : ''}})});
+    Object.defineProperty(window,'aglitMobileComputers',{configurable:true,value:Object.freeze({version:1,kind:'mobile-computers',list:input=>call('list',input),select:input=>call('select',input)${options.computers.signIn ? ",signIn:()=>call('signIn')" : ''}${options.computers.edit ? ",edit:input=>call('edit',input)" : ''}${options.computers.editRemote ? ",editRemote:input=>call('editRemote',input)" : ''}${options.computers.listRemote && options.computers.selectRemote ? ",listRemote:()=>call('listRemote'),selectRemote:input=>call('selectRemote',input)" : ''}})});
+    window.__aglitMobileComputersBootstrap=(candidate,id)=>{if(!alive||candidate!==token||id!==installationId)return false;post('bootstrap','hello');return true;};
     post('bootstrap','hello');
     window.dispatchEvent(new Event('aglit-mobile-computers-changed'));
   })();true;`;
@@ -37,12 +43,13 @@ export function createComputerDocumentBridge(options: {
         const active = () => options.current() && generation === epoch && document === target && pending.has(id);
         let result: unknown, error: string | undefined;
         try {
-          if (frame.method === 'listRemote' && frame.payload === undefined && options.computers.listRemote) result = await options.computers.listRemote();
+          if (frame.method === 'signIn' && frame.payload === undefined && options.computers.signIn) result = await options.computers.signIn();
+          else if (frame.method === 'listRemote' && frame.payload === undefined && options.computers.listRemote) result = await options.computers.listRemote();
+          else if (frame.method === 'editRemote' && options.computers.editRemote) result = await options.computers.editRemote(parseMobileRemoteEmployeeSelection(frame.payload));
           else if (frame.method === 'selectRemote' && options.computers.selectRemote) result = await options.computers.selectRemote(parseMobileRemoteEmployeeSelection(frame.payload));
           else if (frame.method === 'list') result = await options.computers.list(parseMobileComputerPageInput(frame.payload));
           else if (frame.method === 'edit' && options.computers.edit) result = await options.computers.edit(parseMobileComputerSelection(frame.payload));
           else if (frame.method === 'select') result = await options.computers.select(parseMobileComputerSelection(frame.payload));
-          else if (frame.method === 'create' && frame.payload === undefined) result = await options.computers.create();
           else throw new Error('Closed computer operation required');
         } catch (failure) { error = failure instanceof Error ? failure.message.slice(0, 512) : 'Computer operation failed'; }
         if (active()) {

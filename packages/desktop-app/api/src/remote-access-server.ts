@@ -3096,6 +3096,12 @@ export async function startRemoteAccessServer(config: RemoteAccessServerConfig =
         const url = new URL(request.url || '', `http://${request.headers.host}`);
         const pathname = url.pathname;
 
+        if (pathname === REMOTE_ACCESS_API_PREFIX + '/ssh/stream') {
+          const { handlePrivateSshUpgrade } = await import('./services/remote/ssh-tunnel-websocket');
+          await handlePrivateSshUpgrade(request, socket, head);
+          return;
+        }
+
         // Voice WebSocket endpoint
         if (pathname === REMOTE_ACCESS_API_PREFIX + '/voice/ws') {
           // For remote access paths, validate the remote session token

@@ -50,9 +50,10 @@ interface ProviderSetupDialogProps {
   isOpen: boolean;
   onClose: () => void;
   accountSetupOnly?: boolean;
+  zIndex?: number;
 }
 
-export function ProviderSetupDialog({ isOpen, onClose, accountSetupOnly=false }: ProviderSetupDialogProps) {
+export function ProviderSetupDialog({ isOpen, onClose, accountSetupOnly=false, zIndex }: ProviderSetupDialogProps) {
   const { t } = useTypedTranslation();
   usePerformanceMonitor('ProviderSetupDialog');
   useWhyDidYouUpdate('ProviderSetupDialog', { isOpen });
@@ -481,7 +482,7 @@ export function ProviderSetupDialog({ isOpen, onClose, accountSetupOnly=false }:
 
   return (
     <div>
-      <Dialog isOpen={isOpen} onClose={handleClose} maxWidth="4xl">
+      <Dialog isOpen={isOpen} onClose={handleClose} maxWidth="4xl" zIndex={zIndex}>
         <div className="flex flex-col h-[80vh] max-h-[80vh] gap-5">
           <div className="flex flex-col flex-grow rounded-lg border border-blue-400/20 bg-slate-950/60 p-4 min-h-0">
             <ProviderStep
@@ -541,7 +542,7 @@ export function ProviderSetupDialog({ isOpen, onClose, accountSetupOnly=false }:
           </div>
         </div>
       </Dialog>
-      <Dialog isOpen={showDocs} onClose={() => setShowDocs(false)} maxWidth="4xl">
+      <Dialog isOpen={showDocs} onClose={() => setShowDocs(false)} maxWidth="4xl" zIndex={zIndex === undefined ? undefined : zIndex + 1}>
         <div className="px-4 py-4 sm:px-6 sm:py-6">
           <h2 className="text-xl font-semibold text-white">Model Provider SPI</h2>
           <p className="text-xs text-slate-400 mt-1">

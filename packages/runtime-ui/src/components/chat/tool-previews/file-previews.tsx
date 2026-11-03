@@ -7,41 +7,18 @@ import { FileEdit, FilePlus, FileText, Trash2 } from 'lucide-react';
 import { CodePreview } from '../live-stream/CodePreview';
 import {
   SplitDiffPreview,
+  summarizeDiff,
+  type DiffStats,
   extractPatchFilePath,
-  sanitizeDiffDisplayText,
 } from '../live-stream/SplitDiffPreview';
 import { ToolPreviewHeader } from '../tools/components/ToolPreviewHeader';
-import { shortenPath } from './helpers';
+import { FilePathLabel } from '../shared/FilePathLabel';
 
 interface FileWritePreviewProps {
   filePath: string;
   content: string;
   language: string | null;
 }
-
-type DiffStats = {
-  added: number;
-  removed: number;
-};
-
-const summarizeDiff = (diff: string | null | undefined): DiffStats | null => {
-  if (!diff) {
-    return null;
-  }
-  let added = 0;
-  let removed = 0;
-  diff.split('\n').forEach(line => {
-    if (line.startsWith('+++') || line.startsWith('---')) {
-      return;
-    }
-    if (line.startsWith('+')) {
-      added += 1;
-    } else if (line.startsWith('-')) {
-      removed += 1;
-    }
-  });
-  return added > 0 || removed > 0 ? { added, removed } : null;
-};
 
 const buildNewFileDiff = (filePath: string, content: string): string => {
   const lines = content.split('\n');
@@ -58,28 +35,6 @@ const DiffStatsBadge = memo(function DiffStatsBadge({ stats }: { stats: DiffStat
     <span className="ml-auto inline-flex shrink-0 items-center gap-1 rounded-full border border-border/70 bg-muted/55 px-1.5 py-0.5 font-mono text-[10px] leading-none">
       <span className="text-emerald-700 dark:text-emerald-300">+{stats.added}</span>
       <span className="text-rose-700 dark:text-rose-300">-{stats.removed}</span>
-    </span>
-  );
-});
-
-const compactDisplayPath = (filePath: string | undefined): string => {
-  const sanitized = sanitizeDiffDisplayText(filePath ?? '').trim();
-  return sanitized ? shortenPath(sanitized) : '';
-};
-
-const FilePathLabel = memo(function FilePathLabel({ filePath }: { filePath?: string }) {
-  const label = compactDisplayPath(filePath);
-  if (!label) return null;
-  const suffixMatch = label.match(/^(.*?)(\.[^./\\]+)$/u);
-  const pathStem = suffixMatch?.[1] ?? label;
-  const suffix = suffixMatch?.[2] ?? '';
-  return (
-    <span
-      className="flex min-w-0 items-center rounded-md border border-border/60 bg-muted/40 px-1.5 py-0.5 font-mono text-[10px] text-foreground/75"
-      title={sanitizeDiffDisplayText(filePath ?? '')}
-    >
-      <span className="min-w-0 truncate">{pathStem}</span>
-      {suffix ? <span className="shrink-0 font-semibold text-foreground">{suffix}</span> : null}
     </span>
   );
 });

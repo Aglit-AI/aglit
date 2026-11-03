@@ -6,10 +6,11 @@ export const MOBILE_TOOL_APPROVAL_TIMEOUT_MS = 10 * 60 * 1000;
 
 export { validateToolRiskScore as mobileToolRiskScore, isToolExecutionAuthorized as isAuthorizedMobileToolInput } from '@aglit-ai/runtime-api/provider/approval-policy';
 
-export function mobileToolApprovalPolicy(action: string, riskScore?: number): 'auto_execute' | 'approval_required' {
+export function mobileToolApprovalPolicy(action: string, riskScore?: number, autopilot = false): 'auto_execute' | 'approval_required' {
   const score = validateToolRiskScore(riskScore);
   const routine = ['files_list', 'files_read', 'files_write', 'files_edit', 'files_pick', 'photos_pick', 'photos_save', 'browser_inspect', 'browser_tabs_list', 'browser_navigate', 'browser_tab_open', 'browser_tab_select', 'browser_back', 'window_control'].includes(action);
   const scoredInteraction = score !== undefined && ['browser_click', 'browser_type', 'terminal_execute'].includes(action);
+  if (autopilot && (routine || scoredInteraction)) return 'auto_execute';
   return consumerToolRequiresApproval({
     mode: 'intelligent', readOnly: false, riskScore: score ?? null,
     sensitive: !routine && !scoredInteraction,
@@ -23,9 +24,10 @@ export async function executeApprovedMobileTool<T extends { action: string }, R>
   signal: AbortSignal,
   requestApproval: (input: Readonly<T>, signal: AbortSignal) => Promise<() => boolean>,
   execute: (input: T, signal: AbortSignal) => Promise<R>,
-  riskScore?: number
+  riskScore?: number,
+  autopilot = false
 ): Promise<R> {
   return executeToolWithApproval(input, signal,
-    snapshot => mobileToolApprovalPolicy(snapshot.action, riskScore) === 'approval_required',
+    snapshot => mobileToolApprovalPolicy(snapshot.action, riskScore, autopilot) === 'approval_required',
     requestApproval, execute);
 }

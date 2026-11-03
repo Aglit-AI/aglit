@@ -11,7 +11,7 @@ const windows=process.platform==='win32'?require('../../../scripts/deploy/custom
 const admitCanonicalQueues=process.platform==='darwin'?require('../../../scripts/vm/mac/customer-factory-qualification/build-supervision.cjs').admitCanonicalQueues:null;
 function own(name){const file=require.resolve(name+'/package.json',{paths:[controller]});const real=fs.realpathSync(file),relative=path.relative(repo,real).split(path.sep).join('/');
  if(!relative||relative.startsWith('..')||path.isAbsolute(relative)||!relative.includes('node_modules/'))throw Error('Own task dependency installation required');
- const p=JSON.parse(fs.readFileSync(real));const lock=fs.readFileSync(path.join(repo,'pnpm-lock.yaml'),'utf8'),section=lock.split('  packages/host-app:\n')[1]?.split(/\n  [^ ]/)[0];
+ const p=JSON.parse(fs.readFileSync(real));const lock=fs.readFileSync(path.join(repo,'pnpm-lock.yaml'),'utf8'),importer=name==='unique-names-generator'?'packages/host-setup-shared':'packages/host-app',section=lock.split('  '+importer+':\n')[1]?.split(/\n  [^ ]/)[0];
  const lines=section?.split('\n'),at=lines?.indexOf('      '+name+':'),version=at>=0?lines.slice(at+1,at+5).find(x=>x.startsWith('        version: '))?.slice(17).split('(')[0]:undefined;
  if(!version||p.version!==version)throw Error('Exact controller importer dependency required');return require(path.dirname(real));}
 function sourceAllowed(relative){
@@ -44,9 +44,9 @@ function browserSourceAllowed(relative){
  if(relative==='packages/host-setup-shared/src/billing/release-policy.json')return true;
  if(['packages/host-app/src/setup-renderer.tsx','packages/types/src/provider-types.ts','packages/types/src/realtime-voice-selection.ts'].includes(relative))return true;
  if(['CustomerSetupFields.tsx','CustomerSetupEntry.tsx','CustomerLocalSetupPage.tsx','ComputerSetupAdvancedSettings.tsx','CustomerProgressRing.tsx','CustomerSetupStateHeader.tsx','CustomerVmResourceSettings.tsx','CustomerVmControls.tsx','customerSetupBridge.ts','customerSetupFailureMessage.ts','customerProviderImages.ts','ProductIntroduction.tsx','product-intro-copy.json','product-intro-assets.ts','subscription-copy.json'].some(name=>relative==='packages/host-setup-shared/src/ui/'+name))return true;
- if(['customer-local-setup-contract.ts','customer-windows-configured-agent.ts','customer-windows-setup-save-failure.ts','customer-guest-app-install-failure.ts','customer-oauth-account.ts','customer-computer-resources.ts','customer-computer-setup.ts'].some(name=>relative==='packages/host-setup-shared/src/contracts/'+name))return true;
- // Only React's browser renderer closure; no Node, Electron or provider runtime.
- return /(?:^|\/)node_modules\/(?:react|react-dom|scheduler)\//.test(relative);
+ if(['customer-local-setup-contract.ts','customer-employee-name.ts','customer-windows-configured-agent.ts','customer-windows-setup-save-failure.ts','customer-guest-app-install-failure.ts','customer-oauth-account.ts','customer-computer-resources.ts','customer-computer-setup.ts'].some(name=>relative==='packages/host-setup-shared/src/contracts/'+name))return true;
+ // React's browser renderer and the pure name generator; no Node, Electron or provider runtime.
+ return /(?:^|\/)node_modules\/(?:react|react-dom|scheduler|unique-names-generator)\//.test(relative);
 }
 function managedViewerPolicyInputs(source){
  const policy='packages/host-app/src/managed-viewer-route-policy.ts';
@@ -118,7 +118,7 @@ async function build(output){
   '@aglit-ai/host-setup-shared/contracts/customer-mac-store-engine':path.join(repo,'packages/host-setup-shared/src/contracts/customer-mac-store-engine.ts'),
   '@aglit-ai/host-setup-shared/oauth-proxy-release':path.join(repo,'packages/host-setup-shared/src/contracts/oauth-proxy-release.cjs'),
  });
- for(const name of ['protobufjs','ws']){own(name);alias[name]=path.dirname(fs.realpathSync(require.resolve(name+'/package.json',{paths:[controller]})));}
+ for(const name of ['protobufjs','ws','unique-names-generator']){own(name);alias[name]=path.dirname(fs.realpathSync(require.resolve(name+'/package.json',{paths:[controller]})));}
  const results=[], snapshots=new Map(), snapshotLoads=new Map();
  const compilerCustody=windows?windows.createWindowsCompilerSnapshotSession():null;let created=false,totalInput=0;
  const readSnapshot=async(file,allowed)=>{
@@ -161,7 +161,7 @@ async function build(output){
  compileStage='browser-bundle';
   for(const name of ['react','react-dom']){own(name);}
   const browserAlias={'@aglit-ai/types':alias['@aglit-ai/types']};
-  for(const name of ['react','react-dom'])browserAlias[name]=path.dirname(fs.realpathSync(require.resolve(name+'/package.json',{paths:[controller]})));
+  for(const name of ['react','react-dom','unique-names-generator'])browserAlias[name]=path.dirname(fs.realpathSync(require.resolve(name+'/package.json',{paths:[controller]})));
   results.push(await esbuild.build({entryPoints:{setup:path.join(controller,'src/setup-renderer.tsx')},
    outdir:path.join(output,'app/renderer'),alias:browserAlias,bundle:true,write:false,metafile:true,platform:'browser',target:'es2022',format:'iife',jsx:'automatic',define:{__AGLIT_SOURCE_HOST_UI__:'false','process.env.NODE_ENV':'"production"'},minify:true,sourcemap:false,logLevel:'silent',plugins:[snapshotPlugin(browserSourceAllowed)]}));
  compileStage='compiled-inputs';

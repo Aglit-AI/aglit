@@ -12,8 +12,14 @@
     "src",
     "README.md"
   ],
-  "os": ["darwin"],
-  "cpu": ["arm64"],
+  "os": [
+    "darwin",
+    "win32"
+  ],
+  "cpu": [
+    "arm64",
+    "x64"
+  ],
   "engines": {
     "node": ">=22"
   },

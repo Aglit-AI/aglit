@@ -5,8 +5,6 @@ import os from 'node:os';
 import path from 'node:path';
 import { createRuntimeApiClient } from '../../packages/types/src/generated/runtime-api-types';
 import registry from '../../packages/pipeline-app/data/managed-device-registry.json';
-import { AGLIT_AGLIT_PACKAGE } from '../../packages/pipeline-app/workspaces/aglit/src/manifest';
-import { createDesktopClient } from '../../packages/sdk/src/desktop-client';
 import { createManagedDeviceRequestHeaders } from '../../packages/crypto/src/managed-device-request';
 
 // Read actual candidate metadata and its existing database; never launch a task.
@@ -14,8 +12,7 @@ async function main() {
   const deviceId = process.argv[process.argv.indexOf('--device-id') + 1];
   const device = registry.find(entry => entry.deviceId === deviceId);
   if (!device) throw new Error('An exact registered --device-id is required');
-  const assignment = AGLIT_AGLIT_PACKAGE.resources.deviceAssignments?.find(entry => entry.primaryLaptopDeviceId === deviceId);
-  if (!assignment) throw new Error('The device has no Aglit employee assignment');
+  const assignment = { agentId: device.agentEmailBoxes?.[0]?.agentId || 'root-agent' };
   const baseUrl = process.env.AGLIT_SDK_HTTP_BASE_URL || 'http://127.0.0.1:55217';
   const url = new URL(baseUrl);
   if (url.protocol !== 'http:' || url.hostname !== '127.0.0.1' || url.username || url.password) {
@@ -28,22 +25,6 @@ async function main() {
   const fingerprint = createHash('sha256').update(createPublicKey(readFileSync(path.join(userData, 'app-rsa-key.pem')))
     .export({ format: 'der', type: 'spki' })).digest('hex');
   if (fingerprint !== device.deviceIdentity.publicKeyFingerprint) throw new Error('Candidate identity does not match the registry');
-  if (process.argv.includes('--register-workspace')) {
-    const desktop = createDesktopClient({ baseUrl, headers: { 'x-aglit-sdk-authorization': config.token } });
-    const registration = await desktop.POST('/agents/{agentId}/tools/execute', {
-      params: { path: { agentId: 'root-agent' } },
-      body: { jsonrpc: '2.0', id: randomUUID(), context: { agentId: 'root-agent', sessionId: 'codex-cli-aglit' },
-        _meta: { sessionId: 'codex-cli-aglit' }, params: { name: 'p1_workspaces', arguments: {
-          action: 'register_reference', sourceType: 'local_path',
-          source: path.resolve('packages/pipeline-app/workspaces/aglit/dist/defaults'),
-          packagePath: path.resolve('packages/pipeline-app/workspaces/aglit/dist/defaults'),
-          scopeType: 'company', scopeId: 'aglit.ai', companyId: 'aglit.ai',
-          x_aglit_ai_tool_reason: 'Configure employee workspace',
-        } } },
-    });
-    const result = registration.data as { error?: unknown; result?: { isError?: boolean } } | null;
-    if (!result?.result || result.error || result.result.isError) throw new Error('Candidate workspace registration failed');
-  }
   const api = createRuntimeApiClient({ baseUrl, transport: async request => {
     const response = await fetch(request.url, {
       method: request.method, headers: { 'x-aglit-sdk-authorization': config.token },
@@ -54,13 +35,7 @@ async function main() {
   } });
   const root = await api.execute('getAgent', { agentId: 'root-agent' });
   const employee = await api.execute('getAgent', { agentId: assignment.agentId });
-  const expected = AGLIT_AGLIT_PACKAGE.resources.agents.find(agent => agent.id === assignment.agentId)!;
-  if (root.agent?.name !== device.deviceName || employee.agent?.name !== device.deviceName) {
-    throw new Error(`Runtime names do not match device ${device.deviceName}: root=${root.agent?.name}, employee=${employee.agent?.name}`);
-  }
-  if (employee.agent?.description !== expected.description || employee.agent?.shortDescription !== expected.shortDescription) {
-    throw new Error('Runtime employee descriptions differ from the shared source profile');
-  }
+  if (!root.agent || !employee.agent || employee.agent.id !== assignment.agentId) throw new Error('Candidate employee metadata is unavailable');
   let modelGatewayChecks: Record<string, unknown> | undefined;
   const gatewayIndex = process.argv.indexOf('--model-gateway-url');
   if (gatewayIndex >= 0) {

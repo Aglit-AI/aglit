@@ -1,6 +1,6 @@
 'use strict';
 const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto'),{execFileSync}=require('node:child_process');
-const team='JXF6MR68Q8',bundle='ai.aglit.desktop.store';
+const team='JXF6MR68Q8',bundle='ai.aglit.mobile';
 function command(program,args,options={}){try{return execFileSync(program,args,{stdio:['pipe','pipe','pipe'],timeout:120000,maxBuffer:2097152,...options});}catch{throw Error('Mac App Store native artifact validation failed');}}
 function admitInstallerIdentity(sha1){
  if(typeof sha1!=='string'||! /^[A-F0-9]{40}$/.test(sha1))throw Error('Exact approved MAS installer identity required');

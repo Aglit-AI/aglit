@@ -53,7 +53,7 @@ run_worker_first = true
 [vars]
 # Device APIs are private-only. Bindings retain the existing tunnel identities.
 AGLIT_DEVICE_TRANSPORT = "private"
-# Confirmed Mac App Store Connect app; required by account and expiry verification.
+# Retired standalone Mac record: historical purchase refresh only. New Mac purchases share mobile.
 APP_STORE_MAC_APP_ID = "6826745396"
 # Enabled only with the stored-namespace rename after this wrapper is live.
 PIPELINE_DEVICE_SERVICE_READY = "1"

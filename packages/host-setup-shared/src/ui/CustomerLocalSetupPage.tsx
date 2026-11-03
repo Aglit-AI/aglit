@@ -1,5 +1,4 @@
 import { createCustomerEmployeeName } from '../contracts/customer-employee-name';
-import type { CustomerHostComputersBridge } from '../contracts/customer-host-computers';
 import { ComputerSetupAdvancedSettings } from './ComputerSetupAdvancedSettings';
 import { parseComputerSetupResources, type ComputerSetupResources } from '../contracts/customer-computer-resources';
 import { CustomerSetupNameInput, CustomerSetupModelSelect, CustomerSetupProviderButton, customerSetupButtonLayout, customerProviderLabels as providerLabels } from './CustomerSetupFields';
@@ -30,8 +29,6 @@ function SetupFailureAlert({ failure, recovery, className = 'text-sm text-red-70
 
 export function CustomerLocalSetupPage({ embedded = false, accountsOnly = false }: { embedded?: boolean; accountsOnly?: boolean } = {}) {
   const bridge = getCustomerLocalSetupBridge();
-  const hostComputers = typeof window === 'undefined' ? undefined :
-    (window as unknown as { electronAPI?: { hostComputers?: CustomerHostComputersBridge } }).electronAPI?.hostComputers;
   const [state, setState] = useState<CustomerLocalSetupState | null>(null);
   const [draft, setDraft] = useState<CustomerLocalDraft>(initialDraft);
   const newEmployeeName = useRef<string | null>(null);
@@ -311,8 +308,7 @@ export function CustomerLocalSetupPage({ embedded = false, accountsOnly = false 
       <div className="flex justify-center gap-3">
         <button type="button" className={primaryButton} disabled={busy || initializing || !bridge}
           onClick={() => void run('Starting your mini computer…', () => bridge!.activateVm())}>Start</button>
-        {hostComputers && <button type="button" className={button} disabled={busy || initializing}
-          onClick={() => void run('Preparing your new employee…', () => hostComputers.create())}>New Hire</button>}
+
       </div>
     </div>
   </main>;

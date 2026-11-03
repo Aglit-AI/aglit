@@ -731,6 +731,7 @@ export default defineConfig(async ({ mode, command }): Promise<UserConfig> => {
         // Workspace uses hoisted node_modules; pin these to root to avoid false missing-path errors.
         'highlight.js': highlightJsPath,
         // Workspace packages - resolve to source for HMR
+        '@aglit-ai/runtime-api/provider/codex-voice': path.resolve(__dirname, '../runtime-api/provider/codex-voice.cjs'),
         '@aglit-ai/crypto': path.resolve(__dirname, '../crypto/src'),
         '@aglit-ai/shared-ui': path.resolve(__dirname, '../shared-ui/src/index.ts'),
         '@aglit-ai/public-api-client/browser-remote-session-client': path.resolve(
@@ -770,7 +771,7 @@ export default defineConfig(async ({ mode, command }): Promise<UserConfig> => {
       },
     },
     optimizeDeps: {
-      include: ['dayjs', 'mermaid', '@braintree/sanitize-url', '@tanstack/react-query', '@aglit-ai/host-setup-shared/desktop-oauth-callback', '@aglit-ai/runtime-api/provider/codex-voice'],
+      include: ['dayjs', 'mermaid', '@braintree/sanitize-url', '@tanstack/react-query', '@aglit-ai/host-setup-shared/desktop-oauth-callback', '@aglit-ai/runtime-api/provider/codex-voice', '@aglit-ai/runtime-api/provider/employee-profiles', 'highlight.js/lib/common', 'electron-log/renderer', '@xterm/xterm', '@xterm/addon-fit', '@xterm/addon-unicode11'],
       // Exclude workspace packages from pre-bundling to enable HMR
       exclude: [
         'electron',

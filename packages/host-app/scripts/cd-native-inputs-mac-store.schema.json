@@ -1,0 +1,71 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Private Mac App Store continuous release build inputs",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "kind",
+    "notaryProfile",
+    "inputs",
+    "setupSource",
+    "macAppStore"
+  ],
+  "properties": {
+    "kind": {
+      "const": "aglit-package-cd-mac-store-input-v1"
+    },
+    "notaryProfile": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
+    },
+    "inputs": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "AGLIT_CUSTOMER_GUEST_BASELINE_MANIFEST",
+        "AGLIT_CUSTOMER_FLEET_PUBLIC_KEYS",
+        "AGLIT_CUSTOMER_VENDOR_BOOTSTRAP_MANIFEST"
+      ],
+      "properties": {
+        "AGLIT_CUSTOMER_GUEST_BASELINE_MANIFEST": {
+          "$ref": "#/$defs/input"
+        },
+        "AGLIT_CUSTOMER_FLEET_PUBLIC_KEYS": {
+          "$ref": "#/$defs/input"
+        },
+        "AGLIT_CUSTOMER_VENDOR_BOOTSTRAP_MANIFEST": {
+          "$ref": "#/$defs/input"
+        }
+      }
+    },
+    "setupSource": {
+      "const": "official-vendor-image"
+    },
+    "macAppStore": {
+      "$ref": "#/$defs/input",
+      "description": "Optional pinned private Mac App Store distribution/upload descriptor. Separate from downloaded Host publication."
+    }
+  },
+  "$defs": {
+    "input": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "path",
+        "sha256"
+      ],
+      "properties": {
+        "path": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096,
+          "pattern": "^/[^\\u0000-\\u001f\\u007f]+$"
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        }
+      }
+    }
+  }
+}

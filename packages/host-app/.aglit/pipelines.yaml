@@ -1,5 +1,8 @@
 version: 1
 name: Host
+repair:
+  enabled: true
+  notify: true
 cache:
   directory: ~/.aglit-ai/pipelines/host-app
 inputs:
@@ -36,7 +39,7 @@ stages:
           command: deploy:mac-app-store
           metadata:
             - label: App Store Connect upload
-              url: https://appstoreconnect.apple.com/apps/6826745396/distribution
+              url: https://appstoreconnect.apple.com/apps/6754395814/distribution
           workflows:
             - id: canary-journeys
               name: Installed app regression checks
@@ -60,14 +63,14 @@ stages:
           command: review:mac-app-store
           metadata:
             - label: App Store Connect review and automatic publication
-              url: https://appstoreconnect.apple.com/apps/6826745396/distribution/reviewsubmissions
+              url: https://appstoreconnect.apple.com/apps/6754395814/distribution/reviewsubmissions
         - id: verify-publication
           name: Wait for Mac App Store publication
           command: deploy:verify-mac-app-store
           retry: automatic
           metadata:
             - label: Mac App Store
-              url: https://apps.apple.com/app/id6826745396
+              url: https://apps.apple.com/app/id6754395814
       windows:
         - id: build
           name: Build Microsoft Store package

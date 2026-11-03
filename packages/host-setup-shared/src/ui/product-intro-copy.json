@@ -4,6 +4,6 @@
   "platformDescription": "Set up a separate mini computer on an Apple Silicon Mac or a Windows 11 Pro PC with an Intel or AMD processor. Your AI can use its browser, files, and apps while you keep working on your own computer.",
   "personalPlanNotice": "Local use is free. Pro enables Anywhere Access, with a 30-day free trial for new accounts.",
   "freeReleaseNotice": "Pro enables Anywhere Access. New accounts include a 30-day free trial.",
-  "enterpriseLabel": "Individuals, teams, and enterprises use the same Pro plan. Questions? Contact",
-  "enterpriseEmail": "support@aglit.ai"
+  "supportLabel": "Individuals and teams use the same Pro plan. Questions? Contact",
+  "supportEmail": "support@aglit.ai"
 }

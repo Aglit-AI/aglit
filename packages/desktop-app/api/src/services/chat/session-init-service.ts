@@ -248,6 +248,9 @@ export async function initializeAgentSession(
     if (provider) {
       normalizedProvider = providerFromRequest;
       providerSource = 'session';
+    } else if (agentId === ROOT_AGENT_ID && providerFromSystem) {
+      normalizedProvider = providerFromSystem;
+      providerSource = 'system';
     } else if (resolvedAgentProviderSettings.chatProvider) {
       normalizedProvider = providerFromAgent;
       providerSource = 'agent';
@@ -269,6 +272,8 @@ export async function initializeAgentSession(
     let normalizedModel: string | null = null;
     if (model && model.trim()) {
       normalizedModel = model.trim();
+    } else if (agentId === ROOT_AGENT_ID && systemSettings?.providerSettings?.chatModel) {
+      normalizedModel = systemSettings.providerSettings.chatModel;
     } else if (resolvedAgentProviderSettings.chatModel) {
       normalizedModel = resolvedAgentProviderSettings.chatModel;
     } else {

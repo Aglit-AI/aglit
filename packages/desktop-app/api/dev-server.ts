@@ -13,6 +13,7 @@
  */
 
 import { configureSourceDevelopmentSdkOperator } from './source-development-sdk-operator';
+import { mountSourceDevelopmentModelCatalog } from './source-development-model-catalog';
 import 'reflect-metadata';
 import http from 'http';
 import path from 'path';
@@ -288,6 +289,7 @@ async function startDevServer() {
 
   // Initial load
   await loadApp(true);
+  await mountSourceDevelopmentModelCatalog();
 
   const disableWatch = process.env.AGLIT_API_HMR_DISABLE_WATCH === '1';
   if (disableWatch) {

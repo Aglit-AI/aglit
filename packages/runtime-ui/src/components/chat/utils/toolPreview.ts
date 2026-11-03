@@ -1,3 +1,4 @@
+import { extractTypedOutput } from '../tools/shared';
 import {
   deriveToolIcon,
   getToolSchema,
@@ -219,15 +220,34 @@ const previewResultRecord = (value: unknown): Record<string, any> | undefined =>
 const resultProofMetadata = (value: unknown): Record<string, unknown> => {
   const record = previewResultRecord(value);
   const proof: Record<string, unknown> = {};
-  for (const key of [
-    'streamId', 'tabId', 'windowId', 'appId', 'previewKind',
-    'afterFrame', 'latestFrame', 'beforeFrame', 'frame', 'visualFrame',
-    'latestFramePath', 'framePath', 'previewImageUrl', 'screenshotPath',
-    'thumbnailPath', 'sessionAssetUri', 'latestFrameSessionAssetUri',
-    'imageAssetUri', 'screenshotUri', 'latestFrameHostPath', 'latestFrameLocalPath',
-    'focusSupported', 'evidenceMode',
-  ]) {
-    if (record?.[key] !== undefined) proof[key] = record[key];
+  const output = previewResultRecord(extractTypedOutput(value));
+  const sources = [output, record];
+  for (const source of sources) {
+    for (const key of [
+      'streamId', 'tabId', 'windowId', 'displayId', 'appId', 'previewKind',
+      'afterFrame', 'latestFrame', 'beforeFrame', 'frame', 'visualFrame',
+      'latestFramePath', 'framePath', 'previewImageUrl', 'screenshotPath',
+      'thumbnailPath', 'sessionAssetUri', 'latestFrameSessionAssetUri',
+      'imageAssetUri', 'screenshotUri', 'latestFrameHostPath', 'latestFrameLocalPath',
+      'capturePath', 'latestScreenshot', 'screenshot',
+      'focusSupported', 'evidenceMode',
+    ]) {
+      if (source?.[key] !== undefined) proof[key] = source[key];
+    }
+    // Compact history retains the business result, including native window/display
+    // snapshots. Normalize just its evidence, without borrowing domain labels.
+    const selected = (items: unknown, id: unknown, key: string) => {
+      if (!Array.isArray(items)) return undefined;
+      const identifier = toIdentifierString(id);
+      return identifier
+        ? items.find(item => item && typeof item === 'object' &&
+          toIdentifierString(item[key] ?? item.id) === identifier)
+        : items.length === 1 ? items[0] : undefined;
+    };
+    const window = selected(source?.windows, source?.windowId ?? source?.target?.windowId, 'windowId');
+    const display = selected(source?.displays, source?.displayId ?? source?.target?.displayId, 'displayId');
+    const frame = coerceVisualFrame(window) ?? coerceVisualFrame(display?.screenshot);
+    if (frame && proof.latestFrame === undefined) proof.latestFrame = frame;
   }
   return proof;
 };
@@ -413,6 +433,9 @@ const METADATA_PATH_KEYS = [
   'latestFrameHostPath',
   'latestFrameLocalPath',
   'localPath',
+  'capturePath',
+  'latestScreenshot',
+  'screenshot',
 ] as const;
 
 const resolveFrameFromMetadata = (metadata?: Record<string, any>): VisualFrame | null => {

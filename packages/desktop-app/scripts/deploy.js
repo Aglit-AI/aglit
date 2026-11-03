@@ -703,7 +703,7 @@ const MANAGED_NX_WORKSPACE_BUILD_RULES = [
   },
   {
     project: '@aglit-ai/pipeline-app',
-    trackedPrefixes: ['packages/pipeline-app/workspaces/aglit/'],
+    trackedPrefixes: ['packages/pipeline-app/workspaces/defaults/'],
     dependents: [],
     // Runtime deltas preserve the active generation's bundled workspace resources. Re-export
     // them only when their canonical source changes; a clean committed-source tree having no
@@ -823,7 +823,7 @@ const MANAGED_FAST_PATH_ALLOWED_PREFIXES = [
   'packages/public-api-client/',
   'packages/crypto/',
   'packages/types/',
-  'packages/pipeline-app/workspaces/aglit/',
+  'packages/pipeline-app/workspaces/defaults/',
   'scripts/sync/',
 ];
 const MANAGED_RUNTIME_ONLY_TRACKED_PREFIXES = [
@@ -860,7 +860,7 @@ const MANAGED_RUNTIME_ONLY_TRACKED_PREFIXES = [
   'packages/desktop-app/electron-bootstrap.js',
   'packages/shared-ui/',
   'packages/sdk/',
-  'packages/pipeline-app/workspaces/aglit/',
+  'packages/pipeline-app/workspaces/defaults/',
   'packages/public-api-client/',
   'packages/crypto/',
   'packages/types/',
@@ -4035,11 +4035,11 @@ function buildManagedMacBundleArtifacts({
     }
     // build:ui runs export:defaults, which imports compiled workspace package entrypoints.
     // A committed-source tree excludes gitignored dist, so skip-if-unchanged workspace
-    // pruning must include the Aglit workspace entry point.
+    // pruning must include the default workspace entry point.
     const missingWorkspaceProjects = [
       {
         project: '@aglit-ai/pipeline-app',
-        marker: path.join(REPO_ROOT, 'packages/pipeline-app/workspaces/aglit/dist/src/index.js'),
+        marker: path.join(REPO_ROOT, 'packages/pipeline-app/workspaces/defaults/dist/src/index.js'),
       },
     ]
       .filter(entry => !fs.existsSync(entry.marker))
@@ -5099,7 +5099,7 @@ function ensurePublicApiRemoteAccessBuildDependencies({ env = process.env } = {}
     path.join(REPO_ROOT, 'packages', 'crypto', 'dist', 'esm', 'index.js'),
     path.join(REPO_ROOT, 'packages', 'sdk', 'dist', 'index.js'),
     path.join(REPO_ROOT, 'packages', 'public-api-client', 'dist', 'index.js'),
-    path.join(REPO_ROOT, 'packages', 'pipeline-app', 'workspaces', 'aglit', 'dist', 'defaults', 'metadata.json'),
+    path.join(REPO_ROOT, 'packages', 'pipeline-app', 'workspaces', 'defaults', 'dist', 'defaults', 'metadata.json'),
     path.join(REPO_ROOT, 'packages', 'pipeline-app', 'workspaces', 'enterprise', 'dist', 'defaults', 'workspaces'),
   ];
   if (requiredWorkspaceOutputs.some(outputPath => !fs.existsSync(outputPath))) {
@@ -5329,9 +5329,9 @@ function syncManagedWorkspaceResources(
   const workspaceResourcesDir = path.join(resourcesDir, 'workspaces');
   const workspaceSources = [
     {
-      source: path.join(REPO_ROOT, 'packages', 'pipeline-app', 'workspaces', 'aglit', 'dist', 'defaults'),
+      source: path.join(REPO_ROOT, 'packages', 'pipeline-app', 'workspaces', 'defaults', 'dist', 'defaults'),
       target: path.join(workspaceResourcesDir, 'aglit-workspace'),
-      sourcePrefix: 'packages/pipeline-app/workspaces/aglit/',
+      sourcePrefix: 'packages/pipeline-app/workspaces/defaults/',
       primary: true,
     },
   ];
@@ -8222,7 +8222,7 @@ async function packageInstallers({ noSign = false, version = '', standardArchive
     }
   }
 
-  if (platform === 'darwin' && !noSign && !managedVmShell) {
+  if (platform === 'darwin' && !noSign && !managedVmShell && !githubRelease) {
     assertMacNotarizationCredentials();
   }
 
@@ -8251,11 +8251,7 @@ async function packageInstallers({ noSign = false, version = '', standardArchive
     if (!standardArchiveOnly) validateMacReleaseArtifacts(releaseDir, version, { requireUpdaterManifest: !githubRelease });
     if (!noSign) {
       verifyMacCodeSigning(releaseDir);
-      if (!managedVmShell) verifyMacNotarization(releaseDir);
-      if (githubRelease && !managedVmShell && !standardArchiveOnly) {
-        const arch = process.arch === 'arm64' ? 'arm64' : 'x64';
-        await require('./notarize').notarizeDmg(path.join(releaseDir, `Aglit.AI-${version}-mac-${arch}.dmg`));
-      }
+      if (!managedVmShell && !githubRelease) verifyMacNotarization(releaseDir);
     }
   }
 
@@ -10361,7 +10357,7 @@ const COMMITTED_SOURCE_REUSABLE_BUILD_OUTPUTS = [
   'packages/crypto/dist',
   'packages/sdk/dist',
   'packages/public-api-client/dist',
-  'packages/pipeline-app/workspaces/aglit/dist',
+  'packages/pipeline-app/workspaces/defaults/dist',
   'packages/desktop-app/dist',
   'packages/desktop-app/api/dist',
   'packages/desktop-app/dist-electron',
@@ -12324,7 +12320,7 @@ async function main() {
       const generatedWorkspacesChanged =
         Array.isArray(managedRolloutChangedFiles) &&
         managedRolloutChangedFiles.includes(
-          'packages/pipeline-app/data/generated-enterprise-workspaces.json'
+          'packages/pipeline-app/data/team-device-roster.json'
         );
       const shouldSyncManagedRegistry = !pipelineReusePayload && (!skipChecks || managedRegistryChanged);
       const shouldSyncModelAllowlist =

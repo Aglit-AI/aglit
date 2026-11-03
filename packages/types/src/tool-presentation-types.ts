@@ -16,6 +16,7 @@ export const createToolPresentation = (params: {
   appIcon?: unknown;
   appId?: unknown;
   previewKind?: unknown;
+  nativeToolName?: unknown;
 }): ToolPresentation => {
   const resolvedToolId =
     normalizeOptionalString(params.resolvedToolId) ??
@@ -27,7 +28,7 @@ export const createToolPresentation = (params: {
     displayName,
     ...(params.previewKind === 'live_stream' ? { previewKind: params.previewKind } : {}),
     actionLabel: normalizeOptionalString(params.actionLabel),
-    appIcon: normalizeOptionalString(params.appIcon),
+    appIcon: resolveToolPresentationAppIcon({ ...params, resolvedToolId }),
     appId: normalizeOptionalString(params.appId),
   };
 };
@@ -65,3 +66,22 @@ export const COMPUTER_TOOL_ICONS = Object.fromEntries(Object.entries({
 }).map(([kind, paths]) => [kind, 'data:image/svg+xml;utf8,' + encodeURIComponent(
   '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#171717" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">' + paths + '</svg>'
 )])) as Record<'browser' | 'desktop' | 'terminal' | 'file', string>;
+
+/** Portable compatibility for audited runtime identities, never display labels or page text. */
+export const resolveToolPresentationAppIcon = (params: {
+  appIcon?: unknown;
+  appId?: unknown;
+  resolvedToolId?: unknown;
+  nativeToolName?: unknown;
+}): string | null => {
+  const appId = normalizeOptionalString(params.appId)?.toLowerCase();
+  const tool = normalizeOptionalString(params.nativeToolName) ?? normalizeOptionalString(params.resolvedToolId);
+  // A known Chrome browser identity cannot be replaced by the visited page's favicon.
+  if (['chrome', 'com.google.chrome', 'chrome.exe'].includes(appId ?? '') || tool === 'p1_codex_browser') return COMPUTER_APP_ICONS.chrome;
+  const supplied = normalizeOptionalString(params.appIcon);
+  if (supplied) return supplied;
+  if (['safari', 'com.apple.safari'].includes(appId ?? '')) return COMPUTER_APP_ICONS.safari;
+  if (['terminal', 'com.apple.terminal', 'com.microsoft.windowsterminal'].includes(appId ?? '')) return COMPUTER_TOOL_ICONS.terminal;
+  if (['exec_command', 'write_stdin', 'Bash', 'bash', 'shell_command', 'shell', 'p1_terminal'].includes(tool ?? '')) return COMPUTER_TOOL_ICONS.terminal;
+  return null;
+};

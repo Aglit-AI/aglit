@@ -11,11 +11,12 @@ async function compileHostSource(root,output,{watch=false}={}){
  const publish=()=>{if(!names.every(name=>fs.existsSync(path.join(output,name))))return;atomic(path.join(output,'ready.json'),JSON.stringify({kind:'aglit-host-source-files-v1',files:names.map(name=>{const bytes=fs.readFileSync(path.join(output,name));return{path:name,bytes:bytes.length,sha256:hash(bytes)}})}));};
  const alias={'@aglit-ai/types':path.join(root,'packages/types/src/provider-types.ts'),'@aglit-ai/host-setup-shared/oauth-proxy-release':path.join(root,'packages/host-setup-shared/src/contracts/oauth-proxy-release.cjs'),bufferutil:path.join(host,'src/customer-ws-native-disabled.ts'),'utf-8-validate':path.join(host,'src/customer-ws-native-disabled.ts')};
  for(const name of ['account-model-default','customer-oauth-account','customer-mac-store-engine'])alias['@aglit-ai/host-setup-shared/contracts/'+name]=path.join(root,'packages/host-setup-shared/src/contracts',name+'.ts');
+ const styles=[path.join(host,'src/setup.css'),path.join(root,'packages/host-setup-shared/src/ui/product-introduction.css')];
  const define={__AGLIT_SOURCE_HOST_UI__:'true',__AGLIT_WINDOWS_PROFILE_ACL_NATIVE__:'undefined',__AGLIT_PHYSICAL_PIPELINE_RESOURCES__:'undefined'};
  const install=(renderer)=>({name:'publish-host-source',setup(build){build.onEnd(async result=>{if(result.errors.length)return;try{
   for(const file of result.outputFiles)atomic(file.path,file.contents);
   if(renderer){const content=Object.keys(result.metafile.inputs).filter(name=>!name.includes('node_modules/')).map(name=>({raw:fs.readFileSync(path.resolve(root,name),'utf8'),extension:'tsx'}));
-   const style=path.join(host,'src/setup.css');const css=await postcss([tailwind({content,theme:{extend:{}},plugins:[]})]).process(fs.readFileSync(style,'utf8'),{from:style,map:false});atomic(path.join(output,'renderer/setup.css'),css.css);
+   const css=await postcss([tailwind({content,theme:{extend:{}},plugins:[]})]).process(styles.map(style=>fs.readFileSync(style,'utf8')).join('\n'),{from:styles[0],map:false});atomic(path.join(output,'renderer/setup.css'),css.css);
    atomic(path.join(output,'renderer/index.html'),'<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Aglit Host</title><link rel="stylesheet" href="/setup.css"><script defer src="/setup.js"></script></head><body><div id="root"></div></body></html>');
   }
   publish();console.info(JSON.stringify({kind:'aglit-host-source-compiled-v1',component:renderer?'renderer':'controller'}));
@@ -23,14 +24,14 @@ async function compileHostSource(root,output,{watch=false}={}){
  const common={absWorkingDir:root,bundle:true,write:false,metafile:true,alias,nodePaths:[tooling],loader:{'.ps1':'text','.cs':'text','.py':'text','.sh':'text'},logLevel:'warning'};
  const browserAlias={...alias};for(const name of ['react','react-dom'])browserAlias[name]=path.dirname(fs.realpathSync(resolve(name+'/package.json')));
  const node=await esbuild.context({...common,entryPoints:{main:path.join(host,'electron/customer-controller-main.ts'),'setup-preload':path.join(host,'src/preload.ts')},outdir:path.join(output,'controller'),outExtension:{'.js':'.cjs'},platform:'node',format:'cjs',target:'node22',external:['electron','original-fs'],define,plugins:[install(false)]});
- let renderer,styleWatcher;
+ let renderer,styleWatchers=[];
  try{renderer=await esbuild.context({...common,entryPoints:{setup:path.join(host,'src/setup-renderer.tsx')},outdir:path.join(output,'renderer'),platform:'browser',format:'iife',target:'es2022',jsx:'automatic',alias:browserAlias,define:{__AGLIT_SOURCE_HOST_UI__:'true','process.env.NODE_ENV':'"development"'},plugins:[install(true)]});
   // Watch starts its own initial build. Await the shared rebuild promises before
   // opening Host, so it never admits outputs while that initial write is active.
   if(watch){await node.watch();await renderer.watch();}
   await Promise.all([node.rebuild(),renderer.rebuild()]);
-  if(watch)styleWatcher=fs.watch(path.join(host,'src/setup.css'),()=>void renderer.rebuild().catch(()=>{}));
-  return{close:async()=>{styleWatcher?.close();await renderer.dispose();await node.dispose();esbuild.stop();}};
+  if(watch)styleWatchers=styles.map(style=>fs.watch(style,()=>void renderer.rebuild().catch(()=>{})));
+  return{close:async()=>{for(const watcher of styleWatchers)watcher.close();await renderer.dispose();await node.dispose();esbuild.stop();}};
  }catch(error){await renderer?.dispose();await node.dispose();esbuild.stop();throw error;}
 }
 module.exports={compileHostSource,atomic};

@@ -26,6 +26,7 @@ import {
 } from './chatDialogStateHelpers';
 
 export type SessionHistoryPaginationState = {
+  nextMessageCursor?: string | null;
   loadedMessages: number;
   loadedToolExecutions: number;
   totalMessages: number;
@@ -145,6 +146,7 @@ export const useSessionHistory = ({
         loadedToolExecutions: current
           ? Math.max(current.loadedToolExecutions, loadedToolExecutions)
           : loadedToolExecutions,
+        nextMessageCursor: typeof context.nextMessageCursor === 'string' ? context.nextMessageCursor : null,
         totalMessages,
         totalToolExecutions,
         hasOlderMessages:
@@ -283,7 +285,9 @@ export const useSessionHistory = ({
             ...(shouldLoadMessages
               ? {
                   messageLimit: olderSessionHistoryPageSize,
-                  messageOffset: currentPaging.loadedMessages,
+                  ...(currentPaging.nextMessageCursor
+                    ? { messageCursor: currentPaging.nextMessageCursor, messageOffset: currentPaging.loadedMessages }
+                    : { messageOffset: currentPaging.loadedMessages }),
                 }
               : {}),
             ...(shouldLoadTools

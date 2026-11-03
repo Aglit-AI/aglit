@@ -149,7 +149,7 @@ function trustedDevices(){
  const configurationRoot=config.managedConfigurationRoot||path.resolve(__dirname,'../..');
  if(!path.isAbsolute(configurationRoot))throw Error('Invalid Pipeline configuration root');
  const registry=JSON.parse(fs.readFileSync(path.join(require('./pipeline-package-root.cjs').pipelinePackageRoot(configurationRoot),'data/managed-device-registry.json'),'utf8'));
- const workspaces=JSON.parse(fs.readFileSync(path.join(require('./pipeline-package-root.cjs').pipelinePackageRoot(configurationRoot),'data/generated-enterprise-workspaces.json'),'utf8'));
+ const workspaces=JSON.parse(fs.readFileSync(path.join(require('./pipeline-package-root.cjs').pipelinePackageRoot(configurationRoot),'data/team-device-roster.json'),'utf8'));
  const teams=workspaces.workspaces.filter(w=>w.companyId==='aglit.ai').flatMap(w=>w.employeeTeams||[]).filter(t=>['aglit-squad','demo-team','family-assistant'].includes(t.id));
  if(teams.length!==3||new Set(teams.map(t=>t.id)).size!==3)throw Error('Team catalog mismatch');
  const result={};for(const id of teams.flatMap(t=>[t.managerDeviceId,...t.icDeviceIds])){

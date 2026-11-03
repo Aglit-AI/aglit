@@ -2,7 +2,6 @@ p1_system:
   displayName: System
   description: Core session/system actions.
   x_aglit_ai_autoexecute:
-    - speak
     - wait
     - set_chat_title
     - execute_app_js
@@ -15,11 +14,11 @@ p1_system:
     - open_deep_link
     - open_windowed_chats
     - list_tools
+    - get_ssh_access
     - view_action_input_schema
     - get_system_prompt
   inputSchema:
     oneOf:
-      - $ref: ./speak.yaml#/$defs/P1SystemSpeakInput
       - $ref: ./wait.yaml#/$defs/P1SystemWaitInput
       - $ref: ./native_mcp_reconcile.yaml#/$defs/P1SystemNativeMcpReconcileInput
       - $ref: ./native_mcp_legacy_cancel.yaml#/$defs/P1SystemNativeMcpLegacyCancelInput
@@ -36,6 +35,7 @@ p1_system:
       - $ref: ./disable_anywhere_access.yaml#/$defs/P1SystemDisableAnywhereAccessInput
       - $ref: ./enable_anywhere_access_two_factor.yaml#/$defs/P1SystemEnableAnywhereAccessTwoFactorInput
       - $ref: ./disable_anywhere_access_two_factor.yaml#/$defs/P1SystemDisableAnywhereAccessTwoFactorInput
+      - $ref: ./get_ssh_access.yaml#/$defs/P1SystemGetSshAccessInput
       - $ref: ./get_device_metadata.yaml#/$defs/P1SystemGetDeviceMetadataInput
       - $ref: ./view_action_input_schema.yaml#/$defs/P1SystemViewActionInputSchemaInput
       - $ref: ./get_system_prompt.yaml#/$defs/P1SystemGetSystemPromptInput
@@ -58,7 +58,6 @@ p1_system:
     discriminator:
       propertyName: action
       mapping:
-        speak: ./speak.yaml#/$defs/P1SystemSpeakInput
         wait: ./wait.yaml#/$defs/P1SystemWaitInput
         native_mcp_reconcile: ./native_mcp_reconcile.yaml#/$defs/P1SystemNativeMcpReconcileInput
         native_mcp_legacy_cancel: ./native_mcp_legacy_cancel.yaml#/$defs/P1SystemNativeMcpLegacyCancelInput
@@ -75,6 +74,7 @@ p1_system:
         disable_anywhere_access: ./disable_anywhere_access.yaml#/$defs/P1SystemDisableAnywhereAccessInput
         enable_anywhere_access_two_factor: ./enable_anywhere_access_two_factor.yaml#/$defs/P1SystemEnableAnywhereAccessTwoFactorInput
         disable_anywhere_access_two_factor: ./disable_anywhere_access_two_factor.yaml#/$defs/P1SystemDisableAnywhereAccessTwoFactorInput
+        get_ssh_access: ./get_ssh_access.yaml#/$defs/P1SystemGetSshAccessInput
         get_device_metadata: ./get_device_metadata.yaml#/$defs/P1SystemGetDeviceMetadataInput
         view_action_input_schema: ./view_action_input_schema.yaml#/$defs/P1SystemViewActionInputSchemaInput
         get_system_prompt: ./get_system_prompt.yaml#/$defs/P1SystemGetSystemPromptInput
@@ -96,13 +96,10 @@ p1_system:
         play_video: ./play_video.yaml#/$defs/P1SystemPlayVideoInput
   outputSchema:
     oneOf:
-      - $ref: ./speak.yaml#/$defs/P1SystemSpeakOutput
       - $ref: ./wait.yaml#/$defs/P1SystemWaitOutput
       - $ref: ./native_mcp_reconcile.yaml#/$defs/P1SystemNativeMcpReconcileOutput
       - $ref: ./native_mcp_legacy_cancel.yaml#/$defs/P1SystemNativeMcpLegacyCancelOutput
       - $ref: ./native_mcp_approval_coverage.yaml#/$defs/P1SystemNativeMcpApprovalCoverageOutput
-      - $ref: ./request_clarification.yaml#/$defs/P1SystemRequestClarificationOutput
-      - $ref: ./respond_to_user.yaml#/$defs/P1SystemRespondToUserOutput
       - $ref: ./get_chat_config.yaml#/$defs/P1SystemGetChatConfigOutput
       - $ref: ./update_chat_config.yaml#/$defs/P1SystemUpdateChatConfigOutput
       - $ref: ./host_vm_control.yaml#/$defs/P1SystemHostVmControlOutput
@@ -115,6 +112,7 @@ p1_system:
       - $ref: ./disable_anywhere_access.yaml#/$defs/P1SystemDisableAnywhereAccessOutput
       - $ref: ./enable_anywhere_access_two_factor.yaml#/$defs/P1SystemEnableAnywhereAccessTwoFactorOutput
       - $ref: ./disable_anywhere_access_two_factor.yaml#/$defs/P1SystemDisableAnywhereAccessTwoFactorOutput
+      - $ref: ./get_ssh_access.yaml#/$defs/P1SystemGetSshAccessOutput
       - $ref: ./get_device_metadata.yaml#/$defs/P1SystemGetDeviceMetadataOutput
       - $ref: ./view_action_input_schema.yaml#/$defs/P1SystemViewActionInputSchemaOutput
       - $ref: ./get_system_prompt.yaml#/$defs/P1SystemGetSystemPromptOutput

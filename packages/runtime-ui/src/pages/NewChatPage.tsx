@@ -1,4 +1,4 @@
-import { supportsCodexVoice } from '@aglit-ai/runtime-api/provider/codex-voice';
+import { useCodexVoiceAvailability } from '../hooks/useCodexVoiceAvailability';
 import { isMobileNativeRuntimeView, isPrivateNativeRuntimeView, mobileNativeRuntimeBridge, mobileNativeRuntimeDeviceId, mobileNativeRuntimeVoiceAvailable } from '../api/private-native-runtime';
 import { resolvedRemoteAssistantId } from '../utils/remoteAssistantReadiness';
 import { nativeBrowserUi as p1_browserTools, nativeComputerUi as p1_desktopTools } from '../utils/native-control-ui';
@@ -1042,6 +1042,8 @@ const upsertLiveStreamMetadata = async ({
   url?: string | null;
   reason: string;
 }): Promise<void> => {
+  // Native mobile streams are owned by its bridge, not the desktop tool registry.
+  if (isMobileNativeRuntimeView()) return;
   try {
     await p1_livestreamTools.livestream(
       {
@@ -2258,6 +2260,10 @@ export const NewChatPage = React.memo(function NewChatPage() {
   }, [isRemoteScopedRoute, routeSessionId, routeView]);
   const sessionLaunchAgentId = routeChatAgentId;
   const systemVoiceProvider = useProviderSettingsStore(state => state.chatProvider);
+  React.useEffect(() => {
+    if (!isPrivateNativeRuntimeView() && (!isRemoteScopedPage || remoteScopeAuthReady))
+      void useProviderSettingsStore.getState().refresh().catch(() => {});
+  }, [isRemoteScopedPage, remoteScopeAuthReady, effectiveRemoteDeviceId]);
   const [resolvedVoiceProvider, setResolvedVoiceProvider] = React.useState<string | null | undefined>(undefined);
   React.useEffect(() => {
     setResolvedVoiceProvider(undefined);
@@ -2268,11 +2274,11 @@ export const NewChatPage = React.memo(function NewChatPage() {
     if (!sessionLaunchAgentId || (isRemoteScopedPage && !remoteScopeAuthReady)) return;
     let cancelled = false;
     void runtimeAPI.getAgent(sessionLaunchAgentId).then(agent => {
-      if (!cancelled) setResolvedVoiceProvider(agent.providerSettings?.chatProvider ?? null);
+      if (!cancelled) setResolvedVoiceProvider(agent?.providerSettings?.chatProvider ?? null);
     }).catch(() => {});
     return () => { cancelled = true; };
   }, [nativeAgent, sessionLaunchAgentId, effectiveRemoteDeviceId, isRemoteScopedPage, remoteScopeAuthReady]);
-  const composerVoiceAvailable = supportsCodexVoice(
+  const composerVoiceAvailable = useCodexVoiceAvailability(
     resolvedVoiceProvider === null || resolvedVoiceProvider === 'system' ? systemVoiceProvider : resolvedVoiceProvider,
     mobileNativeRuntimeVoiceAvailable()
   );
@@ -2483,6 +2489,17 @@ export const NewChatPage = React.memo(function NewChatPage() {
     stripTrailingWorkspaceSuffix(selectedWorkspace.primaryAssistantName) ||
     'Assistant';
   const openAgentConfigForTarget = useAgentConfigStore(state => state.openForTarget);
+  React.useEffect(() => {
+    const openRemoteSettings = (event: Event) => {
+      if (runtimeAPI.getContext() !== 'remote') return;
+      const id = (event as CustomEvent<{ agentId?: unknown }>).detail?.agentId;
+      if (typeof id !== 'string' || !id.trim()) return;
+      openAgentConfigForTarget({ agentId: id });
+    };
+    window.addEventListener('aglit-remote-agent-settings-request', openRemoteSettings);
+    return () => window.removeEventListener('aglit-remote-agent-settings-request', openRemoteSettings);
+  }, [openAgentConfigForTarget]);
+
   const agentDescription = React.useMemo(() => {
     if (nativeAgent) return nativeAgent.shortDescription?.trim() || nativeAgent.description?.trim() || '';
     const workspaceDescription =
@@ -6508,7 +6525,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
 
   const handleStartVoice = React.useCallback(
     async (transcript: string) => {
-      if (!transcript.trim()) return;
+      if (!transcript.trim() && !isMobileNativeRuntimeView()) return;
 
         setLaunchingVoice(true);
         try {
@@ -7133,18 +7150,14 @@ export const NewChatPage = React.memo(function NewChatPage() {
       deferOpenUntilOptionsReady={headerSelectorOptionsPending}
       selectionPending={employeeConnectionPending}
       onOpenAgentSettings={target => {
-        const targetName = target.agentName.trim().toLowerCase();
-        const matchingAgent = agents.find(candidate => {
-          const candidateId = normalizePrimaryAssistantAgentId(candidate.id);
-          return (
-            candidateId === normalizePrimaryAssistantAgentId(target.agentId) ||
-            candidate.name?.trim().toLowerCase() === targetName
-          );
-        });
-        const workspaceAgentId =
-          normalizePrimaryAssistantAgentId(matchingAgent?.id ?? target.agentId) ?? ROOT_AGENT_ID;
+        if (target.device && target.device.deviceId !== headerSelectorSelectedDeviceId) {
+          if (onSelectRemoteHeaderDevice) {
+            navigateHeaderSelectorDevice(target.device.deviceId, { routeManagedByBootstrap: true });
+            onSelectRemoteHeaderDevice(target.device.deviceId);
+          } else navigateHeaderSelectorDevice(target.device.deviceId);
+        }
         openAgentConfigForTarget({
-          agentId: workspaceAgentId,
+          agentId: normalizePrimaryAssistantAgentId(target.agentId) ?? ROOT_AGENT_ID,
           agentName: target.agentName,
           device: target.device,
         });

@@ -15,6 +15,7 @@
   "dependencies": {
     "@aglit-ai/crypto": "workspace:*",
     "@aglit-ai/public-api-client": "workspace:*",
+    "@aglit-ai/runtime-api": "workspace:*",
     "@aglit-ai/shared-ui": "workspace:*",
     "@aglit-ai/types": "workspace:*",
     "@excalidraw/excalidraw": "^0.18.0",

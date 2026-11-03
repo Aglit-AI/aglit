@@ -29,7 +29,6 @@ import {
 import teamAccessApp from './team-access-worker';
 import type { TeamAccessEnv } from './team-access-state';
 import type { GmailSendEnv } from './gmail-send-service';
-import { BUILTIN_COMPANY_ALLOWLIST } from './builtin-company-allowlist';
 import { createDefaultDenyAuthMiddleware } from './middleware/default-deny-auth-policy';
 
 import type { DatadogLogsEnv } from '../core/datadog-logs';
@@ -486,9 +485,6 @@ const assertCompanyDomainAllowed = async (env: Env, companyDomain: string): Prom
   const normalizedDomain = normalizeCompanyDomain(companyDomain);
   if (!normalizedDomain) {
     throw new Error('Invalid company domain.');
-  }
-  if (BUILTIN_COMPANY_ALLOWLIST.has(normalizedDomain)) {
-    return;
   }
   const existing = await env.USER_REGISTRY.get(getCompanyDirectoryKey(normalizedDomain));
   if (typeof existing !== 'string' || existing.trim().length === 0) {

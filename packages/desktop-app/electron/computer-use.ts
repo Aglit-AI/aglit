@@ -1,3 +1,5 @@
+import type { AgentManagementService } from '../api/src/services/agent/agent-management-service';
+import { sshTunnels } from '../api/src/services/remote/ssh-tunnel-service';
 import { randomUUID } from 'node:crypto';
 import { PROVIDER_DEFAULT_MODEL_SELECTION } from '@aglit-ai/types';
 import { loginComputerUseCopilot, computerUseCopilotLoginState, restoreComputerUseCopilot, restoreComputerUseCopilotAccounts } from './computer-use-copilot';
@@ -27,6 +29,8 @@ import { configureBundledComputerUseHelper } from './computer-use-bundled-helper
 import { setupComputerUseBrowser, getComputerUseBrowserStatus } from './computer-use-browser-setup';
 import { createComputerUseUpdateControl } from './computer-use-update';
 import { getRuntimeDrainStatus } from '../api/src/services/deploy/deployment-continuity';
+import { runtimeReleasePublicKey } from '../api/src/services/deploy/runtime-release-key';
+import { getDesktopBuildInfo } from '../api/src/build-info';
 
 export const isComputerUse = (): boolean => process.argv.includes('--computer-use');
 let headed = false;
@@ -114,10 +118,12 @@ export function initializeComputerUse(setup: NativeSetup): void {
     try { email = (await account()).email; } catch { /* Signed out is a real status. */ }
     return {
       product: 'Aglit Computer Use', setupVersion: 2, version: app.getVersion(), running: true, pid: process.pid,
+      applicationSource: getDesktopBuildInfo()?.gitCommit || null,
       mode: headed ? 'headed' : 'headless', windowVisible: setup.windowVisible(),
-      email, name: config.remoteAccessDeviceName || null, deviceId: config.remoteAccessDeviceId || null,
+      email, name: (await container.resolve<AgentManagementService>('AgentManagementService').getInstalledEmployee()).name, deviceId: config.remoteAccessDeviceId || null,
       teamId: (await storage.get<{ teamId?: string }>('computer-use', 'team'))?.teamId || null,
       sharing: 'owner-account',
+      ssh: await sshTunnels(storage).status().catch(() => ({ enabled: false, available: false })),
       enabled: config.enableAnywhereAccess === true,
       requireTwoFactor: await settings.isAnywhereAccessTwoFactorRequired(),
       connected: config.enableAnywhereAccess === true && access.enabled && Boolean(access.tunnelUrl),
@@ -128,7 +134,10 @@ export function initializeComputerUse(setup: NativeSetup): void {
     };
   }
 
+  app.once('before-quit', () => { void sshTunnels(storage).stop(); });
+
   async function disable() {
+    await sshTunnels(storage).stop();
     await settings.updateSettings({ enableAnywhereAccess: false });
     await container.resolve(RemoteSessionService).revokeAllSessions();
     await remote.stopComputerUseRemoteAccess();
@@ -164,11 +173,33 @@ export function initializeComputerUse(setup: NativeSetup): void {
     root, profile, installation, pid: process.pid, status,
     drain: getRuntimeDrainStatus, quit: () => app.quit(),
   });
+  const nativeRoot = path.join(process.resourcesPath, 'app.asar.unpacked');
+  const applicationControl = require('./computer-use-application.cjs').createApplicationControl({
+    profile, nativeRoot, publicKey: runtimeReleasePublicKey,
+    baseline: development ? {} : JSON.parse(fs.readFileSync(path.join(nativeRoot, 'dist-electron/desktop-app/build-info.json'), 'utf8')),
+    drain: getRuntimeDrainStatus,
+    relaunch: () => { setTimeout(() => { void getRuntimeDrainStatus().then(drain => {
+      if (drain.activeProviderInvocations !== 0 || drain.activeWebRtcSessions !== 0) {
+        require('./computer-use-application.cjs').cancelApplicationActivation(profile); return;
+      }
+      app.relaunch({ args: ['--computer-use'] }); app.quit();
+    }).catch(() => { /* Keep the running owner and activation receipt for recovery. */ }); }, 500); },
+  });
   registerComputerUseNativeControl(async input => {
     switch (input.action) {
+      case 'application-status':
+      case 'application-accept':
+      case 'application-prepare':
+      case 'application-activate': return applicationControl(input);
       case 'update-status':
       case 'update-prepare':
       case 'update-accept': return updateControl(input.action);
+      case 'ssh-discover': return sshTunnels(storage).discovery();
+      case 'ssh-status': return sshTunnels(storage).status();
+      case 'ssh-configure': return sshTunnels(storage).configure(input.enabled === 'true');
+      case 'ssh-connect': return sshTunnels(storage).connect(input as { device_id: string; identity_fingerprint: string });
+      case 'ssh-exchange': return sshTunnels(storage).exchangeOutgoing({ tunnel_id: input.tunnel_id, sequence: Number(input.sequence), data: input.data, eof: input.eof === 'true' });
+      case 'ssh-close': await sshTunnels(storage).closeOutgoing(input.tunnel_id); return { closed: true };
       case 'status': return status();
       case 'window': {
         const previous = headed;
@@ -216,7 +247,7 @@ export function initializeComputerUse(setup: NativeSetup): void {
       case 'enable': {
         const actor = await account();
         const config = await settings.getSettings();
-        if (!config.remoteAccessDeviceName || !config.providerSettings?.chatProvider)
+        if (!config.providerSettings?.chatProvider)
           throw new Error('Complete aglit init before enabling Anywhere Access');
         const permissions = await setup.permissions() as { supported?: boolean; screenRecording?: string; accessibility?: string };
         if (permissions.supported && (permissions.screenRecording !== 'granted' || permissions.accessibility !== 'granted'))
@@ -310,7 +341,7 @@ export function initializeComputerUse(setup: NativeSetup): void {
         const request = {connection_id:input.connection_id,model_id:input.model_id,published:input.published==='true',expected_revision:view.revision};
         validateModelOperation('setModelEndpointPublication',request);
         const result = await service.publish(request);
-        return identity ? {...result,endpoint:{device_id:config.remoteAccessDeviceId,name:config.remoteAccessDeviceName||'Aglit model endpoint',identity_fingerprint:identity.fingerprint,model_id:input.model_id}} : result;
+        return identity ? {...result,endpoint:{device_id:config.remoteAccessDeviceId,name:(await container.resolve<AgentManagementService>('AgentManagementService').getInstalledEmployee()).name,identity_fingerprint:identity.fingerprint,model_id:input.model_id}} : result;
       }
       case 'models-unpublish-all': {
         const service = await modelService(), view = await service.snapshot();return service.unpublishAll(view.revision);
@@ -328,7 +359,9 @@ export function initializeComputerUse(setup: NativeSetup): void {
         if (!input.model_connection_id && input.provider && !(await detectComputerUseProviders()).some(provider => provider.provider === input.provider && provider.authenticated))
           throw new Error('Selected provider has no usable local login. Sign in with that provider and rerun aglit init.');
         if (input.teamId) await publicRequest('/companies/teams/:teamId/access', { teamId: input.teamId });
-        await settings.updateSettings({ remoteAccessDeviceName: input.name.trim() });
+        const employees = container.resolve<AgentManagementService>('AgentManagementService');
+        const employee = await employees.getInstalledEmployee();
+        await employees.updateAgent(employee.id, { name: input.name.trim() });
         if (input.provider && !input.model_connection_id) await settings.updateSettings({ providerSettings: { chatProvider: input.provider as 'codex' | 'claude', chatModel: PROVIDER_DEFAULT_MODEL_SELECTION, useModelProxy: false } });
         // Selection is invitation context only. It cannot enroll a host in a team
         // or grant team members access to an independently owned computer.

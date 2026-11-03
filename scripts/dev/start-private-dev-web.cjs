@@ -3,6 +3,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
+const {listenLazyVite} = require('./lazy-vite-listener.cjs');
 
 // Prebundle static workspace contracts without taking React source off Fast Refresh.
 function desktopContractPrebundle(root) {
@@ -63,45 +64,46 @@ async function start() {
       ['website', 'vite.config.ts', 58889, 'aglit.app'],
       ['desktop', '../desktop-app/vite.config.ts', 58884, 'console.aglit.app'],
     ]) {
-      const loaded = await loadConfigFromFile({command: 'serve', mode: 'development'}, path.join(root, 'packages/web-app', filename), undefined, 'warn', undefined, 'bundle');
-      if (!loaded) throw Error('Existing web development configuration required');
-      delete loaded.config.server?.proxy?.['/__aglit-prod'];
-      if (surface === 'desktop') delete loaded.config.server?.proxy?.['/remote-access/assets'];
-      if (surface === 'desktop') loaded.config.plugins.push(desktopContractPrebundle(root));
-      for (const proxy of Object.values(loaded.config.server?.proxy || {})) {
-        const target = typeof proxy === 'string' ? proxy : proxy.target;
-        if (target && !['127.0.0.1', 'localhost', 'console.aglit.app'].includes(new URL(String(target)).hostname)) throw Error('Private web development cannot proxy to production');
-      }
-      const packageRoot = path.dirname(path.join(root, 'packages/web-app', filename));
-      loaded.config.plugins.push({name: 'private-development-module-errors', configureServer(server) {
-        let remaining = 20;
-        let startupReports = 30;
-        server.middlewares.use((request, response, next) => {
-          const pathname = request.url?.split('?')[0] || '';
-          if (pathname === '/__aglit_dev_startup_error' && request.method === 'POST') {
-            if (startupReports-- <= 0) {response.writeHead(429).end(); return;}
-            let body = '';
-            request.on('data', chunk => {body += chunk; if (body.length > 4096) request.destroy();});
-            request.on('end', () => {
-              try {
-                const detail = JSON.parse(body);
-                if (Object.keys(detail).sort().join(',') !== 'file,kind,message' ||
-                    !['boot', 'error', 'rejection', 'probe'].includes(detail.kind) ||
-                    typeof detail.message !== 'string' || typeof detail.file !== 'string') throw Error();
-                console.error(JSON.stringify({surface, event: 'startup', client: /iphone|aglit-mobile/i.test(request.headers['user-agent'] || '') ? 'phone' : 'other',
-                  kind: detail.kind, message: detail.message.slice(0, 2400), file: detail.file.slice(0, 500)}));
-                response.writeHead(204).end();
-              } catch {response.writeHead(400).end();}
+      const listener = await listenLazyVite({port, create: async () => {
+        const loaded = await loadConfigFromFile({command: 'serve', mode: 'development'}, path.join(root, 'packages/web-app', filename), undefined, 'warn', undefined, 'bundle');
+        if (!loaded) throw Error('Existing web development configuration required');
+        delete loaded.config.server?.proxy?.['/__aglit-prod'];
+        if (surface === 'desktop') delete loaded.config.server?.proxy?.['/remote-access/assets'];
+        if (surface === 'desktop') loaded.config.plugins.push(desktopContractPrebundle(root));
+        for (const proxy of Object.values(loaded.config.server?.proxy || {})) {
+          const target = typeof proxy === 'string' ? proxy : proxy.target;
+          if (target && !['127.0.0.1', 'localhost', 'console.aglit.app'].includes(new URL(String(target)).hostname)) throw Error('Private web development cannot proxy to production');
+        }
+        const packageRoot = path.dirname(path.join(root, 'packages/web-app', filename));
+        loaded.config.plugins.push({name: 'private-development-module-errors', configureServer(server) {
+          let remaining = 20;
+          let startupReports = 30;
+          server.middlewares.use((request, response, next) => {
+            const pathname = request.url?.split('?')[0] || '';
+            if (pathname === '/__aglit_dev_startup_error' && request.method === 'POST') {
+              if (startupReports-- <= 0) {response.writeHead(429).end(); return;}
+              let body = '';
+              request.on('data', chunk => {body += chunk; if (body.length > 4096) request.destroy();});
+              request.on('end', () => {
+                try {
+                  const detail = JSON.parse(body);
+                  if (Object.keys(detail).sort().join(',') !== 'file,kind,message' ||
+                      !['boot', 'error', 'rejection', 'probe'].includes(detail.kind) ||
+                      typeof detail.message !== 'string' || typeof detail.file !== 'string') throw Error();
+                  console.error(JSON.stringify({surface, event: 'startup', client: /iphone|aglit-mobile/i.test(request.headers['user-agent'] || '') ? 'phone' : 'other',
+                    kind: detail.kind, message: detail.message.slice(0, 2400), file: detail.file.slice(0, 500)}));
+                  response.writeHead(204).end();
+                } catch {response.writeHead(400).end();}
+              });
+              return;
+            }
+            const slow = setTimeout(() => {if (remaining-- > 0) console.error(JSON.stringify({surface, pathname, status: 'pending'}));}, 15000);
+            response.once('close', () => clearTimeout(slow));
+            if (/^\/(?:remote-access\/(?:src|@|node_modules)|@|src\/|node_modules\/)/.test(pathname)) response.once('finish', () => {
+              if (response.statusCode >= 400 && remaining-- > 0) console.error(JSON.stringify({surface, pathname, status: response.statusCode}));
             });
-            return;
-          }
-          const slow = setTimeout(() => {if (remaining-- > 0) console.error(JSON.stringify({surface, pathname, status: 'pending'}));}, 15000);
-          response.once('close', () => clearTimeout(slow));
-          if (/^\/(?:remote-access\/(?:src|@|node_modules)|@|src\/|node_modules\/)/.test(pathname)) response.once('finish', () => {
-            if (response.statusCode >= 400 && remaining-- > 0) console.error(JSON.stringify({surface, pathname, status: response.statusCode}));
+            next();
           });
-          next();
-        });
       }});
       loaded.config.plugins.push({name: 'private-development-startup-errors', transformIndexHtml: {
         order: 'post', handler: () => [{tag: 'script', injectTo: 'head-prepend', children:
@@ -129,16 +131,20 @@ async function start() {
         ]},
         define: {
           __AGLIT_HOSTED_LOCAL_APP__: 'true',
+          'import.meta.env.VITE_DOMAIN_NAME': JSON.stringify('aglit.app'),
+          'import.meta.env.VITE_APP_HOST': JSON.stringify('https://console.aglit.app'),
           'import.meta.env.VITE_PUBLIC_API_BASE_URL': JSON.stringify(surface === 'desktop' ? 'https://console.aglit.app/api' : '/api'),
           'import.meta.env.VITE_PUBLIC_CHAT_BASE_URL': JSON.stringify('https://console.aglit.app'),
         },
-        server: {host: '127.0.0.1', port, strictPort: true, origin: `https://${hostname}`,
+        server: {host: '127.0.0.1', port: 0, strictPort: false, origin: `https://${hostname}`,
           hmr: {host: hostname, protocol: 'wss', clientPort: 443, path: `/__vite_hmr_${surface}`}},
       }));
-      await server.listen(); servers.push(server);
+      return server;
+      }});
+      servers.push(listener);
     }
   } catch (error) {await Promise.all(servers.map(server => server.close())); throw error;}
-  console.log('Private development web ready on loopback ports 58884, 58888 and 58889');
+  console.log('Private development web available on demand on loopback ports 58884, 58888 and 58889');
 
   for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, async () => {await Promise.all(servers.map(server => server.close())); process.exit(0);});
   return servers;

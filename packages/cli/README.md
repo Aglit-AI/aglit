@@ -3,7 +3,7 @@
 Computer Use makes a signed-in desktop remotely controllable from the user's Aglit
 account. Aglit Mini Computer remains the separate VM host application.
 
-After the CLI and a compatible signed desktop release have been published:
+After the CLI and a compatible verified Desktop release have been published:
 
 ```sh
 pnpm add -g @aglit-ai/cli
@@ -16,7 +16,7 @@ aglit uninstall
 ```
 
 Run `aglit` in an interactive terminal to open the guided setup. `aglit init`
-also runs this flow and installs the signed runtime if it is missing. Setup asks
+also runs this flow and installs the verified runtime if it is missing. Setup asks
 for a computer name and AI provider, then enables Anywhere Access. It runs in
 the background during setup, then opens the Desktop window when setup succeeds.
 `aglit ui` opens the window using the same app and profile.
@@ -93,7 +93,7 @@ The installer supports the existing Apple silicon macOS and Windows x64 release
 formats. It verifies the platform pointer against the immutable version receipt,
 asset size and SHA-256/SHA-512, contained archive paths/links, OS publisher admission,
 the exact source commit, obfuscation marker and native CLI protocol version before
-launch. Unsigned Windows artifacts and older desktop releases are rejected.
+launch. Unsigned Windows releases require explicit acceptance; older Desktop releases are rejected.
 Computer Use starts with Anywhere Access disabled and a new per-install device
 identity. It never adopts a managed guest's key or changes its registration.
 
@@ -102,7 +102,13 @@ be inspected without installation using `node packages/cli/bin/aglit.cjs --help`
 
 ## Updates
 
-One CLI installation includes the correct signed Desktop runtime for this
+CLI releases publish to npm independently of Desktop builds. macOS Desktop
+releases require the Aglit Developer ID signature and verify it locally; they do
+not submit to Apple notarization or wait for a notarization ticket. Native
+permissions still belong to the signed app. Host/Store releases have separate
+policies. A CLI update does not add missing backend commands to an older runtime.
+
+One CLI installation includes the correct verified Desktop runtime for this
 computer. The runtime assets are bundled internally through npm; no separate
 runtime package installation is needed.
 Downloads verify the npm package integrities, every runtime part, the complete
@@ -138,7 +144,7 @@ unattended setup returns the current browser status without waiting for a person
 It never changes a disabled extension setting or browser policy. Installation
 detection is separate from browser-control connectivity.
 
-This release supports Apple Silicon Macs. Windows publication is deferred until its signed native runtime is available.
+This CLI supports Apple silicon Macs and Windows x64. Native runtime installation requires a qualified release for that platform; CLI publication is independent.
 
 Run `aglit init` again to edit setup with the saved account, computer name, and AI provider preselected. Choose a different account in the account step to switch; cloud access is revoked before the previous account signs out.
 
@@ -147,3 +153,35 @@ Manage repositories with `aglit pipelines init --repo GIT_URL --branch master`, 
 Use `aglit models setup` to choose a connection and enable model proxying for the root assistant. `aglit models choose` changes only the saved connection preference; `aglit models proxying on|off` changes the global proxy setting. `aglit models accounts` lists connected local accounts.
 
 Connect an existing private Codex home explicitly with `aglit models import codex --home /absolute/path/to/codex-home --name Brian`. Importing another account preserves connected accounts and pools. The selected home remains the credential and refresh owner; passive discovery never scans homes or starts login. Create or update a pool with `aglit models pool POOL_ID --name NAME --connections local:ACCOUNT_A,local:ACCOUNT_B`. Native account setup and repository operations require a compatible updated runtime.
+
+### Windows unsigned release acceptance
+
+Windows x64 releases may use the explicit `unsigned-user-accepted` policy. Install
+with `aglit install --accept-unsigned-windows`, then run `aglit init`. The CLI still
+checks the company npm publisher, immutable package integrity, every archive part,
+the full archive hash, native signing status and exact build identity. It records
+the accepted archive's complete file-tree digest and checks it before launch and
+update activation. Modified or added files and links are rejected. Automatic
+updates retain this explicit installation policy; signed installations cannot
+automatically downgrade to unsigned code. Store signing of Host does not admit
+a downloaded Desktop runtime.
+
+## Private SSH (source implementation; native release required)
+
+Setup includes **Allow SSH between your devices**, off by default. Enable it on
+both Macs with `aglit ssh on`. On the target, `aglit ssh status --json` reports
+its device ID and identity fingerprint. Obtain those locally or through a trusted
+channel, then connect with `aglit ssh DEVICE_ID --fingerprint VERIFIED_SHA256`.
+`aglit ssh off` closes SSH access. Unattended setup accepts `--allow-ssh on|off`.
+
+Standard OpenSSH runs over the existing authenticated private Cloudflare WebSocket
+route. No public SSH hostname, public tunnel ingress, LAN SSH listener or router
+forwarding is added. The Worker requires private transport and current personal
+ownership; the destination verifies a one-use signed viewer session and opt-in.
+Host verification stays strict and forwarding is disabled. System Remote Login
+and existing SSH keys/configuration are untouched. Existing Anywhere Access
+security-code preferences still apply.
+
+This source version qualifies macOS only; Windows SSH is not enabled. A compatible
+native/CLI release and a real two-device private-path acceptance run are still
+required. See [architecture and validation](../../docs/development/private-ssh-tunnel.md).

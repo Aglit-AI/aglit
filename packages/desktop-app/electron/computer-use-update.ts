@@ -16,8 +16,8 @@ export function createComputerUseUpdateControl(deps: {
   const readiness = async () => {
     const drain = await deps.drain();
     const busy = !Number.isSafeInteger(drain.activeProviderInvocations) || drain.activeProviderInvocations < 0 ||
-      !Number.isSafeInteger(drain.activeWebRtcSessions) || drain.activeWebRtcSessions < 0 ||
-      drain.activeProviderInvocations > 0 || drain.activeWebRtcSessions > 0;
+      drain.activeProviderInvocations > 0;
+    // Viewers reconnect after an update; only executing work retains the runtime.
     return { supported: true, busy, pid: deps.pid };
   };
   return async (action: string) => {

@@ -73,6 +73,12 @@ export const runtimeApiAuthorization = (req: Request, res: Response, next: NextF
   const explicitlyRequiresLocalSdk = requiredSchemes.includes('localSdkAuthorization') || requiredSchemes.includes('localSdk');
   if (!explicitlyRequiresLocalSdk && !(definition.localSdkAlternative &&
       Object.prototype.hasOwnProperty.call(req.headers, 'x-aglit-sdk-authorization'))) {
+    // OAuth and signed viewer operations require their remote channel boundary.
+    // Their declaration must not become an unauthenticated local route.
+    if (requiredSchemes.length > 0) {
+      res.status(403).json({ error: 'runtime_authorization_scope_required' });
+      return;
+    }
     next();
     return;
   }

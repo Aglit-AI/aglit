@@ -60,8 +60,8 @@ if (process.env.AGLIT_GITHUB_WINDOWS_SIGNING_POLICY) {
   config.win.signtoolOptions = {};
 }
 
-// The public Desktop GitHub target signs and notarizes the app and installer.
-// Only the separate internal managed-VM archive path may omit notarization.
+// Desktop releases sign the app and installer without Apple notarization.
+// Host and Store releases retain their separate release policies.
 if (process.env.AGLIT_GITHUB_RELEASE === '1' && process.env.AGLIT_GITHUB_RELEASE_PACKAGE === 'desktop-app') {
   config.dmg = { ...(config.dmg || {}), sign: true };
   const source = require('node:child_process').execFileSync('git', ['rev-parse', 'HEAD'], { cwd: path.resolve(__dirname, '../..'), encoding: 'utf8' }).trim();
@@ -79,6 +79,8 @@ if (!Array.isArray(config.files)) config.files = [];
 for (const pattern of [
   '!**/managed-device-data.json',
   '!**/managed-device-registry.json',
+  '!**/team-device-roster.json',
+  '!**/hosted-sites.json',
   '!**/generated-enterprise-workspaces.json',
   '!**/registered-device-catalog.json',
   '!**/managed-vm-images.json',

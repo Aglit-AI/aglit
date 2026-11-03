@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import type { LiteLLMAccountBinding } from './litellm-account-transport';
 import type { RuntimeApi } from '@aglit-ai/types';
 type ModelConnection = RuntimeApi.ModelConnection;
@@ -10,6 +10,13 @@ import { selectModelConnection } from '../../../provider/model-connections.cjs';
 import { localModelPools } from './local-model-pools';
 export type ModelDispatch = { response: Response; release(): Promise<void> };
 export type ModelAccessCredential = LiteLLMAccountBinding & { expiresAt?: number };
+/** Backend-only original-device capability; never serialized into a catalogue. */
+export type NativeVoiceAccount = {
+  connectionId: string;
+  namespace: string;
+  assertCurrent(): Promise<void>;
+  headers(): Promise<Record<string, string>>;
+};
 export type LocalModelConnection = ModelConnection & { readCredential?(model: string, requestId?: string): Promise<ModelAccessCredential>; accountRevision?: string; expiresAt?: number; dispatch(body: ModelResponseRequest, signal: AbortSignal): Promise<ModelDispatch> };
 export type ModelConnectionDependencies = {
   ownerId: string;
@@ -26,6 +33,51 @@ export class ModelConnectionService {
     if (!deps.ownerId || !deps.scopeId) throw unavailable();
   }
   async assertCurrentOwner() { await this.deps.assertOwner(); }
+  async acquireNativeVoiceAccount(connectionId?: string): Promise<NativeVoiceAccount> {
+    const state = await this.state();
+    const local = await this.local();
+    const selected = selectModelConnection(local, connectionId ?? state.preferred_connection_id);
+    if (selected.status !== 'selected') throw unavailable();
+    connectionId = selected.connection_id!;
+    const own = local.find(value => value.id === connectionId);
+    const model = own?.models.find(value => value.provider === 'codex');
+    if (!own?.available || !own.native_voice || !own.readCredential || !model ||
+        connectionId.startsWith('local:pool:')) throw unavailable();
+    const read = async () => {
+      await this.deps.assertOwner();
+      if ((await this.state()).preferred_connection_id !== state.preferred_connection_id) throw unavailable();
+      const current = (await this.local()).find(value => value.id === connectionId);
+      if (!current?.available || !current.native_voice || !current.readCredential ||
+          !current.models.some(value => value.id === model.id && value.provider === 'codex')) throw unavailable();
+      const binding = await current.readCredential(model.id);
+      await this.deps.assertOwner();
+      if (binding.ownerId !== this.deps.ownerId || binding.provider !== 'codex' ||
+          binding.baseUrl !== 'https://chatgpt.com/backend-api/codex' || !binding.accountId ||
+          typeof binding.upstreamAccountId !== 'string' || !binding.upstreamAccountId ||
+          binding.upstreamAccountId.length > 256 || /[\x00-\x1f\x7f]/.test(binding.upstreamAccountId) ||
+          typeof binding.apiKey !== 'string' || !binding.apiKey || binding.apiKey.length > 65536 ||
+          /[\x00-\x1f\x7f]/.test(binding.apiKey) || binding.expiresAt !== undefined &&
+          (!Number.isFinite(binding.expiresAt) || binding.expiresAt <= Date.now())) throw unavailable();
+      return binding;
+    };
+    const first = await read();
+    const original = { accountId: first.accountId, upstreamAccountId: first.upstreamAccountId };
+    const namespace = createHash('sha256').update(JSON.stringify([
+      this.deps.ownerId, this.deps.scopeId, connectionId, original.accountId, original.upstreamAccountId,
+    ])).digest('hex');
+    const current = async () => {
+      const binding = await read();
+      if (binding.accountId !== original.accountId || binding.upstreamAccountId !== original.upstreamAccountId)
+        throw unavailable();
+      return binding;
+    };
+    return { namespace, connectionId,
+      assertCurrent: async () => { await current(); },
+      headers: async () => { const binding = await current(); return {
+        authorization: 'Bearer ' + binding.apiKey, 'chatgpt-account-id': binding.upstreamAccountId!,
+      }; },
+    };
+  }
   private async state() { await this.deps.assertOwner(); return this.deps.state('read', { ownerId: this.deps.ownerId }); }
   private async local() {
     await this.deps.assertOwner(); const values = await this.deps.local(); await this.deps.assertOwner();

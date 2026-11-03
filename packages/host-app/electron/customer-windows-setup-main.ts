@@ -535,10 +535,6 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
       return computerLauncher.collection.list().map(profile=>({id:profile.id??'original',name:profile.profile===selected.profile?draft?.employeeName??('Mini computer '+profile.number):'Mini computer '+profile.number,selected:profile.profile===selected.profile,
         controls:profile.profile===selected.profile?controls:{state:'unavailable' as const,canStart:false,canStop:false,canRestart:false}}));
     }
-    if(request.action==='create'){
-      if(continuation||creationController||creatingWithConsent)throw Error('Finish the current setup operation first');
-      const profile=await computerLauncher.collection.create();assertRuntime();if(!allowed())throw Error('Original Host window changed');await computerLauncher.open(profile);return;
-    }
     if(request.action==='select'){
       const profile=computerLauncher.collection.list().find(profile=>(profile.id??'original')===request.computerId);
       if(!profile)throw Error('Original native computer required');await computerLauncher.open(profile);return;

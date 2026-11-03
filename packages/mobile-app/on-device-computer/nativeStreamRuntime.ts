@@ -13,6 +13,7 @@ export type NativeStreamRuntimeOptions = {
   agentId: string;
   deviceId: string;
   uuid(): string;
+  savePreviews?(snapshot: unknown): void;
   /** Resolve a real owned chat, or an explicitly native-owned stream-only binding. */
   assertSession(sessionId: string): void;
   state(): { name: string; platform: 'ios' | 'android'; width: number; height: number };
@@ -20,6 +21,8 @@ export type NativeStreamRuntimeOptions = {
   createPublisher(options: PublisherCallbacks): Promise<Publisher>;
   publish(event: { type: 'live_stream_event'; sessionId: string; agentId: string; event: LiveStream }): void;
 };
+
+type SavedPreview = { sessionId: string; kind: 'desktop' | 'browser'; filename: string; image: NativeDesktopSnapshot; bounds: { width: number; height: number }; timestamp: number };
 
 type SignalEvent = { timestamp: number; type: 'answer' | 'ice' | 'error'; payload: Record<string, unknown> };
 type Peer = {
@@ -110,6 +113,7 @@ export function createMobileNativeStreamRuntime(options: NativeStreamRuntimeOpti
   const desktop = new Map<string, LiveStream>();
   const browser = new Map<string, LiveStream>();
   const assets = new Map<string, { sessionId: string; base64: string }>();
+  const savedPreviews = new Map<string, SavedPreview>();
   let assetCharacters = 0;
   let invalidated = false;
   let viewerGeneration = 0;
@@ -154,6 +158,48 @@ export function createMobileNativeStreamRuntime(options: NativeStreamRuntimeOpti
       viewportWidth: bounds.width, viewportHeight: bounds.height,
       displayBounds: { x: 0, y: 0, ...bounds }, devicePixelRatio: Math.min(image.width / bounds.width, image.height / bounds.height),
     };
+  }
+  function rememberPreview(sessionId: string, kind: SavedPreview['kind'], image: NativeDesktopSnapshot, bounds: SavedPreview['bounds'], frame: VisualFrame) {
+    const key = `${sessionId}:${kind}`, filename = parseSessionAssetReference(frame.path).assetPath[2];
+    savedPreviews.delete(key);
+    savedPreviews.set(key, { sessionId, kind, filename, image, bounds, timestamp: frame.timestamp });
+    let size = [...savedPreviews.values()].reduce((sum, item) => sum + item.image.base64.length, 0);
+    while (savedPreviews.size > 16 || size > MAX_ASSET_BASE64_CHARS) {
+      const first = savedPreviews.entries().next().value!;
+      size -= first[1].image.base64.length; savedPreviews.delete(first[0]);
+    }
+    options.savePreviews?.({ version: 1, agentId: options.agentId, deviceId: options.deviceId, frames: [...savedPreviews.values()] });
+  }
+  function restorePreviews(saved: unknown) {
+    if (invalidated) failure(410, 'Mobile stream runtime was invalidated');
+    if (saved == null) return;
+    if (assets.size || desktop.size || browser.size) failure(409, 'Restore previews before starting native capture');
+    if (!object(saved) || Object.keys(saved).some(key => !['version', 'agentId', 'deviceId', 'frames'].includes(key)) || saved.version !== 1 || saved.agentId !== options.agentId || saved.deviceId !== options.deviceId || !Array.isArray(saved.frames) || saved.frames.length > 16) failure(400, 'Invalid saved native previews');
+    let size = 0;
+    const seen = new Set<string>();
+    for (const value of saved.frames) {
+      if (!object(value) || Object.keys(value).some(key => !['sessionId', 'kind', 'filename', 'image', 'bounds', 'timestamp'].includes(key)) || !identifier(value.sessionId) || !['desktop', 'browser'].includes(String(value.kind)) || typeof value.filename !== 'string' || !FRAME_ID.test(value.filename) || !object(value.bounds) || Object.keys(value.bounds).some(key => !['width', 'height'].includes(key)) || ![value.bounds.width, value.bounds.height].every(n => typeof n === 'number' && Number.isFinite(n) && n >= 2 && n <= 8192) || typeof value.timestamp !== 'number' || !Number.isFinite(value.timestamp) || value.timestamp <= 0) failure(400, 'Invalid saved native frame');
+      const record = value as unknown as SavedPreview;
+      if (seen.has(record.filename) || seen.has(`${record.sessionId}:${record.kind}`)) failure(400, 'Duplicate saved native frame');
+      seen.add(record.filename); seen.add(`${record.sessionId}:${record.kind}`);
+      validateDesktopSnapshot(record.image);
+      size += record.image.base64.length;
+      if (size > MAX_ASSET_BASE64_CHARS) failure(400, 'Saved native previews exceed their limit');
+      try { options.assertSession(record.sessionId); } catch { continue; }
+      const routing = new URLSearchParams({ agentId: options.agentId, deviceId: options.deviceId });
+      const frame: VisualFrame = { type: 'visual', path: `/session-assets/sessions/${encodeURIComponent(record.sessionId)}/live-streams/mobile/${record.filename}?${routing}`, timestamp: record.timestamp,
+        captureWidth: record.image.width, captureHeight: record.image.height, viewportWidth: record.bounds.width, viewportHeight: record.bounds.height,
+        displayBounds: { x: 0, y: 0, ...record.bounds }, devicePixelRatio: Math.min(record.image.width / record.bounds.width, record.image.height / record.bounds.height) };
+      assets.set(record.filename, { sessionId: record.sessionId, base64: record.image.base64 }); assetCharacters += record.image.base64.length;
+      const isBrowser = record.kind === 'browser';
+      const stream: LiveStream = { streamId: isBrowser ? 'mobile-browser' : 'display-1', appId: isBrowser ? 'app.aglit.mobile-browser' : 'desktop', appName: isBrowser ? 'Browser' : 'Desktop',
+        windowId: isBrowser ? 'mobile-browser' : 'display:1', windowName: isBrowser ? 'Browser' : 'Desktop', displayName: isBrowser ? 'Browser' : 'Desktop', type: record.kind,
+        ...(isBrowser ? {} : { desktopPlatform: options.state().platform, displayId: 1, displayBounds: frame.displayBounds }),
+        captureTransport: 'native-screenshot-frames', status: 'ended', frames: [frame], sessionId: record.sessionId, agentId: options.agentId,
+        timestamp: record.timestamp, createdAt: record.timestamp, updatedAt: record.timestamp };
+      (isBrowser ? browser : desktop).set(record.sessionId, stream);
+      savedPreviews.set(`${record.sessionId}:${record.kind}`, record);
+    }
   }
   function notify(peer: Peer) { for (const listener of [...peer.wake]) listener(); }
   function event(peer: Peer, type: SignalEvent['type'], payload: SignalEvent['payload']) {
@@ -322,6 +368,8 @@ export function createMobileNativeStreamRuntime(options: NativeStreamRuntimeOpti
   return {
     /** Native chat receipts can announce the real desktop before a viewer exists.
      * This is not a bridge operation and never starts capture or a peer. */
+    restorePreviews,
+    hasPreview(sessionId: string) { if (invalidated) failure(410, 'Mobile stream runtime was invalidated'); options.assertSession(sessionId); return Boolean(desktop.get(sessionId)?.frames?.length || browser.get(sessionId)?.frames?.length); },
     ensureDesktop(sessionId: string): LiveStream {
       if (invalidated) failure(410, 'Mobile stream runtime was invalidated');
       if (!identifier(sessionId)) failure(400, 'Explicit owned chat binding required');
@@ -344,6 +392,7 @@ export function createMobileNativeStreamRuntime(options: NativeStreamRuntimeOpti
       const stream = this.ensureDesktop(sessionId), frame = saveFrame(sessionId, image, stream.displayBounds!);
       const updated: LiveStream = { ...stream, frames: [frame], timestamp: frame.timestamp, updatedAt: frame.timestamp };
       desktop.set(sessionId, updated);
+      rememberPreview(sessionId, 'desktop', image, { width: stream.displayBounds!.width, height: stream.displayBounds!.height }, frame);
       options.publish({ type: 'live_stream_event', sessionId, agentId: options.agentId, event: updated });
     },
     /** The real Browser window is a frame-backed stream, not another RTC publisher. */
@@ -359,6 +408,7 @@ export function createMobileNativeStreamRuntime(options: NativeStreamRuntimeOpti
         timestamp: frame.timestamp, createdAt: previous?.createdAt ?? frame.timestamp, updatedAt: frame.timestamp,
         sessionId, agentId: options.agentId };
       browser.set(sessionId, stream);
+      rememberPreview(sessionId, 'browser', image, bounds, frame);
       options.publish({ type: 'live_stream_event', sessionId, agentId: options.agentId, event: stream });
     },
     handles(operationId: string) { return operations.has(operationId); },
@@ -430,7 +480,7 @@ export function createMobileNativeStreamRuntime(options: NativeStreamRuntimeOpti
       if (invalidated) return;
       invalidated = true; viewerGeneration++;
       await Promise.allSettled([creating, ...[...peers.values()].map(peer => close(peer, 'Mobile runtime invalidated'))]);
-      desktop.clear(); browser.clear(); assets.clear(); assetCharacters = 0;
+      desktop.clear(); browser.clear(); assets.clear(); savedPreviews.clear(); assetCharacters = 0;
     },
   };
 }

@@ -37,7 +37,9 @@ Manually starting builds, packaging, signing or deployments requires Allen’s e
 - [Installer and native admission](references/installer-admission.md): desktop packaging, signed helper custody, sparse build inputs and platform qualification. Search this reference for the affected component before reading its relevant section.
 - [Workspace conventions](../aglit-workspace-conventions/SKILL.md): source ownership, sparse checkout and dependencies.
 
-Follow AGENTS.md's current no-test/no-formatting policy even when older references mention tests or lint. Use targeted syntax/compilation checks and bounded real product checks. Establish local behavior before treating packaging, signing or Pipeline success as proof. For settings changes, verify persisted readback after a real UI save, including the root assistant: its chat provider/model belong to system settings and are deliberately stripped from per-agent updates. A successful mutation response alone does not establish persistence. Use an isolated real VM engine/profile for Host VM setup/control; preserve existing identities and running work. Report exactly which behavior was exercised and any acceptance gap.
+Follow AGENTS.md's current no-test/no-formatting policy even when older references mention tests or lint. Use targeted syntax/compilation checks and bounded real product checks. Establish local behavior before treating packaging, signing or Pipeline success as proof. For settings changes, verify persisted readback after a real UI save, including the root assistant. Saved per-agent configuration takes precedence over workspace defaults; do not reintroduce preset overrides or strip the root assistant’s provider/model updates. A successful mutation response alone does not establish persistence. Use an isolated real VM engine/profile for Host VM setup/control; preserve existing identities and running work. Report exactly which behavior was exercised and any acceptance gap.
+
+Settings reads should load with their section, and a memory failure must not become a banner on Models or Name. For nested provider setup, pass a dialog layer above the enclosing Agent Settings layer; reading an overlay context does not publish a parent Dialog’s own layer. Exercise the visible Switch account click and inspect provider settings plus a surfaced sign-in failure. Native memory readers need actual device acceptance in addition to fixture checks; an older native client must report unavailable rather than pretend its memories are empty.
 
 After pnpm lockfile changes, check native autolinking against `Podfile.lock`. Dependency deduplication can move an unchanged Expo pod from app-local to root `node_modules`; compare its actual autolinker path and podspec checksum before aligning both locked source paths. Keep CocoaPods deployment mode enabled and verify the native build through the original Pipeline.
 
@@ -73,6 +75,28 @@ plain and UTF-16 credential rejection before normal publication.
 
 For CLI updater edits, exercise the real Git-source npm pack and complete privacy scan. Its public company-publisher predicate is admitted by an exact reviewed updater hash; update that narrow hash after reviewing the changed module, and verify a modified updater still fails at that gate. Syntax checks do not exercise this boundary.
 
+CLI npm delivery and Desktop native adoption are separate lanes. Do not hold a
+CLI-only publication on a Desktop release or Apple notarization. Run the actual
+npm pack/privacy, company-publisher and registry readback checks. Apply runtime
+availability, company-signing and custody checks at installation/adoption under
+the current package policy; Host Store requirements remain separate. Verify CLI
+installation separately from `runtimeUpdated` and native process adoption. New
+native control actions and the signed-application loader still require a
+compatible installed Desktop; their CLI client does not establish compatibility.
+
+The npm-delivered Desktop policy requires the company Developer ID signature,
+source/integrity/privacy inspection and native custody, without app or DMG
+notarization submissions, staple validation or CLI Gatekeeper assessment. Keep
+Host and Store policies separate. Retained older Apple submissions are not a
+gate for a new signing-only Desktop release. Never publish a failed old build.
+The original publication runner needs its existing identity-denylist policy in
+the OS deployer store; use its GUI deployer context to provision/verify that
+private configuration without printing values. Read exact frozen source blobs
+from Git objects with path/mode/size/hash checks; keep the live reviewed-head
+check against GitHub.
+
 When handing Pipelines from a source poller to the installed runtime, verify the next actual dependency preparation and completed-receipt progression. Launch Services must receive the selected native package-manager PATH explicitly, and the owned login entry must preserve it. A ready controller alone did not prove these paths; an older installed controller also failed to save a completed receipt before preparing its next stage. Preserve original native commands and use the supported release/recovery path.
 
 Public API publication custody uses a hashed native hardware identity and OS account. DHCP can change the network hostname mid-deployment. Keep legacy intents immutable; a mismatched legacy hostname needs explicit trusted original-occurrence evidence during protected reconciliation, including its positive native closure and actual provider readback.
+
+Qualify signed JavaScript updates against the actual compiled native closure. Desktop 17471's retained generation supervisor transitively bundles Pipeline recovery, repair and agent admission; those source paths are not independently updateable. Its sealed native entry also bundles the application loader/control. Preserve the final byte comparison and use a native release until those boundaries are actually separated; a source-path classifier alone did not prove compatibility.

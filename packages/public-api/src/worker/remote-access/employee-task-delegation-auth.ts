@@ -1,8 +1,7 @@
 import type { R2Bucket } from '@cloudflare/workers-types';
 import { createHash } from 'node:crypto';
 import { parseManagedDeviceEnvelope } from '@aglit-ai/crypto/sealed-managed-device';
-import { employeeTeamPublicKeys, selectEmployeeTeamAssignments } from '@aglit-ai/types/employee-task-delegation';
-import workspaces from '../../../../pipeline-app/data/generated-enterprise-workspaces.json';
+import { enrolledTeamForDevice, type EnrolledTeamEnv } from '../enrolled-team';
 import { verifyThirdPartyDeviceRequest } from '../third-party-api/device-signature-auth';
 
 const TASK_ROUTE = /^\/remote-access\/api\/agents\/([^/]+)\/tools\/execute$/;
@@ -21,7 +20,7 @@ export type AuthenticatedEmployeeRequest = {
  */
 export async function authenticateEmployeeRequest(
   request: Request,
-  env: { AGLIT_ARTIFACTS?: R2Bucket }
+  env: EnrolledTeamEnv & { AGLIT_ARTIFACTS?: R2Bucket }
 ): Promise<AuthenticatedEmployeeRequest | Response | null> {
   const url = new URL(request.url);
   const file = request.method === 'PUT';
@@ -54,25 +53,16 @@ export async function authenticateEmployeeRequest(
     try { envelope = parseManagedDeviceEnvelope(JSON.parse(rawBody)); }
     catch { return deny(400, 'Encrypted employee envelope required'); }
     if (envelope.method !== request.method || envelope.path !== url.pathname || (!pipeline && envelope.agentId !== decodeURIComponent(route[1]))) return deny(403, 'Employee routing scope mismatch');
-    const configuredTeams = workspaces.workspaces.filter(entry =>
-      'employeeTeams' in entry && entry.employeeTeams?.some(team => team.managerDeviceId === envelope.sourceDeviceId || team.icDeviceIds.includes(envelope.sourceDeviceId))
-    );
-    if (configuredTeams.length !== 1) return deny(403, 'Employee team assignment unavailable');
-    const workspace = configuredTeams[0];
-    const assignments = selectEmployeeTeamAssignments(
-      'deviceAssignments' in workspace ? (workspace.deviceAssignments ?? []) : [],
-      'employeeTeams' in workspace ? (workspace.employeeTeams ?? []) : [],
-      envelope.sourceDeviceId
-    );
-    const trustedPublicKeys = employeeTeamPublicKeys(assignments);
+    const enrolled = await enrolledTeamForDevice(env, envelope.sourceDeviceId);
+    if (!enrolled) return deny(403, 'Employee team assignment unavailable');
+    const trustedPublicKeys = enrolled.keys;
     const signed = await verifyThirdPartyDeviceRequest({
       request, bodySha256: createHash('sha256').update(rawBody).digest('hex'),
       expectedPath: url.pathname, expectedSignatureVersion: file ? 'asset-v1' : 'v1', trustedPublicKeys, env: {},
     });
     if (!signed.ok) return deny(signed.status, signed.code);
     if (signed.deviceId !== envelope.sourceDeviceId) return deny(403, 'Employee signing source mismatch');
-    const targets = assignments.filter(entry => entry.primaryLaptopDeviceId === envelope.targetDeviceId && entry.agentId === envelope.agentId);
-    if (targets.length !== 1 || !trustedPublicKeys.has(envelope.targetDeviceId)) return deny(403, 'Employee destination is not enrolled');
+    if (enrolled.agentId(envelope.targetDeviceId) !== envelope.agentId || !trustedPublicKeys.has(envelope.targetDeviceId)) return deny(403, 'Employee destination is not enrolled');
     if (!env.AGLIT_ARTIFACTS) return deny(503, 'Employee replay protection unavailable');
     const nonceKey = createHash('sha256').update(JSON.stringify([signed.deviceId, request.headers.get('x-aglit-request-nonce')])).digest('hex');
     const claimed = await env.AGLIT_ARTIFACTS.put(`employee-delegation/nonces/${nonceKey}`, '1', { onlyIf: { etagDoesNotMatch: '*' } });

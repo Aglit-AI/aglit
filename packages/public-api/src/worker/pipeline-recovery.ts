@@ -1,3 +1,4 @@
+import { windowsDesktopDevice } from './pipeline-desktop-qualification';
 import registry from '../../../pipeline-app/data/managed-device-registry.json';
 import { normalizeManagedDeviceRegistry } from './managed-device-registry-types';
 import { pipelineTargets } from './pipeline-targets';
@@ -31,7 +32,7 @@ export function parseReconciliation(value: unknown, target: PipelineJob, results
   if(hostBuildTarget){
     const h=value.hostBuild;strictObject(h,['source','manifestSha256','outputPlanSha256','preOutputFailure','ownerPid','manifestFinished','childrenClosed','outputsAbsent','releaseAbsent','nativeListener']);
     const n=h.nativeListener;strictObject(n,['jobId','source','planDigest','pid','birthDigest','ticket']);
-    const windowsPreOutput=h.preOutputFailure===true&&h.outputPlanSha256===null&&target.deviceIds.length===1&&target.deviceIds[0]==='ecc0ab8810cb1ebf';
+    const windowsPreOutput=h.preOutputFailure===true&&h.outputPlanSha256===null&&target.deviceIds.length===1&&target.deviceIds[0]===windowsDesktopDevice;
     if(!windowsPreOutput&&(h.preOutputFailure!==undefined||typeof h.outputPlanSha256!=='string'||!/^[a-f0-9]{64}$/.test(h.outputPlanSha256)))throw Error('Original producer output phase required');
     if(h.source!==target.sha||results.length||value.runnerState!=='idle'||(typeof h.manifestSha256!=='string'||!/^[a-f0-9]{64}$/.test(h.manifestSha256))||!Number.isSafeInteger(h.ownerPid)||Number(h.ownerPid)<1||['manifestFinished','childrenClosed','outputsAbsent','releaseAbsent'].some(k=>h[k]!==true)||
       typeof n.jobId!=='string'||!idPattern.test(n.jobId)||typeof n.source!=='string'||!/^[a-f0-9]{40}$/.test(n.source)||['planDigest','birthDigest'].some(k=>typeof n[k]!=='string'||!/^[a-f0-9]{64}$/.test(n[k]))||!Number.isSafeInteger(n.pid)||Number(n.pid)<1||typeof n.ticket!=='string'||!idPattern.test(n.ticket)||!validateHostListener?.(n as NonNullable<Reconciliation['hostBuild']>['nativeListener']))throw Error('Original closed native host build evidence required');

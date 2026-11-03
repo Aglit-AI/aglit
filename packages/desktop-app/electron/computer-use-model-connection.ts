@@ -9,6 +9,7 @@ import { createModelAccountPool } from '@aglit-ai/runtime-api/node/providers/mod
 import { readCodexAccountModels } from '../../model-proxy-service/src/codex-account-models';
 import { getVenvPythonPath } from '../api/src/utils/python-env';
 import { PathManager } from '../api/src/utils/path-manager';
+import { codexVoicePlanEligible } from '@aglit-ai/runtime-api/provider/codex-voice';
 
 const catalogs = new Map<string,{models:{id:string;name:string}[];until:number}>();
 const catalogReads = new Map<string,Promise<{id:string;name:string}[]>>();
@@ -95,8 +96,18 @@ export async function localCodexModelConnection(ownerId: string, assertOwner: ()
       python: getVenvPythonPath('litellm'), signal: lifetime.signal, assertOwner, readBinding }),
   });
   const account = await readAccount();
+  const voiceCredential = await freshCredential();
+  let nativeVoice = false;
+  try {
+    const auth = JSON.parse(voiceCredential.toString('utf8'));
+    const claims = JSON.parse(Buffer.from(auth.tokens.id_token.split('.')[1], 'base64url').toString('utf8'));
+    // Presentation capability only; the broker still revalidates the original account.
+    nativeVoice = codexVoicePlanEligible(claims?.['https://api.openai.com/auth']?.chatgpt_plan_type);
+  } catch { /* Unknown account plans do not advertise voice. */ }
+  finally { voiceCredential.fill(0); }
+  await assertOwner();
   return { id: imported?.id ?? 'local:codex', name: imported?.name ?? 'Local Codex account', kind: 'local', available: models.length > 0 && account.available && (account.expiresAt ?? Infinity) > Date.now(),
-    accountRevision: account.revision, expiresAt: account.expiresAt,
+    accountRevision: account.revision, expiresAt: account.expiresAt, native_voice: nativeVoice,
     models: models.map(value => ({ ...value, provider: 'codex' })),
     async readCredential(model) {
       await assertOwner(); const binding = await readBinding(); const account = await readAccount();

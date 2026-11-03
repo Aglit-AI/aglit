@@ -10,6 +10,8 @@ import {
 } from '@aglit-ai/types';
 import type { PrivateNativeRuntimeBridge } from '../../../host-setup-shared/src/contracts/private-native-runtime';
 import { getRemotePublicApiAuthHeaders } from '../config/api-auth-storage';
+import { runtimeAPI } from '../api/runtime-api';
+import { createCodexVoiceTransport, type CodexVoiceScope } from './codexVoiceTransport';
 
 export type { RealtimeVoiceEvent } from '@aglit-ai/types';
 
@@ -18,19 +20,23 @@ export class OAuthRealtimeVoice extends RealtimeVoiceSession {
   private stopNativeCall: (() => void) | undefined;
   constructor(
     emit: (event: RealtimeVoiceEvent) => void,
-    settings?: Pick<ProviderModelSettings, 'voiceGender' | 'realtimeVoice' | 'ttsVoice'> | null
+    settings?: Pick<ProviderModelSettings, 'voiceGender' | 'realtimeVoice' | 'ttsVoice'> | null,
+    scope?: CodexVoiceScope
   ) {
     // Settings come from the authorized employee read; invalid preferences fail before capture.
     const { voice } = selectEmployeeRealtimeVoice(settings, OPENAI_CODEX_REALTIME_VOICE_CATALOG);
     const native = (window as unknown as { aglitNativeRuntime?: PrivateNativeRuntimeBridge }).aglitNativeRuntime;
     const callId = native ? crypto.randomUUID() : null;
+    const transport = scope && !native ? createCodexVoiceTransport(scope, voice as OpenAiCodexRealtimeVoice, runtimeAPI.requestEndpoint) : null;
     let nativeStopped = false;
     const stopNative = () => {
       if (nativeStopped) return;
       nativeStopped = true;
       if (callId && native?.voice) void native.voice.stop(callId).catch(() => {});
+      void transport?.stop().catch(() => {});
     };
     super(emit, {
+      nativeConversation: Boolean(scope),
       capture: constraints => navigator.mediaDevices.getUserMedia(constraints),
       createPeer: () => new RTCPeerConnection() as unknown as RealtimeVoicePeer,
       createOutput: () => {
@@ -59,8 +65,10 @@ export class OAuthRealtimeVoice extends RealtimeVoiceSession {
           if (!native.voice || !callId) throw new Error('This installation needs a mobile update to connect Codex Voice.');
           if (signal.aborted) throw new Error('Voice start was cancelled.');
           signal.addEventListener('abort', stopNative, { once: true });
-          return native.voice.answerOffer({ callId, sdp, voice });
+          if (!scope?.agentId || !scope.sessionId) throw new Error('Select a chat before starting voice.');
+          return native.voice.answerOffer({ agentId: scope.agentId, sessionId: scope.sessionId, callId, sdp, voice });
         }
+        if (transport) return transport.answerOffer(sdp, signal);
         const client = createPublicApiClient({
           baseUrl: window.location.origin,
           credentials: 'include',
@@ -73,7 +81,7 @@ export class OAuthRealtimeVoice extends RealtimeVoiceSession {
         );
       },
     });
-    this.stopNativeCall = native ? stopNative : undefined;
+    this.stopNativeCall = native || transport ? stopNative : undefined;
   }
 
   override stop(): void {

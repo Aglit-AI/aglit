@@ -22,7 +22,6 @@ contextBridge.exposeInMainWorld('electronAPI', Object.freeze({
   }) : undefined,
   hostComputers: Object.freeze({
     list: () => ipcRenderer.invoke('customer-host-computers-v1', { action: 'list' }),
-    create: () => ipcRenderer.invoke('customer-host-computers-v1', { action: 'create' }),
     select: (computerId: string) => ipcRenderer.invoke('customer-host-computers-v1', { action: 'select', computerId }),
     shutdown: (computerId: string) => ipcRenderer.invoke('customer-host-computers-v1', { action: 'shutdown', computerId }),
   }),

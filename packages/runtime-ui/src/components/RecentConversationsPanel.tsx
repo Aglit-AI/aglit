@@ -934,6 +934,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
   const hasMore = useSessionHistoryStore(state => state.hasMore);
   const nextHistoryOffset = useSessionHistoryStore(state => state.nextOffset);
   const loading = useSessionHistoryStore(state => state.loading);
+  const recentHistoryError = useSessionHistoryStore(state => state.recentHistoryError);
   const loadRecentConversations = useSessionHistoryStore(state => state.loadRecentConversations);
   const viewedUpdates = useWebChatDockStore(state => state.viewedUpdates);
   const viewedUpdateEpoch = useWebChatDockStore(state => state.viewedUpdateEpoch);
@@ -1475,7 +1476,9 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
         disabled?: boolean;
       }
     >();
-    const sourceSummaries = includeRecentHistory ? summaries : [];
+    const sourceSummaries = includeRecentHistory
+      ? summaries.filter(summary => !isRemoteWorkspaceContext || summary.sessionContext?.nativeHistory === true)
+      : [];
 
     for (const summary of sourceSummaries) {
       const taskPresentation = taskPresentationBySessionId[summary.id];
@@ -1506,6 +1509,9 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
 
     if (includeActiveSessions) {
       visibleStreamingSessionEntries.forEach(([sessionId, activeEntry]) => {
+        if (includeRecentHistory && isRemoteWorkspaceContext &&
+            (sourceSummaries.some(summary => summary.sessionContext?.nativeSourceSessionId === sessionId) ||
+             conversations[sessionId]?.sessionContext?.nativeHistory !== true && !entries.has(sessionId))) return;
         const existing = entries.get(sessionId);
         const persistedContext = existing?.summary.sessionContext ?? conversations[sessionId]?.sessionContext;
         const ownerDeviceId = activeEntry.deviceId?.trim() ||
@@ -1606,6 +1612,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
     }
 
     customEntries.forEach(entry => {
+      if (includeRecentHistory && isRemoteWorkspaceContext && entry.summary.sessionContext?.nativeHistory !== true) return;
       if (!entry || !entry.summary) {
         return;
       }
@@ -2402,6 +2409,16 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
             <div className="flex justify-center py-2">
               <div className="h-4 w-4 rounded-full border border-slate-500 border-t-transparent animate-spin" />
             </div>
+          ) : recentHistoryError && visibleDisplaySummaries.length === 0 ? (
+            <button
+              type="button"
+              aria-label={`${recentHistoryError} Retry`}
+              title={`${recentHistoryError} Retry`}
+              className="flex h-9 w-full items-center justify-center text-slate-500"
+              onClick={() => { void fetchSummaries(RECENT_CONVERSATIONS_PAGE_SIZE, 0, { force: true }); }}
+            >
+              <AlertTriangle size={14} />
+            </button>
           ) : visibleDisplaySummaries.length === 0 ? (
             <div className="flex justify-center py-2">
               <div
@@ -3098,9 +3115,29 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
             hideHeader ? 'flex-1' : 'flex-1 pb-3'
           }`}
         >
+          {recentHistoryError && visibleDisplaySummaries.length > 0 && (
+            <div role="alert" className="px-2 py-1 text-xs text-slate-500">
+              {recentHistoryError}{' '}
+              <button type="button" className="underline underline-offset-2"
+                onClick={() => { void fetchSummaries(RECENT_CONVERSATIONS_PAGE_SIZE, 0, { force: true }); }}>
+                Retry
+              </button>
+            </div>
+          )}
           {loading && visibleDisplaySummaries.length === 0 ? (
             <div className="py-2 text-center text-xs text-slate-400">
               {t('common.status.loading')}
+            </div>
+          ) : recentHistoryError && visibleDisplaySummaries.length === 0 ? (
+            <div role="alert" className="py-2 text-center text-xs text-slate-500">
+              <p>{recentHistoryError}</p>
+              <button
+                type="button"
+                className="mt-1 underline underline-offset-2"
+                onClick={() => { void fetchSummaries(RECENT_CONVERSATIONS_PAGE_SIZE, 0, { force: true }); }}
+              >
+                Retry
+              </button>
             </div>
           ) : visibleDisplaySummaries.length === 0 ? (
             <div className="py-2 text-center text-xs text-slate-400">

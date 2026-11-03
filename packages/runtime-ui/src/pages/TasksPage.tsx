@@ -3475,18 +3475,14 @@ export const TasksPage = React.memo(function TasksPage() {
       workspaceDeviceDescriptions={workspaceDeviceDescriptions}
       devicePreviewSrcs={devicePreviewSrcs}
       onOpenAgentSettings={target => {
-        const targetName = target.agentName.trim().toLowerCase();
-        const matchingAgent = agents.find(candidate => {
-          const candidateId = normalizePrimaryAssistantAgentId(candidate.id);
-          return (
-            candidateId === normalizePrimaryAssistantAgentId(target.agentId) ||
-            candidate.name?.trim().toLowerCase() === targetName
-          );
-        });
-        const workspaceAgentId =
-          normalizePrimaryAssistantAgentId(matchingAgent?.id ?? target.agentId) ?? taskAgentId;
+        if (target.device && target.device.deviceId !== headerSelectorSelectedDeviceId) {
+          if (!selectTaskEmployeeDevice(target.device.deviceId)) {
+            onSelectRemoteHeaderDevice?.(target.device.deviceId);
+            navigateHeaderSelectorDevice(target.device.deviceId);
+          }
+        }
         openAgentConfigForTarget({
-          agentId: workspaceAgentId,
+          agentId: normalizePrimaryAssistantAgentId(target.agentId) ?? ROOT_AGENT_ID,
           agentName: target.agentName,
           device: target.device,
         });

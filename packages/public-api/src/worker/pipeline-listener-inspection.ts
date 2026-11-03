@@ -1,6 +1,6 @@
 import type { components } from '@aglit-ai/types/generated/public-api-types';
 import { strictObject, idPattern, type PipelineJob } from './pipeline-contract';
-import { parseWindowsDesktopProfile, windowsDesktopDevice, windowsDesktopHost } from './pipeline-desktop-qualification';
+import { parseWindowsDesktopProfile, windowsDesktopDevice, windowsDesktopHost, macDesktopDevice, macDesktopHost } from './pipeline-desktop-qualification';
 export type ListenerInspection = components['schemas']['PipelineListenerHandoffInspection'];
 function originalWindowsTarget(job: PipelineJob | undefined): boolean {
   const u=job?.listenerUpdate;
@@ -17,7 +17,7 @@ export function unmutatedListenerTarget(job: PipelineJob | undefined, expectedUp
   const u=job?.listenerUpdate;
   if(!u)return false;
   const mac=job?.listenerPlatform===undefined&&u?.version===2&&
-    u.deviceId==='6274c588cc041450'&&u.physicalHost==='allens-macbook-pro.tailnet.ts.net';
+    u.deviceId===macDesktopDevice&&u.physicalHost===macDesktopHost;
   return Boolean(job&&job.action==='resource-release'&&job.resourceId==='public-worker'&&job.flowId==='public-api'&&job.channel==='production'&&
     job.listenerUpdateOnly===true&&(mac||originalWindowsTarget(job))&&!job.listenerContinuation&&!job.listenerHandoffInspection&&
     job.state==='uncertain'&&job.updatedAt===expectedUpdatedAt&&(job.leaseExpiresAt??0)<Date.now()&&u?.source===job.sha&&

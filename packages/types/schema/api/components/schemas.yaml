@@ -3201,8 +3201,6 @@ components:
           type: boolean
         remoteAccessDeviceId:
           type: string
-        remoteAccessDeviceName:
-          type: string
         developerModeEnabled:
           type: boolean
         isDemoComputer:

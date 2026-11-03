@@ -34,7 +34,7 @@ Registered package Pipelines own normal production delivery after reviewed chang
 
 The [Mobile definition](../../packages/mobile-app/.aglit/pipelines.yaml) runs iOS Build → TestFlight → App Store, and Android Build → Internal testing → Google Play. Production publication follows store approval. A successful merge, local native build or TestFlight upload does not establish production availability.
 
-For release questions, inspect the authenticated [Pipelines dashboard](https://pipelines.aglit.ai/) and the package's source-bound live run, stage outcomes and store/publication evidence. Report queued, running, blocked, uploaded and published states separately. A later source can include the merged change; verify ancestry. If the live reader is unavailable, say the release state is unverified rather than assuming it is idle because this chat did not start a build. Historical checkpoints below do not replace a current observation.
+For release questions, open Account → Pipelines in the authenticated [Console](https://console.aglit.ai/) and inspect the package's source-bound live run, stage outcomes and store/publication evidence. The consolidated settings view shares Console's origin, session and device keys. Verify that production actually serves this view; a working local Console or the older standalone dashboard does not prove production adoption. Report queued, running, blocked, uploaded and published states separately. A later source can include the merged change; verify ancestry. If the live reader is unavailable, say the release state is unverified rather than assuming it is idle because this chat did not start a build. Historical checkpoints below do not replace a current observation.
 
 Manual deployment, retries, progression changes and release-hold overrides retain their explicit-request requirements. This delivery policy does not register a new pipeline, enable a disabled stage or certify an installed runner's health.
 
@@ -48,6 +48,14 @@ installed successor only after the receipt, SQL closure and actual child exit.
 Never replace this state using the uncommitted-activation recovery path. After
 restoring a selected worker, automatic adoption must still reconcile the current
 installed candidate; restoring an old worker alone does not finish adoption.
+
+An interrupted parent can also leave a newer prepared intent over an earlier
+committed activation of the same worker. When the exact prepared catalog digest
+and generation still match, reopen the catalog's saved binding for the normal
+drain/owner handoff. This path preserves nonempty repositories, queues and gates;
+it never activates the stranded intent or uses the empty-catalog replacement.
+Verify the worker-issued handoff receipt and actual child exit before successor
+admission. A live prior parent or worker remains protected.
 
 For the original Agle's empty-catalog case, the source-owned
 `packages/pipeline-app/scripts/reconcile-agle-controller.cjs` supports
@@ -80,13 +88,16 @@ already been provisioned.
 | Windows Store Host | Iris | Isolated native Windows build profile; preserve the employee runtime |
 | Mac App Store Host | Mike | Native macOS build profile and unattended Store signing |
 | iOS / TestFlight / App Store | Brian | Existing device SDK; no simulators |
-| Android / Google Play | Brian | Reuse Brian's mobile source/dependency caches |
+| Android / Google Play | Mike | Separate bounded Android lane; preserve existing desktop/Mac Store ownership and use Mike's own compiler caches |
+| Android emulator QA | Brian | Explicitly authorized task-owned emulator; stop after verification |
 | Installer acceptance | Miki | Canary only; no source builds or development Host installs |
 
 Run independent computers concurrently. Bound compiler workers on each computer
 so native builds leave memory and CPU available for the interactive desktop.
-Brian may run iOS and Android concurrently when measured memory and disk capacity
-allow it; serialize only those native phases that exceed his capacity. Reuse his
+Brian may run iOS builds and explicitly requested Android emulator QA when measured
+memory and disk capacity allow it. Mike may run his separate Android lane alongside
+other releases only while actual compiler, memory and disk capacity permit it;
+otherwise wait without interrupting the existing owner. Reuse his
 pnpm store and platform-specific Cargo, Gradle, CocoaPods and compiler caches;
 never share mutable compiler outputs between computers. Keep one pipeline/run
 view and one publication owner for each exact source, version and store target.

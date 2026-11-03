@@ -6,7 +6,7 @@ import {
 import { create } from 'zustand';
 
 import { runtimeAPI } from '../api/runtime-api';
-import { customerHostConfiguredAgent, isCustomerHostGuestView } from '../api/customer-host-transport';
+import { privateNativeRuntimeConfiguredAgent, isPrivateNativeRuntimeView } from '../api/private-native-runtime';
 import { getRemoteSessionToken } from '../config/api-auth-storage';
 import { executeTool } from '../hooks/useToolsAPI';
 import { getRemoteRuntime } from '../config/remote-runtime';
@@ -326,10 +326,10 @@ const loadAgentsFromRemoteApi = async (): Promise<Agent[]> => {
 
 // Load agents from backend unified API with fallback
 const loadAgentsFromBackend = async (): Promise<Agent[]> => {
-  if (isCustomerHostGuestView()) {
+  if (isPrivateNativeRuntimeView()) {
     // Read the one configured agent through the existing owner-bound SDK routes.
     // p1_agent manages arbitrary agents and is deliberately unavailable here.
-    const agentId = await customerHostConfiguredAgent();
+    const agentId = await privateNativeRuntimeConfiguredAgent();
     const agent = await runtimeAPI.getAgent(agentId);
     if (!agent || agent.id !== agentId) throw new Error('Original mini computer agent required');
     return [mapAgentConfigToAgent(agent)];

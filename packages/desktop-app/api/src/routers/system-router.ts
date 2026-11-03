@@ -131,6 +131,146 @@ const logResolvedOAuthUser = (userId: string, email?: string | null) => {
 };
 
 
+export const createGetSystemUserSettingsHandler = (deps?: SystemRouterDependencies) =>
+  createTypedHandler<'/system/user-settings', 'get'>(
+    async (_req, res) => {
+      try {
+        const userInformationService = container.resolve(UserInformationService);
+        const remoteAccessService = container.resolve<RemoteAccessService>('RemoteAccessService');
+        const systemSettingsService = container.resolve(SystemSettingsService);
+        const storageManager =
+          deps?.storageManager || container.resolve<FileStorageManager>('FileStorageManager');
+
+        let userId = 'default-user';
+
+        try {
+          const unifiedStorage = await storageManager.get<UnifiedOAuthStorage>(
+            OAuthStorageHelper.STORAGE_KEY,
+            'sessions'
+          );
+
+          if (
+            unifiedStorage &&
+            unifiedStorage.userSessions &&
+            Object.keys(unifiedStorage.userSessions).length > 0
+          ) {
+            const mostRecentSession = OAuthStorageHelper.getMostRecentSession(unifiedStorage);
+            if (mostRecentSession?.user?.id) {
+              userId = mostRecentSession.user.id;
+              logResolvedOAuthUser(userId, mostRecentSession.user.email);
+            }
+          }
+        } catch (resolveError) {
+          console.warn(
+            '⚠️ [SystemSettings] Failed to resolve OAuth session for anywhere access lookup:',
+            resolveError instanceof Error ? resolveError.message : resolveError
+          );
+        }
+
+        const systemSettings = await systemSettingsService.getSettings();
+        const twoFactorRequired = await systemSettingsService.isAnywhereAccessTwoFactorRequired();
+        const developerModeEnabled = await systemSettingsService.isDeveloperModeEnabled();
+        const isDemoComputer = await systemSettingsService.isDemoComputer();
+        const demoModeEnabled = await systemSettingsService.isDemoModeEnabled();
+        const toolApprovalMode = await systemSettingsService.getToolApprovalMode();
+        const wakeWordSummonEnabled = await systemSettingsService.isWakeWordSummonEnabled();
+        const interactiveLearningEnabled =
+          await systemSettingsService.isInteractiveLearningEnabled();
+        const interactiveLearningDiarizationEnabled =
+          await systemSettingsService.isInteractiveLearningDiarizationEnabled();
+        const showHiddenChats = await systemSettingsService.isShowHiddenChatsEnabled();
+        const showEnterpriseExtensionSetup =
+          await systemSettingsService.isShowEnterpriseExtensionSetupEnabled();
+        const biometricToolApprovalEnabled =
+          await systemSettingsService.isBiometricToolApprovalEnabled();
+        const speakReasoningEnabled = await systemSettingsService.isSpeakReasoningEnabled();
+        const voiceBasedApprovalsEnabled =
+          await systemSettingsService.isVoiceBasedApprovalsEnabled();
+        const providerSettings = systemSettings.providerSettings ?? {};
+
+        // Get user and return their LLM provider setting and remote access setting
+        try {
+          const userResponse = await userInformationService.getUser(userId).catch(() => null);
+          let user = userResponse?.user ?? null;
+          let enableAnywhereAccess = await remoteAccessService.getUserRemoteAccessSetting(userId);
+
+          if ((!user || !enableAnywhereAccess) && userId !== 'default-user') {
+            const fallbackUserResponse = await userInformationService
+              .getUser('default-user')
+              .catch(() => null);
+            if (!user && fallbackUserResponse?.user) {
+              user = fallbackUserResponse.user;
+            }
+            if (!enableAnywhereAccess) {
+              const defaultUserSetting =
+                await remoteAccessService.getUserRemoteAccessSetting('default-user');
+              enableAnywhereAccess = defaultUserSetting;
+            }
+          }
+
+          if (!user) {
+            throw new Error(`User ${userId} not found`);
+          }
+
+          res.json({
+            success: true,
+            settings: {
+              userId: user.id,
+              providerSettings,
+              enableAnywhereAccess,
+              remoteAccessDeviceId: systemSettings.remoteAccessDeviceId,
+              requireTwoFactor: twoFactorRequired,
+              developerModeEnabled,
+              isDemoComputer,
+              demoModeEnabled,
+              toolApprovalMode,
+              wakeWordSummonEnabled,
+              interactiveLearningEnabled,
+              interactiveLearningDiarizationEnabled,
+              showHiddenChats,
+              showEnterpriseExtensionSetup,
+              biometricToolApprovalEnabled,
+              speakReasoningEnabled,
+              voiceBasedApprovalsEnabled,
+              preferredUIMode: systemSettings.preferredUIMode === 'voice' ? 'voice' : 'text',
+              createdAt: user.createdAt,
+              updatedAt: user.updatedAt,
+            },
+          } as any);
+        } catch (error) {
+          // User doesn't exist yet, return empty settings
+          res.json({
+            success: true,
+            settings: {
+              requireTwoFactor: twoFactorRequired,
+              providerSettings,
+              remoteAccessDeviceId: systemSettings.remoteAccessDeviceId,
+              developerModeEnabled,
+              isDemoComputer,
+              demoModeEnabled,
+              toolApprovalMode,
+              wakeWordSummonEnabled,
+              interactiveLearningEnabled,
+              interactiveLearningDiarizationEnabled,
+              showHiddenChats,
+              showEnterpriseExtensionSetup,
+              biometricToolApprovalEnabled,
+              speakReasoningEnabled,
+              voiceBasedApprovalsEnabled,
+              preferredUIMode: systemSettings.preferredUIMode === 'voice' ? 'voice' : 'text',
+            },
+          } as any);
+        }
+      } catch (error) {
+        console.error('Get user settings error:', error);
+        res.status(500).json({
+          success: false,
+          error: 'Failed to get user settings',
+        });
+      }
+    }
+  );
+
 export function createSystemRouter(
   deps?: SystemRouterDependencies,
   config?: BaseRouterConfig
@@ -1341,146 +1481,7 @@ export function createSystemRouter(
   });
 
   // User settings endpoints
-  const getUserSettingsHandler = createTypedHandler<'/system/user-settings', 'get'>(
-    async (_req, res) => {
-      try {
-        const userInformationService = container.resolve(UserInformationService);
-        const remoteAccessService = container.resolve<RemoteAccessService>('RemoteAccessService');
-        const systemSettingsService = container.resolve(SystemSettingsService);
-        const storageManager =
-          deps?.storageManager || container.resolve<FileStorageManager>('FileStorageManager');
-
-        let userId = 'default-user';
-
-        try {
-          const unifiedStorage = await storageManager.get<UnifiedOAuthStorage>(
-            OAuthStorageHelper.STORAGE_KEY,
-            'sessions'
-          );
-
-          if (
-            unifiedStorage &&
-            unifiedStorage.userSessions &&
-            Object.keys(unifiedStorage.userSessions).length > 0
-          ) {
-            const mostRecentSession = OAuthStorageHelper.getMostRecentSession(unifiedStorage);
-            if (mostRecentSession?.user?.id) {
-              userId = mostRecentSession.user.id;
-              logResolvedOAuthUser(userId, mostRecentSession.user.email);
-            }
-          }
-        } catch (resolveError) {
-          console.warn(
-            '⚠️ [SystemSettings] Failed to resolve OAuth session for anywhere access lookup:',
-            resolveError instanceof Error ? resolveError.message : resolveError
-          );
-        }
-
-        const systemSettings = await systemSettingsService.getSettings();
-        const twoFactorRequired = await systemSettingsService.isAnywhereAccessTwoFactorRequired();
-        const developerModeEnabled = await systemSettingsService.isDeveloperModeEnabled();
-        const isDemoComputer = await systemSettingsService.isDemoComputer();
-        const demoModeEnabled = await systemSettingsService.isDemoModeEnabled();
-        const toolApprovalMode = await systemSettingsService.getToolApprovalMode();
-        const wakeWordSummonEnabled = await systemSettingsService.isWakeWordSummonEnabled();
-        const interactiveLearningEnabled =
-          await systemSettingsService.isInteractiveLearningEnabled();
-        const interactiveLearningDiarizationEnabled =
-          await systemSettingsService.isInteractiveLearningDiarizationEnabled();
-        const showHiddenChats = await systemSettingsService.isShowHiddenChatsEnabled();
-        const showEnterpriseExtensionSetup =
-          await systemSettingsService.isShowEnterpriseExtensionSetupEnabled();
-        const biometricToolApprovalEnabled =
-          await systemSettingsService.isBiometricToolApprovalEnabled();
-        const speakReasoningEnabled = await systemSettingsService.isSpeakReasoningEnabled();
-        const voiceBasedApprovalsEnabled =
-          await systemSettingsService.isVoiceBasedApprovalsEnabled();
-        const providerSettings = systemSettings.providerSettings ?? {};
-
-        // Get user and return their LLM provider setting and remote access setting
-        try {
-          const userResponse = await userInformationService.getUser(userId).catch(() => null);
-          let user = userResponse?.user ?? null;
-          let enableAnywhereAccess = await remoteAccessService.getUserRemoteAccessSetting(userId);
-
-          if ((!user || !enableAnywhereAccess) && userId !== 'default-user') {
-            const fallbackUserResponse = await userInformationService
-              .getUser('default-user')
-              .catch(() => null);
-            if (!user && fallbackUserResponse?.user) {
-              user = fallbackUserResponse.user;
-            }
-            if (!enableAnywhereAccess) {
-              const defaultUserSetting =
-                await remoteAccessService.getUserRemoteAccessSetting('default-user');
-              enableAnywhereAccess = defaultUserSetting;
-            }
-          }
-
-          if (!user) {
-            throw new Error(`User ${userId} not found`);
-          }
-
-          res.json({
-            success: true,
-            settings: {
-              userId: user.id,
-              providerSettings,
-              enableAnywhereAccess,
-              remoteAccessDeviceId: systemSettings.remoteAccessDeviceId,
-              remoteAccessDeviceName: systemSettings.remoteAccessDeviceName,
-              requireTwoFactor: twoFactorRequired,
-              developerModeEnabled,
-              isDemoComputer,
-              demoModeEnabled,
-              toolApprovalMode,
-              wakeWordSummonEnabled,
-              interactiveLearningEnabled,
-              interactiveLearningDiarizationEnabled,
-              showHiddenChats,
-              showEnterpriseExtensionSetup,
-              biometricToolApprovalEnabled,
-              speakReasoningEnabled,
-              voiceBasedApprovalsEnabled,
-              preferredUIMode: systemSettings.preferredUIMode === 'voice' ? 'voice' : 'text',
-              createdAt: user.createdAt,
-              updatedAt: user.updatedAt,
-            },
-          } as any);
-        } catch (error) {
-          // User doesn't exist yet, return empty settings
-          res.json({
-            success: true,
-            settings: {
-              requireTwoFactor: twoFactorRequired,
-              providerSettings,
-              remoteAccessDeviceId: systemSettings.remoteAccessDeviceId,
-              remoteAccessDeviceName: systemSettings.remoteAccessDeviceName,
-              developerModeEnabled,
-              isDemoComputer,
-              demoModeEnabled,
-              toolApprovalMode,
-              wakeWordSummonEnabled,
-              interactiveLearningEnabled,
-              interactiveLearningDiarizationEnabled,
-              showHiddenChats,
-              showEnterpriseExtensionSetup,
-              biometricToolApprovalEnabled,
-              speakReasoningEnabled,
-              voiceBasedApprovalsEnabled,
-              preferredUIMode: systemSettings.preferredUIMode === 'voice' ? 'voice' : 'text',
-            },
-          } as any);
-        }
-      } catch (error) {
-        console.error('Get user settings error:', error);
-        res.status(500).json({
-          success: false,
-          error: 'Failed to get user settings',
-        });
-      }
-    }
-  );
+  const getUserSettingsHandler = createGetSystemUserSettingsHandler(deps);
 
   const updateUserSettingsHandler = createTypedHandler<'/system/user-settings', 'put'>(
     async (req, res) => {
@@ -1495,10 +1496,11 @@ export function createSystemRouter(
             Object.prototype.hasOwnProperty.call(req.body ?? {}, 'requireTwoFactor') ||
             Object.prototype.hasOwnProperty.call(req.body ?? {}, 'requireAnywhereAccessTwoFactor'))
           return res.status(403).json({ success: false, error: 'desktop_agent_settings_required' });
+        if (Object.prototype.hasOwnProperty.call(req.body ?? {}, 'remoteAccessDeviceName'))
+          return res.status(400).json({ success: false, error: 'Use the employee profile name' });
         const {
           preferredUIMode,
           remoteAccessDeviceId,
-          remoteAccessDeviceName,
           developerModeEnabled,
           isDemoComputer,
           demoModeEnabled,
@@ -1525,16 +1527,6 @@ export function createSystemRouter(
           return res.status(400).json({
             success: false,
             error: 'remoteAccessDeviceId must be a string value',
-          });
-        }
-        if (
-          remoteAccessDeviceName !== undefined &&
-          remoteAccessDeviceName !== null &&
-          typeof remoteAccessDeviceName !== 'string'
-        ) {
-          return res.status(400).json({
-            success: false,
-            error: 'remoteAccessDeviceName must be a string value',
           });
         }
         if (developerModeEnabled !== undefined && typeof developerModeEnabled !== 'boolean') {
@@ -1619,9 +1611,7 @@ export function createSystemRouter(
         if (typeof remoteAccessDeviceId === 'string') {
           settingsUpdate.remoteAccessDeviceId = remoteAccessDeviceId.trim();
         }
-        if (typeof remoteAccessDeviceName === 'string') {
-          settingsUpdate.remoteAccessDeviceName = remoteAccessDeviceName.trim();
-        }
+
         if (typeof demoModeEnabled === 'boolean') {
           settingsUpdate.demoModeEnabled = demoModeEnabled;
         }
@@ -1689,7 +1679,6 @@ export function createSystemRouter(
             preferredUIMode: systemSettings.preferredUIMode === 'voice' ? 'voice' : 'text',
             enableAnywhereAccess: finalRemoteAccessSetting,
             remoteAccessDeviceId: systemSettings.remoteAccessDeviceId,
-            remoteAccessDeviceName: systemSettings.remoteAccessDeviceName,
             updatedAt: user.updatedAt,
           },
         } as any);
@@ -1792,7 +1781,6 @@ export function createSystemRouter(
           providerSettings: systemSettings.providerSettings ?? {},
           enableAnywhereAccess: systemSettings.enableAnywhereAccess ?? false,
           remoteAccessDeviceId: systemSettings.remoteAccessDeviceId,
-          remoteAccessDeviceName: systemSettings.remoteAccessDeviceName,
           requireTwoFactor: twoFactorRequired,
           toolApprovalMode,
           wakeWordSummonEnabled,
@@ -2514,7 +2502,8 @@ export function createSystemRouter(
         const identity = await readRemoteDeviceIdentity(identityStorage.userDataPath);
         const deviceIdentityFingerprint = identity.fingerprint;
         if (managedOverrides.deviceId) {
-          const deviceInfo = getDeviceInfo(managedOverrides.deviceName);
+          const employee = await container.resolve<{ getInstalledEmployee(): Promise<{ name: string }> }>('AgentManagementService').getInstalledEmployee();
+          const deviceInfo = getDeviceInfo(employee.name);
           res.json({
             success: true,
             status: {
@@ -2538,9 +2527,8 @@ export function createSystemRouter(
         ]);
         const remoteAccessDeviceId =
           await systemSettingsService.getSetting<string>('remoteAccessDeviceId');
-        const remoteAccessDeviceName =
-          await systemSettingsService.getSetting<string>('remoteAccessDeviceName');
-        const deviceInfo = getDeviceInfo(managedOverrides.deviceName ?? remoteAccessDeviceName);
+        const employee = await container.resolve<{ getInstalledEmployee(): Promise<{ name: string }> }>('AgentManagementService').getInstalledEmployee();
+        const deviceInfo = getDeviceInfo(employee.name);
 
         res.json({
           success: true,

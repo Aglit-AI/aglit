@@ -55,13 +55,16 @@ the real Codex login and browser/computer-use acceptance remain product checks.
 The explicit produce form is `--produce
 --confirm-reviewed-vendor-bootstrap-producer`; flags do not replace native queue,
 source, compiler and signing admission. The producer never executes the helper or
-starts a VM. It observes the original build VM's Apple compiler, freezes all
+starts a VM. It supports the original admitted physical or virtual Apple Silicon
+build Mac and its root-owned Apple Xcode or Command Line Tools compiler. It freezes all
 source/import bytes, maps task source paths to a neutral compilation prefix,
 signs a new flat hardened helper with no entitlements and verifies its relocated
 signature. `AglitVendorBootstrap.bundle` is a signed resource-only packet containing
 the helper, its native manifest and the genuine compilation receipt. Packaging
 verifies the sealed packet before extracting the fixed helper/manifest resources;
 a caller-created JSON manifest is not signing or source authority.
+
+For a dedicated Developer ID keychain, use the closed `aglit-customer-vendor-bootstrap-producer-input-v2` input with `signingKeychain` pointing to the build account’s existing `~/Library/Keychains/aglit-desktop-developer-id.keychain-db`. Prepare that keychain through the normal GUI-session signing helper; the producer selects it explicitly and preserves the global search list. Job output remains under that account’s Pipeline artifacts directory. Source, native queue, compiler signature, file custody and publisher checks remain required.
 
 Primary references: [Tart's pinned attached Exec implementation](https://github.com/cirruslabs/tart/blob/2.32.1/Sources/tart/Commands/Exec.swift),
 [official vendor base recipe](https://github.com/cirruslabs/macos-image-templates/blob/main/templates/base.pkr.hcl),

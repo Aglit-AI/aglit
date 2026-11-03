@@ -1,3 +1,5 @@
+import { isPrivateSshStream, isPrivateSshOperation, mayOpenPrivateSsh } from './private-ssh-policy';
+import { permitsPrivateSshTransport } from './private-device-transport';
 import { enrolledComputerIdentity } from '../computer-identity';
 import { fetchDeviceRequest } from './private-device-transport';
 import { mobileSubscriptionStatus, type MobileBillingEnv } from '../mobile-subscription-service';
@@ -1412,8 +1414,15 @@ export const createRemoteRequestMiddleware = (): MiddlewareHandler => createAuth
   },
   authorize: async (c, inputs, principal) => {
     const empty = { deviceId: null, workspaceId: null, selectedDevice: null, selectedRecord: null, visibleDevices: [], allowedDeviceIds: [], remoteSessionDeviceId: null };
-    if (principal.kind === 'public' || principal.kind === 'handler-capability') return empty;
     const env = getRemoteEnv(c);
+    const ownerOnlySsh = isPrivateSshOperation(inputs.pathname);
+    if (ownerOnlySsh) {
+      let privateTransport = false;
+      try { privateTransport = permitsPrivateSshTransport(env, inputs.target.deviceId || ''); } catch { /* Invalid transport stays denied. */ }
+      if (!privateTransport || principal.kind !== 'human' || principal.mechanism === 'impersonation')
+        return c.json({ error: 'private_ssh_owner_required' }, 403);
+    }
+    if (principal.kind === 'public' || principal.kind === 'handler-capability') return empty;
     const pipelineCatalog = inputs.pathname === '/remote-access/api/pipelines' && !inputs.target.explicitDevice;
     const suppliedDevices = [...inputs.claims.deviceIds];
     const workspaceIds = [...inputs.claims.workspaceIds];
@@ -1445,7 +1454,7 @@ export const createRemoteRequestMiddleware = (): MiddlewareHandler => createAuth
         const identity = await enrolledComputerIdentity(env, deviceId);
         const ownedDevice = identity?.ownerUserId === userId ? owned?.devices?.find(device =>
           remoteDeviceIdsMatch(device.deviceId, deviceId) && device.enabled !== false) : undefined;
-        const shared = !ownedDevice && (catalogPolicy ? catalogPolicy.has(deviceId) :
+        const shared = !ownerOnlySsh && !ownedDevice && (catalogPolicy ? catalogPolicy.has(deviceId) :
           (await teamAccess.devices([deviceId], workspaceId)).has(deviceId));
         if (!ownedDevice && !shared) { decisions.set(deviceId, false); return false; }
         const record = await loadGlobalDeviceRegistrationByDeviceId(env, deviceId) ?? ownedDevice ?? null;
@@ -3385,6 +3394,14 @@ const handleChatRequest = async (c: HonoRequestContext) => {
   // Handle WebSocket upgrade requests (e.g., /voice/ws)
   const upgradeHeader = c.req.header('Upgrade');
   if (upgradeHeader?.toLowerCase() === 'websocket') {
+    if (isPrivateSshStream(forwardedPath) || isPrivateSshStream(url.pathname)) {
+      // Never create public ingress or use the development public fallback for
+      // SSH. A team viewer or employee grant is insufficient for a shell stream.
+      const context = getAuthorizedRemoteContext(c);
+      const identity = requestedDeviceId ? await enrolledComputerIdentity(env, requestedDeviceId) : null;
+      if (!mayOpenPrivateSsh(env, context, identity, requestedDeviceId || ''))
+        return c.json({ error: 'private_ssh_owner_required' }, 403);
+    }
     // Validate WebSocket path against allowlist
     if (!isAllowedWebSocketPath(forwardedPath) && !isAllowedWebSocketPath(url.pathname)) {
       console.warn(

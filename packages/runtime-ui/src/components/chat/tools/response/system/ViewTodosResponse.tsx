@@ -56,6 +56,8 @@ const extractToolText = (result: unknown): string => {
     return result;
   }
   if (!result || typeof result !== 'object') return '';
+  const text = (result as { text?: unknown }).text;
+  if (typeof text === 'string') return text;
   const content = (result as { content?: unknown }).content;
   if (typeof content === 'string') {
     return content;
@@ -90,7 +92,7 @@ export const parseTodoItemsFromToolText = (text: string): TodoItem[] =>
     .filter((item): item is TodoItem => Boolean(item));
 
 /** Response preview for p1_todo action=view - shows the current todo list snapshot */
-export const ViewTodosResponse = memo(({ result, _meta }: ToolResponseProps) => {
+export const ViewTodosResponse = memo(({ result, _meta, isError }: ToolResponseProps) => {
   const { t } = useTypedTranslation();
   // Extract typed output from execution._meta.result (first-party tools nest data here)
   const typedResult = extractTypedOutput<ViewTodosToolOutput>(result, _meta);
@@ -111,7 +113,7 @@ export const ViewTodosResponse = memo(({ result, _meta }: ToolResponseProps) => 
   );
   const nextTodos = structuredTodos.length > 0 ? structuredTodos : persistedTodos;
   const retainedTodosRef = useRef<TodoItem[]>([]);
-  if (nextTodos.length > 0) {
+  if (nextTodos.length > 0 || Array.isArray(typedResult?.items)) {
     retainedTodosRef.current = nextTodos;
   }
   const todos = nextTodos.length > 0 ? nextTodos : retainedTodosRef.current;
@@ -135,6 +137,8 @@ export const ViewTodosResponse = memo(({ result, _meta }: ToolResponseProps) => 
         <TodoListSnapshot todos={todos} />
       ) : hasDefinitiveEmptyState ? (
         <div className="text-[10px] text-slate-400 italic">{t('toolResponse.noTodos')}</div>
+      ) : (result != null || isError || _meta?.isExecuting === false) ? (
+        <div className="text-[10px] text-slate-400 italic">{isError ? 'Could not load todos.' : 'No todo list returned.'}</div>
       ) : (
         <div className="flex items-center gap-1.5 text-[10px] text-muted-foreground">
           <Loader2 size={11} className="animate-spin" aria-hidden="true" />

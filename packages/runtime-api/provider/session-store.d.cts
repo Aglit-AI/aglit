@@ -9,6 +9,7 @@ export type NativeSessionSnapshot = {
         conversation: SessionConversation;
         threadId?: string;
         interrupted?: boolean;
+        todos?: import("@aglit-ai/types").SessionTodoItem[];
     }>;
 };
 export type NativeSessionPersistence = {
@@ -35,7 +36,10 @@ export type NativeProviderEvent = {
     threadId: string;
 };
 export type NativeSessionRunner = {
-    run(message: string, signal: AbortSignal): Promise<string | void>;
+    run(message: string, signal: AbortSignal, clientMessageId?: string): Promise<string | void>;
+    prepareVoice?(signal: AbortSignal): Promise<string>;
+    observeVoiceTurn?(turnId: string, signal: AbortSignal): Promise<string>;
+    releaseVoice?(): void;
 };
 export type NativeSessionRunnerFactory = (session: {
     sessionId: string;
@@ -90,6 +94,7 @@ export declare class NativeSessionStore {
     requestUserInput(sessionId: string, request: CodexUserInputRequest, signal: AbortSignal): Promise<CodexUserInputResponse>;
     decideUserInput(sessionId: string, id: string, answers: CodexUserInputResponse['answers'] | null): Promise<void>;
     isBusy(): boolean;
+    todo(sessionId: string, input: unknown): Promise<Record<string, unknown>>;
     setChatTitle(sessionId: string, title: string): Promise<{
         action: string;
         success: boolean;
@@ -101,6 +106,12 @@ export declare class NativeSessionStore {
         ticketId: string;
     }): Promise<void>;
     conversation(sessionId: string): SessionConversation;
+    setVoiceMode(sessionId: string, voiceMode: boolean): Promise<void>;
+    /** Native-host capability only. The store owns the original chat binding. */
+    nativeThreadId(sessionId: string): string;
+    prepareNativeVoiceThread(sessionId: string): Promise<string>;
+    observeNativeVoiceTurn(sessionId: string, threadId: string, turnId: string): Promise<void>;
+    releaseNativeVoiceThread(sessionId: string): void;
     summaries(): {
         id: string;
         sessionId: string;

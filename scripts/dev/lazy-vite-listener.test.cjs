@@ -1,0 +1,56 @@
+'use strict';
+const {test} = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs/promises');
+const os = require('node:os');
+const path = require('node:path');
+const {listenLazyVite} = require('./lazy-vite-listener.cjs');
+
+test('real Vite stays cold, serves concurrent requests, sends HMR and survives restart', async () => {
+  const {createServer} = await import('vite');
+  const {WebSocket} = require('ws');
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'aglit-lazy-vite-'));
+  let starts = 0;
+  let vite;
+  let socket;
+  const listener = await listenLazyVite({port: 0, create: async () => {
+    starts++;
+    vite = await createServer({root, configFile: false, logLevel: 'silent',
+      server: {host: '127.0.0.1', port: 0, strictPort: false, hmr: {path: '/__test_hmr'}},
+      cacheDir: path.join(root, '.vite'), optimizeDeps: {noDiscovery: true, include: []}});
+    return vite;
+  }});
+  try {
+    await fs.writeFile(path.join(root, 'index.html'), '<h1>lazy surface</h1><script type="module" src="/main.js"></script>');
+    await fs.writeFile(path.join(root, 'main.js'), 'export const value = 1; if (import.meta.hot) import.meta.hot.accept();');
+    assert.equal(starts, 0, 'listening alone must not create a Vite graph');
+    const origin = `http://127.0.0.1:${listener.port}`;
+    const request = url => fetch(url, {headers: {connection: 'close'}});
+    const pages = await Promise.all(Array.from({length: 4}, async () => (await request(origin)).text()));
+    assert.ok(pages.every(text => text.includes('lazy surface') && text.includes('/@vite/client')));
+    assert.equal(starts, 1, 'concurrent cold clients share initialization');
+    assert.match(await (await request(origin + '/main.js')).text(), /value = 1/);
+    const token = vite.config.webSocketToken;
+    socket = new WebSocket(origin.replace('http:', 'ws:') + '/__test_hmr?token=' + token, 'vite-hmr');
+    const update = new Promise((resolve, reject) => {
+      const timeout = setTimeout(() => reject(Error('No HMR update through public listener')), 10000);
+      socket.on('error', reject);
+      socket.on('message', data => {
+        const value = JSON.parse(String(data));
+        if (value.type === 'connected') {
+          void fs.writeFile(path.join(root, 'main.js'), 'export const value = 2; if (import.meta.hot) import.meta.hot.accept();');
+        }
+        if (value.type === 'update') {clearTimeout(timeout); resolve(value);}
+      });
+    });
+    assert.equal((await update).updates[0].path, '/main.js');
+    socket.close();
+    await vite.restart();
+    assert.match(await (await request(origin + '/main.js')).text(), /value = 2/);
+    assert.equal(starts, 1);
+  } finally {
+    socket?.terminate();
+    await listener.close();
+    await fs.rm(root, {recursive: true, force: true});
+  }
+});

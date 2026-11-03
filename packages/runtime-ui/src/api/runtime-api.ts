@@ -3,6 +3,7 @@ import { rememberNativeWarmChatRead, nativeChatReadScope, rememberWarmChatRead, 
 import {isCustomerHostGuestView,customerHostResponse,customerHostChatReceipt} from './customer-host-transport';
 import { mobileNativeRuntimeBridge, isPrivateNativeRuntimeView, privateNativeRuntimeResponse } from './private-native-runtime';
 import { decodeRemoteHttpResponse } from '@aglit-ai/crypto/remote-http-channel';
+import { canRepairRemoteChannelRead } from '../utils/remoteChannelReadRecovery';
 import { verifyRemoteBootstrapIdentity, readVerifiedDeviceFingerprint } from './verified-device-identity';
 import { getRemoteUserEmail } from '../config/api-auth-storage';
 import { isLocalDesktopRoute } from '../config/remote-route-paths';
@@ -488,6 +489,7 @@ export interface GetChatOptions {
   includeFullToolData?: boolean;
   messageLimit?: number;
   messageOffset?: number;
+  messageCursor?: string;
   toolExecutionLimit?: number;
   toolExecutionOffset?: number;
 }
@@ -1929,9 +1931,17 @@ const buildHeaders = async (
   let signingHeaders: Record<string, string> | null = null;
 
   if (isRemoteSessionContext && !isPublicAuthPath(_path)) {
+    const sessionToken = options?.remoteSessionTokenOverride ?? getRemoteSessionToken();
+    if (!sessionToken) {
+      dispatchRemoteSessionAuthRequired('runtime-api', 'missing_session');
+      const error = new Error('Remote session required - please re-authenticate');
+      (error as any).status = 401;
+      (error as any).body = { reason: 'missing_session' };
+      throw error;
+    }
     signingHeaders = await getSigningHeaders(body ?? {}, {
       method: _method, path: buildUrlForContext(context, _path, options),
-      sessionToken: options?.remoteSessionTokenOverride ?? getRemoteSessionToken() ?? '',
+      sessionToken,
     });
     if (!signingHeaders) throw new Error('Verified remote signing identity unavailable');
   }
@@ -2376,7 +2386,8 @@ const makeRequest = async <T>(
     void publicAuthRecoveryAttempted;
     if (
       isRemoteSessionContext &&
-      parseErrorCode === 'encrypted_response_decrypt_failed' &&
+      (parseErrorCode === 'encrypted_response_decrypt_failed' ||
+        canRepairRemoteChannelRead(method, parseError, remoteDecryptRecoveryAttempted)) &&
       typeof window !== 'undefined'
     ) {
       if (!remoteDecryptRecoveryAttempted) {
@@ -3457,6 +3468,7 @@ export class RuntimeAPI {
     appendBooleanParam('includeFullToolData', options?.includeFullToolData, false);
     appendNumberParam('messageLimit', options?.messageLimit);
     appendNumberParam('messageOffset', options?.messageOffset);
+    if (options?.messageCursor) queryParams.set('messageCursor', options.messageCursor);
     appendNumberParam('toolExecutionLimit', options?.toolExecutionLimit);
     appendNumberParam('toolExecutionOffset', options?.toolExecutionOffset);
     // A device-scoped read resolves its employee on the server. An explicit

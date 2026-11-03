@@ -510,6 +510,11 @@ export class ChatTool extends ChatInvocationTool {
     }
     const action = normalizeChatAction(rawAction);
 
+    if (Object.prototype.hasOwnProperty.call(args, 'model_connection_source') &&
+        (action !== 'send_message' || (args as { model_connection_source?: unknown }).model_connection_source !== 'device')) {
+      return this.createErrorResult('model_connection_source must be device for send_message. No chat action was performed.');
+    }
+
     if (!action) {
       return this.createErrorResult(
         `action is required. Valid actions: ${VALID_CHAT_ACTIONS.join(', ')}. Use action="send_message" to start or continue a session.`
@@ -523,6 +528,7 @@ export class ChatTool extends ChatInvocationTool {
       ['workspaceId', 'workspace_id'],
       ['createSessionId', 'create_session_id'],
       ['chatModel', 'chat_model'],
+      ['modelConnectionSource', 'model_connection_source'],
       ['reasoningEffort', 'reasoning_effort'],
       ['toolIds', 'tool_ids'],
       ['completionMode', 'completion_mode'],
@@ -1217,7 +1223,8 @@ export class ChatTool extends ChatInvocationTool {
         normalizedSessionContext,
         visionProviderForSession,
         visionModelForSession,
-        agentConfig.version ?? null
+        agentConfig.version ?? null,
+        undefined, undefined, undefined, args.model_connection_source
       );
       await this.persistTaskRuntimeIdentity(sessionPath, context);
       if (createdSessionId) {
@@ -1433,7 +1440,8 @@ export class ChatTool extends ChatInvocationTool {
       agentConfig.version ?? null,
       normalizeExplicitToolIds(agentConfig.toolIds),
       reasoningEffortForSession,
-      requestReasoningEffort
+      requestReasoningEffort,
+      args.model_connection_source
     );
     await this.persistTaskRuntimeIdentity(sessionPath, context);
     await this.persistTaskRequesterIdentity(sessionPath, context);
@@ -1819,7 +1827,7 @@ export class ChatTool extends ChatInvocationTool {
     const sessionProvider = normalizeProviderInput(
       readSessionConfig(sessionPath)?.providerSettings?.chatProvider
     );
-    if (sessionProvider !== provider || explicitModel) {
+    if (sessionProvider !== provider || explicitModel || args.model_connection_source) {
       const resolvedAgentProviderSettings = resolveAgentProviderSettings(agentConfig);
       await this.persistSessionContext(
         sessionPath,
@@ -1830,7 +1838,9 @@ export class ChatTool extends ChatInvocationTool {
         resolvedAgentProviderSettings.visionModel,
         agentConfig.version ?? null,
         normalizeExplicitToolIds(agentConfig.toolIds),
-        reasoningEffort
+        reasoningEffort,
+        undefined,
+        args.model_connection_source
       );
     }
     const codexResumeSessionId =
@@ -3891,7 +3901,8 @@ export class ChatTool extends ChatInvocationTool {
     agentVersion?: number | null,
     toolIds?: string[] | null,
     reasoningEffort?: ProviderReasoningEffort | null,
-    reasoningEffortOverride?: ProviderReasoningEffort | null
+    reasoningEffortOverride?: ProviderReasoningEffort | null,
+    modelConnectionSource?: 'device'
   ): Promise<void> {
     const configPath = path.join(sessionPath, 'session-config.json');
     const timestamp = new Date().toISOString();
@@ -3925,6 +3936,7 @@ export class ChatTool extends ChatInvocationTool {
       ...(reasoningEffortOverride ? { reasoningEffortOverride } : {}),
       providerSource: 'session',
       visionProviderSource: 'session',
+      ...(modelConnectionSource ? { modelConnectionSource } : {}),
       createdAt: existing?.createdAt ?? timestamp,
       updatedAt: timestamp,
     };

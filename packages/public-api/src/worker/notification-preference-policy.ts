@@ -1,7 +1,4 @@
-import type { EmployeeDeviceAssignment } from '@aglit-ai/types/device-registration';
-import { validateEmployeeManagement } from '@aglit-ai/types/device-registration';
-
-import enterpriseWorkspaces from '../../../pipeline-app/data/generated-enterprise-workspaces.json';
+import { enrolledTeamForDevice, type EnrolledTeamEnv } from './enrolled-team';
 
 export type VerifiedNotificationSource = {
   role: 'ic' | 'manager';
@@ -13,55 +10,24 @@ export type VerifiedNotificationSource = {
 };
 
 /** Only call with device identity obtained from consolidated signature authentication. */
-export function resolveVerifiedNotificationSource(
+export async function resolveVerifiedNotificationSource(
+  env: EnrolledTeamEnv,
   verifiedDeviceId: string | undefined,
   agentId?: string
-): VerifiedNotificationSource | undefined {
+): Promise<VerifiedNotificationSource | undefined> {
   if (!verifiedDeviceId) return undefined;
-  const matches = enterpriseWorkspaces.workspaces.filter(row =>
-    row.deviceAssignments.some(actor => actor.primaryLaptopDeviceId === verifiedDeviceId)
-  );
-  // Agent metadata selects only among assignments already bound to the signed
-  // device. It never authorizes a device or grants access to another workspace.
-  const scopedMatches = agentId
-    ? matches.filter(row =>
-        row.deviceAssignments.some(
-          actor => actor.primaryLaptopDeviceId === verifiedDeviceId && actor.agentId === agentId
-        )
-      )
-    : matches;
-  const workspace = scopedMatches.length === 1 ? scopedMatches[0] : undefined;
-  if (matches.length && !workspace)
-    throw new Error('Notification agent is not uniquely assigned to the authenticated device');
-  if (!workspace) return undefined;
-  const assignments: EmployeeDeviceAssignment[] = workspace.deviceAssignments;
-  validateEmployeeManagement(assignments);
-  const actor = assignments.find(
-    row => row.primaryLaptopDeviceId === verifiedDeviceId && (!agentId || row.agentId === agentId)
-  );
-  if (!actor) return undefined;
-  const manager = assignments.find(row => row.employeeId === actor.managerEmployeeId);
-  const isManager = assignments.some(row => row.managerEmployeeId === actor.employeeId);
+  const enrolled = await enrolledTeamForDevice(env, verifiedDeviceId);
+  if (!enrolled) return undefined;
+  const actualAgentId = enrolled.agentId(verifiedDeviceId);
+  if (!actualAgentId || agentId && actualAgentId !== agentId) throw new Error('Notification agent is not assigned to the authenticated device');
+  const { team } = enrolled;
+  const isManager = team.managerDeviceId === verifiedDeviceId;
+  const managerAgentId = team.managerDeviceId ? enrolled.agentId(team.managerDeviceId) : undefined;
   return {
-    role: isManager ? 'manager' : 'ic',
-    agentId: actor.agentId,
-    deviceId: actor.primaryLaptopDeviceId,
-    companyId: workspace.companyId,
-    teamIds: (workspace.employeeTeams ?? [])
-      .filter(
-        team =>
-          team.managerDeviceId === verifiedDeviceId || team.icDeviceIds.includes(verifiedDeviceId)
-      )
-      .map(team => team.id),
-    ...(manager
-      ? {
-          manager: {
-            employeeId: manager.employeeId,
-            agentId: manager.agentId,
-            deviceId: manager.primaryLaptopDeviceId,
-          },
-        }
-      : {}),
+    role: isManager ? 'manager' : 'ic', agentId: actualAgentId, deviceId: verifiedDeviceId,
+    companyId: team.companyId, teamIds: [team.teamId],
+    ...(!isManager && team.managerDeviceId && managerAgentId && enrolled.keys.has(team.managerDeviceId)
+      ? { manager: { employeeId: team.managerDeviceId, deviceId: team.managerDeviceId, agentId: managerAgentId } } : {}),
   };
 }
 

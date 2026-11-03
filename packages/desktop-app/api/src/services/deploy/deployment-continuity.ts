@@ -136,7 +136,11 @@ export const getRuntimeDrainStatus = async (): Promise<RuntimeDrainStatus> => {
     });
   }
   const providers = Array.from(providersByStreamId.values());
-  const webRtcSessions = container.resolve(RemoteDesktopWebRtcService).listActiveSessions();
+  // Discovery can retain failed connection attempts while a viewer retries.
+  // An unanswered offer has no established viewer to preserve during activation.
+  // Keep unknown states blocking, alongside every answered connection.
+  const webRtcSessions = container.resolve(RemoteDesktopWebRtcService).listActiveSessions()
+    .filter(session => session.hasAnswer !== false);
   const providerTaskLinkages = await Promise.all(providers.map(readProviderTaskLinkage));
   const activeTaskRuns = providerTaskLinkages.flatMap(linkage =>
     linkage.status === 'linked' && linkage.taskRun ? [linkage.taskRun] : []

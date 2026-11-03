@@ -156,16 +156,68 @@ export class OnDeviceComputer {
     bindNativeCodexAccount(this.storage.providerNamespace, provider);
   }
   async providerStatus() { this.providerConnected = await this.adapter.connected(); return this.providerConnected; }
+  async updateCodexMemory(input: { name: string; text: string; expectedText: string }) {
+    if (this.activeTurn || this.providerBusy) throw new Error('Wait for the current operation before editing memories');
+    this.providerBusy = true;
+    try { await this.adapter.updateMemory(input); }
+    finally { this.providerBusy = false; }
+  }
+  codexMemories() { return this.adapter.memories(); }
   providerModels() { return this.adapter.models(); }
+  providerAccounts() { return this.adapter.accounts(); }
+  async selectProviderAccount(id: string) {
+    if (this.activeTurn || this.providerBusy) throw new Error('Wait for the current provider operation');
+    this.providerBusy = true;
+    try { await this.adapter.selectAccount(id); this.providerConnected = await this.adapter.connected(); }
+    finally { this.providerBusy = false; }
+  }
+  agentSettings() {
+    return { enableAutopilotByDefault: this.configuration?.enable_autopilot_by_default === true,
+      riskInstructions: this.configuration?.risk_instructions ?? '', skillNotes: this.configuration?.skill_notes ?? '' };
+  }
+  async updateApprovalSettings(settings: { enableAutopilotByDefault: boolean; riskInstructions: string }) {
+    await this.updateSavedSettings({ enable_autopilot_by_default: settings.enableAutopilotByDefault, risk_instructions: settings.riskInstructions });
+  }
+  async updateSkillNotes(text: string) { await this.updateSavedSettings({ skill_notes: text }); }
+  private async updateSavedSettings(updates: Partial<ConfigureOnDeviceComputerInput>) {
+    if (!this.configuration) throw new Error('Finish computer setup first');
+    if (this.activeTurn || this.providerBusy) throw new Error('Stop the current operation before changing agent settings');
+    const next = { ...this.configuration, ...updates };
+    validateNativeInput(RUNTIME_API_ROUTE_DEFS.configureOnDeviceComputer.requestBodySchema!, next);
+    await this.storage.saveConfiguration(next); this.configuration = next;
+  }
+  private effectiveSystemPrompt() {
+    return [this.configuration?.system_prompt, this.configuration?.skill_notes,
+      this.configuration?.risk_instructions ? 'Approval guidance:\n' + this.configuration.risk_instructions : ''].filter(Boolean).join('\n\n');
+  }
+  async updateSystemPrompt(systemPrompt: string) {
+    if (!this.configuration) throw new Error('Finish computer setup first');
+    if (this.activeTurn || this.providerBusy) throw new Error('Stop the current operation before changing the system prompt');
+    const next = { ...this.configuration, system_prompt: systemPrompt };
+    await this.storage.saveConfiguration(next); this.configuration = next;
+  }
+  async updateName(name: string) {
+    if (!this.configuration) throw new Error('Finish computer setup first');
+    if (this.activeTurn || this.providerBusy) throw new Error('Stop the current operation before changing the agent name');
+    const next = { ...this.configuration, assistant_name: name };
+    await this.storage.saveConfiguration(next); this.configuration = next;
+  }
+  async updateModelSelection(provider: string, model: string) {
+    if (!this.configuration || provider !== this.configuredProvider) throw new Error('Connect the selected provider in computer setup first');
+    const models = await this.providerModels();
+    if (!models.some(candidate => candidate.id === model)) throw new Error('Choose an available account model');
+    await this.configure({ ...this.configuration, model });
+  }
+
   get supportsChatGPT() { return this.adapter.available; }
   clearConversation() { if (this.activeTurn) throw new Error('Stop the current turn first'); this.adapter.clear(); this.events = []; }
 
-  async connectChatGPT(model: string, signal: AbortSignal, onChallenge: (challenge: LoginChallenge | null) => void) {
+  async connectChatGPT(model: string, signal: AbortSignal, onChallenge: (challenge: LoginChallenge | null) => void, forceLogin = false) {
     if (this.activeTurn || this.providerBusy) throw new Error('Wait for the current provider operation');
     if ((!model.trim() && this.selectedProvider === 'codex') || model.length > 128) throw new Error('Choose a model');
     this.providerBusy = true;
     try {
-      await this.adapter.authorize(model.trim(), signal, onChallenge);
+      await this.adapter.authorize(model.trim(), signal, onChallenge, forceLogin);
       if (signal.aborted) throw new Error('Connection cancelled');
       this.providerConnected = true; this.adapter.clear();
     } finally { this.providerBusy = false; }
@@ -177,7 +229,7 @@ export class OnDeviceComputer {
 
   private async configure(input: ConfigureOnDeviceComputerInput) {
     if (this.activeTurn || this.providerBusy) throw new Error('Stop the current operation before changing configuration');
-    const normalized = { provider: input.provider ?? this.selectedProvider, name: input.name.trim(), assistant_name: input.assistant_name.trim(), model: input.model.trim(), ...(input.system_prompt !== undefined ? { system_prompt: input.system_prompt } : {}) };
+    const normalized = { ...this.configuration, ...input, provider: input.provider ?? this.selectedProvider, name: input.name.trim(), assistant_name: input.assistant_name.trim(), model: input.model.trim(), ...(input.system_prompt !== undefined ? { system_prompt: input.system_prompt } : {}) };
     if (!normalized.name || !normalized.assistant_name || !normalized.model) throw new Error('Complete the computer name, assistant name and model');
     if (normalized.provider !== this.selectedProvider || !this.providerConnected) throw new Error('Connect and verify the selected provider first');
     await this.storage.saveConfiguration(normalized); this.configuration = normalized; this.adapter.clear();
@@ -189,7 +241,7 @@ export class OnDeviceComputer {
     const execute = (toolSignal: AbortSignal) => executeApprovedMobileTool(
       input, toolSignal,
       (approved, approvalSignal) => requestMobileToolApproval(approved, approvalSignal, `Mobile computer ${this.storage.deviceId}`, present),
-      (approved, approvedSignal) => this.performTool(approved, approvedSignal), riskScore
+      (approved, approvedSignal) => this.performTool(approved, approvedSignal), riskScore, this.configuration?.enable_autopilot_by_default === true
     );
     // Model tools reuse their turn's native lease. The codex exec command also
     // delegates lifetime protection to its provider turn rather than nesting it.
@@ -293,7 +345,7 @@ export class OnDeviceComputer {
 
   createSessionRunner(session: MobileCodexSession) {
     const adapter = new MobileCodexAdapter((input, signal, execution, id, riskScore) => this.executeTool(input, signal, execution, id && session.approveTool ? (approved, approvalSignal) => session.approveTool!(id, approved, approvalSignal) : undefined, riskScore), () => {}, session, () => ({ namespace: this.storage.providerNamespace, provider: this.configuredProvider }));
-    return { run: async (message: string, signal: AbortSignal) => {
+    const invoke = async (signal: AbortSignal, action: (signal: AbortSignal) => Promise<string>) => {
       if (!this.configuration) throw new Error('Finish computer setup first');
       if (this.selectedProvider !== this.configuredProvider) throw new Error('Finish or cancel provider setup first');
       if (this.activeTurn || this.providerBusy) throw new Error('Another phone inference is already running');
@@ -301,9 +353,18 @@ export class OnDeviceComputer {
       const controller = new AbortController(); this.activeTurn = controller;
       const stop = () => controller.abort();
       signal.addEventListener('abort', stop, { once: true });
-      try { return await adapter.run(message, this.configuration.model, this.configuration.assistant_name, controller.signal, this.configuration.system_prompt); }
+      try { return await action(controller.signal); }
       finally { signal.removeEventListener('abort', stop); if (this.activeTurn === controller) this.activeTurn = null; }
-    } };
+    };
+    return {
+      run: (message: string, signal: AbortSignal, clientMessageId?: string) => {
+        session.clientMessageId = clientMessageId;
+        return invoke(signal, owned => adapter.run(message, this.configuration!.model, this.configuration!.assistant_name, owned, this.effectiveSystemPrompt()));
+      },
+      prepareVoice: (signal: AbortSignal) => invoke(signal, owned => adapter.prepareVoiceThread(this.configuration!.model, this.configuration!.assistant_name, owned, this.effectiveSystemPrompt())),
+      observeVoiceTurn: (turnId: string, signal: AbortSignal) => invoke(signal, owned => adapter.observeVoiceTurn(turnId, owned)),
+      releaseVoice: () => adapter.releaseVoice(),
+    };
   }
 
   async run(message: string, signal?: AbortSignal): Promise<string> {
@@ -316,7 +377,7 @@ export class OnDeviceComputer {
     const cancel = () => controller.abort();
     signal?.addEventListener('abort', cancel, { once: true });
     if (signal?.aborted) cancel();
-    try { return await this.adapter.run(message, this.configuration.model, this.configuration.assistant_name, controller.signal, this.configuration.system_prompt); }
+    try { return await this.adapter.run(message, this.configuration.model, this.configuration.assistant_name, controller.signal, this.effectiveSystemPrompt()); }
     finally { signal?.removeEventListener('abort', cancel); this.activeTurn = null; }
   }
 }

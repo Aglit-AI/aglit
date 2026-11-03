@@ -1,11 +1,14 @@
+import { listNativeEmployeeConversations, hydrateNativeConversation, NativeHistoryAccessError } from '../services/provider/codex-session-history';
+import { assertNativeHistoryRequestAccess, nativeHistoryRequestBinding, normalizeNativeHistorySelectors, projectNativeHistoryResponse } from '../middleware/native-history-routing';
 import { subscribeSessionEvents, sessionEventReplayState } from '../services/chat/chat-orchestrator-service';
 import { customerPhoneScope } from '../services/devices/customer-phone-scope';
-import { isSourceDevelopmentSdkOperator } from '../../source-development-sdk-operator';
+import { isSourceDevelopmentSdkOperator, isSourceDevelopmentSdkRuntime } from '../../source-development-sdk-operator';
 import { isAuthenticatedLocalSdkRequest } from '../services/sdk/local-sdk-authorization';
 import { customerGuestConsoleReceipt } from '../middleware/customer-guest-console-authorization';
 import { resolveInitSessionAgentId } from '../services/chat/session-init-agent-resolver';
 import { createChatViewedUpdateHandler } from './chat-viewed-update-handler';
 import { createApprovalOversightHandlers } from './approval-oversight-handler';
+import { createCodexNativeVoiceHandler } from './codex-native-voice-handler';
 import { requireBiometricToolApproval } from '../services/tool/first-party-providers/system/tools/biometric-approval';
 import { createPendingChatMessageHandler } from './pending-chat-message-handler';
 import { streamTaskChanges } from './task-changes-stream';
@@ -1242,6 +1245,10 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
   };
 
   const listChatsHandler = async (req: Request, res: Response) => {
+    const cancellation = new AbortController();
+    const abort = () => cancellation.abort();
+    req.once?.('aborted', abort);
+    res.once?.('close', abort);
     try {
       const limitParam = req.query.limit;
       const parsedLimit = typeof limitParam === 'string' ? parseInt(limitParam, 10) : NaN;
@@ -1258,49 +1265,25 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
         typeof req.query.agentId === 'string' && req.query.agentId.trim().length > 0
           ? req.query.agentId.trim()
           : undefined);
-      const includeHidden = req.query.includeHidden === 'true';
-      const remoteAuthUserEmail =
-        typeof req.query.remoteAuthUserEmail === 'string' &&
-        req.query.remoteAuthUserEmail.trim().length > 0
-          ? req.query.remoteAuthUserEmail.trim()
-          : undefined;
       const authenticatedRequest = req as RemoteAccessRequest;
-      const historyUserEmailFilter = resolveTeamChatHistoryUserEmailFilter({
-        authorizedTeamScope: Boolean(authenticatedRequest.registeredDeviceTarget),
-        remoteAuthUserEmail: authenticatedRequest.remoteUser?.email ?? remoteAuthUserEmail,
-      });
+      await assertNativeHistoryRequestAccess(req, storageManager);
+      const nativeAgentId = localScope?.agentId ?? authenticatedRequest.agentId ?? agentId ??
+        (await agentManagementService.getInstalledEmployee()).id;
+      if (!nativeAgentId) throw new NativeHistoryAccessError('The installed employee is unavailable for native history');
+      const result = await listNativeEmployeeConversations(storageManager, nativeAgentId, { limit, offset, signal: cancellation.signal });
 
-      // Only the middleware's admitted owner may initialize existing default report
-      // chats. A query agent ID or user-only history filter must never grant writes.
-      if (
-        offset === 0 &&
-        authenticatedRequest.registeredDeviceTarget &&
-        authenticatedRequest.agentId &&
-        (!agentId || agentId === authenticatedRequest.agentId)
-      ) {
-        await taskService.provisionReportChatsForDiscovery(
-          authenticatedRequest.agentId,
-          () => chatHistoryService.clearCache()
-        );
-      }
-
-      const result = await chatHistoryService.getRecentConversations({
-        ...(agentId ? { agentId } : {}),
-        limit,
-        offset,
-        sortBy: 'lastActivity',
-        sortOrder: 'desc',
-        includeMessages: false,
-        includeToolExecutions: false,
-        includeHidden,
-        ...(historyUserEmailFilter ? { remoteAuthUserEmail: historyUserEmailFilter } : {}),
-      });
-
+      const employee = await agentManagementService.getAgent(nativeAgentId, { skipProviderHydration: true });
+      if (employee?.name) for (const conversation of result.conversations) conversation.agentName = employee.name;
       const durableRuns = await container.resolve(DurableTaskRuntimeStore).list(500);
       const activeSessionMap = buildActiveSessionStateMap(
         getActiveProviderInvocations(),
         durableRuns
       );
+      for (const conversation of result.conversations) {
+        const sourceId = conversation.sessionContext?.nativeSourceSessionId;
+        if (conversation.sessionContext?.nativeSelected && typeof sourceId === 'string' && activeSessionMap.has(sourceId))
+          activeSessionMap.set(conversation.id, activeSessionMap.get(sourceId)!);
+      }
       const summaries: RecentConversationSummaryPayload[] = serializeRecentConversationSummaries(
         result.conversations,
         activeSessionMap
@@ -1310,26 +1293,35 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
       res.json({
         success: true,
         messageAcceptanceVersion: 1,
+        historySource: 'codex',
         summaries:localScope?summaries.filter(entry=>localScope.canReadSession(entry.id,entry.agentId)):summaries,
         totalCount: localScope?summaries.filter(entry=>localScope.canReadSession(entry.id,entry.agentId)).length:result.totalCount,
-        defaultSummaries: serializeRecentConversationSummaries(result.defaultConversations ?? [], activeSessionMap).filter(entry=>!localScope||localScope.canReadSession(entry.id,entry.agentId)),
+        defaultSummaries: serializeRecentConversationSummaries([], activeSessionMap).filter(entry=>!localScope||localScope.canReadSession(entry.id,entry.agentId)),
         lastScanTime: result.lastScanTime?.toISOString(),
-        hasMore: localScope?false:result.hasMore,
+        hasMore: result.hasMore,
       });
     } catch (error: any) {
+      if (req.aborted || res.destroyed || res.writableEnded) return;
       console.error('❌ [ChatsRouter] Failed to list chats:', error);
-      res.status(500).json({
+      res.status(error?.status === 403 ? 403 : 500).json({
         success: false,
         summaries: [],
         totalCount: 0,
         hasMore: false,
         error: error?.message || 'Failed to list chats',
       });
+    } finally {
+      req.removeListener?.('aborted', abort);
+      res.removeListener?.('close', abort);
     }
   };
 
   const getChatHandler = async (req: Request, res: Response) => {
     try {
+      // Nested remote routers match URL params after surface admission. Resolve
+      // the native pointer here too, before looking up its Aglit metadata alias.
+      await normalizeNativeHistorySelectors(req, storageManager, (req as RemoteAccessRequest).agentId, 'getChat');
+      projectNativeHistoryResponse(req, res);
       const sessionId = req.params.sessionId?.trim();
       if (!sessionId) {
         return res.status(400).json({
@@ -1362,14 +1354,15 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
       };
 
       const nativeScope = customerGuestConsoleReceipt(req);
-      const conversation = await chatHistoryService.getConversationById(
+      const selectedNative = nativeHistoryRequestBinding(req, sessionId);
+      let conversation = await chatHistoryService.getConversationById(
         sessionId,
         explicitAgentId,
         {
-          allowOwnedEmptySession: nativeScope?.canReadSession(
+          allowOwnedEmptySession: Boolean(selectedNative) || nativeScope?.canReadSession(
             sessionId, explicitAgentId ?? nativeScope.agentId
           ) === true,
-          includeMessages: parseBooleanQuery('includeMessages', true),
+          includeMessages: selectedNative ? false : parseBooleanQuery('includeMessages', true),
           includeToolExecutions: parseBooleanQuery('includeToolExecutions', true),
           includeFullToolData: parseBooleanQuery('includeFullToolData', false),
           messageLimit: parsePositiveIntQuery('messageLimit') ?? 100,
@@ -1387,10 +1380,16 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
         });
       }
 
+      conversation = await hydrateNativeConversation(storageManager, conversation, selectedNative, {
+        includeMessages: parseBooleanQuery('includeMessages', true),
+        messageLimit: parsePositiveIntQuery('messageLimit') ?? 100,
+        messageOffset: parsePositiveIntQuery('messageOffset'),
+        messageCursor: typeof req.query.messageCursor === 'string' ? req.query.messageCursor : undefined,
+      });
       return sendTimedChatDetailResponse(res, sessionId, startedAtMs, conversation);
     } catch (error: any) {
       console.error('❌ [ChatsRouter] Failed to get chat:', error);
-      return res.status(500).json({
+      return res.status(error?.status === 403 ? 403 : 500).json({
         success: false,
         error: error?.message || 'Failed to get chat',
       });
@@ -1404,7 +1403,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
       Array.isArray(agentIdQuery) ? agentIdQuery[0] : agentIdQuery
     );
     const explicitAgentId = bodyAgentId ?? queryAgentId;
-    const teamConfigurationId = await getConfiguredTeamId(storageManager);
+    const teamConfigurationId = isSourceDevelopmentSdkRuntime() ? undefined : await getConfiguredTeamId(storageManager);
     const normalizedAgentId = await resolveInitSessionAgentId(agentManagementService, storageManager, explicitAgentId, teamConfigurationId ?? null);
     console.log('[ChatsRouter] initSession', {
       explicitAgentId: explicitAgentId ?? null,
@@ -1638,6 +1637,16 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
       handler: stopSessionHandler,
     },
     {
+      path: '/:sessionId/voice/offer',
+      method: 'POST',
+      handler: createCodexNativeVoiceHandler(storageManager, false),
+    },
+    {
+      path: '/:sessionId/voice/stop',
+      method: 'POST',
+      handler: createCodexNativeVoiceHandler(storageManager, true),
+    },
+    {
       path: '/:sessionId/voice-mode',
       method: 'POST',
       handler: updateVoiceModeHandler,
@@ -1854,12 +1863,12 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
           (!originalOperator && admittedDevice !== primaryLaptopDeviceId)) {
         return res.status(403).json({ error: 'Authenticated original installation required' });
       }
-      const name = await systemSettingsService.getSetting<string>('remoteAccessDeviceName');
+      const employee = await agentManagementService.getInstalledEmployee();
       return res.json({
         assignment: null,
         devices: [{
           deviceId: primaryLaptopDeviceId,
-          displayName: name?.trim() || os.hostname(),
+          displayName: employee.name,
           kind: 'laptop',
           platform: process.platform === 'darwin' ? 'mac' : process.platform === 'win32' ? 'win' :
             process.platform === 'linux' ? 'linux' : 'other',

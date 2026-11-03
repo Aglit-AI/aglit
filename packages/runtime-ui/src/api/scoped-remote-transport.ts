@@ -1,4 +1,5 @@
 import type { SessionConversation } from '@aglit-ai/types';
+import { canRepairRemoteChannelRead } from '../utils/remoteChannelReadRecovery';
 import { decodeRemoteHttpResponse } from '@aglit-ai/crypto/remote-http-channel';
 import { authenticateRemoteDevicePairing, requiresRemoteDevicePairing } from '@aglit-ai/public-api-client/browser-device-identity';
 import { isNativeRemoteSessionContext } from '@aglit-ai/public-api-client/browser-native-bootstrap';
@@ -375,12 +376,25 @@ async function requestScopedRemote<T>(
     }
     void deleteScopedConnectionCache(diskId);
   }
-  const decoded = await decodeRemoteHttpResponse(response, {
-    requestNonce: nonce,
-    binaryRepresentation: options?.rawResponse ? 'body' : 'json',
-    isEnvelope: isRemoteSessionEncryptedPayload,
-    decrypt: envelope => { assertAccount(); return decryptRemoteSessionPayload(session.aesKey, envelope); },
-  });
+  let decoded: Response;
+  try {
+    decoded = await decodeRemoteHttpResponse(response, {
+      requestNonce: nonce,
+      binaryRepresentation: options?.rawResponse ? 'body' : 'json',
+      isEnvelope: isRemoteSessionEncryptedPayload,
+      decrypt: envelope => { assertAccount(); return decryptRemoteSessionPayload(session.aesKey, envelope); },
+    });
+  } catch (error) {
+    assertAccount();
+    if (!canRepairRemoteChannelRead(method, error, authRecoveryAttempted)) throw error;
+    if (sessions.get(key) === pending) {
+      sessions.delete(key);
+      if (diskId) void deleteScopedConnectionCache(diskId);
+    }
+    // Skip the failed cached generation; authenticate and verify this same
+    // account/device again. The failed response never reaches application state.
+    return requestScopedRemote<T>(scope, path, method, body, options, true);
+  }
   assertAccount();
   if (options?.rawResponse) return decoded as T;
   const result = await decoded.json();

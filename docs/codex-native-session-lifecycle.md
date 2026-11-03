@@ -39,9 +39,9 @@ An Aglit chat session and a Codex native thread are related but distinct identit
 - `sessionId` identifies the durable Aglit chat, timeline, tasks, tools, and UI route.
 - The Codex `thread_id` identifies the provider-native conversation used by `codex exec resume`.
 
-The first Codex turn starts with `codex exec`. The provider's `thread.started` event is persisted in
-the session's `codex-cli.log`. Every later `p1_system_chat` follow-up for that Aglit session resolves
-the latest usable native thread and invokes `codex exec resume <thread_id>`. The follow-up sends the
+The first Codex turn starts a native app-server thread and records its admitted binding in
+the original session metadata. Later `p1_system_chat` follow-ups resume that recorded thread;
+they never choose a different thread by its latest activity. The follow-up sends the
 new user message and attachment context; Codex retains the earlier conversation in its thread.
 Current code-owned runtime instructions travel separately through the generated per-launch
 `developer_instructions` config, together with the fixed subagent handoff policy. Native resume
@@ -97,6 +97,35 @@ Provider subprocess exit after a completed turn does not terminate the native co
 thread remains resumable until its provider state is removed or becomes unavailable.
 
 ## Bounded native history loading
+
+Recent Chats queries each independently authorized employee's native Codex homes
+through `thread/list`. Aglit session metadata locates original homes and preserves
+audit ownership; transcript caches, starred rows and task placeholders do not
+supply this catalogue. The backend also admits the original OS user's own
+`~/.codex` catalogue, where the Codex desktop app and CLI keep their chats; it
+must not limit discovery to Aglit's per-chat homes. The home comes from the
+runtime OS identity, with canonical directory/UID and employee/account checks,
+never from request input or a saved arbitrary path. Device-native chats are
+read-only in Aglit and retain their original native IDs and files. Multiple
+native threads in one home keep their native IDs.
+The response declares `historySource: codex`; older metadata-only endpoints cannot
+silently substitute Aglit history. The shared account inventory aggregates employees,
+and the default participant filter includes native chats without Aglit authorship.
+
+Opening a native row revalidates its original employee, device and home, then reads
+native items. Existing tool/audit metadata keeps its original owner. Native item
+cursors load older history; metadata reads and resume-binding discovery exclude
+turns. A retained process is reused only for the same native thread. A durable
+delivery alias remains bound to one native thread. Other forks sharing that home
+are readable, without inheriting its tool audits, live events, approvals or outbox;
+the UI marks them read-only and the backend rejects their mutations and streams.
+A previously unbound home with exactly one native thread can bind unambiguously;
+listing never chooses the latest of multiple forks.
+Cold history readers are bounded and closed after each operation. A native
+“thread not loaded” response is ambiguous and must not be relabeled as a confirmed
+404 or used to purge a restored chat. Original history
+is preserved; no provider transcript is replayed as a model turn.
+
 
 New pending input receives a durable transport identity when it is queued, even before
 the provider registers native delivery. That identity survives a fresh mailbox reader;

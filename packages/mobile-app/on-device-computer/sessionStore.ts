@@ -16,12 +16,19 @@ export type NativeHarnessEvent =
   | { type: 'tool_start'; id: string; input: Record<string, unknown>; toolName?: string; toolReason?: string; riskScore?: number }
   | { type: 'tool_complete'; id: string; input: Record<string, unknown>; result: unknown; toolName?: string; toolReason?: string; riskScore?: number }
   | { type: 'tool_error'; id: string; input?: Record<string, unknown>; error: string; toolName?: string; toolReason?: string; riskScore?: number }
-  | { type: 'thread'; threadId: string };
+  | { type: 'thread'; threadId: string }
+  | { type: 'user_message'; id: string; text: string; threadId: string; turnId: string };
 
 /** Converts actual harness receipts to the existing Aglit timeline DTOs. */
 export function normalizeNativeHarnessEvents(publish: (event: NativeProviderEvent) => Promise<void>) {
   const tools = new Map<string, ToolExecutionRecord>();
   return async (event: NativeHarnessEvent): Promise<void> => {
+    if (event.type === 'user_message') {
+      await publish({ type: 'message_added', message: { id: event.id, role: 'user', content: event.text,
+        timestamp: new Date(), messageType: 'message', finalized: true,
+        metadata: { nativeThreadId: event.threadId, nativeTurnId: event.turnId, nativeItemId: event.id } } });
+      return;
+    }
     if (event.type === 'text_delta' || event.type === 'thread') { await publish(event); return; }
     if (event.type === 'message' || event.type === 'reasoning') {
       await publish({ type: 'message_added', message: {
@@ -34,15 +41,15 @@ export function normalizeNativeHarnessEvents(publish: (event: NativeProviderEven
     const toolReason = event.toolReason?.trim() || previous?.metadata?.toolReason;
     const previewsDesktop = ['browser_navigate', 'browser_inspect', 'browser_click', 'browser_type', 'browser_back', 'browser_tab_open', 'browser_tab_close', 'browser_tab_select'].includes(action);
     const activity = nativeActivityIdentity(action, typeof input.path === 'string' ? input.path : undefined);
-    const toolName = event.toolName === 'p1_task' || event.toolName === 'p1_system' ? event.toolName : 'mini_computer.local_tool';
-    const displayName = toolName === 'p1_system' ? 'System' : toolName === 'p1_task' ? 'Tasks' : action.startsWith('files_') || action.startsWith('photos_') ? 'Files' : action.startsWith('browser_') ? 'Browser' : action === 'terminal_execute' ? 'Terminal' : 'Computer';
+    const toolName = event.toolName === 'p1_task' || event.toolName === 'p1_system' || event.toolName === 'p1_todo' ? event.toolName : 'mini_computer.local_tool';
+    const displayName = toolName === 'p1_todo' ? 'Todos' : toolName === 'p1_system' ? 'System' : toolName === 'p1_task' ? 'Tasks' : action.startsWith('files_') || action.startsWith('photos_') ? 'Files' : action.startsWith('browser_') ? 'Browser' : action === 'terminal_execute' ? 'Terminal' : 'Computer';
     const completed = event.type !== 'tool_start', failed = event.type === 'tool_error';
     const record: ToolExecutionRecord = {
       id: event.id, toolName, arguments: input,
-      result: event.type === 'tool_complete' ? event.result : failed ? { error: event.error } : null,
+      result: event.type === 'tool_complete' ? (toolName === 'p1_todo' && event.result && typeof event.result === 'object' && 'text' in event.result && typeof event.result.text === 'string' ? JSON.parse(event.result.text) : event.result) : failed ? { error: event.error } : null,
       isError: failed, timestamp: previous?.timestamp ?? new Date(), filePath: '',
       ...(completed && previous ? { duration: Date.now() - previous.timestamp.getTime() } : {}),
-      presentation: { resolvedToolId: toolName, displayName, ...(toolName === 'p1_task' ? {} : { appIcon: action.startsWith('browser_') ? COMPUTER_APP_ICONS.safari : action.startsWith('files_') || action.startsWith('photos_') ? COMPUTER_TOOL_ICONS.file : action === 'terminal_execute' ? COMPUTER_TOOL_ICONS.terminal : COMPUTER_APP_ICONS.apple }), actionLabel: action.replace(/_/g, ' '), ...(previewsDesktop || activity ? { previewKind: 'live_stream' as const } : {}) },
+      presentation: { resolvedToolId: toolName, displayName, ...(['p1_task', 'p1_todo'].includes(toolName) ? {} : { appIcon: action.startsWith('browser_') ? COMPUTER_APP_ICONS.safari : action.startsWith('files_') || action.startsWith('photos_') ? COMPUTER_TOOL_ICONS.file : action === 'terminal_execute' ? COMPUTER_TOOL_ICONS.terminal : COMPUTER_APP_ICONS.apple }), actionLabel: action.replace(/_/g, ' '), ...(previewsDesktop || activity ? { previewKind: 'live_stream' as const } : {}) },
       toolExecutionContext: { resolvedToolId: toolName, status: completed ? failed ? 'error' : 'completed' : 'executing', source: 'mcp' },
       // Browser frames are captured from the actual owned browser window after completion.
       metadata: { isExecuting: !completed, action, ...(toolReason ? { toolReason } : {}), ...(event.riskScore !== undefined ? { riskScore: event.riskScore } : {}), ...(activity ?? {}), ...(previewsDesktop ? {

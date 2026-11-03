@@ -128,3 +128,14 @@ authenticated chat/mobile acceptance.
 Guest metrics do not report pressure on the physical host. When a VM is slow, compare physical RAM, VM allocations and actual swap-in/out rates on its registered host. On macOS, `vmmap -summary <VM-process-PID>` includes the VM physical footprint that ordinary `ps` RSS can understate. Preserve active work and viewers while diagnosing.
 
 Measure the real development workload before reducing RAM. Full local dev, Chrome and large builds may require more than a small guest allocation; a blanket cap can move the bottleneck into the guest. Prefer moving heavy work to a host with sufficient headroom and stopping verified blocking unused resources through the shared employee recovery skill. Resize only in controlled maintenance after checkpointing, pausing affected work and verifying exact provider and deploy quiescence. Preserve the same VM identity, disks and profiles, then verify serving generation, tools, streams and original task progress.
+
+- Apple identity migrations must include hidden package `.aglit/pipelines.yaml`
+  metadata and workflow destinations, not just bundle IDs and uploader constants.
+  Compile the changed definitions with the real Pipeline parser. A shared iOS/Mac
+  App Store record requires platform filters on build and review discovery. Keep
+  old IDs only for explicit historical purchase verification; never retire the
+  shared record or treat an off-sale app as removed from the Apps view.
+
+- Mac Store compilation runs directly on the original physical Mike when requested; a missing product VM disk is a native acceptance issue, not a build-host requirement. Keep product VM acceptance distinct from compilation/upload. The signed bootstrap producer supports the original physical Apple Silicon account and root-owned Apple Xcode or Command Line Tools, with unchanged queue/source/signature custody. Use its closed v2 input for the existing dedicated Developer ID keychain through the GUI-session runner.
+- Verify Apple’s installed upload client before diagnosing Store credentials. Mike’s selected Command Line Tools omitted `altool`; the installed, Apple-signature-verified standalone client worked directly. Preserve native child/watchdog closure and duplicate-upload journals. Its package upload requires `--type macos` and the exact `--bundle-id`; a transport-only correction does not relabel or rebuild an already verified application payload.
+- For an internal TestFlight group with automatic distribution (`hasAccessToAllBuilds`), wait for the exact processed build’s internal state and group membership after export compliance. An explicit group-add request can return422; do not recreate the group or expand its audience. Read back the existing automatic membership instead.

@@ -177,7 +177,7 @@ class NativeSessionStore {
         const saved = await options.persistence.load();
         if (saved != null) {
             const snapshot = saved;
-            if (snapshot.version !== 1 || !Array.isArray(snapshot.sessions) || snapshot.sessions.length > 100 || JSON.stringify(saved).length > 8_000_000)
+            if (snapshot.version !== 1 || !Array.isArray(snapshot.sessions) || snapshot.sessions.length > 100)
                 throw new Error('Invalid saved sessions');
             for (const entry of snapshot.sessions) {
                 const conversation = entry?.conversation;
@@ -185,6 +185,10 @@ class NativeSessionStore {
                     conversation.sessionContext?.deviceId !== options.deviceId || !Array.isArray(conversation.messages) || !Array.isArray(conversation.toolExecutions) ||
                     (entry.threadId !== undefined && typeof entry.threadId !== 'string') || store.sessions.has(conversation.id))
                     throw new Error('Saved session scope is invalid');
+                if (entry.todos !== undefined && (!Array.isArray(entry.todos) || entry.todos.length > 500 ||
+                    new Set(entry.todos.map(item => item?.id)).size !== entry.todos.length ||
+                    entry.todos.some(item => !item || typeof item.id !== 'string' || !item.id || typeof item.content !== 'string' || !item.content.trim() || item.content.length > 4000 || !['pending', 'in_progress', 'completed', 'cancelled'].includes(item.status) || typeof item.createdAt !== 'string' || typeof item.updatedAt !== 'string')))
+                    throw new Error('Invalid saved todos');
                 // A stored question is a UI projection; a restarted process has no original RPC waiter.
                 if (conversation.pausedAction?.userInputRequest) conversation.pausedAction = null;
                 if (Array.isArray(conversation.pendingApprovals))
@@ -214,8 +218,6 @@ class NativeSessionStore {
             try {
                 const result = operation();
                 const snapshot = { version: 1, sessions: clone([...this.sessions.values()]) };
-                if (JSON.stringify(snapshot).length > 8_000_000)
-                    throw new Error('Chat storage is full');
                 await this.persistence.save(snapshot);
                 return result;
             }
@@ -359,6 +361,59 @@ class NativeSessionStore {
         this.emit(sessionId, 'session_title_updated', { title: persistedTitle });
         return { action: 'set_chat_title', success: true, title: persistedTitle };
     }
+    async todo(sessionId, input) {
+        this.entry(sessionId);
+        if (!input || typeof input !== 'object' || Array.isArray(input)) throw new Error('Todo input required');
+        const fields = { add: ['action', 'items'], view: ['action', 'statusFilter'], mark_done: ['action', 'todoId', 'proof', 'completionSummary', 'cancelledType', 'cancelledReason', 'notes', 'windowId'] };
+        if (!fields[input.action] || Object.keys(input).some(key => !fields[input.action].includes(key))) throw new Error('Invalid todo input');
+        const snapshot = () => {
+            const all = this.entry(sessionId).todos ?? [];
+            const filter = input.statusFilter;
+            const items = all.filter(item => !filter || (filter === 'unresolved' ? ['pending', 'in_progress'].includes(item.status) : filter === 'resolved' ? ['completed', 'cancelled'].includes(item.status) : filter === 'not_possible' ? item.cancelledType === filter : item.status === filter));
+            return { action: input.action, success: true, items: clone(items), summary: { total: all.length, pending: all.filter(x => x.status === 'pending').length, inProgress: all.filter(x => x.status === 'in_progress').length, completed: all.filter(x => x.status === 'completed').length, cancelled: all.filter(x => x.status === 'cancelled').length } };
+        };
+        if (input.action === 'view') {
+            if (input.statusFilter !== undefined && !['pending', 'in_progress', 'completed', 'not_possible', 'unresolved', 'resolved'].includes(input.statusFilter)) throw new Error('Invalid todo filter');
+            await this.writes;
+            return snapshot();
+        }
+        const result = await this.mutate(() => {
+            const entry = this.entry(sessionId), now = new Date().toISOString();
+            entry.todos ??= [];
+            if (input.action === 'add') {
+                if (!Array.isArray(input.items) || !input.items.length || input.items.length > 100 || input.items.some(item => typeof item !== 'string' || !item.trim() || item.length > 4000) || entry.todos.length + input.items.length > 500) throw new Error('Invalid todo items');
+                const offset = entry.todos.length;
+                entry.todos.push(...input.items.map((content, index) => ({ id: this.uuid(), content: content.trim(), type: 'todo', status: 'pending', createdAt: now, updatedAt: now, order: offset + index })));
+                const { summary } = snapshot();
+                return { action: 'add', success: true, addedCount: input.items.length, addedItems: entry.todos.slice(offset).map(item => ({ id: item.id, content: item.content, completionGuidance: 'Verify the outcome, then mark_done with completionSummary and proof.toolExecutionId from a successful source tool in this chat.' })), summary };
+            } else {
+                const item = entry.todos.find(item => item.id === input.todoId);
+                if (!item) throw new Error('Unknown todo in this chat');
+                if (item.status !== 'pending' && item.status !== 'in_progress') throw new Error('Todo is already resolved');
+                if ((input.notes !== undefined && typeof input.notes !== 'string') || (input.windowId !== undefined && typeof input.windowId !== 'string')) throw new Error('Invalid todo metadata');
+                const cancelled = input.cancelledType !== undefined || input.cancelledReason !== undefined;
+                if (cancelled) {
+                    if (!['not_possible', 'no_longer_needed', 'error', 'other'].includes(input.cancelledType) || typeof input.cancelledReason !== 'string' || !input.cancelledReason.trim() || input.proof !== undefined || input.completionSummary !== undefined) throw new Error('Cancellation requires a type and reason only');
+                    Object.assign(item, { status: 'cancelled', cancelledType: input.cancelledType, cancelledReason: input.cancelledReason.trim() });
+                } else {
+                    if (typeof input.completionSummary !== 'string' || !input.completionSummary.trim()) throw new Error('Completion summary required');
+                    const proof = input.proof;
+                    // Native tools have audited results but no desktop asset/notification renderer.
+                    // Accept only an earlier successful source execution from this exact chat.
+                    if (!proof || typeof proof !== 'object' || Object.keys(proof).some(key => !['toolExecutionId', 'caption'].includes(key)) || typeof proof.toolExecutionId !== 'string' || (proof.caption !== undefined && typeof proof.caption !== 'string')) throw new Error('Use proof.toolExecutionId from an earlier successful source tool in this chat');
+                    const source = entry.conversation.toolExecutions.find(tool => tool.id === proof.toolExecutionId && !['p1_todo', 'p1_task', 'p1_system'].includes(tool.toolName) && !tool.isError && tool.metadata?.isExecuting === false);
+                    if (!source) throw new Error('Successful source tool evidence required');
+                    const receipt = source.result;
+                    if (receipt?.success === false || receipt?.isError === true || receipt?.error || (typeof receipt?.exitCode === 'number' && receipt.exitCode !== 0)) throw new Error('Failed source tool cannot prove completion');
+                    Object.assign(item, { status: 'completed', completionSummary: input.completionSummary.trim(), completedAt: now, proof: { ...clone(proof), id: source.id, toolName: source.toolName, displayName: source.presentation?.displayName, timestamp: new Date(source.timestamp).getTime(), success: true, description: proof.caption } });
+                }
+                item.updatedAt = now;
+                return { action: 'mark_done', success: true, todoId: item.id, content: item.content, status: item.status, ...(item.status === 'completed' ? { completionSummary: item.completionSummary, proof: clone(item.proof) } : { cancelledType: item.cancelledType, cancelledReason: item.cancelledReason }) };
+            }
+        });
+        this.emit(sessionId, 'history_refresh');
+        return result;
+    }
     async bindTask(sessionId, task) {
         await this.mutate(() => {
             const conversation = this.entry(sessionId).conversation;
@@ -370,8 +425,90 @@ class NativeSessionStore {
         });
     }
     conversation(sessionId) { return restore(this.entry(sessionId).conversation); }
+    async setVoiceMode(sessionId, voiceMode) {
+        if (typeof voiceMode !== 'boolean') throw new Error('Invalid voice mode');
+        await this.mutate(() => { this.entry(sessionId).conversation.sessionContext.voiceMode = voiceMode; });
+    }
+    voiceRunners = new Map();
+    // An empty native thread has no disk rollout yet. Keep its original runner
+    // for a cancelled-call retry instead of trying to resume nonexistent history.
+    preparedVoiceRunners = new Map();
+    nativeThreadId(sessionId) {
+        const id = this.entry(sessionId).threadId;
+        if (typeof id !== 'string' || !id) throw new Error('Send a message in this chat before starting voice.');
+        return id;
+    }
+    async prepareNativeVoiceThread(sessionId) {
+        this.entry(sessionId);
+        if (!this.state().provider_connected) throw new Error('Connect your ChatGPT account first');
+        if (this.active.size) throw new Error('Wait for the running chat to finish');
+        const controller = new AbortController();
+        let runner;
+        this.active.set(sessionId, controller);
+        try {
+            const entry = this.entry(sessionId);
+            // The store's existing 100-chat limit also bounds these retained owners.
+            let prepared = this.preparedVoiceRunners.get(sessionId);
+            if (!prepared) {
+                prepared = { publish: event => this.publish(sessionId, event) };
+                prepared.runner = this.runner({ sessionId, threadId: entry.threadId, taskId: entry.conversation.taskId },
+                    event => prepared.publish(event));
+            }
+            runner = prepared.runner;
+            if (!runner.prepareVoice) throw new Error('This installation needs an update to connect chat voice.');
+            const id = await runner.prepareVoice(controller.signal);
+            if (controller.signal.aborted || id !== this.nativeThreadId(sessionId)) throw new Error('Voice start was cancelled.');
+            this.preparedVoiceRunners.set(sessionId, prepared);
+            this.voiceRunners.set(sessionId, { runner, threadId: id, turns: new Set() });
+            return id;
+        } catch (error) { runner?.releaseVoice?.(); throw error; }
+        finally { if (this.active.get(sessionId) === controller) this.active.delete(sessionId); }
+    }
+    async observeNativeVoiceTurn(sessionId, threadId, turnId) {
+        const owner = this.voiceRunners.get(sessionId);
+        if (!owner || owner.threadId !== threadId || threadId !== this.nativeThreadId(sessionId) ||
+            typeof turnId !== 'string' || !turnId || !owner.runner.observeVoiceTurn)
+            throw new Error('Original native voice owner required');
+        if (owner.turns.has(turnId)) return;
+        owner.turns.add(turnId);
+        if (owner.turns.size > 256) owner.turns.delete(owner.turns.values().next().value);
+        const operation = (owner.tail ?? Promise.resolve()).then(() => this.observeQueuedVoiceTurn(sessionId, owner, turnId));
+        owner.tail = operation;
+        return operation;
+    }
+    async observeQueuedVoiceTurn(sessionId, owner, turnId) {
+        if (this.voiceRunners.get(sessionId) !== owner) return;
+        if (this.active.size) throw new Error('Another native turn is already running');
+        const controller = new AbortController(); owner.controller = controller;
+        this.active.set(sessionId, controller);
+        try {
+            const receipt = this.mutate(() => { this.entry(sessionId).interrupted = true; });
+            const observed = owner.runner.observeVoiceTurn(turnId, controller.signal);
+            void observed.catch(() => {});
+            await receipt;
+            this.emit(sessionId, 'active_chats_changed');
+            this.emit(sessionId, 'message_stream_start');
+            await observed;
+            if (controller.signal.aborted || this.voiceRunners.get(sessionId) !== owner) return;
+            await this.mutate(() => { this.entry(sessionId).interrupted = false; });
+            this.emit(sessionId, 'message_stream_end'); this.emit(sessionId, 'session_finalized');
+        } finally {
+            if (this.active.get(sessionId) === controller) this.active.delete(sessionId);
+            if (owner.controller === controller) owner.controller = undefined;
+            this.emit(sessionId, 'active_chats_changed');
+        }
+    }
+    releaseNativeVoiceThread(sessionId) {
+        const owner = this.voiceRunners.get(sessionId);
+        if (owner) {
+            this.voiceRunners.delete(sessionId); owner.controller?.abort(); owner.runner.releaseVoice?.();
+            if (this.entry(sessionId).conversation.messages.length) this.preparedVoiceRunners.delete(sessionId);
+        }
+    }
     summaries() {
-        return [...this.sessions.values()].map(({ conversation, interrupted }) => ({
+        return [...this.sessions.values()].filter(({ conversation }) => conversation.messages.length ||
+            conversation.toolExecutions.length || conversation.taskId || this.active.has(conversation.id))
+          .map(({ conversation, interrupted }) => ({
             id: conversation.id, sessionId: conversation.id, agentId: this.agentId, agentName: conversation.agentName,
             title: conversation.title, lastActivity: conversation.lastActivity, createdAt: conversation.startTime,
             updatedAt: conversation.lastActivity, messageCount: conversation.messages.length, toolExecutionCount: conversation.toolExecutions.length,
@@ -407,7 +544,9 @@ class NativeSessionStore {
             }
             conversation.lastActivity = new Date();
             if (event.type === 'message_added') {
-                if (event.message.role !== 'assistant' || !event.message.id || typeof event.message.content !== 'string')
+                const nativeUser = event.message.role === 'user' && event.message.metadata?.nativeThreadId === entry.threadId &&
+                    typeof event.message.metadata?.nativeTurnId === 'string' && event.message.metadata?.nativeItemId === event.message.id;
+                if ((!nativeUser && event.message.role !== 'assistant') || !event.message.id || typeof event.message.content !== 'string')
                     throw new Error('Invalid native assistant message');
                 const message = { ...event.message, sessionId };
                 const index = conversation.messages.findIndex(item => item.id === message.id);
@@ -435,6 +574,7 @@ class NativeSessionStore {
     }
     assertCanRun(sessionId, text) {
         this.entry(sessionId);
+        if (this.voiceRunners.size) throw new Error('End the voice session before sending a typed message.');
         if (!text.trim() || text.length > 16000)
             throw new Error('Enter a message of at most 16000 characters');
         if (!this.state().provider_connected)
@@ -469,14 +609,21 @@ class NativeSessionStore {
             this.emit(sessionId, 'message_start');
             accepted?.();
             let assistantPublished = false;
-            const runner = this.runner({ sessionId, clientMessageId, threadId: this.entry(sessionId).threadId, timing, taskId: this.entry(sessionId).conversation.taskId }, event => {
+            const prepared = this.preparedVoiceRunners.get(sessionId);
+            const publish = event => {
                 if (event.type === 'message_added')
                     assistantPublished = true;
                 eventWrites = eventWrites.then(() => this.publish(sessionId, event));
                 void eventWrites.catch(() => { });
                 return eventWrites;
-            });
-            const output = await runner.run(text, controller.signal);
+            };
+            const runner = prepared?.runner ?? this.runner({ sessionId, clientMessageId, threadId: this.entry(sessionId).threadId, timing, taskId: this.entry(sessionId).conversation.taskId }, publish);
+            if (prepared) prepared.publish = publish;
+            let output;
+            try {
+                output = await runner.run(text, controller.signal, clientMessageId);
+                if (prepared) this.preparedVoiceRunners.delete(sessionId);
+            } finally { if (prepared) prepared.publish = event => this.publish(sessionId, event); }
             await eventWrites;
             if (controller.signal.aborted)
                 throw new Error('Stopped');

@@ -24,7 +24,7 @@ function read(relative, maximum) {
 const groups = {
   'ios-iphone': {store: 'apple', appId: '6754395814'},
   'ios-ipad': {store: 'apple', appId: '6754395814'},
-  'mac': {store: 'apple', appId: '6826745396'},
+  'mac': {store: 'apple', appId: '6754395814'},
   'android-phone': {store: 'google-play', appId: 'ai.aglit.mobile'},
   'android-tablet-7': {store: 'google-play', appId: 'ai.aglit.mobile'},
   'android-tablet-10': {store: 'google-play', appId: 'ai.aglit.mobile'},

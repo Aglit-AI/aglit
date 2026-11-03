@@ -1,3 +1,4 @@
+import { APP_ORIGIN } from '../config';
 const PIPELINE_EXAMPLE = `version: 1
 name: Website release
 cache:
@@ -28,7 +29,7 @@ export function HomeOperationsSections() {
               <li><strong>Follow the work from anywhere.</strong><span>Inspect stages, command logs, and run history in Pipelines. The device access permissions determine who can view its pipelines.</span></li>
             </ol>
             <p className="home-operations-note">Package configs, agent workflows, and device-based registration are in development. The example shows the upcoming configuration format.</p>
-            <a className="home-reference-button" href="https://console.aglit.ai/?settings=pipelines">Open Pipelines <span aria-hidden="true">↗</span></a>
+            <a className="home-reference-button" href={`${APP_ORIGIN}/?settings=pipelines`}>Open Pipelines <span aria-hidden="true">↗</span></a>
           </div>
           <figure className="home-pipeline-example">
             <figcaption><span>.aglit/pipelines.yaml</span><span>CONFIG PREVIEW</span></figcaption>
@@ -52,7 +53,7 @@ export function HomeOperationsSections() {
               <li><strong>Invite a colleague by email.</strong><span>They receive access to the team’s agents after accepting the invitation. Resend pending invitations when needed.</span></li>
               <li><strong>Keep membership under your control.</strong><span>Team administrators can revoke access. Viewing a team does not grant permission to change its membership.</span></li>
             </ol>
-            <a className="home-reference-button" href="https://console.aglit.ai/?settings=teams">Manage your team <span aria-hidden="true">↗</span></a>
+            <a className="home-reference-button" href={`${APP_ORIGIN}/?settings=teams`}>Manage your team <span aria-hidden="true">↗</span></a>
           </div>
           <aside className="home-team-guide" aria-label="How team access works">
             <p className="home-team-guide-label">HOW ACCESS WORKS</p>

@@ -34,6 +34,7 @@ function ReadyNativeComputerHostPage({ editRequest = 0, sourceUrl, onClose, onDi
   const [configured, setConfigured] = useState(false);
   const [desktop, setDesktop] = useState(false);
   const [error, setError] = useState('');
+  const [storageNotice, setStorageNotice] = useState('');
   const [attempt, setAttempt] = useState(0);
   const [fullscreen, setFullscreen] = useState(false);
   const desktopView = useRef<View>(null);
@@ -46,7 +47,7 @@ function ReadyNativeComputerHostPage({ editRequest = 0, sourceUrl, onClose, onDi
   const surfaceSize = useRef({ width: 0, height: 0 });
   useEffect(() => {
     let cancelled = false, opened: Host | undefined, disposeSetup: (() => void) | undefined;
-    setError(''); setConfigured(false);
+    setError(''); setStorageNotice(''); setConfigured(false);
     linuxPreviewDiagnostic('host-opening');
     void openLocalHost(onDiagnostic, computerRef).then(value => {
       opened = value;
@@ -59,6 +60,15 @@ function ReadyNativeComputerHostPage({ editRequest = 0, sourceUrl, onClose, onDi
         cancelled() { linuxPreviewDiagnostic('setup-cancelled'); if (!cancelled) { if (value.computer.state().configured) onClose(); else onReviewTerms(); } },
       });
       disposeSetup = setup.dispose;
+      const request = value.bridge.request;
+      value.bridge.request = async input => {
+        const result = await request(input);
+        if (input.operationId === 'updateAgentName' && result.status === 200) {
+          if (cancelled) throw new Error('Computer closed');
+          await onNamed?.(value.computer.state().assistant_name);
+        }
+        return result;
+      };
       const readState = value.bridge.getConnectionState;
       value.bridge.getConnectionState = async () => {
         const state = await readState();
@@ -67,6 +77,7 @@ function ReadyNativeComputerHostPage({ editRequest = 0, sourceUrl, onClose, onDi
       };
       Object.assign(value.bridge, { setup: setup.adapter });
       setConfigured(value.computer.state().configured);
+      setStorageNotice(value.storageRecoveryNotice ?? '');
       setHost(value);
     }).catch(failure => { linuxPreviewDiagnostic('host-open-failed'); if (!cancelled) setError(failure.message); });
     return () => { linuxPreviewDiagnostic('host-disposed'); cancelled = true; disposeSetup?.(); opened?.bridge.invalidate(); opened?.computer.stop(); };
@@ -79,6 +90,10 @@ function ReadyNativeComputerHostPage({ editRequest = 0, sourceUrl, onClose, onDi
     <StatusBar hidden={fullscreen && !showDesktop} barStyle={fullscreen && !showDesktop ? 'light-content' : 'dark-content'} />
     <View style={[s.flex, { overflow: 'hidden' }]}>
     {host ? <>
+      {!!storageNotice && <View style={{ paddingHorizontal: 16, paddingVertical: 10, backgroundColor: '#f3f4f6', flexDirection: 'row', gap: 12, alignItems: 'center' }}>
+        <Text accessibilityRole="alert" style={{ flex: 1, color: '#525252', fontSize: 14, lineHeight: 20 }}>{storageNotice}</Text>
+        <Pressable accessibilityRole="button" accessibilityLabel="Dismiss missing saved data notice" onPress={() => { host.dismissStorageRecoveryNotice(); setStorageNotice(''); }}><Text style={{ color: '#171717', fontSize: 14 }}>Dismiss</Text></Pressable>
+      </View>}
       {/* Keep the native computer and its browser attached while the product UI is open. */}
       <View ref={desktopView} collapsable={false} onLayout={event => {
         const { width, height } = event.nativeEvent.layout;

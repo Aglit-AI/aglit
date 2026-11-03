@@ -1,5 +1,5 @@
 import type { MobileAgentSetupAdapter, MobileOAuthProvider } from '../../host-setup-shared/src/contracts/mobile-agent-setup';
-import { mobileOAuthProviders, parseMobileAgentSetupConfiguration, parseMobileAgentSetupProviderConnection, parseMobileAgentSetupStateInput } from '../../host-setup-shared/src/contracts/mobile-agent-setup';
+import { mobileOAuthProviders, parseMobileAgentSetupConfiguration, parseMobileAgentSetupProviderConnection, parseMobileAgentSetupStateInput, parseMobileProviderAccountSelection } from '../../host-setup-shared/src/contracts/mobile-agent-setup';
 import { accountModelDefault } from '../../host-setup-shared/src/contracts/account-model-default';
 import { RUNTIME_API_ROUTE_DEFS } from '@aglit-ai/types/generated/runtime-api-types';
 import type { OnDeviceComputer } from './runtime';
@@ -26,13 +26,15 @@ export function createMobileAgentSetup(computer: OnDeviceComputer, options: {
       const supported = computer.providerSupported(selected);
       const connected = supported && await computer.providerStatus();
       const models = (connected ? await computer.providerModels() : []).slice(0, 100);
+      const accounts = supported ? await computer.providerAccounts() : [];
       current();
       const state = computer.state();
       const model = models.some(item => item.id === state.model) ? state.model
         : selected === 'codex' && models.some(item => item.id === 'gpt-6-luna') ? 'gpt-6-luna' : accountModelDefault(selected, models);
       return { phase: connected ? state.configured && selected === computer.configuredProvider && models.some(item => item.id === state.model) && !options.editing() ? 'ready' : 'name' : 'provider',
         capabilities: mobileOAuthProviders.map(provider => ({ provider, supported: computer.providerSupported(provider) })),
-        account: { provider: selected, status: !supported ? 'unavailable' : connected ? 'connected' : 'sign-in-required', models: models.slice(0, 100), defaultModel: model },
+        accounts,
+        account: { provider: selected, status: !supported ? 'unavailable' : connected ? 'connected' : 'sign-in-required', accountId: accounts.find(account => account.selected)?.id, models: models.slice(0, 100), defaultModel: model },
         draft: { employeeName: state.assistant_name, provider: selected, model, systemPrompt: state.system_prompt ?? '' } };
     },
     async connectProvider(input) {
@@ -40,8 +42,14 @@ export function createMobileAgentSetup(computer: OnDeviceComputer, options: {
       if (operation) throw new Error('A provider operation is already running');
       abandoned = false; choose(value.provider);
       const controller = operation = new AbortController();
-      try { await computer.connectChatGPT(value.provider === 'codex' ? 'gpt-6-luna' : '', controller.signal, () => {}); current(); }
+      try { await computer.connectChatGPT(value.provider === 'codex' ? 'gpt-6-luna' : '', controller.signal, () => {}, true); current(); }
       finally { finish(controller); }
+    },
+    async selectAccount(input) {
+      const value = parseMobileProviderAccountSelection(input); current();
+      if (operation) throw new Error('A provider operation is already running');
+      choose(value.provider);
+      await computer.selectProviderAccount(value.accountId); current();
     },
     async saveConfiguration(input) {
       const value = parseMobileAgentSetupConfiguration(input); current();
@@ -58,6 +66,7 @@ export function createMobileAgentSetup(computer: OnDeviceComputer, options: {
         await options.saved(value.employeeName);
       } finally { finish(controller); }
     },
+    async resetProviderSelection() { current(); abandoned = true; operation?.abort(); if (!operation) choose(computer.configuredProvider); },
     async cancel() { current(); abandoned = true; operation?.abort(); if (!operation) choose(computer.configuredProvider); options.cancelled(); },
   };
   return { adapter, dispose() { alive = false; operation?.abort(); operation = null; if (selected !== computer.configuredProvider) { try { choose(computer.configuredProvider); } catch { /* The active operation retains its own cancellation lease. */ } } } };

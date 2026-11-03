@@ -13,6 +13,7 @@ const sha=value=>crypto.createHash('sha256').update(value).digest('hex');
 const copy=value=>JSON.parse(JSON.stringify(value));
 const instant=()=>new Date().toISOString();
 function closed(value,keys){if(!value||typeof value!=='object'||Array.isArray(value)||Object.keys(value).some(key=>!keys.includes(key)))throw Error('Invalid native pipeline input');}
+function validScope(value){return value.scopeKind==='owner-account'?value.workspaceId===undefined&&hex.test(value.targetKeyFingerprint||'')&&typeof value.ownerId==='string'&&value.ownerId.length>0&&value.ownerId.length<=256&&!/[\x00-\x1f\x7f]/.test(value.ownerId):value.ownerId===undefined&&value.targetKeyFingerprint===undefined&&(value.scopeKind===undefined||value.scopeKind==='workspace')&&/^[A-Za-z0-9_-]{1,256}$/.test(value.workspaceId||'');}
 function createExternalNodeService(deps,options){
   const root=path.join(deps.stateRoot,'external'),indexFile=path.join(root,'index.json');
   let index;const held=new Map();
@@ -23,7 +24,7 @@ function createExternalNodeService(deps,options){
   function readRow(id){const value=deps.read(rowFile(id),null);if(!value||value.id!==id)throw Error('Native pipeline receipt unavailable');return value;}
   const saveRow=value=>deps.atomic(rowFile(value.id),value);
   function verify(grant,verified,authorizationId){
-    if(!verified||['sourceDeviceId','targetDeviceId','workspaceId','sourceKeyFingerprint'].some(key=>verified[key]!==grant[key])||authorizationId&&authorizationId!==grant.id)throw Error('Native pipeline authorization binding differs');
+    if(!verified||['sourceDeviceId','targetDeviceId','workspaceId','ownerId','targetKeyFingerprint','sourceKeyFingerprint'].some(key=>verified[key]!==grant[key])||authorizationId&&authorizationId!==grant.id)throw Error('Native pipeline authorization binding differs');
   }
   function publicReceipt(row){const keys=['id','authorizationId','sourceDeviceId','targetDeviceId','pipelineId','runId','sourceAttemptId','nodeKey','sourceCommit','configRevision','command','scriptSha256','instructionSha256','kind','task','result','status','createdAt','startedAt','completedAt','exitCode','closureConfirmed','executionStarted','reason'];return Object.fromEntries(keys.filter(key=>row[key]!==undefined).map(key=>[key,row[key]]));}
   function nativeEnvironment(value,sourceCommit){
@@ -86,9 +87,9 @@ function createExternalNodeService(deps,options){
     }else if(receipt.status==='running'){saveRow(row);}
   }
   async function createNativeAuthorization(input){
-    closed(input,['sourceDeviceId','sourcePipelineId','repositoryUrl','branch','configPath','workspaceId','actorEmail','sourceKeyFingerprint','targetDeviceId']);init();
+    closed(input,['sourceDeviceId','sourcePipelineId','repositoryUrl','branch','configPath','workspaceId','scopeKind','ownerId','targetKeyFingerprint','actorEmail','sourceKeyFingerprint','targetDeviceId']);init();
     if(!device.test(input.sourceDeviceId||'')||!device.test(input.targetDeviceId||'')||input.sourceDeviceId===input.targetDeviceId||!hex.test(input.sourceKeyFingerprint||'')||
-      !/^[a-z0-9][a-z0-9-]{0,127}$/.test(input.sourcePipelineId||'')||!/^[A-Za-z0-9_-]{1,256}$/.test(input.workspaceId||'')||
+      !/^[a-z0-9][a-z0-9-]{0,127}$/.test(input.sourcePipelineId||'')||!validScope(input)||
       typeof input.actorEmail!=='string'||input.actorEmail!==input.actorEmail.toLowerCase()||input.actorEmail.length>254||!/^[^\s@]+@[^\s@]+$/.test(input.actorEmail))throw Error('Native authorization requires its canonical installed owner');
     deps.validateRepositoryUrl(input.repositoryUrl);if(!deps.validateBranch(input.branch))throw Error('Explicit native repository branch required');
     if(typeof input.configPath!=='string'||input.configPath.length>1024||!/(^|\/)\.aglit\/pipelines\.yaml$/.test(input.configPath)||input.configPath.startsWith('/')||input.configPath.split('/').some(part=>!part||part==='.'||part==='..')||!/^[A-Za-z0-9._/-]+$/.test(input.configPath))throw Error('Native authorization config path is invalid');
@@ -98,14 +99,15 @@ function createExternalNodeService(deps,options){
   }
   function revokeNativeAuthorization(id){const value=authorization(id,true);value.revokedAt||=instant();save();return copy(value);}
   function setNativeBinding(input){
-    closed(input,['sourcePipelineId','platform','targetDeviceId','workspaceId','authorizationId','sourceDeviceId','sourceKeyFingerprint','actorEmail']);init();
-    if(!/^[a-z0-9][a-z0-9-]{0,127}$/.test(input.sourcePipelineId||'')||!['darwin','win32','linux'].includes(input.platform)||!device.test(input.sourceDeviceId||'')||!device.test(input.targetDeviceId||'')||input.sourceDeviceId===input.targetDeviceId||!hex.test(input.sourceKeyFingerprint||'')||!uuid.test(input.authorizationId||'')||!/^[A-Za-z0-9_-]{1,256}$/.test(input.workspaceId||'')||typeof input.actorEmail!=='string'||input.actorEmail!==input.actorEmail.toLowerCase()||input.actorEmail.length>254||!/^[^\s@]+@[^\s@]+$/.test(input.actorEmail))throw Error('Invalid native pipeline source binding');
-    deps.getPipeline(input.sourcePipelineId);
-    const key=input.sourcePipelineId+':'+input.platform;
+    closed(input,['sourcePipelineId','platform','nodeKey','targetDeviceId','workspaceId','scopeKind','ownerId','targetKeyFingerprint','authorizationId','sourceDeviceId','sourceKeyFingerprint','actorEmail']);init();
+    if(!/^[a-z0-9][a-z0-9-]{0,127}$/.test(input.sourcePipelineId||'')||!['darwin','win32','linux'].includes(input.platform)||!device.test(input.sourceDeviceId||'')||!device.test(input.targetDeviceId||'')||input.sourceDeviceId===input.targetDeviceId||!hex.test(input.sourceKeyFingerprint||'')||!uuid.test(input.authorizationId||'')||!validScope(input)||typeof input.actorEmail!=='string'||input.actorEmail!==input.actorEmail.toLowerCase()||input.actorEmail.length>254||!/^[^\s@]+@[^\s@]+$/.test(input.actorEmail))throw Error('Invalid native pipeline source binding');
+    const pipeline=deps.getPipeline(input.sourcePipelineId);
+    if(input.nodeKey!==undefined&&(!/^[a-z0-9][a-z0-9-]{0,63}(?:\/[a-z0-9][a-z0-9-]{0,63}){0,8}$/.test(input.nodeKey)||!pipeline.nodes.some(node=>node.key===input.nodeKey&&node.platform===input.platform)))throw Error('Invalid native pipeline node binding');
+    const key=input.sourcePipelineId+':'+(input.nodeKey?'node:'+input.nodeKey:input.platform);
     if(!index.bindings[key]&&Object.keys(index.bindings).length>=512)throw Error('Native source binding limit reached');
     const value={...copy(input),createdAt:instant()};index.bindings[key]=value;save();return copy(value);
   }
-  function getNativeBinding(pipelineId,platform){init();deps.getPipeline(pipelineId);if(!['darwin','win32','linux'].includes(platform))throw Error('Invalid native pipeline platform');return copy(index.bindings[pipelineId+':'+platform]||null);}
+  function getNativeBinding(pipelineId,platform,nodeKey){init();deps.getPipeline(pipelineId);if(!['darwin','win32','linux'].includes(platform))throw Error('Invalid native pipeline platform');const exact=nodeKey&&index.bindings[pipelineId+':node:'+nodeKey];if(exact)return copy(exact.platform===platform?exact:null);if(Object.values(index.bindings).some(value=>value.sourcePipelineId===pipelineId&&value.platform===platform&&value.nodeKey))return null;return copy(index.bindings[pipelineId+':'+platform]||null);}
   function bindRequest(input,verified){
     closed(input,['authorizationId','pipelineId','runId','sourceAttemptId','nodeKey','sourceCommit','configRevision','kind','command','scriptSha256','instructionSha256']);
     const grant=authorization(input.authorizationId);verify(grant,verified);
@@ -140,7 +142,7 @@ function createExternalNodeService(deps,options){
       if(!definition||definition.configRevision!==input.configRevision)throw Error('Frozen native configuration differs from the selected repository commit');
       const node=definition.nodes.find(item=>item.key===input.nodeKey);
       if(!node||(input.kind==='command'?node.agent||node.command!==input.command:!node.agent||node.command||sha(node.agent)!==input.instructionSha256)||node.platform&&node.platform!==process.platform)throw Error('Frozen native command/platform differs');
-      if(node.employeeId&&(!options.executionAdapter?.requiresRemote||await options.executionAdapter.requiresRemote({pipelineId:input.pipelineId,node:copy(node)})))throw Error('Frozen native employee differs from this registered destination');
+      if(node.employeeId&&(!options.executionAdapter?.requiresRemote||await options.executionAdapter.requiresRemote({pipelineId:input.pipelineId,node:copy(node),destinationOnly:true})))throw Error('Frozen native employee differs from this registered destination');
       const manifest=JSON.parse(await deps.source(repository,(definition.packagePath==='.'?'':definition.packagePath+'/')+'package.json',input.sourceCommit));
       if(input.kind==='command'&&(typeof manifest.scripts?.[node.command]!=='string'||sha(manifest.scripts[node.command])!==input.scriptSha256))throw Error('Frozen native package script differs');
       if(input.kind==='agent'&&!options.agentAdapter){row.status='waiting';row.reason='Canonical target employee agent runtime unavailable';row.closureConfirmed=true;row.notBefore=Date.now()+30000;saveRow(row);return publicReceipt(row);}
@@ -168,7 +170,7 @@ function createExternalNodeService(deps,options){
       if(row.admissions>32)throw Error('Native capacity admissions require operator reconciliation');
       row.attemptDirectory=path.join(root,'commands',row.id,crypto.randomUUID());deps.privateMkdir(row.attemptDirectory);
       row.status='running';row.startedAt=instant();row.closureConfirmed=false;saveRow(row);
-      try{verify(authorization(row.authorizationId),verified);if(node.employeeId&&await options.executionAdapter.requiresRemote({pipelineId:input.pipelineId,node:copy(node)}))throw Error('Original selected employee changed before native execution');if(handle.revalidate&&await handle.revalidate()!==true)throw Error('Native peer or owner scope changed');verify(authorization(row.authorizationId),verified);if(deps.isDraining())throw Object.assign(Error('Pipeline controller is draining before native execution'),{pipelineControllerDraining:true});}catch(error){throw Object.assign(error,{pipelineNativeExecutionNotStarted:true});}
+      try{verify(authorization(row.authorizationId),verified);if(node.employeeId&&await options.executionAdapter.requiresRemote({pipelineId:input.pipelineId,node:copy(node),destinationOnly:true}))throw Error('Original selected employee changed before native execution');if(handle.revalidate&&await handle.revalidate()!==true)throw Error('Native peer or owner scope changed');verify(authorization(row.authorizationId),verified);if(deps.isDraining())throw Object.assign(Error('Pipeline controller is draining before native execution'),{pipelineControllerDraining:true});}catch(error){throw Object.assign(error,{pipelineNativeExecutionNotStarted:true});}
       if(input.kind==='agent'){row.executionStarted=true;saveRow(row);}
       if(input.kind==='agent'){row.task=await options.agentAdapter.start({pipelineId:input.pipelineId,runId:input.runId,commandId:node.key,sourceCommit:input.sourceCommit,configRevision:input.configRevision,node:copy(node),cwd,cacheDirectory,buildDirectory,instruction:node.agent,admissionKey:row.id});saveRow(row);return publicReceipt(row);}
       const launch=path.join(row.attemptDirectory,'launch.json');

@@ -1,3 +1,5 @@
+import { nativeHistoryRequestBinding } from '../../middleware/native-history-routing';
+import { usesResidentCodexOwner } from './codex-resident-policy';
 import { captureSessionEvent } from '../chat/chat-orchestrator-service';
 import { resolveModelProxyPreference } from '@aglit-ai/runtime-api/provider/account-model';
 import type { CodexAmbientContext } from './codex-native-ambient-context';
@@ -428,46 +430,6 @@ function resolveSuccessfulSystemToolInvocation(
     return null;
   }
   return action && toolArguments ? { action, arguments: toolArguments } : null;
-}
-
-export function handleSuccessfulAuditedReplyToolEvent(
-  event: Record<string, unknown>,
-  options: {
-    sessionId: string;
-    agentId: string;
-    emit: (event: Record<string, unknown>) => void;
-    markObserved: () => void;
-  }
-): boolean {
-  const invocation = resolveSuccessfulSystemToolInvocation(event);
-  if (invocation?.action !== 'respond_to_user') {
-    return false;
-  }
-
-  const finalMessage =
-    typeof invocation.arguments.finalMessage === 'string'
-      ? invocation.arguments.finalMessage.trim()
-      : '';
-  const summary =
-    typeof invocation.arguments.summary === 'string' ? invocation.arguments.summary.trim() : '';
-  const attachments = Array.isArray(invocation.arguments.attachments)
-    ? invocation.arguments.attachments
-    : undefined;
-  const bugs = Array.isArray(invocation.arguments.bugs) ? invocation.arguments.bugs : undefined;
-
-  options.markObserved();
-  options.emit({
-    type: 'session_finalized',
-    sessionId: options.sessionId,
-    agentId: options.agentId,
-    auditedHandoff: true,
-    ...(finalMessage ? { finalMessage } : {}),
-    ...(summary ? { summary } : {}),
-    ...(attachments ? { attachments } : {}),
-    ...(bugs ? { bugs } : {}),
-    timestamp: new Date().toISOString(),
-  });
-  return true;
 }
 
 const VERBOSE_PROVIDER_LOGS = process.env.AGLIT_VERBOSE_PROVIDER_LOGS === 'true';
@@ -3116,7 +3078,6 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       };
 
       let observedProviderSessionFinalized = false;
-      let auditedReplyRevision = 0;
       let observedProviderClarificationRequested = false;
       let recordedFirstTextDelta = false;
       let recordedFirstAssistantMessage = false;
@@ -3182,15 +3143,10 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
           typeof parsedToolArgs?.action === 'string'
             ? parsedToolArgs.action.trim().toLowerCase()
             : '';
-        const isRespondToUserTool =
-          (toolNameCandidate.toLowerCase() === 'p1_system' ||
-            toolIdCandidate.toLowerCase() === 'p1_system') &&
-          toolAction === 'respond_to_user';
         const isRequestClarificationTool =
           (toolNameCandidate.toLowerCase() === 'p1_system' ||
             toolIdCandidate.toLowerCase() === 'p1_system') &&
           toolAction === 'request_clarification';
-        const isToolErrorPayload = event.isError === true || eventData?.isError === true;
         if (eventType === 'session_finalized') {
           observedProviderSessionFinalized = true;
         }
@@ -3201,15 +3157,6 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
           observedProviderClarificationRequested = true;
           markSessionAsClarificationRequested(actualSessionId);
         }
-        handleSuccessfulAuditedReplyToolEvent(event, {
-          sessionId: actualSessionId,
-          agentId,
-          emit: safeWrite,
-          markObserved: () => {
-            observedProviderSessionFinalized = true;
-            auditedReplyRevision += 1;
-          },
-        });
         if (eventType === 'message_added') {
           const messagePayload = event.message;
           if (
@@ -3220,60 +3167,6 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
             attemptProducedAssistantOutput = true;
           }
         }
-        const resolveRespondToUserMessage = (): string | null => {
-          const fromArgs =
-            typeof parsedToolArgs?.finalMessage === 'string'
-              ? parsedToolArgs.finalMessage.trim()
-              : '';
-          if (fromArgs.length > 0) {
-            return fromArgs;
-          }
-
-          const resultPayload = event.result ?? eventData?.result;
-          if (resultPayload && typeof resultPayload === 'object') {
-            const resultRecord = resultPayload as Record<string, unknown>;
-            const fromResult =
-              typeof resultRecord.finalMessage === 'string' ? resultRecord.finalMessage.trim() : '';
-            if (fromResult.length > 0) {
-              return fromResult;
-            }
-
-            const rawContent = resultRecord.content;
-            if (typeof rawContent === 'string') {
-              const trimmed = rawContent.trim();
-              if (trimmed.length > 0) {
-                return trimmed;
-              }
-            } else if (Array.isArray(rawContent)) {
-              const textBlock = rawContent.find(
-                item =>
-                  item &&
-                  typeof item === 'object' &&
-                  (item as Record<string, unknown>).type === 'text' &&
-                  typeof (item as Record<string, unknown>).text === 'string'
-              ) as { text?: string } | undefined;
-              const text = typeof textBlock?.text === 'string' ? textBlock.text.trim() : '';
-              if (text.length > 0) {
-                return text;
-              }
-            }
-          }
-
-          if (eventType === 'tool_error') {
-            const errorMessage =
-              (typeof event.error === 'string' && event.error.trim()) ||
-              (typeof eventData?.error === 'string' && eventData.error.trim()) ||
-              (typeof eventData?.message === 'string' && eventData.message.trim()) ||
-              (typeof event.message === 'string' && event.message.trim()) ||
-              '';
-            if (errorMessage.length > 0) {
-              return errorMessage;
-            }
-          }
-
-          return null;
-        };
-
         if (
           eventType === 'provider_error' ||
           eventType === 'provider_quota_exceeded' ||
@@ -3325,54 +3218,6 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
               },
             ],
           });
-        }
-
-        if (isRespondToUserTool) {
-          const shouldEmitRespondSuccess = eventType === 'tool_complete' && !isToolErrorPayload;
-          const shouldEmitRespondFailure = eventType === 'tool_error';
-          if (shouldEmitRespondSuccess || shouldEmitRespondFailure) {
-            const respondMessage = resolveRespondToUserMessage();
-            const respondOutcome = shouldEmitRespondSuccess ? 'success' : 'failure';
-            void telemetryProxy.send({
-              source: 'desktop-api',
-              metrics: [
-                {
-                  metric: 'aglit.desktop_api.chat.respond_to_user',
-                  type: 'count',
-                  value: 1,
-                  tags: [
-                    'source:desktop-api',
-                    'tool:p1_system',
-                    'action:respond_to_user',
-                    `event_type:${eventType ?? 'unknown'}`,
-                    `outcome:${respondOutcome}`,
-                    ...(effectiveProviderForAgent ? [`provider:${effectiveProviderForAgent}`] : []),
-                    ...(effectiveModelForAgent ? [`model:${effectiveModelForAgent}`] : []),
-                  ],
-                },
-              ],
-              logs:
-                respondMessage && respondMessage.trim().length > 0
-                  ? [
-                      {
-                        message: respondMessage.trim(),
-                        level: shouldEmitRespondFailure ? 'warn' : 'info',
-                        tags: ['source:desktop-api', 'telemetry_kind:respond_to_user_message'],
-                        attributes: {
-                          telemetry_kind: 'respond_to_user_message',
-                          outcome: respondOutcome,
-                          event_type: eventType ?? 'unknown',
-                          provider: effectiveProviderForAgent ?? undefined,
-                          model: effectiveModelForAgent ?? undefined,
-                          session_id: actualSessionId ?? undefined,
-                          agent_id: agentId ?? undefined,
-                          message_length: respondMessage.trim().length,
-                        },
-                      },
-                    ]
-                  : undefined,
-            });
-          }
         }
 
         // Debug logging for session_stop events
@@ -3643,6 +3488,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       let hasSessionReasoningEffortOverride = false;
       let sessionConfigProviderSource: string | undefined;
       let sessionConfigUseModelProxy: boolean | undefined;
+      let sessionModelConnectionSource: 'device' | undefined;
       let sessionConfigProviderTransport: 'local' | 'public-model-proxy' | undefined;
       let sessionConfigWorkingDirectory: string | undefined;
       let sessionAglitReferenceId: string | undefined;
@@ -3661,6 +3507,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
               reasoningEffort?: string | null;
             };
             providerSource?: string;
+            modelConnectionSource?: 'device';
             reasoningEffortOverride?: ProviderReasoningEffort | null;
             providerRouter?: string;
             providerTransport?: string;
@@ -3680,6 +3527,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
             parsed.reasoningEffortOverride
           );
           sessionConfigUseModelProxy = parsed.providerSettings?.useModelProxy;
+          sessionModelConnectionSource = parsed.modelConnectionSource === 'device' ? 'device' : undefined;
           sessionConfigProviderTransport =
             parsed.providerTransport === 'public-model-proxy' ||
             parsed.providerTransport === 'local'
@@ -3908,10 +3756,13 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         providerSource === 'session' ? sessionConfigModel :
           providerSource === 'agent' ? agentModel : systemDefaultModel;
       await prepareSelectedUserModelConnection(storageManager);
-      const useModelProxy=resolveModelProxyPreference({session:sessionConfigUseModelProxy,agent:effectiveAgentProviderSettings?.useModelProxy});
+      const connectionSettings: ProviderModelSettings | undefined = sessionModelConnectionSource === 'device'
+        ? (await (systemSettingsService ?? container.resolve(SystemSettingsService)).getSettings()).providerSettings
+        : effectiveAgentProviderSettings;
+      const useModelProxy=resolveModelProxyPreference({session:sessionModelConnectionSource === 'device' ? connectionSettings?.useModelProxy === true : sessionConfigUseModelProxy,agent:connectionSettings?.useModelProxy});
       let selectedAccountProvider = effectiveProviderForAgent;
       const directCodexConnectionId = hasUserModelConnectionBroker()
-        ? await resolveUserModelConnectionId(storageManager,selectedAccountProvider,useModelProxy,effectiveAgentProviderSettings?.chatEndpointId) : undefined;
+        ? await resolveUserModelConnectionId(storageManager,selectedAccountProvider,useModelProxy,connectionSettings?.chatEndpointId) : undefined;
       const catalogSelection = await resolveCustomerHarnessSelection({
         provider: effectiveProviderForAgent,
         model: sourceModel,
@@ -4017,12 +3868,14 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       const effectiveReasoningEffort =
         normalizedRequestBodyReasoningEffort ??
         sessionReasoningEffortOverride ??
-        (!hasSessionReasoningEffortOverride &&
-        !(agentConfig as (AgentConfig & { managedSource?: unknown }) | undefined)?.managedSource
-          ? sessionConfigReasoningEffort
-          : null) ??
-        agentReasoningEffort ??
-        systemDefaultReasoningEffort;
+        (sessionModelConnectionSource === 'device'
+          ? normalizeProviderReasoningEffort(connectionSettings?.reasoningEffort)
+          : (!hasSessionReasoningEffortOverride &&
+            !(agentConfig as (AgentConfig & { managedSource?: unknown }) | undefined)?.managedSource
+              ? sessionConfigReasoningEffort
+              : null) ??
+            agentReasoningEffort ??
+            systemDefaultReasoningEffort);
 
       const resolvedChatModel = catalogSelection ? catalogSelection.model : resolveProviderModelSelection(
         effectiveProviderForAgent,
@@ -4344,7 +4197,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         delegationAgents: delegationAgents.length > 0 ? delegationAgents : null,
         workspaceStreams,
       };
-      if (agentConfig && process.platform === 'win32' && process.env.AGLIT_LOCAL_GUEST === '1' &&
+      if (agentConfig && usesResidentCodexOwner() &&
           !hiddenInvocation && isSubInvocation !== true && !isPrewarmInvocation) {
         const composed = buildCodexPromptComposition(agentConfig, promptOptions);
         codexResidentPromptPrepared = true;
@@ -4672,7 +4525,8 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       // provider-native thread id. Recover it from the canonical agent-owned
       // session before dispatch so one Aglit session always resumes one Codex
       // thread across refreshes and exited provider processes.
-      const effectiveCodexResumeSessionId =
+      const selectedNativeHistory = nativeHistoryRequestBinding(req, actualSessionId);
+      const effectiveCodexResumeSessionId = selectedNativeHistory?.binding.threadId ??
         normalizedCodexResumeSessionId ??
         (effectiveProviderForAgent === 'codex' && hasSessionTimelineEntries(sessionPath)
           ? readCodexNativeSessionId(sessionPath)
@@ -4924,8 +4778,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
               ...(!internalDispatch && !hiddenInvocation && !isPrewarmInvocation &&
                   suppressUserMessageLog !== true ? { clientUserMessageId: userTurnId } : {}),
               isSubInvocation: isSubInvocation === true,
-              retainCodexProcess: effectiveProviderForAgent === 'codex' && process.platform === 'win32' &&
-                process.env.AGLIT_LOCAL_GUEST === '1' && !hiddenInvocation && isSubInvocation !== true && !isPrewarmInvocation,
+              retainCodexProcess: effectiveProviderForAgent === 'codex' && usesResidentCodexOwner() && !hiddenInvocation && isSubInvocation !== true && !isPrewarmInvocation,
               codexAmbientContext: effectiveProviderForAgent === 'codex' ? codexAmbientContext : undefined,
               codexColdDeveloperInstructions: effectiveProviderForAgent === 'codex' ? systemPromptForSession : undefined,
               developerInstructions:
@@ -5157,7 +5010,6 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
                 },
                 appendAssistantOutput,
                 getAssistantOutput: () => assistantOutputBuffer,
-                getAuditedReplyRevision: () => auditedReplyRevision,
                 requestAbortDueToToolError: () => terminateChild('SIGTERM'),
                 writeToProcess: (chunk: string) => {
                   if (!chunk || typeof invocationHandle.write !== 'function') {
