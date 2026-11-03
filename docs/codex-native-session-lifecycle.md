@@ -101,7 +101,13 @@ thread remains resumable until its provider state is removed or becomes unavaila
 Recent Chats queries each independently authorized employee's native Codex homes
 through `thread/list`. Aglit session metadata locates original homes and preserves
 audit ownership; transcript caches, starred rows and task placeholders do not
-supply this catalogue. Multiple native threads in one home keep their native IDs.
+supply this catalogue. The backend also admits the original OS user's own
+`~/.codex` catalogue, where the Codex desktop app and CLI keep their chats; it
+must not limit discovery to Aglit's per-chat homes. The home comes from the
+runtime OS identity, with canonical directory/UID and employee/account checks,
+never from request input or a saved arbitrary path. Device-native chats are
+read-only in Aglit and retain their original native IDs and files. Multiple
+native threads in one home keep their native IDs.
 The response declares `historySource: codex`; older metadata-only endpoints cannot
 silently substitute Aglit history. The shared account inventory aggregates employees,
 and the default participant filter includes native chats without Aglit authorship.
