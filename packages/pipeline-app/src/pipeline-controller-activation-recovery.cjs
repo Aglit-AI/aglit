@@ -1,6 +1,6 @@
 'use strict';
-// Recovery of an uncommitted, owner-free activation only. No execution grant or
-// substitute handoff receipt is created; the original prepared intent is kept.
+// Recover stranded prepared intents through original committed custody or the
+// owner-free replacement path. Never synthesize an execution grant or handoff.
 const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
 const {performance}=require('node:perf_hooks');
 const {nativeProcessIdentity}=require('../scripts/package-cd-dispatcher.cjs');
@@ -60,6 +60,32 @@ function recoveryRecord(proof){
  need(proof.parent.pid!==proof.worker.pid);
  const old=prepared(proof.previousSelection);need(sha(json(proof.previousSelection))===proof.previousSelectionSha256&&old.previousStateSha256===proof.catalogSha256&&old.manifestSha256!==proof.manifestSha256);
 }
+// Reopen an earlier committed activation of the SAME installed worker only for
+// its normal drain/owner handoff. The newer prepared intent never reached the
+// catalog. Nonempty history and admitted owners belong to the worker protocol;
+// they must not be replaced by the empty-catalog activation recovery below.
+function committedPreparedActivation(stateRoot,selected){
+ need(process.platform==='darwin');
+ if(selected.handoff!==null)return;
+ files.directory(stateRoot,true);
+ const selection=held(path.join(stateRoot,'controller-selection.json')),catalog=held(path.join(stateRoot,'state.json'));
+ need(same(selection.value,selected)&&selection.bytes.equals(Buffer.from(json(selected))));
+ const intent=prepared(selected),state=catalog.value,prior=state.controllerActivation;
+ if(!state.controllerDrain||same(prior,intent))return;
+ need(intent.previousStateSha256===catalog.sha256);
+ need(closed(prior,['version','id','manifestSha256','previousStateSha256'])&&prior.version===1&&uuid.test(prior.id)&&prior.id!==intent.id&&
+  prior.manifestSha256===intent.manifestSha256&&/^[a-f0-9]{64}$/.test(prior.previousStateSha256));
+ const drain=state.controllerDrain;
+ need(closed(drain,['drainId','requestedAt'])&&uuid.test(drain.drainId)&&typeof drain.requestedAt==='string'&&Number.isFinite(Date.parse(drain.requestedAt)));
+ const parent=identity(process.pid);
+ const assertCurrent=()=>{
+  selection.assertCurrent();catalog.assertCurrent();
+  need(verifyManifest(selected.candidate.root,selected.candidate.manifest).manifestSha256===intent.manifestSha256);
+  absent(path.join(stateRoot,'controller-handoffs',drain.drainId+'.json'));
+  need(same(identity(process.pid),parent));priorParentsClosed(stateRoot,parent);
+ };
+ assertCurrent();return {binding:prior,stateSha256:catalog.sha256,assertCurrent};
+}
 function prepareReplacement(stateRoot,selected,candidate){
  need(process.platform==='darwin');
  // Ordinary prepared activations retain their original reconciliation path.
@@ -106,4 +132,4 @@ function recoverPreparedActivation(stateRoot,binding,state){
  const assertCurrent=()=>{selection.assertCurrent();catalog.assertCurrent();checkpoint.assertCurrent();retention.assertCurrent();verifyManifest(proof.previousSelection.candidate.root,proof.previousSelection.candidate.manifest);verifyManifest(selection.value.candidate.root,selection.value.candidate.manifest);assertEmpty();need(process.connected===true&&same(identity(process.pid),worker)&&same(identity(process.ppid),parent));priorParentsClosed(stateRoot,parent);};
  assertCurrent();return {commit(next){need(same(next,{...state,controllerActivation:binding,controllerDrain:undefined}));assertCurrent();const before=files.read(path.join(stateRoot,'state.json'));need(before.sha256===catalog.sha256);files.replace(path.join(stateRoot,'state.json'),json(next),before,assertCurrent);}};
 }
-module.exports={prepareReplacement,recoverPreparedActivation};
+module.exports={committedPreparedActivation,prepareReplacement,recoverPreparedActivation};

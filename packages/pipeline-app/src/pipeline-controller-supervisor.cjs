@@ -87,16 +87,19 @@ function createControllerSupervisor({stateRoot,selectionFile,workerExecPath=proc
   return next.revision;
  }
  async function reconcilePrepared(selected,replacement){
-  if(process.platform==='darwin'&&replacement&&!resident&&phase==='idle'&&JSON.stringify(replacement.manifest)!==JSON.stringify(selected.candidate.manifest)){
-   const recovery=require('./pipeline-controller-activation-recovery.cjs').prepareReplacement(stateRoot,selected,replacement);
+  let committed;
+  if(process.platform==='darwin'&&replacement&&phase==='idle'&&JSON.stringify(replacement.manifest)!==JSON.stringify(selected.candidate.manifest)){
+   const recoveryModule=require('./pipeline-controller-activation-recovery.cjs');
+   committed=recoveryModule.committedPreparedActivation(stateRoot,selected);
+   const recovery=committed||resident?undefined:recoveryModule.prepareReplacement(stateRoot,selected,replacement);
    if(recovery){
     const next=await open(replacement);
     const revision=await activateConfirmed(replacement,next,undefined,undefined,recovery);
     active=next;phase='active';return revision;
    }
   }
-  const binding=selected.activation;
-  if(!binding||binding.version!==1||binding.previousStateSha256!==selected.stateSha256)throw Error('Prepared activation binding unavailable');
+  const binding=committed?.binding||selected.activation;
+  if(!binding||binding.version!==1||!committed&&binding.previousStateSha256!==selected.stateSha256)throw Error('Prepared activation binding unavailable');
   let next;
   if(resident&&!resident.hasExited()){
    if(!resident.peer||resident.verified?.manifestSha256!==binding.manifestSha256)throw Error('Actual prepared worker occurrence remains unknown');
@@ -111,6 +114,7 @@ function createControllerSupervisor({stateRoot,selectionFile,workerExecPath=proc
   }
   if(replacement&&JSON.stringify(replacement.manifest)!==JSON.stringify(selected.candidate.manifest)){
    const status=await next.peer.call('activationStatus',[binding]);
+   if(committed){committed.assertCurrent();if(status.stateSha256!==committed.stateSha256||JSON.stringify(status.binding)!==JSON.stringify(binding))throw Error('Original committed activation changed before drain handoff');}
    if(JSON.stringify(status.binding)===JSON.stringify(binding)){
     const drain=await next.peer.call('inspectControllerDrain');
     if(drain.drainId){

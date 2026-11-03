@@ -49,6 +49,14 @@ Never replace this state using the uncommitted-activation recovery path. After
 restoring a selected worker, automatic adoption must still reconcile the current
 installed candidate; restoring an old worker alone does not finish adoption.
 
+An interrupted parent can also leave a newer prepared intent over an earlier
+committed activation of the same worker. When the exact prepared catalog digest
+and generation still match, reopen the catalog's saved binding for the normal
+drain/owner handoff. This path preserves nonempty repositories, queues and gates;
+it never activates the stranded intent or uses the empty-catalog replacement.
+Verify the worker-issued handoff receipt and actual child exit before successor
+admission. A live prior parent or worker remains protected.
+
 For the original Agle's empty-catalog case, the source-owned
 `packages/pipeline-app/scripts/reconcile-agle-controller.cjs` supports
 `--inspect <selection-sha256> <catalog-sha256>` and the explicitly authorized
