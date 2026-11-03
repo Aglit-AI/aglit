@@ -280,6 +280,39 @@ export const NewChatComposer = React.memo(function NewChatComposer({
       keyboardDismissed = false;
       scheduleFocus();
     };
+    const onPageShow = () => {
+      window.clearTimeout(resumeRetry);
+      resumeRetry = window.setTimeout(() => focusComposer(true), 100);
+    };
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'visible') onPageShow();
+    };
+    inputRef.current?.addEventListener('blur', onInputBlur);
+    inputRef.current?.addEventListener('pointerdown', onComposerPointerDown);
+    window.visualViewport?.addEventListener('resize', onViewportResize);
+    window.addEventListener('resize', onViewportResize);
+    window.addEventListener('pageshow', onPageShow);
+    window.addEventListener('aglitMobileBridgeReady', onPageShow);
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => {
+      retries.forEach(retry => window.clearTimeout(retry));
+      window.clearInterval(retryInterval);
+      window.clearTimeout(retryTimeout);
+      window.clearTimeout(resumeRetry);
+      window.clearTimeout(interactionRetry);
+      inputRef.current?.removeEventListener('blur', onInputBlur);
+      inputRef.current?.removeEventListener('pointerdown', onComposerPointerDown);
+      window.visualViewport?.removeEventListener('resize', onViewportResize);
+      window.removeEventListener('resize', onViewportResize);
+      window.removeEventListener('pageshow', onPageShow);
+      window.removeEventListener('aglitMobileBridgeReady', onPageShow);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+    };
+  }, [autoFocus]);
+
+  React.useEffect(() => {
+    if (typeof window === 'undefined') return;
+    if (!document.documentElement.classList.contains('aglit-mobile-webview-embed') && !('ReactNativeWebView' in window)) return;
     const isBackgroundTapTarget = (target: EventTarget | null) => {
       if (!(target instanceof Element)) return false;
       return !target.closest(
@@ -306,43 +339,17 @@ export const NewChatComposer = React.memo(function NewChatComposer({
       // pointerdown. Cancel only stationary background taps, never a scroll.
       keepKeyboardForBackgroundTap(event);
     };
-    const onPageShow = () => {
-      window.clearTimeout(resumeRetry);
-      resumeRetry = window.setTimeout(() => focusComposer(true), 100);
-    };
-    const onVisibilityChange = () => {
-      if (document.visibilityState === 'visible') onPageShow();
-    };
-    inputRef.current?.addEventListener('blur', onInputBlur);
-    inputRef.current?.addEventListener('pointerdown', onComposerPointerDown);
-    window.visualViewport?.addEventListener('resize', onViewportResize);
-    window.addEventListener('resize', onViewportResize);
-    window.addEventListener('pageshow', onPageShow);
-    window.addEventListener('aglitMobileBridgeReady', onPageShow);
-    document.addEventListener('visibilitychange', onVisibilityChange);
     document.addEventListener('pointerdown', keepKeyboardForBackgroundTap, true);
     document.addEventListener('mousedown', keepKeyboardForBackgroundTap, true);
     document.addEventListener('touchstart', onBackgroundTouchStart, { capture: true, passive: true });
     document.addEventListener('touchend', onBackgroundTouchEnd, { capture: true, passive: false });
     return () => {
-      retries.forEach(retry => window.clearTimeout(retry));
-      window.clearInterval(retryInterval);
-      window.clearTimeout(retryTimeout);
-      window.clearTimeout(resumeRetry);
-      window.clearTimeout(interactionRetry);
-      inputRef.current?.removeEventListener('blur', onInputBlur);
-      inputRef.current?.removeEventListener('pointerdown', onComposerPointerDown);
-      window.visualViewport?.removeEventListener('resize', onViewportResize);
-      window.removeEventListener('resize', onViewportResize);
-      window.removeEventListener('pageshow', onPageShow);
-      window.removeEventListener('aglitMobileBridgeReady', onPageShow);
-      document.removeEventListener('visibilitychange', onVisibilityChange);
       document.removeEventListener('pointerdown', keepKeyboardForBackgroundTap, true);
       document.removeEventListener('mousedown', keepKeyboardForBackgroundTap, true);
       document.removeEventListener('touchstart', onBackgroundTouchStart, true);
       document.removeEventListener('touchend', onBackgroundTouchEnd, true);
     };
-  }, [autoFocus]);
+  }, []);
 
   React.useEffect(() => {
     if (!autoFocus || typeof window === 'undefined') return;
