@@ -50,6 +50,7 @@ async function observeMaster(config, target) {
       if (!['attention','build-failed'].includes(state.phase) || !['build','default'].includes(state.stage) || state.failureCommandClosed !== true) return undefined;
     }
     const {directory} = durableRepository(target);
+    if(config.sourceReadTransport!==undefined)return {sourceCommit:require('../../../scripts/deploy/package-source-read-transport.cjs').observe(directory,'master',config.sourceReadTransport),checkedAt:new Date().toISOString()};
     const {stdout} = await exec('git', ['ls-remote','--exit-code','origin','refs/heads/master'], {cwd:directory,encoding:'utf8',timeout:15000,maxBuffer:1024,env:{...process.env,GIT_TERMINAL_PROMPT:'0'}});
     const output = stdout.trim();
     const match = /^([a-f0-9]{40})\trefs\/heads\/master$/.exec(output);
@@ -717,6 +718,7 @@ async function observeIntegratedMaster(config,target) {
   if(config.branch!=='master')return undefined;
   try {
     const {directory}=durableRepository(target);
+    if(config.sourceReadTransport!==undefined)return {sourceCommit:require('../../../scripts/deploy/package-source-read-transport.cjs').observe(directory,'master',config.sourceReadTransport),checkedAt:new Date().toISOString()};
     const {stdout}=await exec('git',['ls-remote','--exit-code','origin','refs/heads/master'],{cwd:directory,encoding:'utf8',timeout:15000,maxBuffer:1024,env:{...process.env,GIT_TERMINAL_PROMPT:'0'}});
     const match=/^([a-f0-9]{40})\trefs\/heads\/master$/.exec(stdout.trim());
     return match?{sourceCommit:match[1],checkedAt:new Date().toISOString()}:undefined;

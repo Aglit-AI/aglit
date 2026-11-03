@@ -1,0 +1,12 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Explicit original-owner GitHub source read transport",
+  "description": "Credential-free source observations through the existing restricted owner bridge. This grants no native execution or publication authority.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["kind", "socket"],
+  "properties": {
+    "kind": {"const": "github-owner-bridge"},
+    "socket": {"type": "string", "minLength": 2, "maxLength": 99, "pattern": "^/[^\\u0000-\\u001f\\u007f]+$"}
+  }
+}
