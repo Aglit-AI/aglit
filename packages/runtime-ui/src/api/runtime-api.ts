@@ -3,6 +3,7 @@ import { rememberNativeWarmChatRead, nativeChatReadScope, rememberWarmChatRead, 
 import {isCustomerHostGuestView,customerHostResponse,customerHostChatReceipt} from './customer-host-transport';
 import { mobileNativeRuntimeBridge, isPrivateNativeRuntimeView, privateNativeRuntimeResponse } from './private-native-runtime';
 import { decodeRemoteHttpResponse } from '@aglit-ai/crypto/remote-http-channel';
+import { canRepairRemoteChannelRead } from '../utils/remoteChannelReadRecovery';
 import { verifyRemoteBootstrapIdentity, readVerifiedDeviceFingerprint } from './verified-device-identity';
 import { getRemoteUserEmail } from '../config/api-auth-storage';
 import { isLocalDesktopRoute } from '../config/remote-route-paths';
@@ -2376,7 +2377,8 @@ const makeRequest = async <T>(
     void publicAuthRecoveryAttempted;
     if (
       isRemoteSessionContext &&
-      parseErrorCode === 'encrypted_response_decrypt_failed' &&
+      (parseErrorCode === 'encrypted_response_decrypt_failed' ||
+        canRepairRemoteChannelRead(method, parseError, remoteDecryptRecoveryAttempted)) &&
       typeof window !== 'undefined'
     ) {
       if (!remoteDecryptRecoveryAttempted) {

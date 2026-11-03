@@ -96,6 +96,7 @@ interface SessionHistoryState {
   defaultSummaries: P1ChatConversationSummary[];
   currentConversation: P1ChatConversation | null;
   loading: boolean;
+  recentHistoryError: string | null;
   lastScanTime: Date | null;
   totalCount: number;
   hasMore: boolean;
@@ -544,6 +545,12 @@ const loadRecentConversationSummaries = async (
         result.reason?.name === 'TimeoutError'
       );
     });
+    if (results.length && (!pages.length ||
+        !pages.some(page => page.summaries.length > 0) && results.some(result => result.status === 'rejected'))) {
+      // Preserve display rows only for still-admitted transient failures. A denied
+      // target must not survive in the cache just because another read failed.
+      throw Object.assign(new Error('Recent chats could not be loaded'), { unavailableTargets });
+    }
     const summaries = sortRecentSummaries(pages.flatMap(page => page.summaries));
     const consumedPage = summaries.slice(normalizedOffset, normalizedOffset + limit);
     return {
@@ -677,6 +684,7 @@ export const useSessionHistoryStore = create<SessionHistoryState>((set, get) => 
   defaultSummaries: [],
   currentConversation: null,
   loading: false,
+  recentHistoryError: null,
   lastScanTime: null,
   totalCount: 0,
   hasMore: true,
@@ -775,6 +783,7 @@ export const useSessionHistoryStore = create<SessionHistoryState>((set, get) => 
           ...cached.page,
           defaultSummaries: cached.page.defaultSummaries ?? [],
           loading: false,
+          recentHistoryError: null,
         });
         recentConversationsActiveScopeKey = scopeKey;
         recentConversationsActiveFilterKey = filterKey;
@@ -782,6 +791,7 @@ export const useSessionHistoryStore = create<SessionHistoryState>((set, get) => 
       }
       set({
         loading: true,
+        recentHistoryError: null,
         ...(recentConversationsActiveScopeKey !== scopeKey
           ? { summaries: [], defaultSummaries: [], totalCount: 0, nextOffset: 0 }
           : {}),
@@ -804,6 +814,7 @@ export const useSessionHistoryStore = create<SessionHistoryState>((set, get) => 
       return recentConversationsLoadPromise;
     }
     if (
+      !options?.force &&
       recentConversationsLastRequestKey === requestKey &&
       now - recentConversationsLastRequestAt < RECENT_CONVERSATIONS_REQUEST_DEDUPE_MS
     ) {
@@ -832,6 +843,7 @@ export const useSessionHistoryStore = create<SessionHistoryState>((set, get) => 
     recentConversationsLoadPromise = (async () => {
       set({
         loading: true,
+        recentHistoryError: null,
         ...(recentConversationsActiveScopeKey !== scopeKey
           ? { summaries: [], defaultSummaries: [], totalCount: 0, nextOffset: 0 }
           : {}),
@@ -904,6 +916,7 @@ export const useSessionHistoryStore = create<SessionHistoryState>((set, get) => 
 
           return {
             summaries: mergedSummaries,
+            recentHistoryError: null,
             defaultSummaries: [...(data.defaultSummaries ?? []), ...retainedDefaults],
             totalCount: shouldPreserveRemoteRows
               ? state.totalCount
@@ -979,12 +992,22 @@ export const useSessionHistoryStore = create<SessionHistoryState>((set, get) => 
         }
         if (isWorkspaceRemote) {
           recentConversationsLastRequestKey = null;
-          set(state => ({
-            summaries: state.summaries,
-            totalCount: state.totalCount,
-            hasMore: state.hasMore,
-            loading: false,
-          }));
+          const failedRead = (error ?? {}) as { status?: number; unavailableTargets?: RecentChatTarget[] };
+          set(state => {
+            const retain = (summary: P1ChatConversationSummary) =>
+              Array.isArray(failedRead.unavailableTargets)
+                ? failedRead.unavailableTargets.some(target => target.deviceId === summary.sessionContext?.deviceId)
+                : failedRead.status !== 401 && failedRead.status !== 403;
+            const summaries = state.summaries.filter(retain);
+            return {
+              summaries,
+              defaultSummaries: state.defaultSummaries.filter(retain),
+              totalCount: summaries.length ? state.totalCount : 0,
+              hasMore: summaries.length > 0 && state.hasMore,
+              loading: false,
+              recentHistoryError: 'Recent chats could not be loaded.',
+            };
+          });
           return { success: false };
         }
         if (shouldSuppressRemoteHistory()) {
@@ -997,7 +1020,7 @@ export const useSessionHistoryStore = create<SessionHistoryState>((set, get) => 
           return { success: true };
         }
         console.error('Failed to load recent conversations:', error);
-        set({ loading: false });
+        set({ loading: false, recentHistoryError: 'Recent chats could not be loaded.' });
         return { success: false };
       } finally {
         const ownsActiveLoad = recentConversationsLoadPromise === cacheEntry.promise;
