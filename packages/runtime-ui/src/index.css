@@ -4578,7 +4578,7 @@ html.aglit-mobile-webview-embed:not([data-aglit-mobile-stream-fullscreen='true']
     margin: 4px 4px 0 !important;
   }
 
-  html.aglit-mobile-webview-embed .aglit-new-chat-composer-actions > button,
+  html.aglit-mobile-webview-embed .aglit-new-chat-composer-actions > .aglit-new-chat-speak-action,
   html.aglit-mobile-webview-embed .aglit-new-chat-composer-actions [data-chat-attachment-trigger='true'] {
     min-width: 40px !important;
     width: 40px !important;
