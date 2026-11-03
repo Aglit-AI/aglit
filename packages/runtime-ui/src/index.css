@@ -2462,7 +2462,7 @@ html.aglit-mobile-webview-embed
 
 /* Keep one chat and live-stream subtree mounted while switching between chat-only and split
    presentation. Hiding the stage preserves its video element and WebRTC viewer client. */
-.aglit-new-chat-desktop-frame.is-chat-only.is-chat-open .aglit-new-chat-stream-stage {
+.aglit-new-chat-desktop-frame.is-chat-only.is-chat-open:not(.is-stream-fullscreen):not(.is-mobile-stream-expanded) .aglit-new-chat-stream-stage {
   position: absolute;
   inset: 0;
   visibility: hidden;
@@ -2529,7 +2529,7 @@ body.aglit-stream-fullscreen-active [contenteditable='true'] {
 }
 
 @media (min-width: 961px) {
-  .aglit-new-chat-desktop-frame.is-stream-fullscreen.is-chat-open
+  .aglit-new-chat-desktop-frame.is-stream-fullscreen.is-chat-open:not(.is-mobile-stream-expanded)
     .aglit-new-chat-stream-stage.is-chat-open {
     right: min(var(--aglit-new-chat-panel-width, 380px), calc(100vw - 2rem));
     width: auto;
