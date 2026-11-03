@@ -1,0 +1,76 @@
+import type { Request, Response } from 'express';
+import { isSourceDevelopmentSdkOperator } from '../../source-development-sdk-operator';
+import { customerGuestConsoleReceipt } from '../middleware/customer-guest-console-authorization';
+import type { RemoteAccessRequest } from '../middleware/remote-api-access-security-middleware';
+import { assertCanonicalChatScope } from '../middleware/canonical-chat-scope';
+import { getLocalSessionDeviceId } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
+import type { FileStorageManager } from '../services/core/file-storage-manager';
+import { isAuthenticatedLocalSdkRequest } from '../services/sdk/local-sdk-authorization';
+import { wasSessionUserCancelled } from '../services/chat/chat-orchestrator-service';
+import { answerOwnedCodexVoice, stopOwnedCodexVoice } from '../services/provider/codex-native-invocation';
+import { validateModelOperation } from './model-connections-router';
+
+/** Negotiation only; the existing admitted native chat retains account and turn ownership. */
+export function createCodexNativeVoiceHandler(storage: FileStorageManager, stop: boolean) {
+  return async (req: Request, res: Response) => {
+    const operation = stop ? 'stopCodexVoiceCall' : 'answerCodexVoiceOffer';
+    try {
+      validateModelOperation(operation, req.body);
+      if (!/^[A-Za-z0-9._-]{1,128}$/.test(req.params.sessionId) ||
+          Object.keys(req.query).some(key => !['deviceId', 'workspaceId'].includes(key)))
+        throw new Error('Invalid voice scope');
+    } catch { return res.status(400).json({ error: 'Invalid native voice request' }); }
+    const { agentId, callId } = req.body;
+    const sessionId = req.params.sessionId;
+    const native = customerGuestConsoleReceipt(req);
+    const remote = (req as RemoteAccessRequest).authorizedSessionEventScope;
+    const sourceOperator = () => isAuthenticatedLocalSdkRequest(req) &&
+      isSourceDevelopmentSdkOperator(req, storage.userDataPath);
+    const assertAuthorized = async () => {
+      if (native) {
+        await native.assertCurrent();
+        if (!native.canReadSession(sessionId, agentId)) throw new Error('Original chat authority required');
+      } else if (remote) {
+        if ((req as RemoteAccessRequest).authorizedSessionEventScope !== remote ||
+            !remote.canAccessAttention?.({ sessionId, agentId, recipientEmails: [] }))
+          throw new Error('Original chat authority required');
+      } else {
+        if (!sourceOperator()) throw new Error('Original chat authority required');
+        const deviceId = getLocalSessionDeviceId();
+        if (!deviceId) throw new Error('Original device authority required');
+        assertCanonicalChatScope({ userDataPath: storage.userDataPath, sessionId,
+          authorizedAgentId: agentId, authorizedDeviceId: deviceId, requirePersistedScope: true });
+      }
+      if (!stop && wasSessionUserCancelled(sessionId)) throw new Error('Stopped native chat');
+    };
+    try { await assertAuthorized(); }
+    catch { return res.status(403).json({ error: 'Original authenticated chat required' }); }
+    const cancelled = new AbortController();
+    const disconnected = () => cancelled.abort();
+    res.once('close', disconnected);
+    try {
+      if (stop) {
+        await stopOwnedCodexVoice({ sessionId, agentId, callId, assertAuthorized });
+        return res.json({ success: true });
+      }
+      return res.json(await answerOwnedCodexVoice({ sessionId, agentId, input: {
+        callId, sdp: req.body.sdp, voice: req.body.voice,
+      }, assertAuthorized, signal: cancelled.signal }));
+    } catch (error) {
+      if (res.destroyed || res.writableEnded) return;
+      // Native errors may echo SDP or account state. Publish only closed categories.
+      const message = error instanceof Error ? error.message : '';
+      const code = (error as {code?: unknown})?.code;
+      const category = code === -32601 ? 'unsupported'
+        : code === -32600 || code === -32602 ? 'invalid_request'
+        : /disabled|not enabled/i.test(message) ? 'feature_disabled'
+        : /401|403|unauthori[sz]ed|forbidden/i.test(message) ? 'authorization'
+        : /404|not found|does not exist/i.test(message) ? 'not_found'
+        : /timed? out|too long/i.test(message) ? 'timeout'
+        : /cancel|abort/i.test(message) ? 'cancelled'
+        : /original native|chat.*ready/i.test(message) ? 'not_ready' : 'native_error';
+      return res.status(409).json({ error: 'Native Codex voice is unavailable for this chat', category,
+        ...(typeof code === 'number' && Number.isSafeInteger(code) ? { nativeCode: code } : {}) });
+    } finally { res.off('close', disconnected); }
+  };
+}

@@ -185,7 +185,7 @@ function PaidSubscriptionSettings({ userId, client, nativeStatus, openExternal, 
   return <section className="w-full max-w-2xl space-y-3 bg-white text-sm text-black" aria-label="Aglit subscription">
     <div className="space-y-1"><h3 className="text-xl font-semibold tracking-tight">{subscriptionCopy.title}</h3><p className="max-w-prose leading-5 text-neutral-600">{subscriptionCopy.description}</p></div>
     <ul className="space-y-1.5 py-1">{subscriptionCopy.benefits.map(benefit => <li key={benefit} className="flex items-start gap-2 leading-5"><Check className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" /><span>{benefit}</span></li>)}</ul>
-    <div className="space-y-1"><p className="font-medium leading-5">{subscriptionCopy.accountTrial}</p><p className="text-xs leading-5 text-neutral-600">{subscriptionCopy.enterprise}</p></div>
+    <div className="space-y-1"><p className="font-medium leading-5">{subscriptionCopy.accountTrial}</p><p className="text-xs leading-5 text-neutral-600">{subscriptionCopy.planScope}</p></div>
     {!userId ? <p>Sign in to check your subscription.</p> : checking ? <p role="status">Checking access…</p> : status?.hasSubscription ? <div role="status">
       <p className="font-medium">{status.hasSubscription ? 'Pro Anywhere Access is active' : status.trialActive ? 'Anywhere Access account trial active' : 'Anywhere Access is active'}</p>
       {status.hasSubscription && status.store ? <p className="mt-1 text-xs text-neutral-600">Managed through {storeNames[status.store]}. Anywhere Access is available on your devices with this Aglit account.</p> : null}

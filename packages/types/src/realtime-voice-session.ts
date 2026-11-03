@@ -62,6 +62,8 @@ export interface RealtimeVoiceOutput {
   remove(): void;
 }
 export interface RealtimeVoiceEnvironment {
+  /** Native owns conversation turns, tools, speech and interruption. */
+  nativeConversation?: boolean;
   capture(constraints: { audio: { echoCancellation: boolean; noiseSuppression: boolean; autoGainControl: boolean; deviceId?: { ideal: string } } }): Promise<RealtimeVoiceStream>;
   createPeer(): RealtimeVoicePeer;
   createOutput(): RealtimeVoiceOutput;
@@ -135,7 +137,7 @@ export class RealtimeVoiceSession {
       this.peer = peer;
       microphone.getTracks().forEach(track => peer.addTrack(track, microphone));
       const output = this.environment.createOutput();
-      output.muted = true; // Unsolicited model speech never reaches the user's speaker.
+      output.muted = !this.environment.nativeConversation;
 
       this.output = output;
       peer.ontrack = event => {
@@ -226,6 +228,7 @@ export class RealtimeVoiceSession {
           this.emit({ type: 'partial', text: event.item.text });
         break;
       case 'delegation.created': {
+        if (this.environment.nativeConversation) break;
         const item = event.item;
         if (
           item?.type !== 'delegation' ||
@@ -246,13 +249,15 @@ export class RealtimeVoiceSession {
         break;
       }
       case 'output_transcript.added':
-        if (this.speechInFlight) this.emit({ type: 'speaking', active: true });
+        if (this.environment.nativeConversation || this.speechInFlight) this.emit({ type: 'speaking', active: true });
         break;
       case 'turn.done':
         if (event.turn?.role === 'user' && typeof event.turn.transcript === 'string') {
           this.turns.accept('turn', event.turn.transcript, event.turn.id);
         }
-        if (event.turn?.role === 'assistant' && this.speechInFlight) {
+        if (event.turn?.role === 'assistant' && this.environment.nativeConversation)
+          this.emit({ type: 'speaking', active: false });
+        else if (event.turn?.role === 'assistant' && this.speechInFlight) {
           // The final data event can precede the last Opus packets at the speaker.
           if (this.speechTailTimer) clearTimeout(this.speechTailTimer);
           this.speechTailTimer = setTimeout(() => {
@@ -271,7 +276,7 @@ export class RealtimeVoiceSession {
   }
 
   speak(text: string): void {
-    if (this.stopped || !text.trim()) return;
+    if (this.environment.nativeConversation || this.stopped || !text.trim()) return;
     this.pendingSpeech.push(text);
     this.flushSpeech();
   }
@@ -320,7 +325,7 @@ export class RealtimeVoiceSession {
     this.levelTimer = null;
     if (this.speechTailTimer) clearTimeout(this.speechTailTimer);
     this.speechTailTimer = null;
-    if (this.channel?.readyState === 'open') {
+    if (!this.environment.nativeConversation && this.channel?.readyState === 'open') {
       try {
         this.channel.send(JSON.stringify({ type: 'session.close' }));
       } catch {

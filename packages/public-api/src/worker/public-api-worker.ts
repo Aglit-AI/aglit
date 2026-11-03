@@ -1,3 +1,4 @@
+import { getAppBaseUrl } from './remote-access/http-security';
 import { loadStaticChatTemplate } from './remote-access/static-shell';
 import { desktopOAuthCallbackTarget } from '../../../host-setup-shared/src/contracts/desktop-oauth-callback.cjs';
 import type { MobileBillingEnv } from './mobile-subscription-service';
@@ -134,7 +135,6 @@ interface Env extends DatadogMetricsEnv, DatadogLogsEnv, PipelineEnv, MobileBill
   STRIPE_SECRET_KEY: string;
   STRIPE_PRO_PRICE_ID: string;
   STRIPE_BUSINESS_PRICE_ID: string;
-  STRIPE_ENTERPRISE_PRICE_ID: string;
   STRIPE_WEBHOOK_SECRET: string;
   DOMAIN_NAME: string;
   REMOTE_CHAT_ANALYTICS?: AnalyticsEngineDataset;
@@ -385,7 +385,7 @@ const authenticateManagedDeviceApiRequest = async (
 const requireApiAuth = createDefaultDenyAuthMiddleware(
   PARENT_PUBLIC_API_ROUTES,
   async (c, next) => {
-    const recovery = await authenticateVmRestartRequest(c.req.raw);
+    const recovery = await authenticateVmRestartRequest(c.req.raw, c.env);
     if (recovery instanceof Response) return recovery;
     if (recovery) {
       if (!c.env.VM_RESTART_STATE) return c.json({ error: 'Recovery queue unavailable' }, 503);
@@ -506,11 +506,11 @@ const ALLOWED_ORIGINS = [
   'http://localhost:49117',
 ];
 
-const isAllowedCorsOrigin = (origin: string | undefined): origin is string => {
+const isAllowedCorsOrigin = (origin: string | undefined, env: Env): origin is string => {
   if (!origin) {
     return false;
   }
-  if (ALLOWED_ORIGINS.includes(origin)) {
+  if ([`https://console.${env.DOMAIN_NAME || 'aglit.ai'}`, `https://${env.DOMAIN_NAME || 'aglit.ai'}`, `https://teams.${env.DOMAIN_NAME || 'aglit.ai'}`, ...ALLOWED_ORIGINS].includes(origin)) {
     return true;
   }
   try {
@@ -552,7 +552,7 @@ app.use('*',async(c,next)=>{
 // Custom CORS middleware
 app.use('*', async (c, next) => {
   const origin = c.req.header('Origin');
-  const isAllowed = isAllowedCorsOrigin(origin);
+  const isAllowed = isAllowedCorsOrigin(origin, c.env);
 
   // Handle preflight
   if (c.req.method === 'OPTIONS') {
@@ -603,8 +603,8 @@ app.use('*', async (c, next) => {
   const url = new URL(c.req.url);
   if (['GET', 'HEAD'].includes(c.req.method) && ['/team', '/team/login'].includes(url.pathname))
     return c.redirect('/?settings=teams', 308);
-  if (['GET', 'HEAD'].includes(c.req.method) && url.hostname === 'teams.aglit.ai' && ['/', '/team', '/access', '/team/login'].includes(url.pathname))
-    return c.redirect('https://console.aglit.ai/?settings=teams' + url.hash, 308);
+  if (['GET', 'HEAD'].includes(c.req.method) && url.hostname === `teams.${c.env.DOMAIN_NAME || 'aglit.ai'}` && ['/', '/team', '/access', '/team/login'].includes(url.pathname))
+    return c.redirect(`https://console.${c.env.DOMAIN_NAME || 'aglit.ai'}/?settings=teams` + url.hash, 308);
   const pipelineRedirect=pipelinePageRedirect(url,c.req.method);
   if(pipelineRedirect){c.header('Cache-Control','private, no-store');return c.redirect(pipelineRedirect,308);}
   // The existing schema-owned email bootstrap is shared by standalone sites.
@@ -620,7 +620,7 @@ app.use('*', async (c, next) => {
   if (isTeamManagementRequest(url, c.req.path)) {
     c.header('Cache-Control', 'private, no-store');
     if (c.req.path === '/team/login' && c.req.method === 'GET') return next();
-    if (url.hostname === 'teams.aglit.ai' && c.req.path === '/remote-access/api/session/sync' && c.req.method === 'POST') return next();
+    if (url.hostname === `teams.${c.env.DOMAIN_NAME || 'aglit.ai'}` && c.req.path === '/remote-access/api/session/sync' && c.req.method === 'POST') return next();
     ensureUserManagementAuthServices(c as never);
     const result = await requireAuth(c as never, async () => {
       const denial = authorizeTeamManagementActor(c as Context);
@@ -894,25 +894,7 @@ type DemoRequestRecord = {
   lastRequestedAt: string;
   requestCount: number;
   source: string;
-  requestType: 'whitelist' | 'hire_employee';
-  maxAnnualCommitUsd?: number;
-  computerCount?: number;
-  workflowDescription?: string;
-  workflowFrequency?: string;
-};
-
-const normalizeDemoRequestType = (value: unknown): DemoRequestRecord['requestType'] =>
-  value === 'hire_employee' ? 'hire_employee' : 'whitelist';
-
-const normalizeBoundedText = (value: unknown, maxLength: number): string | null => {
-  if (typeof value !== 'string') {
-    return null;
-  }
-  const normalized = value.trim().replace(/\r\n/g, '\n');
-  if (!normalized) {
-    return null;
-  }
-  return normalized.slice(0, maxLength);
+  requestType: 'whitelist';
 };
 
 const escapeHtml = (value: string): string =>
@@ -971,7 +953,6 @@ const isDemoRequestNotificationEmailConfigured = (env: Env): boolean =>
 
 const sendDemoRequestNotificationEmail = async (env: Env, record: DemoRequestRecord) => {
   if (!isDemoRequestNotificationEmailConfigured(env)) {
-    if (record.requestType === 'hire_employee') throw new Error('Cloud employee request email unavailable');
     if (env.ENVIRONMENT !== 'test') {
       console.warn(
         '[PublicApi] Skipping demo request notification email: Gmail sending is not configured.'
@@ -980,8 +961,7 @@ const sendDemoRequestNotificationEmail = async (env: Env, record: DemoRequestRec
     return;
   }
 
-  const requestLabel =
-    record.requestType === 'hire_employee' ? 'Hire employee request' : 'Whitelist request';
+  const requestLabel = 'Whitelist request';
   const fields: Array<[string, string]> = [
     ['Type', requestLabel],
     ['Email', record.email],
@@ -989,19 +969,6 @@ const sendDemoRequestNotificationEmail = async (env: Env, record: DemoRequestRec
     ['Request count', String(record.requestCount)],
     ['Requested at', record.lastRequestedAt],
   ];
-  if (typeof record.maxAnnualCommitUsd === 'number') {
-    fields.push(['Annual budget', `$${record.maxAnnualCommitUsd.toLocaleString('en-US')}`]);
-  }
-  if (typeof record.computerCount === 'number') {
-    fields.push(['Computer count', String(record.computerCount)]);
-  }
-  if (record.workflowFrequency) {
-    fields.push(['Workflow frequency', record.workflowFrequency]);
-  }
-  if (record.workflowDescription) {
-    fields.push(['Workflows', record.workflowDescription]);
-  }
-
   const text = fields.map(([label, value]) => `${label}: ${value}`).join('\n');
   const htmlRows = fields
     .map(
@@ -1024,23 +991,15 @@ const sendDemoRequestNotificationEmail = async (env: Env, record: DemoRequestRec
 };
 
 async function handleDemoRequest(c: any) {
-  let payload: {
-    email?: string;
-    requestType?: unknown;
-    maxAnnualCommitUsd?: unknown;
-    computerCount?: unknown;
-    workflowDescription?: unknown;
-    workflowFrequency?: unknown;
-  } | null = null;
+  let payload: { email?: unknown; requestType?: unknown } | null = null;
   try {
-    payload = (await c.req.json()) as {
-      email?: string;
-      requestType?: unknown;
-      maxAnnualCommitUsd?: unknown;
-      computerCount?: unknown;
-      workflowDescription?: unknown;
-      workflowFrequency?: unknown;
-    };
+    const input = await c.req.json();
+    if (!input || typeof input !== 'object' || Array.isArray(input) ||
+        Object.keys(input).some(key => !['email', 'requestType'].includes(key)) ||
+        (input.requestType !== undefined && input.requestType !== 'whitelist')) {
+      return c.json({ error: 'Bad Request', message: 'A Console access request is required.' }, 400);
+    }
+    payload = input;
   } catch {
     return c.json(
       {
@@ -1051,7 +1010,7 @@ async function handleDemoRequest(c: any) {
     );
   }
 
-  const normalizedEmail = payload?.email?.trim().toLowerCase() ?? '';
+  const normalizedEmail = typeof payload?.email === 'string' ? payload.email.trim().toLowerCase() : '';
   if (!EMAIL_PATTERN.test(normalizedEmail)) {
     return c.json(
       {
@@ -1061,54 +1020,7 @@ async function handleDemoRequest(c: any) {
       400
     );
   }
-  const requestType = normalizeDemoRequestType(payload?.requestType);
-
-  const normalizePositiveInteger = (value: unknown): number | null => {
-    if (value === undefined || value === null || value === '') {
-      return null;
-    }
-    if (typeof value !== 'number' && typeof value !== 'string') {
-      return Number.NaN;
-    }
-    const parsed = typeof value === 'number' ? value : Number.parseInt(String(value).trim(), 10);
-    return Number.isInteger(parsed) && parsed > 0 ? parsed : Number.NaN;
-  };
-
-  const maxAnnualCommitUsd = normalizePositiveInteger(payload?.maxAnnualCommitUsd);
-  if (Number.isNaN(maxAnnualCommitUsd)) {
-    return c.json(
-      {
-        error: 'Bad Request',
-        message: 'maxAnnualCommitUsd must be a positive integer when provided.',
-      },
-      400
-    );
-  }
-
-  const computerCount = normalizePositiveInteger(payload?.computerCount);
-  if (Number.isNaN(computerCount)) {
-    return c.json(
-      {
-        error: 'Bad Request',
-        message: 'computerCount must be a positive integer when provided.',
-      },
-      400
-    );
-  }
-
-  const workflowDescription = normalizeBoundedText(payload?.workflowDescription, 4000);
-  const workflowFrequency = normalizeBoundedText(payload?.workflowFrequency, 1000);
-  if (requestType === 'hire_employee') {
-    if (!workflowDescription) {
-      return c.json(
-        {
-          error: 'Bad Request',
-          message: 'workflowDescription is required for hire_employee requests.',
-        },
-        400
-      );
-    }
-  }
+  const requestType = 'whitelist' as const;
 
   const requestTimestamp = new Date().toISOString();
   const key = `demo-request:${requestType}:${normalizedEmail}`;
@@ -1132,10 +1044,6 @@ async function handleDemoRequest(c: any) {
         : 1,
     source,
     requestType,
-    ...(typeof maxAnnualCommitUsd === 'number' ? { maxAnnualCommitUsd } : {}),
-    ...(typeof computerCount === 'number' ? { computerCount } : {}),
-    ...(workflowDescription ? { workflowDescription } : {}),
-    ...(workflowFrequency ? { workflowFrequency } : {}),
   };
 
   await c.env.DEMO_REQUESTS.put(key, JSON.stringify(record));
@@ -1143,8 +1051,6 @@ async function handleDemoRequest(c: any) {
     await sendDemoRequestNotificationEmail(c.env, record);
   } catch (error) {
     console.error('[PublicApi] Failed to send demo request notification email:', error);
-    if (requestType === 'hire_employee') return c.json({ error: 'Service Unavailable',
-      message: 'Your cloud employee request could not be emailed. Please try again.' }, 503);
   }
 
   return c.json(
@@ -1187,7 +1093,7 @@ app.post('/auth/apple/callback', async c => {
           `aglit-ai://oauth/apple/callback?apple_error=${encodeURIComponent(error)}`
         );
       }
-      return c.redirect(`https://console.aglit.ai?apple_error=${encodeURIComponent(error)}`);
+      return c.redirect(`${getAppBaseUrl(c.env)}?apple_error=${encodeURIComponent(error)}`);
     }
 
     if (!idToken) {
@@ -1195,7 +1101,7 @@ app.post('/auth/apple/callback', async c => {
       if (state && state.includes('::desktop::')) {
         return c.redirect('aglit-ai://oauth/apple/callback?apple_error=missing_token');
       }
-      return c.redirect('https://console.aglit.ai?apple_error=missing_token');
+      return c.redirect(`${getAppBaseUrl(c.env)}?apple_error=missing_token`);
     }
 
     // Parse user data if provided (only on first sign-in)
@@ -1247,12 +1153,12 @@ app.post('/auth/apple/callback', async c => {
       originHostname = '';
     }
     const isLocalDev = isLocalDevHostname(callbackHostname) || isLocalDevHostname(originHostname);
-    const redirectBase = isLocalDev ? getLocalAppPublicOrigin() : 'https://console.aglit.ai';
+    const redirectBase = isLocalDev ? getLocalAppPublicOrigin() : getAppBaseUrl(c.env);
 
     return c.redirect(`${redirectBase}/?${redirectParams.toString()}`);
   } catch (error) {
     console.error('Apple Sign In callback error:', error);
-    return c.redirect('https://console.aglit.ai?apple_error=callback_failed');
+    return c.redirect(`${getAppBaseUrl(c.env)}?apple_error=callback_failed`);
   }
 });
 

@@ -41,6 +41,7 @@ import { TaskHeaderIcon } from '../shared/TaskHeaderIcon';
 import { ProjectHeaderIcon } from '../shared/ProjectHeaderIcon';
 import { useChatSettingsStore } from './chatSettingsStore';
 import type { ChatAgentSummary } from './types';
+import { AgentSettingsLoadingDialog } from './AgentSettingsLoadingDialog';
 
 const AgentMemoryDialog = lazy(() => import('./AgentMemoryDialog').then(module => ({ default: module.AgentMemoryDialog })));
 const HomeAgentSettingsDialogs = lazy(() => import('../../home/HomeAgentSettingsDialogs').then(module => ({ default: module.HomeAgentSettingsDialogs })));
@@ -817,7 +818,7 @@ export function DesktopChatHeader({
         compactMobilePublicHeader={compactMobilePublicHeader}
       />
 
-      {memoryDialogOpen ? <Suspense fallback={null}><AgentMemoryDialog
+      {memoryDialogOpen ? <Suspense fallback={<AgentSettingsLoadingDialog onClose={() => setMemoryDialogOpen(false)} />}><AgentMemoryDialog
         isOpen={memoryDialogOpen}
         onClose={() => setMemoryDialogOpen(false)}
         agentId={agentId}

@@ -24,14 +24,14 @@ export function MobileSubscriptionWelcome({ active, accountEmail, busy, canResto
     catch { setLinkError('Unable to open this link. Please try again.'); }
   };
   return <SafeAreaView style={s.page}>
-    <MobilePublicWelcomeWebView active={active} onViewPlans={onViewPlans} onContactEnterprise={() => void open(`mailto:${productIntro.enterpriseEmail}`)}>
+    <MobilePublicWelcomeWebView active={active} onViewPlans={onViewPlans}>
     <ScrollView contentContainerStyle={s.content}>
     <View style={s.hero}>
       <Text accessibilityRole="header" style={s.title}>{productCopy.headline}</Text>
       <Text style={s.description}>{productIntro.description}</Text>
       <Text style={s.details}>{productIntro.personalPlanNotice}</Text>
       <TouchableOpacity accessibilityRole="button" style={s.primary} onPress={onViewPlans}><Text style={s.primaryText}>View Pro plans</Text></TouchableOpacity>
-      <Text style={s.details}>{productIntro.enterpriseLabel} <Text accessibilityRole="link" style={s.footerText} onPress={() => void open(`mailto:${productIntro.enterpriseEmail}`)}>{productIntro.enterpriseEmail}</Text>.</Text>
+      <Text style={s.details}>{productIntro.supportLabel} <Text accessibilityRole="link" style={s.footerText} onPress={() => void open(`mailto:${productIntro.supportEmail}`)}>{productIntro.supportEmail}</Text>.</Text>
       <TouchableOpacity accessibilityRole="button" accessibilityState={{ expanded: showGuide }} style={s.action} onPress={() => setShowGuide(value => !value)}><Text style={s.actionText}>How it works</Text></TouchableOpacity>
       {showGuide ? <View style={s.guide}>
         <Text style={s.guideTitle}>{productIntro.platformTitle}</Text>

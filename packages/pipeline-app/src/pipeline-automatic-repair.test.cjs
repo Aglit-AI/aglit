@@ -83,3 +83,98 @@ test('actual notification adapter targets only the authenticated local owner and
  assert.deepEqual(Array.from(sent[0][3].recipientEmails),[owner.ownerEmail]);assert.equal(sent[0][0],null);assert.doesNotMatch(JSON.stringify(sent),/SECRET/);
  await assert.rejects(scope.notify({event:'blocked',task:{...owner,ownerEmail:'other@example.test'}}),/owner differs/);assert.equal(sent.length,1);
 });
+test('actual Pipeline admission takes current device model settings instead of employee defaults',async()=>{
+ const filename=path.resolve(__dirname,'../../desktop-app/api/src/services/core/device-pipeline-agent-adapter.ts'),source=fs.readFileSync(filename,'utf8');
+ const method=source.slice(source.indexOf('    async start('),source.indexOf('    async notifyRepair('));
+ const js=require('esbuild').transformSync('const adapter={'+method+'};this.start=adapter.start;', {loader:'ts'}).code;
+ const owner={deviceId:'original-device',agentId:'employee-agent',workspaceId:'workspace',ownerEmail:'owner@example.test'},created=[],queued=[];
+ let configured={chatProvider:'grok',chatModel:'device-model',reasoningEffort:'high'};
+ const scope={storage:{},localOwner:async()=>owner,systemSettings:{getSettings:async()=>({providerSettings:configured})},
+  getManagedWorkspaceAgent:async()=>({id:owner.agentId,providerSettings:{chatProvider:'codex',chatModel:'employee-model'}}),
+  getManagedWorkspaceDeviceAssignments:async()=>[{employeeId:'original-worker',primaryLaptopDeviceId:owner.deviceId,agentId:owner.agentId}],
+  normalizeProviderInput:value=>value||null,normalizeProviderReasoningEffort:value=>value,PROVIDER_DEFAULT_MODEL_SELECTION:'default',randomUUID:crypto.randomUUID,
+  tasks:{createTask:async input=>{created.push(input);return {id:'task-'+created.length};}},
+  enqueue:{enqueue:async input=>{queued.push(input);return {run:{id:'run-'+queued.length,state:'queued'}};}}};
+ vm.runInNewContext(js,scope);
+ await scope.start({...context,instruction:'Run the original workflow',admissionKey:'first'});
+ let args=created[0].sequence.tool.config.arguments;
+ assert.equal(args.provider,'grok');assert.equal(args.chat_model,'device-model');assert.equal(args.reasoning_effort,'high');assert.equal(args.model_connection_source,'device');
+ assert.equal(created[0].sequence.tool.config.agentId,owner.agentId);assert.equal(queued[0].trigger.payload.sourceCommit,context.sourceCommit);
+ configured={chatProvider:'codex'};
+ await scope.start({...context,instruction:'Repair this workflow',admissionKey:'second',repair:true});
+ args=created[1].sequence.tool.config.arguments;
+ assert.equal(args.provider,'codex');assert.equal(args.chat_model,'default');assert.equal(Object.hasOwn(args,'reasoning_effort'),false);
+ assert.equal(created[1].name,'Repair blocked pipeline');
+ configured={};
+ await assert.rejects(scope.start({...context,instruction:'No provider configured',admissionKey:'third'}),error=>error.pipelineAgentAdmissionNotStarted===true);
+ assert.equal(created.length,2);assert.equal(queued.length,2);
+});
+test('repair task owns routine unblocking without asking the owner to coordinate viewers',async()=>{
+ const f=fixture();await f.step();
+ assert.match(f.starts[0].instruction,/You own unblocking this Pipeline through verified completion/);
+ assert.match(f.starts[0].instruction,/do not ask the owner to identify or close viewing sessions/);
+ assert.match(f.starts[0].instruction,/preserve executing tasks and provider work/);
+});
+test('Pipeline connection source persists and uses the device pool rather than employee routing defaults',async()=>{
+ const esbuild=require('esbuild'),chat=fs.readFileSync(path.resolve(__dirname,'../../desktop-app/api/src/services/tool/first-party-providers/system/tools/chat-tool.ts'),'utf8');
+ const method=chat.slice(chat.indexOf('  private async persistSessionContext('),chat.indexOf('  private resolvePreferredProjectPath(')).replace('private async persistSessionContext','async persistSessionContext');
+ let saved;
+ const persistence={fs:{existsSync:()=>false},path,Date,console,writeSessionConfigFile:async(_file,value)=>{saved=value;}};
+ vm.runInNewContext(esbuild.transformSync('const adapter={'+method+'};this.persist=adapter.persistSessionContext;',{loader:'ts'}).code,persistence);
+ await persistence.persist('/isolated-session','codex','default',null,null,null,null,null,null,null,'device');
+ assert.equal(saved.modelConnectionSource,'device');assert.equal(saved.providerSettings.chatModel,'default');
+ const broker=fs.readFileSync(path.resolve(__dirname,'../../desktop-app/api/src/services/provider/model-connection-broker.ts'),'utf8');
+ const begin=broker.indexOf('export async function resolveUserModelConnectionId('),end=broker.indexOf('/** Native-only composition.',begin);
+ let snapshot={proxying_enabled:true,selection:{status:'selected',connection_id:'local:pool:device'},connections:[
+  {id:'local:codex:employee',kind:'local',available:true,models:[{id:'gpt-6.1-sol',provider:'codex'}]},
+  {id:'local:codex:device',kind:'local',available:true,models:[{id:'gpt-6.1-sol',provider:'codex'}]},
+  {id:'local:pool:device',kind:'local',available:true,models:[{id:'gpt-6.1-sol',provider:'codex'}]},
+ ]};
+ const brokerScope={userModelConnections:async()=>({snapshot:async()=>snapshot})};
+ vm.runInNewContext(esbuild.transformSync(broker.slice(begin,end).replace(/^export /,'')+';this.resolve=resolveUserModelConnectionId;',{loader:'ts'}).code,brokerScope);
+ const handler=fs.readFileSync(path.resolve(__dirname,'../../desktop-app/api/src/services/provider/provider-request-handler.ts'),'utf8');
+ const block=handler.slice(handler.indexOf('      const connectionSettings: ProviderModelSettings'),handler.indexOf('      const catalogSelection = await resolveCustomerHarnessSelection('));
+ const routing={sessionModelConnectionSource:saved.modelConnectionSource,systemSettingsService:{getSettings:async()=>({providerSettings:{useModelProxy:true}})},
+  sessionConfigUseModelProxy:undefined,effectiveAgentProviderSettings:{useModelProxy:false,chatEndpointId:'local:codex:employee'},
+  effectiveProviderForAgent:'codex',storageManager:{},hasUserModelConnectionBroker:()=>true,
+  resolveUserModelConnectionId:brokerScope.resolve,resolveModelProxyPreference:require('../../runtime-api/provider/account-model.cjs').resolveModelProxyPreference};
+ vm.runInNewContext(esbuild.transformSync('this.resolve=async()=>{'+block+'return directCodexConnectionId;};',{loader:'ts'}).code,routing);
+ assert.equal(await routing.resolve(),'local:pool:device');
+ routing.sessionModelConnectionSource=undefined;assert.equal(await routing.resolve(),'local:codex:employee');
+ routing.sessionModelConnectionSource='device';routing.systemSettingsService={getSettings:async()=>({providerSettings:{useModelProxy:false,chatEndpointId:'local:codex:device'}})};
+ assert.equal(await routing.resolve(),'local:codex:device');
+ routing.systemSettingsService={getSettings:async()=>({providerSettings:{useModelProxy:true}})};
+ snapshot={...snapshot,selection:{status:'unavailable',connection_id:null}};
+ await assert.rejects(routing.resolve(),/Choose a configured model proxy account/);
+});
+test('canonical chat schema accepts device routing and rejects unknown sources or connection arguments',()=>{
+ const esbuild=require('esbuild'),source=fs.readFileSync(path.resolve(__dirname,'../../types/src/generated/tool-schemas.ts'),'utf8'),module={exports:{}};
+ vm.runInNewContext(esbuild.transformSync(source,{loader:'ts',format:'cjs'}).code,{module,exports:module.exports});
+ const schema=module.exports.getToolActionInputSchema('p1_chat','send_message');
+ const Ajv=require('ajv'),validate=new Ajv({strict:false}).compile(schema);
+ assert.equal(validate({action:'send_message',message:'Run the admitted workflow',model_connection_source:'device'}),true);
+ assert.equal(validate({action:'send_message',message:'Invalid',model_connection_source:'employee'}),false);
+ assert.equal(validate({action:'send_message',message:'Unknown alias',modelConnectionSource:'device'}),false);
+ assert.equal(validate({action:'send_message',message:'Unknown authority',model_connection_id:'untrusted-account'}),false);
+});
+test('device reasoning defaults bypass employee effort while preserving explicit and ordinary precedence',()=>{
+ const esbuild=require('esbuild'),handler=fs.readFileSync(path.resolve(__dirname,'../../desktop-app/api/src/services/provider/provider-request-handler.ts'),'utf8');
+ const start=handler.indexOf('      const effectiveReasoningEffort ='),end=handler.indexOf('      const resolvedChatModel =',start);
+ const scope={sessionModelConnectionSource:'device',connectionSettings:{},normalizedRequestBodyReasoningEffort:null,sessionReasoningEffortOverride:null,
+  hasSessionReasoningEffortOverride:false,agentConfig:{},sessionConfigReasoningEffort:'xhigh',agentReasoningEffort:'xhigh',systemDefaultReasoningEffort:'medium',
+  normalizeProviderReasoningEffort:value=>['low','medium','high','xhigh'].includes(value)?value:null};
+ vm.runInNewContext(esbuild.transformSync('this.resolve=()=>{'+handler.slice(start,end)+'return effectiveReasoningEffort;};',{loader:'ts'}).code,scope);
+ const envStart=handler.indexOf('      const getAdditionalEnvForInvocationAttempt ='),envEnd=handler.indexOf('      let observedProviderSessionFinalized',envStart);
+ const environment={buildTaskWorkflowContextEnvironment:()=>({}),sessionConfigTaskId:undefined,sessionConfigParentTaskId:undefined,sessionConfigTaskRunId:undefined,
+  actualSessionId:'isolated-session',directCodexConnectionId:undefined,sessionAutoApproveTools:false,modelConnectionEnv:undefined,effectiveReasoningEffort:null};
+ vm.runInNewContext(esbuild.transformSync(handler.slice(envStart,envEnd)+';this.resolve=getAdditionalEnvForInvocationAttempt;',{loader:'ts'}).code,environment);
+ const check=(expected)=>{const actual=scope.resolve();assert.equal(actual,expected);environment.effectiveReasoningEffort=actual;
+  const env=environment.resolve('codex');assert.equal(env?.AGLIT_CODEX_REASONING_EFFORT,expected??undefined);return env;};
+ const defaultEnv=check(null);
+ assert.equal(require('../../runtime-api/provider/codex-config.cjs').resolveCodexDefaultSettings(defaultEnv).reasoningEffort,'medium');
+ scope.connectionSettings={reasoningEffort:'high'};check('high');
+ scope.normalizedRequestBodyReasoningEffort='low';check('low');
+ scope.normalizedRequestBodyReasoningEffort=null;scope.sessionReasoningEffortOverride='medium';check('medium');
+ scope.sessionReasoningEffortOverride=null;scope.sessionModelConnectionSource=undefined;scope.sessionConfigReasoningEffort=null;check('xhigh');
+ scope.sessionConfigReasoningEffort='high';check('high');
+});

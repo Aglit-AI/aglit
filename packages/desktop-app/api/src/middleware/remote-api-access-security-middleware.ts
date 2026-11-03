@@ -2101,12 +2101,13 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
         const viewedUpdateMatch = normalizedSecurityPath.match(
           /^\/chats\/([^/]+)\/viewed-update\/?$/
         );
-        const isAgentSettingsWrite = req.method === 'PUT' && /^\/agents\/[^/]+\/(?:model-catalog|approval-settings)\/?$/.test(normalizedSecurityPath);
+        const isAgentSettingsOwnerRequest = (req.method === 'PUT' && /^\/agents\/[^/]+\/(?:model-catalog|approval-settings|name|system-prompt|skills(?:\/[^/]+)?|codex-memories)\/?$/.test(normalizedSecurityPath)) ||
+          (req.method === 'GET' && /^\/agents\/[^/]+\/model-catalog\/?$/.test(normalizedSecurityPath));
         let localOwnerEmail: string | undefined;
         try {
           if (
             mode === 'remote' &&
-            (viewedUpdateMatch || normalizedSecurityPath.replace(/\/$/, '') === '/chats/active' || /^\/pipelines(?:\/|$)/.test(normalizedSecurityPath) || /^\/agents\/[^/]+\/devices\/?$/.test(normalizedSecurityPath) || isAgentSettingsWrite)
+            (viewedUpdateMatch || normalizedSecurityPath.replace(/\/$/, '') === '/chats/active' || /^\/pipelines(?:\/|$)/.test(normalizedSecurityPath) || /^\/agents\/[^/]+\/devices\/?$/.test(normalizedSecurityPath) || isAgentSettingsOwnerRequest)
           ) {
             localOwnerEmail = await resolveLocalAttentionOwner(
               attentionStorage,
@@ -2116,7 +2117,7 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
         } catch {
           /* Missing owner identity is deny-by-default for legacy chats. */
         }
-        if ((/^\/agents\/[^/]+\/devices\/?$/.test(normalizedSecurityPath) || isAgentSettingsWrite) && !customerGuestConsoleReceipt(req)) {
+        if ((/^\/agents\/[^/]+\/devices\/?$/.test(normalizedSecurityPath) || isAgentSettingsOwnerRequest) && !customerGuestConsoleReceipt(req)) {
           const actorEmail = req.remoteUser?.email?.trim().toLowerCase();
           const originalDeviceId = getLocalSessionDeviceId();
           const employee = await resolveKeyBoundEmployeeScope(attentionStorage, originalDeviceId);

@@ -5,7 +5,7 @@ import { Route, BrowserRouter as Router, Routes, useLocation } from 'react-route
 
 import { CookieConsentBanner } from './components/CookieConsentBanner';
 import { SeoHead } from './components/SeoHead';
-import { isLocalWebAppHost, isLocalWebDevHost } from './config';
+import { APP_ORIGIN, HOME_ORIGIN, isLocalWebAppHost, isLocalWebDevHost } from './config';
 import { BLOG_POSTS, BLOG_POSTS_BY_SLUG, BLOG_TOPICS_BY_SLUG } from './content/blogPosts';
 import { useTypedTranslation } from './i18n';
 import { HomePage } from './pages/HomePage';
@@ -47,10 +47,10 @@ const SubscriptionSuccessPage = lazy(() => import('./pages/SubscriptionSuccessPa
 
 const HOME_DESCRIPTION =
   `${productCopy.headline} with Aglit AI, explicit approvals, scoped permissions, and local-first control.`;
-const HOME_CANONICAL_URL = 'https://aglit.ai/';
-const HOME_OG_IMAGE = 'https://aglit.ai/logo.png';
-const APP_CANONICAL_BASE_URL = 'https://console.aglit.ai';
-const BLOG_CANONICAL_BASE_URL = 'https://aglit.ai/blog';
+const HOME_CANONICAL_URL = `${HOME_ORIGIN}/`;
+const HOME_OG_IMAGE = `${HOME_ORIGIN}/logo.png`;
+const APP_CANONICAL_BASE_URL = APP_ORIGIN;
+const BLOG_CANONICAL_BASE_URL = `${HOME_ORIGIN}/blog`;
 const INDEX_ROBOTS = 'index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1';
 const APP_NOINDEX_ROBOTS =
   'noindex, nofollow, noarchive, nosnippet, noimageindex, max-image-preview:none, max-snippet:0, max-video-preview:0';
@@ -61,14 +61,14 @@ const HOME_STRUCTURED_DATA = {
     {
       '@type': 'Organization',
       name: 'Aglit AI Inc.',
-      url: 'https://aglit.ai',
-      logo: 'https://aglit.ai/logo.png',
+      url: `${HOME_ORIGIN}`,
+      logo: `${HOME_ORIGIN}/logo.png`,
       sameAs: ['https://github.com/Aglit-AI', 'https://x.com/aglitai'],
     },
     {
       '@type': 'WebSite',
       name: 'Aglit AI',
-      url: 'https://aglit.ai/',
+      url: `${HOME_ORIGIN}/`,
       description: HOME_DESCRIPTION,
     },
     {
@@ -77,8 +77,8 @@ const HOME_STRUCTURED_DATA = {
       applicationCategory: 'BusinessApplication',
       operatingSystem: 'macOS, Windows, Linux',
       description: HOME_DESCRIPTION,
-      url: 'https://aglit.ai/',
-      downloadUrl: 'https://aglit.ai/download',
+      url: `${HOME_ORIGIN}/`,
+      downloadUrl: `${HOME_ORIGIN}/download`,
       publisher: {
         '@type': 'Organization',
         name: 'Aglit AI Inc.',
@@ -268,7 +268,7 @@ function SeoListener() {
       <LocalizedSeoHead
         title="Download Aglit"
         description="Download the Aglit customer app for your Mac."
-        canonicalUrl="https://aglit.ai/download/"
+        canonicalUrl={`${HOME_ORIGIN}/download/`}
         robots={INDEX_ROBOTS}
         ogImage={HOME_OG_IMAGE}
       />
@@ -280,7 +280,7 @@ function SeoListener() {
       <LocalizedSeoHead
         title={t('webApp.seo.privacy.title')}
         description={t('webApp.seo.privacy.description')}
-        canonicalUrl="https://aglit.ai/privacy"
+        canonicalUrl={`${HOME_ORIGIN}/privacy`}
         robots={INDEX_ROBOTS}
         ogImage={HOME_OG_IMAGE}
         ogImageAlt={t('webApp.seo.privacy.ogImageAlt')}
@@ -293,7 +293,7 @@ function SeoListener() {
       <LocalizedSeoHead
         title={t('webApp.seo.terms.title')}
         description={t('webApp.seo.terms.description')}
-        canonicalUrl="https://aglit.ai/terms"
+        canonicalUrl={`${HOME_ORIGIN}/terms`}
         robots={INDEX_ROBOTS}
         ogImage={HOME_OG_IMAGE}
         ogImageAlt={t('webApp.seo.terms.ogImageAlt')}
@@ -436,7 +436,7 @@ function SeoListener() {
       <LocalizedSeoHead
         title={t('webApp.seo.subscription.successTitle')}
         description={t('webApp.seo.subscription.successDescription')}
-        canonicalUrl="https://aglit.ai/subscription-success"
+        canonicalUrl={`${HOME_ORIGIN}/subscription-success`}
         robots="noindex, nofollow"
         ogImage={HOME_OG_IMAGE}
       />
@@ -448,7 +448,7 @@ function SeoListener() {
       <LocalizedSeoHead
         title={t('webApp.seo.subscription.cancelledTitle')}
         description={t('webApp.seo.subscription.cancelledDescription')}
-        canonicalUrl="https://aglit.ai/subscription-cancelled"
+        canonicalUrl={`${HOME_ORIGIN}/subscription-cancelled`}
         robots="noindex, nofollow"
         ogImage={HOME_OG_IMAGE}
       />
@@ -486,7 +486,7 @@ function SeoListener() {
 // Domain separation is for OAuth cookie security only
 function App() {
   if (typeof window !== 'undefined' && window.location.pathname === '/app-welcome') return <AppWelcomePage />;
-  const nativeHost=typeof window!=='undefined'&&window.location.origin==='https://console.aglit.ai'&&
+  const nativeHost=typeof window!=='undefined'&&window.location.origin===APP_ORIGIN&&
     getCustomerLocalSetupBridge()&&!new URLSearchParams(window.location.search).has('cloud')&&
     new URLSearchParams(window.location.search).get('login')!=='1'&&
     !window.location.pathname.startsWith('/employees/')&&!window.location.pathname.startsWith('/remote-access/');

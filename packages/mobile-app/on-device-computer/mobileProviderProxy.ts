@@ -1,11 +1,15 @@
 import { NativeModules, Platform } from 'react-native';
 import type { MobileOAuthProvider } from '../../host-setup-shared/src/contracts/mobile-agent-setup';
+import { parseMobileProviderAccounts } from '../../host-setup-shared/src/contracts/mobile-agent-setup';
 
 type ProxyModule = {
   available: boolean;
   start(namespace: string, provider: Exclude<MobileOAuthProvider, 'codex'>): Promise<void>;
   models(): Promise<Array<{ id: string; name: string }>>;
+  accounts?(): Promise<unknown>;
+  selectAccount?(id: string): Promise<void>;
   authorize(): Promise<void>;
+  reauthorize?(): Promise<void>;
   stop(): Promise<void>;
 };
 const native: ProxyModule | undefined = Platform.OS === 'ios' || Platform.OS === 'android' ? NativeModules.MobileProviderProxyModule : undefined;
@@ -34,12 +38,25 @@ export async function mobileProxyModels() {
   }
   return models;
 }
-export async function authorizeMobileProxy(signal: AbortSignal) {
+export async function mobileProxyAccounts() {
+  if (!native?.accounts) return [];
+  return parseMobileProviderAccounts(await native.accounts());
+}
+export async function selectMobileProxyAccount(id: string) {
+  if (!native?.selectAccount) throw new Error('Update the mobile app to select a saved account.');
+  await native.selectAccount(id);
+}
+export async function authorizeMobileProxy(signal: AbortSignal, forceLogin = false) {
   if (!native?.available) throw new Error('Native OAuth providers are unavailable');
   if (signal.aborted) throw new Error('Sign-in cancelled');
+  let switching = forceLogin;
+  if (switching && !native.reauthorize) {
+    if ((await mobileProxyModels()).length > 0) throw new Error('Update the mobile app to switch provider accounts.');
+    switching = false;
+  }
   const abort = () => { void stopMobileProviderProxy().catch(() => {}); };
   signal.addEventListener('abort', abort, { once: true });
-  try { await native.authorize(); if (signal.aborted) throw new Error('Sign-in cancelled'); }
+  try { await (switching ? native.reauthorize!() : native.authorize()); if (signal.aborted) throw new Error('Sign-in cancelled'); }
   catch (error) { binding = null; throw error; }
   finally { signal.removeEventListener('abort', abort); }
 }

@@ -27,6 +27,7 @@ async function createUi(interactive) {
   }
   return {
     interactive: true,
+    ssh: initialValue => answer(p.confirm({ message: 'Allow SSH between your devices', initialValue, active: 'Yes', inactive: 'No' })),
     name: initialValue => answer(p.text({ message: 'Name this computer', placeholder: initialValue, defaultValue: initialValue,
       validate: value => value && (!value.trim() || value.length > 100 || /[\x00-\x1f\x7f-\x9f]/.test(value)) ? 'Use 1–100 printable characters.' : undefined })),
     provider: (providers, preferred) => answer(p.select({ message: 'Choose your AI provider', initialValue: preferred,

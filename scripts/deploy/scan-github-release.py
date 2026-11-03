@@ -70,7 +70,7 @@ RULES = (
     ('private-identity', rb'(?!)'),
 )
 RULES = tuple((name, re.compile(pattern, re.I)) for name, pattern in RULES)
-FORBIDDEN = re.compile(r'(^|/)(?:\.env(?:\.[^/]*)?|\.git|credentials\.json|app-rsa-key\.pem|id_rsa|id_ed25519|managed-device-data\.json|managed-device-registry\.json|generated-enterprise-workspaces\.json|registered-device-catalog\.json|managed-vm-images\.json|.*\.(?:sqlite|sqlite3|db|p12|pfx|key))($|/)|(^|/)(?:enterprise-workspaces|company-assets)(/|$)|/workspaces/enterprise(/|$)', re.I)
+FORBIDDEN = re.compile(r'(^|/)(?:\.env(?:\.[^/]*)?|\.git|credentials\.json|app-rsa-key\.pem|id_rsa|id_ed25519|managed-device-data\.json|managed-device-registry\.json|(?:generated-enterprise-workspaces|team-device-roster|hosted-sites)\.json|registered-device-catalog\.json|managed-vm-images\.json|.*\.(?:sqlite|sqlite3|db|p12|pfx|key))($|/)|(^|/)(?:enterprise-workspaces|company-assets)(/|$)|/workspaces/enterprise(/|$)', re.I)
 PRIVATE_STATE_NAMES = {
     '.codex', '.ssh', '.aglit-ai', '.aws', '.azure', '.gnupg',
     '.npmrc', '.netrc', '.pypirc', 'codex-home', 'codex-proxy-home',

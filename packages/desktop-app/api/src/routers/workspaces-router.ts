@@ -37,8 +37,8 @@ import { downloadWorkspaceZip } from '../services/package/workspace-zip-download
 
 const PACKAGE_TRACKING_DATABASE = 'workspaces';
 const REFERENCE_KEY_PREFIX = 'reference:';
-const DEFAULT_PACKAGE_SLUG = 'aglit-workspace';
-const LEGACY_DEFAULT_PACKAGE_SLUG = 'default-workspace';
+const DEFAULT_PACKAGE_SLUG = 'default-workspace';
+const LEGACY_DEFAULT_PACKAGE_SLUG = 'aglit-workspace';
 const AGLIT_REFERENCE_API_KEY_NAMESPACE_PREFIX = 'aglit_reference';
 const AGLIT_COMPANY_DOMAIN = 'aglit.ai';
 const AGLIT_COMPANY_NAME = 'Aglit AI';
@@ -465,7 +465,6 @@ function selectManifestExport(
 ): Record<string, unknown> | undefined {
   const preferredCandidates = [
     moduleExports.DEFAULT_WORKSPACE_PACKAGE,
-    moduleExports.AGLIT_AGLIT_PACKAGE,
     moduleExports.default,
   ];
   for (const candidate of preferredCandidates) {
@@ -1284,7 +1283,7 @@ async function resolvePackageRoots(
 
   let sourceDirectory = process.cwd();
   for (let depth = 0; depth < 5; depth += 1) {
-    candidates.push(path.join(sourceDirectory, 'packages/pipeline-app/workspaces/aglit'));
+    candidates.push(path.join(sourceDirectory, 'packages/pipeline-app/workspaces/defaults'));
     const parent = path.dirname(sourceDirectory);
     if (parent === sourceDirectory) break;
     sourceDirectory = parent;
@@ -1317,7 +1316,7 @@ async function resolvePackageRootsFromPackageSource(
     return null;
   }
 
-  if ([DEFAULT_PACKAGE_SLUG, LEGACY_DEFAULT_PACKAGE_SLUG, `@aglit-ai/${DEFAULT_PACKAGE_SLUG}`, `@aglit-ai/${LEGACY_DEFAULT_PACKAGE_SLUG}`, '@aglit-ai/pipeline-app/workspaces/aglit'].includes(packageName)) {
+  if ([DEFAULT_PACKAGE_SLUG, LEGACY_DEFAULT_PACKAGE_SLUG, `@aglit-ai/${DEFAULT_PACKAGE_SLUG}`, `@aglit-ai/${LEGACY_DEFAULT_PACKAGE_SLUG}`].includes(packageName)) {
     return resolvePackageRoots();
   }
 
@@ -1449,7 +1448,7 @@ async function listWorkspaceAglitPackageRoots(): Promise<
   const discovered = new Map<string, { packageName: string; packageRoot: string }>();
   for (const workspacePackagesRoot of workspacePackagesRoots) {
     // Preserve the installed source identity while locating Pipeline-owned exports.
-    const managedRoot = path.join(workspacePackagesRoot, 'pipeline/workspaces/aglit');
+    const managedRoot = path.join(workspacePackagesRoot, 'pipeline/workspaces/defaults');
     const managedRoots = await resolvePackageRootsFromCandidate(managedRoot);
     if (managedRoots) {
       discovered.set(normalizePathForComparison(managedRoots.packageRoot), {
@@ -6625,7 +6624,7 @@ export function createWorkspaceRouter(
               success: true,
               available: false,
               reason:
-                'Could not locate local Aglit workspace defaults. Build packages/pipeline-app/workspaces/aglit or set packagePath.',
+                'Could not locate local Aglit workspace defaults. Build packages/pipeline-app/workspaces/defaults or set packagePath.',
             });
             return;
           }
@@ -6992,7 +6991,7 @@ export function createWorkspaceRouter(
           res.status(404).json({
             success: false,
             error:
-              'Could not locate local Aglit workspace defaults. Build packages/pipeline-app/workspaces/aglit or provide packagePath.',
+              'Could not locate local Aglit workspace defaults. Build packages/pipeline-app/workspaces/defaults or provide packagePath.',
           });
           return;
         }
@@ -7290,7 +7289,7 @@ export function createWorkspaceRouter(
           res.status(404).json({
             success: false,
             error:
-              'Could not locate local Aglit workspace defaults. Build packages/pipeline-app/workspaces/aglit or provide packagePath.',
+              'Could not locate local Aglit workspace defaults. Build packages/pipeline-app/workspaces/defaults or provide packagePath.',
           });
           return;
         }

@@ -1,4 +1,5 @@
-import { MobileComputerEmployees } from './MobileComputerEmployees';
+import { PERSONAL_TEAM_NAME } from '@aglit-ai/runtime-api/provider/employee-profiles';
+import { MobileComputerEmployees, MobileEmployeeLoginFooter } from './MobileComputerEmployees';
 import { mobileNativeRuntimeDeviceId } from '../../api/private-native-runtime';
 import { type AglitWorkspace, isDefaultWorkspace } from '@/components/aglit/aglitWorkspaceModel';
 import { buildRemoteAccessViewPath } from '@/config/api';
@@ -16,7 +17,6 @@ import {
   Trash2,
 } from 'lucide-react';
 
-import { NewHireAction } from './NewHireAction';
 import { HostComputerOptions } from './HostComputerOptions';
 import { DesktopPlatformIcon } from '../chat/shared/DesktopPlatformIcon';
 import {
@@ -40,7 +40,6 @@ import {
   toEmployeeNameFromDevice,
   toFallbackDeviceLabel,
   toPrimaryWorkspaceName,
-  toWorkspaceEmployeeName,
 } from './RemoteEmployeeSelector.model';
 
 interface RemoteEmployeeSelectorProps {
@@ -250,10 +249,7 @@ export const RemoteEmployeeSelector = memo(function RemoteEmployeeSelector({
         const managedWorkspace = getManagedWorkspaceEntry(device, workspace);
         const hasMultipleDevicesForWorkspace =
           (workspaceOptionDeviceCounts.get(workspace.id) ?? 0) > 1;
-        const employeeName =
-          managedWorkspace?.primaryAssistantName?.trim() ||
-          (!hasMultipleDevicesForWorkspace ? workspace.primaryAssistantName?.trim() : '') ||
-          toEmployeeNameFromDevice(device);
+        const employeeName = toEmployeeNameFromDevice(device);
         const workspaceLabel =
           managedWorkspace?.primaryAssistantName?.trim() ||
           workspace.primaryAssistantName?.trim() ||
@@ -322,7 +318,9 @@ export const RemoteEmployeeSelector = memo(function RemoteEmployeeSelector({
       .reduce((sections, option) => {
         const team = option.device.employeeTeam;
         const key = team?.id ?? 'other';
-        const section = sections.get(key) ?? { label: team?.name ?? 'Other computers', options: [] };
+        const teamName = team?.name?.trim() || PERSONAL_TEAM_NAME;
+        const label = team?.ownerEmail ? `${teamName} (${team.ownerEmail})` : teamName;
+        const section = sections.get(key) ?? { label, options: [] };
         section.options.push(option);
         sections.set(key, section);
         return sections;
@@ -352,7 +350,7 @@ export const RemoteEmployeeSelector = memo(function RemoteEmployeeSelector({
     flattenedSelectedOption?.label ||
     (selectedDevice ? toEmployeeNameFromDevice(selectedDevice) : null) ||
     (selectedDeviceNameLoading ? 'Loading employee' : null) ||
-    (selectedWorkspace ? toWorkspaceEmployeeName(selectedWorkspace) : selectedDeviceLabel);
+    selectedDeviceLabel;
   const pendingEmployeeSelectionLabel = pendingEmployeeSelection?.label.trim() || null;
   const visibleEmployeeSelectionLabel = pendingEmployeeSelectionLabel
     ? `Contacting ${pendingEmployeeSelectionLabel}...`
@@ -743,9 +741,7 @@ export const RemoteEmployeeSelector = memo(function RemoteEmployeeSelector({
                 </section>
               ))}
             </div>
-            <div className="border-t border-neutral-200 px-2 pb-1.5 pt-2">
-              <NewHireAction onClose={() => setIsOpen(false)} />
-            </div>
+            <MobileEmployeeLoginFooter onClose={() => setIsOpen(false)} />
           </div>
         ) : null}
 

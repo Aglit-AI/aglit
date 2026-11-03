@@ -9,6 +9,7 @@ import { PathManager } from '../../utils/path-manager';
 import { resolveCodexNativeCommand } from '../provider/codex-native-command';
 import type { NativeRecord } from './browser/codex-browser-extension-service';
 import { prepareCodexBrowserAuthRelay, prepareCodexBrowserLocalRuntime, prepareCustomerDevelopmentBrowserRuntime } from './browser/codex-browser-auth-relay';
+import { startNativeBrowserAccessHost } from './browser/native-browser-access-host';
 import { awaitNativeBrowserExtension } from './browser/native-browser-extension-setup';
 import { resolveCustomerNativeBrowserClient, assertCustomerNativeBrowserSession, CustomerWindowsBrowserReadinessTimeout } from './browser/customer-native-browser-client';
 import { resolveCustomerGuestNativePluginAssets } from './browser/customer-native-plugin-assets';
@@ -22,6 +23,8 @@ type Runtime = {
   pending: Map<number, Pending>; buffer: string; queue: Promise<unknown>;
   activeTurn?: string; lastTurn?: string; idle?: NodeJS.Timeout; closed: boolean; browserOnly: boolean; queued: number;
   nativeTurnId: string; vmNativePermissions: boolean; browserAuthDeadline?: number; diagnosticEvents?: number;
+  browserAccessClose?: () => void;
+  browserAdmission?: { id: string; expiresAt: number; signal?: AbortSignal; assertAdmitted(): Promise<void> };
   customerCaptureConsent?: true;
   customerBrowser?: { assertLive(): Promise<void>; cancellation: AbortController };
   nativeAssetBinding?: string; childDidClose: boolean; childClosed: Promise<void>;
@@ -261,6 +264,13 @@ export class CodexComputerService {
         runtime.childDidClose && !this.nativeRefreshes.has(key))) this.runtimes.delete(key);
     this.terminate(runtime);
   }
+  /** Revocation cancels the owned executor, including its cached vendor turn grant. */
+  async revoke(agentId: string, sessionId: string): Promise<void> {
+    const key = this.key(agentId, sessionId), entry = this.runtimes.get(key);
+    if (!entry) return;
+    const runtime = await entry;
+    this.retireRuntime(key, entry, runtime);
+  }
   /** Native composition only; a receipt is a freshness witness, never tool authority. */
   async reconcileCustomerWindowsNativeAssets(agentId: string, sessionId: string,
     receipt: CustomerWindowsNativeAssetsReceipt, signal?: AbortSignal): Promise<void> {
@@ -442,6 +452,8 @@ export class CodexComputerService {
     if (runtime.closed) return;
     runtime.closed = true;
     for (const [key, entry] of customerRegistryExecutions) if (entry.runtime === runtime) customerRegistryExecutions.delete(key);
+    runtime.browserAdmission = undefined;
+    runtime.browserAccessClose?.();
     runtime.customerBrowser?.cancellation.abort();
     if (runtime.idle) clearTimeout(runtime.idle);
     for (const pending of runtime.pending.values()) {
@@ -551,17 +563,38 @@ export class CodexComputerService {
     const command = resolveCodexNativeCommand(/\.(c?js|mjs)$/.test(cli)
       ? PathManager.getNodeExecutablePath() : cli, args, nativeEnv);
     const vmNativePermissions = await usesVmNativePermissionPolicy();
-    const child = spawn(command.command, command.args, {
+    let browserRuntimeOwner: Runtime | undefined;
+    const browserExecutorId = randomUUID();
+    const browserAccess = localBrowser && process.platform === 'darwin'
+      ? await startNativeBrowserAccessHost({ executorId: browserExecutorId, assertAdmitted: async request => {
+        const owner = browserRuntimeOwner;
+        const admission = owner?.browserAdmission;
+        const assertCurrent = () => {
+          if (!owner || !admission || owner.closed || owner.child.exitCode !== null ||
+              owner.child.signalCode !== null || owner.browserAdmission !== admission ||
+              !owner.activeTurn || request.sessionId !== owner.nativeSessionId ||
+              request.turnId !== owner.activeTurn || admission.signal?.aborted ||
+              Date.now() >= admission.expiresAt) throw new Error('Live admitted browser invocation required');
+        };
+        assertCurrent();
+        await admission!.assertAdmitted();
+        assertCurrent();
+      } }) : undefined;
+    if (browserAccess) Object.assign(command.env, browserAccess.env);
+    let child: ChildProcessWithoutNullStreams;
+    try { child = spawn(command.command, command.args, {
       cwd: sessionPath, env: command.env, stdio: 'pipe', windowsHide: true,
-    });
+    }); } catch (error) { browserAccess?.close(); throw error; }
     let childDidClose!: () => void;
     const childClosed = new Promise<void>(resolve => { childDidClose = resolve; });
     const runtime: Runtime = { child, threadId: '', nativeSessionId: '', nextId: 0, pending: new Map(),
       nativeAssetBinding, childDidClose: false, childClosed,
+      ...(browserAccess ? { browserAccessClose: browserAccess.close } : {}),
       buffer: '', queue: Promise.resolve(), closed: false, browserOnly: this.browserOnly, queued: 0,
       nativeTurnId: randomUUID(), vmNativePermissions,
       ...(preparedPlugin?.customerCaptureConsent === true ? { customerCaptureConsent: true as const } : {}), ...(customerBrowser && customerCancellation
         ? { customerBrowser: { assertLive: customerBrowser.assertLive, cancellation: customerCancellation } } : {}) };
+    browserRuntimeOwner = runtime;
     child.stderr.on('data', data => {
       // Never emit native configuration, page content, paths, request IDs or credentials.
       if (process.env.AGLIT_NATIVE_CONTROL_DIAGNOSTICS !== '1') return;
@@ -696,7 +729,7 @@ export class CodexComputerService {
   }
 
   async execute(agentId: string, sessionId: string, code: string, title: string,
-    signal?: AbortSignal, captureOnly = false): Promise<{ result: NativeRecord; invocationId: string }> {
+    signal?: AbortSignal, captureOnly = false, assertAdmitted?: () => Promise<void>): Promise<{ result: NativeRecord; invocationId: string }> {
     const key = this.key(agentId, sessionId);
     let entry: Promise<Runtime>;
     let runtime: Runtime;
@@ -740,6 +773,8 @@ export class CodexComputerService {
       // Audit/proof invocation IDs remain unique for each approved registry call.
       const invocationId = randomUUID(); runtime.activeTurn = runtime.nativeTurnId; runtime.lastTurn = runtime.nativeTurnId;
       runtime.deniedRequest = undefined;
+      runtime.browserAdmission = assertAdmitted ? { id: invocationId, expiresAt: Date.now() + 120_000,
+        signal, assertAdmitted } : undefined;
       let captureConsent: CaptureConsentWatch | NativeCaptureConsentWatch | undefined;
       const cancel = () => {
         // A bounded screenshot has no input side effect. Drain it without
@@ -799,7 +834,10 @@ export class CodexComputerService {
         return { result, invocationId };
       } finally {
         await captureConsent?.stop();
+        runtime.browserAdmission = undefined;
         runtime.activeTurn = undefined; signal?.removeEventListener('abort', cancel);
+        // A cancelled read-only capture drains before retiring its cached native-turn grant.
+        if (captureOnly && signal?.aborted) this.retireRuntime(key, entry, runtime);
         if (runtime.closed && this.runtimes.get(key) === entry && (!this.isCustomerWindowsNativeRuntime() ||
             runtime.childDidClose && !this.nativeRefreshes.has(key))) this.runtimes.delete(key);
         else if (!runtime.closed) {

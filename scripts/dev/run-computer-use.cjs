@@ -30,9 +30,10 @@ const env={...process.env,NODE_PATH:[path.join(sourceRoot,'node_modules'),proces
 const publicApi=(env.AGLIT_PUBLIC_API_URL||env.PUBLIC_API_URL||'').replace(/\/$/,'');
 if(['https://console.aglit.app','https://console.aglit.app/api','http://127.0.0.1:58887','http://127.0.0.1:58887/api'].includes(publicApi)){
   const vars=path.join(os.homedir(),'.aglit-ai/development/private-dev-api/.dev.vars');
-  const entries=[...fs.readFileSync(vars,'utf8').matchAll(/^AGLIT_REMOTE_WORKER_IDENTITY_PUBLIC_KEY\s*=\s*(.+)$/gm)];
-  if(entries.length!==1)throw Error('Existing private Dev Worker public identity required');
-  const key=JSON.parse(entries[0][1]);
+  const supplied=env.AGLIT_REMOTE_WORKER_IDENTITY_PUBLIC_KEY?.trim();
+  const entries=supplied?[]:[...fs.readFileSync(vars,'utf8').matchAll(/^AGLIT_REMOTE_WORKER_IDENTITY_PUBLIC_KEY\s*=\s*(.+)$/gm)];
+  if(!supplied&&entries.length!==1)throw Error('Existing private Dev Worker public identity required');
+  const key=supplied||JSON.parse(entries[0][1]);
   if(typeof key!=='string'||!key||crypto.createPublicKey({key:Buffer.from(key,'base64'),format:'der',type:'spki'}).asymmetricKeyType!=='rsa')
     throw Error('Private Dev Worker identity must be an RSA public SPKI key');
   env.AGLIT_REMOTE_WORKER_IDENTITY_PUBLIC_KEY=key;

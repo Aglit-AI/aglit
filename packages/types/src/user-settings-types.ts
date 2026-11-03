@@ -16,7 +16,6 @@ export interface UpdateUserSettingsRequest {
   preferredUIMode?: 'text' | 'voice';
   enableAnywhereAccess?: boolean;
   remoteAccessDeviceId?: string;
-  remoteAccessDeviceName?: string;
   developerModeEnabled?: boolean;
   isDemoComputer?: boolean;
   demoModeEnabled?: boolean;

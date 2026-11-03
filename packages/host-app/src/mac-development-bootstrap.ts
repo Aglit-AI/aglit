@@ -18,7 +18,7 @@ export function startMacDevelopmentController():boolean {
  if(der.length!==44||der.toString('base64')!==transport[2])throw Error('Development source signing key required');
  const key=createPublicKey({key:der,format:'der',type:'spki'});if(key.asymmetricKeyType!=='ed25519')throw Error('Development source signing key required');
  const bundle=path.resolve(process.resourcesPath,'../..');
- execFileSync('/usr/bin/codesign',['--verify','--deep','--strict','-R','=identifier "ai.aglit.desktop.store" and anchor apple generic and certificate leaf[subject.OU] = "JXF6MR68Q8" and certificate leaf[field.1.2.840.113635.100.6.1.2] exists',bundle],{stdio:'pipe',timeout:30000});
+ execFileSync('/usr/bin/codesign',['--verify','--deep','--strict','-R','=identifier "ai.aglit.mobile" and anchor apple generic and certificate leaf[subject.OU] = "JXF6MR68Q8" and certificate leaf[field.1.2.840.113635.100.6.1.2] exists',bundle],{stdio:'pipe',timeout:30000});
  const base=path.join(app.getPath('appData'),'Aglit Host Source'),root=path.join(base,id),uid=process.getuid!();
  const names=['controller/main.cjs','controller/setup-preload.cjs','renderer/setup.js','renderer/setup.css','renderer/index.html'];
  const privateDirectory=(dir:string)=>{fs.mkdirSync(dir,{recursive:true,mode:0o700});const s=fs.lstatSync(dir);if(!s.isDirectory()||s.isSymbolicLink()||s.uid!==uid||(s.mode&0o077)||fs.realpathSync(dir)!==dir)throw Error('Private Host source custody changed');};

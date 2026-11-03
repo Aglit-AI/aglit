@@ -194,17 +194,17 @@ const HOST_IOS_DEVICE_CLIENT_PATH = path.join(
   'iphone',
   'host-ios-device-client.js'
 );
-const DEFAULT_MANAGED_DEVICE_ID = '6274c588cc041450';
 
 function readManagedHostIosBridgeUrl() {
   const managedDeviceId = (
     process.env.AGLIT_MANAGED_DEVICE_ID ||
     process.env.AGLIT_DEVICE_ID ||
-    DEFAULT_MANAGED_DEVICE_ID
+    ''
   ).trim();
+  if (!managedDeviceId) return null;
   const registryPath =
     process.env.AGLIT_MANAGED_DEVICE_REGISTRY_PATH ||
-    path.join(ROOT_DIR, 'packages', 'public-api', 'src', 'worker', 'managed-device-registry.json');
+    path.join(ROOT_DIR, 'packages', 'pipeline-app', 'data', 'managed-device-registry.json');
   try {
     const registry = JSON.parse(fs.readFileSync(registryPath, 'utf8'));
     const device = Array.isArray(registry)

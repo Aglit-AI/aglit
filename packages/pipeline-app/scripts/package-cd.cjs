@@ -580,7 +580,12 @@ async function release(config, target, retry, stopped, recovery = {}) {
   if (!retry && state.observedSha === sha && state.signature === signature && state.phase === 'idle') return result();
   const pkg = manifest(directory, target.package, buildScript);
   state.packageName = pkg.name;
-  for (const stage of target.stages) if (!pkg.scripts[stageScript(stage,target)]) throw Error(`${target.package} has no deploy command for ${stage}`);
+  for (const stage of target.stages) {
+    // The committed plan already validates task workflows. They have no package
+    // script; stageScript still refuses them if this runner reaches execution.
+    if (target.pipelinePlan?.steps.find(step=>step.id===stage)?.agent) continue;
+    if (!pkg.scripts[stageScript(stage,target)]) throw Error(`${target.package} has no deploy command for ${stage}`);
+  }
   const changed = Boolean(commandSuccessor) || state.signature !== signature || affected(directory, target.package, state.deployedSha, sha, target.inputs, rootScriptScope);
   if (!resuming && !retry && !changed) {
     delete state.queuedSource;

@@ -15,7 +15,6 @@ import ReactMarkdown, { Components } from 'react-markdown';
 import 'highlight.js/styles/github-dark.css';
 import katex from 'katex';
 import 'katex/dist/katex.min.css';
-import mermaid from 'mermaid';
 import rehypeHighlight from 'rehype-highlight';
 import rehypeSlug from 'rehype-slug';
 import remarkBreaks from 'remark-breaks';
@@ -316,24 +315,27 @@ const preprocessSessionAssetUris = (content: string): string => {
     .join('\n');
 };
 
-// Initialize mermaid with dark theme
-mermaid.initialize({
-  startOnLoad: false,
-  theme: 'dark',
-  themeVariables: {
-    primaryColor: '#0ea5e9',
-    primaryTextColor: '#f8fafc',
-    primaryBorderColor: '#1e293b',
-    lineColor: '#64748b',
-    secondaryColor: '#1e293b',
-    tertiaryColor: '#334155',
-    background: '#0f172a',
-    mainBkg: '#1e293b',
-    secondBkg: '#334155',
-    labelBackground: '#1e293b',
-    textColor: '#f8fafc',
-    fontSize: '16px',
-  },
+let mermaidLoading: Promise<typeof import('mermaid')['default']> | undefined;
+const loadMermaid = () => mermaidLoading ??= import('mermaid').then(({ default: mermaid }) => {
+  mermaid.initialize({
+    startOnLoad: false,
+    theme: 'dark',
+    themeVariables: {
+      primaryColor: '#0ea5e9',
+      primaryTextColor: '#f8fafc',
+      primaryBorderColor: '#1e293b',
+      lineColor: '#64748b',
+      secondaryColor: '#1e293b',
+      tertiaryColor: '#334155',
+      background: '#0f172a',
+      mainBkg: '#1e293b',
+      secondBkg: '#334155',
+      labelBackground: '#1e293b',
+      textColor: '#f8fafc',
+      fontSize: '16px',
+    },
+  });
+  return mermaid;
 });
 
 // Mermaid component to render diagrams with interactive features
@@ -351,6 +353,7 @@ const MermaidDiagram = ({ chart }: { chart: string }) => {
   useEffect(() => {
     const renderDiagram = async () => {
       try {
+        const mermaid = await loadMermaid();
         const { svg } = await mermaid.render(idRef.current, chart);
         setSvgContent(svg);
         if (ref.current) {

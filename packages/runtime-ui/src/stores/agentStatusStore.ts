@@ -1,3 +1,4 @@
+import { isMobileNativeRuntimeView } from '../api/private-native-runtime';
 import { create } from 'zustand';
 
 import { executeTool } from '../hooks/useToolsAPI';
@@ -90,6 +91,8 @@ export const useAgentStatusStore = create<AgentStatusState>((set, get) => ({
 
   // Refresh single agent status
   refreshAgent: async (agentId: string) => {
+    // Local mobile agents have no published desktop tunnel/status service.
+    if (isMobileNativeRuntimeView()) return;
     try {
       const result = await executeTool({
         toolName: 'p1_agent',
@@ -115,7 +118,7 @@ export const useAgentStatusStore = create<AgentStatusState>((set, get) => ({
 
   // Refresh multiple agent statuses by calling individual endpoints
   refreshAllAgents: async (agentIds: string[]) => {
-    if (agentIds.length === 0) return;
+    if (agentIds.length === 0 || isMobileNativeRuntimeView()) return;
 
     try {
       // Use batch endpoint instead of N individual API calls for better performance

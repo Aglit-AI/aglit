@@ -82,20 +82,28 @@ async function renderToolPreviewBuffer(input: ToolPreviewCaptureInput): Promise<
   // Vite server rather than materializing dist. Keep the isolated preview origin
   // and proxy only static modules; no runtime API, cookies or external network.
   let devOrigin: string | null = null;
+  let devBasePath = '/';
   if (!dist && process.env.NODE_ENV !== 'production' && process.env.VITE_DEV_SERVER_URL) {
     const url = new URL(process.env.VITE_DEV_SERVER_URL);
     if (url.protocol === 'http:' && ['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname) &&
-        url.port && !url.username && !url.password && !url.search && !url.hash && url.pathname === '/') devOrigin = url.origin;
+        url.port && !url.username && !url.password && !url.search && !url.hash &&
+        ['/', '/remote-access/'].includes(url.pathname)) {
+      devOrigin = url.origin;
+      devBasePath = url.pathname;
+    }
   }
   if (!dist && !devOrigin) throw new Error('Built preview-capture.html is missing');
   const isolated = electron.session.fromPartition('tool-preview', { cache: false });
   const origin = 'https://preview.aglit.invalid';
+  const previewUrl = origin + devBasePath + 'preview-capture.html';
   isolated.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
   isolated.setPermissionCheckHandler(() => false);
   isolated.webRequest.onBeforeRequest((details, callback) => callback({ cancel: !details.url.startsWith(origin + '/') }));
   await isolated.protocol.handle('https', async request => {
     const url = new URL(request.url);
-    const relative = decodeURIComponent(url.pathname).replace(/^\/+/, '');
+    const pathname = decodeURIComponent(url.pathname);
+    if (devOrigin && !pathname.startsWith(devBasePath)) return new Response(null, { status: 403 });
+    const relative = (devOrigin ? pathname.slice(devBasePath.length) : pathname).replace(/^\/+/, '');
     const staticDevModule = devOrigin && (relative.startsWith('@vite/') || relative.startsWith('@id/') || relative === '@react-refresh' ||
       /\.(?:[cm]?[jt]sx?|css|json|woff2?|png|svg)$/.test(relative)) && !relative.split('/').includes('..');
     if (url.origin !== origin || !(relative === 'preview-capture.html' || relative.startsWith('assets/') || staticDevModule)) return new Response(null, { status: 403 });
@@ -131,8 +139,8 @@ async function renderToolPreviewBuffer(input: ToolPreviewCaptureInput): Promise<
   deadline = setTimeout(() => { if (window && !window.isDestroyed()) window.destroy(); }, 25_000);
   deadline.unref();
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
-  window.webContents.on('will-navigate', (event, url) => { if (url !== origin + '/preview-capture.html') event.preventDefault(); });
-    await window.loadURL(origin + '/preview-capture.html');
+  window.webContents.on('will-navigate', (event, url) => { if (url !== previewUrl) event.preventDefault(); });
+    await window.loadURL(previewUrl);
     const ready = await window.webContents.executeJavaScript(`(async () => {
       const deadline = Date.now() + 15000;
       while (typeof window.__aglitRenderToolPreview !== 'function' && Date.now() < deadline) {

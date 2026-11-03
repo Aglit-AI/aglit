@@ -118,7 +118,7 @@ async function build(options){
       '-framework','AppKit','-framework','Virtualization','-framework','Security',path.join(host,'native/mac-store-vm-engine.swift'),swiftCatalog,'-o',path.join(output,'store-vm-engine')],{stdio:'inherit'});
     require(path.join(host,'scripts/build-mac-store-billing.cjs')).build({output:path.join(output,'store-billing-mac'),nodeHeaders,arch:'arm64'});
     const engine=parser.macStoreEngineCodePrefix(read(path.join(output,'store-vm-engine'),8*1024**2));
-    const descriptor=parser.parseMacStoreEnginePackage({kind:'aglit-mac-store-engine-package-v1',sourceCommit,version,bundleIdentifier:'ai.aglit.desktop.store',teamIdentifier:'JXF6MR68Q8',codePrefixBytes:engine.bytes,codePrefixSha256:engine.sha256});
+    const descriptor=parser.parseMacStoreEnginePackage({kind:'aglit-mac-store-engine-package-v1',sourceCommit,version,bundleIdentifier:'ai.aglit.mobile',teamIdentifier:'JXF6MR68Q8',codePrefixBytes:engine.bytes,codePrefixSha256:engine.sha256});
     write(path.join(output,'store-vm-engine.json'),Buffer.from(JSON.stringify(descriptor)+'\n'));
     write(path.join(output,entryName),entry);
     prepared=guest.prepare({manifestPath:guestManifestPath,output:path.join(output,'guest')});

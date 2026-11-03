@@ -1,6 +1,6 @@
-import type { KeyboardEvent } from 'react';
+import { useState, type KeyboardEvent } from 'react';
 
-import { CircleAlert, Maximize2, Minimize2, X } from 'lucide-react';
+import { CircleAlert, Maximize2, Minimize2, Settings, X } from 'lucide-react';
 
 import { usePersistedTaskMetadata } from '../../../hooks/usePersistedTaskTitle';
 import { useTaskProjectChat } from '../../../hooks/useTaskProjectChat';
@@ -80,6 +80,7 @@ export function CompactChatHeader({
   onRestore,
   onClose,
 }: CompactChatHeaderProps) {
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const { data: persistedTaskMetadata } = usePersistedTaskMetadata({
     taskId: chat.taskId,
     sessionId: chat.sessionId,
@@ -185,6 +186,8 @@ export function CompactChatHeader({
               </span>
             ) : (
               <MiniChatSettingsPopover
+                open={settingsOpen}
+                onOpenChange={setSettingsOpen}
                 chat={{ ...chat, title }}
                 buttonClassName={`flex max-w-full min-w-0 items-center gap-1.5 rounded-sm text-left font-semibold text-neutral-950 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-900/20 ${
                   isMini ? 'text-sm leading-tight' : 'text-sm'
@@ -230,6 +233,19 @@ export function CompactChatHeader({
         ) : null}
       </div>
       {showActivity ? <ActiveChatIndicator label={`${title} is active`} /> : null}
+      {!isMinimizedBar ? (
+        <button
+          type="button"
+          onClick={() => setSettingsOpen(true)}
+          className={buttonClassName}
+          aria-label="Open chat settings"
+          title="Chat settings"
+          aria-haspopup="dialog"
+          aria-expanded={settingsOpen}
+        >
+          <Settings className={iconClassName} aria-hidden="true" />
+        </button>
+      ) : null}
       {!isMinimizedBar ? (
         <ChatHeaderStar
           title={title}

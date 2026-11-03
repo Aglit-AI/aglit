@@ -357,7 +357,7 @@ export const useSessionStreamingStore = create<SessionStreamingState>()(
           ? 'ended'
           : shouldForceActive
             ? 'active'
-            : (existing?.status ?? 'active');
+            : (existing?.status ?? 'ended');
         const entry: ActiveSessionEntry = {
           startedAt: metadata?.startedAt ?? existing?.startedAt ?? now,
           agentId: metadata?.agentId ?? existing?.agentId,

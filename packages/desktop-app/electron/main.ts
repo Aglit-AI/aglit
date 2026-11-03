@@ -8,7 +8,9 @@ import { initializeComputerUse, isComputerUse, isComputerUseHeaded } from './com
 import { setComputerUseWindowMode } from './computer-use-window';
 import { getComputerUsePermissionStatus, requestComputerUsePermissions } from './computer-use-permissions';
 import { configureComputerUseTray } from './computer-use-tray';
+import { executeComputerUseControl, COMPUTER_USE_CONTROL_PATH } from '../api/src/services/sdk/computer-use-control';
 import { configureSourceDevelopmentSdkOperator, isSourceDevelopmentSdkRuntime } from '../api/source-development-sdk-operator';
+import { mountSourceDevelopmentModelCatalog } from '../api/source-development-model-catalog';
 import { runtimeApiAuthorization } from '../api/src/middleware/local-sdk-http-authorization';
 import { admitLocalSdkVoiceUpgrade } from '../api/src/middleware/local-sdk-voice-authorization';
 import { createCustomerGuestConsoleRouter } from '../api/src/routers/customer-guest-console-router';
@@ -5399,7 +5401,9 @@ const refreshStatusTrayMenu = async () => {
   }
 
   if (isComputerUse()) {
-    configureComputerUseTray(statusTray);
+    configureComputerUseTray(statusTray, () => executeComputerUseControl({
+      method: 'POST', path: COMPUTER_USE_CONTROL_PATH, body: { action: 'window', mode: 'headed' },
+    }), isDevModeEarly());
     return;
   }
 
@@ -5566,7 +5570,8 @@ const initializeStatusTray = async (): Promise<void> => {
   }
 
   statusTray = new Tray(trayIcon);
-  statusTray.setToolTip('Aglit Computer Use — Manage running sessions');
+  statusTray.setToolTip(`Aglit Computer Use${isDevModeEarly() ? ' (Dev)' : ''} — Manage running sessions`);
+  if (process.platform === 'darwin') statusTray.setTitle(isDevModeEarly() ? 'DEV' : '');
   if (typeof statusTray.setIgnoreDoubleClickEvents === 'function') {
     statusTray.setIgnoreDoubleClickEvents(true);
   }
@@ -9188,6 +9193,9 @@ async function initializeServices() {
         console.warn('⚠️ [LocalSDK] Failed to start local SDK IPC server:', error);
       }
 
+      // Source model admission needs the private IPC credential written above.
+      await mountSourceDevelopmentModelCatalog();
+
       // Add installation info endpoint directly
       expressApp.get('/installation-info', (req: any, res: any) => {
         try {
@@ -10683,7 +10691,7 @@ function getWindowsIconPath(): string | undefined {
 async function createWindow(options?: { mode?: 'local' | 'remote'; remoteUrl?: string }) {
   const mode = options?.mode ?? 'local';
   const preloadPath = mode === 'remote' ? undefined : path.join(__dirname, isCustomerVmOnlyHost() ? 'customer-setup-preload.js' : 'preload.js');
-  const windowTitle = isComputerUse() ? 'Aglit Computer Use' : isDev ? 'Aglit Mini Computer (Dev)' : 'Aglit Mini Computer';
+  const windowTitle = isComputerUse() ? `Aglit Computer Use${isDev ? ' (Dev)' : ''}` : isDev ? 'Aglit Mini Computer (Dev)' : 'Aglit Mini Computer';
   const disableBackgroundThrottling =
     parseBoolEnv(process.env.AGLIT_DISABLE_BACKGROUND_THROTTLING, false) ||
     shouldKeepManagedRendererHotWhenHidden();

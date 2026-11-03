@@ -101,8 +101,6 @@
   "api/src/services/tool/first-party-providers/system/system-tools.test.ts",
   "api/src/services/tool/first-party-providers/system/system-tools.ts",
   "api/src/services/tool/first-party-providers/system/tools/agent-tool.ts",
-  "api/src/services/tool/first-party-providers/system/tools/avatar-tool-voice.e2e.test.ts",
-  "api/src/services/tool/first-party-providers/system/tools/avatar-tool.ts",
   "api/src/services/tool/first-party-providers/system/tools/chat-history-tool.ts",
   "api/src/services/tool/first-party-providers/system/tools/chat-tool.test.ts",
   "api/src/services/tool/first-party-providers/system/tools/chat-tool.ts",

@@ -1,7 +1,7 @@
 import { resolveSessionAssetSrc } from '@/components/shared/SecureMedia';
 import { useTypedTranslation } from '@/i18n';
 
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, memo, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import type { FileFrame, LiveStream, ToolAnnotation, VisualFrame } from '@aglit-ai/types';
 import { deriveStreamTitle } from '@aglit-ai/types';
@@ -16,9 +16,11 @@ import {
 
 import { p1_fileTools } from '../../../generated/tool-client';
 import { SecureImage, SecureTrack, SecureVideo } from '../../shared/SecureMedia';
-import { Model3DPreview } from '../tools/response/file/Model3DPreview';
 import { AudioLiveStreamPreview } from './AudioLiveStreamPreview';
 import { CodePreview } from './CodePreview';
+import { summarizeDiff } from './SplitDiffPreview';
+import { FileUpdatePreview } from '../tool-previews/file-previews';
+import { FileViewResponse } from '../tools/response/file';
 import { LiveStreamWindowFooter, PREVIEW_FOOTER_HEIGHT } from './LiveStreamWindowFooter';
 import { LiveStreamWindowHeader } from './LiveStreamWindowHeader';
 import type { FileStreamWindowProps, LiveStreamInteractionMode } from './live-stream-props';
@@ -33,6 +35,7 @@ import {
 
 /** File type categories for rendering */
 type FileCategory = 'image' | 'video' | 'audio' | 'pdf' | 'model3d' | 'code' | 'unknown';
+const Model3DPreview = lazy(() => import('../tools/response/file/Model3DPreview').then(module => ({ default: module.Model3DPreview })));
 
 type FileStreamIconPalette = {
   accent: string;
@@ -484,29 +487,6 @@ function formatFooterText(annotation: ToolAnnotation | null): string | null {
   }
 
   return reason;
-}
-
-/**
- * Extract diff statistics (lines added/removed) from diff text.
- */
-function extractDiffStats(diffText?: string | null): { added: number; removed: number } | null {
-  if (!diffText || typeof diffText !== 'string') {
-    return null;
-  }
-  const lines = diffText.split('\n');
-  let added = 0;
-  let removed = 0;
-  for (const line of lines) {
-    if (line.startsWith('+') && !line.startsWith('+++')) {
-      added++;
-    } else if (line.startsWith('-') && !line.startsWith('---')) {
-      removed++;
-    }
-  }
-  if (added === 0 && removed === 0) {
-    return null;
-  }
-  return { added, removed };
 }
 
 /**
@@ -1045,8 +1025,8 @@ export const FileLiveStreamWindow = memo(function FileLiveStreamWindow({
     if (currentFrame.diff) {
       return currentFrame.diff;
     }
-    // Generate diff from before/after if both are available
-    if (currentFrame.before && currentFrame.after) {
+    // Empty files are valid diff sides; an unchanged read has no patch.
+    if (typeof currentFrame.before === 'string' && typeof currentFrame.after === 'string' && currentFrame.before !== currentFrame.after) {
       return generateUnifiedDiff(currentFrame.before, currentFrame.after, filePath || 'file');
     }
     return null;
@@ -1056,33 +1036,26 @@ export const FileLiveStreamWindow = memo(function FileLiveStreamWindow({
     if (!isPreview || selectedFrameIndex >= 0 || fileFrames.length === 0) {
       return null;
     }
-    const latestFrame = fileFrames[fileFrames.length - 1];
-    if (!latestFrame) {
-      return null;
-    }
-    if (typeof latestFrame.diff === 'string' && latestFrame.diff.trim().length > 0) {
-      return latestFrame.diff;
-    }
-    if (latestFrame.before && latestFrame.after) {
-      return generateUnifiedDiff(latestFrame.before, latestFrame.after, filePath || 'file');
+    // A read after an edit must not replace the last audited change with
+    // identical before/after contents and a headers-only patch.
+    for (let index = fileFrames.length - 1; index >= 0; index--) {
+      const frame = fileFrames[index];
+      if (frame.operation === 'read') continue;
+      if (typeof frame.diff === 'string' && frame.diff.trim().length > 0) return frame.diff;
+      if (typeof frame.before === 'string' && typeof frame.after === 'string' && frame.before !== frame.after) {
+        return generateUnifiedDiff(frame.before, frame.after, filePath || 'file');
+      }
     }
     return null;
   }, [fileFrames, filePath, isPreview, selectedFrameIndex]);
 
-  const latestPreviewDiffSnippet = useMemo(() => {
-    if (!latestPreviewDiff) {
-      return null;
-    }
-    return latestPreviewDiff.split('\n').slice(0, 80).join('\n');
-  }, [latestPreviewDiff]);
-
   const latestPreviewDiffStats = useMemo(
-    () => extractDiffStats(latestPreviewDiff),
+    () => summarizeDiff(latestPreviewDiff),
     [latestPreviewDiff]
   );
   const activeDiffStats = useMemo(() => {
     if (selectedFrameIndex >= 0 && diffContent) {
-      return extractDiffStats(diffContent);
+      return summarizeDiff(diffContent);
     }
     return latestPreviewDiffStats;
   }, [diffContent, latestPreviewDiffStats, selectedFrameIndex]);
@@ -1224,6 +1197,20 @@ export const FileLiveStreamWindow = memo(function FileLiveStreamWindow({
   const editorShellClasses = isPreview
     ? 'h-full min-h-0 w-full overflow-hidden bg-white'
     : 'h-full min-h-0 w-full overflow-hidden border-t border-neutral-200 bg-white shadow-inner';
+
+  // Compact activity and tool details share the same artifact renderers on every platform.
+  // The stream remains responsible for selecting audited frames and full interactive viewing.
+  if (isPreview && !isTranscriptStream && (fileCategory === 'code' || fileCategory === 'unknown')) {
+    const previewDiff = selectedFrameIndex >= 0 ? diffContent : latestPreviewDiff;
+    if (previewDiff) {
+      return <FileUpdatePreview filePath={filePath || 'File'} diff={previewDiff}
+        language={languageFormat ?? null} />;
+    }
+    if (displayContent || currentFrame?.type === 'file') {
+      return <FileViewResponse args={{ file_path: filePath }}
+        result={{ filePath, content: displayContent }} sessionId={event.sessionId} />;
+    }
+  }
 
   // Container classes
   // Full variant: height is controlled by parent Dialog, no max-h needed
@@ -1432,13 +1419,15 @@ export const FileLiveStreamWindow = memo(function FileLiveStreamWindow({
         ) : fileCategory === 'model3d' && filePath ? (
           /* 3D model files */
           <div className={`h-full bg-slate-900/50 overflow-hidden ${isPreview ? 'p-0' : 'p-2'}`}>
-            <Model3DPreview
-              filePath={latestFramePreferredPath ?? filePath}
-              mimeType={latestFrameMimeType ?? undefined}
-              height="100%"
-              viewResetKey={`${event.streamId}:${variant}`}
-              showHeader={!isPreview}
-            />
+            <Suspense fallback={<div className="h-full" aria-label="Loading 3D preview" />}>
+              <Model3DPreview
+                filePath={latestFramePreferredPath ?? filePath}
+                mimeType={latestFrameMimeType ?? undefined}
+                height="100%"
+                viewResetKey={`${event.streamId}:${variant}`}
+                showHeader={!isPreview}
+              />
+            </Suspense>
           </div>
         ) : shouldUseVisualFallback ? (
           /* Fallback to latest visual frame when file content is missing */
@@ -1515,28 +1504,6 @@ export const FileLiveStreamWindow = memo(function FileLiveStreamWindow({
                   lineHighlights={textSpanLineHighlights}
                   compact={isPreview}
                   scrollToBottom={isTranscriptStream}
-                />
-              </div>
-            ) : isPreview && selectedFrameIndex < 0 && latestPreviewDiffSnippet ? (
-              <div className="h-full flex flex-col">
-                <div className="flex items-center justify-between border-b border-slate-800/60 bg-slate-900/70 px-2 py-1 text-[10px] text-slate-300">
-                  <span>{t('liveStream.fileWindow.latestChange')}</span>
-                  {latestPreviewDiffStats ? (
-                    <span className="font-mono">
-                      <span className="text-emerald-400">+{latestPreviewDiffStats.added}</span>{' '}
-                      <span className="text-rose-400">-{latestPreviewDiffStats.removed}</span>
-                    </span>
-                  ) : null}
-                </div>
-                <CodePreview
-                  value={latestPreviewDiffSnippet}
-                  language="diff"
-                  className="h-full"
-                  scrollable={false}
-                  textSize={previewTextSize}
-                  showLineNumbers={false}
-                  compact
-                  scrollToBottom={false}
                 />
               </div>
             ) : displayContent ? (
@@ -1624,9 +1591,9 @@ export const FileLiveStreamWindow = memo(function FileLiveStreamWindow({
               const frameOp = formatOperationLabel(frame.operation);
               const frameStyle = getOperationStyle(frame.operation);
               const frameDiff = frame.diff
-                ? extractDiffStats(frame.diff)
+                ? summarizeDiff(frame.diff)
                 : frame.before && frame.after
-                  ? extractDiffStats(generateUnifiedDiff(frame.before, frame.after, filePath || ''))
+                  ? summarizeDiff(generateUnifiedDiff(frame.before, frame.after, filePath || ''))
                   : null;
               const timestamp = new Date(frame.timestamp);
               const timeStr = timestamp.toLocaleTimeString([], {

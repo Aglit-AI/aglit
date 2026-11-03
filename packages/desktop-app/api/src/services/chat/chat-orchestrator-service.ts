@@ -1,3 +1,5 @@
+import { prepareNativeSessionHistory, persistNativeSessionHistory } from '../provider/codex-session-history';
+import { usesResidentCodexOwner } from '../provider/codex-resident-policy';
 import { SessionEventStream } from '@aglit-ai/runtime-api/provider/session-store';
 import type { CodexAmbientContext } from '../provider/codex-native-ambient-context';
 import { isOwnedResidentCodexProcess, idleResidentCodexHookGeneration } from '../provider/codex-native-invocation';
@@ -15,7 +17,6 @@ import {
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import Database from 'better-sqlite3';
 import { container, inject, singleton } from 'tsyringe';
 import { Agent } from 'undici';
 import { PendingUserMessageService } from './pending-user-message-service';
@@ -2135,14 +2136,10 @@ const readJsonObjectFile = (filePath: string): Record<string, unknown> | null =>
 
 /** Native Codex owns its session index; no transcript or CLI-log reconstruction. */
 export const readCodexNativeSessionId = (sessionPath: string): string | null => {
-  const statePath = path.join(sessionPath, '.codex-home', '.codex', 'state_5.sqlite');
-  if (!fs.existsSync(statePath)) return null;
-  let database: Database.Database | null = null;
-  try {
-    database = new Database(statePath, { readonly: true, fileMustExist: true, timeout: 100 });
-    const row = database.prepare('SELECT id FROM threads WHERE archived = 0 ORDER BY created_at DESC, id DESC LIMIT 1').get() as { id?: unknown } | undefined;
-    return typeof row?.id === 'string' && row.id.trim() ? row.id : null;
-  } finally { database?.close(); }
+  const binding = readJsonObjectFile(path.join(sessionPath, 'session-config.json'))?.nativeCodexHistory;
+  if (!binding || typeof binding !== 'object' || Array.isArray(binding)) return null;
+  const id = (binding as Record<string, unknown>).threadId;
+  return typeof id === 'string' && /^[A-Za-z0-9][A-Za-z0-9_-]{0,255}$/.test(id) ? id : null;
 };
 
 const listPendingNativeApprovalSessionIds = (): Set<string> => {
@@ -3939,6 +3936,23 @@ export function clearFinalizedFlag(sessionId: string): void {
   clearFinalizationState(sessionId);
 }
 
+/** Native-owned speech turns reuse the original registered process and lifecycle. */
+export function setOwnedNativeVoiceTurnState(sessionId: string, agentId: string, pid: number, running: boolean): void {
+  if (!isOwnedResidentCodexProcess(sessionId, agentId, pid) || wasSessionUserCancelled(sessionId))
+    throw new Error('Original native voice process required');
+  const matches = [...activeProviderInvocations.entries()].filter(([, entry]) =>
+    entry.sessionId === sessionId && entry.agentId === agentId && entry.provider === 'codex' && entry.pid === pid);
+  if (matches.length !== 1) throw new Error('Original registered native voice owner required');
+  const [streamId, entry] = matches[0];
+  clearFinalizationState(sessionId);
+  entry.finalized = !running;
+  entry.awaitingUserMessage = !running;
+  entry.status = running ? 'active' : 'stopped';
+  entry.lastActivity = Date.now();
+  persistActiveInvocationRecord(streamId, entry);
+  notifyActiveSessionsChanged(running ? 'session-start' : 'session-end');
+}
+
 /**
  * Mark a session as having requested clarification (p1_system request_clarification).
  * This counts as a valid handoff to the user.
@@ -4700,6 +4714,9 @@ export class ChatOrchestratorService {
     const endTotalTiming = timeStart(`startInvocation (${request.provider})`);
     const { agentId, sessionId, sessionPath, workingDirectory, additionalEnv } = request;
     PathManager.assertRuntimeOwnedSessionPath(sessionPath);
+    const nativeHistoryStorage = container.resolve<FileStorageManager>('StorageManager');
+    const nativeHistory = await prepareNativeSessionHistory(nativeHistoryStorage, agentId, sessionId, request.codexResumeSessionId);
+    request.codexResumeSessionId = nativeHistory.binding?.threadId ?? null;
     appendProviderStartupStage(sessionPath, 'start_invocation_entered', {
       provider: request.provider,
       sessionId,
@@ -4779,6 +4796,14 @@ export class ChatOrchestratorService {
         nodeExecutable,
         appPath,
         mcpStandalonePath,
+        onHistoryBinding: async (threadId, rolloutPath) => {
+          await persistNativeSessionHistory(nativeHistoryStorage, nativeHistory.scope, {
+            version: 1, originalDeviceId: nativeHistory.scope.originalDeviceId, agentId,
+            accountNamespace: nativeHistory.scope.accountNamespace,
+            originalCodexHome: nativeHistory.scope.originalCodexHome, threadId,
+            ...(rolloutPath ? { rolloutPath } : {}),
+          });
+        },
       });
       appendProviderStartupStage(sessionPath, 'start_invocation_finished', {
         hasPid: typeof result.pid === 'number',
@@ -4802,6 +4827,7 @@ export class ChatOrchestratorService {
     nodeExecutable: string;
     appPath: string;
     mcpStandalonePath: string;
+    onHistoryBinding(threadId: string, rolloutPath?: string): Promise<void>;
   }): Promise<ProviderInvocationHandle> {
     const { request, cwd, baseEnv, nodeExecutable, appPath, mcpStandalonePath, agentConfig } =
       params;
@@ -4975,8 +5001,7 @@ export class ChatOrchestratorService {
     baseEnv.AGLIT_CODEX_NATIVE_IO_ENABLED = codexNativeIoEnabled ? '1' : '0';
     baseEnv.AGLIT_CODEX_NATIVE_LIFECYCLE = '0';
     baseEnv.AGLIT_CODEX_NATIVE_SEARCH_ENABLED = '0';
-    baseEnv.AGLIT_CODEX_HOOK_GENERATION = provider === 'codex' && process.platform === 'win32' &&
-      process.env.AGLIT_LOCAL_GUEST === '1' && request.isSubInvocation !== true && request.retainCodexProcess === true
+    baseEnv.AGLIT_CODEX_HOOK_GENERATION = provider === 'codex' && usesResidentCodexOwner() && request.isSubInvocation !== true && request.retainCodexProcess === true
       ? idleResidentCodexHookGeneration(sessionId, agentId, path.join(sessionPath, '.codex-home', '.codex')) ?? randomUUID()
       : randomUUID();
     let providerArgs = this.computeProviderArgs(provider, normalizedProviderArgs, {
@@ -5282,7 +5307,7 @@ configEnv.OPENAI_MODEL = requestedModel;
     if (commandSpec.codexNativeInput) {
       commandSpec.codexNativeInput.developerInstructions = request.developerInstructions ?? '';
       commandSpec.codexNativeInput.clientUserMessageId = request.clientUserMessageId;
-      if (process.platform === 'win32' && process.env.AGLIT_LOCAL_GUEST === '1' && request.isSubInvocation !== true && request.retainCodexProcess === true) {
+      if (usesResidentCodexOwner() && request.isSubInvocation !== true && request.retainCodexProcess === true) {
         commandSpec.codexNativeInput.ambientContext = request.codexAmbientContext;
         commandSpec.codexNativeInput.coldDeveloperInstructions = request.codexColdDeveloperInstructions ?? request.developerInstructions ?? '';
       }
@@ -5296,9 +5321,10 @@ configEnv.OPENAI_MODEL = requestedModel;
       cwd,
       displayCommand,
       codexNative: {
+        onHistoryBinding: params.onHistoryBinding,
               sessionId,
               agentId,
-              resident: process.platform === 'win32' && process.env.AGLIT_LOCAL_GUEST === '1' && request.isSubInvocation !== true && request.retainCodexProcess === true,
+              resident: usesResidentCodexOwner() && request.isSubInvocation !== true && request.retainCodexProcess === true,
               canCloseResident: async () => {
                 const entry = Array.from(activeProviderInvocations.values()).find(value =>
                   value.sessionId === sessionId && value.agentId === agentId && value.pid === handle.pid);
@@ -5583,7 +5609,7 @@ configEnv.OPENAI_MODEL = requestedModel;
     fs.mkdirSync(codexDir, { recursive: true, mode: 0o700 });
     fs.mkdirSync(codexConfigDir, { recursive: true, mode: 0o700 });
 
-    const preserveResidentState = process.platform === 'win32' && process.env.AGLIT_LOCAL_GUEST === '1' &&
+    const preserveResidentState = usesResidentCodexOwner() &&
       idleResidentCodexHookGeneration(sessionId, agentId, codexDir) !== null;
     const sourceCodexDir = path.join(hostHomeDir, '.codex');
 

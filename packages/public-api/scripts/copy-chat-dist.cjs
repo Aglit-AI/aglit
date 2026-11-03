@@ -41,11 +41,10 @@ const stagingDir = path.resolve(__dirname, '..', `${targetDirName}.__staging__`)
 const backupDir = path.resolve(__dirname, '..', `${targetDirName}.__backup__`);
 const generatedWorkspacesPath = path.resolve(
   __dirname,
-  '../../pipeline-app/data/generated-enterprise-workspaces.json'
+  '../../pipeline-app/data/team-device-roster.json'
 );
 const publicApiCompanyAssetsRoot = path.resolve(__dirname, '../company-assets');
 const standaloneWorkspaceRoots = {
-  'aglit-workspace': path.resolve(__dirname, '../../pipeline-app/workspaces/aglit/dist/defaults'),
 };
 
 const removeDirectoryWithRetry = targetPath => {

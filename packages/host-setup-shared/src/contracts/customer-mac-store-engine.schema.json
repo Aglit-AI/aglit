@@ -291,7 +291,7 @@
           "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"
         },
         "bundleIdentifier": {
-          "const": "ai.aglit.desktop.store"
+          "const": "ai.aglit.mobile"
         },
         "teamIdentifier": {
           "const": "JXF6MR68Q8"

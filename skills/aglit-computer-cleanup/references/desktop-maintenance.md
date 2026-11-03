@@ -6,6 +6,9 @@
   owned idle captures/dev tools through their supported lifecycle; never broad pkill.
 
 
+Browser session housekeeping: during long browser tasks, periodically and at phase transitions, inspect the documented native tab inventory and review the count of tabs this session created. Reuse existing tabs and close exact temporary tab handles after their work is finished; verify their absence in a fresh inventory. Close only tabs proven created by this session, preserving user/pre-existing and other-session tabs, unsaved work, pending approvals/sign-ins, transfers and handoffs/deliverables. Being visible, grouped or claimed does not prove creation ownership. Use the Aglit native browser harness inventory/close APIs where available; never use shell/CDP or kill Chrome for cleanup. This is opportunistic housekeeping, not a fixed tab budget, timer or interruption of active work.
+
+
 - Dialogs: inspect the scoped desktop window. Dismiss only obsolete task-owned
   informational dialogs through an observed safe dismissal control. Preserve security,
   credential, permission, unsaved-work, reboot and pending approval dialogs. Do not

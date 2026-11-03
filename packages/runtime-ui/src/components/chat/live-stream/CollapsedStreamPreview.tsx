@@ -17,7 +17,6 @@ import { Files, Globe2, MonitorSmartphone, Search } from 'lucide-react';
 import {
   type SessionStreamMap,
   deriveStreamTargetHints,
-  findBestMatchingLiveStreamAcrossSessions,
   getVisualFrames,
   hasUniqueStreamTargetTuple,
   isTerminalStream,
@@ -25,6 +24,7 @@ import {
   useLiveStreamStore,
 } from '../../../stores/liveStreamStore';
 import { useRemoteScopeStore } from '../../../stores/remoteScopeStore';
+import { useRemoteBootstrapStore } from '../../../stores/remoteBootstrapStore';
 import { useSessionConversationStore } from '../../../stores/sessionConversationStore';
 import { isMobileNativeRuntimeView } from '../../../api/private-native-runtime';
 import { getVisualFrameAssetPath } from '../../../utils/visualFrameAsset';
@@ -371,6 +371,10 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
   }, [displayTerminalFramePath, remoteScopeAuthReady]);
 
   const displayEntry = liveEntry ?? previewEntry;
+  const desktopDeviceId = displayEntry?.registeredDeviceId ?? deviceId;
+  const devicePlatform = useRemoteBootstrapStore(state =>
+    state.remoteHeaderDevices.find(device => device.deviceId === desktopDeviceId)?.platform
+  );
   const toolExecutions = useSessionConversationStore(
     useCallback(state => state.conversations[sessionId]?.toolExecutions, [sessionId])
   );
@@ -442,24 +446,26 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
   const { appIcon } = displayEntry ?? {};
   const resolvedToolId = resolveCollapsedPreviewToolId(displayEntry);
   const isDesktopPreviewStream =
-    displayEntry ? isDesktopLiveStream(displayEntry) : Boolean(platform);
+    displayEntry
+      ? isDesktopLiveStream(displayEntry)
+      : streamId.startsWith('participant-desktop:') || Boolean(platform);
   const isNativeDesktopPreview = isMobileNativeRuntimeView() && isDesktopPreviewStream;
   const desktopOsIcon = (
     <CollapsedDesktopOsIcon
-      platform={platform ?? displayEntry?.desktopPlatform}
+      platform={displayEntry?.desktopPlatform ?? platform ?? devicePlatform}
       className="h-full w-full shrink-0 text-slate-100"
     />
   );
   const previewIcon = (
     <CollapsedPreviewIconBox>
-      {previewPresentation ? (
+      {isDesktopPreviewStream ? (
+        desktopOsIcon
+      ) : previewPresentation ? (
         <ToolIcon
           presentation={previewPresentation}
           iconClassName="h-full w-full rounded-sm"
           glyphClassName="h-full w-full shrink-0 text-slate-100"
         />
-      ) : isDesktopPreviewStream ? (
-        desktopOsIcon
       ) : (
         <ToolIcon
           src={appIcon}
@@ -942,30 +948,9 @@ function resolveCollapsedPreviewEntry(
     if (tupleMatch) {
       return tupleMatch;
     }
-    const crossSessionMatch = resolveCrossSessionPreviewEntry(streamsBySession, exactEntry);
-    if (crossSessionMatch) {
-      return crossSessionMatch;
-    }
   }
 
   return exactEntry;
-}
-
-function resolveCrossSessionPreviewEntry(
-  streamsBySession: Record<string, SessionStreamMap>,
-  exactEntry: NonNullable<SessionStreamMap[string]>
-) {
-  const exactStreamMatch = findBestMatchingLiveStreamAcrossSessions(streamsBySession, {
-    streamId: exactEntry.streamId,
-    appId: exactEntry.appId,
-    windowId: exactEntry.windowId,
-    tabId: exactEntry.tabId,
-  });
-  if (exactStreamMatch && getVisualFrames(exactStreamMatch).length > 0) {
-    return exactStreamMatch;
-  }
-
-  return null;
 }
 
 function getRenderableVisualFrames(entry: NonNullable<SessionStreamMap[string]>) {

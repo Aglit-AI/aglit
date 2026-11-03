@@ -3,6 +3,7 @@ import Foundation
 import React
 import SafariServices
 import Security
+import CryptoKit
 
 #if AGLIT_PROXY_EMBEDDED
 @_silgen_name("aglit_proxy_start") private func proxyStart(_ directory: UnsafePointer<CChar>, _ provider: UnsafePointer<CChar>, _ nonce: UnsafePointer<CChar>) -> UnsafeMutablePointer<CChar>?
@@ -123,12 +124,13 @@ final class MobileProviderProxyModule: NSObject, SFSafariViewControllerDelegate,
         let selected = try await selected(); guard selected.handle == current.handle else { throw failure("Provider account changed") }
         try Task.checkCancellation()
     }
-    private static func json(_ current: ProxyLease, route: String, body: [String: Any]? = nil, management: Bool = true, callback: Bool = false) async throws -> [String: Any] {
+    private static func json(_ current: ProxyLease, route: String, body: [String: Any]? = nil, management: Bool = true, callback: Bool = false, method: String? = nil) async throws -> [String: Any] {
         try await live(current)
         guard let url = URL(string: "http://127.0.0.1:\(current.port)\(management ? "/v0/management" : "")\(route)") else { throw failure() }
         var request = URLRequest(url: url); request.timeoutInterval = 20
         request.setValue("Bearer \(current.nonce)", forHTTPHeaderField: "Authorization")
         if let body { request.httpMethod = "POST"; request.httpBody = try JSONSerialization.data(withJSONObject: body); request.setValue("application/json", forHTTPHeaderField: "Content-Type") }
+        if let method { request.httpMethod = method }
         let configuration = URLSessionConfiguration.ephemeral; configuration.httpShouldSetCookies = false
         let session = URLSession(configuration: configuration, delegate: ProxyNoRedirects(), delegateQueue: nil)
         defer { session.invalidateAndCancel() }
@@ -142,9 +144,33 @@ final class MobileProviderProxyModule: NSObject, SFSafariViewControllerDelegate,
         guard let value = try JSONSerialization.jsonObject(with: data) as? [String: Any] else { throw failure() }
         return value
     }
+    private static func accountFiles(_ current: ProxyLease) async throws -> [[String: Any]] {
+        let result = try await json(current, route: "/auth-files")
+        guard let files = result["files"] as? [[String: Any]], files.count <= 16 else { throw failure() }
+        var names = Set<String>()
+        for file in files {
+            guard file["provider"] as? String == channels[current.provider], let name = file["name"] as? String,
+                  name.range(of: #"^[^/\\\x00-\x1f]{1,250}\.json$"#, options: .regularExpression) != nil,
+                  names.insert(name).inserted, file["disabled"] is Bool else { throw failure() }
+        }
+        return files
+    }
+    // Keep prior accounts stored, with only the freshly signed-in account enabled.
+    // https://help.router-for.me/management/api#auth-file-extensions
+    private static func selectSignedInAccount(_ current: ProxyLease, previous: Set<String>) async throws {
+        let files = try await accountFiles(current)
+        let active = files.filter { $0["disabled"] as? Bool == false }
+        let fresh = active.filter { !previous.contains($0["name"] as! String) }
+        guard let selected = fresh.count == 1 ? fresh.first : active.count == 1 ? active.first : nil,
+              selected["unavailable"] as? Bool == false, selected["status"] as? String == "active" else { throw failure() }
+        for file in active where file["name"] as? String != selected["name"] as? String {
+            _ = try await json(current, route: "/auth-files/status", body: ["name": file["name"] as! String, "disabled": true], method: "PATCH")
+        }
+        guard !(try await models(current)).isEmpty else { throw failure() }
+    }
     private static func models(_ current: ProxyLease) async throws -> [[String: String]] {
-        let auth = try await json(current, route: "/auth-files")
-        guard let files = auth["files"] as? [[String: Any]], files.count <= 1 else { throw failure() }
+        let files = try await accountFiles(current).filter { $0["disabled"] as? Bool == false }
+        guard files.count <= 1 else { throw failure() }
         guard let account = files.first else { return [] }
         guard account["provider"] as? String == channels[current.provider], let name = account["name"] as? String,
               name.range(of: #"^[^/\\\x00-\x1f]{1,250}\.json$"#, options: .regularExpression) != nil else { throw failure() }
@@ -193,6 +219,41 @@ final class MobileProviderProxyModule: NSObject, SFSafariViewControllerDelegate,
         Task { do { let current = try await Self.selected(owner: self.ownerID); resolve(try await Self.models(current)) }
             catch { reject("PROXY_MODELS", "The connected account model catalog is unavailable", nil) } }
     }
+    private static func accountID(_ file: [String: Any]) -> String {
+        SHA256.hash(data: Data((file["name"] as! String).utf8)).map { String(format: "%02x", $0) }.joined()
+    }
+    @objc func accounts(_ resolve: @escaping RCTPromiseResolveBlock, rejecter reject: @escaping RCTPromiseRejectBlock) {
+        Task { do {
+            let current = try await Self.selected(owner: self.ownerID)
+            let files = try await Self.accountFiles(current)
+            resolve(files.map { file -> [String: Any] in
+                let id = Self.accountID(file)
+                let label = (file["email"] ?? file["label"]) as? String
+                return ["id": id, "label": label.flatMap { !$0.isEmpty && $0.count <= 256 ? $0 : nil } ?? "Account \(id.prefix(8))",
+                        "selected": file["disabled"] as? Bool == false]
+            })
+        } catch { reject("PROXY_ACCOUNTS", "Stored provider accounts are unavailable", nil) } }
+    }
+    @objc func selectAccount(_ id: String, resolver resolve: @escaping RCTPromiseResolveBlock, rejecter reject: @escaping RCTPromiseRejectBlock) {
+        Task { do {
+            guard id.range(of: #"^[a-f0-9]{64}$"#, options: .regularExpression) != nil else { throw Self.failure() }
+            let current = try await Self.selected(owner: self.ownerID), files = try await Self.accountFiles(current)
+            guard let selected = files.first(where: { Self.accountID($0) == id }) else { throw Self.failure() }
+            do {
+                for file in files where Self.accountID(file) != id {
+                    _ = try await Self.json(current, route: "/auth-files/status",
+                        body: ["name": file["name"] as! String, "disabled": true], method: "PATCH")
+                }
+                _ = try await Self.json(current, route: "/auth-files/status", body: ["name": selected["name"] as! String, "disabled": false], method: "PATCH")
+                guard !(try await Self.models(current)).isEmpty else { throw Self.failure() }
+                resolve(nil)
+            } catch {
+                for file in files { _ = try? await Self.json(current, route: "/auth-files/status",
+                    body: ["name": file["name"] as! String, "disabled": file["disabled"] as! Bool], method: "PATCH") }
+                throw error
+            }
+        } catch { reject("PROXY_ACCOUNT", "The selected account is unavailable; reconnect it before use", nil) } }
+    }
     private func closeBrowser() {
         codePromptStartup?.finish(CancellationError()); codePromptStartup = nil
         codePrompt?.dismiss(animated: true); codePrompt = nil
@@ -201,13 +262,23 @@ final class MobileProviderProxyModule: NSObject, SFSafariViewControllerDelegate,
         callbackConnections.forEach { $0.cancel() }; callbackConnections = []; pendingState = nil
     }
     @objc func authorize(_ resolve: @escaping RCTPromiseResolveBlock, rejecter reject: @escaping RCTPromiseRejectBlock) {
+        beginAuthorization(forceLogin: false, resolve: resolve, reject: reject)
+    }
+    @objc func reauthorize(_ resolve: @escaping RCTPromiseResolveBlock, rejecter reject: @escaping RCTPromiseRejectBlock) {
+        beginAuthorization(forceLogin: true, resolve: resolve, reject: reject)
+    }
+    private func beginAuthorization(forceLogin: Bool, resolve: @escaping RCTPromiseResolveBlock, reject: @escaping RCTPromiseRejectBlock) {
         guard authorization == nil, UIApplication.shared.applicationState == .active else { reject("PROXY_BUSY", "Sign-in requires the foreground app and no other login", nil); return }
         authGeneration &+= 1; let epoch = authGeneration
         authorization = Task { @MainActor in
             var ownedHandle: String?
             do {
                 let current = try await Self.selected(owner: self.ownerID); ownedHandle = current.handle
-                if !(try await Self.models(current)).isEmpty { self.authorization = nil; resolve(nil); return }
+                if !forceLogin {
+                    if !(try await Self.models(current)).isEmpty { self.authorization = nil; resolve(nil); return }
+                }
+                let previousFiles = try await Self.accountFiles(current)
+                let previous = Set(previousFiles.filter { $0["disabled"] as? Bool == false }.compactMap { $0["name"] as? String })
                 let webUI = current.provider == "claude" ? "false" : "true"
                 let result = try await Self.json(current, route: "/\(Self.routes[current.provider]!)?is_webui=\(webUI)")
                 guard let state = result["state"] as? String, !state.isEmpty, state.count <= 256,
@@ -230,6 +301,7 @@ final class MobileProviderProxyModule: NSObject, SFSafariViewControllerDelegate,
                     let status = try await Self.json(current, route: "/get-auth-status?\(query.percentEncodedQuery!)")
                     guard epoch == self.authGeneration else { throw CancellationError() }
                     if status["status"] as? String == "ok" {
+                        try await Self.selectSignedInAccount(current, previous: previous)
                         self.closeBrowser(); self.authorization = nil; resolve(nil); return
                     }
                     guard status["status"] as? String == "wait" else { throw Self.failure() }

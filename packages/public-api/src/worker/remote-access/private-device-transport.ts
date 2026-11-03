@@ -4,7 +4,29 @@ export type PrivateDeviceTransportEnv = {
   AGLIT_DEVICE_TRANSPORT?: string;
   /** Deployment-owned ports, never caller-provided destinations. */
   AGLIT_PRIVATE_DEVICE_PORTS?: Record<string, number>;
+  /** Development operator configuration only. Verified HTTPS Tailscale Serve origins. */
+  AGLIT_DEV_TAILSCALE_ORIGINS?: Record<string, string>;
 };
+
+export function developmentTailscaleOrigin(env: PrivateDeviceTransportEnv, deviceId: string): string | null {
+  if (env.ENVIRONMENT !== 'development') return null;
+  const routes = env.AGLIT_DEV_TAILSCALE_ORIGINS;
+  if (!routes || !Object.prototype.hasOwnProperty.call(routes, deviceId)) return null;
+  const url = new URL(routes[deviceId]);
+  // TLS protects account headers even if a CGNAT route is misconfigured or the
+  // VPN disconnects. Never treat a numeric 100.x address as network attestation.
+  // The operator must use tailnet-only Serve, never public Funnel.
+  const label = '[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?';
+  if (url.protocol !== 'https:' || !new RegExp('^' + label + '\\.' + label + '\\.ts\\.net$').test(url.hostname) ||
+      url.username || url.password || url.pathname !== '/' || url.search || url.hash)
+    throw Error('Verified HTTPS Tailscale Serve route required');
+  return url.origin;
+}
+
+export function permitsPrivateSshTransport(env: PrivateDeviceTransportEnv, deviceId: string): boolean {
+  if (env.ENVIRONMENT === 'development') return developmentTailscaleOrigin(env, deviceId) !== null;
+  return env.ENVIRONMENT === 'production' && usesPrivateDeviceTransport(env);
+}
 
 export const privateDeviceBindingName = (deviceId: string): string => {
   if (!/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(deviceId)) {
@@ -42,6 +64,14 @@ export const fetchDeviceRequest = async (
   request: Request,
   options?: RequestInit
 ): Promise<Response> => {
+  const developmentOrigin = developmentTailscaleOrigin(env, deviceId);
+  if (developmentOrigin) {
+    const original = new URL(request.url);
+    const destination = new URL(original.pathname + original.search, developmentOrigin);
+    const upstream = new Request(destination, new Request(request, options));
+    const headers = new Headers(upstream.headers); headers.delete('host');
+    return fetch(new Request(upstream, { headers, redirect: 'manual' }));
+  }
   if (!usesPrivateDeviceTransport(env)) return fetch(request, options);
   const bindingName = privateDeviceBindingName(deviceId);
   const bindings = env as PrivateDeviceTransportEnv & Record<string, unknown>;

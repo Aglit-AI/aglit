@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import { stripTypeScriptTypes } from 'node:module';
 
 const source = fs.readFileSync(new URL('./customer-host-platform-adapter.ts', import.meta.url), 'utf8');
-const { finishCustomerHostComputerSetup: finish, createCustomerHostComputer: create } =
+const { finishCustomerHostComputerSetup: finish } =
   await import('data:text/javascript;base64,' + Buffer.from(stripTypeScriptTypes(source)).toString('base64'));
 const controls = { state: 'running', canStart: false, canStop: true, canRestart: true };
 const signal = () => new AbortController().signal;
@@ -31,14 +31,6 @@ for (const platform of ['mac', 'windows']) {
     assert.equal(result.state, 'ready');
     assert.deepEqual(calls, ['state:original', 'login:original', 'oauth:original', 'login:original',
       'bootstrap:original', 'state:original', 'select:original']);
-  });
-  test(platform + ': new employee preserves the original catalog entry', async () => {
-    const { adapter, calls, computers } = fixture(platform);
-    const original = structuredClone(computers[0]);
-    assert.equal((await create(adapter, signal())).computerId, 'new');
-    assert.deepEqual(computers[0], original);
-    assert.ok(calls.includes('bootstrap:new'));
-    assert.ok(!calls.some(call => call.endsWith(':original')));
   });
 }
 test('ready reopen keeps the existing login and skips bootstrap', async () => {
@@ -68,36 +60,9 @@ test('unknown computer cannot reach credentials or bootstrap', async () => {
   await assert.rejects(finish(adapter, 'foreign', signal()), /Original native computer/);
   assert.deepEqual(calls, []);
 });
-test('new employee cannot reuse an existing computer', async () => {
-  const { adapter, calls, computers } = fixture('mac');
-  adapter.createComputer = async () => computers[0];
-  await assert.rejects(create(adapter, signal()), /separate new computer/);
-  assert.deepEqual(calls, []);
-});
-test('unsupported adapter cannot allocate a computer', async () => {
-  const { adapter, calls } = fixture('windows'); adapter.version = 1;
-  await assert.rejects(create(adapter, signal()), /Supported native Host adapter/);
-  assert.deepEqual(calls, []);
-});
 
 test('Canary cannot resume or bootstrap a production computer', async () => {
   const { adapter, calls } = fixture('mac'); adapter.environment = 'canary';
   await assert.rejects(finish(adapter, 'original', signal()), /Original native computer/);
   assert.deepEqual(calls, []);
-});
-test('development cannot allocate a production computer', async () => {
-  const { adapter, calls } = fixture('windows'); adapter.environment = 'development';
-  await assert.rejects(create(adapter, signal()), /separate new computer/);
-  assert.deepEqual(calls, ['create']);
-});
-test('development uses its own computer and preserves production', async () => {
-  const { adapter, calls, computers } = fixture('mac'); adapter.environment = 'development';
-  const production = structuredClone(computers[0]);
-  adapter.createComputer = async () => {
-    const computer = { id: 'dev', name: 'Development', platform: 'mac', environment: 'development', controls };
-    computers.push(computer); return computer;
-  };
-  assert.equal((await create(adapter, signal())).computerId, 'dev');
-  assert.deepEqual(computers[0], production);
-  assert.ok(!calls.some(call => call.endsWith(':original')));
 });

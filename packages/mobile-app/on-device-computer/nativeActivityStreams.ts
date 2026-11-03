@@ -38,12 +38,13 @@ export function createNativeActivityStreams(options: {
   const transcripts = new Map<string, string>();
   const before = new Map<string, string>();
   const assets = new Map<string, { sessionId: string; text: string }>();
+  const restored = new Set<string>();
   let clock = 0, alive = true;
   const timestamp = () => clock = Math.max(Date.now(), clock + 1);
   const bounded = (text: string) => text.slice(0, 32768);
   function file(path: string) { try { return options.getFile(path); } catch { return undefined; } }
   function snapshots(sessionId: string) { return Object.fromEntries(streams.get(sessionId) ?? []); }
-  function receive(event: NativeSessionEvent) {
+  function receive(event: NativeSessionEvent, historical = false) {
     if (!alive || !['tool_start', 'tool_complete', 'tool_error'].includes(event.type) || !object(event.data)) return;
     const tool = event.data, args = tool.arguments;
     if (tool.toolName !== 'mini_computer.local_tool' || !object(args) || typeof args.action !== 'string') return;
@@ -52,17 +53,21 @@ export function createNativeActivityStreams(options: {
     options.assertSession(event.sessionId);
     if (!streams.has(event.sessionId) && streams.size >= 64) return;
     const session = streams.get(event.sessionId) ?? new Map<string, LiveStream>(); streams.set(event.sessionId, session);
-    const previous = session.get(identity.streamId), now = timestamp(), pending = `${event.sessionId}:${tool.id}`;
+    const previous = session.get(identity.streamId), now = historical ? new Date(tool.timestamp as string).getTime() || timestamp() : timestamp(), pending = `${event.sessionId}:${tool.id}`;
     const last = previous?.frames?.at(-1);
     const frames = identity.appId === 'file' && last?.type === 'file' && last.metadata?.filePath !== args.path ? [] : [...previous?.frames ?? []];
-    const completed = event.type === 'tool_complete', failed = event.type === 'tool_error';
+    const result = object(tool.result) ? tool.result : {};
+    // Text is opaque file/terminal data; only the native envelope reports failure.
+    const receipt = result;
+    const failed = event.type === 'tool_error' || event.type === 'tool_complete' &&
+      (tool.isError === true || receipt.success === false || receipt.isError === true || Boolean(receipt.error) || typeof receipt.exitCode === 'number' && receipt.exitCode !== 0);
+    const completed = event.type === 'tool_complete' && !failed;
     let media = previous?.media;
     if (args.action === 'terminal_execute') {
-      const result = object(tool.result) ? tool.result : {};
       let text = transcripts.get(event.sessionId) ?? '';
       if (event.type === 'tool_start' && typeof args.command === 'string') text += `\n$ ${args.command}\n`;
       if (completed && typeof result.text === 'string') text += `${result.text}\n`;
-      if (failed && typeof result.error === 'string') text += `${result.error}\n`;
+      if (failed) text += `${typeof receipt.error === 'string' ? receipt.error : typeof result.text === 'string' ? result.text : 'Tool failed'}\n`;
       text = text.slice(-48000); transcripts.set(event.sessionId, text);
       const id = `${options.uuid()}.txt`;
       assets.set(id, { sessionId: event.sessionId, text });
@@ -72,18 +77,23 @@ export function createNativeActivityStreams(options: {
       media = { kind: 'text', text, format: 'plain', metadata: { terminalSnapshot: text, terminalSequence: now } };
     } else if (typeof args.path === 'string') {
       if (event.type === 'tool_start') {
-        const value = file(args.path);
+        const value = historical ? (last?.type === 'file' ? last.after : undefined) : file(args.path);
         if (value !== undefined && value.length <= 32768 && before.size < 128) before.set(pending, value);
       } else {
         const prior = before.get(pending); before.delete(pending);
         if (completed) {
-          const result = object(tool.result) ? tool.result : {};
-          const value = args.action === 'files_delete' ? '' : args.action === 'files_read' && typeof result.text === 'string' ? result.text : file(args.path);
+          let excerpt = historical && last?.type === 'file' && (last.metadata?.truncated === true || last.metadata?.excerpt === true);
+          let beforeValue = prior;
+          let value = args.action === 'files_delete' ? '' : args.action === 'files_read' && typeof result.text === 'string' ? result.text : args.action === 'files_write' && typeof args.content === 'string' ? args.content : historical ? undefined : file(args.path);
+          if ((historical || value === undefined) && args.action === 'files_edit' && typeof args.old_text === 'string' && typeof args.new_text === 'string') {
+            if (prior !== undefined && prior.includes(args.old_text) && prior.indexOf(args.old_text, prior.indexOf(args.old_text) + 1) < 0) value = prior.replace(args.old_text, () => args.new_text as string);
+            else { beforeValue = args.old_text; value = args.new_text; excerpt = true; }
+          }
           if (value !== undefined) {
             const frame: FileFrame = { type: 'file', operation: args.action === 'files_read' ? 'read' : args.action === 'files_delete' ? 'delete' : 'update',
-              summary: `${args.action.replace(/_/g, ' ')} ${args.path}${value.length > 32768 ? ' (preview truncated)' : ''}`,
-              ...(prior !== undefined ? { before: prior } : {}), after: bounded(value), timestamp: now,
-              metadata: { filePath: args.path, truncated: value.length > 32768 } }; frames.push(frame);
+              summary: `${args.action.replace(/_/g, ' ')} ${args.path}${excerpt ? ' (changed excerpt)' : value.length > 32768 ? ' (preview truncated)' : ''}`,
+              ...(beforeValue !== undefined ? { before: beforeValue } : {}), after: bounded(value), timestamp: now,
+              metadata: { filePath: args.path, truncated: value.length > 32768, ...(excerpt ? { excerpt: true } : {}) } }; frames.push(frame);
           }
         }
       }
@@ -92,7 +102,22 @@ export function createNativeActivityStreams(options: {
       timestamp: now, createdAt: previous?.createdAt ?? now, updatedAt: now, type: identity.appId,
       status: failed ? 'error' : completed ? 'ended' : 'running', frames: frames.slice(-8), ...(media ? { media } : {}) };
     if (identity.appId === 'file' && typeof args.path === 'string') stream.windowName = args.path.split('/').pop() || args.path;
-    session.set(identity.streamId, stream); options.publish(event.sessionId, stream);
+    session.set(identity.streamId, stream); if (!historical) options.publish(event.sessionId, stream);
+  }
+  function restore(sessionId: string, tools: Array<{ id: string; timestamp: unknown; result?: unknown; metadata?: Record<string, unknown>; isError?: boolean; toolExecutionContext?: { status?: string } }>) {
+    if (!alive || restored.has(sessionId) || restored.size >= 64) return;
+    options.assertSession(sessionId);
+    restored.add(sessionId);
+    // Rebuild previews from audited receipts, never today's workspace contents.
+    // Older edit-only histories retain an explicitly labelled changed excerpt.
+    for (const tool of [...tools].sort((a, b) => new Date(a.timestamp as string).getTime() - new Date(b.timestamp as string).getTime()).slice(-256)) {
+      if (tool.metadata?.isExecuting === true || tool.result == null || ['pending', 'executing'].includes(tool.toolExecutionContext?.status ?? '') || ['pending', 'pending_approval', 'executing'].includes(String(tool.metadata?.status ?? ''))) continue;
+      const time = new Date(tool.timestamp as string);
+      if (!Number.isFinite(time.getTime())) continue;
+      const event = { sessionId, timestamp: time.toISOString(), data: tool };
+      receive({ ...event, type: 'tool_start' }, true);
+      receive({ ...event, type: tool.isError ? 'tool_error' : 'tool_complete' }, true);
+    }
   }
   function readAsset(input: PrivateNativeRuntimeRequest) {
     if (input.operationId !== 'readSessionAsset' || !object(input.body) || typeof input.body.reference !== 'string' ||
@@ -115,5 +140,5 @@ export function createNativeActivityStreams(options: {
       return { status: 200, body: null, bodyBase64: options.encode(assetValue.text), headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'private, no-store' } };
     } catch (error) { return { status: 400, body: { error: error instanceof Error ? error.message : 'Invalid activity asset' } }; }
   }
-  return { receive, snapshots, readAsset, invalidate() { alive = false; streams.clear(); transcripts.clear(); before.clear(); assets.clear(); } };
+  return { receive, restore, snapshots, readAsset, invalidate() { alive = false; streams.clear(); transcripts.clear(); before.clear(); assets.clear(); restored.clear(); } };
 }

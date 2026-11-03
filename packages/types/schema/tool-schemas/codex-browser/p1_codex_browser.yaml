@@ -18,6 +18,7 @@ p1_codex_browser:
             x_aglit_ai_action_presentation:
               execute:
                 displayName: Browser
+                appId: com.google.Chrome
                 previewKind: live_stream
           code:
             type: string
@@ -42,6 +43,7 @@ p1_codex_browser:
             x_aglit_ai_action_presentation:
               capture:
                 displayName: Browser
+                appId: com.google.Chrome
                 previewKind: live_stream
           target_variable:
             type: string
@@ -62,6 +64,7 @@ p1_codex_browser:
             x_aglit_ai_action_presentation:
               start_stream:
                 displayName: Browser
+                appId: com.google.Chrome
                 previewKind: live_stream
           target_variable:
             type: string
@@ -87,6 +90,7 @@ p1_codex_browser:
             x_aglit_ai_action_presentation:
               focus:
                 displayName: Browser
+                appId: com.google.Chrome
                 previewKind: live_stream
           stream_id:
             type: string

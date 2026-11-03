@@ -53,20 +53,8 @@ class CodexInvocationRuntime {
                 }
                 const reasoning = response.type === 'reasoning';
                 const text = reasoning ? response.text : this.ports.replaceGeneratedImageAttachmentLinks(response.text, this.context, this.invocationStartedAtMs);
-                const speech = response.phase === 'final_answer' && Array.isArray(event.speechReceipts)
-                    ? event.speechReceipts.filter(receipt => receipt.threadId === response.threadId && receipt.turnId === response.turnId) : [];
-                const lastSpeech = speech.at(-1);
                 const metadata = {
                     messageId, providerItemId: response.id,
-                    ...(speech.length ? { speechToolExecutionIds: speech.map(receipt => receipt.executionId) } : {}),
-                    ...(lastSpeech?.executionId ? { toolExecutionId: lastSpeech.executionId } : {}),
-                    ...(lastSpeech?.audioPath ? { audioPath: lastSpeech.audioPath } : {}),
-                    ...(lastSpeech?.proof ? { proof: lastSpeech.proof,
-                        proofImageUrl: lastSpeech.proof.thumbnailAssetUri ?? lastSpeech.proof.assetUri,
-                        attachments: [{ name: lastSpeech.proof.caption || 'Proof', mimeType: lastSpeech.proof.mimeType,
-                            renderAs: 'image', sessionAssetUri: lastSpeech.proof.assetUri,
-                            previewSessionAssetUri: lastSpeech.proof.thumbnailAssetUri ?? lastSpeech.proof.assetUri }],
-                    } : {}),
                     providerThreadId: event.message.params.threadId,
                     providerTurnId: event.message.params.turnId,
                     messageType: reasoning ? 'thought' : 'message',

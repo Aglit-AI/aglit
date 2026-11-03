@@ -1,6 +1,6 @@
-import { supportsCodexVoice } from '@aglit-ai/runtime-api/provider/codex-voice';
+import { useCodexVoiceAvailability } from '../../../hooks/useCodexVoiceAvailability';
 import { ToolPreviewScopeContext } from '../tool-previews/ToolPreviewScopeContext';
-import { isMobileNativeRuntimeView, mobileNativeRuntimeBridge, mobileNativeRuntimeVoiceAvailable } from '../../../api/private-native-runtime';
+import { isMobileNativeRuntimeView, isPrivateNativeRuntimeView, mobileNativeRuntimeBridge, mobileNativeRuntimeVoiceAvailable } from '../../../api/private-native-runtime';
 import { resolveSessionAssetSrc } from '@/components/shared/SecureMedia';
 import { SessionAudioPlayer } from './SessionAudioPlayer';
 import { useSessionAudioPlayback } from './useSessionAudioPlayback';
@@ -3046,7 +3046,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     chatSessionPendingApprovalActive ||
     sessionHasPersistedPendingApproval;
   const isChatActive = !wasManuallyStoppedSession && hasChatActiveRunSignals;
-  const canSend = canSendChatMessage({
+  const nativeHistoryReadOnly = currentSession?.sessionContext?.nativeHistoryReadOnly === true;
+  const canSend = !nativeHistoryReadOnly && canSendChatMessage({
     loading,
     queueing,
     awaitingUserMessage,
@@ -3099,8 +3100,15 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const skipIntroOnToggleRef = useRef(false);
   const systemChatProvider = useProviderSettingsStore(state => state.chatProvider);
   const configuredVoiceProvider: string | undefined = resolvedApiAgent?.providerSettings?.chatProvider ?? agent?.providerSettings?.chatProvider;
-  const voiceAvailable = supportsCodexVoice(
-    !configuredVoiceProvider || configuredVoiceProvider === 'system' ? systemChatProvider : configuredVoiceProvider,
+  useEffect(() => {
+    if (!isPrivateNativeRuntimeView() && (!configuredVoiceProvider || configuredVoiceProvider === 'system'))
+      void useProviderSettingsStore.getState().refresh().catch(() => {});
+  }, [configuredVoiceProvider, agentId]);
+  const sessionVoiceProvider = storeActiveSession?.provider ?? currentSession?.sessionContext.providerSettings?.chatProvider;
+  const effectiveVoiceProvider = sessionVoiceProvider && sessionVoiceProvider !== 'system'
+    ? sessionVoiceProvider : configuredVoiceProvider;
+  const voiceAvailable = useCodexVoiceAvailability(
+    !effectiveVoiceProvider || effectiveVoiceProvider === 'system' ? systemChatProvider : effectiveVoiceProvider,
     mobileNativeRuntimeVoiceAvailable()
   );
   useEffect(() => {
@@ -3835,6 +3843,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     ttsVoiceOverride: agent?.providerSettings?.ttsVoice ?? null,
     ttsSpeedOverride: agent?.providerSettings?.ttsSpeed ?? null,
     deviceId: selectedAudioDeviceId, // User-selected microphone
+    runtimeDeviceId: effectiveRemoteDeviceId,
     debug: false,
     disabled: !voiceAvailable,
     isTTSPlaying, // Pause audio capture while TTS is playing to avoid echo
@@ -7054,6 +7063,11 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         {audioPlayback ? (
           <SessionAudioPlayer playback={audioPlayback} onDismiss={dismissAudioPlayback} />
         ) : null}
+        {nativeHistoryReadOnly ? (
+          <p role="status" className="mb-2 text-sm text-slate-400">
+            This Codex chat is read-only.
+          </p>
+        ) : null}
         <ChatInputPanel
           sessionId={sessionIdForStreams ?? voiceSessionId}
           attachmentStorageKey={attachmentKey}
@@ -7061,13 +7075,13 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           followUpMessage={message}
           placeholder={messagePlaceholder}
           onMessageChange={setMessage}
-          onAbort={stopAvailable ? abortStreaming : undefined}
+          onAbort={!nativeHistoryReadOnly && stopAvailable ? abortStreaming : undefined}
           onSendClick={messageOverride => void handleSend(messageOverride)}
-          followUpDisabled={sendDisabled}
+          followUpDisabled={nativeHistoryReadOnly || sendDisabled}
           showEnqueueButtonOverride={showQueuePendingButton}
           layout={inlineMode ? 'inline' : 'default'}
           voiceInputMode={resolvedVoiceInputMode}
-          voiceAvailable={voiceAvailable}
+          voiceAvailable={voiceAvailable && !nativeHistoryReadOnly}
           voiceModeActiveOverride={isVoiceMode}
           allowAppCapture={resolvedAllowAppCapture}
           allowCameraCapture={resolvedAllowCameraCapture}

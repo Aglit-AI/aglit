@@ -306,7 +306,8 @@ function createDevicePipelineService(options = {}) {
   }
   async function registerRepository(input) {
     return exclusive(async()=>{
-      if (!input || Object.keys(input).some(key=>!['repositoryUrl','branch','name','displayName'].includes(key))) throw Error('Invalid repository registration');
+      if (!input || Object.keys(input).some(key=>!['repositoryUrl','branch','name','displayName','held'].includes(key)) ||
+          input.held!==undefined&&typeof input.held!=='boolean') throw Error('Invalid repository registration');
       const url=repositoryUrl(input.repositoryUrl);
       let requestedBranch=branchName(input.branch);
       if(!requestedBranch){
@@ -316,12 +317,16 @@ function createDevicePipelineService(options = {}) {
       }
       const identity=repositoryIdentity(url);
       const existing=Object.values(state.repositories).find(record=>record.branch===requestedBranch&&repositoryIdentity(record.repositoryUrl)===identity);
-      if(existing)return clone(existing);
+      if(existing){
+        if(input.held===true&&!existing.admissionHold)throw Object.assign(Error('Repository is already registered without an admission hold'),{code:'PIPELINE_CONFLICT'});
+        return clone(existing);
+      }
       const id='repository-'+digest(identity+'\0'+requestedBranch).slice(0,32);
       if (Object.keys(state.repositories).length>=MAX_REPOSITORIES) throw Error('Device repository limit reached');
       const name=input.name || input.displayName || url.split(/[/:]/).at(-1).replace(/\.git$/,'');
       if (typeof name!=='string' || !name.trim() || name.length>160 || /[\x00-\x1f]/.test(name)) throw Error('Invalid repository name');
-      const record={id,repositoryUrl:url,branch:requestedBranch||'',name,createdAt:now(),updatedAt:now(),pipelineIds:[],configurationErrors:[]};
+      const record={id,repositoryUrl:url,branch:requestedBranch||'',name,createdAt:now(),updatedAt:now(),pipelineIds:[],configurationErrors:[],
+        admissionHoldRevision:input.held?1:0,...(input.held?{admissionHold:'Repository setup pending'}:{})};
       const destination=repositoryPath(record);
       const cloneArgs=['-c','core.hooksPath=/dev/null','clone','--bare','--filter=blob:none','--no-tags',...(requestedBranch?['--single-branch','--branch',requestedBranch]:[]),'--',url,destination];
       const cloneReceipt=assertPreparationClosed('git',cloneArgs,path.dirname(destination));
@@ -398,6 +403,9 @@ function createDevicePipelineService(options = {}) {
     if(value.preparationHold){value.status='waiting';value.waitReason=value.preparationHold;save();return;}
     const owner=repo(value.repositoryId);
     if(owner.admissionHold){value.status='waiting';value.waitReason=owner.admissionHold;return;}
+    if(!value.nodes.some(node=>!node.needs.length&&(value.gates[node.key]??node.enabledByDefault)!==false)){
+      value.status='waiting';value.waitReason='All initial Pipeline stages are paused';save();return;
+    }
     if (options.admissionPolicy) {
       const policy=await options.admissionPolicy(safePublicPipeline(value),value.pendingSourceCommit);
       if (!policy?.allowed) { value.status='waiting';value.waitReason=policy?.reason || 'Existing pipeline ownership must finish';return; }
@@ -478,10 +486,11 @@ function createDevicePipelineService(options = {}) {
   async function launch(run,node,command) {
     if(state.controllerDrain)return;
     if(closed)return;
+    const owner=repo(run.repositoryId);if(owner.admissionHold){command.waitReason=owner.admissionHold;return;}
     if(options.admissionPolicy){const decision=await options.admissionPolicy(safePublicPipeline(pipeline(run.pipelineId)),run.sourceCommit);if(!decision?.allowed){command.waitReason=decision?.reason||'Package admission custody is not ready';return;}}
     if(state.controllerDrain)return;
     let remote=!!node.platform&&node.platform!==process.platform;
-    if(node.employeeId){
+    if(node.employeeId||options.executionAdapter?.requiresRemote){
       if(!options.executionAdapter?.requiresRemote){command.waitReason='Registered employee runner resolution unavailable';return;}
       try { remote=await options.executionAdapter.requiresRemote({pipelineId:run.pipelineId,node:clone(node)})||remote; }
       catch { command.waitReason='Original registered employee runner unavailable';command.admissionNotStarted=true;return; }
@@ -522,7 +531,7 @@ function createDevicePipelineService(options = {}) {
         if(node.command){const manifest=JSON.parse(fs.readFileSync(path.join(context.cwd,'package.json'),'utf8'));
           if(manifest.scripts?.[node.command]!==run.scriptDefinitions[node.command])throw Error('Admitted package script changed; select the new repository commit in a new run');}
       }
-      if(node.employeeId&&!remote&&await options.executionAdapter.requiresRemote({pipelineId:run.pipelineId,node:clone(node)}))throw Error('Original registered employee changed before execution');
+      if(!remote&&options.executionAdapter?.requiresRemote&&await options.executionAdapter.requiresRemote({pipelineId:run.pipelineId,node:clone(node)}))throw Error('Original registered runner changed before execution');
       if(state.controllerDrain){command.attempts.pop();command.status='pending';command.waitReason='Pipeline controller is updating';saveRun(run);return;}
       if (attempt.kind==='agent') {
         admissionStarted=true;
@@ -539,7 +548,7 @@ function createDevicePipelineService(options = {}) {
         if(nativeEnvironment.AGLIT_PACKAGE_CD_STATE_DIRECTORY&&!path.isAbsolute(nativeEnvironment.AGLIT_PACKAGE_CD_STATE_DIRECTORY))throw Error('Native state context requires an absolute owning directory');
         const commandContext=options.commandContext?await options.commandContext({pipeline:safePublicPipeline(pipeline(run.pipelineId)),run:publicRun(run),node:clone(node)}):null;
         const executionContext=resolveCommandContext(commandContext,nativeEnvironment);
-        if(node.employeeId&&!remote&&await options.executionAdapter.requiresRemote({pipelineId:run.pipelineId,node:clone(node)}))throw Error('Original registered employee changed before execution');
+        if(!remote&&options.executionAdapter?.requiresRemote&&await options.executionAdapter.requiresRemote({pipelineId:run.pipelineId,node:clone(node)}))throw Error('Original registered runner changed before execution');
       if(state.controllerDrain){command.attempts.pop();command.status='pending';command.waitReason='Pipeline controller is updating';saveRun(run);return;}
         attempt.token=crypto.randomUUID();
         const launchPath=path.join(directory,'launch.json');
@@ -559,7 +568,7 @@ function createDevicePipelineService(options = {}) {
     if(policy.enabled!==true&&!run.commands.some(command=>isRepairActive(command.repair)))return;
     for(const command of run.commands){
       const node=run.nodes.find(item=>item.key===command.key),last=command.attempts.at(-1);
-      if(!node||state.controllerDrain&&!isRepairActive(command.repair)||!isRepairActive(command.repair)&&((value.gates[node.key]??node.enabledByDefault)===false||!repairable(command)))continue;
+      if(!node||(state.controllerDrain||repo(value.repositoryId).admissionHold)&&!isRepairActive(command.repair)||!isRepairActive(command.repair)&&((value.gates[node.key]??node.enabledByDefault)===false||!repairable(command)))continue;
       const context={pipelineId:run.pipelineId,runId:run.id,commandId:node.key,sourceCommit:run.sourceCommit,configRevision:run.configRevision,node:clone(node),
         cwd:path.resolve(run.buildDirectory,run.packagePath),cacheDirectory:run.cacheDirectory,buildDirectory:run.buildDirectory,
         reason:last?.error||command.waitReason||command.reason||'Pipeline execution failed',attemptId:last?.id,failedRetry:!!command.repair?.retried&&last?.id!==command.repair.originalAttemptId&&command.status==='failed',readOnly:last?.closureConfirmed!==true};
@@ -573,7 +582,7 @@ function createDevicePipelineService(options = {}) {
         }catch{/* An ordinary failure still needs original-device repair availability. */}
       }
       let local=last?.kind!=='remote'&&(!node.platform||node.platform===process.platform);
-      if(local&&node.employeeId){try{local=!!options.executionAdapter?.requiresRemote&&await options.executionAdapter.requiresRemote({pipelineId:run.pipelineId,node:clone(node)})===false;}catch{local=false;}}
+      if(local&&(node.employeeId||options.executionAdapter?.requiresRemote)){try{local=!!options.executionAdapter?.requiresRemote&&await options.executionAdapter.requiresRemote({pipelineId:run.pipelineId,node:clone(node)})===false;}catch{local=false;}}
       const result=await stepRepair({holder:command,policy,context,adapter:options.agentAdapter,save:()=>saveRun(run),now,local});
       if(last&&command.repair?.task)last.repairTask=clone(command.repair.task);
       if(result.retry){command.status='pending';delete command.retryAt;delete command.waitReason;saveRun(run);}
@@ -882,7 +891,16 @@ function createDevicePipelineService(options = {}) {
       const record={id,repositoryUrl:url,directory,branch,name:input.name||path.basename(directory),createdAt:now(),updatedAt:now(),pipelineIds:[],configurationErrors:[],admissionHold:input.holdReason||'Migration ownership handoff pending'};
       state.repositories[id]=record;save();await refresh(record);return clone(record);
     }),
-    setAdmissionHold:(id,reason)=>exclusive(()=>{const record=repo(id);if(reason!==null&&(typeof reason!=='string'||!reason||reason.length>1000))throw Error('Invalid admission hold');if(reason===null)delete record.admissionHold;else record.admissionHold=reason;save();return clone(record);}),
+    setAdmissionHold:(id,reason,expected)=>exclusive(()=>{
+      if(reason!==null&&(typeof reason!=='string'||!reason||reason.length>1000))throw Error('Invalid admission hold');
+      if(expected!==undefined&&(reason!==null||!expected||Object.keys(expected).sort().join(',')!=='expectedHold,expectedRevision'||
+          !Number.isSafeInteger(expected.expectedRevision)||expected.expectedRevision<0||typeof expected.expectedHold!=='string'||!expected.expectedHold||expected.expectedHold.length>1000))throw Error('Invalid admission hold release');
+      const record=repo(id),revision=record.admissionHoldRevision??0;
+      if(!Number.isSafeInteger(revision)||revision<0||revision>=Number.MAX_SAFE_INTEGER)throw Error('Invalid admission hold revision');
+      if(expected&&(expected.expectedRevision!==revision||expected.expectedHold!==record.admissionHold))throw Object.assign(Error('Repository admission hold changed; refresh before releasing it'),{code:'PIPELINE_CONFLICT'});
+      if(reason===null)delete record.admissionHold;else record.admissionHold=reason;
+      record.admissionHoldRevision=revision+1;record.updatedAt=now();save();return clone(record);
+    }),
     seedHistory:input=>exclusive(()=>{const value=pipeline(input.pipelineId);if(value.activeRunId)throw Error('Cannot seed history while a generalized run is active');if(!Array.isArray(input.runs)||input.runs.length>1000)throw Error('Invalid imported history');
       for(const run of input.runs){if(!safeId(run.id)||run.pipelineId!==value.id||!commitId(run.sourceCommit)||!terminal.has(run.status)||!Array.isArray(run.commands)||run.commands.some(command=>!['succeeded','failed','interrupted','skipped'].includes(command.status)))throw Error('Imported history requires terminal authoritative outcomes');saveRun({...clone(run),imported:true});}
       value.runIds=[...new Set([...input.runs.map(run=>run.id),...value.runIds])].slice(0,MAX_HISTORY);

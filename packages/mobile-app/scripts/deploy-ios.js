@@ -1033,7 +1033,7 @@ async function reserveFreshBuildNumber(version) {
   };
   let maximum = major(getCurrentBuildNumber());
   let next = appendQuery('/builds', {
-    'filter[app]': config.appId, 'filter[preReleaseVersion.version]': version,
+    'filter[app]': config.appId, 'filter[preReleaseVersion.platform]': 'IOS', 'filter[preReleaseVersion.version]': version,
     'fields[builds]': 'version', sort: '-uploadedDate', limit: 200,
   });
   for (let page = 0; next; page++) {
@@ -2383,6 +2383,7 @@ async function listCandidateBuilds(token, appId, versionString, buildNumber) {
   const buildNumberString = buildNumber == null ? null : String(buildNumber);
   const buildsUrl = appendQuery('/builds', {
     'filter[app]': appId,
+    'filter[preReleaseVersion.platform]': 'IOS',
     'filter[version]': buildNumberString,
     'filter[preReleaseVersion.version]': versionString,
     sort: '-uploadedDate',

@@ -4,6 +4,14 @@
   "private": true,
   "description": "Platform-neutral provider runtime; native transport and authorization stay with the host",
   "exports": {
+    "./provider/ssh-access": {
+      "types": "./provider/ssh-access.d.cts",
+      "default": "./provider/ssh-access.cjs"
+    },
+    "./provider/codex-response-stream": {
+      "types": "./provider/codex-response-stream.d.cts",
+      "default": "./provider/codex-response-stream.cjs"
+    },
     "./provider/codex-voice": {
       "types": "./provider/codex-voice.d.cts",
       "default": "./provider/codex-voice.cjs"
@@ -86,10 +94,19 @@
     "./provider/session-store": {
       "types": "./provider/session-store.d.cts",
       "default": "./provider/session-store.cjs"
+    },
+    "./provider/history-import": {
+      "types": "./provider/history-import/import-provider-codex.d.cts",
+      "default": "./provider/history-import/import-provider-codex.cjs"
+    },
+    "./provider/codex-history": {
+      "types": "./provider/codex-history.d.cts",
+      "default": "./provider/codex-history.cjs"
     }
   },
   "typesVersions": {
     "*": {
+      "provider/ssh-access": ["./provider/ssh-access.d.cts"],
       "provider/codex-voice": [
         "provider/codex-voice.d.cts"
       ],
@@ -143,6 +160,12 @@
       ],
       "provider/session-store": [
         "provider/session-store.d.cts"
+      ],
+      "provider/codex-history": [
+        "provider/codex-history.d.cts"
+      ],
+      "provider/history-import": [
+        "provider/history-import/import-provider-codex.d.cts"
       ]
     }
   },

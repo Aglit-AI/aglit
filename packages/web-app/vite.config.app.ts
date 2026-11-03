@@ -5,7 +5,7 @@ import { defineConfig, loadEnv } from 'vite';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { resolveViteWorktreeConfig } from '../../scripts/dev/vite-worktree-config.cjs';
-import { createOperatorViteEnvironmentPlugin } from '../../scripts/dev/vite-operator-env.cjs';
+import { createOperatorViteEnvironmentPlugin, loadOperatorViteEnvironment } from '../../scripts/dev/vite-operator-env.cjs';
 import fs from 'node:fs';
 import type { Plugin } from 'vite';
 import type { ProxyOptions } from 'vite';
@@ -203,6 +203,8 @@ function appHtmlPlugin(): Plugin {
 // Runs on port 6173 in development
 // https://vitejs.dev/config/
 export default defineConfig(({ mode, command }) => {
+  const domainEnv = loadOperatorViteEnvironment({packageRoot:__dirname,mode,loadEnv,prefixes:['DOMAIN_NAME','VITE_DOMAIN_NAME']})
+    ?? loadEnv(mode, __dirname, ['DOMAIN_NAME','VITE_DOMAIN_NAME']);
   const operatorEnvPlugin = createOperatorViteEnvironmentPlugin({packageRoot:__dirname,mode,loadEnv});
   return {
   ...worktreeViteConfig,
@@ -391,6 +393,7 @@ export default defineConfig(({ mode, command }) => {
     ],
   },
   define: {
+    'import.meta.env.VITE_DOMAIN_NAME': JSON.stringify(domainEnv.VITE_DOMAIN_NAME || domainEnv.DOMAIN_NAME || 'aglit.ai'),
     // Ensure React production mode - critical for removing debug info
     'process.env.NODE_ENV': JSON.stringify(mode === 'production' ? 'production' : 'development'),
     __DEV__: JSON.stringify(mode !== 'production'),
@@ -415,7 +418,7 @@ export default defineConfig(({ mode, command }) => {
   optimizeDeps: {
     // This shared contract is CommonJS source outside node_modules. Serve its
     // optimized ESM wrapper so the browser receives the named export.
-    include: ['@aglit-ai/host-setup-shared/customer-host-store', '@aglit-ai/host-setup-shared/desktop-oauth-callback'],
+    include: ['@aglit-ai/host-setup-shared/customer-host-store', '@aglit-ai/host-setup-shared/desktop-oauth-callback', '@aglit-ai/runtime-api/provider/employee-profiles'],
     exclude: [
       '@aglit-ai/types',
       '@aglit-ai/public-api-client',

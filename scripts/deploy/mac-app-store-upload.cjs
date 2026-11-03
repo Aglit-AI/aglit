@@ -1,12 +1,12 @@
 'use strict';
 // Exact native MAS upload only. No version PATCH, build attachment, review or release.
-const path=require('node:path'),{spawn}=require('node:child_process');
+const fs=require('node:fs'),os=require('node:os'),path=require('node:path'),{spawn,execFileSync}=require('node:child_process');
 const files=require('./package-receipt-files.cjs');
-const appId='6826745396',bundleId='ai.aglit.desktop.store';
+const appId='6754395814',bundleId='ai.aglit.mobile';
 const need=value=>{if(!value)throw Error('Exact Mac App Store upload is unconfirmed; preserve original artifacts and inspect Apple processing');};
 const id=value=>typeof value==='string'&&/^[A-Za-z0-9-]{1,100}$/.test(value);
 async function observeBuild(request,candidate){
- const query=new URLSearchParams({'filter[app]':appId,'filter[version]':candidate.build,include:'preReleaseVersion','fields[builds]':'version,processingState,expired,preReleaseVersion','fields[preReleaseVersions]':'version,platform',limit:'200'});
+ const query=new URLSearchParams({'filter[app]':appId,'filter[version]':candidate.build,'filter[preReleaseVersion.platform]':'MAC_OS',include:'preReleaseVersion','fields[builds]':'version,processingState,expired,preReleaseVersion','fields[preReleaseVersions]':'version,platform',limit:'200'});
  const result=await request('/v1/builds?'+query);
  need(Array.isArray(result?.data)&&result.data.length<=200&&!result.links?.next&&(!result.meta?.paging||result.meta.paging.total===result.data.length));
  const rows=result.data.filter(row=>row?.attributes?.version===candidate.build);
@@ -29,15 +29,28 @@ async function admitStore(request,candidate,releaseTypes=['MANUAL']){
 function altoolArguments(candidate,credential,validate=false){
  need(candidate.appId===appId&&candidate.bundleId===bundleId&&typeof candidate.file==='string'&&path.isAbsolute(candidate.file)&&candidate.file.endsWith('.pkg')&&/^\d+\.\d+\.\d+$/.test(candidate.version)&&/^[1-9][0-9]{0,3}$/.test(candidate.build));
  need(typeof credential.keyId==='string'&&/^[A-Z0-9]{10}$/.test(credential.keyId)&&typeof credential.issuerId==='string'&&/^[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}$/.test(credential.issuerId)&&path.basename(credential.keyPath)==='AuthKey_'+credential.keyId+'.p8');
- return ['altool',...(validate?['--validate-app','--file',candidate.file,'-t','macos']:['--upload-package',candidate.file,'--platform','macos','--apple-id',appId,'--bundle-version',candidate.build,'--bundle-short-version-string',candidate.version]),'--apiKey',credential.keyId,'--apiIssuer',credential.issuerId,'--output-format','json'];
+ return ['altool',...(validate?['--validate-app','--file',candidate.file,'-t','macos']:['--upload-package',candidate.file,'--type','macos','--apple-id',appId,'--bundle-id',bundleId,'--bundle-version',candidate.build,'--bundle-short-version-string',candidate.version]),'--apiKey',credential.keyId,'--apiIssuer',credential.issuerId,'--output-format','json'];
+}
+function resolveAltool(){
+ const candidates=[];
+ try{candidates.push(execFileSync('/usr/bin/xcrun',['--find','altool'],{encoding:'utf8',stdio:['ignore','pipe','ignore'],timeout:15000,maxBuffer:4096}).trim());}catch{/* Command Line Tools may omit this standalone Apple upload client. */}
+ for(const root of ['/Applications/Xcode.app',path.join(os.homedir(),'Applications/Xcode.app')])for(const leaf of ['ContentDeliveryServices.framework/Versions/A/Frameworks/AppStoreService.framework/Versions/A/Support/altool','ContentDelivery.framework/Versions/A/Resources/altool'])candidates.push(path.join(root,'Contents/SharedFrameworks',leaf));
+ const stamp=s=>[s.dev,s.ino,s.size,s.mode,s.uid,s.mtimeNs,s.ctimeNs].map(String).join(':');
+ for(const candidate of candidates){try{
+  const executable=fs.realpathSync(candidate),before=fs.lstatSync(executable,{bigint:true});
+  need(path.basename(executable)==='altool'&&before.isFile()&&before.nlink===1n&&before.size>32n&&before.size<33554432n&&[0n,BigInt(process.getuid())].includes(before.uid)&&!(before.mode&0o022n));
+  execFileSync('/usr/bin/codesign',['--verify','--strict','-R','=anchor apple',executable],{stdio:['ignore','ignore','ignore'],timeout:120000});
+  const verify=()=>{need(fs.realpathSync(candidate)===executable&&stamp(fs.lstatSync(executable,{bigint:true}))===stamp(before));};verify();return{executable,verify};
+ }catch{/* Never pass credentials to an absent, changed or non-Apple client. */}}
+ throw Error('Apple-signed altool is unavailable on the original runner');
 }
 function runAltool(candidate,credential,validate=false){
  need(process.platform==='darwin');
- const args=altoolArguments(candidate,credential,validate);
+ const args=altoolArguments(candidate,credential,validate),client=resolveAltool();
  return new Promise((resolve,reject)=>{
   // Upload is outside the build lease. Own its complete native group and reuse
   // the canonical orphan watchdog; neither a signal nor leader exit is closure.
-  const child=spawn('/usr/bin/xcrun',args,{detached:true,stdio:['ignore','pipe','pipe'],env:{...process.env,API_PRIVATE_KEYS_DIR:path.dirname(credential.keyPath)}});
+  const child=spawn(client.executable,args.slice(1),{detached:true,stdio:['ignore','pipe','pipe'],env:{...process.env,API_PRIVATE_KEYS_DIR:path.dirname(credential.keyPath)}});
   let bytes=0,stdout='',stderr='',stopped=false,killTimer,noticeTimer,watchdog,watchdogClosed=true,closed=false,groupClosed=!child.pid,settled=false,status,signal;
   const signals=['SIGINT','SIGTERM'];
   const alive=()=>{if(groupClosed)return false;try{process.kill(-child.pid,0);return true;}catch(error){if(error.code==='ESRCH'){groupClosed=true;return false;}return true;}};
@@ -68,7 +81,7 @@ function runAltool(candidate,credential,validate=false){
     watchdog.once('close',(code,reason)=>{watchdogClosed=true;watchdog.off('error',stop);if(code!==0||reason)stop();finish();});
    }catch{watchdogClosed=true;stop();}
   }
- });
+ }).finally(()=>client.verify());
 }
 function altoolSucceeded(status,stdout,stderr){
  let parsed;try{parsed=JSON.parse(stdout);}catch{return false;}
@@ -98,4 +111,4 @@ async function upload({candidate,directory,verify,request,command,onObservation=
  }
  throw Error('Mac App Store build is still processing or not yet visible; original upload is retained and will not be repeated');
 }
-module.exports={appId,bundleId,admitStore,observeBuild,altoolArguments,altoolSucceeded,runAltool,upload};
+module.exports={appId,bundleId,admitStore,observeBuild,altoolArguments,altoolSucceeded,resolveAltool,runAltool,upload};

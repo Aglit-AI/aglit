@@ -163,6 +163,10 @@ check on the native app before accepting browser or purchase workflows.
 
 For signed source guests, qualify both the API and MCP bundles from the selected immutable generation. A successful API catalog read does not prove that a chat can call the tool. Resolve an admitted absolute development dist independently of the launcher's workspace discovery; a signed app can start outside the source workspace and otherwise fall back to an older packaged MCP. Mike's actual chat called the new VM status action only after its matching MCP sidecar was selected. Preserve backend authorization and verify the persisted tool execution, rather than treating a model's availability claim as catalog evidence.
 
+A main-only development generation can pass health and chat initialization, then fail at `ensure_mcp_started` before native inference. Check its matching standalone entry, bundle and schemas before replacing a working generation. Preserve a newer owner's main; restore missing sidecars only after qualifying their source dependency closure. Native question acceptance must inspect full chat reads as well as lightweight reads: a null summary projection does not establish that the original RPC waiter is absent.
+
+Retained-owner acceptance requires two actual user turns on the same native PID, including the second final and replay deduplication. An idle process after the first final is insufficient. The ordinary config writer stages an unbound guard and empty lifecycle catalogue; reuse must restore only the original child's exact policy-bound manifest and registered lifecycle source, and include the tool catalogue in its admission fingerprint. Mac source development passed two turns and replay after this repair. Keep the prior development generation available and preserve the original denial category on failure. Recheck canonical disk admission before each build; another writer can consume previously admitted capacity.
+
 - HMR supported:
   - Desktop API (`packages/desktop-app/api/src/*`)
   - Action tools (`packages/*-tools/src/tools/*`)
@@ -396,3 +400,7 @@ Fixture success is separate from the canonical tool request, real guest APFS
 growth, positive OS shutdown and subsequent normal application reopen.
 
 When moving management UI into the shared renderer, exercise its actual Vite imports as well as the compatibility module compiler. A relative CommonJS file can pass an isolated bundle but fail browser HMR with a missing named export; use the canonical contract through the prepared ESM management dependency. Verify tab unmount and real authorization failures, and keep an unauthenticated component check distinct from signed-in acceptance.
+
+## Private web development memory
+
+`scripts/dev/start-private-dev-web.cjs` retains the existing three loopback ports and independent app/website/Desktop configurations, but initializes each Vite graph only when that surface receives its first connection. HTTP and HMR WebSockets use the same lazy TCP listener, and subsequent connections follow Vite restarts. Keep surface-specific roots, bases, proxy boundaries and dependency caches; sharing one process does not make unlike module graphs interchangeable. Reuse the registered development service rather than launching another copy. No idle eviction is performed: a loaded surface stays available to active sessions until a coordinated service restart. Verify a cold listener, concurrent first requests, source HMR, and a Vite restart with `node --test scripts/dev/lazy-vite-listener.test.cjs`. These fixture checks do not establish current installed adoption or a measured reduction for all live surfaces.

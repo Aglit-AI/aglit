@@ -30,6 +30,10 @@ export function useChatRouteTarget(
   }
   generation.current.awaitingAuthentication = awaitingAuthentication;
   const revision = generation.current.revision;
+  // The explicit key owns the read generation. Parent callback identities can
+  // change during bootstrap; they must not restart its read or its deadline.
+  const callbacks = useRef({ resolve, apply });
+  callbacks.current = { resolve, apply };
   const [result, setResult] = useState<{
     revision: number;
     available: boolean;
@@ -61,7 +65,7 @@ export function useChatRouteTarget(
       if (generation.current.revision === revision) setResult({ revision, available: false });
     }, 20_000);
     if (!ready) return () => clearTimeout(deadline);
-    void resolve()
+    void callbacks.current.resolve()
       .then(target => {
         if (cancelled || generation.current.revision !== revision) return;
         // An optimistic owner read may precede native credentials. Let bootstrap
@@ -70,7 +74,7 @@ export function useChatRouteTarget(
         clearTimeout(deadline);
         if (target) {
           completedRevision.current = revision;
-          apply(target);
+          callbacks.current.apply(target);
         }
         setResult({ revision, available: Boolean(target) });
       })
@@ -84,6 +88,6 @@ export function useChatRouteTarget(
       cancelled = true;
       clearTimeout(deadline);
     };
-  }, [revision, ready, resolve, apply, awaitingAuthentication]);
+  }, [revision, ready, awaitingAuthentication]);
   return result?.revision !== revision ? 'loading' : result.available ? 'ready' : 'unavailable';
 }

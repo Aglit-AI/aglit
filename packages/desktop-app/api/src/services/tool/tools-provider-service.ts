@@ -357,7 +357,7 @@ export class ToolsProviderService extends ToolRegistry {
         content: [
           {
             type: 'text',
-            text: 'Tool skipped: new user input is being delivered to the native conversation. [SYSTEM HINT] Once the user follow-up arrives, use p1_system with action="speak" to acknowledge it before any other tool or extended reasoning. Keep the acknowledgment to one short sentence, then continue following the latest direction.',
+            text: 'Tool skipped: new user input is being delivered to the native conversation. [SYSTEM HINT] Once the user follow-up arrives, use native assistant commentary to acknowledge it before any other tool or extended reasoning. Keep the acknowledgment to one short sentence, then continue following the latest direction.',
           },
         ],
         _meta: {
@@ -570,7 +570,7 @@ export class ToolsProviderService extends ToolRegistry {
         (toolId === 'p1_employee' &&
           ['create', 'update', 'pause_until', 'run'].includes(args.action)) ||
         (toolId === 'p1_system' &&
-          ['respond_to_user', 'stop_session', 'set_chat_title'].includes(args.action))
+          ['stop_session', 'set_chat_title'].includes(args.action))
       ) {
         lifecycleActor = await resolveTaskLifecycleActor(
           enrichedContext,
@@ -630,18 +630,7 @@ export class ToolsProviderService extends ToolRegistry {
         }
       }
 
-      const completedHandoff =
-        toolId === 'p1_system' &&
-        (args.action === 'respond_to_user' || args.action === 'request_clarification') &&
-        result.isError !== true &&
-        result._meta?.action === args.action &&
-        !result._meta?.x_aglit_tool_skipped_for_user_message;
-
-      // Check for and inject pending user messages even after a successful handoff.
-      // A follow-up can race with respond_to_user after its internal mailbox check but
-      // before this provider result is returned. Leaving that message queued strands it
-      // behind a completed session; returning it here keeps the active provider turn
-      // alive so the user is acknowledged immediately.
+      // Deliver follow-ups through the original native conversation.
       if (
         enrichedContext?.sessionId &&
         this.pendingUserMessageService &&
@@ -686,7 +675,7 @@ export class ToolsProviderService extends ToolRegistry {
       }
 
       // Do not instruct another tool call after a successful native handoff.
-      if (!isQueueMessageAction && !completedHandoff) {
+      if (!isQueueMessageAction) {
         const resourceHint = this.buildResourceHealthHint(enrichedContext);
         if (resourceHint) {
           const existingContent = Array.isArray(finalResult.content) ? finalResult.content : [];
@@ -713,7 +702,6 @@ export class ToolsProviderService extends ToolRegistry {
       // Read only this session's checklist; do not require another todo-view tool call.
       if (
         !isQueueMessageAction &&
-        !completedHandoff &&
         providerToolCall &&
         enrichedContext?.agentId &&
         enrichedContext.sessionId

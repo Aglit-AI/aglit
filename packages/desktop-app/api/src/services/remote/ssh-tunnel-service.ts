@@ -1,0 +1,227 @@
+import { promises as fs } from 'node:fs';
+import type { Duplex } from 'node:stream';
+import type WebSocket from 'ws';
+import { randomUUID } from 'node:crypto';
+import path from 'node:path';
+import { container } from 'tsyringe';
+import type { FileStorageManager } from '../core/file-storage-manager';
+import { currentModelOwner } from '../provider/user-model-connections';
+import { requestPrivateDevice, openPrivateSshWebSocket, RemoteModelAuthenticationRequired } from '../provider/remote-model-connection-client';
+import { SystemSettingsService } from '../system-settings-service';
+import { RemoteSessionService } from './remote-session-service';
+import { readRemoteDeviceIdentity } from './remote-device-identity';
+import { SshTunnelStreams, createSshKey, privateSshDirectory, readSshPublicKey, sshHostingSupported } from './ssh-tunnel-stream';
+import { getPublicApiBaseUrl, getAppBaseUrl } from '../../config/remote-config';
+import { createDesktopPublicApiClient, createBearerAuthHeaders } from '../../utils/public-api-client';
+import { describeSshAccess } from '@aglit-ai/runtime-api/provider/ssh-access';
+
+type Preference = { enabled: boolean; ownerId: string; email: string };
+type Outgoing = {
+  id: string; remoteId: string; directory: string; sequence: number; busy: boolean; touched: number;
+  stream: Duplex; disconnected(): boolean; assertCurrent(): Promise<unknown>; stopHeartbeat(): void;
+  request(operation: 'closeSshTunnel', body: unknown): Promise<Response>;
+};
+export class SshTunnelService {
+  private readonly incoming: SshTunnelStreams;
+  private readonly outgoing = new Map<string, Outgoing>();
+  private connecting = 0;
+  private registrationCheck?: { scope: string; expires: number; pending?: Promise<void> };
+  constructor(private readonly storage: FileStorageManager) {
+    this.incoming = new SshTunnelStreams(storage.userDataPath);
+    const timer = setInterval(() => {
+      for (const value of this.outgoing.values()) if (Date.now() - value.touched > 30_000) void this.closeOutgoing(value.id);
+    }, 1000); timer.unref();
+  }
+  private async owner() {
+    if (!process.argv.includes('--computer-use') || process.env.AGLIT_MANAGED_DEVICE === '1' || process.env.AGLIT_LOCAL_GUEST === '1')
+      throw Error('SSH requires a personal Computer Use installation');
+    return currentModelOwner(this.storage);
+  }
+  /** Existing account API distinguishes personal enrollment from team visibility.
+   * Recheck during live streams too; a successful upgrade is not a lasting grant. */
+  private async assertRegisteredOwner(owner: Awaited<ReturnType<typeof currentModelOwner>>, deviceId: string) {
+    const scope = JSON.stringify([owner.ownerId, owner.sessionId, owner.email, deviceId]);
+    if (this.registrationCheck?.scope === scope && this.registrationCheck.expires > Date.now()) return;
+    if (this.registrationCheck?.scope === scope && this.registrationCheck.pending) return this.registrationCheck.pending;
+    const check: { scope: string; expires: number; pending?: Promise<void> } = { scope, expires: 0 };
+    this.registrationCheck = check;
+    check.pending = (async () => {
+      const client = createDesktopPublicApiClient();
+      const response = await fetch(client.resolveUrl('/users/me/devices', {}), {
+        headers: createBearerAuthHeaders(owner.token), redirect: 'error', cache: 'no-store', signal: AbortSignal.timeout(5000),
+      });
+      if (!response.ok) throw Error('SSH owner registration unavailable');
+      const reader = response.body?.getReader(); if (!reader) throw Error('SSH registration response missing');
+      const chunks: Uint8Array[] = []; let size = 0;
+      try { for (;;) { const next = await reader.read(); if (next.done) break;
+        size += next.value.byteLength; if (size > 4 * 1024 * 1024) throw Error('SSH registration response too large'); chunks.push(next.value); }
+      } finally { await reader.cancel().catch(() => undefined); reader.releaseLock(); }
+      const data = JSON.parse(Buffer.concat(chunks).toString('utf8')) as { devices?: any[] };
+      if (!Array.isArray(data.devices) || !data.devices.some(device => device.deviceId === deviceId &&
+          device.registrationType === 'personal' && device.enabled !== false && !device.localOnly)) throw Error('SSH personal device registration revoked');
+      const current = await this.owner();
+      if (current.ownerId !== owner.ownerId || current.sessionId !== owner.sessionId || current.email !== owner.email) throw Error('SSH account changed');
+      check.expires = Date.now() + 5000;
+    })().finally(() => { check.pending = undefined; });
+    return check.pending;
+  }
+  async status() {
+    const owner = await this.owner();
+    const saved = await this.storage.get<Preference>('computer-use', 'ssh');
+    const settings = await container.resolve(SystemSettingsService).getSettings();
+    let fingerprint: string | null = null;
+    if (settings.enableAnywhereAccess) fingerprint = (await readRemoteDeviceIdentity(this.storage.userDataPath)).fingerprint;
+    return { supported: sshHostingSupported(), enabled: saved?.enabled === true && saved.ownerId === owner.ownerId && saved.email === owner.email,
+      available: settings.enableAnywhereAccess === true && sshHostingSupported(), device_id: settings.remoteAccessDeviceId ?? null,
+      identity_fingerprint: fingerprint, username: require('node:os').userInfo().username };
+  }
+  async discovery(expectedEmail?: string) {
+    let owner: Awaited<ReturnType<typeof currentModelOwner>>;
+    try { owner = await this.owner(); }
+    catch (error) { if (expectedEmail) throw error; return describeSshAccess(); }
+    if (expectedEmail && owner.email !== expectedEmail) throw Error('SSH owner required');
+    const client = createDesktopPublicApiClient();
+    const response = await fetch(client.resolveUrl('/users/me/devices', {}), {
+      headers: createBearerAuthHeaders(owner.token), redirect: 'error', cache: 'no-store', signal: AbortSignal.timeout(5000),
+    });
+    if (!response.ok) throw Error('SSH account inventory unavailable');
+    const reader = response.body?.getReader(); if (!reader) throw Error('Missing SSH account inventory');
+    const chunks: Uint8Array[] = []; let size = 0;
+    try { for (;;) { const item = await reader.read(); if (item.done) break;
+      size += item.value.byteLength; if (size > 4 * 1024 * 1024) throw Error('SSH inventory too large'); chunks.push(item.value); }
+    } finally { await reader.cancel().catch(() => undefined); reader.releaseLock(); }
+    const data = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+    const current = await this.owner();
+    if (current.ownerId !== owner.ownerId || current.sessionId !== owner.sessionId || current.email !== owner.email) throw Error('SSH account changed');
+    if (!Array.isArray(data.devices)) throw Error('Invalid SSH inventory');
+    return describeSshAccess(data.devices);
+  }
+  async configure(enabled: boolean) {
+    const owner = await this.owner();
+    if (enabled && !sshHostingSupported()) throw Error('Private SSH hosting is currently qualified on macOS only');
+    if (enabled && !(await container.resolve(SystemSettingsService).getSettings()).enableAnywhereAccess)
+      throw Error('Enable Anywhere Access before allowing SSH');
+    // Check the actual native binary/config path before saving enabled.
+    if (enabled) {
+      const { execFileSync } = await import('node:child_process');
+      execFileSync('/usr/sbin/sshd', ['-V'], { timeout: 5000, stdio: 'ignore' });
+      await privateSshDirectory(this.storage.userDataPath);
+    }
+    await this.storage.put('computer-use', 'ssh', { enabled, ownerId: owner.ownerId, email: owner.email });
+    if (!enabled) await this.stop();
+    return this.status();
+  }
+  async assertIncoming(email: string, token: string, expectedSession?: string) {
+    const owner = await this.owner();
+    const saved = await this.storage.get<Preference>('computer-use', 'ssh');
+    const settings = await container.resolve(SystemSettingsService).getSettings();
+    if (!sshHostingSupported() || !settings.enableAnywhereAccess || !saved?.enabled || saved.ownerId !== owner.ownerId ||
+        saved.email !== owner.email || email !== owner.email) throw Error('SSH owner access denied');
+    if (!settings.remoteAccessDeviceId) throw Error('SSH registered device required');
+    await this.assertRegisteredOwner(owner, settings.remoteAccessDeviceId);
+    const session = (await container.resolve(RemoteSessionService).validateSessionToken({ userEmail: email, sessionToken: token })).session;
+    if (!session || expectedSession && session.sessionId !== expectedSession) throw Error('SSH viewer session revoked');
+    return session.sessionId;
+  }
+  async remote(action: 'open' | 'close', email: string, token: string, body: any) {
+    const session = await this.assertIncoming(email, token);
+    const binding = JSON.stringify([email, session]);
+    if (action === 'open') return this.incoming.open(binding, body.public_key, async () => { await this.assertIncoming(email, token, session); });
+    await this.incoming.close(body.tunnel_id, binding); return { closed: true };
+  }
+  async claimStream(email: string, token: string, sessionId: string, tunnelId: string) {
+    await this.assertIncoming(email, token, sessionId);
+    return this.incoming.claim(JSON.stringify([email, sessionId]), tunnelId);
+  }
+  async connect(input: { device_id: string; identity_fingerprint: string; challenge_id?: string; code?: string }) {
+    if (this.outgoing.size + this.connecting >= 4) throw Error('SSH tunnel capacity reached');
+    this.connecting++;
+    try { return await this.connectPrepared(input); }
+    finally { this.connecting--; }
+  }
+  private async connectPrepared(input: { device_id: string; identity_fingerprint: string; challenge_id?: string; code?: string }) {
+    const owner = await this.owner(), status = await this.status();
+    if (!status.enabled || !status.available) throw Error('Turn on Allow SSH between your devices first');
+    const endpoint = { device_id: input.device_id, identity_fingerprint: input.identity_fingerprint };
+    const identity = async (requireEnabled: boolean) => {
+      const current = await this.owner(), access = requireEnabled ? await this.status() : null;
+      if (current.ownerId !== owner.ownerId || current.sessionId !== owner.sessionId || current.email !== owner.email || access && (!access.enabled || !access.available))
+        throw Error('SSH account or preference changed');
+      return current;
+    };
+    const deps = { endpoint, origin: getPublicApiBaseUrl(), consoleOrigin: getAppBaseUrl(),
+      identity: () => identity(true),
+      assertDevice: async (deviceId: string) => this.assertRegisteredOwner(await identity(true), deviceId) };
+    const root = await privateSshDirectory(this.storage.userDataPath);
+    const directory = await fs.mkdtemp(path.join(root, 'client-')); await fs.chmod(directory, 0o700);
+    let remoteId: string | undefined;
+    let socket: WebSocket | undefined;
+    let heartbeat: NodeJS.Timeout | undefined;
+    const request = (operation: 'openSshTunnel' | 'closeSshTunnel', body: unknown) =>
+      requestPrivateDevice(operation === 'closeSshTunnel' ? { ...deps, identity: () => identity(false) } : deps, operation, body, AbortSignal.timeout(20000), { challenge_id: input.challenge_id, code: input.code });
+    try {
+      const identityFile = await createSshKey(directory, 'identity');
+      const response = await request('openSshTunnel', { public_key: await readSshPublicKey(identityFile) });
+      if (!response.ok) throw Error('Target denied SSH access');
+      const result = await response.json() as { tunnel_id: string; username: string; host_key: string };
+      if (!/^[a-f0-9-]{36}$/.test(result.tunnel_id) || !/^[A-Za-z0-9._-]{1,64}$/.test(result.username) || !/^ssh-ed25519 [A-Za-z0-9+/]{68}$/.test(result.host_key))
+        throw Error('Invalid SSH endpoint identity');
+      remoteId = result.tunnel_id;
+      const knownHostsFile = path.join(directory, 'known_hosts'), host = 'aglit-' + input.device_id;
+      await fs.writeFile(knownHostsFile, host + ' ' + result.host_key + '\n', { mode: 0o600 });
+      const id = randomUUID();
+      const connection = await openPrivateSshWebSocket(deps, remoteId);
+      socket = connection.socket;
+      const stream = connection.stream;
+      stream.on('error', () => { /* Report connection failure on the next native read. */ });
+      let alive = true;
+      socket.on('pong', () => { alive = true; });
+      heartbeat = setInterval(() => { if (!alive) { socket!.terminate(); return; } alive = false; if (socket!.readyState === 1) socket!.ping(); }, 15000); heartbeat.unref();
+      this.outgoing.set(id, { id, remoteId, directory, sequence: 0, busy: false, touched: Date.now(), request, stream, disconnected: () => socket!.readyState === 3,
+        assertCurrent: () => identity(true), stopHeartbeat: () => clearInterval(heartbeat) });
+      return { tunnel_id: id, username: result.username, host, identity_file: identityFile, known_hosts_file: knownHostsFile };
+    } catch (error) {
+      clearInterval(heartbeat); socket?.terminate();
+      if (remoteId) await request('closeSshTunnel', { tunnel_id: remoteId }).catch(() => undefined);
+      await fs.rm(directory, { recursive: true, force: true });
+      if (error instanceof RemoteModelAuthenticationRequired) return { authentication_required: true, challenge_id: error.challengeId, console_url: error.consoleUrl };
+      throw error;
+    }
+  }
+  async exchangeOutgoing(input: { tunnel_id: string; sequence: number; data: string; eof: boolean }) {
+    const entry = this.outgoing.get(input.tunnel_id);
+    if (!entry || entry.busy || entry.sequence !== input.sequence) throw Error('SSH source tunnel unavailable or out of sequence');
+    entry.busy = true;
+    try {
+      await entry.assertCurrent();
+      const bytes = Buffer.from(input.data, 'base64');
+      if (bytes.length > 16384 || bytes.toString('base64') !== input.data) throw Error('Invalid SSH input');
+      if (bytes.length) await new Promise<void>((resolve, reject) => entry.stream.write(bytes, error => error ? reject(error) : resolve()));
+      if (input.eof && !entry.stream.writableEnded) entry.stream.end();
+      if (!entry.stream.readableLength && !entry.stream.destroyed && !entry.stream.readableEnded) await new Promise(resolve => setTimeout(resolve, 40));
+      await entry.assertCurrent();
+      const bytesRead = Math.min(16384, entry.stream.readableLength);
+      const output: Buffer = bytesRead ? entry.stream.read(bytesRead) : Buffer.alloc(0);
+      const result = { sequence: input.sequence, data: output.toString('base64'), closed: (entry.disconnected() || entry.stream.destroyed || entry.stream.readableEnded) && !entry.stream.readableLength };
+      entry.sequence++; entry.touched = Date.now();
+      if (result.closed) await this.closeOutgoing(entry.id);
+      return result;
+    } catch (error) { await this.closeOutgoing(entry.id); throw error; }
+    finally { entry.busy = false; }
+  }
+  async closeOutgoing(id: string) {
+    const entry = this.outgoing.get(id); if (!entry) return;
+    this.outgoing.delete(id); entry.stopHeartbeat(); entry.stream.destroy();
+    await entry.request('closeSshTunnel', { tunnel_id: entry.remoteId }).catch(() => undefined);
+    await fs.rm(entry.directory, { recursive: true, force: true });
+  }
+  async stop() { await this.incoming.closeAll(); await Promise.all([...this.outgoing.keys()].map(id => this.closeOutgoing(id))); }
+}
+// Native controls and API routes may be bundled separately in the same process.
+const registry = globalThis as typeof globalThis & { __aglitPrivateSshServices?: Map<string, SshTunnelService> };
+const services = registry.__aglitPrivateSshServices ??= new Map<string, SshTunnelService>();
+export function sshTunnels(storage: FileStorageManager) {
+  let service = services.get(storage.userDataPath);
+  if (!service) { service = new SshTunnelService(storage); services.set(storage.userDataPath, service); }
+  return service;
+}

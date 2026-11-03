@@ -20,11 +20,16 @@ import '../../../../host-setup-shared/src/ui/product-introduction.css';
 
 const AgentMemoryDialog=lazy(()=>import('../chat/dialog/AgentMemoryDialog').then(module=>({default:module.AgentMemoryDialog})));
 
+let productImport: Promise<typeof import('../../App')> | undefined;
+const loadProduct = () => productImport ??= import('../../App').catch(error => {
+ productImport = undefined;
+ throw error;
+});
 const Product=lazy(async()=>{
  const started=performance.now();
  const report=(stage:string)=>reportStartupTiming(`Mini computer UI import ${stage}`,started);
  const pending=setTimeout(()=>report('pending'),15000);
- try{const module=await import('../../App');report('ready');setTimeout(()=>report('task completed'),0);return module;}
+ try{const module=await loadProduct();report('ready');setTimeout(()=>report('task completed'),0);return module;}
  catch(error){report('failed');throw error;}
  finally{clearTimeout(pending);}
 });
@@ -69,8 +74,10 @@ export function NativeRuntimeConsolePage(){
    if(cancelled)return;wasReady=false;setNativeAgent(null);setConnectionState('unavailable');
   });
   async function poll(){
-   try{const state=host?await readPrivateNativeRuntimeState():'unavailable';if(cancelled){leavePrivateNativeRuntimeView();return;}
+   try{const state=host?await readPrivateNativeRuntimeState():'unavailable';if(cancelled)return;
     if(state==='ready'&&!wasReady){
+     // Load the shared renderer alongside metadata, after native capability admission.
+     void loadProduct().catch(()=>{});
      clearRemoteRuntimeWindowState();
      const agentId=await privateNativeRuntimeConfiguredAgent();
      const agent=await runtimeAPI.getAgent(agentId);

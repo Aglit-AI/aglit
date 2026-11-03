@@ -1007,7 +1007,7 @@ export const createPushNotificationManagementWorker = (
           body.payload,
           ...(body.perDevicePayloads ?? []).map(entry => entry.payload),
         ]) {
-          if (payload) resolveVerifiedNotificationSource(verifiedDeviceId, payload.data?.agentId);
+          if (payload) await resolveVerifiedNotificationSource(c.env, verifiedDeviceId, payload.data?.agentId);
         }
       } catch {
         return c.json(
@@ -1264,8 +1264,8 @@ export const createPushNotificationManagementWorker = (
         }
         const preferences = await getPreferences(recipientUserId);
         const preferenceCategory = resolvePushPreferenceCategory(payloadForDevice);
-        const source = resolveVerifiedNotificationSource(
-          verifiedDeviceId,
+        const source = await resolveVerifiedNotificationSource(
+          c.env, verifiedDeviceId,
           payloadForDevice.data?.agentId
         );
         const disabled =

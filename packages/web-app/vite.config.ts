@@ -7,7 +7,7 @@ import type { Plugin, ProxyOptions } from 'vite';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { resolveViteWorktreeConfig } from '../../scripts/dev/vite-worktree-config.cjs';
-import { createOperatorViteEnvironmentPlugin } from '../../scripts/dev/vite-operator-env.cjs';
+import { createOperatorViteEnvironmentPlugin, loadOperatorViteEnvironment } from '../../scripts/dev/vite-operator-env.cjs';
 import { LOCAL_WEB_VITE_PORT } from '@aglit-ai/types';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -76,6 +76,8 @@ function micromarkUtilSymbolAlias(): Plugin {
 
 // https://vitejs.dev/config/
 export default defineConfig(({ mode, command }) => {
+  const domainEnv = loadOperatorViteEnvironment({packageRoot:__dirname,mode,loadEnv,prefixes:['DOMAIN_NAME','VITE_DOMAIN_NAME']})
+    ?? loadEnv(mode, __dirname, ['DOMAIN_NAME','VITE_DOMAIN_NAME']);
   const operatorEnvPlugin = createOperatorViteEnvironmentPlugin({packageRoot:__dirname,mode,loadEnv});
   return {
   ...worktreeViteConfig,
@@ -164,6 +166,7 @@ export default defineConfig(({ mode, command }) => {
     ],
   },
   define: {
+    'import.meta.env.VITE_DOMAIN_NAME': JSON.stringify(domainEnv.VITE_DOMAIN_NAME || domainEnv.DOMAIN_NAME || 'aglit.ai'),
     // Ensure React production mode - critical for removing debug info
     'process.env.NODE_ENV': JSON.stringify(mode === 'production' ? 'production' : 'development'),
     __DEV__: JSON.stringify(mode !== 'production'),

@@ -4,48 +4,21 @@
 import { resolveSessionAssetSrc } from '@/components/shared/SecureMedia';
 import { useTypedTranslation } from '@/i18n';
 
-import { memo } from 'react';
+import { lazy, memo, Suspense } from 'react';
 
 import { ExternalLink, Eye, File, ImageIcon, XCircle } from 'lucide-react';
 
 import { isTextProofPath } from '../../../../../../../desktop-app/shared/chat/file-text-preview-policy';
 import { SecureImage } from '../../../../shared/SecureMedia';
-import { sanitizeDiffDisplayText } from '../../../live-stream/SplitDiffPreview';
 import { FilePreviewSurface, inferPreviewKind } from '../../../shared/FilePreviewSurface';
 import { FileTextContent } from '../../../shared/FileTextPreview';
+import { FilePathLabel } from '../../../shared/FilePathLabel';
 import { useIsTimelineToolPreview } from '../../../tool-previews/TimelineToolPreviewContext';
 import { KeyValueGrid } from '../../browserPreviewUtils';
 import { ToolPreviewHeader } from '../../components/ToolPreviewHeader';
 import { redactSessionPathForDisplay, redactSessionPathsInText } from '../../filePathPrivacy';
 import { ToolResponseProps, extractTypedOutput } from '../../shared';
-import { Model3DPreview } from './Model3DPreview';
-
-function formatPath(path: string | undefined): string {
-  const redactedPath = sanitizeDiffDisplayText(redactSessionPathForDisplay(path) ?? '').trim();
-  if (!redactedPath) return '';
-  const parts = redactedPath.split('/');
-  if (parts.length > 4) {
-    return '.../' + parts.slice(-3).join('/');
-  }
-  return redactedPath;
-}
-
-const FilePathLabel = ({ filePath }: { filePath?: string }) => {
-  const label = formatPath(filePath);
-  if (!label) return null;
-  const suffixMatch = label.match(/^(.*?)(\.[^./\\]+)$/u);
-  const pathStem = suffixMatch?.[1] ?? label;
-  const suffix = suffixMatch?.[2] ?? '';
-  return (
-    <span
-      className="flex min-w-0 items-center rounded-md border border-border/60 bg-muted/40 px-1.5 py-0.5 font-mono text-[10px] text-foreground/75"
-      title={sanitizeDiffDisplayText(redactSessionPathForDisplay(filePath) ?? '')}
-    >
-      <span className="min-w-0 truncate">{pathStem}</span>
-      {suffix ? <span className="shrink-0 font-semibold text-foreground">{suffix}</span> : null}
-    </span>
-  );
-};
+const Model3DPreview = lazy(() => import('./Model3DPreview').then(module => ({ default: module.Model3DPreview })));
 
 function extractContentText(content: unknown): string | null {
   if (!Array.isArray(content)) return null;
@@ -194,7 +167,9 @@ export const FileViewResponse = memo(
           <FileTextContent content={content} />
         ) : null}
         {show3dPreview && filePath && (
-          <Model3DPreview filePath={filePath} mimeType={mimeType} height={280} />
+          <Suspense fallback={<div style={{ height: 280 }} aria-label="Loading 3D preview" />}>
+            <Model3DPreview filePath={filePath} mimeType={mimeType} height={280} />
+          </Suspense>
         )}
       </div>
     );

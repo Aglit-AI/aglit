@@ -91,8 +91,6 @@ import {
   type RegisteredDeviceSpecs,
 } from './registered-device-info';
 export {
-  getDeviceName,
-  resolveDeviceName,
   getDeviceInfo,
   getManagedRemoteAccessDeviceOverrides,
   getDetailedDeviceInfo,
@@ -906,11 +904,7 @@ export class RemoteAccessService extends EventEmitter {
             this.log(
               `⚠️ [RemoteAccess] Ignoring managed remote access device override outside packaged managed runtime: ${rawManagedOverrides.deviceId}`
             );
-            return {
-              ...(rawManagedOverrides.deviceName
-                ? { deviceName: rawManagedOverrides.deviceName }
-                : {}),
-            };
+            return {};
           })()
         : rawManagedOverrides;
     let remoteAccessDeviceId = managedOverrides.deviceId ?? '';
@@ -942,17 +936,8 @@ export class RemoteAccessService extends EventEmitter {
 
   private async getRegisteredDeviceInfo(): Promise<RegisteredRemoteAccessDeviceInfo> {
     const deviceId = await this.getRegisteredDeviceId();
-    const systemSettingsService = await this.resolveSystemSettingsService();
-    const storedRemoteAccessDeviceName = systemSettingsService
-      ? await systemSettingsService
-          .getSetting<string>('remoteAccessDeviceName')
-          .catch(() => undefined)
-      : undefined;
-    const remoteAccessDeviceName =
-      getManagedRemoteAccessDeviceOverrides().deviceName ??
-      storedRemoteAccessDeviceName ??
-      undefined;
-    const info = await getDetailedDeviceInfo(remoteAccessDeviceName);
+    const employee = await container.resolve<{ getInstalledEmployee(): Promise<{ name: string }> }>('AgentManagementService').getInstalledEmployee();
+    const info = await getDetailedDeviceInfo(employee.name);
     return {
       ...info,
       deviceId,
@@ -7753,6 +7738,12 @@ export class RemoteAccessService extends EventEmitter {
    * Keep registration metadata separate from presence. Stable registrations are
    * published only on enablement or metadata changes; monitors send telemetry.
    */
+  /** Republish profile metadata without changing enrollment, identity or access. */
+  async refreshEmployeeRegistration(): Promise<void> {
+    if (this.userRemoteAccessUserId)
+      await this.refreshUserRemoteAccessDevice(this.userRemoteAccessUserId);
+  }
+
   private async refreshUserRemoteAccessDevice(
     userId: string,
     registeredDevice?: RegisteredRemoteAccessDeviceInfo

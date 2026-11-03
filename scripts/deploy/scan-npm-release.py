@@ -19,12 +19,12 @@ scanner = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(scanner)
 MEMBERS = {'package/' + name for name in (
     'package.json', 'README.md', 'bin/aglit.cjs', 'src/application-updates.cjs', 'src/browser-setup.cjs', 'src/control.cjs',
-    'src/command-groups.cjs', 'src/setup-account.cjs', 'src/extract.cjs', 'src/installation.cjs', 'src/launcher.cjs', 'src/model-connections.cjs', 'src/mac-audio.cjs', 'src/runtime-download.cjs', 'src/ui.cjs',
+    'src/command-groups.cjs', 'src/setup-account.cjs', 'src/ssh.cjs', 'src/ssh-proxy.cjs', 'src/extract.cjs', 'src/installation.cjs', 'src/launcher.cjs', 'src/model-connections.cjs', 'src/mac-audio.cjs', 'src/runtime-download.cjs', 'src/ui.cjs',
     'src/update-worker.cjs', 'src/updates.cjs')}
 # Public company publisher predicate in the recovered, checked 0.1.4 wrapper.
 # This grants only its exact email span, never an email/domain-wide exemption.
 PUBLIC_UPDATER_SHA256 = {
-    '747e1fdfb2d8155d39588f357a0465d30921ca16a1a49abdf9356831d39bfec5',
+    '16b405376ed4547a7546a24a7d552ca00c7aea2a93c375b49170f5d7beb2ca2c',
     'e9d5d985c45b8927bdddc7ee6021c7498ce8b6a7c6fd0bfaecde0817bb36c51c',
     'e269d752b519a0c36800a5da55b319df45758e3b8b84157692cf1339f6d09043',
     '1b963ac3e19029270dba8361f58a7984e0f9c936d3ac494e91a8329b72ce80ce',

@@ -876,7 +876,7 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
     methods: ["POST"],
     target: 'api',
     responseKind: 'json',
-    requestBodyKeys: ["email","requestType","maxAnnualCommitUsd","computerCount","workflowDescription","workflowFrequency"],
+    requestBodyKeys: ["email","requestType"],
   },
   '/device-recovery/poll': {
     pathTemplate: '/device-recovery/poll',

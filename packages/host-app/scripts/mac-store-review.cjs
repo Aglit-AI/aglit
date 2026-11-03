@@ -34,7 +34,7 @@ async function review({request,candidate,buildId,verify=async()=>{},authorize=as
  need(Array.isArray(versions.data)&&versions.data.length===1&&!versions.links?.next,'One exact Host Store version required');
  let version=versions.data[0];
  need(id(version.id)&&version.attributes?.platform==='MAC_OS'&&version.attributes.versionString===candidate.version&&['MANUAL',releaseType].includes(version.attributes.releaseType),'Exact Host version and publication mode required');
- const inventory=await read('/v1/apps/'+upload.appId+'/reviewSubmissions?limit=200');
+ const inventory=await read('/v1/apps/'+upload.appId+'/reviewSubmissions?filter[platform]=MAC_OS&limit=200');
  need(Array.isArray(inventory.data)&&!inventory.links?.next,'Complete Host review inventory required');
  const active=inventory.data.filter(row=>!['COMPLETE','CANCELED'].includes(row.attributes?.state));
  need(active.length<=1,'Multiple Host review submissions must be reconciled; existing reviews preserved');

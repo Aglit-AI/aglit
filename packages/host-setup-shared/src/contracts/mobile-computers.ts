@@ -4,15 +4,17 @@ export type MobileRemoteEmployee = { id: string; name: string; team?: string };
 export interface MobileComputersBridge {
   version: 1; kind: 'mobile-computers';
   list(input?: { cursor?: string }): Promise<MobileComputerPage>;
+  /** Return to the native account sign-in screen; grants no remote access. */
+  signIn?(): Promise<void>;
   listRemote?(): Promise<{ employees: MobileRemoteEmployee[] }>;
+  editRemote?(input: { id: string }): Promise<void>;
   selectRemote?(input: { id: string }): Promise<void>;
-  create(): Promise<void>;
   select(input: { id: string }): Promise<void>;
   edit?(input: { id: string }): Promise<void>;
 }
 export function getMobileComputersBridge(): MobileComputersBridge | null {
   const bridge = typeof window === 'undefined' ? undefined : (window as unknown as { aglitMobileComputers?: MobileComputersBridge }).aglitMobileComputers;
-  return bridge?.version === 1 && bridge.kind === 'mobile-computers' && ['list', 'create', 'select'].every(key => typeof bridge[key as keyof MobileComputersBridge] === 'function') ? bridge : null;
+  return bridge?.version === 1 && bridge.kind === 'mobile-computers' && ['list', 'select'].every(key => typeof bridge[key as keyof MobileComputersBridge] === 'function') ? bridge : null;
 }
 export function parseMobileComputerPageInput(input: unknown): { cursor?: string } {
   if (input === undefined) return {};

@@ -29,7 +29,7 @@ export const FilePreviewDialog = memo(function FilePreviewDialog({
     ? 'Files'
     : stream.windowName || stream.appName || 'File';
   return (
-    <ChatSurfaceDialog isOpen={isOpen} onClose={onClose} title={title}>
+    <ChatSurfaceDialog isOpen={isOpen} onClose={onClose} title={title} fitContent={isSessionFileActivityStream(stream)}>
       <LiveStreamWindow
         event={stream}
         variant="full"

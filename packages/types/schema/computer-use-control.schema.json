@@ -6,7 +6,16 @@
   "additionalProperties": false,
   "required": ["action"],
   "properties": {
-    "action": { "enum": ["update-status", "update-prepare", "update-accept", "status", "login", "permissions", "providers", "configure", "window", "enable", "disable", "teams", "pipelines", "open-pipelines", "invite", "uninstall"] },
+    "enabled": {"enum":["true","false"]},
+    "device_id": {"type":"string","pattern":"^[a-z0-9-]{1,63}$"},
+    "identity_fingerprint": {"type":"string","pattern":"^[a-f0-9]{64}$"},
+    "tunnel_id": {"type":"string","pattern":"^[a-f0-9-]{36}$"},
+    "sequence": {"type":"string","pattern":"^[0-9]{1,16}$"},
+    "data": {"type":"string","maxLength":21848,"pattern":"^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$"},
+    "eof": {"enum":["true","false"]},
+    "challenge_id": {"type":"string","maxLength":256},
+    "code": {"type":"string","pattern":"^[0-9]{4,12}$"},
+    "action": { "enum": ["ssh-discover", "ssh-status", "ssh-configure", "ssh-connect", "ssh-exchange", "ssh-close", "update-status", "update-prepare", "update-accept", "status", "login", "permissions", "providers", "configure", "window", "enable", "disable", "teams", "pipelines", "open-pipelines", "invite", "uninstall"] },
     "mode": { "enum": ["headless", "headed"] },
     "provider": { "enum": ["codex", "claude"] },
     "name": { "type": "string", "minLength": 1, "maxLength": 100, "pattern": "^[^\\u0000-\\u001f\\u007f]+$" },
@@ -17,6 +26,13 @@
     { "properties": { "action": { "enum": ["update-status", "update-prepare", "update-accept", "status", "login", "permissions", "providers", "enable", "disable", "teams", "pipelines", "open-pipelines", "uninstall"] }, "name": false, "teamId": false, "email": false, "provider": false, "mode": false } },
     { "required": ["name"], "properties": { "action": { "const": "configure" }, "email": false, "mode": false } },
     { "required": ["mode"], "properties": { "action": { "const": "window" }, "name": false, "teamId": false, "email": false, "provider": false } },
-    { "required": ["teamId", "email"], "properties": { "action": { "const": "invite" }, "name": false, "provider": false, "mode": false } }
-  ]
+    { "required": ["teamId", "email"], "properties": { "action": { "const": "invite" }, "name": false, "provider": false, "mode": false } },
+    {"required":[],"properties":{"mode":false,"provider":false,"name":false,"teamId":false,"email":false,"enabled":false,"device_id":false,"identity_fingerprint":false,"tunnel_id":false,"sequence":false,"data":false,"eof":false,"challenge_id":false,"code":false,"action":{"const":"ssh-discover"}}},
+    {"required":[],"properties":{"mode":false,"provider":false,"name":false,"teamId":false,"email":false,"enabled":false,"device_id":false,"identity_fingerprint":false,"tunnel_id":false,"sequence":false,"data":false,"eof":false,"challenge_id":false,"code":false,"action":{"const":"ssh-status"}}},
+    {"required":["enabled"],"properties":{"mode":false,"provider":false,"name":false,"teamId":false,"email":false,"device_id":false,"identity_fingerprint":false,"tunnel_id":false,"sequence":false,"data":false,"eof":false,"challenge_id":false,"code":false,"action":{"const":"ssh-configure"}}},
+    {"required":["device_id","identity_fingerprint"],"properties":{"mode":false,"provider":false,"name":false,"teamId":false,"email":false,"enabled":false,"tunnel_id":false,"sequence":false,"data":false,"eof":false,"action":{"const":"ssh-connect"}}},
+    {"required":["tunnel_id","sequence","data","eof"],"properties":{"mode":false,"provider":false,"name":false,"teamId":false,"email":false,"enabled":false,"device_id":false,"identity_fingerprint":false,"challenge_id":false,"code":false,"action":{"const":"ssh-exchange"}}},
+    {"required":["tunnel_id"],"properties":{"mode":false,"provider":false,"name":false,"teamId":false,"email":false,"enabled":false,"device_id":false,"identity_fingerprint":false,"sequence":false,"data":false,"eof":false,"challenge_id":false,"code":false,"action":{"const":"ssh-close"}}}
+  ],
+  "allOf": [{"if":{"properties":{"action":{"not":{"enum":["ssh-discover","ssh-status","ssh-configure","ssh-connect","ssh-exchange","ssh-close"]}}}},"then":{"properties":{"enabled":false,"device_id":false,"identity_fingerprint":false,"tunnel_id":false,"sequence":false,"data":false,"eof":false,"challenge_id":false,"code":false}}}]
 }

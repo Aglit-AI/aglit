@@ -1,3 +1,5 @@
+import { getRuntimeAPI } from '../api/runtime-api';
+import { isMobileNativeRuntimeView } from '../api/private-native-runtime';
 import { useCallback, useMemo, useState } from 'react';
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -145,6 +147,10 @@ export function useAgents() {
   return useQuery({
     queryKey: agentKeys.list(cacheScope),
     queryFn: async (): Promise<ApiAgent[]> => {
+      if (isMobileNativeRuntimeView()) {
+        const result = await getRuntimeAPI().listAgents();
+        return (result.agents ?? []) as ApiAgent[];
+      }
       const result = await executeTool({
         toolName: 'p1_agent',
         args: { action: 'list' },
@@ -334,6 +340,11 @@ export function useGetAgent(agentId: string) {
         return cachedAgent;
       }
 
+      if (isMobileNativeRuntimeView()) {
+        const agent = await getRuntimeAPI().getAgent(agentId);
+        if (!agent) throw new Error('Native agent unavailable');
+        return agent;
+      }
       const result = await executeTool({
         toolName: 'p1_agent',
         args: { action: 'get', agentId },

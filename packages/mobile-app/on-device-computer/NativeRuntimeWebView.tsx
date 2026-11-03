@@ -10,7 +10,7 @@ import { externalMobileWebUrl, mobileWebNavigationDecision } from '../utils/mobi
 import * as Crypto from 'expo-crypto';
 import { WebView, type WebViewMessageEvent } from 'react-native-webview';
 import type { PrivateNativeRuntimeBridge, PrivateNativeRuntimeRequest, PrivateNativeRuntimeStreamEvent } from '../../host-setup-shared/src/contracts/private-native-runtime';
-import { parseMobileAgentSetupStateInput } from '../../host-setup-shared/src/contracts/mobile-agent-setup';
+import { parseMobileAgentSetupStateInput, parseMobileProviderAccountSelection } from '../../host-setup-shared/src/contracts/mobile-agent-setup';
 
 const MAX_MESSAGE = 8 * 1024 * 1024;
 const MAX_CHUNK = 60 * 1024;
@@ -54,8 +54,9 @@ function bootstrap(origin: string, secret: string, openComputer: boolean, connec
   return `(function(){
     if(window!==window.top||location.origin!==${JSON.stringify(origin)})return;
     if(window.aglitNativeRuntime){dispatchEvent(new CustomEvent('aglitNativeRuntimeBootstrap',{detail:${JSON.stringify(secret)}}));return;}
-    function mobileViewport(){document.documentElement.style.setProperty('--aglit-native-webview-height',Math.max(1,window.visualViewport?.height||innerHeight)+'px');}
+    function mobileViewport(){if(!document.documentElement)return;document.documentElement.style.setProperty('--aglit-native-webview-height',Math.max(1,window.visualViewport?.height||innerHeight)+'px');}
     function mobilePresentation(){
+      if(!document.documentElement)return;
       document.documentElement.classList.add('aglit-mobile-webview-embed','aglit-native-mini-computer');
       document.documentElement.setAttribute('data-aglit-native-platform',${JSON.stringify(Platform.OS)});
       if(document.body)document.body.classList.add('aglit-mobile-webview-embed');
@@ -69,7 +70,7 @@ function bootstrap(origin: string, secret: string, openComputer: boolean, connec
         html.aglit-native-mini-computer .aglit-new-chat-grain { display: none !important; }
       `)};
     }
-    mobilePresentation();mobileViewport();addEventListener('DOMContentLoaded',mobilePresentation,{once:true});
+    mobilePresentation();mobileViewport();addEventListener('DOMContentLoaded',function(){mobilePresentation();mobileViewport();},{once:true});
     addEventListener('resize',mobileViewport);window.visualViewport?.addEventListener('resize',mobileViewport);
     var token=${JSON.stringify(secret)},documentId=Array.from(crypto.getRandomValues(new Uint8Array(16)),byte=>byte.toString(16).padStart(2,'0')).join(''),sequence=0,alive=true;
     var pending=new Map(),streams=new Map(),invalidated=new Set();
@@ -107,16 +108,17 @@ function bootstrap(origin: string, secret: string, openComputer: boolean, connec
       ${openComputer ? ",openComputer:function(){return call('openComputer');}" : ''}
       ${connect ? ",connect:function(){return call('connect');}" : ''}
       ${voice ? ",voice:{answerOffer:function(input){return call('voiceOffer',input);},stop:function(callId){return call('voiceStop',{callId:callId});}}" : ''}
-      ${setup ? ",setup:{version:1,kind:'mobile',getState:function(input){return call('setupState',input);},connectProvider:function(input){return call('setupConnect',input);},saveConfiguration:function(input){return call('setupSave',input);},cancel:function(){return call('setupCancel');}}" : ''}
+      ${setup ? ",setup:{version:1,kind:'mobile',getState:function(input){return call('setupState',input);},connectProvider:function(input){return call('setupConnect',input);},selectAccount:function(input){return call('setupSelectAccount',input);},saveConfiguration:function(input){return call('setupSave',input);},resetProviderSelection:function(){return call('setupReset');},cancel:function(){return call('setupCancel');}}" : ''}
     };
     Object.defineProperty(window,'aglitNativeRuntime',{configurable:false,value:Object.freeze(bridge)});
     post('bootstrap','hello');
     dispatchEvent(new Event('aglitMobileBridgeReady'));
     var lastFullscreen;
-    function presentation(){var fullscreen=document.documentElement.classList.contains('aglit-stream-fullscreen-active');
+    function presentation(){if(!document.documentElement)return;var fullscreen=document.documentElement.classList.contains('aglit-stream-fullscreen-active');
       if(fullscreen!==lastFullscreen){lastFullscreen=fullscreen;post('presentation','presentation',{fullscreen:fullscreen});}}
     var presentationObserver=new MutationObserver(presentation);
-    presentationObserver.observe(document.documentElement,{attributes:true,attributeFilter:['class']});presentation();
+    function observePresentation(){if(!document.documentElement)return;presentationObserver.observe(document.documentElement,{attributes:true,attributeFilter:['class']});presentation();}
+    observePresentation();addEventListener('DOMContentLoaded',observePresentation,{once:true});
     ${diagnostics ? `window.__AGLIT_NATIVE_INPUT_DIAGNOSTICS__=true;var lastDiagnostic='';var diagnosticTimer=setInterval(function(){
       if(!alive){clearInterval(diagnosticTimer);return;}
       var steps=window.__aglitRemoteDesktopWebRtcDebugState?.viewerSteps||[];
@@ -156,9 +158,8 @@ export function NativeRuntimeWebView({ nativeRuntime, sourceUrl, computers, acti
   useEffect(() => {
     if (!active || Platform.OS !== 'android') return;
     const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
-      if (canGoBack.current) ref.current?.goBack();
-      else if (onClose) onClose();
-      else return false;
+      if (!ref.current) return false;
+      ref.current.injectJavaScript(`if(window.dispatchEvent(new Event('aglit-native-back',{cancelable:true}))){${canGoBack.current ? 'history.back();' : "window.ReactNativeWebView.postMessage(JSON.stringify({type:'mobileBackTapped'}));"}}true;`);
       return true;
     });
     return () => subscription.remove();
@@ -254,6 +255,13 @@ export function NativeRuntimeWebView({ nativeRuntime, sourceUrl, computers, acti
     catch { return; }
     let value: unknown;
     try { value = JSON.parse(event.nativeEvent.data); } catch { return; }
+    if (record(value) && value.type === 'webViewRuntimeError' && typeof value.message === 'string') {
+      console.error('[mini-computer] Shared UI render failed', {
+        message: value.message.slice(0, 2400),
+        componentStack: typeof value.componentStack === 'string' ? value.componentStack.slice(0, 2400) : null,
+      });
+      return;
+    }
     if (record(value) && Object.keys(value).length === 2 && value.type === 'mobileOpenExternalUrl' && typeof value.url === 'string' && value.url.length <= 8192) {
       if (activeRef.current && state.document) openLink(value.url);
       return;
@@ -280,7 +288,7 @@ export function NativeRuntimeWebView({ nativeRuntime, sourceUrl, computers, acti
         Object.keys(frame).some(key => !['version', 'token', 'document', 'id', 'method', 'payload'].includes(key))) return;
     if (frame.method === 'hello') {
       if (frame.id !== 'bootstrap' || frame.payload !== undefined) return;
-      if (state.document !== frame.document) { reset(); state.document = frame.document; }
+      if (state.document !== frame.document) { reset(); onDocumentReset?.(); state.document = frame.document; }
       syncAppState();
       return;
     }
@@ -307,8 +315,8 @@ export function NativeRuntimeWebView({ nativeRuntime, sourceUrl, computers, acti
       if (frame.payload !== undefined) return;
       state.requests.delete(frame.id); terminateStream(frame.id); return;
     }
-    if (!['state', 'request', 'openStream', 'openComputer', 'connect', 'setupState', 'setupConnect', 'setupSave', 'setupCancel', 'voiceOffer', 'voiceStop'].includes(frame.method) || state.requests.has(frame.id) || state.streams.has(frame.id) || state.requests.size + state.streams.size >= 32) return;
-    if (['state', 'openComputer', 'connect', 'setupCancel'].includes(frame.method) && frame.payload !== undefined) return;
+    if (!['state', 'request', 'openStream', 'openComputer', 'connect', 'setupState', 'setupConnect', 'setupSelectAccount', 'setupSave', 'setupReset', 'setupCancel', 'voiceOffer', 'voiceStop'].includes(frame.method) || state.requests.has(frame.id) || state.streams.has(frame.id) || state.requests.size + state.streams.size >= 32) return;
+    if (['state', 'openComputer', 'connect', 'setupReset', 'setupCancel'].includes(frame.method) && frame.payload !== undefined) return;
     if (frame.method === 'request' || frame.method === 'openStream') {
       const input = frame.payload;
       if (!record(input) || input.version !== 1 || typeof input.operationId !== 'string' || input.operationId.length > 128 ||
@@ -343,8 +351,10 @@ export function NativeRuntimeWebView({ nativeRuntime, sourceUrl, computers, acti
       else if (frame.method.startsWith('setup')) {
         if (!nativeRuntime.setup) throw new Error('Native setup is unavailable');
         if (frame.method === 'setupState') result = await nativeRuntime.setup.getState(parseMobileAgentSetupStateInput(frame.payload));
+        else if (frame.method === 'setupReset') { if (!nativeRuntime.setup.resetProviderSelection) throw new Error('Provider settings reset unavailable'); await nativeRuntime.setup.resetProviderSelection(); }
         else if (frame.method === 'setupCancel') result = await nativeRuntime.setup.cancel();
         else if (frame.method === 'setupConnect') result = await nativeRuntime.setup.connectProvider(frame.payload as never);
+        else if (frame.method === 'setupSelectAccount') { if (!nativeRuntime.setup.selectAccount) throw new Error('Saved account selection unavailable'); result = await nativeRuntime.setup.selectAccount(parseMobileProviderAccountSelection(frame.payload)); }
         else result = await nativeRuntime.setup.saveConfiguration(frame.payload as never);
       }
       else if (frame.method === 'connect') { if (!nativeRuntime.connect) throw new Error('Native connection is unavailable'); await nativeRuntime.connect(); }
@@ -382,9 +392,12 @@ export function NativeRuntimeWebView({ nativeRuntime, sourceUrl, computers, acti
   return <WebView key={secret} ref={ref} style={styles.webview} source={{ uri: sourceUrl }}
     originWhitelist={['*']} injectedJavaScriptBeforeContentLoaded={documentBootstrap}
     injectedJavaScriptBeforeContentLoadedForMainFrameOnly injectedJavaScriptForMainFrameOnly
-    onLoadEnd={() => { settingsDocumentLoaded.current = true; requestAgentSettings(); }}
-    onMessage={event => { void onMessage({ nativeEvent: { ...event.nativeEvent } }); }} onLoadStart={() => { settingsDocumentLoaded.current = false; reset(); onDocumentReset?.(); }}
-    // Android may skip document-start injection; both bootstraps reject duplicate installation.
+    onLoadEnd={() => { ref.current?.injectJavaScript(documentBootstrap); settingsDocumentLoaded.current = true; requestAgentSettings(); }}
+    onMessage={event => { void onMessage({ nativeEvent: { ...event.nativeEvent } }); }}
+    // Android reports SPA route changes here too. Only a new document handshake
+    // replaces the capability; navigating within chat must retain its streams.
+    onLoadStart={() => { settingsDocumentLoaded.current = false; }}
+    // Recovery reuses the same document capabilities; neither bootstrap replaces a live installation.
     onLoadProgress={Platform.OS === 'android' ? () => { ref.current?.injectJavaScript(documentBootstrap); } : undefined}
     onShouldStartLoadWithRequest={request => {
       if (request.url === 'aglit-mobile://close-chat' || request.url.startsWith('aglit-mobile://close-chat?')) {
@@ -407,6 +420,9 @@ export function NativeRuntimeWebView({ nativeRuntime, sourceUrl, computers, acti
     hideKeyboardAccessoryView scalesPageToFit={false}
     contentInsetAdjustmentBehavior="never" automaticallyAdjustContentInsets={false}
     allowsInlineMediaPlayback mediaPlaybackRequiresUserAction={false} allowsAirPlayForMediaPlayback={false}
+    // Source dependency fingerprints change during development. Keep those
+    // modules out of the persistent WebKit cache; native account/chat storage is separate.
+    incognito={__DEV__} cacheEnabled={!__DEV__}
     sharedCookiesEnabled={false} thirdPartyCookiesEnabled={false} javaScriptCanOpenWindowsAutomatically={false}
     allowFileAccess={false} allowFileAccessFromFileURLs={false} allowUniversalAccessFromFileURLs={false}
     mixedContentMode="never" setSupportMultipleWindows={false} allowsBackForwardNavigationGestures={false}

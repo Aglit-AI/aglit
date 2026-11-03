@@ -2,6 +2,8 @@ import { memo } from 'react';
 
 import { Terminal } from 'lucide-react';
 
+import { stripTerminalFormatting } from '../live-stream/terminalTextUtils';
+
 export interface TerminalSessionPreviewItem {
   id: string;
   name: string;
@@ -38,7 +40,7 @@ const formatTerminalAction = (action: string): string => {
 };
 
 export const stripEchoedTerminalCommand = (output: string, command?: string | null): string => {
-  const trimmedOutput = output.trim();
+  const trimmedOutput = stripTerminalFormatting(output, true).trim();
   if (!command) return trimmedOutput;
 
   for (const echoedCommand of [`$ ${command}`, `> ${command}`, command]) {

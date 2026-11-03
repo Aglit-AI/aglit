@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Build the pinned Apache-2.0 Codex harness in an owned external build directory."""
 import argparse
+import hashlib
 import os
 import pathlib
 import re
@@ -156,6 +157,36 @@ if "android" in args.target:
     os.environ["PATH"] = str(tools) + os.pathsep + os.environ["PATH"]
 if args.jobs < 1:
     parser.error("--jobs must be positive")
+# MXC's desktop runner is intentionally unavailable on mobile. Its dispatch
+# functions already reject unsupported hosts before reaching these log calls,
+# but Rust still resolves the desktop-only module while compiling mobile.
+# Patch only the exact pinned dependency in this build's owned Cargo cache.
+cargo_home = os.environ.get("CARGO_HOME")
+if not cargo_home:
+    parser.error("Mobile builds require an explicit owned CARGO_HOME")
+dispatch_pattern = "git/checkouts/mxc-*/b211201*/src/mxc-sdk/src/core/mxc_engine/dispatch.rs"
+dispatches = list(pathlib.Path(cargo_home).glob(dispatch_pattern))
+if not dispatches:
+    run("cargo", "fetch", "--target", args.target, cwd=crate)
+    dispatches = list(pathlib.Path(cargo_home).glob(dispatch_pattern))
+patched = 0
+for dispatch in dispatches:
+    dependency = dispatch.parents[5]
+    revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=dependency, text=True).strip()
+    if revision != "b21120168d70befe12356411423266bfef168446":
+        continue
+    original = dispatch.read_text()
+    anchor = "    crate::mxc_engine::run::log_policy_hash(request, logger);"
+    replacement = '    #[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]\n' + anchor
+    unpatched = original.replace(replacement, anchor)
+    if hashlib.sha256(unpatched.encode()).hexdigest() != "0a0cd016b05ce635a3f57d940c286cd9c68eebeebf5d6a0e8d8616d0f7a3579f" or unpatched.count(anchor) != 2:
+        raise SystemExit("Pinned MXC mobile dispatch changed")
+    patched_source = unpatched.replace(anchor, replacement)
+    if original != patched_source:
+        dispatch.write_text(patched_source)
+    patched += 1
+if patched != 1:
+    raise SystemExit("Expected exactly one pinned MXC dependency checkout")
 command = ["cargo", "check" if args.check else "build", "--lib", "--target", args.target, "--jobs", str(args.jobs)]
 if args.release:
     command.append("--release")

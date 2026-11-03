@@ -2,9 +2,9 @@
 // Packaging must verify every authoritative input SHA below before compiling.
 export const MANAGED_VIEWER_POLICY_INPUT_SHA256 = {
   "packages/types/schema/api.openapi.yaml": "0f564bc1a40c273dd2e3d46f829a8c7f535850e1b4c1207f31cb98f0ecc83122",
-  "packages/types/schema/runtime-api.openapi.yaml": "075084aa12cbaac4671281394a38179d4c10609389feba682a22a7010469c557",
+  "packages/types/schema/runtime-api.openapi.yaml": "7d283acc4c4a2140e77cc322d24611cd9cd4eb3f45a8a9e1dfa4bd38330aafa9",
   "packages/types/schema/remote-api.openapi.yaml": "2abb494b6b95ec787b859a78099afb792828d3b5c0ee373c831f16e57729171d",
-  "scripts/sync/sync-runtime-api.js": "8802ea5f0c2db01f74e8d55b76e4ee5cf136edbbd1b49fc6acd63dc60b5968aa",
+  "scripts/sync/sync-runtime-api.js": "ca9616caa631424dc06d2743300933cd133bc185b057727eee69efd43aca413c",
   "scripts/sync/boolean-schema-type.js": "f43974b52d1808f50f437dbd032373775a995450867d7d875778684334d0791d",
   "scripts/sync/write-file-if-changed.js": "db31eb1df974425970e21a7ceec3ae21e2ad948d558dcccff5ed515104f9c430"
 } as const;
@@ -1163,6 +1163,16 @@ const routes = [
     "sdkSecured": true
   },
   {
+    "operationId": "getAgentCodexMemories",
+    "method": "GET",
+    "expressPath": "/agents/:agentId/codex-memories",
+    "params": [
+      "agentId"
+    ],
+    "nativeMainOnly": false,
+    "sdkSecured": true
+  },
+  {
     "operationId": "getAgentMemoryOverview",
     "method": "GET",
     "expressPath": "/agents/:agentId/memories",
@@ -1244,6 +1254,16 @@ const routes = [
     "params": [
       "agentId",
       "memoryId"
+    ],
+    "nativeMainOnly": false,
+    "sdkSecured": true
+  },
+  {
+    "operationId": "updateAgentName",
+    "method": "PUT",
+    "expressPath": "/agents/:agentId/name",
+    "params": [
+      "agentId"
     ],
     "nativeMainOnly": false,
     "sdkSecured": true

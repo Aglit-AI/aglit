@@ -51,7 +51,7 @@ export function createRemotePipelinesRouter(): Router {
         return res.status(502).json({ error: 'Pipeline operation could not be completed. Refresh to inspect its saved state.' });
       });
     };
-  for (const parameter of ['pipelineId', 'runId', 'commandId']) router.param(parameter, (_req, res, next, value) => {
+  for (const parameter of ['pipelineId', 'repositoryId', 'runId', 'commandId']) router.param(parameter, (_req, res, next, value) => {
     if (parameter === 'commandId'
       ? typeof value !== 'string' || value.length > 1024 || !value.split('/').every(safeId)
       : !safeId(value)) return res.status(400).json({ error: 'Invalid pipeline identifier' });
@@ -64,16 +64,27 @@ export function createRemotePipelinesRouter(): Router {
   router.get('/repositories', handle(async (_req, res) => res.json(await pipelines().listRepositories())));
   router.post('/repositories', handle(async (req, res) => {
     const body = (req as RemoteAccessRequest & { decryptedBody?: unknown }).decryptedBody ?? req.body;
-    if (!exactBody(body, ['repositoryUrl', 'branch', 'name']) ||
+    if (!exactBody(body, ['repositoryUrl', 'branch', 'name', 'held']) ||
         typeof body.repositoryUrl !== 'string' || body.repositoryUrl.length > 2048 ||
         (body.branch !== undefined && (typeof body.branch !== 'string' || body.branch.length > 256)) ||
-        (body.name !== undefined && (typeof body.name !== 'string' || body.name.length > 120)))
-      return res.status(400).json({ error: 'Expected repositoryUrl and optional branch/name' });
+        (body.name !== undefined && (typeof body.name !== 'string' || body.name.length > 120)) ||
+        (body.held !== undefined && typeof body.held !== 'boolean'))
+      return res.status(400).json({ error: 'Expected repositoryUrl and optional branch/name/held' });
     const result = await pipelines().registerRepository({
       repositoryUrl: body.repositoryUrl, branch: body.branch as string | undefined,
       name: body.name as string | undefined,
+      held: body.held as boolean | undefined,
     });
     return res.status(201).json(result);
+  }));
+  router.post('/repositories/:repositoryId/admission-hold/release', handle(async (req, res) => {
+    const body = (req as RemoteAccessRequest & { decryptedBody?: unknown }).decryptedBody ?? req.body;
+    if (!exactBody(body, ['expectedRevision', 'expectedHold']) || !Number.isSafeInteger(body.expectedRevision) ||
+        (body.expectedRevision as number) < 0 || typeof body.expectedHold !== 'string' || !body.expectedHold || body.expectedHold.length > 1000)
+      return res.status(400).json({ error: 'Expected the current hold and hold revision' });
+    return res.json(await pipelines().setAdmissionHold(req.params.repositoryId, null, {
+      expectedRevision: body.expectedRevision as number, expectedHold: body.expectedHold,
+    }));
   }));
   router.get('/:pipelineId', handle(async (req, res) => res.json(await pipelines().getPipeline(req.params.pipelineId))));
   router.get('/:pipelineId/runs', handle(async (req, res) => {

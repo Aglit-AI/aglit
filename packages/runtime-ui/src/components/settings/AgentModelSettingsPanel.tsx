@@ -1,3 +1,7 @@
+import { ProviderSetupDialog } from '../setup/ProviderSetupDialog';
+import { getRemoteRuntime } from '../../config/remote-runtime';
+import { MobileProviderAccountSettings } from './MobileProviderAccountSettings';
+import { isMobileNativeRuntimeView } from '../../api/private-native-runtime';
 import type { ApiAgent } from '../../types/api';
 import { customerSetupPrimaryButton } from '../../../../host-setup-shared/src/ui/CustomerSetupFields';
 
@@ -6,12 +10,16 @@ import { RuntimeApiEndpoint, type Provider } from '@aglit-ai/types';
 import { getRuntimeAPI } from '../../api/runtime-api';
 import { ProviderModelSelector } from './ProviderModelSelector';
 
-export function AgentModelsSettings({ agentId, providerSettings }: {
+function DesktopAgentModelsSettings({ agentId, providerSettings }: {
   agentId: string;
   providerSettings?: ApiAgent['providerSettings'];
 }) {
+  const [accountsOpen, setAccountsOpen] = useState(false);
+  const localDesktop = !getRemoteRuntime().enabled && typeof window !== 'undefined' && typeof (window as unknown as { electronAPI?: { invoke?: unknown } }).electronAPI?.invoke === 'function';
   const [provider, setProvider] = useState<Provider | null>(providerSettings?.chatProvider ?? null);
   const [useModelProxy,setUseModelProxy]=useState(providerSettings?.useModelProxy===true);
+  const [connectionId, setConnectionId] = useState<string | null>(providerSettings?.chatEndpointId || null);
+  const [accountSelectionSupported, setAccountSelectionSupported] = useState(false);
   const [model, setModel] = useState(providerSettings?.chatModel ?? '');
   const [attempt, setAttempt] = useState(0);
   const [proxySettingsSupported,setProxySettingsSupported]=useState(false);
@@ -28,13 +36,15 @@ export function AgentModelsSettings({ agentId, providerSettings }: {
     setValid(false);
     setError(null);
     void getRuntimeAPI().requestEndpoint(RuntimeApiEndpoint.GET_AGENT_MODEL_CATALOG, {
-      input: { agentId }, cache: 'no-store', transport: 'http', signal: controller.signal,
+      input: { agentId }, cache: 'no-store', signal: controller.signal,
     }).then(result => {
       if (!current) return;
       setProvider(result.settings.provider as Provider | null);
       setProxySettingsSupported(typeof result.proxyingEnabled==='boolean');
       setUseModelProxy(result.settings.useModelProxy===true);
       setModel(result.settings.model ?? '');
+      setConnectionId(result.settings.connectionId ?? null);
+      setAccountSelectionSupported(Array.isArray(result.accounts));
       setReady(true);
     }).catch(() => { if (current) setError('Couldn’t load model settings. Try again.'); })
       .finally(() => clearTimeout(timeout));
@@ -48,7 +58,7 @@ export function AgentModelsSettings({ agentId, providerSettings }: {
     setMessage(null);
     try {
       const result = await getRuntimeAPI().requestEndpoint(RuntimeApiEndpoint.UPDATE_AGENT_MODEL_SELECTION, {
-        input: { agentId, provider, model, ...(proxySettingsSupported?{useModelProxy}:{}) }, transport: 'http', signal: AbortSignal.timeout(12000),
+        input: { agentId, provider, model, ...(proxySettingsSupported?{useModelProxy}:{}), ...(accountSelectionSupported ? {connectionId} : {}) }, transport: 'http', signal: AbortSignal.timeout(12000),
       });
       if (!result.success) throw new Error('Couldn’t save model settings.');
       setMessage('Model saved for new chats.');
@@ -62,13 +72,24 @@ export function AgentModelsSettings({ agentId, providerSettings }: {
   return <div className="space-y-5">
     <p className="text-sm text-neutral-500">Choose the provider and model for new chats.</p>
     <ProviderModelSelector agentId={agentId} provider={provider} model={model}
-      appearance="light" useModelProxy={useModelProxy} onModelProxyChange={setUseModelProxy} disabled={!ready || saving} onValidityChange={setValid} onChange={(nextProvider, nextModel) => {
+      connectionId={connectionId} onConnectionChange={setConnectionId}
+      showAccountControls={false} appearance="light" useModelProxy={useModelProxy} onModelProxyChange={setUseModelProxy} disabled={!ready || saving} onValidityChange={setValid} onChange={(nextProvider, nextModel) => {
         setProvider(nextProvider); setModel(nextModel); setMessage(null);
       }} />
     {!ready && !error && <p role="status">Loading model settings…</p>}
     {error && <div role="alert" className="text-sm text-red-700">{error} {!ready && <button type="button" className="underline" onClick={() => setAttempt(value => value + 1)}>Try again</button>}</div>}
     {message && <p role="status" className="text-sm text-neutral-600">{message}</p>}
+    <div className="flex flex-wrap items-center gap-3">
+    {localDesktop && <button type="button" className="rounded-xl border border-neutral-200 px-4 py-2 text-sm" onClick={() => setAccountsOpen(true)}>Switch account</button>}
     <button type="button" className={customerSetupPrimaryButton} disabled={!ready || !valid || !provider || !model || saving}
       onClick={() => void save()}>{saving ? 'Saving…' : 'Save model'}</button>
+    </div>
+    {localDesktop && <ProviderSetupDialog accountSetupOnly zIndex={100016} isOpen={accountsOpen} onClose={() => { setAccountsOpen(false); setAttempt(value => value + 1); }} />}
   </div>;
+}
+
+export function AgentModelsSettings(props: { agentId: string; providerSettings?: ApiAgent['providerSettings'] }) {
+  return isMobileNativeRuntimeView()
+    ? <MobileProviderAccountSettings agentId={props.agentId} />
+    : <DesktopAgentModelsSettings {...props} />;
 }

@@ -1,4 +1,4 @@
-import { isMobileNativeRuntimeView, privateNativeRuntimeConfiguredAgent } from '../api/private-native-runtime';
+import { isMobileNativeRuntimeView, isPrivateNativeRuntimeView, mobileNativeRuntimeDeviceId, privateNativeRuntimeConfiguredAgent } from '../api/private-native-runtime';
 import { isCustomerHostGuestView, customerHostConfiguredAgent } from '../api/customer-host-transport';
 /**
  * Tool Executor Base - Core tool execution infrastructure
@@ -283,6 +283,19 @@ export async function executeTool<
   };
 
   try {
+    if (isPrivateNativeRuntimeView() && toolName === 'p1_chat' && (args as Record<string, unknown> | undefined)?.action === 'get_config') {
+      const input = args as Record<string, unknown>;
+      if (Object.keys(input).some(key => !['action', 'agent_id'].includes(key)) || input.agent_id !== agentId ||
+          (isMobileNativeRuntimeView() && deviceId !== undefined && deviceId !== mobileNativeRuntimeDeviceId()) || profiles !== undefined || terminalSessionId !== undefined) {
+        throw new Error('Native chat-config selectors or fields are invalid');
+      }
+      const result = await getRuntimeAPI().getAgentChatConfig(agentId);
+      if (result?.success !== true || result.agentId !== agentId || !result.chatConfig || typeof result.chatConfig !== 'object') {
+        throw new Error('Native chat configuration unavailable');
+      }
+      return { success: true, isError: false,
+        data: { ...result.chatConfig, action: 'get_config', success: true, agentId } as InferToolOutput<TToolId, TArgs> };
+    }
     // Use RuntimeAPI for remote contexts (handles encryption, signing, correct paths)
     // Use IPC for desktop context (REST endpoints are disabled)
     let response: ToolExecutionResponse<ToolOutput<TToolId>>;
@@ -301,9 +314,9 @@ export async function executeTool<
           !window.electronAPI?.invoke && isBrowserHostedAppHostname(window.location.hostname),
       });
 
-    if (isCustomerHostGuestView()) {
-      // The hosted shell has no generic Electron invoke. Keep its tools on the
-      // original native SDK instead of treating its hostname as remote authority.
+    if (isPrivateNativeRuntimeView()) {
+      // Hosted native surfaces keep UI tool reads on their original runtime.
+      // The UI hostname must not redirect a phone's todos to the public tool route.
       response = (await getRuntimeAPI().executeTool(
         request, agentId, deviceId
       )) as ToolExecutionResponse<ToolOutput<TToolId>>;

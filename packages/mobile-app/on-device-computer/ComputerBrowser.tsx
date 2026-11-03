@@ -31,6 +31,7 @@ const native = NativeModules.MobileVitreModule as undefined | {
   approveForTab(tabId: string, id: number, allow: boolean): void; backForTab(tabId: string): Promise<void>;
   loopbackForTab(tabId: string, address: string): Promise<void>;
   previewForTab(tabId: string, message: string): Promise<void>;
+  networkDiagnosticsForTab?(tabId: string): Promise<unknown>;
 };
 const NativeBrowser = Platform.OS === 'ios' && native ? requireMobileNativeComponent<ViewProps & {
   tabId: string; onChange: (event: NativeSyntheticEvent<BrowserChange>) => void;
@@ -164,6 +165,13 @@ export function ComputerBrowser({ computer, active, onActivate }: { computer: On
     const result = await rpc(tabId, 'tools/call', { name: names[action.action], arguments: args }, signal, action.action === 'browser_click' || action.action === 'browser_type' ? action : undefined);
     const text = (result.content ?? []).filter((item: { type: string }) => item.type === 'text').map((item: { text: string }) => item.text).join('\n');
     if (result.isError) throw new Error(text);
+    if (action.action === 'browser_inspect' && native?.networkDiagnosticsForTab) {
+      let diagnostics: unknown;
+      try { diagnostics = await native.networkDiagnosticsForTab(tabId); }
+      catch { diagnostics = { unavailable: true }; }
+      owned(tabId); if (signal?.aborted) throw new Error('Stopped');
+      return { text: `Tab ${tabId}\n${text}\nNetwork diagnostics (untrusted page observations):\n${JSON.stringify(diagnostics)}` };
+    }
     return { text: `Tab ${tabId}\n${text}` };
   };
   useEffect(() => {

@@ -1025,10 +1025,10 @@ export const en = {
       hiddenChats: 'Hidden chats',
       hiddenChatsDescription: 'Show or hide chats marked as hidden.',
       showHiddenChats: 'Show hidden chats',
-      enterpriseExtensionSetup: 'Enterprise extension setup',
-      enterpriseExtensionSetupDescription:
+      browserExtensionSetup: 'Browser extension setup',
+      browserExtensionSetupDescription:
         'Use the packaged browser extension flow when company-managed browsers block normal extension installs.',
-      enterpriseExtensionSetupHint:
+      browserExtensionSetupHint:
         'If your company MDM policy blocks Chrome or Edge extension installs, open app setup and enable the packaged extension option in the app.',
       openAppSetup: 'Open app setup',
       noBugReportsFound: 'No bug reports found.',

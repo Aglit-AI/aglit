@@ -1,13 +1,14 @@
 const { spawn, execFile } = require('child_process');
 const path = require('path');
-const chokidar = require('chokidar');
 const readline = require('readline');
 const { randomUUID } = require('crypto');
 const fs = require('fs');
 
 // Keep the running API available while compiling its replacement. Nodemon's
 // kill-before-exec lifecycle cannot provide this guarantee for bundled Electron.
-function runDevElectronWatcher(env, { strict = false, guestAdapter = null } = {}) {
+function runDevElectronWatcher(env, { strict = false, guestAdapter = null, fileWatcher = null } = {}) {
+  const chokidar = fileWatcher ?? require('chokidar');
+  if (!chokidar || typeof chokidar.watch !== 'function') throw Error('Prepared development file watcher required');
   const cwd = path.resolve(__dirname, '..');
   const config = require('../nodemon.json');
   if(guestAdapter&&['prepareBuild','stageGeneration','activateGeneration','close'].some(name=>typeof guestAdapter[name]!=='function'))throw Error('Original Desktop guest handoff adapter required');

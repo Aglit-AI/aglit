@@ -90,9 +90,10 @@ class CodexHistory {
         (turn.items ?? []).map(item => ({ item, turnId: turn.id }))), nextCursor: null };
     } else {
       items = await this.adapter.listItems(threadId, {
-        limit: input.limit, ...(input.cursor ? { cursor: input.cursor } : {}), sortDirection: 'asc',
+        limit: input.limit, ...(input.cursor ? { cursor: input.cursor } : {}), sortDirection: 'desc',
       });
     }
+    if (thread.historyMode && thread.historyMode !== 'legacy' && Array.isArray(items?.data)) items.data.reverse();
     if (!Array.isArray(items?.data)) throw new Error('Invalid native item page');
     const messages = [];
     for (const entry of items.data) {

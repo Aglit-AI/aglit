@@ -17,6 +17,8 @@ import { getLocalSessionDeviceId } from '@aglit-ai/runtime-api/node/conversation
 import { ChatHistoryService } from '../chat/chat-history-service';
 import { hasProviderInvocationOwnerForSession } from '../chat/chat-orchestrator-service';
 import { readTaskRunActivity } from '../task/task-run-activity';
+import { SystemSettingsService } from '../system-settings-service';
+import { normalizeProviderInput, normalizeProviderReasoningEffort, PROVIDER_DEFAULT_MODEL_SELECTION } from '@aglit-ai/types';
 
 type PipelineAgentTask = { taskId: string; runId: string; sessionId?: string; status?: string; nativeStatus?: string; agentId?: string; workspaceId?: string; deviceId?: string; ownerEmail?: string };
 type PipelineAgentAdmission = {
@@ -33,6 +35,7 @@ export function createDevicePipelineAgentAdapter(dependencies: DependencyContain
   const runtime = new DurableTaskRuntimeStore(storage);
   const enqueue = new TaskRunEnqueueService(runtime);
   const history = dependencies.resolve(ChatHistoryService);
+  const systemSettings = dependencies.resolve(SystemSettingsService);
   async function localOwner() {
     const deviceId = getLocalSessionDeviceId();
     const ownerEmail = (await resolveLocalAttentionOwner(storage, deviceId))?.trim().toLowerCase();
@@ -61,6 +64,13 @@ export function createDevicePipelineAgentAdapter(dependencies: DependencyContain
         ? await getManagedWorkspaceAgent(storage,owner.workspaceId,owner.agentId)
         : DefaultAgentService.getAgentById(owner.agentId);
       if(!agent)throw new Error('Registered pipeline employee agent unavailable');
+      // Pipeline work belongs to this device, including its current model
+      // selection. A managed employee's authored defaults must not replace it.
+      const configured = (await systemSettings.getSettings()).providerSettings;
+      const provider = normalizeProviderInput(configured?.chatProvider);
+      if (!provider) throw Error('Configure a model provider on the original pipeline device');
+      const chatModel = configured?.chatModel?.trim() || PROVIDER_DEFAULT_MODEL_SELECTION;
+      const reasoningEffort = normalizeProviderReasoningEffort(configured?.reasoningEffort);
       const message = [
         input.instruction,
         '',
@@ -84,7 +94,8 @@ export function createDevicePipelineAgentAdapter(dependencies: DependencyContain
             id: randomUUID(), type: 'call-tool', label: 'Run pipeline workflow',
             config: {
               toolId: 'p1_chat', agentId: owner.agentId,
-              arguments: { action: 'send_message', message, create_session_id: '{{workflow.sessionId}}' },
+              arguments: { action: 'send_message', message, create_session_id: '{{workflow.sessionId}}',
+                provider, chat_model: chatModel, model_connection_source: 'device', ...(reasoningEffort ? { reasoning_effort: reasoningEffort } : {}) },
               metadata: { taskExecution: { autoApproveTools: false } },
             },
           },
