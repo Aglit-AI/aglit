@@ -52,6 +52,8 @@ type Props = {
   chat: MiniChatDescriptor;
   children: ReactNode;
   buttonClassName: string;
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
 };
 type Tab = 'participants' | 'tasks' | 'task' | 'audit' | 'models' | 'permissions' | 'approvals';
 type AgentConfig = {
@@ -150,14 +152,16 @@ function ActionHistory({
   );
 }
 
-export function MiniChatSettingsPopover({ chat, buttonClassName, children }: Props) {
+export function MiniChatSettingsPopover({ chat, buttonClassName, children, open: controlledOpen, onOpenChange }: Props) {
   const identity = useChatSettingsIdentity(chat);
   const updateChat = useWebChatDockStore(state => state.updateChat);
   const conversation = useSessionConversationStore(state =>
     selectScopedConversation(state.conversations, chat.sessionId, chat)
   );
   const streamMap = useLiveStreamStore(state => state.streams[chat.sessionId]);
-  const [open, setOpen] = useState(false);
+  const [internalOpen, setInternalOpen] = useState(false);
+  const open = controlledOpen ?? internalOpen;
+  const setOpen = onOpenChange ?? setInternalOpen;
   const [tab, setTab] = useState<Tab>('task');
   const [historyOpen, setHistoryOpen] = useState(false);
   const [activityStream, setActivityStream] = useState<LiveStream | null>(null);
