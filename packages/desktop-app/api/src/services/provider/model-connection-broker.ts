@@ -74,9 +74,14 @@ export async function prepareUserModelConnectionBroker(storage: FileStorageManag
     try {
       await assertOwner();
       const url = new URL(req.url ?? '/','http://127.0.0.1');
-      const connectionId = req.headers['x-aglit-model-connection-id'];
+      const routed = /^\/connections\/([^/]+)\/v1\/(models|responses)$/.exec(url.pathname);
+      const routedId = routed ? decodeURIComponent(routed[1]) : undefined;
+      const headerId = req.headers['x-aglit-model-connection-id'];
+      if (routedId && headerId !== undefined && headerId !== routedId) throw Error('Conflicting model connection');
+      const connectionId = routedId ?? headerId;
+      const pathname = routed ? '/v1/' + routed[2] : url.pathname;
       if (connectionId !== undefined && (typeof connectionId !== 'string' || !/^[A-Za-z0-9._:-]{1,200}$/.test(connectionId))) throw Error('Invalid model connection');
-      if (req.method === 'GET' && url.pathname === '/v1/models') {
+      if (req.method === 'GET' && pathname === '/v1/models') {
         const snapshot = await service.snapshot();
         if (!connectionId && snapshot.selection.status !== 'selected') { res.writeHead(409);res.end(JSON.stringify({error:snapshot.selection.status}));return; }
         const selected = snapshot.connections.find(value=>value.id===(connectionId ?? snapshot.selection.connection_id));
@@ -84,7 +89,7 @@ export async function prepareUserModelConnectionBroker(storage: FileStorageManag
         res.setHeader('content-type','application/json');res.end(JSON.stringify({object:'list',default_model:selected.models[0]?.id??null,
           data:selected.models.map(model=>({...model,object:'model',owned_by:model.provider}))}));return;
       }
-      if (req.method !== 'POST' || url.pathname !== '/v1/responses' || url.search) { res.writeHead(404);res.end();return; }
+      if (req.method !== 'POST' || pathname !== '/v1/responses' || url.search) { res.writeHead(404);res.end();return; }
       const chunks: Buffer[]=[];let size=0;
       for await(const chunk of req){size+=chunk.length;if(size>4*1048576)throw Error('Model request too large');chunks.push(chunk)}
       const body=JSON.parse(Buffer.concat(chunks).toString('utf8'));validateNativeModelResponse(body);

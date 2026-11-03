@@ -46,12 +46,17 @@ export interface CommandSpec {
     prompt: string;
     clientUserMessageId?: string;
     resumeSessionId?: string | null;
+    resumeRolloutPath?: string;
+    nativeModelProvider?: string;
     developerInstructions?: string;
     imagePath?: string;
   };
 }
 
 export interface ConfigParams {
+  /** Backend-admitted original native provider identity; endpoint/auth still belong to the broker. */
+  nativeHistoryModelProvider?: string;
+  nativeHistoryModelBaseUrl?: string;
   /** Current runtime instructions delivered through the provider's developer channel. */
   developerInstructions?: string;
   agentId: string;
@@ -63,6 +68,8 @@ export interface ConfigParams {
 }
 
 export interface HostConfigParams {
+  nativeHistoryModelProvider?: string;
+  nativeHistoryModelBaseUrl?: string;
   /** Current runtime instructions delivered through the provider's developer channel. */
   developerInstructions?: string;
   agentId: string;
