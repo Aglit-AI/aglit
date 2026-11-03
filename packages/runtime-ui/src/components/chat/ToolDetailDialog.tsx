@@ -742,7 +742,7 @@ function ToolDetailDialogComponent({
     : null;
 
   const dialogContent = (
-    <ToolPreviewBodyProvider value={isApprovalMode}>
+    <ToolPreviewBodyProvider value={true}>
     <ToolExecutionPreviewFocusProvider execution={responseExecution ?? detailExecution ?? execution}
       sessionId={derivedSessionId} enabled={!isApprovalMode} onFocused={onClose}>
     <div
@@ -865,7 +865,7 @@ function ToolDetailDialogComponent({
                         ) : detailHasRenderableRequestContent && detailExecution ? (
                           <FormattedToolRequestAndResponse
                             execution={detailExecution}
-                            showHeader={!isApprovalMode}
+                            showHeader={false}
                             showResponse={false}
                             sessionId={derivedSessionId}
                             onPreviewFocused={onClose}
@@ -923,7 +923,7 @@ function ToolDetailDialogComponent({
                         ) : showFormattedResponse && responseExecution ? (
                           <FormattedToolRequestAndResponse
                             execution={responseExecution}
-                            showHeader={!isApprovalMode}
+                            showHeader={false}
                             showResponse={true}
                             sessionId={derivedSessionId}
                             onPreviewFocused={onClose}
