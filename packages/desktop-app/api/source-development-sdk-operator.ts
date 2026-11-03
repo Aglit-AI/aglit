@@ -42,6 +42,23 @@ export function configureSourceDevelopmentSdkOperator(profile: string, configPat
 
 export const isSourceDevelopmentSdkRuntime = (): boolean => !!sourceProfile;
 
+/** Recheck the actual source owner's custody for private local model transports. */
+export function assertSourceDevelopmentSdkOwner(): void {
+  const owner = sourceProfile;
+  if (!owner || process.env.NODE_ENV !== 'development' || enrolledRuntime() ||
+      process.env.AGLIT_API_SDK_IPC_CONFIG_PATH !== owner.configPath) {
+    throw new Error('Private source development owner required');
+  }
+  const root = fs.lstatSync(owner.path);
+  if (root.dev !== owner.dev || root.ino !== owner.ino ||
+      ![owner.path, path.dirname(owner.configPath), owner.configPath].every((file, index) => {
+        const stat = fs.lstatSync(file);
+        return fs.realpathSync(file) === file && !stat.isSymbolicLink() &&
+          stat.uid === process.getuid?.() && !(stat.mode & (index === 0 ? 0o022 : 0o077)) &&
+          (index < 2 ? stat.isDirectory() : stat.isFile() && stat.nlink === 1);
+      })) throw new Error('Private source development custody changed');
+}
+
 /** Called only after the consolidated middleware authenticates the SDK credential. */
 export function isSourceDevelopmentSdkOperator(req: Request, profile: string): boolean {
   const owner = sourceProfile;
@@ -51,13 +68,7 @@ export function isSourceDevelopmentSdkOperator(req: Request, profile: string): b
       !['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress ?? '') ||
       req.path.startsWith('/remote-access/')) return false;
   try {
-    const root = fs.lstatSync(owner.path);
-    if (root.dev !== owner.dev || root.ino !== owner.ino) return false;
-    return [owner.path, path.dirname(owner.configPath), owner.configPath].every((file, index) => {
-      const stat = fs.lstatSync(file);
-      return fs.realpathSync(file) === file && !stat.isSymbolicLink() &&
-        stat.uid === process.getuid?.() && !(stat.mode & (index === 0 ? 0o022 : 0o077)) &&
-        (index < 2 ? stat.isDirectory() : stat.isFile() && stat.nlink === 1);
-    });
+    assertSourceDevelopmentSdkOwner();
+    return true;
   } catch { return false; }
 }
