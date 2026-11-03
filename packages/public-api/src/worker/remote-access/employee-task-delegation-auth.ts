@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { parseManagedDeviceEnvelope } from '@aglit-ai/crypto/sealed-managed-device';
 import { enrolledTeamForDevice, type EnrolledTeamEnv } from '../enrolled-team';
 import { verifyThirdPartyDeviceRequest } from '../third-party-api/device-signature-auth';
+import { enrolledComputerIdentity, type ComputerIdentityEnv } from '../computer-identity';
 
 const TASK_ROUTE = /^\/remote-access\/api\/agents\/([^/]+)\/tools\/execute$/;
 const PIPELINE_ROUTE = /^\/remote-access\/api\/pipelines\/native\/(?:admissions|receipts|logs)$/;
@@ -13,6 +14,30 @@ export type AuthenticatedEmployeeRequest = {
   rawBody: string;
   byteCount?: number;
 };
+
+async function authenticateOwnerPipelineRequest(request: Request, env: ComputerIdentityEnv & { AGLIT_ARTIFACTS?: R2Bucket },
+  envelope: ReturnType<typeof parseManagedDeviceEnvelope>, rawBody: string): Promise<AuthenticatedEmployeeRequest | Response> {
+  const deny = (status: number, error: string) => Response.json({ error }, { status });
+  const [source, target] = await Promise.all([
+    enrolledComputerIdentity(env, envelope.sourceDeviceId, { requireEnabled: true }),
+    enrolledComputerIdentity(env, envelope.targetDeviceId, { requireEnabled: true }),
+  ]);
+  if (!source || !target || typeof source.ownerUserId !== 'string' || !source.ownerUserId.trim() ||
+      source.ownerUserId !== target.ownerUserId) return deny(403, 'Pipeline owner endpoints unavailable');
+  const signed = await verifyThirdPartyDeviceRequest({ request,
+    bodySha256: createHash('sha256').update(rawBody).digest('hex'), expectedPath: envelope.path,
+    expectedSignatureVersion: 'v1', trustedPublicKeys: new Map([[source.deviceId, source.publicKey]]), env: {},
+  });
+  if (!signed.ok) return deny(signed.status, signed.code);
+  if (signed.deviceId !== source.deviceId) return deny(403, 'Pipeline signing source mismatch');
+  if (!env.AGLIT_ARTIFACTS) return deny(503, 'Employee replay protection unavailable');
+  const nonceKey = createHash('sha256').update(JSON.stringify([signed.deviceId, request.headers.get('x-aglit-request-nonce')])).digest('hex');
+  const claimed = await env.AGLIT_ARTIFACTS.put(`employee-delegation/nonces/${nonceKey}`, '1', { onlyIf: { etagDoesNotMatch: '*' } });
+  if (!claimed) return deny(409, 'Employee request nonce consumed');
+  // This is opaque transport only. The target must still decrypt and authorize
+  // the exact native grant, source, node, configuration and command custody.
+  return { kind: 'pipeline', targetDeviceId: target.deviceId, rawBody };
+}
 
 /** The relay authorizes enrolled endpoints using signed opaque envelopes.
  * Only the destination can parse or authorize application task/file/native-pipeline contents.
@@ -53,6 +78,8 @@ export async function authenticateEmployeeRequest(
     try { envelope = parseManagedDeviceEnvelope(JSON.parse(rawBody)); }
     catch { return deny(400, 'Encrypted employee envelope required'); }
     if (envelope.method !== request.method || envelope.path !== url.pathname || (!pipeline && envelope.agentId !== decodeURIComponent(route[1]))) return deny(403, 'Employee routing scope mismatch');
+    if (pipeline && envelope.agentId === `pipeline-device:${envelope.targetDeviceId}`)
+      return await authenticateOwnerPipelineRequest(request, env, envelope, rawBody);
     const enrolled = await enrolledTeamForDevice(env, envelope.sourceDeviceId);
     if (!enrolled) return deny(403, 'Employee team assignment unavailable');
     const trustedPublicKeys = enrolled.keys;
