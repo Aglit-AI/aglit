@@ -1066,6 +1066,9 @@ importers:
 
   packages/host-app:
     dependencies:
+      '@aglit-ai/host-setup-shared':
+        specifier: workspace:*
+        version: link:../host-setup-shared
       ws:
         specifier: 8.21.0
         version: 8.21.0

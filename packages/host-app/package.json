@@ -44,6 +44,7 @@
     "prepare:windows-store-submission": "node scripts/prepare-windows-store-submission.cjs"
   },
   "dependencies": {
+    "@aglit-ai/host-setup-shared": "workspace:*",
     "ws": "8.21.0"
   },
   "devDependencies": {
