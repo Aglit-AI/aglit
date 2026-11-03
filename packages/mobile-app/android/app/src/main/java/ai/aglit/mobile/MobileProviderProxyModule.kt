@@ -134,7 +134,7 @@ import java.util.concurrent.atomic.AtomicLong
           check(JSONObject(nativeProxyStop(old.handle)).optBoolean("ok"))
           synchronized(ownership) { lease = null }
         }
-        val root = File(context.noBackupFilesDir, "OnDeviceProviderProxy/$namespace/$provider"); check(root.mkdirs() || root.isDirectory); android.system.Os.chmod(root.absolutePath, 448)
+        val root = File(context.noBackupFilesDir.canonicalFile, "OnDeviceProviderProxy/$namespace/$provider"); check(root.mkdirs() || root.isDirectory); android.system.Os.chmod(root.absolutePath, 448)
         val bytes = ByteArray(32); SecureRandom().nextBytes(bytes); val nonce = bytes.joinToString("") { "%02x".format(it.toInt() and 255) }
         val result = JSONObject(nativeProxyStart(root.absolutePath, provider, nonce))
         if (!result.optBoolean("ok")) {
