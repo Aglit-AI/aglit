@@ -19,7 +19,7 @@ build({
       builder.onLoad({ filter: /.*/, namespace: 'pipeline-shared' }, args => ({
         contents: args.path === 'types'
           ? 'export {buildRuntimeApiPath,RuntimeApiEndpoint} from ' + JSON.stringify(source('packages/types/src/generated/runtime-api-types.ts')) + ';export {privateAssetRequest} from ' + JSON.stringify(source('packages/types/src/session-asset-reference.ts')) + ';'
-          : 'export {verifyRemoteBootstrapIdentity,pinKey,readVerifiedDeviceFingerprint} from ' + JSON.stringify(source('packages/public-api-client/src/browser-device-identity.ts')) + ';',
+          : 'export {verifyRemoteBootstrapIdentity,pinKey,readVerifiedDeviceFingerprint} from ' + JSON.stringify(source('packages/public-api-client/src/browser-device-identity.ts')) + ';export {GENERATED_PUBLIC_API_ROUTE_SPECS} from ' + JSON.stringify(source('packages/public-api-client/src/generated-routes.ts')) + ';',
         loader: 'ts', resolveDir: root,
       }));
       builder.onResolve({ filter: /^@aglit-ai\/(?:crypto|public-api-client)\// }, args => {
