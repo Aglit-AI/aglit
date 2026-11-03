@@ -1572,7 +1572,7 @@ function pythonBin() {
 async function getWdaRsdArguments(udid) {
   const entries = (await readPymobiledeviceTunnelMap())?.[udid];
   const usb = Array.isArray(entries)
-    ? entries.filter(entry => entry.interface === `usbmux-${udid}-USB`)
+    ? entries.filter(entry => entry.interface === `usbmux-${udid}-USB` || entry.interface === `usbmux-${udid}`)
     : [];
   if (usb.length !== 1 || net.isIP(usb[0]['tunnel-address']) !== 6 ||
       !Number.isInteger(usb[0]['tunnel-port']) || usb[0]['tunnel-port'] < 1 || usb[0]['tunnel-port'] > 65535) {
@@ -1867,7 +1867,7 @@ async function toWdaPointCoordinates(
 
 async function runWdaPythonAction(udid, payload, passcode) {
   const script = `
-import asyncio, json, os, sys, unicodedata
+import asyncio, base64, json, os, sys, unicodedata
 from pymobiledevice3.lockdown import create_using_usbmux
 from pymobiledevice3.services.wda import WdaServiceClient
 from pymobiledevice3.tunneld.api import TUNNELD_DEFAULT_ADDRESS, get_tunneld_devices
@@ -2771,11 +2771,12 @@ async def main():
             return True
         elif action == "screenshot":
             output_path = payload.get("outputPath")
-            if not output_path:
-                raise ValueError("screenshot requires outputPath")
             data = await client.get_screenshot(session_id=session_id)
-            with open(output_path, "wb") as f:
-                f.write(data)
+            if output_path:
+                with open(output_path, "wb") as f:
+                    f.write(data)
+            print(json.dumps({"ok": True, "sessionId": session_id, "pngBase64": base64.b64encode(data).decode("ascii")}))
+            return True
         elif action == "source":
             source = await client._request_json("GET", f"/session/{session_id}/source")
             print(json.dumps({"ok": True, "sessionId": session_id, "source": source.get("value", source)}))
