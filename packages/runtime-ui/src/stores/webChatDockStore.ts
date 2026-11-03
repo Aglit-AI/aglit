@@ -126,6 +126,7 @@ type WebChatDockState = {
   chats: MiniChatDescriptor[];
   replaceSavedChats: (chats: MiniChatDescriptor[]) => void;
   removeAutomaticChat: (chat: MiniChatDescriptor) => void;
+  forgetMissingRestoredChat: (accountScopeKey: string, chat: MiniChatDescriptor) => void;
   // Presentation cache only. Device receipt persistence is authoritative.
   viewedUpdates: Record<string, RuntimeApi.ChatViewedUpdateState>;
   viewedUpdateEpoch: number;
@@ -205,6 +206,7 @@ export const filterUniversalDockChats = (
   return chats.filter(
     chat =>
       (!options?.excludeIdentity || !sameDockEntry(chat, options.excludeIdentity)) &&
+      (chat.openReason !== 'restored' || Boolean(options?.authorizedChatKeys?.includes(miniChatIdentityKey(chat)))) &&
       (!options?.authorizedScopes ||
         options.authorizedChatKeys?.includes(miniChatIdentityKey(chat)) ||
         options.authorizedScopes.some(scope =>
@@ -410,6 +412,14 @@ export const useWebChatDockStore = create<WebChatDockState>((set, get) => ({
       };
     }),
   chats: [],
+  forgetMissingRestoredChat: (accountScopeKey, chat) => set(state => {
+    if (state.accountScopeKey !== accountScopeKey || chat.openReason !== 'restored' ||
+        !state.chats.some(current => current === chat && sameChat(current, chat))) return state;
+    const chats = state.chats.filter(current => !sameChat(current, chat));
+    persistChats(chats, accountScopeKey);
+    return { chats, chatRevealRequest: state.chatRevealRequest?.identityKey === miniChatIdentityKey(chat)
+      ? null : state.chatRevealRequest };
+  }),
   removeAutomaticChat: chat => set(state => {
     const existing = state.chats.find(candidate => sameChat(candidate, chat));
     if (!existing || existing.openReason === 'explicit') return state;
