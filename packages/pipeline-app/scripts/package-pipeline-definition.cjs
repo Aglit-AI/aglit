@@ -10,10 +10,11 @@ function text(value, maximum, label) {
   if (typeof value !== 'string' || !value.trim() || value.length > maximum || /[\x00-\x1f\x7f]/.test(value)) throw Error('Invalid pipeline ' + label);
 }
 function parsePipelineConfig(value) {
-  object(value, ['version', 'name', 'selfUpdate', 'description', 'cache', 'inputs', 'watch', 'stages'], 'configuration');
+  object(value, ['version', 'name', 'selfUpdate', 'description', 'cache', 'inputs', 'watch', 'stages', 'repair'], 'configuration');
   if (value.version !== 1) throw Error('Unsupported pipeline config version');
   text(value.name, 160, 'name');
   if(value.selfUpdate!==undefined&&typeof value.selfUpdate!=='boolean')throw Error('Invalid pipeline self-update policy');
+  if(value.repair!==undefined){object(value.repair,['enabled','notify'],'repair policy');if(Object.values(value.repair).some(item=>typeof item!=='boolean'))throw Error('Invalid pipeline repair policy');}
   if (value.description !== undefined) text(value.description, 2000, 'description');
   object(value.cache, ['directory'], 'cache');
   text(value.cache.directory, 1024, 'cache directory');
@@ -86,7 +87,7 @@ function parsePipelineConfig(value) {
   }
   sequence(value.stages, '', 0);
   // Clone so a caller cannot mutate a validated persisted plan through aliases.
-  return JSON.parse(JSON.stringify({...value,selfUpdate:value.selfUpdate ?? true}));
+  return JSON.parse(JSON.stringify({...value,selfUpdate:value.selfUpdate ?? true,repair:{enabled:value.repair?.enabled ?? true,notify:value.repair?.notify ?? true}}));
 }
 /** Lists are sequential, named parallel members split, following entries join.
  * Workflows are sequential commands belonging to their enclosing stage. */

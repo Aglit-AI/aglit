@@ -143,6 +143,7 @@ export function getDevicePipelineRuntime(): Service {
     agentAdapter: {
       start: input => agentRuntime().start(input),
       poll: reference => agentRuntime().poll(reference),
+      notifyRepair: input => agentRuntime().notifyRepair(input),
     },
     onError,
     },

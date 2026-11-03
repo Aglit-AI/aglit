@@ -1,0 +1,85 @@
+'use strict';
+const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),vm=require('node:vm'),crypto=require('node:crypto');
+const {stepRepair,repairable,isRepairActive,parseRepairResult}=require('./pipeline-automatic-repair.cjs');
+const {compilePipelineConfig}=require('./pipeline-config.cjs');
+const context={pipelineId:'pipeline',runId:'run',commandId:'windows/build',sourceCommit:'a'.repeat(40),configRevision:'b'.repeat(64),node:{employeeId:'original-worker'},cwd:'/owned/source',cacheDirectory:'/owned/cache',buildDirectory:'/owned/source',attemptId:'attempt',reason:'Missing local tool',readOnly:false};
+const report=(fields={})=>({kind:'aglit-pipeline-repair-v1',sourceCommit:context.sourceCommit,commandId:context.commandId,outcome:'repaired',retrySafe:true,summary:'Verified the original tool on this device',evidence:['test://original-tool-result'],...fields});
+function fixture(){
+ const holder={},notifications=[],starts=[];let receipt={status:'running',task:{taskId:'repair-task',runId:'repair-run',deviceId:'original-device'}};
+ const adapter={start:async input=>{starts.push(input);return receipt.task;},poll:async()=>receipt,notifyRepair:async value=>{notifications.push(value);return {delivered:true};}};
+ return {holder,notifications,starts,adapter,setReceipt:r=>receipt=r,step:extra=>stepRepair({holder,policy:{enabled:true,notify:true},context,adapter,save(){},...extra})};
+}
+test('repair defaults on with notifications; invalid policy is rejected before admission',()=>{
+ const input={version:1,name:'Fixture',cache:{directory:'~/.aglit-ai/pipelines/fixture'},stages:[{id:'build',command:'build'}]};
+ assert.deepEqual(compilePipelineConfig(input).config.repair,{enabled:true,notify:true});
+ assert.deepEqual(compilePipelineConfig({...input,repair:{enabled:false,notify:false}}).config.repair,{enabled:false,notify:false});
+ for(const repair of [{enabled:'yes'},{notify:1},{employeeId:'another-device'}])assert.throws(()=>compilePipelineConfig({...input,repair}));
+});
+test('one durable original-device task notifies once and authorizes one fresh retry after closure',async()=>{
+ const f=fixture();assert.equal((await f.step()).active,true);await f.step();assert.equal(f.starts.length,1);assert.equal(f.starts[0].node.employeeId,'original-worker');assert.equal(f.starts[0].cwd,'/owned/source');assert.match(f.starts[0].instruction,/Never edit its frozen source/);
+ assert.deepEqual(f.notifications.map(x=>x.event),['started']);
+ f.setReceipt({status:'succeeded',closureConfirmed:true,task:{taskId:'repair-task',runId:'repair-run',deviceId:'original-device'},result:{message:JSON.stringify(report()),truncated:false}});
+ assert.equal((await f.step()).retry,true);assert.equal((await f.step()).retry,undefined);assert.equal(f.starts.length,1);assert.deepEqual(f.notifications.map(x=>x.event),['started','repaired']);
+ const restored=JSON.parse(JSON.stringify(f.holder));assert.equal((await f.step({holder:restored})).retry,undefined);assert.equal(f.starts.length,1);
+});
+test('disabled repair stays idle; unavailable destination never substitutes another computer',async()=>{
+ const f=fixture();await f.step({policy:{enabled:false,notify:true}});assert.equal(f.starts.length,0);assert.equal(f.notifications.length,0);
+ await f.step({local:false});assert.equal(f.starts.length,0);assert.equal(f.holder.repair.phase,'blocked');assert.deepEqual(f.notifications.map(x=>x.event),['blocked']);
+ const silent=fixture();await silent.step({local:false,policy:{enabled:true,notify:false}});assert.equal(silent.notifications.length,0);
+});
+test('uncertain admission survives restart without duplicate task creation',async()=>{
+ const f=fixture();f.adapter.start=async()=>{f.starts.push('intent');throw Error('Connection ended after admission');};assert.equal((await f.step()).active,true);await f.step();assert.equal(f.starts.length,1);assert.equal(f.holder.repair.phase,'interrupted');
+ const noAdmission=fixture();noAdmission.adapter.start=async()=>{throw Object.assign(Error('No original owner'),{pipelineAgentAdmissionNotStarted:true});};assert.equal((await noAdmission.step()).active,false);assert.equal(noAdmission.holder.repair.phase,'blocked');
+});
+test('read-only diagnosis cannot turn unknown native closure into a safe retry',async()=>{
+ const f=fixture();const readOnly={...context,readOnly:true};await f.step({context:readOnly});assert.match(f.starts[0].instruction,/READ ONLY/);
+ f.setReceipt({status:'succeeded',closureConfirmed:true,result:{message:JSON.stringify(report()),truncated:false}});const value=await f.step({context:readOnly});assert.equal(value.retry,undefined);assert.equal(f.holder.repair.phase,'blocked');assert.equal(f.holder.repair.result.retrySafe,false);
+});
+test('provider closure can be observed later without re-admission; malformed outcomes never retry',async()=>{
+ const f=fixture();await f.step();f.setReceipt({status:'succeeded',closureConfirmed:false});assert.equal((await f.step()).active,true);assert.equal(f.holder.repair.phase,'interrupted');
+ f.setReceipt({status:'succeeded',closureConfirmed:true,result:{message:'I fixed it',truncated:false}});assert.equal((await f.step()).retry,undefined);assert.equal(f.starts.length,1);assert.equal(f.holder.repair.phase,'failed');
+ for(const value of [report({sourceCommit:'c'.repeat(40)}),report({commandId:'other'}),report({outcome:'blocked'}),{...report(),unknown:true}])assert.throws(()=>parseRepairResult({message:JSON.stringify(value),truncated:false},context));
+});
+test('healthy capacity/review waits and operator pauses are not repair loops',()=>{
+ assert.equal(repairable({status:'pending',waitReason:'Stage paused',attempts:[]}),false);
+ assert.equal(repairable({status:'pending',waitReason:'Waiting for App Store review',attempts:[{exitCode:0}]}),false);
+ assert.equal(repairable({status:'pending',waitReason:'No disk headroom',capacityWait:{},attempts:[]}),false);
+ assert.equal(repairable({status:'failed',attempts:[{closureConfirmed:true}]}),true);
+});
+test('actual destination reconciliation preserves failed native receipt while its same-device repair runs',async()=>{
+ const code=fs.readFileSync(path.join(__dirname,'device-pipeline-external.cjs'),'utf8');const helper=code.slice(code.indexOf('  async function repairOnOriginalDevice(row){'),code.indexOf('  async function createNativeAuthorization('));
+ let provider={status:'running',task:{taskId:'repair-task',runId:'repair-run',deviceId:'original-device'}},released=0,started=0;
+ const native={token:'token',status:'failed',exitCode:1,executionStarted:true,closureConfirmed:true,completedAt:new Date().toISOString(),error:'Original failure'};
+ const index={active:['receipt'],repairClaims:{}},row={id:'receipt',kind:'command',status:'running',sourceDeviceId:'source',pipelineId:context.pipelineId,runId:context.runId,nodeKey:context.commandId,sourceCommit:context.sourceCommit,attemptDirectory:'/owned/attempt',token:'token',executionStarted:true,repairContext:{...context,policy:{enabled:true,notify:true}}};
+ const scope={stepRepair,isRepairActive,options:{agentAdapter:{start:async()=>{started++;return provider.task;},poll:async()=>provider,notifyRepair:async()=>({delivered:true})}},deps:{read:()=>native,isDraining:()=>false},index,path,sha:value=>crypto.createHash('sha256').update(value).digest('hex'),copy:structuredClone,instant:()=>new Date().toISOString(),save(){},saveRow(){},retainResult(){},releaseParentCustody:async()=>{released++;return true;}};
+ vm.runInNewContext(helper+';this.observe=observe;',scope);
+ await scope.observe(row);assert.equal(row.status,'running');assert.equal(row.closureConfirmed,false);assert.equal(native.status,'failed');assert.equal(released,0);assert.equal(started,1);
+ provider={status:'succeeded',closureConfirmed:true,result:{message:JSON.stringify(report()),truncated:false}};await scope.observe(row);
+ assert.equal(row.status,'failed');assert.equal(row.exitCode,1);assert.equal(row.closureConfirmed,true);assert.equal(released,1);assert.equal(index.active.length,0);assert.equal(native.status,'failed');assert.equal(JSON.parse(row.result.message).retrySafe,true);
+});
+test('actual origin reconciliation retains repair ownership and retries only the original closed command',async()=>{
+ const code=fs.readFileSync(path.join(__dirname,'device-pipeline-service.cjs'),'utf8');
+ const repairCode=code.slice(code.indexOf('  async function repairRun(value,run){'),code.indexOf('  async function advance(value)'));
+ const ownerCode=code.slice(code.indexOf('  function controllerOwnerReferences(){'),code.indexOf('  async function controllerDrainInspection()'));
+ const f=fixture(),node={key:context.commandId,enabledByDefault:true,employeeId:'original-worker'},command={id:node.key,key:node.key,status:'failed',attempts:[{id:'attempt',kind:'command',status:'failed',closureConfirmed:true}]};
+ const run={...context,id:context.runId,config:{repair:{enabled:true,notify:true}},packagePath:'',nodes:[node],commands:[command]},value={id:context.pipelineId,activeRunId:run.id,gates:{}};
+ const scope={stepRepair,repairable,isRepairActive,parseRepairResult,path,process,clone:structuredClone,now:()=>new Date().toISOString(),saveRun(){},state:{pipelines:{pipeline:value}},getRunRecord:()=>run,external:()=>({controllerOwnerReferences:()=>[]}),options:{agentAdapter:f.adapter,executionAdapter:{requiresRemote:async()=>false}}};
+ vm.runInNewContext(repairCode+ownerCode+';this.repairRun=repairRun;this.owners=controllerOwnerReferences;',scope);
+ await scope.repairRun(value,run);assert.equal(f.starts.length,1);assert.equal(command.status,'failed');assert.equal(scope.owners()[0].reference.task.taskId,'repair-task');
+ f.setReceipt({status:'succeeded',closureConfirmed:true,result:{message:JSON.stringify(report()),truncated:false}});
+ await scope.repairRun(value,run);assert.equal(command.status,'pending');assert.equal(scope.owners().length,0);assert.equal(command.attempts[0].status,'failed');
+ command.status='failed';command.attempts.push({id:'retry',kind:'command',status:'failed',closureConfirmed:true});await scope.repairRun(value,run);await scope.repairRun(value,run);
+ assert.equal(f.starts.length,1);assert.equal(f.notifications.filter(x=>x.event==='retry-failed').length,1);
+});
+test('actual notification adapter targets only the authenticated local owner and rejects mismatched task ownership',async()=>{
+ const filename=path.resolve(__dirname,'../../desktop-app/api/src/services/core/device-pipeline-agent-adapter.ts'),source=fs.readFileSync(filename,'utf8');
+ let method=source.slice(source.indexOf('    async notifyRepair('),source.indexOf('    async poll('));
+ method=method.replace("await import('../remote/push-notification-service')",'await loadPush()');
+ const js=require('esbuild').transformSync('const adapter={'+method+'};this.notify=adapter.notifyRepair;', {loader:'ts'}).code;
+ const owner={deviceId:'original-device',agentId:'agent',workspaceId:'workspace',ownerEmail:'owner@example.test'},sent=[];
+ const scope={localOwner:async()=>owner,loadPush:async()=>({PushNotificationService:'push'}),dependencies:{resolve:()=>({sendToUser:async(...args)=>{sent.push(args);return [{success:true}];}})},APP_SCHEME:'aglit',URLSearchParams};
+ vm.runInNewContext(js,scope);
+ assert.equal((await scope.notify({event:'started',pipelineId:'p',runId:'r',commandId:'c',task:{...owner,taskId:'task'},summary:'SECRET diagnostic'})).delivered,true);
+ assert.deepEqual(Array.from(sent[0][3].recipientEmails),[owner.ownerEmail]);assert.equal(sent[0][0],null);assert.doesNotMatch(JSON.stringify(sent),/SECRET/);
+ await assert.rejects(scope.notify({event:'blocked',task:{...owner,ownerEmail:'other@example.test'}}),/owner differs/);assert.equal(sent.length,1);
+});
