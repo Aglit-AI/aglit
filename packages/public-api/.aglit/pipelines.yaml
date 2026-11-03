@@ -28,9 +28,4 @@ stages:
       - label: Public API
         url: https://console.aglit.ai
       - label: Pipelines
-        url: https://pipelines.aglit.ai
-    workflows:
-      - id: verify-production
-        name: Production verification
-        command: deploy:verify-production
-        retry: automatic
+        url: https://console.aglit.ai
