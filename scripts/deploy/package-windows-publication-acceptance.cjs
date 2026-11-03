@@ -10,6 +10,16 @@ const continuousSchema = require('./package-windows-publication-policy.schema.js
 const nativeBindingSchema = require('./package-cd-windows-native-input.schema.json').$defs.buildBinding;
 const { need } = files;
 const denied = 'Exact private Windows publication acceptance required';
+// A policy-shaped object is never consent. Only this module can mint a live
+// capability after holding the original private decision, receipt and assets.
+const publicationCapabilities = new WeakMap();
+function publicationPolicy(capability, context) {
+  const held = publicationCapabilities.get(capability);
+  need(held && context && Object.keys(context).length === Object.keys(held.context).length &&
+    Object.keys(held.context).every(key => context[key] === held.context[key]), denied);
+  held.verify();
+  return schema.properties.windowsSigningPolicy.const;
+}
 const directoryStamp = stat => [stat.dev, stat.ino, stat.uid, stat.gid, stat.mode].map(String).join(':');
 const sameAssets = (left, right) => left.length === right.length && left.every((row, i) =>
   row.name === right[i].name && row.size === right[i].size && row.sha256 === right[i].sha256);
@@ -124,7 +134,9 @@ async function admit(options) {
       assets.assertUnchanged();
     };
     verify();
-    return Object.freeze({ policy: schema.properties.windowsSigningPolicy.const, verify, close });
+    const capability = Object.freeze({ policy: schema.properties.windowsSigningPolicy.const, verify, close });
+    publicationCapabilities.set(capability, { context: Object.freeze({ ...options }), verify });
+    return capability;
   } catch (error) { close(); throw error; }
 }
-module.exports = { admit };
+module.exports = { admit, publicationPolicy };

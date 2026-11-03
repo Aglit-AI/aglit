@@ -2,6 +2,8 @@
 #import <React/RCTEventEmitter.h>
 #import <React/RCTViewManager.h>
 @interface RCT_EXTERN_MODULE(MobileVitreModule, RCTEventEmitter)
+RCT_EXTERN_METHOD(navigateForTab:(NSString *)tabId address:(NSString *)address resolver:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject)
+RCT_EXTERN_METHOD(navigationForTab:(NSString *)tabId operation:(NSString *)operation resolver:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject)
 RCT_EXTERN_METHOD(exchangeForTab:(NSString *)tabId identifier:(NSString *)identifier message:(NSString *)message resolver:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject)
 RCT_EXTERN_METHOD(cancelForTab:(NSString *)tabId identifier:(NSString *)identifier)
 RCT_EXTERN_METHOD(approveForTab:(NSString *)tabId identifier:(nonnull NSNumber *)identifier allow:(BOOL)allow)
@@ -21,6 +23,7 @@ RCT_EXPORT_VIEW_PROPERTY(tabId, NSString)
 @end
 
 @interface RCT_EXTERN_REMAP_MODULE(MobileVitreBrowserScope, MobileVitreBrowserScopeManager, RCTViewManager)
+RCT_EXPORT_VIEW_PROPERTY(profileId, NSString)
 RCT_EXPORT_VIEW_PROPERTY(linuxHandle, NSString)
 RCT_EXPORT_VIEW_PROPERTY(aglitCookies, NSString)
 @end

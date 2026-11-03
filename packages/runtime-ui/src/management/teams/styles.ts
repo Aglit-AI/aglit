@@ -7,3 +7,5 @@ export const navigationStyle = `
 .team-list-copy{min-width:0}.team-list-copy strong{display:block;font-size:14px;overflow-wrap:anywhere}.team-list-copy small{display:block;margin-top:6px;font-size:12px;color:var(--muted)}.team-list-arrow{font-size:20px;color:var(--muted)}
 @media(max-width:560px){.team-list-row{padding:18px 16px}}
 `;
+
+export const teamSecurityNoteStyle = `.team-security-note{margin:16px 0 24px;padding:12px 16px;border:1px solid var(--line);border-radius:10px;font-size:12px;line-height:1.6;color:var(--muted)}.team-security-note p{max-width:80ch;margin:0 0 8px}.team-security-note p:last-child{margin-bottom:0}`;

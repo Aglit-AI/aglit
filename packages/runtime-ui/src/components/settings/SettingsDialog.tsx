@@ -1,3 +1,4 @@
+import { AnywhereAccessSettings } from './AnywhereAccessSettings';
 import { ManagementSettings } from './ManagementSettings';
 import { SubscriptionIntroduction } from './SubscriptionIntroduction';
 import { ModelProxySettings } from '../setup/ModelProxySettings';
@@ -2309,6 +2310,8 @@ export const SettingsDialog = memo(function SettingsDialog({
         );
       case 'devices-overview':
         return (
+          <div className="space-y-4">
+          <AnywhereAccessSettings onChange={setBuilderAccessEnabled} />
           <div className={settingsCardClassName}>
             <div className="flex items-start gap-3">
               <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-emerald-500/10">
@@ -2341,6 +2344,7 @@ export const SettingsDialog = memo(function SettingsDialog({
                 </div>
               )}
             </div>
+          </div>
           </div>
         );
       case 'billing-overview':

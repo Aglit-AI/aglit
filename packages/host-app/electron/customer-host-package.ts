@@ -187,7 +187,7 @@ export function isCustomerHostPackage(runtime: {
     // Preserve the isolated legacy customer bundle. New customer releases retain
     // the standard app identity, so the same signed app can run managed or personal.
     if (!customerMacStoreMode()&&/<key>CFBundleIdentifier<\/key>\s*<string>ai\.aglit\.customer-host<\/string>/.test(plist)) return true;
-    if (!(customerMacStoreMode()?/<key>CFBundleIdentifier<\/key>\s*<string>ai\.aglit\.desktop\.store<\/string>/:/<key>CFBundleIdentifier<\/key>\s*<string>ai\.aglit\.desktop<\/string>/).test(plist) ||
+    if (!(customerMacStoreMode()?/<key>CFBundleIdentifier<\/key>\s*<string>ai\.aglit\.mobile<\/string>/:/<key>CFBundleIdentifier<\/key>\s*<string>ai\.aglit\.desktop<\/string>/).test(plist) ||
         hasManagedCustomerEnvironment() || process.env.AGLIT_REMOTE_ACCESS_DEVICE_ID) return false;
     } else {
       if (path.basename(process.execPath).toLowerCase() !== 'aglit ai.exe' ||

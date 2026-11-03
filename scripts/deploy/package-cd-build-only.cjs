@@ -17,6 +17,15 @@ function completedBuild(config,target,source,stateFile,state){
  if(attempt.exitCode!==0||attempt.signal!==null||!Number.isFinite(Date.parse(attempt.completedAt))||
     attempt.runId!==state.execution.run.id||state.execution.run.sourceCommit!==source||
     state.signature!==cd.releaseSignature(config,target))throw Error('Original completed build evidence differs');
+ if(target.package==='packages/public-api'){
+  if(state.publicApiArtifactImport!==undefined)throw Error('Imported artifacts are not a local builder receipt');
+  const plan=target.pipelinePlan,execution=state.execution;
+  if(state.id!==target.id||state.package!==target.package||execution.run.pipelineId!==(config.report?.runner||'agle')+':'+target.id||
+     execution.config?.sourceCommit!==source||execution.config.file!==plan.file||execution.config.sha256!==plan.sha256||execution.config.branch!==plan.branch||
+     JSON.stringify(execution.steps)!==JSON.stringify(plan.steps)||state.sourceAdmission!==undefined)
+   throw Error('Completed PublicAPI build execution differs from the committed plan');
+  return {runId:execution.run.id,buildAttemptId:attempt.id};
+ }
  if(!sourcePolicy.controllerAdmission(state,target))throw Error('Completed build has no original source admission; it cannot be qualified retrospectively');
  const held=files.read(state.sourceAdmission.file),admission=held&&JSON.parse(held.bytes);
  if(!admission||held.sha256!==state.sourceAdmission.sha256||admission.stateFile!==stateFile||
@@ -39,7 +48,10 @@ async function runBuildOnly(args){
  const source=options['--source'];
  if(execFileSync('git',['rev-parse','HEAD'],{cwd:target.directory,encoding:'utf8',timeout:10000}).trim()!==source)throw Error('Configured source checkout differs from the requested commit');
  cd.applyPackagePipeline(target,target.directory,source,config);
- if(!sourcePolicy.selected(target)||!sourcePolicy.buildInputConfigured(target))throw Error('A configured native build with committed finish-admitted policy is required');
+ if(target.package==='packages/public-api'){
+  if(target.pipelinePlan?.file!=='packages/public-api/.aglit/pipelines.yaml'||target.pipelinePlan.steps[0]?.id!=='build')
+   throw Error('The complete committed PublicAPI pipeline is required');
+ }else if(!sourcePolicy.selected(target)||!sourcePolicy.buildInputConfigured(target))throw Error('A configured native build with committed finish-admitted policy is required');
  fs.mkdirSync(config.stateDirectory,{recursive:true,mode:0o700});
  const stateFile=path.join(config.stateDirectory,target.id+'.json');
  const before=readState(stateFile),existing=completedBuild(config,target,source,stateFile,before);
@@ -57,7 +69,7 @@ async function runBuildOnly(args){
  if(completed)return {kind:'aglit-package-cd-build-only-v1',status:'succeeded',targetId:target.id,sourceCommit:source,stateFile,reused:false,...completed};
  if(!admitted&&state&&['paused','waiting'].includes(state.phase)&&state.stage==='build')
   return {kind:'aglit-package-cd-build-only-v1',status:'deferred',targetId:target.id,sourceCommit:source,stateFile,commandStarted:false,phase:state.phase,reason:state.phase==='paused'?'build-paused':state.error?'capacity-or-admission':'build-not-admitted'};
- throw Error('Build did not produce a verified completed attempt and original source admission; inspect normal package state');
+ throw Error('Build did not produce a verified completed attempt and required source evidence; inspect normal package state');
 }
 if(require.main===module)runBuildOnly(process.argv.slice(2)).then(result=>{console.log(JSON.stringify(result));if(result.status==='deferred')process.exitCode=75;}).catch(error=>{console.error(error.message);process.exitCode=1;});
 module.exports={runBuildOnly};

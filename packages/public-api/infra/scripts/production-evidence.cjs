@@ -52,7 +52,7 @@ function snapshot(){
   const manifest=JSON.parse(committed('packages/public-api/package.json'));
   if(manifest.name!=='@aglit-ai/public-api'||manifest.scripts?.deploy!=='pnpm run security-scan && node infra/scripts/deploy-hybrid.js'||
       manifest.scripts?.['deploy:verify-production']!=='node infra/scripts/verify-production.cjs'||manifest.scripts.predeploy!==undefined||manifest.scripts.postdeploy!==undefined)fail();
-  for(const name of ['deploy-hybrid.js','deployment-error.cjs','production-evidence.cjs','production-receipt.cjs','verify-production.cjs','verify-remote-ui.cjs','reconcile-cli-production.cjs','cli-publication-quiescence.cjs'])committed('packages/public-api/infra/scripts/'+name);
+  for(const name of ['deploy-hybrid.js','deployment-error.cjs','production-evidence.cjs','public-http-failure.schema.json','production-receipt.cjs','verify-production.cjs','verify-remote-ui.cjs','reconcile-cli-production.cjs','cli-publication-quiescence.cjs'])committed('packages/public-api/infra/scripts/'+name);
   const workers=bindings.map(binding=>{
     const config=committed('packages/public-api/'+binding.config),top=config.toString('utf8').split(/^\s*\[/m)[0];
     if(top.match(/^name\s*=\s*"([^"]+)"\s*(?:#.*)?$/m)?.[1]!==binding.name||top.match(/^account_id\s*=\s*"([^"]+)"\s*(?:#.*)?$/m)?.[1]!==accountId)fail();
@@ -158,9 +158,32 @@ async function inspect(worker,expected,credential,deadline){
   if(expected&&!equal(first,expected))fail();await verifyContent(worker,credential,first,deadline);
   if(!equal(first,await active(worker,credential,deadline)))fail();return first;
 }
+// Only this module can mint a recoverable public HTTP observation. Arbitrary
+// exceptions, provider failures and caller-shaped objects never become evidence.
+const publicFailures=new WeakMap();
+function publicFailure(value,snapshot,notBefore=0,notAfter=Date.now()){
+  closed(value,['kind','url','expectedStatus','status','observedAt','bodySha256','bodyBytes']);
+  const urls=new Map([
+    ...snapshot.uiAssets.map(asset=>{if(!/^assets\/[A-Za-z0-9_.-]+\.(?:js|css)$/.test(asset.asset))fail();return ['https://console.aglit.ai/remote-access/'+asset.asset,200];}),
+    ['https://console.aglit.ai/health',200],['https://3p-api.aglit.ai/health',200],
+    ['https://pipelines.aglit.ai/api/pipeline/package-cd',401],['https://teams.aglit.ai/api/team/access',401],
+  ]);
+  if(value.kind!=='aglit-public-http-status-failure-v1'||typeof value.url!=='string'||value.url.length>2048||urls.get(value.url)!==value.expectedStatus||
+      !Number.isInteger(value.status)||value.status<100||value.status>599||value.status===value.expectedStatus||
+      !Number.isSafeInteger(value.observedAt)||value.observedAt<notBefore||value.observedAt>notAfter||
+      !/^[a-f0-9]{64}$/.test(value.bodySha256||'')||!Number.isSafeInteger(value.bodyBytes)||value.bodyBytes<0||value.bodyBytes>65536)fail();
+  return value;
+}
+function recoverPublicFailure(error,snapshot,notBefore){
+  const value=publicFailures.get(error);if(!value)throw error;
+  return publicFailure(value,snapshot,notBefore);
+}
 async function request(url,status,deadline,maximum=2*1024*1024){
     const response=await fetch(url,{method:'GET',redirect:'error',credentials:'omit',cache:'no-store',headers:{'Cache-Control':'no-cache',Pragma:'no-cache'},signal:AbortSignal.any([deadline,AbortSignal.timeout(15000)])});
-    if(response.status!==status){await response.body?.cancel();fail();}
+    if(response.status!==status){
+      const bytes=await body(response,65536),error=Error('Public HTTP status does not match the original publication');
+      publicFailures.set(error,Object.freeze({kind:'aglit-public-http-status-failure-v1',url,expectedStatus:status,status:response.status,observedAt:Date.now(),bodySha256:files.hash(bytes),bodyBytes:bytes.length}));throw error;
+    }
     const bytes=await body(response,maximum);return {response,bytes};
 }
 async function verifyUi(snapshot,deadline){
@@ -186,4 +209,4 @@ async function publicChecks(snapshot,deadline){
   }
   return probes;
 }
-module.exports={root,packageRoot,accountId,bindings,uuid,sha,fail,equal,ordered,closed,owner,ownerMatches,read,snapshot,unchanged,token,active,version,inspect,verifyUi,publicChecks};
+module.exports={root,packageRoot,accountId,bindings,uuid,sha,fail,equal,ordered,closed,owner,ownerMatches,read,snapshot,unchanged,token,active,version,inspect,verifyUi,publicChecks,publicFailure,recoverPublicFailure};

@@ -20,6 +20,7 @@ const {automaticRetryDecision,capacityWaitRecord}=require('./package-cd-automati
 const dispatch = require('./package-cd-dispatcher.cjs');
 const sourcePolicy = require('../../../scripts/deploy/package-source-policy.cjs');
 const receiptFiles = require('../../../scripts/deploy/package-receipt-files.cjs');
+const sourceReadTransport = require('../../../scripts/deploy/package-source-read-transport.cjs');
 const {targetPipeline}=require('./package-pipeline-config.cjs');
 const {reportingMobileReleaseCapability}=require('./package-cd-mobile.cjs');
 const {readMobileCandidate}=require('./package-cd-mobile-candidate.cjs');
@@ -45,10 +46,15 @@ function object(value, keys, label) {
   if (!value || typeof value !== 'object' || Array.isArray(value) || Object.keys(value).some(key => !keys.includes(key))) throw Error(`Invalid ${label}`);
 }
 function configAt(file) {
-  const config = JSON.parse(fs.readFileSync(file, 'utf8'));
-  object(config, ['branch', 'stateDirectory', 'intervalSeconds', 'targets', 'report'], 'CD config');
+  const configBytes = fs.readFileSync(file, 'utf8'), config = JSON.parse(configBytes);
+  object(config, ['branch', 'stateDirectory', 'intervalSeconds', 'targets', 'report', 'sourceReadTransport'], 'CD config');
   if (!/^[A-Za-z0-9][A-Za-z0-9._/-]*$/.test(config.branch || '') || !path.isAbsolute(config.stateDirectory || '') || !Array.isArray(config.targets) || !config.targets.length) throw Error('Set branch, absolute stateDirectory and targets');
   if (!Number.isInteger(config.intervalSeconds) || config.intervalSeconds < 15 || config.intervalSeconds > 3600) throw Error('intervalSeconds must be 15–3600');
+  if (config.sourceReadTransport !== undefined) {
+    sourceReadTransport.validate(config.sourceReadTransport);
+    const held = receiptFiles.read(file);
+    if (config.branch !== 'master' || !held || !held.bytes.equals(Buffer.from(configBytes))) throw Error('Private original master source transport configuration required');
+  }
   if (config.report !== undefined) {
     if(config.report?.runner!==undefined) {
       object(config.report,['runner','credentialPath'],'CD runner report config');
@@ -97,7 +103,7 @@ function write(file, value) {
   fs.writeFileSync(temporary, `${JSON.stringify(value, null, 2)}\n`, { mode: 0o600 });
   fs.renameSync(temporary, file);
 }
-async function run(directory, args, sourceCommit, stateDirectory, onCommand, nativeBuildInput, recorder, stepId, employeeId, sourceAdmission, macNotaryProfile) {
+async function run(directory, args, sourceCommit, stateDirectory, onCommand, nativeBuildInput, recorder, stepId, employeeId, sourceAdmission, macNotaryProfile, artifactImport) {
   const command = nativePackageManager('pnpm');
   const env = { ...process.env, NX_DAEMON:'false', AGLIT_PACKAGE_CD_SOURCE_COMMIT: sourceCommit, AGLIT_PACKAGE_CD_STATE_DIRECTORY:stateDirectory };
   delete env[sourcePolicy.ENV];
@@ -112,8 +118,24 @@ async function run(directory, args, sourceCommit, stateDirectory, onCommand, nat
     if(process.platform!=='darwin'||args.length!==4||args[0]!=='--dir'||args[1]!=='packages/desktop-app'||args[2]!=='run'||typeof macNotaryProfile!=='string'||!/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(macNotaryProfile))throw Error('Mac Desktop notarization profile scope changed');
     env.APPLE_NOTARY_PROFILE=macNotaryProfile;
   }
-  const execute=(begin,onOutput)=>storage.run(command.executable,[...command.args,...args],{cwd:directory,stdio:'inherit',shell:false,env},storage.configuration(directory,stateDirectory),()=>{onCommand?.();begin?.();sourceAdmission?.(env);},onOutput);
-  return recorder?recorder.run(stepId,env,execute):execute();
+  if(artifactImport!==undefined){
+    object(artifactImport,['builderRunId','targetId','builder'],'PublicAPI artifact import');
+    if(artifactImport.builder!==undefined)require('../../../scripts/deploy/public-api-artifact-handoff.cjs').builderSelector(artifactImport.builder);
+    if(stepId!=='build'||args.length!==4||args[0]!=='--dir'||args[1]!=='packages/public-api'||args[2]!=='run'||!/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(artifactImport.builderRunId||'')||!/^[a-z0-9][a-z0-9-]{0,63}$/.test(artifactImport.targetId||'')||nativeBuildInput!==undefined||employeeId!==undefined)throw Error('Closed PublicAPI build artifact import required');
+  }
+  const execute=async(begin,onOutput)=>{
+    const executable=artifactImport?process.execPath:command.executable;
+    const selected=artifactImport?[path.join(directory,'scripts/deploy/public-api-artifact-handoff.cjs'),'--import','--target',artifactImport.targetId,'--source',sourceCommit,'--run',artifactImport.builderRunId,...(artifactImport.builder!==undefined?['--builder',artifactImport.builder]:[])]:[...command.args,...args];
+    const result=await storage.run(executable,selected,{cwd:directory,stdio:'inherit',shell:false,env},storage.configuration(directory,stateDirectory),()=>{onCommand?.();begin?.();sourceAdmission?.(env);},onOutput);
+    if(artifactImport){
+      const state=JSON.parse(fs.readFileSync(path.join(stateDirectory,artifactImport.targetId+'.json'),'utf8')),attempt=state.execution?.attempts.at(-1);
+      const receipt=require('../../../scripts/deploy/public-api-artifact-handoff.cjs').importedReceipt(stateDirectory,attempt.id);
+      if(receipt.value.sourceCommit!==sourceCommit||receipt.value.localRunId!==state.execution.run.id||receipt.value.localAttemptId!==attempt.id||receipt.value.provenance.builderRunId!==artifactImport.builderRunId||(receipt.value.provenance.builder??'brian')!==(artifactImport.builder??'brian'))throw Error('Original import command receipt differs');
+      return {...result,artifactImport:receipt.value.provenance};
+    }
+    return result;
+  };
+  return recorder?recorder.run(stepId,env,execute,artifactImport?'artifact-import':undefined):execute();
 }
 
 function stageScript(stage,target) {
@@ -210,9 +232,10 @@ function affected(directory, packagePath, previous, current, extraInputs = [], r
   include([...packages.values()].find(entry => entry.path === packagePath));
   return changed.some(file => included.size === 0 || [...included, ...extraInputs].some(prefix => file === prefix || file.startsWith(`${prefix.replace(/\/$/, '')}/`)) || (rootScriptScope === 'all' && file.startsWith('scripts/')) || /^(package.json|pnpm-lock.yaml|pnpm-workspace.yaml|nx.json|tsconfig[^/]*|\.npmrc)$/.test(file));
 }
-async function latestRemoteHead(directory, branch, stateDirectory) {
+async function latestRemoteHead(directory, branch, stateDirectory, transport) {
   const ref = `refs/heads/${branch}`;
   const observe = () => {
+    if (transport !== undefined) return sourceReadTransport.observe(directory, branch, transport);
     const rows = git(directory, ['ls-remote', '--exit-code', '--refs', 'origin', ref]).split('\n');
     if (rows.length !== 1) throw Error('Release branch head is unavailable');
     const [sha, name] = rows[0].split(/\s+/);
@@ -223,7 +246,8 @@ async function latestRemoteHead(directory, branch, stateDirectory) {
     const sha = observe();
     // Import objects only. Keep the frozen checkout, index, FETCH_HEAD and
     // remote-tracking refs unchanged while inspecting a newer release source.
-    await storage.run('git', ['fetch', '--no-tags', '--no-auto-maintenance', '--no-recurse-submodules',
+    if (transport !== undefined) sourceReadTransport.localCommit(directory, sha);
+    else await storage.run('git', ['fetch', '--no-tags', '--no-auto-maintenance', '--no-recurse-submodules',
       '--no-write-fetch-head', '--refmap=', 'origin', sha],{cwd:directory,stdio:'inherit',shell:false,env:{...process.env,GIT_TERMINAL_PROMPT:'0'}},storage.configuration(directory,stateDirectory));
     if (observe() === sha) return sha;
   }
@@ -469,10 +493,15 @@ async function readBuildCurrent(config, target) {
 }
 function releaseSignature(config, target) {
   const buildScript = target.buildScript ?? 'build', rootScriptScope = target.rootScriptScope ?? 'all';
-  return JSON.stringify([target.package, path.resolve(target.directory), config.branch, target.stages, target.inputs || [], ...(buildScript === 'build' ? [] : [buildScript]), ...(rootScriptScope === 'all' ? [] : [{ rootScriptScope }]),...(target.nativeBuildInput===undefined?[]:[{nativeBuildInput:target.nativeBuildInput}]),...(target.macNotaryProfile===undefined?[]:[{macNotaryProfile:target.macNotaryProfile}]),...(sourcePolicy.selected(target)?[process.platform==='win32'?{windowsPublicationSourcePolicy:sourcePolicy.MODE}:{macPublicationSourcePolicy:sourcePolicy.MODE}]:[]),...(target.pipelinePlan&&(target.pipelinePlan.steps.some(step=>step.employeeId)||target.pipelinePlan.steps.slice(1).some(step=>step.script!==stageScript(step.id)))?[{pipelineCommands:target.pipelinePlan.steps}]:[]),...(target.pipelinePlan?.dependencies?[{pipelineDependencies:target.pipelinePlan.dependencies}]:[])]);
+  return JSON.stringify([target.package, path.resolve(target.directory), config.branch, target.stages, target.inputs || [], ...(buildScript === 'build' ? [] : [buildScript]), ...(rootScriptScope === 'all' ? [] : [{ rootScriptScope }]),...(config.sourceReadTransport===undefined?[]:[{sourceReadTransport:config.sourceReadTransport}]),...(target.nativeBuildInput===undefined?[]:[{nativeBuildInput:target.nativeBuildInput}]),...(target.macNotaryProfile===undefined?[]:[{macNotaryProfile:target.macNotaryProfile}]),...(sourcePolicy.selected(target)?[process.platform==='win32'?{windowsPublicationSourcePolicy:sourcePolicy.MODE}:{macPublicationSourcePolicy:sourcePolicy.MODE}]:[]),...(target.pipelinePlan&&(target.pipelinePlan.steps.some(step=>step.employeeId)||target.pipelinePlan.steps.slice(1).some(step=>step.script!==stageScript(step.id)))?[{pipelineCommands:target.pipelinePlan.steps}]:[]),...(target.pipelinePlan?.dependencies?[{pipelineDependencies:target.pipelinePlan.dependencies}]:[])]);
 }
 async function release(config, target, retry, stopped, recovery = {}) {
   target={...target}; // Freeze this invocation; later config reads cannot alter it.
+  if(recovery.publicApiArtifactImport!==undefined){
+    object(recovery.publicApiArtifactImport,['builderRunId','builder'],'PublicAPI artifact import recovery');
+    if(recovery.publicApiArtifactImport.builder!==undefined)require('../../../scripts/deploy/public-api-artifact-handoff.cjs').builderSelector(recovery.publicApiArtifactImport.builder);
+    if(target.package!=='packages/public-api'||recovery.stateFile!==undefined||!/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(recovery.publicApiArtifactImport.builderRunId||''))throw Error('Only an original configured PublicAPI import is supported');
+  }
   const directory = target.directory;
   const statusFile = recovery.stateFile || path.join(config.stateDirectory, `${target.id}.json`);
   let recorder;
@@ -601,7 +630,10 @@ async function release(config, target, retry, stopped, recovery = {}) {
       state.phase = 'building'; state.stage = 'build'; await save();
       let admittedHead;
       const admitBuild = async () => {
-        if(state.sourcePolicyEligible===true)admittedHead=await latestRemoteHead(directory,config.branch,config.stateDirectory);
+        if(state.sourcePolicyEligible===true)admittedHead=await latestRemoteHead(directory,config.branch,config.stateDirectory,config.sourceReadTransport);
+        if(config.sourceReadTransport!==undefined&&state.sourcePolicyEligible===true&&admittedHead!==sha){
+          state.phase='waiting';state.error='Original owner source head differs from the frozen native build';await save();return false;
+        }
         if (stopped()) { state.phase = 'waiting'; await save(); return false; }
         const gate = await readGate(config, target, 'build');
         state.gateObservations = [...state.gateObservations.filter(value => value.stage !== 'build'), gate];
@@ -626,11 +658,16 @@ async function release(config, target, retry, stopped, recovery = {}) {
         if(state.sourcePolicyEligible!==true||!sourcePolicy.selected(target))return;
         // A changed head before native admission retains the strict legacy
         // publication rule; it cannot retrospectively qualify this build.
-        const current=git(directory,['ls-remote','--exit-code','--refs','origin','refs/heads/'+config.branch]).split(/\s+/)[0];
+        const current=config.sourceReadTransport===undefined ? git(directory,['ls-remote','--exit-code','--refs','origin','refs/heads/'+config.branch]).split(/\s+/)[0]
+          : sourceReadTransport.admissionHead(directory,config.branch,config.sourceReadTransport,sha,admittedHead);
         if(current!==sha||admittedHead!==sha)return;
         state.sourceAdmission=sourcePolicy.admit({state,target,stateFile:statusFile});persist();
         env[sourcePolicy.ENV]=JSON.stringify(state.sourceAdmission);
-      },target.macNotaryProfile);
+      },target.macNotaryProfile,recovery.publicApiArtifactImport&&{...recovery.publicApiArtifactImport,targetId:target.id});
+      if(recovery.publicApiArtifactImport){
+        const attempt=state.execution.attempts.at(-1),receipt=require('../../../scripts/deploy/public-api-artifact-handoff.cjs').importedReceipt(config.stateDirectory,attempt.id);
+        state.publicApiArtifactImport={file:receipt.file,sha256:receipt.sha256,provenance:receipt.value.provenance};
+      }
       if (recovery.stage === 'build') recoveredStage = true;
       state.phase = 'ready'; delete state.stage; await save();
     }
@@ -647,7 +684,7 @@ async function release(config, target, retry, stopped, recovery = {}) {
       let newest;
       try {
         storage.assertCapacity(storage.configuration(directory, config.stateDirectory));
-        newest = await latestRemoteHead(directory, config.branch, config.stateDirectory);
+        newest = await latestRemoteHead(directory, config.branch, config.stateDirectory, config.sourceReadTransport);
       } catch (error) {
         if(pausedCanary)assertPausedState();
         if(error.nativeClosureUnconfirmed){state.stage=stage;throw error;}

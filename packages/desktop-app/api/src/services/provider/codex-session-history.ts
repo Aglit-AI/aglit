@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
+import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { CodexHistory, validateCodexHistoryBinding, type CodexHistoryBinding, type CodexHistoryOwner } from '@aglit-ai/runtime-api/provider/codex-history';
 import { createNativeImportReader, installOwnerPlan, type NativeImportReader } from '@aglit-ai/runtime-api/provider/history-import';
@@ -40,10 +41,14 @@ export type NativeSessionHistoryScope = {
   profileRoot: string; employeeRoot: string; sourceSessionId: string; sessionPath: string;
   originalDeviceId: string; agentId: string; agentName: string; accountNamespace: string; originalCodexHome: string;
   deviceNative?: boolean;
+  nativeExecution?: boolean;
+  nativeModelProvider?: string;
   assertCurrent(): Promise<void>;
 };
 
 const DEVICE_NATIVE_SOURCE = 'device-native-codex';
+const deviceNativeResumeSupported = process.platform === 'darwin' && process.arch === 'arm64';
+const sameBinding = (a: any, b: any) => ['version', 'originalDeviceId', 'agentId', 'accountNamespace', 'threadId', 'originalCodexHome', 'rolloutPath'].every(key => a?.[key] === b?.[key]);
 async function nativeHistoryOwner(storage: FileStorageManager, agentId: string,
   profileRoot: string, originalDeviceId: string, config: Record<string, any> = {}) {
   const local = readCustomerGuestLocalOwner(profileRoot);
@@ -107,11 +112,89 @@ async function admitDeviceNativeHistory(storage: FileStorageManager, agentId: st
   return Object.freeze(scope);
 }
 
+/** Metadata and delivery state are per native thread. The rollout stays in the
+ * OS user's original home; no transcript or provider configuration is copied. */
+async function admitDeviceNativeExecution(storage: FileStorageManager, agentId: string, threadId: string): Promise<NativeSessionHistoryScope> {
+  if (!deviceNativeResumeSupported) throw scopeDenied('Native resume is not qualified on this platform');
+  const parent = await admitDeviceNativeHistory(storage, agentId);
+  const pointerFile = storage.getFullFilePath(['sessions', threadId, 'session-config.json'], { ensureParent: false });
+  const pointer = readConfig(pointerFile);
+  if (pointer?.agentId !== agentId || pointer?.deviceId !== parent.originalDeviceId ||
+      pointer?.nativeHistorySourceSessionId !== DEVICE_NATIVE_SOURCE) throw scopeDenied('Original native thread pointer required');
+  let binding = validateCodexHistoryBinding(pointer.nativeCodexHistory, parent);
+  if (binding.threadId !== threadId) throw scopeDenied('Original native thread required');
+  const original = await withNativeSessionHistory(parent, async (_history, owner) => owner.request('thread/read', { threadId, includeTurns: false }));
+  if (original?.thread?.id !== threadId || typeof original.thread.modelProvider !== 'string' ||
+      !/^[A-Za-z0-9_-]{1,64}$/.test(original.thread.modelProvider)) throw scopeDenied('Original native model provider required');
+  binding = nativeThreadBinding(parent, threadId, original.thread.path);
+  if (!binding.rolloutPath) throw scopeDenied('Original native rollout unavailable');
+  await persistNativeSessionHistory(storage, parent, binding, false);
+  const sessionPath = path.join(parent.employeeRoot, 'sessions', threadId);
+  fs.mkdirSync(sessionPath, { recursive: true }); canonicalDirectory(sessionPath);
+  const file = path.join(sessionPath, 'session-config.json');
+  const expected = { agentId, deviceId: parent.originalDeviceId, sessionId: threadId,
+    nativeHistoryExecutionSourceSessionId: DEVICE_NATIVE_SOURCE, nativeHistoryAccountNamespace: parent.accountNamespace,
+    nativeCodexHistory: binding };
+  await ensureSessionConfigFile(file, expected, current => {
+    if (current.agentId !== agentId || current.deviceId !== parent.originalDeviceId ||
+        current.nativeHistoryExecutionSourceSessionId !== DEVICE_NATIVE_SOURCE ||
+        !sameBinding(current.nativeCodexHistory, binding)) throw scopeDenied('Native delivery owner changed');
+    return {};
+  });
+  const scope: NativeSessionHistoryScope = { ...parent, deviceNative: false, nativeExecution: true,
+    sourceSessionId: threadId, sessionPath, nativeModelProvider: original.thread.modelProvider, assertCurrent: async () => {
+      await parent.assertCurrent();
+      const saved = readConfig(file), pointer = readConfig(pointerFile);
+      if (canonicalDirectory(sessionPath) !== sessionPath || saved?.agentId !== agentId || saved?.deviceId !== parent.originalDeviceId ||
+          saved?.nativeHistoryExecutionSourceSessionId !== DEVICE_NATIVE_SOURCE || saved?.nativeHistoryAccountNamespace !== parent.accountNamespace ||
+          pointer?.nativeHistorySourceSessionId !== DEVICE_NATIVE_SOURCE || pointer?.agentId !== agentId || pointer?.deviceId !== parent.originalDeviceId ||
+          !sameBinding(saved?.nativeCodexHistory, binding) || !sameBinding(pointer?.nativeCodexHistory, binding))
+        throw scopeDenied('Original native delivery authority changed');
+      const stat = fs.lstatSync(binding.rolloutPath!);
+      if (!stat.isFile() || stat.isSymbolicLink() || stat.nlink !== 1 || fs.realpathSync(binding.rolloutPath!) !== binding.rolloutPath ||
+          !binding.rolloutPath!.startsWith(parent.originalCodexHome + path.sep)) throw scopeDenied('Original native rollout changed');
+    } };
+  await scope.assertCurrent(); return Object.freeze(scope);
+}
+
+/** Coordinate with the original native writer. Each execution retains private MCP
+ * configuration and auth. The original native SQLite store remains authoritative;
+ * paginated history cannot resume from a separate index. Native locking arbitrates the race. */
+export async function prepareNativeHistoryExecutionHome(scope: NativeSessionHistoryScope, executionHome: string): Promise<void> {
+  if (!scope.nativeExecution) return;
+  await scope.assertCurrent();
+  if (execFileSync(nativeHistoryExecutable(), ['--version'], { encoding: 'utf8', timeout: 5000 }).trim() !== 'codex-cli 0.166.0')
+    throw scopeDenied('Qualified native writer-lock protocol required');
+  const expected = path.join(scope.sessionPath, '.codex-home', '.codex');
+  if (process.platform === 'win32' || executionHome !== expected || canonicalDirectory(executionHome) !== expected)
+    throw scopeDenied('Qualified private native execution home required');
+  const db = path.join(scope.originalCodexHome, 'state_5.sqlite');
+  const dbStat = fs.lstatSync(db);
+  if (!dbStat.isFile() || dbStat.isSymbolicLink() || dbStat.nlink !== 1 || fs.realpathSync(db) !== db ||
+      process.getuid && dbStat.uid !== process.getuid()) throw scopeDenied('Original native SQLite owner required');
+  const locks = path.join(scope.originalCodexHome, 'thread-writer-locks');
+  fs.mkdirSync(locks, { recursive: true }); canonicalDirectory(locks);
+  if (process.getuid && fs.lstatSync(locks).uid !== process.getuid()) throw scopeDenied('Original native writer lock owner required');
+  const link = path.join(executionHome, 'thread-writer-locks');
+  if (fs.existsSync(link) || (() => { try { fs.lstatSync(link); return true; } catch { return false; } })()) {
+    const stat = fs.lstatSync(link);
+    if (stat.isSymbolicLink()) {
+      if (fs.readlinkSync(link) !== locks) throw scopeDenied('Native writer coordination changed');
+    } else {
+      if (!stat.isDirectory() || fs.readdirSync(link).length) throw scopeDenied('Private native writer already exists');
+      fs.rmdirSync(link); fs.symlinkSync(locks, link, 'dir');
+    }
+  } else fs.symlinkSync(locks, link, 'dir');
+  await scope.assertCurrent();
+}
+
 /** Backend enrollment/roster or the configured private source operator owns this scope.
  * A request account ID, role, home path or saved pointer can never issue it. */
 export async function admitNativeSessionHistory(storage: FileStorageManager, agentId: string, sourceSessionId: string): Promise<NativeSessionHistoryScope> {
   if (!safeId(agentId) || !safeId(sourceSessionId)) throw Error('Invalid original native history selector');
   if (sourceSessionId === DEVICE_NATIVE_SOURCE) return admitDeviceNativeHistory(storage, agentId);
+  const pointer = readConfig(storage.getFullFilePath(['sessions', sourceSessionId, 'session-config.json'], { ensureParent: false }));
+  if (pointer?.nativeHistorySourceSessionId === DEVICE_NATIVE_SOURCE) return admitDeviceNativeExecution(storage, agentId, sourceSessionId);
   const profileRoot = canonicalDirectory(storage.userDataPath);
   if (profileRoot !== fs.realpathSync(PathManager.getUserDataPath())) throw Error('Original runtime profile required');
   const originalDeviceId = getLocalSessionDeviceId();
@@ -273,7 +356,8 @@ export async function persistNativeSessionHistory(storage: FileStorageManager, s
     if (current.agentId !== scope.agentId || current.deviceId !== scope.originalDeviceId) throw Error('Native source chat owner changed');
     if (current.nativeCodexHistory?.threadId && current.nativeCodexHistory.threadId !== verified.threadId)
       throw scopeDenied('Another native thread owns this delivery alias');
-    return JSON.stringify(current.nativeCodexHistory) === JSON.stringify(verified) ? null : { nativeCodexHistory: verified };
+    return sameBinding(current.nativeCodexHistory, verified) && (!scope.nativeExecution || current.nativeHistoryExecutionStarted === true)
+      ? null : { nativeCodexHistory: verified, ...(scope.nativeExecution ? { nativeHistoryExecutionStarted: true } : {}) };
   });
   await scope.assertCurrent();
   if (verified.threadId === scope.sourceSessionId) return;
@@ -290,7 +374,7 @@ export async function persistNativeSessionHistory(storage: FileStorageManager, s
         !current.nativeCodexHistory || typeof current.nativeCodexHistory !== 'object' ||
         (current.nativeCodexHistory as Record<string, unknown>).threadId !== verified.threadId)
       throw Error('Conflicting original native thread metadata');
-    return { nativeCodexHistory: verified };
+    return { nativeCodexHistory: verified.rolloutPath || !current.nativeCodexHistory?.rolloutPath ? verified : current.nativeCodexHistory };
   });
   await scope.assertCurrent();
 }
@@ -307,7 +391,9 @@ export async function resolveNativeSessionHistory(storage: FileStorageManager, s
   if (!pointer?.nativeHistorySourceSessionId) return null;
   if (typeof pointer.agentId !== 'string' || agentId && pointer.agentId !== agentId ||
       typeof pointer.nativeHistorySourceSessionId !== 'string') throw Error('Native thread employee scope denied');
-  const scope = await admitNativeSessionHistory(storage, pointer.agentId, pointer.nativeHistorySourceSessionId);
+  const scope = pointer.nativeHistorySourceSessionId === DEVICE_NATIVE_SOURCE && deviceNativeResumeSupported
+    ? await admitDeviceNativeExecution(storage, pointer.agentId, sessionId)
+    : await admitNativeSessionHistory(storage, pointer.agentId, pointer.nativeHistorySourceSessionId);
   const binding = validateCodexHistoryBinding(pointer.nativeCodexHistory, scope);
   if (binding.threadId !== sessionId) throw Error('Native thread identity changed');
   return { scope, binding };
@@ -449,6 +535,7 @@ export async function listNativeEmployeeConversations(storage: FileStorageManage
   catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') entries = []; else throw error; }
   if (entries.length > 512) throw Error('Native home inventory exceeds its read budget');
   const sources = entries.filter(entry => entry.isDirectory() && !entry.isSymbolicLink() && safeId(entry.name) &&
+    readConfig(path.join(root, entry.name, 'session-config.json'))?.nativeHistoryExecutionSourceSessionId !== DEVICE_NATIVE_SOURCE &&
     (fs.existsSync(path.join(root, entry.name, '.codex-home', '.codex', 'sessions')) ||
      fs.existsSync(path.join(root, entry.name, '.codex-home', '.codex', 'state_5.sqlite'))));
   // Also include the Codex app's own original device home. No recursive search,
@@ -496,7 +583,7 @@ export async function listNativeEmployeeConversations(storage: FileStorageManage
           summary.sessionContext = { ...summary.sessionContext, nativeHistory: true,
             nativeSourceSessionId: scope.sourceSessionId,
             nativeSelected: metadata.nativeCodexHistory?.threadId === summary.id,
-            nativeHistoryReadOnly: metadata.nativeCodexHistory?.threadId !== summary.id,
+            nativeHistoryReadOnly: scope.deviceNative ? !deviceNativeResumeSupported : metadata.nativeCodexHistory?.threadId !== summary.id,
             ...(metadata.participantEmails ? { participantEmails: metadata.participantEmails } : {}),
             ...(metadata.taskId ? { taskId: metadata.taskId } : {}) };
         }

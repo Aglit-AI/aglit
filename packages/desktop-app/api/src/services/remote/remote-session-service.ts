@@ -992,6 +992,18 @@ export class RemoteSessionService {
         expiresAt <= Date.now() || challenge.attempts >= MAX_CHALLENGE_ATTEMPTS) {
       throw new Error('Device pairing challenge unavailable; request a new code.');
     }
+    // A compromised identity relay must not multiply guesses by inventing new
+    // client fingerprints/challenges. Atomic local claims also survive restarts.
+    const budget = new RemoteRequestReplayGuard(path.join(this.storageManager.userDataPath, 'security', 'pairing-account-budget'));
+    await budget.cleanup();
+    const window = Math.floor(Date.now() / CHALLENGE_LIFETIME_MS);
+    let admitted = false;
+    for (let slot = 0; slot < MAX_CHALLENGE_ATTEMPTS; slot++) {
+      if (await budget.claim(binding.authenticatedEmail, `${window}:${slot}`, (window + 1) * CHALLENGE_LIFETIME_MS)) {
+        admitted = true; break;
+      }
+    }
+    if (!admitted || challenge.status !== 'pending') throw new Error('Pairing attempt limit reached; try again later');
     // Count every server response, including abandoned/wrong-code attempts. An
     // attacker cannot obtain unlimited password guesses by skipping the finish.
     challenge.attempts += 1;
@@ -1152,6 +1164,28 @@ export class RemoteSessionService {
     return this.mintSession(context);
   }
 
+  /** A carried certificate cannot undo an explicit local revocation. Fresh PAKE is required. */
+  async createSessionForEnrolledDevice(context: SilentSessionCreationContext, enrollmentIssuedAt: number) {
+    await this.ensureInitialized();
+    const revoked = await this.storageManager.get<{ revokedAt: number }>(STORAGE_DB,
+      this.enrollmentRevocationKey(context.userEmail, context.signingPublicKey ?? ''));
+    if (!Number.isSafeInteger(enrollmentIssuedAt) || revoked && revoked.revokedAt >= enrollmentIssuedAt) {
+      throw new Error('Device was revoked; pair locally again');
+    }
+    await this.cleanupExpiredEntries();
+    return this.mintSession(context);
+  }
+
+  private enrollmentRevocationKey(email: string, signingPublicKey: string): string {
+    return 'enrollment-revocation:' + createHash('sha256')
+      .update(JSON.stringify([this.normalizeEmail(email), signingPublicKey])).digest('hex');
+  }
+
+  private async revokeClientEnrollment(session: StoredSession): Promise<void> {
+    if (session.signingPublicKey) await this.storageManager.put(STORAGE_DB,
+      this.enrollmentRevocationKey(session.userEmail, session.signingPublicKey), { revokedAt: Date.now() });
+  }
+
   /**
    * Revoke an existing remote session.
    */
@@ -1169,6 +1203,7 @@ export class RemoteSessionService {
       return true;
     }
 
+    await this.revokeClientEnrollment(session);
     session.status = 'revoked';
     session.revokedAt = this.now();
 
@@ -1214,6 +1249,7 @@ export class RemoteSessionService {
 
     for (const session of this.sessions.values()) {
       if (session.status === 'active') {
+        await this.revokeClientEnrollment(session);
         session.status = 'revoked';
         session.revokedAt = now;
         this.clearNoncesForSession(session.sessionId);

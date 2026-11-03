@@ -1,4 +1,5 @@
 import { UserOAuthRouter } from './user-oauth-router';
+import { consumeLocalSettingsApproval } from '../services/sdk/local-settings-approval';
 import { registerComputerUseAccessControl } from '../services/sdk/computer-use-control';
 import { readRemoteDeviceIdentity } from '../services/remote/remote-device-identity';
 import type { RuntimeApi } from '@aglit-ai/types';
@@ -1857,6 +1858,8 @@ export function createSystemRouter(
   const updateAnywhereAccessHandler = createTypedHandler<'/system/settings/anywhere-access', 'put'>(
     async (req, res) => {
       try {
+        if (!consumeLocalSettingsApproval(req))
+          return res.status(403).json({ success: false, error: 'local_os_authentication_required' });
         if (!req.body || Array.isArray(req.body) ||
             Object.keys(req.body).some(key => key !== 'enableAnywhereAccess' && key !== 'requireTwoFactor'))
           return res.status(400).json({ success: false, error: 'Unknown Anywhere Access setting' });

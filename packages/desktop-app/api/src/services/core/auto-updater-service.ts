@@ -39,8 +39,8 @@ export interface UpdateProgress {
   total: number;
 }
 
-// The public receipt is the only update authority. The native supervisor owns
-// candidate readiness, routing handoff and retirement of drained predecessors.
+// Legacy updater surface retained for existing callers. Desktop installation and
+// updates now belong exclusively to the CLI paired-release transaction.
 export class AutoUpdaterService extends EventEmitter {
   private mainWindow: BrowserWindow | null = null;
   private readonly storageManager?: FileStorageManager;
@@ -66,9 +66,8 @@ export class AutoUpdaterService extends EventEmitter {
   constructor(storageManager?: FileStorageManager) {
     super();
     this.storageManager = storageManager;
-    this.autoUpdaterEnabled = app.isPackaged && process.env.NODE_ENV !== 'development' &&
-      !app.getVersion().includes('-local.') && process.env.AGLIT_DISABLE_AUTO_UPDATER !== '1' &&
-      (process.platform === 'darwin' && process.arch === 'arm64' || process.platform === 'win32' && process.arch === 'x64');
+    // Desktop adoption belongs to the CLI's paired release transaction.
+    this.autoUpdaterEnabled = false;
   }
 
   private pipelineControllerStandaloneQualification?:()=>boolean;
@@ -147,7 +146,7 @@ export class AutoUpdaterService extends EventEmitter {
   }
 
   public async checkForUpdates(): Promise<void> {
-    return this.checkForUpdatesForTrigger('manual', Date.now());
+    throw new Error('Desktop updates are managed by the Aglit CLI. Run aglit update.');
   }
 
   private async checkForUpdatesForTrigger(trigger: 'startup' | 'interval' | 'manual', scheduledAt: number): Promise<void> {
@@ -188,7 +187,7 @@ export class AutoUpdaterService extends EventEmitter {
   }
 
   public async downloadUpdate(_options?: { isRetry?: boolean }): Promise<void> {
-    if (!this.autoUpdaterEnabled) return;
+    if (!this.autoUpdaterEnabled) throw new Error('Desktop updates are managed by the Aglit CLI. Run aglit update.');
     if (this.currentDownloadPromise) return this.currentDownloadPromise;
     const download = (async () => {
       if (this.currentPromotionPromise) await this.currentPromotionPromise;

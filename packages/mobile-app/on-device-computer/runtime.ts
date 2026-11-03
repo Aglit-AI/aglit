@@ -20,6 +20,8 @@ import { withMobileComputerExecution, type MobileComputerExecution } from './bac
 export type BrowserAction = Extract<ExecuteOnDeviceComputerToolInput, { action: `browser_${string}` }>;
 export type ComputerPersistence = {
   deviceId: string;
+  employeeId: string;
+  openBrowserProfile(accountKey: string): Promise<import('./browserState').BrowserPersistence>;
   employeeName?: string;
   providerNamespace?: string;
   platform: OnDeviceComputerState['platform'];
@@ -34,6 +36,15 @@ export type ComputerPersistence = {
 export type ComputerEvent = AgentEvent | { role: 'system'; text: string };
 
 export class OnDeviceComputer {
+  private browserProfiles = new Map<string, Promise<import('./browserState').BrowserPersistence>>();
+  openBrowserProfile(accountKey: string) {
+    let profile = this.browserProfiles.get(accountKey);
+    if (!profile) {
+      profile = this.storage.openBrowserProfile(accountKey).catch(error => { this.browserProfiles.delete(accountKey); throw error; });
+      this.browserProfiles.set(accountKey, profile);
+    }
+    return profile;
+  }
   readonly client;
   terminal: MobileTerminal | LinuxTerminal;
   private linux: LinuxComputer | null = null;

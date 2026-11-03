@@ -25,7 +25,6 @@ import {
   resolveRemoteZipPackageRoots,
 } from '../services/package/remote-workspace-package-cache';
 import { TaskService } from '../services/task/task-service';
-import { LocalToolsProviderService } from '../services/tool/local-tools-provider-service';
 import { ToolsProviderService } from '../services/tool/tools-provider-service';
 import { BaseRouter, type BaseRouterConfig } from '../utils/base-router';
 import { getInternalAdminEmail, isInternalAdminEmail } from '../utils/internal-admin';
@@ -299,12 +298,9 @@ async function refreshManagedToolRuntimeCaches(
     userDataPath: storageManager.userDataPath,
   });
   try {
-    const localToolsProvider =
-      container.resolve<LocalToolsProviderService>(LocalToolsProviderService);
     const toolsProvider = container.resolve<ToolsProviderService>(ToolsProviderService);
     invalidateManagedResourcesSnapshotCache(storageManager);
     clearResolvedAgentCache();
-    localToolsProvider.reloadActionToolRoots(reason);
     toolsProvider.invalidateToolCache();
     await toolsProvider.refreshToolCache();
     logWorkspaceRouteTrace('refreshManagedToolRuntimeCaches:done', {

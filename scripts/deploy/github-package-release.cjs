@@ -306,7 +306,6 @@ function sourceInspectionInput(source,platform) {
     'packages/host-app/electron/customer-mac-vendor-consumer.ts',
     'scripts/deploy/npm-runtime-readiness.cjs',
     'packages/runtime-ui/src/components/CompanyEmailLoginDialog.tsx',
-    'packages/runtime-ui/src/components/chat/multi-chat/MiniChatSettingsPopover.tsx',
     'packages/runtime-ui/src/components/settings/SettingsDialog.tsx',
     'packages/shared-ui/src/components/UnmanagedEmployeeSetup.tsx',
     'packages/runtime-ui/src/components/aglit/RemoteEmployeeSelector.model.ts',
@@ -320,7 +319,7 @@ function sourceInspectionInput(source,platform) {
   if(platform==='mac') paths.push('packages/sdk/LICENSE','packages/sdk/package.json','assets/icons/icon.icns','packages/desktop-app/resources/assets/icons/aglit-trayTemplate@2x.png');
   if(platform==='win') paths.push('assets/icons/icon.ico','packages/desktop-app/resources/assets/icons/aglit-trayTemplate@2x.png');
   const owned=Object.fromEntries(paths.map(name=>[name,sourceBlob(source,name,2*1024**2).toString('base64')]));
-  for(const name of ['packages/runtime-ui/src/management/pipelines/remote-browser.mts', 'packages/runtime-ui/src/management/teams/browser.ts', 'packages/desktop-app/api/src/services/provider/model-proxy-token.ts', 'packages/desktop-app/api/src/services/chat/managed-invitation-team.ts', 'packages/chrome-extension/codex-background.js', 'packages/chrome-extension/chunks/sentry-DA6_M-2w.js', ...(platform==='mac'?['packages/desktop-app/scripts/utils/codex-computer-use-release.json']:[]), 'packages/host-setup-shared/src/ui/product-intro-copy.json',
+  for(const name of ['packages/runtime-ui/src/components/chat/multi-chat/MiniChatSettingsPopover.tsx','packages/runtime-ui/src/management/pipelines/remote-browser.mts', 'packages/runtime-ui/src/management/teams/browser.ts', 'packages/desktop-app/api/src/services/provider/model-proxy-token.ts', 'packages/desktop-app/api/src/services/chat/managed-invitation-team.ts', 'packages/chrome-extension/codex-background.js', 'packages/chrome-extension/chunks/sentry-DA6_M-2w.js', ...(platform==='mac'?['packages/desktop-app/scripts/utils/codex-computer-use-release.json']:[]), 'packages/host-setup-shared/src/ui/product-intro-copy.json',
     'packages/host-setup-shared/src/ui/ProductIntroduction.tsx',
     'packages/host-setup-shared/src/ui/subscription-copy.json',
     'packages/desktop-app/src/components/settings/SharedSubscriptionSettings.tsx',
@@ -838,6 +837,7 @@ async function main(argv) {
   if(argv[0]==='--native-write'){need(argv.length===3,'native-publication-input');await writeNativePublication(argv[1],argv[2]);return;}
   const {packageName,platform,options} = parse(argv);
   const mode = options['--mode'] ?? 'deploy';
+  need(packageName !== 'desktop-app' || mode === 'verify', 'desktop-installation-requires-aglit-cli');
   if (mode === 'deploy' || mode==='publish') await stage(packageName,platform,options);
   else if (mode==='verify'){const source=options['--source'],version=options['--version'];sourceAdmission(packageName,version,source);need(path.isAbsolute(options['--release-dir']??''),'absolute-release-directory-required');if(platform==='win')require('./package-publication-windows-retirement.cjs').readonlyPreflight({sourceRoot:root,directory:options['--release-dir'],packageName,platform,version,source});inspect(options['--release-dir'],packageName,platform,version,source,options['--windows-signing-policy']);}
   else throw Error('mode');

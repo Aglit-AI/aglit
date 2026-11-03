@@ -1,5 +1,5 @@
 import { projectCodexResponse } from '@aglit-ai/runtime-api/provider/codex-response-stream';
-import { formatUntrustedToolData } from '@aglit-ai/runtime-api/provider/prompt';
+import { formatUntrustedToolData, visibleUserMessage } from '@aglit-ai/runtime-api/provider/prompt';
 import { holdClosingCodexHistoryHome, releaseCodexHistoryHomeLaunch } from './codex-history-home-custody';
 import { createCodexVoiceGateway } from '@aglit-ai/runtime-api/provider/codex-voice';
 import type { CodexHistoryOwner } from '@aglit-ai/runtime-api/provider/codex-history';
@@ -79,6 +79,8 @@ export interface CodexNativeInput {
   prompt: string;
   clientUserMessageId?: string;
   resumeSessionId?: string | null;
+  resumeRolloutPath?: string;
+  nativeModelProvider?: string;
   developerInstructions?: string;
   imagePath?: string;
 }
@@ -277,6 +279,7 @@ export class CodexNativeConversation {
       sessionId: string;
       agentId: string;
       codexHome?: string;
+      modelConnectionApiKey?: string;
       cwd?: string;
       guard?: CodexNativeGuard;
       nativeControlEnabled?: boolean;
@@ -342,6 +345,10 @@ export class CodexNativeConversation {
           throw new Error('Original development Codex account login failed');
         }
       }
+      if (this.options.modelConnectionApiKey) {
+        const login = await this.request('account/login/start', { type: 'apiKey', apiKey: this.options.modelConnectionApiKey });
+        if (login?.type !== 'apiKey') throw new Error('Original model broker login failed');
+      }
       await this.prepareGuard();
       if (this.options.nativeControlEnabled) {
         if (!this.options.codexHome) throw new Error('Native plugin requires its scoped provider home');
@@ -359,6 +366,7 @@ export class CodexNativeConversation {
         threadId: this.options.input.resumeSessionId,
         start: { experimentalRawEvents: true, dynamicTools: this.options.tools.definitions, ...(this.coldFallback ? { developerInstructions: this.options.input.developerInstructions } : {}) },
         resume: {
+          ...(this.options.input.resumeRolloutPath ? { path: this.options.input.resumeRolloutPath } : {}),
           ...(this.options.input.developerInstructions !== undefined
             ? { developerInstructions: this.options.input.developerInstructions }
             : {}),
@@ -423,7 +431,7 @@ export class CodexNativeConversation {
       if (message?.method === 'item/completed' && item?.type === 'userMessage' && typeof item.id === 'string') {
         const content = (item.content ?? []).filter((part: any) => part.type === 'text' && typeof part.text === 'string')
           .map((part: any) => part.text).join('\n');
-        if (content) events.push({ type: 'message_added', message: { id: item.id, role: 'user', content,
+        if (content) events.push({ type: 'message_added', message: { id: item.id, role: 'user', content: visibleUserMessage(content),
           sessionId: this.options.sessionId, timestamp: new Date().toISOString(),
           metadata: { nativeThreadId: params.threadId, nativeTurnId: params.turnId, nativeItemId: item.id } } });
       }
@@ -1410,6 +1418,8 @@ export const spawnCodexNativeInvocation = (initialOptions: CodexNativeInvocation
     guard: options.guard,
     nativeControlEnabled: options.env.AGLIT_CODEX_COMPUTER_USE_ENABLED === '1',
     input: options.input,
+    modelConnectionApiKey: options.input.nativeModelProvider === 'openai' && !usesCustomerDevelopmentCodexAccount()
+      ? nativeCommand.env.AGLIT_PROXY_DUMMY_TOKEN : undefined,
     mailbox: options.mailbox,
     tools: options.tools,
     onTurnCompleted: () => options.onTurnCompleted?.() ?? Promise.resolve(),

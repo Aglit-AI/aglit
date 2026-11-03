@@ -833,6 +833,8 @@ const normalizeRemoteHeaderDevices = (
         rawTeam &&
         typeof rawTeam.id === 'string' && rawTeam.id.trim().length > 0 &&
         typeof rawTeam.name === 'string' &&
+        (rawTeam.ownerEmail === undefined ||
+          typeof rawTeam.ownerEmail === 'string' && rawTeam.ownerEmail.trim().length > 0) &&
         (rawTeam.role === 'Manager' || rawTeam.role === 'IC')
           ? rawTeam
           : undefined;

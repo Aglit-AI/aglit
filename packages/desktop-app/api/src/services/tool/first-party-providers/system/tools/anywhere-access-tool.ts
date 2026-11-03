@@ -41,7 +41,7 @@ export class AnywhereAccessTool extends BaseTool {
   }
 
   get description(): string {
-    return 'Inspect Anywhere Access status and local device metadata. Access changes require desktop agent settings.';
+    return 'Inspect Anywhere Access status and local device metadata. Access changes require local user settings with OS authentication.';
   }
 
   get categories(): string[] {
@@ -69,7 +69,7 @@ export class AnywhereAccessTool extends BaseTool {
         case 'disable_anywhere_access':
         case 'enable_anywhere_access_two_factor':
         case 'disable_anywhere_access_two_factor':
-          return this.createErrorResult('Change Anywhere Access in desktop agent settings. Remote access uses your signed-in account and device signing.', { windowId: 'system' });
+          return this.createErrorResult('Change Anywhere Access in local user settings with OS authentication. Remote access uses your signed-in account and device signing.', { windowId: 'system' });
         case 'get_ssh_access': {
           const allowed = new Set(['action', 'x_aglit_ai_tool_reason', 'x_aglit_ai_risk_score', 'x_aglit_ai_approval_request', 'x_aglit_ai_tool_approval_image']);
           if (Object.keys(rawArgs).some(key => !allowed.has(key))) throw Error('Unknown SSH discovery input');

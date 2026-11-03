@@ -11,6 +11,7 @@ import type {
 import type { KVNamespace } from '@cloudflare/workers-types';
 import type { Context, MiddlewareHandler } from 'hono';
 import { Hono } from 'hono';
+import type { EnrolledTeamEnv } from './enrolled-team';
 
 import {
   NOTIFICATION_AUDIT_FALLBACK_PREFIX,
@@ -22,6 +23,13 @@ import {
   disabledNotificationPreference,
   resolveVerifiedNotificationSource,
 } from './notification-preference-policy';
+
+type PushNotificationManagementBindings = EnrolledTeamEnv & NotificationEventEnv & {
+  PUSH_DEVICES: KVNamespace;
+  APNS_KEY?: string;
+  APNS_KEY_ID?: string;
+  APNS_TEAM_ID?: string;
+};
 
 export type PushNotificationManagementWorkerDependencies = {
   requireAuth: MiddlewareHandler;
@@ -498,7 +506,7 @@ const listActivePushDevices = async (
 export const createPushNotificationManagementWorker = (
   deps: PushNotificationManagementWorkerDependencies
 ) => {
-  const app = new Hono();
+  const app = new Hono<{ Bindings: PushNotificationManagementBindings }>();
 
   app.post('/me/push/diagnostic', async c => {
     try {

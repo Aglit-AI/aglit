@@ -1,4 +1,4 @@
-import { checkManagedTeamEmailAccess } from '../auth/managed-team-email-access';
+import { checkTeamEmailAccess } from '../auth/team-email-access';
 import type { FileStorageManager } from '../core/file-storage-manager';
 import type { InvitationRuntimeInput } from './invitation-conversation-runtime';
 import { managedInvitationTeam as teamDefinition } from './managed-invitation-team';
@@ -34,7 +34,7 @@ export async function sendInvitationEmail(
     return { delivery: 'failed', error: 'Canonical invitation welcome required.' };
   const deps = dependencies ?? {
     fetch,
-    accepted: email => checkManagedTeamEmailAccess(storage, email),
+    accepted: email => checkTeamEmailAccess(storage, email),
     tokens: async () => {
       const result = await UserOAuthRouter.getGoogleAccessTokensForScopes(storage, [
         'https://www.googleapis.com/auth/gmail.send',

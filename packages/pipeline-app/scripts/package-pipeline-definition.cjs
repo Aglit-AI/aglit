@@ -32,7 +32,7 @@ function parsePipelineConfig(value) {
     if (!id.test(item.id || '') || (workflow ? Number(Object.hasOwn(item,'command')) + Number(Object.hasOwn(item,'agent')) !== 1 : !Object.hasOwn(item,'command'))) throw Error('Pipeline commands require an id and exactly one execution kind');
     if (item.command !== undefined && !script.test(item.command)) throw Error('Invalid pipeline package script');
     if (item.agent !== undefined && (typeof item.agent !== 'string' || !item.agent.trim() || item.agent.length > 16000 || item.agent.includes('\0'))) throw Error('Invalid pipeline agent instruction');
-    if(item.acceptance!==undefined){object(item.acceptance,['target'],'agent acceptance');if(!workflow||!item.agent||!['miki','joe','ios','android'].includes(item.acceptance.target))throw Error('Invalid pipeline agent acceptance');}
+    if(item.acceptance!==undefined){object(item.acceptance,['target'],'agent acceptance');if(!workflow||!item.agent||!['miki','joe','ios','android','iris'].includes(item.acceptance.target))throw Error('Invalid pipeline agent acceptance');}
     if (item.retry !== undefined && !['manual','automatic'].includes(item.retry)) throw Error('Invalid pipeline retry policy');
     if (item.enabledByDefault !== undefined && typeof item.enabledByDefault !== 'boolean') throw Error('Invalid pipeline initial gate');
     const key = scope + '/' + item.id;

@@ -3,7 +3,11 @@ const schema=require('./pipeline-agent-acceptance.schema.json');
 const closed=(value,rule)=>value&&typeof value==='object'&&!Array.isArray(value)&&Object.keys(value).sort().join(',')===rule.required.slice().sort().join(',');
 const text=(value,max)=>typeof value==='string'&&value.trim().length>0&&value.length<=max&&!/[\x00-\x1f\x7f]/.test(value);
 // Task success proves execution closure. This separately admits the canary outcome.
-function admitAgentAcceptance(policy,receipt,sourceCommit){
+function admitAgentAcceptance(policy,receipt,sourceCommit,context){
+ if(policy?.target==='iris'){
+  if(receipt?.status!=='succeeded'||receipt.closureConfirmed!==true)return receipt;
+  try{if(receipt.result?.truncated||typeof receipt.result?.message!=='string'||receipt.result.message.length>32768)throw Error();require('../../../scripts/deploy/cli-device-acceptance.cjs').admitReport(JSON.parse(receipt.result.message),context);return receipt;}catch{const {exitCode,executionStarted,...blocked}=receipt;return {...blocked,status:'waiting',error:'Blocked: original Iris native CLI lifecycle proof is missing or differs from this candidate'};}
+ }
  if(!policy||receipt?.status!=='succeeded'||receipt.closureConfirmed!==true)return receipt;
  let reason='Canary acceptance report is missing, invalid, or differs from this frozen run';
  try{

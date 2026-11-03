@@ -3,7 +3,6 @@ package ai.aglit.mobile
 import android.app.AlertDialog
 import android.content.Intent
 import android.net.Uri
-import androidx.browser.customtabs.CustomTabsIntent
 import androidx.annotation.Keep
 import com.facebook.react.bridge.*
 import com.facebook.react.common.LifecycleState
@@ -21,6 +20,7 @@ import java.util.concurrent.atomic.AtomicLong
 
 /** Credentials and the loopback bearer stay native; JS receives only the account's model catalog. */
 @Keep class MobileProviderProxyModule(private val context: ReactApplicationContext) : ReactContextBaseJavaModule(context) {
+  private val signInBrowser = MobileSignInBrowser()
   private data class Lease(val namespace: String, val provider: String, val nonce: String, val handle: String, val owner: String, val port: Int)
   companion object {
     private val worker = Executors.newSingleThreadExecutor()
@@ -212,6 +212,7 @@ import java.util.concurrent.atomic.AtomicLong
     callback?.close(); callback = null
     pendingCodeDecision?.complete(false); pendingCodeDecision = null
     UiThreadUtil.runOnUiThread {
+      signInBrowser.close()
       prompt?.dismiss(); prompt = null
       if (browser) { browser = false; if (returnToApp) context.startActivity(Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)) }
     }
@@ -271,7 +272,10 @@ import java.util.concurrent.atomic.AtomicLong
           if (pendingCodeDecision === decision) pendingCodeDecision = null
         }
         UiThreadUtil.runOnUiThread {
-          if (authGeneration.get() == epoch) context.currentActivity?.let { activity -> browser = true; CustomTabsIntent.Builder().setShowTitle(true).build().launchUrl(activity, uri) }
+          if (authGeneration.get() == epoch) context.currentActivity?.let { activity ->
+            browser = true
+            signInBrowser.launch(activity, uri, {}, { authGeneration.incrementAndGet(); closeBrowser() })
+          }
         }
         var success = false
         repeat(300) {

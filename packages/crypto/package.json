@@ -49,6 +49,9 @@
       "remote-voice-channel": [
         "dist/remote-voice-channel.d.ts"
       ],
+      "remote-client-enrollment": [
+        "dist/remote-client-enrollment.d.ts"
+      ],
       "remote-device-pairing": [
         "dist/remote-device-pairing.d.ts"
       ]
@@ -155,6 +158,13 @@
       "import": "./dist/esm/remote-voice-channel.js",
       "require": "./dist/remote-voice-channel.js",
       "default": "./dist/remote-voice-channel.js"
+    },
+    "./remote-client-enrollment": {
+      "types": "./dist/remote-client-enrollment.d.ts",
+      "react-native": "./src/remote-client-enrollment.ts",
+      "import": "./dist/esm/remote-client-enrollment.js",
+      "require": "./dist/remote-client-enrollment.js",
+      "default": "./dist/remote-client-enrollment.js"
     },
     "./remote-device-pairing": {
       "types": "./dist/remote-device-pairing.d.ts",

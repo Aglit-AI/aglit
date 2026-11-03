@@ -6,6 +6,8 @@ from probe_codex_tools import run_codex_tool_probe
 from tool_schema_budget import tool_schema_budget
 p=argparse.ArgumentParser();p.add_argument('--repository',required=True);p.add_argument('--output',required=True)
 p.add_argument('--weight-patch',help='Existing task-owned patch directory on Mike')
+p.add_argument('--native-plugin-source',help='Existing public native plugin source-home; never an authentication/profile copy')
+p.add_argument('--vite',action='store_true',help='Own the existing source renderer dev server alongside the private API')
 p.add_argument('--local-model',action='store_true',help='Run the existing Mike model worker locally, without an SSH forward')
 p.add_argument('--tool-description-limit',type=int,choices=range(513),help='Experimental tool documentation character budget; executable schemas remain unchanged')
 p.add_argument('--max-kv-size',type=int,choices=(24576,36864),default=24576)
@@ -14,9 +16,14 @@ p.add_argument('--runtime-root',required=True);p.add_argument('--profile',requir
 p.add_argument('--electron-entry');p.add_argument('--electron-executable');p.add_argument('--computer-use-helper');p.add_argument('--probe-only',action='store_true');p.add_argument('--namespace-probe',action='store_true');p.add_argument('--codex-tool-probe',action='store_true');p.add_argument('--disable-thinking',action='store_true');p.add_argument('--prefix-cache',action='store_true');a=p.parse_args()
 repo=pathlib.Path(a.repository).resolve();out=pathlib.Path(a.output).resolve();out.mkdir(parents=True,exist_ok=True)
 if a.weight_patch and (pathlib.PurePosixPath(a.weight_patch).parent!=pathlib.PurePosixPath('/Users/aglit/Experiments/kimi-compression-20261102') or '..' in pathlib.PurePosixPath(a.weight_patch).parts):raise ValueError('Task-owned remote weight patch required')
+if a.native_plugin_source:
+ native_source=pathlib.Path(a.native_plugin_source).resolve(strict=True)
+ if not (native_source/'.tmp/bundled-marketplaces/openai-bundled').is_dir():raise ValueError('Existing native marketplace assets required')
+ os.environ['AGLIT_CODEX_NATIVE_PLUGIN_SOURCE']=str(native_source)
 (out/'model-candidate.json').write_text(json.dumps({'model':'mlx-community/Qwen3.5-9B-4bit','weight_patch':a.weight_patch,'max_kv_size':a.max_kv_size,'kv_bits':a.kv_bits,'tool_description_limit':a.tool_description_limit},indent=2))
 profile=pathlib.Path(a.profile).resolve();profile.mkdir(parents=True,exist_ok=True,mode=0o700)
 headed=bool(a.electron_entry)
+if a.vite and not headed:raise ValueError('Source renderer requires the headed private runtime')
 if headed and (profile.name!='profile' or profile.parent.name!='Aglit Computer Use' or not a.electron_executable or not a.computer_use_helper):raise ValueError('Headed source requires its canonical isolated profile and existing artifacts')
 if (not headed and '(Dev)' not in profile.name) or profile.stat().st_uid!=os.getuid() or profile.stat().st_mode&0o077:raise ValueError('A private owned development profile is required')
 for port in [55217,8127,8128]:
@@ -187,6 +194,14 @@ try:
  for name in ['AGLIT_SDK_IPC_DIR','AGLIT_SDK_IPC_CONFIG_PATH','AGLIT_API_SDK_IPC_DIR','AGLIT_API_SDK_IPC_CONFIG_PATH','AGLIT_SUPERVISED_GENERATION','AGLIT_MANAGED_RUNTIME','AGLIT_MANAGED_DEVICE','AGLIT_MANAGED_DEVICE_ID','AGLIT_REMOTE_ACCESS_DEVICE_ID','AGLIT_LOCAL_GUEST','AGLIT_DEV_SIGNED_CUSTOMER_CONTAINER']:env.pop(name,None)
  env.update(AGLIT_SDK_IPC_DIR=str(profile/'ipc'),AGLIT_API_SDK_IPC_DIR=str(profile/'ipc'),AGLIT_SDK_IPC_CONFIG_PATH=str(profile/'ipc/sdk-ipc.json'),AGLIT_API_SDK_IPC_CONFIG_PATH=str(profile/'ipc/sdk-ipc.json'),AGLIT_API_HMR_DISABLE_WATCH='1',AGLIT_RUNTIME_ROOT=str(runtime),AGLIT_DEV_USER_DATA_PATH=str(profile),AGLIT_DEV_ELECTRON_USER_DATA_PATH=str(profile),AGLIT_DEV_ELECTRON_ENABLED='0',SERVER_HOST='127.0.0.1',AGLIT_API_SDK_USE_XPC='0',AGLIT_LOCAL_MODEL_PROXY_BASE_URL='http://127.0.0.1:8128/v1',AGLIT_PROXY_DUMMY_TOKEN=key)
  log=(out/'source-api.log').open('w');logs.append(log)
+ if a.vite:
+  vite=repo/'node_modules/vite/bin/vite.js'
+  if not vite.is_file():raise ValueError('Existing Vite dependency required; no bootstrap/build fallback')
+  with socket.socket() as sock:
+   if sock.connect_ex(('127.0.0.1',5174))==0:raise RuntimeError('Vite port5174 already has an owner')
+  vite_log=(out/'vite.log').open('w');logs.append(vite_log)
+  vite_env=dict(env,NODE_ENV='development',AGLIT_DEV_SERVER_PORT='55217',AGLIT_LOCAL_DEV_BUILD='1',AGLIT_SOURCE_HOST_UI='0',VITE_DESKTOP_APP_PORT='5174')
+  vite_child=subprocess.Popen(['node',str(vite),'--host','127.0.0.1','--port','5174','--strictPort'],cwd=repo/'packages/desktop-app',env=vite_env,stdout=vite_log,stderr=vite_log,start_new_session=True);children.append(vite_child)
  command=['pnpm','run','dev:api']
  if headed:
   env.pop('AGLIT_DEV_ELECTRON_ENABLED',None)
@@ -197,6 +212,8 @@ try:
  end=time.monotonic()+a.seconds
  while time.monotonic()<end:
   if api.poll() is not None or ssh.poll() is not None:raise RuntimeError('An owned worker exited')
+  if a.vite and vite_child.poll() is not None:raise RuntimeError('Owned renderer exited')
+  if a.local_model and os.sys.platform=='darwin' and subprocess.check_output(['/usr/sbin/sysctl','-n','kern.memorystatus_vm_pressure_level'],text=True).strip()!='1':raise MemoryError('Native memory pressure rose; stop owned runtime')
   time.sleep(1)
 except KeyboardInterrupt:pass
 finally:cleanup()

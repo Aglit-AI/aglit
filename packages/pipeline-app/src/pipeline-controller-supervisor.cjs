@@ -34,7 +34,7 @@ function createControllerSupervisor({stateRoot,selectionFile,workerExecPath=proc
   resident={child,exit,hasExited:()=>exited};
   const peer=createControllerPeer({endpoint:child,channel,dispatch:async()=>{throw Error('Unissued controller callback refused');}});
   child.once('error',()=>{peer.close();onError(error());});
-  const allowedOptions={stateRoot};for(const key of callbacks)if(bridge.options[key]!==undefined)allowedOptions[key]=bridge.options[key];
+  const allowedOptions={stateRoot,...(bridge.options.localSdkControlPath?{localSdkControlPath:bridge.options.localSdkControlPath}:{})};for(const key of callbacks)if(bridge.options[key]!==undefined)allowedOptions[key]=bridge.options[key];
   try{
    await retention.retain({pid:child.pid,entry:verified.entry,manifestSha256:verified.manifestSha256});
    const revision=await peer.call('initialize',[allowedOptions]);

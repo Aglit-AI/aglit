@@ -875,7 +875,6 @@ class ApiClient {
 
   private isOptionalFeature(path: string): boolean {
     const optionalFeaturePaths = [
-      '/terminals/profiles',
       '/terminals',
       '/mcp/experimental',
       '/system/read-tool-file',

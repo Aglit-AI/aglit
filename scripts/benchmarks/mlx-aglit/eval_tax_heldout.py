@@ -23,6 +23,7 @@ def main():
     tuning = p.add_mutually_exclusive_group()
     tuning.add_argument('--adapter', type=Path)
     tuning.add_argument('--weight-patch', type=Path)
+    tuning.add_argument('--latent-adapter', type=Path)
     p.add_argument('--regression',action='store_true',help='Earlier scores informed candidate selection; do not claim a fresh holdout')
     args = p.parse_args()
     manifest = json.loads((args.data / 'manifest.json').read_text())
@@ -47,6 +48,9 @@ def main():
     if args.weight_patch:
         report['weight_patch'] = str(args.weight_patch)
         report['frozen_patch_report_sha256'] = digest(args.weight_patch / 'fusion-report.json')
+    if args.latent_adapter:
+        report['latent_adapter'] = str(args.latent_adapter)
+        report['frozen_latent_sha256'] = digest(args.latent_adapter / 'latent.safetensors')
     started = time.monotonic()
     mx = None
     try:
@@ -68,6 +72,9 @@ def main():
             if args.weight_patch:
                 from weight_patch import apply_weight_patch
                 report['weight_patch_load'] = apply_weight_patch(model, model_path, args.weight_patch)
+            if args.latent_adapter:
+                from latent_adapter import load_latent_adapter
+                report['latent_config'] = load_latent_adapter(model, model_path, args.latent_adapter)
             def guard():
                 if mx.get_peak_memory() > MEMORY_LIMIT:
                     raise MemoryError('Observed peak exceeded9GiB')
@@ -79,6 +86,8 @@ def main():
                 raise ValueError('Adapter changed during evaluation')
             if args.weight_patch and digest(args.weight_patch / 'fusion-report.json') != report['frozen_patch_report_sha256']:
                 raise ValueError('Patch report changed during evaluation')
+            if args.latent_adapter and digest(args.latent_adapter / 'latent.safetensors') != report['frozen_latent_sha256']:
+                raise ValueError('Latent adapter changed during evaluation')
             report['completed'] = True
     except BaseException as error:
         report['error'] = f'{type(error).__name__}: {error}'

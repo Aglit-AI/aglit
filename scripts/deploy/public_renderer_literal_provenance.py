@@ -11,7 +11,6 @@ import re
 
 SOURCE_PATHS = (
     'packages/runtime-ui/src/components/CompanyEmailLoginDialog.tsx',
-    'packages/runtime-ui/src/components/chat/multi-chat/MiniChatSettingsPopover.tsx',
     'packages/runtime-ui/src/components/settings/SettingsDialog.tsx',
     'packages/shared-ui/src/components/UnmanagedEmployeeSetup.tsx',
     'packages/runtime-ui/src/components/aglit/RemoteEmployeeSelector.model.ts',
@@ -25,6 +24,7 @@ OPTIONAL_SOURCE_PATHS = (
     'packages/runtime-ui/src/components/settings/SharedSubscriptionSettings.tsx',
     'packages/runtime-ui/src/management/pipelines/remote-browser.mts',
     'packages/runtime-ui/src/management/teams/browser.ts',
+    'packages/runtime-ui/src/components/chat/multi-chat/MiniChatSettingsPopover.tsx',
 )
 _IDENTIFIER = rb'[A-Za-z_$][A-Za-z0-9_$]{0,63}'
 _INTRO_KEYS = ('titleLead', 'titleEnd', 'description', 'platformTitle',
@@ -67,20 +67,20 @@ _RULES = (
     ('company-login-example-pair', SOURCE_PATHS[0],
      b"return isRemoteScopedLink ? 'allen@aglit.ai' : 'name@example.com';",
      rb'\?`(?P<public1>name@company\.com)`:`(?P<public2>name@example\.com)`'),
-    ('chat-invite-example', SOURCE_PATHS[1], b'placeholder="allen@aglit.ai"',
+    ('chat-invite-example', OPTIONAL_SOURCE_PATHS[7], b'placeholder="allen@aglit.ai"',
      rb'(?<![A-Za-z0-9_$])placeholder:(?P<quote>[`\"\'])(?P<public1>name@company\.com)(?P=quote)'),
-    ('team-access-invite-example', SOURCE_PATHS[5], b'placeholder="name@example.com"',
+    ('team-access-invite-example', SOURCE_PATHS[4], b'placeholder="name@example.com"',
      rb'(?<![A-Za-z0-9_$])placeholder:(?P<quote>[`\"\'])(?P<public1>name@example\.com)(?P=quote)'),
-    ('bug-reporter-example', SOURCE_PATHS[2], b"reporterEmail: user?.email || 'you@example.com',",
+    ('bug-reporter-example', SOURCE_PATHS[1], b"reporterEmail: user?.email || 'you@example.com',",
      rb'(?<![A-Za-z0-9_$])reporterEmail:' + _IDENTIFIER + rb'\?\.email\|\|(?P<quote>[`\"\'])(?P<public1>you@example\.com)(?P=quote)'),
-    ('spoof-input-example', SOURCE_PATHS[2], b'placeholder="allen@aglit.ai"',
+    ('spoof-input-example', SOURCE_PATHS[1], b'placeholder="allen@aglit.ai"',
      rb'(?<![A-Za-z0-9_$])placeholder:(?P<quote>[`\"\'])(?P<public1>user@company\.com)(?P=quote)'),
-    ('operator-domain-hint', SOURCE_PATHS[2], b'<code>@aglit.ai</code>',
+    ('operator-domain-hint', SOURCE_PATHS[1], b'<code>@aglit.ai</code>',
      rb'(?<![A-Za-z0-9_$])children:(?P<quote>[`\"\'])(?P<public1>@aglit\.ai)(?P=quote)'),
-    ('employee-invite-example-pair', SOURCE_PATHS[3],
+    ('employee-invite-example-pair', SOURCE_PATHS[2],
      b'placeholder="person@example.com, teammate@example.com"',
      rb'(?<![A-Za-z0-9_$])placeholder:(?P<quote>[`\"\'])(?P<public1>person@example\.com), (?P<public2>teammate@example\.com)(?P=quote)'),
-    ('employee-alias-template', SOURCE_PATHS[4],
+    ('employee-alias-template', SOURCE_PATHS[3],
      b'return emailAlias === `${normalizedPreferredLocalPart}@aglit.ai`;',
      rb'===`\$\{' + _IDENTIFIER + rb'\}(?P<public1>@aglit\.ai)`'),
 )

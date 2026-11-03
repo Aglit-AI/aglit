@@ -18,6 +18,8 @@ import { REMOTE_ACCESS_CORS_ALLOWED_HEADERS_VALUE, RUNTIME_API_ROUTE_DEFS, match
 import { container } from 'tsyringe';
 
 import { customerGuestConsoleReceipt } from '../services/sdk/customer-guest-console-principal';
+import { bindLocalSettingsApproval } from '../services/sdk/local-settings-approval';
+import { anywhereAccessChange } from '../../../../host-setup-shared/src/native/anywhere-access-approval';
 import { csrfMiddleware } from '../middleware/csrf-middleware';
 import { RouteDefinition, RouteRegistry } from './route-registry';
 import { NativeExecutionAdmissionError, SystemSettingsService } from '../services/system-settings-service';
@@ -40,6 +42,7 @@ export interface BaseRouterConfig {
 }
 
 const desktopSettingsRequests = new WeakSet<object>();
+const osApprovedSettingsRequests = new WeakSet<object>();
 const nativeHistoryOperations = new Set([
   'getChat', 'stopChat', 'providerStreamPublic', 'sessionEventsStream',
   'queuePendingMessage', 'getPendingMessage', 'getSessionQueue', 'executeAgentTool',
@@ -351,7 +354,17 @@ export class BaseRouter {
             const matched = matchRoute(request.method, BaseRouter.normalizeIpcRequestPath(request.path).split('?')[0]);
             if (matched && RUNTIME_API_ROUTE_DEFS[matched.operationId].desktopSettingsOnly) {
               if (!ownsSettingsFrame?.(event.sender, event.senderFrame))
-                throw new Error('Change Anywhere Access in desktop agent settings.');
+                throw new Error('Change Anywhere Access in local user settings.');
+              if (matched.operationId === 'updateAnywhereAccess') {
+                const snapshot = anywhereAccessChange(request.body);
+                const window = require('electron').BrowserWindow.fromWebContents(event.sender);
+                if (!window) throw Error('Original desktop window required');
+                const { authenticateAnywhereAccessChange } = await import('../../../../host-setup-shared/src/native/anywhere-access-authentication');
+                await authenticateAnywhereAccessChange(window, request.body);
+                if (!ownsSettingsFrame?.(event.sender, event.senderFrame) || anywhereAccessChange(request.body) !== snapshot)
+                  throw Error('Desktop settings changed during OS authentication');
+                osApprovedSettingsRequests.add(request);
+              }
               desktopSettingsRequests.add(request);
             }
             if (request.path.includes('tools/execute')) {
@@ -450,7 +463,7 @@ export class BaseRouter {
     const matched = matchRoute(request.method, resolvedPath);
     if (matched && RUNTIME_API_ROUTE_DEFS[matched.operationId].desktopSettingsOnly &&
         (!options?.isIpc || !desktopSettingsRequests.delete(request)))
-      throw new Error('Change Anywhere Access in desktop agent settings.');
+      throw new Error('Change Anywhere Access in local user settings with OS authentication.');
 
     const { route, params } = routeMatch;
     const enrichedRequest = options?.isIpc ? { ...request, isIpc: true } : request;
@@ -466,6 +479,10 @@ export class BaseRouter {
     );
     const mockRes = BaseRouter.createStaticMockResponse(undefined, route.streaming || false);
     if (options?.isIpc) bindNativeHistoryIpcRequest(mockReq);
+    if (matched?.operationId === 'updateAnywhereAccess') {
+      if (!osApprovedSettingsRequests.delete(request)) throw Error('Fresh local OS authentication required');
+      bindLocalSettingsApproval(mockReq, request.body);
+    }
 
     const operation = options?.isIpc ? matchRoute(request.method, resolvedPath)?.operationId : undefined;
     if (operation === 'getAgentDevices' || operation === 'attachAgentDevice') {

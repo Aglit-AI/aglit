@@ -1,5 +1,5 @@
-import type { PipelineNativeAdmission, PipelineNativeAuthorizationRequest, PipelineNativeReceiptRead, PipelineNativeBindingRequest, PipelineNativeAuthorizationRevokeRequest } from './generated/runtime-api-types';
-export type { PipelineNativeAdmission, PipelineNativeAuthorizationRequest, PipelineNativeReceiptRead, PipelineNativeReceipt, PipelineNativeAuthorization, PipelineNativeLog, PipelineNativeBinding, PipelineNativeBindingRequest, PipelineNativeAuthorizationRevokeRequest } from './generated/runtime-api-types';
+import type { PipelineNativeAdmission, PipelineNativeAuthorizationRequest, PipelineNativeReceiptRead, PipelineNativeBindingRequest, PipelineNativeAuthorizationRevokeRequest, PipelineNativeCliAcceptanceRead } from './generated/runtime-api-types';
+export type { PipelineNativeCliAcceptanceRead, PipelineNativeCliAcceptanceProjection, PipelineNativeCliAcceptanceLocalProof, PipelineNativeAdmission, PipelineNativeAuthorizationRequest, PipelineNativeReceiptRead, PipelineNativeReceipt, PipelineNativeAuthorization, PipelineNativeLog, PipelineNativeBinding, PipelineNativeBindingRequest, PipelineNativeAuthorizationRevokeRequest } from './generated/runtime-api-types';
 
 const uuid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/;
 const id = /^[a-z0-9][a-z0-9-]{0,127}$/;
@@ -32,7 +32,7 @@ export function parsePipelineNativeReceiptRead(value: unknown): PipelineNativeRe
 }
 export function parsePipelineNativeAuthorizationRequest(value: unknown): PipelineNativeAuthorizationRequest {
   const scoped = value as Record<string, unknown> | null;
-  exact(value, ['sourceDeviceId', 'sourcePipelineId', 'repositoryUrl', 'branch', 'configPath', ...(scoped && Object.hasOwn(scoped, 'scopeKind') ? ['scopeKind'] : [])]);
+  exact(value, ['sourceDeviceId', 'sourcePipelineId', 'repositoryUrl', 'branch', 'configPath', ...(scoped && Object.prototype.hasOwnProperty.call(scoped, 'scopeKind') ? ['scopeKind'] : [])]);
   if (value.scopeKind !== undefined && !['workspace','owner-account'].includes(String(value.scopeKind))) throw Error('Invalid native pipeline scope');
   if (!isPipelineDeviceId(value.sourceDeviceId) || !id.test(String(value.sourcePipelineId)) ||
       !text(value.repositoryUrl, 2048) || !text(value.branch, 200) ||
@@ -46,7 +46,7 @@ export function parsePipelineNativeAuthorizationRequest(value: unknown): Pipelin
 export function parsePipelineNativeBindingRequest(value: unknown): PipelineNativeBindingRequest {
   const scoped = value as Record<string, unknown> | null;
   const owner = scoped?.scopeKind === 'owner-account';
-  exact(value, ['sourcePipelineId','platform','targetDeviceId','authorizationId', ...(owner ? ['scopeKind'] : ['workspaceId', ...(scoped && Object.hasOwn(scoped,'scopeKind') ? ['scopeKind'] : [])]), ...(scoped && Object.hasOwn(scoped,'nodeKey') ? ['nodeKey'] : [])]);
+  exact(value, ['sourcePipelineId','platform','targetDeviceId','authorizationId', ...(owner ? ['scopeKind'] : ['workspaceId', ...(scoped && Object.prototype.hasOwnProperty.call(scoped,'scopeKind') ? ['scopeKind'] : [])]), ...(scoped && Object.prototype.hasOwnProperty.call(scoped,'nodeKey') ? ['nodeKey'] : [])]);
   if (!id.test(String(value.sourcePipelineId)) || !['darwin','win32','linux'].includes(String(value.platform)) ||
       !isPipelineDeviceId(value.targetDeviceId) || (!owner && (!/^[A-Za-z0-9_-]{1,256}$/.test(String(value.workspaceId)) || value.scopeKind !== undefined && value.scopeKind !== 'workspace')) ||
       value.nodeKey !== undefined && !/^[a-z0-9][a-z0-9-]{0,63}(?:\/[a-z0-9][a-z0-9-]{0,63}){0,8}$/.test(String(value.nodeKey)) ||
@@ -58,4 +58,12 @@ export function parsePipelineNativeAuthorizationRevokeRequest(value: unknown): P
   exact(value, ['authorizationId']);
   if (!uuid.test(String(value.authorizationId))) throw Error('Invalid native pipeline authorization');
   return value as unknown as PipelineNativeAuthorizationRevokeRequest;
+}
+
+export function parsePipelineNativeCliAcceptanceRead(value: unknown): PipelineNativeCliAcceptanceRead {
+  exact(value, ['authorizationId','pipelineId','runId','nodeKey','sourceCommit','configRevision','sourceAttemptId','receiptId']);
+  const {receiptId,...admission}=value;
+  parsePipelineNativeAdmission({...admission,kind:'command',command:'deploy',scriptSha256:'0'.repeat(64)});
+  if(!uuid.test(String(receiptId)))throw Error('Invalid native CLI acceptance selector');
+  return value as unknown as PipelineNativeCliAcceptanceRead;
 }

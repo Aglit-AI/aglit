@@ -4,6 +4,7 @@ import * as FileSystem from 'expo-file-system/legacy';
 import * as SecureStore from 'expo-secure-store';
 import type { ConfigureOnDeviceComputerInput } from '@aglit-ai/types/generated/runtime-api-types';
 import type { ComputerPersistence } from './runtime';
+import type { BrowserPersistence, BrowserSnapshot } from './browserState';
 import { computerStorageBinding, type LocalComputerRef } from './computerRegistry';
 
 const PREFIX = 'aglit_on_device_computer_v1_';
@@ -22,7 +23,7 @@ async function write(key: string, value: string | null) {
 export type MissingSnapshotKind = 'workspace' | 'sessions' | 'tasks';
 type MissingSnapshotHandler = (kind: MissingSnapshotKind) => void;
 
-function nativeSnapshot(root: string, kind: MissingSnapshotKind | 'previews', readValue: (key: string) => Promise<string | null>, writeValue: (key: string, text: string) => Promise<void>, onMissing?: MissingSnapshotHandler, byteLimit?: number) {
+function nativeSnapshot(root: string, kind: MissingSnapshotKind | 'previews' | 'browser', readValue: (key: string) => Promise<string | null>, writeValue: (key: string, text: string) => Promise<void>, onMissing?: MissingSnapshotHandler, byteLimit?: number) {
   let loadedSlot: 'a' | 'b' | undefined;
   return {
     async load(): Promise<unknown> {
@@ -47,7 +48,7 @@ function nativeSnapshot(root: string, kind: MissingSnapshotKind | 'previews', re
       if ((await FileSystem.getInfoAsync(path)).exists) throw new Error(`Saved ${kind} changed while opening; retry`);
       await FileSystem.writeAsStringAsync(path, 'null');
       loadedSlot = slot;
-      if (kind !== 'previews') onMissing?.(kind);
+      if (kind !== 'previews' && kind !== 'browser') onMissing?.(kind);
       return null;
     },
     async save(snapshot: unknown) {
@@ -66,6 +67,9 @@ export async function openComputerPersistence(computer?: LocalComputerRef, onMis
   const writeValue = (value: string, text: string) => write(key(value), text);
   let deviceId = await readValue('device_id');
   if (!deviceId) { deviceId = `mobile-${Crypto.randomUUID()}`; await writeValue('device_id', deviceId); }
+  // This is the same employee ID used by the native chat/session store.
+  let employeeId = await readValue('agent_id');
+  if (!employeeId) { employeeId = Crypto.randomUUID(); await writeValue('agent_id', employeeId); }
   const root = binding?.directory ?? `${FileSystem.documentDirectory}on-device-computer/`;
   if (Platform.OS !== 'web') {
     if (!FileSystem.documentDirectory) throw new Error('Native document storage is unavailable');
@@ -75,7 +79,38 @@ export async function openComputerPersistence(computer?: LocalComputerRef, onMis
   return {
     ...(computer ? { providerNamespace: computer.accountNamespace } : {}),
     ...(computer ? { employeeName: computer.name } : {}),
-    deviceId, platform: Platform.OS === 'ios' ? 'ios' : Platform.OS === 'android' ? 'android' : 'web',
+    deviceId, employeeId, platform: Platform.OS === 'ios' ? 'ios' : Platform.OS === 'android' ? 'android' : 'web',
+    async openBrowserProfile(accountKey: string): Promise<BrowserPersistence> {
+      // The caller supplies the native account context, never a tool/page value.
+      const accountHash = await Crypto.digestStringAsync(Crypto.CryptoDigestAlgorithm.SHA256, JSON.stringify([employeeId, accountKey]));
+      const profileKey = 'browser_profile_' + accountHash;
+      let profileId = await readValue(profileKey);
+      if (profileId === null) { profileId = Crypto.randomUUID(); await writeValue(profileKey, profileId); }
+      if (!/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(profileId)) throw new Error('Saved browser profile could not be opened');
+      const browserRoot = root + 'browser/' + profileId + '/';
+      if (Platform.OS !== 'web') await FileSystem.makeDirectoryAsync(browserRoot, { intermediates: true });
+      const profileRead = (name: string) => readValue('browser_' + profileId + '_' + name);
+      const profileWrite = (name: string, text: string) => writeValue('browser_' + profileId + '_' + name, text);
+      const snapshot = nativeSnapshot(browserRoot, 'browser', profileRead, profileWrite, undefined, 1024 * 1024);
+      let saving: Promise<void> = Promise.resolve();
+      return {
+        profileId,
+        async load() {
+          await saving.catch(() => {});
+          if (Platform.OS !== 'web') return snapshot.load();
+          const text = await profileRead('snapshot');
+          if (text !== null && text.length > 1024 * 1024) throw new Error('Saved browser data exceeds its storage limit');
+          return text === null ? null : JSON.parse(text);
+        },
+        save(value: BrowserSnapshot) {
+          const text = JSON.stringify(value);
+          if (text.length > 1024 * 1024) return Promise.reject(new Error('Browser data exceeds its storage limit'));
+          const task = saving.catch(() => {}).then(() => Platform.OS === 'web' ? profileWrite('snapshot', text) : snapshot.save(JSON.parse(text)));
+          saving = task;
+          return task;
+        },
+      };
+    },
     async loadWorkspace() {
       if (Platform.OS === 'web') { const saved = await readValue('workspace'); return saved === null ? null : JSON.parse(saved); }
       return workspace.load();

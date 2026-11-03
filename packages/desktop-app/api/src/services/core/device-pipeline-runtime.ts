@@ -143,6 +143,7 @@ export function getDevicePipelineRuntime(): Service {
     holdGenerationFiles: holdControllerGenerationFiles,
     onError,
     options: {
+    localSdkControlPath: path.join(PathManager.getUserDataPath(), 'ipc/sdk-ipc.json'),
     hostProtocol,
     admissionPolicy: qualifyNewAdmission,
     commandContext: ({ pipeline, run, node }) => readLocalPipelineExecution({

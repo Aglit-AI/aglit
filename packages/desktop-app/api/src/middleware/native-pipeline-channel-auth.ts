@@ -4,7 +4,7 @@ import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { container } from 'tsyringe';
 import { employeeTeamPublicKeys } from '@aglit-ai/types/employee-task-delegation';
-import { isPipelineDeviceId, parsePipelineNativeAdmission, parsePipelineNativeReceiptRead } from '@aglit-ai/types/pipeline-native-execution';
+import { isPipelineDeviceId, parsePipelineNativeAdmission, parsePipelineNativeReceiptRead, parsePipelineNativeCliAcceptanceRead } from '@aglit-ai/types/pipeline-native-execution';
 import { openManagedDeviceEnvelope, parseManagedDeviceEnvelope } from '@aglit-ai/crypto/managed-device-request';
 import { FileStorageManager } from '../services/core/file-storage-manager';
 import { getManagedWorkspaceDeviceAssignments } from '../services/workspace/workspace-service';
@@ -17,7 +17,7 @@ import { resolveOwnerPipelineEndpoints, ownerPipelineAgentId } from '../services
 const { verifyThirdPartyDeviceRequest } = require('../../../../public-api/src/worker/third-party-api/device-signature-auth') as {
   verifyThirdPartyDeviceRequest(input: Record<string, unknown>): Promise<any>;
 };
-const routes = /^\/remote-access\/api\/pipelines\/native\/(admissions|receipts|logs)$/;
+const routes = /^\/remote-access\/api\/pipelines\/native\/(admissions|receipts|logs|cli-acceptance)$/;
 export type NativePipelinePeer = Readonly<{
   sourceDeviceId: string; targetDeviceId: string; workspaceId?: string; scopeKind?: 'workspace' | 'owner-account'; ownerId?: string; targetKeyFingerprint?: string; sourceKeyFingerprint: string;
 }>;
@@ -91,7 +91,7 @@ export async function authenticateNativePipelineChannel(req: Request, res: Respo
       sealResponse: (payload, status) => opened.response(payload, status) });
     admitPreparedRemoteChannel(req);
     let payload;
-    try { payload = matched[1] === 'admissions' ? parsePipelineNativeAdmission(opened.payload) : parsePipelineNativeReceiptRead(opened.payload); }
+    try { payload = matched[1] === 'admissions' ? parsePipelineNativeAdmission(opened.payload) : matched[1] === 'cli-acceptance' ? parsePipelineNativeCliAcceptanceRead(opened.payload) : parsePipelineNativeReceiptRead(opened.payload); }
     catch { return deny(400, 'Invalid native pipeline request'); }
     principals.set(req, Object.freeze({
       sourceDeviceId: peer.sourceDeviceId, targetDeviceId: peer.targetDeviceId,

@@ -9,6 +9,8 @@ const argv=process.argv.slice(2);
 const option=name=>{const i=argv.indexOf(name);return i<0?null:argv[i+1];};
 const repository=option('--repository'),profile=option('--profile'),sessionFile=option('--session'),
  requestFile=option('--request'),directory=option('--output'),phase=option('--phase');
+const observeAfter=argv.includes('--observe-after');
+if(observeAfter&&phase!=='act')throw Error('--observe-after requires an action');
 if(!repository||!profile||!sessionFile||!requestFile||!directory||
  !['init','open','bind','observe','act','close'].includes(phase))throw Error('Explicit source, profile, session, request, new output directory and phase required');
 const require=createRequire(import.meta.url);
@@ -36,6 +38,7 @@ if(phase==='act'){
  const prediction=JSON.parse(fs.readFileSync(predictionFile,'utf8'));
  if(prediction.status!=='predicted'||prediction.parse_valid!==true||!prediction.command||typeof prediction.command!=='object')throw Error('A validated model prediction is required');
  args={action:'execute',code:`nodeRepl.write(JSON.stringify({nonce:${JSON.stringify(nonce)},feedback:await aglitTaxRuntime.execute(${JSON.stringify(prediction.command)})}));`,title:'Execute validated local-model tax action'};
+ if(observeAfter)args={action:'execute',code:`var compactTaxFeedback = await aglitTaxRuntime.execute(${JSON.stringify(prediction.command)}); nodeRepl.write(JSON.stringify({nonce:${JSON.stringify(nonce)},feedback:compactTaxFeedback,snapshot:await aglitTaxRuntime.inspect()})); await nodeRepl.emitImage(await compactTaxTab.getScreenshot({emit:false}));`,title:'Execute validated tax action and inspect its actual result'};
 }
 if(phase==='close')args={action:'close'};
 args.x_aglit_ai_tool_reason=`Compact local benchmark: ${phase}; use only the requested public portal and preserve native approvals.`;
@@ -68,7 +71,7 @@ try{
  const result=response.result;
  const summary={phase,nonce,isError:result?.isError===true,executionId:result?._meta?.executionId,contentTypes:result?.content?.map(c=>c.type)};
  save('tool-receipt.json',summary);
- if(phase==='observe'||phase==='act')save('native-result.json',result);
+ if(result)save('native-result.json',result);
  if(!result||result.isError||result._meta?.approvalRejected)throw Error('Tool failed or approval was declined; inspect the original Aglit execution before any retry');
  const objects=(result.content||[]).filter(c=>c.type==='text').map(c=>jsonItem(c.text)).filter(Boolean);
  if(phase==='init'){
@@ -80,7 +83,7 @@ try{
  if(phase==='observe'||phase==='act'){
   const data=objects.filter(o=>o.nonce===nonce);if(data.length!==1)throw Error('Missing or ambiguous compact result');
   save('data.json',data[0]);
-  if(phase==='observe'){
+  if(phase==='observe'||observeAfter){
    const asset=result.structuredContent?.imageAssetUri||result._meta?.imageAssetUri;
    const prefix=`/session-assets/${session.agentId}/${session.sessionId}/`;
    if(typeof asset!=='string'||!asset.startsWith(prefix))throw Error('Original native screenshot proof is missing');

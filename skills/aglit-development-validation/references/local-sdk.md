@@ -43,6 +43,10 @@ succeed while native browser assets are absent. Keep outputs under Pipeline,
 reuse the existing repository dependencies and canonical signed public native
 asset bootstrap, and verify one real browser action plus its original capture.
 Preserve native credentials, permissions and existing browser profiles.
+For an isolated source profile, explicitly select its already-qualified public
+plugin source with `AGLIT_CODEX_NATIVE_PLUGIN_SOURCE` (benchmark launcher:
+`--native-plugin-source`). Existing session links do not select that source on
+restart. Reuse those public assets; never copy an account or authentication store.
 
 - Computer Use source CLI checks need the matching native source process. An installed app's private SDK socket still targets its installed JavaScript; an API-only fixture has no Electron account capability registry. Use `scripts/dev/run-computer-use.cjs` with a private isolated development root and distinct ports, and use the printed development environment for the source CLI. Sign in normally in that profile; never copy installed OAuth or device identity. Keep production receipt validation, login items and update ownership separate. Native composition changes require only the owned JavaScript rebuild/source restart, preserving the profile. Report `nativeComputerUseHelperAvailable: false` honestly; model transport does not prove native computer control.
 

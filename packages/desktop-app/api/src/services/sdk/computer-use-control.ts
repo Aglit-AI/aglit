@@ -29,7 +29,7 @@ export function validateComputerUseInput(value: unknown): Record<string, string>
     'ssh-discover': [], 'ssh-status': [], 'ssh-configure': ['enabled'], 'ssh-connect': ['device_id', 'identity_fingerprint', 'challenge_id', 'code'],
     'ssh-exchange': ['tunnel_id', 'sequence', 'data', 'eof'], 'ssh-close': ['tunnel_id'],
     'application-status': [], 'application-prepare': ['archive_sha256'], 'application-activate': ['archive_sha256'], 'application-accept': ['source'],
-    'update-status': [], 'update-prepare': [], 'update-accept': [], status: [], login: [], 'account-sign-out': [], 'pipelines-list': [], 'pipelines-init': ['repository_url','branch'], permissions: [], providers: [], 'browser-setup': [], 'browser-status': [], configure: ['name', 'teamId', 'provider', 'model_connection_id'], window: ['mode'],
+    'update-status': [], 'update-prepare': [], 'update-accept': [], status: [], login: [], 'account-sign-out': [], 'pipelines-list': [], 'pipelines-cli-acceptance': ['run_id','source'], 'pipelines-init': ['repository_url','branch'], permissions: [], providers: [], 'browser-setup': [], 'browser-status': [], configure: ['name', 'teamId', 'provider', 'model_connection_id'], window: ['mode'],
     'models-list': [], 'models-setup': ['connection_id'], 'models-import': ['provider_id','home','name'], 'models-proxying': ['enabled'], 'models-login': ['provider_id','reauth'], 'models-login-status': ['provider_id','attempt_id'], 'models-register': ['device_id','name','identity_fingerprint','challenge_id','code'],
     'models-prefer': ['connection_id'], 'models-remove': ['connection_id'], 'models-publish': ['connection_id','model_id','published'], 'models-unpublish-all': [],
     'models-pool-save': ['pool_id', 'name', 'connection_ids'],
@@ -56,12 +56,13 @@ export function validateComputerUseInput(value: unknown): Record<string, string>
     throw new Error('Application source required');
   if (input.action === 'pipelines-init' && (typeof input.repository_url !== 'string' || !input.repository_url || input.repository_url.length > 2048 || /[\r\n\0]/.test(input.repository_url) || typeof input.branch !== 'string' || !input.branch || input.branch.length > 256 || /[\r\n\0]/.test(input.branch)))
     throw new Error('Expected repository URL and branch');
+  if(input.action==='pipelines-cli-acceptance'&&(!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(input.run_id||'')||!/^[a-f0-9]{40}$/.test(input.source||'')))throw Error('Invalid original CLI acceptance input');
   if (input.action === 'enable' && input.requireTwoFactor !== undefined && !['true', 'false'].includes(input.requireTwoFactor))
     throw new Error('Two-factor preference must be true or false');
   if (input.action.startsWith('models-') && Object.entries(input).some(([key,value]) => typeof value !== 'string' || value.length > (key === 'connection_ids' ? 8192 : key === 'home' ? 4096 : 512) || /[\x00-\x1f\x7f]/.test(value)))
     throw new Error('Invalid model connection control input');
   if(input.action==='models-setup' && (typeof input.connection_id!=='string'||! /^(?:local|remote):[A-Za-z0-9._:-]{1,180}$/.test(input.connection_id)))throw Error('Choose a model connection');
-  if(input.action==='models-import' && (input.provider_id!=='codex'||typeof input.home!=='string'||!input.home||typeof input.name!=='string'||!input.name.trim()||input.name.length>100))throw Error('Choose a Codex home and account name');
+  if(input.action==='models-import' && (!['codex','grok'].includes(input.provider_id)||typeof input.home!=='string'||!input.home||typeof input.name!=='string'||!input.name.trim()||input.name.length>100))throw Error('Choose a provider home and account name');
   if(input.action==='models-proxying'&&!['true','false'].includes(input.enabled))throw Error('Choose whether model proxying is enabled');
   if(['models-login','models-login-status'].includes(input.action)&&(input.provider_id!=='copilot'||input.action==='models-login-status'&&!/^[a-f0-9-]{36}$/.test(input.attempt_id??'')))throw Error('Invalid model login request');
   if(input.action==='models-login'&&input.reauth!==undefined&&input.reauth!=='true')throw Error('Invalid model reauthentication request');
@@ -91,6 +92,15 @@ export function executeComputerUseControl(request: ControlRequest): Promise<unkn
 }
 
 async function dispatch(request: ControlRequest): Promise<unknown> {
+  // The existing native SDK handshake admits only this closed read-only action
+  // on an ordinary original runtime; Computer Use mutation mode guards remain below.
+  if((request.body as {action?:unknown}|undefined)?.action==='pipelines-cli-acceptance'){
+    if(request.method!=='POST'||request.path!==COMPUTER_USE_CONTROL_PATH||Object.keys(request).some(key=>!['method','path','body','params','headers'].includes(key))||
+      [request.params,request.headers].some(value=>value!==undefined&&(!value||typeof value!=='object'||Array.isArray(value)||Object.keys(value).length)))throw Error('Invalid native CLI acceptance request');
+    const input=validateComputerUseInput(request.body);
+    const {getDevicePipelineRuntime}=await import('../core/device-pipeline-runtime');
+    return getDevicePipelineRuntime().readNativeCliAcceptanceProjection({runId:input.run_id,sourceCommit:input.source});
+  }
   const { nativeControl, accessControl } = state;
   if (!process.argv.includes('--computer-use') || process.env.AGLIT_MANAGED_DEVICE === '1' || process.env.AGLIT_LOCAL_GUEST === '1' || !nativeControl || !accessControl)
     throw new Error('This runtime is not an initialized Computer Use installation');
@@ -100,20 +110,7 @@ async function dispatch(request: ControlRequest): Promise<unknown> {
         (!value || typeof value !== 'object' || Array.isArray(value) || Object.keys(value).length > 0)))
     throw new Error('Invalid native Computer Use request');
   const input = validateComputerUseInput(request.body);
-  if (input.action !== 'enable') return nativeControl(input);
-  await nativeControl(input);
-  let status = 200;
-  let result: unknown;
-  const response = {
-    status(code: number) { status = code; return this; },
-    json(value: unknown) { result = value; return this; },
-  };
-  // Reuse the exact desktop-settings handler: current OAuth session, entitlement,
-  // persistent device identity, session revocation and tunnel lifecycle.
-  // Keep the saved preference unless this command explicitly changes it.
-  await accessControl({ body: { enableAnywhereAccess: true,
-    ...(input.requireTwoFactor === undefined ? {} : { requireTwoFactor: input.requireTwoFactor === 'true' }),
-  } } as Request, response as unknown as Response);
-  if (status >= 400) throw new Error(`Anywhere Access rejected (${status}): ${(result as { error?: string })?.error || 'unavailable'}`);
-  return result;
+  if (input.action === 'enable' || input.action === 'disable')
+    throw new Error('Change Anywhere Access in local user settings with OS authentication.');
+  return nativeControl(input);
 }

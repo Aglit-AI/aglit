@@ -417,6 +417,8 @@ export function initializeComputerUse(setup: NativeSetup): void {
       }, 'POST');
       case 'uninstall': {
         const config = await settings.getSettings();
+        if (config.enableAnywhereAccess)
+          throw new Error('Disable Anywhere Access in local user settings with OS authentication before uninstalling.');
         // Require the cloud revocation receipt before destroying credentials. On
         // network failure leave the installation available for a safe retry.
         await disable();

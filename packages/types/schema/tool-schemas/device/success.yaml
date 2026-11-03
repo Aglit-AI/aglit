@@ -1,9 +1,0 @@
-$defs:
-  P1DeviceSuccessOutput:
-    type: object
-    required:
-      - success
-    properties:
-      success:
-        type: boolean
-        const: true

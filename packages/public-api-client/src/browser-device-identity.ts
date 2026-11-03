@@ -9,6 +9,55 @@ import {
   type DeviceIdentityProof,
   type ExpectedDeviceIdentity,
 } from '@aglit-ai/crypto/device-identity';
+import { enrollmentData, verifyClientEnrollment,
+  type RemoteClientEnrollment, type RemoteClientEnrollmentRequest } from '@aglit-ai/crypto/remote-client-enrollment';
+import { getSigningHeaders } from '@aglit-ai/crypto/request-signing';
+
+const enrollmentKey = (account: string) => 'aglit.client-enrollment.v1:' + encodeURIComponent(account);
+function cachedEnrollments(account: string): RemoteClientEnrollment[] {
+  try {
+    const raw = localStorage.getItem(enrollmentKey(account));
+    if (!raw || raw.length > 1500000) return [];
+    const values = JSON.parse(raw);
+    return Array.isArray(values) && values.length <= 4 ? values.filter(value => {
+      try { enrollmentData(value); return value.account === account; } catch { return false; }
+    }) : [];
+  } catch { return []; }
+}
+
+export function hasRemoteClientEnrollment(deviceId: string, account: string | null | undefined): boolean {
+  return !!account && cachedEnrollments(account.trim().toLowerCase())
+    .some(certificate => certificate.computers.some(computer => computer.deviceId === deviceId));
+}
+
+async function enrollmentFingerprint(certificate: RemoteClientEnrollment, expected: {
+  account: string; signingPublicKey: string; encryptionPublicKey: string; targetDeviceId: string;
+}) {
+  const issuerFingerprint = readVerifiedDeviceFingerprint(certificate.issuerDeviceId,
+    JSON.stringify([expected.account, certificate.issuerDeviceId]));
+  if (!issuerFingerprint) throw new Error('Enrollment issuer has not been paired locally');
+  return verifyClientEnrollment(certificate, { ...expected, issuerFingerprint });
+}
+
+/** One proof per bootstrap, no fan-out, polling, or network key discovery. */
+export async function prepareRemoteClientEnrollment(deviceId: string, account: string | null | undefined,
+  body: { clientInstanceId: string; signingPublicKey: string; encryptionPublicKey: string }
+): Promise<RemoteClientEnrollmentRequest | null> {
+  if (!account) return null;
+  account = account.trim().toLowerCase();
+  for (const certificate of cachedEnrollments(account)) {
+    if (certificate.clientInstanceId !== body.clientInstanceId) continue;
+    try {
+      await enrollmentFingerprint(certificate, { account, targetDeviceId: deviceId,
+        signingPublicKey: body.signingPublicKey, encryptionPublicKey: body.encryptionPublicKey });
+      const headers = await getSigningHeaders({ certificate, targetDeviceId: deviceId }, {
+        method: 'POST', path: '/auth/enrollment', sessionToken: certificate.signature });
+      if (headers) return { certificate, proof: { timestamp: headers['x-aglit-request-timestamp'],
+        nonce: headers['x-aglit-request-nonce'], signature: headers['x-aglit-request-signature'] } };
+    } catch { /* Changed keys or stale enrollment require ordinary local pairing. */ }
+  }
+  return null;
+}
 
 // A response field alone is never a trust grant. Only the local PAKE caller
 // can associate an authenticated exchange key with this exact response object.
@@ -60,12 +109,13 @@ export const readVerifiedDeviceFingerprint = (
 
 /** Request pairing until this account has independently verified the target. */
 export function requiresRemoteDevicePairing(deviceId: string, account: string | null | undefined): boolean {
+  if (hasRemoteClientEnrollment(deviceId, account)) return false;
   return !getManagedDeviceIdentityFingerprint(deviceId) &&
     (!account || !readVerifiedDeviceFingerprint(deviceId, JSON.stringify([account.trim().toLowerCase(), deviceId])));
 }
 
 export async function verifyRemoteBootstrapIdentity(
-  payload: { deviceIdentityProof?: unknown; devicePairingProof?: unknown },
+  payload: { deviceIdentityProof?: unknown; devicePairingProof?: unknown; clientEnrollment?: unknown },
   expected: ExpectedDeviceIdentity,
   registeredFingerprint?: string | null
 ): Promise<{ verifiedIdentityFingerprint: string; identityVerifiedByUser: boolean }> {
@@ -102,6 +152,19 @@ export async function verifyRemoteBootstrapIdentity(
     await verifyDeviceIdentityProof(proof, expected, fingerprint);
     // Store only after PAKE, the session/key binding and identity signature pass.
     if (!stored) localStorage.setItem(scopeKey, fingerprint);
+    if (payload.clientEnrollment) {
+      try {
+        const certificate = payload.clientEnrollment as RemoteClientEnrollment;
+        if (certificate.issuerDeviceId !== expected.deviceId || certificate.clientInstanceId !== pairing.binding.clientInstanceId)
+          throw new Error('Enrollment issuer mismatch');
+        await verifyClientEnrollment(certificate, { account: expected.authenticatedEmail,
+          signingPublicKey: expected.clientSigningPublicKey, encryptionPublicKey: expected.clientEncryptionPublicKey,
+          targetDeviceId: expected.deviceId, issuerFingerprint: fingerprint });
+        const previous = cachedEnrollments(expected.authenticatedEmail).filter(value =>
+          value.issuerDeviceId !== certificate.issuerDeviceId || value.signingPublicKey !== certificate.signingPublicKey);
+        localStorage.setItem(enrollmentKey(expected.authenticatedEmail), JSON.stringify([certificate, ...previous].slice(0, 4)));
+      } catch { /* Optional sharing must not invalidate a completed local pairing. */ }
+    }
     return { verifiedIdentityFingerprint: fingerprint, identityVerifiedByUser: !stored };
   }
   if (managedFingerprint) {
@@ -112,6 +175,16 @@ export async function verifyRemoteBootstrapIdentity(
     return { verifiedIdentityFingerprint: managedFingerprint, identityVerifiedByUser: false };
   }
   if (!stored) {
+    for (const certificate of cachedEnrollments(expected.authenticatedEmail)) {
+      try {
+        const fingerprint = await enrollmentFingerprint(certificate, { account: expected.authenticatedEmail,
+          targetDeviceId: expected.deviceId, signingPublicKey: expected.clientSigningPublicKey,
+          encryptionPublicKey: expected.clientEncryptionPublicKey });
+        await verifyDeviceIdentityProof(proof, expected, fingerprint);
+        localStorage.setItem(scopeKey, fingerprint);
+        return { verifiedIdentityFingerprint: fingerprint, identityVerifiedByUser: false };
+      } catch { /* Try another independently paired issuer, never trust the relay. */ }
+    }
     throw Object.assign(new Error('Pair this computer using the code shown on the target computer.'), {
       code: 'device_pairing_required', reason: 'device_pairing_required', status: 401,
     });

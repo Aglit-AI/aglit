@@ -100,11 +100,6 @@ async function main() {
     run('pnpm', ['run', 'build:windows-window-enumeration-helper']);
     run('pnpm', ['run', 'build:windows-input-helper']);
   }
-  if (process.env.AGLIT_ENABLE_HOME_ASSISTANT_HELPER_BUILD === '1') {
-    run('pnpm', ['run', 'build:home-assistant-helper']);
-  } else {
-    log('Skipping home-assistant-helper build (disabled by default)');
-  }
   run('pnpm', ['run', 'build:sdk-xpc-client']);
   run('pnpm', ['run', 'build:sdk-xpc-broker']);
 

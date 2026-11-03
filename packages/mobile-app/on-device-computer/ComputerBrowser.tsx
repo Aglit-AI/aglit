@@ -1,15 +1,18 @@
 import { requireMobileNativeComponent } from '../components/common/mobileNativeComponent';
 import { isAuthorizedMobileToolInput } from './toolTrust';
 import { BrowserAccount } from './browserAccount';
-import { useContext, useEffect, useRef, useState } from 'react';
-import { AppState, Linking, NativeEventEmitter, NativeModules, Platform, ScrollView, Text, View, type ViewProps, type NativeSyntheticEvent } from 'react-native';
+import { useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { Alert, AppState, Keyboard, Linking, NativeEventEmitter, NativeModules, Platform, Share, Text, View, type ViewProps, type NativeSyntheticEvent } from 'react-native';
 import { randomUUID } from 'expo-crypto';
 import type { BrowserAction, OnDeviceComputer } from './runtime';
 import { computerStyles as s } from './styles';
 import { InputPressable } from './DesktopInputSurface';
-import { InputTextField } from './InputTextField';
 import { linuxPreviewDiagnostic } from './linuxPreviewDiagnostics';
 import { workspaceWebsitePreview } from './websitePreview';
+import { browserAddressURL, browserLoadError, browserPageTitle, readBrowserSnapshot, savedBrowserURL,
+  MAX_BROWSER_TABS, MAX_BROWSER_HISTORY, MAX_BROWSER_BOOKMARKS,
+  type BrowserPersistence, type BrowserSnapshot, type BrowserBookmark } from './browserState';
+import { BrowserChrome, type BrowserPanel } from './BrowserChrome';
 
 export function computerBrowserUrl(raw: string, loopbackOrigin?: string): string {
   const local = /^(localhost|127\.0\.0\.1)(:\d+)?([/?#]|$)/.test(raw);
@@ -21,28 +24,75 @@ export function computerBrowserUrl(raw: string, loopbackOrigin?: string): string
   return url.href;
 }
 
-const MAX_TABS = 4;
-type BrowserTab = { id: string; address: string; url: string; title: string; error: string };
+const MAX_TABS = MAX_BROWSER_TABS;
+type BrowserTab = { id: string; address: string; url: string; title: string; error: string;
+  restoreURL?: string; loading: boolean; progress: number; canGoBack: boolean; canGoForward: boolean };
 type BrowserState = { tabs: BrowserTab[]; activeId: string };
-const newTab = (address = 'https://example.com/'): BrowserTab => ({ id: `tab-${randomUUID()}`, address, url: '', title: 'New tab', error: '' });
-type BrowserChange = { tabId: string; ready: boolean; url: string; title: string; error: string };
-const native = NativeModules.MobileVitreModule as undefined | {
-  available: boolean; exchangeForTab(tabId: string, id: string, message: string): Promise<string>; cancelForTab(tabId: string, id: string): void;
+const newTab = (address = ''): BrowserTab => ({ id: `tab-${randomUUID()}`, address, url: '', title: 'New tab', error: '', loading: false, progress: 0, canGoBack: false, canGoForward: false });
+type BrowserChange = { tabId: string; ready: boolean; url: string; title: string; error: string;
+  loading?: boolean; progress?: number; canGoBack?: boolean; canGoForward?: boolean; finished?: boolean };
+const nativeModule = Platform.OS === 'android' ? NativeModules.MobileBrowserModule : NativeModules.MobileVitreModule;
+const native = nativeModule as undefined | {
+  available: boolean; renderAvailable?: boolean; mcpAvailable?: boolean; persistentProfiles?: boolean;
+  exchangeForTab?(tabId: string, id: string, message: string): Promise<string>; cancelForTab(tabId: string, id: string): void;
   approveForTab(tabId: string, id: number, allow: boolean): void; backForTab(tabId: string): Promise<void>;
+  navigateForTab?(tabId: string, address: string): Promise<void>;
+  navigationForTab?(tabId: string, operation: 'back' | 'forward' | 'reload' | 'stop'): Promise<void>;
   loopbackForTab(tabId: string, address: string): Promise<void>;
   previewForTab(tabId: string, message: string): Promise<void>;
   networkDiagnosticsForTab?(tabId: string): Promise<unknown>;
 };
-const NativeBrowser = Platform.OS === 'ios' && native ? requireMobileNativeComponent<ViewProps & {
+const NativeBrowser = native ? requireMobileNativeComponent<ViewProps & {
   tabId: string; onChange: (event: NativeSyntheticEvent<BrowserChange>) => void;
-}>('MobileVitreView') : null;
+}>(Platform.OS === 'android' ? 'MobileBrowserView' : 'MobileVitreView') : null;
 
-const NativeBrowserScope = Platform.OS === 'ios' && native ? requireMobileNativeComponent<ViewProps & { linuxHandle?: string; aglitCookies?: string }>('MobileVitreBrowserScope') : null;
+const NativeBrowserScope = native ? requireMobileNativeComponent<ViewProps & { profileId: string; linuxHandle?: string; aglitCookies?: string }>(Platform.OS === 'android' ? 'MobileBrowserScope' : 'MobileVitreBrowserScope') : null;
 
-export function ComputerBrowser({ computer, active, onActivate }: { computer: OnDeviceComputer; active: boolean; onActivate: () => void }) {
+type BrowserProps = { computer: OnDeviceComputer; active: boolean; onActivate: () => void };
+export function ComputerBrowser(props: BrowserProps) {
   const account = useContext(BrowserAccount);
-  const [state, setState] = useState<BrowserState>(() => { const tab = newTab(computer.browserHome); return { tabs: [tab], activeId: tab.id }; });
+  const key = account?.account ?? 'device-local';
+  const [error, setError] = useState(''), [attempt, setAttempt] = useState(0);
+  const target = useMemo(() => ({ computer: props.computer, key, attempt }), [props.computer, key, attempt]);
+  const [opened, setOpened] = useState<{ target: typeof target; profile: BrowserPersistence; saved: BrowserSnapshot | null } | null>(null);
+  useEffect(() => {
+    let cancelled = false; setError('');
+    void target.computer.openBrowserProfile(target.key).then(async profile => ({ target, profile, saved: readBrowserSnapshot(await profile.load()) }))
+      .then(value => { if (!cancelled) setOpened(value); }).catch(failure => { if (!cancelled) setError(failure.message); });
+    return () => { cancelled = true; };
+  }, [target]);
+  if (!opened || opened.target !== target) return <View style={props.active ? s.content : s.hidden}>
+    <Text style={s.body}>{error || 'Opening your browser…'}</Text>
+    {!!error && <InputPressable inputVisible={props.active} accessibilityRole="button" style={s.button} onPress={() => setAttempt(value => value + 1)}><Text style={s.buttonText}>Try again</Text></InputPressable>}
+  </View>;
+  return <ReadyComputerBrowser key={opened.profile.profileId} {...props} profile={opened.profile} saved={opened.saved} />;
+}
+
+function ReadyComputerBrowser({ computer, active, onActivate, profile, saved }: BrowserProps & { profile: BrowserPersistence; saved: BrowserSnapshot | null }) {
+  const account = useContext(BrowserAccount);
+  const [state, setState] = useState<BrowserState>(() => {
+    if (saved) return { tabs: saved.tabs.map(item => ({ ...newTab(item.url), id: item.id, title: item.title, restoreURL: item.url })), activeId: saved.activeId };
+    const tab = newTab(); return { tabs: [tab], activeId: tab.id };
+  });
+  const [bookmarks, setBookmarks] = useState(saved?.bookmarks ?? []), bookmarksRef = useRef(bookmarks);
+  const [history, setHistory] = useState(saved?.history ?? []), historyRef = useRef(history);
+  const [storageError, setStorageError] = useState('');
+  const [panel, setPanel] = useState<BrowserPanel>(null);
+  const [openedView, setOpenedView] = useState(active);
+  const lastSaved = useRef(saved ? JSON.stringify(saved) : '');
+  const editingAddress = useRef(false);
   const current = useRef(state);
+  const snapshot = (): BrowserSnapshot => ({ version: 1, activeId: current.current.activeId,
+    tabs: current.current.tabs.map(tab => ({ id: tab.id, url: savedBrowserURL(tab.url || tab.restoreURL || '') ?? '', title: tab.title.slice(0, 256) })),
+    bookmarks: bookmarksRef.current, history: historyRef.current });
+  const persist = () => {
+    const value = snapshot(), text = JSON.stringify(value);
+    if (text === lastSaved.current) return;
+    void profile.save(value).then(() => { lastSaved.current = text; if (mounted.current) setStorageError(''); })
+      .catch(() => { if (mounted.current) setStorageError('Your browser changes couldn’t be saved.'); });
+  };
+  useEffect(() => { if (active) setOpenedView(true); }, [active]);
+  useEffect(() => { const timer = setTimeout(persist, 300); return () => clearTimeout(timer); }, [state, bookmarks, history, profile]);
   const sequence = useRef(0), mounted = useRef(true);
   const initialized = useRef(new Map<string, Promise<void>>());
   const registered = useRef(new Set<string>());
@@ -74,7 +124,7 @@ export function ComputerBrowser({ computer, active, onActivate }: { computer: On
     });
   };
   const rpc = async (tabId: string, method: string, params: Record<string, unknown>, signal?: AbortSignal, admitted?: BrowserAction) => {
-    if (!native?.available || !native.exchangeForTab) throw new Error('This build needs native Vitre tab support');
+    if (!native?.exchangeForTab || native.mcpAvailable === false) throw new Error('Page interaction tools are not available in this browser build');
     await waitForView(tabId, signal); owned(tabId);
     if (signal?.aborted) throw new Error('Stopped');
     if (admitted && admittedActions.current.has(tabId)) throw new Error('A browser action is already running in this tab');
@@ -92,7 +142,7 @@ export function ComputerBrowser({ computer, active, onActivate }: { computer: On
   const ready = (tabId: string, signal?: AbortSignal) => {
     if (!initialized.current.has(tabId)) {
       const task = rpc(tabId, 'initialize', { protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: 'aglit-mobile', version: '1.0.0' } }, signal)
-        .then(async () => { owned(tabId); await native!.exchangeForTab(tabId, 'initialized', JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' })); })
+        .then(async () => { owned(tabId); await native!.exchangeForTab!(tabId, 'initialized', JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' })); })
         .catch(failure => { initialized.current.delete(tabId); throw failure; });
       initialized.current.set(tabId, task);
     }
@@ -105,7 +155,7 @@ export function ComputerBrowser({ computer, active, onActivate }: { computer: On
     for (const finish of [...waiting.current.get(tabId) ?? []]) finish(new Error('Browser tab closed'));
     waiting.current.delete(tabId); initialized.current.delete(tabId); registered.current.delete(tabId); homeRequested.current.delete(tabId);
     let tabs = current.current.tabs.filter(tab => tab.id !== tabId);
-    if (!tabs.length) tabs = [newTab(computer.browserHome)];
+    if (!tabs.length) tabs = [newTab()];
     update({ tabs, activeId: current.current.activeId === tabId ? tabs[0].id : current.current.activeId });
   };
   const listing = () => ({ active_tab_id: current.current.activeId, max_tabs: MAX_TABS, tabs: current.current.tabs.map(tab => ({ tab_id: tab.id, url: tab.url, title: tab.title, active: tab.id === current.current.activeId })) });
@@ -121,12 +171,13 @@ export function ComputerBrowser({ computer, active, onActivate }: { computer: On
       finally { if (mounted.current) setStartingLocal(false); }
     }
     onActivate();
+    if (action.action !== 'browser_tabs_list') setPanel(null);
     if (action.action === 'browser_tabs_list') return { text: JSON.stringify(listing()) };
     if (action.action === 'browser_tab_close') { close(action.tab_id); await waitForView(current.current.activeId, signal); return { text: JSON.stringify(listing()) }; }
     if (action.action === 'browser_tab_select') { select(action.tab_id); await waitForView(action.tab_id, signal); return { text: JSON.stringify(listing()) }; }
     let tabId: string;
     if (action.action === 'browser_tab_open') {
-      const tab = newTab(computer.browserHome); update({ tabs: [...current.current.tabs, tab], activeId: tab.id }); tabId = tab.id;
+      const tab = newTab(); update({ tabs: [...current.current.tabs, tab], activeId: tab.id }); tabId = tab.id;
       if (!action.url) { await waitForView(tabId, signal); return { text: JSON.stringify(listing()) }; }
     } else { tabId = action.tab_id ?? current.current.activeId; select(tabId); }
     owned(tabId);
@@ -152,6 +203,19 @@ export function ComputerBrowser({ computer, active, onActivate }: { computer: On
         edit(tabId, { address: preview.url });
         return { text: `Opened ${preview.url} in tab ${tabId}. Inspect after the page loads. Reopen after saving updates.`, path: `${preview.root}/${preview.entry}` };
       }
+      if (native?.navigateForTab && !isAuthorizedMobileToolInput(action)) {
+        await waitForView(tabId, signal); owned(tabId);
+        if (signal?.aborted) throw new Error('Stopped');
+        edit(tabId, { address: url, restoreURL: url, loading: true, error: '' });
+        await native.navigateForTab(tabId, url);
+        owned(tabId); if (signal?.aborted) throw new Error('Stopped');
+        return { text: `Opened ${url} in tab ${tabId}. Inspect after the page loads.` };
+      }
+    }
+    if (['browser_inspect', 'browser_click', 'browser_type'].includes(action.action)) {
+      const page = owned(tabId);
+      if (page.error) throw new Error('This page could not be loaded: ' + page.error);
+      if (page.loading) throw new Error('This page is still loading. Inspect it after it finishes.');
     }
     await ready(tabId, signal); owned(tabId);
     if (signal?.aborted) throw new Error('Stopped');
@@ -177,7 +241,7 @@ export function ComputerBrowser({ computer, active, onActivate }: { computer: On
   useEffect(() => {
     mounted.current = true;
     const detach = computer.attachBrowser(execute);
-    const approvals = native ? new NativeEventEmitter(NativeModules.MobileVitreModule).addListener('MobileVitreApproval', raw => {
+    const approvals = native?.exchangeForTab && native.mcpAvailable !== false ? new NativeEventEmitter(nativeModule).addListener('MobileVitreApproval', raw => {
       const request = JSON.parse(raw);
       if (typeof request.tabId !== 'string' || !current.current.tabs.some(tab => tab.id === request.tabId)) return;
       const answer = (allow: boolean) => native.approveForTab(request.tabId, request.id, allow && AppState.currentState === 'active');
@@ -200,12 +264,14 @@ export function ComputerBrowser({ computer, active, onActivate }: { computer: On
     }) : null;
     const lifecycle = AppState.addEventListener('change', state => {
       if (state === 'active') return;
+      persist();
       for (const [id, tabId] of activeRequests.current) native?.cancelForTab(tabId, id);
       for (const listeners of waiting.current.values()) for (const finish of [...listeners]) {
         finish(new Error('Return to Aglit to continue browser work.'));
       }
     });
     return () => {
+      persist();
       mounted.current = false; detach(); approvals?.remove(); lifecycle.remove();
       for (const [id, tabId] of activeRequests.current) native?.cancelForTab(tabId, id);
       for (const listeners of waiting.current.values()) for (const finish of [...listeners]) finish(new Error('Browser closed'));
@@ -216,43 +282,84 @@ export function ComputerBrowser({ computer, active, onActivate }: { computer: On
   const tab = state.tabs.find(item => item.id === state.activeId)!;
   const uiAction = (action: BrowserAction) => {
     const originId = 'tab_id' in action ? action.tab_id ?? tab.id : tab.id;
-    edit(originId, { error: '' });
+    if (action.action === 'browser_navigate') edit(originId, { error: '' });
     const task = execute(action);
     const targetId = action.action === 'browser_tab_open' ? current.current.activeId : originId;
-    void task.catch(failure => edit(targetId, { error: failure.message }));
+    void task.catch(failure => edit(targetId, { error: failure.message, loading: false }));
   };
   useEffect(() => {
-    const tab = current.current.tabs.find(item => item.id === current.current.activeId);
-    if (!active || !computer.browserHome || !tab || tab.address !== computer.browserHome || tab.url || !registered.current.has(tab.id) || homeRequested.current.has(tab.id)) return;
-    homeRequested.current.add(tab.id);
-    uiAction({ action: 'browser_navigate', url: computer.browserHome, tab_id: tab.id });
+    const item = current.current.tabs.find(value => value.id === current.current.activeId);
+    if (!active || !item?.restoreURL || item.url || !registered.current.has(item.id) || homeRequested.current.has(item.id)) return;
+    homeRequested.current.add(item.id);
+    uiAction({ action: 'browser_navigate', url: item.restoreURL, tab_id: item.id });
   }, [active, state, computer]);
-  const navigate = () => uiAction({ action: 'browser_navigate', url: tab.address, tab_id: tab.id });
+  const open = (url: string) => { Keyboard.dismiss(); uiAction({ action: 'browser_navigate', url, tab_id: tab.id }); };
+  const navigate = () => {
+    try { open(browserAddressURL(tab.address, value => computerBrowserUrl(value, computer.browserHome))); }
+    catch (failure) { edit(tab.id, { error: (failure as Error).message }); }
+  };
+  const navigation = (operation: 'back' | 'forward' | 'reload' | 'stop') => {
+    setPanel(null);
+    if (operation === 'reload' && (tab.error || tab.url.startsWith('aglit-workspace:'))) { open(tab.restoreURL || tab.address); return; }
+    if (!native?.navigationForTab) { if (operation === 'back') uiAction({ action: 'browser_back', tab_id: tab.id }); return; }
+    void native.navigationForTab(tab.id, operation).catch(failure => edit(tab.id, { error: failure.message }));
+  };
+  const bookmarkURL = savedBrowserURL(tab.url || tab.restoreURL || '');
+  const updateBookmarks = (next: BrowserBookmark[]) => { bookmarksRef.current = next; setBookmarks(next); };
+  const toggleBookmark = () => {
+    if (!bookmarkURL) { Alert.alert('Open a website first', 'This page can’t be saved as a bookmark.'); return; }
+    if (bookmarksRef.current.some(item => item.url === bookmarkURL)) updateBookmarks(bookmarksRef.current.filter(item => item.url !== bookmarkURL));
+    else if (bookmarksRef.current.length >= MAX_BROWSER_BOOKMARKS) Alert.alert('Bookmarks are full', `Remove a bookmark before saving another (${MAX_BROWSER_BOOKMARKS} max).`);
+    else updateBookmarks([{ url: bookmarkURL, title: browserPageTitle(bookmarkURL, tab.title) }, ...bookmarksRef.current]);
+  };
+  const share = () => {
+    try {
+      const url = computerBrowserUrl(tab.url || tab.address, computer.browserHome);
+      if (!url.startsWith('https:')) return;
+      void Share.share(Platform.OS === 'ios' ? { url } : { message: url }).catch(() => {});
+    } catch {}
+  };
+  const external = () => {
+    try {
+      const url = computerBrowserUrl(tab.url || tab.address, computer.browserHome);
+      if (!url.startsWith('https:')) throw new Error('Local pages stay in this computer’s browser');
+      void Linking.openURL(url).catch(failure => Alert.alert('Couldn’t open browser', failure.message));
+    } catch (failure) { Alert.alert('Couldn’t open browser', (failure as Error).message); }
+  };
+  const change = (id: string, value: BrowserChange) => {
+    if (value.tabId !== id || !current.current.tabs.some(item => item.id === id)) return;
+    if (value.ready) registered.current.add(id); else registered.current.delete(id);
+    for (const finish of [...waiting.current.get(id) ?? []]) finish(value.ready ? undefined : new Error(value.error || 'Browser tab unavailable'));
+    edit(id, { ...(value.url ? { url: value.url, ...(!(editingAddress.current && current.current.activeId === id) ? { address: value.url } : {}) } : {}),
+      title: value.title.slice(0, 256), error: value.error, loading: value.loading ?? false,
+      progress: Math.max(0, Math.min(1, value.progress ?? 0)), canGoBack: value.canGoBack ?? false, canGoForward: value.canGoForward ?? false });
+    const url = savedBrowserURL(value.url);
+    if (value.finished && !value.error && url?.startsWith('https:')) {
+      const next = [{ url, title: browserPageTitle(url, value.title), visitedAt: Date.now() }, ...historyRef.current.filter(item => item.url !== url)].slice(0, MAX_BROWSER_HISTORY);
+      historyRef.current = next; setHistory(next);
+    }
+  };
   return <View style={active ? s.flex : s.hidden}>
-    <View style={[s.row, { paddingHorizontal: 6, backgroundColor: '#dfe7ef' }]}>
-      <ScrollView horizontal style={{ flex: 1 }} keyboardShouldPersistTaps="handled">
-        {state.tabs.map(item => <View key={item.id} style={[s.row, { paddingHorizontal: 4, borderBottomWidth: 2, borderBottomColor: item.id === tab.id ? '#2563eb' : 'transparent' }]}>
-          <InputPressable inputVisible={active} accessibilityRole="tab" accessibilityState={{ selected: item.id === tab.id }} accessibilityLabel={`Select tab ${item.title}`} onPress={() => uiAction({ action: 'browser_tab_select', tab_id: item.id })} style={{ maxWidth: 150, minHeight: 36, justifyContent: 'center', paddingHorizontal: 6 }}><Text numberOfLines={1} style={{ color: '#18324b', fontSize: 12 }}>{item.title || 'New tab'}</Text></InputPressable>
-          <InputPressable inputVisible={active} accessibilityRole="button" accessibilityLabel={`Close tab ${item.title}`} onPress={() => uiAction({ action: 'browser_tab_close', tab_id: item.id })} style={{ minWidth: 28, minHeight: 36, justifyContent: 'center', alignItems: 'center' }}><Text style={s.linkText}>×</Text></InputPressable>
+    <BrowserChrome active={active} address={tab.address} title={tab.title} loading={tab.loading} progress={tab.progress}
+      canGoBack={tab.canGoBack} canGoForward={tab.canGoForward} controlsAvailable={Boolean(native?.navigationForTab)}
+      bookmarked={Boolean(bookmarkURL && bookmarks.some(item => item.url === bookmarkURL))}
+      tabs={state.tabs} activeId={tab.id} maxTabs={MAX_TABS} bookmarks={bookmarks} history={history}
+      panel={panel} onPanelChange={setPanel} onAddress={address => edit(tab.id, { address })} onAddressFocus={focused => { editingAddress.current = focused; }}
+      onGo={navigate} onNavigation={navigation} onNewTab={() => uiAction({ action: 'browser_tab_open' })}
+      onSelectTab={id => uiAction({ action: 'browser_tab_select', tab_id: id })} onCloseTab={id => uiAction({ action: 'browser_tab_close', tab_id: id })}
+      onOpen={open} onBookmark={toggleBookmark} onRemoveBookmark={url => updateBookmarks(bookmarksRef.current.filter(item => item.url !== url))}
+      onShare={share} onExternal={external} onClearHistory={() => Alert.alert('Clear browsing history?', 'Bookmarks and website sign-ins will be kept.', [
+        { text: 'Cancel', style: 'cancel' }, { text: 'Clear history', style: 'destructive', onPress: () => { historyRef.current = []; setHistory([]); } },
+      ])}
+      storageError={storageError} onRetrySave={() => { lastSaved.current = ''; persist(); }}
+      empty={!tab.url && !tab.loading && !tab.error} error={tab.error ? browserLoadError(tab.error) : undefined}>
+      {startingLocal && <Text accessibilityLiveRegion="polite" style={s.small}>Opening your local page…</Text>}
+      {openedView && NativeBrowser && NativeBrowserScope ? <NativeBrowserScope key={profile.profileId} profileId={profile.profileId}
+        aglitCookies={JSON.stringify(account?.cookies ?? {})} linuxHandle={computer.browserLinuxHandle ?? ''} style={s.flex} collapsable={false}>
+        {state.tabs.map(item => <View key={item.id} style={item.id === tab.id ? s.flex : s.hidden}>
+          <NativeBrowser tabId={item.id} style={s.flex} onChange={event => change(item.id, event.nativeEvent)} />
         </View>)}
-      </ScrollView>
-      <InputPressable inputVisible={active} disabled={state.tabs.length >= MAX_TABS} accessibilityRole="button" accessibilityLabel="New tab" onPress={() => uiAction({ action: 'browser_tab_open' })} style={{ minWidth: 36, minHeight: 36, justifyContent: 'center', alignItems: 'center', opacity: state.tabs.length >= MAX_TABS ? 0.4 : 1 }}><Text style={s.linkText}>＋</Text></InputPressable>
-    </View>
-    <View style={[s.row, { paddingHorizontal: 8, paddingVertical: 6 }]}>
-      <InputPressable inputVisible={active} accessibilityRole="button" style={{ minWidth: 28, minHeight: 44, justifyContent: 'center', alignItems: 'center' }} accessibilityLabel="Back" onPress={() => uiAction({ action: 'browser_back', tab_id: tab.id })}><Text style={s.linkText}>‹</Text></InputPressable>
-      <InputTextField inputVisible={active} maxLength={2048} style={[s.input, { flex: 1, minWidth: 0, paddingHorizontal: 8, fontSize: 13 }]} value={tab.address} onChangeText={address => edit(tab.id, { address })} autoCapitalize="none" autoCorrect={false} keyboardType="url" selectTextOnFocus clearButtonMode="while-editing" returnKeyType="go" onSubmit={navigate} accessibilityLabel="Website address" />
-      <InputPressable inputVisible={active} accessibilityRole="button" style={{ minWidth: 36, minHeight: 44, justifyContent: 'center', alignItems: 'center' }} onPress={navigate}><Text style={s.linkText}>Go</Text></InputPressable>
-      <InputPressable inputVisible={active} accessibilityRole="button" style={{ minWidth: 28, minHeight: 44, justifyContent: 'center', alignItems: 'center' }} accessibilityLabel="Open in Safari" onPress={() => { try { const url = computerBrowserUrl(tab.address, computer.browserHome); if (!url.startsWith('https:')) throw new Error('Workspace previews stay in the on-device browser'); void Linking.openURL(url); } catch (failure) { edit(tab.id, { error: (failure as Error).message }); } }}><Text style={s.linkText}>↗</Text></InputPressable>
-    </View>
-    {startingLocal && <Text accessibilityLiveRegion="polite" style={s.small}>Starting Linux and opening the local web app…</Text>}
-    {tab.error ? <Text style={s.error}>{tab.error}</Text> : null}
-    {!native?.available ? <Text style={s.small}>Browser MCP requires the native Vitre build. Open the address in your browser with ↗.</Text> : null}
-    {NativeBrowser && NativeBrowserScope ? <NativeBrowserScope key={account?.account ?? 'signed-out'} aglitCookies={JSON.stringify(account?.cookies ?? {})} linuxHandle={computer.browserLinuxHandle ?? ''} style={s.flex} collapsable={false}>{state.tabs.map(item => <View key={item.id} style={item.id === tab.id ? s.flex : s.hidden}><NativeBrowser tabId={item.id} style={{ flex: 1 }} onChange={event => {
-      const change = event.nativeEvent;
-      if (change.tabId !== item.id || !current.current.tabs.some(value => value.id === item.id)) return;
-      if (change.ready) registered.current.add(item.id);
-      for (const finish of [...waiting.current.get(item.id) ?? []]) finish(change.ready ? undefined : new Error(change.error || 'Browser tab unavailable'));
-      edit(item.id, { ...(change.url ? { address: change.url, url: change.url } : {}), title: change.title.slice(0, 256), error: change.error });
-    }} /></View>)}</NativeBrowserScope> : <Text style={s.small}>The on-device browser is available in the iOS app.</Text>}
+      </NativeBrowserScope> : openedView ? <Text style={s.body}>Update Aglit to open websites in this browser.</Text> : null}
+    </BrowserChrome>
   </View>;
 }

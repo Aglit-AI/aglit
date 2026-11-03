@@ -53,11 +53,12 @@ function executionRecorder({state,target,runnerId,persist,publishRun,publishLog}
   function safe(action){try{return action();}catch{disabled=true;if(timer)clearTimeout(timer);warn();}}
   return {
     syncStatus(){safe(syncStatus);},
-    async run(stepId,environment,execute){
+    async run(stepId,environment,execute,executionKind){
+      if(executionKind!==undefined&&executionKind!=='artifact-import')throw Error('Unknown package execution kind');
       let attempt,log;
       const begin=()=>safe(()=>{
         const startedAt=now();
-        attempt={id:randomUUID(),runId:execution.run.id,stepId,attempt:Math.max(0,...execution.attempts.filter(item=>item.stepId===stepId).map(item=>item.attempt))+1,status:'running',exitCode:null,signal:null,startedAt,completedAt:null,logRef:null};
+        attempt={...(executionKind?{executionKind}:{}),id:randomUUID(),runId:execution.run.id,stepId,attempt:Math.max(0,...execution.attempts.filter(item=>item.stepId===stepId).map(item=>item.attempt))+1,status:'running',exitCode:null,signal:null,startedAt,completedAt:null,logRef:null};
         attempt.logRef=attempt.id;execution.attempts.push(attempt);
         while(execution.attempts.length>128){const latest=new Map(execution.attempts.map(item=>[item.stepId,item]));const remove=execution.attempts.findIndex(item=>latest.get(item.stepId)!==item);execution.attempts.splice(remove,1);execution.attemptsTruncated=true;}
         execution.run.status='running';execution.run.startedAt??=startedAt;execution.run.completedAt=null;
@@ -71,6 +72,7 @@ function executionRecorder({state,target,runnerId,persist,publishRun,publishLog}
         log?.finish(closed);attempt.completedAt=now();
         attempt.exitCode=Number.isInteger(code)?code:null;attempt.signal=attempt.exitCode===null&&typeof signal==='string'?signal:null;
         const beforeSpawn=closed&&error?.packageCommandStarted===false&&error?.packageCommandPreSpawn===true;
+        if(!error&&result?.artifactImport){if(executionKind!=='artifact-import')throw Error('Import provenance needs an actual import command');attempt.artifactImport=result.artifactImport;}
         attempt.status=attempt.exitCode===0?'succeeded':attempt.exitCode!==null||attempt.signal!==null||beforeSpawn?'blocked':'unknown';
         save();changed(true);
       });

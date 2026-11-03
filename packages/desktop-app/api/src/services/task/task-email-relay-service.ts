@@ -1,5 +1,5 @@
 import type { NativeUserInputRequest } from '@aglit-ai/types';
-import { checkManagedTeamEmailAccess } from '../auth/managed-team-email-access';
+import { checkTeamEmailAccess } from '../auth/team-email-access';
 import {
   type EmailTrigger,
   type ToolPresentation,
@@ -2333,7 +2333,7 @@ export class TaskEmailRelayService {
 
     // Managed mailboxes honor the canonical signed device/team policy before sender patterns.
     if (process.env.AGLIT_MANAGED_DEVICE === '1') {
-      const allowed = await checkManagedTeamEmailAccess(this.storageManager, normalizedFromEmail);
+      const allowed = await checkTeamEmailAccess(this.storageManager, normalizedFromEmail);
       return allowed
         ? { allowed: true, reason: 'allowed_sender_override', companyDomain: getEmailDomain(normalizedFromEmail) }
         : { allowed: false, reason: 'unregistered_company', companyDomain: getEmailDomain(normalizedFromEmail) };

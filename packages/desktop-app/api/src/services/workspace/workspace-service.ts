@@ -2930,7 +2930,7 @@ export async function isManagedWidgetId(
  * its explicit squad; unscoped reads are reserved for identity and workspace presentation.
  * Signature verification remains in consolidated middleware.
  */
-export async function getManagedWorkspaceDeviceAssignments(
+export async function getWorkspaceDeviceAssignments(
   storageManager: FileStorageManager,
   workspaceId: string,
   teamDeviceId?: string
@@ -2970,6 +2970,24 @@ export async function getManagedWorkspaceDeviceAssignments(
         context.manifest.resources.employeeTeams ?? [],
         teamDeviceId
       );
+}
+
+// Compatibility for existing callers; all devices use the same team enrollment.
+export const getManagedWorkspaceDeviceAssignments = getWorkspaceDeviceAssignments;
+
+export async function getWorkspaceEnrollmentTeam(
+  storage: FileStorageManager, workspaceId: string, deviceId: string
+): Promise<{ teamId: string; assignments: EmployeeDeviceAssignment[] } | null> {
+  const aliases = new Set(getWorkspaceReferenceIdAliases(workspaceId));
+  const reference = (await listPackageReferences(storage)).find(candidate => referenceIdMatches(aliases, candidate.id));
+  if (!reference) return null;
+  const context = await loadPackageContextFromReference(storage, reference);
+  if (!context) return null;
+  const teams = (context.manifest.resources.employeeTeams ?? []).filter(team =>
+    team.managerDeviceId === deviceId || team.icDeviceIds.includes(deviceId));
+  if (teams.length !== 1) return null;
+  return { teamId: teams[0].id,
+    assignments: await getWorkspaceDeviceAssignments(storage, workspaceId, deviceId) };
 }
 
 /** Select guidance only from the resolved code resource and its explicit employee assignment. */

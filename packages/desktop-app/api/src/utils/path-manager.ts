@@ -2080,58 +2080,6 @@ export class PathManager {
     return candidates;
   }
 
-  static getHomeAssistantHelperPath(): string {
-    if (this.isDevMode()) {
-      const workspaceRoot = this.findWorkspaceRoot();
-      if (!workspaceRoot) {
-        throw new Error('Cannot find workspace root for dev home-assistant-helper');
-      }
-      const appPath = path.join(
-        workspaceRoot,
-        'packages',
-        'desktop-app',
-        'dist-electron',
-        'desktop-app',
-        'bin',
-        'AglitHomeAssistantHelper.app',
-        'Contents',
-        'MacOS',
-        'aglit-ai-home-assistant'
-      );
-      if (fs.existsSync(appPath)) {
-        return appPath;
-      }
-      return path.join(
-        workspaceRoot,
-        'packages',
-        'desktop-app',
-        'native',
-        'home-assistant-helper',
-        '.build',
-        'debug',
-        'aglit-ai-home-assistant'
-      );
-    }
-
-    const appPath = this.getRuntimePath(
-      'dist-electron',
-      'desktop-app',
-      'bin',
-      'AglitHomeAssistantHelper.app',
-      'Contents',
-      'MacOS',
-      'aglit-ai-home-assistant'
-    );
-    if (fs.existsSync(appPath)) {
-      return appPath;
-    }
-    return this.getRuntimePath('dist-electron', 'desktop-app', 'bin', 'aglit-ai-home-assistant');
-  }
-
-  static getHomeAssistantHelperCandidates(): string[] {
-    return [this.getHomeAssistantHelperPath()];
-  }
-
   static getSdkIpcHelperPath(): string {
     if (process.platform !== 'darwin') {
       throw new Error('sdk-xpc-client is only available on macOS');

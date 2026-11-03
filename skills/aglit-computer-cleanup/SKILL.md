@@ -9,6 +9,8 @@ Keep the current device-bound task/run and original physical host. Daily and Pip
 
 Measure actual free bytes and relevant pressure before/after. Keep a bounded outside-Git disposition ledger; recheck ownership, native use and release/service pins before mutation. Unknown or stale state stays protected. Preserve user data, credentials and active/paused work; use the supported collector and its original locks. Report removed, retained and unknown outcomes separately from logical/shared allocation. A merged fix or successful preview does not prove installed adoption or recovered capacity.
 
+A closed build does not retire a reusable compiler cache. Preserve caches used by an ongoing task or planned build, including between iterations. If reclaimed space is being consumed again, identify the current growing writer before further deletion; do not repeatedly purge intermediates that the same task regenerates. Require positive retirement or redundant-artifact proof instead.
+
 
 Pipeline and local release output belongs under ~/.aglit-ai/pipelines.
 Reuse fixed target build/output folders. Automatic Pipeline, pnpm-prune,

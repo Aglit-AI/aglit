@@ -15,14 +15,14 @@ import { linuxPreviewDiagnostic } from './linuxPreviewDiagnostics';
 type Host = Awaited<ReturnType<typeof openLocalHost>>;
 
 /** Native host shell. Chat, history and tool presentation belong to the shared product App. */
-type Props = { editRequest?: number; sourceUrl: string; onClose(): void; computerRef?: LocalComputerRef; computers?: MobileComputersBridge; onNamed?(name: string): Promise<void>; onDiagnostic?(event: NativeRuntimeDiagnostic): void };
+type Props = { employeeTool?: import('./employeeTool').MobileEmployeeTool; editRequest?: number; sourceUrl: string; onClose(): void; computerRef?: LocalComputerRef; computers?: MobileComputersBridge; onNamed?(name: string): Promise<void>; onDiagnostic?(event: NativeRuntimeDiagnostic): void };
 
 export function NativeComputerHostPage(props: Props) {
   const [reviewTerms, setReviewTerms] = useState(false);
   return <MobileComputerTermsGate review={reviewTerms} onContinue={() => setReviewTerms(false)}><ReadyNativeComputerHostPage {...props} onReviewTerms={() => setReviewTerms(true)} /></MobileComputerTermsGate>;
 }
 
-function ReadyNativeComputerHostPage({ editRequest = 0, sourceUrl, onClose, onDiagnostic, computerRef, computers, onNamed, onReviewTerms }: Props & { onReviewTerms(): void }) {
+function ReadyNativeComputerHostPage({ editRequest = 0, sourceUrl, onClose, onDiagnostic, computerRef, computers, onNamed, onReviewTerms, employeeTool }: Props & { onReviewTerms(): void }) {
   const [taskRoute, setTaskRoute] = useState<string | null>(null);
   useEffect(() => {
     setTaskRoute(null);
@@ -49,7 +49,7 @@ function ReadyNativeComputerHostPage({ editRequest = 0, sourceUrl, onClose, onDi
     let cancelled = false, opened: Host | undefined, disposeSetup: (() => void) | undefined;
     setError(''); setStorageNotice(''); setConfigured(false);
     linuxPreviewDiagnostic('host-opening');
-    void openLocalHost(onDiagnostic, computerRef).then(value => {
+    void openLocalHost(onDiagnostic, computerRef, employeeTool).then(value => {
       opened = value;
       linuxPreviewDiagnostic('host-opened');
       if (cancelled) { value.bridge.invalidate(); return; }
@@ -81,7 +81,7 @@ function ReadyNativeComputerHostPage({ editRequest = 0, sourceUrl, onClose, onDi
       setHost(value);
     }).catch(failure => { linuxPreviewDiagnostic('host-open-failed'); if (!cancelled) setError(failure.message); });
     return () => { linuxPreviewDiagnostic('host-disposed'); cancelled = true; disposeSetup?.(); opened?.bridge.invalidate(); opened?.computer.stop(); };
-  }, [attempt, computerRef]);
+  }, [attempt, computerRef, employeeTool]);
   const showDesktop = desktop;
   const back = () => { if (configured) onClose(); else onReviewTerms(); };
   return <View style={[s.root, { backgroundColor: showDesktop ? '#143448' : fullscreen ? '#000' : '#fff' }]}>
@@ -111,11 +111,16 @@ function ReadyNativeComputerHostPage({ editRequest = 0, sourceUrl, onClose, onDi
         }}>
         <ComputerDesktop computer={host.computer} onSetup={() => { editing.current = true; setDesktop(false); }} onMinimize={() => setDesktop(false)} onConfigured={() => setDesktop(false)}
           active={showDesktop} onWindowSurface={host.setWindowSurface}
-          onClose={() => { if (host.computer.state().configured) setDesktop(false); }} />
+          onClose={() => setDesktop(false)} />
         </DesktopInputSurface>
       </View>
       {<View style={showDesktop ? s.hidden : [s.flex, { backgroundColor: '#fff' }]} pointerEvents={showDesktop ? 'none' : 'auto'}>
         <NativeRuntimeWebView agentSettingsRequest={configured ? editRequest : 0} onClose={back} active={!showDesktop} onFullscreenChange={setFullscreen} onViewerDiagnostic={onDiagnostic ? stage => onDiagnostic({ operationId: 'viewer', status: 0, error: stage }) : undefined} onDocumentReset={() => { void host.releaseViewers(); }} nativeRuntime={host.bridge} computers={computers} sourceUrl={taskRoute ?? sourceUrl} onOpenComputer={() => { if (!host.computer.state().configured) throw new Error('Finish setup first'); setDesktop(true); }} />
+      </View>}
+      {!showDesktop && !fullscreen && <View style={{ paddingHorizontal: 16, paddingVertical: 6, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: '#d8dce2', backgroundColor: '#fff' }}>
+        <Pressable accessibilityRole="button" accessibilityLabel="Open mini computer" onPress={() => setDesktop(true)} style={{ minHeight: 44, alignItems: 'center', justifyContent: 'center' }}>
+          <Text style={{ color: '#245ac5', fontSize: 16, fontWeight: '600' }}>Open computer</Text>
+        </Pressable>
       </View>}
     </> : <View style={[s.content, { flex: 1, justifyContent: 'center', alignItems: 'center' }]}>
       {!error && <ActivityIndicator color="#171717" accessibilityLabel="Opening computer" />}

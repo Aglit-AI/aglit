@@ -173,6 +173,7 @@ export async function commitNativeRemoteBootstrap(
     sessionToken: string | null;
     serverEncryptionPublicKey: string | null;
     deviceIdentityProof?: unknown;
+    clientEnrollment?: unknown;
     verifiedIdentityFingerprint?: string;
     identityVerifiedByUser?: boolean;
   },
@@ -203,6 +204,7 @@ export async function commitNativeRemoteBootstrap(
     serverPublicKey: bootstrap.serverEncryptionPublicKey,
     clientEncryptionPublicKey,
     deviceIdentityProof: bootstrap.deviceIdentityProof,
+    clientEnrollment: bootstrap.clientEnrollment,
     verifiedIdentityFingerprint: bootstrap.verifiedIdentityFingerprint,
     identityVerifiedByUser: bootstrap.identityVerifiedByUser,
   };

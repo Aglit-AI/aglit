@@ -3,9 +3,15 @@ import { admitCustomerHostPipelineExchange } from './customer-host-pipeline-admi
 import { admitCustomerGuestConsole, customerGuestConsoleDenialReason, CustomerGuestToolInputError } from './customer-guest-console-authorization';
 import { admitLocalTerminalOperation, getTerminalOperation } from './terminal-operation-admission';
 import type { NextFunction, Request, Response } from 'express';
+import { container } from 'tsyringe';
+import * as path from 'node:path';
+import type { FileStorageManager } from '../services/core/file-storage-manager';
+import { ANYWHERE_ACCESS_APPROVAL_HEADER, verifyAnywhereAccessApproval } from '../../../../host-setup-shared/src/native/anywhere-access-approval';
+import { bindLocalSettingsApproval } from '../services/sdk/local-settings-approval';
+import { RemoteRequestReplayGuard } from '../services/remote/remote-request-replay-guard';
 import { REMOTE_ACCESS_API_PREFIX, RUNTIME_API_ROUTE_DEFS, matchRoute } from '@aglit-ai/types';
 
-import { hasValidLocalSdkHttpAuthorization, markAuthenticatedLocalSdkRequest } from '../services/sdk/local-sdk-authorization';
+import { hasValidLocalSdkHttpAuthorization, markAuthenticatedLocalSdkRequest, getLocalSdkAuthorizationHeaders, LOCAL_SDK_HTTP_AUTHORIZATION_HEADER } from '../services/sdk/local-sdk-authorization';
 
 /** Consolidated deny-by-default boundary for metadata-bearing local SDK HTTP routes. */
 export const requireLocalSdkHttpAuthorization = (
@@ -50,6 +56,18 @@ export const runtimeApiAuthorization = (req: Request, res: Response, next: NextF
         const owner = customerGuestConsoleReceipt(req);
         if (!owner) throw new Error('Original desktop owner required');
         await owner.assertCurrent();
+        if (matched.operationId === 'updateAnywhereAccess') {
+          const approval = verifyAnywhereAccessApproval(
+            getLocalSdkAuthorizationHeaders()[LOCAL_SDK_HTTP_AUTHORIZATION_HEADER], req.body,
+            req.headers[ANYWHERE_ACCESS_APPROVAL_HEADER]);
+          const storage = container.resolve<FileStorageManager>('StorageManager');
+          const guard = new RemoteRequestReplayGuard(path.join(storage.userDataPath, 'security', 'settings-approval-nonces'));
+          await guard.cleanup();
+          if (!await guard.claim(owner.deviceId, approval.nonce, approval.timestamp + 60000))
+            throw Error('Local OS approval already consumed');
+          await owner.assertCurrent();
+          bindLocalSettingsApproval(req, req.body, approval.timestamp + 60000);
+        }
         if (!req.aborted && !res.destroyed && !res.writableEnded) next();
       }).catch(() => { if (!res.headersSent) res.status(403).json({ error: 'desktop_agent_settings_required' }); });
     });

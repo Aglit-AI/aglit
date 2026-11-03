@@ -99,8 +99,9 @@ export const signedManagedDeviceRequest = async (options: {
   const targetUrl = new URL(options.path, `${options.baseUrl.replace(/\/+$/, '')}/`);
   const signedPath = targetUrl.pathname;
   const employeeRoute = /^\/remote-access\/api\/agents\/([^/]+)\/tools\/execute$/.exec(signedPath);
-  const pipelineRoute = /^\/remote-access\/api\/pipelines\/native\/(?:admissions|receipts|logs)$/.test(signedPath);
-  if ((employeeRoute || pipelineRoute) && (options.method !== 'POST' || !options.targetPublicKey || !options.targetDeviceId || targetUrl.search || (pipelineRoute && !/^[A-Za-z0-9_-]{1,128}$/.test(options.targetAgentId ?? ''))))
+  const pipelineRoute = /^\/remote-access\/api\/pipelines\/native\/(?:admissions|receipts|logs|cli-acceptance)$/.test(signedPath);
+  if (signedPath.startsWith('/remote-access/api/pipelines/native/') && !pipelineRoute) throw new Error('Unknown native pipeline route');
+  if ((employeeRoute || pipelineRoute) && (options.method !== 'POST' || !options.targetPublicKey || !options.targetDeviceId || targetUrl.search || (pipelineRoute && !/^(?:[a-f0-9]{16}|[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})$/.test(options.targetDeviceId)) || (pipelineRoute && options.targetAgentId !== `pipeline-device:${options.targetDeviceId}` && !/^[A-Za-z0-9_-]{1,128}$/.test(options.targetAgentId ?? ''))))
     throw new Error('Employee requests require an enrolled destination encryption key');
   const sealed = employeeRoute || pipelineRoute ? sealManagedDeviceEnvelope(options.body ?? {}, options.targetPublicKey!, {
     sourceDeviceId: options.deviceId, targetDeviceId: options.targetDeviceId!,

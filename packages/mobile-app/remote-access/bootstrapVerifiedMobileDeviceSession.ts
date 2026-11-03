@@ -8,6 +8,7 @@ import { inferSigningAlgorithm } from '../config/mobileAppConstants';
 import {
   mobileDeviceIdentityStorageKey,
   verifyMobileDeviceIdentity,
+  prepareMobileClientEnrollment,
 } from '../utils/mobileDeviceIdentity';
 import type { RemoteSessionRecord } from './deviceSessionSelection';
 
@@ -76,8 +77,12 @@ export async function bootstrapVerifiedMobileDeviceSession(
     assertCurrent();
     throw sessionError('Device pairing unavailable', 403);
   }
+  const enrollment = await prepareMobileClientEnrollment({ account: accountId, targetDeviceId: deviceId,
+    clientInstanceId, signingPublicKey: signing.publicKeyBase64, encryptionPublicKey: encryption.publicKeyBase64,
+    privateKey: signing.privateKeyBase64, algorithm: signing.algorithm ?? inferSigningAlgorithm(signing.publicKeyBase64) });
+  assertCurrent();
   const managedPin = getManagedDeviceIdentityFingerprint(deviceId);
-  if ((!oldPin && !managedPin) || (oldPin && !/^[0-9a-f]{64}$/.test(oldPin)) ||
+  if ((!oldPin && !managedPin && !enrollment) || (oldPin && !/^[0-9a-f]{64}$/.test(oldPin)) ||
       (managedPin && oldPin && managedPin !== oldPin)) {
     throw sessionError('Device pairing required', 403);
   }
@@ -108,6 +113,8 @@ export async function bootstrapVerifiedMobileDeviceSession(
         signingPublicKey: signing.publicKeyBase64,
         signingKeyAlgorithm: signing.algorithm ?? inferSigningAlgorithm(signing.publicKeyBase64),
         encryptionPublicKey: encryption.publicKeyBase64,
+        encryptionKeyAlgorithm: 'ECDH-P256',
+        ...(enrollment ? { enrollment: enrollment.request } : {}),
       },
     });
     assertCurrent();
@@ -147,6 +154,7 @@ export async function bootstrapVerifiedMobileDeviceSession(
     fingerprint = await verifyMobileDeviceIdentity({
       accountId,
       proof,
+      clientEnrollment: enrollment?.request.certificate,
       expected: {
         deviceId,
         sessionId: payload.sessionId,

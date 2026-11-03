@@ -17,10 +17,6 @@ const filesToCopy = [
   }] : []),
   // API scripts
   {
-    source: path.join(packageDir, 'api', 'scripts', 'home_assistant_provision.py'),
-    target: path.join(runtimeScriptsDir, 'home_assistant_provision.py'),
-  },
-  {
     source: path.join(packageDir, 'electron', 'splash.html'),
     target: path.join(distDir, 'desktop-app', 'electron', 'splash.html'),
   },
@@ -42,17 +38,6 @@ const filesToCopy = [
   //   source: path.join(projectRoot, 'scripts', 'install-node-runtime.js'),
   //   target: path.join(runtimeScriptsDir, 'install-node-runtime.js'),
   // },
-  {
-    source: path.join(
-      projectRoot,
-      'packages',
-      'desktop-app',
-      'api',
-      'scripts',
-      'setup-python-deps.js'
-    ),
-    target: path.join(runtimeScriptsDir, 'setup-python-deps.js'),
-  },
   {
     source: path.join(packageDir, 'api', 'scripts', 'extract-bundled-venvs.js'),
     target: path.join(runtimeScriptsDir, 'extract-bundled-venvs.js'),

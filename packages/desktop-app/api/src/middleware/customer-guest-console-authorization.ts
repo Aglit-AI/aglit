@@ -144,8 +144,10 @@ export async function admitCustomerGuestConsole(req:Request,res:Response,operati
   if (local && req.body?.deviceId === `agent:${receipt.agentId}`) req.body.deviceId = deviceId;
   if(operationId==='updateAnywhereAccess') {
     if(Object.keys(params).length || Object.keys(req.query).length ||
-       !req.body || Array.isArray(req.body) || Object.keys(req.body).join(',')!=='enableAnywhereAccess' ||
-       typeof req.body.enableAnywhereAccess!=='boolean') throw Error('Closed native settings input required');
+       !req.body || Array.isArray(req.body) ||
+       Object.keys(req.body).some(key=>!['enableAnywhereAccess','requireTwoFactor'].includes(key)) ||
+       typeof req.body.enableAnywhereAccess!=='boolean' ||
+       req.body.requireTwoFactor!==undefined&&typeof req.body.requireTwoFactor!=='boolean') throw Error('Closed native settings input required');
   }
   if(operationId==='getUserSettings'||operationId==='getSystemSettings'||operationId==='updateUserSettings'){
     if(Object.keys(params).length||Object.keys(req.query).length)throw Error('Closed native settings scope required');

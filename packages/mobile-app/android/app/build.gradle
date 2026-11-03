@@ -4,6 +4,18 @@ apply plugin: "com.facebook.react"
 
 def projectRoot = rootDir.getAbsoluteFile().getParentFile().getAbsolutePath()
 def codexRoot = new File(System.getProperty('user.home'), '.aglit-ai/pipelines/mobile-native-android')
+def vitreRoot = new File(System.getProperty('user.home'), '.aglit-ai/pipelines/mobile-vitre-android')
+def vitreAar = new File(vitreRoot, 'aglit-vitre-embed/build/outputs/aar/aglit-vitre-android-release.aar')
+def vitreBuilder = new File(projectRoot, '../../scripts/mobile/build-vitre-embed.py')
+def prepareBrowser = tasks.register('prepareMobileBrowser', Exec) {
+    inputs.file(vitreBuilder)
+    inputs.files(fileTree(new File(projectRoot, 'native/vitre/src/androidMain')))
+    inputs.files(new File(rootDir, 'gradle/wrapper/gradle-wrapper.properties'), new File(rootDir, 'gradle/wrapper/gradle-wrapper.jar'))
+    outputs.file(vitreAar)
+    outputs.dir(new File(vitreRoot, 'licenses'))
+    commandLine 'python3', vitreBuilder.absolutePath, '--android', '--build-dir', vitreRoot.absolutePath
+}
+tasks.named('preBuild').configure { dependsOn(prepareBrowser) }
 
 /**
  * This is the configuration block to customize your React Native Android app.
@@ -101,6 +113,7 @@ android {
     }
     externalNativeBuild { cmake { path file('src/main/cpp/CMakeLists.txt') } }
     sourceSets { main { assets.srcDir new File(codexRoot, 'licenses') } }
+    sourceSets { main { assets.srcDir new File(vitreRoot, 'licenses') } }
     sourceSets { main { jniLibs.srcDir new File(codexRoot, 'jniLibs') } }
     signingConfigs {
         debug {
@@ -227,6 +240,10 @@ dependencies {
     // The version of react-native is set by the React Native Gradle Plugin
     implementation("com.facebook.react:react-android")
     implementation("androidx.security:security-crypto:1.1.0-alpha06")
+    implementation(files(vitreAar).builtBy(prepareBrowser))
+    implementation("androidx.webkit:webkit:1.14.0")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
+    implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.8.1")
     implementation("com.yubico.yubikit:android:2.4.0")
     implementation("com.yubico.yubikit:fido:2.4.0")
     runtimeOnly("org.slf4j:slf4j-nop:2.0.16")

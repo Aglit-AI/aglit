@@ -26,7 +26,7 @@ test('frozen plan puts acceptance before production and rejects command/unknown 
 });
 test('real local and remote reconciliation fail a completed task that reports a regression',async()=>{
  const sourceText=fs.readFileSync(path.join(__dirname,'device-pipeline-service.cjs'),'utf8');
- const body=sourceText.slice(sourceText.indexOf('  async function reconcile(run) {'),sourceText.indexOf('  async function launch(run,node,command) {'));
+ const body=sourceText.slice(sourceText.indexOf('  function admitWorkflowAcceptance(run,command,attempt,receipt){'),sourceText.indexOf('  async function launch(run,node,command) {'));
  assert.ok(body.includes('admitAgentAcceptance'));
  for(const kind of ['agent','remote'])for(const regression of [false,true]){
   const value=report();if(regression)value.cases.find(c=>c.id==='cold-launch').status='failed';

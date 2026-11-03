@@ -4080,11 +4080,11 @@ export function registerRemoteAccessWorkerApp<E extends Env>(
     const catalog: components['schemas']['RemotePipelineCatalog'] = { authenticatedEmail: context.principal.user.email,
       transport: 'device-encrypted',
       devices: await Promise.all(context.visibleDevices.map(async device => {
-        const identity = await enrolledComputerIdentity(getRemoteEnv(c), device.deviceId);
+        const identity = await enrolledComputerIdentity(getRemoteEnv(c), device.deviceId, { requireEnabled: true });
         return {
           deviceId: device.deviceId, name: device.deviceName, platform: device.platform,
           lastSeen: device.lastSeen, enabled: device.enabled,
-          ...(identity ? { identityFingerprint: identity.publicKeyFingerprint } : {}),
+          ...(identity ? { identityFingerprint: identity.publicKeyFingerprint, identityPublicKey: identity.publicKey } : {}),
           apiPath: '/remote-access/api/pipelines?deviceId=' + encodeURIComponent(device.deviceId),
         };
       })) };

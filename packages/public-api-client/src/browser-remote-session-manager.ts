@@ -1,4 +1,6 @@
 import type { ExpectedDeviceIdentity, DeviceIdentityProof } from '@aglit-ai/crypto/device-identity';
+import { prepareRemoteClientEnrollment } from './browser-device-identity';
+import type { RemoteClientEnrollmentRequest } from '@aglit-ai/crypto/remote-client-enrollment';
 import {
   captureRemoteSessionCrypto,
   clearDerivedKeyCache,
@@ -52,6 +54,7 @@ export type PublicApiSecurityBootstrapPayload = {
   serverEncryptionPublicKey?: unknown;
   deviceIdentityProof?: unknown;
   devicePairingProof?: unknown;
+  clientEnrollment?: unknown;
   aglitAccess?: unknown;
   workspaceId?: unknown;
   deviceId?: unknown;
@@ -62,6 +65,7 @@ export type PublicApiSecurityBootstrapPayload = {
 };
 
 export type PublicApiSecurityBootstrapResult = {
+  clientEnrollment?: unknown;
   deviceIdentityProof?: DeviceIdentityProof;
   verifiedIdentityFingerprint?: string;
   identityVerifiedByUser?: boolean;
@@ -149,6 +153,7 @@ export type PublicApiSecurityAuthenticationBody = {
   signingKeyAlgorithm?: string | null;
   encryptionPublicKey: string;
   encryptionKeyAlgorithm: 'ECDH-P256';
+  enrollment?: RemoteClientEnrollmentRequest;
 };
 
 export type PublicApiSecurityAuthenticateAndCommitOptions =
@@ -205,6 +210,7 @@ export function readPublicApiSecurityBootstrapPayload(
   const serverEncryptionPublicKey = readTrimmedString(payload?.serverEncryptionPublicKey);
 
   return {
+    clientEnrollment: payload?.clientEnrollment,
     sessionToken,
     authSessionId,
     sessionId,
@@ -486,15 +492,26 @@ export function createPublicApiSecurityManager(bindings: PublicApiSecurityBindin
         readTrimmedString(storedSigningKeyInfo?.publicKeyBase64) ??
         readTrimmedString(signingKeyPair?.publicKeyBase64);
       if (!clientSigningPublicKey) throw new Error('Local client key binding is unavailable.');
-      const payload = await options.request({
+      const externalKeyInfo = externalSigningPublicKey && !readTrimmedString(options.externalSigningKeyAlgorithm)
+        ? await getSigningKeyInfo() : null;
+      const authBody: PublicApiSecurityAuthenticationBody = {
         clientInstanceId,
         signingPublicKey: clientSigningPublicKey,
         signingKeyAlgorithm: externalSigningPublicKey
-          ? readTrimmedString(options.externalSigningKeyAlgorithm)
+          ? (readTrimmedString(options.externalSigningKeyAlgorithm) ??
+              (externalKeyInfo?.publicKeyBase64 === externalSigningPublicKey ? externalKeyInfo.algorithm : null))
           : (storedSigningKeyInfo?.algorithm ?? signingKeyPair?.algorithm ?? null),
         encryptionPublicKey: encryptionKeyPair.publicKeyBase64,
         encryptionKeyAlgorithm: 'ECDH-P256',
-      });
+      };
+      const enrollmentDeviceId = runtimeContext?.getDeviceId?.();
+      if (enrollmentDeviceId) {
+        const enrollment = await prepareRemoteClientEnrollment(enrollmentDeviceId,
+          options.authenticatedEmail ?? runtimeContext?.getAuthenticatedEmail?.(), authBody);
+        if (enrollment) authBody.enrollment = enrollment;
+      }
+      assertCurrentScope();
+      const payload = await options.request(authBody);
       assertCurrentScope();
       if (!payload || (payload as { authenticated?: unknown }).authenticated !== true) {
         return null;

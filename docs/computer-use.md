@@ -17,7 +17,10 @@ flowchart LR
 
 ## Native control boundary
 
-The request contract is `packages/types/schema/computer-use-control.schema.json`.
+The native request contract is enforced by `validateComputerUseInput` in
+`packages/desktop-app/api/src/services/sdk/computer-use-control.ts`. The old,
+unconsumed JSON schema was retired because it duplicated an incomplete command
+list. HTTP and tool contracts continue to use their generated OpenAPI schemas.
 `/computer-use/control` is a native SDK socket operation, not an HTTP route. It is
 not registered in tool discovery or the remote proxy. The existing SDK handshake
 must succeed before it is dispatched. The private installation receipt binds the

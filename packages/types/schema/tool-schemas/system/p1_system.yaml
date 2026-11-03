@@ -13,7 +13,6 @@ p1_system:
     - list_deep_links
     - open_deep_link
     - open_windowed_chats
-    - list_tools
     - get_ssh_access
     - view_action_input_schema
     - get_system_prompt
@@ -30,7 +29,6 @@ p1_system:
       - $ref: ./list_deep_links.yaml#/$defs/P1SystemListDeepLinksInput
       - $ref: ./open_windowed_chats.yaml#/$defs/P1SystemOpenWindowedChatsInput
       - $ref: ./open_deep_link.yaml#/$defs/P1SystemOpenDeepLinkInput
-      - $ref: ./list_tools.yaml#/$defs/P1SystemListToolsInput
       - $ref: ./enable_anywhere_access.yaml#/$defs/P1SystemEnableAnywhereAccessInput
       - $ref: ./disable_anywhere_access.yaml#/$defs/P1SystemDisableAnywhereAccessInput
       - $ref: ./enable_anywhere_access_two_factor.yaml#/$defs/P1SystemEnableAnywhereAccessTwoFactorInput
@@ -69,7 +67,6 @@ p1_system:
         list_deep_links: ./list_deep_links.yaml#/$defs/P1SystemListDeepLinksInput
         open_windowed_chats: ./open_windowed_chats.yaml#/$defs/P1SystemOpenWindowedChatsInput
         open_deep_link: ./open_deep_link.yaml#/$defs/P1SystemOpenDeepLinkInput
-        list_tools: ./list_tools.yaml#/$defs/P1SystemListToolsInput
         enable_anywhere_access: ./enable_anywhere_access.yaml#/$defs/P1SystemEnableAnywhereAccessInput
         disable_anywhere_access: ./disable_anywhere_access.yaml#/$defs/P1SystemDisableAnywhereAccessInput
         enable_anywhere_access_two_factor: ./enable_anywhere_access_two_factor.yaml#/$defs/P1SystemEnableAnywhereAccessTwoFactorInput
@@ -107,7 +104,6 @@ p1_system:
       - $ref: ./list_deep_links.yaml#/$defs/P1SystemListDeepLinksOutput
       - $ref: ./open_windowed_chats.yaml#/$defs/P1SystemOpenWindowedChatsOutput
       - $ref: ./open_deep_link.yaml#/$defs/P1SystemOpenDeepLinkOutput
-      - $ref: ./list_tools.yaml#/$defs/P1SystemListToolsOutput
       - $ref: ./enable_anywhere_access.yaml#/$defs/P1SystemEnableAnywhereAccessOutput
       - $ref: ./disable_anywhere_access.yaml#/$defs/P1SystemDisableAnywhereAccessOutput
       - $ref: ./enable_anywhere_access_two_factor.yaml#/$defs/P1SystemEnableAnywhereAccessTwoFactorOutput

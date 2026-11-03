@@ -1,0 +1,67 @@
+import { createHash, createPublicKey, verify } from 'node:crypto';
+import * as path from 'node:path';
+import type { Request, Response } from 'express';
+import { container } from 'tsyringe';
+import { parseManagedDeviceEnvelope, openManagedDeviceEnvelope } from '@aglit-ai/crypto/managed-device-request';
+import { verifyClientEnrollment, type RemoteClientEnrollment } from '@aglit-ai/crypto/remote-client-enrollment';
+import { FileStorageManager } from '../services/core/file-storage-manager';
+import { currentEnrollmentTeam } from '../services/remote/team-enrollment-trust';
+import { readRemoteDeviceIdentity } from '../services/remote/remote-device-identity';
+import { cacheTeamClientEnrollment } from '../services/remote/team-enrollment-broadcast';
+import { RemoteRequestReplayGuard } from '../services/remote/remote-request-replay-guard';
+import { RemoteAccessService } from '../services/remote/remote-access-service';
+import { prepareRemoteChannelResponse, admitPreparedRemoteChannel } from './remote-channel-principal';
+import { verifyThirdPartyDeviceRequest } from '../../../../public-api/src/worker/third-party-api/device-signature-auth';
+
+/** Private peer adapter, before viewer/tool dispatch. It never mints a client session. */
+export async function authenticateTeamEnrollmentBroadcast(req: Request, res: Response): Promise<boolean> {
+  const route = /^\/remote-access\/api\/teams\/([A-Za-z0-9._:-]{1,128})\/enrollment-broadcast$/.exec(req.originalUrl || req.url);
+  if (!route) return false;
+  const deny = (status: number) => { res.status(status).json({ error: 'team_enrollment_broadcast_denied' }); return true; };
+  if (req.method !== 'POST' || !req.headers['x-aglit-device-id']) return deny(403);
+  try {
+    const storage = container.resolve<FileStorageManager>('StorageManager');
+    const deviceId = await container.resolve<RemoteAccessService>('RemoteAccessService').getRegisteredDeviceId();
+    const team = await currentEnrollmentTeam(storage, deviceId);
+    if (!team || team.teamId !== route[1]) return deny(403);
+    const body = JSON.stringify(req.body), envelope = parseManagedDeviceEnvelope(req.body);
+    if (body.length > 1500000 || envelope.targetDeviceId !== deviceId || envelope.path !== (req.originalUrl || req.url) ||
+      envelope.method !== 'POST' || envelope.agentId !== `team:${team.teamId}:${deviceId}`) return deny(403);
+    const keys = new Map(team.computers.map(peer => [peer.deviceId, peer.publicKey]));
+    const headers = new Headers();
+    for (const [name, value] of Object.entries(req.headers)) if (typeof value === 'string') headers.set(name, value);
+    const signed = await verifyThirdPartyDeviceRequest({ request: new globalThis.Request(`https://team.invalid${envelope.path}`, { method: 'POST', headers }),
+      expectedPath: envelope.path, bodySha256: createHash('sha256').update(body).digest('hex'),
+      expectedSignatureVersion: 'v1', trustedPublicKeys: keys, env: {} });
+    if (!signed.ok || signed.deviceId !== envelope.sourceDeviceId) return deny(403);
+    const identity = await readRemoteDeviceIdentity(storage.userDataPath);
+    const own = keys.get(deviceId);
+    if (!own || createPublicKey(own).export({ type: 'spki', format: 'der' }).toString('base64') !== identity.publicKey) return deny(403);
+    const opened = openManagedDeviceEnvelope(envelope, identity.key.export({ type: 'pkcs8', format: 'pem' }).toString(),
+      { method: 'POST', path: envelope.path });
+    prepareRemoteChannelResponse(req, res, { kind: 'managed-device', requestNonce: envelope.requestId,
+      sealResponse: (payload, status) => opened.response(payload, status) });
+    admitPreparedRemoteChannel(req);
+    const value = opened.payload as { type?: unknown; certificate?: RemoteClientEnrollment };
+    if (!value || Object.keys(value).sort().join(',') !== 'certificate,type' || value.type !== 'client_enrollment' ||
+      !value.certificate || value.certificate.teamId !== team.teamId || value.certificate.issuerDeviceId !== signed.deviceId) return deny(403);
+    const issuer = keys.get(signed.deviceId)!;
+    const fingerprint = (key: string) => createHash('sha256').update(createPublicKey(key).export({ type: 'spki', format: 'der' })).digest('hex');
+    const target = await verifyClientEnrollment(value.certificate, { account: value.certificate.account,
+      targetDeviceId: deviceId, signingPublicKey: value.certificate.signingPublicKey,
+      encryptionPublicKey: value.certificate.encryptionPublicKey, issuerFingerprint: fingerprint(issuer) }, {
+      sha256: bytes => createHash('sha256').update(bytes).digest('hex'),
+      verifyRsa: (key, data, signature) => verify('RSA-SHA256', Buffer.from(data),
+        createPublicKey({ key: Buffer.from(key, 'base64'), type: 'spki', format: 'der' }), Buffer.from(signature, 'base64')),
+    });
+    if (target !== identity.fingerprint) return deny(403);
+    const guard = new RemoteRequestReplayGuard(path.join(storage.userDataPath, 'security', 'team-enrollment-nonces'));
+    await guard.cleanup();
+    if (!await guard.claim(signed.deviceId, String(req.headers['x-aglit-request-nonce']), Date.now() + 300000)) return deny(409);
+    const current = await currentEnrollmentTeam(storage, deviceId);
+    if (!current || JSON.stringify(current) !== JSON.stringify(team)) return deny(403);
+    await cacheTeamClientEnrollment(storage, value.certificate);
+    res.json({ accepted: true });
+    return true;
+  } catch { return deny(403); }
+}

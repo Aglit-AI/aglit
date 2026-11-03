@@ -1,56 +1,6 @@
 'use strict';
-const fs = require('node:fs');
-const path = require('node:path');
-const crypto = require('node:crypto');
-const installation = require('./installation.cjs');
-const { control } = require('./control.cjs');
-const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
-
-async function applyApplication(archive) {
-  const unlock = require('./updates.cjs').lock(path.join(installation.root, 'updating.lock'));
-  if (!unlock) return { updated: false, updating: true };
-  try { return await activateApplication(archive); } finally { unlock(); }
-}
-async function activateApplication(archive) {
-  if (typeof archive !== 'string' || !path.isAbsolute(archive)) throw Error('Use an absolute signed application archive path');
-  installation.canonical(archive);
-  const stat = fs.lstatSync(archive);
-  if (!stat.isFile() || stat.isSymbolicLink() || stat.nlink !== 1 || stat.size < 1 || stat.size > 128 * 1024 ** 2)
-    throw Error('Bounded signed application archive required');
-  const bytes = fs.readFileSync(archive), after = fs.lstatSync(archive);
-  if (['dev', 'ino', 'size', 'mtimeMs', 'ctimeMs'].some(key => stat[key] !== after[key])) throw Error('Application archive changed');
-  const hash = crypto.createHash('sha256').update(bytes).digest('hex');
-  const config = path.join(installation.profile, 'ipc/sdk-ipc.json');
-  const original = await control(config, 'status');
-  const before = await control(config, 'application-status');
-  if (!before.supported) throw Error('Install the native migration release before applying signed JavaScript updates');
-  const directory = path.join(installation.profile, 'deploy/application-updates');
-  fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
-  installation.canonical(directory);
-  const file = path.join(directory, hash + '.runtime.gz');
-  try { fs.writeFileSync(file, bytes, { flag: 'wx', mode: 0o600 }); }
-  catch (error) { if (error.code !== 'EEXIST') throw error; }
-  const prepared = await control(config, 'application-prepare', { archive_sha256: hash });
-  if (!prepared.prepared || !/^[a-f0-9]{40}$/.test(prepared.source || '')) throw Error('Application preparation was not acknowledged');
-  if (prepared.source === before.source) return { updated: false, source: before.source, nativeUpdated: false };
-  const activated = await control(config, 'application-activate', { archive_sha256: hash });
-  if (activated.busy) return { updated: false, deferred: true, reason: 'active-runtime-work', source: before.source };
-  if (!activated.activated) throw Error('Application activation was not acknowledged');
-  const deadline = Date.now() + 90000;
-  while (Date.now() < deadline) {
-    await delay(500);
-    try {
-      const current = await control(config, 'status'), application = await control(config, 'application-status');
-      if (current.pid === original.pid && application.source === before.source)
-        return { updated: false, deferred: true, reason: 'active-runtime-work', source: before.source };
-      if (current.pid !== original.pid && current.running && current.applicationSource === prepared.source && application.source === prepared.source &&
-          ['deviceId', 'email', 'enabled', 'provider'].every(key => current[key] === original[key])) {
-        const accepted = await control(config, 'application-accept', { source: prepared.source });
-        if (accepted.accepted && accepted.source === prepared.source && accepted.pid === current.pid)
-          return { updated: true, source: application.source, nativeUpdated: false, nativeVersion: current.version, runtimePid: current.pid };
-      }
-    } catch { /* The original owned process is restarting; retain its profile. */ }
-  }
-  throw Error('Signed application restart has not restored the original device/account; activation needs recovery');
+// Retain the export so existing callers receive migration instructions.
+async function applyApplication() {
+  throw Error('Standalone application archives are retired. Run aglit update to install the paired Desktop release.');
 }
 module.exports = { applyApplication };

@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process';
 import path from 'node:path';
 import { container } from 'tsyringe';
 import { employeeTeamPublicKeys } from '@aglit-ai/types/employee-task-delegation';
-import { parsePipelineNativeAdmission, type PipelineNativeAdmission, type PipelineNativeReceipt } from '@aglit-ai/types/pipeline-native-execution';
+import { parsePipelineNativeAdmission, parsePipelineNativeCliAcceptanceRead, type PipelineNativeAdmission, type PipelineNativeReceipt } from '@aglit-ai/types/pipeline-native-execution';
 import { readManagedDeviceIdentity, signedManagedDeviceRequest } from '@aglit-ai/crypto/managed-device-request';
 import { FileStorageManager } from './file-storage-manager';
 import { resolveKeyBoundEmployeeScope } from '../devices/employee-device-scope';
@@ -45,7 +45,7 @@ export function createNativePipelineExecutionAdapter(options: {
     return {...matches[0],workspaceId:owner.workspaceId};
   }
 
-  async function request(binding: NativePipelineBinding, operation: 'admissions' | 'receipts' | 'logs', body: unknown): Promise<Record<string, unknown>> {
+  async function request(binding: NativePipelineBinding, operation: 'admissions' | 'receipts' | 'logs' | 'cli-acceptance', body: unknown): Promise<Record<string, unknown>> {
     const store = storage(), sourceDeviceId = getLocalSessionDeviceId();
     if (binding.scopeKind === 'owner-account') {
       const owner = await resolveOwnerPipelineEndpoints(store, [sourceDeviceId, binding.targetDeviceId]);
@@ -92,6 +92,15 @@ export function createNativePipelineExecutionAdapter(options: {
     return value as unknown as PipelineNativeReceipt;
   }
   return {
+    async readOriginCliAcceptance(input:{authorization:import('@aglit-ai/pipeline-app/device-service').NativePipelineAuthorization;selector:unknown}) {
+      const grant=input.authorization,selector=parsePipelineNativeCliAcceptanceRead(input.selector);
+      const identity=readManagedDeviceIdentity(storage().userDataPath,getLocalSessionDeviceId());
+      if(grant.revokedAt||grant.targetDeviceId!==getLocalSessionDeviceId()||selector.authorizationId!==grant.id||selector.pipelineId!==grant.sourcePipelineId)
+        throw Error('Original native acceptance grant changed');
+      return request({authorizationId:grant.id,sourcePipelineId:grant.sourcePipelineId,sourceDeviceId:grant.targetDeviceId,
+        targetDeviceId:grant.sourceDeviceId,sourceKeyFingerprint:identity.keyFingerprint,actorEmail:grant.actorEmail,
+        ...(grant.scopeKind==='owner-account'?{scopeKind:'owner-account' as const,ownerId:grant.ownerId,targetKeyFingerprint:grant.sourceKeyFingerprint}:{workspaceId:grant.workspaceId})},'cli-acceptance',selector);
+    },
     async requiresRemote(input:{pipelineId:string;node:Context['node'];destinationOnly?:boolean}) {
       const employee=await selectedEmployee(input.node);
       // Incoming frozen plans belong to the source's Pipeline catalog. Their

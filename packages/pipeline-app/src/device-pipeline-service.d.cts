@@ -31,6 +31,8 @@ export type ControllerOwnerReference={kind:'source'|'command'|'agent'|'remote'|'
 export type ControllerOwnershipProof={ownersSha256:string;proofSha256:string;custodyHandles?:{attemptId:string;parentCustodyReference:string;close():void;revalidate?:()=>Promise<boolean>|boolean}[]};
 export type DevicePipelineServiceOptions = {
   stateRoot?:string;
+  /** Original native backend SDK locator, never a caller-provided proof path. */
+  localSdkControlPath?:string;
   /** Trusted local maintenance only; native namespace/group closure plus build-recipe audit, never a missing PID alone. */
   inspectInterruptedBuildClosure?:(input:{pipelineId:string;runId:string;attemptId:string;sourceCommit:string;packagePath:string;launchPath:string;receiptPath:string})=>Promise<{closed:true;evidenceSha256:string;observedAt:string}>;
   controllerOwnershipTransfer?:(input:{phase:'prepare'|'resume';owners:ControllerOwnerReference[];ownersSha256:string})=>Promise<ControllerOwnershipProof>;
@@ -45,7 +47,7 @@ export type DevicePipelineServiceOptions = {
   decodeYaml?:(text:string)=>unknown;
   admissionPolicy?:(pipeline:DevicePipeline,sourceCommit:string)=>Promise<{allowed:boolean;reason?:string}>|{allowed:boolean;reason?:string};
   agentAdapter?:{start(input:PipelineNodeContext & {instruction:string;admissionKey:string;repair?:boolean}):Promise<PipelineTaskReference>;notifyRepair?(input:{task?:PipelineTaskReference;event:string;pipelineId:string;runId:string;commandId:string;summary?:string}):Promise<{delivered:boolean}>;poll(reference:PipelineTaskReference):Promise<{status:string;closureConfirmed?:boolean;task?:PipelineTaskReference;completedAt?:string;log?:string;error?:string;result?:PipelineResult}>};
-  executionAdapter?:{requiresRemote?(input:{pipelineId:string;node:PipelineNode;destinationOnly?:boolean}):Promise<boolean>;start(input:PipelineNodeContext & {repository:DevicePipelineRepository;admissionKey:string}):Promise<unknown>;poll(reference:unknown):Promise<{status:string;closureConfirmed?:boolean;completedAt?:string;exitCode?:number;task?:PipelineTaskReference;error?:string;logSnapshot?:PipelineLogSnapshot;result?:PipelineResult}>};
+  executionAdapter?:{readOriginCliAcceptance?(input:{authorization:NativePipelineAuthorization;selector:unknown}):Promise<unknown>;requiresRemote?(input:{pipelineId:string;node:PipelineNode;destinationOnly?:boolean}):Promise<boolean>;start(input:PipelineNodeContext & {repository:DevicePipelineRepository;admissionKey:string}):Promise<unknown>;poll(reference:unknown):Promise<{status:string;closureConfirmed?:boolean;completedAt?:string;exitCode?:number;task?:PipelineTaskReference;error?:string;logSnapshot?:PipelineLogSnapshot;result?:PipelineResult}>};
 };
 export type ControllerActivationBinding={version:1;id:string;manifestSha256:string;previousStateSha256:string};
 export type PipelineControllerHandoff={version:1;drainId:string;stateSha256:string;closedAt:string};
@@ -71,6 +73,8 @@ export interface DevicePipelineService {
   getNativeAuthorization(id:string):Promise<NativePipelineAuthorization>;
   admitExternalNode(input:NativePipelineRequest,verified:NativePipelinePeer):Promise<NativePipelineReceipt>;
   getExternalNodeReceipt(id:string,verified:NativePipelinePeer & {authorizationId:string}):Promise<NativePipelineReceipt>;
+  readCliAcceptanceProjection(input:unknown,verified:NativePipelinePeer & {actorEmail:string;localKeyFingerprint:string}):Promise<unknown>;
+  readNativeCliAcceptanceProjection(input:{runId:string;sourceCommit:string}):Promise<unknown>;
   getExternalNodeLog(id:string,verified:NativePipelinePeer & {authorizationId:string}):Promise<PipelineLogSnapshot>;
   registerRepository(input:{repositoryUrl:string;branch?:string;name?:string;displayName?:string;held?:boolean}):Promise<DevicePipelineRepository>;
   listRepositories():Promise<{repositories:DevicePipelineRepository[]}>;
@@ -95,7 +99,8 @@ export interface DevicePipelineService {
   getLegacyHistoryArchiveRequest(id:string):Promise<LegacyHistoryArchiveRequest|null>;
   appendLegacyHistoryPage(input:{request:LegacyHistoryArchiveRequest;remoteEvidence:import('./legacy-pipeline-adoption.cjs').LegacyRemoteEvidence}):Promise<{pageSha256:string;importedRuns:number;enrichedRuns:number;enumerationComplete:boolean}>;
   adoptRepository(input:{directory:string;repositoryUrl:string;branch:string;name?:string;holdReason?:string}):Promise<DevicePipelineRepository>;
-  setAdmissionHold(id:string,reason:string|null,expected?:{expectedRevision:number;expectedHold:string}):Promise<DevicePipelineRepository>;
+  setAdmissionHold(id:string,reason:string|null):Promise<DevicePipelineRepository>;
+  releaseAdmissionHold(id:string,expected:{expectedRevision:number;expectedHold:string}):Promise<DevicePipelineRepository>;
   seedHistory(input:{pipelineId:string;runs:DevicePipelineRun[];completedSourceCommit?:string;gates?:Record<string,boolean>}):Promise<DevicePipeline>;
 }
 export function createDevicePipelineService(options?:DevicePipelineServiceOptions):DevicePipelineService;

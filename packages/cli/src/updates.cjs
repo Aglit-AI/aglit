@@ -255,9 +255,15 @@ function lock(file) {
   return () => { if (fs.existsSync(file) && privateJson(file).nonce === nonce) fs.unlinkSync(file); };
 }
 async function offers(selected) {
-  const cli = await manifest('@aglit-ai/cli', selected);
+  let cli = await manifest('@aglit-ai/cli', selected);
+  // An explicitly installed qualified candidate must bootstrap its own pair.
+  // Stable installations never consult the candidate tag.
+  if (identity.aglitDesktopRuntimeVersions && compareVersions(identity.version, cli.version) > 0) cli = await manifest('@aglit-ai/cli', identity.version);
   need(cli.bin?.aglit === 'bin/aglit.cjs' && !/-runtime\.(?:darwin-arm64|win32-x64)/.test(cli.version), 'Selected channel does not identify the CLI launcher');
-  const runtime = await manifest('@aglit-ai/cli', runtimeTag(selected));
+  const pin = cli.aglitDesktopRuntimeVersions?.[process.platform + '-' + process.arch];
+  const match = /^(\d+\.\d+\.\d+-runtime\.(?:darwin-arm64|win32-x64))$/.exec(pin || '');
+  need(match, 'Published CLI is missing its compatible Desktop runtime; release is incomplete. Current installation preserved.');
+  const runtime = await manifest('@aglit-ai/cli', match[1]);
   runtimeVersion(runtime);
   return {cli, runtime};
 }

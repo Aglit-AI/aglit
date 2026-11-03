@@ -1,4 +1,5 @@
 import { getRemotePublicApiAuthHeaders } from '../../config/api';
+import { AnywhereAccessSettings } from './AnywhereAccessSettings';
 import { GENERATED_PUBLIC_API_ROUTE_SPECS } from '@aglit-ai/public-api-client';
 import { useEffect, useRef } from 'react';
 import { managementComponents } from '../../../../shared-ui/src/management';
@@ -47,5 +48,6 @@ export function ManagementSettings({ view }: { view: 'teams' | 'pipelines' }) {
       root.replaceChildren();
     };
   }, [view]);
-  return <div ref={container} className="min-w-0" />;
+  return <div className="space-y-4">{view === 'teams' && <AnywhereAccessSettings securityOnly />}
+    <div ref={container} className="min-w-0" /></div>;
 }

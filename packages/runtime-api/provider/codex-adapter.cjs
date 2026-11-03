@@ -12,6 +12,9 @@ class CodexAdapter {
     if (typeof response?.thread?.id !== 'string' || !response.thread.id) {
       throw new Error('Codex did not create or resume a thread');
     }
+    if (threadId && response.thread.id !== threadId || resume?.path && response.thread.path !== resume.path) {
+      throw new Error('Codex resumed a different original thread or rollout');
+    }
     return response;
   }
 

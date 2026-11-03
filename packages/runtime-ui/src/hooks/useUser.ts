@@ -1,107 +1,11 @@
-import { useCallback, useState } from 'react';
+import { useCallback } from 'react';
 
 import type { Plan, UserSubscriptionData } from '@aglit-ai/types';
 import { create } from 'zustand';
 
 import { typedApi } from '../api/desktop-api';
 import { getRemoteRuntime } from '../config/remote-runtime';
-import { MCPTool } from '../types/toolTypes';
-import { executeTool } from './useToolsAPI';
 
-const normalizeToolObject = (tool: any): MCPTool => {
-  const toolShape = tool?.tool && typeof tool.tool === 'object' ? tool.tool : (tool ?? {});
-  const canonicalName = toolShape.name || toolShape.id || tool?.name || tool?.id || 'unknown-tool';
-  const normalizedName = toolShape.name || toolShape.id || canonicalName;
-  const displayName = toolShape.displayName || toolShape.humanReadableName || normalizedName;
-
-  return {
-    ...toolShape,
-    id: toolShape.id || tool.id || normalizedName,
-    name: normalizedName,
-    displayName,
-    humanReadableName: displayName,
-  };
-};
-
-const normalizeToolListPayload = (payload: any): MCPTool[] => {
-  const availableTools = Array.isArray(payload?.tools) ? payload.tools : [];
-  const customTools = Array.isArray(payload?.customTools) ? payload.customTools : [];
-  const unavailableTools = Array.isArray(payload?.unavailableTools) ? payload.unavailableTools : [];
-  return [...availableTools, ...customTools, ...unavailableTools].map(normalizeToolObject);
-};
-
-// ============================================================================
-// Tool Catalog Hook (All Available Tools)
-// ============================================================================
-
-export function useAllTools() {
-  const [tools, setTools] = useState<MCPTool[]>([]);
-  const [categories, _setCategories] = useState<Array<{ category: string; count: number }>>([]);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  const getAllTools = useCallback(async (): Promise<MCPTool[]> => {
-    try {
-      setLoading(true);
-      setError(null);
-
-      const response = await executeTool({
-        toolName: 'p1_tool',
-        args: { action: 'list' },
-        x_aglit_ai_tool_reason: 'UI: Load all tools',
-      });
-      const tools = normalizeToolListPayload(response.data);
-      setTools(tools);
-      return tools;
-    } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : 'Unknown error');
-      throw err;
-    } finally {
-      setLoading(false);
-    }
-  }, []);
-
-  const getAvailableTools = useCallback(
-    async (_userId: string): Promise<{ available: MCPTool[]; unavailable: MCPTool[] }> => {
-      try {
-        setError(null);
-        const response = await executeTool({
-          toolName: 'p1_tool',
-          args: { action: 'list' },
-          x_aglit_ai_tool_reason: 'UI: Load available tools',
-        });
-        const available = [
-          ...(Array.isArray(response.data?.tools) ? response.data.tools : []),
-          ...(Array.isArray(response.data?.customTools) ? response.data.customTools : []),
-        ].map(normalizeToolObject);
-        const unavailable = (response.data?.unavailableTools ?? []).map(normalizeToolObject);
-        return {
-          available,
-          unavailable,
-        };
-      } catch (err: unknown) {
-        setError(err instanceof Error ? err.message : 'Unknown error');
-        throw err;
-      }
-    },
-    []
-  );
-
-  return {
-    tools,
-    categories,
-    loading,
-    error,
-    getAllTools,
-    getAvailableTools,
-  };
-}
-
-// ============================================================================
-// User Context Store (Subscription & Tier Management)
-// ============================================================================
-
-// Map Plan enum values to lowercase for backwards compatibility
 export type UserTier = 'free' | 'pro' | 'business';
 
 const SUBSCRIPTION_AUTH_RETRY_COOLDOWN_MS = 60_000;

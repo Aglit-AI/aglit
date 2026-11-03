@@ -128,7 +128,8 @@ export async function execute(tab,snapshot,command,state={}){
   const after=await facts(tab);guard(after.url,request);
   const accepted=after.controls.find(c=>identity(c)===identity(target));
   state.entered={identity:identity(target),value:accepted?.value,typed_value:command.v,expected,normalization:command.normalization??null};state.acceptedObserved=false;state.submitted=null;
-  return history(state,command,'Accepted input after blur: '+JSON.stringify({typed_value:command.v,accepted_value:accepted?.value??null}));
+  const outcome=!accepted?'Fill outcome uncertain: target no longer observed after blur':accepted.value===''?'Fill failed after blur: field is empty':accepted.value===expected?'Accepted input after blur':'Input changed after blur; inspect the actual value';
+  return history(state,command,outcome+': '+JSON.stringify({typed_value:command.v,accepted_value:accepted?.value??null}));
  }
  if(command.a==='s'){
   if(target.tag!=='SELECT'||!target.options?.some(o=>o.v===command.v&&!o.disabled))throw Error('Option not currently selectable');

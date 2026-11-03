@@ -4,6 +4,7 @@ import { parseComputerSetupResources, type ComputerSetupResources } from '../con
 import { CustomerSetupNameInput, CustomerSetupModelSelect, CustomerSetupProviderButton, customerSetupButtonLayout, customerProviderLabels as providerLabels } from './CustomerSetupFields';
 import { CustomerProgressRing } from './CustomerProgressRing';
 import { CustomerSetupStateHeader } from './CustomerSetupStateHeader';
+import { CustomerWindowsSetupProgress, customerWindowsSetupPhaseLabel } from './CustomerWindowsSetupProgress';
 import { CustomerVmControls } from './CustomerVmControls';
 import { CustomerVmResourceSettings } from './CustomerVmResourceSettings';
 import { useEffect, useRef, useState } from 'react';
@@ -288,7 +289,7 @@ export function CustomerLocalSetupPage({ embedded = false, accountsOnly = false 
   const nativeSetupFailed=state?.vm.configuration?.state==='error'||state?.vm.runtime?.state==='error';
   const centeredProgress=!embedded&&!nativeSetupFailed&&(progressing||step===3&&!error)&&(step===0||step===3);
   const nativePhase=state?.vm.phase;
-  const readablePhase=nativePhase==='windows-installation-stopped'?(pending?'Preparing Windows…':'Windows setup is paused.'):nativePhase==='installing-windows'?'Installing Windows…':nativePhase;
+  const readablePhase=nativePhase==='windows-installation-stopped'?(pending?'Preparing Windows…':'Windows setup is paused.'):nativePhase==='installing-windows'?'Installing Windows…':state?.platform.os==='windows'?customerWindowsSetupPhaseLabel(nativePhase,state.vm.downloadedBytes):nativePhase;
   const progressLabel=!state?'Opening Aglit…':reconnecting?(stopping?'Stopping your mini computer…':'Reconnecting…'):stopping?'Stopping setup…':readablePhase||pending||'Preparing your mini computer…';
 
   // Active setup owns this view. Legacy recovery instructions remain available
@@ -334,6 +335,7 @@ export function CustomerLocalSetupPage({ embedded = false, accountsOnly = false 
       <CustomerSetupStateHeader active titleClassName="text-[28px] font-semibold tracking-[-0.035em]" className="space-y-6 text-center"
         title={!state ? 'Opening Aglit…' : reconnecting ? 'Connecting to your mini computer' : step === 0 ? 'Setting up your mini computer' : 'Getting your mini computer ready'}
         description={progressLabel} descriptionRole="status" descriptionClassName="text-sm leading-6 text-neutral-500" />
+      {state?.platform.os === 'windows' && (step === 0 || step === 3) && !stopping && <CustomerWindowsSetupProgress phase={nativePhase || progressLabel} activation={step === 3} />}
       {state && <button className={button} disabled={!bridge || stopping}
         onClick={() => void stop()}>{stopping ? 'Stopping…' : reconnecting ? 'Stop' : 'Cancel setup'}</button>}
     </div>
@@ -351,6 +353,7 @@ export function CustomerLocalSetupPage({ embedded = false, accountsOnly = false 
         titleClassName={step===0&&!centeredProgress?'text-4xl font-semibold leading-tight tracking-[-0.035em]':'text-[28px] font-semibold leading-tight tracking-[-0.035em]'}
         description={centeredProgress?progressLabel:descriptions[step]} descriptionRole={centeredProgress?'status':undefined}
         descriptionClassName="mx-auto max-w-[340px] text-[15px] leading-6 text-neutral-500" />}
+      {state?.platform.os === 'windows' && centeredProgress && !stopping && <CustomerWindowsSetupProgress phase={nativePhase || progressLabel} activation={step === 3} />}
       {!embedded && error && <SetupFailureAlert failure={error} />}
       {!state && initializing && <p role="status">Getting setup ready…</p>}
       {!state && !initializing && bridge && <button className={primaryButton}

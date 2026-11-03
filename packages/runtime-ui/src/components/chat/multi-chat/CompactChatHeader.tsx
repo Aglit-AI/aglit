@@ -1,4 +1,4 @@
-import { useState, type KeyboardEvent } from 'react';
+import { type KeyboardEvent } from 'react';
 
 import { CircleAlert, Maximize2, Minimize2, Settings, X } from 'lucide-react';
 
@@ -15,7 +15,7 @@ import { HoverScrollTitle } from '../shared/HoverScrollTitle';
 import { ProjectHeaderIcon } from '../shared/ProjectHeaderIcon';
 import { TaskHeaderIcon } from '../shared/TaskHeaderIcon';
 import { ActiveChatIndicator } from './ActiveChatIndicator';
-import { MiniChatSettingsPopover } from './MiniChatSettingsPopover';
+import { useSettingsStore } from '../../../stores/settingsStore';
 
 function ParticipantStack({
   participants,
@@ -80,7 +80,7 @@ export function CompactChatHeader({
   onRestore,
   onClose,
 }: CompactChatHeaderProps) {
-  const [settingsOpen, setSettingsOpen] = useState(false);
+  const openSettings = useSettingsStore(state => state.openSettings);
   const { data: persistedTaskMetadata } = usePersistedTaskMetadata({
     taskId: chat.taskId,
     sessionId: chat.sessionId,
@@ -185,21 +185,15 @@ export function CompactChatHeader({
                 <HoverScrollTitle>{title}</HoverScrollTitle>
               </span>
             ) : (
-              <MiniChatSettingsPopover
-                open={settingsOpen}
-                onOpenChange={setSettingsOpen}
-                chat={{ ...chat, title }}
-                buttonClassName={`flex max-w-full min-w-0 items-center gap-1.5 rounded-sm text-left font-semibold text-neutral-950 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-900/20 ${
-                  isMini ? 'text-sm leading-tight' : 'text-sm'
-                }`}
-              >
+              <button type="button" onClick={() => openSettings()}
+                className={`flex max-w-full min-w-0 items-center gap-1.5 rounded-sm text-left font-semibold text-neutral-950 hover:underline ${isMini ? 'text-sm leading-tight' : 'text-sm'}`}>
                 {project?.isSelf ? (
                   <ProjectHeaderIcon project={project} />
                 ) : taskIcon ? (
                   <TaskHeaderIcon icon={taskIcon} />
                 ) : null}
                 <HoverScrollTitle>{title}</HoverScrollTitle>
-              </MiniChatSettingsPopover>
+              </button>
             )}
           </div>
         </div>
@@ -236,12 +230,11 @@ export function CompactChatHeader({
       {!isMinimizedBar ? (
         <button
           type="button"
-          onClick={() => setSettingsOpen(true)}
+          onClick={() => openSettings()}
           className={buttonClassName}
-          aria-label="Open chat settings"
-          title="Chat settings"
+          aria-label="Open settings"
+          title="Settings"
           aria-haspopup="dialog"
-          aria-expanded={settingsOpen}
         >
           <Settings className={iconClassName} aria-hidden="true" />
         </button>

@@ -17,10 +17,11 @@ export function customerDownloadCaption(state: CustomerDownloadState): string | 
 }
 
 /** Select a store listing; the store determines installation compatibility. */
+const APPLE_APP_STORE_URL = customerHostStore('mac').storeUrl;
 export const CUSTOMER_STORE_LINKS = {
-  mac: customerHostStore('mac').storeUrl,
+  mac: APPLE_APP_STORE_URL,
   windows: customerHostStore('windows').storeUrl,
-  ios: 'https://apps.apple.com/us/app/aglit-ai/id6754395814',
+  ios: APPLE_APP_STORE_URL,
   android: 'https://play.google.com/store/apps/details?id=ai.aglit.mobile',
 };
 

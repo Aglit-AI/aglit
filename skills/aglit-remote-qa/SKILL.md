@@ -207,3 +207,10 @@ Native catalogue proof must include an exact known Codex desktop/CLI chat from
 the original OS user's own Codex home, not only provider threads created inside
 Aglit chat folders. A native marker and passing Aglit-home fixtures do not prove
 that the device's Codex app history is included.
+
+For employee-name consolidation, rename the admitted employee profile and verify
+profile, Recent Chats, device registration and selector use that exact name,
+including after restart. Session snapshots, generated personal aliases and
+environment labels must not override it. A CLI “logged in” flag is not a model
+pass: exercise a real first turn and same-native-thread follow-up with a saved
+MCP tool result. Record a model-owner sign-in gate before inference as blocked.

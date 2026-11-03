@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build Vitre's in-process MCP server and iOS controller, without Android/Compose tooling."""
+"""Build Vitre's in-process MCP server with its iOS or Android WebView controller."""
 import argparse
 import json
 import pathlib
@@ -12,11 +12,17 @@ parser = argparse.ArgumentParser()
 parser.add_argument("--build-dir", type=pathlib.Path, required=True)
 parser.add_argument("--device", action="store_true")
 parser.add_argument("--prepare-only", action="store_true")
+parser.add_argument("--android", action="store_true", help="Build the Android WebView MCP adapter AAR")
 args = parser.parse_args()
 build = args.build_dir.resolve()
 if build == ROOT or ROOT in build.parents:
     parser.error("Use an owned build directory outside the source checkout")
 build.mkdir(parents=True, exist_ok=True)
+if args.android:
+    # The app and a native preparation run may request the same runner cache.
+    import fcntl
+    preparation_lock = (build / "prepare.lock").open("w")
+    fcntl.flock(preparation_lock, fcntl.LOCK_EX)
 upstream = build / "vitre"
 if not upstream.exists():
     subprocess.run(["git", "clone", "https://github.com/ggoggam/vitre.git", str(upstream)], check=True)
@@ -113,10 +119,11 @@ click_after = focus_helper + '''
 if source.count(click_before) != 1:
     raise SystemExit("Pinned Vitre click adapter anchor changed")
 generated_click.write_text(source.replace(click_before, click_after))
+wrapper_source = ROOT / "packages/mobile-app/android" if args.android else upstream
 for name in ["gradlew", "gradle/wrapper/gradle-wrapper.jar", "gradle/wrapper/gradle-wrapper.properties"]:
     destination = project / name
     destination.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copyfile(upstream / name, destination)
+    shutil.copyfile(wrapper_source / name, destination)
 (project / "gradlew").chmod(0o755)
 wrapper = project / "gradle/wrapper/gradle-wrapper.properties"
 wrapper.write_text(wrapper.read_text().replace("-all.zip", "-bin.zip").replace("networkTimeout=10000", "networkTimeout=60000"))
@@ -148,10 +155,49 @@ kotlin {
 }
 '''.replace("COMMON_DIRS", quoted(common)).replace("IOS_DIRS", quoted(ios)))
 (project / "gradle.properties").write_text("org.gradle.jvmargs=-Xmx1536m -Dfile.encoding=UTF-8\nkotlin.native.jvmArgs=-Xmx1536m\norg.gradle.workers.max=2\n")
+if args.android:
+    with (project / "gradle.properties").open("a") as properties:
+        properties.write("android.useAndroidX=true\n")
+    android_sources = [str(upstream / "vitre-core/src/androidMain/kotlin"), str(upstream / "vitre-core/src/jvmCommonMain/kotlin"), str(ROOT / "packages/mobile-app/native/vitre/src/androidMain/kotlin")]
+    (project / "settings.gradle.kts").write_text('''pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
+dependencyResolutionManagement { repositories { google(); mavenCentral() } }
+rootProject.name = "aglit-vitre-android"
+''')
+    (project / "build.gradle.kts").write_text('''plugins {
+    kotlin("multiplatform") version "2.1.20"
+    kotlin("plugin.serialization") version "2.1.20"
+    id("com.android.library") version "8.11.0"
+}
+kotlin {
+    androidTarget()
+    sourceSets {
+        commonMain {
+            kotlin.srcDirs(COMMON_DIRS)
+            dependencies {
+                implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.10.2")
+                implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.8.1")
+            }
+        }
+        androidMain {
+            kotlin.srcDirs(ANDROID_DIRS)
+            dependencies { implementation("androidx.webkit:webkit:1.14.0") }
+        }
+    }
+}
+android {
+    namespace = "app.aglit.mobile.vitre"
+    compileSdk = 36
+    defaultConfig { minSdk = 24 }
+}
+'''.replace("COMMON_DIRS", quoted(common)).replace("ANDROID_DIRS", quoted(android_sources)))
 licenses = build / "licenses"
 licenses.mkdir(exist_ok=True)
 shutil.copyfile(upstream / "LICENSE", licenses / "Vitre-LICENSE")
 if not args.prepare_only:
-    target = "IosArm64" if args.device else "IosSimulatorArm64"
-    subprocess.run([str(project / "gradlew"), "--no-daemon", "linkDebugFramework" + target], cwd=project, check=True)
-    print(project / "build/bin" / ("iosArm64" if args.device else "iosSimulatorArm64") / "debugFramework/AglitVitre.framework")
+    if args.android:
+        subprocess.run([str(project / "gradlew"), "--no-daemon", "assembleRelease"], cwd=project, check=True)
+        print(project / "build/outputs/aar/aglit-vitre-android-release.aar")
+    else:
+        target = "IosArm64" if args.device else "IosSimulatorArm64"
+        subprocess.run([str(project / "gradlew"), "--no-daemon", "linkDebugFramework" + target], cwd=project, check=True)
+        print(project / "build/bin" / ("iosArm64" if args.device else "iosSimulatorArm64") / "debugFramework/AglitVitre.framework")

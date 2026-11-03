@@ -1,6 +1,9 @@
 import { devicePairingConfirmation, type DevicePairingRequest } from '@aglit-ai/crypto/remote-device-pairing';
+import type { RemoteClientEnrollmentRequest } from '@aglit-ai/crypto/remote-client-enrollment';
+import { issueClientEnrollment, verifyEnrollmentRequest } from '../services/remote/remote-client-enrollment';
+import { currentEnrollmentTeam } from '../services/remote/team-enrollment-trust';
 import { Response } from 'express';
-import { checkManagedTeamEmailAccess } from '../services/auth/managed-team-email-access';
+import { checkTeamEmailAccess } from '../services/auth/team-email-access';
 import { container } from 'tsyringe';
 import type { AglitReferenceAccess } from '../services/package/aglit-reference-api-key-service';
 import { resolveAglitReferenceAccessByReferenceId } from '../services/package/aglit-reference-api-key-service';
@@ -99,10 +102,7 @@ const resolveWorkspaceAuthAgentId = async (req: RemoteAccessRequest): Promise<st
     const scope = deviceId
       ? await resolveKeyBoundEmployeeScope(getStorageManager(), deviceId)
       : null;
-    const managedRuntime = process.env.AGLIT_MANAGED_DEVICE === '1' ||
-      process.env.AGLIT_MANAGED_RUNTIME === '1' ||
-      Boolean(process.env.AGLIT_MANAGED_DEVICE_ID || process.env.AGLIT_REMOTE_ACCESS_DEVICE_ID);
-    if (!scope && !managedRuntime && deviceId && getTrustedOAuthEmail(req)) {
+    if (!scope && deviceId && getTrustedOAuthEmail(req)) {
       const installed = await container.resolve(SystemSettingsService)
         .getSetting<string>('remoteAccessDeviceId');
       if (installed?.trim() === deviceId) {
@@ -182,6 +182,7 @@ export interface PublicAuthRequestBody {
   cryptoEnabled?: boolean;
   challengeId?: string;
   pairing?: DevicePairingRequest;
+  enrollment?: RemoteClientEnrollmentRequest;
   deviceId?: string;
   clientInstanceId?: string;
   deviceLabel?: string;
@@ -687,23 +688,25 @@ const resolveWorkspaceRemoteSessionBootstrap = async (
   };
 };
 
-const managedEmailChecks = new WeakMap<RemoteAccessRequest, Map<string, Promise<boolean>>>();
+const teamEmailChecks = new WeakMap<RemoteAccessRequest, Map<string, Promise<boolean>>>();
 async function isCurrentEmailAllowed(
   req: RemoteAccessRequest,
   email: string | null | undefined,
   patterns: string[]
 ): Promise<boolean> {
   if (!email) return false;
-  if (process.env.AGLIT_MANAGED_DEVICE !== '1') return isAllowedEmailForPatterns(email, patterns);
-  let checks = managedEmailChecks.get(req);
+  const deviceId = await getRemoteAccessService().getRegisteredDeviceId();
+  const team = deviceId ? await currentEnrollmentTeam(getStorageManager(), deviceId) : null;
+  if (!team) return isAllowedEmailForPatterns(email, patterns);
+  let checks = teamEmailChecks.get(req);
   if (!checks) {
     checks = new Map();
-    managedEmailChecks.set(req, checks);
+    teamEmailChecks.set(req, checks);
   }
   const normalized = email.trim().toLowerCase();
   let check = checks.get(normalized);
   if (!check) {
-    check = checkManagedTeamEmailAccess(getStorageManager(), normalized);
+    check = checkTeamEmailAccess(getStorageManager(), normalized);
     checks.set(normalized, check);
   }
   return check;
@@ -892,7 +895,7 @@ const handleRemoteDevicePairing = async (
     return true;
   }
   const pairing = body.pairing;
-  if (Object.keys(body).some(key => !['challengeId', 'pairing', 'clientInstanceId', 'deviceLabel', 'deviceId',
+  if (Object.keys(body).some(key => !['challengeId', 'pairing', 'enrollment', 'clientInstanceId', 'deviceLabel', 'deviceId',
       'signingPublicKey', 'signingKeyAlgorithm', 'encryptionPublicKey', 'encryptionKeyAlgorithm'].includes(key)) ||
       !pairing || typeof pairing !== 'object' || Array.isArray(pairing) ||
       Object.keys(pairing).some(key => !['version', 'stage', 'message', 'exchangeId'].includes(key)) ||
@@ -937,6 +940,11 @@ const handleRemoteDevicePairing = async (
     // Native-only response context, never a request/body claim. The proof wrapper
     // authenticates the exact signature/transcript it actually returns.
     res.locals.devicePairing = { exchangeId: result.pairingExchangeId, sessionKey: result.pairingKey };
+    // Issue only after successful mutual code pairing, never login/repair alone.
+    res.locals.clientEnrollment = await issueClientEnrollment({ profile: getStorageManager().userDataPath,
+      deviceId, account: authenticatedEmail, team: await currentEnrollmentTeam(getStorageManager(), deviceId),
+      clientInstanceId: binding.clientInstanceId, signingPublicKey: binding.clientSigningPublicKey,
+      signingKeyAlgorithm: body.signingKeyAlgorithm!, encryptionPublicKey: binding.clientEncryptionPublicKey }).catch(() => null);
     const ownerSession = await resolveScopedOwnerSessionPayload(req);
     RemoteAccessAssetsServer.setRemoteSessionCookie(res, result.sessionToken, req.get('Host'));
     res.json({ ...buildRemoteSessionAuthSuccessPayload(result.session, result.sessionToken, ownerSession),
@@ -973,6 +981,46 @@ const handleDeviceRemoteRouteAuthSessionCreate = async (
   if (body?.pairing !== undefined && await handleRemoteDevicePairing(req, res, body,
     trustedOAuthEmail, await resolveWorkspaceAuthAgentId(req), await resolveReferenceAccessForRequest(req, body))) return true;
 
+  if (body?.enrollment !== undefined) {
+    try {
+      if (Object.keys(body).some(key => !['enrollment', 'deviceId', 'clientInstanceId', 'deviceLabel',
+        'signingPublicKey', 'signingKeyAlgorithm', 'encryptionPublicKey', 'encryptionKeyAlgorithm'].includes(key)) ||
+        req.remoteUser?.email?.trim().toLowerCase() !== trustedOAuthEmail ||
+        !(await getSystemSettingsService().isAnywhereAccessEnabled())) throw new Error('Enrollment scope denied');
+      const deviceId = await getRemoteAccessService().getRegisteredDeviceId();
+      if (!deviceId || extractExpectedDeviceId(req, body) !== deviceId) throw new Error('Enrollment destination mismatch');
+      const certificate = await verifyEnrollmentRequest({ profile: getStorageManager().userDataPath,
+        deviceId, account: trustedOAuthEmail, team: await currentEnrollmentTeam(getStorageManager(), deviceId), request: body.enrollment });
+      if (body.signingPublicKey !== certificate.signingPublicKey ||
+        body.encryptionPublicKey !== certificate.encryptionPublicKey ||
+        body.signingKeyAlgorithm !== certificate.signingKeyAlgorithm ||
+        getClientInstanceId(req, body) !== certificate.clientInstanceId ||
+        body.encryptionKeyAlgorithm !== undefined && body.encryptionKeyAlgorithm !== 'ECDH-P256')
+        throw new Error('Enrollment client keys changed');
+      const referenceAccess = await resolveReferenceAccessForRequest(req, body);
+      if (!(await isCurrentEmailAllowed(req, trustedOAuthEmail, normalizeAllowedEmailPatterns({
+        allowedEmailPatterns: referenceAccess?.remoteAccessAllowedEmailPatterns ?? [],
+      })))) throw new Error('Enrollment account denied');
+      const service = getRemoteSessionService();
+      const result = await service.createSessionForEnrolledDevice({ userEmail: trustedOAuthEmail,
+        deviceFingerprint: service.computeDeviceFingerprint(trustedOAuthEmail, req.get('user-agent'), certificate.clientInstanceId),
+        deviceLabel: getRemoteDeviceLabel(req, body), userAgent: req.get('user-agent'), ipAddress: getClientIpAddress(req),
+        signingPublicKey: certificate.signingPublicKey, signingKeyAlgorithm: certificate.signingKeyAlgorithm,
+        encryptionPublicKey: certificate.encryptionPublicKey, encryptionKeyAlgorithm: 'ECDH-P256' }, certificate.issuedAt);
+      if (!result.success || !result.session || !result.sessionToken) throw new Error('Enrollment session unavailable');
+      RemoteAccessAssetsServer.setRemoteSessionCookie(res, result.sessionToken, req.get('Host'));
+      res.json({ ...buildRemoteSessionAuthSuccessPayload(result.session, result.sessionToken,
+        await resolveScopedOwnerSessionPayload(req)),
+        ...(await buildRemoteResolvedContextPayload({ authenticatedEmail: trustedOAuthEmail, deviceId,
+          resolvedAgentId: await resolveWorkspaceAuthAgentId(req), referenceAccess })), aglitAccess: referenceAccess,
+        serverEncryptionPublicKey: result.serverEncryptionPublicKey, clientEnrollment: certificate });
+    } catch {
+      res.status(401).json({ authenticated: false, requiresTwoFactor: true, reason: 'enrollment_pairing_required',
+        message: 'Pair this computer using its local code.' });
+    }
+    return true;
+  }
+
   // Account and device keys remain required, with an optional destination code.
   const twoFactorRequired = await getSystemSettingsService().isAnywhereAccessTwoFactorRequired();
 
@@ -991,7 +1039,7 @@ const handleDeviceRemoteRouteAuthSessionCreate = async (
   // Enforce: if 2FA is required for this remote access, a valid 2FA code (via challenge)
   // must be provided *before* key exchange (the encryptionPublicKey) can occur.
   // This prevents setting up E2E keys for a binding that hasn't been 2FA-approved.
-  // When not required (e.g. managed devices), key exchange happens directly and keys
+  // When not required, key exchange happens directly and keys
   // are generated + synced.
   // (twoFactorRequired already computed above)
   const challengeIdForCheck = typeof body?.challengeId === 'string' ? body.challengeId.trim() : '';
@@ -2353,7 +2401,9 @@ const identityProofResponse = (req: RemoteAccessRequest, res: Response): void =>
       .then(deviceIdentityProof => {
         const pairing = res.locals.devicePairing;
         delete res.locals.devicePairing;
-        return json({ ...body, deviceIdentityProof, ...(pairing ? { devicePairingProof: {
+        const clientEnrollment = res.locals.clientEnrollment;
+        delete res.locals.clientEnrollment;
+        return json({ ...body, deviceIdentityProof, ...(clientEnrollment ? { clientEnrollment } : {}), ...(pairing ? { devicePairingProof: {
           version: 1, exchangeId: pairing.exchangeId,
           confirmation: devicePairingConfirmation(pairing.sessionKey, pairing.exchangeId, deviceIdentityProof),
         } } : {}) });

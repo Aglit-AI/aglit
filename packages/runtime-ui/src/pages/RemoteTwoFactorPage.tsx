@@ -1,4 +1,4 @@
-import { authenticateRemoteDevicePairing, requiresRemoteDevicePairing } from '@aglit-ai/public-api-client/browser-device-identity';
+import { authenticateRemoteDevicePairing, requiresRemoteDevicePairing, hasRemoteClientEnrollment } from '@aglit-ai/public-api-client/browser-device-identity';
 import { useTypedTranslation } from '@/i18n';
 
 import { FormEvent, useCallback, useEffect, useId, useRef, useState } from 'react';
@@ -173,12 +173,26 @@ export function RemoteTwoFactorPage({ onComplete, externalPublicKey, targetDevic
             setNamedTarget({ deviceId, name: target.deviceName.trim() });
           }
         }).catch(() => {});
-        const { ok, payload } = await checkRemoteSurfaceAuth({
+        let { ok, payload } = await checkRemoteSurfaceAuth({
           deviceId,
           pairDevice: Boolean(deviceId && requiresRemoteDevicePairing(deviceId, account)),
           resetChallenge: options?.resetChallenge === true,
           headers,
         });
+        if (ok && payload?.requiresTwoFactor === true && deviceId &&
+          options?.resetChallenge !== true && hasRemoteClientEnrollment(deviceId, account)) {
+          const enrolled = await runtimeAPI.authenticateAndCommitSecurityBootstrap({
+            clientInstanceId: clientInstanceIdRef.current, authenticatedEmail: account,
+            logPrefix: '[RemoteTwoFactor enrollment]',
+            externalSigningPublicKey: externalPublicKey || null,
+            request: async authBody => {
+              if (!authBody.enrollment) return null;
+              const result = await authenticateRemoteSurface({ deviceId, body: { ...authBody, deviceId } });
+              return result.ok && result.payload?.authenticated === true ? result.payload : null;
+            },
+          });
+          if (enrolled) { payload = enrolled.payload as typeof payload; ok = true; }
+        }
 
         const payloadSessionToken = authPayloadString(payload?.sessionToken);
         const payloadSessionId = authPayloadString(payload?.sessionId);

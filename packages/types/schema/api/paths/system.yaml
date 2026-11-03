@@ -533,8 +533,8 @@
   /system/settings/anywhere-access:
     put:
       operationId: updateAnywhereAccess
-      summary: Update Anywhere Access from desktop agent settings
-      description: Requires the owned local desktop main frame and its active signed-in account. Remote and tool callers cannot change this setting.
+      summary: Update Anywhere Access from local user settings
+      description: Requires the original desktop or Host main frame, its active signed-in account, and fresh OS authentication bound to this change. Remote and tool callers cannot change this setting.
       x-aglit-desktop-settings-only: true
       x-aglit-local-sdk-alternative: true
       security:

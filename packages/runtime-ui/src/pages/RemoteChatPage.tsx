@@ -1,5 +1,5 @@
 import { closeTopDialog } from '../hooks/useEscapeToClose';
-import { authenticateRemoteDevicePairing, requiresRemoteDevicePairing } from '@aglit-ai/public-api-client/browser-device-identity';
+import { authenticateRemoteDevicePairing, requiresRemoteDevicePairing, hasRemoteClientEnrollment } from '@aglit-ai/public-api-client/browser-device-identity';
 import { fetchRemoteAuthenticatedAccountEmail } from '../utils/remoteAuthenticatedAccount';
 import { subscribeWarmChatReads, warmChatReadRevision, warmChatReadInvalidation, revokeWarmChatRead } from '../utils/warmChatRead';
 import { shouldEnrollMissingRemoteIdentityProof } from '../utils/remoteSurfaceAuthPayload';
@@ -2424,7 +2424,9 @@ function ResolvedRemoteChatPage({
       // Update local state immediately
       setChatModeParam(newMode);
 
-      if (typeof window !== 'undefined' && isScopedRemoteChatRoute()) {
+      if (isMobileNativeRuntimeView() || (typeof window !== 'undefined' && isScopedRemoteChatRoute())) {
+        // Session mode uses the native session API; the mobile runtime has no
+        // separate model-facing agent-default chat configuration tool.
         return;
       }
 
@@ -3528,7 +3530,9 @@ function ResolvedRemoteChatPage({
           return;
         }
 
-        if (response.ok && ((payload?.requiresKeyEnrollment === true && !payload?.authenticated) || shouldEnrollMissingRemoteIdentityProof(payload))) {
+        if (response.ok && ((payload?.requiresKeyEnrollment === true && !payload?.authenticated) ||
+          payload?.requiresTwoFactor === true && identityDeviceId &&
+          hasRemoteClientEnrollment(identityDeviceId, getRemoteUserEmail()) || shouldEnrollMissingRemoteIdentityProof(payload))) {
           // Account access does not imply an encrypted runtime session. Enroll the client
           // keys and verify the returned device identity before accepting authentication.
           if (isMobileEmbed) {
@@ -3552,6 +3556,8 @@ function ResolvedRemoteChatPage({
             });
             payload = await response.json();
           } else {
+            const pendingPairingPayload = payload;
+            const pendingPairingResponse = response;
             const enrollmentClientId = clientInstanceIdRef.current ?? getRemoteSessionClientId();
             const enrollmentHeaders: Record<string, string> = {
               ...headers,
@@ -3584,6 +3590,8 @@ function ResolvedRemoteChatPage({
                     signingPublicKey: authBody.signingPublicKey,
                     signingKeyAlgorithm: authBody.signingKeyAlgorithm ?? undefined,
                     encryptionPublicKey: authBody.encryptionPublicKey,
+                    encryptionKeyAlgorithm: authBody.encryptionKeyAlgorithm,
+                    ...(authBody.enrollment ? { enrollment: authBody.enrollment } : {}),
                   }),
                 });
                 payload = await response.json();
@@ -3592,6 +3600,10 @@ function ResolvedRemoteChatPage({
             });
             if (payload?.authenticated === true && !enrolled) {
               throw new Error('Device identity verification did not complete');
+            }
+            if (!enrolled && pendingPairingPayload?.challenge) {
+              payload = pendingPairingPayload;
+              response = pendingPairingResponse;
             }
           }
         }

@@ -1,6 +1,6 @@
 import { Router, type Request, type Response } from 'express';
 import { container } from 'tsyringe';
-import { parsePipelineNativeAdmission, parsePipelineNativeAuthorizationRequest, parsePipelineNativeReceiptRead, parsePipelineNativeBindingRequest, parsePipelineNativeAuthorizationRevokeRequest } from '@aglit-ai/types/pipeline-native-execution';
+import { parsePipelineNativeAdmission, parsePipelineNativeAuthorizationRequest, parsePipelineNativeReceiptRead, parsePipelineNativeBindingRequest, parsePipelineNativeAuthorizationRevokeRequest, parsePipelineNativeCliAcceptanceRead } from '@aglit-ai/types/pipeline-native-execution';
 import { getAuthenticatedNativePipelineRequest, resolveNativePipelinePeer } from '../middleware/native-pipeline-channel-auth';
 import type { RemoteAccessRequest } from '../middleware/remote-api-access-security-middleware';
 import { createHash, createPublicKey } from 'node:crypto';
@@ -83,6 +83,17 @@ export function createNativePipelinesRouter(): Router {
     return res.json(await getDevicePipelineRuntime().createNativeAuthorization({
       ...body, ...(peer.workspaceId ? { workspaceId: peer.workspaceId } : {}), ...('ownerId' in peer ? { ownerId: peer.ownerId, targetKeyFingerprint: peer.targetKeyFingerprint } : {}), actorEmail: owner.actorEmail.trim().toLowerCase(),
       sourceKeyFingerprint: peer.sourceKeyFingerprint, targetDeviceId: peer.targetDeviceId,
+    }));
+  }));
+  router.post('/cli-acceptance', handle(async (req,res)=>{
+    const principal=getAuthenticatedNativePipelineRequest(req);
+    if(!principal)return res.status(403).json({error:'Authenticated sealed native pipeline capability required'});
+    const storage=container.resolve<FileStorageManager>('StorageManager');
+    const identity=readManagedDeviceIdentity(storage.userDataPath,getLocalSessionDeviceId());
+    return res.json(await getDevicePipelineRuntime().readCliAcceptanceProjection(parsePipelineNativeCliAcceptanceRead(principal.payload),{
+      sourceDeviceId:principal.sourceDeviceId,targetDeviceId:principal.targetDeviceId,workspaceId:principal.workspaceId,
+      scopeKind:principal.scopeKind,ownerId:principal.ownerId,sourceKeyFingerprint:principal.sourceKeyFingerprint,
+      localKeyFingerprint:identity.keyFingerprint,actorEmail:principal.targetOwnerEmail,
     }));
   }));
   for (const operation of ['admissions', 'receipts', 'logs'] as const) router.post('/' + operation, handle(async (req, res) => {

@@ -36,6 +36,7 @@
   "scripts": {
     "build": "node ../../scripts/deploy/package-build-dependencies.cjs && node ../../scripts/deploy/npm-package-release.cjs --check",
     "deploy": "node ../../scripts/deploy/npm-package-release.cjs",
+    "deploy:candidate": "node ../../scripts/deploy/npm-package-release.cjs --candidate",
     "deploy:verify-production": "node ../../scripts/deploy/npm-package-release.cjs --verify",
     "release": "node ../../scripts/deploy/npm-package-release.cjs",
     "check": "node --check bin/aglit.cjs && node --check src/ui.cjs"

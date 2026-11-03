@@ -3,6 +3,7 @@ name: Computer Use CLI
 cache:
   directory: ~/.aglit-ai/pipelines/cli
 inputs:
+  - ../pipeline-app/data/managed-device-registry.json
   - ../../patches
   - ../../scripts/deploy
   - ../../scripts/dev/deployer-secrets.cjs
@@ -18,6 +19,33 @@ stages:
     command: build
     runner:
       platform: darwin
+  - id: candidate
+    name: Prepare immutable device candidate
+    command: deploy:candidate
+    runner:
+      platform: darwin
+    workflows:
+      - id: cli-device-journeys
+        name: Iris CLI lifecycle acceptance
+        runner:
+          platform: win32
+        acceptance:
+          target: iris
+        agent: |
+          Read skills/aglit-remote-qa/SKILL.md and its
+          references/pipeline-canary-acceptance.md CLI lifecycle section.
+          Use this run's exact successful candidate predecessor descriptor.
+          Test only on original Iris through its authenticated native Pipeline
+          execution, preserving the Store app, accounts, identities and profiles.
+          Install the exact cli-candidate version and inspect its integrity and
+          paired runtime pins. Observe runtime/status and a harmless real native
+          tool action, uninstall only the disposable Computer Use CLI profile,
+          then reinstall the same candidate and verify its runtime again.
+          Keep this durable task through waits; never substitute another device,
+          an older installed CLI, source services, or a simulator. Record original
+          native evidence for all five cases. Output the exact closed CLI report
+          from the runbook with this native run/attempt/device/execution binding.
+          Missing candidate, access or native proof is Blocked, never Pass.
   - id: default
     name: Publish npm
     command: deploy

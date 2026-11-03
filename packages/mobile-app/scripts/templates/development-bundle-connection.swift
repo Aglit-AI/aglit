@@ -30,7 +30,10 @@ private final class AglitDevConnection {
   }
 
   func probe() {
-    guard loaded, window != nil, !probing, liveBundleURL == nil,
+    // A TestFlight build must keep its own UI. Opt in only for an explicitly
+    // launched live development session; another chat's Metro is not this app.
+    guard ProcessInfo.processInfo.environment["AGLIT_DEV_AUTO_CONNECT_METRO"] == "1",
+          loaded, window != nil, !probing, liveBundleURL == nil,
           UIApplication.shared.applicationState == .active,
           let origin = URL(string: "https://metro.aglit.app") else { return }
     probing = true

@@ -1,4 +1,6 @@
 import {randomUUID} from 'node:crypto';
+import { authenticateAnywhereAccessChange } from '../../host-setup-shared/src/native/anywhere-access-authentication';
+import { ANYWHERE_ACCESS_APPROVAL_HEADER, createAnywhereAccessApproval } from '../../host-setup-shared/src/native/anywhere-access-approval';
 import {createCustomerHostChatReadObserver} from './customer-host-chat-read-observer';
 import type {CustomerHostConnectionState,CustomerHostMediaReadScope} from '../../host-setup-shared/src/contracts/customer-host-sdk';
 import {createCustomerHostChatReadOwner} from './customer-host-chat-read';
@@ -239,6 +241,16 @@ export function mountCustomerHostSdk(deps:{profile:string;window:()=>BrowserWind
       if(deps.currentConnection()!==originalConnection)throw Error('Original native connection changed while queued');
     }
     const prepared=await prepare(event,action.request),id=action.id as string;observation?.mark('prepared');
+    let osApproval: string | undefined;
+    if ((action.request as CustomerHostRequest).operationId === 'updateAnywhereAccess') {
+      if (streaming || prepared.operation.method !== 'PUT' || !prepared.body) throw Error('Closed local settings mutation required');
+      const body = JSON.parse(prepared.body);
+      await authenticateAnywhereAccessChange(deps.window(), body);
+      await checkSender();
+      if (deps.currentConnection() !== prepared.connection || !prepared.connection.isLive?.())
+        throw Error('Original VM connection changed during OS authentication');
+      osApproval = createAnywhereAccessApproval(prepared.connection.token, body);
+    }
     const protectedChat=(action.request as CustomerHostRequest).chatRead===true;
     if(protectedChat&&streaming)throw Error('Protected native getChat cannot stream');
     let chatTicket:Awaited<ReturnType<typeof chatOwner.begin>>|undefined;
@@ -262,7 +274,7 @@ export function mountCustomerHostSdk(deps:{profile:string;window:()=>BrowserWind
       const send=(value:CustomerHostStreamEvent)=>{if(ownsFrame(event))event.sender.send(events,{id,...value});else stop(id);};
       const fail=(reason:'request-error'|'response-error'|'request-timeout'|'response-limit'|'post-response-failed'='post-response-failed')=>{if(failed||streaming&&settled&&!streams.has(id))return;observation?.mark('failed',reason,{bodyBytes:total});console.warn(JSON.stringify({kind:'aglit-native-product-request-failed-v1',operationId:(action.request as CustomerHostRequest).operationId,reason,...(reason==='request-timeout'?{elapsedMs:Math.max(0,Math.round(performance.now()-startedAt)),headersReceived}:{})}));failed=true;pending.delete(request);request.destroy();if(streaming){send({type:'error'});stop(id);}else for(const chunk of chunks)chunk.fill(0);if(!settled){settled=true;reject(new Error('Native product request unavailable'));}};
       let socketEpoch:SocketEpoch|undefined;
-      const request=http.request(prepared.target,{...(diagnosticTransport?{agent:diagnosticTransport.agent}:{}),method:prepared.operation.method,headers:{'x-aglit-local-guest-token':prepared.connection.token,...(prepared.body!==undefined?{'content-type':'application/json','content-length':Buffer.byteLength(prepared.body)}:{}),...(streaming?{accept:'text/event-stream'}:{})}},response=>{
+      const request=http.request(prepared.target,{...(diagnosticTransport?{agent:diagnosticTransport.agent}:{}),method:prepared.operation.method,headers:{'x-aglit-local-guest-token':prepared.connection.token,...(osApproval?{[ANYWHERE_ACCESS_APPROVAL_HEADER]:osApproval}:{}),...(prepared.body!==undefined?{'content-type':'application/json','content-length':Buffer.byteLength(prepared.body)}:{}),...(streaming?{accept:'text/event-stream'}:{})}},response=>{
         headersReceived=true;
         observation?.mark('http-headers','none',{status:response.statusCode});
         void checkSender().then(()=>{

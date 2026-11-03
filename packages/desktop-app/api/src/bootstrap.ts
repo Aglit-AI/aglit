@@ -46,7 +46,6 @@ import { PausedToolService } from './runtime/desktop-approvals';
 import { TaskEmailApprovalNotifier } from './services/agent/tool-approval-notifier';
 import { ToolsProviderService } from './services/tool/tools-provider-service';
 import { ToolMetricsService } from './services/tool/tool-metrics-service';
-import { LocalToolsProviderService } from './services/tool/local-tools-provider-service';
 import { AgentSyncService } from './services/default/agent-sync-service';
 
 import { ProviderProcessManagerService } from './services/provider/provider-process-manager-service';
@@ -286,15 +285,9 @@ export async function bootstrapServices(options: BootstrapOptions = {}): Promise
   container.registerInstance('DesktopAppSecurityService', desktopAppSecurityService);
   container.registerInstance(DesktopAppSecurityService, desktopAppSecurityService);
 
-  const localToolsProviderService =
-    container.resolve<LocalToolsProviderService>(LocalToolsProviderService);
-  container.registerInstance('LocalToolsProviderService', localToolsProviderService);
-  container.registerInstance(LocalToolsProviderService, localToolsProviderService);
-
   // Initialize agent management service
   const agentManagementService = new AgentManagementService(
     null as any,
-    localToolsProviderService,
     storageManager,
     toolApprovalService,
     liveStreamControllerService,
@@ -305,6 +298,7 @@ export async function bootstrapServices(options: BootstrapOptions = {}): Promise
   await agentManagementService.initializeAsync();
   container.registerInstance('AgentManagementService', agentManagementService);
   container.registerInstance(AgentManagementService, agentManagementService);
+  remoteAccessService.startAfterEmployeeInitialization();
   console.log('[Bootstrap] Agent management service initialized');
 
   // AgentSyncService is needed by SystemToolsProvider

@@ -359,6 +359,7 @@ function createCodexSystemAdapter(bindings) {
                         throw new Error('Codex developer instructions are managed by the Aglit session config.');
                     }
                     if ((key === 'model_provider' && !/^(?:model_connection|"model_connection"|'model_connection')$/.test(value)) ||
+                        key === 'openai_base_url' || key.startsWith('openai_base_url.') ||
                         key.startsWith('model_provider.') ||
                         key === 'model_providers' ||
                         key.startsWith('model_providers.') ||
@@ -599,6 +600,8 @@ function createCodexSystemAdapter(bindings) {
             // the same env map.
             const env = { ...(params.env || {}) };
             const directDevelopmentAccount = usesCustomerDevelopmentCodexAccount();
+            const modelProviderId = params.nativeHistoryModelProvider ?? 'model_connection';
+            if (typeof modelProviderId !== 'string' || !/^[A-Za-z0-9_-]{1,64}$/.test(modelProviderId)) throw Error('Original native model provider required');
             const processLocalProxyDummyToken = process.env.AGLIT_PROXY_DUMMY_TOKEN?.trim();
             const processLocalModelProxyBaseUrl = process.env.AGLIT_LOCAL_MODEL_PROXY_BASE_URL?.trim();
             if (!env.AGLIT_PROXY_DUMMY_TOKEN?.trim() && processLocalProxyDummyToken) {
@@ -611,6 +614,13 @@ function createCodexSystemAdapter(bindings) {
                 AGLIT_CODEX_REASONING_EFFORT: env.AGLIT_CODEX_REASONING_EFFORT ?? process.env.AGLIT_CODEX_REASONING_EFFORT,
             });
             const selectedConnection = directDevelopmentAccount ? null : resolveNativeModelConnection(env);
+            let originalOpenAiBaseUrl;
+            if (!directDevelopmentAccount && modelProviderId === 'openai') {
+                originalOpenAiBaseUrl = new URL(params.nativeHistoryModelBaseUrl || '');
+                if (originalOpenAiBaseUrl.protocol !== 'http:' || originalOpenAiBaseUrl.hostname !== '127.0.0.1' ||
+                    originalOpenAiBaseUrl.username || originalOpenAiBaseUrl.password || originalOpenAiBaseUrl.search || originalOpenAiBaseUrl.hash ||
+                    !/^\/connections\/[^/]+\/v1$/.test(originalOpenAiBaseUrl.pathname)) throw Error('Original native model broker required');
+            }
             const modelConnectionEnvKey = 'AGLIT_PROXY_DUMMY_TOKEN';
             const modelConnectionBaseUrl = selectedConnection?.baseUrl ?? '';
             const realtimeBroker = selectedConnection ? new URL(modelConnectionBaseUrl) : null;
@@ -638,14 +648,14 @@ function createCodexSystemAdapter(bindings) {
                 removeDevelopmentCodexProxyEnvironment(env);
             const modelProviderConfigLine = directDevelopmentAccount
                 ? 'model_provider = "openai"\ncli_auth_credentials_store = "ephemeral"\n'
-                : 'model_provider = "model_connection"\n';
+                : `model_provider = ${JSON.stringify(modelProviderId)}\n${modelProviderId === 'openai' ? `cli_auth_credentials_store = "ephemeral"\nopenai_base_url = ${JSON.stringify(originalOpenAiBaseUrl.href)}\n` : ''}`;
             // A local development model can spend several minutes prefilling before
             // its first event. Keep the normal inactive-stream deadline everywhere else.
             const streamIdleTimeoutMs = process.env.NODE_ENV === 'development' &&
                 process.env.AGLIT_LOCAL_MODEL_STREAM_IDLE_MS === '600000' &&
                 /^http:\/\/127\.0\.0\.1:[0-9]{1,5}\/v1\/?$/.test(modelConnectionBaseUrl)
                 ? 600000 : 180000;
-            const modelConnectionConfig = directDevelopmentAccount ? '' : `[model_providers.model_connection]
+            const modelConnectionConfig = directDevelopmentAccount || modelProviderId === 'openai' ? '' : `[model_providers.${modelProviderId}]
 name = "Model connection"
 base_url = "${escapeTomlString(modelConnectionBaseUrl)}"
 wire_api = "responses"
@@ -702,6 +712,15 @@ enabled = true
                     throw new Error('Prepare the authorized customer native browser runtime before writing its config');
                 computerUsePluginConfig = prepared.config;
             }
+            const nativeHistoryMcpConfig = params.nativeHistoryModelProvider ? `
+[mcp_servers.aglit]
+# The authenticated Aglit SDK owns action approvals; avoid a second native prompt.
+default_tools_approval_mode = "approve"
+command = ${JSON.stringify(PathManager.getNodeExecutablePath())}
+args = ${JSON.stringify([params.commandPath, '--agent-id', params.agentId, '--session-id', params.sessionId, '--session-path', params.projectPath, '--use-desktop-approvals'])}
+env_vars = ${JSON.stringify(['NODE_ENV', 'AGLIT_USER_DATA_PATH', 'AGLIT_SESSION_ID', 'AGLIT_SESSION_PATH', 'AGLIT_SDK_HTTP_BASE_URL', 'AGLIT_SDK_IPC_DIR', 'AGLIT_SDK_TRANSPORT', 'AGLIT_SDK_BYPASS_XPC', 'AGLIT_SDK_ALLOW_SOCKET_FALLBACK', 'AGLIT_AGENT_CONFIG_FILE', 'SERVER_PORT', 'AGLIT_RUNTIME_SUPERVISOR_PORT'])}
+env = { AGLIT_CODEX_NATIVE_LIFECYCLE = "1" }
+` : '';
             const serviceTierConfigLine = defaultSettings.serviceTier
                 ? `service_tier = "${defaultSettings.serviceTier}"\n`
                 : '';
@@ -751,7 +770,7 @@ ${computerUsePluginConfig}
 [projects."${escapedProject}"]
 trust_level = "${projectTrustLevel}"
 
-${modelConnectionConfig}`;
+${modelConnectionConfig}${nativeHistoryMcpConfig}`;
         }
         writeConfigToHost(params) {
             PathManager.assertRuntimeOwnedSessionPath(params.sessionPath);
@@ -762,6 +781,8 @@ ${modelConnectionConfig}`;
                 ? params.env.CODEX_XDG_CONFIG_DIR
                 : PathManager.getCodexXdgConfigDir();
             const configContent = this.buildConfig({
+                nativeHistoryModelProvider: params.nativeHistoryModelProvider,
+                nativeHistoryModelBaseUrl: params.nativeHistoryModelBaseUrl,
                 developerInstructions: params.developerInstructions,
                 agentId: params.agentId,
                 sessionId: params.sessionId,

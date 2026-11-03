@@ -3,18 +3,12 @@ import { useCallback } from 'react';
 import type { SessionConversation } from '@aglit-ai/types';
 
 import { executeTool } from '../../../hooks/useToolsAPI';
-import { p1_profileTools, p1_todoTools } from '../../../generated/tool-client';
-
-interface SessionProfiles {
-  browserProfileId?: string | null;
-  desktopAppProfileId?: string | null;
-}
+import { p1_todoTools } from '../../../generated/tool-client';
 
 interface UseSessionActionsParams {
   currentSession: SessionConversation | null;
   agentId?: string | null;
   sessionId?: string | null;
-  sessionProfileIds: SessionProfiles;
   refreshQueuedMessages?: (
     targetSessionId?: string,
     options?: { force?: boolean }
@@ -35,7 +29,6 @@ export function useSessionActions({
   currentSession,
   agentId,
   sessionId,
-  sessionProfileIds,
   refreshQueuedMessages,
   abortStreaming,
   showError,
@@ -182,50 +175,6 @@ export function useSessionActions({
       }).catch(error => {
         console.warn(`⚠️ Failed to cancel session ${targetSessionId}:`, error);
       });
-
-      const closeTasks: Promise<unknown>[] = [];
-
-      if (sessionProfileIds.browserProfileId) {
-        closeTasks.push(
-          p1_profileTools
-            .profile(
-              {
-                profile: 'browser',
-                action: 'close_resources',
-                args: {
-                  profileId: sessionProfileIds.browserProfileId,
-                  sessionId: targetSessionId,
-                },
-              },
-              'Closing browser resources for session'
-            )
-            .catch((error: unknown) => {
-              console.warn('⚠️ Failed to close browser resources:', error);
-            })
-        );
-      }
-
-      if (sessionProfileIds.desktopAppProfileId) {
-        closeTasks.push(
-          p1_profileTools
-            .profile(
-              {
-                profile: 'desktop',
-                action: 'close_resources',
-                args: {
-                  profileId: sessionProfileIds.desktopAppProfileId,
-                  sessionId: targetSessionId,
-                },
-              },
-              'Closing desktop app resources for session'
-            )
-            .catch((error: unknown) => {
-              console.warn('⚠️ Failed to close desktop app resources:', error);
-            })
-        );
-      }
-
-      await Promise.all(closeTasks);
     } catch (error) {
       console.error('❌ Failed to close session resources:', error);
       showError('Failed to close session resources.');
@@ -238,8 +187,7 @@ export function useSessionActions({
     currentSession?.agentId,
     currentSession?.id,
     sessionId,
-    sessionProfileIds,
-    showError,
+      showError,
     setCloseResourcesLoading,
   ]);
 

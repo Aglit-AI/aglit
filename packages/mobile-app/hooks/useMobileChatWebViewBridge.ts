@@ -1,4 +1,5 @@
 import { assertMobileRequestProof } from '../utils/mobileRequestProof';
+import { verifyNativeClientEnrollment } from '../utils/mobileDeviceIdentity';
 import { useCallback, useEffect, useRef, type MutableRefObject } from 'react';
 import { NativeEventEmitter, Platform } from 'react-native';
 import type { WebViewMessageEvent } from 'react-native-webview';
@@ -1352,10 +1353,27 @@ export function useMobileChatWebViewBridge(props: any) {
         } else {
           try {
             const currentSession = remoteSessionByDeviceRef?.current?.[signingScope.deviceId];
+            const enrollmentBody = JSON.parse(bodyJson);
+            if (dataToSign && nonce && enrollmentBody?.certificate &&
+              Object.keys(enrollmentBody).sort().join(',') === 'certificate,targetDeviceId' &&
+              enrollmentBody.targetDeviceId === signingScope.deviceId) {
+              await verifyNativeClientEnrollment(enrollmentBody.certificate, {
+                account: signingScope.accountId, targetDeviceId: signingScope.deviceId,
+                signingPublicKey: signingKeys.publicKeyBase64,
+                encryptionPublicKey: encryptionKeysRef.current?.publicKeyBase64 ?? '',
+              });
+              const proof = JSON.parse(dataToSign);
+              if (proof?.[1] !== 'POST' || proof?.[2] !== '/auth/enrollment') throw Error('Native enrollment proof scope mismatch');
+              assertMobileRequestProof(dataToSign, nonce, enrollmentBody.certificate.signature, signingScope.deviceId, bodyJson);
+              if (nativeSessionScopeRef?.current?.scopeId !== signingScope.scopeId ||
+                signingKeysRef.current?.publicKeyBase64 !== signingKeys.publicKeyBase64)
+                throw Error('Native enrollment scope changed');
+            } else {
             if (!dataToSign || !nonce || !currentSession?.sessionToken ||
                 currentSession.verifiedAccountId !== signingScope.accountId ||
                 !/^[0-9a-f]{64}$/.test(currentSession.verifiedIdentityFingerprint ?? '')) throw new Error('native_request_proof_required');
             assertMobileRequestProof(dataToSign, nonce, currentSession.sessionToken, signingScope.deviceId, bodyJson);
+            }
             signature = signRawWithKey(signingKeys.privateKeyBase64, dataToSign, signingKeys.algorithm ?? 'Ed25519');
           } catch (error) {
             errorMessage = String(error);

@@ -19,14 +19,6 @@ export const manualLocalizationAdditions = {
               mcp: { label: 'MCP', description: '第三方 MCP 集成' },
             },
           },
-          devices: {
-            title: '设备分组',
-            items: {
-              tvs: { label: '电视', description: '已连接电视与设置' },
-              smartHome: { label: '智能家居', description: 'Home Assistant 设备' },
-              printers: { label: '打印机', description: '打印机与打印队列' },
-            },
-          },
           security: {
             items: {
               sessions: { label: '会话', description: '活动远程会话与 2FA 审批' },
@@ -122,14 +114,6 @@ export const manualLocalizationAdditions = {
               },
               custom: { label: 'カスタム', description: '自分で作成するスクリプトツール' },
               mcp: { label: 'MCP', description: 'サードパーティ MCP 連携' },
-            },
-          },
-          devices: {
-            title: 'デバイスグループ',
-            items: {
-              tvs: { label: 'TV', description: '接続済み TV とセットアップ' },
-              smartHome: { label: 'スマートホーム', description: 'Home Assistant デバイス' },
-              printers: { label: 'プリンター', description: 'プリンターと印刷キュー' },
             },
           },
           security: {
@@ -230,14 +214,6 @@ export const manualLocalizationAdditions = {
               mcp: { label: 'MCP', description: '서드파티 MCP 통합' },
             },
           },
-          devices: {
-            title: '디바이스 그룹',
-            items: {
-              tvs: { label: 'TV', description: '연결된 TV 및 설정' },
-              smartHome: { label: '스마트 홈', description: 'Home Assistant 디바이스' },
-              printers: { label: '프린터', description: '프린터 및 인쇄 대기열' },
-            },
-          },
           security: {
             items: {
               sessions: { label: '세션', description: '활성 원격 세션 및 2FA 승인' },
@@ -335,14 +311,6 @@ export const manualLocalizationAdditions = {
               },
               custom: { label: 'कस्टम', description: 'आपके द्वारा बनाए गए स्क्रिप्ट टूल' },
               mcp: { label: 'MCP', description: 'तृतीय-पक्ष MCP इंटीग्रेशन' },
-            },
-          },
-          devices: {
-            title: 'डिवाइस समूह',
-            items: {
-              tvs: { label: 'टीवी', description: 'कनेक्टेड टीवी और सेटअप' },
-              smartHome: { label: 'स्मार्ट होम', description: 'Home Assistant डिवाइस' },
-              printers: { label: 'प्रिंटर', description: 'प्रिंटर और प्रिंट कतार' },
             },
           },
           security: {
@@ -445,17 +413,6 @@ export const manualLocalizationAdditions = {
                 description: 'Herramientas basadas en scripts que tú creas',
               },
               mcp: { label: 'MCP', description: 'Integraciones MCP de terceros' },
-            },
-          },
-          devices: {
-            title: 'Grupos de dispositivos',
-            items: {
-              tvs: { label: 'TV', description: 'TV conectadas y configuración' },
-              smartHome: {
-                label: 'Hogar inteligente',
-                description: 'Dispositivos de Home Assistant',
-              },
-              printers: { label: 'Impresoras', description: 'Impresoras y cola de impresión' },
             },
           },
           security: {
@@ -573,14 +530,6 @@ export const manualLocalizationAdditions = {
               mcp: { label: 'MCP', description: 'Intégrations MCP tierces' },
             },
           },
-          devices: {
-            title: 'Groupes d’appareils',
-            items: {
-              tvs: { label: 'TV', description: 'TV connectées et configuration' },
-              smartHome: { label: 'Maison connectée', description: 'Appareils Home Assistant' },
-              printers: { label: 'Imprimantes', description: 'Imprimantes et file d’attente' },
-            },
-          },
           security: {
             items: {
               sessions: {
@@ -690,14 +639,6 @@ export const manualLocalizationAdditions = {
               mcp: { label: 'MCP', description: 'MCP-Integrationen von Drittanbietern' },
             },
           },
-          devices: {
-            title: 'Gerätegruppen',
-            items: {
-              tvs: { label: 'TVs', description: 'Verbundene TVs und Einrichtung' },
-              smartHome: { label: 'Smart Home', description: 'Home-Assistant-Geräte' },
-              printers: { label: 'Drucker', description: 'Drucker und Warteschlange' },
-            },
-          },
           security: {
             items: {
               sessions: {
@@ -803,14 +744,6 @@ export const manualLocalizationAdditions = {
               mcp: { label: 'MCP', description: 'Integrazioni MCP di terze parti' },
             },
           },
-          devices: {
-            title: 'Gruppi dispositivi',
-            items: {
-              tvs: { label: 'TV', description: 'TV connesse e configurazione' },
-              smartHome: { label: 'Casa smart', description: 'Dispositivi Home Assistant' },
-              printers: { label: 'Stampanti', description: 'Stampanti e coda di stampa' },
-            },
-          },
           security: {
             items: {
               sessions: {
@@ -914,14 +847,6 @@ export const manualLocalizationAdditions = {
                 description: 'Ferramentas em script criadas por você',
               },
               mcp: { label: 'MCP', description: 'Integrações MCP de terceiros' },
-            },
-          },
-          devices: {
-            title: 'Grupos de dispositivos',
-            items: {
-              tvs: { label: 'TVs', description: 'TVs conectadas e configuração' },
-              smartHome: { label: 'Casa inteligente', description: 'Dispositivos Home Assistant' },
-              printers: { label: 'Impressoras', description: 'Impressoras e fila de impressão' },
             },
           },
           security: {
@@ -1032,14 +957,6 @@ export const manualLocalizationAdditions = {
               mcp: { label: 'MCP', description: 'Сторонние MCP-интеграции' },
             },
           },
-          devices: {
-            title: 'Группы устройств',
-            items: {
-              tvs: { label: 'ТВ', description: 'Подключённые ТВ и настройка' },
-              smartHome: { label: 'Умный дом', description: 'Устройства Home Assistant' },
-              printers: { label: 'Принтеры', description: 'Принтеры и очередь печати' },
-            },
-          },
           security: {
             items: {
               sessions: {
@@ -1142,14 +1059,6 @@ export const manualLocalizationAdditions = {
               },
               custom: { label: 'Własne', description: 'Narzędzia skryptowe tworzone przez Ciebie' },
               mcp: { label: 'MCP', description: 'Integracje MCP firm trzecich' },
-            },
-          },
-          devices: {
-            title: 'Grupy urządzeń',
-            items: {
-              tvs: { label: 'TV', description: 'Podłączone TV i konfiguracja' },
-              smartHome: { label: 'Smart Home', description: 'Urządzenia Home Assistant' },
-              printers: { label: 'Drukarki', description: 'Drukarki i kolejka wydruku' },
             },
           },
           security: {
@@ -1261,14 +1170,6 @@ export const manualLocalizationAdditions = {
               mcp: { label: 'MCP', description: 'MCP-integraties van derden' },
             },
           },
-          devices: {
-            title: 'Apparaatgroepen',
-            items: {
-              tvs: { label: 'TVs', description: 'Verbonden tvs en setup' },
-              smartHome: { label: 'Slim huis', description: 'Home Assistant-apparaten' },
-              printers: { label: 'Printers', description: 'Printers en afdrukwachtrij' },
-            },
-          },
           security: {
             items: {
               sessions: {
@@ -1367,14 +1268,6 @@ export const manualLocalizationAdditions = {
               builtin: { label: '內置', description: '預先建立嘅瀏覽器、App 同終端工具' },
               custom: { label: '自訂', description: '你自己建立嘅腳本工具' },
               mcp: { label: 'MCP', description: '第三方 MCP 整合' },
-            },
-          },
-          devices: {
-            title: '裝置群組',
-            items: {
-              tvs: { label: '電視', description: '已連接電視同設定' },
-              smartHome: { label: '智能家居', description: 'Home Assistant 裝置' },
-              printers: { label: '打印機', description: '打印機同列印佇列' },
             },
           },
           security: {

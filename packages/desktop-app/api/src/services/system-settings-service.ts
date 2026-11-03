@@ -64,10 +64,6 @@ export interface SystemSettings {
    * Default: false
    */
   demoModeEnabled?: boolean;
-  smartHomeSettings?: {
-    baseUrl?: string;
-    accessToken?: string;
-  };
   /**
    * Tool approval mode default for sessions.
    * - all: approvals required for all tools

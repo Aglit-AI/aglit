@@ -26,7 +26,9 @@
       "googleServicesFile": "./ios/AglitAI/GoogleService-Info.plist",
       "usesAppleSignIn": true,
       "infoPlist": {
-        "NSUserActivityTypes": ["INSendMessageIntent"],
+        "NSUserActivityTypes": [
+          "INSendMessageIntent"
+        ],
         "AglitAPNsEnvironment": "$(APS_ENVIRONMENT)",
         "CFBundleURLTypes": [
           {
@@ -90,8 +92,7 @@
         "CAMERA",
         "READ_MEDIA_IMAGES",
         "FOREGROUND_SERVICE",
-        "FOREGROUND_SERVICE_MICROPHONE",
-        "FOREGROUND_SERVICE_MEDIA_PLAYBACK",
+        "FOREGROUND_SERVICE_DATA_SYNC",
         "POST_NOTIFICATIONS",
         "NFC"
       ],
@@ -124,7 +125,11 @@
           ]
         }
       ],
-      "versionCode": 69
+      "versionCode": 69,
+      "blockedPermissions": [
+        "android.permission.FOREGROUND_SERVICE_MICROPHONE",
+        "android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK"
+      ]
     },
     "autolinking": {
       "exclude": [

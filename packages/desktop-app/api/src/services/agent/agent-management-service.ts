@@ -1,5 +1,7 @@
-import { resolveInitSessionAgentId } from '../chat/session-init-agent-resolver';
-import { getConfiguredTeamId } from '../tool/first-party-providers/system/tools/workspace-scope';
+import { getLocalSessionDeviceId } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
+import { resolveKeyBoundEmployeeScope } from '../devices/employee-device-scope';
+import { managedRuntimeRegistry } from '../core/managed-runtime-data';
+import { readCustomerGuestLocalOwner, matchesCustomerGuestLocalConfigurationReceipt } from '../user/customer-guest-local-owner';
 import { isSourceDevelopmentSdkRuntime } from '../../../source-development-sdk-operator';
 import { executeToolCall } from '@aglit-ai/runtime-api/provider/tools';
 import { EmployeeProfileStore, normalizeEmployeeAssets, validateEmployeeProfileConfig } from '@aglit-ai/runtime-api/provider/employee-profiles';
@@ -49,7 +51,7 @@ import {
 } from '../tool/tool-input-schema-validation';
 import { TaskService } from '../task/task-service';
 import { requireBiometricToolApproval } from '../tool/first-party-providers/system/tools/biometric-approval';
-import { validateToolInputArgs } from '../tool/first-party-providers/system/tools/execute-tools';
+import { validateToolInputArgs } from '../../utils/tool-input-validation';
 import { PausedToolService, PendingApprovalEntry } from '../../runtime/desktop-approvals';
 
 import { LiveStreamControllerService } from '../live-stream/live-stream-controller-service';
@@ -63,7 +65,6 @@ import {
   getManagedWorkspaceAgent,
   isManagedAgentId,
 } from '../workspace/workspace-service';
-import { LocalToolsProviderService } from '../tool/local-tools-provider-service';
 import type {
   PersistedStreamSnapshot,
   RemoteAccessService,
@@ -994,8 +995,6 @@ export class AgentManagementService {
   private liveStreamControllerService: LiveStreamControllerService | null;
   constructor(
     private toolsProviderService: ToolsProviderService | null,
-    @inject(delay(() => LocalToolsProviderService))
-    private localToolsProviderService: LocalToolsProviderService | null,
     @inject('StorageManager') private storageManager: FileStorageManager,
     private toolApprovalService: PausedToolService,
     @inject('LiveStreamControllerService') liveStreamController?: LiveStreamControllerService,
@@ -1712,9 +1711,24 @@ export class AgentManagementService {
   // Get agent data (includes hidden agents)
   /** The installed employee profile owns the device's product name. */
   async getInstalledEmployee(): Promise<AgentConfig> {
-    const id = await resolveInitSessionAgentId(this, this.storageManager, ROOT_AGENT_ID,
-      isSourceDevelopmentSdkRuntime() ? null : (await getConfiguredTeamId(this.storageManager)) ?? null);
-    const employee = id ? await this.getAgent(id, { skipProviderHydration: true }) : null;
+    let id: string = ROOT_AGENT_ID;
+    if (!isSourceDevelopmentSdkRuntime()) {
+      const localOwner = readCustomerGuestLocalOwner(this.storageManager.userDataPath);
+      if (localOwner) {
+        const configured = await this.storageManager.get<{ agentId: string }>('customer-local-guest-configuration-v1', 'agent');
+        if (!matchesCustomerGuestLocalConfigurationReceipt(configured, localOwner))
+          throw new Error('Installed employee assignment unavailable');
+        id = configured!.agentId;
+      } else {
+        const deviceId = getLocalSessionDeviceId();
+        if (managedRuntimeRegistry.length > 0) {
+          const installed = await resolveKeyBoundEmployeeScope(this.storageManager, deviceId);
+          if (!installed) throw new Error('Installed employee assignment unavailable');
+          id = installed.agentId;
+        }
+      }
+    }
+    const employee = await this.getAgent(id, { skipProviderHydration: true });
     if (!employee?.name?.trim()) throw new Error('Installed employee profile unavailable');
     return employee;
   }
@@ -4603,28 +4617,6 @@ export class AgentManagementService {
     };
   }
 
-  private describeCustomToolTarget(customToolName: string): string | null {
-    const normalized = customToolName
-      .trim()
-      .replace(/^custom_web_/i, '')
-      .replace(/^custom_/i, '')
-      .replace(/[_-]+/g, ' ')
-      .trim();
-    if (!normalized) {
-      return null;
-    }
-
-    return normalized
-      .split(/\s+/)
-      .map(token => {
-        if (token.length <= 3) {
-          return token.toUpperCase();
-        }
-        return token.charAt(0).toUpperCase() + token.slice(1);
-      })
-      .join(' ');
-  }
-
   private validateSheetsImageRequestBeforeApproval(
     toolName: string,
     args: Record<string, unknown>
@@ -4656,126 +4648,14 @@ export class AgentManagementService {
   }
 
   private async validateCustomToolInvocationBeforeApproval(
-    args: Record<string, any>,
-    toolsProviderService: ToolsProviderService
+    _args: Record<string, any>,
+    _toolsProviderService: ToolsProviderService
   ): Promise<CallToolResult | null> {
-    const action = typeof args.action === 'string' ? args.action.trim() : '';
-    const providedTopLevelParameters = Object.keys(args);
-
-    if (!action) {
-      return this.buildToolValidationErrorResult({
-        code: 'SCHEMA_VALIDATION_FAILED',
-        error: 'Schema validation failed: missing required parameter(s): action',
-        missingParameters: ['action'],
-        requiredParameters: ['action'],
-        providedParameters: providedTopLevelParameters,
-        toolId: 'p1_custom',
-      });
-    }
-
-    if (action !== 'invoke' && action !== 'get_schema') {
-      return null;
-    }
-
-    const customToolName =
-      typeof args.x_aglit_tool_name === 'string' ? args.x_aglit_tool_name.trim() : '';
-    if (!customToolName) {
-      return this.buildToolValidationErrorResult({
-        code: 'SCHEMA_VALIDATION_FAILED',
-        error: 'Schema validation failed: missing required parameter(s): x_aglit_tool_name',
-        missingParameters: ['x_aglit_tool_name'],
-        requiredParameters: ['x_aglit_tool_name'],
-        providedParameters: providedTopLevelParameters,
-        toolId: 'p1_custom',
-      });
-    }
-
-    const resolvedCustomTool = await toolsProviderService.findTool(customToolName);
-    const resolvedLocalCustomTool =
-      resolvedCustomTool || typeof this.localToolsProviderService?.findCustomTool !== 'function'
-        ? null
-        : await this.localToolsProviderService.findCustomTool(customToolName);
-    const isResolvedCustomTool = Boolean(
-      resolvedCustomTool &&
-      (resolvedCustomTool.providerType === 'local' ||
-        resolvedCustomTool.providerId === 'local' ||
-        resolvedCustomTool.id.startsWith('custom_'))
-    );
-    const hasResolvedLocalCustomTool = Boolean(resolvedLocalCustomTool);
-    if (!isResolvedCustomTool && !hasResolvedLocalCustomTool) {
-      const targetLabel = this.describeCustomToolTarget(customToolName);
-      const nextStepHint = targetLabel
-        ? `Custom tool "${customToolName}" is unavailable. Continue with p1_codex_browser for the same ${targetLabel} flow. Read its native API documentation before acting.`
-        : `Custom tool "${customToolName}" is unavailable. Continue with p1_codex_browser web control for the same task. Read its native API documentation before acting.`;
-      return this.buildToolValidationErrorResult({
-        code: 'INVALID_TOOL_REFERENCE',
-        error: `Invalid custom tool reference: ${customToolName}`,
-        providedParameters: providedTopLevelParameters,
-        toolId: 'p1_custom',
-        invalidParameter: 'x_aglit_tool_name',
-        fallbackToolId: 'p1_codex_browser',
-        fallbackReason: 'custom_tool_unavailable',
-        nextStepHint,
-      });
-    }
-
-    if (action !== 'invoke') {
-      return null;
-    }
-
-    const resolvedCustomToolReference = resolvedCustomTool ?? {
-      id: resolvedLocalCustomTool!.id,
-      inputSchema: resolvedLocalCustomTool!.tool?.inputSchema,
-      isReadOnly: resolvedLocalCustomTool!.tool?.isReadOnly,
-    };
-
-    const payload =
-      args.payload && typeof args.payload === 'object' && !Array.isArray(args.payload)
-        ? (args.payload as Record<string, unknown>)
-        : {};
-    const payloadAction =
-      typeof payload.action === 'string' ? payload.action.trim().toLowerCase() : undefined;
-    const sheetsValidationFailure = this.validateSheetsImageRequestBeforeApproval(
-      resolvedCustomToolReference.id,
-      payload
-    );
-    if (sheetsValidationFailure) {
-      return sheetsValidationFailure;
-    }
-    const customInvokeReadOnly = this.resolveAutoExecuteSetting(
-      resolvedCustomToolReference.isReadOnly,
-      payloadAction
-    );
-    const customInvokeApprovalPolicy = this.resolveInputSchemaActionApprovalPolicy(
-      resolvedCustomToolReference.inputSchema,
-      payload
-    );
-    delete args.__customToolInvokeReadOnly;
-    delete args.__customToolApprovalPolicy;
-    this.customInvokeApprovalHints.set(args, {
-      readOnly: customInvokeReadOnly === true,
-      approvalPolicy: customInvokeApprovalPolicy,
-    });
-
-    const requiredFields = getRequiredSchemaFields(resolvedCustomToolReference.inputSchema);
-    if (requiredFields.length === 0) {
-      return null;
-    }
-
-    const missingRequiredFields = requiredFields.filter(field =>
-      isMissingRequiredValue(payload[field])
-    );
-    if (missingRequiredFields.length === 0) {
-      return null;
-    }
-
     return this.buildToolValidationErrorResult({
-      code: 'SCHEMA_VALIDATION_FAILED',
-      error: `Schema validation failed: missing required parameter(s): ${missingRequiredFields.join(', ')}`,
-      missingParameters: missingRequiredFields,
-      requiredParameters: requiredFields,
-      providedParameters: Object.keys(payload),
-      toolId: resolvedCustomToolReference.id,
+      code: 'INVALID_TOOL_REFERENCE',
+      error: 'Custom tools have been retired. Use the harness or built-in tools.',
+      providedParameters: [],
+      toolId: 'p1_custom',
     });
   }
 
@@ -6966,9 +6846,7 @@ export class AgentManagementService {
       const sessionScope = options?.sessionId
         ? this.resolveNotificationSessionScope(agentId, options.sessionId)
         : {};
-      const notificationAgentName = await this.resolveNotificationAgentName(agentId, agentName, {
-        sessionId: options?.sessionId,
-      });
+      const notificationAgentName = await this.resolveNotificationAgentName(agentId);
       const results = await this.pushNotificationService.sendTaskCreatedNotification(
         accessToken,
         agentId,
@@ -7041,9 +6919,7 @@ export class AgentManagementService {
       const sessionScope = options?.sessionId
         ? this.resolveNotificationSessionScope(agentId, options.sessionId)
         : {};
-      const notificationAgentName = await this.resolveNotificationAgentName(agentId, agentName, {
-        sessionId: options?.sessionId,
-      });
+      const notificationAgentName = await this.resolveNotificationAgentName(agentId);
       const results = await this.pushNotificationService.sendTaskUpdatedNotification(
         accessToken,
         agentId,
@@ -7106,7 +6982,7 @@ export class AgentManagementService {
         agentId,
         sessionId,
         {
-          agentName: await this.resolveNotificationAgentName(agentId, agentName, { sessionId }),
+          agentName: await this.resolveNotificationAgentName(agentId),
           todoId,
           todoContent,
           cancelledReason,
@@ -7155,9 +7031,7 @@ export class AgentManagementService {
     try {
       // Relay credentials are optional for publishing authorized in-app attention.
       const accessToken = await this.getCurrentUserAccessToken();
-      const notificationAgentName = await this.resolveNotificationAgentName(agentId, agentName, {
-        sessionId,
-      });
+      const notificationAgentName = await this.resolveNotificationAgentName(agentId);
       const taskContext = await this.resolveNotificationTaskContext(sessionId);
       const isStillPending = () => {
         const entry = this.toolApprovalService.getPendingApproval(toolExecutionId);

@@ -3002,14 +3002,12 @@ import {
   createSubscriptionRouter,
   createSystemRouter,
   createTerminalSessionsRouter,
-  createToolProvidersRouter,
   createUserOAuthRouter,
   createUserRouter,
   createUserSettingsRouter,
   DesktopAppProfileService,
   DesktopAppSecurityService,
   DesktopService,
-  HomeAssistantService,
   killProviderInvocation,
   LiveStreamEventStore,
   OAuthManager,
@@ -3041,8 +3039,6 @@ import {
   startRuntimeGenerationSupervisor,
 } from '../api/src/services/deploy/runtime-generation-supervisor';
 import { startDevLogJanitor } from '../api/src/services/dev/dev-log-janitor';
-import { startActionToolsBundleAutoUpdateJob } from '../api/src/services/tool/action-tools-bundle-auto-update-service';
-import { LocalToolsProviderService } from '../api/src/services/tool/local-tools-provider-service';
 
 import { getFetch } from '../api/src/utils/fetch';
 import { PathManager } from '../api/src/utils/path-manager';
@@ -7906,11 +7902,6 @@ async function initializeServices() {
       const nativeExecutionAdmission = new NativeExecutionAdmission(storageManager, systemSettingsService);
       systemSettingsService.registerExecutionAdmission(nativeExecutionAdmission);
 
-      const homeAssistantService = container.resolve<HomeAssistantService>(HomeAssistantService);
-      container.registerInstance('HomeAssistantService', homeAssistantService);
-      container.registerInstance(HomeAssistantService, homeAssistantService);
-      console.log('ℹ️ [HomeAssistant] Startup is lazy (will launch on first smart-home use)');
-
       // Initialize PausedToolService (needed by AgentManagementService)
       const toolApprovalService = new PausedToolService(storageManager);
       container.registerInstance('PausedToolService', toolApprovalService);
@@ -7942,7 +7933,6 @@ async function initializeServices() {
       const agentMgmtStart = Date.now();
       const agentManagementService = new AgentManagementService(
         null as any,
-        null as any,
         storageManager,
         toolApprovalService,
         liveStreamControllerService,
@@ -7960,6 +7950,7 @@ async function initializeServices() {
       }
       container.registerInstance('AgentManagementService', agentManagementService);
       container.registerInstance(AgentManagementService, agentManagementService);
+      remoteAccessService.startAfterEmployeeInitialization();
       logTiming('AgentManagementService', agentMgmtStart);
       console.log('✅ Agent management service initialized and agents loaded from disk');
 
@@ -8007,20 +7998,6 @@ async function initializeServices() {
       container.registerInstance('ProviderInvocationService', providerProcessManager);
       container.registerInstance(ProviderProcessManagerService, providerProcessManager);
       console.log('✅ Provider process manager service initialized and registered');
-
-      let stopActionToolsAutoUpdate = () => {};
-      try {
-        const localToolsProviderService =
-          container.resolve<LocalToolsProviderService>(LocalToolsProviderService);
-        stopActionToolsAutoUpdate = startActionToolsBundleAutoUpdateJob({
-          storageManager,
-          localToolsProviderService,
-          toolsProviderService,
-        });
-        console.log('✅ Action-tools auto-update job initialized');
-      } catch (error) {
-        console.warn('⚠️ Failed to initialize action-tools auto-update job:', error);
-      }
 
       // Initialize auto-updater service (only in Electron context)
       if (isElectronContext) {
@@ -8335,18 +8312,6 @@ async function initializeServices() {
       );
       console.log('✅ User router created');
 
-      // Create tool providers router (ToolsProviderService already created earlier)
-      console.log('🔧 Creating tool providers router...');
-      const toolProvidersRouter = createToolProvidersRouter(
-        {
-          toolsProviderService,
-        },
-        {
-          prefix: 'tool-providers',
-        }
-      );
-      console.log('✅ Tool providers router created');
-
       // Create OAuth router
       console.log('🔧 Creating OAuth router...');
       const oauthRouter = createUserOAuthRouter({
@@ -8637,7 +8602,6 @@ async function initializeServices() {
         if (customerHostSession) await customerHostSession.dispose();
         workspaceStartStreamHeartbeatService.stop();
         console.log('🛑 [App] Shutting down services...');
-        stopActionToolsAutoUpdate();
         taskScheduler.stop();
         try {
           resolveEvaluationPublisher()?.stop();
@@ -8654,13 +8618,6 @@ async function initializeServices() {
             '⚠️ [App] Failed to shutdown remote access service:',
             error instanceof Error ? error.message : error
           );
-        }
-
-        try {
-          const homeAssistantService = container.resolve(HomeAssistantService);
-          await homeAssistantService.stop();
-        } catch (error) {
-          console.warn('⚠️ [App] Failed to stop Home Assistant:', error);
         }
 
         stopSdkXpcBroker();
@@ -8994,7 +8951,6 @@ async function initializeServices() {
         'Session Live Streams'
       );
       // Session layouts router removed (deprecated)
-      validateAndMountRouter('/tool-providers', toolProvidersRouter, 'Tool Providers');
       // VM routers removed - VMs too slow and can't screenshare
       // Domain router removed - functionality consolidated into RemoteAccessService
       // OAuth Server router removed - OAuth discovery handled by MCP router

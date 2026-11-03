@@ -1,10 +1,11 @@
 import { APP_ORIGIN, DOMAIN_NAME } from '../config';
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
+import { CUSTOMER_STORE_LINKS } from '../hooks/useCustomerDownload';
 
 const SAFE_FALLBACK_HOSTS = new Set([new URL(APP_ORIGIN).hostname, DOMAIN_NAME]);
-const IOS_APP_STORE_URL = 'https://apps.apple.com/us/app/aglit-ai/id6754395814';
-const ANDROID_PLAY_STORE_URL = 'https://play.google.com/store/apps/details?id=ai.aglit.mobile';
+const IOS_APP_STORE_URL = CUSTOMER_STORE_LINKS.ios;
+const ANDROID_PLAY_STORE_URL = CUSTOMER_STORE_LINKS.android;
 
 type ClientPlatform = 'ios' | 'android' | 'desktop';
 

@@ -60,7 +60,6 @@ import { useWorkspaceBranding, useWorkspaceThemeStyle } from './hooks/useWorkspa
 import { NewChatPage } from './pages/NewChatPage';
 import { useAgentStore } from './stores/agentStore';
 import { View, usePageStore } from './stores/pageStore';
-import { useProfileNavigationStore } from './stores/profileNavigationStore';
 import { useProviderSettingsStore as providerSettingsStore } from './stores/providerSettingsStore';
 import { useRemoteBootstrapStore } from './stores/remoteBootstrapStore';
 import { useRemoteRouteStore } from './stores/remoteRouteStore';
@@ -87,13 +86,6 @@ const RemoteTwoFactorPage = lazy(() => import('./pages/RemoteTwoFactorPage').the
 
 const TasksPage = lazy(() => import('./pages/TasksPage').then(module => ({ default: module.TasksPage })));
 const WorkspacePage = lazy(() => import('./pages/aglits/WorkspacePage').then(module => ({ default: module.WorkspacePage })));
-const AppsPage = lazy(() => import('./pages/apps/AppsPage').then(module => ({ default: module.AppsPage })));
-const BrowserPage = lazy(() => import('./pages/browser/BrowserPage').then(module => ({ default: module.BrowserPage })));
-const ContainersPage = lazy(() => import('./pages/containers/ContainersPage').then(module => ({ default: module.ContainersPage })));
-const DevicesPage = lazy(() => import('./pages/devices/DevicesPage').then(module => ({ default: module.DevicesPage })));
-const DevicesPrintersPage = lazy(() => import('./pages/devices/DevicesPrintersPage').then(module => ({ default: module.DevicesPrintersPage })));
-const DevicesSmartHomePage = lazy(() => import('./pages/devices/DevicesSmartHomePage').then(module => ({ default: module.DevicesSmartHomePage })));
-const DevicesTvPage = lazy(() => import('./pages/devices/DevicesTvPage').then(module => ({ default: module.DevicesTvPage })));
 const SkillsPage = lazy(() => import('./pages/skills/SkillsPage').then(module => ({ default: module.SkillsPage })));
 
 const resolveSkipSetupFlag = (): boolean => {
@@ -179,10 +171,6 @@ const SIDEBAR_COLLAPSED_STORAGE_KEY = 'AGLIT_SIDEBAR_COLLAPSED';
 
 const DEVELOPER_ONLY_VIEWS: View[] = [
   'skills',
-  'devices',
-  'devices-tv',
-  'devices-smart-home',
-  'devices-printers',
   'apps',
   'browser',
   'container',
@@ -196,6 +184,9 @@ const RETIRED_PAGE_VIEWS: View[] = [
   'tools-custom',
   'tools-mcp',
   'security-sessions',
+  'apps',
+  'browser',
+  'container',
 ];
 
 const isRetiredPageView = (view: View): boolean => RETIRED_PAGE_VIEWS.includes(view);
@@ -584,14 +575,6 @@ function AppShell({
         return '/tasks';
       case 'skills':
         return '/skills';
-      case 'devices':
-        return '/security/devices';
-      case 'devices-tv':
-        return '/security/devices/tv';
-      case 'devices-printers':
-        return '/security/devices/printers';
-      case 'devices-smart-home':
-        return '/security/devices/smart-home';
       case 'apps':
         return '/apps';
       case 'browser':
@@ -1025,19 +1008,12 @@ function AppShell({
       }
 
       if (view === 'browser') {
-        if (typeof data.browserProfileId === 'string' && data.browserProfileId.trim()) {
-          useProfileNavigationStore.getState().requestNavigation({
-            type: 'browser',
-            profileId: data.browserProfileId.trim(),
-            createdAt: Date.now(),
-          });
-        }
-        setCurrentView('browser');
+        setCurrentView('new-chat');
         return;
       }
 
       if (view === 'container') {
-        setCurrentView(remoteScoped ? 'new-chat' : 'container');
+        setCurrentView('new-chat');
         return;
       }
 
@@ -2379,11 +2355,6 @@ function AppShell({
                       <SkillsPage />
                     </div>
                   )}
-                  {effectiveView === 'devices' && (
-                    <div className="absolute inset-0 animate-page-transition">
-                      <DevicesPage />
-                    </div>
-                  )}
                   {effectiveView === 'local-employee-setup' &&
                     !remoteScoped &&
                     storeIsAuthResolved &&
@@ -2393,36 +2364,6 @@ function AppShell({
                         <LocalEmployeeSetupPage ownerEmail={user.email} />
                       </div>
                     )}
-                  {effectiveView === 'devices-tv' && (
-                    <div className="absolute inset-0 animate-page-transition">
-                      <DevicesTvPage />
-                    </div>
-                  )}
-                  {effectiveView === 'devices-printers' && (
-                    <div className="absolute inset-0 animate-page-transition">
-                      <DevicesPrintersPage />
-                    </div>
-                  )}
-                  {effectiveView === 'devices-smart-home' && (
-                    <div className="absolute inset-0 animate-page-transition">
-                      <DevicesSmartHomePage />
-                    </div>
-                  )}
-                  {effectiveView === 'apps' && (
-                    <div className="absolute inset-0 animate-page-transition">
-                      <AppsPage />
-                    </div>
-                  )}
-                  {effectiveView === 'browser' && (
-                    <div className="absolute inset-0 animate-page-transition">
-                      <BrowserPage />
-                    </div>
-                  )}
-                  {effectiveView === 'container' && !remoteScoped && (
-                    <div className="absolute inset-0 animate-page-transition">
-                      <ContainersPage />
-                    </div>
-                  )}
                 </div>
 
                 {/* Toast Notification Container - positioned within main content */}

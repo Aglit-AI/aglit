@@ -1,9 +1,6 @@
 import Foundation
 import React
 import WebKit
-#if AGLIT_FIREFOX_PROTOTYPE
-import WebEngine
-#endif
 #if AGLIT_VITRE_EMBEDDED
 import AglitVitre
 #endif
@@ -143,16 +140,30 @@ private final class WorkspaceWebsite: NSObject, WKURLSchemeHandler {
   func webView(_ webView: WKWebView, stop urlSchemeTask: WKURLSchemeTask) {}
 }
 
-/** One ephemeral cookie/storage partition per mounted computer Browser window.
- * Tabs share it; another Browser scope can never adopt this instance by ID.
- * Native account changes remount the partition; Aglit sign-in cookies alone
- * are seeded by the native composition, never by MCP or web content. */
+/** The native composition selects an employee/account browser profile.
+ * Tabs share its store; IDs are storage selectors, not tool authorization.
+ * A mounted scope cannot switch profiles or adopt another scope's live tabs. */
 private final class MobileVitreBrowserScope: UIView {
-  let dataStore = WKWebsiteDataStore.nonPersistent()
+  private(set) var dataStore: WKWebsiteDataStore?
+  private var boundProfile: UUID?
+  var profileReady: Bool { boundProfile != nil && UUID(uuidString: profileId) == boundProfile }
+  @objc var profileId: String = "" {
+    didSet {
+      guard let identifier = UUID(uuidString: profileId), boundProfile == nil else { return }
+      boundProfile = identifier
+      if #available(iOS 17.0, *) { dataStore = WKWebsiteDataStore(forIdentifier: identifier) }
+      else { dataStore = WKWebsiteDataStore.nonPersistent() }
+      seedCookies()
+      setNeedsLayout()
+    }
+  }
   @objc var linuxHandle: String = ""
   private var cookieUpdates = DispatchGroup()
   @objc var aglitCookies: String = "{}" {
-    didSet {
+    didSet { seedCookies() }
+  }
+  private func seedCookies() {
+      guard profileReady, let dataStore else { return }
       // Host-only cookies: never copy Safari storage or authenticate arbitrary sites.
       let values = (aglitCookies.data(using: .utf8).flatMap { try? JSONDecoder().decode([String: String].self, from: $0) }) ?? [:]
       let names = ["aglit_access_token", "aglit_session_id", "aglit_public_chat_session", "aglit_csrf_token"]
@@ -167,7 +178,14 @@ private final class MobileVitreBrowserScope: UIView {
         group.enter()
         dataStore.httpCookieStore.setCookie(cookie) { group.leave() }
       }
+  }
+  override func layoutSubviews() {
+    super.layoutSubviews()
+    func prepare(_ view: UIView) {
+      if let tab = view as? MobileVitreView { tab.prepareBrowser(); return }
+      for child in view.subviews { prepare(child) }
     }
+    for child in subviews { prepare(child) }
   }
   func afterCookies(_ action: @escaping () -> Void) { cookieUpdates.notify(queue: .main, execute: action) }
   func admitsLoopback(_ url: URL?) -> Bool {
@@ -188,7 +206,7 @@ final class MobileVitreView: UIView, WKNavigationDelegate {
   static weak var current: MobileVitreView?
   private static var tabs: [String: WeakVitreTab] = [:]
   static func tab(_ id: String) -> MobileVitreView? {
-    guard let view = tabs[id]?.view, view.web != nil, let scope = view.enclosingScope(), scope === view.boundScope else { return nil }
+    guard let view = tabs[id]?.view, view.web != nil, let scope = view.enclosingScope(), scope.profileReady, scope === view.boundScope else { return nil }
     #if AGLIT_VITRE_EMBEDDED
     guard view.host != nil else { return nil }
     #endif
@@ -201,9 +219,9 @@ final class MobileVitreView: UIView, WKNavigationDelegate {
     }
   }
   private var web: WKWebView?
-  #if AGLIT_FIREFOX_PROTOTYPE
-  private var firefoxTab: AglitFirefoxTab?
-  #endif
+  private var observations: [NSKeyValueObservation] = []
+  private var lastError = ""
+  private var failedURL: URL?
   private weak var boundScope: MobileVitreBrowserScope?
   private func enclosingScope() -> MobileVitreBrowserScope? {
     var parent = superview
@@ -238,8 +256,8 @@ final class MobileVitreView: UIView, WKNavigationDelegate {
     website = WorkspaceWebsite()
     super.init(frame: frame)
   }
-  private func prepareBrowser() {
-    guard let scope = enclosingScope() else { return }
+  fileprivate func prepareBrowser() {
+    guard let scope = enclosingScope(), scope.profileReady, let dataStore = scope.dataStore else { return }
     // A live tab cannot be reparented to a different computer's cookie scope.
     if web != nil {
       if boundScope !== scope {
@@ -249,25 +267,17 @@ final class MobileVitreView: UIView, WKNavigationDelegate {
       return
     }
     let configuration = WKWebViewConfiguration()
-    configuration.websiteDataStore = scope.dataStore
+    configuration.websiteDataStore = dataStore
+    configuration.allowsInlineMediaPlayback = true
     configuration.preferences.javaScriptCanOpenWindowsAutomatically = false
     configuration.userContentController.addUserScript(WKUserScript(source: mobileBrowserNetworkScript, injectionTime: .atDocumentStart, forMainFrameOnly: true))
     configuration.setURLSchemeHandler(website, forURLScheme: "aglit-workspace")
-    #if AGLIT_FIREFOX_PROTOTYPE
-    guard let tab = try? AglitFirefoxTab(configuration: configuration) else {
-      changed("Firefox prototype tab creation failed")
-      return
-    }
-    firefoxTab = tab
-    let web = tab.webView
-    web.frame = bounds
-    #else
     let web = WKWebView(frame: bounds, configuration: configuration)
-    #endif
     #if DEBUG
     if #available(iOS 16.4, *) { web.isInspectable = true }
     #endif
     self.web = web; boundScope = scope
+    web.allowsBackForwardNavigationGestures = true
     addSubview(web)
     Self.current = self
     #if AGLIT_VITRE_EMBEDDED
@@ -281,8 +291,10 @@ final class MobileVitreView: UIView, WKNavigationDelegate {
     vitreDelegate = web.navigationDelegate
     #endif
     web.navigationDelegate = self
+    observations = [web.observe(\.estimatedProgress) { [weak self] _, _ in self?.changed() },
+                    web.observe(\.canGoBack) { [weak self] _, _ in self?.changed() },
+                    web.observe(\.canGoForward) { [weak self] _, _ in self?.changed() }]
     registerTab()
-    if scope.linuxHandle.isEmpty { web.load(URLRequest(url: URL(string: "https://example.com/")!)) }
   }
   required init?(coder: NSCoder) { fatalError("init(coder:) unavailable") }
   override func didMoveToSuperview() { super.didMoveToSuperview(); prepareBrowser() }
@@ -305,8 +317,9 @@ final class MobileVitreView: UIView, WKNavigationDelegate {
     } else { decisionHandler(.allow) }
   }
   func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+    failedURL = nil
     vitreDelegate?.webView?(webView, didStartProvisionalNavigation: navigation)
-    changed()
+    changed("")
   }
   func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
     committedLocalWebsite = webView.url?.scheme == "aglit-workspace"
@@ -316,21 +329,53 @@ final class MobileVitreView: UIView, WKNavigationDelegate {
   func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
     vitreDelegate?.webView?(webView, didFinish: navigation)
     if let previewNavigation, navigation === previewNavigation, (localWebsite && website.admits(webView.url)) || (boundScope?.admitsLoopback(webView.url) ?? false) { finishPreview(nil) }
-    changed()
+    changed("", finished: true)
   }
   func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
-    localWebsite = committedLocalWebsite
     vitreDelegate?.webView?(webView, didFail: navigation, withError: error)
     if let previewNavigation, navigation === previewNavigation { finishPreview(error) }
+    if (error as NSError).code == NSURLErrorCancelled { return }
+    failedURL = (error as NSError).userInfo[NSURLErrorFailingURLErrorKey] as? URL
+    localWebsite = committedLocalWebsite
     changed(error.localizedDescription)
   }
   func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
-    localWebsite = committedLocalWebsite
     vitreDelegate?.webView?(webView, didFailProvisionalNavigation: navigation, withError: error)
     if let previewNavigation, navigation === previewNavigation { finishPreview(error) }
+    if (error as NSError).code == NSURLErrorCancelled { return }
+    failedURL = (error as NSError).userInfo[NSURLErrorFailingURLErrorKey] as? URL
+    localWebsite = committedLocalWebsite
     changed(error.localizedDescription)
   }
-  private func changed(_ error: String = "") { onChange?(["tabId": tabId, "ready": Self.tab(tabId) === self, "url": website.publicURL(web?.url) ?? web?.url?.absoluteString ?? "", "title": web?.title ?? "", "error": error]) }
+  private func changed(_ error: String? = nil, finished: Bool = false) {
+    if let error { lastError = error }
+    let url = failedURL ?? web?.url
+    onChange?(["tabId": tabId, "ready": Self.tab(tabId) === self,
+      "url": website.publicURL(url) ?? url?.absoluteString ?? "", "title": web?.title ?? "", "error": lastError,
+      "loading": web?.isLoading ?? false, "progress": web?.estimatedProgress ?? 0,
+      "canGoBack": web?.canGoBack ?? false, "canGoForward": web?.canGoForward ?? false, "finished": finished])
+  }
+  func navigateWebsite(_ address: String) throws {
+    guard let web, Self.tab(tabId) === self, let url = URL(string: address), admittedWebsite(url) else {
+      throw NSError(domain: "MobileVitre", code: 1, userInfo: [NSLocalizedDescriptionKey: "Enter a secure website address"])
+    }
+    finishPreview(NSError(domain: NSURLErrorDomain, code: NSURLErrorCancelled))
+    localWebsite = false; failedURL = nil; lastError = ""
+    web.load(URLRequest(url: url))
+  }
+  func navigation(_ operation: String) throws {
+    guard let web, Self.tab(tabId) === self else { throw NSError(domain: "MobileVitre", code: 1) }
+    switch operation {
+    case "back": back()
+    case "forward":
+      guard let item = web.backForwardList.forwardItem else { return }
+      if item.url.scheme == "aglit-workspace" && !website.admits(item.url) { return }
+      localWebsite = item.url.scheme == "aglit-workspace"; web.goForward()
+    case "reload": web.reload()
+    case "stop": web.stopLoading(); changed("")
+    default: throw NSError(domain: "MobileVitre", code: 1, userInfo: [NSLocalizedDescriptionKey: "Unknown browser control"])
+    }
+  }
   private func finishPreview(_ error: Error?) {
     let pending = previewCompletion; previewCompletion = nil; previewNavigation = nil; pending?.complete(error)
   }
@@ -463,11 +508,32 @@ final class MobileVitreModule: RCTEventEmitter {
   override func startObserving() { listening = true }
   override func stopObserving() { listening = false }
   override func constantsToExport() -> [AnyHashable: Any]! {
+    let persistent: Bool
+    if #available(iOS 17.0, *) { persistent = true } else { persistent = false }
     #if AGLIT_VITRE_EMBEDDED
-    return ["available": true]
+    return ["available": true, "renderAvailable": true, "mcpAvailable": true, "persistentProfiles": persistent]
     #else
-    return ["available": false]
+    return ["available": false, "renderAvailable": true, "mcpAvailable": false, "persistentProfiles": persistent]
     #endif
+  }
+  @objc(navigateForTab:address:resolver:rejecter:)
+  func navigateForTab(_ tabId: String, address: String, resolve: @escaping RCTPromiseResolveBlock, reject: @escaping RCTPromiseRejectBlock) {
+    DispatchQueue.main.async {
+      guard let view = MobileVitreView.tab(tabId) else { reject("unavailable", "Browser tab is closed", nil); return }
+      view.afterAccountCookies { [weak view] in
+        guard let view, MobileVitreView.tab(tabId) === view else { reject("unavailable", "Browser tab is closed", nil); return }
+        do { try view.navigateWebsite(address); resolve(nil) }
+        catch { reject("navigation", error.localizedDescription, error) }
+      }
+    }
+  }
+  @objc(navigationForTab:operation:resolver:rejecter:)
+  func navigationForTab(_ tabId: String, operation: String, resolve: @escaping RCTPromiseResolveBlock, reject: @escaping RCTPromiseRejectBlock) {
+    DispatchQueue.main.async {
+      guard let view = MobileVitreView.tab(tabId) else { reject("unavailable", "Browser tab is closed", nil); return }
+      do { try view.navigation(operation); resolve(nil) }
+      catch { reject("navigation", error.localizedDescription, error) }
+    }
   }
   func approval(_ message: String) { if listening { sendEvent(withName: "MobileVitreApproval", body: message) } }
   @objc(exchangeForTab:identifier:message:resolver:rejecter:)

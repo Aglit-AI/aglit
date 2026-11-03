@@ -13,6 +13,7 @@ const readSource = filename => fs.readFileSync(selectedSources[path.relative(roo
 const aliases = {
   '@aglit-ai/crypto/device-identity': path.join(root, 'packages/crypto/src/device-identity.ts'),
   '@aglit-ai/crypto/remote-device-pairing': path.join(root, 'packages/crypto/src/remote-device-pairing.ts'),
+  '@aglit-ai/crypto/remote-client-enrollment': path.join(root, 'packages/crypto/src/remote-client-enrollment.ts'),
 };
 function bundle(file) {
   const output = esbuild.buildSync({ stdin: { contents: readSource(path.join(root, file)), resolveDir: path.dirname(path.join(root, file)), sourcefile: path.join(root, file), loader: 'ts' }, bundle: true, platform: 'node',
@@ -26,6 +27,7 @@ function bundle(file) {
 const pairing = bundle('packages/crypto/src/remote-device-pairing.ts');
 const identity = bundle('packages/crypto/src/device-identity.ts');
 const sessionCrypto = bundle('packages/crypto/src/remote-session-crypto.ts');
+const enrollment = bundle('packages/crypto/src/remote-client-enrollment.ts');
 const browser = bundle('packages/public-api-client/src/browser-device-identity.ts');
 function source(file, overrides = {}, cache = new Map()) {
   const filename = path.resolve(root, file);
@@ -36,6 +38,7 @@ function source(file, overrides = {}, cache = new Map()) {
   const requireSource = name => {
     if (Object.hasOwn(overrides, name)) return overrides[name];
     if (name === '@aglit-ai/crypto/remote-device-pairing') return pairing;
+    if (name === '@aglit-ai/crypto/remote-client-enrollment') return enrollment;
     if (name === '@aglit-ai/crypto') return { ...identity, ...sessionCrypto };
     if (name === 'tsyringe') return { singleton: () => value => value, inject: () => () => {} };
     if (name.startsWith('.')) {
@@ -55,11 +58,11 @@ function fixture(context) {
   const profile = fs.mkdtempSync(path.join(output, 'profile-'));
   const rsa = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 });
   fs.writeFileSync(path.join(profile, 'app-rsa-key.pem'), rsa.privateKey.export({ type: 'pkcs8', format: 'pem' }), { mode: 0o600 });
-  let persisted;
+  const persisted = new Map();
   const storage = { userDataPath: profile,
-    async get() { return persisted && structuredClone(persisted); },
+    async get(db, key) { return structuredClone(persisted.get(JSON.stringify([db, key]))); },
     async entries() { return []; },
-    async put(_db, _key, value) { persisted = structuredClone(value); } };
+    async put(db, key, value) { persisted.set(JSON.stringify([db, key]), structuredClone(value)); } };
   const { RemoteSessionService } = source('packages/desktop-app/api/src/services/remote/remote-session-service.ts');
   const service = new RemoteSessionService(storage);
   context.after(() => { clearInterval(service.nonceCleanupTimer); fs.rmSync(profile, { recursive: true, force: true }); });
@@ -124,7 +127,8 @@ function authFixture(f, settings = {}) {
   } };
   const handler = source('packages/desktop-app/api/src/routers/remote-access-public-auth.ts', {
     tsyringe: { container },
-    '../services/auth/managed-team-email-access': {},
+    '../services/auth/team-email-access': { checkTeamEmailAccess: async (_storage, email) => email === f.binding.authenticatedEmail },
+    '../services/remote/team-enrollment-trust': { currentEnrollmentTeam: async () => settings.team ?? null },
     '../services/package/aglit-reference-api-key-service': {},
     '../services/workspace/workspace-service': {},
     '../services/remote/remote-access-service': {},
