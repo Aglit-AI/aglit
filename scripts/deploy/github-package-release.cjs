@@ -203,7 +203,29 @@ function candidateSnapshot(release) {
   }).sort((a,b)=>a.name.localeCompare(b.name))});
 }
 
+function localSourceBlob(source,relative,maximum,optional=false) {
+  need(/^[a-f0-9]{40}$/.test(source)&&typeof relative==='string'&&/^[A-Za-z0-9._@/-]+$/.test(relative)&&
+    !relative.startsWith('/')&&!relative.split('/').some(part=>!part||part==='.'||part==='..')&&
+    Number.isSafeInteger(maximum)&&maximum>0&&maximum<=4*1024**2,'source-lock-proof');
+  const env={...process.env,GIT_NO_REPLACE_OBJECTS:'1',GIT_NO_LAZY_FETCH:'1',GIT_OPTIONAL_LOCKS:'0',GIT_TERMINAL_PROMPT:'0'};
+  const options={env,timeout:20000,maxBuffer:6*1024**2};
+  const commit=spawnSync('git',['--no-replace-objects','cat-file','-e',source+'^{commit}'],{cwd:root,...options,encoding:'utf8',stdio:['ignore','pipe','pipe']});
+  if(commit.status!==0||commit.error)return undefined;
+  const entry=command('git',['--no-replace-objects','ls-tree','-z',source,'--',relative],options);
+  if(entry===''){need(optional,'source-lock-proof');return null;}
+  const match=/^(100644|100755) blob ([a-f0-9]{40})\t([^\0]+)\0$/.exec(entry);
+  need(match&&match[3]===relative,'source-lock-proof');
+  const size=command('git',['--no-replace-objects','cat-file','-s',match[2]],options).trim();
+  need(/^[0-9]{1,8}$/.test(size)&&Number(size)>0&&Number(size)<=maximum,'source-lock-proof');
+  const bytes=command('git',['--no-replace-objects','cat-file','blob',match[2]],{...options,encoding:null});
+  need(bytes.length===Number(size)&&crypto.createHash('sha1').update(Buffer.from(`blob ${bytes.length}\0`)).update(bytes).digest('hex')===match[2],'source-lock-proof');
+  return bytes;
+}
 function sourceBlob(source,relative,maximum) {
+  // Native preparation already materialized this exact reviewed Git tree. Read
+  // immutable objects instead of depending on large Contents API responses.
+  const local=localSourceBlob(source,relative,maximum);
+  if(local!==undefined)return local;
   need(/^[a-f0-9]{40}$/.test(source),'source-lock-proof');
   const info=api(`repos/${SOURCE_REPO}/contents/${relative}?ref=${source}`,true);
   need(info?.type==='file'&&/^[a-f0-9]{40}$/.test(info.sha)&&Number.isSafeInteger(info.size)&&info.size>0&&info.size<=maximum,'source-lock-proof');
@@ -217,6 +239,8 @@ function sourceBlob(source,relative,maximum) {
 }
 function sourceLock(source) {return sourceBlob(source,'pnpm-lock.yaml',4*1024**2);}
 function optionalSourceBlob(source,relative,maximum) {
+  const local=localSourceBlob(source,relative,maximum,true);
+  if(local!==undefined)return local;
   const found=spawnSync('gh',['api','--include',`repos/${SOURCE_REPO}/contents/${relative}?ref=${source}`],
     {encoding:'utf8',stdio:'pipe',timeout:30000,maxBuffer:4*1024**2,...sourceReadOptions()});
   if(!found.error&&found.status===1&&/^HTTP\/\S+\s+404\b/m.test(found.stdout))return null;
@@ -245,7 +269,10 @@ function latestSourceAdmission(packageName,platform,source,admission){
     }
     // This compares the source and current trees, so a reverted change with no
     // net input difference does not discard an otherwise genuine candidate.
-    need(Boolean(admission)||![...names].some(file=>affectsRelease(inputs,file)),'release-source-superseded');
+    // These inspection-only files are reloaded from reviewed source by the npm
+    // publisher; changing them does not change the retained native app bytes.
+    const inspectionOnly=new Set(['scripts/deploy/github-package-release.cjs','scripts/deploy/scan-github-release.py','scripts/deploy/public_technical_literal_provenance.py','scripts/deploy/public_renderer_literal_provenance.py']);
+    need(Boolean(admission)||![...names].some(file=>!inspectionOnly.has(file)&&affectsRelease(inputs,file)),'release-source-superseded');
     admission?.assertUnchanged();
     if(head()===current){admission?.assertUnchanged();return;}
   }
@@ -265,7 +292,6 @@ function sourceInspectionInput(source,platform) {
     'packages/desktop-app/api/src/routers/workspaces-router.ts',
     'packages/desktop-app/api/src/services/chat/invitation-email-sender.ts',
     'packages/desktop-app/api/src/services/core/auto-updater-service.ts',
-    'packages/desktop-app/api/src/services/provider/model-proxy-token.ts',
     'packages/desktop-app/api/src/services/task/task-email-relay-service.ts',
     'packages/types/src/i18n/translations/en.ts',
     'packages/types/src/social-links.ts',
@@ -289,7 +315,7 @@ function sourceInspectionInput(source,platform) {
   if(platform==='mac') paths.push('packages/sdk/LICENSE','packages/sdk/package.json','assets/icons/icon.icns','packages/desktop-app/resources/assets/icons/aglit-trayTemplate@2x.png');
   if(platform==='win') paths.push('assets/icons/icon.ico','packages/desktop-app/resources/assets/icons/aglit-trayTemplate@2x.png');
   const owned=Object.fromEntries(paths.map(name=>[name,sourceBlob(source,name,2*1024**2).toString('base64')]));
-  for(const name of ['packages/desktop-app/api/src/services/chat/managed-invitation-team.ts', 'packages/chrome-extension/codex-background.js', 'packages/chrome-extension/chunks/sentry-DA6_M-2w.js', ...(platform==='mac'?['packages/desktop-app/scripts/utils/codex-computer-use-release.json']:[]), 'packages/host-setup-shared/src/ui/product-intro-copy.json',
+  for(const name of ['packages/runtime-ui/src/management/pipelines/remote-browser.mts', 'packages/runtime-ui/src/management/teams/browser.ts', 'packages/desktop-app/api/src/services/provider/model-proxy-token.ts', 'packages/desktop-app/api/src/services/chat/managed-invitation-team.ts', 'packages/chrome-extension/codex-background.js', 'packages/chrome-extension/chunks/sentry-DA6_M-2w.js', ...(platform==='mac'?['packages/desktop-app/scripts/utils/codex-computer-use-release.json']:[]), 'packages/host-setup-shared/src/ui/product-intro-copy.json',
     'packages/host-setup-shared/src/ui/ProductIntroduction.tsx',
     'packages/host-setup-shared/src/ui/subscription-copy.json',
     'packages/desktop-app/src/components/settings/SharedSubscriptionSettings.tsx',
