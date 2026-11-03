@@ -88,13 +88,16 @@ already been provisioned.
 | Windows Store Host | Iris | Isolated native Windows build profile; preserve the employee runtime |
 | Mac App Store Host | Mike | Native macOS build profile and unattended Store signing |
 | iOS / TestFlight / App Store | Brian | Existing device SDK; no simulators |
-| Android / Google Play | Brian | Reuse Brian's mobile source/dependency caches |
+| Android / Google Play | Mike | Separate bounded Android lane; preserve existing desktop/Mac Store ownership and use Mike's own compiler caches |
+| Android emulator QA | Brian | Explicitly authorized task-owned emulator; stop after verification |
 | Installer acceptance | Miki | Canary only; no source builds or development Host installs |
 
 Run independent computers concurrently. Bound compiler workers on each computer
 so native builds leave memory and CPU available for the interactive desktop.
-Brian may run iOS and Android concurrently when measured memory and disk capacity
-allow it; serialize only those native phases that exceed his capacity. Reuse his
+Brian may run iOS builds and explicitly requested Android emulator QA when measured
+memory and disk capacity allow it. Mike may run his separate Android lane alongside
+other releases only while actual compiler, memory and disk capacity permit it;
+otherwise wait without interrupting the existing owner. Reuse his
 pnpm store and platform-specific Cargo, Gradle, CocoaPods and compiler caches;
 never share mutable compiler outputs between computers. Keep one pipeline/run
 view and one publication owner for each exact source, version and store target.

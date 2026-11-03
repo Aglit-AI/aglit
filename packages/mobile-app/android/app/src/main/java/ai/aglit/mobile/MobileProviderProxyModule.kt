@@ -134,16 +134,21 @@ import java.util.concurrent.atomic.AtomicLong
           check(JSONObject(nativeProxyStop(old.handle)).optBoolean("ok"))
           synchronized(ownership) { lease = null }
         }
-        val root = File(context.noBackupFilesDir, "OnDeviceProviderProxy/$namespace/$provider"); check(root.mkdirs() || root.isDirectory); android.system.Os.chmod(root.absolutePath, 448)
+        val root = File(context.noBackupFilesDir.canonicalFile, "OnDeviceProviderProxy/$namespace/$provider"); check(root.mkdirs() || root.isDirectory); android.system.Os.chmod(root.absolutePath, 448)
         val bytes = ByteArray(32); SecureRandom().nextBytes(bytes); val nonce = bytes.joinToString("") { "%02x".format(it.toInt() and 255) }
-        val result = JSONObject(nativeProxyStart(root.absolutePath, provider, nonce)); val handle = result.getString("handle")
+        val result = JSONObject(nativeProxyStart(root.absolutePath, provider, nonce))
+        if (!result.optBoolean("ok")) {
+          val code = result.optString("error").takeIf { it.matches(Regex("[a-z-]{1,80}")) } ?: "unknown"
+          android.util.Log.w("MobileProviderProxy", "Native provider start refused: $code")
+        }
+        val handle = result.getString("handle")
         require(handle.matches(Regex("[a-f0-9]{64}")))
         val port = if (result.optBoolean("ok")) result.optInt("port") else 0
         synchronized(ownership) { lease = Lease(namespace, provider, nonce, handle, owner, port) }
         if (invalidated || authGeneration.get() != epoch) { stopOwned(); error("Provider account changed") }
         if (port !in 1..65535) { stopOwned(); error("Provider did not start") }
         nativeProxyHeader(nonce); promise.resolve(null)
-      } catch (_: Exception) { promise.reject("PROXY_START", "OAuth provider could not start or finish stopping. Try again.") }
+      } catch (error: Exception) { android.util.Log.w("MobileProviderProxy", "Native provider start failed: ${error.javaClass.simpleName}"); promise.reject("PROXY_START", "OAuth provider could not start or finish stopping. Try again.") }
     }
   }
   @ReactMethod fun models(promise: Promise) {
