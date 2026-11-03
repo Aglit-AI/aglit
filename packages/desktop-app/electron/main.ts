@@ -11302,7 +11302,7 @@ async function createWindow(options?: { mode?: 'local' | 'remote'; remoteUrl?: s
   mainWindow.on('close', (event: any) => {
     observeSourceQuitLifecycle('main-window-close', event);
     if (
-      (process.platform === 'darwin' || (process.platform === 'win32' && statusTray !== null)) &&
+      (isComputerUse() || process.platform === 'darwin' || (process.platform === 'win32' && statusTray !== null)) &&
       !app.isQuitting
     ) {
       logMacDockState('mainWindow:close:before-hide');
@@ -12590,7 +12590,7 @@ if (shouldStartElectronApp) {
   });
 
   app.on('window-all-closed', () => {
-    if (process.platform !== 'darwin') app.quit();
+    if (process.platform !== 'darwin' && !isComputerUse()) app.quit();
   });
 
   app.on('activate', () => {
