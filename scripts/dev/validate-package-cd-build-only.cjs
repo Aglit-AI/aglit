@@ -3,6 +3,41 @@
 // fixture is not a native build, release receipt, or publication qualification.
 const fs=require('node:fs'),path=require('node:path'),os=require('node:os'),assert=require('node:assert/strict');
 const {execFileSync,spawnSync}=require('node:child_process');
+async function validatePublicApi(root,pnpmVersion){
+ const source=path.join(root,'public-api-source'),origin=path.join(root,'public-api-origin.git'),stateDirectory=path.join(root,'public-api-state');
+ fs.mkdirSync(source);fs.mkdirSync(stateDirectory);
+ const git=(args,cwd=source)=>execFileSync('git',args,{cwd,encoding:'utf8',stdio:['ignore','pipe','pipe']}).trim();
+ git(['init','--bare',origin],root);git(['init','-b','master']);git(['config','user.name','Pipeline fixture']);git(['config','user.email','fixture@example.test']);git(['remote','add','origin',origin]);
+ fs.writeFileSync(path.join(source,'package.json'),JSON.stringify({private:true,packageManager:'pnpm@'+pnpmVersion}));
+ fs.writeFileSync(path.join(source,'.gitignore'),'node_modules/\npnpm-lock.yaml\n');
+ const pkg=path.join(source,'packages/public-api');fs.mkdirSync(path.join(pkg,'.aglit'),{recursive:true});
+ fs.writeFileSync(path.join(pkg,'package.json'),JSON.stringify({name:'@aglit-ai/public-api',version:'1.0.0',scripts:{build:'node build.cjs',deploy:'node publish.cjs'}}));
+ const verifier=path.resolve(__dirname,'../deploy/verify-public-api-release-source.cjs');
+ fs.writeFileSync(path.join(pkg,'build.cjs'),`const fs=require('fs'),path=require('path'),{execFileSync}=require('child_process');(async()=>{const state=process.env.AGLIT_PACKAGE_CD_STATE_DIRECTORY,source=path.resolve('../..'),next=fs.readFileSync(path.join(state,'next-source'),'utf8');execFileSync('git',['push','origin',next+':refs/heads/master'],{cwd:source,stdio:'pipe'});const verified=await require(${JSON.stringify(verifier)}).verifyReleaseSource(source);fs.writeFileSync(path.join(state,'build-proof.json'),JSON.stringify({pid:process.pid,verified,source:process.env.AGLIT_PACKAGE_CD_SOURCE_COMMIT,nativeAdmission:process.env.AGLIT_PACKAGE_CD_SOURCE_ADMISSION??null,completed:true}));})().catch(e=>{console.error(e);process.exitCode=1});\n`);
+ fs.writeFileSync(path.join(pkg,'publish.cjs'),"require('fs').writeFileSync(require('path').join(process.env.AGLIT_PACKAGE_CD_STATE_DIRECTORY,'published'),'unexpected');\n");
+ fs.writeFileSync(path.join(pkg,'.aglit/pipelines.yaml'),`version: 1\nname: PublicAPI fixture\ncache:\n  directory: ${JSON.stringify(path.join(root,'public-api-cache'))}\nstages:\n  - id: build\n    command: build\n  - id: default\n    command: deploy\n`);
+ git(['add','.']);git(['commit','-m','PublicAPI committed full plan']);git(['push','origin','master']);
+ const sha=git(['rev-parse','HEAD']),next=git(['commit-tree','HEAD^{tree}','-p',sha,'-m','Concurrent integrated source']);
+ fs.writeFileSync(path.join(stateDirectory,'next-source'),next);
+ const configFile=path.join(root,'public-api-config.json'),config={branch:'master',stateDirectory,intervalSeconds:60,targets:[{id:'public-api-fixture',directory:source,package:'packages/public-api',stages:['default']}]};
+ fs.writeFileSync(configFile,JSON.stringify(config));
+ const invoke=(file=configFile,extra=[],env=process.env)=>spawnSync(process.execPath,[path.resolve(__dirname,'../deploy/package-cd-build-only.cjs'),'--config',file,'--target','public-api-fixture','--source',sha,...extra],{env,encoding:'utf8',timeout:20000,maxBuffer:1024*1024});
+ const first=invoke();assert.equal(first.status,0,first.stderr||first.stdout);
+ const summary=JSON.parse(first.stdout.trim().split('\n').at(-1)),stateFile=path.join(stateDirectory,'public-api-fixture.json'),state=JSON.parse(fs.readFileSync(stateFile)),proof=JSON.parse(fs.readFileSync(path.join(stateDirectory,'build-proof.json')));
+ assert.equal(summary.status,'succeeded');assert.equal(summary.reused,false);assert.equal(proof.completed,true);assert.equal(proof.source,sha);assert.equal(proof.verified,sha);assert.equal(proof.nativeAdmission,null);assert.equal(state.sourceAdmission,undefined);
+ assert.equal(git(['ls-remote','origin','refs/heads/master']).split(/\s/)[0],next);assert.equal(git(['rev-parse','HEAD']),sha);
+ assert.deepEqual(state.execution.steps.map(s=>s.id),['build','default']);assert.deepEqual(state.completedStages,[]);assert.equal(state.phase,'ready');assert.equal(state.execution.attempts.length,1);assert.equal(state.execution.attempts[0].exitCode,0);assert.equal(state.execution.attempts[0].status,'succeeded');assert.equal(fs.existsSync(path.join(stateDirectory,'published')),false);
+ assert.throws(()=>process.kill(proof.pid,0),e=>e.code==='ESRCH');
+ const manualEnv={...process.env};delete manualEnv.AGLIT_PACKAGE_CD_SOURCE_COMMIT;
+ await assert.rejects(()=>require(verifier).verifyReleaseSource(source,manualEnv),/manual releases require exact current origin\/master/);
+ const reused=invoke();assert.equal(reused.status,0,reused.stderr);assert.equal(JSON.parse(reused.stdout.trim().split('\n').at(-1)).reused,true);assert.equal(JSON.parse(fs.readFileSync(stateFile)).execution.attempts.length,1);
+ assert.notEqual(invoke(configFile,['--unknown','bad']).status,0);
+ const deferredConfig=path.join(root,'public-api-deferred.json'),capacity=path.join(root,'public-api-capacity.json');
+ fs.writeFileSync(deferredConfig,JSON.stringify({...config,stateDirectory:path.join(root,'public-api-deferred-state')}));fs.writeFileSync(capacity,JSON.stringify({minimumBuildFreeBytes:Number.MAX_SAFE_INTEGER}));
+ const deferred=invoke(deferredConfig,[],{...process.env,AGLIT_PIPELINE_RUNNER_CONFIG:capacity});assert.equal(deferred.status,75,deferred.stderr);assert.equal(JSON.parse(deferred.stdout.trim().split('\n').at(-1)).commandStarted,false);
+ const waiting=JSON.parse(fs.readFileSync(path.join(root,'public-api-deferred-state/public-api-fixture.json')));assert.equal(waiting.execution,undefined);
+ console.log(JSON.stringify({publicApiRealBuild:true,remoteAdvancedDuringBuild:true,canonicalFrozenSourceVerified:true,manualStaleSourceRejected:true,nativeAdmissionNotFabricated:true,publishCommands:0,completedBuildReused:true,capacityDeferredWithoutCommand:true}));
+}
 async function main(){
  const runner=fs.readFileSync(path.resolve(__dirname,'../../packages/pipeline-app/scripts/package-cd.cjs'),'utf8'),scope={process};
  require('node:vm').runInNewContext(runner.slice(runner.indexOf('function stageScript('),runner.indexOf('function applyPackagePipeline('))+';this.stageScript=stageScript;',scope);
@@ -49,6 +84,7 @@ async function main(){
   const deferred=invoke(deferredConfig,{...process.env,AGLIT_PIPELINE_RUNNER_CONFIG:capacityConfig});
   assert.equal(deferred.code,75);assert.equal(deferred.summary.status,'deferred');assert.equal(deferred.summary.commandStarted,false);
   const waiting=JSON.parse(fs.readFileSync(path.join(deferredDirectory,'fixture-mac.json')));assert.equal(waiting.phase,'waiting');assert.equal(waiting.execution,undefined);assert.equal(fs.existsSync(path.join(deferredDirectory,'build-proof.json')),false);
+  await validatePublicApi(root,pnpmVersion);
   console.log(JSON.stringify({realBuildCompleted:true,recordedBuildSucceeded:true,sourceAdmissionBound:true,fullCommittedPlanPreserved:true,canaryCommandsDispatched:0,agentCommandsDispatched:0,agentExecutionStillRefused:true,childExitConfirmed:true,completedBuildReusedWithoutReplay:true,capacityDeferredWithoutCommand:true}));
  }finally{fs.rmSync(root,{recursive:true,force:true});}
 }
