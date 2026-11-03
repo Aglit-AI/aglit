@@ -9,7 +9,8 @@ export type NativeImportOwner = Readonly<{
 }>;
 export type NativeImportReader = {
   request(method: string, params: Record<string, unknown>): Promise<any>;
-  initialized(): void;
+  /** Omit for an already initialized retained owner. */
+  initialize?(): Promise<void>;
   close(): Promise<void>;
 };
 /** Standalone original-device operator adapter; native composition can supply its retained owner instead. */

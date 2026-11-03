@@ -25,7 +25,11 @@ ownership check is not a remote authorization adapter. Native/backend callers
 use `installOwnerPlan()` with a fresh `authorize()` callback that returns the
 admitted owner and `admittedTargetHomes`. Every native RPC checks that capability
 before and after the request. A supplied `requestFactory` can reuse the retained
-native owner; its `close()` must release only the import lease. The standalone
+native owner; its `close()` must release only the import lease.
+Import leases must explicitly admit read/resume/index operations; do not widen
+an existing readonly history lease. Omit `initialize()` when reusing an already
+initialized owner, so import never reinitializes the original native process.
+The standalone
 command starts a bounded native reader on the explicitly selected original home
 and stops it before returning. It never starts a model turn or executes historical
 tools. This does not add browser/provider-switch discovery or change Recents

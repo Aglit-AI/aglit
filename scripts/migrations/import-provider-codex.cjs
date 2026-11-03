@@ -87,7 +87,7 @@ function nativeReader(executable, home) {
     pending.delete(value.id); clearTimeout(item.timer);
     value.error ? item.reject(Error('Native import verification rejected')) : item.resolve(value.result);
   });
-  return {
+  const reader = {
     async request(method, params) {
       if (closed || !['initialize', 'thread/list', 'thread/read', 'thread/resume'].includes(method)) throw Error('Unsupported native import operation');
       const id = ++sequence;
@@ -97,7 +97,10 @@ function nativeReader(executable, home) {
         child.stdin.write(JSON.stringify({ id, method, params }) + '\n');
       });
     },
-    initialized() { child.stdin.write(JSON.stringify({ method: 'initialized' }) + '\n'); },
+    async initialize() {
+      await reader.request('initialize', { clientInfo: { name: 'aglit_native_history_import', version: '1' }, capabilities: { experimentalApi: true } });
+      child.stdin.write(JSON.stringify({ method: 'initialized' }) + '\n');
+    },
     async close() {
       lines.close(); fail(Error('Import reader closed'));
       if (closed) return;
@@ -108,6 +111,7 @@ function nativeReader(executable, home) {
       });
     },
   };
+  return reader;
 }
 
 async function convert(planPath, upstream, python) {
@@ -187,8 +191,13 @@ async function installOwnerPlan({ planPath, upstream, python, codex, authorize, 
         await assertCurrent();
         return result;
       };
-      await request('initialize', { clientInfo: { name: 'aglit_native_history_import', version: '1' }, capabilities: { experimentalApi: true } });
-      reader.initialized();
+      // A retained runtime owner is already initialized. Only a newly created
+      // standalone reader owns the initialize handshake; never initialize twice.
+      if (reader.initialize) {
+        await assertCurrent();
+        await reader.initialize();
+        await assertCurrent();
+      }
       await assertCurrent();
       const read = await request('thread/read', { threadId: proposal.threadId, includeTurns: true });
       if (read?.thread?.id !== proposal.threadId || path.resolve(read.thread.path ?? '') !== target || !Array.isArray(read.thread.turns))
