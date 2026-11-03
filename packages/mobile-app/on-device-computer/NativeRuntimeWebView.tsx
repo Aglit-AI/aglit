@@ -23,6 +23,7 @@ export type NativeRuntimeWebViewProps = {
   nativeRuntime: PrivateNativeRuntimeBridge;
   computers?: MobileComputersBridge;
   active?: boolean;
+  agentSettingsRequest?: number;
   /** Native composition input. Never accept this URL from a website or route parameter. */
   sourceUrl: string;
   onOpenComputer?: () => void;
@@ -130,7 +131,7 @@ function bootstrap(origin: string, secret: string, openComputer: boolean, connec
 }
 
 /** The original product UI receives only the private runtime capability. The controlled browser is a different native surface. */
-export function NativeRuntimeWebView({ nativeRuntime, sourceUrl, computers, active = true, onOpenComputer, onDocumentReset, onViewerDiagnostic, onFullscreenChange, onClose }: NativeRuntimeWebViewProps) {
+export function NativeRuntimeWebView({ nativeRuntime, sourceUrl, computers, active = true, agentSettingsRequest = 0, onOpenComputer, onDocumentReset, onViewerDiagnostic, onFullscreenChange, onClose }: NativeRuntimeWebViewProps) {
   const openLegalDocument = useMobileLegalDocuments();
   const origin = useMemo(() => pinnedOrigin(sourceUrl), [sourceUrl]);
   const secret = useMemo(() => Crypto.randomUUID(), [nativeRuntime, sourceUrl]);
@@ -363,12 +364,26 @@ export function NativeRuntimeWebView({ nativeRuntime, sourceUrl, computers, acti
     } finally { if (state.generation === generation && state.document === document) state.requests.delete(frame.id); }
   }
 
+  const settingsDocumentLoaded = useRef(false);
+  const sentSettingsRequest = useRef(0);
+  const requestAgentSettings = () => {
+    if (!activeRef.current || !settingsDocumentLoaded.current || !ref.current ||
+      !Number.isSafeInteger(agentSettingsRequest) || agentSettingsRequest <= sentSettingsRequest.current) return;
+    ref.current.injectJavaScript(`window.__aglitAgentSettingsRequest=${agentSettingsRequest};window.dispatchEvent(new Event('aglit-agent-settings-request'));true;`);
+    sentSettingsRequest.current = agentSettingsRequest;
+  };
+  useEffect(() => {
+    if (agentSettingsRequest === 0) sentSettingsRequest.current = 0;
+    else requestAgentSettings();
+  }, [agentSettingsRequest, active]);
+
   const documentBootstrap = bootstrap(origin, secret, Boolean(onOpenComputer), Boolean(nativeRuntime.connect), Boolean(onViewerDiagnostic), Boolean(nativeRuntime.setup), Boolean(nativeRuntime.voice)) +
     computerBootstrap;
   return <WebView key={secret} ref={ref} style={styles.webview} source={{ uri: sourceUrl }}
     originWhitelist={['*']} injectedJavaScriptBeforeContentLoaded={documentBootstrap}
     injectedJavaScriptBeforeContentLoadedForMainFrameOnly injectedJavaScriptForMainFrameOnly
-    onMessage={event => { void onMessage({ nativeEvent: { ...event.nativeEvent } }); }} onLoadStart={() => { reset(); onDocumentReset?.(); }}
+    onLoadEnd={() => { settingsDocumentLoaded.current = true; requestAgentSettings(); }}
+    onMessage={event => { void onMessage({ nativeEvent: { ...event.nativeEvent } }); }} onLoadStart={() => { settingsDocumentLoaded.current = false; reset(); onDocumentReset?.(); }}
     // Android may skip document-start injection; both bootstraps reject duplicate installation.
     onLoadProgress={Platform.OS === 'android' ? () => { ref.current?.injectJavaScript(documentBootstrap); } : undefined}
     onShouldStartLoadWithRequest={request => {
