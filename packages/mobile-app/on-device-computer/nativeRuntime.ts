@@ -1,3 +1,4 @@
+import { describeSshAccess } from '@aglit-ai/runtime-api/provider/ssh-access';
 import { createSessionEventsSseLifecycle } from '@aglit-ai/runtime-api/provider/session-store';
 import { DEFAULT_AGENT_EXAMPLE_PHRASES } from '@aglit-ai/types';
 import { RUNTIME_API_ROUTE_DEFS } from '@aglit-ai/types/generated/runtime-api-types';
@@ -16,7 +17,7 @@ type RuntimeOptions = {
   state(): { configured: boolean; assistant_name: string; model: string; provider?: string; provider_connected?: boolean; system_prompt?: string };
   validate(schema: Schema, input: unknown): void;
 };
-const operations = new Set(['getAgentModelCatalog', 'updateAgentModelSelection', 'getAgentMemoryOverview', 'getAgentSkillOverview', 'approveToolPublic', 'rejectToolPublic', 'executeAgentTool', 'getOnDeviceComputer', 'getOnDeviceComputerDesktop', 'listAgents', 'getAgent', 'getAgentChatConfig', 'initSession', 'getChat', 'providerStreamPublic', 'sessionEventsStream', 'listChats', 'activeChatsStream', 'stopChat']);
+const operations = new Set(['getSshAccess','getAgentModelCatalog', 'updateAgentModelSelection', 'getAgentMemoryOverview', 'getAgentSkillOverview', 'approveToolPublic', 'rejectToolPublic', 'executeAgentTool', 'getOnDeviceComputer', 'getOnDeviceComputerDesktop', 'listAgents', 'getAgent', 'getAgentChatConfig', 'initSession', 'getChat', 'providerStreamPublic', 'sessionEventsStream', 'listChats', 'activeChatsStream', 'stopChat']);
 const streams = new Set(['providerStreamPublic', 'sessionEventsStream', 'activeChatsStream']);
 const jsonHeaders = { 'content-type': 'application/json' };
 const streamHeaders = { 'content-type': 'text/event-stream', 'cache-control': 'no-store' };
@@ -75,7 +76,7 @@ export function createMobileNativeRuntime(options: RuntimeOptions): PrivateNativ
         (input.query.deviceId && input.query.deviceId !== sessions.deviceId) || input.query.remoteAuthUserEmail !== undefined) throw new Error('Foreign mobile runtime scope denied');
     if (input.operationId === 'getChat' && input.query.agentId !== sessions.agentId) throw new Error('The mobile chat agent is required');
     if (input.pathParams.sessionId) sessions.conversation(input.pathParams.sessionId);
-    if (input.operationId === 'executeAgentTool') { if (!options.tasks || !object(input.body)) throw new Error('Native task tools unavailable'); }
+    if (input.operationId === 'executeAgentTool') { if (!object(input.body)) throw new Error('Native task tools unavailable'); }
     else if ('requestBodySchema' in route) options.validate({ ...(route.requestBodySchema as Schema), additionalProperties: false }, input.body);
     else if (route.method !== 'GET') throw new Error('Generated input schema is unavailable');
     else if (input.body !== undefined) throw new Error('Unexpected native request body');
@@ -167,6 +168,16 @@ export function createMobileNativeRuntime(options: RuntimeOptions): PrivateNativ
           case 'executeAgentTool': {
             const body = input.body as Record<string, unknown>, params = body.params, context = body.context, meta = body._meta;
             const closed = (value: unknown, keys: string[]) => object(value) && Object.keys(value).every(key => keys.includes(key));
+            if (object(params) && params.name === 'p1_system') {
+              if (!closed(body, ['jsonrpc', 'id', 'method', 'params', 'context', '_meta']) || body.jsonrpc !== '2.0' || body.method !== 'tools/call' || typeof body.id !== 'string' || body.id.length > 256 ||
+                  !closed(params, ['name', 'arguments']) || !closed(params.arguments, ['action']) || (params.arguments as Record<string, unknown>).action !== 'get_ssh_access' ||
+                  !closed(context, ['sessionId', 'agentId', 'userHidden']) || (context as Record<string, unknown>).agentId !== sessions.agentId || typeof (context as Record<string, unknown>).sessionId !== 'string' ||
+                  !closed(meta, ['sessionId', 'conversationSessionId', 'stream', 'source', 'persistExecution'])) throw new Error('Invalid SSH discovery envelope');
+              for (const selector of [(meta as Record<string, unknown>).sessionId, (meta as Record<string, unknown>).conversationSessionId]) if (selector !== undefined && selector !== (context as Record<string, unknown>).sessionId) throw new Error('SSH discovery chat selectors disagree');
+              sessions.conversation((context as Record<string, unknown>).sessionId as string);
+              const data = describeSshAccess();
+              return response(200, { jsonrpc: '2.0', id: body.id, result: { content: [{ type: 'text', text: JSON.stringify(data) }], _meta: { result: data } } });
+            }
             if (!closed(body, ['jsonrpc', 'id', 'method', 'params', 'context', '_meta']) || body.jsonrpc !== '2.0' || body.method !== 'tools/call' || typeof body.id !== 'string' || body.id.length > 256 ||
                 !closed(params, ['name', 'arguments']) || (params as Record<string, unknown>).name !== 'p1_task' ||
                 !closed(context, ['sessionId', 'agentId', 'userHidden']) || (context as Record<string, unknown>).agentId !== sessions.agentId ||
@@ -179,9 +190,11 @@ export function createMobileNativeRuntime(options: RuntimeOptions): PrivateNativ
             const values = { ...args };
             if (values.x_aglit_ai_tool_reason !== undefined && typeof values.x_aglit_ai_tool_reason !== 'string' || values.x_aglit_ai_risk_score !== undefined && (typeof values.x_aglit_ai_risk_score !== 'number' || !Number.isFinite(values.x_aglit_ai_risk_score)) || values.__userInitiated !== undefined && typeof values.__userInitiated !== 'boolean') throw new Error('Invalid task metadata');
             delete values.x_aglit_ai_tool_reason; delete values.x_aglit_ai_risk_score; delete values.__userInitiated;
-            const data = await options.tasks!.execute(values);
+            if (!options.tasks) throw new Error('Native task tools unavailable');
+            const data = await options.tasks.execute(values);
             return response(200, { jsonrpc: '2.0', id: body.id, result: { content: [{ type: 'text', text: JSON.stringify(data) }], _meta: { result: data } } });
           }
+          case 'getSshAccess': return response(200, describeSshAccess());
           case 'getOnDeviceComputer':
             if (!options.computer) throw new Error('Native computer unavailable');
             return response(200, options.computer.state());

@@ -1,0 +1,30 @@
+'use strict';
+// OpenSSH ProxyCommand: stdout is exclusively SSH wire bytes.
+const path = require('node:path');
+const { control } = require('./control.cjs');
+const installation = require('./installation.cjs');
+const { once } = require('node:events');
+
+async function main() {
+  const id = process.argv[2];
+  if (process.argv.length !== 3 || !/^[a-f0-9-]{36}$/.test(id ?? '')) throw Error('Invalid SSH proxy');
+  const configPath = path.join(installation.profile, 'ipc/sdk-ipc.json');
+  let pending = Buffer.alloc(0), eof = false, sequence = 0;
+  const input = process.stdin;
+  input.on('data', bytes => { pending = Buffer.concat([pending,bytes]); if (pending.length >= 65536) input.pause(); });
+  input.on('end', () => { eof = true; });
+  input.on('error', () => { eof = true; });
+  try {
+    for (;;) {
+      const data = pending.subarray(0,16384); pending = pending.subarray(data.length);
+      if (pending.length < 32768 && !eof) input.resume();
+      const result = await control(configPath, 'ssh-exchange', { tunnel_id:id,sequence:String(sequence),data:data.toString('base64'),eof:String(eof && !pending.length) });
+      if (result.sequence !== sequence || typeof result.data !== 'string' || result.data.length > 21848 ||
+          Buffer.from(result.data,'base64').toString('base64') !== result.data || typeof result.closed !== 'boolean') throw Error('Invalid SSH stream response');
+      if (result.data && !process.stdout.write(Buffer.from(result.data,'base64'))) await once(process.stdout,'drain');
+      sequence++;
+      if (result.closed) break;
+    }
+  } finally { input.pause(); await control(configPath,'ssh-close',{tunnel_id:id}).catch(()=>undefined); }
+}
+main().catch(error => { process.stderr.write('aglit SSH: '+error.message+'\n');process.exitCode=1; });

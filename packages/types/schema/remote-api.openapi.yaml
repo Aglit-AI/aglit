@@ -2560,3 +2560,11 @@ paths:
   /models/connections/proxying: {"put":{"$ref":"runtime-api.openapi.yaml#/paths/~1models~1connections~1proxying/put"}}
 
   /models/connections/pools: {"put":{"$ref":"runtime-api.openapi.yaml#/paths/~1models~1connections~1pools/put"}}
+  /ssh/open:
+    $ref: "./runtime-api.openapi.yaml#/paths/~1ssh~1open"
+  /ssh/close:
+    $ref: "./runtime-api.openapi.yaml#/paths/~1ssh~1close"
+  /ssh/stream:
+    $ref: "./runtime-api.openapi.yaml#/paths/~1ssh~1stream"
+  /ssh/access:
+    $ref: "./runtime-api.openapi.yaml#/paths/~1ssh~1access"

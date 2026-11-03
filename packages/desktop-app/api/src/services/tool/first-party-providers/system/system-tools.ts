@@ -527,6 +527,7 @@ export class SystemToolsProvider {
           case 'disable_anywhere_access':
           case 'enable_anywhere_access_two_factor':
           case 'disable_anywhere_access_two_factor':
+          case 'get_ssh_access':
           case 'get_device_metadata':
             return this.anywhereAccessTool.execute(args, context);
           case 'view_action_input_schema':

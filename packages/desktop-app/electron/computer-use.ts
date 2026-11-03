@@ -1,3 +1,4 @@
+import { sshTunnels } from '../api/src/services/remote/ssh-tunnel-service';
 import { randomUUID } from 'node:crypto';
 import { PROVIDER_DEFAULT_MODEL_SELECTION } from '@aglit-ai/types';
 import { loginComputerUseCopilot, computerUseCopilotLoginState, restoreComputerUseCopilot, restoreComputerUseCopilotAccounts } from './computer-use-copilot';
@@ -121,6 +122,7 @@ export function initializeComputerUse(setup: NativeSetup): void {
       email, name: config.remoteAccessDeviceName || null, deviceId: config.remoteAccessDeviceId || null,
       teamId: (await storage.get<{ teamId?: string }>('computer-use', 'team'))?.teamId || null,
       sharing: 'owner-account',
+      ssh: await sshTunnels(storage).status().catch(() => ({ enabled: false, available: false })),
       enabled: config.enableAnywhereAccess === true,
       requireTwoFactor: await settings.isAnywhereAccessTwoFactorRequired(),
       connected: config.enableAnywhereAccess === true && access.enabled && Boolean(access.tunnelUrl),
@@ -131,7 +133,10 @@ export function initializeComputerUse(setup: NativeSetup): void {
     };
   }
 
+  app.once('before-quit', () => { void sshTunnels(storage).stop(); });
+
   async function disable() {
+    await sshTunnels(storage).stop();
     await settings.updateSettings({ enableAnywhereAccess: false });
     await container.resolve(RemoteSessionService).revokeAllSessions();
     await remote.stopComputerUseRemoteAccess();
@@ -188,6 +193,12 @@ export function initializeComputerUse(setup: NativeSetup): void {
       case 'update-status':
       case 'update-prepare':
       case 'update-accept': return updateControl(input.action);
+      case 'ssh-discover': return sshTunnels(storage).discovery();
+      case 'ssh-status': return sshTunnels(storage).status();
+      case 'ssh-configure': return sshTunnels(storage).configure(input.enabled === 'true');
+      case 'ssh-connect': return sshTunnels(storage).connect(input as { device_id: string; identity_fingerprint: string });
+      case 'ssh-exchange': return sshTunnels(storage).exchangeOutgoing({ tunnel_id: input.tunnel_id, sequence: Number(input.sequence), data: input.data, eof: input.eof === 'true' });
+      case 'ssh-close': await sshTunnels(storage).closeOutgoing(input.tunnel_id); return { closed: true };
       case 'status': return status();
       case 'window': {
         const previous = headed;

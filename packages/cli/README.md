@@ -153,3 +153,23 @@ Manage repositories with `aglit pipelines init --repo GIT_URL --branch master`, 
 Use `aglit models setup` to choose a connection and enable model proxying for the root assistant. `aglit models choose` changes only the saved connection preference; `aglit models proxying on|off` changes the global proxy setting. `aglit models accounts` lists connected local accounts.
 
 Connect an existing private Codex home explicitly with `aglit models import codex --home /absolute/path/to/codex-home --name Brian`. Importing another account preserves connected accounts and pools. The selected home remains the credential and refresh owner; passive discovery never scans homes or starts login. Create or update a pool with `aglit models pool POOL_ID --name NAME --connections local:ACCOUNT_A,local:ACCOUNT_B`. Native account setup and repository operations require a compatible updated runtime.
+
+## Private SSH (source implementation; native release required)
+
+Setup includes **Allow SSH between your devices**, off by default. Enable it on
+both Macs with `aglit ssh on`. On the target, `aglit ssh status --json` reports
+its device ID and identity fingerprint. Obtain those locally or through a trusted
+channel, then connect with `aglit ssh DEVICE_ID --fingerprint VERIFIED_SHA256`.
+`aglit ssh off` closes SSH access. Unattended setup accepts `--allow-ssh on|off`.
+
+Standard OpenSSH runs over the existing authenticated private Cloudflare WebSocket
+route. No public SSH hostname, public tunnel ingress, LAN SSH listener or router
+forwarding is added. The Worker requires private transport and current personal
+ownership; the destination verifies a one-use signed viewer session and opt-in.
+Host verification stays strict and forwarding is disabled. System Remote Login
+and existing SSH keys/configuration are untouched. Existing Anywhere Access
+security-code preferences still apply.
+
+This source version qualifies macOS only; Windows SSH is not enabled. A compatible
+native/CLI release and a real two-device private-path acceptance run are still
+required. See [architecture and validation](../../docs/development/private-ssh-tunnel.md).

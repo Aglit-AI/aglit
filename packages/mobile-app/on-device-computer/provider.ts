@@ -1,3 +1,4 @@
+import { describeSshAccess } from '@aglit-ai/runtime-api/provider/ssh-access';
 import { dispatchToolCall, type ToolCatalogue } from '@aglit-ai/runtime-api/provider/tools';
 import { buildEmployeeSystemPrompt } from '@aglit-ai/runtime-api/provider/prompt';
 import { runCodexTurn } from '@aglit-ai/runtime-api/provider/codex-turn';
@@ -326,10 +327,13 @@ export class MobileCodexAdapter {
           x_aglit_ai_tool_reason: { type: 'string', minLength: 1, maxLength: 240, description: 'Brief purpose of this action for the user, shown in its tool pill and approval.' },
         } };
       const titleTool = this.session?.setChatTitle ? [{ type: 'function', name: 'p1_system',
-        description: 'Initialize or update this chat title. This does not create or rename a task.',
-        inputSchema: { type: 'object', additionalProperties: false, required: ['action', 'title'], properties: {
-          action: { type: 'string', const: 'set_chat_title' }, title: { type: 'string', minLength: 1, maxLength: 100 },
-        } },
+        description: 'Read private SSH connection conventions with get_ssh_access, or initialize/update this chat title with set_chat_title. SSH discovery does not enable access or open a shell.',
+        inputSchema: { oneOf: [
+          { type: 'object', additionalProperties: false, required: ['action', 'title'], properties: {
+            action: { type: 'string', const: 'set_chat_title' }, title: { type: 'string', minLength: 1, maxLength: 100 },
+          } },
+          { type: 'object', additionalProperties: false, required: ['action'], properties: { action: { type: 'string', const: 'get_ssh_access' } } },
+        ] },
       }] : [];
       const startParams = {
         model, ephemeral: !this.session, approvalPolicy: 'never', environments: [],
@@ -379,6 +383,14 @@ export class MobileCodexAdapter {
         try {
           return await dispatchToolCall(this.thread!.catalogue, params.namespace, params.tool, params.arguments, toolSignal, async (args, toolSignal) => {
             if (params.tool === 'p1_system' && params.namespace === 'aglit' && this.session?.setChatTitle) {
+              if (args.action === 'get_ssh_access') {
+                if (Object.keys(args).some(key => key !== 'action')) throw new Error('Unknown SSH discovery input');
+                const result = describeSshAccess();
+                input = { action: args.action } as unknown as ExecuteOnDeviceComputerToolInput;
+                await publish({ type: 'tool_start', id: callId, input, toolName: 'p1_system' });
+                await publish({ type: 'tool_complete', id: callId, input, result: { text: JSON.stringify(result) }, toolName: 'p1_system' });
+                return { contentItems: [{ type: 'inputText', text: formatMobileToolData(JSON.stringify(result)) }], success: true };
+              }
               if (Object.keys(args).some(key => !['action', 'title'].includes(key)) ||
                   args.action !== 'set_chat_title' || typeof args.title !== 'string' ||
                   !args.title.trim() || args.title.trim().length > 100) throw new Error('Invalid chat title request');

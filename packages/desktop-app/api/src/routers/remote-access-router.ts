@@ -1,3 +1,4 @@
+import { createSshTunnelRouter } from './ssh-tunnel-router';
 import { matchRoute } from '@aglit-ai/types';
 import { normalizeNativeHistorySelectors, projectNativeHistoryResponse } from '../middleware/native-history-routing';
 import { NativeHistoryAccessError } from '../services/provider/codex-session-history';
@@ -1004,6 +1005,7 @@ const createSurfaceApiRouter = (): Router => {
   router.use(admitNativeHistoryRoute);
   // Express only exposes URL selectors after matching the custom route.
   router.param('sessionId', (req, res, next) => { void admitNativeHistoryRoute(req, res, next); });
+  router.use('/ssh', lazyMount(createSshTunnelRouter));
   router.use('/models', lazyMount(() => createModelConnectionsRouter()));
   router.use('/pipelines/native', lazyMount(createNativePipelinesRouter));
   router.use('/pipelines', lazyMount(createRemotePipelinesRouter));
