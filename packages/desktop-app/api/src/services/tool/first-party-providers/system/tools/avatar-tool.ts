@@ -1662,6 +1662,9 @@ export class AvatarTool extends BaseTool {
                 : 'avatar_speak',
             metadata: {
               fromVoiceSpeech: true,
+              ...(typeof context?.id === 'string' && context.id.trim()
+                ? { toolExecutionId: context.id.trim() }
+                : {}),
               ...(streamed || audioSkipped || ttsDegradedReason || !audioPath ? {} : { audioPath }),
             },
             proof: resolvedSpeakProof
