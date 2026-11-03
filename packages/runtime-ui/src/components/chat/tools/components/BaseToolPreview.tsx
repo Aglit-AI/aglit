@@ -8,7 +8,6 @@ import { memo } from 'react';
 import { CheckCircle2, XCircle } from 'lucide-react';
 
 import { ExpandableSecureImage } from '../../../shared/ExpandableSecureMedia';
-import { useIsTimelineToolPreview } from '../../tool-previews/TimelineToolPreviewContext';
 import { ToolPreviewHeader } from './ToolPreviewHeader';
 
 export { ToolPreviewHeader } from './ToolPreviewHeader';
@@ -26,18 +25,14 @@ interface RequestHeaderProps {
   reason?: string | null;
 }
 
-export const RequestHeader = memo(({ icon, title, reason }: RequestHeaderProps) => {
-  const isTimelinePreview = useIsTimelineToolPreview();
-  if (isTimelinePreview || (!title && !reason)) {
+export const RequestHeader = memo(({ icon, title }: RequestHeaderProps) => {
+  if (!title) {
     return null;
   }
 
   return (
     <div className="space-y-0.5">
-      {title ? <ToolPreviewHeader icon={icon} title={title} reason={reason} /> : null}
-      {!title && reason ? (
-        <div className="text-[10px] text-muted-foreground italic">{reason}</div>
-      ) : null}
+      <ToolPreviewHeader icon={icon} title={title} hideReason />
     </div>
   );
 });

@@ -21,6 +21,7 @@ const ToolPreviewBodyContext = createContext(false);
 
 /** Artifact renderers retain their details/actions; the shared shell owns identity. */
 export const ToolPreviewBodyProvider = ToolPreviewBodyContext.Provider;
+export const useIsToolPreviewBody = (): boolean => useContext(ToolPreviewBodyContext);
 
 export const ToolPreviewHeaderActionProvider = ToolPreviewHeaderActionContext.Provider;
 
@@ -44,7 +45,7 @@ export const ToolPreviewHeader = memo(
     detail,
     action,
     reason,
-    hideReason = false,
+    hideReason = true,
   }: ToolPreviewHeaderProps) => {
     const contextualAction = useContext(ToolPreviewHeaderActionContext);
     const isArtifactBody = useContext(ToolPreviewBodyContext);
@@ -73,10 +74,12 @@ export const ToolPreviewHeader = memo(
         : null;
 
     if (isArtifactBody) {
+      // The shell owns identity and intent. Artifact bodies own the image,
+      // command, diff or structured data, without a second action heading.
       if (!detail && !status && !resolvedAction) return null;
       return (
         <div
-          className="flex min-w-0 items-center gap-1.5 text-[10px] text-neutral-500"
+          className="flex min-w-0 flex-wrap items-center gap-1.5 text-[10px] leading-[14px] text-neutral-500"
           data-tool-preview-artifact-details
         >
           {detail}

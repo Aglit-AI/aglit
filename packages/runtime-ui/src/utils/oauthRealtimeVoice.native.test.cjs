@@ -1,0 +1,47 @@
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs'), vm = require('node:vm'), path = require('node:path');
+const { transformSync } = require('esbuild');
+function fixture(native) {
+  const calls = [];
+  class Session {
+    constructor(_emit, environment) { this.environment = environment; this.abort = new AbortController(); }
+    async start() { await this.environment.capture({ audio: {} }); return this.environment.answerOffer('v=0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111', this.abort.signal); }
+    stop() { this.abort.abort(); }
+  }
+  const module = { exports: {} };
+  const imports = {
+    '@aglit-ai/types': { RealtimeVoiceSession: Session, selectEmployeeRealtimeVoice: () => ({ voice: 'sol' }) },
+    '@aglit-ai/public-api-client': { createPublicApiClient: () => ({ invoke: async () => { calls.push('public-gateway'); return { sdp: 'public-answer' }; } }) },
+    '../config/api-auth-storage': { getRemotePublicApiAuthHeaders: () => ({}) },
+  };
+  vm.runInNewContext(transformSync(fs.readFileSync(path.join(__dirname, 'oauthRealtimeVoice.ts'), 'utf8'), { loader: 'ts', format: 'cjs' }).code,
+    { module, exports: module.exports, require: name => imports[name], window: { aglitNativeRuntime: native, location: { origin: 'https://console.example' } },
+      navigator: { mediaDevices: { getUserMedia: async () => ({}) } }, crypto: { randomUUID: () => 'owned-call' } });
+  return { voice: new module.exports.OAuthRealtimeVoice(() => {}), calls };
+}
+test('on-device voice negotiates through its native Codex account without a public gateway session', async () => {
+  const nativeCalls = [];
+  const h = fixture({ voice: {
+    answerOffer: async input => { nativeCalls.push(input); return { sdp: 'native-answer' }; },
+    stop: async id => nativeCalls.push({ stopped: id }),
+  } });
+  assert.equal((await h.voice.start()).sdp, 'native-answer');
+  assert.equal(nativeCalls[0].callId, 'owned-call');
+  assert.equal(nativeCalls[0].voice, 'sol');
+  assert.equal(h.calls.length, 0);
+  h.voice.stop(); h.voice.stop();
+  assert.equal(nativeCalls.filter(call => call.stopped).length, 1);
+});
+test('older mobile clients fail with an actionable update error rather than a public 401', async () => {
+  const h = fixture({});
+  await assert.rejects(h.voice.start(), /mobile update/);
+  assert.equal(h.calls.length, 0);
+  h.voice.stop();
+});
+test('browser voice retains its existing authenticated gateway', async () => {
+  const h = fixture(undefined);
+  assert.equal((await h.voice.start()).sdp, 'public-answer');
+  assert.deepEqual(h.calls, ['public-gateway']);
+  h.voice.stop();
+});

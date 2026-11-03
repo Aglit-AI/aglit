@@ -126,6 +126,15 @@ export function extractTypedOutput<T>(
   const nativeOutput = unwrapRecord(nativeMeta?.result) ?? unwrapRecord(nativeMeta?.data);
   if (nativeOutput) return nativeOutput as T;
 
+  // Direct business results are as authoritative as their persisted JSON form.
+  // Presentation metadata (previewKind, reason, status) must not hide file text
+  // or other structured output that is already present in the response.
+  if (envelope && !nativeMeta && Object.keys(envelope).some(key =>
+    !['content', 'isError', 'metadata', 'structuredContent'].includes(key)
+  )) {
+    return envelope as T;
+  }
+
   // Priority 1: Check execution metadata. First-party, MCP, and persisted
   // executions respectively store business output under `result`, `data`, or
   // directly on `_meta`.

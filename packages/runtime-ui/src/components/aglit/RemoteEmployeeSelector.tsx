@@ -248,9 +248,12 @@ export const RemoteEmployeeSelector = memo(function RemoteEmployeeSelector({
       const workspace = optionWorkspaces[0];
       if (workspace) {
         const managedWorkspace = getManagedWorkspaceEntry(device, workspace);
-        const employeeName = toEmployeeNameFromDevice(device);
         const hasMultipleDevicesForWorkspace =
           (workspaceOptionDeviceCounts.get(workspace.id) ?? 0) > 1;
+        const employeeName =
+          managedWorkspace?.primaryAssistantName?.trim() ||
+          (!hasMultipleDevicesForWorkspace ? workspace.primaryAssistantName?.trim() : '') ||
+          toEmployeeNameFromDevice(device);
         const workspaceLabel =
           managedWorkspace?.primaryAssistantName?.trim() ||
           workspace.primaryAssistantName?.trim() ||

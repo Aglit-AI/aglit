@@ -44,6 +44,7 @@ export interface CommandSpec {
     ambientContext?: { localTimeZone: string };
     coldDeveloperInstructions?: string;
     prompt: string;
+    clientUserMessageId?: string;
     resumeSessionId?: string | null;
     developerInstructions?: string;
     imagePath?: string;

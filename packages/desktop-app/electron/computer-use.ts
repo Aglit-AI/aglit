@@ -1,12 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import { PROVIDER_DEFAULT_MODEL_SELECTION } from '@aglit-ai/types';
-import { loginComputerUseCopilot, computerUseCopilotLoginState, restoreComputerUseCopilot } from './computer-use-copilot';
+import { loginComputerUseCopilot, computerUseCopilotLoginState, restoreComputerUseCopilot, restoreComputerUseCopilotAccounts } from './computer-use-copilot';
 import { listPackageReferences, resolveManagedWorkspacePrimaryAgentId } from '../api/src/services/workspace/workspace-service';
 import { app, shell } from 'electron';
 import { readRemoteDeviceIdentity } from '../api/src/services/remote/remote-device-identity';
-import { prepareComputerUseModelConnections } from './computer-use-model-connection';
+import { prepareComputerUseModelConnections, importComputerUseCodexAccount } from './computer-use-model-connection';
 import { currentModelOwner, userModelConnections } from '../api/src/services/provider/user-model-connections';
-import { prepareUserModelConnectionBroker } from '../api/src/services/provider/model-connection-broker';
+import { prepareUserModelConnectionBroker, registerUserModelConnectionPreparation } from '../api/src/services/provider/model-connection-broker';
 import { validateModelOperation } from '../api/src/routers/model-connections-router';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -143,7 +143,16 @@ export function initializeComputerUse(setup: NativeSetup): void {
     return { enabled: false, cloudRevocation };
   }
 
-  const modelService = async () => { await prepareComputerUseModelConnections(storage); return userModelConnections(storage); };
+  registerUserModelConnectionPreparation(async () => {
+    await prepareComputerUseModelConnections(storage);
+    await restoreComputerUseCopilotAccounts(storage);
+    const owner = await currentModelOwner(storage);
+    const saved = await storage.modelConnections<{ preferred_connection_id: string | null; pools?: { id: string; connection_ids: string[] }[] }>('read', { ownerId: owner.ownerId });
+    const selected = saved.preferred_connection_id;
+    if (selected?.startsWith('local:copilot:') || saved.pools?.some(pool => pool.id === selected && pool.connection_ids.some(id => id.startsWith('local:copilot:'))))
+      await restoreComputerUseCopilot(storage);
+  });
+  const modelService = async () => { await prepareComputerUseModelConnections(storage); await restoreComputerUseCopilotAccounts(storage); return userModelConnections(storage); };
   // Restore only the registered owner's saved connection routing; no automatic
   // endpoint enrollment, serving opt-in or preference change occurs at startup.
   void (async () => {
@@ -168,6 +177,27 @@ export function initializeComputerUse(setup: NativeSetup): void {
           await setup.setWindowMode(headed ? 'headed' : 'headless');
           return { mode: headed ? 'headed' : 'headless', windowVisible: setup.windowVisible() };
         } catch (error) { headed = previous; throw error; }
+      }
+      case 'account-sign-out': {
+        await account();
+        await require('./computer-use-sign-out.cjs').signOutComputerUse({
+          registeredDevice: async () => {
+            const config = await settings.getSettings();
+            return config.remoteAccessDeviceId && await storage.get('computer-use','registration-owner') ? config.remoteAccessDeviceId : null;
+          }, disable,
+          isDisabled: async () => !(await settings.getSettings()).enableAnywhereAccess,
+          revoke: async (deviceId: string) => publicRequest('/users/me/devices/:deviceId', {deviceId}, 'DELETE'),
+          logout: () => local('POST','/oauth/logout'),
+          forgetRegistration: () => storage.delete('computer-use','registration-owner'),
+        });
+        return status();
+      }
+      case 'pipelines-list':
+      case 'pipelines-init': {
+        await account();
+        const { getDevicePipelineRuntime } = await import('../api/src/services/core/device-pipeline-runtime');
+        const service = getDevicePipelineRuntime();
+        return input.action === 'pipelines-list' ? service.listPipelines() : service.registerRepository({repositoryUrl:input.repository_url,branch:input.branch});
       }
       case 'login': {
         const result = await local('GET', '/oauth/google/auth-url') as { authUrl?: string };
@@ -206,6 +236,9 @@ export function initializeComputerUse(setup: NativeSetup): void {
       case 'disable': return disable();
       case 'models-login': return loginComputerUseCopilot(storage,input.reauth==='true');
       case 'models-login-status': return computerUseCopilotLoginState(storage,input.attempt_id);
+      case 'models-setup': { await account(); const result=await require('./computer-use-model-setup.cjs').setupComputerUseModel(await modelService(),settings,input.connection_id);await prepareUserModelConnectionBroker(storage);return result; }
+      case 'models-import': return importComputerUseCodexAccount(storage,input.home,input.name);
+      case 'models-proxying': { const service=await modelService(),view=await service.snapshot();return service.setProxying(input.enabled==='true',view.revision); }
       case 'models-list': return (await modelService()).snapshot();
       case 'models-test': {
         if (!/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,255}$/.test(input.model_id ?? '') ||
@@ -289,15 +322,14 @@ export function initializeComputerUse(setup: NativeSetup): void {
       case 'configure': {
         await account();
         if (input.model_connection_id) {
-          const view = await (await modelService()).snapshot();
-          if (view.selection.status !== 'selected' || view.selection.connection_id !== input.model_connection_id) throw Error('Choose an available model connection');
+          await require('./computer-use-model-setup.cjs').setupComputerUseModel(await modelService(),settings,input.model_connection_id,input.provider);
           await prepareUserModelConnectionBroker(storage);
         }
         if (!input.model_connection_id && input.provider && !(await detectComputerUseProviders()).some(provider => provider.provider === input.provider && provider.authenticated))
           throw new Error('Selected provider has no usable local login. Sign in with that provider and rerun aglit init.');
         if (input.teamId) await publicRequest('/companies/teams/:teamId/access', { teamId: input.teamId });
         await settings.updateSettings({ remoteAccessDeviceName: input.name.trim() });
-        if (input.provider) await settings.updateSettings({ providerSettings: { chatProvider: input.provider as 'aglit' | 'codex' | 'claude', chatModel: PROVIDER_DEFAULT_MODEL_SELECTION } });
+        if (input.provider && !input.model_connection_id) await settings.updateSettings({ providerSettings: { chatProvider: input.provider as 'codex' | 'claude', chatModel: PROVIDER_DEFAULT_MODEL_SELECTION, useModelProxy: false } });
         // Selection is invitation context only. It cannot enroll a host in a team
         // or grant team members access to an independently owned computer.
         await storage.put('computer-use', 'team', { teamId: input.teamId || null });

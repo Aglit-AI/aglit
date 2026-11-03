@@ -93,12 +93,6 @@ p1_agent:
           systemPrompt:
             type: string
             description: "System prompt for the agent."
-          baseAgentId:
-            type: string
-            description: "Optional base agent ID to inherit from (one level max)."
-          extendedSystemPrompt:
-            type: string
-            description: "Optional prompt text to append to inherited/base system prompt."
           toolIds:
             type: array
             items:
@@ -165,12 +159,6 @@ p1_agent:
           systemPrompt:
             type: string
             description: "System prompt for the agent."
-          baseAgentId:
-            type: string
-            description: "Optional base agent ID to inherit from (one level max)."
-          extendedSystemPrompt:
-            type: string
-            description: "Optional prompt text to append to inherited/base system prompt."
           description:
             type: string
             description: Description.
@@ -252,12 +240,6 @@ p1_agent:
           systemPrompt:
             type: string
             description: System prompt.
-          baseAgentId:
-            type: string
-            description: "Optional base agent ID to inherit from (one level max)."
-          extendedSystemPrompt:
-            type: string
-            description: "Optional prompt text to append to inherited/base system prompt."
           toolIds:
             type: array
             items:
@@ -484,54 +466,6 @@ p1_agent:
           publicAgentId:
             type: string
             description: "Public agent ID returned from publish."
-        additionalProperties: false
-
-      ListVersionsInput:
-        type: object
-        required: [ action, agentId ]
-        properties:
-          action:
-            type: string
-            const: list_versions
-            description: Action to perform.
-          agentId:
-            type: string
-            description: "Agent ID."
-        additionalProperties: false
-
-      GetVersionInput:
-        type: object
-        required: [ action, agentId, versionId ]
-        properties:
-          action:
-            type: string
-            const: get_version
-            description: Action to perform.
-          agentId:
-            type: string
-            description: "Agent ID."
-          versionId:
-            type: number
-            description: "Version number."
-        additionalProperties: false
-
-      CompareVersionsInput:
-        type: object
-        required: [ action, agentId, fromVersion, toVersion ]
-        properties:
-          action:
-            type: string
-            const: compare_versions
-            description: Action to perform.
-          agentId:
-            type: string
-            description: "Agent ID."
-          fromVersion:
-            type: number
-            description: "Source version number."
-          toVersion:
-            type: number
-            description: "Target version number."
         additionalProperties: false
 
       CreateApiKeyInput:
@@ -937,9 +871,6 @@ p1_agent:
       - $ref: '#/$defs/TestInput'
       - $ref: '#/$defs/PublishInput'
       - $ref: '#/$defs/UnpublishInput'
-      - $ref: '#/$defs/ListVersionsInput'
-      - $ref: '#/$defs/GetVersionInput'
-      - $ref: '#/$defs/CompareVersionsInput'
       - $ref: '#/$defs/CreateApiKeyInput'
       - $ref: '#/$defs/ListApiKeysInput'
       - $ref: '#/$defs/DeleteApiKeyInput'
@@ -978,9 +909,6 @@ p1_agent:
         test: '#/$defs/TestInput'
         publish: '#/$defs/PublishInput'
         unpublish: '#/$defs/UnpublishInput'
-        list_versions: '#/$defs/ListVersionsInput'
-        get_version: '#/$defs/GetVersionInput'
-        compare_versions: '#/$defs/CompareVersionsInput'
         create_api_key: '#/$defs/CreateApiKeyInput'
         list_api_keys: '#/$defs/ListApiKeysInput'
         delete_api_key: '#/$defs/DeleteApiKeyInput'
@@ -1065,7 +993,8 @@ p1_agent:
 
       SampleUtteranceConfig:
         type: object
-        description: "Configuration for a sample utterance used for recommendation relevance."
+        description: "Configuration for a sample utterance used for recommendation
+          relevance."
         required: [ utterance ]
         properties:
           utterance:
@@ -1132,7 +1061,8 @@ p1_agent:
             type: array
             items:
               type: string
-            description: "Allowlist of actions/operations this tool can execute for the agent."
+            description: "Allowlist of actions/operations this tool can execute for the
+              agent."
           securitySettings:
             type: object
             additionalProperties: true
@@ -1202,7 +1132,7 @@ p1_agent:
 
       Provider:
         type: string
-        enum: [ aglit, claude, codex, gemini, grok, qwen, copilot, ollama, mock, custom ]
+        enum: [ claude, codex, gemini, grok, qwen, copilot, ollama, mock, custom ]
         description: "Supported AI providers."
 
       TTSProvider:
@@ -1384,6 +1314,10 @@ p1_agent:
           chatProvider:
             $ref: '#/$defs/Provider'
             description: "Provider for chat/text completions."
+          useModelProxy:
+            type: boolean
+            description: Use the user-configured model proxy connection for this provider
+              and model.
           chatModel:
             type: string
             description: "Model ID for chat completions."
@@ -1395,11 +1329,6 @@ p1_agent:
               - high
               - xhigh
             description: "Provider-agnostic reasoning effort for chat completions."
-          aglitRouteTargets:
-            type: array
-            description: "Providers that the Aglit router may target."
-            items:
-              $ref: '#/$defs/Provider'
           chatEndpointId:
             type: string
             description: "Custom endpoint ID when chatProvider is."
@@ -1485,12 +1414,6 @@ p1_agent:
           systemPrompt:
             type: string
             description: System prompt.
-          baseAgentId:
-            type: string
-            description: Base agent id.
-          extendedSystemPrompt:
-            type: string
-            description: Prompt text appended to inherited/base system prompt.
           shortDescription:
             type: string
             description: Short description.
@@ -1660,20 +1583,6 @@ p1_agent:
             description: Is active.
         additionalProperties: false
 
-      AgentVersionDef:
-        type: object
-        properties:
-          version:
-            type: number
-            description: Version.
-          createdAt:
-            type: string
-            description: Created at.
-          description:
-            type: string
-            description: Description.
-        additionalProperties: false
-
       AgentApiKey:
         type: object
         required: [ id, name, createdAt ]
@@ -1713,20 +1622,6 @@ p1_agent:
           memoryEnabled:
             type: boolean
             description: Memory enabled.
-        additionalProperties: false
-
-      P1AgentVersionDelta:
-        type: object
-        properties:
-          added:
-            type: object
-            description: Added.
-          removed:
-            type: object
-            description: Removed.
-          changed:
-            type: object
-            description: Changed.
         additionalProperties: false
 
       # -------------------------------------------------------------------------
@@ -1986,65 +1881,6 @@ p1_agent:
           publicAgentId:
             type: string
             description: Public agent ID.
-        additionalProperties: false
-
-      ListVersionsOutput:
-        type: object
-        required: [ success, action ]
-        properties:
-          action:
-            type: string
-            const: list_versions
-            description: Action to perform.
-          success:
-            type: boolean
-            const: true
-            description: Success.
-          versions:
-            type: array
-            items:
-              $ref: '#/$defs/AgentVersionDef'
-            description: Versions.
-          currentVersion:
-            type: number
-            description: Current version.
-        additionalProperties: false
-
-      GetVersionOutput:
-        type: object
-        required: [ success, action ]
-        properties:
-          action:
-            type: string
-            const: get_version
-            description: Action to perform.
-          success:
-            type: boolean
-            const: true
-            description: Success.
-          version:
-            type: number
-            description: Version.
-          agent:
-            $ref: '#/$defs/AgentConfigDef'
-            description: Agent.
-        additionalProperties: false
-
-      CompareVersionsOutput:
-        type: object
-        required: [ success, action ]
-        properties:
-          action:
-            type: string
-            const: compare_versions
-            description: Action to perform.
-          success:
-            type: boolean
-            const: true
-            description: Success.
-          delta:
-            $ref: '#/$defs/P1AgentVersionDelta'
-            description: Delta.
         additionalProperties: false
 
       CreateApiKeyOutput:
@@ -2786,9 +2622,6 @@ p1_agent:
       - $ref: '#/$defs/TestOutput'
       - $ref: '#/$defs/PublishOutput'
       - $ref: '#/$defs/UnpublishOutput'
-      - $ref: '#/$defs/ListVersionsOutput'
-      - $ref: '#/$defs/GetVersionOutput'
-      - $ref: '#/$defs/CompareVersionsOutput'
       - $ref: '#/$defs/CreateApiKeyOutput'
       - $ref: '#/$defs/DeleteApiKeyOutput'
       - $ref: '#/$defs/ListApiKeysOutput'

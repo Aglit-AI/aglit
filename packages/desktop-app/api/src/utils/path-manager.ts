@@ -118,7 +118,7 @@ export class PathManager {
     // Ordinary path discovery must not inspect or seed the physical user's accounts.
     const managed = ['AGLIT_MANAGED_DEVICE', 'AGLIT_MANAGED_RUNTIME', 'AGLIT_LOCAL_GUEST', 'AGLIT_CUSTOMER_VM_ONLY_HOST']
       .some(key => enabled(process.env[key])) ||
-      Boolean(process.env.AGLIT_MANAGED_DEVICE_ID?.trim() || process.env.AGLIT_REMOTE_ACCESS_DEVICE_ID?.trim());
+      Boolean(process.env.AGLIT_MANAGED_DEVICE_ID?.trim());
     return discoverProviderHomes({
       userHome: os.homedir(), appRuntimeRoot: this.getUserDataPath(),
       platform: process.platform, env: process.env, managed,

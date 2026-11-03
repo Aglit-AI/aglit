@@ -6,6 +6,85 @@ require no package build and have no Node, Electron or React Native dependencies
 Consumers use exported package paths so compiled desktop output does not depend
 on the source checkout layout.
 
+## Tool execution and employee configuration
+
+The shared harness is already the native Codex protocol wrapper. `provider/rpc`
+correlates requests, `provider/codex-adapter` manages native thread operations,
+`provider/codex-turn` runs a turn, `provider/prompt` composes common hints and
+employee text, and `provider/approval-policy` implements shared approval policy.
+Desktop's `runtime/desktop-approvals` binds the shared Node approval store to
+platform session state; it is not another approval implementation.
+
+Dynamic Aglit tools keep their original Codex `item/tool/call` pending while the
+user decides. The live execution owner receives a callback and returns that
+call's result. This does not require an MCP elicitation migration or stopping and
+restarting the chat. There are no replacement turns or dependency waiters. Bulk
+approval covers only the current pending requests. Stored approval records support
+audit and reconnect UI;
+a disconnected call must never be replayed merely because its card was approved.
+
+`provider/employee-profiles` now owns the profile data store. Its storage binding
+has only `read()` and `write()`. Writes are serialized, snapshot their input and
+publish the new in-memory map only after persistence succeeds. Deletion keeps a
+tombstone so packaged defaults cannot silently resurrect a removed profile.
+The same portable module owns employee configuration validation and asset
+normalization. It accepts the tool registry as a data lookup, with no filesystem
+or OS inspection. The host enforces original-owner and managed-profile write
+restrictions before calling the store; IDs alone never authorize a mutation.
+
+`provider/tools` owns provider/tool registration, shared tool contracts, lookup,
+preview dispatch and cache refresh. It has no filesystem, platform runtime or
+dependency-injection imports. Desktop supplies provider adapters and its existing
+retired/disabled-tool policy. `provider/input-schema` validates generated schemas
+for both Desktop tool input and mobile native input; callers supply references
+from their authoritative contract.
+
+`provider/tools.executeToolCall` owns cancellation and deadline cleanup for a single
+execution. Desktop supplies its tracked request signal; mobile uses the same
+function through the shared approval executor. Native adapters receive the abort
+signal and remain responsible for stopping their work. Approval waiting is outside
+the execution deadline. A cancelled call is never retried or replayed.
+
+`provider/tools.dispatchToolCall` selects only tools registered in the current
+native conversation and propagates cancellation to the owning platform adapter.
+Desktop supplies the authorized local execution boundary; mobile supplies its
+on-device executor. Generated input validation and custom-tool approval remain
+mandatory at those boundaries.
+
+Codex owns native threads. The transcript-reference migration currently replaces
+verified assistant text with references into the original Codex rollout; it does
+not yet replace every tool-history row. Desktop retains one UI timeline projection
+for custom-tool results and presentation metadata. New tool executions no longer
+write a second full `tool-use` result file or create session-config/agent snapshots.
+Detail views, result lookup and tool waits read the timeline. Oversized timeline
+results have one hash-verified body behind the timeline index. Durable custom-tool
+approval records remain separate decision evidence, without a copied completion
+payload. Existing historical records are preserved.
+
+`provider/session-store` owns the portable session state, tool-record projection and
+merge rules, and bounded event replay. Mobile binds its persistence and native turn
+runner to `NativeSessionStore`; Desktop uses the shared projection and event stream
+with its runtime-api Node timeline journal. Desktop provider orchestration remains
+a platform binding; the two platforms do not yet use the same orchestration class.
+
+Reconnect cursors select frames within an already authorized employee/session scope.
+The in-memory replay buffer is bounded; an expired cursor requests durable history
+hydration. Text deltas do not write storage, and live video frames are excluded from
+chat replay. Disconnecting a viewer releases its subscriptions without stopping
+the provider turn; explicit Stop still cancels execution and approval waiting.
+The shared SSE lifecycle owns observer cleanup for both platform bindings.
+
+The Desktop and model-proxy Codex dependency and mobile embedded-source revision
+are pinned to Codex 0.166.0. Source-level checks do not establish physical-device
+or signed-installer acceptance of the upgrade.
+
+Desktop's remaining AgentManagementService still contains authorization,
+timeline projection, previews, notifications and result delivery.
+Those platform bindings have not been retired. The shared data store and registry
+replace their Desktop implementations; they do not bypass the remaining execution
+boundary. Further consolidation must preserve approve/reject/cancel behavior and
+the original execution/audit identity before removing that controller.
+
 ## Local LiteLLM and account pools
 
 The Node runtime can run the pinned LiteLLM Python SDK over private stdio. It
@@ -13,7 +92,8 @@ does not start a public LiteLLM server. Native composition supplies a freshly
 authorized account binding and the protected Python executable; request bodies
 cannot override credentials, URLs, routing or callbacks. One interpreter per
 invocation isolates provider globals and credentials between concurrent accounts.
-Codex remains the tool execution and approval owner, including namespaced tools.
+Codex owns the agent loop. Aglit dynamic tools use the shared runtime approval
+policy and return the original pending tool call after the user decides.
 
 `provider/account-pool` and `provider/response-tools` contain selection/cooldown
 and function-schema projection extracted from the existing model proxy. Both

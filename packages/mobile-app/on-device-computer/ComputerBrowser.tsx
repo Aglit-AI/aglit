@@ -1,6 +1,8 @@
+import { requireMobileNativeComponent } from '../components/common/mobileNativeComponent';
+import { isAuthorizedMobileToolInput } from './toolTrust';
 import { BrowserAccount } from './browserAccount';
 import { useContext, useEffect, useRef, useState } from 'react';
-import { Alert, AppState, Linking, NativeEventEmitter, NativeModules, Platform, requireNativeComponent, ScrollView, Text, View, type ViewProps, type NativeSyntheticEvent } from 'react-native';
+import { AppState, Linking, NativeEventEmitter, NativeModules, Platform, ScrollView, Text, View, type ViewProps, type NativeSyntheticEvent } from 'react-native';
 import { randomUUID } from 'expo-crypto';
 import type { BrowserAction, OnDeviceComputer } from './runtime';
 import { computerStyles as s } from './styles';
@@ -30,11 +32,11 @@ const native = NativeModules.MobileVitreModule as undefined | {
   loopbackForTab(tabId: string, address: string): Promise<void>;
   previewForTab(tabId: string, message: string): Promise<void>;
 };
-const NativeBrowser = Platform.OS === 'ios' && native ? requireNativeComponent<ViewProps & {
+const NativeBrowser = Platform.OS === 'ios' && native ? requireMobileNativeComponent<ViewProps & {
   tabId: string; onChange: (event: NativeSyntheticEvent<BrowserChange>) => void;
 }>('MobileVitreView') : null;
 
-const NativeBrowserScope = Platform.OS === 'ios' && native ? requireNativeComponent<ViewProps & { linuxHandle?: string; aglitCookies?: string }>('MobileVitreBrowserScope') : null;
+const NativeBrowserScope = Platform.OS === 'ios' && native ? requireMobileNativeComponent<ViewProps & { linuxHandle?: string; aglitCookies?: string }>('MobileVitreBrowserScope') : null;
 
 export function ComputerBrowser({ computer, active, onActivate }: { computer: OnDeviceComputer; active: boolean; onActivate: () => void }) {
   const account = useContext(BrowserAccount);
@@ -47,6 +49,7 @@ export function ComputerBrowser({ computer, active, onActivate }: { computer: On
   const [startingLocal, setStartingLocal] = useState(false);
   const waiting = useRef(new Map<string, Set<(error?: Error) => void>>());
   const activeRequests = useRef(new Map<string, string>());
+  const admittedActions = useRef(new Map<string, { id: string; action: BrowserAction; signal?: AbortSignal; consumed: boolean }>());
   const update = (next: BrowserState) => { current.current = next; setState(next); };
   const owned = (id: string) => {
     const tab = current.current.tabs.find(item => item.id === id);
@@ -69,19 +72,21 @@ export function ComputerBrowser({ computer, active, onActivate }: { computer: On
       signal?.addEventListener('abort', abort, { once: true });
     });
   };
-  const rpc = async (tabId: string, method: string, params: Record<string, unknown>, signal?: AbortSignal) => {
+  const rpc = async (tabId: string, method: string, params: Record<string, unknown>, signal?: AbortSignal, admitted?: BrowserAction) => {
     if (!native?.available || !native.exchangeForTab) throw new Error('This build needs native Vitre tab support');
     await waitForView(tabId, signal); owned(tabId);
     if (signal?.aborted) throw new Error('Stopped');
+    if (admitted && admittedActions.current.has(tabId)) throw new Error('A browser action is already running in this tab');
     const id = String(++sequence.current), abort = () => native.cancelForTab(tabId, id);
     signal?.addEventListener('abort', abort, { once: true }); activeRequests.current.set(id, tabId);
+    if (admitted && isAuthorizedMobileToolInput(admitted)) admittedActions.current.set(tabId, { id, action: admitted, signal, consumed: false });
     try {
       const raw = await native.exchangeForTab(tabId, id, JSON.stringify({ jsonrpc: '2.0', id, method, params }));
       owned(tabId); if (signal?.aborted) throw new Error('Stopped');
       const response = JSON.parse(raw);
       if (response.error) throw new Error(response.error.message ?? 'Vitre request failed');
       return response.result;
-    } finally { signal?.removeEventListener('abort', abort); activeRequests.current.delete(id); }
+    } finally { signal?.removeEventListener('abort', abort); activeRequests.current.delete(id); if (admittedActions.current.get(tabId)?.id === id) admittedActions.current.delete(tabId); }
   };
   const ready = (tabId: string, signal?: AbortSignal) => {
     if (!initialized.current.has(tabId)) {
@@ -156,7 +161,7 @@ export function ComputerBrowser({ computer, active, onActivate }: { computer: On
     if (action.action === 'browser_click' || action.action === 'browser_type') args.ref = action.ref;
     if (action.action === 'browser_type') args.text = action.text;
     if (action.action === 'browser_inspect') args.max_nodes = 150;
-    const result = await rpc(tabId, 'tools/call', { name: names[action.action], arguments: args }, signal);
+    const result = await rpc(tabId, 'tools/call', { name: names[action.action], arguments: args }, signal, action.action === 'browser_click' || action.action === 'browser_type' ? action : undefined);
     const text = (result.content ?? []).filter((item: { type: string }) => item.type === 'text').map((item: { text: string }) => item.text).join('\n');
     if (result.isError) throw new Error(text);
     return { text: `Tab ${tabId}\n${text}` };
@@ -169,9 +174,21 @@ export function ComputerBrowser({ computer, active, onActivate }: { computer: On
       if (typeof request.tabId !== 'string' || !current.current.tabs.some(tab => tab.id === request.tabId)) return;
       const answer = (allow: boolean) => native.approveForTab(request.tabId, request.id, allow && AppState.currentState === 'active');
       if (AppState.currentState !== 'active') { answer(false); return; }
-      Alert.alert('Allow browser action?', `${request.website}\n\n${request.detail}${request.text ? `\n\n${request.text}` : ''}`, [
-        { text: 'Cancel', style: 'cancel', onPress: () => answer(false) }, { text: 'Allow', onPress: () => answer(true) },
-      ], { cancelable: true, onDismiss: () => answer(false) });
+      // This exact in-process RPC already passed the app's risk gate. Settle
+      // its one native challenge without presenting a second human decision.
+      const admitted = admittedActions.current.get(request.tabId);
+      if (admitted && !admitted.consumed && !admitted.signal?.aborted &&
+          activeRequests.current.get(admitted.id) === request.tabId &&
+          isAuthorizedMobileToolInput(admitted.action) &&
+          ((admitted.action.action === 'browser_click' && request.action === 'click') ||
+           (admitted.action.action === 'browser_type' && ['type', 'input'].includes(request.action) &&
+            request.text === admitted.action.text.slice(0, 240)))) {
+        admitted.consumed = true;
+        answer(true); return;
+      }
+      // Unmatched, expired or repeated challenges cannot acquire authority by
+      // opening a second dialog. The original app decision owns this action.
+      answer(false);
     }) : null;
     const lifecycle = AppState.addEventListener('change', state => {
       if (state === 'active') return;

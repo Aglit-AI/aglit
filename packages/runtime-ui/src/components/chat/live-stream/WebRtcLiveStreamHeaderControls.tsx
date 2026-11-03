@@ -1,3 +1,5 @@
+import { isMobileNativeRuntimeView } from '../../../api/private-native-runtime';
+import { ToolPillIcon } from '../shared/ToolPillIcon';
 import { useTypedTranslation } from '@/i18n';
 
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
@@ -287,7 +289,7 @@ export function WebRtcLiveStreamHeaderControls({
   }, [isTouchLayout, showTypePanel]);
   const useHorizontalDockLayout =
     panelPlacement === 'dock-left' &&
-    (isTouchLayout ? !isPhysicalLandscapeViewport : isStreamRotated);
+    (isTouchLayout ? !isPhysicalLandscapeViewport : isFullscreenLike || isStreamRotated);
   // Manual stream rotation changes the viewer's visual orientation without
   // changing the device orientation. Keep the actions legible in that same
   // orientation on both touch and pointer layouts.
@@ -471,6 +473,7 @@ export function WebRtcLiveStreamHeaderControls({
     );
   };
 
+  const showNativeBack = isFullscreenLike && isMobileNativeRuntimeView();
   if (onToggleFullscreen) {
     pushAction(
       'fullscreen',
@@ -478,10 +481,15 @@ export function WebRtcLiveStreamHeaderControls({
         type="button"
         {...buildActionButtonHandlers(onToggleFullscreen)}
         className={actionButtonClass(isFullscreenLike)}
-        title={isFullscreenLike ? 'Exit full screen' : 'Enter full screen'}
-        aria-label={isFullscreenLike ? 'Exit full screen' : 'Enter full screen'}
+        title={showNativeBack ? 'Back' : isFullscreenLike ? 'Exit full screen' : 'Enter full screen'}
+        aria-label={showNativeBack ? 'Back' : isFullscreenLike ? 'Exit full screen' : 'Enter full screen'}
       >
-        {renderActionContent(
+        {showNativeBack ? (
+          <span className="flex flex-col items-center justify-center gap-0.5 leading-none">
+            <ToolPillIcon src="/logo-icon.png" sizeClassName="h-6 w-6" />
+            <span className="text-[10px]">Back</span>
+          </span>
+        ) : renderActionContent(
           isFullscreenLike ? 'Collapse' : 'Expand',
           isFullscreenLike ? (
             <Minimize className="h-4 w-4" aria-hidden="true" />
@@ -873,7 +881,7 @@ export function WebRtcLiveStreamHeaderControls({
                         ? 'fixed left-1/2 top-1/2 w-[min(30rem,calc(100dvh-1.5rem))] -translate-x-1/2 -translate-y-1/2 rotate-90'
                         : 'fixed bottom-[max(0.5rem,var(--aglit-native-safe-area-bottom,env(safe-area-inset-bottom,0px)))] left-1/2 w-[min(30rem,calc(100vw-1.5rem))] -translate-x-1/2'
                     : dockedDesktopPanel
-                      ? 'fixed bottom-2 left-1/2 w-[min(24rem,calc(100vw-1.5rem))] -translate-x-1/2'
+                      ? `fixed ${isFullscreenLike ? 'bottom-16' : 'bottom-2'} left-1/2 w-[min(24rem,calc(100vw-1.5rem))] -translate-x-1/2`
                       : `absolute ${panelPositionClass} ${typePanelWidthClass}`
                 } ${isTouchLayout ? 'border-white/20 bg-black text-white' : ''}`}
                 style={

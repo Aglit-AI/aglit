@@ -189,11 +189,9 @@ class AppiumIphoneBackend {
 
   async prewarm(udid, bundleId) {
     await this.ensureSession(udid, bundleId);
-    // On some physical iOS/WebKit combinations, the first hierarchy request
-    // after attaching to an already-running WDA resets the proxy socket. Pay
-    // that recovery cost during asynchronous startup instead of the user's
-    // first screenshot, tap, or source request.
-    await this.execute(udid, { action: 'source', bundleId });
+    // Warm native control without a hierarchy dump: the first hierarchy query
+    // can hang independently of a healthy WDA transport on physical iPhones.
+    await this.execute(udid, { action: 'windowSize', bundleId });
     await this.execute(udid, { action: 'screenshot', bundleId });
     return this.sessions.get(udid);
   }
@@ -295,6 +293,13 @@ class AppiumIphoneBackend {
       // to that healthy USB endpoint instead of launching a competing runner.
       let running = false;
       try { await this.waitForWda(port, 1_500); running = true; } catch {}
+      if (!running) {
+        // A live iproxy process can retain a broken USB connection. Refresh
+        // only that owned transport before replacing an on-device runner.
+        await this.stopProxy(udid);
+        await this.ensureProxy(udid, port);
+        try { await this.waitForWda(port, 1_500); running = true; } catch {}
+      }
       if (!running) {
         bootstrap = await this.bootstrapWda(udid, requestedBundleId);
         if (!bootstrap?.ok || !bootstrap.sessionId) {

@@ -21,13 +21,22 @@ if (process.argv.includes('--computer-use') || installedLaunch) {
       receipt.profile !== path.join(root, 'profile') || fs.realpathSync(receipt.executable) !== fs.realpathSync(process.execPath))
     throw new Error('Computer Use installation identity differs');
   if (!process.argv.includes('--computer-use')) process.argv.push('--computer-use');
+  const portsFile = path.join(root, 'runtime-ports.json');
+  let ports = development?.ports ?? [49117, 49118, 49119, 49120, 49121];
+  if (!development && fs.existsSync(portsFile)) {
+    const stat = fs.lstatSync(portsFile);
+    if (!stat.isFile() || stat.isSymbolicLink() || stat.nlink !== 1 || stat.size > 1024 ||
+        process.platform !== 'win32' && (stat.uid !== process.getuid?.() || stat.mode & 0o077)) throw new Error('Private runtime ports required');
+    ports = JSON.parse(fs.readFileSync(portsFile, 'utf8'));
+    if (!Array.isArray(ports) || ports.length !== 5 || new Set(ports).size !== 5 || ports.some((port: number) => !Number.isInteger(port) || port < 1024 || port > 65535)) throw new Error('Runtime ports differ');
+  }
   Object.assign(process.env, {
     // This validated physical-host install may create transport after authenticated enablement.
     AGLIT_REMOTE_ACCESS_ENABLED: '1',
     AGLIT_USER_DATA_PATH: receipt.profile, AGLIT_ELECTRON_USER_DATA_PATH: receipt.profile,
     AGLIT_SDK_IPC_DIR: path.join(receipt.profile, 'ipc'),
     AGLIT_SDK_IPC_CONFIG_PATH: path.join(receipt.profile, 'ipc/sdk-ipc.json'),
-    SERVER_PORT: String(development?.ports[0] ?? 49117), REMOTE_ACCESS_SERVER_PORT: String(development?.ports[1] ?? 49118), REMOTE_CHAT_PORT: String(development?.ports[2] ?? 49119),
-    REMOTE_WEBHOOK_PORT: String(development?.ports[3] ?? 49120), ELECTRON_BRIDGE_PORT: String(development?.ports[4] ?? 49121),
+    SERVER_PORT: String(ports[0]), REMOTE_ACCESS_SERVER_PORT: String(ports[1]), REMOTE_CHAT_PORT: String(ports[2]),
+    REMOTE_WEBHOOK_PORT: String(ports[3]), ELECTRON_BRIDGE_PORT: String(ports[4]),
   });
 }

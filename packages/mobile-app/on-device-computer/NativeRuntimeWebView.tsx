@@ -23,6 +23,7 @@ export type NativeRuntimeWebViewProps = {
   nativeRuntime: PrivateNativeRuntimeBridge;
   computers?: MobileComputersBridge;
   active?: boolean;
+  agentSettingsRequest?: number;
   /** Native composition input. Never accept this URL from a website or route parameter. */
   sourceUrl: string;
   onOpenComputer?: () => void;
@@ -49,7 +50,7 @@ function pinnedOrigin(sourceUrl: string) {
 }
 function record(value: unknown): value is Record<string, unknown> { return value !== null && typeof value === 'object' && !Array.isArray(value); }
 
-function bootstrap(origin: string, secret: string, openComputer: boolean, connect: boolean, diagnostics: boolean, setup: boolean) {
+function bootstrap(origin: string, secret: string, openComputer: boolean, connect: boolean, diagnostics: boolean, setup: boolean, voice: boolean) {
   return `(function(){
     if(window!==window.top||location.origin!==${JSON.stringify(origin)})return;
     if(window.aglitNativeRuntime){dispatchEvent(new CustomEvent('aglitNativeRuntimeBootstrap',{detail:${JSON.stringify(secret)}}));return;}
@@ -105,6 +106,7 @@ function bootstrap(origin: string, secret: string, openComputer: boolean, connec
       });},onInvalidated:function(listener){invalidated.add(listener);return function(){invalidated.delete(listener);};}
       ${openComputer ? ",openComputer:function(){return call('openComputer');}" : ''}
       ${connect ? ",connect:function(){return call('connect');}" : ''}
+      ${voice ? ",voice:{answerOffer:function(input){return call('voiceOffer',input);},stop:function(callId){return call('voiceStop',{callId:callId});}}" : ''}
       ${setup ? ",setup:{version:1,kind:'mobile',getState:function(input){return call('setupState',input);},connectProvider:function(input){return call('setupConnect',input);},saveConfiguration:function(input){return call('setupSave',input);},cancel:function(){return call('setupCancel');}}" : ''}
     };
     Object.defineProperty(window,'aglitNativeRuntime',{configurable:false,value:Object.freeze(bridge)});
@@ -129,7 +131,7 @@ function bootstrap(origin: string, secret: string, openComputer: boolean, connec
 }
 
 /** The original product UI receives only the private runtime capability. The controlled browser is a different native surface. */
-export function NativeRuntimeWebView({ nativeRuntime, sourceUrl, computers, active = true, onOpenComputer, onDocumentReset, onViewerDiagnostic, onFullscreenChange, onClose }: NativeRuntimeWebViewProps) {
+export function NativeRuntimeWebView({ nativeRuntime, sourceUrl, computers, active = true, agentSettingsRequest = 0, onOpenComputer, onDocumentReset, onViewerDiagnostic, onFullscreenChange, onClose }: NativeRuntimeWebViewProps) {
   const openLegalDocument = useMobileLegalDocuments();
   const origin = useMemo(() => pinnedOrigin(sourceUrl), [sourceUrl]);
   const secret = useMemo(() => Crypto.randomUUID(), [nativeRuntime, sourceUrl]);
@@ -140,6 +142,16 @@ export function NativeRuntimeWebView({ nativeRuntime, sourceUrl, computers, acti
     return () => subscription.remove();
   }, []);
   const activeRef = useRef(active); activeRef.current = active;
+  const previousActive = useRef(active);
+  useEffect(() => {
+    const returningFromDesktop = active && !previousActive.current;
+    previousActive.current = active;
+    if (!returningFromDesktop) return;
+    // The retained document can still have an audit dialog/fullscreen open.
+    // Minimize returns to its chat without reloading or replacing that document.
+    ref.current?.injectJavaScript("window.dispatchEvent(new CustomEvent('aglit:native-desktop-return-to-chat'));true;");
+    onFullscreenChange?.(false);
+  }, [active, onFullscreenChange]);
   const canGoBack = useRef(false);
   useEffect(() => {
     if (!active || Platform.OS !== 'android') return;
@@ -157,9 +169,11 @@ export function NativeRuntimeWebView({ nativeRuntime, sourceUrl, computers, acti
     if (url) void Linking.openURL(url).catch(error => console.warn('[native-webview] Unable to open link', error));
   }
   const host = useRef<{
-    document: string | null; generation: number; live: boolean; requests: Set<string>; streams: Map<string, Stream>;
+    document: string | null; generation: number; live: boolean; voiceCalls: Set<string>; requests: Set<string>; streams: Map<string, Stream>;
     queue: Packet[]; inFlight: Packet | null; backlog: number; sequence: number; timer: ReturnType<typeof setTimeout> | null;
-  }>({ document: null, generation: 0, live: true, requests: new Set(), streams: new Map(), queue: [], inFlight: null, backlog: 0, sequence: 0, timer: null });
+  }>({ document: null, generation: 0, live: true, voiceCalls: new Set(), requests: new Set(), streams: new Map(), queue: [], inFlight: null, backlog: 0, sequence: 0, timer: null });
+  // Fast Refresh retains refs created before native voice was added.
+  host.current.voiceCalls ??= new Set();
 
   const computerDocument = useMemo(() => computers ? createComputerDocumentBridge({ origin, token: secret, computers,
     current: () => host.current.live,
@@ -219,6 +233,8 @@ export function NativeRuntimeWebView({ nativeRuntime, sourceUrl, computers, acti
     onFullscreenChange?.(false);
     const state = host.current;
     state.generation++; state.requests.clear();
+    for (const callId of state.voiceCalls) void nativeRuntime.voice?.stop(callId).catch(() => {});
+    state.voiceCalls.clear();
     for (const stream of state.streams.values()) { stream.closed = true; stream.close?.(); }
     state.streams.clear(); state.queue = []; state.inFlight = null; state.backlog = 0;
     if (state.timer) clearTimeout(state.timer); state.timer = null; state.document = null;
@@ -291,7 +307,7 @@ export function NativeRuntimeWebView({ nativeRuntime, sourceUrl, computers, acti
       if (frame.payload !== undefined) return;
       state.requests.delete(frame.id); terminateStream(frame.id); return;
     }
-    if (!['state', 'request', 'openStream', 'openComputer', 'connect', 'setupState', 'setupConnect', 'setupSave', 'setupCancel'].includes(frame.method) || state.requests.has(frame.id) || state.streams.has(frame.id) || state.requests.size + state.streams.size >= 32) return;
+    if (!['state', 'request', 'openStream', 'openComputer', 'connect', 'setupState', 'setupConnect', 'setupSave', 'setupCancel', 'voiceOffer', 'voiceStop'].includes(frame.method) || state.requests.has(frame.id) || state.streams.has(frame.id) || state.requests.size + state.streams.size >= 32) return;
     if (['state', 'openComputer', 'connect', 'setupCancel'].includes(frame.method) && frame.payload !== undefined) return;
     if (frame.method === 'request' || frame.method === 'openStream') {
       const input = frame.payload;
@@ -307,7 +323,22 @@ export function NativeRuntimeWebView({ nativeRuntime, sourceUrl, computers, acti
     const current = () => state.live && state.generation === generation && state.document === document && state.requests.has(frame.id);
     try {
       let result: unknown;
-      if (frame.method === 'state') result = await nativeRuntime.getConnectionState();
+      if (frame.method === 'voiceOffer' || frame.method === 'voiceStop') {
+        if (!activeRef.current || !nativeRuntime.voice || !record(frame.payload)) throw new Error('Native voice is unavailable');
+        if (frame.method === 'voiceOffer') {
+          const callId = frame.payload.callId;
+          if (typeof callId !== 'string' || !ID.test(callId)) throw new Error('Invalid voice call');
+          state.voiceCalls.add(callId);
+          try { result = await nativeRuntime.voice.answerOffer(frame.payload as never); }
+          catch (error) { state.voiceCalls.delete(callId); throw error; }
+        }
+        else {
+          if (Object.keys(frame.payload).join(',') !== 'callId' || typeof frame.payload.callId !== 'string') throw new Error('Invalid voice call');
+          await nativeRuntime.voice.stop(frame.payload.callId);
+          state.voiceCalls.delete(frame.payload.callId);
+        }
+      }
+      else if (frame.method === 'state') result = await nativeRuntime.getConnectionState();
       else if (frame.method === 'request') result = await nativeRuntime.request(frame.payload as PrivateNativeRuntimeRequest);
       else if (frame.method.startsWith('setup')) {
         if (!nativeRuntime.setup) throw new Error('Native setup is unavailable');
@@ -333,12 +364,26 @@ export function NativeRuntimeWebView({ nativeRuntime, sourceUrl, computers, acti
     } finally { if (state.generation === generation && state.document === document) state.requests.delete(frame.id); }
   }
 
-  const documentBootstrap = bootstrap(origin, secret, Boolean(onOpenComputer), Boolean(nativeRuntime.connect), Boolean(onViewerDiagnostic), Boolean(nativeRuntime.setup)) +
+  const settingsDocumentLoaded = useRef(false);
+  const sentSettingsRequest = useRef(0);
+  const requestAgentSettings = () => {
+    if (!activeRef.current || !settingsDocumentLoaded.current || !ref.current ||
+      !Number.isSafeInteger(agentSettingsRequest) || agentSettingsRequest <= sentSettingsRequest.current) return;
+    ref.current.injectJavaScript(`window.__aglitAgentSettingsRequest=${agentSettingsRequest};window.dispatchEvent(new Event('aglit-agent-settings-request'));true;`);
+    sentSettingsRequest.current = agentSettingsRequest;
+  };
+  useEffect(() => {
+    if (agentSettingsRequest === 0) sentSettingsRequest.current = 0;
+    else requestAgentSettings();
+  }, [agentSettingsRequest, active]);
+
+  const documentBootstrap = bootstrap(origin, secret, Boolean(onOpenComputer), Boolean(nativeRuntime.connect), Boolean(onViewerDiagnostic), Boolean(nativeRuntime.setup), Boolean(nativeRuntime.voice)) +
     computerBootstrap;
   return <WebView key={secret} ref={ref} style={styles.webview} source={{ uri: sourceUrl }}
     originWhitelist={['*']} injectedJavaScriptBeforeContentLoaded={documentBootstrap}
     injectedJavaScriptBeforeContentLoadedForMainFrameOnly injectedJavaScriptForMainFrameOnly
-    onMessage={event => { void onMessage({ nativeEvent: { ...event.nativeEvent } }); }} onLoadStart={() => { reset(); onDocumentReset?.(); }}
+    onLoadEnd={() => { settingsDocumentLoaded.current = true; requestAgentSettings(); }}
+    onMessage={event => { void onMessage({ nativeEvent: { ...event.nativeEvent } }); }} onLoadStart={() => { settingsDocumentLoaded.current = false; reset(); onDocumentReset?.(); }}
     // Android may skip document-start injection; both bootstraps reject duplicate installation.
     onLoadProgress={Platform.OS === 'android' ? () => { ref.current?.injectJavaScript(documentBootstrap); } : undefined}
     onShouldStartLoadWithRequest={request => {

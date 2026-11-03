@@ -30,7 +30,6 @@ export interface CustomEndpointModel {
 export interface CustomEndpointState {
   endpointUrl: string;
   endpointId?: string;
-  managedProvider?: 'aglit';
   headers: CustomHeader[];
   models: CustomEndpointModel[];
   selectedModelId: string;
@@ -83,9 +82,6 @@ export function customChatProviderSettings(
 ): ProviderModelSettings {
   if (!state.isConnected || !state.models.some(model => model.id === state.selectedModelId))
     throw new Error('Connect and select an available model first');
-  if (state.managedProvider && (state.managedProvider !== 'aglit' || state.endpointId !== 'aglit-model-proxy' ||
-      state.endpointUrl !== 'https://models.aglit.ai' || state.headers.length))
-    throw new Error('Invalid managed endpoint configuration');
   const id = state.endpointId ?? crypto.randomUUID();
   const previous = existing.find(endpoint => endpoint.id === id);
   const endpoint: RegisteredEndpoint = {
@@ -95,6 +91,6 @@ export function customChatProviderSettings(
     models: { ...previous?.models, chat: state.models },
     createdAt: previous?.createdAt ?? new Date().toISOString(), lastVerifiedAt: new Date().toISOString(), isHealthy: true,
   };
-  return { chatProvider: state.managedProvider ?? 'custom', chatModel: state.selectedModelId, chatEndpointId: id,
+  return { chatProvider: 'custom', chatModel: state.selectedModelId, chatEndpointId: id,
     customEndpoints: [...existing.filter(value => value.id !== id), endpoint] };
 }

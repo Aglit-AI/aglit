@@ -90,9 +90,8 @@ import { handleDeviceHeartbeat } from './device-heartbeat-handler';
 import { createRemoteRequestMiddleware } from './remote-access/worker-app';
 import { hasAuthorizedRemoteContext } from './remote-access/authorized-context';
 import { authenticateVmRestartRequest } from './vm-restart-auth';
-import { authenticateMusicRequest, createMusicWorker, type MusicEnv } from './music-worker';
 
-interface Env extends DatadogMetricsEnv, DatadogLogsEnv, MusicEnv, PipelineEnv, MobileBillingEnv {
+interface Env extends DatadogMetricsEnv, DatadogLogsEnv, PipelineEnv, MobileBillingEnv {
   SITES_STATE?: DurableObjectNamespace;
   VM_RESTART_STATE?: DurableObjectNamespace;
   USER_OPENED_CHATS?: KVNamespace;
@@ -168,7 +167,6 @@ const pushNotificationManagementApp = createPushNotificationManagementWorker(
   createPushNotificationManagementWorkerDependencies()
 );
 const modelsApp = createModelsWorker(createAuthenticatedPublicApiWorkerDependencies());
-const musicApp = createMusicWorker();
 const openedChatApp = createOpenedChatWorker(requireAuth);
 const chatStarApp = createChatStarWorker({ requireAuth, authorizeScope: authorizeChatStarScope });
 const userManagementRootRoutes = userManagementApp.routes;
@@ -245,6 +243,8 @@ const metadataFreeNotFoundResponse = (): Response =>
   Response.json({ error: 'Not Found' }, { status: 404 });
 
 const PARENT_PUBLIC_API_ROUTES = [
+  // Stripe authenticates this exact metadata-free callback with its raw-body HMAC.
+  buildRouteMatcher('POST', /^\/api\/subscriptions\/webhook$/),
   // Exact metadata-free static document only, never a native/remote capability.
   buildRouteMatcher('GET', /^\/setup\/local-employee$/),
   buildRouteMatcher('HEAD', /^\/setup\/local-employee$/),
@@ -385,9 +385,6 @@ const authenticateManagedDeviceApiRequest = async (
 const requireApiAuth = createDefaultDenyAuthMiddleware(
   PARENT_PUBLIC_API_ROUTES,
   async (c, next) => {
-    const music = await authenticateMusicRequest(c as Context);
-    if (music instanceof Response) return music;
-    if (music) { (c as Context).set('musicPrincipal', music); return next(); }
     const recovery = await authenticateVmRestartRequest(c.req.raw);
     if (recovery instanceof Response) return recovery;
     if (recovery) {
@@ -604,6 +601,10 @@ app.use('*', createRemoteRequestMiddleware());
 // before any dev proxy, mounted worker, tunnel, bootstrap, or asset fallback.
 app.use('*', async (c, next) => {
   const url = new URL(c.req.url);
+  if (['GET', 'HEAD'].includes(c.req.method) && ['/team', '/team/login'].includes(url.pathname))
+    return c.redirect('/?settings=teams', 308);
+  if (['GET', 'HEAD'].includes(c.req.method) && url.hostname === 'teams.aglit.ai' && ['/', '/team', '/access', '/team/login'].includes(url.pathname))
+    return c.redirect('https://console.aglit.ai/?settings=teams' + url.hash, 308);
   const pipelineRedirect=pipelinePageRedirect(url,c.req.method);
   if(pipelineRedirect){c.header('Cache-Control','private, no-store');return c.redirect(pipelineRedirect,308);}
   // The existing schema-owned email bootstrap is shared by standalone sites.
@@ -795,6 +796,8 @@ app.on('HEAD','/setup/local-employee', c => {
 });
 app.route('/', invitationPublicSurfaces);
 
+// Browser fallback is the same public, metadata-free icon as the declared PNG.
+app.on(['GET', 'HEAD'], ['/favicon.ico', '/apple-touch-icon.png', '/remote-access/favicon.ico'], c => c.redirect('/favicon.png', 302));
 app.get('/favicon.png', c => serveRemoteDeviceSurfaceAsset(c));
 app.on('HEAD', '/favicon.png', c => serveRemoteDeviceSurfaceAsset(c));
 // OAuth providers return the browser to this SPA route before an Aglit session
@@ -822,13 +825,12 @@ app.post('/api/device-recovery/result', c => c.json({ error: 'Device signature r
 // userManagementApp also owns top-level routes like /auth/email/* and /me/*.
 app.post('/api/devices/heartbeat', handleDeviceHeartbeat);
 app.route('/api/subdomains', publicSubdomainManagementApp);
-// Music has already passed consolidated auth. Keep its dedicated worker
-// principal out of the human-only service catch-all middleware.
-app.route('/api/users', musicApp);
 // Public installer handlers must finish before the mounted user worker's
 // wildcard authentication. The consolidated boundary still admits only the
 // exact GET download exceptions; private and malformed routes stay protected.
 app.route('/', createPublicCustomerDownloadWorker());
+// Subscription callbacks verify Stripe signatures before the human-only catch-all.
+app.route('/api/subscriptions', subscriptionManagementApp);
 app.route('/', userManagementApp);
 app.route('/', pushNotificationManagementApp);
 app.route('/api/users', userManagementApp);
@@ -837,7 +839,6 @@ app.route('/api/users', pushNotificationManagementApp);
 app.route('/api/users', chatStarApp);
 app.route('/api/users', openedChatApp);
 app.route('/api/companies', companyManagementApp);
-app.route('/api/subscriptions', subscriptionManagementApp);
 app.route('/api/push', pushNotificationApp);
 app.route('/api/models', modelsApp);
 
@@ -863,7 +864,6 @@ validatePublicApiRouteSpecCoverage({
       ...PUBLIC_API_ROUTE_SPEC_VALIDATION_CONFIG.serviceConfigs[1],
       routes: [
         ...chatStarApp.routes,
-        ...musicApp.routes,
         ...openedChatApp.routes,
         ...userManagementApiRoutes,
         ...pushNotificationManagementApp.routes,

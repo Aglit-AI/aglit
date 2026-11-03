@@ -1,5 +1,6 @@
+import { supportsCodexVoice } from '@aglit-ai/runtime-api/provider/codex-voice';
 import { ToolPreviewScopeContext } from '../tool-previews/ToolPreviewScopeContext';
-import { isMobileNativeRuntimeView, mobileNativeRuntimeBridge } from '../../../api/private-native-runtime';
+import { isMobileNativeRuntimeView, mobileNativeRuntimeBridge, mobileNativeRuntimeVoiceAvailable } from '../../../api/private-native-runtime';
 import { resolveSessionAssetSrc } from '@/components/shared/SecureMedia';
 import { SessionAudioPlayer } from './SessionAudioPlayer';
 import { useSessionAudioPlayback } from './useSessionAudioPlayback';
@@ -33,7 +34,7 @@ import { isElectronDesktopContext } from '../../../config/app-execution-context'
 import { sessionEventsManager } from '../../../hooks/internal/sessionEventsManager';
 import { useConversationPipeline } from '../../../hooks/useConversationPipeline';
 import { useEscapeToClose } from '../../../hooks/useEscapeToClose';
-import { useVoiceWithFallback } from '../../../hooks/useVoiceWithFallback';
+import { useOAuthRealtimeVoice } from '../../../hooks/useOAuthRealtimeVoice';
 import { createDesktopPublicApiClient } from '../../../lib/publicApiClient';
 import { resolveTeamRealtimeVoiceSettings } from '../../../utils/teamRealtimeVoiceSettings';
 import { useOAuthVoiceTimeline } from '../../../hooks/useOAuthVoiceTimeline';
@@ -257,7 +258,12 @@ function openNativeMobileDesktop(stream: LiveStream | null | undefined): boolean
     stream.captureTransport === 'native-screenshot-frames';
   const bridge = isMobileNativeRuntimeView() && (stream?.type === 'desktop' || nativeBrowser) ? mobileNativeRuntimeBridge() : null;
   if (!bridge?.openComputer) return false;
-  void bridge.openComputer().catch(error => console.warn('[ChatDialog] Failed to open native computer:', error));
+  // Defer one microtask so mount-time launch effects cannot precede the
+  // retained chat's presentation listener.
+  queueMicrotask(() => {
+    window.dispatchEvent(new CustomEvent('aglit:native-desktop-return-to-chat'));
+    void bridge.openComputer!().catch(error => console.warn('[ChatDialog] Failed to open native computer:', error));
+  });
   return true;
 }
 
@@ -2009,16 +2015,19 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const agent = resolvedAgent;
   const agentConfig = resolvedApiAgent;
   const resolvedAgentName = useMemo(() => {
+    const sessionName =
+      (currentSession?.agentId === agentId ? currentSession.agentName?.trim() : '') ||
+      (initialSession?.agentId === agentId ? initialSession.agentName?.trim() : '');
+    if (sessionName) {
+      return sessionName;
+    }
     const name = agent?.name?.trim();
     if (name && name.length > 0) {
       return name;
     }
-    const sessionName = currentSession?.agentName?.trim() || initialSession?.agentName?.trim();
-    if (sessionName) {
-      return sessionName;
-    }
     return 'Assistant';
-  }, [agent?.name, currentSession?.agentName, initialSession?.agentName]);
+  }, [agent?.name, agentId, currentSession?.agentId, currentSession?.agentName,
+    initialSession?.agentId, initialSession?.agentName]);
   const queueing = queueSubmitting;
   useProviderQuotaDialogSync({
     currentSession,
@@ -3089,6 +3098,14 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const autopilotConfirmResolverRef = useRef<((value: boolean) => void) | null>(null);
   const skipIntroOnToggleRef = useRef(false);
   const systemChatProvider = useProviderSettingsStore(state => state.chatProvider);
+  const configuredVoiceProvider: string | undefined = resolvedApiAgent?.providerSettings?.chatProvider ?? agent?.providerSettings?.chatProvider;
+  const voiceAvailable = supportsCodexVoice(
+    !configuredVoiceProvider || configuredVoiceProvider === 'system' ? systemChatProvider : configuredVoiceProvider,
+    mobileNativeRuntimeVoiceAvailable()
+  );
+  useEffect(() => {
+    if (!voiceAvailable) setIsVoiceMode(false);
+  }, [voiceAvailable, setIsVoiceMode]);
   const systemVisionProvider = useProviderSettingsStore(state => state.visionProvider);
   const setPreferredUIMode = useProviderSettingsStore(state => state.setPreferredUIMode);
   const remoteCameraControlsRef = useRef<RemoteCameraApprovalControls | null>(null);
@@ -3809,7 +3826,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     connectWebSocket,
     disconnectWebSocket,
     sendTextMessage: sendTextMessageViaWs, // Send text through voice websocket for TTS
-  } = useVoiceWithFallback({
+  } = useOAuthRealtimeVoice({
     sessionId: sessionIdForStreams ?? '',
     agentId, // Required prop - validation is done before starting voice mode
     agentName: resolvedAgentName, // For intent classification context
@@ -3819,7 +3836,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     ttsSpeedOverride: agent?.providerSettings?.ttsSpeed ?? null,
     deviceId: selectedAudioDeviceId, // User-selected microphone
     debug: false,
-    disabled: false,
+    disabled: !voiceAvailable,
     isTTSPlaying, // Pause audio capture while TTS is playing to avoid echo
     serverLoop: voiceServerLoopEnabled,
     wakeWords: resolvedWakeWords, // Prefer prop (from overlay init) over agent config
@@ -5106,10 +5123,10 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     ) {
       return;
     }
-    lastHandledApprovalDialogOpenRequestRef.current = textTimelineApprovalDialogOpenRequestNonce;
     if (!effectivePendingApproval) {
       return;
     }
+    lastHandledApprovalDialogOpenRequestRef.current = textTimelineApprovalDialogOpenRequestNonce;
     clearDismissedApproval();
     setShowAvatarApprovalDialog(true);
   }, [
@@ -5763,6 +5780,19 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     setIsSplitStreamPaneCollapsed(false);
     setIsRemoteSurfaceChatOpen(true);
   }, [isRemoteScopedWorkspaceStreamSurface]);
+  const handleNativeDesktopClosed = useCallback(() => {
+    if (!isMobileNativeRuntimeView()) return;
+    setActivityDialogStream(null);
+    setHasExplicitPublicStreamExpansion(false);
+    setIsSplitStreamPaneCollapsed(true);
+    setTerminalDialogOpen(false);
+    closeLiveStreamWithTracking();
+    if (isRemoteScopedWorkspaceStreamSurface) setIsRemoteSurfaceChatOpen(true);
+  }, [closeLiveStreamWithTracking, isRemoteScopedWorkspaceStreamSurface, setTerminalDialogOpen]);
+  useEffect(() => {
+    window.addEventListener('aglit:native-desktop-return-to-chat', handleNativeDesktopClosed);
+    return () => window.removeEventListener('aglit:native-desktop-return-to-chat', handleNativeDesktopClosed);
+  }, [handleNativeDesktopClosed]);
   const handleRemoteSurfaceToggleChat = useCallback(() => {
     if (!isRemoteScopedWorkspaceStreamSurface) {
       return;
@@ -5894,22 +5924,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     if (!sessionIdForStreams) return;
     setSessionMetadata(sessionIdForStreams, agentId, resolvedAgentName ?? null);
   }, [sessionIdForStreams, agentId, resolvedAgentName, setSessionMetadata]);
-
-  const handleFollowUpSuggestionClick = useCallback(
-    (suggestion: string) => {
-      const normalizedSuggestion = suggestion.trim();
-      if (normalizedSuggestion.length > 0) {
-        trackChatInteraction('chat_follow_up_suggestion_selected', {
-          suggestion_length: normalizedSuggestion.length,
-        });
-      }
-      if (isVoiceMode && normalizedSuggestion) {
-        showTransientLastUserMessage(normalizedSuggestion);
-      }
-      handleExamplePhraseClick(suggestion);
-    },
-    [handleExamplePhraseClick, isVoiceMode, showTransientLastUserMessage, trackChatInteraction]
-  );
 
   useEffect(() => {
     const pendingMessage = pendingWakeWordMessageDirect?.trim();
@@ -6648,14 +6662,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         onClick: openProviderQuotaDialog,
       }
     : null;
-  const suppressInputSuggestions =
-    stopAvailable ||
-    isChatActive ||
-    chatSessionRecordActive ||
-    hasRemoteChatSessionContext ||
-    loading ||
-    hydratingSession ||
-    localSendPending;
   // Empty new chats hydrate with zero messages. Treating that as input loading
   // turns Send into Stop and swallows the first user message.
   const shouldShowHydrationAsInputLoading =
@@ -6973,7 +6979,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
                       }
                       displayName={
                         isDesktopStream(stream)
-                          ? (effectiveRemoteDevice?.deviceName ??
+                          ? (resolvedAgentName ??
+                            effectiveRemoteDevice?.deviceName ??
                             stream.displayName ??
                             stream.windowName ??
                             stream.appName ??
@@ -7060,6 +7067,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           showEnqueueButtonOverride={showQueuePendingButton}
           layout={inlineMode ? 'inline' : 'default'}
           voiceInputMode={resolvedVoiceInputMode}
+          voiceAvailable={voiceAvailable}
           voiceModeActiveOverride={isVoiceMode}
           allowAppCapture={resolvedAllowAppCapture}
           allowCameraCapture={resolvedAllowCameraCapture}
@@ -7072,21 +7080,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
             localSendPending ||
             stopAvailable
           }
-          suggestions={{
-            followUpSuggestions: suppressInputSuggestions
-              ? []
-              : sessionForTimeline?.followUpSuggestions,
-            prewarmSuggestions: [],
-            learnedSuggestions: [],
-            awaitingUserMessage:
-              !suppressInputSuggestions &&
-              userMessageSentCounter === 0 &&
-              !sessionForTimeline.messages?.some(
-                message => message.role === 'user' && !message.hidden
-              ) &&
-              awaitingUserMessage,
-            onSuggestionClick: handleFollowUpSuggestionClick,
-          }}
           quotaNotice={providerQuotaNotice ?? undefined}
           todo={{
             onQueueClick: handleQueue,
@@ -7120,6 +7113,10 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         ? 'Close terminal'
         : 'Close desktop';
   const handleClosePublicStreamPane = useCallback(() => {
+    if (isMobileNativeRuntimeView() && !(isRemoteScopedWorkspaceStreamSurface && isRemoteSurfaceChatOpen)) {
+      handleNativeDesktopClosed();
+      return;
+    }
     if (isRemoteScopedWorkspaceStreamSurface && isRemoteSurfaceChatOpen) {
       setIsRemoteSurfaceChatOpen(false);
       setIsSplitStreamPaneCollapsed(false);
@@ -7133,6 +7130,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     closeLiveStreamWithTracking();
   }, [
     closeLiveStreamWithTracking,
+    handleNativeDesktopClosed,
     isRemoteScopedWorkspaceStreamSurface,
     isRemoteSurfaceChatOpen,
     isTerminalVisibleInPublicPane,
@@ -7199,7 +7197,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       <X className="h-4 w-4" />
     </button>
   );
-  const mobileLandscapeStreamBackButton = isMobileLandscapeSplitViewport ? (
+  const mobileLandscapeStreamBackButton = isMobileLandscapeSplitViewport && !isMobileNativeRuntimeView() ? (
     <button
       type="button"
       onClick={event => {
@@ -7217,7 +7215,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     </button>
   ) : null;
   const mobileStreamOnlyBackButton =
-    isCompactPublicViewport && shouldRenderPublicStreamOnlyLayout ? (
+    isCompactPublicViewport && shouldRenderPublicStreamOnlyLayout && !isMobileNativeRuntimeView() ? (
       <button
         type="button"
         onClick={event => {
@@ -7346,6 +7344,10 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           suppressInternalLandscapeRotation={isMobileLandscapeSplitViewport}
           suppressStatusOverlay={!isPersistentLiveStreamExpanded}
           onToggleFullscreen={() => {
+            if (isPersistentLiveStreamExpanded && isMobileNativeRuntimeView()) {
+              handleNativeDesktopClosed();
+              return;
+            }
             setHasExplicitPublicStreamExpansion(value => !value);
           }}
           onClose={handleClosePublicStreamPane}

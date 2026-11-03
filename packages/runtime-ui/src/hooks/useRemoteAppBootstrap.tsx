@@ -49,13 +49,11 @@ import {
   getRemoteSessionToken,
   isRemoteAccessAuthReady,
   resolveRemoteRuntimeApiBaseUrl,
-  resolveWorkspaceIconUrl,
   setPublicChatAuthSessionId,
 } from '../config/api';
 import { matchRemoteRoute } from '../config/remote-route-paths';
 import { isRemoteDevHostLocation } from '../config/remote-route-paths';
 import { applyRemoteRuntimeWindowState, getRemoteRuntime } from '../config/remote-runtime';
-import { getVanityBrandingForHostname } from '../config/vanityBranding';
 import { useDocumentVisibility } from '../hooks/useDocumentVisibility';
 import { useRemoteRouteBootstrapState } from './useRemoteRouteBootstrapState';
 import { useRemoteUserDeviceNames } from '../hooks/useRemoteUserDeviceNames';
@@ -261,7 +259,7 @@ interface RemoteWorkspaceBootstrapPayload {
 
 const IOS_APP_STORE_URL = 'https://apps.apple.com/us/app/aglit-ai/id6754395814';
 const ANDROID_PLAY_STORE_URL = 'https://play.google.com/store/apps/details?id=ai.aglit.mobile';
-const REMOTE_WORKSPACE_DEFAULT_TITLE = 'Aglit AI';
+const REMOTE_WORKSPACE_DEFAULT_TITLE = 'Aglit Console';
 const REMOTE_WORKSPACE_DEFAULT_ICON_PATH = '/favicon.png';
 const REMOTE_SESSION_PINNED_DEVICE_STORAGE_KEY = 'aglit.remoteSession.pinnedDeviceId';
 const readTrimmedString = (value: unknown): string | null =>
@@ -452,21 +450,6 @@ const upsertDocumentLinkHref = (rel: string, href: string): void => {
   link.setAttribute('href', href);
 };
 
-const resolveRemoteWorkspaceDocumentIconHref = (
-  access: Pick<WorkspaceAccessPayload, 'workspaceId' | 'companyLogoUrl'>
-): string | null => {
-  const vanityBranding =
-    typeof window !== 'undefined' ? getVanityBrandingForHostname(window.location.hostname) : null;
-  const vanityLogo = firstMeaningfulLabel(vanityBranding?.companyLogoUrl);
-  if (vanityLogo) {
-    return vanityLogo;
-  }
-  if (!isRemoteAccessAuthReady()) {
-    return null;
-  }
-  return resolveWorkspaceIconUrl(access.workspaceId, firstMeaningfulLabel(access.companyLogoUrl));
-};
-
 const applyRemoteWorkspaceDocumentBranding = (
   access: Partial<WorkspaceAccessPayload> | null | undefined
 ): void => {
@@ -476,11 +459,8 @@ const applyRemoteWorkspaceDocumentBranding = (
 
   document.title = resolveRemoteEmployeeDocumentTitle(access, REMOTE_WORKSPACE_DEFAULT_TITLE);
 
-  const iconHref =
-    resolveRemoteWorkspaceDocumentIconHref({
-      workspaceId: access?.workspaceId || '',
-      companyLogoUrl: access?.companyLogoUrl,
-    }) || REMOTE_WORKSPACE_DEFAULT_ICON_PATH;
+  // Browser favicon requests cannot carry the signed device/session headers used for private logos.
+  const iconHref = REMOTE_WORKSPACE_DEFAULT_ICON_PATH;
   upsertDocumentLinkHref('icon', iconHref);
   upsertDocumentLinkHref('shortcut icon', iconHref);
   upsertDocumentLinkHref('apple-touch-icon', iconHref);

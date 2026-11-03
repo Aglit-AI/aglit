@@ -3,7 +3,7 @@ import { useRemoteConnectionFailureNotice } from './hooks/useRemoteConnectionFai
 import { parseTeamInvitationUrl } from '@aglit-ai/types';
 import { type TypedTFunction, useTypedTranslation } from '@/i18n';
 
-import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import React, { lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import {
   type RemoteRouteChangedEventDetail,
@@ -22,7 +22,6 @@ import { CompanyEmailLoginDialog } from './components/CompanyEmailLoginDialog';
 import { ConfirmDialog, Dialog } from './components/Dialog';
 import { ErrorToastContainer } from './components/ErrorToast';
 import { installEmployeeChatLinkInterceptor } from './components/employeeChatLinkNavigation';
-import { Sidebar } from './components/Sidebar';
 import { ToastContainer } from './components/ToastNotification';
 import { UpdateDialogContainer } from './components/UpdateDialog';
 import { UpgradePlanDialog } from './components/UpgradePlanDialog';
@@ -30,10 +29,6 @@ import { UniversalChatDock } from './components/chat/multi-chat/UniversalChatDoc
 import { RemoteWorkspaceShellBoundary } from './components/aglit/RemoteWorkspaceShellBoundary';
 import { RemoteEmployeeUnavailable } from './components/aglit/RemoteEmployeeUnavailable';
 import { LocalEmployeeSetupPage } from './components/setup/LocalEmployeeSetupPage';
-import {
-  ProviderSetupDialog,
-  VisionProviderSetupDialog,
-} from './components/setup/ProviderSetupDialog';
 import { getApiBaseUrl } from './config/api';
 import {
   isBrowserHostedAppContext,
@@ -64,17 +59,6 @@ import { useWebPushNotifications } from './hooks/useWebPushNotifications';
 import { useWorkspace } from './hooks/useWorkspace';
 import { useWorkspaceBranding, useWorkspaceThemeStyle } from './hooks/useWorkspaceBranding';
 import { NewChatPage } from './pages/NewChatPage';
-import { RemoteTwoFactorPage } from './pages/RemoteTwoFactorPage';
-import { TasksPage } from './pages/TasksPage';
-import { WorkspacePage } from './pages/aglits/WorkspacePage';
-import { AppsPage } from './pages/apps/AppsPage';
-import { BrowserPage } from './pages/browser/BrowserPage';
-import { ContainersPage } from './pages/containers/ContainersPage';
-import { DevicesPage } from './pages/devices/DevicesPage';
-import { DevicesPrintersPage } from './pages/devices/DevicesPrintersPage';
-import { DevicesSmartHomePage } from './pages/devices/DevicesSmartHomePage';
-import { DevicesTvPage } from './pages/devices/DevicesTvPage';
-import { SkillsPage } from './pages/skills/SkillsPage';
 import { useAgentStore } from './stores/agentStore';
 import { View, usePageStore } from './stores/pageStore';
 import { useProfileNavigationStore } from './stores/profileNavigationStore';
@@ -96,6 +80,23 @@ import { TeamInvitationPage } from './components/settings/TeamInvitationPage';
 import { buildRemoteWorkspaceHomepageLoginUrl } from './utils/remoteWorkspaceAuthRedirect';
 import { type SetupStepKey } from './utils/setupChecks';
 import { getUserTierFromPlan } from './utils/subscriptionPlans';
+
+// Load secondary pages only when the user opens them.
+const Sidebar = lazy(() => import('./components/Sidebar').then(module => ({ default: module.Sidebar })));
+const ProviderSetupDialog = lazy(() => import('./components/setup/ProviderSetupDialog').then(module => ({ default: module.ProviderSetupDialog })));
+const VisionProviderSetupDialog = lazy(() => import('./components/setup/ProviderSetupDialog').then(module => ({ default: module.VisionProviderSetupDialog })));
+const RemoteTwoFactorPage = lazy(() => import('./pages/RemoteTwoFactorPage').then(module => ({ default: module.RemoteTwoFactorPage })));
+
+const TasksPage = lazy(() => import('./pages/TasksPage').then(module => ({ default: module.TasksPage })));
+const WorkspacePage = lazy(() => import('./pages/aglits/WorkspacePage').then(module => ({ default: module.WorkspacePage })));
+const AppsPage = lazy(() => import('./pages/apps/AppsPage').then(module => ({ default: module.AppsPage })));
+const BrowserPage = lazy(() => import('./pages/browser/BrowserPage').then(module => ({ default: module.BrowserPage })));
+const ContainersPage = lazy(() => import('./pages/containers/ContainersPage').then(module => ({ default: module.ContainersPage })));
+const DevicesPage = lazy(() => import('./pages/devices/DevicesPage').then(module => ({ default: module.DevicesPage })));
+const DevicesPrintersPage = lazy(() => import('./pages/devices/DevicesPrintersPage').then(module => ({ default: module.DevicesPrintersPage })));
+const DevicesSmartHomePage = lazy(() => import('./pages/devices/DevicesSmartHomePage').then(module => ({ default: module.DevicesSmartHomePage })));
+const DevicesTvPage = lazy(() => import('./pages/devices/DevicesTvPage').then(module => ({ default: module.DevicesTvPage })));
+const SkillsPage = lazy(() => import('./pages/skills/SkillsPage').then(module => ({ default: module.SkillsPage })));
 
 const resolveSkipSetupFlag = (): boolean => {
   if (
@@ -257,6 +258,11 @@ const isRemoteScopedRouteLocation = (): boolean => {
 };
 
 export default function App(props: AppProps = {}) {
+  useEffect(() => {
+    const requested = new URLSearchParams(window.location.search).get('settings');
+    if (requested === 'teams' || requested === 'pipelines')
+      useSettingsStore.getState().openSettings('account', 'account-' + requested);
+  }, []);
   if (isPrivateNativeRuntimeView()) return <AppShell {...props} remoteScoped={false} />;
   // Hosted entry pages share employee authentication and never bootstrap a local desktop.
   const isHostedBrowser =
@@ -329,12 +335,12 @@ function RemoteScopedApp() {
   }, [shouldRedirectBrowserHostedRemoteLogin]);
 
   if (remote.status === 'needs_2fa') {
-    return <RemoteTwoFactorPage
+    return <React.Suspense fallback={<div className="flex h-screen items-center justify-center"><div className="aglit-remote-loading-mark" aria-label="Loading Aglit" /></div>}><RemoteTwoFactorPage
       onComplete={remote.onTwoFactorComplete}
       targetDeviceName={remote.remoteHeaderDevices.find(
         device => device.deviceId === remote.remoteHeaderSelectedDeviceId
       )?.deviceName}
-    />;
+    /></React.Suspense>;
   }
 
   // Employee connection failures must never replace account navigation. This
@@ -2231,7 +2237,7 @@ function AppShell({
         }`}
       >
         {showSharedShell ? (
-          <Sidebar
+          <React.Suspense fallback={null}><Sidebar
             onNavigate={handleSidebarClick}
             currentView={effectiveView}
             collapsed={sidebarCollapsed}
@@ -2241,7 +2247,7 @@ function AppShell({
             remoteAccountSecondaryLabel={effectiveRemoteAccountSecondaryLabel}
             onRemoteAccountLogout={effectiveOnRemoteAccountLogout}
             canAccessWorkspacePage={canAccessWorkspacePage}
-          />
+          /></React.Suspense>
         ) : null}
 
         <main className="relative flex-1">
@@ -2426,13 +2432,13 @@ function AppShell({
       ) : null}
 
       {!remoteScoped && initialSetupChecked && showProviderSetupDialog && (
-        <ProviderSetupDialog isOpen={showProviderSetupDialog} onClose={handleCloseProviderSetup} />
+        <React.Suspense fallback={null}><ProviderSetupDialog isOpen={showProviderSetupDialog} onClose={handleCloseProviderSetup} /></React.Suspense>
       )}
       {!remoteScoped && initialSetupChecked && showVisionProviderSetupDialog && (
-        <VisionProviderSetupDialog
+        <React.Suspense fallback={null}><VisionProviderSetupDialog
           isOpen={showVisionProviderSetupDialog}
           onClose={handleCloseVisionProviderSetup}
-        />
+        /></React.Suspense>
       )}
 
       <Dialog

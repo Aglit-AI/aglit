@@ -23,8 +23,8 @@ explicit legacy DNS records are separate and are not changed by these helpers.
   `~/.aglit-ai/development/private-dev-api`.
 - `scripts/dev/start-private-dev-web.cjs`: existing website, app and Desktop Vite
   configurations, isolated caches, source aliases and private HMR routing.
-- `packages/mobile-app/scripts/prepare-development-client.cjs <new output>`:
-  snapshots authored native files into a fresh Pipeline directory; replaces Dev
+- `packages/mobile-app/scripts/prepare-development-client.cjs <new output> --build <number> --native-ref <commit>`:
+  snapshots authored native files from the selected committed baseline into a fresh Pipeline directory; replaces Dev
   bundle identifiers, app group, callback scheme, icon and pinned Metro URL.
   JavaScript source remains linked to the checkout. This does not build/upload.
 - `packages/mobile-app/scripts/start-development-client.cjs <prepared output>`:
@@ -43,6 +43,22 @@ private-web,metro}`. Their logs and generated native outputs live under the
 owning Pipeline directory. Restart only the relevant owned agent after a helper
 change. Ordinary source changes use Vite HMR or Metro Fast Refresh.
 
+The console renderer's HTML adapter (`serve-private-dev-renderer.cjs`, port
+58885) defaults to the existing Desktop Vite server on 58884. The Worker still
+owns authenticated document injection and API routing; source modules and the
+HMR WebSocket retain their existing private gateway routes. Preserve Vite's
+dependency cache. Prebundle linked CommonJS leaves used by the browser (such as
+`@aglit-ai/runtime-api/provider/codex-voice`) rather than bundling React workspace
+source, which would prevent its hot updates.
+
+Keep `ai.aglit.development.renderer`, the full bundle watcher, disabled during
+source iteration so each edit does not also rebuild the entire renderer.
+Previously opened bundled tabs retain their hashed assets; reload once to enter
+HMR. An unavailable Vite server returns a source-recovery response instead of
+silently presenting stale bundled UI. `AGLIT_PRIVATE_RENDERER_MODE=bundled` is an
+explicit adapter mode for separate bundle acceptance; it requires an available
+bundle and does not start its builder. Native mobile Metro fallback is separate.
+
 ## Native scene lifecycle
 
 The iOS 27 SDK requires scene adoption. The isolated Dev preparer declares a
@@ -59,17 +75,42 @@ development JavaScript and Fast Refresh. The normal native packager provider is
 also pinned to private HTTPS rather than guessing a LAN address.
 After React loads, the connection adapter checks the private manifest, admits
 only HTTPS Metro assets on `metro.aglit.app`, and uses React Native reload to
-connect live source. It retries while active and shows bundled/live status.
+connect live source. It retries while active and records connection state in native logs without an on-screen banner.
 An unreachable private server keeps the bundled UI; private API operations still
 require Tailscale. A manifest alone does not prove a visible Aglit window. Verify native startup on a
 physical phone before uploading, and distinguish its OS from the reporting phone.
 
 ## Signing and operation
 
+Aglit (Dev) internal TestFlight builds run directly on Brian; they do not require
+the Pipeline UI or runner registration. Build periodically when native changes
+need phone validation or the installed TestFlight build needs replacement. Keep
+compilation, native libraries, archives and signing on Brian, with generated
+outputs under his `~/.aglit-ai/pipelines` directory. That directory name does not
+require Pipeline orchestration. Agle coordinates and may perform physical-phone
+QA, but must not run builds. Production mobile releases retain their Pipeline
+workflow and gates.
+
 Builds must use the canonical heavy-build admission, native input preparation,
 compiler cache ownership and existing distribution keychain. The native input
 helper pins the device SDK and target C/C++ compilers through `xcrun --sdk
 iphoneos`; `/usr/bin/python3` can otherwise supply a host macOS SDKROOT.
+
+Generated Dev projects may reuse image and launch resources only through
+`scripts/deploy/ios-development-compiled-resources.cjs`. Its admission pins the
+verified Dev4 public resource bytes and requires unchanged generated icon and
+storyboard inputs plus the frozen preparation recipe. Revalidate the receipt
+after applying resources and verify archived resource hashes. Changed inputs
+fail admission and need a newly reviewed producer; do not install Simulator
+components to bypass that failure. Native code, device SDK selection, compiler
+ownership and signing still use the normal build path.
+
+An empty default keychain search list or zero reported signing identities does
+not prove the signing key is missing. Inspect the explicit keychain used by the
+existing release workflow before issuing or revoking certificates, and preserve
+its existing access controls. Identity discovery alone is insufficient: require
+an actual signing operation and signature verification on the owned output.
+
 Export only with
 Dev profiles and `testFlightInternalTestingOnly=true`. Never call production
 release defaults or change the shared production Xcode project for Dev signing.

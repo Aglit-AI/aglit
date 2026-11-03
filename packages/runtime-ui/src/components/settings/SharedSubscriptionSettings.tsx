@@ -1,20 +1,20 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { Check, Sparkles } from 'lucide-react';
 import type { PublicApiSchema } from '@aglit-ai/types';
 import type { createDesktopPublicApiClient } from '../../lib/publicApiClient';
 import type { MacStoreBillingRequest, MacStoreBillingResult } from '../../../../host-setup-shared/src/contracts/mac-store-billing';
 import { WINDOWS_STORE_PRODUCTS, type WindowsStorePlan, type WindowsStoreBillingRequest, type WindowsStoreBillingResult } from '../../../../host-setup-shared/src/contracts/windows-store-billing';
 import subscriptionCopy from '../../../../host-setup-shared/src/ui/subscription-copy.json';
-import productIntro from '../../../../host-setup-shared/src/ui/product-intro-copy.json';
 import releasePolicy from '../../../../host-setup-shared/src/billing/release-policy.json';
 
 type Status = PublicApiSchema.components['schemas']['SubscriptionAccessStatus'];
 type StoreBridge = { request(input: WindowsStoreBillingRequest): Promise<WindowsStoreBillingResult> };
-const storeNames = { apple: 'App Store', google: 'Google Play', microsoft: 'Microsoft Store' };
+const storeNames = { apple: 'App Store', google: 'Google Play', microsoft: 'Microsoft Store', stripe: 'Stripe' };
 const managementLinks = { apple: 'https://apps.apple.com/account/subscriptions', google: 'https://play.google.com/store/account/subscriptions', microsoft: 'https://account.microsoft.com/services' };
 
-type Props = { userId?: string; client: ReturnType<typeof createDesktopPublicApiClient>; nativeStatus?: () => Promise<Status>; openExternal?: (url: string) => Promise<void>; checkoutIntent?: () => number | null };
+type Props = { userId?: string; client: ReturnType<typeof createDesktopPublicApiClient>; nativeStatus?: () => Promise<Status>; openExternal?: (url: string) => Promise<void>; checkoutIntent?: () => number | null; nativeCheckout?: () => Promise<{ url?: string }> };
 export function SharedSubscriptionSettings(props: Props) {
-  return releasePolicy.paidAccessEnabled ? <PaidSubscriptionSettings {...props} /> : <FreeReleaseSettings openExternal={props.openExternal} />;
+  return releasePolicy.webCheckoutEnabled || releasePolicy.purchasesEnabled ? <PaidSubscriptionSettings {...props} /> : <FreeReleaseSettings openExternal={props.openExternal} />;
 }
 
 function FreeReleaseSettings({ openExternal }: Pick<Props, 'openExternal'>) {
@@ -25,22 +25,21 @@ function FreeReleaseSettings({ openExternal }: Pick<Props, 'openExternal'>) {
     event.preventDefault();
     void (nativeLinks ? nativeLinks.open(link) : openExternal!(url)).catch(() => setError('Unable to open this page. Try again.'));
   };
-  return <section className="space-y-4 rounded-xl border border-neutral-200 bg-white p-5 text-sm text-neutral-950 dark:border-neutral-800 dark:bg-neutral-950 dark:text-neutral-50" aria-label="Free personal access">
-    <h3 className="font-medium">Free personal access</h3>
-    <p>{productIntro.freeReleaseNotice}</p>
-    <p>{subscriptionCopy.aiCredits}</p>
-    <p>{productIntro.enterpriseLabel} <a className="underline" href={`mailto:${productIntro.enterpriseEmail}`}>{productIntro.enterpriseEmail}</a>.</p>
+  return <section className="space-y-4 bg-white py-1 text-sm text-black" aria-label="Aglit Pro">
+    <h3 className="font-medium">{subscriptionCopy.title}</h3>
+    <p>{subscriptionCopy.description}</p>
+    <p>{subscriptionCopy.accountTrial}</p>
     <p className="flex flex-wrap gap-4 text-xs">
       <a className="underline" href="https://aglit.ai/privacy/" onClick={event => follow(event, 'privacy', 'https://aglit.ai/privacy/')} target="_blank" rel="noreferrer">Privacy</a>
       <a className="underline" href="https://www.apple.com/legal/internet-services/itunes/dev/stdeula/" onClick={event => follow(event, 'eula', 'https://www.apple.com/legal/internet-services/itunes/dev/stdeula/')} target="_blank" rel="noreferrer">Terms of Use (Apple Standard EULA)</a>
     </p>
-    <details><summary>Manage an existing subscription</summary><p className="mt-2">Free use does not automatically cancel an existing subscription. Manage or cancel it in the store where you subscribed.</p><p className="mt-2 flex flex-wrap gap-4 text-xs">{Object.entries(managementLinks).map(([store, url]) => <a className="underline" href={url} key={store} onClick={event => follow(event, store as keyof typeof managementLinks, url)} target="_blank" rel="noreferrer">{storeNames[store as keyof typeof storeNames]}</a>)}</p></details>
+    <details><summary>Manage an existing subscription</summary><p className="mt-2">Manage or cancel your subscription in the store where you subscribed.</p><p className="mt-2 flex flex-wrap gap-4 text-xs">{Object.entries(managementLinks).map(([store, url]) => <a className="underline" href={url} key={store} onClick={event => follow(event, store as keyof typeof managementLinks, url)} target="_blank" rel="noreferrer">{storeNames[store as keyof typeof storeNames]}</a>)}</p></details>
     {error ? <p role="alert">{error}</p> : null}
   </section>;
 }
 
-function PaidSubscriptionSettings({ userId, client, nativeStatus, openExternal, checkoutIntent }: Props) {
-  const native = (window as unknown as { electronAPI?: { windowsStoreBilling?: StoreBridge; macStoreBilling?: { request(input: MacStoreBillingRequest): Promise<MacStoreBillingResult> } } }).electronAPI;
+function PaidSubscriptionSettings({ userId, client, nativeStatus, openExternal, checkoutIntent, nativeCheckout }: Props) {
+  const native = (window as unknown as { electronAPI?: { platform?: string; windowsStoreBilling?: StoreBridge; macStoreBilling?: { request(input: MacStoreBillingRequest): Promise<MacStoreBillingResult> } } }).electronAPI;
   const mac = native?.macStoreBilling, bridge = mac ?? native?.windowsStoreBilling;
   const mobilePlans = (window as unknown as { ReactNativeWebView?: { postMessage(message: string): void } }).ReactNativeWebView;
   const [status, setStatus] = useState<Status | null>(null);
@@ -60,7 +59,7 @@ function PaidSubscriptionSettings({ userId, client, nativeStatus, openExternal, 
     // A failed silent StoreKit lookup must not discard the verified account
     // status or prevent an explicit purchase/restore from opening StoreKit.
     setStatus(next);
-    if (mac && recoverCurrent && !next.entitled) {
+    if (mac && recoverCurrent && !next.hasSubscription) {
       // Pending approvals and reinstalls recover without another checkout or a
       // silent AppStore.sync prompt. Every native result still needs the server.
       const current = await mac.request({ action: 'current', appleAccountToken: next.appleAccountToken });
@@ -121,7 +120,7 @@ function PaidSubscriptionSettings({ userId, client, nativeStatus, openExternal, 
     try {
       const current = await refresh(false); live();
       if (!stillRequested()) return;
-      if (action === 'purchase' && current.entitled) return;
+      if (action === 'purchase' && current.hasSubscription) return;
       if (mac) {
         // Navigation cancels only preflight. Once StoreKit starts, verification
         // and finish must survive Back while account changes still fail closed.
@@ -137,7 +136,7 @@ function PaidSubscriptionSettings({ userId, client, nativeStatus, openExternal, 
           setStatus(next);
         }
         const next = await refresh(); live();
-        if (!next.entitled) setError('No active subscription was found for this account.');
+        if (!next.hasSubscription) setError('No active subscription was found for this account.');
       } else {
         if (action === 'purchase' && (!catalog || catalog.plan !== plan)) throw new Error('Selected subscription pricing is unavailable. Try again.');
         const session = await client.invoke('/subscriptions/windows/session', { plan }, { signal: AbortSignal.timeout(15000) }); live();
@@ -151,45 +150,62 @@ function PaidSubscriptionSettings({ userId, client, nativeStatus, openExternal, 
         if (!result.storeKey) throw new Error('Purchase details are unavailable. Try Restore purchases.');
         const next = await client.invoke('/subscriptions/windows/verify', { storeKey: result.storeKey }, { signal: AbortSignal.timeout(60000) }); live();
         setStatus(next);
-        if (!next.entitled) setError('No active subscription was found for this account.');
+        if (!next.hasSubscription) setError('No active subscription was found for this account.');
       }
     } catch (failure) {
       if (generation === scope.current) setError(failure instanceof Error ? failure.message : 'Unable to verify the subscription. Try Restore purchases.');
     } finally { if (generation === scope.current) setBusy(false); }
   };
-  const follow = (event: import('react').MouseEvent<HTMLAnchorElement>, link: keyof typeof managementLinks | 'terms' | 'privacy' | 'eula', url: string) => {
+  const follow = (event: import('react').MouseEvent<HTMLAnchorElement>, link: keyof typeof managementLinks | 'terms' | 'privacy' | 'eula' | 'microsoftTerms', url: string) => {
     const nativeLinks = (window as unknown as { electronAPI?: { subscriptionLinks?: { open(link: string): Promise<void> } } }).electronAPI?.subscriptionLinks;
     if (!nativeLinks && !openExternal) return;
     event.preventDefault();
     const generation = scope.current;
     void (nativeLinks ? nativeLinks.open(link) : openExternal!(url)).catch(() => { if (generation === scope.current) setError('Unable to open this page. Try again.'); });
   };
-  const button = 'rounded-lg border border-neutral-300 px-4 py-2 text-sm font-medium dark:border-neutral-700 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-neutral-500 disabled:cursor-not-allowed disabled:opacity-50';
+  const button = 'inline-flex min-h-10 items-center justify-center rounded-full border border-neutral-300 px-4 py-2 text-sm font-medium focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-neutral-500 disabled:cursor-not-allowed disabled:opacity-50';
+  const openStripe = async (portal = false) => {
+    const generation = scope.current;
+    setBusy(true); setError('');
+    try {
+      const result = nativeCheckout ? await nativeCheckout() : portal ? await client.invoke('/subscriptions/portal', {}) : await client.invoke('/subscriptions/checkout', {});
+      if (!result.url) throw new Error('Checkout unavailable');
+      const url = new URL(result.url);
+      if (url.protocol !== 'https:' || !['checkout.stripe.com', 'billing.stripe.com'].includes(url.hostname)) throw new Error('Invalid checkout destination');
+      if (generation !== scope.current) return;
+      if (openExternal) await openExternal(result.url);
+      else window.location.assign(result.url);
+    } catch {
+      if (generation === scope.current) setError('Checkout is currently unavailable. Please try again shortly.');
+    } finally { if (generation === scope.current) setBusy(false); }
+  };
+  const storeActions = <button className={button + ' bg-black text-white'} disabled={busy} onClick={() => void openStripe()}><Sparkles className="mr-1.5 h-3.5 w-3.5" aria-hidden="true" />{busy ? 'Connecting…' : 'Upgrade'}</button>;
   const billingPeriod = catalog?.billingPeriod === 'year' ? 'year' : 'month';
-  const managementStore = status?.store ?? (mac ? 'apple' : native?.windowsStoreBilling ? 'microsoft' : undefined);
-  return <section className="space-y-4 rounded-xl border border-neutral-200 bg-white p-5 text-sm text-neutral-950 dark:border-neutral-800 dark:bg-neutral-950 dark:text-neutral-50" aria-label="Aglit subscription">
-    <div><h3 className="font-medium">{subscriptionCopy.title}</h3><p className="mt-2 max-w-prose text-xs leading-5 text-neutral-600 dark:text-neutral-400">{subscriptionCopy.description}</p><p className="mt-3 max-w-prose text-xs leading-5">{subscriptionCopy.aiCredits}</p><p className="mt-3 max-w-prose text-xs leading-5">{subscriptionCopy.requiredAccess}</p></div>
-    <p className="text-xs leading-5">{subscriptionCopy.accountTrial} The account trial and any eligible store trial are separate.</p>
-    <p className="text-xs leading-5">{productIntro.personalPlanNotice} {productIntro.enterpriseLabel} <a href={`mailto:${productIntro.enterpriseEmail}`} className="underline">{productIntro.enterpriseEmail}</a>.</p>
-    {!userId ? <p>Sign in to check your subscription.</p> : checking ? <p role="status">Checking access…</p> : status?.entitled ? <div role="status">
+  const managementStore = status?.store === 'stripe' ? undefined : status?.store ?? (mac ? 'apple' : native?.windowsStoreBilling ? 'microsoft' : undefined);
+  return <section className="w-full max-w-2xl space-y-3 bg-white text-sm text-black" aria-label="Aglit subscription">
+    <div className="space-y-1"><h3 className="text-xl font-semibold tracking-tight">{subscriptionCopy.title}</h3><p className="max-w-prose leading-5 text-neutral-600">{subscriptionCopy.description}</p></div>
+    <ul className="space-y-1.5 py-1">{subscriptionCopy.benefits.map(benefit => <li key={benefit} className="flex items-start gap-2 leading-5"><Check className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" /><span>{benefit}</span></li>)}</ul>
+    <div className="space-y-1"><p className="font-medium leading-5">{subscriptionCopy.accountTrial}</p><p className="text-xs leading-5 text-neutral-600">{subscriptionCopy.enterprise}</p></div>
+    {!userId ? <p>Sign in to check your subscription.</p> : checking ? <p role="status">Checking access…</p> : status?.hasSubscription ? <div role="status">
       <p className="font-medium">{status.hasSubscription ? 'Pro Anywhere Access is active' : status.trialActive ? 'Anywhere Access account trial active' : 'Anywhere Access is active'}</p>
-      {status.hasSubscription && status.store ? <p className="mt-1 text-xs text-neutral-600 dark:text-neutral-400">Managed through {storeNames[status.store]}. Anywhere Access is available on your devices with this Aglit account.</p> : null}
-      {status.trialActive && status.trialExpiresAt ? <p className="mt-1 text-xs text-neutral-600 dark:text-neutral-400">Account trial ends {new Date(status.trialExpiresAt).toLocaleDateString()}.</p> : null}
-    </div> : bridge ? <div className="space-y-3">
+      {status.hasSubscription && status.store ? <p className="mt-1 text-xs text-neutral-600">Managed through {storeNames[status.store]}. Anywhere Access is available on your devices with this Aglit account.</p> : null}
+      {status.trialActive && status.trialExpiresAt ? <p className="mt-1 text-xs text-neutral-600">Account trial ends {new Date(status.trialExpiresAt).toLocaleDateString()}.</p> : null}
+    </div> : bridge && releasePolicy.purchasesEnabled ? <div className="space-y-3">
       {!mac ? <fieldset className="flex flex-wrap gap-4" disabled={busy || checking || catalogBusy}>
         <legend className="mb-2 text-xs font-medium">Billing period</legend>
         <label className="flex items-center gap-2"><input type="radio" name="windows-subscription-plan" checked={plan === 'monthly'} onChange={() => { setCatalog(null); setPlan('monthly'); }} />Monthly</label>
         <label className="flex items-center gap-2"><input type="radio" name="windows-subscription-plan" checked={plan === 'yearly'} onChange={() => { setCatalog(null); setPlan('yearly'); }} />Yearly</label>
       </fieldset> : null}
-      {catalog ? <><p className="text-lg font-medium">{catalog.price} per {billingPeriod}</p><p className="text-xs leading-5 text-neutral-600 dark:text-neutral-400">{catalog.trialAvailable ? '1 month free, then ' + catalog.price + ' per ' + billingPeriod + '. ' : ''}Renews {billingPeriod === 'year' ? 'annually' : 'monthly'} unless cancelled. Cancel in your {mac ? 'App Store' : 'Microsoft account'} subscription settings before renewal to avoid the next charge.</p></> : <p className="text-xs text-neutral-600 dark:text-neutral-400">Subscription pricing is currently unavailable in {mac ? 'App Store' : 'Microsoft Store'}. You can still restore an existing purchase.</p>}
-      <button className={button + ' bg-neutral-950 text-white dark:bg-white dark:text-neutral-950'} disabled={busy || catalogBusy || !status || !catalog} onClick={() => void transact('purchase')}>{busy ? 'Connecting…' : catalog?.trialAvailable ? 'Start free trial' : mac || plan === 'monthly' ? 'Subscribe monthly' : 'Subscribe annually'}</button>
-    </div> : mobilePlans ? <button className={button} onClick={() => mobilePlans.postMessage(JSON.stringify({ type: 'aglit:open-subscription-plans' }))}>View Pro plans</button> : <p className="text-xs leading-5 text-neutral-600 dark:text-neutral-400">Subscribe in the Aglit iOS or Android app to enable Anywhere Access with this account.</p>}
+      {catalog ? <><p className="text-lg font-medium">{catalog.price} per {billingPeriod}</p><p className="text-xs leading-5 text-neutral-600">{catalog.trialAvailable ? '1 month free, then ' + catalog.price + ' per ' + billingPeriod + '. ' : ''}Renews {billingPeriod === 'year' ? 'annually' : 'monthly'} unless cancelled. Cancel in your {mac ? 'App Store' : 'Microsoft account'} subscription settings before renewal to avoid the next charge.</p></> : <p className="text-xs text-neutral-600">Subscription pricing is currently unavailable in {mac ? 'App Store' : 'Microsoft Store'}. You can still restore an existing purchase.</p>}
+      <button className={button + ' bg-neutral-950 text-white'} disabled={busy || catalogBusy || !status || !catalog} onClick={() => void transact('purchase')}>{busy ? 'Connecting…' : 'Upgrade'}</button>
+      {!catalog && !catalogBusy ? storeActions : null}
+    </div> : mobilePlans ? <button className={button} onClick={() => mobilePlans.postMessage(JSON.stringify({ type: 'aglit:open-subscription-plans' }))}>Upgrade</button> : storeActions}
     {error ? <p role="alert" className="text-xs leading-5">{error}</p> : null}
-    {userId ? <div className="flex flex-wrap gap-2">
+    {userId && (bridge || managementStore || status?.store === 'stripe') ? <div className="flex flex-wrap gap-2">
       {bridge ? <button className={button} disabled={busy || catalogBusy} onClick={() => void transact('restore')}>Restore purchases</button> : null}
-      <button className={button} disabled={busy || checking || catalogBusy} onClick={() => { const generation = scope.current; setError(''); const access = refresh().catch(() => { if (generation === scope.current) setError('Unable to check access. Try again.'); }); if (mac) void access.then(() => { if (generation === scope.current) void refreshCatalog(); }); else void refreshCatalog(); }}>Check access again</button>
+      {status?.store === 'stripe' ? <button className={button} disabled={busy} onClick={() => void openStripe(true)}>Manage subscription</button> : null}
       {managementStore ? <a className={button} href={managementLinks[managementStore]} onClick={event => follow(event, managementStore, managementLinks[managementStore])} target="_blank" rel="noreferrer">Manage or cancel subscription</a> : null}
     </div> : null}
-    <p className="flex flex-wrap gap-4 text-xs text-neutral-600 dark:text-neutral-400">{mac ? <a href="https://www.apple.com/legal/internet-services/itunes/dev/stdeula/" onClick={event => follow(event, 'eula', 'https://www.apple.com/legal/internet-services/itunes/dev/stdeula/')} target="_blank" rel="noreferrer" className="underline">Apple EULA</a> : null}<a href="https://aglit.ai/terms/" onClick={event => follow(event, 'terms', 'https://aglit.ai/terms/')} target="_blank" rel="noreferrer" className="underline">Aglit Terms</a><a href="https://aglit.ai/privacy/" onClick={event => follow(event, 'privacy', 'https://aglit.ai/privacy/')} target="_blank" rel="noreferrer" className="underline">Privacy</a></p>
+    <div className="space-y-1.5 border-t border-neutral-200 pt-3"><p className="text-xs leading-5 text-neutral-600">{subscriptionCopy.aiCredits}</p><p className="flex flex-wrap gap-4 text-xs text-neutral-600"><a href="https://www.apple.com/legal/internet-services/itunes/dev/stdeula/" onClick={event => follow(event, 'eula', 'https://www.apple.com/legal/internet-services/itunes/dev/stdeula/')} target="_blank" rel="noreferrer" className="underline">Apple Terms</a><a href="https://www.microsoft.com/store/b/terms-of-sale" onClick={event => follow(event, 'microsoftTerms', 'https://www.microsoft.com/store/b/terms-of-sale')} target="_blank" rel="noreferrer" className="underline">Microsoft Terms</a><a href="https://aglit.ai/terms/" onClick={event => follow(event, 'terms', 'https://aglit.ai/terms/')} target="_blank" rel="noreferrer" className="underline">Aglit Terms</a><a href="https://aglit.ai/privacy/" onClick={event => follow(event, 'privacy', 'https://aglit.ai/privacy/')} target="_blank" rel="noreferrer" className="underline">Privacy</a></p></div>
   </section>;
 }

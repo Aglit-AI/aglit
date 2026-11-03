@@ -49,6 +49,11 @@ export const DesktopCodexAdapter = createCodexSystemAdapter({
   recordDelegatedRepairProviderEvent,
   recordDelegatedRepairQuotaFailure,
   observeCodexLifecycleHook,
+  completeNativeFinal: async (context, item) => {
+    if (context.runtimeState.nativeReplyEffectsEnabled !== true) return;
+    const { completeNativeCodexResponse } = await import('../services/tool/first-party-providers/system/native-codex-response-completion');
+    return completeNativeCodexResponse({ agentId: context.agentId, sessionId: context.sessionId, ...item });
+  },
   writeCodexLifecycleHook,
   flushNativeControl: context => getCodexNativeControlService().flush(nativeControlContext(context)),
 });

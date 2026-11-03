@@ -953,6 +953,10 @@ paths:
                 properties:
                   success:
                     type: boolean
+  /chats/{sessionId}/voice/offer:
+    $ref: runtime-api.openapi.yaml#/paths/~1chats~1{sessionId}~1voice~1offer
+  /chats/{sessionId}/voice/stop:
+    $ref: runtime-api.openapi.yaml#/paths/~1chats~1{sessionId}~1voice~1stop
   /chats/{sessionId}/voice-mode:
     post:
       operationId: updateVoiceMode
@@ -1331,6 +1335,8 @@ paths:
                   type: string
                 manualActionId:
                   type: string
+                userInputAnswers:
+                  $ref: './runtime-api.openapi.yaml#/components/schemas/NativeUserInputAnswers'
       responses:
         '200':
           description: Approval result
@@ -1436,6 +1442,14 @@ paths:
             type: string
             format: uuid
             description: Chat session identifier
+        - name: eventCursor
+          in: query
+          required: false
+          description: Last delivered event cursor for bounded reconnect replay; never grants access.
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 128
       responses:
         '200':
           description: SSE stream
@@ -2273,8 +2287,6 @@ paths:
                 required:
                   - success
                   - agents
-  /system/model-endpoints:
-    $ref: './runtime-api.openapi.yaml#/paths/~1system~1model-endpoints'
   /agents/{agentId}/model-catalog:
     $ref: './runtime-api.openapi.yaml#/paths/~1agents~1{agentId}~1model-catalog'
   /agents/{agentId}:
@@ -2523,7 +2535,7 @@ paths:
   /models/connections/publication: {"put":{"$ref":"runtime-api.openapi.yaml#/paths/~1models~1connections~1publication/put"}}
   /models/connections/{connection_id}: {"delete":{"$ref":"runtime-api.openapi.yaml#/paths/~1models~1connections~1{connection_id}/delete"}}
   /models/catalog: {"post":{"$ref":"runtime-api.openapi.yaml#/paths/~1models~1catalog/post"}}
-  /models/responses: {"post":{"$ref":"runtime-api.openapi.yaml#/paths/~1models~1responses/post"}}
+  /models/credentials: {"post":{"$ref":"runtime-api.openapi.yaml#/paths/~1models~1credentials/post"}}
 
   /agents/{agentId}/memories:
     $ref: './runtime-api.openapi.yaml#/paths/~1agents~1{agentId}~1memories'
@@ -2542,3 +2554,9 @@ paths:
 
   /agents/{agentId}/approval-settings:
     $ref: './runtime-api.openapi.yaml#/paths/~1agents~1{agentId}~1approval-settings'
+
+  /models/responses: {"post":{"$ref":"runtime-api.openapi.yaml#/paths/~1models~1responses/post"}}
+
+  /models/connections/proxying: {"put":{"$ref":"runtime-api.openapi.yaml#/paths/~1models~1connections~1proxying/put"}}
+
+  /models/connections/pools: {"put":{"$ref":"runtime-api.openapi.yaml#/paths/~1models~1connections~1pools/put"}}

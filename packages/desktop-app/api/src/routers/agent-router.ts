@@ -1,3 +1,5 @@
+import { prepareSelectedUserModelConnection, hasUserModelConnectionBroker, resolveUserModelConnectionId } from '../services/provider/model-connection-broker';
+import { userModelConnections } from '../services/provider/user-model-connections';
 import type { Request } from 'express';
 import type { RemoteAccessRequest } from '../middleware/remote-api-access-security-middleware';
 import { ROOT_AGENT_ID } from '@aglit-ai/types';
@@ -152,19 +154,6 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
     verboseLog(
       '🔧 [AgentRouter] Direct tool execution via /agents/:agentId/tools/execute endpoint'
     );
-    return agentManagementService.executeAgentTool(req, res);
-  };
-
-  // Versioned tool execution endpoints
-  const executeVersionedToolHandler = (req: any, res: any) => {
-    // Add version to request for processing
-    req.body._meta = { ...req.body._meta, agentVersion: req.params.version };
-    return agentManagementService.executeAgentTool(req, res);
-  };
-
-  const executeLatestToolHandler = (req: any, res: any) => {
-    // Add 'latest' version to request for processing
-    req.body._meta = { ...req.body._meta, agentVersion: 'latest' };
     return agentManagementService.executeAgentTool(req, res);
   };
 
@@ -425,18 +414,13 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
   const toolExecutionRoutes: RouteDefinition[] = [
     // Tool execution endpoints are mounted on REST for the local SDK HTTP transport.
     { path: '/:agentId/tools/execute', method: 'POST', handler: executeToolHandler },
-    {
-      path: '/:agentId/v:version/tools/execute',
-      method: 'POST',
-      handler: executeVersionedToolHandler,
-    },
-    { path: '/:agentId/latest/tools/execute', method: 'POST', handler: executeLatestToolHandler },
+
   ];
 
   // Consolidated remote authentication validates these routing selectors. They
   // locate the authorized device; they never supply settings or grant access.
-  const hasUnknownSettingsQuery = (req: Request) =>
-    Object.keys(req.query).some(key => !['deviceId', 'workspaceId', 'agentId'].includes(key));
+  const hasUnknownSettingsQuery = (req: Request, extra: string[] = []) =>
+    Object.keys(req.query).some(key => !['deviceId', 'workspaceId', 'agentId',...extra].includes(key));
 
   const settingsWriteScope = (req: Request) => {
     const scope = customerGuestConsoleReceipt(req) ?? (req as RemoteAccessRequest).authorizedDeviceSettingsScope;
@@ -479,20 +463,32 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
       } catch { return res.status(503).json({ error: 'Approval settings unavailable' }); }
     } },
     { path: '/:agentId/model-catalog', method: 'GET', handler: async (req, res) => {
-      if (hasUnknownSettingsQuery(req) || (req.body && Object.keys(req.body).length))
-        return res.status(400).json({ error: 'Unknown model catalog input' });
+      if (hasUnknownSettingsQuery(req,['useModelProxy']) || (req.body && Object.keys(req.body).length) ||
+          req.query.useModelProxy !== undefined && !['true','false'].includes(String(req.query.useModelProxy)))
+        return res.status(400).json({error:'Unknown model catalog input'});
       try {
         await customerGuestConsoleReceipt(req)?.assertCurrent();
-        const agent = await agentManagementService.getAgent(req.params.agentId, { skipProviderHydration: true });
-        if (!agent) return res.status(404).json({ error: 'Agent unavailable' });
-        const catalog = await readCustomerModelCatalog();
-        const settings = agent.id === ROOT_AGENT_ID
-          ? (await container.resolve(SystemSettingsService).getSettings()).providerSettings
-          : agent.providerSettings;
-        await customerGuestConsoleReceipt(req)?.assertCurrent();
-        res.setHeader('cache-control', 'no-store');
-        return res.json({ success: true, catalog, settings: { provider: settings?.chatProvider ?? null, model: settings?.chatModel ?? null } });
-      } catch { return res.status(503).json({ error: 'Connected account model catalog unavailable' }); }
+        const agent = await agentManagementService.getAgent(req.params.agentId,{skipProviderHydration:true});
+        if (!agent) return res.status(404).json({error:'Agent unavailable'});
+        const settings = agent.id===ROOT_AGENT_ID ? (await container.resolve(SystemSettingsService).getSettings()).providerSettings : agent.providerSettings;
+        const useModelProxy = req.query.useModelProxy===undefined ? settings?.useModelProxy===true : req.query.useModelProxy==='true';
+        await prepareSelectedUserModelConnection(storageManager);
+        let proxyingEnabled=false;
+        if(hasUserModelConnectionBroker())proxyingEnabled=(await(await userModelConnections(storageManager)).snapshot()).proxying_enabled;
+        let catalog=hasUserModelConnectionBroker()?null:await readCustomerModelCatalog();
+        if(hasUserModelConnectionBroker()) {
+          if(useModelProxy) catalog=await readCustomerModelCatalog(await resolveUserModelConnectionId(storageManager,'codex',true));
+          else {
+            const view=await(await userModelConnections(storageManager)).snapshot();
+            const models=[...new Map(view.connections.filter(value=>value.kind==='local'&&value.available&&!value.id.startsWith('local:pool:'))
+              .flatMap(value=>value.models).map(model=>[model.provider+':'+model.id,{id:model.id,name:model.name,provider:model.provider}])).values()];
+            catalog={models,defaultModel:models.find(model=>model.id===settings?.chatModel)?.id??models[0]?.id??null};
+          }
+        }
+        const provider=settings?.chatProvider??null;
+        await customerGuestConsoleReceipt(req)?.assertCurrent();res.setHeader('cache-control','no-store');
+        return res.json({success:true,catalog,proxyingEnabled,settings:{provider,model:settings?.chatModel??null,useModelProxy}});
+      } catch {return res.status(503).json({error:'Connected account model catalog unavailable'});}
     } },
     { path: '/:agentId/model-catalog', method: 'PUT', handler: async (req, res) => {
       if (hasUnknownSettingsQuery(req)) return res.status(400).json({ error: 'Invalid model selection' });
@@ -503,14 +499,16 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
       if (!assertCurrent) return res.status(403).json({ error: 'Original agent owner required' });
       try {
         await assertCurrent();
-        const catalog = await readCustomerModelCatalog();
-        if (catalog && (req.body.provider !== 'codex' || !catalog.models.some(model => model.id === req.body.model)))
+        await prepareSelectedUserModelConnection(storageManager);
+        const connectionId=hasUserModelConnectionBroker()?await resolveUserModelConnectionId(storageManager,req.body.provider,req.body.useModelProxy===true):undefined;
+        const catalog = await readCustomerModelCatalog(connectionId);
+        if (catalog && !catalog.models.some(model => model.id === req.body.model && model.provider === req.body.provider))
           return res.status(400).json({ error: 'Selected account model unavailable' });
         if (!catalog && nativeScope) return res.status(400).json({ error: 'Connected account model required' });
         const agent = await agentManagementService.getAgent(req.params.agentId, { skipProviderHydration: true });
         await assertCurrent();
         if (!agent) return res.status(404).json({ error: 'Agent unavailable' });
-        const selection = { chatProvider: req.body.provider, chatModel: req.body.model };
+        const selection = { chatProvider: req.body.provider, chatModel: req.body.model, useModelProxy: req.body.useModelProxy===true };
         // The root assistant inherits its model from system settings. Agent
         // updates deliberately strip these fields, so save through their owner.
         if (agent.id === ROOT_AGENT_ID) {

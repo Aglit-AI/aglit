@@ -56,6 +56,8 @@ public static class AglitWindowsPackageBuildJob {
  [DefaultDllImportSearchPaths(DllImportSearchPath.System32)] [DllImport("kernel32.dll",SetLastError=true)] static extern uint ResumeThread(IntPtr thread);
  [DefaultDllImportSearchPaths(DllImportSearchPath.System32)] [DllImport("kernel32.dll",CharSet=CharSet.Unicode,SetLastError=true)] static extern IntPtr CreateFile(string path,uint access,uint share,ref SA attributes,uint creation,uint flags,IntPtr template);
  [DefaultDllImportSearchPaths(DllImportSearchPath.System32)] [DllImport("kernel32.dll",SetLastError=true)] static extern bool CloseHandle(IntPtr handle);
+ [DefaultDllImportSearchPaths(DllImportSearchPath.System32)] [DllImport("advapi32.dll",CharSet=CharSet.Unicode,SetLastError=true)] static extern bool ConvertStringSecurityDescriptorToSecurityDescriptor(string value,uint revision,out IntPtr descriptor,out uint size);
+ [DefaultDllImportSearchPaths(DllImportSearchPath.System32)] [DllImport("kernel32.dll")] static extern IntPtr LocalFree(IntPtr memory);
  [DefaultDllImportSearchPaths(DllImportSearchPath.System32)] [DllImport("kernel32.dll",SetLastError=true)] static extern bool GetFileSizeEx(IntPtr handle,out long length);
  [DefaultDllImportSearchPaths(DllImportSearchPath.System32)] [DllImport("kernel32.dll",SetLastError=true)] static extern bool InitializeProcThreadAttributeList(IntPtr list,int count,uint flags,ref IntPtr size);
  [DefaultDllImportSearchPaths(DllImportSearchPath.System32)] [DllImport("kernel32.dll",SetLastError=true)] static extern bool UpdateProcThreadAttribute(IntPtr list,uint flags,IntPtr attribute,IntPtr value,IntPtr size,IntPtr previous,IntPtr returned);
@@ -73,7 +75,13 @@ public static class AglitWindowsPackageBuildJob {
   }finally{Marshal.FreeHGlobal(buffer);}
  }
  static long Birth(IntPtr p){long c,e,k,u;Need(GetProcessTimes(p,out c,out e,out k,out u)&&e==0);return c;}
- static void Write(string path,string value){using(var f=new FileStream(path,FileMode.CreateNew,FileAccess.Write,FileShare.None,4096,FileOptions.WriteThrough)){byte[] b=new UTF8Encoding(false).GetBytes(value+"\n");f.Write(b,0,b.Length);f.Flush(true);}}
+ static IntPtr PrivateCreate(string path,uint access,bool inherit){
+  string sid=System.Security.Principal.WindowsIdentity.GetCurrent().User.Value;IntPtr descriptor;uint size;
+  Need(ConvertStringSecurityDescriptorToSecurityDescriptor("O:"+sid+"D:P(A;;FA;;;"+sid+")(A;;FA;;;SY)",1,out descriptor,out size));
+  try{SA attributes=new SA{Length=Marshal.SizeOf(typeof(SA)),Descriptor=descriptor,Inherit=inherit};IntPtr handle=CreateFile(path,access,0,ref attributes,1,0x80,IntPtr.Zero);Need(Valid(handle));return handle;}finally{LocalFree(descriptor);}
+ }
+ public static void WriteBytes(string path,byte[] bytes){using(var handle=new Microsoft.Win32.SafeHandles.SafeFileHandle(PrivateCreate(path,0x40000000,false),true))using(var f=new FileStream(handle,FileAccess.Write,4096,false)){f.Write(bytes,0,bytes.Length);f.Flush(true);}}
+ static void Write(string path,string value){WriteBytes(path,new UTF8Encoding(false).GetBytes(value+"\n"));}
  public static Result Run(string app,string[] args,string directory,string capsule,Dictionary<string,string> environment,int ownerPid,long ownerBirth,string operationId,string originSha){
   return RunOwned(app,args,directory,capsule,environment,ownerPid,ownerBirth,operationId,originSha,false);
  }
@@ -86,7 +94,7 @@ public static class AglitWindowsPackageBuildJob {
   try{
    parent=OpenProcess(0x101000,false,ownerPid);Need(Valid(parent)&&Birth(parent)==ownerBirth);
    job=CreateJobObject(IntPtr.Zero,null);EXTENDED limits=new EXTENDED();limits.Basic.Flags=0x2000;Need(Valid(job)&&SetInformationJobObject(job,9,ref limits,(uint)Marshal.SizeOf(typeof(EXTENDED))));
-   SA security=new SA{Length=Marshal.SizeOf(typeof(SA)),Inherit=true};input=CreateFile("NUL",0x80000000,3,ref security,3,0x80,IntPtr.Zero);outFile=CreateFile(Path.Combine(capsule,"windows-build.stdout"),0x40000080,0,ref security,1,0x80,IntPtr.Zero);errFile=CreateFile(Path.Combine(capsule,"windows-build.stderr"),0x40000080,0,ref security,1,0x80,IntPtr.Zero);Need(Valid(input)&&Valid(outFile)&&Valid(errFile));
+   SA security=new SA{Length=Marshal.SizeOf(typeof(SA)),Inherit=true};input=CreateFile("NUL",0x80000000,3,ref security,3,0x80,IntPtr.Zero);outFile=PrivateCreate(Path.Combine(capsule,"windows-build.stdout"),0x40000080,true);errFile=PrivateCreate(Path.Combine(capsule,"windows-build.stderr"),0x40000080,true);Need(Valid(input)&&Valid(outFile)&&Valid(errFile));
    IntPtr size=IntPtr.Zero;InitializeProcThreadAttributeList(IntPtr.Zero,1,0,ref size);Need(size.ToInt64()>0&&size.ToInt64()<=65536);attributes=Marshal.AllocHGlobal(size);Need(InitializeProcThreadAttributeList(attributes,1,0,ref size));initialized=true;
    handles=Marshal.AllocHGlobal(3*IntPtr.Size);Marshal.WriteIntPtr(handles,0,input);Marshal.WriteIntPtr(handles,IntPtr.Size,outFile);Marshal.WriteIntPtr(handles,2*IntPtr.Size,errFile);Need(UpdateProcThreadAttribute(attributes,0,new IntPtr(0x20002),handles,new IntPtr(3*IntPtr.Size),IntPtr.Zero,IntPtr.Zero));
    var keys=new List<string>(environment.Keys);keys.Sort(StringComparer.OrdinalIgnoreCase);var block=new StringBuilder();foreach(string key in keys){Need(key.Length>0&&key.IndexOf('=')<0&&key.IndexOf('\0')<0&&environment[key].IndexOf('\0')<0);block.Append(key).Append('=').Append(environment[key]).Append('\0');}block.Append('\0');Need(block.Length<=262144);env=Marshal.StringToHGlobalUni(block.ToString());
@@ -123,7 +131,7 @@ public static class AglitWindowsPackageBuildJob {
  $childPath=Join-Path $r.capsule 'windows-build-job-child.json';$child=Hold $childPath $false $true;$childBytes=[IO.File]::ReadAllBytes($childPath);Need ($childBytes.Length-le65536-and$child.Digest($childBytes.Length)-ceq[AglitPublicationRetirement]::Hash($childBytes))
  foreach($h in $held){$h.Current()};Need ([AglitPublicationRetirement]::Process($r.requesterPid).birth-ceq$owner.birth)
  $record=[ordered]@{kind='aglit-original-windows-build-job-complete-v1';version=1;operationId=$r.operationId;originSha256=$r.originSha256;originalOperationSha256=$r.originalOperationSha256;owner=$owner;nodeImage=$nodeImage;launchInputScope='fixed-package-launchers-only';childPid=$result.ChildPid;childBirth=$result.ChildBirth;childRecordSha256=[AglitPublicationRetirement]::Hash($childBytes);exitCode=$result.ExitCode;completionReason=$result.CompletionReason;assignedBeforeResume=$true;jobEmptyVerified=$true;stdoutSha256=[AglitPublicationRetirement]::Hash($logs[0]);stderrSha256=[AglitPublicationRetirement]::Hash($logs[1]);sourceRetirementAuthorized=$false;nativeDescendantClosureVerified=$false}
- $bytes=[Text.UTF8Encoding]::new($false).GetBytes(($record|ConvertTo-Json -Depth 10 -Compress)+"`n");$p=Join-Path $r.capsule 'windows-build-job-complete.json';$stream=[IO.File]::Open($p,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write,[IO.FileShare]::None);try{$stream.Write($bytes,0,$bytes.Length);$stream.Flush($true)}finally{$stream.Dispose()}
+ $bytes=[Text.UTF8Encoding]::new($false).GetBytes(($record|ConvertTo-Json -Depth 10 -Compress)+"`n");$p=Join-Path $r.capsule 'windows-build-job-complete.json';[AglitWindowsPackageBuildJob]::WriteBytes($p,$bytes)
  $completion=Hold $p $false $true;Need ($completion.Digest($bytes.Length)-ceq[AglitPublicationRetirement]::Hash($bytes));foreach($h in $held){$h.Current()}
  [Console]::Out.WriteLine(([ordered]@{kind='aglit-original-windows-build-job-result-v1';nativePid=$PID;completionSha256=[AglitPublicationRetirement]::Hash($bytes);stdout=[Convert]::ToBase64String($logs[0]);stderr=[Convert]::ToBase64String($logs[1])}|ConvertTo-Json -Compress))
 }finally{foreach($h in $held){$h.Dispose()}}

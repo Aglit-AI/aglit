@@ -26,7 +26,7 @@ export async function requestRemoteModel(deps: {
   endpoint: RegisteredModelEndpoint; origin: string; consoleOrigin?: string;
   identity(): Promise<{ ownerId: string; email: string; token: string; sessionId?: string }>;
   assertDevice(deviceId: string): Promise<void>;
-}, path: 'catalog' | 'responses', body: unknown, signal?: AbortSignal, authentication?: { challenge_id?: string; code?: string }): Promise<Response> {
+}, path: 'catalog' | 'credentials' | 'responses', body: unknown, signal?: AbortSignal, authentication?: { challenge_id?: string; code?: string }): Promise<Response> {
   const owner = await deps.identity(); await deps.assertDevice(deps.endpoint.device_id);
   const original = new URL(deps.origin);
   if (original.protocol !== 'https:' && !(process.env.NODE_ENV === 'development' && original.protocol === 'http:' && original.hostname === '127.0.0.1')) throw Error('Secure Aglit origin required');
@@ -83,7 +83,7 @@ export async function requestRemoteModel(deps: {
   }
   const auth=held.auth!;
   const current = await deps.identity(); if (current.ownerId !== owner.ownerId || current.email !== owner.email || current.token !== owner.token) throw Error('Model account changed');
-  const target = url(buildRuntimeApiPath(path === 'catalog' ? 'getModelEndpointCatalog' : 'proxyModelResponses', {}));
+  const target = url(buildRuntimeApiPath(path === 'catalog' ? 'getModelEndpointCatalog' : path === 'credentials' ? 'getModelEndpointCredential' : 'proxyModelResponses', {}));
   const encryption = { privateKeyBase64: Buffer.from(ecdh.getPrivateKey().toString('hex').padStart(64, '0'), 'hex').toString('base64'), serverPublicKeyBase64: auth.serverEncryptionPublicKey };
   const prepared = prepareEncryptedRemoteSessionRequest(body, {
     encryption, signing: { privateKeyBase64: signing.privateKey.export({ type: 'pkcs8', format: 'der' }).toString('base64'), algorithm: 'Ed25519' },

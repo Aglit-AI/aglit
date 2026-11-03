@@ -3,13 +3,24 @@ import { Suspense, lazy, useState } from 'react';
 import { GradientButton } from '../components/GradientButton';
 import { PillButton } from '../components/PillButton';
 
+const ToolPreviewsPreview = lazy(() => import('./ToolPreviewsPreview'));
+
 const TaskStatesPreview = lazy(() => import('./TaskStatesPreview'));
 const PageControlsPreview = lazy(() => import('./PageControlsPreview'));
 const UserActionCardsPreview = lazy(() => import('./UserActionCardsPreview'));
+const ProPlanPreview = lazy(() => import('./ProPlanPreview'));
 
 export function ComponentPreview() {
   const [active, setActive] = useState('Tasks');
   const [clicks, setClicks] = useState(0);
+
+  if (new URLSearchParams(window.location.search).get('surface') === 'pro-plan') {
+    return <Suspense fallback={<p>Loading Pro plan…</p>}><ProPlanPreview /></Suspense>;
+  }
+
+  if (new URLSearchParams(window.location.search).get('surface') === 'tool-previews') {
+    return <Suspense fallback={<p>Loading tool previews…</p>}><ToolPreviewsPreview /></Suspense>;
+  }
 
   if (new URLSearchParams(window.location.search).get('surface') === 'user-actions') {
     return (

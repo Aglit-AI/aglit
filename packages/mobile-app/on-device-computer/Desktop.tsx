@@ -1,4 +1,4 @@
-import { Platform, StyleSheet, Text, View } from 'react-native';
+import { Image, Platform, StyleSheet, Text, View } from 'react-native';
 import { useEffect, useState } from 'react';
 import { InputPressable as Pressable } from './DesktopInputSurface';
 
@@ -29,7 +29,10 @@ function BrowserIcon({ size = 58 }: { size?: number }) {
 }
 
 function CollapseButton({ onPress }: { onPress(): void }) {
-  return <Pressable inputVisible accessibilityRole="button" accessibilityLabel="Collapse computer" accessibilityHint="Return to chat" onPress={onPress} style={d.collapseTarget}><Text style={d.collapseText}>⌄ Collapse</Text></Pressable>;
+  return <Pressable inputVisible accessibilityRole="button" accessibilityLabel="Back" accessibilityHint="Return to chat" onPress={onPress} style={d.collapseTarget}>
+    <Image source={require('../assets/icon-trimmed.png')} resizeMode="contain" style={{ width: 26, height: 26 }} accessible={false} />
+    <Text style={d.collapseText}>Back</Text>
+  </Pressable>;
 }
 
 function AppIcon({ app }: { app: DesktopApp }) {
@@ -126,6 +129,6 @@ const d = StyleSheet.create({
   windowHeading: { flex: 1, flexDirection: 'row', gap: 6, alignItems: 'center', justifyContent: 'center' },
   windowTitle: { flexShrink: 1, textAlign: 'center', color: '#3f424b', fontSize: 13, fontWeight: '600' },
   windowEnd: { width: 104, alignItems: 'flex-end' },
-  collapseTarget: { minWidth: 100, height: 44, paddingHorizontal: 10, alignItems: 'center', justifyContent: 'center', borderRadius: 8, borderWidth: 1, borderColor: '#c5cbd2', backgroundColor: '#fff' },
+  collapseTarget: { minWidth: 88, height: 44, paddingHorizontal: 10, flexDirection: 'row', gap: 6, alignItems: 'center', justifyContent: 'center', borderRadius: 8, borderWidth: 1, borderColor: '#c5cbd2', backgroundColor: '#fff' },
   collapseText: { color: '#253442', fontSize: 13, fontWeight: '600' },
 });

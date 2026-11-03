@@ -71,21 +71,8 @@ export const useToolPillStoreModel = ({
   const matchesPendingApproval = useToolPresentationStore(state => state.matchesPendingApproval);
 
   return React.useMemo(() => {
-    const normalizedExecutionToolId = normalizeToolIdentifier(
-      String(tool.toolId || tool.toolName || '')
-    );
-    const normalizedPendingToolId = normalizeToolIdentifier(
-      pendingToolApproval?.tool?.presentation?.resolvedToolId ??
-        pendingToolApproval?.tool?.name ??
-        ''
-    );
     const isPendingApproval = matchesPendingApproval(tool, pendingToolApproval);
-    const usePendingBrowserContext =
-      normalizedExecutionToolId === 'p1_browser' &&
-      normalizedPendingToolId === 'p1_browser' &&
-      pendingToolApproval?.status === 'pending';
-    const pendingContextForDisplay =
-      isPendingApproval || usePendingBrowserContext ? (pendingToolApproval ?? null) : null;
+    const pendingContextForDisplay = isPendingApproval ? (pendingToolApproval ?? null) : null;
 
     const singleVisibleExecuteToolsChild =
       executeToolsChildren.length === 1 ? executeToolsChildren[0] : null;

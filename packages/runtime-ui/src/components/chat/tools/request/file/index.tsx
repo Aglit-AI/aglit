@@ -247,11 +247,6 @@ export const FileSearchRequest = memo(({ args }: ToolRequestProps) => {
     <div className="min-w-0 space-y-1 py-1 text-neutral-900" data-file-search-request>
       <ToolPreviewHeader icon={<Search size={12} />} title={label} hideReason />
       <div className="min-w-0 space-y-1 rounded-md border border-border/60 bg-muted/20 px-2 py-1.5 text-[10px] leading-[14px]">
-        <div className="break-words font-medium">
-          {typeof args.x_aglit_ai_tool_reason === 'string'
-            ? redactSessionPathsInText(args.x_aglit_ai_tool_reason)
-            : label}
-        </div>
         {displayQuery ? (
           <div className="break-words font-mono text-neutral-700">
             Searching for “{displayQuery}”

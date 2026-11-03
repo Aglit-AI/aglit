@@ -65,6 +65,62 @@ catalog had no repositories and the original deployment LaunchAgent was
 explicitly disabled. Preserve that disabled state until restoration is
 authorized; a cleared controller error does not prove a build or deployment.
 
+## Assigned release runners
+
+Allen assigned these roles on November 2, 2026. Configure new work through the
+released Aglit CLI; preserve each computer's existing profile, employee identity,
+original physical host and active command receipts. Allen cancelled Agle’s local
+builds on November 2; keep local build admission disabled while provisioning the
+assigned runners. Preserve the interrupted builds and receipts. These assignments do
+not claim that credentials, disk capacity or authenticated runner bindings have
+already been provisioned.
+
+| Surface | Assigned computer | Execution policy |
+| --- | --- | --- |
+| Windows Store Host | Iris | Isolated native Windows build profile; preserve the employee runtime |
+| Mac App Store Host | Mike | Native macOS build profile and unattended Store signing |
+| iOS / TestFlight / App Store | Brian | Existing device SDK; no simulators |
+| Android / Google Play | Brian | Reuse Brian's mobile source/dependency caches |
+| Installer acceptance | Miki | Canary only; no source builds or development Host installs |
+
+Run independent computers concurrently. Bound compiler workers on each computer
+so native builds leave memory and CPU available for the interactive desktop.
+Brian may run iOS and Android concurrently when measured memory and disk capacity
+allow it; serialize only those native phases that exceed his capacity. Reuse his
+pnpm store and platform-specific Cargo, Gradle, CocoaPods and compiler caches;
+never share mutable compiler outputs between computers. Keep one pipeline/run
+view and one publication owner for each exact source, version and store target.
+A runner must finish with positive native closure before its work is reassigned.
+Mike needs disk headroom before admission. CLI installation on Miki must preserve
+its submitted TestFlight Host and original canary identity. Joe remains the
+reserved Windows installer canary; this assignment does not change it.
+
+## Installed-app regression gates
+
+Desktop's canary publication checks are followed by agent workflows on original
+Agle that exercise the installed candidate on Miki (submitted TestFlight Host)
+and Joe (released Windows installer). Host Mac upload runs Miki acceptance before
+App Review; Windows retains its signed Joe acceptance and publication hold.
+Mobile's TestFlight and Play internal releases run on an existing registered
+physical phone before production submission. No build/source services run on
+canaries and no simulators are permitted. These checks use the [canary acceptance
+runbook](../../skills/aglit-remote-qa/references/pipeline-canary-acceptance.md).
+
+Agent workflows may declare `acceptance: {target: miki}` (`joe`, `ios`, `android`
+are the other targets). The frozen controller requires a complete source-bound
+`aglit-canary-acceptance-v1` report after actual provider closure. A task that
+finishes successfully while reporting a failed/blocked check, missing evidence,
+or a different installed version fails that workflow and stops its dependent
+promotion. Existing workflows without acceptance retain their current behavior.
+Access/channel waits are distinguished from regressions in the saved case report;
+neither is a passing test. Do not automatically retry a failed test on unchanged
+source or replace the original workflow task.
+
+The config/parser and installed controller must be released together before
+claiming these gates are active. A merged definition or passing local fixture is
+not proof of live task admission, device access or a passed installed-app journey.
+Record the actual Pipeline run, canary build and evidence after activation.
+
 ## Pipeline definition
 
 Lists run in order. A list entry is a command stage or a `parallel` object whose user-named branches each contain another ordered list. The following list entry joins every branch. Branches are execution paths, not deployment metadata. IDs identify commands inside their branch path; display names can change independently.
@@ -268,3 +324,34 @@ Enumeration completion remains distinct from full projection/log visibility and 
 At 07:45 UTC the Android production UI still showed v1.2.13644 (93) Active in 178 countries/regions; managed publishing was off and last publication was October 20. The new App Store tab could not restore its session, and a bounded company-mail search returned no matching Apple/Aglit submission message for October 20–21. This does not establish a current iOS review outcome or a rejection reason. No release/store setting was changed.
 
 The configured Agle LAN SSH route became unresponsive during source checks. The same VM remained Running on its original physical host; accessing its current Tailscale address with the existing SSH host-key alias restored access and the original private-key-derived device fingerprint was verified again. No VM, service, identity, queue, gate or production setting was changed. Interrupted source commands were inspected before continuation, and unconfirmed checks were rerun only after their source state was known.
+
+### Automatic blocked-command repair
+
+Package configurations default to original-device repair and owner notifications:
+
+```yaml
+repair:
+  enabled: true
+  notify: true
+```
+
+The existing controller admits one durable repair task per blocked command/run on
+its original execution device. It reports task creation, verified repair, source
+changes requiring a new run, unresolved blockers, and a failed repair retry through
+the authenticated owner's task notifications. Delivery failures remain recorded in
+the repair state; notification preferences still apply. Set `enabled: false` to
+stop new repair admission, or `notify: false` to silence these notifications.
+
+Repair preserves failed native receipts and frozen source. A source-bound structured
+outcome, positive native closure, positive repair-provider closure, and verified
+local evidence are required before one fresh ordinary command attempt. Unknown
+closure permits read-only diagnosis. Uncertain task admission is retained without
+replay. Normal capacity waits, operator pauses and Store review/processing do not
+create repair loops. Missing original-device agent capability stays blocked; the
+controller does not substitute another computer. Physical-host delegated commands
+require an agent on that physical host; they cannot use a guest repair agent.
+
+This behavior requires the updated installed Desktop/controller runtime. Merging
+configuration alone does not activate it on older runners or prove notification
+delivery. Installer canaries remain reserved for released-app acceptance, never
+source builds or repair development.

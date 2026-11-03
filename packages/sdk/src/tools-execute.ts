@@ -58,10 +58,6 @@ export type ExecuteToolInput = {
    */
   baseUrl?: string;
   agentId: string;
-  /**
-   * Optional agent version (e.g., "v1", "latest"). If provided, uses versioned endpoint.
-   */
-  agentVersion?: string;
   request: ToolExecutionRequestInput;
   /**
    * Deprecated (HTTP transport removed). Retained for backward compatibility.
@@ -118,11 +114,10 @@ export async function executeTool(params: ExecuteToolInput): Promise<{
       }
     : params.request;
 
-  const versionPath = params.agentVersion ? `/${encodeURIComponent(params.agentVersion)}` : '';
   const result = await callLocalSdk(
     {
       method: 'POST',
-      path: `/agents/${encodeURIComponent(params.agentId)}${versionPath}/tools/execute`,
+      path: `/agents/${encodeURIComponent(params.agentId)}/tools/execute`,
       body: request,
       headers: params.headers,
       signal: params.signal,

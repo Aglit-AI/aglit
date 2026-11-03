@@ -252,9 +252,14 @@ export const useSessionEventProcessor = (params: UseSessionEventProcessorParams)
     }
 
     const approvalExecutionCandidates = [
-      ...(currentSession?.toolExecutions ?? []),
       ...(initialSession?.toolExecutions ?? []),
+      ...(currentSession?.toolExecutions ?? []),
     ];
+    if (pendingToolApproval && approvalExecutionCandidates.some(
+      execution => execution.id === pendingToolApproval.id && isResolvedApprovalExecution(execution)
+    )) {
+      setPendingToolApproval(previous => previous?.id === pendingToolApproval.id ? null : previous);
+    }
     const storePausedAction = storeActiveSession?.pausedAction ?? null;
     const storePausedActionWasResolved = Boolean(
       storePausedAction &&
@@ -302,6 +307,7 @@ export const useSessionEventProcessor = (params: UseSessionEventProcessorParams)
       const withoutId: ToolExecutionRecord[] = [];
       for (const execution of candidates) {
         if (typeof execution.id === 'string' && execution.id.trim().length > 0) {
+          // Current live records follow the opening snapshot and win for the same ID.
           dedupedById.set(execution.id, execution);
         } else {
           withoutId.push(execution);

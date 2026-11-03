@@ -15,6 +15,7 @@ export class TaskEmailApprovalNotifier implements PendingApprovalNotifier {
         agentId: entry.agentId,
         toolName: entry.toolName,
         presentation: entry.presentation,
+        ...(entry.userInputRequest ? { userInputRequest: entry.userInputRequest } : {}),
         ...(entry.approvalRequest ? { approvalRequest: entry.approvalRequest } : {}),
         ...(typeof entry.riskScore === 'number' ? { riskScore: entry.riskScore } : {}),
         ...(entry.previewPayload ? { previewPayload: entry.previewPayload } : {}),

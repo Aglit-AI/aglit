@@ -7,6 +7,30 @@ description: Use when deploying, versioning, smoke-testing, or debugging the Agl
 
 Use this skill when chat responses are missing, model dispatch is frozen, trusted worker signing changed, or the model proxy needs deployment.
 
+## Current model proxying architecture
+
+Read [the current routing contract](../../docs/model-proxy-inference-routing.md)
+before diagnosing a response failure. The user dialog owns **Model proxying**;
+agent/chat settings select a real provider/model plus `useModelProxy`. “Aglit”
+is migration metadata, not a selectable provider. Named providers share current
+access credentials through the authenticated E2E channel and run inference on
+the requesting device. Custom endpoints preserve private tunnel forwarding.
+Account pools retain multiple explicitly connected accounts. Do not repair this
+path by minting a legacy worker model-proxy token or restoring public inference
+fallback. The signer/worker procedures below apply only to separately authorized
+legacy installed-service operations, not the current device inference path.
+
+## Device account acceptance
+
+Keep account-host availability independent of the requester’s Python runtime.
+Require the pinned LiteLLM environment where inference executes. A successful
+transport smoke is not proof of native account registration or cross-device
+pooling. Exercise explicit account import, retained pool membership, revision
+checked publication, the root assistant’s real provider and `useModelProxy`,
+and owner revocation before qualifying the installed route. A generic
+`discovery-unavailable` may hide a missing packaged SQLite model-store module;
+check the native CLI error and the actual packaged worker before retrying login.
+
 ## Invariants
 
 - Only one trusted worker keypair should be active at a time.
@@ -14,7 +38,7 @@ Use this skill when chat responses are missing, model dispatch is frozen, truste
 - Do not add multi-key fallback trust while debugging.
 - Never return raw secrets, private keys, tokens, or reusable credentials.
 - Version the model proxy deployment so a clean host can be provisioned predictably.
-- Employee and manager inference uses the public Aglit model proxy. Session-config `aglit` / `public-model-proxy` is not proof. A Grok process talking to grok.com is a bypass.
+- Honor the explicitly selected model connection. Never silently replace an unavailable local account with the public Aglit model proxy, another model, or another transport. Public/shared routing requires an explicit selection and approved access; device enrollment is not a selection. For a deliberately selected public proxy, session-config `aglit` / `public-model-proxy` is not proof: verify the actual endpoint. A Grok process talking to grok.com instead of that selected proxy is a bypass.
 - Mike Grok OAuth homes (`/Users/aglit/grok-shiki`, `/Users/aglit/.grok`) are the proxy's xAI credentials. Employee session `.grok-home` is the local CLI runtime. Do not mix them.
 - Prefer `auth.x.ai` / `xai-` keys. grok.com consumer OIDC is rejected by `api.x.ai`.
 - Full contract: `docs/model-proxy-inference-routing.md`.

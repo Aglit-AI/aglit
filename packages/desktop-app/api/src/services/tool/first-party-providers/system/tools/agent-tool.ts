@@ -162,11 +162,11 @@ export class AgentTool extends BaseAgentBuilderTool {
   }
 
   get description(): string {
-    return 'Unified agent management tool. Actions: create, update, delete, clone, import, get, list, test, list_versions, get_version, compare_versions, create_api_key, get_memories, view_other_agent_memories.';
+    return 'Unified agent management tool. Actions: create, update, delete, clone, import, get, list, test, create_api_key, get_memories, view_other_agent_memories.';
   }
 
   get shortDescription(): string {
-    return 'Manage agents (CRUD, import, test, versions, API keys)';
+    return 'Manage agents (CRUD, import, test, API keys)';
   }
 
   get categories(): string[] {
@@ -196,7 +196,7 @@ export class AgentTool extends BaseAgentBuilderTool {
 
     if (!action) {
       return this.createErrorResult(
-        'action is required. Valid actions: create, update, delete, clone, import, get, list, test, list_versions, get_version, compare_versions, create_api_key, get_memories, view_other_agent_memories, update_memories, clear_memories, get_skills, update_skills, clear_skills'
+        'action is required. Valid actions: create, update, delete, clone, import, get, list, test, create_api_key, get_memories, view_other_agent_memories, update_memories, clear_memories, get_skills, update_skills, clear_skills'
       );
     }
 
@@ -231,13 +231,6 @@ export class AgentTool extends BaseAgentBuilderTool {
           return this.createErrorResult(
             'Agent archive store publishing has been sunset. Use public chat publishing for remote chat access.'
           );
-        // Version actions (consolidated from p1_system_agent_version)
-        case 'list_versions':
-          return await this.listVersions(args);
-        case 'get_version':
-          return await this.getVersion(args);
-        case 'compare_versions':
-          return await this.compareVersions(args);
         // API key action (consolidated from p1_system_create_api_key)
         case 'create_api_key':
           return await this.createApiKey(args, context);
@@ -1025,7 +1018,7 @@ export class AgentTool extends BaseAgentBuilderTool {
       id: agentConfig.id || `agent-${randomUUID()}`,
       name: agentConfig.name || agentConfig.id || `agent-${randomUUID()}`,
       systemPrompt:
-        buildSystemPromptWithAssets(agentConfig, memories) || agentConfig.description || '',
+        buildSystemPromptWithAssets(agentConfig, {memories}) || agentConfig.description || '',
       toolIds: Array.isArray(agentConfig.toolIds) ? agentConfig.toolIds.slice() : [],
       toolIdToAgentSpecificToolContext: agentConfig.toolIdToAgentSpecificToolContext || {},
       examplePhrases: agentConfig.examplePhrases || [],
@@ -1151,181 +1144,6 @@ export class AgentTool extends BaseAgentBuilderTool {
       } catch (error) {
         console.warn('[AgentTool] Failed to emit stream update:', error);
       }
-    }
-  }
-
-  // ─────────────────────────────────────────────────────────────
-  // LIST VERSIONS (consolidated from p1_system_agent_version)
-  // ─────────────────────────────────────────────────────────────
-
-  private async listVersions(args: AgentToolInput): Promise<CallToolResult> {
-    const { agentId } = args;
-    if (!agentId) {
-      return this.createErrorResult('agentId is required for list_versions action');
-    }
-
-    try {
-      const versionHistory = this.agentManagementService!.getAgentVersionHistory(agentId);
-
-      if (!versionHistory) {
-        return {
-          content: [{ type: 'text', text: `No version history found for agent: ${agentId}` }],
-          _meta: { agentId, versions: [], currentVersion: null },
-        };
-      }
-
-      const result = {
-        agentId,
-        versions: versionHistory.versions || [],
-        currentVersion: versionHistory.currentVersion,
-      };
-
-      const versionCount = result.versions.length;
-
-      return {
-        content: [
-          {
-            type: 'text',
-            text: `Agent ${agentId} has ${versionCount} version(s). Current version: ${result.currentVersion ?? 'N/A'}`,
-          },
-        ],
-        _meta: result,
-      };
-    } catch (error) {
-      const message = error instanceof Error ? error.message : 'Failed to get version history';
-      return this.createErrorResult(message);
-    }
-  }
-
-  // ─────────────────────────────────────────────────────────────
-  // GET VERSION (consolidated from p1_system_agent_version)
-  // ─────────────────────────────────────────────────────────────
-
-  private async getVersion(args: AgentToolInput): Promise<CallToolResult> {
-    const { agentId, versionId } = args;
-    if (!agentId) {
-      return this.createErrorResult('agentId is required for get_version action');
-    }
-    if (versionId === undefined || versionId === null) {
-      return this.createErrorResult('versionId is required for get_version action');
-    }
-
-    try {
-      const agentVersion = this.agentManagementService!.getAgentVersion(agentId, versionId);
-
-      if (!agentVersion) {
-        return {
-          content: [{ type: 'text', text: `Version ${versionId} not found for agent: ${agentId}` }],
-          _meta: { agentId, version: versionId, found: false },
-        };
-      }
-
-      const result = {
-        agentId,
-        version: versionId,
-        agent: agentVersion,
-        found: true,
-      };
-
-      return {
-        content: [
-          {
-            type: 'text',
-            text: `Retrieved version ${versionId} of agent ${agentId}: ${agentVersion.name || 'Unnamed'}`,
-          },
-        ],
-        _meta: result,
-      };
-    } catch (error) {
-      const message = error instanceof Error ? error.message : 'Failed to get agent version';
-      return this.createErrorResult(message);
-    }
-  }
-
-  // ─────────────────────────────────────────────────────────────
-  // COMPARE VERSIONS (consolidated from p1_system_agent_version)
-  // ─────────────────────────────────────────────────────────────
-
-  private async compareVersions(args: AgentToolInput): Promise<CallToolResult> {
-    const { agentId, fromVersion, toVersion } = args;
-    if (!agentId) {
-      return this.createErrorResult('agentId is required for compare_versions action');
-    }
-    if (fromVersion === undefined || fromVersion === null) {
-      return this.createErrorResult('fromVersion is required for compare_versions action');
-    }
-    if (toVersion === undefined || toVersion === null) {
-      return this.createErrorResult('toVersion is required for compare_versions action');
-    }
-
-    try {
-      const delta = this.agentManagementService!.compareAgentVersions(
-        agentId,
-        fromVersion,
-        toVersion
-      );
-
-      if (!delta) {
-        const result = {
-          agentId,
-          fromVersion,
-          toVersion,
-          delta: null,
-        };
-
-        return {
-          content: [
-            {
-              type: 'text',
-              text: `No differences found between version ${fromVersion} and ${toVersion} of agent ${agentId}, or one of the versions doesn't exist.`,
-            },
-          ],
-          _meta: result,
-        };
-      }
-
-      // Transform AgentVersionDelta to the expected output format
-      const added: Record<string, unknown> = {};
-      const removed: Record<string, unknown> = {};
-      const changed: Record<string, unknown> = {};
-
-      for (const change of delta.changes) {
-        if (change.type === 'added') {
-          added[change.field] = change.newValue;
-        } else if (change.type === 'removed') {
-          removed[change.field] = change.oldValue;
-        } else if (change.type === 'modified') {
-          changed[change.field] = { old: change.oldValue, new: change.newValue };
-        }
-      }
-
-      const result = {
-        agentId,
-        fromVersion,
-        toVersion,
-        delta: {
-          added: Object.keys(added).length > 0 ? added : undefined,
-          removed: Object.keys(removed).length > 0 ? removed : undefined,
-          changed: Object.keys(changed).length > 0 ? changed : undefined,
-        },
-      };
-
-      const addedCount = Object.keys(added).length;
-      const removedCount = Object.keys(removed).length;
-      const changedCount = Object.keys(changed).length;
-
-      return {
-        content: [
-          {
-            type: 'text',
-            text: `Comparison of agent ${agentId} from v${fromVersion} to v${toVersion}:\n- Added: ${addedCount} field(s)\n- Removed: ${removedCount} field(s)\n- Changed: ${changedCount} field(s)`,
-          },
-        ],
-        _meta: result,
-      };
-    } catch (error) {
-      const message = error instanceof Error ? error.message : 'Failed to compare agent versions';
-      return this.createErrorResult(message);
     }
   }
 

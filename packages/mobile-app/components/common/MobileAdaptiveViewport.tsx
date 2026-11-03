@@ -1,10 +1,10 @@
+import { requireMobileNativeComponent } from './mobileNativeComponent';
 import React, { useCallback, useState, type ReactNode } from 'react';
 import {
   Platform,
   StyleSheet,
   UIManager,
   View,
-  requireNativeComponent,
   type NativeSyntheticEvent,
   type ViewProps,
   type ViewStyle,
@@ -23,7 +23,7 @@ const NativeViewport =
   Platform.OS === 'ios' &&
   Number.parseFloat(String(Platform.Version)) >= 27.1 &&
   UIManager.getViewManagerConfig('AglitAdaptiveViewport')
-    ? requireNativeComponent<ViewProps & {
+    ? requireMobileNativeComponent<ViewProps & {
         onViewportChange: (event: NativeSyntheticEvent<Viewport>) => void;
       }>('AglitAdaptiveViewport')
     : null;

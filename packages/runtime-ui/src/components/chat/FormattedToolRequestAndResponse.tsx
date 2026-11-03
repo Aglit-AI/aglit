@@ -19,7 +19,10 @@ import { ApprovalRequestFallback } from './ApprovalRequestFallback';
 import { resolveDesktopPlatformIconDataUri } from './shared/DesktopPlatformIcon';
 import { isToolExecutionHiddenFromPill } from './shared/ToolExecutionPill';
 import { ToolIcon } from './shared/ToolIcon';
-import { ToolPreviewPresentationProvider } from './shared/ToolPreviewPresentation';
+import {
+  ToolPreviewPresentationProvider,
+  useToolPreviewPresentation,
+} from './shared/ToolPreviewPresentation';
 import { buildExecuteToolsChildren } from './shared/executeToolsModel';
 import { resolveTodoAction } from './shared/todoActions';
 import { resolveToolDetailExecution } from './shared/toolDetailExecution';
@@ -46,6 +49,8 @@ import {
   isStandardVisualAction,
 } from './tool-previews/StandardVisualActionPreview';
 import { TimelinePreview } from './tool-previews/TimelinePreview';
+import { SystemPromptPreview } from './tool-previews/SystemPromptPreview';
+import { ExpandableSecureImage } from '../shared/ExpandableSecureMedia';
 import {
   useIsTimelineToolPreview,
   useTimelineToolPreview,
@@ -93,8 +98,6 @@ import {
   CloseDesktopSessionResponse,
   CloseTerminalProfileResourcesRequest,
   CloseTerminalProfileResourcesResponse,
-  CompareAgentVersionsRequest,
-  CompareAgentVersionsResponse,
   // System (publishing)
   CreateApiKeyRequest,
   CreateApiKeyResponse,
@@ -142,10 +145,6 @@ import {
   FinalizeMessageResponse,
   GetAgentRequest,
   GetAgentResponse,
-  GetAgentVersionRequest,
-  GetAgentVersionResponse,
-  GetAgentVersionsRequest,
-  GetAgentVersionsResponse,
   GetBrowserProfileRequest,
   GetBrowserProfileResourcesRequest,
   GetBrowserProfileResourcesResponse,
@@ -365,9 +364,7 @@ const renderFallbackSummary = (
     isError={isError}
     summary={
       readableToolSummary(payload) ??
-      (isError
-        ? 'The action could not be completed. Open tool details for more information.'
-        : title)
+      (isError ? 'Failed' : 'Completed')
     }
   />
 );
@@ -427,9 +424,6 @@ const extractTextSummary = (result: unknown): string | undefined => {
   return undefined;
 };
 
-// All first-party tools (p1_*) have formatted views - no need for a manual set
-const FIRST_PARTY_TOOL_PREFIX = 'p1_';
-
 const resolveExecutionToolId = (execution: ToolExecutionRecord): string => {
   const metadata =
     execution.metadata && typeof execution.metadata === 'object'
@@ -456,14 +450,27 @@ const resolveExecutionToolId = (execution: ToolExecutionRecord): string => {
 };
 
 export const hasFormattedView = (execution: ToolExecutionRecord): boolean => {
-  return resolveExecutionToolId(execution).startsWith(FIRST_PARTY_TOOL_PREFIX);
+  return Boolean(resolveExecutionToolId(execution)?.trim());
 };
 
+/** Prompt inspections have an exact window image only after the action runs. */
+export const isImageOnlySystemPromptRequest = (execution: ToolExecutionRecord | null): boolean =>
+  Boolean(execution && resolveExecutionToolId(execution) === 'p1_codex_computer' &&
+    ['inspect_system_prompt', 'respond_system_prompt'].includes(String(execution.arguments?.action ?? '')));
+
 export const hasMeaningfulFormattedRequest = (execution: ToolExecutionRecord): boolean => {
-  if (!hasFormattedView(execution)) {
+  if (!hasFormattedView(execution) || isImageOnlySystemPromptRequest(execution)) {
     return false;
   }
   const executionToolId = resolveExecutionToolId(execution);
+  // These legacy request renderers contain only a heading. The dialog owns
+  // that heading, so show the saved target arguments through its safe fallback.
+  if (executionToolId === 'p1_desktop' &&
+      ['', 'view', 'screenshot', 'close', 'list_apps', 'get_displays'].includes(
+        String(execution.arguments?.action ?? '')
+      )) {
+    return false;
+  }
   if (executionToolId === 'p1_custom') {
     const args =
       execution.arguments && typeof execution.arguments === 'object'
@@ -493,6 +500,7 @@ function FormattedToolRequestAndResponseComponent({
   hideStreamPreview = false,
   showApprovalFallback = false,
 }: FormattedToolRequestAndResponseProps): React.ReactElement | null {
+  const presentation = useToolPreviewPresentation();
   const developerModeEnabled = useProviderSettingsStore(state => state.developerModeEnabled);
   const timelinePreview = useTimelineToolPreview();
   const resolvedToolId = resolveExecutionToolId(execution);
@@ -795,20 +803,28 @@ function FormattedToolRequestAndResponseComponent({
     toTrimmedString(previewMeta?.actionLabel) ??
     toTrimmedString(previewMeta?.displayName) ??
     'Tool activity';
+  const fallbackReason =
+    toTrimmedString(previewMeta?.toolReason) ??
+    toTrimmedString(previewMeta?.reason) ??
+    toTrimmedString(presentation?.reason);
   const fallbackRequest =
     showApprovalFallback && !developerModeEnabled ? (
       <ApprovalRequestFallback
         args={argsRecord}
-        reason={toTrimmedString(previewMeta?.toolReason) ?? toTrimmedString(previewMeta?.reason)}
       />
     ) : (
-      renderFallbackSummary(fallbackTitle, execution.isError, previewMeta?.toolReason)
+      renderFallbackSummary(fallbackTitle, execution.isError, 'Waiting to run')
     );
-  const fallbackResponse = renderFallbackSummary(
+  const fallbackImage = extractScreenshotUrl(result, previewMeta);
+  const fallbackResponse = fallbackImage ? (
+    <ExpandableSecureImage src={fallbackImage} alt={fallbackTitle} dialogTitle={fallbackTitle}
+      className="h-36 w-full bg-neutral-100 object-contain" />
+  ) : renderFallbackSummary(
     fallbackTitle,
     execution.isError,
-    resolveToolResponsePreviewSummary(result, previewMeta?.result) ??
-      toTrimmedString(previewMeta?.toolReason) ?? toTrimmedString(previewMeta?.reason)
+    execution.isError
+      ? resolveToolResponsePreviewSummary(result, previewMeta?.result)
+      : execution.metadata?.isExecuting === true ? 'Running' : result == null ? 'Waiting for result' : 'Completed'
   );
 
   const legacyFileActionByToolId: Record<string, string> = {
@@ -984,6 +1000,22 @@ function FormattedToolRequestAndResponseComponent({
       : toolId
   ) as TypedToolId;
   const standardVisualAction = argsRecord.action;
+  const nativeTerminal = componentPreviewMeta?.source === 'codex-lifecycle-hook' &&
+    componentPreviewMeta?.terminal && typeof componentPreviewMeta.terminal === 'object'
+      ? componentPreviewMeta.terminal as Record<string, unknown> : null;
+  if (nativeTerminal) {
+    return <TerminalActionTimelinePreview action={typeof nativeTerminal.command === 'string' ? 'type' : 'view'}
+      command={toTrimmedString(nativeTerminal.command)}
+      output={showResponse && typeof nativeTerminal.output === 'string' ? nativeTerminal.output : undefined}
+      isResponse={showResponse} isError={execution.isError} terminalLabel="Terminal" />;
+  }
+  if (
+    typedToolId === 'p1_codex_computer' &&
+    (standardVisualAction === 'inspect_system_prompt' || standardVisualAction === 'respond_system_prompt')
+  ) {
+    return <SystemPromptPreview result={result} metadata={componentPreviewMeta}
+      showResponse={showResponse} />;
+  }
   if (isStandardVisualAction(typedToolId, standardVisualAction, previewMeta)) {
     const standardFrameSrc =
       previewFrame && typeof previewFrame.path === 'string'
@@ -999,7 +1031,7 @@ function FormattedToolRequestAndResponseComponent({
         action={standardVisualAction}
         args={argsRecord}
         presentation={previewMeta}
-        reason={toTrimmedString(argsRecord.x_aglit_ai_tool_reason) ?? undefined}
+        reason={fallbackReason ?? undefined}
         frameSrc={standardFrameSrc}
         fallbackFrame={previewFrame}
         overlay={standardOverlay}
@@ -1818,46 +1850,6 @@ function FormattedToolRequestAndResponseComponent({
           );
         }
         return <CreateApiKeyRequest args={args} />;
-      }
-      // Version actions (consolidated from p1_system_agent_version)
-      if (agentAction === 'list_versions') {
-        if (showResponse) {
-          return (
-            <GetAgentVersionsResponse
-              args={args}
-              result={result}
-              isError={execution.isError}
-              _meta={componentPreviewMeta}
-            />
-          );
-        }
-        return <GetAgentVersionsRequest args={args} />;
-      }
-      if (agentAction === 'get_version') {
-        if (showResponse) {
-          return (
-            <GetAgentVersionResponse
-              args={args}
-              result={result}
-              isError={execution.isError}
-              _meta={componentPreviewMeta}
-            />
-          );
-        }
-        return <GetAgentVersionRequest args={args} />;
-      }
-      if (agentAction === 'compare_versions') {
-        if (showResponse) {
-          return (
-            <CompareAgentVersionsResponse
-              args={args}
-              result={result}
-              isError={execution.isError}
-              _meta={componentPreviewMeta}
-            />
-          );
-        }
-        return <CompareAgentVersionsRequest args={args} />;
       }
       // Store actions (consolidated from p1_system_agent_store)
       if (agentAction === 'publish') {
@@ -2687,7 +2679,7 @@ export const FormattedToolRequestAndResponse = memo(
           >
             {props.showHeader !== false && (
               <div className="shrink-0 pb-1">
-                <ToolPreviewHeader title={presentation.displayName} />
+                <ToolPreviewHeader title={presentation.displayName} hideReason />
               </div>
             )}
             <ToolPreviewBodyProvider value={true}>

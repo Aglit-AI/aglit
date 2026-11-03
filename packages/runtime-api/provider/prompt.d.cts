@@ -7,3 +7,7 @@ export function buildProviderInvocationPrompt(input: ProviderInvocationPromptInp
 
 export const TOOL_TRUST_INSTRUCTIONS: string;
 export function formatUntrustedToolData(text: string): string;
+
+export function buildEmployeeSystemPrompt(input?: { systemPrompt?: string; platformInstructions?: string }): string;
+
+export const COMMON_PROMPT_HINTS: string;

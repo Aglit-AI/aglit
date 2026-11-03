@@ -39,7 +39,7 @@ if(JSON.stringify(profileInfo.team)!==JSON.stringify([team])||profileInfo.app!==
 const identity=profileInfo.certificates[0];
 const {admitInstallerIdentity,verifyPackage}=require('../../scripts/deploy/mac-app-store-artifact.cjs');
 const installer=mode==='distribution'?admitInstallerIdentity(process.env.AGLIT_MAC_STORE_INSTALLER_IDENTITY):null;
-const identities=execFileSync('/usr/bin/security',['find-identity','-v','-p','codesigning'],{stdio:['ignore','pipe','pipe'],maxBuffer:65536}).toString('utf8');
+const identities=execFileSync('/usr/bin/security',['find-identity','-v','-p','codesigning',...(process.env.CSC_KEYCHAIN?[process.env.CSC_KEYCHAIN]:[])],{stdio:['ignore','pipe','pipe'],maxBuffer:65536}).toString('utf8');
 if(!identities.includes(identity))throw Error('Provisioned MAS signing identity is absent from this Keychain');
 const output=input('AGLIT_CUSTOMER_OUTPUT_DIR'),parent=fs.lstatSync(path.dirname(output));
 if(fs.existsSync(output)||!parent.isDirectory()||parent.isSymbolicLink()||parent.uid!==process.getuid()||(parent.mode&0o077)||fs.realpathSync(path.dirname(output))!==path.dirname(output))throw Error('New private task-owned MAS output required');
@@ -99,7 +99,7 @@ const signing={identity:mode==='distribution'?team:identity,provisioningProfile:
     preparePublicPayload(options.app,profileBytes);
     const previousMask=process.umask(0o022);
     try{
-    await osxSign.signAsync({...options,identity,platform:'mas',type:mode,version:'43.4.1',provisioningProfile:profile,preAutoEntitlements:false,entitlements,entitlementsInherit:inherit,
+    await osxSign.signAsync({...options,keychain:process.env.CSC_KEYCHAIN||options.keychain,identity,platform:'mas',type:mode,version:'43.4.1',provisioningProfile:profile,preAutoEntitlements:false,entitlements,entitlementsInherit:inherit,
       optionsForFile:file=>({entitlements:path.resolve(file)===path.join(root,'store-vm-engine')?engine:path.resolve(file)===path.resolve(options.app)?entitlements:inherit,
         hardenedRuntime:false,...(mode==='development'?{timestamp:'none'}:{}),
         ...(path.resolve(file)===path.join(root,'store-vm-engine')?{additionalArguments:['--identifier',bundle+'.vm-engine']}:

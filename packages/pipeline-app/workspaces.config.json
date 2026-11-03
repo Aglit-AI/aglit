@@ -2,7 +2,6 @@
   "version": 1,
   "workspaces": {
     "aglit": { "root": "workspaces/aglit", "managed": true },
-    "enterprise": { "root": "workspaces/enterprise", "managed": true },
     "defaults": { "root": "workspaces/defaults", "managed": false }
   }
 }

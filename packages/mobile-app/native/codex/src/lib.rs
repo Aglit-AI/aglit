@@ -48,6 +48,7 @@ async fn start(root: PathBuf) -> std::io::Result<InProcessAppServerClient> {
     InProcessAppServerClient::start(InProcessClientStartArgs {
         arg0_paths: Default::default(), config: std::sync::Arc::new(config), cli_overrides: overrides,
         loader_overrides: loader, strict_config: true, cloud_config_bundle: cloud,
+        embedded_network_policy: Default::default(),
         feedback: codex_feedback::CodexFeedback::new(),
         log_db: None, state_db: None, environment_manager: std::sync::Arc::new(environment),
         config_warnings: Vec::new(), session_source: codex_protocol::protocol::SessionSource::Custom("aglit_mobile".into()),
@@ -62,7 +63,8 @@ fn allowed(value: &Value) -> bool {
     match value.get("method").and_then(Value::as_str) {
         Some("account/login/start") => value["params"]["type"] == "chatgpt",
         Some("account/read" | "account/login/cancel" | "account/logout" | "model/list" |
-             "thread/start" | "thread/resume" | "turn/start" | "turn/interrupt") => true,
+             "thread/start" | "thread/resume" | "turn/start" | "turn/interrupt" |
+             "thread/realtime/start" | "thread/realtime/stop") => true,
         _ => false,
     }
 }

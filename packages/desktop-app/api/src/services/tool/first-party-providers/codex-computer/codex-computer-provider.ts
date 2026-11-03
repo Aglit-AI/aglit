@@ -154,7 +154,13 @@ export class CodexComputerProvider implements FirstPartyToolProvider {
           const result = { ...native, success, platform: 'mac',
             supported: !['unsupported_prompt', 'ambiguous_prompt', 'accessibility_unavailable', 'native_unavailable', 'native_busy'].includes(native.status),
             ...(!success ? { reason: native.status } : {}) };
-          return { content: [{ type: 'text' as const, text: JSON.stringify(result) }], structuredContent: result };
+          return { content: [{ type: 'text' as const, text: JSON.stringify(result) }], structuredContent: result,
+            ...(native.screenshotPath ? { _meta: {
+              screenshotPath: native.screenshotPath,
+              imageAssetUri: native.screenshotPath,
+              ...(native.prompt ? { appId: native.prompt.app_id, windowId: native.prompt.window_id } : {}),
+            } } : {}),
+          };
         }
         const result = await this.systemPrompts.execute(
           { agentId: context.agentId, sessionId: context.sessionId },

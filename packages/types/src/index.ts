@@ -20,9 +20,7 @@ export type {
 export {
   PROVIDER_MODELS,
   PROVIDER_LOGO_FILES,
-  AGLIT_ROUTABLE_PROVIDERS,
-  DEFAULT_AGLIT_ROUTE_TARGETS,
-  DEFAULT_AGLIT_MODEL,
+  DEFAULT_CODEX_MODEL,
   DEFAULT_CHAT_PROVIDER,
   DEFAULT_TTS_PROVIDER,
   DEFAULT_TTS_MODEL,
@@ -37,9 +35,6 @@ export {
   getProviderModelCandidates,
   resolveProviderModelSelection,
   resolveProviderVisionModelSelection,
-  isAglitRouteTarget,
-  sanitizeAglitRouteTargets,
-  getAglitRouteTargets,
   getProviderLogoFile,
   normalizeProviderInput,
   normalizeProviderReasoningEffort,
@@ -57,7 +52,6 @@ export {
   CARTESIA_VOICE_AGENT_VOICE_IDS,
 } from './provider-types';
 export type {
-  AglitRouteTarget,
   WorkspaceModelConfig,
   ModelPolicy,
   ProviderReasoningEffort,

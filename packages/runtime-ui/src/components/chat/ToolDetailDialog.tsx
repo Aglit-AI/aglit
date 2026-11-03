@@ -1,3 +1,4 @@
+import { ToolPreviewBodyProvider } from './tools/components/ToolPreviewHeader';
 import { useEscapeToClose } from '@/hooks/useEscapeToClose';
 import { useTypedTranslation } from '@/i18n';
 import { useProviderSettingsStore } from '@/stores/providerSettingsStore';
@@ -25,6 +26,7 @@ import {
   FormattedToolRequestAndResponse,
   hasFormattedView,
   hasMeaningfulFormattedRequest,
+  isImageOnlySystemPromptRequest,
 } from './FormattedToolRequestAndResponse';
 import { ToolLiveStreamPreview } from './live-stream/ToolLiveStreamPreview';
 import { isTerminalTranscriptPath } from './live-stream/terminalAssetPath';
@@ -421,6 +423,7 @@ function ToolDetailDialogComponent({
     : false;
   const detailToolArguments = detailExecution?.arguments || {};
   const detailHasArguments = Object.keys(detailToolArguments).length > 0;
+  const detailHasVisibleArguments = hasApprovalRequestFallback(detailToolArguments);
   const isExecuteToolsDialog =
     (typeof previewExecutionArgs?.action === 'string' &&
       previewExecutionArgs.action.trim().toLowerCase() === 'execute_tools') ||
@@ -430,7 +433,7 @@ function ToolDetailDialogComponent({
   const showApprovalRequestFallback =
     isApprovalMode &&
     !detailHasRenderableRequestContent &&
-    hasApprovalRequestFallback(detailToolArguments, proposalReason ?? fallbackToolReason);
+    detailHasVisibleArguments;
   const isTerminalTool =
     detailPresentation.rawToolName === 'p1_terminal' ||
     detailPresentation.rawToolName.startsWith('p1_terminal_');
@@ -464,7 +467,7 @@ function ToolDetailDialogComponent({
     return selectedExecuteToolsChild?.result ? selectedExecuteToolsChild : null;
   }, [execution, hasVisibleExecuteToolsChildren, selectedExecuteToolsChild]);
   const showFormattedResponse = responseExecution ? hasFormattedView(responseExecution) : false;
-  const showStructuredRequestFallback = detailHasArguments && !detailHasRenderableRequestContent;
+  const showStructuredRequestFallback = detailHasVisibleArguments && !detailHasRenderableRequestContent;
 
   // Extract result for JSON view
   const toolResult = useMemo(() => {
@@ -477,12 +480,12 @@ function ToolDetailDialogComponent({
   }, [responseExecution?.result]);
 
   const hasResult = !isApprovalMode && Boolean(toolResult);
-  const hasRequestTab =
+  const hasRequestTab = !isImageOnlySystemPromptRequest(detailExecution) && (
     hasStreamPreview ||
     detailHasRenderableRequestContent ||
     showStructuredRequestFallback ||
     showApprovalRequestFallback ||
-    detailHasArguments;
+    (developerModeEnabled && detailHasArguments));
   const hasDetailsPanel = hasRequestTab || hasResult;
   const memoizedResultJson = useMemo(
     () => (toolResult ? JSON.stringify(toolResult, null, 2) : null),
@@ -645,7 +648,7 @@ function ToolDetailDialogComponent({
             <Image size={12} />
           </button>
         )}
-        <button
+        {(hasStreamPreview || developerModeEnabled) && <button
           type="button"
           onClick={() => setViewMode('formatted')}
           title={t('common.toolDetail.viewModes.formatted')}
@@ -656,7 +659,7 @@ function ToolDetailDialogComponent({
           }`}
         >
           <FileText size={12} />
-        </button>
+        </button>}
         {developerModeEnabled && (
           <button
             type="button"
@@ -678,8 +681,7 @@ function ToolDetailDialogComponent({
   const dialogHeaderPresentation = !isExecuteToolsBatch
     ? {
         label: formatToolPresentationCaption({
-          ...presentation,
-          reason: null,
+          displayName: presentation.displayName,
         }),
         icon: presentation.icon,
       }
@@ -740,6 +742,7 @@ function ToolDetailDialogComponent({
     : null;
 
   const dialogContent = (
+    <ToolPreviewBodyProvider value={true}>
     <ToolExecutionPreviewFocusProvider execution={responseExecution ?? detailExecution ?? execution}
       sessionId={derivedSessionId} enabled={!isApprovalMode} onFocused={onClose}>
     <div
@@ -813,7 +816,12 @@ function ToolDetailDialogComponent({
               {hasDetailsPanel && (
                 <div className="mt-2 flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-border/70 bg-transparent text-foreground">
                   {tabBar}
-                  <div className="flex-1 min-h-0 overflow-y-auto px-3 py-3 [&_.h-36]:h-[40vh] [&_.max-h-36]:max-h-[40vh]">
+                  <div
+                    className="flex-1 min-h-0 overflow-y-auto px-3 py-3 [&_.h-36]:h-[40vh] [&_.max-h-36]:max-h-[40vh]"
+                    style={{ WebkitTouchCallout: 'none' }}
+                    onContextMenu={event => event.preventDefault()}
+                    data-tool-detail-artifact-content
+                  >
                     {activeTab === 'request' && (
                       <div className="pr-1">
                         {viewMode === 'stream' && hasStreamPreview ? (
@@ -852,11 +860,12 @@ function ToolDetailDialogComponent({
                         ) : showApprovalRequestFallback || showStructuredRequestFallback ? (
                           <ApprovalRequestFallback
                             args={detailToolArguments}
-                            reason={proposalReason ?? fallbackToolReason}
+                            reason={isApprovalMode ? null : proposalReason ?? fallbackToolReason}
                           />
                         ) : detailHasRenderableRequestContent && detailExecution ? (
                           <FormattedToolRequestAndResponse
                             execution={detailExecution}
+                            showHeader={false}
                             showResponse={false}
                             sessionId={derivedSessionId}
                             onPreviewFocused={onClose}
@@ -914,6 +923,7 @@ function ToolDetailDialogComponent({
                         ) : showFormattedResponse && responseExecution ? (
                           <FormattedToolRequestAndResponse
                             execution={responseExecution}
+                            showHeader={false}
                             showResponse={true}
                             sessionId={derivedSessionId}
                             onPreviewFocused={onClose}
@@ -937,6 +947,7 @@ function ToolDetailDialogComponent({
       </div>
     </div>
     </ToolExecutionPreviewFocusProvider>
+    </ToolPreviewBodyProvider>
   );
 
   if (renderInline) {

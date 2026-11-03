@@ -3,6 +3,8 @@ name: Desktop
 cache:
   directory: ~/.aglit-ai/pipelines/desktop-app
 inputs:
+  - ../../skills/aglit-remote-qa
+  - ../runtime-ui
   - ../host-setup-shared
   - ../../assets/icons
   - ../../patches
@@ -30,6 +32,23 @@ stages:
             - id: verify-canary
               name: Canary verification
               command: deploy:verify-canary
+            - id: canary-journeys
+              name: Installed app regression checks
+              runner:
+                platform: darwin
+                employeeId: employee-6274c588cc041450
+              acceptance:
+                target: miki
+              agent: |
+                Read skills/aglit-remote-qa/SKILL.md and its
+                references/pipeline-canary-acceptance.md from this frozen source.
+                Use Miki's submitted TestFlight Host on original miki.tailnet.ts.net; verify the candidate guest through its supported updater.
+                Bind the expected version to this run's successful predecessor
+                release/upload receipt. Exercise the real installed product with
+                original screenshot/tool evidence; preserve accounts, employee
+                identities, hosts and active work. Never build from source on a
+                canary or use a simulator. Follow the runbook's exact final JSON
+                acceptance report; a completed task alone is not a test pass.
         - id: default
           name: Production
           command: deploy
@@ -56,6 +75,23 @@ stages:
             - id: verify-canary
               name: Canary verification
               command: deploy:verify-canary
+            - id: canary-journeys
+              name: Installed app regression checks
+              runner:
+                platform: darwin
+                employeeId: employee-6274c588cc041450
+              acceptance:
+                target: joe
+              agent: |
+                Read skills/aglit-remote-qa/SKILL.md and its
+                references/pipeline-canary-acceptance.md from this frozen source.
+                Use Joe's released Windows installer on original joe.tailnet.ts.net and its supported candidate update path.
+                Bind the expected version to this run's successful predecessor
+                release/upload receipt. Exercise the real installed product with
+                original screenshot/tool evidence; preserve accounts, employee
+                identities, hosts and active work. Never build from source on a
+                canary or use a simulator. Follow the runbook's exact final JSON
+                acceptance report; a completed task alone is not a test pass.
         - id: default
           name: Production
           command: deploy

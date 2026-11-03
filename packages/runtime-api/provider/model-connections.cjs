@@ -12,4 +12,15 @@ function selectModelConnection(connections, preferred, model) {
   return available.length === 1 ? { status: 'selected', connection_id: available[0].id }
     : { status: available.length ? 'choice-required' : 'setup-required', connection_id: null };
 }
-module.exports = { selectModelConnection };
+/** Native composition supplies this private loopback connection. Browser auth
+ * and public inference endpoints are never provider credentials. */
+function resolveNativeModelConnection(env) {
+  const token = env.AGLIT_PROXY_DUMMY_TOKEN?.trim();
+  const baseUrl = env.AGLIT_LOCAL_MODEL_PROXY_BASE_URL?.trim();
+  if (!token || !baseUrl) throw new Error('Selected model connection is unavailable. Reconnect the selected provider.');
+  const url = new URL(baseUrl);
+  if (url.protocol !== 'http:' || url.hostname !== '127.0.0.1' || !url.port || url.username || url.password || url.search || url.hash)
+    throw new Error('Native model connection required');
+  return { local: true, token, baseUrl };
+}
+module.exports = { selectModelConnection, resolveNativeModelConnection };

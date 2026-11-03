@@ -7,7 +7,7 @@ import re
 import shutil
 import subprocess
 
-REVISION = "be2951ea34f0d295ed0becf97079f92fa5f6950e"
+REVISION = "6ff1e1ca3b30fc8b914720681fcf5fe62e95f856"  # rust-v0.166.0
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 
 
@@ -57,7 +57,7 @@ replacement = """    let mut registry = ToolRegistry::default();
     }
     add_core_tool_sources(&context, &mut registry);"""
 if replacement not in original:
-    if original.count(anchor) != 2:
+    if original.count(anchor) != 1:
         raise SystemExit("Pinned Codex tool registry changed")
     planner.write_text(original.replace(anchor, replacement, 1))
 
@@ -72,7 +72,32 @@ if mode_replacement not in mode_source:
         raise SystemExit("Pinned Codex tool-mode selection changed")
     tool_modes.write_text(mode_source.replace(mode_anchor, mode_replacement))
 
+# Mobile owns durable chat delivery. Upstream client_managed_handoffs suppresses
+# response handoffs, but still routes input delegations into a second Codex turn.
+# Keep mobile client-managed voice as audio transport only; the shared composer
+# delivers each completed request through the existing persisted session path.
+realtime = upstream / "codex-rs/core/src/realtime_conversation.rs"
+realtime_source = realtime.read_text()
+realtime_anchor = "            let maybe_routed_text = match &event {\n"
+realtime_replacement = realtime_anchor + """                RealtimeEvent::HandoffRequested(_)
+                    if cfg!(any(target_os = "ios", target_os = "android"))
+                        && client_managed_handoffs => None,
+"""
+if realtime_replacement not in realtime_source:
+    if realtime_source.count(realtime_anchor) != 1:
+        raise SystemExit("Pinned Codex client-managed voice routing changed")
+    realtime.write_text(realtime_source.replace(realtime_anchor, realtime_replacement))
+
 if "android" in args.target:
+    # Android ARM32 stat uses a wider field than libc::mode_t. Normalize before
+    # masking so the same no-follow checks compile on every Android ABI.
+    no_follow = upstream / "codex-rs/exec-server/src/no_follow/unix.rs"
+    mode_source = no_follow.read_text()
+    mode_anchor = "let kind = metadata.st_mode & libc::S_IFMT;"
+    mode_replacement = "let kind = (metadata.st_mode as libc::mode_t) & libc::S_IFMT;"
+    if mode_source.count(mode_anchor) + mode_source.count(mode_replacement) != 2:
+        raise SystemExit("Pinned Codex no-follow mode checks changed")
+    no_follow.write_text(mode_source.replace(mode_anchor, mode_replacement))
     # Rust1.95's Android std reports Unsupported for File::lock. Use bionic
     # flock with identical blocking/shared/ownership semantics; never skip locks.
     lock_files = ["core/src/installation_id.rs", "rollout/src/writer_lock.rs",

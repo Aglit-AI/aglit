@@ -6,8 +6,9 @@ const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypt
 const {spawn}=require('node:child_process');
 const {redactPipelineResult}=require('./device-pipeline-result.cjs');
 const {createHostPipelineQueue}=require('./device-pipeline-host-queue.cjs');
+const {stepRepair,isRepairActive}=require('./pipeline-automatic-repair.cjs');
 const uuid=/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
-const hex=/^[a-f0-9]{64}$/,device=/^[a-f0-9]{16}$/;
+const hex=/^[a-f0-9]{64}$/,device=/^(?:[a-f0-9]{16}|[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})$/;
 const sha=value=>crypto.createHash('sha256').update(value).digest('hex');
 const copy=value=>JSON.parse(JSON.stringify(value));
 const instant=()=>new Date().toISOString();
@@ -36,7 +37,28 @@ function createExternalNodeService(deps,options){
     try{await handle.close();held.delete(row.id);delete row.custodyReleasePending;return true;}
     catch{row.custodyReleasePending=true;row.reason='Actual native command closed but its original parent lease release remains unconfirmed';saveRow(row);return false;}
   }
+  async function repairOnOriginalDevice(row){
+    if(row.hostExecution||row.kind!=='command'||!row.repairContext||row.repairFinished)return false;
+    const policy=row.repairContext.policy??{enabled:true,notify:true};
+    if((policy.enabled!==true||deps.isDraining())&&!isRepairActive(row.repair))return false;
+    if(!row.repairNativeReceipt){
+      if(!['failed','interrupted'].includes(row.status))return false;
+      const key=sha([row.sourceDeviceId,row.pipelineId,row.runId,row.nodeKey,row.sourceCommit].join('\0'));
+      index.repairClaims||={};if(index.repairClaims[key]&&index.repairClaims[key]!==row.id)return false;
+      index.repairClaims[key]=row.id;save();
+      row.repairNativeReceipt=Object.fromEntries(['status','completedAt','exitCode','closureConfirmed','executionStarted','reason'].filter(key=>row[key]!==undefined).map(key=>[key,row[key]]));saveRow(row);
+    }
+    const context={...row.repairContext,reason:row.repairNativeReceipt.reason||'Native command failed; inspect its original log',readOnly:row.repairNativeReceipt.closureConfirmed!==true,attemptId:row.id};
+    const result=await stepRepair({holder:row,policy,context,adapter:options.agentAdapter,save:()=>saveRow(row),now:instant});
+    if(row.repair?.task)row.task=copy(row.repair.task);
+    if(result.active){row.status='running';row.closureConfirmed=false;row.reason='Automatic repair is running on the original execution device';saveRow(row);return true;}
+    Object.assign(row,row.repairNativeReceipt);row.repairFinished=true;
+    const outcome=row.repair?.result||{kind:'aglit-pipeline-repair-v1',sourceCommit:row.sourceCommit,commandId:row.nodeKey,outcome:'blocked',retrySafe:false,summary:row.repair?.summary||'Original-device repair unavailable',evidence:[]};
+    // Keep the original native receipt/exit. The origin separately admits a fresh retry.
+    row.result={message:JSON.stringify(outcome),truncated:false};row.reason=outcome.summary;saveRow(row);return false;
+  }
   async function observe(row){
+    if(row.repairNativeReceipt){if(!row.repairFinished&&await repairOnOriginalDevice(row))return;if(row.repairFinished){if(row.closureConfirmed===true&&await releaseParentCustody(row)){index.active=index.active.filter(id=>id!==row.id);save();}return;}}
     if(row.custodyReleasePending){if(await releaseParentCustody(row)){if(row.closureConfirmed===true&&(row.status!=='waiting'||row.executionStarted===true&&row.exitCode===0&&row.result))index.active=index.active.filter(id=>id!==row.id);saveRow(row);save();}else return;}
     if(row.hostExecution)return;
     if(!['running','interrupted'].includes(row.status)||!row.attemptDirectory)return;
@@ -58,6 +80,7 @@ function createExternalNodeService(deps,options){
       row.completedAt=receipt.completedAt;
       if(Number.isInteger(receipt.exitCode))row.exitCode=receipt.exitCode;
       if(receipt.error)row.reason=receipt.error;
+      if(row.status==='failed'||row.status==='interrupted'){if(await repairOnOriginalDevice(row)){saveRow(row);return;}}
       if(row.closureConfirmed){if(!await releaseParentCustody(row)){saveRow(row);return;}if(row.status==='waiting'&&!(receipt.executionStarted===true&&receipt.exitCode===0&&receipt.result))row.notBefore=Date.now()+30000;else index.active=index.active.filter(id=>id!==row.id);save();}
       saveRow(row);
     }else if(receipt.status==='running'){saveRow(row);}
@@ -133,6 +156,7 @@ function createExternalNodeService(deps,options){
       const cache=deps.cacheRoot({id:'external-'+sha(deps.repositoryIdentity(grant.repositoryUrl)+'\0'+grant.configPath).slice(0,32),config:definition.config});
       const cacheDirectory=node.branch?path.join(cache,'branches',node.branch):cache;
       const buildDirectory=require('./pipeline-build-source.cjs').buildSourceDirectory(cacheDirectory);
+      row.repairContext={pipelineId:row.pipelineId,runId:row.runId,commandId:node.key,sourceCommit:row.sourceCommit,configRevision:row.configRevision,node:copy(node),policy:copy(definition.config.repair??{enabled:true,notify:true}),cwd:path.resolve(buildDirectory,definition.packagePath),cacheDirectory,buildDirectory};saveRow(row);
       row.status='preparing';saveRow(row);save();admissionStarted=true;
       await deps.prepareBuildSource(repository,buildDirectory,input.sourceCommit,definition.sourcePaths,'external-'+row.id,async()=>{
         verify(authorization(row.authorizationId),verified);
@@ -160,7 +184,8 @@ function createExternalNodeService(deps,options){
       if(error.pipelineControllerDraining===true){row.status='waiting';row.executionStarted=false;row.closureConfirmed=true;row.reason='Pipeline controller is updating before native execution';row.notBefore=Date.now()+5000;saveRow(row);await releaseParentCustody(row);return publicReceipt(row);}
       const closed=error.pipelineNativeExecutionNotStarted===true||!admissionStarted&&!error.nativeClosureUnconfirmed;
       if(closed)row.executionStarted=false;row.status=closed?'failed':'interrupted';row.reason=String(error.message||error).slice(0,1000);row.closureConfirmed=closed;row.completedAt=instant();saveRow(row);
-      if(closed){if(handle&&!held.has(row.id))held.set(row.id,handle);if(await releaseParentCustody(row)){index.active=index.active.filter(id=>id!==row.id);save();}}
+      if(handle&&!held.has(row.id))held.set(row.id,handle);if(await repairOnOriginalDevice(row))return publicReceipt(row);
+      if(closed){if(await releaseParentCustody(row)){index.active=index.active.filter(id=>id!==row.id);save();}}
       return publicReceipt(row);
     }
   }
@@ -177,7 +202,7 @@ function createExternalNodeService(deps,options){
   function close(){// Native commands and uncertain rows survive an API generation.
     for(const [id,handle] of held){const row=readRow(id);if(row.closureConfirmed===true){handle.close();held.delete(id);}}
   }
-  function controllerOwnerReferences(){init();return index.active.map(readRow).filter(row=>row.custodyReleasePending||row.closureConfirmed!==true&&(row.hostExecution||row.executionStarted||row.preparationStartedAt)).map(row=>({attemptId:row.id,sourceCommit:row.sourceCommit,configRevision:row.configRevision,kind:row.hostExecution?'physical-host':'external',reference:{receiptId:row.id,parentCustodyReference:row.parentCustodyReference,request:copy(row.request),verified:copy(row.verified),authorization:Object.fromEntries(Object.entries(authorization(row.authorizationId,true)).filter(([key])=>key!=='revokedAt')),...(row.task?{task:copy(row.task)}:{}),...(row.hostExecution?{hostExecution:copy(row.hostExecution)}:{}),...(row.attemptDirectory?{attemptDirectory:row.attemptDirectory}:{}),token:row.token,heldUnknown:row.status==='interrupted'}}));}
+  function controllerOwnerReferences(){init();return index.active.map(readRow).filter(row=>row.custodyReleasePending||row.closureConfirmed!==true&&(row.hostExecution||row.executionStarted||row.preparationStartedAt)).map(row=>({attemptId:row.id,sourceCommit:row.sourceCommit,configRevision:row.configRevision,kind:row.hostExecution?'physical-host':'external',reference:{receiptId:row.id,parentCustodyReference:row.parentCustodyReference,request:copy(row.request),verified:copy(row.verified),authorization:Object.fromEntries(Object.entries(authorization(row.authorizationId,true)).filter(([key])=>key!=='revokedAt')),...(row.task?{task:copy(row.task)}:{}),...(row.hostExecution?{hostExecution:copy(row.hostExecution)}:{}),...(row.attemptDirectory?{attemptDirectory:row.attemptDirectory}:{}),token:row.token,heldUnknown:row.status==='interrupted'||isRepairActive(row.repair)}}));}
   function reattachControllerCustody(handles){
     if(!Array.isArray(handles)||handles.length>64)throw Error('Bounded parent custody handles required');
     const pending=[];for(const owner of controllerOwnerReferences()){

@@ -6,45 +6,12 @@
  */
 
 import { Request, Response } from 'express';
-import { Plan } from '@aglit-ai/types';
-import { PublicApiClientError, type PublicApiRouteInput } from '@aglit-ai/public-api-client';
+import { PublicApiClientError } from '@aglit-ai/public-api-client';
 import { BaseRouter, BaseRouterConfig } from '../utils/base-router';
 import { UserOAuthRouter } from './user-oauth-router';
 import { OAuthStorageHelper, UnifiedOAuthStorage } from '../services/core/oauth-storage-schema';
 import { FileStorageManager } from '../services/core/file-storage-manager';
 import { createDesktopPublicApiClient, createBearerAuthHeaders } from '../utils/public-api-client';
-
-const COMMON_FREE_EMAIL_DOMAINS = new Set([
-  'gmail.com',
-  'yahoo.com',
-  'hotmail.com',
-  'outlook.com',
-  'icloud.com',
-  'protonmail.com',
-  'aol.com',
-  'msn.com',
-  'live.com',
-  'me.com',
-  'pm.me',
-  'yandex.com',
-  'zoho.com',
-  'mail.com',
-]);
-
-const COMPANY_EMAIL_REQUIRED_PLANS = new Set(['EnterpriseBasic', 'EnterprisePro']);
-
-function getEmailDomain(email?: string | null): string | null {
-  if (!email) return null;
-  const atIndex = email.indexOf('@');
-  if (atIndex === -1 || atIndex === email.length - 1) {
-    return null;
-  }
-  return email.slice(atIndex + 1).toLowerCase();
-}
-
-function isValidEmail(email: string): boolean {
-  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
-}
 
 export interface SubscriptionRouterDependencies {
   storageManager: FileStorageManager; // FileStorageManager for accessing OAuth tokens
@@ -107,98 +74,21 @@ export function createSubscriptionRouter(
   // Create checkout URL for subscription
   const createCheckoutHandler = async (req: Request, res: Response) => {
     try {
-      const {
-        plan,
-        seatQuantity: rawSeatQuantity,
-        seatAction: rawSeatAction,
-        email: rawEmail,
-      } = req.body as {
-        plan?: Plan;
-        seatQuantity?: unknown;
-        seatAction?: unknown;
-        email?: unknown;
-      };
-
-      if (!plan) {
-        return res.status(400).json({
-          success: false,
-          error: 'plan is required',
-        });
+      if (!req.body || typeof req.body !== 'object' || Array.isArray(req.body) ||
+          Object.keys(req.body).some(key => key !== 'plan') || req.body.plan !== 'Pro') {
+        return res.status(400).json({ success: false, error: 'Select the Pro plan' });
       }
-
-      const providedEmail =
-        typeof rawEmail === 'string' && rawEmail.trim().length > 0
-          ? rawEmail.trim().toLowerCase()
-          : undefined;
-      if (providedEmail && !isValidEmail(providedEmail)) {
-        return res.status(400).json({
-          success: false,
-          error: 'INVALID_EMAIL',
-          message: 'Enter a valid email address to continue with checkout.',
-        });
-      }
-
-      // Get current user from auth (optional for checkout; email fallback is supported)
       const currentUser = await getCurrentUser();
-      const userEmail = currentUser?.user?.email || providedEmail;
-      const emailDomain = getEmailDomain(userEmail);
-      const requiresCompanyEmail = COMPANY_EMAIL_REQUIRED_PLANS.has(String(plan));
-      if (requiresCompanyEmail && emailDomain && COMMON_FREE_EMAIL_DOMAINS.has(emailDomain)) {
-        return res.status(400).json({
-          success: false,
-          error: 'ENTERPRISE_EMAIL_REQUIRED',
-          message:
-            'Enterprise subscriptions require a company email address. Please use your organization email to continue.',
-        });
-      }
-
-      const normalizedSeatQuantity =
-        typeof rawSeatQuantity === 'number'
-          ? Math.max(1, Math.floor(rawSeatQuantity))
-          : typeof rawSeatQuantity === 'string'
-            ? Math.max(1, Math.floor(Number.parseInt(rawSeatQuantity, 10)))
-            : undefined;
-      const seatAction = rawSeatAction === 'addSeats' ? 'addSeats' : undefined;
-
-      // Get a valid access token when available (optional for email-based checkout)
-      const accessToken = currentUser
-        ? await UserOAuthRouter.getAccessTokenAndRefreshIfExpired(deps.storageManager)
-        : null;
-
-      const requestPayload: {
-        plan: Plan;
-        redirectUri: string;
-        email?: string;
-        googleAccessToken?: string;
-        seatQuantity?: number;
-        seatAction?: 'addSeats';
-      } = {
-        plan,
-        redirectUri: UserOAuthRouter.DEFAULT_REDIRECT_URI,
-      };
-      if (userEmail) {
-        requestPayload.email = userEmail;
-      }
-      if (accessToken) {
-        requestPayload.googleAccessToken = accessToken;
-      }
-
-      if (typeof normalizedSeatQuantity === 'number') {
-        requestPayload.seatQuantity = normalizedSeatQuantity;
-      }
-      if (seatAction) {
-        requestPayload.seatAction = seatAction;
-      }
-
-      const result = await createDesktopPublicApiClient().invoke(
-        '/subscriptions/checkout',
-        requestPayload as PublicApiRouteInput<'/subscriptions/checkout'>
-      );
+      if (!currentUser) return res.status(401).json({ success: false, error: 'Authentication required' });
+      const accessToken = await UserOAuthRouter.getAccessTokenAndRefreshIfExpired(deps.storageManager);
+      if (!accessToken) return res.status(401).json({ success: false, error: 'ACCESS_TOKEN_EXPIRED', requiresReauth: true });
+      const result = await createDesktopPublicApiClient().invoke('/subscriptions/checkout', {}, {
+        headers: createBearerAuthHeaders(accessToken),
+      });
 
       res.json({
         success: true,
         url: result.url,
-        seatWarning: result.seatWarning,
       });
     } catch (error) {
       if (error instanceof PublicApiClientError) {

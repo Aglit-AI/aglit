@@ -1,3 +1,5 @@
+import { randomUUID } from 'node:crypto';
+import type { LiteLLMAccountBinding } from './litellm-account-transport';
 import type { RuntimeApi } from '@aglit-ai/types';
 type ModelConnection = RuntimeApi.ModelConnection;
 type ModelConnectionSnapshot = RuntimeApi.ModelConnectionSnapshot;
@@ -7,14 +9,16 @@ import type { ModelConnectionState, RegisteredModelEndpoint } from './model-conn
 import { selectModelConnection } from '../../../provider/model-connections.cjs';
 import { localModelPools } from './local-model-pools';
 export type ModelDispatch = { response: Response; release(): Promise<void> };
-export type LocalModelConnection = ModelConnection & { accountRevision?: string; expiresAt?: number; dispatch(body: ModelResponseRequest, signal: AbortSignal): Promise<ModelDispatch> };
+export type ModelAccessCredential = LiteLLMAccountBinding & { expiresAt?: number };
+export type LocalModelConnection = ModelConnection & { readCredential?(model: string, requestId?: string): Promise<ModelAccessCredential>; accountRevision?: string; expiresAt?: number; dispatch(body: ModelResponseRequest, signal: AbortSignal): Promise<ModelDispatch> };
 export type ModelConnectionDependencies = {
   ownerId: string;
   scopeId: string;
   assertOwner(): Promise<unknown>;
   state(action: string, payload: Record<string, unknown>): Promise<ModelConnectionState>;
   local(): Promise<LocalModelConnection[]>;
-  remote(endpoint: RegisteredModelEndpoint, path: 'catalog' | 'responses', body: unknown, signal?: AbortSignal, authentication?: { challenge_id?: string; code?: string }): Promise<Response>;
+  dispatchCredential(read: () => Promise<ModelAccessCredential>, body: ModelResponseRequest, signal: AbortSignal): Promise<ModelDispatch>;
+  remote(endpoint: RegisteredModelEndpoint, path: 'catalog' | 'credentials' | 'responses', body: unknown, signal?: AbortSignal, authentication?: { challenge_id?: string; code?: string }): Promise<Response>;
 };
 const unavailable = () => Object.assign(Error('Model connection unavailable'), { code: 'MODEL_CONNECTION_UNAVAILABLE' });
 export class ModelConnectionService {
@@ -45,8 +49,8 @@ export class ModelConnectionService {
       return { ...endpoint, kind: 'remote' as const, available: models.length > 0, models };
     }));
     await this.deps.assertOwner();
-    const connections = [...local.map(({ dispatch: _, accountRevision: _revision, expiresAt: _expiry, ...view }) => view), ...remote];
-    return { revision: state.revision, serving_enabled: state.serving_enabled,
+    const connections = [...local.map(({ dispatch: _, readCredential: credential, accountRevision: _revision, expiresAt: _expiry, ...view }) => ({ ...view, models: view.models.map(model => ({ ...model, transport: credential ? 'provider-credential' as const : 'private-endpoint' as const })) })), ...remote];
+    return { revision: state.revision, proxying_enabled: state.proxying_enabled, serving_enabled: state.serving_enabled,
       preferred_connection_id: state.preferred_connection_id, published_models: state.published_models, pools: state.pools ?? [], connections,
       selection: selectModelConnection(connections, state.preferred_connection_id, model) };
   }
@@ -58,7 +62,8 @@ export class ModelConnectionService {
       const data = JSON.parse(Buffer.concat(chunks).toString('utf8')) as ModelEndpointCatalog;
       if (data.object !== 'list' || !Array.isArray(data.data) || data.data.length > 512 ||
           data.data.some(value => !value || typeof value.id !== 'string' || !value.id || value.id.length > 256 ||
-            typeof value.name !== 'string' || value.name.length > 200 || typeof value.provider !== 'string' || value.provider.length > 200) ||
+            typeof value.name !== 'string' || value.name.length > 200 || typeof value.provider !== 'string' || value.provider.length > 200 ||
+            !['provider-credential','private-endpoint'].includes(value.transport ?? '')) ||
           new Set(data.data.map(value => value.id)).size !== data.data.length) throw unavailable();
       return data;
     } finally { await reader.cancel().catch(() => undefined); reader.releaseLock(); }
@@ -73,6 +78,10 @@ export class ModelConnectionService {
     await this.deps.state('register', { ownerId: this.deps.ownerId, endpoint, expected_revision: input.expected_revision });
     return this.snapshot();
   }
+  async setProxying(enabled: boolean, expected_revision: number) {
+    await this.deps.assertOwner();
+    await this.deps.state('set-proxying',{ownerId:this.deps.ownerId,enabled,expected_revision});return this.snapshot();
+  }
   async prefer(connection_id: string | null, expected_revision: number) {
     const snapshot = await this.snapshot();
     if (connection_id !== null && !snapshot.connections.some(value => value.id === connection_id && value.available && value.models.length)) throw unavailable();
@@ -84,10 +93,13 @@ export class ModelConnectionService {
     await this.deps.state('remove', { ownerId: this.deps.ownerId, connection_id, expected_revision }); return this.snapshot();
   }
   async savePool(input: { id: string; name: string; connection_ids: string[]; expected_revision: number }) {
+    await this.deps.assertOwner();
     const accounts = await this.deps.local(); await this.deps.assertOwner();
-    if (!Array.isArray(input.connection_ids) || input.connection_ids.some(id => id.startsWith('local:pool:') || !accounts.some(value => value.id === id))) throw unavailable();
+    if (!Array.isArray(input.connection_ids) || input.connection_ids.some(id => id.startsWith('local:pool:') || !accounts.some(value => value.id === id && value.readCredential))) throw unavailable();
     if (new Set(accounts.filter(value => input.connection_ids.includes(value.id)).flatMap(value => value.models.map(model => model.id))).size > 512)
       throw Error('A model account pool supports at most 512 distinct models');
+    const providers = new Set(accounts.filter(value => input.connection_ids.includes(value.id)).flatMap(value => value.models.map(model => model.provider)));
+    if (providers.size !== 1) throw Error('Choose accounts from the same provider for a pool');
     const { expected_revision, ...pool } = input;
     await this.deps.state('save-pool', { ownerId: this.deps.ownerId, pool, expected_revision }); return this.snapshot();
   }
@@ -104,20 +116,20 @@ export class ModelConnectionService {
   }
   async assertPublished(modelId?: string, connectionId?: string) {
     const state = await this.state();
-    if (!state.serving_enabled || modelId && !state.published_models.some(value => value.model_id === modelId && (!connectionId || value.connection_id === connectionId))) throw unavailable();
+    if (!state.proxying_enabled || !state.serving_enabled || modelId && !state.published_models.some(value => value.model_id === modelId && (!connectionId || value.connection_id === connectionId))) throw unavailable();
     return state;
   }
   async catalog(): Promise<ModelEndpointCatalog> {
     const state = await this.assertPublished();
     const data = new Map<string, ModelEndpointCatalog['data'][number]>();
     for (const connection of await this.local()) if (connection.available) for (const model of connection.models)
-      if (state.published_models.some(value => value.connection_id === connection.id && value.model_id === model.id)) data.set(model.id,model);
+      if (state.published_models.some(value => value.connection_id === connection.id && value.model_id === model.id)) data.set(model.id,{ ...model, transport: connection.readCredential ? 'provider-credential' : 'private-endpoint' });
     return { object:'list', data:[...data.values()] };
   }
   async dispatch(body: ModelResponseRequest, signal: AbortSignal, serving = false): Promise<ModelDispatch> {
     const state = await this.state();
     const publication = serving ? state.published_models.find(value => value.model_id === body.model) : undefined;
-    if (serving && (!state.serving_enabled || !publication || body.connection_id && body.connection_id !== publication.connection_id)) throw unavailable();
+    if (serving && (!state.proxying_enabled || !state.serving_enabled || !publication || body.connection_id && body.connection_id !== publication.connection_id)) throw unavailable();
     const local = await this.local();
     const chosen = publication?.connection_id ?? body.connection_id ?? state.preferred_connection_id;
     const candidates = serving ? local : (await this.snapshot(body.model)).connections;
@@ -126,10 +138,45 @@ export class ModelConnectionService {
     const { connection_id: _, ...request } = body;
     await this.deps.assertOwner(); if (signal.aborted) throw unavailable();
     const own = local.find(value => value.id === selection.connection_id);
-    if (own) return own.dispatch(request as ModelResponseRequest, signal);
+    if (own) {
+      if (serving && own.readCredential) throw unavailable();
+      return own.dispatch(request as ModelResponseRequest, signal);
+    }
     const endpoint = state.endpoints.find(value => value.id === selection.connection_id); if (!endpoint) throw unavailable();
-    const response = await this.deps.remote(endpoint, 'responses', request, signal);
-    try { await this.deps.assertOwner(); } catch (error) { await response.body?.cancel(); throw error; }
-    return { response, release: async () => { await response.body?.cancel().catch(() => undefined); } };
+    const selectedModel = candidates.find(value => value.id === selection.connection_id)?.models.find(value => value.id === request.model);
+    if (selectedModel?.transport === 'private-endpoint') {
+      const response = await this.deps.remote(endpoint, 'responses', request, signal);
+      try { await this.deps.assertOwner(); } catch (error) { await response.body?.cancel(); throw error; }
+      return { response, release: async () => { await response.body?.cancel().catch(() => undefined); } };
+    }
+    if (selectedModel?.transport !== 'provider-credential') throw unavailable();
+    const credentialRequestId = randomUUID();
+    return this.deps.dispatchCredential(async () => {
+      await this.deps.assertOwner();
+      const response = await this.deps.remote(endpoint, 'credentials', { model: request.model, request_id: credentialRequestId }, signal);
+      if (!response.ok || Number(response.headers.get('content-length') ?? 0) > 262144) throw unavailable();
+      const reader = response.body?.getReader(); if (!reader) throw unavailable();
+      const chunks: Uint8Array[] = []; let size = 0;
+      try { for (;;) { const next = await reader.read(); if (next.done) break;
+        size += next.value.byteLength; if (size > 262144) throw unavailable(); chunks.push(next.value); }
+        const credential = JSON.parse(Buffer.concat(chunks).toString('utf8')) as ModelAccessCredential;
+        await this.deps.assertOwner();
+        if (credential.ownerId !== this.deps.ownerId || !credential.accountId || !credential.apiKey ||
+            !Array.isArray(credential.models) || !credential.models.some(value => value.id === request.model) ||
+            credential.expiresAt !== undefined && (!Number.isFinite(credential.expiresAt) || credential.expiresAt <= Date.now())) throw unavailable();
+        return credential;
+      } finally { await reader.cancel().catch(() => undefined); reader.releaseLock(); }
+    }, request as ModelResponseRequest, signal);
+  }
+  async credential(model: string, requestId?: string): Promise<ModelAccessCredential> {
+    const state = await this.assertPublished(model);
+    const publication = state.published_models.find(value => value.model_id === model);
+    const connection = (await this.local()).find(value => value.id === publication?.connection_id);
+    if (!connection?.available || !connection.readCredential || !connection.models.some(value => value.id === model)) throw unavailable();
+    const credential = await connection.readCredential(model, requestId);
+    await this.assertPublished(model, connection.id);
+    await this.deps.assertOwner();
+    if (credential.ownerId !== this.deps.ownerId || credential.expiresAt !== undefined && credential.expiresAt <= Date.now()) throw unavailable();
+    return { ...credential, models: credential.models.filter(value => value.id === model) };
   }
 }

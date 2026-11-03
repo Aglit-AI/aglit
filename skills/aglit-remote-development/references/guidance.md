@@ -1,5 +1,7 @@
 ## Remote Web and Mobile Debugging Notes
 
+- Device-local provider sign-in is separate from an Aglit public gateway session. A WebView can acquire microphone permission and then fail voice negotiation with 401 because it lacks public gateway auth. Keep account-bound negotiation/cancellation in `runtime-api/provider/codex-voice`; native composition supplies its existing account and microphone ownership. Preserve the actual startup error rather than trying another account's legacy speech path. Check a selected provider's authenticated speech capability separately from its text-model catalog. A browser microphone pass does not prove the installed native bridge works; native RPC admission and upstream patches require a new Dev client and physical-phone verification.
+
 - Private device routing uses Workers VPC, not merely unpublished DNS. See
   [private device routing](../../../docs/development/private-device-routing.md).
   VPC requires QUIC/UDP 7844; the legacy HTTP/2 connector cannot serve it. Audit

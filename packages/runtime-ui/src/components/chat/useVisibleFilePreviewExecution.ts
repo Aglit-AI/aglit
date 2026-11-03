@@ -4,7 +4,9 @@ import type { SessionConversation, ToolExecutionRecord } from '@aglit-ai/types';
 
 import { useSessionConversationStore } from '../../stores/sessionConversationStore';
 import { resolveToolDetailExecution } from './shared/toolDetailExecution';
+import { isToolExecutionPendingOrExecuting } from './shared/toolExecutionStatus';
 import { normalizeToolIdentifier } from './toolIdentifiers';
+import { isStandardVisualAction } from './tool-previews/StandardVisualActionPreview';
 
 /** Compact history omits audited arguments and response bodies. */
 export function needsTerminalOrWaitAudit(execution: ToolExecutionRecord): boolean {
@@ -17,6 +19,14 @@ export function needsTerminalOrWaitAudit(execution: ToolExecutionRecord): boolea
     (isTerminal && (execution.result == null || typeof execution.result === 'string')) ||
     (isSystem && (!action || (action === 'wait' && execution.result == null)))
   );
+}
+
+/** Native PostToolUse history keeps the receipt, not its full terminal body. */
+export function needsNativeLifecycleAudit(execution: ToolExecutionRecord): boolean {
+  return !execution.fullToolData &&
+    execution.metadata?.source === 'codex-lifecycle-hook' &&
+    execution.result != null &&
+    !isToolExecutionPendingOrExecuting(execution);
 }
 
 /** Fetch omitted audit data only for a relevant preview entering the viewport. */
@@ -45,7 +55,25 @@ export function useVisibleFilePreviewExecution(
       toolName === 'p1_file_view' ||
       toolName === 'p1_file_read') &&
     execution.result == null;
-  const needsResult = needsFileResult || needsTerminalOrWaitAudit(execution);
+  const resultRecord = execution.result && typeof execution.result === 'object'
+    ? execution.result as Record<string, unknown> : null;
+  const hasSavedVisualProof = [resultRecord, resultRecord?.structuredContent, resultRecord?._meta]
+    .some(value => value && typeof value === 'object' &&
+      ['screenshotPath', 'imageAssetUri', 'latestFrame', 'afterFrame', 'latestFramePath']
+        .some(field => Boolean((value as Record<string, unknown>)[field])));
+  const needsVisualResult =
+    enabled &&
+    !execution.fullToolData &&
+    execution.metadata?.isExecuting !== true &&
+    !hasSavedVisualProof &&
+    ((toolName === 'p1_codex_computer' &&
+      (action === 'inspect_system_prompt' || action === 'respond_system_prompt')) || isStandardVisualAction(
+      normalizeToolIdentifier(toolName),
+      action,
+      execution.presentation ?? execution.metadata
+    ));
+  const needsResult = needsFileResult || needsVisualResult || needsTerminalOrWaitAudit(execution) ||
+    (enabled && needsNativeLifecycleAudit(execution));
 
   useEffect(() => {
     if (!needsResult || !agentId || !sessionId || !id || !previewRef.current) return;

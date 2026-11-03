@@ -7,6 +7,7 @@ import {
 
 let selected: PrivateNativeRuntimeBridge | null = null;
 let ready = false;
+let voiceAvailable = false;
 let deviceId: string | null = null;
 let agentId: string | null = null;
 let generation = 0;
@@ -15,6 +16,7 @@ const invalidations = new Set<() => void>();
 
 function invalidate() {
   ready = false;
+  voiceAvailable = false;
   deviceId = null; agentId = null;
   generation++;
   for (const listener of invalidations) {
@@ -31,6 +33,7 @@ export function mobileNativeRuntimeBridge(): PrivateNativeRuntimeBridge | null {
 
 /** Presentation selection only. The native boundary authorizes every operation. */
 export const isMobileNativeRuntimeView = () => ready && selected !== null && selected === mobileNativeRuntimeBridge();
+export const mobileNativeRuntimeVoiceAvailable = () => isMobileNativeRuntimeView() ? voiceAvailable : undefined;
 export const isPrivateNativeRuntimeView = () => isMobileNativeRuntimeView() || isCustomerHostGuestView();
 export const mobileNativeRuntimeAgentId = () => isMobileNativeRuntimeView() ? agentId : null;
 export const mobileNativeRuntimeDeviceId = () => isMobileNativeRuntimeView() ? deviceId : null;
@@ -53,14 +56,16 @@ export async function readPrivateNativeRuntimeState() {
   const epoch = generation;
   const state = await bridge.getConnectionState();
   if (selected !== bridge || epoch !== generation) throw Error('Native runtime changed');
-  if (!state || Object.keys(state).some(key => !['state', 'version', 'deviceId'].includes(key)) || state.version !== 1 ||
+  if (!state || Object.keys(state).some(key => !['state', 'version', 'deviceId', 'voiceAvailable'].includes(key)) || state.version !== 1 ||
     !['setup', 'ready', 'unavailable', 'disconnected'].includes(state.state) ||
+    (state.voiceAvailable !== undefined && typeof state.voiceAvailable !== 'boolean') ||
     (state.deviceId !== undefined && (typeof state.deviceId !== 'string' || !state.deviceId || state.deviceId.length > 256)) ||
     (state.state === 'ready' && !state.deviceId)) {
     invalidate(); throw Error('Native runtime state unavailable');
   }
   if (ready && (state.state !== 'ready' || state.deviceId !== deviceId)) invalidate();
   ready = state.state === 'ready';
+  voiceAvailable = ready && state.voiceAvailable === true;
   deviceId = ready ? state.deviceId! : null;
   if (ready && !agentId) { const id = await privateNativeRuntimeConfiguredAgent(); if (epoch !== generation || selected !== bridge) throw Error("Native runtime changed"); agentId = id; }
   return state.state;

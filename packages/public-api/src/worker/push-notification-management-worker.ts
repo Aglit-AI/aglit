@@ -16,6 +16,7 @@ import {
   NOTIFICATION_AUDIT_FALLBACK_PREFIX,
   type NotificationEventEnv,
   notificationEventStub,
+  notificationEventStream,
 } from './notification-event-state';
 import {
   disabledNotificationPreference,
@@ -816,9 +817,7 @@ export const createPushNotificationManagementWorker = (
     if (!stub) return c.json({ error: 'Notification stream unavailable' }, 503);
     const target = new URL('https://notification-events.internal/events');
     if (after) target.searchParams.set('after', after);
-    return stub.fetch(target.toString(), {
-      method: 'GET',
-    }) as unknown as Promise<Response>;
+    return notificationEventStream(stub, target, c.req.raw.signal);
   });
 
   app.get('/me/push/notifications/latest', deps.requireAuth, async c => {

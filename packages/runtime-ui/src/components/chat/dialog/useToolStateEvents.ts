@@ -168,7 +168,7 @@ export const useToolStateEvents = (params: UseToolStateEventsParams) => {
               awaitingUserMessage: true,
             });
           }
-        } else if (isPendingApproval) {
+        } else if (isPendingApproval && !isStaleEvent) {
           setLoading(false);
           if (!wasResolvedApproval(approvalExecutionId)) {
             const pendingApproval = buildPendingApprovalFromToolStart({
@@ -325,40 +325,6 @@ export const useToolStateEvents = (params: UseToolStateEventsParams) => {
           setStreamingOutput('');
           streamingOutputRef.current = '';
           syntheticFillerTextRef.current = null;
-          const toolFailed =
-            (event as { isError?: unknown }).isError === true ||
-            (toolData as { isError?: unknown }).isError === true ||
-            toolMeta?.isError === true ||
-            toolMeta?.status === 'error';
-          if (
-            normalizedEventType === 'tool_complete' &&
-            !toolFailed
-          ) {
-            // Tool completion updates status and suggestions. Message delivery belongs
-            // to the persisted message_added event, never the tool's input arguments.
-
-            const toolFollowUpSuggestionsRaw =
-              toolArgs && typeof toolArgs === 'object'
-                ? (toolArgs as { followUpSuggestions?: unknown }).followUpSuggestions
-                : undefined;
-            const toolFollowUpSuggestions = Array.isArray(toolFollowUpSuggestionsRaw)
-              ? toolFollowUpSuggestionsRaw.filter(
-                  (entry): entry is string => typeof entry === 'string' && entry.trim().length > 0
-                )
-              : [];
-            if (toolFollowUpSuggestions.length > 0) {
-              setCurrentSession((prev: any) => {
-                if (!prev) {
-                  return prev;
-                }
-                return {
-                  ...prev,
-                  followUpSuggestions: toolFollowUpSuggestions,
-                  lastActivity: new Date(),
-                };
-              });
-            }
-          }
         }
         const isAwaitingUserMessage = awaitingUserMessageRef.current[trackedSessionId] === true;
         const shouldHoldStop =
@@ -368,20 +334,30 @@ export const useToolStateEvents = (params: UseToolStateEventsParams) => {
         }
         const pausedApprovalId = storeActiveSession?.pausedAction?.id ?? null;
         const shouldResolveApproval =
+          approvalSignal?.isPendingApproval !== true &&
           approvalExecutionId !== null &&
           (pendingToolApproval?.id === approvalExecutionId ||
             pausedApprovalId === approvalExecutionId ||
             approvalSignal?.hasResolvedApprovalStatus === true);
         if (shouldResolveApproval && approvalExecutionId) {
           rememberResolvedApproval(approvalExecutionId);
-          setApprovingToolId(null);
-          setRejectingToolId(null);
-          setPendingToolApproval((prev: any) => (prev?.id === approvalExecutionId ? null : prev));
-          clearPausedAction(trackedSessionId);
-          markSessionActive(trackedSessionId, {
-            lastActivity: Date.now(),
-            hasPendingApproval: false,
-          });
+          const matchesPendingApproval = pendingToolApproval?.id === approvalExecutionId;
+          const matchesPausedApproval = pausedApprovalId === approvalExecutionId;
+          if (matchesPendingApproval) {
+            setApprovingToolId(null);
+            setRejectingToolId(null);
+            setPendingToolApproval((prev: any) => (prev?.id === approvalExecutionId ? null : prev));
+          }
+          if (matchesPausedApproval) clearPausedAction(trackedSessionId);
+          const hasAnotherPendingApproval =
+            Boolean(pendingToolApproval?.id && !matchesPendingApproval) ||
+            Boolean(pausedApprovalId && !matchesPausedApproval);
+          if ((matchesPendingApproval || matchesPausedApproval) && !hasAnotherPendingApproval) {
+            markSessionActive(trackedSessionId, {
+              lastActivity: Date.now(),
+              hasPendingApproval: false,
+            });
+          }
         }
       }
     },

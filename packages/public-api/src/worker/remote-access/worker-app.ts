@@ -14,7 +14,7 @@ import {
   type TeamMember,
   type TeamPolicy,
 } from '../team-access-state';
-import { teamsForEmail, type TeamDefinition } from '../team-access-catalog';
+import type { TeamDefinition } from '../team-access-catalog';
 import type { InvitationBootstrapRuntime, PersistedInvitationChat } from '../team-access-bootstrap';
 import {
   RemoteAuthenticationUnavailableError,
@@ -44,14 +44,13 @@ import { infoLog, initializeInfoLogging } from '../../core/info-logging';
 import {
   normalizeEmailAddress,
 } from '../email-login-shared';
-import { isDeviceViewerAuthorizedByTeam, authorizedTeamDeviceIds } from './team-device-access';
+import { isDeviceViewerAuthorizedByTeam, createRequestTeamAccess } from './team-device-access';
 import { createAuthorizedRemoteMiddleware, getAuthorizedRemoteContext, remoteHuman, authorizedRemoteDevice } from './authorized-context';
 import { authenticateRemotePrincipal } from './principal-adapter';
 
 export {
   isDeviceViewerAuthorizedByTeam,
 } from './team-device-access';
-import { createAccountModelProxyAuthToken } from '../model-proxy-auth-token';
 import { createHash, createPrivateKey, createPublicKey } from 'node:crypto';
 import { getCloudflareRealtimeHealth } from '../cloudflare-realtime-health';
 import { type DeviceAuthResult } from '../third-party-api/device-signature-auth';
@@ -1435,9 +1434,10 @@ export const createRemoteRequestMiddleware = (): MiddlewareHandler => createAuth
       const decisions = new Map<string, boolean>();
       const ownerDevices = new Set<string>();
       let workspaceId = inputs.target.workspaceId || workspaceIds[0] || null;
+      const teamAccess = createRequestTeamAccess(env, viewer.email ?? '');
       let catalogPolicy: Set<string> | undefined;
       const prepareCatalogPolicy = async (ids: string[]): Promise<void> => {
-        catalogPolicy = await authorizedTeamDeviceIds(env, ids, viewer.email ?? '', workspaceId);
+        catalogPolicy = await teamAccess.devices(ids, workspaceId);
       };
       const authorizeDevice = async (deviceId: string): Promise<boolean> => {
         if (decisions.has(deviceId)) return decisions.get(deviceId)!;
@@ -1446,7 +1446,7 @@ export const createRemoteRequestMiddleware = (): MiddlewareHandler => createAuth
         const ownedDevice = identity?.ownerUserId === userId ? owned?.devices?.find(device =>
           remoteDeviceIdsMatch(device.deviceId, deviceId) && device.enabled !== false) : undefined;
         const shared = !ownedDevice && (catalogPolicy ? catalogPolicy.has(deviceId) :
-          await isDeviceViewerAuthorizedByTeam(env, deviceId, viewer.email, workspaceId));
+          (await teamAccess.devices([deviceId], workspaceId)).has(deviceId));
         if (!ownedDevice && !shared) { decisions.set(deviceId, false); return false; }
         const record = await loadGlobalDeviceRegistrationByDeviceId(env, deviceId) ?? ownedDevice ?? null;
         const device = record ? scopedRemoteDeviceToDeviceRegistration(record) : null;
@@ -1484,7 +1484,7 @@ export const createRemoteRequestMiddleware = (): MiddlewareHandler => createAuth
       let visible: DeviceRegistration[] = [];
       if (needsDeviceCatalog) {
         const owned = await loadOwned();
-        const teams = await teamsForEmail(env, viewer.email ?? '');
+        const teams = await teamAccess.teams();
         const teamIds = [...new Set(teams.filter(team => !workspaceId || team.workspaceId === workspaceId).flatMap(team => team.deviceIds))];
         const sharedRecords: ScopedRemoteDeviceRecord[] = [];
         for (let offset = 0; offset < teamIds.length; offset += 20) {
@@ -1502,10 +1502,7 @@ export const createRemoteRequestMiddleware = (): MiddlewareHandler => createAuth
       const selectedDevice = deviceId ? devices.get(deviceId) ?? null : selectPrimaryDevice(visible);
       deviceId = selectedDevice?.deviceId ?? null;
       if (deviceId && !workspaceId && !ownerDevices.has(deviceId)) {
-        const scopes = new Set<string>();
-        for (const team of await teamsForEmail(env, viewer.email ?? '')) {
-          if (team.deviceIds.includes(deviceId) && await isDeviceViewerAuthorizedByTeam(env, deviceId, viewer.email, team.workspaceId)) scopes.add(team.workspaceId);
-        }
+        const scopes = await teamAccess.workspaces(deviceId);
         if (scopes.size !== 1) return c.json({ error: 'explicit_team_workspace_required' }, 400);
         workspaceId = [...scopes][0];
       }
@@ -1883,15 +1880,7 @@ const isRemoteDesktopWebRtcCreateTarget = (method: string, pathname: string): bo
   (pathname.endsWith('/remote-desktop/webrtc/sessions') ||
     pathname.endsWith('/remote-desktop/webrtc/connect'));
 
-const isModelProxyApiPathForInstrumentation = (pathname: string): boolean => {
-  const normalizedPathname = normalizeScopedPrefix(pathname || '/');
-  return (
-    normalizedPathname === '/api/models' ||
-    normalizedPathname.startsWith('/api/models/') ||
-    normalizedPathname === '/models' ||
-    normalizedPathname.startsWith('/models/')
-  );
-};
+
 
 const normalizeRemoteWebRtcIceServers = (value: unknown): RemoteWebRtcIceServer[] => {
   if (!Array.isArray(value)) {
@@ -2251,38 +2240,6 @@ const createProxiedRequest = async (
   const workerIdentityUserToken = suppressUserAuthHeaders
     ? null
     : user?.accessToken?.trim() || null;
-  const shouldAttemptModelProxyToken =
-    !isBootstrapAuthRequest && Boolean(workerIdentityEmail || workerIdentityDeviceId);
-  const modelProxyTokenStartedAt = Date.now();
-  const scopedModelProxyToken = shouldAttemptModelProxyToken
-    ? await createAccountModelProxyAuthToken({
-        secretMaterial: env.AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY,
-        email: workerIdentityEmail,
-        userId: options?.workerIdentity?.userId ?? user?.id ?? null,
-      })
-    : null;
-  const modelProxyTokenCreateMs = shouldAttemptModelProxyToken
-    ? elapsedMs(modelProxyTokenStartedAt)
-    : 0;
-  if (shouldAttemptModelProxyToken || scopedModelProxyToken) {
-    infoLog('[RemoteChatProxy] Model proxy token instrumentation', {
-      originalPath: originalUrl.pathname,
-      targetPath: targetUrlObj.pathname,
-      originalIsModelApi: isModelProxyApiPathForInstrumentation(originalUrl.pathname),
-      targetIsModelApi: isModelProxyApiPathForInstrumentation(targetUrlObj.pathname),
-      targetUrl: urlForLog(targetUrl),
-      method: original.method,
-      attachesRemoteWorkerIdentity,
-      suppressUserAuthHeaders,
-      hasWorkerIdentityEmail: Boolean(workerIdentityEmail),
-      workerIdentityEmailDomain: emailDomainForLog(workerIdentityEmail),
-      hasWorkerIdentityDeviceId: Boolean(workerIdentityDeviceId),
-      authMode: options?.workerIdentity?.authMode ?? null,
-      tokenAttempted: shouldAttemptModelProxyToken,
-      tokenAttached: Boolean(scopedModelProxyToken),
-      tokenCreateMs: modelProxyTokenCreateMs,
-    });
-  }
   if (workerIdentityEmail) {
     headers.set(PUBLIC_API_REMOTE_AUTH_USER_EMAIL_HEADER, workerIdentityEmail);
   } else {
@@ -2293,11 +2250,7 @@ const createProxiedRequest = async (
   } else {
     headers.delete('x-aglit-user-token');
   }
-  if (scopedModelProxyToken) {
-    headers.set('x-aglit-model-proxy-token', scopedModelProxyToken);
-  } else {
-    headers.delete('x-aglit-model-proxy-token');
-  }
+  headers.delete('x-aglit-model-proxy-token');
   if (forwardedCookies) {
     headers.set('Cookie', forwardedCookies);
   }
@@ -2395,7 +2348,6 @@ const createProxiedRequest = async (
       workerIdentityDeviceId,
       workerIdentityAuthMode: options?.workerIdentity?.authMode ?? null,
       hasWorkerIdentityUserToken: Boolean(workerIdentityUserToken),
-      hasScopedModelProxyToken: Boolean(scopedModelProxyToken),
       hasRemoteSessionHeader: Boolean(remoteSessionHeader),
       hasRemoteSessionCookie: Boolean(remoteSessionCookie),
       stripRemoteSessionHeader,
@@ -2685,7 +2637,7 @@ const serveRemoteAccessPageEntry = async (
       window.__PUBLIC_CHAT_CONFIG__ = ${safeJson(chatConfig)};
       (function() {
         var title = ${safeJson('Aglit AI')};
-        var iconHref = '/favicon.png';
+        var iconHref = '/favicon.png?v=2';
         var applyBranding = function() {
           try {
             if (title) {
@@ -2750,7 +2702,7 @@ const serveRemoteAccessPageEntry = async (
     basePrefix: basePath,
     headHtml: headInjection,
     title: 'Aglit AI',
-    faviconHref: '/favicon.png',
+    faviconHref: '/favicon.png?v=2',
     nonce,
   });
 
@@ -4110,10 +4062,14 @@ export function registerRemoteAccessWorkerApp<E extends Env>(
     c.header('Cache-Control', 'private, no-store');
     const catalog: components['schemas']['RemotePipelineCatalog'] = { authenticatedEmail: context.principal.user.email,
       transport: 'device-encrypted',
-      devices: context.visibleDevices.map(device => ({
-        deviceId: device.deviceId, name: device.deviceName, platform: device.platform,
-        lastSeen: device.lastSeen, enabled: device.enabled,
-        apiPath: '/remote-access/api/pipelines?deviceId=' + encodeURIComponent(device.deviceId),
+      devices: await Promise.all(context.visibleDevices.map(async device => {
+        const identity = await enrolledComputerIdentity(getRemoteEnv(c), device.deviceId);
+        return {
+          deviceId: device.deviceId, name: device.deviceName, platform: device.platform,
+          lastSeen: device.lastSeen, enabled: device.enabled,
+          ...(identity ? { identityFingerprint: identity.publicKeyFingerprint } : {}),
+          apiPath: '/remote-access/api/pipelines?deviceId=' + encodeURIComponent(device.deviceId),
+        };
       })) };
     return c.json(catalog);
   });

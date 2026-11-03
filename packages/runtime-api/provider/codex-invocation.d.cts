@@ -2,6 +2,7 @@ import type { AdapterInvocationContext, InvocationStartPayload, StreamEventResul
 export interface CodexInvocationPorts {
   randomUUID(): string;
   observeLifecycleHook(hook: unknown): Promise<void>;
+  completeNativeFinal?(item: { threadId: string; turnId: string; itemId: string; text: string }): Promise<unknown>;
   recordProviderEvent(event: unknown): { message: string; severity: string; fingerprint: string } | null;
   recordQuotaFailure(): void;
   replaceGeneratedImageAttachmentLinks(text: string, context: AdapterInvocationContext, startedAt: number): string;

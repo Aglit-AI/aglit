@@ -17,13 +17,12 @@ import { StreamFooter } from '../../shared/StreamFooter';
 import { ToolPillIcon } from '../shared/ToolPillIcon';
 import { useIsTimelineToolPreview } from '../tool-previews/TimelineToolPreviewContext';
 import { useToolPreviewFocus } from '../tool-previews/preview-focus';
-import { ToolPreviewHeader } from '../tools/components/ToolPreviewHeader';
+import { ToolPreviewHeader, useIsToolPreviewBody } from '../tools/components/ToolPreviewHeader';
 import { TerminalStreamView } from './TerminalStreamView';
 import { isTerminalTranscriptPath } from './terminalAssetPath';
 import { capTerminalContentForVariant } from './terminalContentLimits';
 import { hasVisibleTerminalText, resolveTerminalPreviewContent } from './terminalPreviewState';
 import { selectBestToolLiveStreamPreviewStream } from './toolLiveStreamPreviewSelection';
-import { useTerminalStream } from './useTerminalStream';
 
 export type ClickOverlay = { xPercent: number; yPercent: number };
 
@@ -84,7 +83,6 @@ export const ToolLiveStreamPreview = memo(function ToolLiveStreamPreview({
   streamSubLabel,
   streamIcon,
   actionLabel,
-  reason,
   emptyLabel: rawEmptyLabel,
   className = '',
   footer,
@@ -105,6 +103,7 @@ export const ToolLiveStreamPreview = memo(function ToolLiveStreamPreview({
   const focusSavedTarget = useToolPreviewFocus();
   const { t } = useTypedTranslation();
   const isTimelinePreview = useIsTimelineToolPreview();
+  const isArtifactBody = useIsToolPreviewBody();
   const title = rawTitle ?? t('liveStream.preview.defaultTitle');
 
   const shouldLogPreview = useMemo(() => {
@@ -411,21 +410,8 @@ export const ToolLiveStreamPreview = memo(function ToolLiveStreamPreview({
     };
   }, [explicitTerminalSessionId, liveStreamEntry, preferredSessionId, resolveStreamById, streamId]);
 
-  const liveTerminalSessionId = sharedTerminalPreviewEvent?.sessionId ?? preferredSessionId;
-  const liveTerminalWindowId = sharedTerminalPreviewEvent?.windowId ?? null;
-  const liveTerminalAgentId = sharedTerminalPreviewEvent?.agentId ?? null;
-  const liveTerminal = useTerminalStream({
-    sessionId: liveTerminalSessionId ?? '',
-    streamId: streamId ?? '',
-    terminalSessionId: liveTerminalWindowId,
-    agentId: liveTerminalAgentId,
-    enabled: Boolean(
-      sharedTerminalPreviewEvent?.status === 'running' &&
-        liveTerminalSessionId &&
-        liveTerminalWindowId &&
-        liveTerminalAgentId
-    ),
-  });
+  // Thumbnails consume published chunks and saved output. Only an explicitly
+  // opened interactive terminal should subscribe to its protected PTY endpoint.
 
   const terminalUrl = displayTerminalFramePath
     ? resolveAssetUrl
@@ -551,9 +537,8 @@ export const ToolLiveStreamPreview = memo(function ToolLiveStreamPreview({
       archivedTerminalContent !== null && archivedTerminalContent.length > 0
         ? archivedTerminalContent
         : null,
-    directContent: hasVisibleTerminalText(liveTerminal.content)
-      ? capTerminalContentForVariant(liveTerminal.content, 'compact')
-      : typeof terminalContent === 'string' && hasVisibleTerminalText(terminalContent)
+    directContent:
+      typeof terminalContent === 'string' && hasVisibleTerminalText(terminalContent)
         ? capTerminalContentForVariant(terminalContent, 'compact')
         : null,
     liveChunk: liveTerminalChunk,
@@ -639,7 +624,6 @@ export const ToolLiveStreamPreview = memo(function ToolLiveStreamPreview({
     streamId,
   ]);
   const trimmedActionLabel = typeof actionLabel === 'string' ? actionLabel.trim() : '';
-  const trimmedReason = typeof reason === 'string' ? reason.trim() : '';
   const previewTitle = isTimelinePreview
     ? trimmedActionLabel || title
     : parsedStreamLabels.primary && parsedStreamLabels.primary !== title
@@ -663,14 +647,16 @@ export const ToolLiveStreamPreview = memo(function ToolLiveStreamPreview({
     return resolveAssetUrl ? resolveAssetUrl(proofImagePath) : proofImagePath;
   }, [proofImagePath, resolveAssetUrl, failedFrameSrc]);
 
+  // Keep stream subscriptions and receipt hydration mounted while empty.
+  if (!loadedFrameSrc && !proofImageSrc && !terminalPreviewState.hasRenderableContent) return null;
+
   return (
     <div className={`space-y-2 text-black ${className}`}>
-      {!hideHeader ? (
+      {!hideHeader && !isArtifactBody ? (
         <div className={headerClassName}>
           <ToolPreviewHeader
             icon={headerIcon}
             title={previewTitle}
-            reason={trimmedReason || parsedStreamLabels.secondary}
             status={
               trimmedActionLabel ? (
                 <span className="text-[10px] font-normal text-neutral-400">

@@ -9,7 +9,6 @@ After the CLI and a compatible signed desktop release have been published:
 pnpm add -g @aglit-ai/cli
 aglit
 aglit ui
-aglit start
 aglit status
 aglit disable
 aglit enable
@@ -20,9 +19,8 @@ Run `aglit` in an interactive terminal to open the guided setup. `aglit init`
 also runs this flow and installs the signed runtime if it is missing. Setup asks
 for a computer name and AI provider, then enables Anywhere Access. It runs in
 the background during setup, then opens the Desktop window when setup succeeds.
-`aglit start` and `aglit ui` open the window using the same app and profile.
-Use `aglit init --headless` or `aglit start --headless` to keep the window hidden
-without disabling its connection. `aglit --help` (or `aglit -h`) lists commands.
+`aglit ui` opens the window using the same app and profile.
+Close the window to leave Aglit running in the background; quit explicitly from its tray/menu icon. `aglit --help` (or `aglit -h`) lists commands.
 
 Setup opens Aglit's Google login in the browser,
 detects existing Codex/Claude logins, and uses a configured authenticated provider
@@ -32,22 +30,22 @@ accounts remain owned by the user; uninstall does not delete their original logi
 
 ```sh
 aglit init --name "Office Mac" --provider codex
-aglit providers
+aglit models accounts
 aglit rename --name "Office Mac"
 aglit console
-aglit team --name "My team"
+aglit teams init --name "My team"
 aglit teams --open
 aglit pipelines
 aglit pipelines --open
-aglit invite USER_EMAIL --team TEAM_ID
+aglit teams invite USER_EMAIL --team TEAM_ID
 ```
 
 Setup registers a Personal computer with your signed-in account. It asks for its
-name and AI provider, requests the required OS permissions, guides installation of
-the Aglit AI Chrome extension, and enables Anywhere Access. Team selection and
+name and AI provider, requests the required OS permissions, enables Anywhere
+Access, then offers the Aglit AI Chrome extension. Team selection and
 pipeline discovery are separate from setup.
-Use `aglit team --name "My team"` to associate this computer with a team on your account. The CLI derives its installed workspace; no server-side workspace record or private-key provisioning is required. Manage invitations at teams.aglit.ai.
-Use `aglit teams` to inspect memberships and `aglit pipelines --open` to open the
+Use `aglit teams init --name "My team"` to associate this computer with a team on your account. The CLI derives its installed workspace; no server-side workspace record or private-key provisioning is required. Manage invitations at teams.aglit.ai.
+Use `aglit teams list` to inspect memberships and `aglit pipelines list` to inspect the
 encrypted pipeline viewer. A listed device does not prove its pipelines are connected.
 
 For unattended setup, use `aglit init --json --name "Office Mac" --provider codex
@@ -130,27 +128,22 @@ Google currently rejects this proposed callback with `redirect_uri_mismatch`.
 No port change has shipped; provider registration and native acceptance remain
 required before qualifying coexistence.
 
-Anywhere Access requires a two-factor security code by default; an explicit off preference is preserved. In CLI headless mode, incoming connection requests display the code in a native window without opening the full app. This requires a logged-in graphical desktop session; an SSH-only/server environment cannot display the prompt. Codes are not printed to the terminal.
+Anywhere Access defaults to no two-factor security code; an explicit on preference is preserved. When enabled, incoming connection requests display the code in a native window without opening the full app. This requires a logged-in graphical desktop session; an SSH-only/server environment cannot display the prompt. Codes are not printed to the terminal.
 
-After computer-use permissions, setup opens the published Aglit AI Chrome Web Store
-listing. Choose Add to Chrome and approve Chrome’s prompt. Setup waits until the
-Store extension is installed and enabled in Chrome’s selected profile; it never
-changes a disabled extension setting or browser policy. Installation detection is
-separate from browser-control connectivity.
+After computer-use permissions, setup enables Anywhere Access before offering
+the Aglit AI Chrome extension. Browser setup failures do not undo computer
+registration. Run `aglit browser setup` to retry, or `aglit browser status --json`
+to inspect it separately. Interactive browser setup waits for installation;
+unattended setup returns the current browser status without waiting for a person.
+It never changes a disabled extension setting or browser policy. Installation
+detection is separate from browser-control connectivity.
 
 This release supports Apple Silicon Macs. Windows publication is deferred until its signed native runtime is available.
 
-On macOS, interactive `aglit init` also checks for the BlackHole 2ch audio cable
-and installs the official Homebrew cask when it is missing. Rerun `aglit init` to resume setup. Administrator
-approval happens in your terminal. Unattended setup reports the required action
-without waiting for a password. Audio setup preserves existing BlackHole variants,
-default audio devices and active CoreAudio sessions; restart macOS when the
-installer requires it. In the remote app, select BlackHole 2ch as the microphone
-for forwarded microphone audio. Browser speaker playback still requires a click
-when autoplay is blocked.
+Run `aglit init` again to edit setup with the saved account, computer name, and AI provider preselected. Choose a different account in the account step to switch; cloud access is revoked before the previous account signs out.
 
-When settings already exist, interactive `aglit init` shows the saved computer name,
-account and provider and offers to reuse them. Choosing reuse preserves the saved
-model connection without repeating discovery or selection. Explicit `--name` and
-`--provider` options override the corresponding saved values. Unattended init reuses
-saved settings by default. Permission and connection checks still run.
+Manage repositories with `aglit pipelines init --repo GIT_URL --branch master`, inspect local definitions with `aglit pipelines list`, and list accessible computers with `aglit pipelines devices`. Teams use `aglit teams list`, `aglit teams init`, and `aglit teams invite`. These commands do not open browser pages.
+
+Use `aglit models setup` to choose a connection and enable model proxying for the root assistant. `aglit models choose` changes only the saved connection preference; `aglit models proxying on|off` changes the global proxy setting. `aglit models accounts` lists connected local accounts.
+
+Connect an existing private Codex home explicitly with `aglit models import codex --home /absolute/path/to/codex-home --name Brian`. Importing another account preserves connected accounts and pools. The selected home remains the credential and refresh owner; passive discovery never scans homes or starts login. Create or update a pool with `aglit models pool POOL_ID --name NAME --connections local:ACCOUNT_A,local:ACCOUNT_B`. Native account setup and repository operations require a compatible updated runtime.

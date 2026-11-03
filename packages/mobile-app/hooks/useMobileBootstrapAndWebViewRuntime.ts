@@ -169,7 +169,7 @@ export function useMobileBootstrapAndWebViewRuntime(props: any) {
       setAuthError(null);
       setIsRestoringSession(false);
       if (options?.preserveChatSurface) {
-        console.warn(
+        console.info(
           '[auth] Public auth inactive; remote material restored but public login is required',
           {
             reason,
@@ -187,7 +187,7 @@ export function useMobileBootstrapAndWebViewRuntime(props: any) {
         if (typeof setWebViewReloadKey === 'function') {
           setWebViewReloadKey((key: number) => key + 1);
         }
-        console.warn('[auth] Public auth inactive; cleared stale mobile chat surface', { reason });
+        console.info('[auth] Public auth inactive; cleared stale mobile chat surface', { reason });
       }
     },
     [
@@ -900,11 +900,9 @@ true;
         } else {
           const hasRecoverableLocalSessionState = () =>
             Boolean(
-              hadValidSessionRef.current ||
               remoteSessionTokenRef.current ||
               remoteSessionIdRef.current ||
-              signingKeysRef.current?.privateKeyBase64 ||
-              encryptionKeysRef.current?.privateKeyBase64
+              Object.keys(remoteSessionByDeviceRef.current).length > 0
             );
           try {
             const publicApiClient = createMobilePublicApiClient(apiBaseUrl);
@@ -931,7 +929,7 @@ true;
               });
             } else {
               if (hasRecoverableLocalSessionState()) {
-                console.warn(
+                console.info(
                   `[auth] /users/me bootstrap probe returned ${response.status}; preserving the chat surface while public auth is repaired`
                 );
                 markBootstrapPublicAuthInactive(`bootstrap_probe_rejected:${response.status}`, {

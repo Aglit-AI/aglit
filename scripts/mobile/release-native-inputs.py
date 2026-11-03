@@ -215,6 +215,67 @@ def pinned(path):
     return alive
 
 
+# One-time reuse of the reviewed pre-host-strip Codex compiler workspace.
+REUSE_BASELINE_REF = "42d7d1500a39c0c35f90d1353a3951dde8ce7f05"
+REUSE_BASELINE_INPUTS = {'packages/mobile-app/native/codex/Cargo.toml.in': '8516ce5a816ecbd6aecda7aae0d87befdb9ec0a2d8fced40a61a4810efe5e4c3', 'packages/mobile-app/native/codex/src/lib.rs': '39f10a0741901534fc831cca9ccd36409437d6ec4c30e9923cb22bcfe5669c2b', 'packages/mobile-app/native/vitre/src/iosMain/kotlin/app/aglit/mobile/AglitVitreHost.kt': '68bb26c095cf9527e9ef799e91690ecf50a7a68536585cee2b3a4bea12161bd6', 'scripts/mobile/build-codex-embed.py': 'b39a313a8258cf3387472f91bd74be041742e33264dbe3760e7c59c8ff420539', 'scripts/mobile/build-vitre-embed.py': 'bbe239e5ceefe8423f8fcb988a38c82261a7f51890d900f9bac62babd9807deb', 'scripts/mobile/cli-proxy-embed/build.py': 'a3c43df1f5c441dc1bb5ae3f467abf7b2fae74b43e73a2f51a14342a4c1930f5', 'scripts/mobile/cli-proxy-embed/main.go': 'd674ead6906aadd935427f5e5db2210168d2d24130da45cc7ced58b940ebba71', 'scripts/mobile/release-native-inputs.py': 'c7d43c52580c2990734d860520912e831cc93ba7fcd6bfa7c84672a047a31eb0'}
+HOST_STRIP_SUFFIX = '\n# Rust\'s implicit debug-info stripping can misalign host proc-macro dylibs\n# on newer macOS. Keep host build tools loadable without changing device options.\n[profile.dev.build-override]\nstrip = "none"\n\n[profile.release.build-override]\nstrip = "none"\n'
+REUSE_UPSTREAM_PATCHES = {'codex-rs/core/src/realtime_conversation.rs': '1da640880726a205b991ceab2a3ae60b8f8bee1175582d27c875af0f27710d42', 'codex-rs/core/src/tools/mod.rs': '2bb8f780768b8ddd63aebefe9d415d9050c7cb12157ceeac2e2e706bdb02f475', 'codex-rs/core/src/tools/spec_plan.rs': '1d002247237b635636188f8be0420c0a835c78f34a0752052bbb009e86f5d6c8'}
+
+def closed_codex_reuse(previous, cohorts, identity):
+    previous = previous.absolute()
+    if previous != previous.resolve() or previous.parent != cohorts or not owned_cohort(previous):
+        raise RuntimeError('Exact owned sibling Codex cohort required')
+    if previous.stat().st_uid != os.getuid() or (previous / 'manifest.json').exists() or pinned(previous):
+        raise RuntimeError('Only an unpinned failed native cohort may supply a compiler cache')
+    baseline = {**identity, 'inputs': REUSE_BASELINE_INPUTS}
+    if hashlib.sha256(json.dumps(baseline, sort_keys=True).encode()).hexdigest() != previous.name:
+        raise RuntimeError('Frozen baseline source/toolchain identity differs from previous cohort')
+    changed = {name for name in set(identity['inputs']) | set(REUSE_BASELINE_INPUTS)
+               if identity['inputs'].get(name) != REUSE_BASELINE_INPUTS.get(name)}
+    if changed != {'packages/mobile-app/native/codex/Cargo.toml.in', 'scripts/mobile/release-native-inputs.py'}:
+        raise RuntimeError('Codex cache reuse permits only the reviewed host-strip and admission changes')
+    template = (ROOT / 'packages/mobile-app/native/codex/Cargo.toml.in').read_text()
+    if not template.endswith(HOST_STRIP_SUFFIX) or hashlib.sha256(template[:-len(HOST_STRIP_SUFFIX)].encode()).hexdigest() != REUSE_BASELINE_INPUTS['packages/mobile-app/native/codex/Cargo.toml.in']:
+        raise RuntimeError('Unexpected Cargo source delta')
+    def receipt(name):
+        file = previous / name
+        if file.is_symlink() or not file.is_file() or file.stat().st_uid != os.getuid() or file.stat().st_size > 8192:
+            raise RuntimeError('Owned bounded Codex closure receipt required')
+        return json.loads(file.read_text()), digest(file)
+    original, original_sha = receipt('codex-build.process.json')
+    proof, proof_sha = receipt('closed-codex-build-proof.json')
+    if original.get('owner') != OWNER or original.get('returncode') in (None, 0) or original.get('observedGroupAbsent') is not True:
+        raise RuntimeError('Original failed Codex builder has not closed')
+    if set(proof) != {'version', 'baselineRef', 'groups'} or proof['version'] != 1 or proof['baselineRef'] != REUSE_BASELINE_REF or not 1 <= len(proof['groups']) <= 4:
+        raise RuntimeError('Explicit reviewed Codex proof closure required')
+    groups = [{'pgid': original['pgid'], 'occurrence': original['startedOccurrence']}] + proof['groups']
+    for group in groups:
+        native = group.get('occurrence')
+        if set(group) != {'pgid', 'occurrence'} or not isinstance(native, dict) or set(native) != {'pid', 'seconds', 'microseconds'} or any(type(v) is not int or v < 0 for v in native.values()) or type(group['pgid']) is not int or group['pgid'] < 1:
+            raise RuntimeError('Malformed native group closure')
+        if occurrence(native['pid']) == native:
+            raise RuntimeError('Codex cache owner still live')
+        try:
+            os.killpg(group['pgid'], 0)
+        except ProcessLookupError:
+            pass
+        else:
+            raise RuntimeError('Codex native group still live or unknown')
+    upstream = previous / 'codex/codex-upstream'
+    if output(['git', '-C', str(upstream), 'rev-parse', 'HEAD']) != 'be2951ea34f0d295ed0becf97079f92fa5f6950e':
+        raise RuntimeError('Pinned Codex upstream changed')
+    if set(output(['git', '-C', str(upstream), 'diff', '--name-only']).splitlines()) != set(REUSE_UPSTREAM_PATCHES) or output(['git', '-C', str(upstream), 'ls-files', '--others', '--exclude-standard']):
+        raise RuntimeError('Unreviewed Codex workspace changes preserved')
+    if any(digest(upstream / name) != expected for name, expected in REUSE_UPSTREAM_PATCHES.items()):
+        raise RuntimeError('Reviewed mobile upstream patches changed')
+    for name in ['codex', 'cargo-cache', 'rust-target']:
+        path = previous / name
+        if path.is_symlink() or not path.is_dir() or path.stat().st_uid != os.getuid():
+            raise RuntimeError('Owned original Codex compiler directories required')
+    return {'cohort': str(previous), 'baselineRef': REUSE_BASELINE_REF,
+            'originalFingerprint': previous.name, 'originalProcessReceiptSha256': original_sha,
+            'closedProofSha256': proof_sha, 'upstreamPatches': REUSE_UPSTREAM_PATCHES}
+
 def consumer_pin(path, native):
     directory = path / 'consumers'
     directory.mkdir(exist_ok=True)
@@ -277,6 +338,7 @@ def main():
     parser.add_argument('--go', type=Path)
     parser.add_argument('--consumer-pid', type=int, default=os.getppid())
     parser.add_argument('--java-home', type=Path)
+    parser.add_argument('--reuse-closed-codex-build', type=Path)
     args = parser.parse_args()
     cache = args.cache_root.absolute()
     if cache != cache.resolve() or cache == ROOT or ROOT in cache.parents:
@@ -325,6 +387,7 @@ def main():
         identity = {'inputs': inputs, 'rust': rust_version, 'go': output([go, 'version']), 'java': java_version, 'sdk': sdk, 'sdkPath': sdk_path, 'xcode': sdk_build, 'target': 'iphoneos-arm64-15.1'}
         fingerprint = hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()
         cohorts = cache / 'cohorts'; cohorts.mkdir(exist_ok=True)
+        reuse = closed_codex_reuse(args.reuse_closed_codex_build, cohorts, identity) if args.reuse_closed_codex_build else None
         current = cohorts / fingerprint
         if current.exists() and not owned_cohort(current):
             raise RuntimeError('Unknown native cohort preserved')
@@ -376,7 +439,17 @@ def main():
         # Cargo/rustup executables remain installed toolchain inputs; Cargo registry
         # and all native compiler outputs belong to this bounded cohort.
         if not complete_archive(codex):
-            run_builder([sys.executable, str(ROOT / 'scripts/mobile/build-codex-embed.py'), '--build-dir', str(current / 'codex'), '--target', 'aarch64-apple-ios', '--release'], current / 'codex-build.log', env)
+            codex_build = Path(reuse['cohort']) if reuse else current
+            codex_env = {**env, 'CARGO_HOME': str(codex_build / 'cargo-cache'), 'CARGO_TARGET_DIR': str(codex_build / 'rust-target')}
+            # Invoke the actual reviewed builder/template again; a proof binary is not admission.
+            run_builder([sys.executable, str(ROOT / 'scripts/mobile/build-codex-embed.py'), '--build-dir', str(codex_build / 'codex'), '--target', 'aarch64-apple-ios', '--release'], current / 'codex-build.log', codex_env)
+            if reuse:
+                built = codex_build / 'rust-target/aarch64-apple-ios/release/libaglit_mobile_codex.a'
+                inspected = device_archive(built)
+                codex.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(built, codex)
+                if digest(codex) != inspected['sha256']:
+                    raise RuntimeError('Rebuilt Codex archive changed during copy')
         if not complete_archive(framework / 'AglitVitre'):
             run_builder([sys.executable, str(ROOT / 'scripts/mobile/build-vitre-embed.py'), '--build-dir', str(current / 'vitre'), '--device'], current / 'vitre-build.log', env)
         if not complete_archive(proxy):
@@ -385,7 +458,7 @@ def main():
             run_builder([sys.executable, str(ROOT / 'scripts/mobile/cli-proxy-embed/build.py'), '--source-archive', str(archive), '--go', go, '--output', str(current / 'proxy'), '--cache-root', str(current / 'go-cache'), '--target', 'device'], current / 'proxy-build.log', env)
         artifacts = {'codex': device_archive(codex), 'vitre': device_archive(framework / 'AglitVitre'), 'proxy': device_archive(proxy)}
         manifest = {'version': 1, 'owner': OWNER, 'fingerprint': fingerprint, 'target': 'iphoneos', 'architecture': 'arm64', 'minimumIOS': '15.1',
-                    'manifestPath': str(manifest_path), 'artifacts': artifacts, 'inputs': identity,
+                    'manifestPath': str(manifest_path), 'artifacts': artifacts, 'inputs': identity, **({'codexBuildReuse': reuse} if reuse else {}),
                     'xcodebuildArgs': [key + '=' + value for key, value in settings.items()]}
         temporary = current / 'manifest.json.partial'
         temporary.write_text(json.dumps(manifest, indent=2) + '\n')

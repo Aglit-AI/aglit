@@ -603,30 +603,6 @@ export const useVoiceSessionStore = create<VoiceSessionStore>()(
       }));
     },
 
-    triggerSuggestion: (sessionId, text) => {
-      set(store => ({
-        sessions: {
-          ...store.sessions,
-          [sessionId]: {
-            ...(store.sessions[sessionId] ?? DEFAULT_SESSION_STATE),
-            pendingSuggestion: text,
-          },
-        },
-      }));
-    },
-
-    clearSuggestion: sessionId => {
-      set(store => ({
-        sessions: {
-          ...store.sessions,
-          [sessionId]: {
-            ...(store.sessions[sessionId] ?? DEFAULT_SESSION_STATE),
-            pendingSuggestion: null,
-          },
-        },
-      }));
-    },
-
     setShowReasoningDialog: (sessionId, show) => {
       set(store => ({
         sessions: {

@@ -1,8 +1,9 @@
 const path = require('path');
 const fs = require('fs');
-const { execFileSync } = require('child_process');
-// Build offline renderer assets before Metro resolves the terminal and editor.
-execFileSync(process.execPath, [path.resolve(__dirname, '../../scripts/mobile/build-local-ui-assets.cjs')], { stdio: 'inherit' });
+// Metro serves existing assets; asset builds belong to the assigned build runner.
+if (!fs.existsSync(path.join(__dirname, 'on-device-computer/generated/local-ui-documents.ts'))) {
+  throw new Error('Prepare native-ui:assets on the mobile build runner before starting Metro.');
+}
 const { resolveMobileReact } = require('./scripts/mobile-react-resolution');
 const { getDefaultConfig } = require('expo/metro-config');
 

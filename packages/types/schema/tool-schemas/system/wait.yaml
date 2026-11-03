@@ -14,8 +14,7 @@ $defs:
             resolvedToolId: p1_system
             appIcon: ⏳
         description: >-
-          Wait for a tool_execution_id or task_id, with a bounded timeout. Do not wait
-          after respond_to_user or request_clarification.
+          Wait for a tool_execution_id or task_id, with a bounded timeout.
       seconds:
         type: number
         description: 'Max seconds (1-300) for a tool execution or message wait.'
@@ -29,8 +28,7 @@ $defs:
         description: >-
           Tool execution to wait on. Wait until that other tool finishes (success or
           error). Use this for deferred/background executions that returned
-          PENDING_EXECUTION/isExecuting=true. Do not pass a respond_to_user or
-          request_clarification execution id.
+          PENDING_EXECUTION/isExecuting=true.
       task_id:
         type: string
         description: 'Child task to await. For a delegated employee run, also pass employee_id and run_id.'

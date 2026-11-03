@@ -558,17 +558,6 @@ body,
   box-shadow: 0 0 0 2px rgb(14 165 233 / 0.3);
 }
 
-.chat-follow-up-suggestion-chip {
-  border-color: rgb(56 189 248 / 0.4);
-  background: rgb(14 165 233 / 0.1);
-  color: #ffffff;
-}
-
-.chat-follow-up-suggestion-chip:hover {
-  border-color: rgb(56 189 248 / 0.7);
-  background: rgb(14 165 233 / 0.2);
-}
-
 .chat-message-agent-bubble {
   border-color: rgb(30 41 59 / 0.6);
   background: rgb(15 23 42 / 0.74);
@@ -2731,6 +2720,15 @@ body.aglit-stream-fullscreen-active [contenteditable='true'] {
     text-overflow: ellipsis;
   }
 
+  html.aglit-mobile-webview-embed
+    .aglit-new-chat-composer-input.pasted-content-input--clamped:empty::before {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 3;
+    white-space: normal;
+    text-overflow: clip;
+  }
+
   .aglit-new-chat-composer-dock .aglit-new-chat-composer-input:empty {
     height: 44px !important;
     min-height: 44px !important;
@@ -2795,6 +2793,19 @@ body.aglit-stream-fullscreen-active [contenteditable='true'] {
     transform: none;
     border-radius: 24px;
     opacity: 1;
+  }
+
+  /* Draw the conversation outline above its white children, not behind them.
+     The adjacent computer surface intentionally remains borderless. */
+  .aglit-new-chat-desktop-frame.is-chat-open:not(.is-stream-fullscreen):not(.is-mobile-stream-expanded)
+    .aglit-new-chat-drawer::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    z-index: 40;
+    pointer-events: none;
+    border: 1px solid #e5e5e5;
+    border-radius: inherit;
   }
 
   .aglit-new-chat-panel-resize-handle {
@@ -2885,6 +2896,13 @@ body.aglit-stream-fullscreen-active [contenteditable='true'] {
     min-height: 48px !important;
     max-height: 48px !important;
     overflow: hidden !important;
+  }
+
+  html.aglit-mobile-webview-embed
+    .aglit-new-chat-composer-dock .aglit-new-chat-composer-input:empty {
+    height: auto !important;
+    min-height: 72px !important;
+    max-height: 96px !important;
   }
 
   .aglit-remote-chat-layout .aglit-public-stream-chat-layout {
@@ -3166,7 +3184,7 @@ body.aglit-stream-fullscreen-active [contenteditable='true'] {
   html.aglit-mobile-webview-embed .aglit-new-chat-composer,
   body.aglit-mobile-webview-embed .aglit-new-chat-composer {
     display: block;
-    min-height: 56px !important;
+    min-height: 80px !important;
     border-radius: 12px !important;
     padding: 6px !important;
   }
@@ -3189,9 +3207,9 @@ body.aglit-stream-fullscreen-active [contenteditable='true'] {
     .aglit-new-chat-composer-dock
     .aglit-new-chat-composer-input:empty {
     box-sizing: border-box;
-    min-height: 44px !important;
-    height: 44px !important;
-    max-height: 44px !important;
+    min-height: 68px !important;
+    height: auto !important;
+    max-height: 92px !important;
     padding: 10px 6.75rem 10px 12px !important;
     overflow-y: hidden !important;
   }
@@ -3670,20 +3688,6 @@ body.aglit-stream-fullscreen-active [contenteditable='true'] {
 .aglit-new-chat-embedded-panel [class*='bg-blue-']:not([data-voice-control]),
 .aglit-new-chat-embedded-panel [class*='bg-cyan-'] {
   background: rgb(245 245 245 / 0.9) !important;
-}
-
-.aglit-new-chat-embedded-panel .chat-follow-up-suggestion-chip,
-.aglit-remote-chat-light-theme .chat-follow-up-suggestion-chip {
-  border-color: rgb(212 212 212 / 0.95) !important;
-  background: rgb(245 245 245 / 0.95) !important;
-  color: #171717 !important;
-}
-
-.aglit-new-chat-embedded-panel .chat-follow-up-suggestion-chip:hover,
-.aglit-remote-chat-light-theme .chat-follow-up-suggestion-chip:hover {
-  border-color: rgb(163 163 163 / 0.95) !important;
-  background: #ffffff !important;
-  color: #0a0a0a !important;
 }
 
 /* The remote chat shell is intentionally monochrome. Legacy timeline and
@@ -4526,11 +4530,10 @@ html.aglit-mobile-webview-embed:not([data-aglit-mobile-stream-fullscreen='true']
   }
 }
 
-/* Give the phone composer room for two lines without hiding its actions. */
+/* Give the phone composer room for suggested phrases without hiding its actions. */
 @media (max-width: 960px) and (orientation: portrait) {
   html.aglit-mobile-webview-embed .aglit-new-chat-composer {
-    display: block;
-    min-height: 92px !important;
+    min-height: 0 !important;
     padding: 8px !important;
   }
 
@@ -4538,25 +4541,51 @@ html.aglit-mobile-webview-embed:not([data-aglit-mobile-stream-fullscreen='true']
   html.aglit-mobile-webview-embed
     .aglit-new-chat-composer-dock
     .aglit-new-chat-composer-input:empty {
-    min-height: 76px !important;
+    min-height: 64px !important;
     max-height: 8rem !important;
-    padding: 14px 6.75rem 14px 16px !important;
+    padding: 8px 16px !important;
   }
 
   html.aglit-mobile-webview-embed
     .aglit-new-chat-composer-dock
     .aglit-new-chat-composer-input:empty {
-    height: 76px !important;
-    max-height: 76px !important;
+    height: auto !important;
+    max-height: 64px !important;
     overflow: hidden !important;
   }
 
-  html.aglit-mobile-webview-embed .aglit-new-chat-composer-actions {
-    position: absolute !important;
-    right: 8px !important;
-    bottom: 12px !important;
-    margin-top: 0 !important;
+}
+
+/* Native new chat keeps the full text width above its controls. */
+@media (max-width: 960px) {
+  html.aglit-mobile-webview-embed .aglit-new-chat-composer {
+    display: flex !important;
+    flex-direction: column;
   }
+
+  html.aglit-mobile-webview-embed .aglit-new-chat-composer-dock .aglit-new-chat-composer-input,
+  html.aglit-mobile-webview-embed .aglit-new-chat-composer-dock .aglit-new-chat-composer-input:empty {
+    padding-right: 16px !important;
+  }
+
+  html.aglit-mobile-webview-embed .aglit-new-chat-composer-input.pasted-content-input--clamped:empty::before {
+    -webkit-line-clamp: 2;
+  }
+
+  html.aglit-mobile-webview-embed .aglit-new-chat-composer-actions {
+    position: static !important;
+    align-self: flex-end;
+    margin: 4px 4px 0 !important;
+  }
+
+  html.aglit-mobile-webview-embed .aglit-new-chat-composer-actions > button,
+  html.aglit-mobile-webview-embed .aglit-new-chat-composer-actions [data-chat-attachment-trigger='true'] {
+    min-width: 40px !important;
+    width: 40px !important;
+    min-height: 40px !important;
+    height: 40px !important;
+  }
+
 }
 
 @media (max-width: 960px) and (orientation: landscape) {

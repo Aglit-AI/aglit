@@ -5,10 +5,8 @@ description: Generate, edit, and deliver songs or music with immediate playback 
 
 # Create and play music
 
-Use the user's requested provider when specified. Otherwise prefer the available
-`p1_music` workflow; inspect its capabilities before submitting a job. Use a
-matching music website skill when the requested provider requires it or the
-primary workflow is unavailable. Keep revisions in the original task and chat.
+Use the user's requested provider when specified. Use a matching music website
+skill for the available provider. Keep revisions in the original task and chat.
 
 1. Capture the requested lyrics, style, melody, length, and specific changes.
    For a referenced recording, use `p1_system` `list_speech_clips` and returned
@@ -18,11 +16,10 @@ primary workflow is unavailable. Keep revisions in the original task and chat.
    transcript/tag filters and inspect the returned clip; playback does not prove
    a recording exists, and the newest clip is not always the intended one.
    Track generation, edits, review, and delivery with concise todos.
-2. Generate or edit through supported tool actions. Reuse the same idempotency
-   key if retrying an uncertain job submission. Poll the returned job ID with
-   `get_job`; retrieve completed audio with `get_asset`. Preserve the original
-   and distinguish each revision. Do not substitute transcription or a score
-   for a requested audio result.
+2. Generate or edit through the selected provider. Inspect its visible result
+   and retrieve the completed audio. Preserve the original and distinguish each
+   revision. Do not substitute transcription or a score for a requested audio
+   result.
 3. **Immediately after each completed generation or edit, play the result.**
    Call `p1_system` with `action: "play_audio"` and the returned local
    `audio_path` or `asset_path`. Leave `copy_to_session` enabled. Do this before

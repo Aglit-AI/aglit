@@ -1,6 +1,6 @@
 import type { FileStorageManager } from '../core/file-storage-manager';
 
-import { resolveAglitPublicModelProxyAccessToken } from './model-proxy-token';
+import { UserOAuthRouter } from '../../routers/user-oauth-router';
 
 const DEFAULT_PUBLIC_MODEL_PROXY_BASE_URL = 'https://console.aglit.ai/api/models/v1';
 const TEAM_ENERGY_REQUEST_TIMEOUT_MS = 10_000;
@@ -115,10 +115,8 @@ export const normalizeTeamEnergyStatus = (payload: unknown): TeamEnergySummary |
 export const fetchTeamEnergySummary = async (
   storageManager: FileStorageManager
 ): Promise<TeamEnergySummary | null> => {
-  const tokenResolution = await resolveAglitPublicModelProxyAccessToken(storageManager);
-  if (!tokenResolution.token) {
-    throw new Error(`authentication unavailable (${tokenResolution.source})`);
-  }
+  const token = await UserOAuthRouter.getAccessTokenAndRefreshIfExpired(storageManager);
+  if (!token) throw new Error('Account sign-in required');
 
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), TEAM_ENERGY_REQUEST_TIMEOUT_MS);
@@ -129,7 +127,7 @@ export const fetchTeamEnergySummary = async (
         method: 'GET',
         headers: {
           Accept: 'application/json',
-          Authorization: `Bearer ${tokenResolution.token}`,
+          Authorization: `Bearer ${token}`,
         },
         signal: controller.signal,
       }

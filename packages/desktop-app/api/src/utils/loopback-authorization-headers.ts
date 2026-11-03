@@ -13,7 +13,6 @@ export const copyLoopbackAuthorizationHeaders = (
   const headers: Record<string, string> = {};
   for (const headerName of [
     'x-aglit-user-token',
-    'x-aglit-model-proxy-token',
     'x-api-key',
     'x-aglit-user-email',
     'x-aglit-worker-email-version',

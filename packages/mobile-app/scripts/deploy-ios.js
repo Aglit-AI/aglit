@@ -1066,6 +1066,7 @@ async function reserveFreshBuildNumber(version) {
 // CocoaPods owns its dependency cache and refreshes generated integration on
 // every archive. --deployment preserves the reviewed dependency resolution.
 function prepareIosPods() {
+  require('../../../scripts/mobile/prepare-build-source.cjs').prepareBuildSource(repoRoot);
   const env = { ...process.env, LANG: 'en_US.UTF-8', LC_ALL: 'en_US.UTF-8', EXPO_NO_DOTENV: '1' };
   // Ruby startup shares the native workers' low-priority I/O budget. Keep the
   // read-only version probe bounded separately from the dependency installation.
@@ -1423,6 +1424,7 @@ function prepareCompiledIosResources() {
 }
 
 function buildArchive(exportPath, signingConfig, { clean = false, nativeInputs } = {}) {
+  require('../../../scripts/mobile/ios-scene-lifecycle.cjs').validateSource({ iosRoot: IOS_PROJECT_PATH, kind: 'production' });
   if (fs.readdirSync(exportPath).some(name => name !== '.aglit-release-output.json')) {
     throw new Error('Archive output is not empty; select a new --output-dir');
   }
@@ -1432,11 +1434,13 @@ function buildArchive(exportPath, signingConfig, { clean = false, nativeInputs }
   const previousProjectArchive = process.env.AGLIT_IOS_PROJECT_ARCHIVE;
   let resources;
   try {
+    require('../../../scripts/mobile/prepare-build-source.cjs').prepareBuildSource(repoRoot, { bundleOutput: path.join(exportPath, 'bundle-preflight') });
     syncIosAppIcon();
     resources = prepareCompiledIosResources();
     if (resources) process.env.AGLIT_IOS_PROJECT_ARCHIVE = '1';
     if (clean) cleanBuild(cache.directory);
     const archive = buildArchiveWithCache(exportPath, signingConfig, cache.directory, cache.requiredComponents);
+    require('../../../scripts/mobile/ios-scene-lifecycle.cjs').validateArchive({ appPath: path.join(archive, 'Products/Applications/AglitAI.app'), expectedBundleId: 'ai.aglit.mobile', expectedVersion: getCurrentVersion(), expectedBuild: getCurrentBuildNumber(), kind: 'production' });
     if (resources) {
       const receipt = resources.verify(archive);
       fs.writeFileSync(path.join(exportPath, 'compiled-resources.json'), JSON.stringify(receipt) + '\n', { flag: 'wx', mode: 0o600 });
@@ -1465,7 +1469,7 @@ function buildArchiveWithCache(exportPath, signingConfig, derived, requiredCompo
   const archivePath = path.join(exportPath, `${SCHEME}.xcarchive`);
   const logsDir = path.join(exportPath, 'logs');
   // Fresh exclusively reserved output only; never delete prior signed artifacts.
-  if (fs.readdirSync(exportPath).some(name => name !== '.aglit-release-output.json')) {
+  if (fs.readdirSync(exportPath).some(name => !['.aglit-release-output.json', 'bundle-preflight'].includes(name))) {
     throw new Error('Archive output is not empty; select a new --output-dir');
   }
   fs.mkdirSync(logsDir, { mode: 0o700 });
@@ -1799,6 +1803,7 @@ function assertExportedIpaApnsEnvironment(ipaPath) {
     if (artifactBundleId !== bundleId || !/^\d+\.\d+\.\d+$/.test(version) || !/^\d+$/.test(appVersion)) {
       throw new Error('Exported IPA app identity or version is invalid');
     }
+    require('../../../scripts/mobile/ios-scene-lifecycle.cjs').validateArchive({ appPath, expectedBundleId: artifactBundleId, expectedVersion: version, expectedBuild: appVersion, kind: artifactBundleId === 'ai.aglit.mobile.dev' ? 'development' : 'production' });
     return { bundleId: artifactBundleId, version, build: appVersion };
   } finally {
     fs.rmSync(inspectRoot, { recursive: true, force: true });
@@ -1814,6 +1819,14 @@ async function uploadToAppStore(ipaPath) {
   const appStoreConnectAppId = process.env.ASC_APP_ID || process.env.APP_STORE_CONNECT_APP_ID;
   // Cloud builds may advance their build number without rewriting this checkout.
   const { bundleId, version, build } = artifact;
+  if (appStoreConnectAppId) {
+    if (!/^\d{1,32}$/.test(appStoreConnectAppId)) throw new Error('Invalid App Store Connect upload app ID');
+    const config = resolveAppStoreConnectApiConfig();
+    const app = await ascRequest(createAppStoreConnectJwt(config), `/apps/${appStoreConnectAppId}`);
+    if (app?.data?.id !== appStoreConnectAppId || app.data.attributes?.bundleId !== bundleId) {
+      throw new Error('App Store Connect upload app does not match the signed artifact bundle ID');
+    }
+  }
   if (ascUploadConfig) {
     await authorizePipelineRelease();
     log(`Using App Store Connect API key upload auth (key=${ascUploadConfig.keyId})`);
@@ -4070,6 +4083,8 @@ function createReadOnlyAppStoreClient() {
 
 module.exports = {
   createReadOnlyAppStoreClient,
+  // Operator CLI callers hold the same heavy lease and retain the ASC reservation.
+  reserveFreshBuildNumber,
   main,
   bumpVersion,
   buildArchive,

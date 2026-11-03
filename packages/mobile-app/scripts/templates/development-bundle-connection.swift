@@ -8,7 +8,6 @@ private final class AglitDevConnection {
   private var timer: Timer?
   private var observers: [NSObjectProtocol] = []
   private weak var window: UIWindow?
-  private let label = UILabel()
 
   private init() {
     // React Native's normal URLSession loader uses this cache. Allow the live
@@ -26,20 +25,6 @@ private final class AglitDevConnection {
 
   func start(window: UIWindow) {
     self.window = window
-    label.text = "DEV · Connecting to private Metro…"
-    label.font = .systemFont(ofSize: 11, weight: .medium)
-    label.textAlignment = .center
-    label.backgroundColor = UIColor.secondarySystemBackground.withAlphaComponent(0.95)
-    label.textColor = .secondaryLabel
-    label.isUserInteractionEnabled = false
-    label.translatesAutoresizingMaskIntoConstraints = false
-    window.addSubview(label)
-    NSLayoutConstraint.activate([
-      label.leadingAnchor.constraint(equalTo: window.leadingAnchor),
-      label.trailingAnchor.constraint(equalTo: window.trailingAnchor),
-      label.bottomAnchor.constraint(equalTo: window.safeAreaLayoutGuide.bottomAnchor),
-      label.heightAnchor.constraint(equalToConstant: 22)
-    ])
     timer = Timer.scheduledTimer(withTimeInterval: 15, repeats: true) { [weak self] _ in self?.probe() }
     probe()
   }
@@ -66,12 +51,10 @@ private final class AglitDevConnection {
         guard let self else { return }
         self.probing = false
         guard let selected else {
-          self.label.text = "DEV · Bundled UI · Connect Tailscale for live updates"
           NSLog("[AglitDev] Private Metro unavailable; keeping bundled UI")
           return
         }
         self.liveBundleURL = selected
-        self.label.text = "DEV · Private Metro · Live updates"
         NSLog("[AglitDev] Switching from bundled UI to private Metro")
         RCTTriggerReloadCommandListeners("Private development server connected")
       }

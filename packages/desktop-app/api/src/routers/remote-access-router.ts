@@ -645,23 +645,6 @@ const handleToolApproval = async (
       container.resolve<AgentManagementService>('AgentManagementService');
     await pausedToolService.ensureStorageLoaded();
 
-    const buildFallbackToolInfo = (entry: {
-      toolName: string;
-      arguments: Record<string, any>;
-      sessionId?: string;
-      presentation?: { resolvedToolId?: string | null } | null;
-    }) => {
-      const sessionId = entry.sessionId ?? targetSessionId;
-      if (!sessionId) {
-        throw new Error(`Missing sessionId for ${action} ${toolExecutionId ?? 'approval batch'}`);
-      }
-      return {
-        toolName: entry.presentation?.resolvedToolId || entry.toolName,
-        arguments: entry.arguments,
-        sessionId,
-      };
-    };
-
     if (action === 'approve_all') {
       if (!targetSessionId) {
         return res.status(400).json({
@@ -672,37 +655,28 @@ const handleToolApproval = async (
 
       const approvedTools: string[] = [];
       const errors: string[] = [];
-      const attemptedApprovalIds = new Set<string>();
-      const maxApproveAllPasses = 6;
 
-      for (let pass = 0; pass < maxApproveAllPasses; pass += 1) {
-        const pendingBatch = pausedToolService
-          .listPendingApprovalsForSession(targetSessionId)
-          .filter(
-            entry =>
-              entry.status === 'pending' &&
-              isApprovalInRequestedScope(entry, targetAgentId, targetSessionId) &&
-              !attemptedApprovalIds.has(entry.id)
+      const pendingBatch = pausedToolService
+        .listPendingApprovalsForSession(targetSessionId)
+        .filter(
+          entry =>
+            entry.status === 'pending' &&
+            isApprovalInRequestedScope(entry, targetAgentId, targetSessionId)
+        );
+
+      for (const approval of pendingBatch) {
+        try {
+          await agentManagementService.approvePendingTool(
+            approval.agentId,
+            approval.id
           );
-        if (pendingBatch.length === 0) {
-          break;
-        }
-        for (const approval of pendingBatch) {
-          attemptedApprovalIds.add(approval.id);
-          try {
-            await agentManagementService.approvePendingTool(
-              approval.agentId,
-              approval.id,
-              buildFallbackToolInfo(approval)
-            );
-            approvedTools.push(approval.presentation.displayName || approval.toolName);
-          } catch (error) {
-            const message = error instanceof Error ? error.message : String(error);
-            if (message.toLowerCase().includes('not found')) {
-              continue;
-            }
-            errors.push(`${approval.presentation.displayName || approval.toolName}: ${message}`);
+          approvedTools.push(approval.presentation.displayName || approval.toolName);
+        } catch (error) {
+          const message = error instanceof Error ? error.message : String(error);
+          if (message.toLowerCase().includes('not found')) {
+            continue;
           }
+          errors.push(`${approval.presentation.displayName || approval.toolName}: ${message}`);
         }
       }
 
@@ -762,8 +736,8 @@ const handleToolApproval = async (
             .approvePendingTool(
               pendingEntry.agentId,
               pendingEntry.id,
-              buildFallbackToolInfo(pendingEntry),
-              normalizeRequestString(body.manualActionId)
+              normalizeRequestString(body.manualActionId), undefined, undefined,
+              body.userInputAnswers as import('@aglit-ai/types').NativeUserInputAnswers | undefined
             )
             .then(() => undefined),
         hadPendingApproval: hadAuthoritativePendingApproval,
@@ -788,7 +762,6 @@ const handleToolApproval = async (
       pendingEntry.id,
       typeof body.reason === 'string' ? body.reason : undefined,
       {
-        fallbackToolInfo: buildFallbackToolInfo(pendingEntry),
       }
     );
     return res.json({

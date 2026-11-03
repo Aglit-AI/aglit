@@ -11302,7 +11302,7 @@ async function createWindow(options?: { mode?: 'local' | 'remote'; remoteUrl?: s
   mainWindow.on('close', (event: any) => {
     observeSourceQuitLifecycle('main-window-close', event);
     if (
-      (process.platform === 'darwin' || (process.platform === 'win32' && statusTray !== null)) &&
+      (isComputerUse() || process.platform === 'darwin' || (process.platform === 'win32' && statusTray !== null)) &&
       !app.isQuitting
     ) {
       logMacDockState('mainWindow:close:before-hide');
@@ -12590,7 +12590,7 @@ if (shouldStartElectronApp) {
   });
 
   app.on('window-all-closed', () => {
-    if (process.platform !== 'darwin') app.quit();
+    if (process.platform !== 'darwin' && !isComputerUse()) app.quit();
   });
 
   app.on('activate', () => {
@@ -13086,14 +13086,14 @@ function setupExternalUrlHandlers() {
         event.senderFrame !== mainWindow.webContents.mainFrame || !isCustomerAuthenticationUrl(url)))
       return { success: false, error: 'Authentication navigation unavailable' };
     try {
-      if (!isCustomerVmOnlyHost()) console.log('📖 Main process: openExternal called with URL:', url);
+      if (!isCustomerVmOnlyHost()) console.log('📖 Main process: Opening external URL');
       const { shell } = require('electron');
       await shell.openExternal(url);
       console.log('📖 Main process: Successfully opened URL in external browser');
       return { success: true, message: 'URL opened in external browser' };
     } catch (error) {
       if (isCustomerVmOnlyHost()) return { success: false, error: 'Authentication navigation unavailable' };
-      console.error('📖 Main process: Failed to open external URL:', error);
+      console.error('📖 Main process: Failed to open external URL');
       return {
         success: false,
         error: error instanceof Error ? error.message : 'Unknown error',

@@ -1,323 +1,129 @@
-# Model proxy inference routing
+# Model proxying and device inference
 
-Status: current contract. This is the product PRD for “is this session using the
-Aglit provider?” Every managed device (Agle, Mike, Miki, Milly, Brian, Eglit,
-Iris) must satisfy it. Session labels and a running Grok/Codex process are not
-proof.
+Current contract, November 2, 2026. “Codex” can name an account provider or the
+agent execution harness; those are separate choices. Codex is the harness for
+all supported account providers. An employee name or environment label never
+selects a provider or grants model access.
 
-Related: [Codex native session lifecycle](./codex-native-session-lifecycle.md),
-[Model proxy service](../packages/model-proxy-service/README.md),
-`skills/aglit-model-proxy-rollout/SKILL.md`.
+## Provider accounts
 
-## Managed custom endpoint configuration
+An explicit **Codex** selection uses that device owner's existing Codex account
+and its current access token. Registering the device for Anywhere Access does
+not turn it into a managed employee or select the Aglit provider.
 
-Managed devices expose an **Aglit Model Proxy** preset through the existing
-Custom Endpoint configuration and agent provider selector. The authenticated,
-device-scoped `GET /system/model-endpoints` route verifies the configured local
-signer's managed identity before discovering models. Unmanaged devices receive
-an empty preset list; failed verification/discovery returns unavailable.
+Agents always select the actual provider and model. The user dialog's **Model
+proxying** page configures provider connections, private endpoints, account pools,
+and whether proxying is enabled. Agent and chat model settings expose **Use
+model proxy** only when configured (or to clear an older enabled selection).
+The persisted `useModelProxy` boolean is independent of `chatProvider` and
+`chatModel`. The provider picker never offers “Aglit.” The `aglit` provider and its fallback-router settings are removed.
 
-Managed Mac and Windows bootstrap scripts seed this preset into the registered
-runtime profile using the shared public `scripts/deploy/managed-model-provider.json`.
-Mac seeding follows the existing original-device signer preflight. Windows native
-and VM setup preserve their existing key enrollment and signer startup path. The
-preset contains no key, bearer token or authorization header; `chatProvider: aglit`
-keeps inference on that signer. Bootstrap preserves unrelated settings, endpoint
-registrations and an existing Aglit model choice. New or previously non-Aglit
-selections use the backend's `default` model sentinel. Seeding metadata does not
-establish app, gateway or Console readiness.
+With **Use model proxy** enabled, dispatch uses the configured connection or
+account pool. The account host owns login, refresh, account selection, expiry,
+and pool membership. An authorized requesting device fetches the current
+access credential over the existing authenticated, signed, E2E-encrypted Remote
+Access channel. The device runs Codex → LiteLLM → the selected provider. Prompts,
+tool definitions, tool results and inference streams do not pass through the
+account host for this path. Refresh tokens stay at the account host; access
+credentials stay in native process memory, outside renderer state, settings,
+tool results, logs and chat history.
 
-The preset uses the existing endpoint registry (`customEndpoints` and
-`chatEndpointId`) and saves `chatProvider: aglit`. Inference therefore retains
-the existing signed transport rather than the custom Ollama bridge. The browser
-receives the public endpoint URL and model metadata, with no signer URL, key,
-bearer token or generated signature. Existing provider selections remain until
-the user chooses and saves the preset.
+`POST /models/credentials` accepts an exact published model and an optional
+request ID for account affinity. Its backend verifies the current owner and
+publication before and after reading credentials. The request ID is routing
+metadata, never authorization. Unknown inputs are rejected before account reads.
+A pool retains the selected account throughout one request, skips unavailable
+or expired accounts, and must never substitute another model or another owner's
+account. Credentials are reread for each dispatch. Reconnecting one account must
+preserve the other accounts in the pool.
 
-GPT choices come from native Codex discovery with the installed CLI package
-version, restricted to models the runtime supports. The generic OpenAI catalog
-supplies other providers; it must not reintroduce retired GPT names. Native
-catalog reads allow at most 1 MiB (the observed catalog was 655,825 bytes), while
-health and generic discovery retain the smaller 256 KiB bound. Both discovery
-and a completed inference request are required when validating this path.
+## Custom endpoints
 
-## Required path
+Custom endpoints retain private inference proxying. The original host owns the
+saved endpoint URL and authentication headers. Its catalog marks these models
+`private-endpoint`; the requester sends inference through the existing encrypted
+Remote Access tunnel. The original host calls the configured endpoint and
+streams the encrypted result back. One hosting device is sufficient. Endpoint
+URLs and headers are not issued as provider credentials.
 
-### Packaged Codex launch gate (October 10, 2026)
+Catalog metadata explicitly distinguishes `provider-credential` from
+`private-endpoint`. A provider name, model prefix, client-supplied role, routing
+ID, or browser token cannot change that transport. Missing metadata fails closed.
+`POST /models/responses` serves published custom endpoints only; account models
+use the credential path. Unpublishing, changing the original owner, or changing
+the endpoint stops subsequent access through the existing authorization checks.
 
-The October 10 native-launch optimization resolved an Electron ASAR member as a
-regular executable. Electron's filesystem API accepted the path, but OS process
-creation returned `ENOTDIR` before any model request. This affected Mike and Agle;
-successful proxy health and model discovery did not establish agent readiness.
-The deployed runtime at `8a75c8537` contained the faulty resolver introduced in
-`53b530ac3`. The resolver correction is `533c15d5e`.
+## Setup and debugging
 
-Managed Mac deployment now bundles `codex-native-preflight.js` alongside the
-runtime, using the same `resolveCodexNativeCommand` implementation. Before
-promotion, packaged Electron resolves the candidate's archived CLI and executes
-the selected command with `--version`. Full bundles, sealed runtime deltas,
-reused sealed payloads, and both guest transports reject a missing probe or
-failed launch. The guest check also covers deltas assembled on the target.
-The probe runs with an empty temporary home and a minimal child environment;
-it reads no provider credentials, attaches no native thread, and spends no
-inference quota. It proves executable launch only; authorized rollout must still
-verify a fresh chat response and the exact active generation.
+Connect each account on its original host. Model proxying settings can group
+multiple connected accounts from the same provider into a named pool and publish models from that pool.
+The CLI equivalent is `aglit models pool POOL_ID --name NAME --connections
+local:ACCOUNT_A,local:ACCOUNT_B`. Provider credentials never appear in connection
+snapshots or catalogs. Custom endpoints remain separate from account pools.
 
-All employee and manager inference uses the authenticated Aglit public model
-proxy. The desktop Grok or Codex CLI is a local runtime. It is not allowed to
-call grok.com, api.x.ai, or ChatGPT with a personal OAuth file as a recovery
-path.
+A direct provider selection resolves that provider’s local account independently
+of the model-proxy preference. Enabling Use model proxy selects that saved
+proxy connection or pool. Both run through the
+native broker; a public Console bearer is owner authentication, not a provider
+inference credential. Old sessions carrying `public-model-proxy` no longer select a transport. An
+explicit `useModelProxy` setting controls new dispatch; provider identity never selects proxying or an automatic fallback.
 
-```mermaid
-sequenceDiagram
-    participant Session as Employee or manager session
-    participant Adapter as Desktop Grok or Codex adapter
-    participant Token as Public API access token
-    participant Ingress as models.aglit.ai
-    participant Mike as Mike model proxy
-    participant Upstream as Codex, xAI, or GLM
-    Session->>Adapter: Locked router aglit, transport public-model-proxy
-    Adapter->>Token: Require AGLIT_PUBLIC_API_ACCESS_TOKEN
-    Adapter->>Adapter: Write models_base_url and isolate GROK_HOME or Codex home
-    Adapter->>Ingress: Signed or bearer-authenticated model request
-    Ingress->>Mike: Trusted worker dispatch
-    Mike->>Upstream: Assigned Codex, Grok, or GLM peer for that session
-    Note over Adapter: grok.com sockets or missing models_base_url are a bypass
-```
+The old `https://console.aglit.ai/api/models/v1/responses` route, worker-minted
+model-proxy bearer tokens, signer health probes and automatic public-proxy
+fallback are not the runtime's inference path. Do not repair a chat by copying
+one of those tokens or re-enabling that fallback. Inspect the session's selected
+connection, current owner sign-in, fresh provider catalog and actual response.
 
-`providerRouter: "aglit"` means Codex and Grok always go through the Aglit
-model proxy. Managed laptops use the device-signed local signer
-(`AGLIT_LOCAL_MODEL_PROXY_BASE_URL`); a human `AGLIT_PUBLIC_API_ACCESS_TOKEN`
-is not required. Do not spawn grok.com or native ChatGPT because a prefer-local
-flag or public token was missing.
+Provider/model selection and explicit proxy preference live in the shared
+`runtime-api/provider/account-model` harness. Connection, publication and pool
+configuration use ordinary revision-checked CRUD; there is no second routing
+registry or fallback-provider list.
 
-Codex and GPT requests stay on Codex. Quota, auth, and protocol failures rotate
-Codex homes only. The gateway does not rewrite those requests onto `grok-4.6`
-or `glm-5.3-flash-cloudflare`, and it does not keep a session on Grok or GLM
-after an earlier fallback. A request reaches the Grok homes only when its model
-starts with `grok-`. GLM is used only when the request names
-`glm-5.3-flash-cloudflare`.
+Implementation: `runtime-api/src/node/providers/model-connection-service.ts`,
+`local-model-pools.ts`, `litellm-account-transport.ts`, Desktop's
+`model-connection-broker.ts`, `user-model-connections.ts`,
+`remote-model-connection-client.ts` and `custom-model-connections.ts`.
 
-## Pipeline service management
+Validation must separately prove direct Codex credential reuse, shared-account
+credential delivery with device-local inference, multi-account selection and
+expiry, and private custom-endpoint forwarding. A listening port, saved session
+label or successful catalog alone does not prove a completed chat response.
 
-`model-proxy-service` has its own package flow in the shared Pipeline UI. Its
-production resource is fixed to the original registered Mike host and the
-existing `models.aglit.ai` tunnel. The normal transition switch, QA/time steps,
-operator authentication, build lease, history and automatic deployment policy
-apply. A source observer reports sanitized health for the tunnel's actual Mike
-origin, including the retained release/version and source commit when recorded.
-An unavailable route or stale observation is shown as unknown; a healthy legacy
-release without a source manifest never acquires an invented commit.
+## One employee, one Codex harness
 
-The native release lane uses only the service source and its runtime import
-closure. `modelProxyCompilerRoot` must point to an existing completed native
-dependency root with the exact TypeScript version in the selected lockfile;
-`runnerDependencyRoot` is the fallback only when it meets that same contract.
-Its protected completion receipt must match that root’s original owner and actual
-Git HEAD; the configured root is included in existing tooling retention pins.
-The compiler reads that provisioned root without modifying it. No full workspace
-dependency install is performed. The ordinary Pipeline allocation/reserve gates
-remain in force.
+A registered device resolves its single employee configuration on the server.
+Existing chats are addressed by the device and session ID; clients do not need
+to select an independent agent ID. Supplied conflicting IDs are denied. Device
+routing never grants access: the existing viewer authentication, signing,
+encryption and device authorization still apply. Managed devices with missing
+employee assignments fail closed.
 
-Deployment calls the existing Mike adapter with an unused service directory,
-launchd label and listener pair. It inherits the active service's account-pool
-paths and GLM sidecar references on Mike, retaining the existing worker signer.
-Candidate admission binds the listening PID to the exact loaded launchd selector,
-Node executable and unchanged source entry/manifest. Native child authorization
-is refreshed before activation and immediately before routing writes, after the
-serving-process check. After candidate health and signed inference checks, the existing promotion path
-changes the tunnel origin and verifies a signed public response. Candidate and
-public admission separately require native Codex discovery with the admitted CLI
-version query and active GPT models, plus the unchanged generic `/v1/models`
-list envelope. Previous model
-processes, active streams and direct HTTP/2 clients remain on their original
-processes. Pipeline records source-bound native promotion evidence; it does not
-stop old instances or treat service health as a managed-device chat proof.
-
-```mermaid
-flowchart LR
-  UI[Pipeline model proxy package] --> Policy[Existing production policy and lease]
-  Policy --> Compile[Native service import closure]
-  Compile --> Candidate[Isolated candidate on original Mike]
-  Candidate --> Signed[Existing signed inference verification]
-  Signed --> Tunnel[Promote existing model tunnel origin]
-  Tunnel --> Receipt[Source-bound native release receipt]
-  Observer[Read-only native origin and public health] --> UI
-```
-
-## Gateway request memory
-
-The public Worker authenticates a managed model request from its original bytes
-and passes the same buffer to model dispatch. It must not clone the request into
-a string or cache the conversation on the Hono context for the lifetime of SSE.
-Compatibility filtering scans JSON bytes and decodes only the top-level tools;
-conversation history, images and tool outputs remain byte-for-byte unchanged.
-The sanitized bytes are hashed and signed before forwarding. POSTs remain
-non-replayable; the local body reference is released when upstream headers arrive.
-Responses pass through as streams without buffering successful generation.
-
-Cloudflare analytics status `exceededMemory` distinguishes this failure from CPU
-or account quota exhaustion. Error rates for the whole API Worker are not model
-turn failure rates; correlate session logs and Cloudflare rays as well.
-
-## Correlating an interrupted response stream
-
-The standalone signer emits `signed_proxy_request_started` for each signed
-Responses attempt and one `signed_proxy_stream_ended` for the forwarded request.
-Join its `requestNonce` with the Worker's `signedRequestNonce` dispatch log, then
-use `dispatchId` to inspect the gateway. HTTP2 cache retries have distinct nonces
-under the same local `traceId`; the terminal event contains the final nonce.
-
-Diagnostics retain validated UUID session/turn identifiers when supplied, the
-validated Cloudflare ray, HTTP status, an encoding category, bounded content
-length, byte counts, elapsed time, and fixed error/outcome categories. They never
-retain bodies, credentials, arbitrary headers, URLs, or raw error messages.
-HTTP1 response byte counts describe bytes delivered by fetch after decoding;
-HTTP2 counts describe received stream bytes. `completed` means transport EOF,
-not proof of a successful model terminal event; inspect status and native sampling
-completion separately. Missing IDs remain null. Failures before request forwarding
-and missing historical metadata cannot be reconstructed by this instrumentation.
-
-Client closure, an upstream idle timeout, and an upstream stream exception are
-separate outcomes. A Cloudflare `clientDisconnected` aggregate alone does not
-identify the model request or prove which hop caused the native retry. Running
-signer adoption, Worker adoption, and a matched real incident remain required
-before claiming production correlation or sustained recovery.
-
-## Proof that a device is on the proxy
-
-The local signer health endpoint reports its loaded `authMode`, `deviceId`, and
-`authenticatedPreflightVersion: 1`. Managed rollout must check this live contract,
-not merely the installed executable. Earlier signers synthesized a local 204 for
-preflight, hiding gateway authentication failures and stale loaded identities.
-Preflight now traverses the same signing and upstream routing as inference and
-preserves upstream 401/403 responses without spending model quota.
-Health also reports `loadedSourceSha256`, computed once at process startup.
-Mac and Windows managed rollout compare it with the installed signer and require
-the expected managed-device identity. A stale signer is replaced only after its
-active and queued requests drain; failed readiness blocks rollout rather than
-accepting a legacy health-only fallback. An on-disk update is not a running update.
-
-All of the following must be true on that device’s live session. Any one miss
-is a Fail for “using the Aglit provider”:
-
-1. `session-config.json` has `providerRouter: "aglit"` and
-   `providerTransport: "public-model-proxy"`.
-2. The session provider home config contains the public proxy base URL:
-   - Grok: `agents/<agentId>/sessions/<sessionId>/.grok-home/config.toml` has
-     `[endpoints] models_base_url` (and matching `base_url` on the grok model).
-   - Codex: generated `model_provider = "aglit"` with the Aglit endpoint, not a
-     personal ChatGPT provider.
-3. The provider process environment has `AGLIT_PUBLIC_API_ACCESS_TOKEN` (length
-   only in reports) and `GROK_MODELS_BASE_URL` or the Codex equivalent. Do not
-   print the token.
-4. Grok `HOME` / `GROK_HOME` is the session `.grok-home`, not the host
-   `~/.grok`. Host `HOME=/Users/<operator>` lets `~/.grok/auth.json` override
-   the proxy.
-5. Live TCP from that PID goes to the public model proxy / Mike origin, not to
-   grok.com Cloudflare (`104.18.28.234`, `104.18.29.234`) or a personal xAI
-   consumer host.
-6. `provider-routing-debug.jsonl` for that session shows `hasModelProxyEnv: true`
-   and does not end the spawn with
-   `provider_locked_proxy_credential_missing`.
-7. Mike’s model-proxy request log records a `grok-*` or Codex request from that
-   device around the same timestamp.
-
-A Grok PID, a speak/chat reply, or a hosted “Send follow-up” click is not
-sufficient.
-
-## Credential miss is not a grok.com fallback
-
-When the session is locked to `public-model-proxy` and the public API token is
-missing, the spawn is a routing failure. Typical debug reasons:
-
-- `missing_request_scoped_model_proxy_token`
-- `missing_aglit_public_api_access_token_env`
-- `missing_active_desktop_oauth_session`
-- `managed_device_identity_is_not_model_proxy_credential`
-
-Do not “fix” that by logging into grok.com on the employee laptop, copying a
-consumer `~/.grok/auth.json` into the session home, or pointing `models_base_url`
-at api.x.ai. Restore the public API access token (desktop OAuth session or
-`AGLIT_PUBLIC_API_ACCESS_TOKEN`) and regenerate the session provider config so
-`models_base_url` is the Aglit proxy.
-
-Managed device identity keys authenticate devices. They are never the model-proxy
-HMAC secret.
-
-## Mike Grok OAuth vs employee Grok home
-
-These are different files. Mixing them is the usual source of “is it using the
-Aglit provider?” confusion.
-
-| File | Owner | Role |
-| --- | --- | --- |
-| Employee `agents/<agent>/sessions/<sid>/.grok-home/` | That device’s Aglit session | Local Grok CLI runtime. Must isolate `HOME` here and send inference to the public proxy. |
-| Operator `~/.grok/` on Dev-Box / Agle | Human Grok TUI on the checkout host | Source of a fresh **auth.x.ai** `auth.json` when Mike’s proxy Grok OAuth is expired. Not an employee inference backend. |
-| Mike `/Users/aglit/grok-shiki` and `/Users/aglit/.grok` | Model proxy process | xAI credentials the proxy uses after a signed `grok-*` dispatch. `MODEL_PROXY_GROK_HOMES` lists both. |
-
-Mike currently sets
-`MODEL_PROXY_GROK_HOME=/Users/aglit/grok-shiki` and
-`MODEL_PROXY_GROK_HOMES=/Users/aglit/grok-shiki:/Users/aglit/.grok`.
-Inspect JWT `exp` on `auth.json` `key` without printing tokens. Prefer
-`auth.x.ai` issuers and `xai-` keys. grok.com consumer OIDC is rejected by
-`api.x.ai`.
-
-### Refresh expired proxy Grok OAuth
-
-If a Mike Grok home JWT is expired:
-
-1. Confirm the live Dev-Box / Agle `~/.grok/auth.json` is `auth.x.ai` and not
-   expired. Report issuer, `exp`, and whether `refresh_token` exists. Never
-   print the token.
-2. Backup the expired Mike file in place
-   (`auth.json.bak-<UTC date>-expired`).
-3. Copy the Dev-Box `~/.grok/auth.json` onto that expired Mike home only.
-   `chmod 600`. Do not overwrite a Mike home whose `exp` is later than the
-   source file.
-4. Do not copy employee session `.grok-home/auth.json` onto Mike, and do not
-   copy Mike’s proxy auth onto employee laptops.
-5. Re-check `/health` `grokEnabled` and that a `grok-*` smoke through the
-   public ingress uses the refreshed home. Restart is unnecessary if the
-   proxy reads `auth.json` per request; verify with a real grok request, not
-   health alone.
-
-Other devices never need a personal grok.com login to “reach” the proxy. They
-need the public API token plus the generated `models_base_url`.
-
-## Hosted follow-ups vs proxy routing
-
-A hosted chat on `console.aglit.ai` / `console.aglit.app` that can *view* another
-employee’s session but gets `401` on `tools/execute` is a remote-auth failure,
-not proof that Grok OAuth is expired. After HMAC-only public sessions, login
-and `/me/session-transfer` must carry the signed `s1.` cookie value into
-`/remote-access/api/session/sync`. An opaque session UUID cannot be looked up
-in KV and returns `session_invalid`. Restore the signed public session cookie
-and the device alias path. Do not treat Google AccountChooser loops as
-model-proxy repair.
-
-ICs cannot `p1_task continue` other employees
-(“Task management belongs to your manager”). Peer coordination goes through the
-manager and the authenticated task continuation path, not through another
-device’s hosted composer as a substitute provider.
-
-## Pass / fail for devices
-
-| Check | Pass | Fail |
-| --- | --- | --- |
-| Session lock | `aglit` + `public-model-proxy` | Native provider with no Aglit router |
-| Session config.toml / Codex config | Proxy `models_base_url` or `model_provider=aglit` | Missing endpoints, grok.com, or personal ChatGPT provider |
-| Process env | Public API token present; `HOME` is session grok-home | Token missing; `HOME` is the operator home |
-| Sockets | Public proxy / Mike | grok.com `104.18.28.234` / `104.18.29.234` |
-| Routing log | `hasModelProxyEnv: true` | `provider_locked_proxy_credential_missing` then a spawn |
-| Mike Grok homes | auth.x.ai JWT unexpired or refreshed from Dev-Box `~/.grok` | Expired home left in the pool; grok.com OIDC copied in |
-
-Do not report a device as using the Aglit provider until the live process on
-that device passes this table.
+The shared `runtime-api/provider/codex-node-adapter` is the sole file-backed Codex
+adapter. Desktop supplies native capabilities through `desktop-codex-platform`;
+there is no second Desktop implementation. The native broker is configured as
+`model_connection`, which names a transport rather than a model provider.
 
 
-## Explicit model routing regression (2026-09-18)
+## Employee configuration and execution
 
-A fresh Codex request must start on Codex rather than a provider selected by the session hash. Employee model overrides own deliberate A/B selection. The proxy may retain a fallback assignment created after exhausting account quota, and still rotates exhausted Codex accounts before moving to another provider. Explicit GLM and Grok requests keep their model routes.
+Employee configuration is saved data: name, system prompt, provider/model and
+optional model proxy preference. Profiles have no base-agent inheritance or
+version-history engine. Creating an employee may copy defaults once; later
+changes belong to that employee. Tool execution uses the current authorized
+profile and the existing session permissions, not an older configuration selected
+by a versioned URL. Removed version actions and inheritance inputs are rejected
+by the generated tool contract.
 
-The previous hash distribution sent an actual local `gpt-5.6-sol` request to xAI, returning an invalid API-key error. Source now defaults fresh requests to Codex. Regression tests cover sessions previously hashed to both Grok and GLM, prove neither is contacted while Codex is healthy, and retain the real quota/account-rotation cases. Sixteen focused gateway/fallback checks and the model-proxy type-check pass. This change is not yet in the running central proxy; production validation remains open.
+`runtime-api/provider/prompt` assembles common hints, platform capabilities and
+the saved system prompt for Desktop and mobile. An empty saved prompt clears the
+employee customization; it does not remove runtime approval enforcement. Root
+profile prompt text can be saved or cleared while its tool permissions remain
+code-owned. Desktop context such as active windows stays platform-specific.
+
+Mobile Codex callbacks validate the generated input contract and call the local
+executor through `runtime-api/provider/approval-policy` directly. There is no
+second in-memory MCP client/server. The shared helper snapshots input, consumes
+one approval decision when required, and checks cancellation before execution.
+Mobile supplies native approval presentation and Files, terminal and browser
+implementations. Desktop still owns its durable tool approvals, audit recording
+and native integrations; removing profile versioning does not bypass those checks.

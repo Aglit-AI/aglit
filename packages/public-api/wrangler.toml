@@ -1,7 +1,7 @@
 name = "aglit-public-api"
 main = "src/worker/public-api-worker.ts"
 compatibility_date = "2024-09-23"
-compatibility_flags = ["nodejs_compat"]
+compatibility_flags = ["nodejs_compat", "enable_request_signal"]
 account_id = "8ccd8a0c0c37fbe50594937c55680004"
 
 # Routes for main API worker
@@ -57,8 +57,6 @@ AGLIT_DEVICE_TRANSPORT = "private"
 APP_STORE_MAC_APP_ID = "6826745396"
 # Enabled only with the stored-namespace rename after this wrapper is live.
 PIPELINE_DEVICE_SERVICE_READY = "1"
-MUSIC_WORKER_OWNER_ID = "google_100000000000000000001"
-MUSIC_ENABLED_DEVICE_ID = "ac89116073c26299"
 ENVIRONMENT = "production"
 # Optional dedicated HMAC key for signed session cookies. If unset, production
 # falls back to AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY. Set with:
@@ -102,6 +100,7 @@ APPLE_CLIENT_ID = "ai.aglit.signin"
 APPLE_BUNDLE_ID = "ai.aglit.mobile"
 APPLE_TEAM_ID = "JXF6MR68Q8"
 APPLE_KEY_ID = "4CPP7PZ7NH"
+STRIPE_WEB_PRO_PRICE_ID = "price_1UXTVYLqXkUkNp42cX6In75k"
 STRIPE_PRO_PRICE_ID = "price_1SDqBKEwtBHbiQViocR5Gk2u"
 STRIPE_BUSINESS_PRICE_ID = "price_1SDqBqEwtBHbiQViKLbgxrND"
 STRIPE_ENTERPRISE_PRICE_ID = "price_1SDqGkEwtBHbiQViEw0ty6rd"
@@ -227,10 +226,6 @@ new_sqlite_classes = ["TeamAccessState"]
 tag = "vm-restart-state-v1"
 new_sqlite_classes = ["VmRestartState"]
 
-[[durable_objects.bindings]]
-name = "MUSIC_JOBS"
-class_name = "MusicJobState"
-
 [[migrations]]
 tag = "music-jobs-v1"
 new_sqlite_classes = ["MusicJobState"]
@@ -268,6 +263,7 @@ tag = "mobile-subscription-expiry-v1"
 new_sqlite_classes = ["MobileSubscriptionExpiryState"]
 
 [vars.AGLIT_PRIVATE_DEVICE_PORTS]
+f7a52289-a221-4bb9-adaf-c4e79e73c0b0 = 49118
 e0677a88-c13e-4c39-bcd6-0f08628f67eb = 49118
 164113b09bc60bdf = 49118
 17c125cde5b5f413 = 49118
@@ -363,3 +359,7 @@ tunnel_id = "f56b05f5-5000-4741-9674-df01fd76a19d"
 [[vpc_networks]]
 binding = "DEVICE_VPC_E0677A88_C13E_4C39_BCD6_0F08628F67EB"
 tunnel_id = "9c1baeee-db65-4361-859c-a5d58caea861"
+
+[[vpc_networks]]
+binding = "DEVICE_VPC_F7A52289_A221_4BB9_ADAF_C4E79E73C0B0"
+tunnel_id = "908787fa-94ee-4150-a1c0-7ed6eef1b145"

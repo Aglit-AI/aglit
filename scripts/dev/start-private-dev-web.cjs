@@ -4,6 +4,38 @@ const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
 
+// Prebundle static workspace contracts without taking React source off Fast Refresh.
+function desktopContractPrebundle(root) {
+  const source = path.join(root, 'packages/types/src');
+  return {
+    name: 'private-desktop-contract-prebundle',
+    config(config) {
+      const deps = config.optimizeDeps ||= {};
+      // Let restart(true) inherit Vite's forced-refresh default instead of masking it.
+      if (deps.force === false) delete deps.force;
+      deps.exclude = (deps.exclude || []).filter(name => name !== '@aglit-ai/types');
+      deps.include = [...new Set([...(deps.include || []), '@aglit-ai/types'])];
+    },
+    configureServer(server) {
+      let timer;
+      const changed = (event, file) => {
+        if (!['add', 'change', 'unlink'].includes(event) || !file.startsWith(source + path.sep)) return;
+        clearTimeout(timer);
+        timer = setTimeout(() => {
+          // Linked optimized dependencies need a new fingerprint after source edits.
+          void server.restart(true).catch(error => server.config.logger.error(error.message));
+        }, 100);
+      };
+      server.watcher.add(source);
+      server.watcher.on('all', changed);
+      server.httpServer?.once('close', () => {
+        clearTimeout(timer);
+        server.watcher.off('all', changed);
+      });
+    },
+  };
+}
+
 async function start() {
   const root = path.resolve(__dirname, '../..');
   const state = path.join(os.homedir(), '.aglit-ai/development/private-dev-web');
@@ -35,6 +67,7 @@ async function start() {
       if (!loaded) throw Error('Existing web development configuration required');
       delete loaded.config.server?.proxy?.['/__aglit-prod'];
       if (surface === 'desktop') delete loaded.config.server?.proxy?.['/remote-access/assets'];
+      if (surface === 'desktop') loaded.config.plugins.push(desktopContractPrebundle(root));
       for (const proxy of Object.values(loaded.config.server?.proxy || {})) {
         const target = typeof proxy === 'string' ? proxy : proxy.target;
         if (target && !['127.0.0.1', 'localhost', 'console.aglit.app'].includes(new URL(String(target)).hostname)) throw Error('Private web development cannot proxy to production');
@@ -74,6 +107,7 @@ async function start() {
         order: 'post', handler: () => [{tag: 'script', injectTo: 'head-prepend', children:
           `(()=>{let remaining=8;const clean=value=>String(value||'').replace(/https?:\\/\\/[^\\s"'<>]+/g,value=>{try{const u=new URL(value);return u.origin+u.pathname}catch{return '[URL]'}}).slice(0,2400);
           const report=(kind,message,file='')=>{if(remaining--<=0)return;fetch('/__aglit_dev_startup_error',{method:'POST',credentials:'omit',headers:{'content-type':'application/json'},body:JSON.stringify({kind,message:clean(message),file:clean(file)}),keepalive:true}).catch(()=>{});};
+          window.__AGLIT_REPORT_STARTUP_ERROR__=(message,stack)=>report('error',message,stack);
           report('boot','HTML started');window.addEventListener('error',e=>report('error',e.message||'Module load failed',e.filename||(e.target&&e.target.src)),true);
           window.addEventListener('unhandledrejection',e=>report('rejection',e.reason&&e.reason.message||e.reason));
           const probe=()=>{const root=document.getElementById('root'),heading=root?.querySelector('h1'),box=heading?.getBoundingClientRect(),style=heading?getComputedStyle(heading):null;
@@ -89,7 +123,10 @@ async function start() {
           {find: /^@aglit-ai\/crypto\/(.+)$/, replacement: path.join(root, 'packages/crypto/src/$1')},
           {find: '@aglit-ai/crypto', replacement: path.join(root, 'packages/crypto/src/index.ts')},
         ]},
-        optimizeDeps: {exclude: ['@aglit-ai/crypto'], include: ['@serenity-kit/opaque', '@noble/hashes/hmac', '@noble/hashes/sha256', '@noble/ciphers/aes', '@noble/curves/p256']},
+        optimizeDeps: {exclude: ['@aglit-ai/crypto'], include: ['@serenity-kit/opaque', '@noble/hashes/hmac', '@noble/hashes/sha256', '@noble/ciphers/aes', '@noble/curves/p256',
+          // Linked CommonJS leaves need interop; keep React workspace source on HMR.
+          ...(surface === 'desktop' ? ['@aglit-ai/runtime-api/provider/codex-voice'] : []),
+        ]},
         define: {
           __AGLIT_HOSTED_LOCAL_APP__: 'true',
           'import.meta.env.VITE_PUBLIC_API_BASE_URL': JSON.stringify(surface === 'desktop' ? 'https://console.aglit.app/api' : '/api'),
@@ -106,5 +143,5 @@ async function start() {
   for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, async () => {await Promise.all(servers.map(server => server.close())); process.exit(0);});
   return servers;
 }
-module.exports = {start};
+module.exports = {start, desktopContractPrebundle};
 if (require.main === module) start().catch(error => {console.error(error.message); process.exitCode = 1;});

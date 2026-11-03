@@ -2,29 +2,21 @@
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.CodexInvocationRuntime = void 0;
 const policy_rejection_cjs_1 = require("./policy-rejection.cjs");
-const codex_reply_cjs_1 = require("./codex-reply.cjs");
 const { projectCodexResponse } = require("./codex-response-stream.cjs");
 class CodexInvocationRuntime {
     constructor(context, ports) {
         this.context = context;
         this.ports = ports;
         this.terminalTurnFailure = null;
-        this.terminalResponseDelivered = false;
-        this.auditedReplyRevision = 0;
         this.lastAssistantMessageText = null;
         this.finalAssistantMessageText = null;
         this.invocationStartedAtMs = Date.now();
-    }
-    hasDeliveredTerminalResponse() {
-        return this.terminalResponseDelivered ||
-            (this.context.getAuditedReplyRevision?.() ?? 0) > this.auditedReplyRevision;
     }
     handleInvocationStart(payload) {
         const { verboseLog, runtimeState, sessionPath } = this.context;
         delete runtimeState.codexNativeHistory;
         const combinedPrompt = payload.prompt ?? '';
         this.invocationStartedAtMs = Date.now();
-        this.auditedReplyRevision = this.context.getAuditedReplyRevision?.() ?? 0;
         this.terminalTurnFailure = null;
         this.lastAssistantMessageText = null;
         this.finalAssistantMessageText = null;
@@ -38,7 +30,7 @@ class CodexInvocationRuntime {
             return null;
         }
         if (event.type === 'native.history_binding') {
-            this.context.runtimeState.codexNativeHistory = { threadId: event.threadId, rolloutPath: event.rolloutPath };
+            this.context.runtimeState.codexNativeHistory = { threadId: event.threadId, rolloutPath: event.rolloutPath, originalCodexHome: event.originalCodexHome };
             return { handled: true };
         }
         if (event.type === 'native.tool_hook') {
@@ -51,7 +43,7 @@ class CodexInvocationRuntime {
         }
         const { verboseLog, logAssistantMessage, safeWrite, sessionId } = this.context;
         if (event.type === 'native.response') {
-            if (this.terminalTurnFailure || this.hasDeliveredTerminalResponse()) return { handled: true };
+            if (this.terminalTurnFailure) return { handled: true };
             for (const response of projectCodexResponse(event.message)) {
                 const timestamp = new Date().toISOString();
                 const messageId = `${sessionId}:${this.context.agentId}:codex:${event.message.params.threadId}:${response.id}`;
@@ -61,8 +53,20 @@ class CodexInvocationRuntime {
                 }
                 const reasoning = response.type === 'reasoning';
                 const text = reasoning ? response.text : this.ports.replaceGeneratedImageAttachmentLinks(response.text, this.context, this.invocationStartedAtMs);
+                const speech = response.phase === 'final_answer' && Array.isArray(event.speechReceipts)
+                    ? event.speechReceipts.filter(receipt => receipt.threadId === response.threadId && receipt.turnId === response.turnId) : [];
+                const lastSpeech = speech.at(-1);
                 const metadata = {
                     messageId, providerItemId: response.id,
+                    ...(speech.length ? { speechToolExecutionIds: speech.map(receipt => receipt.executionId) } : {}),
+                    ...(lastSpeech?.executionId ? { toolExecutionId: lastSpeech.executionId } : {}),
+                    ...(lastSpeech?.audioPath ? { audioPath: lastSpeech.audioPath } : {}),
+                    ...(lastSpeech?.proof ? { proof: lastSpeech.proof,
+                        proofImageUrl: lastSpeech.proof.thumbnailAssetUri ?? lastSpeech.proof.assetUri,
+                        attachments: [{ name: lastSpeech.proof.caption || 'Proof', mimeType: lastSpeech.proof.mimeType,
+                            renderAs: 'image', sessionAssetUri: lastSpeech.proof.assetUri,
+                            previewSessionAssetUri: lastSpeech.proof.thumbnailAssetUri ?? lastSpeech.proof.assetUri }],
+                    } : {}),
                     providerThreadId: event.message.params.threadId,
                     providerTurnId: event.message.params.turnId,
                     messageType: reasoning ? 'thought' : 'message',
@@ -75,15 +79,27 @@ class CodexInvocationRuntime {
                 } });
                 if (!reasoning) {
                     this.lastAssistantMessageText = text;
-                    if (response.phase === 'final_answer') this.finalAssistantMessageText = text;
+                    if (response.phase === 'final_answer') {
+                        this.finalAssistantMessageText = text;
+                        const previous = this.context.runtimeState.nativeFinalCompletionQueue ?? Promise.resolve();
+                        this.context.runtimeState.nativeFinalCompletionQueue = previous.then(() =>
+                            this.ports.completeNativeFinal?.({ threadId: response.threadId, turnId: response.turnId,
+                                itemId: response.id, text })).catch(error => {
+                            this.context.runtimeState.nativeFinalCompletionError = error;
+                            safeWrite({ type: 'provider_error', provider: 'codex', message: 'Native response delivery could not complete.' });
+                        });
+                    }
                 }
             }
             return { handled: true };
         }
-        if (event.type === 'turn.completed' && !this.terminalTurnFailure && !this.hasDeliveredTerminalResponse()) {
-            safeWrite({ type: 'session_finalized',
+        if (event.type === 'turn.completed' && !this.terminalTurnFailure) {
+            const finalize = () => safeWrite({ type: 'session_finalized',
                 finalMessage: this.finalAssistantMessageText ?? this.lastAssistantMessageText ?? undefined,
                 finalMessageSource: 'provider_turn_completed', timestamp: new Date().toISOString() });
+            if (this.context.runtimeState.nativeFinalCompletionQueue)
+                this.context.runtimeState.nativeFinalCompletionQueue = this.context.runtimeState.nativeFinalCompletionQueue.then(finalize);
+            else finalize();
             return { handled: true };
         }
         const usageWarning = this.ports.recordProviderEvent(event);
@@ -176,20 +192,12 @@ class CodexInvocationRuntime {
         if (event.type === 'turn.started') {
             this.finalAssistantMessageText = null;
             this.lastAssistantMessageText = null;
-            this.auditedReplyRevision = this.context.getAuditedReplyRevision?.() ?? 0;
-            this.terminalResponseDelivered = false;
         }
         if (event.type === 'item.completed' && event.item) {
             const item = event.item;
             const rawItemType = (typeof item.item_type === 'string' ? item.item_type : undefined) ??
                 (typeof item.type === 'string' ? item.type : undefined) ??
                 '';
-            const normalizedItemType = rawItemType.toLowerCase();
-            if (normalizedItemType === 'mcp_tool_call' &&
-                (0, codex_reply_cjs_1.isSuccessfulCodexReplyToolCall)(item, this.context.agentId)) {
-                this.terminalResponseDelivered = true;
-                return { handled: true };
-            }
             verboseLog(`🔍 [Codex] item.completed - item_type: ${rawItemType || 'undefined'}, keys: ${Object.keys(item).join(', ')}`);
             // Native tools are recorded by their lifecycle hooks. Response text is
             // projected once from app-server events by the shared stream proxy above.

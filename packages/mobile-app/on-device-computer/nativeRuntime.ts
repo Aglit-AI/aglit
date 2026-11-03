@@ -1,3 +1,4 @@
+import { createSessionEventsSseLifecycle } from '@aglit-ai/runtime-api/provider/session-store';
 import { DEFAULT_AGENT_EXAMPLE_PHRASES } from '@aglit-ai/types';
 import { RUNTIME_API_ROUTE_DEFS } from '@aglit-ai/types/generated/runtime-api-types';
 import type { PrivateNativeRuntimeBridge, PrivateNativeRuntimeRequest, PrivateNativeRuntimeResponse } from '../../host-setup-shared/src/contracts/private-native-runtime';
@@ -10,7 +11,7 @@ type RuntimeOptions = {
   tasks?: NativeTaskStore;
   computer?: { state(): unknown; desktopState(): unknown };
   report?(event: { operationId: string; status: number; error?: string }): void;
-  state(): { configured: boolean; assistant_name: string; model: string };
+  state(): { configured: boolean; assistant_name: string; model: string; provider?: string; provider_connected?: boolean };
   validate(schema: Schema, input: unknown): void;
 };
 const operations = new Set(['approveToolPublic', 'rejectToolPublic', 'executeAgentTool', 'getOnDeviceComputer', 'getOnDeviceComputerDesktop', 'listAgents', 'getAgent', 'getAgentChatConfig', 'initSession', 'getChat', 'providerStreamPublic', 'sessionEventsStream', 'listChats', 'activeChatsStream', 'stopChat']);
@@ -81,7 +82,7 @@ export function createMobileNativeRuntime(options: RuntimeOptions): PrivateNativ
       if ((body.agentId !== undefined && body.agentId !== sessions.agentId) || (body.model !== undefined && body.model !== options.state().model) ||
           (body.provider !== undefined && body.provider !== 'codex')) throw new Error('Foreign mobile provider scope denied');
       if (typeof body.sessionId === 'string') sessions.conversation(body.sessionId);
-      if (body.forkSessionId !== undefined || body.context !== undefined || body.voiceMode === true || body.autoApproveTools === true ||
+      if (body.forkSessionId !== undefined || body.context !== undefined || body.autoApproveTools === true ||
           (Array.isArray(body.attachments) && body.attachments.length)) throw new Error('This mobile operation is not supported yet');
     }
   }
@@ -121,7 +122,7 @@ export function createMobileNativeRuntime(options: RuntimeOptions): PrivateNativ
 
   return {
     version: 1, kind: 'mobile',
-    async getConnectionState() { return { version: 1, state: invalidated ? 'disconnected' : options.state().configured ? 'ready' : 'setup', deviceId: sessions.deviceId }; },
+    async getConnectionState() { return { version: 1, state: invalidated ? 'disconnected' : options.state().configured ? 'ready' : 'setup', deviceId: sessions.deviceId, voiceAvailable: options.state().provider === 'codex' && options.state().provider_connected === true }; },
     onInvalidated(listener) { invalidationListeners.add(listener); return () => { invalidationListeners.delete(listener); }; },
     invalidate() {
       if (invalidated) return;
@@ -137,7 +138,15 @@ export function createMobileNativeRuntime(options: RuntimeOptions): PrivateNativ
         if (input.operationId === 'approveToolPublic' || input.operationId === 'rejectToolPublic') {
           const body = input.body as Record<string, unknown>;
           if (typeof body.targetSessionId !== 'string' || body.agentId !== sessions.agentId || body.manualActionId !== undefined) throw new Error('Invalid mobile approval scope');
-          sessions.decideToolApproval(body.targetSessionId, input.pathParams.toolExecutionId, input.operationId === 'approveToolPublic');
+          const pending = sessions.conversation(body.targetSessionId).pausedAction;
+          if (pending?.id === input.pathParams.toolExecutionId && pending.userInputRequest) {
+            if (input.operationId === 'approveToolPublic' && !object(body.userInputAnswers)) throw new Error('Answer the pending questions');
+            await sessions.decideUserInput(body.targetSessionId, input.pathParams.toolExecutionId,
+              input.operationId === 'approveToolPublic' ? body.userInputAnswers as import('@aglit-ai/types').NativeUserInputAnswers : null);
+          } else {
+            if (body.userInputAnswers !== undefined) throw new Error('No matching user input request');
+            sessions.decideToolApproval(body.targetSessionId, input.pathParams.toolExecutionId, input.operationId === 'approveToolPublic');
+          }
           return response(200, { success: true });
         }
         if (input.operationId === 'providerStreamPublic') {
@@ -204,25 +213,39 @@ export function createMobileNativeRuntime(options: RuntimeOptions): PrivateNativ
       const body = input.body as Record<string, unknown> | undefined;
       const sessionId = input.operationId === 'providerStreamPublic' ? body?.sessionId : input.pathParams.sessionId;
       const turn = input.operationId === 'providerStreamPublic' ? prepareMessage(input) : undefined;
-      let closed = false;
-      const send = (value: unknown) => { if (!closed) listener({ type: 'data', bytesBase64: nativeRuntimeBase64(`data: ${JSON.stringify(value)}\n\n`) }); };
+      let unsubscribe = () => {}, releaseTasks: (() => void) | undefined;
+      const lifecycle = createSessionEventsSseLifecycle<unknown>({
+        isConnectionClosed: () => invalidated,
+        writeEvent: value => { listener({ type: 'data', bytesBase64: nativeRuntimeBase64(`data: ${JSON.stringify(value)}\n\n`) }); return true; },
+        writeComment: () => true,
+        cleanup: () => { unsubscribe(); releaseTasks?.(); openStreams.delete(close); },
+        closeResponse: () => listener({ type: 'end' }),
+        onWriteFailure: () => {}, onFailureLimit: () => {},
+      });
+      const close = () => lifecycle.disconnect();
+      openStreams.add(close);
+      try { listener({ type: 'open', status: 200, headers: streamHeaders }); } catch (error) { close(); throw error; }
+      const send = (value: unknown) => lifecycle.writeEvent(value);
       const tasksOnly = input.operationId === 'activeChatsStream' && bool(input.query.tasksOnly, false);
-      const releaseTasks = tasksOnly ? options.tasks?.subscribe(() => send({ type: 'tasks_changed' })) : undefined;
-      const unsubscribe = sessions.subscribe(event => {
+      releaseTasks = tasksOnly ? options.tasks?.subscribe(() => send({ type: 'tasks_changed' })) : undefined;
+      const forward = (event: import('./sessionStore').NativeSessionEvent) => {
         if (tasksOnly) return;
         if (input.operationId === 'activeChatsStream') {
           if (event.type === 'active_chats_changed') send({ type: 'sessions', sessions: sessions.activeSummaries() });
           else send({ type: 'session_event', sessionId: event.sessionId, agentId: sessions.agentId, event });
         } else if (event.sessionId === sessionId && event.type !== 'active_chats_changed') send(event);
-      });
-      const close = () => {
-        if (closed) return;
-        closed = true; unsubscribe(); releaseTasks?.(); openStreams.delete(close);
-        if (turn && !turn.duplicate) sessions.stop(turn.sessionId);
       };
-      const finish = () => { if (!closed) { listener({ type: 'end' }); close(); } };
-      openStreams.add(close);
-      listener({ type: 'open', status: 200, headers: streamHeaders });
+      if (typeof sessionId === 'string' && !turn) {
+        const cursor = typeof input.query.eventCursor === 'string' ? input.query.eventCursor : undefined;
+        send({ type: 'connected', sessionId, historyResetRequired: sessions.eventStream.replay(sessionId, cursor).resetRequired });
+        const subscription = sessions.eventStream.subscribe(sessionId, forward as (event: Record<string, unknown>) => void, cursor);
+        unsubscribe = subscription.unsubscribe;
+      } else unsubscribe = sessions.subscribe(forward);
+      if (lifecycle.isDisconnected()) { unsubscribe(); releaseTasks?.(); return close; }
+      const finish = () => {
+        if (lifecycle.isDisconnected()) return;
+        try { listener({ type: 'end' }); } catch { /* A detached observer cannot fail the completed turn. */ } finally { close(); }
+      };
       if (input.operationId === 'activeChatsStream') send(tasksOnly ? { type: 'tasks_changed' } : { type: 'sessions', sessions: sessions.activeSummaries() });
       if (turn) {
         if (turn.duplicate) { finish(); return close; }

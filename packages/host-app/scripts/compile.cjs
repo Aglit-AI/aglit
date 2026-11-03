@@ -15,12 +15,14 @@ function own(name){const file=require.resolve(name+'/package.json',{paths:[contr
  const lines=section?.split('\n'),at=lines?.indexOf('      '+name+':'),version=at>=0?lines.slice(at+1,at+5).find(x=>x.startsWith('        version: '))?.slice(17).split('(')[0]:undefined;
  if(!version||p.version!==version)throw Error('Exact controller importer dependency required');return require(path.dirname(real));}
 function sourceAllowed(relative){
+ // Pure schema projection shared with OAuth; this leaf has no runtime imports.
+ if(relative==='packages/runtime-api/provider/response-tools.cjs')return true;
  if(relative==='packages/host-app/windows-store-identity.json')return true;
  if(relative==='packages/host-setup-shared/src/billing/release-policy.json')return true;
  // Fixed same-volume clone primitive used by the admitted development shell migration.
  if(relative==='scripts/deploy/clone-controller-app.py')return true;
  // Native account clients are shared with the guest; other proxy-service source stays outside the Host.
- if(['oauth-proxy-library.ts','grok-browser-oauth.ts','codex-account-models.ts'].some(name=>relative==='packages/model-proxy-service/src/'+name))return true;
+ if(['oauth-proxy-library.ts','grok-browser-oauth.ts','codex-account-models.ts','muse-device-authorization.ts'].some(name=>relative==='packages/model-proxy-service/src/'+name))return true;
  if(['scripts/vm/windows/provision-windows-virtual-disk.ps1','scripts/vm/windows/repair-new-windows-virtual-disk-boot.ps1','scripts/vm/windows/complete-new-windows-guest-boot.ps1'].includes(relative))return true;
  if(['scripts/deploy/windows-native-chrome-extension-settings.ps1','scripts/deploy/windows-native-pipe.cjs','scripts/deploy/windows-guest-power-settings.ps1','scripts/deploy/managed-macos-tcc.py','scripts/deploy/managed-macos-customer-vendor-policy.py','scripts/deploy/install-managed-chrome-file-url-policy.sh','scripts/deploy/initialize-windows-native-chrome-profile.ps1'].includes(relative))return true;
  // Pure ordered manifest digest shared with the Desktop producer; never its runtime.
@@ -107,7 +109,7 @@ async function build(output){
  const policyInputs=managedViewerPolicyInputs(source);
  compileStage='dependencies';
  const esbuild=own('esbuild');own('yaml');
- const alias={'@aglit-ai/types':path.join(repo,'packages/types/src/provider-types.ts'),bufferutil:path.join(controller,'src/customer-ws-native-disabled.ts'),'utf-8-validate':path.join(controller,'src/customer-ws-native-disabled.ts')};
+ const alias={'@aglit-ai/runtime-api/provider/response-tools':path.join(repo,'packages/runtime-api/provider/response-tools.cjs'),'@aglit-ai/types':path.join(repo,'packages/types/src/provider-types.ts'),bufferutil:path.join(controller,'src/customer-ws-native-disabled.ts'),'utf-8-validate':path.join(controller,'src/customer-ws-native-disabled.ts')};
  // Resolve these public workspace contracts from their authored source. The
  // frozen Host compiler does not depend on a previously generated shared dist.
  Object.assign(alias,{

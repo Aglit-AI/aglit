@@ -1,4 +1,5 @@
-import { isMobileNativeRuntimeView, isPrivateNativeRuntimeView, mobileNativeRuntimeBridge, mobileNativeRuntimeDeviceId } from '../api/private-native-runtime';
+import { supportsCodexVoice } from '@aglit-ai/runtime-api/provider/codex-voice';
+import { isMobileNativeRuntimeView, isPrivateNativeRuntimeView, mobileNativeRuntimeBridge, mobileNativeRuntimeDeviceId, mobileNativeRuntimeVoiceAvailable } from '../api/private-native-runtime';
 import { resolvedRemoteAssistantId } from '../utils/remoteAssistantReadiness';
 import { nativeBrowserUi as p1_browserTools, nativeComputerUi as p1_desktopTools } from '../utils/native-control-ui';
 import type { RemoteHeaderDeviceOption } from '@/components/aglit/RemoteDeviceSelector';
@@ -81,6 +82,7 @@ import type {
   VisualFrame,
 } from '@aglit-ai/types';
 import {
+  DEFAULT_AGENT_EXAMPLE_PHRASES,
   RuntimeApiEndpoint,
   WELL_KNOWN_APP_IDS,
   buildRemoteBrowserRoutePath,
@@ -91,7 +93,6 @@ import { AlertTriangle, Globe2, Loader2, Mail, RefreshCw, X } from 'lucide-react
 import { NativeRuntimeAgentContext } from '../components/setup/CustomerHostAgentContext';
 import { type SendMessageAttachmentInput, runtimeAPI } from '../api/runtime-api';
 import { RecentConversationsPanel } from '../components/RecentConversationsPanel';
-import { ChatDialog } from '../components/chat/dialog/ChatDialog';
 import { deriveQueuedTodoPendingCount } from '../components/chat/dialog/todoPendingCount';
 import { chatPresentationTransitionName } from '../components/chat/multi-chat/chatPresentationTransition';
 import { NewChatComposer } from '../components/chat/new-chat/NewChatComposer';
@@ -115,7 +116,6 @@ import {
 import { isSelectedDeviceUnavailableError } from '../hooks/useRemoteAppBootstrap';
 import { useRemoteWorkspaceSelection } from '../hooks/useRemoteWorkspaceSelection';
 import { useToast } from '../hooks/useToast';
-import { RemoteChatPage } from '../pages/RemoteChatPage';
 import { useAgentStore } from '../stores/agentStore';
 import {
   type PendingAttachmentState,
@@ -181,6 +181,9 @@ import {
   shouldUseCompactStreamThumbnails,
 } from './newChatCompactStreamViewport';
 
+const ChatDialog = React.lazy(() => import('../components/chat/dialog/ChatDialog').then(module => ({ default: module.ChatDialog })));
+const RemoteChatPage = React.lazy(() => import('../pages/RemoteChatPage').then(module => ({ default: module.RemoteChatPage })));
+
 const hasLiveStreamEntries = (streams: Record<string, LiveStream> | null | undefined): boolean =>
   Boolean(streams && Object.keys(streams).length > 0);
 
@@ -190,7 +193,12 @@ function openNativeMobileDesktop(stream: LiveStream | null | undefined): boolean
     stream.captureTransport === 'native-screenshot-frames';
   const bridge = isMobileNativeRuntimeView() && (stream?.type === 'desktop' || nativeBrowser) ? mobileNativeRuntimeBridge() : null;
   if (!bridge?.openComputer) return false;
-  void bridge.openComputer().catch(error => console.warn('[NewChatPage] Failed to open native computer:', error));
+  // Defer one microtask so mount-time launch effects cannot precede the
+  // retained chat's presentation listener.
+  queueMicrotask(() => {
+    window.dispatchEvent(new CustomEvent('aglit:native-desktop-return-to-chat'));
+    void bridge.openComputer!().catch(error => console.warn('[NewChatPage] Failed to open native computer:', error));
+  });
   return true;
 }
 
@@ -2249,6 +2257,25 @@ export const NewChatPage = React.memo(function NewChatPage() {
     return new URLSearchParams(window.location.search).get('remoteLaunched') === '1';
   }, [isRemoteScopedRoute, routeSessionId, routeView]);
   const sessionLaunchAgentId = routeChatAgentId;
+  const systemVoiceProvider = useProviderSettingsStore(state => state.chatProvider);
+  const [resolvedVoiceProvider, setResolvedVoiceProvider] = React.useState<string | null | undefined>(undefined);
+  React.useEffect(() => {
+    setResolvedVoiceProvider(undefined);
+    if (nativeAgent) {
+      setResolvedVoiceProvider(nativeAgent.providerSettings?.chatProvider ?? null);
+      return;
+    }
+    if (!sessionLaunchAgentId || (isRemoteScopedPage && !remoteScopeAuthReady)) return;
+    let cancelled = false;
+    void runtimeAPI.getAgent(sessionLaunchAgentId).then(agent => {
+      if (!cancelled) setResolvedVoiceProvider(agent.providerSettings?.chatProvider ?? null);
+    }).catch(() => {});
+    return () => { cancelled = true; };
+  }, [nativeAgent, sessionLaunchAgentId, effectiveRemoteDeviceId, isRemoteScopedPage, remoteScopeAuthReady]);
+  const composerVoiceAvailable = supportsCodexVoice(
+    resolvedVoiceProvider === null || resolvedVoiceProvider === 'system' ? systemVoiceProvider : resolvedVoiceProvider,
+    mobileNativeRuntimeVoiceAvailable()
+  );
   const workspaceLaunchAgentId = React.useMemo(() => {
     const candidates = [sessionLaunchAgentId, primaryAssistantId];
     for (const candidate of candidates) {
@@ -2545,7 +2572,12 @@ export const NewChatPage = React.memo(function NewChatPage() {
       selectedAssistant?.examplePhrases,
     ]
   );
-  const rotatingComposerExamplePhrases = agentExamplePhrases;
+  const rotatingComposerExamplePhrases = React.useMemo(
+    () => agentExamplePhrases.length > 0
+      ? agentExamplePhrases
+      : collectConfiguredExamplePhraseStrings(DEFAULT_AGENT_EXAMPLE_PHRASES),
+    [agentExamplePhrases]
+  );
   const rotatingComposerExamplePhrase = useIntervalRotation(
     rotatingComposerExamplePhrases,
     EXAMPLE_PHRASE_ROTATION_INTERVAL_MS
@@ -3648,20 +3680,30 @@ export const NewChatPage = React.memo(function NewChatPage() {
       if (fullscreenLiveStreamId !== streamId && openNativeMobileDesktop(liveStreams.find(stream => stream.streamId === streamId))) return;
       if (
         fullscreenLiveStreamId === streamId &&
-        isCompactStreamViewport &&
-        concreteRouteSessionId
+        ((isCompactStreamViewport && concreteRouteSessionId) || isMobileNativeRuntimeView())
       ) {
         setParticipantDesktopOpenScope(null);
         setFocusedLiveStreamId(null);
+        if (isMobileNativeRuntimeView()) setVmDisplayVisible?.(false);
       }
       setFullscreenLiveStreamId(current => (current === streamId ? null : streamId));
     },
-    [fullscreenLiveStreamId, isCompactStreamViewport, concreteRouteSessionId, liveStreams]
+    [fullscreenLiveStreamId, isCompactStreamViewport, concreteRouteSessionId, liveStreams, setVmDisplayVisible]
   );
   const handleCloseEmbeddedLiveStream = React.useCallback(() => {
     setFocusedLiveStreamId(null);
     setFullscreenLiveStreamId(null);
   }, []);
+  React.useEffect(() => {
+    const returnToChat = () => {
+      if (!isMobileNativeRuntimeView()) return;
+      setParticipantDesktopOpenScope(null);
+      handleCloseEmbeddedLiveStream();
+      setVmDisplayVisible?.(false);
+    };
+    window.addEventListener('aglit:native-desktop-return-to-chat', returnToChat);
+    return () => window.removeEventListener('aglit:native-desktop-return-to-chat', returnToChat);
+  }, [handleCloseEmbeddedLiveStream, setVmDisplayVisible]);
   React.useEffect(() => {
     if (!vmDisplayVisible) {
       setParticipantDesktopOpenScope(null);
@@ -7513,6 +7555,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
                       connectionPending={employeeConnectionPending}
                       activeSessionLaunch={draftSessionRunActive}
                       canSend={canSend}
+                      voiceAvailable={composerVoiceAvailable}
                       autoFocus={isChatPageActive && !chatsDrawerOpen && !rightChatPanelOpen}
                     />
                   </div>
@@ -7541,7 +7584,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
                   </button>
                 ) : null}
                 {activeChatSessionId ? (
-                  <RemoteChatPage
+                  <React.Suspense fallback={localSubmittedTurn ? <NewChatSubmissionPreview submission={localSubmittedTurn} /> : pendingSubmission ? <NewChatSubmissionPreview submission={pendingSubmission} /> : null}><RemoteChatPage
                     key={activeChatIdentityKey}
                     localSubmissionPreview={localSubmittedTurn ? (
                       <NewChatSubmissionPreview submission={localSubmittedTurn} />
@@ -7564,7 +7607,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
                       isActive: participant.isActive,
                     }))}
                     onEmbeddedClose={closeActiveChatPanel}
-                  />
+                  /></React.Suspense>
                 ) : pendingSubmission && !pendingSubmission.windowed ? (
                   <NewChatSubmissionPreview submission={pendingSubmission} />
                 ) : null}
@@ -7577,7 +7620,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
       </div>
       {inlineVoiceSession ? (
         <div className="fixed inset-0 z-50 bg-slate-950">
-          <ChatDialog
+          <React.Suspense fallback={<div className="flex h-full items-center justify-center"><div className="aglit-remote-loading-mark" aria-label="Loading Aglit" /></div>}><ChatDialog
             isOpen={true}
             onClose={() => setInlineVoiceSession(null)}
             agentId={inlineVoiceSession.agentId}
@@ -7592,7 +7635,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
             headerVariant="publicChat"
             voiceInputModeOverride="voice"
             allowAppCapture={true}
-          />
+          /></React.Suspense>
         </div>
       ) : null}
 

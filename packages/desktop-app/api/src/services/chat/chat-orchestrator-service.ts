@@ -1,3 +1,4 @@
+import { SessionEventStream } from '@aglit-ai/runtime-api/provider/session-store';
 import type { CodexAmbientContext } from '../provider/codex-native-ambient-context';
 import { isOwnedResidentCodexProcess, idleResidentCodexHookGeneration } from '../provider/codex-native-invocation';
 import { resolveSessionPath } from './session-path-resolver';
@@ -28,7 +29,6 @@ import {
 // Performance timing helper for provider invocation debugging
 const TIMING_ENABLED = process.env.AGLIT_PROVIDER_TIMING === '1';
 const SLOW_PROVIDER_STAGE_MS = 250;
-const MODEL_PROXY_TOKEN_PREFIX = 'aglit_model_proxy_v1.';
 function timeStart(label: string): () => void {
   const start = performance.now();
   return () => {
@@ -69,9 +69,6 @@ const normalizeScopedToken = (value: string | null | undefined): string | null =
   const trimmed = typeof value === 'string' ? value.trim().replace(/^Bearer\s+/i, '') : '';
   return trimmed ? trimmed : null;
 };
-
-const isModelProxyToken = (value: string | null | undefined): boolean =>
-  Boolean(normalizeScopedToken(value)?.startsWith(MODEL_PROXY_TOKEN_PREFIX));
 
 const isAppBundleExecutableDirectory = (directory: string): boolean => {
   const normalized = path.normalize(directory);
@@ -193,6 +190,8 @@ export interface ProviderInvocationRequest {
   sessionId: string;
   sessionPath: string;
   prompt?: string;
+  /** Stable transport identity forwarded to the native Codex user item. */
+  clientUserMessageId?: string;
   /** Runtime instructions kept separate from the user's native conversation. */
   developerInstructions?: string;
   codexAmbientContext?: CodexAmbientContext;
@@ -428,6 +427,7 @@ const isPreservedProviderInvocation = (
 // registered sessions. By storing on globalThis, we preserve state across reloads.
 // ============================================================================
 interface ChatOrchestratorHMRState {
+  sessionEventStream?: SessionEventStream;
   activeProviderInvocations: Map<string, ProviderInvocationRegistryEntry>;
   lastToolEventSignature: Map<string, string>;
   sessionEventSubscribers: Map<string, Set<(event: Record<string, unknown>) => void>>;
@@ -478,7 +478,18 @@ if (!globalAny[HMR_STATE_KEY]) {
 const hmrState = globalAny[HMR_STATE_KEY];
 const activeProviderInvocations = hmrState.activeProviderInvocations;
 const lastToolEventSignature = hmrState.lastToolEventSignature;
-const sessionEventSubscribers = hmrState.sessionEventSubscribers;
+const sessionEventStream = hmrState.sessionEventStream ??= new SessionEventStream({ subscribers: hmrState.sessionEventSubscribers });
+const sessionEventSubscribers = sessionEventStream.subscribers;
+const sessionReplayKey = (agentId: string, sessionId: string) => JSON.stringify([agentId, sessionId]);
+export function subscribeSessionEvents(sessionId: string, subscriber: SessionEventSubscriber, cursor: string | undefined, agentId: string) {
+  return sessionEventStream.subscribe(sessionReplayKey(agentId, sessionId), subscriber, cursor);
+}
+export function captureSessionEvent(agentId: string, sessionId: string, event: Record<string, unknown>) {
+  return sessionEventStream.capture(sessionReplayKey(agentId, sessionId), event);
+}
+export function sessionEventReplayState(sessionId: string, cursor: string | undefined, agentId: string) {
+  return sessionEventStream.replay(sessionReplayKey(agentId, sessionId), cursor);
+}
 const sessionAutoApproveOverrides = hmrState.sessionAutoApproveOverrides;
 
 // Track sessions that were cancelled by user action (not natural completion)
@@ -793,28 +804,19 @@ export function unsubscribeFromGlobalSessionEvents(subscriber: GlobalSessionEven
 
 const broadcastSessionEventToSessionSubscribers = (
   sessionId: string,
-  event: Record<string, unknown>
+  event: Record<string, unknown>,
+  ownerAgentId?: string
 ): boolean => {
-  const subscribers = sessionEventSubscribers.get(sessionId);
-  if (!subscribers || subscribers.size === 0) {
-    return false;
-  }
-
+  if (ownerAgentId) return sessionEventStream.publish(sessionReplayKey(ownerAgentId, sessionId), event);
+  // A publisher without an original owner can request a scoped reread, never disclose a payload.
   let emitted = false;
-  const staleSubscribers: SessionEventSubscriber[] = [];
-  for (const subscriber of subscribers) {
-    try {
-      subscriber(event);
-      emitted = true;
-    } catch {
-      staleSubscribers.push(subscriber);
+  for (const [key, subscribers] of sessionEventSubscribers) {
+    let scope: unknown;
+    try { scope = JSON.parse(key); } catch { continue; }
+    if (!Array.isArray(scope) || scope.length !== 2 || scope[1] !== sessionId) continue;
+    for (const subscriber of [...subscribers]) {
+      try { subscriber({ type: 'history_refresh', sessionId }); emitted = true; } catch { subscribers.delete(subscriber); }
     }
-  }
-  for (const staleSubscriber of staleSubscribers) {
-    subscribers.delete(staleSubscriber);
-  }
-  if (subscribers.size === 0) {
-    sessionEventSubscribers.delete(sessionId);
   }
   return emitted;
 };
@@ -3604,12 +3606,14 @@ export function broadcastToSubscribers(streamId: string, event: Record<string, u
     return false;
   }
 
+  if (entry.sessionId && entry.agentId) event = sessionEventStream.capture(sessionReplayKey(entry.agentId, entry.sessionId), event);
+
   // A mounted chat owns a session subscription across provider turns. An idle
   // connection may not have attached to this replacement invocation's stream yet.
   // Deliver to both sets once, using the registered owner rather than event claims.
   const subscribers = new Set([
     ...(entry.subscribers ?? []),
-    ...(entry.sessionId ? (sessionEventSubscribers.get(entry.sessionId) ?? []) : []),
+    ...(entry.sessionId && entry.agentId ? (sessionEventSubscribers.get(sessionReplayKey(entry.agentId, entry.sessionId)) ?? []) : []),
   ]);
   subscribers.delete(entry.writeEvent as SessionEventSubscriber);
   let emitted = false;
@@ -3675,10 +3679,18 @@ export function emitEventToProcess(streamId: string, event: Record<string, unkno
 
 export function emitEventToSession(
   sessionId: string | undefined,
-  event: Record<string, unknown>
+  event: Record<string, unknown>,
+  ownerAgentId?: string
 ): boolean {
   if (!sessionId) {
     return false;
+  }
+
+  if (!ownerAgentId) {
+    const owners = new Set([...activeProviderInvocations.values()]
+      .filter(entry => entry.sessionId === sessionId).map(entry => entry.agentId).filter(Boolean));
+    if (owners.size > 1) return broadcastSessionEventToSessionSubscribers(sessionId, { type: 'history_refresh' });
+    if (owners.size === 1) ownerAgentId = [...owners][0];
   }
 
   if (!Object.prototype.hasOwnProperty.call(event, '__serverTiming')) {
@@ -3740,7 +3752,7 @@ export function emitEventToSession(
 
   // Try direct lookup by sessionId as key first
   const directEntry = activeProviderInvocations.get(sessionId);
-  if (directEntry) {
+  if (directEntry && (!ownerAgentId || directEntry.agentId === ownerAgentId)) {
     // Also broadcast to global subscribers (active sessions stream)
     broadcastSessionEventGlobally(sessionId, directEntry.agentId, event);
     const result = emitEventToProcess(sessionId, event);
@@ -3756,7 +3768,7 @@ export function emitEventToSession(
   // Note: We return after the first match to avoid emitting the same event multiple times
   // if there are multiple stream entries for the same session
   for (const [streamId, entry] of activeProviderInvocations.entries()) {
-    if (entry.sessionId === sessionId) {
+    if (entry.sessionId === sessionId && (!ownerAgentId || entry.agentId === ownerAgentId)) {
       // Also broadcast to global subscribers (active sessions stream)
       broadcastSessionEventGlobally(sessionId, entry.agentId, event);
       const result = emitEventToProcess(streamId, event);
@@ -3768,7 +3780,7 @@ export function emitEventToSession(
       return result;
     }
   }
-  if (broadcastSessionEventToSessionSubscribers(sessionId, event)) {
+  if (broadcastSessionEventToSessionSubscribers(sessionId, event, ownerAgentId)) {
     return true;
   }
   if (event.type === 'remote_camera_request') {
@@ -3780,7 +3792,7 @@ export function emitEventToSession(
   // Even when there's no active invocation entry (for example, after restart with
   // persisted pending approvals), still publish broadcastable events so connected
   // clients can recover approval UI state.
-  broadcastSessionEventGlobally(sessionId, undefined, event);
+  if (ownerAgentId) broadcastSessionEventGlobally(sessionId, ownerAgentId, event);
 
   // Debug: log registered sessions when lookup fails (throttled to once per 60s per session)
   const now = Date.now();
@@ -4026,8 +4038,6 @@ export interface InvokeSessionOptions {
     mimeType: string;
   };
   requestScopedPublicApiToken?: string | null;
-  requestScopedModelProxyToken?: string | null;
-  requestScopedUserToken?: string | null;
   codexResumeSessionId?: string | null;
   /** Durable task ownership supplied by the scheduler for an exact recovery launch. */
   taskRunIdentity?: {
@@ -4296,8 +4306,6 @@ export async function invokeSession(options: InvokeSessionOptions): Promise<bool
     imageAttachment,
     prewarm = false,
     requestScopedPublicApiToken = null,
-    requestScopedModelProxyToken = null,
-    requestScopedUserToken = null,
     codexResumeSessionId = null,
 
     taskRunIdentity,
@@ -4317,21 +4325,11 @@ export async function invokeSession(options: InvokeSessionOptions): Promise<bool
   }
 
   try {
-    const legacyRequestScopedToken = normalizeScopedToken(requestScopedPublicApiToken);
-    const resolvedModelProxyToken =
-      normalizeScopedToken(requestScopedModelProxyToken) ??
-      (isModelProxyToken(legacyRequestScopedToken) ? legacyRequestScopedToken : null);
-    const resolvedUserToken =
-      normalizeScopedToken(requestScopedUserToken) ??
-      (legacyRequestScopedToken && !isModelProxyToken(legacyRequestScopedToken)
-        ? legacyRequestScopedToken
-        : null);
+    const resolvedUserToken = normalizeScopedToken(requestScopedPublicApiToken);
     appendAglitProxyDebugLog('invoke_session', {
       agentId,
       sessionId,
       provider,
-      hasRequestScopedPublicApiToken: Boolean(legacyRequestScopedToken),
-      hasRequestScopedModelProxyToken: Boolean(resolvedModelProxyToken),
       hasRequestScopedUserToken: Boolean(resolvedUserToken),
       model,
       reasoningEffort,
@@ -4375,9 +4373,6 @@ export async function invokeSession(options: InvokeSessionOptions): Promise<bool
             'Content-Type': 'application/json',
             Accept: 'text/event-stream',
             [INTERNAL_PROVIDER_DISPATCH_HEADER]: dispatchTicket,
-            ...(resolvedModelProxyToken
-              ? { 'x-aglit-model-proxy-token': resolvedModelProxyToken }
-              : {}),
             ...(resolvedUserToken ? { 'x-aglit-user-token': resolvedUserToken } : {}),
           },
           dispatcher: INTERNAL_FETCH_DISPATCHER,
@@ -4863,7 +4858,7 @@ export class ChatOrchestratorService {
         }
       }
 
-      rawSystemPrompt = buildSystemPromptWithAssets(effectiveAgentConfig, memoryText);
+      rawSystemPrompt = buildSystemPromptWithAssets(effectiveAgentConfig, {memories:memoryText});
 
       const containsSelfAutomation =
         rawSystemPrompt?.includes('aglit-self') ||
@@ -5286,6 +5281,7 @@ configEnv.OPENAI_MODEL = requestedModel;
     appendProviderStartupStage(sessionPath, 'spawn_invocation_started', { provider });
     if (commandSpec.codexNativeInput) {
       commandSpec.codexNativeInput.developerInstructions = request.developerInstructions ?? '';
+      commandSpec.codexNativeInput.clientUserMessageId = request.clientUserMessageId;
       if (process.platform === 'win32' && process.env.AGLIT_LOCAL_GUEST === '1' && request.isSubInvocation !== true && request.retainCodexProcess === true) {
         commandSpec.codexNativeInput.ambientContext = request.codexAmbientContext;
         commandSpec.codexNativeInput.coldDeveloperInstructions = request.codexColdDeveloperInstructions ?? request.developerInstructions ?? '';

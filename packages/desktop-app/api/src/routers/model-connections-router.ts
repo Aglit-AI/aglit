@@ -1,7 +1,7 @@
 import { Router, type Request, type Response, type NextFunction } from 'express';
 import { container } from 'tsyringe';
 import Ajv from 'ajv';
-import { RUNTIME_API_ROUTE_DEFS } from '@aglit-ai/types/generated/runtime-api-types';
+import { RUNTIME_API_ROUTE_DEFS, RUNTIME_API_COMPONENT_SCHEMAS } from '@aglit-ai/types/generated/runtime-api-types';
 import type { ModelConnectionService } from '@aglit-ai/runtime-api/node/providers/model-connection-service';
 import type { RemoteAccessRequest } from '../middleware/remote-api-access-security-middleware';
 import { getAuthenticatedRemoteChannel } from '../middleware/remote-channel-principal';
@@ -14,11 +14,18 @@ export function validateModelOperation(operation: keyof typeof RUNTIME_API_ROUTE
     if (!schema) throw Error('Model request schema missing'); validate = ajv.compile(schema); validators.set(operation,validate); }
   if (!validate(body)) throw Error('Invalid or unknown model connection inputs');
 }
+const validateResponse = ajv.compile(RUNTIME_API_COMPONENT_SCHEMAS.ModelResponseRequest);
+export function validateNativeModelResponse(body: unknown) {
+  if (!validateResponse(body)) throw Error('Invalid or unknown model response inputs');
+}
 export function createModelConnectionsRouter(deps: { service(email: string): Promise<ModelConnectionService> } = {
   service: async email => {
     const { FileStorageManager } = await import('../services/core/file-storage-manager');
     const { userModelConnections } = await import('../services/provider/user-model-connections');
-    return userModelConnections(container.resolve(FileStorageManager), email);
+    const storage=container.resolve(FileStorageManager);
+    const { prepareSelectedUserModelConnection }=await import('../services/provider/model-connection-broker');
+    await prepareSelectedUserModelConnection(storage);
+    return userModelConnections(storage, email);
   },
 }) {
   // Parent Remote Access router owns consolidated authentication/decryption.
@@ -46,6 +53,8 @@ export function createModelConnectionsRouter(deps: { service(email: string): Pro
       const status = error?.code === 'MODEL_CONNECTION_CONFLICT' || /^Model connections changed/.test(error?.message ?? '') || error?.code === 'MODEL_CONNECTION_CHOICE' ? 409 : error?.code === 'MODEL_CONNECTION_UNAVAILABLE' ? 503 : 403;
       res.status(status).json({ error: status === 409 ? 'Model connection selection or revision changed' : status === 503 ? 'Model connection unavailable' : 'Model operation denied' });
     }); };
+  router.put('/connections/pools',action('saveModelAccountPool',async(service,req,res)=>res.json(await service.savePool(req.body))));
+  router.put('/connections/proxying',action('setModelProxying',async(service,req,res)=>res.json(await service.setProxying(req.body.enabled,req.body.expected_revision))));
   router.get('/connections',action(null,async(service,_req,res)=>res.json(await service.snapshot())));
   router.post('/connections',action('registerModelEndpoint',async(service,req,res)=>res.json(await service.register(req.body))));
   router.put('/connections/preference',action('setModelConnectionPreference',async(service,req,res)=>res.json(await service.prefer(req.body.connection_id,req.body.expected_revision))));
@@ -55,6 +64,8 @@ export function createModelConnectionsRouter(deps: { service(email: string): Pro
     return res.json(await service.remove(req.params.connection_id,Number(req.query.expected_revision)));
   }));
   router.post('/catalog',action('getModelEndpointCatalog',async(service,_req,res)=>res.json(await service.catalog())));
+  router.post('/credentials',action('getModelEndpointCredential',async(service,req,res)=>
+    res.json(await service.credential(req.body.model,req.body.request_id))));
   // Original req/res are retained for abort and backpressure; the existing sole
   // response writer seals all JSON and SSE records after this handler writes them.
   router.post('/responses',action('proxyModelResponses',async(service,req,res)=> {

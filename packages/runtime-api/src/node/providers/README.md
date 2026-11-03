@@ -43,3 +43,13 @@ phone benchmark. The mobile Linux preview currently uses one emulated CPU and
 768 MiB RAM, while Codex itself runs natively. Do not make that VM or the full
 LiteLLM gateway a prerequisite for mobile chat without physical-phone resource
 and lifecycle validation. The shared harness contract does not require either.
+
+## Shared accounts versus private endpoints
+
+The current routing contract is [Model proxying and device inference](../../../../../docs/model-proxy-inference-routing.md).
+Shared provider accounts expose current access credentials over authorized E2E
+Remote Access; the requesting device runs LiteLLM. Custom endpoints continue to
+proxy inference through their original device's private tunnel. Catalog entries
+carry `provider-credential` or `private-endpoint`; consumers never infer that
+choice from model names. Connection snapshots omit credential readers and their
+secret results. Account pools are optional and retain multiple account logins.

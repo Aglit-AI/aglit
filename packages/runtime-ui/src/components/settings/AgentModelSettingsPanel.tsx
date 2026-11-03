@@ -11,8 +11,10 @@ export function AgentModelsSettings({ agentId, providerSettings }: {
   providerSettings?: ApiAgent['providerSettings'];
 }) {
   const [provider, setProvider] = useState<Provider | null>(providerSettings?.chatProvider ?? null);
+  const [useModelProxy,setUseModelProxy]=useState(providerSettings?.useModelProxy===true);
   const [model, setModel] = useState(providerSettings?.chatModel ?? '');
   const [attempt, setAttempt] = useState(0);
+  const [proxySettingsSupported,setProxySettingsSupported]=useState(false);
   const [ready, setReady] = useState(false);
   const [saving, setSaving] = useState(false);
   const [valid, setValid] = useState(false);
@@ -30,6 +32,8 @@ export function AgentModelsSettings({ agentId, providerSettings }: {
     }).then(result => {
       if (!current) return;
       setProvider(result.settings.provider as Provider | null);
+      setProxySettingsSupported(typeof result.proxyingEnabled==='boolean');
+      setUseModelProxy(result.settings.useModelProxy===true);
       setModel(result.settings.model ?? '');
       setReady(true);
     }).catch(() => { if (current) setError('Couldn’t load model settings. Try again.'); })
@@ -44,7 +48,7 @@ export function AgentModelsSettings({ agentId, providerSettings }: {
     setMessage(null);
     try {
       const result = await getRuntimeAPI().requestEndpoint(RuntimeApiEndpoint.UPDATE_AGENT_MODEL_SELECTION, {
-        input: { agentId, provider, model }, transport: 'http', signal: AbortSignal.timeout(12000),
+        input: { agentId, provider, model, ...(proxySettingsSupported?{useModelProxy}:{}) }, transport: 'http', signal: AbortSignal.timeout(12000),
       });
       if (!result.success) throw new Error('Couldn’t save model settings.');
       setMessage('Model saved for new chats.');
@@ -57,10 +61,11 @@ export function AgentModelsSettings({ agentId, providerSettings }: {
 
   return <div className="space-y-5">
     <p className="text-sm text-neutral-500">Choose the provider and model for new chats.</p>
-    {ready ? <ProviderModelSelector agentId={agentId} provider={provider} model={model}
-      appearance="light" disabled={saving} onValidityChange={setValid} onChange={(nextProvider, nextModel) => {
+    <ProviderModelSelector agentId={agentId} provider={provider} model={model}
+      appearance="light" useModelProxy={useModelProxy} onModelProxyChange={setUseModelProxy} disabled={!ready || saving} onValidityChange={setValid} onChange={(nextProvider, nextModel) => {
         setProvider(nextProvider); setModel(nextModel); setMessage(null);
-      }} /> : !error && <p role="status">Loading model settings…</p>}
+      }} />
+    {!ready && !error && <p role="status">Loading model settings…</p>}
     {error && <div role="alert" className="text-sm text-red-700">{error} {!ready && <button type="button" className="underline" onClick={() => setAttempt(value => value + 1)}>Try again</button>}</div>}
     {message && <p role="status" className="text-sm text-neutral-600">{message}</p>}
     <button type="button" className={customerSetupPrimaryButton} disabled={!ready || !valid || !provider || !model || saving}

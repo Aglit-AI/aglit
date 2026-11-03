@@ -7,7 +7,7 @@ import type {
 } from '@aglit-ai/types';
 import {
   DEFAULT_BROWSER_PROFILE_IDS,
-  DEFAULT_AGLIT_MODEL,
+  DEFAULT_CODEX_MODEL,
   DEFAULT_DESKTOP_APP_PROFILE_IDS,
   MANAGED_BROWSER_PROFILE_DEFINITIONS,
   MANAGED_DESKTOP_APP_PROFILE_DEFINITIONS,
@@ -68,7 +68,7 @@ export const TASK_RUNNER_AGENT: AgentConfig = {
   },
   providerSettings: {
     chatProvider: 'aglit',
-    chatModel: DEFAULT_AGLIT_MODEL,
+    chatModel: DEFAULT_CODEX_MODEL,
     reasoningEffort: 'medium',
   },
   systemPrompt: `You are Aglit's hidden task runner agent.

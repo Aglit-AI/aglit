@@ -37,5 +37,5 @@ export const toPublicUserProfile = (
   lastName: user.lastName,
   ...(user.picture ? { picture: user.picture, profilePicture: user.picture } : {}),
   ...(user.plan ? { plan: user.plan } : {}),
-  hasSubscription: Boolean(Object.values(user.mobileSubscriptions ?? {}).some(record => record?.active && record.expiresAt > Date.now())),
+  hasSubscription: Boolean(user.stripeWebBilling?.active && user.stripeWebBilling.expiresAt > Date.now() || Object.values(user.mobileSubscriptions ?? {}).some(record => record?.active && record.expiresAt > Date.now())),
 });

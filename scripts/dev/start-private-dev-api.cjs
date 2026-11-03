@@ -27,7 +27,10 @@ async function start() {
   const original = parse(fs.readFileSync(path.join(packageRoot, 'wrangler.toml'), 'utf8'));
   const config = {
     name: 'aglit-private-development-api',
-    main: path.join(packageRoot, original.main),
+    // Serve only the last compiled worker; editing source must not restart auth.
+    main: path.join(os.homedir(), '.aglit-ai/pipelines/private-dev-api-snapshot/public-api-worker.mjs'),
+    no_bundle: true,
+    find_additional_modules: false,
     compatibility_date: original.compatibility_date,
     compatibility_flags: original.compatibility_flags,
     alias: {'@aglit-ai/types/generated/public-api-types': path.join(root, 'packages/types/src/generated/public-api-types.ts')},
@@ -43,7 +46,8 @@ async function start() {
       AGLIT_DEVICE_API_ORIGIN: 'https://{deviceId}-api.aglit.app',
       AGLIT_DEV_WITH_PUBLIC_API: '1',
       DEV_APP_HOST: 'console.aglit.app',
-      DEV_VITE_SERVER_URL: 'http://127.0.0.1:58884/remote-access',
+      // The normal Vite watch build serves remote UI; source Desktop retains HMR.
+      DEV_VITE_SERVER_URL: 'http://127.0.0.1:58885/remote-access',
       DEV_ALLOWED_ORIGINS: 'https://aglit.app,https://console.aglit.app,https://metro.aglit.app',
       // Local execution uses direct fetch to the configured loopback runtime.
       AGLIT_DEVICE_TRANSPORT: 'public',
@@ -58,7 +62,7 @@ async function start() {
   };
   const configFile = path.join(state, 'wrangler.json');
   fs.writeFileSync(configFile, JSON.stringify(config, null, 2), {mode: 0o600});
-  const cli = path.join(path.dirname(require.resolve('wrangler/package.json')), 'bin/wrangler.js');
+  const cli = path.join(path.dirname(require.resolve('wrangler/package.json', {paths: [packageRoot]})), 'bin/wrangler.js');
   const worker = spawn(process.execPath, [cli, 'dev', '--local', '--config', configFile,
     '--ip', '127.0.0.1', '--port', '58887', '--inspector-port', '58886',
     '--persist-to', path.join(state, 'storage'), '--env-file', envFile,

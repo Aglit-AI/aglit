@@ -827,24 +827,6 @@ components:
           items:
             type: string
 
-    ManagedModelEndpointsResponse:
-      type: object
-      additionalProperties: false
-      required: [endpoints]
-      properties:
-        endpoints:
-          type: array
-          items:
-            type: object
-            additionalProperties: false
-            required: [endpoint, chatProvider]
-            properties:
-              endpoint:
-                $ref: '#/components/schemas/RegisteredEndpoint'
-              chatProvider:
-                type: string
-                enum: [aglit]
-
     RegisteredEndpoint:
       type: object
       required: [id, name, endpointUrl, capabilities]
@@ -900,18 +882,11 @@ components:
       properties:
         chatProvider:
           $ref: '#/components/schemas/Provider'
+        useModelProxy:
+          type: boolean
+          description: Use the user-configured model proxy connection.
         chatModel:
           type: string
-        aglitRoutedProvider:
-          $ref: '#/components/schemas/Provider'
-          description: Last Aglit-routed backend after hash/4xx account rotation.
-        aglitRoutedModel:
-          type: string
-          description: Model id last used after Aglit 4xx rotation.
-        aglitRouteTargets:
-          type: array
-          items:
-            $ref: '#/components/schemas/Provider'
         chatEndpointId:
           type: string
         visionProvider:
@@ -1341,8 +1316,8 @@ components:
 
     Provider:
       type: string
-      enum: [aglit, claude, codex, gemini, grok, qwen, copilot, ollama, mock, custom]
-      description: Supported AI providers (includes 'aglit' for smart provider routing, 'grok' for xAI Grok Build, 'copilot' for GitHub Copilot, 'ollama' for local models, and 'custom' for user-registered endpoints)
+      enum: [claude, codex, gemini, grok, qwen, copilot, ollama, mock, custom]
+      description: Supported AI providers (includes 'grok' for xAI Grok Build, 'copilot' for GitHub Copilot, 'ollama' for local models, and 'custom' for user-registered endpoints)
 
     TTSProvider:
       type: string
@@ -3982,21 +3957,12 @@ components:
     SubscriptionCheckoutRequest:
       type: object
       additionalProperties: false
-      description: Request to create a checkout session
+      description: Create Pro checkout using the signed-in desktop account. Email and identity are never supplied by the caller.
       required: [plan]
       properties:
         plan:
           type: string
-          description: Plan ID to checkout
-        email:
-          type: string
-          description: Optional checkout contact email for unauthenticated upgrades
-        seatAction:
-          type: string
-          description: Optional seat action (e.g. 'addSeats')
-        seatQuantity:
-          type: integer
-          description: Number of seats when adding seats
+          enum: [Pro]
 
     SubscriptionCheckoutResponse:
       type: object

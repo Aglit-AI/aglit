@@ -1,9 +1,9 @@
-import { selectCodexAccountModel } from '@aglit-ai/runtime-api/provider/account-model';
+import { resolveModelExecutionSelection } from '@aglit-ai/runtime-api/provider/account-model';
 import { isProviderDefaultModelSelection } from '@aglit-ai/types';
 type Model = Readonly<{ id: string; name: string; provider: string }>;
 export type CustomerModelCatalog = Readonly<{ models: readonly Model[]; defaultModel: string | null }>;
 type Binding = {
-  read(): Promise<CustomerModelCatalog>;
+  read(connectionId?: string): Promise<CustomerModelCatalog>;
   snapshot: CustomerModelCatalog | null;
 };
 const globals = globalThis as typeof globalThis & { __aglitCustomerModelCatalogV1?: { binding?: Binding } };
@@ -33,8 +33,8 @@ export function mountCustomerModelCatalog(deps: {
   };
   connection();
   const lifetime = new AbortController();
-  let pending: Promise<CustomerModelCatalog> | undefined;
-  const current: Binding = { snapshot: null, read: () => pending ??= (async () => {
+  const pending = new Map<string,Promise<CustomerModelCatalog>>();
+  const current: Binding = { snapshot: null, read: (connectionId) => { const key = connectionId ?? ''; const existing = pending.get(key); if (existing) return existing; const request = (async () => {
     current.snapshot = null;
     const requestLifetime = new AbortController(), stop = () => requestLifetime.abort();
     const timer = setTimeout(stop, 15000);
@@ -44,7 +44,7 @@ export function mountCustomerModelCatalog(deps: {
       await deps.assertOwner();
       if (shared.binding !== current || lifetime.signal.aborted) throw unavailable();
       const admitted = connection();
-      const response = await fetch(admitted.url, { redirect: 'error', headers: { authorization: 'Bearer ' + admitted.token },
+      const response = await fetch(admitted.url, { redirect: 'error', headers: { authorization: 'Bearer ' + admitted.token, ...(connectionId ? { 'x-aglit-model-connection-id': connectionId } : {}) },
         signal: requestLifetime.signal });
       try {
         if (!response.ok || Number(response.headers.get('content-length') ?? 0) > 262144) throw unavailable();
@@ -74,7 +74,7 @@ export function mountCustomerModelCatalog(deps: {
       } finally { await response.body?.cancel().catch(() => undefined); }
     } catch { current.snapshot = null; throw unavailable(); }
     finally { clearTimeout(timer); lifetime.signal.removeEventListener('abort', stop); stop(); }
-  })().finally(() => { pending = undefined; }) };
+  })().finally(() => { pending.delete(key); }); pending.set(key,request); return request; } };
   const close = () => {
     lifetime.abort(); current.snapshot = null;
     if (shared.binding === current) shared.binding = undefined;
@@ -86,13 +86,20 @@ export function mountCustomerModelCatalog(deps: {
 }
 
 export const hasCustomerModelCatalog = () => shared.binding !== undefined;
-export const readCustomerModelCatalog = (): Promise<CustomerModelCatalog | null> => shared.binding ? shared.binding.read() : Promise.resolve(null);
+export const readCustomerModelCatalog = (connectionId?: string): Promise<CustomerModelCatalog | null> => shared.binding ? shared.binding.read(connectionId) : Promise.resolve(null);
 export const customerModelCatalogSnapshot = (): CustomerModelCatalog | null => shared.binding?.snapshot ?? null;
 
-export async function assertCustomerModelSelection(provider: unknown, model: unknown): Promise<void> {
+export async function assertCustomerModelSelection(provider: unknown, model: unknown, useModelProxy?: boolean): Promise<void> {
   if (!shared.binding) return;
-  const catalog = await readCustomerModelCatalog();
-  if (provider !== 'codex' || typeof model !== 'string' || !catalog?.models.some(value => value.id === model))
+  let connectionId:string|undefined;
+  const {hasUserModelConnectionBroker,resolveUserModelConnectionId}=await import('./model-connection-broker');
+  if(hasUserModelConnectionBroker()&&typeof provider==='string'){
+    const {container}=await import('tsyringe');
+    const {FileStorageManager}=await import('../core/file-storage-manager');
+    connectionId=await resolveUserModelConnectionId(container.resolve(FileStorageManager),provider,useModelProxy===true);
+  }
+  const catalog=await readCustomerModelCatalog(connectionId);
+  if(typeof model!=='string'||!catalog?.models.some(value=>value.id===model&&value.provider===provider))
     throw new Error('Selected model is unavailable for the connected account');
 }
 
@@ -100,23 +107,16 @@ export async function assertCustomerModelSelection(provider: unknown, model: unk
 export async function resolveCustomerHarnessSelection(options: {
   provider: string;
   model?: string | null;
-}): Promise<{ provider: 'codex'; model: string } | null> {
+  connectionId?: string;
+}): Promise<{ provider: 'codex'; accountProvider:string; model: string } | null> {
   if (!hasCustomerModelCatalog()) {
-    if (options.provider === 'codex' || options.provider === 'aglit') return null;
+    if (options.provider === 'codex') return null;
     throw new Error('Connect an account with a verified model catalog to use this provider through Codex');
   }
-  const catalog = await readCustomerModelCatalog();
-  // Aglit is account indirection. Once a user connection is mounted, both an
-  // explicit model and automatic selection belong to that same fresh catalog.
-  const provider = options.provider === 'aglit' ? 'codex' : options.provider;
-  const model = options.provider === 'aglit' && ['smart-auto', 'auto'].includes(options.model ?? '')
-    ? null : options.model;
-  if (provider !== 'codex' && !catalog?.models.some(model => model.provider === provider)) {
-    throw new Error('Selected provider is unavailable for the connected account');
-  }
-  return catalog ? selectCodexAccountModel({
-    provider,
-    model: isProviderDefaultModelSelection(model) ? null : model,
-    catalog,
-  }) : null;
+  const catalog = await readCustomerModelCatalog(options.connectionId);
+  if(!catalog)throw new Error('Connected provider catalog unavailable');
+  const selected=resolveModelExecutionSelection({provider:options.provider,
+    model:isProviderDefaultModelSelection(options.model)?null:options.model,catalog});
+  return {provider:selected.harnessProvider,accountProvider:selected.provider,model:selected.model};
+
 }

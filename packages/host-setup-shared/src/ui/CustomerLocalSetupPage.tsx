@@ -1,3 +1,4 @@
+import { createCustomerEmployeeName } from '../contracts/customer-employee-name';
 import type { CustomerHostComputersBridge } from '../contracts/customer-host-computers';
 import { ComputerSetupAdvancedSettings } from './ComputerSetupAdvancedSettings';
 import { parseComputerSetupResources, type ComputerSetupResources } from '../contracts/customer-computer-resources';
@@ -13,7 +14,7 @@ import { customerSetupFailureDetails, type CustomerSetupFailureDetails } from '.
 import { computerSetupTerms } from '../contracts/customer-computer-setup';
 import { customerOAuthDeviceOnlyProviders, customerOAuthUnsupportedProviders, type CustomerModelAccountView, type CustomerOAuthProvider } from '../contracts/customer-oauth-account';
 
-const initialDraft: CustomerLocalDraft = { employeeName: customerDefaultEmployeeName, providers: [],
+const initialDraft: CustomerLocalDraft = { employeeName: '', providers: [],
   primaryProvider: null, model: null, systemPrompt: '' };
 const buttonLayout = customerSetupButtonLayout;
 const button = `${buttonLayout} bg-white text-neutral-950 hover:bg-neutral-50`;
@@ -33,6 +34,7 @@ export function CustomerLocalSetupPage({ embedded = false, accountsOnly = false 
     (window as unknown as { electronAPI?: { hostComputers?: CustomerHostComputersBridge } }).electronAPI?.hostComputers;
   const [state, setState] = useState<CustomerLocalSetupState | null>(null);
   const [draft, setDraft] = useState<CustomerLocalDraft>(initialDraft);
+  const newEmployeeName = useRef<string | null>(null);
   const [savedAccountDraft, setSavedAccountDraft] = useState<string | null>(null);
   const [grokConnecting,setGrokConnecting]=useState(false);
   const [grokCode,setGrokCode]=useState('');
@@ -98,6 +100,11 @@ export function CustomerLocalSetupPage({ embedded = false, accountsOnly = false 
       }
       if (cancelled) return;
       if (current.draft) setDraft(current.draft);
+      else {
+        newEmployeeName.current ??= createCustomerEmployeeName();
+        const employeeName = newEmployeeName.current;
+        setDraft(draft => draft.employeeName ? draft : { ...draft, employeeName });
+      }
       if (current.vm.manuallyStopped === true) return;
       // A configured computer keeps its guest account; host detection is for new setup.
       if(current.vm.selectionLocked && current.vm.configuration?.agentId)return;

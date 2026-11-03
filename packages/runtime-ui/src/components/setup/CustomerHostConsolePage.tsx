@@ -1,11 +1,11 @@
 import { CustomerMobileAgentSetup } from '../../../../host-setup-shared/src/ui/CustomerMobileAgentSetup';
+import { reportStartupTiming } from '../../utils/startupTiming';
 import { mobileNativeRuntimeBridge } from '../../api/private-native-runtime';
 import {useAgentConfigStore} from '../../stores/agentConfigStore';
-import {AgentMemoryDialog} from '../chat/dialog/AgentMemoryDialog';
 import {CustomerHostConnectionRecovery} from '../../../../host-setup-shared/src/ui/CustomerHostConnectionRecovery';
 import type {CustomerHostConnectionState} from '../../../../host-setup-shared/src/contracts/customer-host-sdk';
 import {QueryClient,QueryClientProvider} from '@tanstack/react-query';
-import {useEffect,useState,Suspense,lazy} from 'react';
+import {useEffect,useState,useRef,Suspense,lazy} from 'react';
 import {CustomerSetupEntry} from '../../../../host-setup-shared/src/ui/CustomerSetupEntry';
 import {getCustomerLocalSetupBridge} from '../../../../host-setup-shared/src/ui/customerSetupBridge';
 import { privateNativeRuntimeBridge, readPrivateNativeRuntimeState, leavePrivateNativeRuntimeView, privateNativeRuntimeConfiguredAgent, subscribePrivateNativeRuntimeInvalidation } from '../../api/private-native-runtime';
@@ -18,7 +18,16 @@ import productCopy from '../../../../types/src/product-copy.json';
 import productIntro from '../../../../host-setup-shared/src/ui/product-intro-copy.json';
 import '../../../../host-setup-shared/src/ui/product-introduction.css';
 
-const Product=lazy(()=>import('../../App'));
+const AgentMemoryDialog=lazy(()=>import('../chat/dialog/AgentMemoryDialog').then(module=>({default:module.AgentMemoryDialog})));
+
+const Product=lazy(async()=>{
+ const started=performance.now();
+ const report=(stage:string)=>reportStartupTiming(`Mini computer UI import ${stage}`,started);
+ const pending=setTimeout(()=>report('pending'),15000);
+ try{const module=await import('../../App');report('ready');setTimeout(()=>report('task completed'),0);return module;}
+ catch(error){report('failed');throw error;}
+ finally{clearTimeout(pending);}
+});
 /** Public metadata-free entry. Local state is supplied only by the native bridge;
  * neither a URL nor this component authenticates any cloud/runtime request. */
 export function NativeRuntimeConsolePage(){
@@ -36,6 +45,19 @@ export function NativeRuntimeConsolePage(){
  const [connectionState,setConnectionState]=useState<CustomerHostConnectionState['state']>('unavailable');
  const [connecting,setConnecting]=useState(false);
  const [connectFailed,setConnectFailed]=useState(false);
+ const handledSettingsRequest=useRef(0);
+ useEffect(()=>{
+  const openRequestedSettings=()=>{
+   const request=(window as Window & {__aglitAgentSettingsRequest?:number}).__aglitAgentSettingsRequest;
+   if(!nativeAgent||connectionState!=='ready'||typeof request!=='number'||!Number.isSafeInteger(request)||request<=handledSettingsRequest.current)return;
+   handledSettingsRequest.current=request;
+   useAgentConfigStore.getState().openForTarget({agentId:nativeAgent.id,agentName:nativeAgent.name,initialAgentConfig:nativeAgent as unknown as Record<string,unknown>});
+  };
+  window.addEventListener('aglit-agent-settings-request',openRequestedSettings);
+  openRequestedSettings();
+  return()=>window.removeEventListener('aglit-agent-settings-request',openRequestedSettings);
+ },[nativeAgent,connectionState]);
+
  const connect=()=>{
   if(!host?.connect||connecting)return;
   setConnecting(true);setConnectFailed(false);
@@ -74,8 +96,8 @@ export function NativeRuntimeConsolePage(){
  // The guest App remains unmounted and runtime authorization remains revoked.
  if(connectionState==='setup'&&mobileNativeRuntimeBridge()?.setup)return <CustomerMobileAgentSetup adapter={mobileNativeRuntimeBridge()!.setup!}/>;
  if(connectionState==='setup'&&setup&&agentSettingsOpen&&agentSettingsTarget)return <QueryClientProvider client={queryClient}>
-  <AgentMemoryDialog isOpen localVmSettingsOnly onClose={closeAgentSettings}
-   agentId={agentSettingsTarget.agentId} agentName={agentSettingsTarget.agentName??undefined}/>
+  <Suspense fallback={<div className="flex min-h-screen items-center justify-center"><div className="aglit-remote-loading-mark" aria-label="Loading Aglit" /></div>}><AgentMemoryDialog isOpen localVmSettingsOnly onClose={closeAgentSettings}
+   agentId={agentSettingsTarget.agentId} agentName={agentSettingsTarget.agentName??undefined}/></Suspense>
  </QueryClientProvider>;
  if(connectionState==='setup'&&setup)return <CustomerSetupEntry/>;
  if(connectionState!=='ready'||!nativeAgent)return <CustomerHostConnectionRecovery disconnected={connectionState==='disconnected'} connecting={connecting} connectFailed={connectFailed} onConnect={host?.connect?connect:undefined}/>;

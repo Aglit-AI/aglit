@@ -1,3 +1,4 @@
+import { EventEmitter } from 'node:events';
 import { Request, Response, Router } from 'express';
 import { validateHeaderName, validateHeaderValue } from 'node:http';
 import { canUseCustomerVmHostRoute, isCustomerVmOnlyHost } from '../middleware/customer-vm-host-boundary';
@@ -383,7 +384,7 @@ export class BaseRouter {
       params?: Record<string, string>;
       headers?: Record<string, string>;
     },
-    options?: { isIpc?: boolean; allowError?: boolean }
+    options?: { isIpc?: boolean; allowError?: boolean; signal?: AbortSignal }
   ): Promise<any> {
     if (!canUseCustomerVmHostRoute(request.method, request.path))
       throw Object.assign(new Error('Run employee chats and computer tools inside your VM.'), { status: 403, code: 'customer_host_vm_only' });
@@ -449,8 +450,27 @@ export class BaseRouter {
       await admitNativeAgentDeviceSettings(mockReq);
     }
 
-    // Execute handler
-    await route.handler(mockReq, mockRes as any);
+    // In-process native calls have the same cancellation lifetime as HTTP requests.
+    // The signal is a host option, never caller-supplied tool metadata.
+    const requestEvents = new EventEmitter();
+    const aborted = () => {
+      (mockReq as any).aborted = true;
+      (mockRes as any).destroyed = true;
+      requestEvents.emit('aborted');
+    };
+    if (options?.signal) {
+      mockReq.once = requestEvents.once.bind(requestEvents) as any;
+      mockReq.removeListener = requestEvents.removeListener.bind(requestEvents) as any;
+      options.signal.addEventListener('abort', aborted, { once: true });
+    }
+    try {
+      if (options?.signal?.aborted) throw new Error('Tool request cancelled');
+      await route.handler(mockReq, mockRes as any);
+      if (options?.signal?.aborted) throw new Error('Tool request cancelled');
+    } finally {
+      options?.signal?.removeEventListener('abort', aborted);
+      requestEvents.removeAllListeners();
+    }
 
     if (route.streaming) {
       return { success: true, streaming: true };

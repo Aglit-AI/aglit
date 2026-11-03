@@ -1,4 +1,3 @@
-import { ModelSharingSettings } from './ModelSharingSettings';
 import { typedApi } from '@/api/desktop-api';
 import { Dialog } from '@/components/Dialog';
 import { DocsButton } from '@/components/DocsButton';
@@ -29,8 +28,6 @@ import { useWhyDidYouUpdate } from '@/utils/useWhyDidYouUpdate';
 import { ReactNode, useCallback, useEffect, useMemo, useState } from 'react';
 
 import {
-  AGLIT_ROUTABLE_PROVIDERS,
-  type AglitRouteTarget,
   type Provider,
   getProviderModels,
   providerDisplayLabel,
@@ -52,9 +49,10 @@ type ProviderMode = 'builtin' | 'custom';
 interface ProviderSetupDialogProps {
   isOpen: boolean;
   onClose: () => void;
+  accountSetupOnly?: boolean;
 }
 
-export function ProviderSetupDialog({ isOpen, onClose }: ProviderSetupDialogProps) {
+export function ProviderSetupDialog({ isOpen, onClose, accountSetupOnly=false }: ProviderSetupDialogProps) {
   const { t } = useTypedTranslation();
   usePerformanceMonitor('ProviderSetupDialog');
   useWhyDidYouUpdate('ProviderSetupDialog', { isOpen });
@@ -63,12 +61,10 @@ export function ProviderSetupDialog({ isOpen, onClose }: ProviderSetupDialogProp
     providerSelection,
     providerModelInput,
     visionProviderSelection,
-    aglitRouteTargets,
     visionProviderModelInput,
     setProviderSelection,
     setProviderModelInput,
     setVisionProviderSelection,
-    setAglitRouteTargets,
     setVisionProviderModelInput,
     setUserModifiedProvider,
     setUserModifiedModel,
@@ -125,13 +121,11 @@ export function ProviderSetupDialog({ isOpen, onClose }: ProviderSetupDialogProp
       .then(updated => {
         const settings = updated?.providerSettings;
         const endpoint = settings?.customEndpoints?.find(value => value.id === settings.chatEndpointId);
-        if (!endpoint || !['aglit', 'custom'].includes(settings?.chatProvider ?? '') ||
-            (settings?.chatProvider === 'aglit' && endpoint.id !== 'aglit-model-proxy')) return;
+        if (!endpoint || settings?.chatProvider !== 'custom' || endpoint.id === 'aglit-model-proxy') return;
         setProviderMode('custom');
         setCustomChatConfig({ ...createCustomEndpointState(), endpointId: endpoint.id,
           endpointUrl: endpoint.endpointUrl, providerName: endpoint.name, headers: endpoint.headers?.map((header, index) => ({ ...header, id: String(index) })) ?? [],
           models: readEndpointModels({ models: endpoint.models }, 'chat'), selectedModelId: settings?.chatModel ?? '',
-          managedProvider: settings?.chatProvider === 'aglit' ? 'aglit' : undefined,
           isConnected: false });
       })
       .catch(() => {
@@ -140,16 +134,7 @@ export function ProviderSetupDialog({ isOpen, onClose }: ProviderSetupDialogProp
       .finally(() => setIsRefreshing(false));
   }, [isOpen, refresh, setProviderStepError]);
 
-  const authProviderSettings = useMemo(
-    () =>
-      providerSelection === 'aglit'
-        ? {
-            ...(providerStatus?.providerSettings ?? {}),
-            aglitRouteTargets,
-          }
-        : (providerStatus?.providerSettings ?? null),
-    [aglitRouteTargets, providerSelection, providerStatus?.providerSettings]
-  );
+  const authProviderSettings = providerStatus?.providerSettings ?? null;
   const selectedProviderAuthenticated = providerSelection
     ? isProviderAuthenticated(providerSelection, providerStatus?.cliStatus, authProviderSettings)
     : Boolean(providerStatus?.providerAuthenticated);
@@ -256,12 +241,6 @@ export function ProviderSetupDialog({ isOpen, onClose }: ProviderSetupDialogProp
     if (!targetProvider) {
       throw new Error('Select a provider to open the CLI.');
     }
-    if (targetProvider === 'aglit') {
-      throw new Error(
-        "Aglit uses Aglit's model first, then falls back to model providers on this computer. There is no separate Aglit CLI login."
-      );
-    }
-
     const response = await typedApi.post(
       '/system/setup/providers/{providerId}/login-terminal',
       {},
@@ -291,7 +270,6 @@ export function ProviderSetupDialog({ isOpen, onClose }: ProviderSetupDialogProp
   );
 
   const providerLabel = useMemo(() => {
-    if (providerSelection === 'aglit') return 'Aglit';
     if (providerSelection === 'claude') return 'Claude';
     if (providerSelection === 'codex') return 'OpenAI';
     if (providerSelection === 'grok') return 'Grok';
@@ -305,36 +283,6 @@ export function ProviderSetupDialog({ isOpen, onClose }: ProviderSetupDialogProp
     () => getProviderUpgradeUrl(providerSelection),
     [providerSelection]
   );
-  const aglitRouteTargetLabels = useMemo<Record<AglitRouteTarget, string>>(
-    () => ({
-      claude: 'Claude',
-      codex: 'Codex',
-      grok: 'Grok',
-      copilot: 'Copilot',
-      qwen: 'Qwen',
-      ollama: 'Ollama',
-    }),
-    []
-  );
-  const isAglitRouteTargetConnected = useCallback(
-    (target: AglitRouteTarget) =>
-      isProviderAuthenticated(target, providerStatus?.cliStatus, authProviderSettings),
-    [authProviderSettings, providerStatus]
-  );
-  const toggleAglitRouteTarget = useCallback(
-    (target: AglitRouteTarget) => {
-      const nextTargets = aglitRouteTargets.includes(target)
-        ? aglitRouteTargets.filter(candidate => candidate !== target)
-        : [...aglitRouteTargets, target];
-      if (nextTargets.length === 0) {
-        return;
-      }
-      setAglitRouteTargets(nextTargets);
-      setProviderStepError(null);
-    },
-    [aglitRouteTargets, setAglitRouteTargets, setProviderStepError]
-  );
-
   const handleProviderUpgrade = useCallback(() => {
     if (!providerUpgradeUrl) {
       return;
@@ -403,66 +351,6 @@ export function ProviderSetupDialog({ isOpen, onClose }: ProviderSetupDialogProp
     }
     return { mode: 'login' as const, label: 'Log in' };
   }, [selectedProviderAuthenticated]);
-
-  const aglitProviderPanel =
-    providerSelection === 'aglit' ? (
-      <div className="flex h-full w-full flex-col gap-3 overflow-y-auto rounded-lg border border-slate-700/60 bg-slate-950/60 p-4 text-xs text-slate-200">
-        <div className="flex items-center justify-between">
-          <span className="text-[11px] uppercase tracking-wide text-slate-400">Routing</span>
-          <span
-            className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold ${
-              selectedProviderAuthenticated
-                ? 'border-emerald-400/50 bg-emerald-500/10 text-emerald-200'
-                : 'border-amber-400/50 bg-amber-500/10 text-amber-200'
-            }`}
-          >
-            {selectedProviderAuthenticated ? 'Ready' : 'Needs local fallback'}
-          </span>
-        </div>
-        <p className="text-slate-300">
-          Aglit uses Aglit's model first, then falls back to model providers on this computer.
-          Existing Claude, Codex, and Copilot OAuth sessions are reused automatically. Qwen
-          and Ollama are optional and stay off by default.
-        </p>
-        <div className="grid grid-cols-2 gap-2">
-          {AGLIT_ROUTABLE_PROVIDERS.map(target => {
-            const enabled = aglitRouteTargets.includes(target);
-            const connected = isAglitRouteTargetConnected(target);
-            return (
-              <button
-                key={target}
-                type="button"
-                onClick={() => toggleAglitRouteTarget(target)}
-                className={`rounded-lg border px-3 py-2 text-left transition ${
-                  enabled
-                    ? 'border-sky-400/60 bg-sky-500/10'
-                    : 'border-slate-700/70 bg-slate-900/70 hover:bg-slate-900'
-                }`}
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <span className="font-semibold text-slate-100">
-                    {aglitRouteTargetLabels[target]}
-                  </span>
-                  <span
-                    className={`text-[10px] ${connected ? 'text-emerald-300' : 'text-slate-400'}`}
-                  >
-                    {connected ? 'Connected' : target === 'ollama' ? 'Local' : 'Not logged in'}
-                  </span>
-                </div>
-                <div className="mt-1 text-[11px] text-slate-400">
-                  {enabled ? 'Enabled for routing' : 'Disabled'}
-                </div>
-              </button>
-            );
-          })}
-        </div>
-        <div className="rounded-md border border-slate-700/70 bg-slate-900/70 px-3 py-2 text-[11px] text-slate-300">
-          Terminal or quota errors will automatically fail over to another enabled route target.
-          Explicit user stops still terminate the session immediately.
-        </div>
-        <ModelSharingSettings />
-      </div>
-    ) : null;
 
   const providerAuthPanel = providerSelection ? (
     <div className="flex h-full w-full flex-col gap-3 rounded-lg border border-slate-700/60 bg-slate-950/60 p-4 text-xs text-slate-200">
@@ -535,7 +423,7 @@ export function ProviderSetupDialog({ isOpen, onClose }: ProviderSetupDialogProp
   const providerRightPanel = providerSelection ? (
     <div className="relative h-full w-full">
       <div className={showProviderCli ? 'hidden' : 'h-full'}>
-        {providerSelection === 'aglit' ? aglitProviderPanel : providerAuthPanel}
+        {providerAuthPanel}
       </div>
       <div className={showProviderCli ? 'h-full' : 'hidden'}>{providerTerminalElement}</div>
     </div>
@@ -555,9 +443,8 @@ export function ProviderSetupDialog({ isOpen, onClose }: ProviderSetupDialogProp
       }
       try {
         const current = await typedApi.get('/system/user-settings');
-        await typedApi.put('/system/user-settings', {
-          providerSettings: customChatProviderSettings(customChatConfig, current.settings?.providerSettings?.customEndpoints ?? []),
-        });
+        const endpointSettings=customChatProviderSettings(customChatConfig,current.settings?.providerSettings?.customEndpoints??[]);
+        await typedApi.put('/system/user-settings',{providerSettings:accountSetupOnly?{customEndpoints:endpointSettings.customEndpoints}:endpointSettings});
         addToast(
           `Custom endpoint configured: ${customChatConfig.providerName || customChatConfig.endpointUrl}`,
           'success'
@@ -571,6 +458,7 @@ export function ProviderSetupDialog({ isOpen, onClose }: ProviderSetupDialogProp
       }
     }
 
+    if(accountSetupOnly){onClose();return;}
     // Handle built-in provider mode
     const updated = await save();
     const updatedProvider = updated?.providerSettings?.chatProvider;
@@ -844,6 +732,7 @@ export function VisionProviderSetupDialog({ isOpen, onClose }: ProviderSetupDial
       }
     }
 
+    if(accountSetupOnly){onClose();return;}
     // Handle built-in provider mode
     const updated = await save();
     const updatedVisionProvider = updated?.providerSettings?.visionProvider;
@@ -1155,16 +1044,6 @@ function ProviderStep({
   const allProviderCards = useMemo(
     () =>
       [
-        {
-          id: 'aglit' as Provider,
-          name: 'Aglit',
-          description:
-            "Uses Aglit's model first, then falls back to model providers on this computer.",
-          image: getAssetPath('logo.png'),
-          costTier: 'free' as const,
-          supportsVision: true,
-        },
-
         {
           id: 'codex' as Provider,
           name: 'GPT (OpenAI)',

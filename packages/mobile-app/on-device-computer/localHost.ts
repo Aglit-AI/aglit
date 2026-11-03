@@ -10,7 +10,9 @@ import { openComputerPersistence, openNativeSessionPersistence, openNativeTaskPe
 import { computerStorageBinding, type LocalComputerRef } from './computerRegistry';
 import { NativeSessionStore, normalizeNativeHarnessEvents } from './sessionStore';
 import { createMobileNativeRuntime, nativeRuntimeBase64 } from './nativeRuntime';
-import { bindNativeCodexAccount, mobileComputerInstructions } from './provider';
+import { bindNativeCodexAccount, mobileComputerInstructions, mobileCodexVoiceRpc } from './provider';
+import { createCodexVoiceGateway } from '@aglit-ai/runtime-api/provider/codex-voice';
+import { OPENAI_CODEX_REALTIME_VOICES } from '@aglit-ai/types';
 import { validateNativeInput } from './schemaValidation';
 import { createMobileNativeStreamRuntime } from './nativeStreamRuntime';
 import { createMobileForegroundPublisher, type MobileStreamInput } from './mobileLiveStream';
@@ -48,9 +50,11 @@ export async function openLocalHost(report?: (event: NativeRuntimeDiagnostic) =>
     return NativeSessionStore.open({
       agentId: persistence.agentId, deviceId: runtime.state().device_id,
       state: () => runtime.state(), persistence, uuid: Crypto.randomUUID,
-      runner: ({ sessionId, threadId, timing, taskId }, publish) => runtime.createSessionRunner({
+      runner: ({ sessionId, clientMessageId, threadId, timing, taskId }, publish) => runtime.createSessionRunner({
         approveTool: (id, input, signal): Promise<boolean> => store.requestToolApproval(sessionId, id, input, signal),
-        threadId, timing, taskTool: taskTools.get(key), instructions: mobileComputerInstructions(runtime.state().assistant_name, runtime.state().system_prompt) + (taskId ? `\nThis chat belongs to saved local task ${JSON.stringify(taskId)}. Inspect it with p1_task get. A finished response does not complete the task. For a one-time task, use p1_task update with status completed only after verifying the requested work is done. If you need login, approval, or user input, explain that and leave the task open. Keep recurring tasks active.` : ''),
+        requestUserInput: (request, signal) => store.requestUserInput(sessionId, request, signal),
+        setChatTitle: title => store.setChatTitle(sessionId, title),
+        clientMessageId, threadId, timing, taskTool: taskTools.get(key), instructions: mobileComputerInstructions(runtime.state().assistant_name, runtime.state().system_prompt) + (taskId ? `\nThis chat belongs to saved local task ${JSON.stringify(taskId)}. Inspect it with p1_task get. A finished response does not complete the task. For a one-time task, use p1_task update with status completed only after verifying the requested work is done. If you need login, approval, or user input, explain that and leave the task open. Keep recurring tasks active.` : ''),
         publish: normalizeNativeHarnessEvents(publish),
       }),
     });
@@ -98,42 +102,67 @@ export async function openLocalHost(report?: (event: NativeRuntimeDiagnostic) =>
     catch (error) { report?.({ operationId: 'nativeActivity', status: 503, error: error instanceof Error ? error.message : 'Native activity unavailable' }); }
   });
   let alive = true, previewRevision = 0, previewInFlight = false;
-  let pendingPreview: { sessionId: string; revision: number; expiresAt: number } | null = null;
+  const initialPreviews = new Set<string>();
+  let previewRetry: ReturnType<typeof setTimeout> | null = null;
+  let pendingPreview: { sessionId: string; revision: number; expiresAt: number; attempts: number; browser: boolean } | null = null;
   let queuedPreview: { sessionId: string; surface: DesktopSurface; revision: number } | null = null;
+  function clearPreviewRetry() { if (previewRetry) clearTimeout(previewRetry); previewRetry = null; }
+  function requestPreview(sessionId: string, browser = false) {
+    clearPreviewRetry();
+    const revision = ++previewRevision; queuedPreview = null;
+    pendingPreview = { sessionId, revision, expiresAt: Date.now() + 10000, attempts: 0, browser };
+    queuePreview();
+  }
+  function initialPreview(sessionId: string) {
+    if (initialPreviews.has(sessionId)) return;
+    // The successful bridge request has already validated this exact binding.
+    initialPreviews.add(sessionId);
+    requestPreview(sessionId, windowSurface?.app === 'browser');
+  }
   function finishPreview(revision: number) {
+    clearPreviewRetry();
     if (pendingPreview?.revision === revision) pendingPreview = null;
     if (queuedPreview?.revision === revision) queuedPreview = null;
   }
   function queuePreview() {
     if (!alive || !pendingPreview || pendingPreview.expiresAt < Date.now()) { pendingPreview = null; return; }
-    if (!surface) return;
+    if (!surface || previewRetry || pendingPreview.attempts >= 4) return;
     queuedPreview = { sessionId: pendingPreview.sessionId, surface, revision: pendingPreview.revision };
     void capturePreview();
   }
   async function capturePreview() {
     if (!alive || previewInFlight || !queuedPreview) return;
     const request = queuedPreview; queuedPreview = null; previewInFlight = true;
+    const pending = pendingPreview;
+    if (!pending || pending.revision !== request.revision) { previewInFlight = false; return; }
+    pending.attempts++;
     try {
+      streams.ensureDesktop(request.sessionId);
       const image = await snapshotMobileDesktopView(request.surface.tag);
       if (!alive || previewRevision !== request.revision || surface !== request.surface) return;
-      store.conversation(request.sessionId);
       streams.publishDesktopFrame(request.sessionId, image);
       // Browser activation registers its surface in a React effect. Resolve it
       // after desktop capture, and retain one short-lived receipt if not ready.
       const browserWindow = windowSurface;
-      if (browserWindow?.app === 'browser') {
+      if (pending.browser && browserWindow?.app === 'browser') {
         const browserImage = await snapshotMobileDesktopView(browserWindow.tag);
         if (!alive || previewRevision !== request.revision || surface !== request.surface || windowSurface !== browserWindow) return;
-        store.conversation(request.sessionId);
         streams.publishBrowserFrame(request.sessionId, browserImage, { width: browserWindow.width, height: browserWindow.height });
         finishPreview(request.revision);
-      }
-    } catch (error) {
-      if (alive && previewRevision === request.revision && surface === request.surface) {
-        report?.({ operationId: 'desktopPreviewFrame', status: 503, error: error instanceof Error ? error.message : 'Unable to capture the mini desktop' });
-      }
+      } else if (!pending.browser) finishPreview(request.revision);
+    } catch {
+      // Attached native surfaces can still be waiting for their first layout.
+      // Retry briefly without exposing native errors or creating a capture loop.
     } finally {
       previewInFlight = false;
+      if (alive && pendingPreview?.revision === request.revision && surface === request.surface) {
+        if (pendingPreview.attempts < 4 && pendingPreview.expiresAt > Date.now()) {
+          previewRetry = setTimeout(() => { previewRetry = null; queuePreview(); }, 250 * pendingPreview.attempts);
+        } else {
+          finishPreview(request.revision);
+          report?.({ operationId: 'desktopPreviewFrame', status: 503, error: 'Unable to capture the mini desktop after layout' });
+        }
+      }
       if (alive && queuedPreview) void capturePreview();
     }
   }
@@ -146,23 +175,22 @@ export async function openLocalHost(report?: (event: NativeRuntimeDiagnostic) =>
     const tool = record as Record<string, unknown>, args = tool.arguments;
     if (tool.toolName !== 'mini_computer.local_tool' || !args || typeof args !== 'object' || Array.isArray(args)) return;
     const action = (args as Record<string, unknown>).action;
-    if (typeof action !== 'string' || !browserActions.has(action)) return;
-    // A newer browser action supersedes any pending older pixels. Keep at most
+    if (typeof action !== 'string' || !(browserActions.has(action) || ['terminal_execute', 'files_read', 'files_write', 'files_edit', 'files_delete', 'window_control'].includes(action))) return;
+    // A newer desktop action supersedes any pending older pixels. Keep at most
     // one native snapshot in flight and one latest completion waiting behind it.
-    const revision = ++previewRevision; queuedPreview = null; pendingPreview = null;
+    clearPreviewRetry();
+    ++previewRevision; queuedPreview = null; pendingPreview = null;
     try {
       store.conversation(event.sessionId); // A real chat, never a stream-only alias or webpage selector.
-      streams.ensureDesktop(event.sessionId);
-      if (event.type === 'tool_complete') {
-        pendingPreview = { sessionId: event.sessionId, revision, expiresAt: Date.now() + 10000 };
-        queuePreview();
-      }
+      if (event.type === 'tool_complete') requestPreview(event.sessionId, browserActions.has(action));
+      else if (surface) streams.ensureDesktop(event.sessionId);
     } catch (error) {
       report?.({ operationId: 'ensureDesktopLiveStream', status: 503, error: error instanceof Error ? error.message : 'Unable to announce the mini desktop' });
     }
   });
   const base = createMobileNativeRuntime({ computer: runtime, sessions: store, tasks, state: () => runtime.state(), validate: validateNativeInput, report });
-  const bridge = { ...base,
+  const voice = createCodexVoiceGateway(mobileCodexVoiceRpc, () => alive && runtime.state().configured && runtime.state().provider_connected, OPENAI_CODEX_REALTIME_VOICES);
+  const bridge = { ...base, voice: voice.gateway,
     async openStream(input: Parameters<typeof base.openStream>[0], listener: Parameters<typeof base.openStream>[1]) {
       try { return await base.openStream(input, listener); }
       catch (error) { report?.({ operationId: input.operationId, status: 400, error: error instanceof Error ? error.message : 'Native stream failed' }); throw error; }
@@ -171,6 +199,7 @@ export async function openLocalHost(report?: (event: NativeRuntimeDiagnostic) =>
       if (alive && runtime.state().configured && streams.handles(input.operationId)) {
         const reply = activity.readAsset(input) ?? await streams.request(input);
         if (reply.status === 200) {
+          if (['getSessionLiveStreams', 'getLiveStreamState', 'startDesktopLiveStream'].includes(input.operationId)) initialPreview(input.pathParams.sessionId);
           if (input.operationId === 'getSessionLiveStreams' && input.query.includeSnapshots !== 'false') {
             const body = reply.body as { snapshots?: Record<string, unknown> };
             reply.body = { ...body, snapshots: { ...body.snapshots, ...activity.snapshots(input.pathParams.sessionId) } };
@@ -188,6 +217,7 @@ export async function openLocalHost(report?: (event: NativeRuntimeDiagnostic) =>
         return { status: reply.status, headers: reply.headers ?? { 'content-type': 'application/json' }, bodyBase64: reply.bodyBase64 ?? nativeRuntimeBase64(JSON.stringify(reply.body)) };
       }
       const result = await base.request(input);
+      if (alive && runtime.state().configured && result.status === 200 && input.operationId === 'getChat') initialPreview(input.pathParams.sessionId);
       const body = input.body as { params?: { name?: unknown; arguments?: { action?: unknown } } } | undefined;
       const tool = body?.params?.name, action = body?.params?.arguments?.action;
       report?.({ operationId: input.operationId, status: result.status,
@@ -195,7 +225,7 @@ export async function openLocalHost(report?: (event: NativeRuntimeDiagnostic) =>
         ...(typeof action === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(action) ? { action } : {}) });
       return result;
     },
-    invalidate() { if (!alive) return; alive = false; void tasks.close(); if (taskStores.get(key) === openingTasks) { taskStores.delete(key); taskTools.delete(key); } taskForeground.remove(); previewRevision++; queuedPreview = null; pendingPreview = null; unsubscribeBrowserStreams(); unsubscribeActivity(); activity.invalidate(); base.invalidate(); void streams.invalidate().catch(() => {}); surface = null; windowSurface = null; },
+    invalidate() { if (!alive) return; alive = false; voice.close(); clearPreviewRetry(); void tasks.close(); if (taskStores.get(key) === openingTasks) { taskStores.delete(key); taskTools.delete(key); } taskForeground.remove(); previewRevision++; queuedPreview = null; pendingPreview = null; unsubscribeBrowserStreams(); unsubscribeActivity(); activity.invalidate(); base.invalidate(); void streams.invalidate().catch(() => {}); surface = null; windowSurface = null; },
   };
   return { computer: runtime, bridge, releaseViewers: () => streams.releaseViewers(),
     setWindowSurface(value: WindowSurface | null) {
@@ -206,6 +236,7 @@ export async function openLocalHost(report?: (event: NativeRuntimeDiagnostic) =>
     setDesktopSurface(value: DesktopSurface) {
       if (!alive) return;
       if (surface?.tag === value.tag && surface.width === value.width && surface.height === value.height) { surface.input = value.input; return; }
+      clearPreviewRetry();
       surface = value; previewRevision++; queuedPreview = null;
       if (pendingPreview) { pendingPreview = { ...pendingPreview, revision: previewRevision }; queuePreview(); }
     },

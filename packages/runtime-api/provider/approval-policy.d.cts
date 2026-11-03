@@ -26,3 +26,13 @@ export function consumerToolRequiresApproval(input: {
   policyRequiresApproval?: boolean | null;
 }): boolean;
 export function shouldRequireRuntimeToolApproval(input: RuntimeToolApprovalPolicyInput): boolean;
+
+export function validateToolRiskScore(value: unknown): number | undefined;
+export function isToolExecutionAuthorized(input: object): boolean;
+export function executeToolWithApproval<T extends object, R>(
+  input: T,
+  signal: AbortSignal,
+  requiresApproval: (input: Readonly<T>) => boolean,
+  requestApproval: (input: Readonly<T>, signal: AbortSignal) => Promise<() => boolean>,
+  execute: (input: T, signal: AbortSignal) => Promise<R>
+): Promise<R>;

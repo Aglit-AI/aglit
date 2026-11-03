@@ -11,9 +11,21 @@ async function listModelConnections(control) {
       warnings: ['Model endpoint discovery is unavailable. Existing provider settings are unchanged; retry aglit models list later.'] };
   }
 }
-async function chooseModelConnection(control, { provider, question } = {}) {
+async function chooseModelConnection(control, { provider, question, selectChoice } = {}) {
   let view = await listModelConnections(control);
   if (view.selection.status === 'discovery-unavailable') return { view, connectionId: null, unavailable: true };
+  if (selectChoice) {
+    const choices = view.connections.filter(value => value.models.length && (value.available || value.kind === 'remote') &&
+      (!provider || ['auto','aglit'].includes(provider) || value.models.some(model=>model.provider===provider)));
+    if (!choices.length) throw Error('No model connection is ready. Connect an account with aglit models.');
+    const id = await selectChoice(choices, view.preferred_connection_id || view.selection.connection_id || choices[0].id);
+    const selected = choices.find(value=>value.id===id); if (!selected) throw Error('Choose a listed model connection');
+    if (selected.kind === 'remote' && !selected.available)
+      await modelCommand(control,'register',undefined,{device:selected.device_id,fingerprint:selected.identity_fingerprint,name:selected.name},question);
+    view = await control('models-prefer',{connection_id:id});
+    if (view.selection.status !== 'selected' || view.selection.connection_id !== id) throw Error('Selected model connection is unavailable');
+    return {view,connectionId:id};
+  }
   // Init/choose is an explicit connection action. Passive models-list never
   // prompts; reconnect only the saved/chosen endpoint, never every known host.
   if (['preferred-unavailable','setup-required'].includes(view.selection.status)) {
@@ -51,9 +63,11 @@ async function chooseModelConnection(control, { provider, question } = {}) {
   return { view, connectionId: selection.connection_id };
 }
 function validateModelCommand(command, id, values) {
-  const allowed = {list:['json'],login:['json','reauth'],'login-status':['attempt','json'],test:['connection','model','harness'],choose:[],pool:['name','connections'],publish:['connection','model'],unpublish:['connection','model'],unserve:[],register:['device','fingerprint','name','challenge','code'],prefer:[],remove:[]};
+  const allowed = {list:['json'],import:['home','name','json'],proxying:[],login:['json','reauth'],'login-status':['attempt','json'],test:['connection','model','harness'],setup:[],choose:[],pool:['name','connections'],publish:['connection','model'],unpublish:['connection','model'],unserve:[],register:['device','fingerprint','name','challenge','code'],prefer:[],remove:[]};
   if (!Object.hasOwn(allowed,command) || Object.keys(values).some(key=>!allowed[command].includes(key)) ||
-      (!['prefer','remove','pool','login','login-status'].includes(command) && id) || (['prefer','remove','pool','login','login-status'].includes(command) && !id)) throw Error('Invalid model command or options');
+      (!['prefer','remove','pool','login','login-status','import','proxying'].includes(command) && id) || (['prefer','remove','pool','login','login-status','import','proxying'].includes(command) && !id)) throw Error('Invalid model command or options');
+  if(command==='import'&&(id!=='codex'||typeof values.home!=='string'||!require('node:path').isAbsolute(values.home)||values.home.length>4096||/[\x00-\x1f\x7f]/.test(values.home)||typeof values.name!=='string'||!values.name.trim()||values.name.length>100||/[\x00-\x1f\x7f]/.test(values.name)))throw Error('Use aglit models import codex --home ABSOLUTE_CODEX_HOME --name NAME');
+  if(command==='proxying'&&!['on','off'].includes(id))throw Error('Use aglit models proxying on|off');
   if(['login','login-status'].includes(command)&&(id!=='copilot'||command==='login-status'&&!/^[a-f0-9-]{36}$/.test(values.attempt??'')))throw Error('Use aglit models login copilot or aglit models login-status copilot --attempt ATTEMPT_ID');
   if(values.reauth!==undefined&&values.reauth!==true)throw Error('Use --reauth only to explicitly replace the Copilot login');
   if (command === 'pool' && (!/^[A-Za-z0-9._-]{1,80}$/.test(id) || !values.name?.trim() || values.name.length > 100 ||
@@ -67,8 +81,10 @@ function validateModelCommand(command, id, values) {
   if (['publish','unpublish'].includes(command) && (!/^local:[A-Za-z0-9._:-]{1,180}$/.test(values.connection||'') || !/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,255}$/.test(values.model||''))) throw Error('Choose a local --connection and --model');
   if (command === 'remove' && !id.startsWith('remote:')) throw Error('A registered remote connection ID is required');
 }
-async function modelCommand(control, command, id, values, question) {
+async function modelCommand(control, command, id, values, question, selectChoice) {
   validateModelCommand(command,id,values);
+  if(command==='import')return control('models-import',{provider_id:id,home:values.home,name:values.name});
+  if(command==='proxying')return control('models-proxying',{enabled:String(id==='on')});
   if (command === 'list') return listModelConnections(control);
   if(command==='login'||command==='login-status')return control(command==='login'?'models-login':'models-login-status',{provider_id:id,...(command==='login-status'?{attempt_id:values.attempt}:values.reauth?{reauth:'true'}:{})});
   if (command === 'test') {
@@ -106,7 +122,9 @@ async function modelCommand(control, command, id, values, question) {
   }
   if (command === 'publish' || command === 'unpublish') return control('models-publish',{connection_id:values.connection,model_id:values.model,published:String(command==='publish')});
   if (command === 'unserve') return control('models-unpublish-all');
-  if (command === 'choose') return (await chooseModelConnection(control,{question})).view;
+  if (command === 'setup' || command === 'choose') { const selected=await chooseModelConnection(control,{question,selectChoice});
+    if(selected.unavailable)throw Error('Update the Aglit runtime to restore model discovery before configuring model proxying');
+    return command==='setup'?control('models-setup',{connection_id:selected.connectionId}):selected.view; }
   throw Error('Use aglit models list|register|prefer|remove|publish|unpublish|unserve|choose');
 }
 module.exports={chooseModelConnection,listModelConnections,modelCommand,validateModelCommand};

@@ -28,18 +28,10 @@ export class StartupErrorBoundary extends Component<{ children: ReactNode }, { f
   }
 
   componentDidCatch(error: Error, info: ErrorInfo) {
-    if (import.meta.env.DEV && window.location.hostname === 'console.aglit.app') {
-      const diagnostics = window as typeof window & { __AGLIT_ERROR_LOG__?: unknown[] };
-      const errors = (diagnostics.__AGLIT_ERROR_LOG__ ??= []);
-      if (errors.length < 20) {
-        errors.push({ type: 'render', message: error.message, stack: error.stack });
-        void fetch('/__aglit_dev_startup_error', {
-          method: 'POST', credentials: 'omit', headers: {'content-type': 'application/json'},
-          body: JSON.stringify({kind: 'error', message: `${error.name}: ${error.message}`.slice(0, 1800),
-            file: `${error.stack || ''} ${info.componentStack || ''}`.slice(0, 500)}),
-        }).catch(() => {});
-      }
-    }
+    const report = (window as typeof window & {
+      __AGLIT_REPORT_STARTUP_ERROR__?: (message: string, stack: string) => void;
+    }).__AGLIT_REPORT_STARTUP_ERROR__;
+    report?.(`${error.name}: ${error.message}`, error.stack || info.componentStack || '');
     reportMobileWebViewRenderError(error, info);
   }
 

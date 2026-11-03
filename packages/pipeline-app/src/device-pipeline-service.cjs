@@ -14,6 +14,8 @@ const {StringDecoder} = require('node:string_decoder');
 const execFileAsync=promisify(execFile);
 const exec=(command,args,options={})=>execFileAsync(command,args,{env:sessionCommandEnvironment({environment:process.env}),...options});
 const {compilePipelineConfig} = require('./pipeline-config.cjs');
+const {admitAgentAcceptance}=require('./pipeline-agent-acceptance.cjs');
+const {stepRepair,repairable,isRepairActive,parseRepairResult}=require('./pipeline-automatic-repair.cjs');
 const {validatePipelineResult,redactPipelineResult}=require('./device-pipeline-result.cjs');
 const {pipelineTargetMetadata}=require('./device-pipeline-metadata.cjs');
 const {createPipelineHistoryIndex}=require('./device-pipeline-history-index.cjs');
@@ -435,7 +437,7 @@ function createDevicePipelineService(options = {}) {
         if(!attempt.task){command.status=attempt.status='interrupted';attempt.completedAt=now();attempt.error='Agent admission outcome is uncertain; no task was replayed';continue;}
         if (!options.agentAdapter) { command.status=attempt.status='interrupted';attempt.error='Agent runtime unavailable; admission will not be replayed';continue; }
         try {
-          const receipt=await options.agentAdapter.poll(clone(attempt.task));
+          const receipt=admitAgentAcceptance(run.nodes.find(node=>node.key===command.key)?.acceptance,await options.agentAdapter.poll(clone(attempt.task)),run.sourceCommit);
           if (!receipt) continue;
           retainResult(run,attempt,receipt);
           if(receipt.task)attempt.task=receipt.task;
@@ -448,8 +450,9 @@ function createDevicePipelineService(options = {}) {
         if(!attempt.execution){command.status=attempt.status='interrupted';attempt.completedAt=now();attempt.error='Remote admission outcome is uncertain; no command was replayed';continue;}
         if (!options.executionAdapter) continue;
         try {
-          const receipt=await options.executionAdapter.poll(clone(attempt.execution));
+          const receipt=admitAgentAcceptance(run.nodes.find(node=>node.key===command.key)?.acceptance,await options.executionAdapter.poll(clone(attempt.execution)),run.sourceCommit);
           retainResult(run,attempt,receipt);
+          if(receipt?.task)attempt.task=receipt.task;
           if(receipt?.status==='waiting'&&receipt.closureConfirmed===true&&receipt.executionStarted===true&&receipt.exitCode===0&&receipt.result){command.status=attempt.status='pending';attempt.closureConfirmed=true;attempt.exitCode=0;attempt.completedAt=receipt.completedAt;command.waitReason=attempt.resultPreview||'Waiting for external progress';command.capacityRetryAt=Date.now()+300000;}
           if(typeof receipt?.error==='string')attempt.error=receipt.error.slice(0,1000);
           if(receipt?.logSnapshot){const snapshot=validateLogSnapshot(receipt.logSnapshot);if(snapshot.available)atomic(path.join(attemptDirectory(run,attempt),'log.json'),snapshot);}
@@ -551,10 +554,36 @@ function createDevicePipelineService(options = {}) {
       }
     } catch(error) { if(attempt.kind==='remote'&&error.pipelineAdmissionNotStarted===true){command.attempts.pop();command.status='pending';command.admissionNotStarted=true;command.waitReason=String(error.message||error).slice(0,1000);saveRun(run);return;}command.status=attempt.status='interrupted';attempt.closureConfirmed=!admissionStarted;attempt.completedAt=now();attempt.error=String(error.message||error).slice(0,1000);saveRun(run); }
   }
+  async function repairRun(value,run){
+    const policy=run.config.repair??{enabled:true,notify:true};
+    if(policy.enabled!==true&&!run.commands.some(command=>isRepairActive(command.repair)))return;
+    for(const command of run.commands){
+      const node=run.nodes.find(item=>item.key===command.key),last=command.attempts.at(-1);
+      if(!node||state.controllerDrain&&!isRepairActive(command.repair)||!isRepairActive(command.repair)&&((value.gates[node.key]??node.enabledByDefault)===false||!repairable(command)))continue;
+      const context={pipelineId:run.pipelineId,runId:run.id,commandId:node.key,sourceCommit:run.sourceCommit,configRevision:run.configRevision,node:clone(node),
+        cwd:path.resolve(run.buildDirectory,run.packagePath),cacheDirectory:run.cacheDirectory,buildDirectory:run.buildDirectory,
+        reason:last?.error||command.waitReason||command.reason||'Pipeline execution failed',attemptId:last?.id,failedRetry:!!command.repair?.retried&&last?.id!==command.repair.originalAttemptId&&command.status==='failed',readOnly:last?.closureConfirmed!==true};
+      // A destination-owned repair result never authorizes running its repair on this controller.
+      if(last?.kind==='remote'&&!command.repair&&last.closureConfirmed===true){
+        try{
+          const result=parseRepairResult(read(path.join(attemptDirectory(run,last),'result.json'),null),context);
+          command.repair={phase:result.outcome,result,remote:true,originalAttemptId:last.id,closedAt:now()};
+          if(result.outcome==='repaired'&&result.retrySafe){command.repair.retried=true;command.status='pending';delete command.retryAt;}
+          saveRun(run);continue;
+        }catch{/* An ordinary failure still needs original-device repair availability. */}
+      }
+      let local=last?.kind!=='remote'&&(!node.platform||node.platform===process.platform);
+      if(local&&node.employeeId){try{local=!!options.executionAdapter?.requiresRemote&&await options.executionAdapter.requiresRemote({pipelineId:run.pipelineId,node:clone(node)})===false;}catch{local=false;}}
+      const result=await stepRepair({holder:command,policy,context,adapter:options.agentAdapter,save:()=>saveRun(run),now,local});
+      if(last&&command.repair?.task)last.repairTask=clone(command.repair.task);
+      if(result.retry){command.status='pending';delete command.retryAt;delete command.waitReason;saveRun(run);}
+    }
+  }
   async function advance(value) {
     if(!value.activeRunId)return;
     const run=getRunRecord(value.id,value.activeRunId),beforeReconcile=JSON.stringify(run);
     await reconcile(run);
+    await repairRun(value,run);
     // A later command's preparation failure must not hide an already completed
     // native result from this workflow's durable history.
     if(JSON.stringify(run)!==beforeReconcile)saveRun(run);
@@ -564,7 +593,7 @@ function createDevicePipelineService(options = {}) {
     delete run.waitReason;delete value.waitReason;delete value.lastError;
     run.status='running';if(value.status!=='configuration-error')value.status='running';
     for(const node of run.nodes){const command=run.commands.find(item=>item.id===node.key);
-      if(command.status==='failed' && command.attempts.at(-1)?.closureConfirmed===true && node.retry==='automatic' && command.attempts.filter(item=>item.status==='failed').length<4){
+      if(!command.repair&&command.status==='failed' && command.attempts.at(-1)?.closureConfirmed===true && node.retry==='automatic' && command.attempts.filter(item=>item.status==='failed').length<4){
         const last=command.attempts.at(-1), retryAt=Date.parse(last.completedAt)+Math.min(900000,30000*2**(command.attempts.filter(item=>item.status==='failed').length-1));
         command.retryAt=new Date(retryAt).toISOString();
         if(Date.now()>=retryAt){command.status='pending';delete command.retryAt;}
@@ -573,7 +602,7 @@ function createDevicePipelineService(options = {}) {
     let changed=true;
     while(changed){changed=false;for(const node of run.nodes){const command=run.commands.find(item=>item.id===node.key);if(command.status!=='pending')continue;
       const predecessors=node.needs.map(key=>run.commands.find(item=>item.id===key));
-      if(predecessors.some(item=>['failed','interrupted','skipped'].includes(item.status)&&!item.retryAt)){command.status='skipped';command.reason='Dependency did not succeed';changed=true;}
+      if(predecessors.some(item=>['failed','interrupted','skipped'].includes(item.status)&&!item.retryAt&&!isRepairActive(item.repair))){command.status='skipped';command.reason='Dependency did not succeed';changed=true;}
     }}
     if(!state.controllerDrain&&!repo(value.repositoryId).admissionHold&&value.status!=='configuration-error'&&value.pendingSourceCommit&&
       value.pendingSourceCommit!==run.sourceCommit&&isIdleUnavailableRun(run,value.gates)){
@@ -589,7 +618,7 @@ function createDevicePipelineService(options = {}) {
       if((value.gates[node.key]??node.enabledByDefault)===false){command.waitReason='Stage paused';continue;}
       await launch(run,node,command);
     }
-    if(run.commands.every(item=>['succeeded','failed','interrupted','skipped'].includes(item.status)&&!item.retryAt)){
+    if(run.commands.every(item=>['succeeded','failed','interrupted','skipped'].includes(item.status)&&!item.retryAt&&!isRepairActive(item.repair))){
       run.status=run.commands.every(item=>item.status==='succeeded')?'succeeded':run.commands.some(item=>item.status==='interrupted')?'interrupted':'failed';run.completedAt=now();
       delete value.activeRunId;value.status=value.status==='configuration-error'?'configuration-error':run.status;value.lastRunId=run.id;
     }
@@ -708,6 +737,7 @@ function createDevicePipelineService(options = {}) {
     const owners=[];for(const value of Object.values(state.pipelines)){
       if(value.preparationHold)owners.push({pipelineId:value.id,attemptId:value.id+'-source',sourceCommit:value.sourceCommit,configRevision:value.configRevision,kind:'source',reference:{heldUnknown:true,reason:value.preparationHold}});
       if(!value.activeRunId)continue;const run=getRunRecord(value.id,value.activeRunId);
+      for(const command of run.commands)if(isRepairActive(command.repair))owners.push({pipelineId:value.id,runId:run.id,attemptId:command.repair.id,sourceCommit:run.sourceCommit,configRevision:run.configRevision,kind:'agent',reference:command.repair.task?{task:clone(command.repair.task)}:{heldUnknown:true,admissionKey:command.repair.id}});
       for(const command of run.commands)for(const attempt of command.attempts){
         if(attempt.closureConfirmed===true||!['running','interrupted'].includes(attempt.status))continue;
         const base={pipelineId:value.id,runId:run.id,attemptId:attempt.id,sourceCommit:run.sourceCommit,configRevision:run.configRevision,kind:attempt.kind};let reference;
@@ -874,9 +904,9 @@ function createDevicePipelineService(options = {}) {
       const storedResult=attempt.closureConfirmed===true?read(path.join(attemptDirectory(run,attempt),'result.json'),null):null,result=storedResult?validatePipelineResult(storedResult):undefined;
       let snapshot=read(path.join(attemptDirectory(run,attempt),'log.json'),null);
       if(!snapshot&&attempt.legacyLog&&options.legacyLogReader){const packet=await options.legacyLogReader(clone(attempt.legacyLog));if(packet){const {parsePipelineLogPacket}=require('./package-cd-report.cjs'),verified=parsePipelineLogPacket(JSON.stringify(packet));if(verified.runId!==attempt.legacyLog.runId||verified.stepAttemptId!==attempt.id||verified.targetId!==attempt.legacyLog.targetId||verified.sourceCommit!==run.sourceCommit)throw Error('Legacy log binding differs');snapshot={chunks:verified.chunks,complete:verified.complete,truncated:verified.truncated};}}
-      if(!snapshot)return {...(result?{result}:{}),available:false,text:'',chunks:[],complete:false,status:attempt.status,attemptId:attempt.id,offset:0,totalBytes:0,...(attempt.task?{task:clone(attempt.task)}:{})};
+      if(!snapshot)return {...(result?{result}:{}),available:false,text:'',chunks:[],complete:false,status:attempt.status,attemptId:attempt.id,offset:0,totalBytes:0,...((attempt.repairTask||attempt.task)?{task:clone(attempt.repairTask||attempt.task)}:{})};
       const text=snapshot.chunks.map(chunk=>chunk.text).join('');
-      return {...snapshot,...(result?{result}:{}),available:true,text,status:attempt.status,attemptId:attempt.id,offset:0,totalBytes:Buffer.byteLength(text),...(attempt.task?{task:clone(attempt.task)}:{})};
+      return {...snapshot,...(result?{result}:{}),available:true,text,status:attempt.status,attemptId:attempt.id,offset:0,totalBytes:Buffer.byteLength(text),...((attempt.repairTask||attempt.task)?{task:clone(attempt.repairTask||attempt.task)}:{})};
     }),
     // Local maintenance has no HTTP/agent route and requires a trusted native inspector.
     recoverInterruptedBuild:input=>exclusive(async()=>{

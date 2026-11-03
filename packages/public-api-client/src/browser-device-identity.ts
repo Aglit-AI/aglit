@@ -66,7 +66,8 @@ export function requiresRemoteDevicePairing(deviceId: string, account: string | 
 
 export async function verifyRemoteBootstrapIdentity(
   payload: { deviceIdentityProof?: unknown; devicePairingProof?: unknown },
-  expected: ExpectedDeviceIdentity
+  expected: ExpectedDeviceIdentity,
+  registeredFingerprint?: string | null
 ): Promise<{ verifiedIdentityFingerprint: string; identityVerifiedByUser: boolean }> {
   const proof = payload.deviceIdentityProof as DeviceIdentityProof;
   if (!proof)
@@ -75,7 +76,14 @@ export async function verifyRemoteBootstrapIdentity(
     );
   const scopeKey = pinKey(expected.deviceId, expected.identityScope ?? '');
   const stored = readVerifiedDeviceFingerprint(expected.deviceId, expected.identityScope ?? '');
-  const managedFingerprint = getManagedDeviceIdentityFingerprint(expected.deviceId);
+  // Only callers holding the authenticated employee catalog supply this anchor;
+  // never accept a fingerprint claimed by the remote bootstrap itself.
+  if (registeredFingerprint != null && !/^[a-f0-9]{64}$/.test(registeredFingerprint))
+    throw new Error('Registered computer identity is invalid.');
+  const bundledFingerprint = getManagedDeviceIdentityFingerprint(expected.deviceId);
+  if (bundledFingerprint && registeredFingerprint && bundledFingerprint !== registeredFingerprint)
+    throw new Error('Registered computer identity changed. Connection refused.');
+  const managedFingerprint = bundledFingerprint || registeredFingerprint || null;
   const pairing = pairedBootstraps.get(payload);
   if (pairing) {
     pairedBootstraps.delete(payload);

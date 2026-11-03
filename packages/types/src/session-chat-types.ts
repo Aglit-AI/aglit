@@ -1,7 +1,8 @@
 import type { LiveStream, WindowIdentity } from './live-stream-types';
 import type { GlobalMemoryOperation } from './memory/entity-memory-types';
 import type { ProviderModelSettings, ProviderReasoningEffort } from './provider-types';
-import type { MessageAuthor } from './generated/runtime-api-types';
+import type { MessageAuthor, NativeUserInputRequest, NativeUserInputAnswers } from './generated/runtime-api-types';
+export type { NativeUserInputRequest, NativeUserInputAnswers } from './generated/runtime-api-types';
 
 // ============================================================================
 // Branded Session ID Type
@@ -228,6 +229,8 @@ export interface SessionPausedAction extends AttachmentIdentity {
   streamId?: string; // Optional stream identifier associated with the pending action
   manualActions?: Array<{ id: string; label: string; payload?: Record<string, any> }>; // Manual action choices
   chosenActionId?: string; // Selected manual action id (after resolution)
+  userInputRequest?: NativeUserInputRequest;
+  userInputAnswers?: NativeUserInputAnswers;
   permission?: {
     permissionType: 'accessibility' | 'screen_recording' | 'microphone' | 'camera' | 'location';
     title: string; // Title for the permission dialog
@@ -446,8 +449,6 @@ export interface SessionConversation {
   /** @deprecated Use sessionContext instead */
   metadata?: SessionContext;
   liveStreamSnapshots?: Record<string, LiveStream>;
-  /** Follow-up suggestions from p1_system respond_to_user */
-  followUpSuggestions?: string[];
   /** Agent-reported bugs captured during session finalization */
   bugs?: SessionBugReport[];
 }
@@ -849,7 +850,6 @@ export interface SystemFinalizeArguments {
   summary: string;
   feedback: string;
   overallScore: number;
-  followUpSuggestions?: string[];
   attachments?: RespondToUserAttachmentInput[];
   bugs: SessionBugReport[];
   globalMemoryUpdates?: GlobalMemoryOperation[];

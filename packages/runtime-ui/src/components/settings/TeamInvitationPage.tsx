@@ -129,13 +129,6 @@ export function TeamInvitationPage({ teamId }: { teamId: string }) {
                   {busy ? 'Accepting…' : 'Accept invitation'}
                 </button>
               )}
-              <p className="mt-4 text-sm text-neutral-600">
-                You can also{' '}
-                <a className="underline" href={`mailto:${invitation.managerEmail}`}>
-                  email {invitation.managerName}
-                </a>{' '}
-                directly.
-              </p>
             </>
           ) : busy ? (
             <p>Loading invitation…</p>

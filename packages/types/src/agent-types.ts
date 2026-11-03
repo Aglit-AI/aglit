@@ -346,16 +346,6 @@ export interface AgentConfig extends Omit<
 > {
   /** Stable identifier for the agent (UUID). */
   id: string;
-  /**
-   * Optional base agent to inherit from.
-   * Inheritance is limited to one level deep.
-   */
-  baseAgentId?: string;
-  /**
-   * Optional prompt content to append to the resolved base system prompt.
-   * If `systemPrompt` is set, it overrides base prompt text and this field is ignored.
-   */
-  extendedSystemPrompt?: string;
   /** Ordered tool IDs visible to the model; execution access is independent of this catalog. */
   toolIds: ToolIdentifier[];
 
@@ -708,52 +698,4 @@ export interface ProvidersResponse {
 
 export interface RevokeConnectionResponse {
   success: boolean;
-}
-
-// Agent Versioning Types
-export interface AgentVersion extends AgentConfig {
-  version: number;
-  createdAt: string;
-  createdBy: string;
-  changelog?: string;
-  parentVersion?: number;
-}
-
-export interface AgentVersionHistory {
-  agentId: string;
-  versions: AgentVersion[];
-  currentVersion: number;
-}
-
-// Version comparison and delta types
-export interface AgentVersionDelta {
-  fromVersion: number;
-  toVersion: number;
-  changes: VersionChange[];
-  summary: {
-    added: number;
-    removed: number;
-    modified: number;
-    unchanged: number;
-  };
-}
-
-export interface VersionChange {
-  field: keyof AgentConfig;
-  type: 'added' | 'removed' | 'modified';
-  oldValue?: any;
-  newValue?: any;
-  description: string;
-}
-
-// Version comparison API types
-export interface CompareVersionsRequest {
-  agentId: string;
-  fromVersion: number;
-  toVersion: number;
-}
-
-export interface CompareVersionsResponse {
-  agentId: string;
-  delta: AgentVersionDelta;
 }
