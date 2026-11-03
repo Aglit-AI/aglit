@@ -102,6 +102,12 @@ be inspected without installation using `node packages/cli/bin/aglit.cjs --help`
 
 ## Updates
 
+CLI releases publish to npm independently of Desktop builds. macOS Desktop
+releases require the Aglit Developer ID signature and verify it locally; they do
+not submit to Apple notarization or wait for a notarization ticket. Native
+permissions still belong to the signed app. Host/Store releases have separate
+policies. A CLI update does not add missing backend commands to an older runtime.
+
 One CLI installation includes the correct signed Desktop runtime for this
 computer. The runtime assets are bundled internally through npm; no separate
 runtime package installation is needed.
