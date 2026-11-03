@@ -2,9 +2,9 @@
 // Packaging must verify every authoritative input SHA below before compiling.
 export const MANAGED_VIEWER_POLICY_INPUT_SHA256 = {
   "packages/types/schema/api.openapi.yaml": "0f564bc1a40c273dd2e3d46f829a8c7f535850e1b4c1207f31cb98f0ecc83122",
-  "packages/types/schema/runtime-api.openapi.yaml": "decf698207c5484bd2773ce6ccaec49978d0a5d106f871e9e5aa42ff17a62078",
-  "packages/types/schema/remote-api.openapi.yaml": "7f4f41ef6ccbc7472d8a11bf6f12a6e0b51010a823075fa0385c6347ccd06410",
-  "scripts/sync/sync-runtime-api.js": "a7429d7ad5479f66e43a4dd47ea9d025adb07149ab4a89b3933f2831f96fcbc0",
+  "packages/types/schema/runtime-api.openapi.yaml": "075084aa12cbaac4671281394a38179d4c10609389feba682a22a7010469c557",
+  "packages/types/schema/remote-api.openapi.yaml": "2abb494b6b95ec787b859a78099afb792828d3b5c0ee373c831f16e57729171d",
+  "scripts/sync/sync-runtime-api.js": "8802ea5f0c2db01f74e8d55b76e4ee5cf136edbbd1b49fc6acd63dc60b5968aa",
   "scripts/sync/boolean-schema-type.js": "f43974b52d1808f50f437dbd032373775a995450867d7d875778684334d0791d",
   "scripts/sync/write-file-if-changed.js": "db31eb1df974425970e21a7ceec3ae21e2ad948d558dcccff5ed515104f9c430"
 } as const;
@@ -381,6 +381,26 @@ const routes = [
     "operationId": "updateAgentMode",
     "method": "PATCH",
     "expressPath": "/chats/:sessionId/agent-mode",
+    "params": [
+      "sessionId"
+    ],
+    "nativeMainOnly": false,
+    "sdkSecured": true
+  },
+  {
+    "operationId": "answerCodexVoiceOffer",
+    "method": "POST",
+    "expressPath": "/chats/:sessionId/voice/offer",
+    "params": [
+      "sessionId"
+    ],
+    "nativeMainOnly": false,
+    "sdkSecured": true
+  },
+  {
+    "operationId": "stopCodexVoiceCall",
+    "method": "POST",
+    "expressPath": "/chats/:sessionId/voice/stop",
     "params": [
       "sessionId"
     ],
