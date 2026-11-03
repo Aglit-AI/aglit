@@ -3046,7 +3046,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     chatSessionPendingApprovalActive ||
     sessionHasPersistedPendingApproval;
   const isChatActive = !wasManuallyStoppedSession && hasChatActiveRunSignals;
-  const canSend = canSendChatMessage({
+  const nativeHistoryReadOnly = currentSession?.sessionContext?.nativeHistoryReadOnly === true;
+  const canSend = !nativeHistoryReadOnly && canSendChatMessage({
     loading,
     queueing,
     awaitingUserMessage,
@@ -7054,6 +7055,11 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         {audioPlayback ? (
           <SessionAudioPlayer playback={audioPlayback} onDismiss={dismissAudioPlayback} />
         ) : null}
+        {nativeHistoryReadOnly ? (
+          <p role="status" className="mb-2 text-sm text-slate-400">
+            This Codex chat is read-only.
+          </p>
+        ) : null}
         <ChatInputPanel
           sessionId={sessionIdForStreams ?? voiceSessionId}
           attachmentStorageKey={attachmentKey}
@@ -7061,13 +7067,13 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           followUpMessage={message}
           placeholder={messagePlaceholder}
           onMessageChange={setMessage}
-          onAbort={stopAvailable ? abortStreaming : undefined}
+          onAbort={!nativeHistoryReadOnly && stopAvailable ? abortStreaming : undefined}
           onSendClick={messageOverride => void handleSend(messageOverride)}
-          followUpDisabled={sendDisabled}
+          followUpDisabled={nativeHistoryReadOnly || sendDisabled}
           showEnqueueButtonOverride={showQueuePendingButton}
           layout={inlineMode ? 'inline' : 'default'}
           voiceInputMode={resolvedVoiceInputMode}
-          voiceAvailable={voiceAvailable}
+          voiceAvailable={voiceAvailable && !nativeHistoryReadOnly}
           voiceModeActiveOverride={isVoiceMode}
           allowAppCapture={resolvedAllowAppCapture}
           allowCameraCapture={resolvedAllowCameraCapture}

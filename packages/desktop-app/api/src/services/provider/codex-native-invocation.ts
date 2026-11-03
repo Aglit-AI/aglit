@@ -1,3 +1,5 @@
+import { holdClosingCodexHistoryHome, releaseCodexHistoryHomeLaunch } from './codex-history-home-custody';
+import type { CodexHistoryOwner } from '@aglit-ai/runtime-api/provider/codex-history';
 import { formatUntrustedToolData } from '@aglit-ai/runtime-api/provider/prompt';
 import { createCodexVoiceGateway } from '@aglit-ai/runtime-api/provider/codex-voice';
 import { OPENAI_CODEX_REALTIME_VOICES } from '@aglit-ai/types';
@@ -94,6 +96,44 @@ type NativeStartupDiagnostics = {
 };
 
 const activeNativeConversations = new Map<string, CodexNativeConversation>();
+export function hasOwnedCodexHistoryOwner(sessionId: string, agentId: string, home: string): boolean {
+  const owner = activeNativeConversations.get(sessionId);
+  if (!owner) return false;
+  owner.assertHistoryOwner(agentId, home);
+  return true;
+}
+type NativeHistoryScope = Pick<CodexHistoryOwner,
+  'originalDeviceId' | 'agentId' | 'agentName' | 'accountNamespace' | 'originalCodexHome'>;
+
+/** Backend authority supplies this scope; saved bindings and HTTP selectors cannot admit a lease. */
+export async function acquireOwnedCodexHistoryLease(options: {
+  sessionId: string;
+  authorize(): Promise<NativeHistoryScope>;
+}): Promise<CodexHistoryOwner> {
+  const scope = Object.freeze({ ...await options.authorize() });
+  const owner = activeNativeConversations.get(options.sessionId);
+  if (!owner || ['originalDeviceId', 'agentId', 'agentName', 'accountNamespace', 'originalCodexHome']
+      .some(key => typeof scope[key as keyof NativeHistoryScope] !== 'string' || !scope[key as keyof NativeHistoryScope].trim()))
+    throw new Error('Original native history owner unavailable');
+  const assertCurrent = async () => {
+    const current = await options.authorize();
+    if (activeNativeConversations.get(options.sessionId) !== owner ||
+        Object.keys(scope).some(key => current[key as keyof NativeHistoryScope] !== scope[key as keyof NativeHistoryScope]))
+      throw new Error('Native history authority changed');
+    owner.assertHistoryOwner(scope.agentId, scope.originalCodexHome);
+  };
+  await assertCurrent();
+  return Object.freeze({ ...scope, assertCurrent,
+    request: async (method: string, params: Record<string, unknown>) => {
+      if (!['thread/list', 'thread/read', 'thread/turns/list', 'thread/items/list'].includes(method))
+        throw new Error('Native history lease is readonly');
+      await assertCurrent();
+      const result = await owner.readHistory(method, params);
+      await assertCurrent();
+      return result;
+    },
+  });
+}
 export interface ActiveCustomerNativeCatalog {
   sessionId: string; invocationId: string; threadId: string; codexHome: string;
   executableSha256: string; server: 'cua_repl'; available: boolean; tools: string[];
@@ -222,6 +262,7 @@ export class CodexNativeConversation {
       emit: (event: Record<string, unknown>) => void;
       finish: (failed: boolean) => void;
       onTurnCompleted?: () => Promise<void>;
+      onHistoryBinding?: (threadId: string, rolloutPath?: string) => Promise<void>;
       resident?: boolean;
       beforeTurnSubmission?: () => Promise<void>;
       startupDiagnostics?: () => NativeStartupDiagnostics;
@@ -299,8 +340,10 @@ export class CodexNativeConversation {
       });
       this.threadId = response.thread.id;
       activeNativeConversations.set(this.options.sessionId, this);
+      releaseCodexHistoryHomeLaunch(this.options.codexHome);
       this.pendingMcpGeneration?.bindThread(this.threadId!);
       this.rolloutPath = response.thread.path ?? null;
+      await this.options.onHistoryBinding?.(this.threadId!, this.rolloutPath ?? undefined);
       this.options.emit({ type: 'thread.started', thread_id: this.threadId });
       if (this.rolloutPath) this.options.emit({ type: 'native.history_binding', threadId: this.threadId, rolloutPath: this.rolloutPath, originalCodexHome: this.options.codexHome });
       this.options.mailbox.registerNativeUserDelivery?.(this.options.sessionId);
@@ -1055,6 +1098,18 @@ export class CodexNativeConversation {
     return !this.stopped && this.threadId !== null && this.pendingMcpCalls.size === 0;
   }
 
+  assertHistoryOwner(agentId: string, codexHome: string): void {
+    if (this.stopped || !this.nativeChildIsLive?.() || !this.threadId ||
+        this.options.agentId !== agentId || this.options.codexHome !== codexHome)
+      throw new Error('Original live native history owner unavailable');
+  }
+
+  readHistory(method: string, params: Record<string, unknown>): Promise<any> {
+    if (!['thread/list', 'thread/read', 'thread/turns/list', 'thread/items/list'].includes(method))
+      throw new Error('Native history lease is readonly');
+    return this.request(method, params);
+  }
+
   async inspectNativeCatalog(): Promise<ActiveCustomerNativeCatalog> {
     if (this.stopped || !this.nativeChildIsLive?.() || !this.threadId || !this.nativeChild || !this.options.codexHome || !path.isAbsolute(this.options.codexHome))
       throw new Error('Original live native Codex process is unavailable');
@@ -1077,6 +1132,8 @@ export class CodexNativeConversation {
       this.options.emit({ type: 'native.hook_evidence_failed' });
     }
     this.stopped = true;
+    if (this.options.startupDiagnostics?.().childClosed === false)
+      holdClosingCodexHistoryHome(this.options.codexHome);
     if (activeNativeConversations.get(this.options.sessionId) === this)
       activeNativeConversations.delete(this.options.sessionId);
     this.historyAbort.abort();
@@ -1107,6 +1164,7 @@ export interface CodexNativeInvocationOptions {
   cleanupFn: () => Promise<void>;
   terminateFn: (signal?: NodeJS.Signals) => Promise<void>;
   onTurnCompleted?: () => Promise<void>;
+      onHistoryBinding?: (threadId: string, rolloutPath?: string) => Promise<void>;
 
   resident?: boolean;
   assertResidentTurnAuthorized?: () => Promise<void>;
@@ -1267,6 +1325,7 @@ export const spawnCodexNativeInvocation = (initialOptions: CodexNativeInvocation
     mailbox: options.mailbox,
     tools: options.tools,
     onTurnCompleted: () => options.onTurnCompleted?.() ?? Promise.resolve(),
+    onHistoryBinding: (threadId, rolloutPath) => options.onHistoryBinding?.(threadId, rolloutPath) ?? Promise.resolve(),
     resident,
     beforeTurnSubmission: () => resident ? admission.promise : Promise.resolve(),
     startupDiagnostics: () => ({ childPid: child.pid ?? null, stdoutChars, stderrChars, stdoutLines, bufferedStdoutChars: buffer.length, stdinDestroyed: nativeStdin.destroyed, childClosed: closed !== null }),
@@ -1340,6 +1399,7 @@ export const spawnCodexNativeInvocation = (initialOptions: CodexNativeInvocation
     }
     terminate();
     closed = { code: failed ? 1 : code, signal: failed ? null : signal };
+    releaseCodexHistoryHomeLaunch(nativeCommand.env.CODEX_HOME);
     turn.close(closed.code, closed.signal);
     void cleanup();
     onNativeClosed?.();

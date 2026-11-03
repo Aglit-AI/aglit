@@ -194,3 +194,11 @@ Include one timed-out encryption handshake followed by a successful fresh read, 
 
 The native lock driver reported a lock-state timeout on this iOS build; do not
 count an acknowledged power-button command as verified screen-lock acceptance.
+
+For native Recent Chats acceptance, require `historySource: codex` and native thread
+IDs from the actual remote list/detail route. A passing loopback handler or Aglit
+transcript-cache response does not prove the web console uses native history;
+check for remote-router overrides. Exercise All employees with Anyone selected,
+a native chat absent from Aglit's transcript cache, and cold reads long enough to
+measure the client deadline. Forks must not inherit another thread's outbox,
+approvals, tool audits or live events.

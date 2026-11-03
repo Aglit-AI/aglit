@@ -1,3 +1,4 @@
+import { reserveCodexHistoryHomeForLaunch } from './codex-history-home-custody';
 import { singleton } from 'tsyringe';
 import fs from 'fs';
 import { createCodexNativeGuard } from './codex-native-hooks';
@@ -29,6 +30,7 @@ interface SpawnInvocationOptions {
     input: CodexNativeInput;
     mailbox: NativeUserMailbox;
     onTurnCompleted?: () => Promise<void>;
+    onHistoryBinding?: (threadId: string, rolloutPath?: string) => Promise<void>;
     resident?: boolean;
     assertResidentTurnAuthorized?: () => Promise<void>;
     canCloseResident?: () => Promise<boolean>;
@@ -37,7 +39,7 @@ interface SpawnInvocationOptions {
 
 interface ResidentCodexOwner {
   agentId: string; fingerprint: string; handle: CodexNativeInvocationHandle;
-  adopting?: boolean; retiring?: Promise<void>;
+  adopting?: boolean; retiring?: Promise<void>; threadId?: string;
 }
 
 @singleton()
@@ -85,7 +87,10 @@ export class ProviderProcessManagerService {
         const previousKey = env.CODEX_HOME ? path.resolve(env.CODEX_HOME) : null;
         const previous = previousKey ? this.residentCodex.get(previousKey) : undefined;
         if (previous) { await this.retireResident(previousKey!, previous); }
-        return spawnCodexNativeInvocation(nativeOptions);
+        if (!previousKey) throw Error('Original Codex home required');
+        const release = await reserveCodexHistoryHomeForLaunch(previousKey);
+        try { return spawnCodexNativeInvocation(nativeOptions); }
+        catch (error) { release(); throw error; }
       }
       // A fresh caller resolves this tuple before the original per-chat process is selected.
       const home = env.CODEX_HOME;
@@ -129,7 +134,7 @@ export class ProviderProcessManagerService {
           if (owner?.handle.canRetainNative() && !owner.adopting) await this.evictOtherIdle(key);
         };
         if (previous) {
-          if (previous.agentId === options.codexNative.agentId && previous.fingerprint === fingerprint && previous.handle.canRetainNative()) {
+          if (previous.agentId === options.codexNative.agentId && previous.fingerprint === fingerprint && previous.threadId === options.codexNative.input.resumeSessionId && previous.handle.canRetainNative()) {
             try {
               const handle = await previous.handle.reattachNative(nativeOptions);
               previous.handle = handle;
@@ -143,10 +148,19 @@ export class ProviderProcessManagerService {
         }
       } finally { if (previous) previous.adopting = false; }
       let nativePid: number | undefined;
+      const onHistoryBinding = nativeOptions.onHistoryBinding;
+      nativeOptions.onHistoryBinding = async (threadId, rolloutPath) => {
+        const owner = this.residentCodex.get(key);
+        if (owner?.handle.pid === nativePid) owner.threadId = threadId;
+        await onHistoryBinding?.(threadId, rolloutPath);
+      };
       nativeOptions.onNativeClosed = () => {
         if (this.residentCodex.get(key)?.handle.pid === nativePid) this.residentCodex.delete(key);
       };
-      const handle = spawnCodexNativeInvocation(nativeOptions);
+      const release = await reserveCodexHistoryHomeForLaunch(home);
+      let handle: CodexNativeInvocationHandle;
+      try { handle = spawnCodexNativeInvocation(nativeOptions); }
+      catch (error) { release(); throw error; }
       nativePid = handle.pid;
       this.residentCodex.set(key, {agentId: options.codexNative.agentId, fingerprint, handle});
 

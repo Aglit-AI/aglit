@@ -64,6 +64,10 @@ const runtimeHelperFiles = [
 ];
 
 const directoriesToCopy = [
+  {
+    source: path.join(projectRoot, 'packages', 'runtime-api', 'provider', 'history-import'),
+    target: path.join(runtimeScriptsDir, 'history-import'),
+  },
   // FFmpeg is resolved from the canonical app.asar.unpacked/node_modules tree.
   // Keep one binary rather than copying a second provider tree into scripts/vendor.
 ];

@@ -1,3 +1,4 @@
+import { prepareNativeSessionHistory, persistNativeSessionHistory } from '../provider/codex-session-history';
 import { SessionEventStream } from '@aglit-ai/runtime-api/provider/session-store';
 import type { CodexAmbientContext } from '../provider/codex-native-ambient-context';
 import { isOwnedResidentCodexProcess, idleResidentCodexHookGeneration } from '../provider/codex-native-invocation';
@@ -15,7 +16,6 @@ import {
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import Database from 'better-sqlite3';
 import { container, inject, singleton } from 'tsyringe';
 import { Agent } from 'undici';
 import { PendingUserMessageService } from './pending-user-message-service';
@@ -2135,14 +2135,10 @@ const readJsonObjectFile = (filePath: string): Record<string, unknown> | null =>
 
 /** Native Codex owns its session index; no transcript or CLI-log reconstruction. */
 export const readCodexNativeSessionId = (sessionPath: string): string | null => {
-  const statePath = path.join(sessionPath, '.codex-home', '.codex', 'state_5.sqlite');
-  if (!fs.existsSync(statePath)) return null;
-  let database: Database.Database | null = null;
-  try {
-    database = new Database(statePath, { readonly: true, fileMustExist: true, timeout: 100 });
-    const row = database.prepare('SELECT id FROM threads WHERE archived = 0 ORDER BY created_at DESC, id DESC LIMIT 1').get() as { id?: unknown } | undefined;
-    return typeof row?.id === 'string' && row.id.trim() ? row.id : null;
-  } finally { database?.close(); }
+  const binding = readJsonObjectFile(path.join(sessionPath, 'session-config.json'))?.nativeCodexHistory;
+  if (!binding || typeof binding !== 'object' || Array.isArray(binding)) return null;
+  const id = (binding as Record<string, unknown>).threadId;
+  return typeof id === 'string' && /^[A-Za-z0-9][A-Za-z0-9_-]{0,255}$/.test(id) ? id : null;
 };
 
 const listPendingNativeApprovalSessionIds = (): Set<string> => {
@@ -4700,6 +4696,10 @@ export class ChatOrchestratorService {
     const endTotalTiming = timeStart(`startInvocation (${request.provider})`);
     const { agentId, sessionId, sessionPath, workingDirectory, additionalEnv } = request;
     PathManager.assertRuntimeOwnedSessionPath(sessionPath);
+    const nativeHistoryStorage = container.resolve<FileStorageManager>('StorageManager');
+    const nativeHistory = await prepareNativeSessionHistory(nativeHistoryStorage, agentId, sessionId, request.codexResumeSessionId);
+    request.codexResumeSessionId = nativeHistory.binding?.threadId ?? null;
+
     appendProviderStartupStage(sessionPath, 'start_invocation_entered', {
       provider: request.provider,
       sessionId,
@@ -5296,6 +5296,14 @@ configEnv.OPENAI_MODEL = requestedModel;
       cwd,
       displayCommand,
       codexNative: {
+        onHistoryBinding: async (threadId, rolloutPath) => {
+          await persistNativeSessionHistory(nativeHistoryStorage, nativeHistory.scope, {
+            version: 1, originalDeviceId: nativeHistory.scope.originalDeviceId, agentId,
+            accountNamespace: nativeHistory.scope.accountNamespace,
+            originalCodexHome: nativeHistory.scope.originalCodexHome, threadId,
+            ...(rolloutPath ? { rolloutPath } : {}),
+          });
+        },
               sessionId,
               agentId,
               resident: process.platform === 'win32' && process.env.AGLIT_LOCAL_GUEST === '1' && request.isSubInvocation !== true && request.retainCodexProcess === true,

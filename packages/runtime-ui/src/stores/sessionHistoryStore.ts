@@ -409,6 +409,7 @@ const loadRecentConversationSummaries = async (
   hasMore: boolean;
   nextOffset: number;
   unavailableTargets?: RecentChatTarget[];
+  partialHistory?: boolean;
 }> => {
   if (shouldSuppressRemoteHistory()) {
     return {
@@ -449,13 +450,14 @@ const loadRecentConversationSummaries = async (
     const readTarget = async (target: RecentChatTarget) => {
       const request = {
         deviceId: target.deviceId,
-        limit: normalizedOffset + limit,
+        limit: Math.min(100, normalizedOffset + limit),
         offset: 0,
         ...(normalizedAgentId ? { agentId: normalizedAgentId } : {}),
         ...(remoteAuthUserEmail ? { remoteAuthUserEmail } : {}),
         ...(showHiddenChats ? { includeHidden: true } : {}),
       };
-      const signal = AbortSignal.timeout(12000);
+      // Native history may open several original homes; bound the whole employee read.
+      const signal = AbortSignal.timeout(45000);
       // The inventory only selects a target. Each read still proves possession of
       // that device's verified channel and decodes its authenticated response.
       const path = new URL(
@@ -469,25 +471,36 @@ const loadRecentConversationSummaries = async (
       const selectedNativeTarget = nativeContext &&
         target.deviceId === getNativeRemoteDeviceId() &&
         target.deviceId === getRemoteDeviceId();
-      const data = (selectedNativeTarget
-        // Installed native clients already hold this exact selected channel.
-        ? await getRuntimeAPI().fetchJson('GET', `/chats${path.search}`, undefined, { signal })
-        : nativeContext
-          ? await requestNativeDeviceRecentChats({ ...request, signal })
-          : await requestScopedRemoteJson(
-              target,
-              `${path.pathname}${path.search}`,
-              'GET',
-              undefined,
-              { signal }
-            )) as {
+      type NativeRecentPage = {
+        historySource?: string;
         summaries?: RemoteSummaryLike[];
         defaultSummaries?: RemoteSummaryLike[];
         totalCount?: number;
         hasMore?: boolean;
       };
-      if (!data || !Array.isArray(data.summaries))
-        throw new Error('Recent chat summaries unavailable');
+      const desired = normalizedOffset + limit;
+      const data = { historySource: 'codex', summaries: [] as RemoteSummaryLike[],
+        defaultSummaries: [] as RemoteSummaryLike[], totalCount: 0, hasMore: true };
+      while (data.summaries.length < desired && data.hasMore) {
+        signal.throwIfAborted();
+        request.offset = data.summaries.length;
+        request.limit = Math.min(100, desired - request.offset);
+        path.searchParams.set('offset', String(request.offset));
+        path.searchParams.set('limit', String(request.limit));
+        const page = (selectedNativeTarget
+          ? await getRuntimeAPI().fetchJson('GET', `/chats${path.search}`, undefined, { signal })
+          : nativeContext
+            ? await requestNativeDeviceRecentChats({ ...request, signal })
+            : await requestScopedRemoteJson(target, `${path.pathname}${path.search}`, 'GET', undefined, { signal })) as NativeRecentPage;
+        if (!page || !Array.isArray(page.summaries) || page.historySource !== 'codex' ||
+            typeof page.hasMore !== 'boolean') throw new Error('Native Codex recent chat summaries unavailable');
+        if (!page.summaries.length && page.hasMore) throw new Error('Native recent chat page did not advance');
+        if (!request.offset) data.defaultSummaries = page.defaultSummaries ?? [];
+        data.summaries.push(...page.summaries);
+        if (data.summaries.length > 2000) throw new Error('Native recent chat prefix exceeds its read budget');
+        data.totalCount = Math.max(data.totalCount, page.totalCount ?? data.summaries.length);
+        data.hasMore = page.hasMore;
+      }
       return {
         ...data,
         defaultSummaries: (data.defaultSummaries ?? [])
@@ -556,6 +569,7 @@ const loadRecentConversationSummaries = async (
     return {
       summaries: consumedPage.filter(summary => !isInternalHiddenConversationId(summary.id)),
       unavailableTargets,
+      partialHistory: results.some(result => result.status === 'rejected'),
       nextOffset: normalizedOffset + consumedPage.length,
       defaultSummaries: pages.flatMap(page => page.defaultSummaries),
       totalCount: pages.reduce(
@@ -783,7 +797,7 @@ export const useSessionHistoryStore = create<SessionHistoryState>((set, get) => 
           ...cached.page,
           defaultSummaries: cached.page.defaultSummaries ?? [],
           loading: false,
-          recentHistoryError: null,
+          recentHistoryError: cached.page.partialHistory ? "Some employees' Codex chats could not be loaded." : null,
         });
         recentConversationsActiveScopeKey = scopeKey;
         recentConversationsActiveFilterKey = filterKey;
@@ -916,7 +930,7 @@ export const useSessionHistoryStore = create<SessionHistoryState>((set, get) => 
 
           return {
             summaries: mergedSummaries,
-            recentHistoryError: null,
+            recentHistoryError: data.partialHistory ? "Some employees' Codex chats could not be loaded." : null,
             defaultSummaries: [...(data.defaultSummaries ?? []), ...retainedDefaults],
             totalCount: shouldPreserveRemoteRows
               ? state.totalCount
