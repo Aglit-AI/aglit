@@ -41,7 +41,7 @@ function validateArchive({ appPath, expectedBundleId, expectedBuild, expectedVer
   }
   // Objective-C class metadata survives Release symbol stripping. Require the
   // compiled class itself, rather than a source/plist string in the executable.
-  const symbols = execFileSync('/usr/bin/nm', ['-gjU', '-s', '__DATA', '__objc_data', executable], {
+  const symbols = execFileSync('/usr/bin/nm', ['-jU', '-s', '__DATA', '__objc_data', executable], {
     encoding: 'utf8', timeout: 30000, maxBuffer: 16 * 1024 * 1024,
   }).split(/\r?\n/);
   const symbol = '_OBJC_CLASS_$__TtC' + module.length + module + scene.name.length + scene.name;

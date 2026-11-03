@@ -1819,6 +1819,14 @@ async function uploadToAppStore(ipaPath) {
   const appStoreConnectAppId = process.env.ASC_APP_ID || process.env.APP_STORE_CONNECT_APP_ID;
   // Cloud builds may advance their build number without rewriting this checkout.
   const { bundleId, version, build } = artifact;
+  if (appStoreConnectAppId) {
+    if (!/^\d{1,32}$/.test(appStoreConnectAppId)) throw new Error('Invalid App Store Connect upload app ID');
+    const config = resolveAppStoreConnectApiConfig();
+    const app = await ascRequest(createAppStoreConnectJwt(config), `/apps/${appStoreConnectAppId}`);
+    if (app?.data?.id !== appStoreConnectAppId || app.data.attributes?.bundleId !== bundleId) {
+      throw new Error('App Store Connect upload app does not match the signed artifact bundle ID');
+    }
+  }
   if (ascUploadConfig) {
     await authorizePipelineRelease();
     log(`Using App Store Connect API key upload auth (key=${ascUploadConfig.keyId})`);
