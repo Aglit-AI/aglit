@@ -157,6 +157,15 @@ export class OnDeviceComputer {
   }
   async providerStatus() { this.providerConnected = await this.adapter.connected(); return this.providerConnected; }
   providerModels() { return this.adapter.models(); }
+  async updateModelSelection(provider: string, model: string) {
+    if (!this.configuration || provider !== this.configuredProvider) throw new Error('Connect the selected provider in computer setup first');
+    if (!(await this.providerModels()).some(candidate => candidate.id === model)) throw new Error('Choose an available account model');
+    await this.configure({ ...this.configuration, model });
+  }
+  async updateSystemPrompt(system_prompt: string) {
+    if (!this.configuration) throw new Error('Finish computer setup first');
+    await this.configure({ ...this.configuration, system_prompt });
+  }
   get supportsChatGPT() { return this.adapter.available; }
   clearConversation() { if (this.activeTurn) throw new Error('Stop the current turn first'); this.adapter.clear(); this.events = []; }
 
@@ -177,6 +186,7 @@ export class OnDeviceComputer {
 
   private async configure(input: ConfigureOnDeviceComputerInput) {
     if (this.activeTurn || this.providerBusy) throw new Error('Stop the current operation before changing configuration');
+    validateNativeInput(RUNTIME_API_ROUTE_DEFS.configureOnDeviceComputer.requestBodySchema!, input);
     const normalized = { provider: input.provider ?? this.selectedProvider, name: input.name.trim(), assistant_name: input.assistant_name.trim(), model: input.model.trim(), ...(input.system_prompt !== undefined ? { system_prompt: input.system_prompt } : {}) };
     if (!normalized.name || !normalized.assistant_name || !normalized.model) throw new Error('Complete the computer name, assistant name and model');
     if (normalized.provider !== this.selectedProvider || !this.providerConnected) throw new Error('Connect and verify the selected provider first');
