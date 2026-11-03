@@ -55,4 +55,12 @@ function localCommit(directory,sha){
   need(/^[a-f0-9]{40}$/.test(sha));
   cp.execFileSync('git',['cat-file','-e',sha+'^{commit}'],{cwd:directory,timeout:10000,stdio:['ignore','pipe','pipe'],env:{...process.env,GIT_NO_LAZY_FETCH:'1',GIT_TERMINAL_PROMPT:'0'}});
 }
-module.exports={validate,parseResponse,observe,localCommit};
+function admissionHead(directory,branch,transport,expected,admitted){
+  try {
+    need(/^[a-f0-9]{40}$/.test(expected)&&admitted===expected);
+    const current=observe(directory,branch,transport);need(current===expected);return current;
+  } catch {
+    throw Object.assign(Error('Original owner source changed or became unavailable before native admission'),{code:'PACKAGE_SOURCE_READ_REFUSED'});
+  }
+}
+module.exports={validate,parseResponse,observe,localCommit,admissionHead};

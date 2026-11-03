@@ -179,8 +179,10 @@ async function run(command, args, options, config, beforeStart, onOutput, forwar
     if (child?.pid && closed && process.platform !== 'win32' && groupAlive()) error.nativeClosureUnconfirmed = true;
     // A reserve refusal before spawn owns no package process. The watcher
     // still closes in finally; an unconfirmed watcher overrides this outcome.
+    const sourceRefused = !child && !ready && error.code === 'PACKAGE_SOURCE_READ_REFUSED' && error.nativeClosureUnconfirmed !== true;
     const beforeSpawn = !child && !ready && error.capacityReason === 'low-space' && error.nativeClosureUnconfirmed !== true;
-    error.packageCommandClosed = (closed || beforeSpawn) && error.nativeClosureUnconfirmed !== true;
+    error.packageCommandClosed = (closed || beforeSpawn || sourceRefused) && error.nativeClosureUnconfirmed !== true;
+    if(sourceRefused)throw Object.assign(error,{packageCommandStarted:false,packageCommandPreSpawn:true});
     if (!child && !ready) throw Object.assign(error, { capacityReason: error.capacityReason || 'inventory', packageCommandStarted: false, packageCommandPreSpawn: beforeSpawn });
     throw error;
   } finally {
