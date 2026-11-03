@@ -22,7 +22,6 @@ import { CompanyEmailLoginDialog } from './components/CompanyEmailLoginDialog';
 import { ConfirmDialog, Dialog } from './components/Dialog';
 import { ErrorToastContainer } from './components/ErrorToast';
 import { installEmployeeChatLinkInterceptor } from './components/employeeChatLinkNavigation';
-import { Sidebar } from './components/Sidebar';
 import { ToastContainer } from './components/ToastNotification';
 import { UpdateDialogContainer } from './components/UpdateDialog';
 import { UpgradePlanDialog } from './components/UpgradePlanDialog';
@@ -30,10 +29,6 @@ import { UniversalChatDock } from './components/chat/multi-chat/UniversalChatDoc
 import { RemoteWorkspaceShellBoundary } from './components/aglit/RemoteWorkspaceShellBoundary';
 import { RemoteEmployeeUnavailable } from './components/aglit/RemoteEmployeeUnavailable';
 import { LocalEmployeeSetupPage } from './components/setup/LocalEmployeeSetupPage';
-import {
-  ProviderSetupDialog,
-  VisionProviderSetupDialog,
-} from './components/setup/ProviderSetupDialog';
 import { getApiBaseUrl } from './config/api';
 import {
   isBrowserHostedAppContext,
@@ -64,7 +59,6 @@ import { useWebPushNotifications } from './hooks/useWebPushNotifications';
 import { useWorkspace } from './hooks/useWorkspace';
 import { useWorkspaceBranding, useWorkspaceThemeStyle } from './hooks/useWorkspaceBranding';
 import { NewChatPage } from './pages/NewChatPage';
-import { RemoteTwoFactorPage } from './pages/RemoteTwoFactorPage';
 import { useAgentStore } from './stores/agentStore';
 import { View, usePageStore } from './stores/pageStore';
 import { useProfileNavigationStore } from './stores/profileNavigationStore';
@@ -88,6 +82,11 @@ import { type SetupStepKey } from './utils/setupChecks';
 import { getUserTierFromPlan } from './utils/subscriptionPlans';
 
 // Load secondary pages only when the user opens them.
+const Sidebar = lazy(() => import('./components/Sidebar').then(module => ({ default: module.Sidebar })));
+const ProviderSetupDialog = lazy(() => import('./components/setup/ProviderSetupDialog').then(module => ({ default: module.ProviderSetupDialog })));
+const VisionProviderSetupDialog = lazy(() => import('./components/setup/ProviderSetupDialog').then(module => ({ default: module.VisionProviderSetupDialog })));
+const RemoteTwoFactorPage = lazy(() => import('./pages/RemoteTwoFactorPage').then(module => ({ default: module.RemoteTwoFactorPage })));
+
 const TasksPage = lazy(() => import('./pages/TasksPage').then(module => ({ default: module.TasksPage })));
 const WorkspacePage = lazy(() => import('./pages/aglits/WorkspacePage').then(module => ({ default: module.WorkspacePage })));
 const AppsPage = lazy(() => import('./pages/apps/AppsPage').then(module => ({ default: module.AppsPage })));
@@ -331,12 +330,12 @@ function RemoteScopedApp() {
   }, [shouldRedirectBrowserHostedRemoteLogin]);
 
   if (remote.status === 'needs_2fa') {
-    return <RemoteTwoFactorPage
+    return <React.Suspense fallback={<div className="flex h-screen items-center justify-center"><div className="aglit-remote-loading-mark" aria-label="Loading Aglit" /></div>}><RemoteTwoFactorPage
       onComplete={remote.onTwoFactorComplete}
       targetDeviceName={remote.remoteHeaderDevices.find(
         device => device.deviceId === remote.remoteHeaderSelectedDeviceId
       )?.deviceName}
-    />;
+    /></React.Suspense>;
   }
 
   // Employee connection failures must never replace account navigation. This
@@ -2233,7 +2232,7 @@ function AppShell({
         }`}
       >
         {showSharedShell ? (
-          <Sidebar
+          <React.Suspense fallback={null}><Sidebar
             onNavigate={handleSidebarClick}
             currentView={effectiveView}
             collapsed={sidebarCollapsed}
@@ -2243,7 +2242,7 @@ function AppShell({
             remoteAccountSecondaryLabel={effectiveRemoteAccountSecondaryLabel}
             onRemoteAccountLogout={effectiveOnRemoteAccountLogout}
             canAccessWorkspacePage={canAccessWorkspacePage}
-          />
+          /></React.Suspense>
         ) : null}
 
         <main className="relative flex-1">
@@ -2428,13 +2427,13 @@ function AppShell({
       ) : null}
 
       {!remoteScoped && initialSetupChecked && showProviderSetupDialog && (
-        <ProviderSetupDialog isOpen={showProviderSetupDialog} onClose={handleCloseProviderSetup} />
+        <React.Suspense fallback={null}><ProviderSetupDialog isOpen={showProviderSetupDialog} onClose={handleCloseProviderSetup} /></React.Suspense>
       )}
       {!remoteScoped && initialSetupChecked && showVisionProviderSetupDialog && (
-        <VisionProviderSetupDialog
+        <React.Suspense fallback={null}><VisionProviderSetupDialog
           isOpen={showVisionProviderSetupDialog}
           onClose={handleCloseVisionProviderSetup}
-        />
+        /></React.Suspense>
       )}
 
       <Dialog
