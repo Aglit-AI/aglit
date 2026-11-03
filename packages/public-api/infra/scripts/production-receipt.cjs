@@ -116,6 +116,14 @@ function reconciledPublication(prior,expectedAfter){
   if(saved.nativeClosure.observedAt>saved.reconciledAt)proof.fail();
   files.unchanged(file,held);files.unchanged(path.join(capsule,'intent.json'),original);files.unchanged(path.join(capsule,'pending-selection.json'),pending);
 }
+async function withArtifactImport(action){
+  if(typeof action!=='function')proof.fail();
+  // The same native SQLite lease excludes all four-Worker publications.
+  if(selection(files.read(selector))?.status==='pending')proof.fail();
+  const stateRoot=path.dirname(store);if(!fs.existsSync(stateRoot))fs.mkdirSync(stateRoot,{mode:0o700});files.directory(stateRoot);
+  await files.privateDirectory(store);const heldLease=lease();
+  try{if(selection(files.read(selector))?.status==='pending')proof.fail();return await action();}finally{heldLease.close();}
+}
 async function beginPublication(options={}){
   let preflightPhase='publication-options',heldLease;
   try{
@@ -304,4 +312,4 @@ async function verifyProduction(){
   console.log('[public-api-verification] Exact four-Worker publication, UI content and unauthenticated boundaries verified at '+value.sourceCommit);
   }finally{heldLease.close();}
 }
-module.exports={beginPublication,verifyProduction,reconcilePendingPublication,rejectedOutput,inactiveOutput};
+module.exports={withArtifactImport,beginPublication,verifyProduction,reconcilePendingPublication,rejectedOutput,inactiveOutput};

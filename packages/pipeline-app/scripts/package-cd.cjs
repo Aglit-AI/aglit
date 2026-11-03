@@ -103,7 +103,7 @@ function write(file, value) {
   fs.writeFileSync(temporary, `${JSON.stringify(value, null, 2)}\n`, { mode: 0o600 });
   fs.renameSync(temporary, file);
 }
-async function run(directory, args, sourceCommit, stateDirectory, onCommand, nativeBuildInput, recorder, stepId, employeeId, sourceAdmission, macNotaryProfile) {
+async function run(directory, args, sourceCommit, stateDirectory, onCommand, nativeBuildInput, recorder, stepId, employeeId, sourceAdmission, macNotaryProfile, artifactImport) {
   const command = nativePackageManager('pnpm');
   const env = { ...process.env, NX_DAEMON:'false', AGLIT_PACKAGE_CD_SOURCE_COMMIT: sourceCommit, AGLIT_PACKAGE_CD_STATE_DIRECTORY:stateDirectory };
   delete env[sourcePolicy.ENV];
@@ -118,8 +118,23 @@ async function run(directory, args, sourceCommit, stateDirectory, onCommand, nat
     if(process.platform!=='darwin'||args.length!==4||args[0]!=='--dir'||args[1]!=='packages/desktop-app'||args[2]!=='run'||typeof macNotaryProfile!=='string'||!/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(macNotaryProfile))throw Error('Mac Desktop notarization profile scope changed');
     env.APPLE_NOTARY_PROFILE=macNotaryProfile;
   }
-  const execute=(begin,onOutput)=>storage.run(command.executable,[...command.args,...args],{cwd:directory,stdio:'inherit',shell:false,env},storage.configuration(directory,stateDirectory),()=>{onCommand?.();begin?.();sourceAdmission?.(env);},onOutput);
-  return recorder?recorder.run(stepId,env,execute):execute();
+  if(artifactImport!==undefined){
+    object(artifactImport,['builderRunId','targetId'],'PublicAPI artifact import');
+    if(stepId!=='build'||args.length!==4||args[0]!=='--dir'||args[1]!=='packages/public-api'||args[2]!=='run'||!/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(artifactImport.builderRunId||'')||!/^[a-z0-9][a-z0-9-]{0,63}$/.test(artifactImport.targetId||'')||nativeBuildInput!==undefined||employeeId!==undefined)throw Error('Closed PublicAPI build artifact import required');
+  }
+  const execute=async(begin,onOutput)=>{
+    const executable=artifactImport?process.execPath:command.executable;
+    const selected=artifactImport?[path.join(directory,'scripts/deploy/public-api-artifact-handoff.cjs'),'--import','--target',artifactImport.targetId,'--source',sourceCommit,'--run',artifactImport.builderRunId]:[...command.args,...args];
+    const result=await storage.run(executable,selected,{cwd:directory,stdio:'inherit',shell:false,env},storage.configuration(directory,stateDirectory),()=>{onCommand?.();begin?.();sourceAdmission?.(env);},onOutput);
+    if(artifactImport){
+      const state=JSON.parse(fs.readFileSync(path.join(stateDirectory,artifactImport.targetId+'.json'),'utf8')),attempt=state.execution?.attempts.at(-1);
+      const receipt=require('../../../scripts/deploy/public-api-artifact-handoff.cjs').importedReceipt(stateDirectory,attempt.id);
+      if(receipt.value.sourceCommit!==sourceCommit||receipt.value.localRunId!==state.execution.run.id||receipt.value.localAttemptId!==attempt.id||receipt.value.provenance.builderRunId!==artifactImport.builderRunId)throw Error('Original import command receipt differs');
+      return {...result,artifactImport:receipt.value.provenance};
+    }
+    return result;
+  };
+  return recorder?recorder.run(stepId,env,execute,artifactImport?'artifact-import':undefined):execute();
 }
 
 function stageScript(stage,target) {
@@ -481,6 +496,10 @@ function releaseSignature(config, target) {
 }
 async function release(config, target, retry, stopped, recovery = {}) {
   target={...target}; // Freeze this invocation; later config reads cannot alter it.
+  if(recovery.publicApiArtifactImport!==undefined){
+    object(recovery.publicApiArtifactImport,['builderRunId'],'PublicAPI artifact import recovery');
+    if(target.package!=='packages/public-api'||recovery.stateFile!==undefined||!/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(recovery.publicApiArtifactImport.builderRunId||''))throw Error('Only an original configured PublicAPI import is supported');
+  }
   const directory = target.directory;
   const statusFile = recovery.stateFile || path.join(config.stateDirectory, `${target.id}.json`);
   let recorder;
@@ -642,7 +661,11 @@ async function release(config, target, retry, stopped, recovery = {}) {
         if(current!==sha||admittedHead!==sha)return;
         state.sourceAdmission=sourcePolicy.admit({state,target,stateFile:statusFile});persist();
         env[sourcePolicy.ENV]=JSON.stringify(state.sourceAdmission);
-      },target.macNotaryProfile);
+      },target.macNotaryProfile,recovery.publicApiArtifactImport&&{...recovery.publicApiArtifactImport,targetId:target.id});
+      if(recovery.publicApiArtifactImport){
+        const attempt=state.execution.attempts.at(-1),receipt=require('../../../scripts/deploy/public-api-artifact-handoff.cjs').importedReceipt(config.stateDirectory,attempt.id);
+        state.publicApiArtifactImport={file:receipt.file,sha256:receipt.sha256,provenance:receipt.value.provenance};
+      }
       if (recovery.stage === 'build') recoveredStage = true;
       state.phase = 'ready'; delete state.stage; await save();
     }

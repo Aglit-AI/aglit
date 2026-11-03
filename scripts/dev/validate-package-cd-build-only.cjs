@@ -32,6 +32,8 @@ async function validatePublicApi(root,pnpmVersion){
  await assert.rejects(()=>require(verifier).verifyReleaseSource(source,manualEnv),/manual releases require exact current origin\/master/);
  const reused=invoke();assert.equal(reused.status,0,reused.stderr);assert.equal(JSON.parse(reused.stdout.trim().split('\n').at(-1)).reused,true);assert.equal(JSON.parse(fs.readFileSync(stateFile)).execution.attempts.length,1);
  assert.notEqual(invoke(configFile,['--unknown','bad']).status,0);
+ const unsupportedConfig=path.join(root,'unsupported-package.json');fs.writeFileSync(unsupportedConfig,JSON.stringify({...config,targets:[{...config.targets[0],package:'packages/crypto'}]}));
+ assert.notEqual(invoke(unsupportedConfig).status,0);assert.equal(JSON.parse(fs.readFileSync(stateFile)).execution.attempts.length,1);
  const deferredConfig=path.join(root,'public-api-deferred.json'),capacity=path.join(root,'public-api-capacity.json');
  fs.writeFileSync(deferredConfig,JSON.stringify({...config,stateDirectory:path.join(root,'public-api-deferred-state')}));fs.writeFileSync(capacity,JSON.stringify({minimumBuildFreeBytes:Number.MAX_SAFE_INTEGER}));
  const deferred=invoke(deferredConfig,[],{...process.env,AGLIT_PIPELINE_RUNNER_CONFIG:capacity});assert.equal(deferred.status,75,deferred.stderr);assert.equal(JSON.parse(deferred.stdout.trim().split('\n').at(-1)).commandStarted,false);

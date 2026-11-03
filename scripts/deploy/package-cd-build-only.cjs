@@ -18,9 +18,10 @@ function completedBuild(config,target,source,stateFile,state){
     attempt.runId!==state.execution.run.id||state.execution.run.sourceCommit!==source||
     state.signature!==cd.releaseSignature(config,target))throw Error('Original completed build evidence differs');
  if(target.package==='packages/public-api'){
+  if(state.publicApiArtifactImport!==undefined)throw Error('Imported artifacts are not a local builder receipt');
   const plan=target.pipelinePlan,execution=state.execution;
   if(state.id!==target.id||state.package!==target.package||execution.run.pipelineId!==(config.report?.runner||'agle')+':'+target.id||
-     execution.config?.sourceCommit!==source||execution.config.file!==plan.file||execution.config.sha256!==plan.sha256||
+     execution.config?.sourceCommit!==source||execution.config.file!==plan.file||execution.config.sha256!==plan.sha256||execution.config.branch!==plan.branch||
      JSON.stringify(execution.steps)!==JSON.stringify(plan.steps)||state.sourceAdmission!==undefined)
    throw Error('Completed PublicAPI build execution differs from the committed plan');
   return {runId:execution.run.id,buildAttemptId:attempt.id};
