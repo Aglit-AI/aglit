@@ -60,6 +60,9 @@ export const deliverAssistantTimelineMessage = (
     ensureDirectory: true,
   });
   const normalizedContent = normalizeAssistantTimelineContent(content);
+  const toolExecutionId = typeof options.metadata?.toolExecutionId === 'string'
+    ? options.metadata.toolExecutionId.trim()
+    : '';
 
   try {
     ensureSessionTimeline(sessionPath);
@@ -74,7 +77,9 @@ export const deliverAssistantTimelineMessage = (
           : {};
       return (
         metadata.source === source &&
-        normalizeAssistantTimelineContent(entry.content) === normalizedContent
+        (toolExecutionId
+          ? metadata.toolExecutionId === toolExecutionId
+          : normalizeAssistantTimelineContent(entry.content) === normalizedContent)
       );
     });
     if (existingEntry) {

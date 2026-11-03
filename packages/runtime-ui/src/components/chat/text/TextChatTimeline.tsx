@@ -531,6 +531,8 @@ export function buildTimelineItems(
     if (!candidate || candidate.trim().length === 0) {
       return null;
     }
+    // Only the runtime can resolve agent knowledge into the spoken reply.
+    if (/\$\{knowledge:/i.test(candidate)) return null;
     return stripNamespaceMarkers(candidate);
   };
   const resolveRespondToUserResultText = (tool: ToolExecutionRecord): string => {
@@ -1088,6 +1090,15 @@ export function buildTimelineItems(
     );
   };
   if (session.toolExecutions?.length) {
+    const persistedSpeechExecutionIds = new Set(
+      sourceMessages.flatMap(message => {
+        const metadata = message.metadata as Record<string, unknown> | undefined;
+        return message.role === 'assistant' &&
+          typeof metadata?.toolExecutionId === 'string' && metadata.toolExecutionId.trim()
+          ? [metadata.toolExecutionId.trim()]
+          : [];
+      })
+    );
     const assistantTextTools = filterExecuteToolsChildExecutions(session.toolExecutions);
     const filteredAssistantTextTools = hidePrewarmGreeting
       ? assistantTextTools.filter(tool => !shouldSuppressPrewarmTool(tool))
@@ -1100,6 +1111,7 @@ export function buildTimelineItems(
         return;
       }
       const synthesizedToolKey = resolveToolExecutionKey(tool, `terminal-synthesized-${toolIndex}`);
+      if (speakText && persistedSpeechExecutionIds.has(synthesizedToolKey)) return;
       if (attachedFinalizationToolKeys.has(synthesizedToolKey)) {
         // A speak execution attached to a reasoning entry still needs its own visible timeline
         // card. Only suppress it when that attached entry already represents the spoken text.
