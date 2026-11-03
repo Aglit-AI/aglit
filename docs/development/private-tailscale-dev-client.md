@@ -11,8 +11,9 @@ private development environment with its own accounts and storage.
 
 All service listeners bind to `127.0.0.1`. Tailscale Serve forwards tailnet TCP
 443 to the local TLS gateway on 58443, preserving `aglit.app` in the address bar.
-Cloudflare supplies DNS only for this stack. No Cloudflare Tunnel or Funnel is
-used. DNS points apex and wildcard names to Agle's Tailscale address. Existing
+Cloudflare supplies DNS and, when local sender credentials are absent, the real
+email connection described below. No Cloudflare Tunnel or Funnel is used. DNS
+points apex and wildcard names to Agle's Tailscale address. Existing
 explicit legacy DNS records are separate and are not changed by these helpers.
 
 - `scripts/dev/tailscale-dev-gateway.cjs <private gateway.json>`: TLS and hostname
@@ -20,7 +21,7 @@ explicit legacy DNS records are separate and are not changed by these helpers.
   shortcuts and production redirects.
 - `scripts/dev/start-private-dev-api.cjs`: local Wrangler Worker, new signing
   keys, isolated KV/R2/DO persistence under
-  `~/.aglit-ai/development/private-dev-api`.
+  `~/.aglit-ai/development/private-dev-api`, and real email delivery by default.
 - `scripts/dev/start-private-dev-web.cjs`: existing website, app and Desktop Vite
   configurations, isolated caches, source aliases and private HMR routing.
 - `packages/mobile-app/scripts/prepare-development-client.cjs <new output> --build <number> --native-ref <commit>`:
@@ -121,9 +122,23 @@ never mobile simulators.
 
 The local API starts with no production identities or devices. Initialize only
 an authorized development owner, then use the normal email challenge/session
-flow. Without separate development mail credentials, email codes are logged
-locally; there is no fixed code or authentication bypass. Do not copy production
-mail credentials into the development environment.
+flow. Real email is the default: configured local sender credentials are used
+directly. Otherwise, `private-dev-email.cjs` starts a sender-only remote development
+preview with the existing sender credentials retained in Cloudflare. It binds no
+production routes or data stores. This fallback requires the operator's existing
+authorized Cloudflare development session; do not copy that CLI profile or grant
+other employees production access to enable development. Provision separate
+development sender credentials on those machines instead.
+
+The local API owns this sender child over IPC, rotates its private loopback token
+on startup, and shuts it down on exit. Sender failure restarts the local API rather
+than silently falling back to logged codes. Generated settings are private and
+separate from the original `.dev.vars`; local signing keys, account sessions and
+KV/R2/DO data survive reconnects. No manual temporary sender setup is required.
+Messages really leave the system, including login codes and invitations. Gmail
+and the Cloudflare sender connection require network access; these provider
+boundaries are not offline emulation. Never copy production mail credentials
+into the development environment or replace account verification with a fixed code.
 
 TLS material is private under `~/.aglit-ai/development/private-dev-access`.
 The initial certificate expires January 30, 2027. Renewal is not automated;

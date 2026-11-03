@@ -397,7 +397,7 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
       if (!view.run) blockers.push(name + ': native run identity has not been reported.');
       if (view.management) for (const step of view.definition.steps) if (view.management.gates[step.id] === false) blockers.push(name + ': ' + stepName(step) + ' progression is disabled.');
     }
-    return { views, blockers, label: blockers.length ? failed ? 'Blocked' : setup ? 'Setup needed' : 'Blocked' : 'Continuous deployment', style: blockers.length ? 'blocked' : 'good' };
+    return { views, blockers, label: blockers.length ? failed ? 'Blocked' : setup ? 'Setup needed' : 'Blocked' : 'Progression enabled', style: blockers.length ? 'blocked' : 'good' };
   }
   function cdBadge(selected: PipelinePageRoute) { const state = pipelineState(selected), badge = element('span', state.label, 'status cd-badge ' + state.style); badge.title = state.blockers.join(' ') || 'All configured command progressions are enabled.'; return badge; }
   const openHistoryPages = new Set<string>();
