@@ -187,7 +187,7 @@ diff --git a/out/targets/archive.d.ts b/out/targets/archive.d.ts
 diff --git a/out/targets/nsis/nsisScriptGenerator.js b/out/targets/nsis/nsisScriptGenerator.js
 --- a/out/targets/nsis/nsisScriptGenerator.js
 +++ b/out/targets/nsis/nsisScriptGenerator.js
-@@ -3,6 +3,7 @@
+@@ -3,18 +3,23 @@
  exports.NsisScriptGenerator = void 0;
  exports.nsisEscapeString = nsisEscapeString;
  const builder_util_1 = require("builder-util");
@@ -195,7 +195,13 @@ diff --git a/out/targets/nsis/nsisScriptGenerator.js b/out/targets/nsis/nsisScri
  class NsisScriptGenerator {
      constructor() {
          this.lines = [];
-@@ -14,7 +15,10 @@
+     }
+     addIncludeDir(file) {
+-        this.lines.push(`!addincludedir "${file}"`);
++        const includeDirectory = process.platform === "win32" && path.isAbsolute(file) ? path.toNamespacedPath(file) : file;
++        this.lines.push(`!addincludedir "${includeDirectory}"`);
+     }
+     addPluginDir(pluginArch, dir) {
          this.lines.push(`!addplugindir /${pluginArch} "${dir}"`);
      }
      include(file) {
