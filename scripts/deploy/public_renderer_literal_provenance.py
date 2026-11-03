@@ -23,6 +23,8 @@ OPTIONAL_SOURCE_PATHS = (
     'packages/host-setup-shared/src/ui/subscription-copy.json',
     'packages/desktop-app/src/components/settings/SharedSubscriptionSettings.tsx',
     'packages/runtime-ui/src/components/settings/SharedSubscriptionSettings.tsx',
+    'packages/runtime-ui/src/management/pipelines/remote-browser.mts',
+    'packages/runtime-ui/src/management/teams/browser.ts',
 )
 _IDENTIFIER = rb'[A-Za-z_$][A-Za-z0-9_$]{0,63}'
 _INTRO_KEYS = ('titleLead', 'titleEnd', 'description', 'platformTitle',
@@ -56,6 +58,12 @@ _HOISTED_INTRO_CONTACT = re.compile(
     rb',){0,15}' + _IDENTIFIER + rb':' + _IDENTIFIER + rb')\}')
 # Patterns are fixed reviewed compiler forms, never constructed from artifacts.
 _RULES = (
+    ('pipeline-repository-example', OPTIONAL_SOURCE_PATHS[5],
+     b"repository.placeholder = 'git@github.com:organization/repository.git';",
+     rb'(?<![A-Za-z0-9_$])' + _IDENTIFIER + rb'\.placeholder=(?P<quote>[`\"\'])(?P<public1>git@github\.com):organization/repository\.git(?P=quote)'),
+    ('teams-management-invite-example', OPTIONAL_SOURCE_PATHS[6],
+     b"email.placeholder = 'person@example.com';",
+     rb'(?<![A-Za-z0-9_$])' + _IDENTIFIER + rb'\.placeholder=(?P<quote>[`\"\'])(?P<public1>person@example\.com)(?P=quote)'),
     ('company-login-example-pair', SOURCE_PATHS[0],
      b"return isRemoteScopedLink ? 'allen@aglit.ai' : 'name@example.com';",
      rb'\?`(?P<public1>name@company\.com)`:`(?P<public2>name@example\.com)`'),
@@ -95,15 +103,15 @@ class Provenance:
                 or type(blobs) is not dict
                 or not set(SOURCE_PATHS) <= set(blobs) <= set(SOURCE_PATHS + OPTIONAL_SOURCE_PATHS)
                 or len(set(blobs) & set(OPTIONAL_SOURCE_PATHS[:2])) not in (0, 2)
-                or (OPTIONAL_SOURCE_PATHS[2] in blobs) != (sum(name in blobs for name in OPTIONAL_SOURCE_PATHS[3:]) == 1)
-                or sum(name in blobs for name in OPTIONAL_SOURCE_PATHS[3:]) > 1
+                or (OPTIONAL_SOURCE_PATHS[2] in blobs) != (sum(name in blobs for name in OPTIONAL_SOURCE_PATHS[3:5]) == 1)
+                or sum(name in blobs for name in OPTIONAL_SOURCE_PATHS[3:5]) > 1
                 or any(type(value) is not bytes or not 0 < len(value) <= 2 * 1024**2
                        for value in blobs.values())):
             raise ValueError('Exact bounded renderer source blobs required')
         self._source = source
         self._hashes = {name: _sha(value) for name, value in blobs.items()}
         self._rules = [(role, name, snippet, re.compile(pattern))
-                       for role, name, snippet, pattern in _RULES if snippet in blobs[name]]
+                       for role, name, snippet, pattern in _RULES if snippet in blobs.get(name, b'')]
         self._intro_contact = False
         self._intro_keys = None
         if all(name in blobs for name in OPTIONAL_SOURCE_PATHS[:2]):
@@ -125,7 +133,7 @@ class Provenance:
                 self._rules.append(('product-intro-public-contact', OPTIONAL_SOURCE_PATHS[0],
                     _INTRO_CONTACT, re.compile(rb'(?<![A-Za-z0-9_$])enterpriseEmail:'
                     rb'(?P<quote>[`\"\'])(?P<public1>support@aglit\.ai)(?P=quote)')))
-        self._subscription_consumer = next((name for name in OPTIONAL_SOURCE_PATHS[3:] if name in blobs), None)
+        self._subscription_consumer = next((name for name in OPTIONAL_SOURCE_PATHS[3:5] if name in blobs), None)
         self._subscription_keys = ({
             _SUBSCRIPTION_COPY_SHA256: _SUBSCRIPTION_KEYS,
             _SUBSCRIPTION_REMOTE_LOGIN_COPY_SHA256:
