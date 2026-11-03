@@ -8,6 +8,7 @@ import { customerGuestConsoleReceipt } from '../middleware/customer-guest-consol
 import { resolveInitSessionAgentId } from '../services/chat/session-init-agent-resolver';
 import { createChatViewedUpdateHandler } from './chat-viewed-update-handler';
 import { createApprovalOversightHandlers } from './approval-oversight-handler';
+import { createCodexNativeVoiceHandler } from './codex-native-voice-handler';
 import { requireBiometricToolApproval } from '../services/tool/first-party-providers/system/tools/biometric-approval';
 import { createPendingChatMessageHandler } from './pending-chat-message-handler';
 import { streamTaskChanges } from './task-changes-stream';
@@ -1267,8 +1268,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
       const authenticatedRequest = req as RemoteAccessRequest;
       await assertNativeHistoryRequestAccess(req, storageManager);
       const nativeAgentId = localScope?.agentId ?? authenticatedRequest.agentId ?? agentId ??
-        await resolveInitSessionAgentId(agentManagementService, storageManager, 'root-agent',
-          isSourceDevelopmentSdkRuntime() ? null : (await getConfiguredTeamId(storageManager)) ?? null);
+        (await agentManagementService.getInstalledEmployee()).id;
       if (!nativeAgentId) throw new NativeHistoryAccessError('The installed employee is unavailable for native history');
       const result = await listNativeEmployeeConversations(storageManager, nativeAgentId, { limit, offset, signal: cancellation.signal });
 
@@ -1403,7 +1403,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
       Array.isArray(agentIdQuery) ? agentIdQuery[0] : agentIdQuery
     );
     const explicitAgentId = bodyAgentId ?? queryAgentId;
-    const teamConfigurationId = await getConfiguredTeamId(storageManager);
+    const teamConfigurationId = isSourceDevelopmentSdkRuntime() ? undefined : await getConfiguredTeamId(storageManager);
     const normalizedAgentId = await resolveInitSessionAgentId(agentManagementService, storageManager, explicitAgentId, teamConfigurationId ?? null);
     console.log('[ChatsRouter] initSession', {
       explicitAgentId: explicitAgentId ?? null,
@@ -1637,6 +1637,16 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
       handler: stopSessionHandler,
     },
     {
+      path: '/:sessionId/voice/offer',
+      method: 'POST',
+      handler: createCodexNativeVoiceHandler(storageManager, false),
+    },
+    {
+      path: '/:sessionId/voice/stop',
+      method: 'POST',
+      handler: createCodexNativeVoiceHandler(storageManager, true),
+    },
+    {
       path: '/:sessionId/voice-mode',
       method: 'POST',
       handler: updateVoiceModeHandler,
@@ -1853,12 +1863,12 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
           (!originalOperator && admittedDevice !== primaryLaptopDeviceId)) {
         return res.status(403).json({ error: 'Authenticated original installation required' });
       }
-      const name = await systemSettingsService.getSetting<string>('remoteAccessDeviceName');
+      const employee = await agentManagementService.getInstalledEmployee();
       return res.json({
         assignment: null,
         devices: [{
           deviceId: primaryLaptopDeviceId,
-          displayName: name?.trim() || os.hostname(),
+          displayName: employee.name,
           kind: 'laptop',
           platform: process.platform === 'darwin' ? 'mac' : process.platform === 'win32' ? 'win' :
             process.platform === 'linux' ? 'linux' : 'other',

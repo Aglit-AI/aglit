@@ -42,7 +42,6 @@ export interface SystemSettings {
    * Optional user-facing label for this computer in Anywhere Access flows.
    * Defaults to the local computer hostname when unset.
    */
-  remoteAccessDeviceName?: string;
   /**
    * Stable per-install device identifier used for Anywhere Access registration.
    * Generated once and persisted to avoid per-session/per-agent drift.
@@ -216,6 +215,7 @@ export class SystemSettingsService {
         .get<SystemSettings>(SystemSettingsService.SETTINGS_DATABASE, 'settings')
         .then(settings => {
           const resolved = { ...(settings || {}) };
+          delete (resolved as Record<string, unknown>).remoteAccessDeviceName;
           for (const key of RETIRED_LEARNING_SETTINGS) delete resolved[key];
           // A read started before a write must not replace the committed cache.
           if (readGeneration !== this.committedSettingsGeneration && this.cachedSettings) return this.cachedSettings;
@@ -273,6 +273,7 @@ export class SystemSettingsService {
   async updateSettings(updates: Partial<SystemSettings>): Promise<SystemSettings> {
     if (Object.prototype.hasOwnProperty.call(updates, 'runInVirtualMachine')) throw new Error('VM preference is retired; use native VM setup');
     if (Object.prototype.hasOwnProperty.call(updates, 'selectedVmId')) throw new Error('Legacy VM selection is retired');
+    if (Object.prototype.hasOwnProperty.call(updates, 'remoteAccessDeviceName')) throw new Error('Use the employee profile name');
     if (hasRetiredLearningSettings(updates)) {
       throw new Error('Agent learning and proactive recording settings are retired');
     }
@@ -607,12 +608,6 @@ export class SystemSettingsService {
       result.remoteAccessDeviceId = typeof val === 'string' && val.trim() ? val.trim() : undefined;
     }
 
-    if ('remoteAccessDeviceName' in updates) {
-      const val = updates.remoteAccessDeviceName;
-      result.remoteAccessDeviceName =
-        typeof val === 'string' && val.trim() ? val.trim() : undefined;
-    }
-
     if ('interactiveLearningEnabled' in updates) {
       const val = updates.interactiveLearningEnabled;
       result.interactiveLearningEnabled = typeof val === 'boolean' ? val : undefined;
@@ -669,17 +664,6 @@ export class SystemSettingsService {
         result.remoteAccessDeviceId = result.remoteAccessDeviceId.trim();
       } else {
         result.remoteAccessDeviceId = undefined;
-      }
-    }
-
-    if ('remoteAccessDeviceName' in result) {
-      if (
-        typeof result.remoteAccessDeviceName === 'string' &&
-        result.remoteAccessDeviceName.trim()
-      ) {
-        result.remoteAccessDeviceName = result.remoteAccessDeviceName.trim();
-      } else {
-        result.remoteAccessDeviceName = undefined;
       }
     }
 

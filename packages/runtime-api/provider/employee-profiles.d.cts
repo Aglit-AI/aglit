@@ -1,3 +1,4 @@
+export const PERSONAL_TEAM_NAME: 'Personal Team';
 import type { AgentAsset, AgentConfig } from '@aglit-ai/types';
 export type EmployeeProfile = {
   id: string;

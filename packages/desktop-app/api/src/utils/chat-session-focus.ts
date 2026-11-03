@@ -1,5 +1,9 @@
 import { APP_SCHEME } from '../config/app-scheme';
 import { DesktopService } from '../services/core/desktop-automation-service';
+import { assertSourceDevelopmentSdkOwner, isSourceDevelopmentSdkRuntime } from '../../source-development-sdk-operator';
+import { PathManager } from './path-manager';
+import fs from 'node:fs';
+import path from 'node:path';
 
 const TRUTHY_FOCUS_VALUES = new Set(['1', 'true', 'yes', 'on']);
 
@@ -74,6 +78,31 @@ export const openChatSessionDeepLink = async ({
       deepLinkUrl: null,
       opened: false,
     };
+  }
+
+  // An OS protocol handler can select another installation. A private source
+  // Computer Use owner must navigate through its own existing native bridge.
+  if (isSourceDevelopmentSdkRuntime()) {
+    try {
+      assertSourceDevelopmentSdkOwner();
+      const receipt = require('../../../shared/computer-use-development.cjs').readComputerUseDevelopment();
+      if (!receipt || receipt.profile !== PathManager.getUserDataPath() ||
+          String(receipt.ports[4]) !== process.env.ELECTRON_BRIDGE_PORT) {
+        throw new Error('Owning source Electron bridge unavailable');
+      }
+      const config = JSON.parse(fs.readFileSync(path.join(receipt.profile, 'ipc', 'sdk-ipc.json'), 'utf8'));
+      const response = await fetch(`http://127.0.0.1:${receipt.ports[4]}/bridge/open-chat`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-aglit-bridge-token': config.token },
+        body: JSON.stringify({ agentId, sessionId, mode, skipIntroPhrase, focus: true }),
+        signal: AbortSignal.timeout(5000),
+      });
+      const result = await response.json() as { success?: boolean };
+      if (!response.ok || result.success !== true) throw new Error('Owning source Electron navigation failed');
+      return { requested: true, deepLinkUrl: null, opened: true };
+    } catch {
+      return { requested: true, deepLinkUrl: null, opened: false, error: 'Owning source Electron navigation unavailable' };
+    }
   }
 
   if (!desktopService) {

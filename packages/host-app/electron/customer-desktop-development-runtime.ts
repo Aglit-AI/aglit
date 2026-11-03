@@ -547,7 +547,7 @@ async function start(staged:Staged,guest:OriginalDesktopSourceGuest,signal:Abort
   resource=parseCustomerDesktopDevelopmentRuntime(JSON.parse(fs.readFileSync(descriptor.fd,'utf8')));
   const bundle=path.resolve(process.resourcesPath,'../..');
   if(!bundle.endsWith('.app')||path.dirname(process.execPath)!==path.join(bundle,'Contents/MacOS'))throw Error('Original signed development Host required');
-  execFileSync('/usr/bin/codesign',['--verify','--deep','--strict','-R','=identifier \"ai.aglit.desktop.store\" and anchor apple generic and certificate leaf[subject.OU] = \"JXF6MR68Q8\" and certificate leaf[field.1.2.840.113635.100.6.1.2] exists',bundle],{stdio:'ignore',timeout:30000});
+  execFileSync('/usr/bin/codesign',['--verify','--deep','--strict','-R','=identifier \"ai.aglit.mobile\" and anchor apple generic and certificate leaf[subject.OU] = \"JXF6MR68Q8\" and certificate leaf[field.1.2.840.113635.100.6.1.2] exists',bundle],{stdio:'ignore',timeout:30000});
   descriptor.verify();
  }finally{descriptor.close();}
  const b={installationId:guest.enrollment.owner.installationId,hostBinding:guest.enrollment.owner.hostBinding,vmId:guest.enrollment.options.vmId,enrollmentRevision:guest.enrollment.revision,guestUid:staged.guestUid,sourceSessionId:guest.sourceSessionId,generationSha256:staged.generationSha256,initialGenerationSha256:staged.initialGenerationSha256,resource,zipInspection,idleInspection,nativeCloneProgram,shellOverlayProgram};

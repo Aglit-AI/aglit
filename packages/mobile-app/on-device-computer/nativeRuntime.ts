@@ -11,13 +11,21 @@ type RuntimeOptions = {
   sessions: NativeSessionStore;
   tasks?: NativeTaskStore;
   computer?: { state(): unknown; desktopState(): unknown };
+  updateMemory?(input: { name: string; text: string; expectedText: string }): Promise<void>;
+  memories?(): Promise<import('@aglit-ai/types').RuntimeApi.GetAgentCodexMemoriesOutput>;
   models?(): Promise<Array<{ id: string; name: string }>>;
+  voiceAvailable?(): Promise<boolean>;
+  settings?(): { enableAutopilotByDefault: boolean; riskInstructions: string; skillNotes: string };
+  updateApprovalSettings?(settings: { enableAutopilotByDefault: boolean; riskInstructions: string }): Promise<void>;
+  updateSkillNotes?(text: string): Promise<void>;
+  updateSystemPrompt?(systemPrompt: string): Promise<void>;
+  updateName?(name: string): Promise<void>;
   updateModelSelection?(provider: string, model: string): Promise<void>;
   report?(event: { operationId: string; status: number; error?: string }): void;
   state(): { configured: boolean; assistant_name: string; model: string; provider?: string; provider_connected?: boolean; system_prompt?: string };
   validate(schema: Schema, input: unknown): void;
 };
-const operations = new Set(['getSshAccess','getAgentModelCatalog', 'updateAgentModelSelection', 'getAgentMemoryOverview', 'getAgentSkillOverview', 'approveToolPublic', 'rejectToolPublic', 'executeAgentTool', 'getOnDeviceComputer', 'getOnDeviceComputerDesktop', 'listAgents', 'getAgent', 'getAgentChatConfig', 'initSession', 'getChat', 'providerStreamPublic', 'sessionEventsStream', 'listChats', 'activeChatsStream', 'stopChat']);
+const operations = new Set(['getSshAccess','getAgentCodexMemories', 'updateAgentCodexMemory', 'getAgentSkillOverview', 'updateAgentSkills', 'updateAgentApprovalSettings', 'updateAgentName', 'updateAgentSystemPrompt', 'getAgentModelCatalog', 'updateAgentModelSelection', 'approveToolPublic', 'rejectToolPublic', 'executeAgentTool', 'getOnDeviceComputer', 'getOnDeviceComputerDesktop', 'listAgents', 'getAgent', 'getAgentChatConfig', 'initSession', 'getChat', 'providerStreamPublic', 'sessionEventsStream', 'listChats', 'activeChatsStream', 'stopChat', 'updateVoiceMode']);
 const streams = new Set(['providerStreamPublic', 'sessionEventsStream', 'activeChatsStream']);
 const jsonHeaders = { 'content-type': 'application/json' };
 const streamHeaders = { 'content-type': 'text/event-stream', 'cache-control': 'no-store' };
@@ -58,7 +66,10 @@ export function createMobileNativeRuntime(options: RuntimeOptions): PrivateNativ
   const invalidationListeners = new Set<() => void>();
   const openStreams = new Set<() => void>();
   const agent = () => ({ id: sessions.agentId, name: options.state().assistant_name,
-    shortDescription: 'Assistant on this phone', memoryEnabled: false, systemPrompt: options.state().system_prompt ?? '',
+    shortDescription: 'Assistant on this phone',
+    systemPrompt: options.state().system_prompt ?? '',
+    enableAutopilotByDefault: options.settings?.().enableAutopilotByDefault ?? false,
+    riskInstructions: options.settings?.().riskInstructions ?? '',
     examplePhrases: DEFAULT_AGENT_EXAMPLE_PHRASES.map(example => ({ ...example })),
     providerSettings: { chatProvider: options.state().provider ?? 'codex', chatModel: options.state().model } });
   function admit(input: PrivateNativeRuntimeRequest) {
@@ -76,7 +87,7 @@ export function createMobileNativeRuntime(options: RuntimeOptions): PrivateNativ
         (input.query.deviceId && input.query.deviceId !== sessions.deviceId) || input.query.remoteAuthUserEmail !== undefined) throw new Error('Foreign mobile runtime scope denied');
     if (input.operationId === 'getChat' && input.query.agentId !== sessions.agentId) throw new Error('The mobile chat agent is required');
     if (input.pathParams.sessionId) sessions.conversation(input.pathParams.sessionId);
-    if (input.operationId === 'executeAgentTool') { if (!object(input.body)) throw new Error('Native task tools unavailable'); }
+    if (input.operationId === 'executeAgentTool') { if (!object(input.body)) throw new Error('Native tool request required'); }
     else if ('requestBodySchema' in route) options.validate({ ...(route.requestBodySchema as Schema), additionalProperties: false }, input.body);
     else if (route.method !== 'GET') throw new Error('Generated input schema is unavailable');
     else if (input.body !== undefined) throw new Error('Unexpected native request body');
@@ -125,7 +136,13 @@ export function createMobileNativeRuntime(options: RuntimeOptions): PrivateNativ
 
   return {
     version: 1, kind: 'mobile',
-    async getConnectionState() { return { version: 1, state: invalidated ? 'disconnected' : options.state().configured ? 'ready' : 'setup', deviceId: sessions.deviceId, voiceAvailable: options.state().provider === 'codex' && options.state().provider_connected === true }; },
+    async getConnectionState() {
+      let voiceAvailable = false;
+      if (!invalidated && options.state().configured && options.state().provider === 'codex' && options.state().provider_connected === true) {
+        try { voiceAvailable = await options.voiceAvailable?.() === true; } catch { /* Unverified account capability stays hidden. */ }
+      }
+      return { version: 1, state: invalidated ? 'disconnected' : options.state().configured ? 'ready' : 'setup', deviceId: sessions.deviceId, voiceAvailable: !invalidated && voiceAvailable };
+    },
     onInvalidated(listener) { invalidationListeners.add(listener); return () => { invalidationListeners.delete(listener); }; },
     invalidate() {
       if (invalidated) return;
@@ -165,23 +182,23 @@ export function createMobileNativeRuntime(options: RuntimeOptions): PrivateNativ
         }
         if (streams.has(input.operationId)) return response(405, { error: 'Use openStream for this operation' });
         switch (input.operationId) {
+          case 'updateVoiceMode':
+            await sessions.setVoiceMode(input.pathParams.sessionId, (input.body as {voiceMode: boolean}).voiceMode);
+            return response(200, { success: true });
           case 'executeAgentTool': {
             const body = input.body as Record<string, unknown>, params = body.params, context = body.context, meta = body._meta;
             const closed = (value: unknown, keys: string[]) => object(value) && Object.keys(value).every(key => keys.includes(key));
-            if (object(params) && params.name === 'p1_system') {
-              if (!closed(body, ['jsonrpc', 'id', 'method', 'params', 'context', '_meta']) || body.jsonrpc !== '2.0' || body.method !== 'tools/call' || typeof body.id !== 'string' || body.id.length > 256 ||
-                  !closed(params, ['name', 'arguments']) || !closed(params.arguments, ['action']) || (params.arguments as Record<string, unknown>).action !== 'get_ssh_access' ||
-                  !closed(context, ['sessionId', 'agentId', 'userHidden']) || (context as Record<string, unknown>).agentId !== sessions.agentId || typeof (context as Record<string, unknown>).sessionId !== 'string' ||
-                  !closed(meta, ['sessionId', 'conversationSessionId', 'stream', 'source', 'persistExecution'])) throw new Error('Invalid SSH discovery envelope');
-              for (const selector of [(meta as Record<string, unknown>).sessionId, (meta as Record<string, unknown>).conversationSessionId]) if (selector !== undefined && selector !== (context as Record<string, unknown>).sessionId) throw new Error('SSH discovery chat selectors disagree');
-              sessions.conversation((context as Record<string, unknown>).sessionId as string);
-              const data = describeSshAccess();
-              return response(200, { jsonrpc: '2.0', id: body.id, result: { content: [{ type: 'text', text: JSON.stringify(data) }], _meta: { result: data } } });
+            if (!closed(body, ['jsonrpc', 'id', 'method', 'params', 'context', '_meta']) || body.jsonrpc !== '2.0' || body.method !== 'tools/call' || typeof body.id !== 'string' || body.id.length > 256)
+              throw new Error('Invalid native tool envelope');
+            if (!closed(params, ['name', 'arguments'])) throw new Error('Invalid native tool parameter fields');
+            if (!['p1_task', 'p1_todo', 'p1_system'].includes(String((params as Record<string, unknown>).name))) {
+              const knownNames = ['p1_terminal', 'p1_file', 'p1_desktop', 'p1_browser', 'p1_codex_browser', 'p1_codex_computer', 'p1_livestream'];
+              const name = (params as Record<string, unknown>).name;
+              throw new Error('Unsupported native tool name: ' + (typeof name === 'string' && (knownNames.includes(name) || /^(?:aglit[._])?p1_[a-z_]{1,48}$/.test(name)) ? name : typeof name));
             }
-            if (!closed(body, ['jsonrpc', 'id', 'method', 'params', 'context', '_meta']) || body.jsonrpc !== '2.0' || body.method !== 'tools/call' || typeof body.id !== 'string' || body.id.length > 256 ||
-                !closed(params, ['name', 'arguments']) || (params as Record<string, unknown>).name !== 'p1_task' ||
-                !closed(context, ['sessionId', 'agentId', 'userHidden']) || (context as Record<string, unknown>).agentId !== sessions.agentId ||
-                !closed(meta, ['sessionId', 'conversationSessionId', 'stream', 'source', 'persistExecution'])) throw new Error('Unsupported native task envelope');
+            if (!closed(context, ['sessionId', 'agentId', 'userHidden'])) throw new Error('Invalid native tool context');
+            if ((context as Record<string, unknown>).agentId !== sessions.agentId) throw new Error('Native tool agent selectors disagree');
+            if (!closed(meta, ['sessionId', 'conversationSessionId', 'stream', 'source', 'persistExecution'])) throw new Error('Invalid native tool metadata');
             for (const selector of [(context as Record<string, unknown>).sessionId, (meta as Record<string, unknown>).sessionId, (meta as Record<string, unknown>).conversationSessionId]) {
               if (selector !== undefined && selector !== 'hidden') { if (typeof selector !== 'string') throw new Error('Invalid task session'); sessions.conversation(selector); }
             }
@@ -190,8 +207,18 @@ export function createMobileNativeRuntime(options: RuntimeOptions): PrivateNativ
             const values = { ...args };
             if (values.x_aglit_ai_tool_reason !== undefined && typeof values.x_aglit_ai_tool_reason !== 'string' || values.x_aglit_ai_risk_score !== undefined && (typeof values.x_aglit_ai_risk_score !== 'number' || !Number.isFinite(values.x_aglit_ai_risk_score)) || values.__userInitiated !== undefined && typeof values.__userInitiated !== 'boolean') throw new Error('Invalid task metadata');
             delete values.x_aglit_ai_tool_reason; delete values.x_aglit_ai_risk_score; delete values.__userInitiated;
-            if (!options.tasks) throw new Error('Native task tools unavailable');
-            const data = await options.tasks.execute(values);
+            const name = (params as Record<string, unknown>).name;
+            const selectors = [(context as Record<string, unknown>).sessionId, (meta as Record<string, unknown>).sessionId, (meta as Record<string, unknown>).conversationSessionId, ...(name === 'p1_system' && values.action === 'stop_session' ? [values.sessionId] : [])].filter(value => value !== undefined && value !== 'hidden');
+            if (new Set(selectors).size > 1) throw new Error('Tool session selectors disagree');
+            if (name !== 'p1_task' && (selectors.length === 0 || typeof selectors[0] !== 'string')) throw new Error('Todo chat session required');
+            if (name === 'p1_task' && !options.tasks) throw new Error('Native task tools unavailable');
+            let data;
+            if (name === 'p1_system') {
+              if (values.action === 'get_ssh_access' && Object.keys(values).every(key => key === 'action')) data = describeSshAccess();
+              else if (values.action === 'set_chat_title' && Object.keys(values).every(key => ['action', 'title'].includes(key))) data = await sessions.setChatTitle(selectors[0] as string, values.title as string);
+              else if (values.action === 'stop_session' && Object.keys(values).every(key => ['action', 'sessionId'].includes(key)) && (values.sessionId === undefined || values.sessionId === selectors[0])) { sessions.stop(selectors[0] as string); data = { action: 'stop_session', success: true }; }
+              else throw new Error('Unsupported native system action');
+            } else data = name === 'p1_todo' ? await sessions.todo(selectors[0] as string, values) : await options.tasks!.execute(values);
             return response(200, { jsonrpc: '2.0', id: body.id, result: { content: [{ type: 'text', text: JSON.stringify(data) }], _meta: { result: data } } });
           }
           case 'getSshAccess': return response(200, describeSshAccess());
@@ -203,27 +230,50 @@ export function createMobileNativeRuntime(options: RuntimeOptions): PrivateNativ
             return response(200, options.computer.desktopState());
           case 'listAgents': return response(200, { success: true, agents: [agent()] });
           case 'getAgent': return response(200, { success: true, agent: agent() });
+          case 'updateAgentCodexMemory': {
+            if (!options.updateMemory) throw new Error('Native memory editing unavailable');
+            await options.updateMemory(input.body as { name: string; text: string; expectedText: string });
+            return response(200, { success: true });
+          }
+          case 'getAgentCodexMemories': return response(200, options.memories ? await options.memories() : { status: 'unavailable', documents: [] });
           case 'getAgentModelCatalog': {
-            if (!options.models || input.query.useModelProxy === 'true') throw new Error('Account model catalog unavailable');
-            const provider = options.state().provider ?? 'codex';
+            if (!options.models || input.query.connectionId !== undefined || input.query.useModelProxy === 'true') throw new Error('Account model catalog unavailable');
             const models = await options.models();
             return response(200, { success: true,
-              settings: { provider, model: options.state().model },
-              catalog: { defaultModel: options.state().model, models: models.map(model => ({ ...model, provider })) } });
+              settings: { provider: options.state().provider ?? 'codex', model: options.state().model },
+              catalog: { defaultModel: options.state().model, models: models.map(model => ({ ...model, provider: options.state().provider ?? 'codex' })) } });
+          }
+          case 'getAgentSkillOverview': return response(200, { success: true, agentId: sessions.agentId, skills: { text: options.settings?.().skillNotes ?? '', globalSkills: [] } });
+          case 'updateAgentSkills': {
+            if (!options.updateSkillNotes) throw new Error('Skills settings unavailable');
+            await options.updateSkillNotes((input.body as { text: string }).text);
+            return response(200, { success: true, agentId: sessions.agentId, skills: { text: options.settings?.().skillNotes ?? '' } });
+          }
+          case 'updateAgentApprovalSettings': {
+            if (!options.updateApprovalSettings) throw new Error('Approval settings unavailable');
+            await options.updateApprovalSettings(input.body as { enableAutopilotByDefault: boolean; riskInstructions: string });
+            const settings = options.settings?.();
+            return response(200, { success: true, settings: { enableAutopilotByDefault: settings?.enableAutopilotByDefault ?? false, riskInstructions: settings?.riskInstructions ?? '' } });
+          }
+          case 'updateAgentSystemPrompt': {
+            const { systemPrompt } = input.body as { systemPrompt: string };
+            if (!options.updateSystemPrompt) throw new Error('System prompt settings unavailable');
+            await options.updateSystemPrompt(systemPrompt);
+            return response(200, { success: true, systemPrompt: options.state().system_prompt ?? '' });
+          }
+          case 'updateAgentName': {
+            if (!options.updateName) throw new Error('Agent name editing unavailable');
+            const name = (input.body as { name: string }).name.trim();
+            await options.updateName(name);
+            return response(200, { success: true, name });
           }
           case 'updateAgentModelSelection': {
-            const body = input.body as { provider: string; model: string; useModelProxy?: boolean };
-            if (!options.updateModelSelection || body.useModelProxy === true) throw new Error('Account model selection unavailable');
+            const body = input.body as { provider: string; model: string; useModelProxy?: boolean; connectionId?: string | null };
+            if (!options.updateModelSelection || body.connectionId != null || body.useModelProxy === true) throw new Error('Account model selection unavailable');
             await options.updateModelSelection(body.provider, body.model);
             return response(200, { success: true });
           }
-          // Manual instructions belong to the agent configuration above. This
-          // phone has no learned memory or separately installed skill store.
-          case 'getAgentMemoryOverview':
-            return response(200, { success: true, agentId: sessions.agentId, memoryEnabled: false,
-              memories: { overall: null, apps: {}, websites: {} } });
-          case 'getAgentSkillOverview':
-            return response(200, { success: true, agentId: sessions.agentId, skills: { text: '', globalSkills: [] } });
+
           case 'getAgentChatConfig': return response(200, { success: true, agentId: sessions.agentId, chatConfig: { suggestedPrompts: [] } });
           case 'initSession': {
             const conversation = await sessions.create();

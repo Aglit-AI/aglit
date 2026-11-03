@@ -110,9 +110,8 @@ export class AnywhereAccessTool extends BaseTool {
       '/system/remote-user-access'
     )) as RemoteUserAccessResponse;
     const status = remoteStatus.status ?? {};
-    const localDeviceInfo = getDeviceInfo(
-      typeof status.deviceName === 'string' ? status.deviceName : undefined
-    );
+    if (!status.deviceName?.trim()) throw new Error('Employee profile name unavailable');
+    const localDeviceInfo = getDeviceInfo(status.deviceName);
 
     return {
       deviceId:
@@ -120,10 +119,7 @@ export class AnywhereAccessTool extends BaseTool {
           ? status.deviceId
           : await container.resolve(RemoteAccessService).getRegisteredDeviceId(),
       persistentDeviceIdHash: localDeviceInfo.deviceId,
-      deviceName:
-        typeof status.deviceName === 'string' && status.deviceName.trim().length > 0
-          ? status.deviceName
-          : localDeviceInfo.deviceName,
+      deviceName: status.deviceName,
       enabled: status.enabled === true,
       tunnelUrl: typeof status.tunnelUrl === 'string' ? status.tunnelUrl : undefined,
       status,

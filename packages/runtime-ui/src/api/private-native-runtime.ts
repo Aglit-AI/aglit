@@ -157,6 +157,7 @@ export async function privateNativeRuntimeResponse(method: string, path: string,
 
 export async function privateNativeRuntimeConfiguredAgent(): Promise<string> {
   if (!isMobileNativeRuntimeView()) return customerHostConfiguredAgent();
+  if (agentId) return agentId;
   const response = await privateNativeRuntimeResponse('GET', '/agents', undefined);
   if (!response.ok) throw Error('Native agent unavailable');
   const data = await response.json() as { agents?: Array<{ id?: unknown }> };

@@ -3,14 +3,14 @@
 // different build, change release settings, or publish an approved version.
 const fs = require('node:fs');
 const crypto = require('node:crypto');
-const known = {'6754395814':'IOS','6826745396':'MAC_OS'};
+const known = {'6754395814':['IOS','MAC_OS']};
 function object(v, keys) {
   if (!v || typeof v !== 'object' || Array.isArray(v) || Object.keys(v).some(k => !keys.includes(k))) throw Error('Unknown review-plan input');
 }
 function id(v) { if (typeof v !== 'string' || !/^[A-Za-z0-9-]{1,100}$/.test(v)) throw Error('Invalid review identity'); }
 function validate(p) {
   object(p, ['appId','platform','versionId','version','buildId','build','releaseType','localizations']);
-  if (known[p.appId] !== p.platform || !['MANUAL','AFTER_APPROVAL','SCHEDULED'].includes(p.releaseType)) throw Error('Unsupported app or release setting');
+  if (!known[p.appId]?.includes(p.platform) || !['MANUAL','AFTER_APPROVAL','SCHEDULED'].includes(p.releaseType)) throw Error('Unsupported app or release setting');
   for (const k of ['versionId','buildId','build']) id(p[k]);
   if (typeof p.version !== 'string' || !/^\d+\.\d+\.\d+$/.test(p.version)) throw Error('Exact version required');
   if (!Array.isArray(p.localizations) || !p.localizations.length || p.localizations.length > 100) throw Error('Verified localized gallery required');

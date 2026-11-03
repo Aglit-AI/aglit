@@ -1,9 +1,10 @@
+import type { RuntimeApi } from '@aglit-ai/types';
+import { readAgentCodexMemories, updateAgentCodexMemory } from '../services/provider/codex-memory-view';
 import { prepareSelectedUserModelConnection, hasUserModelConnectionBroker, resolveUserModelConnectionId } from '../services/provider/model-connection-broker';
 import { userModelConnections } from '../services/provider/user-model-connections';
 import type { Request } from 'express';
 import type { RemoteAccessRequest } from '../middleware/remote-api-access-security-middleware';
-import { ROOT_AGENT_ID } from '@aglit-ai/types';
-import { SystemSettingsService } from '../services/system-settings-service';
+import { listGlobalSkillsForAgent, updateGlobalSkill } from '../services/skills/global-skills-service';
 import { getAgentSkillsOverview } from '../services/skills/skills-service';
 import { isSourceDevelopmentSdkOperator } from '../../source-development-sdk-operator';
 import { isAuthenticatedLocalSdkRequest } from '../services/sdk/local-sdk-authorization';
@@ -271,7 +272,13 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
 
   // Update skills recipe book for an agent
   const updateAgentSkillsHandler = async (req: any, res: any) => {
+    if (hasUnknownSettingsQuery(req)) return res.status(400).json({ error: 'Invalid skills input' });
+    try { validateModelOperation('updateAgentSkills', req.body); }
+    catch { return res.status(400).json({ error: 'Invalid skills input' }); }
+    const assertCurrent = settingsWriteScope(req);
+    if (!assertCurrent) return res.status(403).json({ error: 'Original agent owner required' });
     try {
+      await assertCurrent();
       const { agentId } = req.params;
       const { text } = req.body;
 
@@ -288,17 +295,19 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
         return res.status(404).json({ error: 'Agent not found' });
       }
 
+      await assertCurrent();
       if (text.trim().length === 0) {
         await clearAgentSkills(agentId);
       } else {
         await writeAgentSkills(agentId, text);
       }
 
+      await assertCurrent();
       const skills = await readAgentSkillsWithMetadata(agentId);
       res.json({
         success: true,
         agentId,
-        skills,
+        skills: skills ?? { text: '' },
       });
     } catch (error) {
       console.error('❌ [AgentRouter] Failed to update agent skills:', error);
@@ -439,6 +448,84 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
     { path: '/:agentId/devices', method: 'POST', handler: deviceSettings.attach },
     { path: '/', method: 'GET', handler: listAgentMetadataHandler },
     { path: '/:agentId', method: 'GET', handler: getAgentMetadataHandler },
+    { path: '/:agentId/codex-memories', method: 'GET', handler: async (req, res) => {
+      if (hasUnknownSettingsQuery(req) || req.body && Object.keys(req.body).length) return res.status(400).json({ error: 'Unknown memory input' });
+      try {
+        await customerGuestConsoleReceipt(req)?.assertCurrent();
+        const agent = await agentManagementService.getAgent(req.params.agentId, { skipProviderHydration: true });
+        if (!agent) return res.status(404).json({ error: 'Agent unavailable' });
+        const settings = agent.providerSettings;
+        if (settings?.chatProvider && settings.chatProvider !== 'codex') return res.json({ status: 'unsupported', documents: [] });
+        const view = await readAgentCodexMemories(storageManager, req.params.agentId);
+        await customerGuestConsoleReceipt(req)?.assertCurrent();
+        res.setHeader('cache-control', 'no-store');
+        return res.json(view);
+      } catch { return res.status(503).json({ error: 'Codex memories unavailable' }); }
+    } },
+    { path: '/:agentId/name', method: 'PUT', handler: async (req, res) => {
+      if (hasUnknownSettingsQuery(req)) return res.status(400).json({ error: 'Invalid agent name' });
+      try { validateModelOperation('updateAgentName', req.body); }
+      catch { return res.status(400).json({ error: 'Invalid agent name' }); }
+      const assertCurrent = settingsWriteScope(req);
+      if (!assertCurrent) return res.status(403).json({ error: 'Original agent owner required' });
+      try {
+        await assertCurrent();
+        const agent = await agentManagementService.getAgent(req.params.agentId, { skipProviderHydration: true });
+        if (!agent) return res.status(404).json({ error: 'Agent unavailable' });
+        await assertCurrent();
+        const updated = await agentManagementService.updateAgent(req.params.agentId, { name: req.body.name.trim() });
+        await assertCurrent();
+        res.setHeader('cache-control', 'no-store');
+        return res.json({ success: true, name: updated.name });
+      } catch { return res.status(503).json({ error: 'Couldn’t save agent name' }); }
+    } },
+    { path: '/:agentId/codex-memories', method: 'PUT', handler: async (req, res) => {
+      if (hasUnknownSettingsQuery(req)) return res.status(400).json({ error: 'Invalid memory input' });
+      try { validateModelOperation('updateAgentCodexMemory', req.body); }
+      catch { return res.status(400).json({ error: 'Invalid memory input' }); }
+      const assertCurrent = settingsWriteScope(req);
+      if (!assertCurrent) return res.status(403).json({ error: 'Original agent owner required' });
+      try {
+        await assertCurrent();
+        await updateAgentCodexMemory(storageManager, req.params.agentId, req.body);
+        await assertCurrent();
+        return res.json({ success: true });
+      } catch { return res.status(409).json({ error: 'Memory could not be saved. Refresh before retrying.' }); }
+    } },
+    { path: '/:agentId/skills/:skillId', method: 'PUT', handler: async (req, res) => {
+      if (hasUnknownSettingsQuery(req)) return res.status(400).json({ error: 'Invalid skill input' });
+      try { validateModelOperation('updateAgentSkill', req.body); }
+      catch { return res.status(400).json({ error: 'Invalid skill input' }); }
+      const assertCurrent = settingsWriteScope(req);
+      if (!assertCurrent) return res.status(403).json({ error: 'Original agent owner required' });
+      try {
+        await assertCurrent();
+        const skills = await listGlobalSkillsForAgent(req.params.agentId);
+        if (!skills.some(skill => skill.id === req.params.skillId)) return res.status(404).json({ error: 'Assigned skill unavailable' });
+        await assertCurrent();
+        const skill = await updateGlobalSkill(req.params.skillId, req.body);
+        await assertCurrent();
+        if (!skill) return res.status(404).json({ error: 'Skill unavailable' });
+        return res.json({ success: true, skill });
+      } catch { return res.status(503).json({ error: 'Couldn’t save skill' }); }
+    } },
+    { path: '/:agentId/system-prompt', method: 'PUT', handler: async (req, res) => {
+      if (hasUnknownSettingsQuery(req)) return res.status(400).json({ error: 'Invalid system prompt' });
+      try { validateModelOperation('updateAgentSystemPrompt', req.body); }
+      catch { return res.status(400).json({ error: 'Invalid system prompt' }); }
+      const assertCurrent = settingsWriteScope(req);
+      if (!assertCurrent) return res.status(403).json({ error: 'Original agent owner required' });
+      try {
+        await assertCurrent();
+        const agent = await agentManagementService.getAgent(req.params.agentId, { skipProviderHydration: true });
+        if (!agent) return res.status(404).json({ error: 'Agent unavailable' });
+        await assertCurrent();
+        const updated = await agentManagementService.updateAgent(req.params.agentId, { systemPrompt: req.body.systemPrompt });
+        await assertCurrent();
+        res.setHeader('cache-control', 'no-store');
+        return res.json({ success: true, systemPrompt: updated.systemPrompt ?? '' });
+      } catch { return res.status(503).json({ error: 'Couldn’t save system prompt' }); }
+    } },
     { path: '/:agentId/approval-settings', method: 'PUT', handler: async (req, res) => {
       if (hasUnknownSettingsQuery(req)) return res.status(400).json({ error: 'Invalid approval settings' });
       try { validateModelOperation('updateAgentApprovalSettings', req.body); }
@@ -463,31 +550,38 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
       } catch { return res.status(503).json({ error: 'Approval settings unavailable' }); }
     } },
     { path: '/:agentId/model-catalog', method: 'GET', handler: async (req, res) => {
-      if (hasUnknownSettingsQuery(req,['useModelProxy']) || (req.body && Object.keys(req.body).length) ||
-          req.query.useModelProxy !== undefined && !['true','false'].includes(String(req.query.useModelProxy)))
+      if (hasUnknownSettingsQuery(req,['useModelProxy','connectionId']) || (req.body && Object.keys(req.body).length) ||
+          (req.query.useModelProxy !== undefined && !['true','false'].includes(String(req.query.useModelProxy))) ||
+          req.query.connectionId !== undefined && (typeof req.query.connectionId !== 'string' || !/^[A-Za-z0-9._:-]{1,200}$/.test(req.query.connectionId)))
         return res.status(400).json({error:'Unknown model catalog input'});
       try {
-        await customerGuestConsoleReceipt(req)?.assertCurrent();
+        await settingsWriteScope(req)?.();
         const agent = await agentManagementService.getAgent(req.params.agentId,{skipProviderHydration:true});
         if (!agent) return res.status(404).json({error:'Agent unavailable'});
-        const settings = agent.id===ROOT_AGENT_ID ? (await container.resolve(SystemSettingsService).getSettings()).providerSettings : agent.providerSettings;
+        const settings = agent.providerSettings;
         const useModelProxy = req.query.useModelProxy===undefined ? settings?.useModelProxy===true : req.query.useModelProxy==='true';
         await prepareSelectedUserModelConnection(storageManager);
-        let proxyingEnabled=false;
-        if(hasUserModelConnectionBroker())proxyingEnabled=(await(await userModelConnections(storageManager)).snapshot()).proxying_enabled;
-        let catalog=hasUserModelConnectionBroker()?null:await readCustomerModelCatalog();
-        if(hasUserModelConnectionBroker()) {
-          if(useModelProxy) catalog=await readCustomerModelCatalog(await resolveUserModelConnectionId(storageManager,'codex',true));
-          else {
-            const view=await(await userModelConnections(storageManager)).snapshot();
-            const models=[...new Map(view.connections.filter(value=>value.kind==='local'&&value.available&&!value.id.startsWith('local:pool:'))
-              .flatMap(value=>value.models).map(model=>[model.provider+':'+model.id,{id:model.id,name:model.name,provider:model.provider}])).values()];
-            catalog={models,defaultModel:models.find(model=>model.id===settings?.chatModel)?.id??models[0]?.id??null};
-          }
+        let proxyingEnabled = false;
+        let accounts: RuntimeApi.ModelConnectionSnapshot['connections'] | undefined;
+        let selectedConnectionId: string | null = typeof req.query.connectionId === 'string'
+          ? req.query.connectionId : settings?.chatEndpointId || null;
+        let catalog = hasUserModelConnectionBroker() ? null : await readCustomerModelCatalog();
+        if (hasUserModelConnectionBroker()) {
+          const snapshot = await (await userModelConnections(storageManager)).snapshot();
+          proxyingEnabled = snapshot.proxying_enabled;
+          accounts = snapshot.connections;
+          const eligible = accounts.filter(account => account.available && (useModelProxy
+            ? proxyingEnabled : account.kind === 'local' && !account.id.startsWith('local:pool:')));
+          const requested = selectedConnectionId || (useModelProxy ? snapshot.selection.connection_id : null);
+          const selected = eligible.find(account => account.id === requested || account.id === 'local:custom:' + requested);
+          selectedConnectionId = selected?.id ?? requested;
+          const models = [...new Map((selected ? [selected] : eligible).flatMap(account => account.models)
+            .map(model => [model.provider + ':' + model.id, { id: model.id, name: model.name, provider: model.provider }])).values()];
+          catalog = { models, defaultModel: models.find(model => model.id === settings?.chatModel)?.id ?? models[0]?.id ?? null };
         }
         const provider=settings?.chatProvider??null;
-        await customerGuestConsoleReceipt(req)?.assertCurrent();res.setHeader('cache-control','no-store');
-        return res.json({success:true,catalog,proxyingEnabled,settings:{provider,model:settings?.chatModel??null,useModelProxy}});
+        await settingsWriteScope(req)?.();res.setHeader('cache-control','no-store');
+        return res.json({success:true,catalog,proxyingEnabled,...(accounts ? {accounts} : {}),settings:{provider,model:settings?.chatModel??null,useModelProxy,connectionId:selectedConnectionId}});
       } catch {return res.status(503).json({error:'Connected account model catalog unavailable'});}
     } },
     { path: '/:agentId/model-catalog', method: 'PUT', handler: async (req, res) => {
@@ -499,25 +593,21 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
       if (!assertCurrent) return res.status(403).json({ error: 'Original agent owner required' });
       try {
         await assertCurrent();
+        const agent = await agentManagementService.getAgent(req.params.agentId, { skipProviderHydration: true });
+        if (!agent) return res.status(404).json({ error: 'Agent unavailable' });
+        const saved = agent.providerSettings;
+        const requestedConnection = req.body.connectionId === null ? undefined : req.body.connectionId ?? (saved?.chatProvider === req.body.provider ? saved?.chatEndpointId : undefined);
         await prepareSelectedUserModelConnection(storageManager);
-        const connectionId=hasUserModelConnectionBroker()?await resolveUserModelConnectionId(storageManager,req.body.provider,req.body.useModelProxy===true):undefined;
+        const connectionId=hasUserModelConnectionBroker()?await resolveUserModelConnectionId(storageManager,req.body.provider,req.body.useModelProxy===true,requestedConnection):undefined;
         const catalog = await readCustomerModelCatalog(connectionId);
         if (catalog && !catalog.models.some(model => model.id === req.body.model && model.provider === req.body.provider))
           return res.status(400).json({ error: 'Selected account model unavailable' });
         if (!catalog && nativeScope) return res.status(400).json({ error: 'Connected account model required' });
-        const agent = await agentManagementService.getAgent(req.params.agentId, { skipProviderHydration: true });
         await assertCurrent();
-        if (!agent) return res.status(404).json({ error: 'Agent unavailable' });
-        const selection = { chatProvider: req.body.provider, chatModel: req.body.model, useModelProxy: req.body.useModelProxy===true };
-        // The root assistant inherits its model from system settings. Agent
-        // updates deliberately strip these fields, so save through their owner.
-        if (agent.id === ROOT_AGENT_ID) {
-          await container.resolve(SystemSettingsService).updateSettings({ providerSettings: selection });
-        } else {
-          await agentManagementService.updateAgent(req.params.agentId, {
-            providerSettings: { ...agent.providerSettings, ...selection },
-          });
-        }
+        const selection = { chatProvider: req.body.provider, chatModel: req.body.model, useModelProxy: req.body.useModelProxy===true, chatEndpointId: connectionId ?? requestedConnection ?? '' };
+        await agentManagementService.updateAgent(req.params.agentId, {
+          providerSettings: { ...agent.providerSettings, ...selection },
+        });
         await assertCurrent();
         res.setHeader('cache-control', 'no-store');
         return res.json({ success: true });

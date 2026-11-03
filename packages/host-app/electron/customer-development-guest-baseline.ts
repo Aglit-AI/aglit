@@ -28,7 +28,7 @@ function assertProfile(baseline:CustomerDevelopmentGuestBaseline){
   if(!publisher||publisher.executable!==executable||publisher.stamp!==executableStamp||publisher.bundle!==bundle||publisher.bundleStamp!==bundleStamp||publisher.baseline!==baselineBinding||publisher.archiveStamp!==archiveStamp){
     const options={stdio:['ignore','pipe','pipe'] as ['ignore','pipe','pipe'],timeout:30000,maxBuffer:8192,env:{PATH:'/usr/bin:/bin:/usr/sbin:/sbin'}};
     try{execFileSync('/usr/bin/codesign',['--verify','--deep','--strict',bundle],options);
-      execFileSync('/usr/bin/codesign',['--verify','--strict','-R','=anchor apple generic and identifier "ai.aglit.desktop.store" and certificate leaf[subject.OU] = "JXF6MR68Q8" and certificate leaf[field.1.2.840.113635.100.6.1.2] exists and entitlement["com.apple.security.app-sandbox"] exists',executable],options);
+      execFileSync('/usr/bin/codesign',['--verify','--strict','-R','=anchor apple generic and identifier "ai.aglit.mobile" and certificate leaf[subject.OU] = "JXF6MR68Q8" and certificate leaf[field.1.2.840.113635.100.6.1.2] exists and entitlement["com.apple.security.app-sandbox"] exists',executable],options);
     }catch{throw denied();}
     if(stamp(fs.lstatSync(executable,{bigint:true}))!==executableStamp||stamp(fs.lstatSync(bundle,{bigint:true}))!==bundleStamp||stamp(fs.lstatSync(path.join(process.resourcesPath,archiveName),{bigint:true}))!==archiveStamp)throw denied();
     publisher={executable,stamp:executableStamp,bundle,bundleStamp,baseline:baselineBinding,archiveStamp};

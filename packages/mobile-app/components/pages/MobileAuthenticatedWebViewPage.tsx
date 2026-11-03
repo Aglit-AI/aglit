@@ -50,7 +50,6 @@ type MobileAuthenticatedWebViewPageProps = {
   reloadKey: number;
   loadingError?: string | null;
   noEmployees?: boolean;
-  onCreateMobileEmployee?: () => void;
   onOpenMobileEmployee?: () => void;
   onRetry: () => void;
   onReturnToSignIn: () => void;
@@ -72,7 +71,6 @@ export function MobileAuthenticatedWebViewPage({
   reloadKey,
   loadingError,
   noEmployees = false,
-  onCreateMobileEmployee,
   onOpenMobileEmployee,
   onRetry,
   onReturnToSignIn,
@@ -215,15 +213,11 @@ export function MobileAuthenticatedWebViewPage({
           { fontSize: 15, lineHeight: 22, textAlign: 'center' },
         ]}
       >
-        {onOpenMobileEmployee ? 'Open your employee, or create another computer.' : onCreateMobileEmployee ? 'Create an employee on your phone, or connect a desktop computer.' : "You don't have any employees registered to your account. Visit aglit.ai to set one up."}
+        {onOpenMobileEmployee ? 'Open your employee, or connect a desktop computer.' : "You don't have any employees registered to your account. Visit aglit.ai to set one up."}
       </Text>
       {onOpenMobileEmployee && <Pressable accessibilityRole="button" onPress={onOpenMobileEmployee}
         style={{ alignItems: 'center', backgroundColor: '#111827', borderRadius: 10, paddingHorizontal: 24, paddingVertical: 14, width: '100%' }}>
         <Text style={{ color: '#fff', fontWeight: '600' }}>Open employee</Text>
-      </Pressable>}
-      {onCreateMobileEmployee && <Pressable accessibilityRole="button" onPress={onCreateMobileEmployee}
-        style={{ alignItems: 'center', backgroundColor: '#111827', borderRadius: 10, paddingHorizontal: 24, paddingVertical: 14, width: '100%' }}>
-        <Text style={{ color: '#fff', fontWeight: '600' }}>New employee</Text>
       </Pressable>}
       <Pressable
         accessibilityRole="link"
@@ -257,9 +251,6 @@ export function MobileAuthenticatedWebViewPage({
       </Text>
       {onOpenMobileEmployee ? <Pressable accessibilityRole="button" onPress={onOpenMobileEmployee} style={{ padding: 16 }}>
         <Text style={{ color: '#0369a1', fontWeight: '600' }}>Open mobile employee</Text>
-      </Pressable> : null}
-      {onCreateMobileEmployee ? <Pressable accessibilityRole="button" onPress={onCreateMobileEmployee} style={{ padding: 16 }}>
-        <Text style={{ color: '#0369a1' }}>New mobile employee</Text>
       </Pressable> : null}
       {openSubscriptionPlans ? <Pressable accessibilityRole="button" onPress={openSubscriptionPlans} style={{ padding: 16 }}>
         <Text style={{ color: '#0369a1' }}>Pro · Anywhere Access</Text>

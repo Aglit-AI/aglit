@@ -1,4 +1,4 @@
-import {isCustomerHostGuestView} from './customer-host-transport';
+import { isPrivateNativeRuntimeView } from './private-native-runtime';
 import { decodeRemoteHttpResponse } from '@aglit-ai/crypto/remote-http-channel';
 import { createPublicApiClient } from '@aglit-ai/public-api-client';
 
@@ -321,7 +321,7 @@ class ApiClient {
    * Respects environment mode - no fallback behavior for security
    */
   async call<T = unknown, TBody = unknown>(request: APIRequest<TBody>): Promise<T> {
-    if(isCustomerHostGuestView()){
+    if(isPrivateNativeRuntimeView()){
       let path=request.path;for(const [key,value]of Object.entries(request.params??{}))path=path.replace(':'+key,encodeURIComponent(value)).replace('{'+key+'}',encodeURIComponent(value));
       return (request.rawResponse?await runtimeAPI.fetchRaw(request.method,path,request.body):await runtimeAPI.fetchJson<T>(request.method,path,request.body)) as T;
     }

@@ -1,3 +1,4 @@
+const PERSONAL_TEAM_NAME = 'Personal Team';
 /** Saved employee data only. The host authorizes writes and owns the storage adapter. */
 class EmployeeProfileStore {
   constructor(storage) {
@@ -62,7 +63,7 @@ class EmployeeProfileStore {
   }
 }
 
-module.exports = { EmployeeProfileStore };
+module.exports = { EmployeeProfileStore, PERSONAL_TEAM_NAME };
 
 const MIN_TOOL_TIMEOUT_SECONDS = 1, MAX_TOOL_TIMEOUT_SECONDS = Infinity;
 function normalizeEmployeeAssets(assets) {

@@ -135,7 +135,7 @@ const loadStandaloneTarget = (
 };
 
 const loadWorkspaceCatalog = (): WorkspaceTarget[] => [
-  loadStandaloneTarget('pipeline/workspaces/aglit', 'aglit-workspace', ['aglit', 'aglit-workspace']),
+  loadStandaloneTarget('pipeline/workspaces/defaults', 'default', ['default']),
 ];
 
 const loadManagedDeviceRegistry = (): ManagedRegistryHostEntry[] => {

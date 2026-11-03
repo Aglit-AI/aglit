@@ -22,7 +22,7 @@ async function write(key: string, value: string | null) {
 export type MissingSnapshotKind = 'workspace' | 'sessions' | 'tasks';
 type MissingSnapshotHandler = (kind: MissingSnapshotKind) => void;
 
-function nativeSnapshot(root: string, kind: MissingSnapshotKind, readValue: (key: string) => Promise<string | null>, writeValue: (key: string, text: string) => Promise<void>, onMissing?: MissingSnapshotHandler, byteLimit?: number) {
+function nativeSnapshot(root: string, kind: MissingSnapshotKind | 'previews', readValue: (key: string) => Promise<string | null>, writeValue: (key: string, text: string) => Promise<void>, onMissing?: MissingSnapshotHandler, byteLimit?: number) {
   let loadedSlot: 'a' | 'b' | undefined;
   return {
     async load(): Promise<unknown> {
@@ -47,7 +47,7 @@ function nativeSnapshot(root: string, kind: MissingSnapshotKind, readValue: (key
       if ((await FileSystem.getInfoAsync(path)).exists) throw new Error(`Saved ${kind} changed while opening; retry`);
       await FileSystem.writeAsStringAsync(path, 'null');
       loadedSlot = slot;
-      onMissing?.(kind);
+      if (kind !== 'previews') onMissing?.(kind);
       return null;
     },
     async save(snapshot: unknown) {
@@ -157,4 +157,15 @@ export async function openNativeTaskPersistence(computer?: LocalComputerRef, onM
       await tasks.save(snapshot);
     },
   };
+}
+
+/** Small device/account-local cache of real captured preview frames, separate from chat history. */
+export async function openNativePreviewPersistence(computer?: LocalComputerRef) {
+  const binding = computer ? computerStorageBinding(computer) : null;
+  const root = binding?.directory ?? `${FileSystem.documentDirectory}on-device-computer/`;
+  const key = (value: string) => (binding?.keyPrefix ?? '') + value;
+  if (Platform.OS === 'web') return { load: async () => null, save: async (_value: unknown) => {} };
+  if (!FileSystem.documentDirectory) throw new Error('Native document storage is unavailable');
+  await FileSystem.makeDirectoryAsync(root, { intermediates: true });
+  return nativeSnapshot(root, 'previews', value => read(key(value)), (value, text) => write(key(value), text), undefined, 6 * 1024 * 1024);
 }

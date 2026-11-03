@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import app from './subdomain-proxy-worker';
-import generatedWorkspaces from './generated-enterprise-workspaces.json';
 
 function fixture(records: Record<string, unknown> = {}, environment = 'production') {
   const calls = { publicApi: 0, writes: 0 };
@@ -58,8 +57,7 @@ test('generated workspace vanity names no longer create implicit forwarding rout
     networkCalls++;
     return new Response('unexpected transport');
   });
-  const name = generatedWorkspaces.workspaces.flatMap(workspace => workspace.vanitySubdomains)[0];
-  assert.ok(name, 'fixture requires one previously generated workspace vanity name');
+  const name = 'retired-workspace';
   const f = fixture();
   const response = await app.request(`https://${name}.aglit.ai/`, {}, f.env);
   assert.equal(response.status, 404);

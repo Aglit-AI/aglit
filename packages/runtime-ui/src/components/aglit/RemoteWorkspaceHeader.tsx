@@ -1,6 +1,5 @@
 import { isElectronDesktopContext } from '@/config/app-execution-context';
 import { mobileNativeRuntimeBridge } from '@/api/private-native-runtime';
-import { customerHostEnvironmentLabel } from '@/api/customer-host-transport';
 import { useEscapeToClose } from '@/hooks/useEscapeToClose';
 import { useAgentConfigStore } from '@/stores/agentConfigStore';
 import { useRemoteBootstrapStore } from '@/stores/remoteBootstrapStore';
@@ -14,9 +13,10 @@ import { ListTodo, MessageCircle, Plus, SquarePen, User } from 'lucide-react';
 import { AnchoredMenu } from '../AnchoredMenu';
 import { EmployeeDesktopPreviewPrefetch } from './EmployeeStreamThumbnail';
 import { UpgradeToProButton } from './UpgradeToProButton';
+import { DeferredSettingsDialog } from '../chat/dialog/DeferredSettingsDialog';
 
-const AgentMemoryDialog = React.lazy(() => import('../chat/dialog/AgentMemoryDialog').then(module => ({ default: module.AgentMemoryDialog })));
-const SettingsDialog = React.lazy(() => import('../settings/SettingsDialog').then(module => ({ default: module.SettingsDialog })));
+const loadAgentMemoryDialog = () => import('../chat/dialog/AgentMemoryDialog').then(module => ({ default: module.AgentMemoryDialog }));
+const loadSettingsDialog = () => import('../settings/SettingsDialog').then(module => ({ default: module.SettingsDialog }));
 
 type RemoteWorkspaceHeaderProps = {
   selector: React.ReactNode;
@@ -60,7 +60,6 @@ export function RemoteWorkspaceHeader({
   chatMode,
 }: RemoteWorkspaceHeaderProps) {
   useRecentConversationsPreload(showChatToggle && Boolean(chatsPanel), recentChatDeviceId);
-  const environmentLabel=customerHostEnvironmentLabel();
   const agentConfigTarget = useAgentConfigStore(state => state.target);
   const agentConfigOpen = useAgentConfigStore(state => state.isOpen);
   const closeAgentConfig = useAgentConfigStore(state => state.close);
@@ -104,7 +103,6 @@ export function RemoteWorkspaceHeader({
         >
           Aglit
         </a>
-        {environmentLabel ? <span className="rounded border border-neutral-200 px-2 py-0.5 text-[11px] font-medium text-neutral-600">{environmentLabel}</span> : null}
         <div className="hidden h-9 w-px bg-neutral-200 sm:block" />
         <div className="aglit-remote-workspace-selector min-w-0 flex-1 lg:w-[220px] lg:flex-none">
           {selector}
@@ -249,22 +247,16 @@ export function RemoteWorkspaceHeader({
           </button>
         </div>
       </header>
-      {showSettingsDialog ? <React.Suspense fallback={null}><SettingsDialog
-        isOpen={showSettingsDialog}
-        onClose={closeSettings}
-        remoteAccountLabel={remoteAccountLabel}
-        onRemoteAccountLogout={onRemoteAccountLogout}
-      /></React.Suspense> : null}
-      {agentConfigTarget ? (
-        <React.Suspense fallback={null}><AgentMemoryDialog
-          isOpen={agentConfigOpen}
-          onClose={closeAgentConfig}
-          agentId={agentConfigTarget.agentId}
-          agentName={agentConfigTarget.agentName ?? undefined}
-          initialAgentConfig={agentConfigTarget.initialAgentConfig ?? null}
-          equipmentDevices={agentConfigTarget.device ? [agentConfigTarget.device] : []}
-        /></React.Suspense>
-      ) : null}
+      {showSettingsDialog ? <DeferredSettingsDialog title="Settings" onClose={closeSettings} load={loadSettingsDialog} dialogProps={{
+        isOpen: showSettingsDialog, onClose: closeSettings, remoteAccountLabel, onRemoteAccountLogout,
+      }} /> : null}
+      {agentConfigTarget && agentConfigOpen ? <DeferredSettingsDialog key={JSON.stringify([agentConfigTarget.agentId, agentConfigTarget.device?.deviceId])} onClose={closeAgentConfig} load={loadAgentMemoryDialog} dialogProps={{
+        isOpen: agentConfigOpen, onClose: closeAgentConfig, agentId: agentConfigTarget.agentId,
+        targetDeviceId: agentConfigTarget.device?.deviceId,
+        agentName: agentConfigTarget.agentName ?? undefined,
+        initialAgentConfig: agentConfigTarget.initialAgentConfig ?? null,
+        equipmentDevices: agentConfigTarget.device ? [agentConfigTarget.device] : [],
+      }} /> : null}
     </>
   );
 }

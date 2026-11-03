@@ -47,7 +47,7 @@ function prepare(directory, {revision} = {}) {
   const manifest = JSON.parse(fs.readFileSync(manifestFile));
   const allowed = ['name', 'version', 'description', 'license', 'type', 'bin', 'files', 'engines', 'os', 'cpu', 'dependencies', 'devDependencies', 'publishConfig', 'scripts'];
   need(Object.keys(manifest).every(key => allowed.includes(key)) && manifest.name === '@aglit-ai/cli' && /^\d+\.\d+\.\d+$/.test(manifest.version), 'RELEASE_SOURCE_MANIFEST');
-  need(manifest.os === undefined && manifest.cpu === undefined || JSON.stringify(manifest.os) === '["darwin"]' && JSON.stringify(manifest.cpu) === '["arm64"]', 'RELEASE_SUPPORTED_PLATFORMS');
+  need(manifest.os === undefined && manifest.cpu === undefined || JSON.stringify(manifest.os) === '["darwin"]' && JSON.stringify(manifest.cpu) === '["arm64"]' || JSON.stringify(manifest.os) === '["darwin","win32"]' && JSON.stringify(manifest.cpu) === '["arm64","x64"]', 'RELEASE_SUPPORTED_PLATFORMS');
   if (process.env.AGLIT_PACKAGE_CD_SOURCE_COMMIT !== undefined) {
     const source = process.env.AGLIT_PACKAGE_CD_SOURCE_COMMIT;
     need(/^[a-f0-9]{40}$/.test(source) && run('git', ['rev-parse', 'HEAD'], {cwd: root}).trim() === source, 'RELEASE_SOURCE_REVISION');

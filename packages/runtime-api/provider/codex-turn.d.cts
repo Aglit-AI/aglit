@@ -20,4 +20,12 @@ export function runCodexTurn<Event extends { type: string } = CodexTurnEvent>(op
   message?(text: string): void;
   interrupted?(): void;
   timeoutMs?: number;
-} & ({ text: string; input?: never } | { input: unknown[]; text?: never })): Promise<string>;
+} & ({ text: string; input?: never; observeTurnId?: never } | { input: unknown[]; text?: never; observeTurnId?: never } | { observeTurnId: string; text?: never; input?: never })): Promise<string>;
+export function createCodexTurnEventBroker(options: {
+  threadId: string; current(): boolean;
+  rejectCall(message: ProviderRpcMessage): void; failed(): void;
+}): {
+  receive(message: ProviderRpcMessage): void;
+  subscribe(turnId: string, listener: (message: ProviderRpcMessage) => void): () => void;
+  close(): void;
+};

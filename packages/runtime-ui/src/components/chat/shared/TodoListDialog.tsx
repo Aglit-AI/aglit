@@ -38,6 +38,7 @@ import {
   XCircle,
 } from 'lucide-react';
 
+import { resolveTodoProofImagePath } from '../text/completedTodoProofItems';
 import { useLiveStreamStore } from '../../../stores/liveStreamStore';
 import { useSessionConversationStore } from '../../../stores/sessionConversationStore';
 import {
@@ -45,7 +46,7 @@ import {
   anchoredDialogPrimaryButtonClassName,
   anchoredDialogSecondaryButtonClassName,
 } from '../../AnchoredDialog';
-import { SecureImage } from '../../shared/SecureMedia';
+import { ExpandableSecureImage } from '../../shared/ExpandableSecureMedia';
 import {
   FormattedToolRequestAndResponse,
   hasFormattedView,
@@ -168,7 +169,8 @@ const extractFramePathFromRecord = (
 };
 
 const extractFramePathFromExecution = (
-  execution: ToolExecutionRecord | null
+  execution: ToolExecutionRecord | null,
+  stream: LiveStream | null
 ): string | undefined => {
   if (!execution) {
     return undefined;
@@ -200,6 +202,7 @@ const resolveProofFrameSrc = (
   const framePath = pickFirstNonEmptyString(
     proof?.framePath,
     proof?.sourceFramePath,
+    resolveTodoProofImagePath(execution, stream ? [stream] : []),
     extractFramePathFromExecution(execution)
   );
   if (!framePath) {
@@ -230,8 +233,8 @@ const TodoItemCard = memo(function TodoItemCard({
   const { t } = useTypedTranslation();
   const hasFormattedProof = proofExecution ? hasFormattedView(proofExecution) : false;
   const proofFrameSrc = useMemo(
-    () => resolveProofFrameSrc(item.proof, proofExecution),
-    [item.proof, proofExecution]
+    () => resolveProofFrameSrc(item.proof, proofExecution, proofStream),
+    [item.proof, proofExecution, proofStream]
   );
   const canExpandProofStream = Boolean(proofStream && item.proof && onViewProof);
   const streamId = proofStream?.streamId ?? null;
@@ -242,7 +245,7 @@ const TodoItemCard = memo(function TodoItemCard({
       ? ((proofExecution.arguments as Record<string, unknown>).action as string)
       : null;
   const proofAction = proofActionRaw ? proofActionRaw.replace(/_/g, ' ') : null;
-  const proofLabel = item.proof?.displayName || item.proof?.toolName || 'Proof';
+  const proofLabel = proofExecution?.presentation?.displayName || proofExecution?.metadata?.displayName || item.proof?.displayName || 'Proof';
   const isManualUserCompletionProof =
     item.proof?.toolName === 'user_action' ||
     (typeof item.proof?.id === 'string' && item.proof.id.startsWith('user-completed-'));
@@ -352,17 +355,20 @@ const TodoItemCard = memo(function TodoItemCard({
                 </div>
                 {proofFrameSrc ? (
                   <div className={`${glassInsetClassName} overflow-hidden`}>
-                    <SecureImage
+                    <ExpandableSecureImage
                       src={proofFrameSrc}
                       alt={`${proofLabel} screenshot proof`}
-                      className="block w-full max-h-44 object-contain"
+                      dialogTitle={item.content}
+                      containerClassName="w-full"
+                      className="block h-auto w-full object-contain"
                       loading="lazy"
                     />
                   </div>
                 ) : hasFormattedProof && proofExecution ? (
                   <FormattedToolRequestAndResponse
                     execution={proofExecution}
-                    showResponse={false}
+                    sessionId={proofStream?.sessionId}
+                    showResponse={true}
                     hideStreamPreview={true}
                   />
                 ) : (

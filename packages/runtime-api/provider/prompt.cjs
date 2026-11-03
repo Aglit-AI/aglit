@@ -47,7 +47,11 @@ const MARKDOWN_MATH_GUIDANCE =
   'Math formatting: Use ```math code blocks for block equations and `math:expression` in inline code for inline equations. Do NOT use $ or $$ delimiters for mathâ€”they will not render.';
 
 
+const NATIVE_MESSAGE_GUIDANCE =
+  'Codex owns all user-facing communication. Use native assistant commentary for acknowledgements and progress, and a native final answer for the completed response. Commentary is an individual message card; reasoning items are thoughts. Use the original Codex realtime harness for speech during Voice. Do not invoke separate speech or response tools, including speak or respond_to_user, or duplicate native messages through a tool. Ask concrete questions with native request_user_input when needed; tool approvals remain in the approval UI.';
+
 const COMMON_PROMPT_HINTS = [
+  NATIVE_MESSAGE_GUIDANCE,
   TOOL_TRUST_INSTRUCTIONS,
   INDEPENDENT_WORK_GUIDANCE,
   RESOURCE_HEALTH_GUIDANCE,

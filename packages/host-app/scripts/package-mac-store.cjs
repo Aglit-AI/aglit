@@ -26,7 +26,7 @@ function nativeBuild(work,pin){
  for(const key of ['AGLIT_MAC_STORE_DEVELOPMENT_GUEST_RESOURCES','AGLIT_CUSTOMER_MAC_GUEST_ARCHIVE','AGLIT_CUSTOMER_SETUP_SOURCE','AGLIT_CUSTOMER_WINDOWS_GUEST_BASELINE_MANIFEST','AGLIT_CUSTOMER_WINDOWS_GUEST_ARCHIVE','AGLIT_CUSTOMER_ENTRY_MANIFEST','AGLIT_CUSTOMER_CONTROLLER_BUILD','AGLIT_CUSTOMER_OUTPUT_DIR','AGLIT_CUSTOMER_OAUTH_PROXY_DIRECTORY','AGLIT_MAC_STORE_RUNTIME_MANIFEST','CSC_LINK','CSC_KEY_PASSWORD','CSC_IDENTITY_AUTO_DISCOVERY','CSC_NAME','NODE_PATH','NODE_OPTIONS'])delete env[key];
  // Use the same code-owned v2 input names as native admission. The runtime
  // creates this release's entry before the controller compiler consumes it.
- for(const name of require('./cd-native-inputs-v2.schema.json').properties.inputs.required)need(typeof env[name]==='string'&&path.isAbsolute(env[name])&&path.resolve(env[name])===env[name]);
+ for(const name of require('./cd-native-inputs-mac-store.schema.json').properties.inputs.required)need(typeof env[name]==='string'&&path.isAbsolute(env[name])&&path.resolve(env[name])===env[name]);
  const runtime=path.join(work,'runtime'),controller=controllerOutput(version,value.buildNumber),output=path.join(work,'distribution'),oauth=path.join(work,'oauth-proxy');
  const log=fs.openSync(path.join(work,'native-build.log'),'wx',0o600);
  try{

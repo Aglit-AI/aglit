@@ -16,7 +16,11 @@ function planHostDependencies(source,revision,dependencyRoot){
   const bytes=fs.readFileSync(file),expected=execFileSync('git',['-C',source,'show',revision+':'+name],{stdio:['ignore','pipe','ignore'],maxBuffer:maximum,timeout:30000});
   if(!bytes.equals(expected))throw Error('Host dependency input differs from frozen Git');return bytes;
  };
- const root=JSON.parse(frozen('package.json',1024**2)),host=JSON.parse(frozen('packages/host-app/package.json',1024**2));
+ const root=JSON.parse(frozen('package.json',1024**2)),originalHost=JSON.parse(frozen('packages/host-app/package.json',1024**2)),shared=JSON.parse(frozen('packages/host-setup-shared/package.json',1024**2));
+ if(shared.name!=='@aglit-ai/host-setup-shared')throw Error('Exact shared Host setup package required');
+ const sharedDependencies=shared.dependencies??{};
+ for(const [name,pin]of Object.entries(sharedDependencies)){if(typeof pin!=='string'||/^(?:workspace:|link:|file:)/.test(pin)||originalHost.dependencies?.[name]!==undefined&&originalHost.dependencies[name]!==pin)throw Error('Compatible locked shared Host dependencies required');}
+ const host={...originalHost,dependencies:{...originalHost.dependencies,...sharedDependencies}};
  if(!path.isAbsolute(dependencyRoot??'')||fs.realpathSync(dependencyRoot)!==dependencyRoot)throw Error('Canonical provisioned runner dependency root required');
  const own=createRequire(path.join(dependencyRoot,'package.json')),parser=own.resolve('yaml/package.json'),realParser=fs.realpathSync(parser);
  if(!realParser.startsWith(dependencyRoot+path.sep)||JSON.parse(fs.readFileSync(realParser)).version!==root.devDependencies?.yaml||!/^\d+\.\d+\.\d+$/.test(root.devDependencies?.yaml??''))throw Error('Exact frozen YAML parser must be provisioned in the runner runtime');
@@ -37,8 +41,10 @@ function planHostDependencies(source,revision,dependencyRoot){
  if(policy.pnpmfile||policy.globalPnpmfile||policy.configDependencies)throw Error('Host dependency policy hook requires explicit projection support');
  const locks=docs(frozen('pnpm-lock.yaml'));
  if(locks.length<1||locks.length>2||locks.some(l=>!l||l.lockfileVersion!=='9.0'||!l.importers||!l.packages||!l.snapshots))throw Error('Known frozen lockfile documents required');
- const lock=locks.at(-1),importer=lock.importers['packages/host-app'];
- if(!importer)throw Error('Frozen host importer required');
+ const lock=locks.at(-1),hostImporter=lock.importers['packages/host-app'],sharedImporter=lock.importers['packages/host-setup-shared'];
+ if(!hostImporter||!sharedImporter)throw Error('Frozen host and shared setup importers required');
+ const sharedRows={};for(const [name,pin]of Object.entries(sharedDependencies)){const row=sharedImporter.dependencies?.[name];if(!row||row.specifier!==pin||hostImporter.dependencies?.[name]&&JSON.stringify(hostImporter.dependencies[name])!==JSON.stringify(row))throw Error('Exact shared setup lock row required');sharedRows[name]=row;}
+ const importer={...hostImporter,dependencies:{...hostImporter.dependencies,...sharedRows}};
  for(const section of ['dependencies','devDependencies','optionalDependencies'])for(const row of Object.values(importer[section]??{}))
   if(typeof row?.version!=='string'||/^(?:workspace:|link:|file:)/.test(row.version))throw Error('Resolved registry host importer required');
  // Follow the frozen graph, including optional platform packages and resolved

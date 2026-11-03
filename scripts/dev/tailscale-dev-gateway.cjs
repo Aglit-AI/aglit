@@ -137,6 +137,14 @@ function start(filename) {
       headers: {...forwardedHeaders, host: forwardedHost, 'x-forwarded-proto': 'https', 'x-forwarded-host': forwardedHost}}, result => {
       upstreamMs = Math.round(performance.now() - started);
       for (const name of ['connection', 'keep-alive', 'transfer-encoding', 'upgrade', 'proxy-connection']) delete result.headers[name];
+      // WebKit does not consistently include WebSockets in CSP 'self'. Keep
+      // private Vite HMR on this same validated origin without adding hosts.
+      if (typeof result.headers['content-security-policy'] === 'string') {
+        const websocketOrigin = `wss://${forwardedHost}`;
+        result.headers['content-security-policy'] = result.headers['content-security-policy']
+          .replace(/connect-src ([^;]*)/, (directive, sources) =>
+            sources.split(/\s+/).includes(websocketOrigin) ? directive : `${directive} ${websocketOrigin}`);
+      }
       if (metroBundle &&
           (result.statusCode === 304 || (result.statusCode === 200 && result.headers['last-modified']))) {
         // Metro validates its current graph with If-Modified-Since. Permit the
@@ -160,6 +168,25 @@ function start(filename) {
       if (location && /^https?:\/\/(?:[a-z0-9-]+\.)?aglit\.ai(?:[/:]|$)/i.test(location)) {
         result.resume(); response.writeHead(502).end('Development routing cannot redirect to production'); return;
       }
+      let responseBody = result;
+      // Optimized dependencies are already browser ESM with external .map files.
+      // Vite appends those maps inline when serving @fs, tripling large contract
+      // responses. Serve the same cached ESM; DevTools can fetch its map on demand.
+      const dependencyRoot = path.join(os.homedir(), '.aglit-ai/development/private-dev-web/cache');
+      const dependencyPrefix = '/remote-access/@fs' + dependencyRoot + '/';
+      const dependencyPath = new URL(request.url, 'https://aglit.app').pathname;
+      const dependency = dependencyPath.startsWith(dependencyPrefix) &&
+        /^(app|website|desktop)\/deps\/[A-Za-z0-9_@.-]+\.js$/.test(dependencyPath.slice(dependencyPrefix.length));
+      if (request.method === 'GET' && result.statusCode === 200 && dependency) {
+        const filename = path.join(dependencyRoot, dependencyPath.slice(dependencyPrefix.length));
+        if (fs.existsSync(filename) && fs.realpathSync(filename) === filename && fs.statSync(filename).isFile()) {
+          result.resume();
+          responseBody = fs.createReadStream(filename);
+          delete result.headers['content-length']; delete result.headers['content-encoding'];
+          result.headers['x-aglit-source-map'] = 'external';
+          if (fs.existsSync(filename + '.map')) result.headers.sourcemap = path.basename(filename) + '.map';
+        }
+      }
       const compressible = request.method !== 'HEAD' && result.statusCode === 200 &&
         !result.headers['content-encoding'] && /(?:text\/(?!event-stream)|javascript|json|svg)/i.test(String(result.headers['content-type'] || ''));
       result.headers.vary = result.headers.vary ? `${result.headers.vary}, Accept-Encoding` : 'Accept-Encoding';
@@ -171,11 +198,12 @@ function start(filename) {
         const gzip = createGzip();
         gzip.on('error', () => response.destroy());
         response.on('close', () => gzip.destroy());
-        response.writeHead(result.statusCode, result.headers); result.pipe(gzip).pipe(response);
+        response.writeHead(result.statusCode, result.headers); responseBody.pipe(gzip).pipe(response);
       } else {
-        response.writeHead(result.statusCode, result.headers); result.pipe(response);
+        response.writeHead(result.statusCode, result.headers); responseBody.pipe(response);
       }
       result.on('error', () => response.destroy());
+      if (responseBody !== result) responseBody.on('error', () => response.destroy());
     });
     upstream = current;
     current.on('error', error => {

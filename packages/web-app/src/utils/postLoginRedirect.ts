@@ -1,3 +1,5 @@
+import { APP_ORIGIN, DOMAIN_NAME } from '../config';
+
 const LOCAL_DEV_HOSTNAMES = new Set(['localhost', '127.0.0.1', '0.0.0.0']);
 // Match the closed page paths in public-api's canonicalPipelinePagePath.
 // Return through the existing management session bridge, never an arbitrary path.
@@ -57,12 +59,12 @@ const normalizeRedirectUrl = (
   );
   // Management sites have their own sessions. Preserve only their closed page
   // routes rather than treating them as workspace vanity hostnames.
-  if (normalized === 'teams.aglit.ai') {
+  if (normalized === `teams.${DOMAIN_NAME}`) {
     return parsed.protocol === 'https:' && parsed.port === '' &&
       ['/', '/team', '/access'].includes(parsed.pathname) && parsed.search === '' && parsed.hash === ''
       ? new URL(parsed.pathname === '/team' ? '/' : parsed.pathname, parsed.origin).href : null;
   }
-  if (normalized === 'pipelines.aglit.ai') {
+  if (normalized === `pipelines.${DOMAIN_NAME}`) {
     return parsed.protocol === 'https:' && parsed.port === '' &&
       (parsed.pathname === '/' || parsed.pathname === '/pipeline' ||
         PIPELINE_CLEAN_PAGE_PATHS.has(parsed.pathname.replace(/\/$/, '')) ||
@@ -73,7 +75,7 @@ const normalizeRedirectUrl = (
   }
   // Sites authenticates with a separate host-only cookie and challenge flow.
   // Its gateway validates these inputs; never rewrite it to the console.
-  if (normalized === 'sites.aglit.ai') {
+  if (normalized === `sites.${DOMAIN_NAME}`) {
     return parsed.protocol === 'https:' && parsed.port === '' &&
       ['/', '/login'].includes(parsed.pathname) && parsed.hash === '' && parsed.href.length <= 8192 &&
       [...parsed.searchParams.keys()].every(key =>
@@ -95,16 +97,16 @@ const normalizeRedirectUrl = (
     return parsed.toString();
   }
 
-  if (['pipeline.aglit.ai', 'team.aglit.ai'].includes(normalized)) return null;
+  if ([`pipeline.${DOMAIN_NAME}`, `team.${DOMAIN_NAME}`].includes(normalized)) return null;
 
   if (
-    normalized === 'aglit.ai' ||
-    normalized === 'console.aglit.ai' ||
-    normalized.endsWith('.aglit.ai')
+    normalized === DOMAIN_NAME ||
+    normalized === `console.${DOMAIN_NAME}` ||
+    normalized.endsWith(`.${DOMAIN_NAME}`)
   ) {
     const canonical = new URL(parsed.toString());
     canonical.protocol = 'https:';
-    canonical.hostname = 'console.aglit.ai';
+    canonical.hostname = new URL(APP_ORIGIN).hostname;
     canonical.port = '';
     return canonical.toString();
   }

@@ -5,6 +5,7 @@
 // guest provisioning remain inside that app, including on an empty machine.
 const fs=require('node:fs'),os=require('node:os'),path=require('node:path');
 const {spawn,execFileSync}=require('node:child_process');
+const {createRequire}=require('node:module');
 const root=path.resolve(__dirname,'../../..');
 function options(args,env=process.env){
  const value={app:env.AGLIT_MAC_STORE_DEVELOPMENT_APP||path.join(os.homedir(),'Applications/Aglit Host Local Dev.app'),profileId:env.AGLIT_MAC_STORE_DEVELOPMENT_PROFILE_ID||undefined,compileOnly:false,desktopSourceRoot:env.AGLIT_MAC_STORE_DESKTOP_SOURCE_ROOT||root};
@@ -37,7 +38,7 @@ async function main(args=process.argv.slice(2)){
  const app=selected.app;
  if(!fs.existsSync(app))throw Error('Build the signed development Host through the existing Mac Store development workflow, then run Host development with --app. The Host creates its VM on first setup.');
  const stat=fs.lstatSync(app);if(!stat.isDirectory()||stat.isSymbolicLink()||stat.uid!==process.getuid()||fs.realpathSync(app)!==app)throw Error('An owned canonical development Host app is required');
- native('/usr/bin/codesign',['--verify','--deep','--strict','-R','=identifier "ai.aglit.desktop.store" and anchor apple generic and certificate leaf[subject.OU] = "JXF6MR68Q8" and certificate leaf[field.1.2.840.113635.100.6.1.2] exists',app]);
+ native('/usr/bin/codesign',['--verify','--deep','--strict','-R','=identifier "ai.aglit.mobile" and anchor apple generic and certificate leaf[subject.OU] = "JXF6MR68Q8" and certificate leaf[field.1.2.840.113635.100.6.1.2] exists',app]);
  const entry=JSON.parse(fs.readFileSync(path.join(app,'Contents/Resources/customer-host-entry.json'),'utf8'));
  const source=native('/usr/bin/git',['-C',root,'rev-parse','HEAD']);
  if(entry.kind!=='aglit-mac-store-controller-entry-v1'||! /^[a-f0-9]{40}$/.test(entry.sourceCommit))throw Error('A signed native development Host shell is required');
@@ -78,8 +79,13 @@ async function main(args=process.argv.slice(2)){
   });
   const developmentEnv={...process.env,NODE_ENV:'development'};
   delete developmentEnv.AGLIT_DEV_AUTO_RESTART;
+  // The Host-only frozen graph already admits Tailwind's watcher. Pass that
+  // exact installation instead of requiring an unrelated root workspace install.
+  const hostRequire=createRequire(path.join(root,'packages/host-app/package.json'));
+  const watcherRequire=createRequire(hostRequire.resolve('tailwindcss/package.json'));
   desktopWatcher=require(path.join(desktopScripts,'dev-electron-watcher.js')).runDevElectronWatcher(developmentEnv,{
    guestAdapter:require(path.join(desktopScripts,'customer-development-guest-adapter.cjs')).createCustomerDevelopmentGuestAdapter({sourceTransport:transport}),
+   fileWatcher:watcherRequire('chokidar'),
   });
   // LaunchServices starts a clean process. Never inherit the running Host's
   // private profile/SDK environment into its replacement.

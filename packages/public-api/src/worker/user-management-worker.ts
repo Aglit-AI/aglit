@@ -1,3 +1,4 @@
+import { PERSONAL_TEAM_NAME } from '@aglit-ai/runtime-api/provider/employee-profiles';
 import { EmailLoginError, requestEmailLoginChallengeCode, verifyEmailLoginChallengeCode, normalizeEmailAddress, isValidEmailLoginCode } from './email-login-shared';
 import { enrolledComputerIdentity } from './computer-identity';
 import { getTeamManagementActor } from './team-management-access';
@@ -30,7 +31,6 @@ import {
   type APNsEnvironment,
   CreateUserWithOAuthRequest,
   CreateUserWithOAuthResponse,
-  EnterpriseSeatRecord,
   PushNotificationPayload,
   RegisteredPushDevice,
   UpdateUserRequest,
@@ -69,12 +69,8 @@ import {
   type MemberRole,
   type ScopeMembershipRecord,
 } from '../services/company-scope-access-service';
-import { BUILTIN_COMPANY_ALLOWLIST } from './builtin-company-allowlist';
 import { getEmployeeDesktopLabel, remoteDeviceRegistrationSignature } from '@aglit-ai/types/device-registration';
-import {
-  vmRecoveryForDevice,
-  isRetiredEmployeeDevice,
-} from './employee-team-presentation';
+
 import {
   isModelProxyAuthRoute,
   resolveModelProxyAuthenticatedIdentity,
@@ -154,7 +150,6 @@ interface Env extends DatadogMetricsEnv, DatadogLogsEnv {
   SUBDOMAIN_REGISTRY: KVNamespace;
   SUBSCRIPTION_REGISTRY: KVNamespace;
   PUSH_DEVICES: KVNamespace;
-  ENTERPRISE_SEATS?: KVNamespace;
   ENVIRONMENT: string;
   GOOGLE_LOGIN_CLIENT_ID?: string;
   GOOGLE_LOGIN_CLIENT_SECRET?: string;
@@ -1579,11 +1574,6 @@ const resolveRegisteredCompany = async (
   if (!normalizedDomain) {
     return null;
   }
-  const builtin = BUILTIN_COMPANY_ALLOWLIST.get(normalizedDomain);
-  if (builtin) {
-    return builtin;
-  }
-
   const raw = await env.USER_REGISTRY.get(getCompanyDirectoryKey(normalizedDomain));
   if (!raw) {
     return null;
@@ -1605,9 +1595,6 @@ const isCompanyDomainRegistered = async (env: Env, companyDomain: string): Promi
   const normalizedDomain = normalizeCompanyDomain(companyDomain);
   if (!normalizedDomain) {
     return false;
-  }
-  if (BUILTIN_COMPANY_ALLOWLIST.has(normalizedDomain)) {
-    return true;
   }
   const existingRaw = await env.USER_REGISTRY.get(getCompanyDirectoryKey(normalizedDomain));
   return typeof existingRaw === 'string' && existingRaw.trim().length > 0;
@@ -2753,7 +2740,6 @@ export const USER_WORKER_PUBLIC_ROUTES = [
 ];
 
 const ALLOWED_OAUTH_REDIRECT_ORIGINS = new Set([
-  'https://console.aglit.ai',
   'http://localhost:49117',
   'http://127.0.0.1:49117',
   'http://localhost:49118',
@@ -2777,10 +2763,10 @@ const ALLOWED_CUSTOM_OAUTH_REDIRECT_URIS = new Set([
 const normalizeCustomOauthRedirectUri = (parsed: URL): string =>
   `${parsed.protocol}//${parsed.host}${parsed.pathname}`.replace(/\/+$/, '');
 
-const isAllowedOauthRedirectUri = (redirectUri: string): boolean => {
+const isAllowedOauthRedirectUri = (redirectUri: string, env: Env): boolean => {
   try {
     const parsed = new URL(redirectUri);
-    const matchesAllowedOrigin = Array.from(ALLOWED_OAUTH_REDIRECT_ORIGINS).some(
+    const matchesAllowedOrigin = [`https://console.${env.DOMAIN_NAME || 'aglit.ai'}`, ...ALLOWED_OAUTH_REDIRECT_ORIGINS].some(
       allowedOrigin => new URL(allowedOrigin).origin === parsed.origin
     );
     if (matchesAllowedOrigin) {
@@ -3115,7 +3101,7 @@ app.post('/oauth/meta/exchange', async c => {
       );
     }
 
-    if (!isAllowedOauthRedirectUri(redirectUri)) {
+    if (!isAllowedOauthRedirectUri(redirectUri, c.env)) {
       return c.json(
         {
           error: 'Unauthorized',
@@ -3268,7 +3254,7 @@ app.get('/oauth/x/request-token', async c => {
       );
     }
 
-    if (!isAllowedOauthRedirectUri(callbackUrl)) {
+    if (!isAllowedOauthRedirectUri(callbackUrl, c.env)) {
       return c.json(
         {
           error: 'Unauthorized',
@@ -3496,7 +3482,6 @@ app.post('/create-with-oauth', async c => {
 
     const authService = c.get('authService');
     const userService = c.get('userService');
-    let enterpriseSeatWarning: string | undefined;
 
     // Resolve user info based on provider
     let userEmail: string;
@@ -3585,7 +3570,7 @@ app.post('/create-with-oauth', async c => {
           const appleRedirectUri =
             tokenExchangeClientId === getAppleMobileBundleId(c.env)
               ? undefined
-              : requestBody.redirectUri || 'https://console.aglit.ai/auth/apple/callback';
+              : requestBody.redirectUri || `https://console.${c.env.DOMAIN_NAME || 'aglit.ai'}/auth/apple/callback`;
 
           const tokenResult = await authService.exchangeAppleAuthorizationCode(
             authorizationCode,
@@ -3627,7 +3612,7 @@ app.post('/create-with-oauth', async c => {
       const normalizedGoogleApiAccessToken = googleApiAccessToken?.trim() || null;
       const normalizedGoogleLoginIdentityToken = googleLoginIdentityToken?.trim() || null;
 
-      if (normalizedRedirectUri && !isAllowedOauthRedirectUri(normalizedRedirectUri)) {
+      if (normalizedRedirectUri && !isAllowedOauthRedirectUri(normalizedRedirectUri, c.env)) {
         console.warn(
           '⚠️ [Hono] Ignoring OAuth callback with unexpected redirect:',
           normalizedRedirectUri
@@ -3801,7 +3786,7 @@ app.post('/create-with-oauth', async c => {
         );
       }
 
-      if (!isAllowedOauthRedirectUri(normalizedRedirectUri)) {
+      if (!isAllowedOauthRedirectUri(normalizedRedirectUri, c.env)) {
         return c.json(
           {
             error: 'Unauthorized',
@@ -3898,7 +3883,7 @@ app.post('/create-with-oauth', async c => {
         );
       }
 
-      if (!isAllowedOauthRedirectUri(normalizedRedirectUri)) {
+      if (!isAllowedOauthRedirectUri(normalizedRedirectUri, c.env)) {
         return c.json(
           {
             error: 'Unauthorized',
@@ -4054,7 +4039,7 @@ app.post('/create-with-oauth', async c => {
           );
         }
 
-        if (!isAllowedOauthRedirectUri(normalizedRedirectUri)) {
+        if (!isAllowedOauthRedirectUri(normalizedRedirectUri, c.env)) {
           return c.json(
             {
               error: 'Unauthorized',
@@ -4486,59 +4471,6 @@ app.post('/create-with-oauth', async c => {
         ? Math.max(60, expiresInSeconds)
         : undefined;
 
-    if (!userAlreadyExists && user.email && c.env.ENTERPRISE_SEATS) {
-      const domain = user.email.split('@')[1]?.toLowerCase() ?? null;
-
-      if (domain) {
-        const seatKey = `enterprise_seats:${domain}`;
-        try {
-          let record: EnterpriseSeatRecord | null = null;
-          const existing = await c.env.ENTERPRISE_SEATS.get(seatKey);
-          if (existing) {
-            try {
-              record = JSON.parse(existing) as EnterpriseSeatRecord;
-            } catch (parseError) {
-              console.warn(
-                `[EnterpriseSeats] Failed to parse existing record for domain ${domain}:`,
-                parseError
-              );
-            }
-          }
-
-          const nowIso = new Date().toISOString();
-          if (!record) {
-            record = {
-              domain,
-              totalSeats: 0,
-              usedSeats: 0,
-              updatedAt: nowIso,
-            };
-          }
-
-          record.usedSeats = Math.max(0, (record.usedSeats ?? 0) + 1);
-          record.updatedAt = nowIso;
-          record.lastSeatChangeAt = nowIso;
-
-          const totalSeats = typeof record.totalSeats === 'number' ? record.totalSeats : 0;
-          const remainingSeats = totalSeats - record.usedSeats;
-
-          if (totalSeats <= 0 || remainingSeats < 0) {
-            enterpriseSeatWarning =
-              'Your organization has reached its allocated Enterprise seats. Our team will contact you to extend your seat capacity.';
-            console.error(
-              `[EnterpriseSeats] Seat allocation exceeded for domain ${domain}. totalSeats=${totalSeats}, usedSeats=${record.usedSeats}`
-            );
-          }
-
-          await c.env.ENTERPRISE_SEATS.put(seatKey, JSON.stringify(record));
-        } catch (seatError) {
-          console.error(
-            `[EnterpriseSeats] Failed to update enterprise seat allocation for domain ${domain}:`,
-            seatError
-          );
-        }
-      }
-    }
 
     const shouldPersistUserUpdate =
       userUpdatePayload.firstName !== undefined ||
@@ -4680,7 +4612,6 @@ app.post('/create-with-oauth', async c => {
       accessTokenExpiresAt: effectiveAccessTokenExpiresAt,
       scopes,
       csrfToken: session.csrfToken,
-      seatWarning: enterpriseSeatWarning,
     };
 
     return c.json(response, 201);
@@ -5978,14 +5909,33 @@ app.get('/me/devices', requireAuth, async c => {
       }] as const;
     }));
     const devices = Array.from(visibleDevices.values())
-      .filter(device => !isRetiredEmployeeDevice(device.deviceId))
       .sort((left, right) => getDeviceSortTimestamp(right) - getDeviceSortTimestamp(left));
 
+    const teamNames = new Map<string, Set<string>>();
+    for (const team of teams) {
+      if (!team.teamId?.trim()) throw new Error('Team ID is required');
+      const name = team.teamName?.trim() || PERSONAL_TEAM_NAME;
+      const ids = teamNames.get(name.toLowerCase()) ?? new Set<string>();
+      ids.add(team.teamId); teamNames.set(name.toLowerCase(), ids);
+    }
+    const duplicateTeams = teams.filter(team =>
+      (teamNames.get((team.teamName?.trim() || PERSONAL_TEAM_NAME).toLowerCase())?.size ?? 0) > 1);
+    const ownerEmails = new Map<string, string>();
+    const users = c.get('userService') as UserInformationService;
+    for (let offset = 0; offset < duplicateTeams.length; offset += 8) {
+      await Promise.all(duplicateTeams.slice(offset, offset + 8).map(async team => {
+        if (!team.ownerUserId) throw new Error('Team owner is required');
+        const owner = await users.getUser(team.ownerUserId);
+        if (!owner?.email) throw new Error('Team owner email unavailable');
+        ownerEmails.set(team.teamId, owner.email);
+      }));
+    }
     const teamFor = (deviceId: string) => {
       const matches = teams.filter(team => team.deviceIds.includes(deviceId));
       if (!matches.length) return undefined;
       const team = matches[0];
-      return { id: team.teamId, name: team.teamName,
+      return { id: team.teamId, name: team.teamName?.trim() || PERSONAL_TEAM_NAME,
+        ...(ownerEmails.has(team.teamId) ? { ownerEmail: ownerEmails.get(team.teamId)! } : {}),
         role: team.managerDeviceId === deviceId ? 'Manager' as const : 'IC' as const };
     };
     return c.json({
@@ -5993,7 +5943,6 @@ app.get('/me/devices', requireAuth, async c => {
       devices: devices.map(d => ({
         deviceId: d.deviceId,
         employeeTeam: teamFor(d.deviceId),
-        vmRecovery: vmRecoveryForDevice(d.deviceId),
         deviceName: d.deviceName,
         desktopLabel: teamFor(d.deviceId)
           ? getEmployeeDesktopLabel(d.deviceName, d.platform)

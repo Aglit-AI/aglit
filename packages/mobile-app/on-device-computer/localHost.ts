@@ -6,13 +6,15 @@ import { createNativeActivityStreams } from './nativeActivityStreams';
 import { parseSessionAssetReference } from '../../types/src/session-asset-reference';
 import * as Crypto from 'expo-crypto';
 import { OnDeviceComputer } from './runtime';
-import { openComputerPersistence, openNativeSessionPersistence, openNativeTaskPersistence, type MissingSnapshotKind } from './persistence';
+import { openComputerPersistence, openNativeSessionPersistence, openNativeTaskPersistence, openNativePreviewPersistence, type MissingSnapshotKind } from './persistence';
 import { computerStorageBinding, type LocalComputerRef } from './computerRegistry';
 import { NativeSessionStore, normalizeNativeHarnessEvents } from './sessionStore';
 import { createMobileNativeRuntime, nativeRuntimeBase64 } from './nativeRuntime';
-import { bindNativeCodexAccount, mobileComputerInstructions, mobileCodexVoiceRpc } from './provider';
-import { createCodexVoiceGateway } from '@aglit-ai/runtime-api/provider/codex-voice';
+import { bindNativeCodexAccount, isMobileCodexAccount, mobileComputerInstructions, mobileCodexVoiceRpc, mobileCodexVoicePlan } from './provider';
+import { createCodexVoiceGateway, codexVoicePlanEligible } from '@aglit-ai/runtime-api/provider/codex-voice';
 import { OPENAI_CODEX_REALTIME_VOICES } from '@aglit-ai/types';
+import { RUNTIME_API_ROUTE_DEFS } from '@aglit-ai/types/generated/runtime-api-types';
+import type { PrivateNativeVoiceGateway } from '../../host-setup-shared/src/contracts/private-native-runtime';
 import { validateNativeInput } from './schemaValidation';
 import { createMobileNativeStreamRuntime } from './nativeStreamRuntime';
 import { createMobileForegroundPublisher, type MobileStreamInput } from './mobileLiveStream';
@@ -60,6 +62,7 @@ export async function openLocalHost(report?: (event: NativeRuntimeDiagnostic) =>
         approveTool: (id, input, signal): Promise<boolean> => store.requestToolApproval(sessionId, id, input, signal),
         requestUserInput: (request, signal) => store.requestUserInput(sessionId, request, signal),
         setChatTitle: title => store.setChatTitle(sessionId, title),
+        todoTool: { execute: input => store.todo(sessionId, input) },
         clientMessageId, threadId, timing, taskTool: taskTools.get(key), instructions: mobileComputerInstructions(runtime.state().assistant_name, runtime.state().system_prompt) + (taskId ? `\nThis chat belongs to saved local task ${JSON.stringify(taskId)}. Inspect it with p1_task get. A finished response does not complete the task. For a one-time task, use p1_task update with status completed only after verifying the requested work is done. If you need login, approval, or user input, explain that and leave the task open. Keep recurring tasks active.` : ''),
         publish: normalizeNativeHarnessEvents(publish),
       }),
@@ -84,8 +87,25 @@ export async function openLocalHost(report?: (event: NativeRuntimeDiagnostic) =>
   let surface: DesktopSurface | null = null;
   let windowSurface: WindowSurface | null = null;
   const ownedStreamBindings = new Set(['stream-only-device', `stream-only-device-${store.agentId}`]);
+  const previewPersistence = await openNativePreviewPersistence(computerRef);
+  let savingPreviews = false;
+  let queuedPreviewSave: unknown;
   const streams = createMobileNativeStreamRuntime({
     agentId: store.agentId, deviceId: store.deviceId, uuid: Crypto.randomUUID, validate: validateNativeInput,
+    savePreviews(snapshot) {
+      queuedPreviewSave = snapshot;
+      if (savingPreviews) return;
+      savingPreviews = true;
+      void (async () => {
+        try {
+          while (queuedPreviewSave !== undefined) {
+            const latest = queuedPreviewSave; queuedPreviewSave = undefined;
+            try { await previewPersistence.save(latest); }
+            catch (error) { report?.({ operationId: 'saveNativePreviews', status: 503, error: error instanceof Error ? error.message : 'Preview cache unavailable' }); }
+          }
+        } finally { savingPreviews = false; }
+      })();
+    },
     assertSession(id) { if (!ownedStreamBindings.has(id)) store.conversation(id); },
     state() { const state = runtime.state(); return { name: state.name, platform: state.platform === 'android' ? 'android' : 'ios', width: surface?.width ?? 0, height: surface?.height ?? 0 }; },
     createPublisher: options => {
@@ -98,13 +118,21 @@ export async function openLocalHost(report?: (event: NativeRuntimeDiagnostic) =>
     },
     publish: event => store.publishLiveStream(event.sessionId, event.event),
   });
+  try { streams.restorePreviews(await previewPersistence.load()); }
+  catch (error) { report?.({ operationId: 'restoreNativePreviews', status: 503, error: error instanceof Error ? error.message : 'Preview cache unavailable' }); }
   const activity = createNativeActivityStreams({
     agentId: store.agentId, deviceId: store.deviceId, uuid: Crypto.randomUUID, encode: nativeRuntimeBase64,
     assertSession: id => { store.conversation(id); }, getFile: path => { const value = runtime.cachedFile(path); if (value === undefined) throw new Error('File preview unavailable'); return value; },
     validate: validateNativeInput, publish: (id, stream) => store.publishLiveStream(id, stream),
   });
   const unsubscribeActivity = store.subscribe(event => {
-    try { activity.receive(event); }
+    try {
+      if (['tool_start', 'tool_complete', 'tool_error'].includes(event.type)) {
+        const currentId = (event.data as { id?: string } | undefined)?.id;
+        activity.restore(event.sessionId, store.conversation(event.sessionId).toolExecutions.filter(tool => tool.id !== currentId));
+      }
+      activity.receive(event);
+    }
     catch (error) { report?.({ operationId: 'nativeActivity', status: 503, error: error instanceof Error ? error.message : 'Native activity unavailable' }); }
   });
   let alive = true, previewRevision = 0, previewInFlight = false;
@@ -123,6 +151,12 @@ export async function openLocalHost(report?: (event: NativeRuntimeDiagnostic) =>
     if (initialPreviews.has(sessionId)) return;
     // The successful bridge request has already validated this exact binding.
     initialPreviews.add(sessionId);
+    if (ownedStreamBindings.has(sessionId)) { requestPreview(sessionId, windowSurface?.app === 'browser'); return; }
+    const history = store.conversation(sessionId);
+    activity.restore(sessionId, history.toolExecutions);
+    // A restored chat shows its own saved pixels. Current phone contents cannot
+    // stand in for a historical tool result when no capture was saved.
+    if (streams.hasPreview(sessionId) || history.toolExecutions.length) return;
     requestPreview(sessionId, windowSurface?.app === 'browser');
   }
   function finishPreview(revision: number) {
@@ -194,10 +228,71 @@ export async function openLocalHost(report?: (event: NativeRuntimeDiagnostic) =>
       report?.({ operationId: 'ensureDesktopLiveStream', status: 503, error: error instanceof Error ? error.message : 'Unable to announce the mini desktop' });
     }
   });
-  const base = createMobileNativeRuntime({ computer: runtime, sessions: store, tasks, state: () => runtime.state(),
-    models: () => runtime.providerModels(), updateModelSelection: (provider, model) => runtime.updateModelSelection(provider, model),
-    validate: validateNativeInput, report });
-  const voice = createCodexVoiceGateway(mobileCodexVoiceRpc, () => alive && runtime.state().configured && runtime.state().provider_connected, OPENAI_CODEX_REALTIME_VOICES);
+  const base = createMobileNativeRuntime({ computer: runtime, sessions: store, tasks, voiceAvailable: async () => codexVoicePlanEligible(await mobileCodexVoicePlan(computerRef?.accountNamespace)), memories: () => runtime.codexMemories(), updateMemory: input => runtime.updateCodexMemory(input), updateName: name => runtime.updateName(name), updateSystemPrompt: prompt => runtime.updateSystemPrompt(prompt), settings: () => runtime.agentSettings(), updateApprovalSettings: settings => runtime.updateApprovalSettings(settings), updateSkillNotes: text => runtime.updateSkillNotes(text), models: () => runtime.providerModels(), updateModelSelection: (provider, model) => runtime.updateModelSelection(provider, model), state: () => runtime.state(), validate: validateNativeInput, report });
+  type VoiceCall = { callId: string; sessionId: string; preparing: boolean; negotiated?: boolean; accountPlan?: string;
+    owner?: ReturnType<typeof createCodexVoiceGateway>; unsubscribe?: () => void };
+  let voiceCall: VoiceCall | undefined;
+  const voiceReady = () => alive && runtime.state().configured && runtime.state().provider_connected &&
+    isMobileCodexAccount(computerRef?.accountNamespace);
+  const voiceGateway: PrivateNativeVoiceGateway = {
+    async answerOffer(input) {
+      if (!input || typeof input !== 'object' || Array.isArray(input) ||
+          Object.keys(input).some(key => !['agentId', 'sessionId', 'callId', 'sdp', 'voice'].includes(key)) ||
+          input.agentId !== store.agentId || typeof input.sessionId !== 'string') throw new Error('Original chat required for voice.');
+      const { sessionId, ...body } = input;
+      validateNativeInput(RUNTIME_API_ROUTE_DEFS.answerCodexVoiceOffer.requestBodySchema!, body);
+      store.conversation(sessionId);
+      if (!voiceReady()) throw new Error('Open your connected computer before starting voice.');
+      if (voiceCall) throw new Error('Stop the current voice call before starting another.');
+      const call: VoiceCall = { callId: input.callId, sessionId, preparing: true };
+      voiceCall = call;
+      try {
+        call.accountPlan = await mobileCodexVoicePlan(computerRef?.accountNamespace);
+        if (!codexVoicePlanEligible(call.accountPlan)) throw new Error('Codex voice requires an eligible paid ChatGPT account or a configured voice-capable proxy.');
+        const threadId = await store.prepareNativeVoiceThread(sessionId);
+        call.preparing = false;
+        if (!voiceReady() || voiceCall !== call) throw new Error('Voice start was cancelled.');
+        call.owner = createCodexVoiceGateway(mobileCodexVoiceRpc,
+          () => voiceReady() && voiceCall === call, OPENAI_CODEX_REALTIME_VOICES, {
+            getThreadId: async () => {
+              if (store.nativeThreadId(sessionId) !== threadId) throw new Error('The native chat changed.');
+              return threadId;
+            },
+          });
+        call.unsubscribe = mobileCodexVoiceRpc.subscribe(message => {
+          if (voiceCall !== call) return;
+          if (message.method === 'bridge/failed') { void voiceGateway.stop(call.callId); return; }
+          if (message.params?.threadId !== threadId) return;
+          if (message.method === 'turn/started' && typeof message.params.turn?.id === 'string')
+            void store.observeNativeVoiceTurn(sessionId, threadId, message.params.turn.id).catch(() => {
+              report?.({ operationId: 'nativeVoiceTurn', status: 503, error: 'The native voice turn could not be completed.' });
+              void voiceGateway.stop(call.callId);
+            });
+          if (call.negotiated && ['thread/realtime/closed', 'thread/realtime/error'].includes(message.method ?? ''))
+            void voiceGateway.stop(call.callId);
+        });
+        const answer = await call.owner.gateway.answerOffer({ callId: input.callId, sdp: input.sdp, voice: input.voice });
+        call.negotiated = true;
+        return answer;
+      } catch (error) {
+        call.unsubscribe?.(); store.releaseNativeVoiceThread(sessionId);
+        call.owner?.close();
+        if (voiceCall === call) voiceCall = undefined;
+        throw error;
+      }
+    },
+    async stop(callId) {
+      const call = voiceCall;
+      if (!call || call.callId !== callId) return;
+      voiceCall = undefined;
+      call.unsubscribe?.(); store.releaseNativeVoiceThread(call.sessionId);
+      if (call.preparing) store.stop(call.sessionId);
+      await call.owner?.gateway.stop(callId);
+      call.owner?.close();
+      if (voiceCall === call) voiceCall = undefined;
+    },
+  };
+  const voice = { gateway: voiceGateway, close() { if (voiceCall) void voiceGateway.stop(voiceCall.callId); } };
   const bridge = { ...base, voice: voice.gateway,
     async openStream(input: Parameters<typeof base.openStream>[0], listener: Parameters<typeof base.openStream>[1]) {
       try { return await base.openStream(input, listener); }
@@ -225,6 +320,8 @@ export async function openLocalHost(report?: (event: NativeRuntimeDiagnostic) =>
         return { status: reply.status, headers: reply.headers ?? { 'content-type': 'application/json' }, bodyBase64: reply.bodyBase64 ?? nativeRuntimeBase64(JSON.stringify(reply.body)) };
       }
       const result = await base.request(input);
+      if (input.operationId === 'stopChat' && voiceCall?.sessionId === input.pathParams.sessionId)
+        await voiceGateway.stop(voiceCall.callId);
       if (alive && runtime.state().configured && result.status === 200 && input.operationId === 'getChat') initialPreview(input.pathParams.sessionId);
       const body = input.body as { params?: { name?: unknown; arguments?: { action?: unknown } } } | undefined;
       const tool = body?.params?.name, action = body?.params?.arguments?.action;

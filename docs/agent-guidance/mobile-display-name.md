@@ -1,6 +1,6 @@
 # Mobile app display name
 
-The installed iOS and Android app uses **Aglit** beneath its Home Screen or launcher icon. The requested full Apple mobile listing name is **Aglit: Your AI's Mini Computer**. App Store Connect app-information localizations supply that title separately from the installed label; changing `CFBundleDisplayName` alone does not update Apple's app record or TestFlight listing. Keep the original mobile record (`6754395814`, `ai.aglit.mobile`) separate from the macOS-only **Aglit Mini Computer** listing (`6826745396`, `ai.aglit.desktop.store`).
+The installed iOS and Android app uses **Aglit** beneath its Home Screen or launcher icon. The requested full Apple mobile listing name is **Aglit: Your AI's Mini Computer**. App Store Connect app-information localizations supply that title separately from the installed label; changing `CFBundleDisplayName` alone does not update Apple's app record or TestFlight listing. Use the original mobile record (`6754395814`, `ai.aglit.mobile`) for both iOS and macOS. Keep `packages/mobile-app` and `packages/host-app` separate, producing independent iOS and Mac packages. The macOS-only listing (`6826745396`, `ai.aglit.desktop.store`) is retired as a submission target; retain its history and installed data. See [shared Apple identity migration](../apple-shared-identity.md).
 
 Keep these installed-name inputs aligned:
 

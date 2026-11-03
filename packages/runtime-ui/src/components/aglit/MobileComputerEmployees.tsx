@@ -37,8 +37,32 @@ export function MobileComputerEmployees({ onClose }: { onClose(): void }) {
         return { computers: page.employees.map(employee => ({ id: employee.id, name: employee.name, group: employee.team })) };
       },
       select: id => bridge.selectRemote!({ id }),
+      ...(bridge.editRemote ? { edit: (id: string) => bridge.editRemote!({ id }) } : {}),
     };
     return [local, remote];
   }, [bridge]);
   return <>{sources.map(source => <ComputerEmployeeOptions key={source.label} source={source} onClose={onClose} />)}</>;
+}
+
+export function MobileEmployeeLoginFooter({ onClose }: { onClose(): void }) {
+  const [bridge, setBridge] = useState(getMobileComputersBridge);
+  const [signInError, setSignInError] = useState('');
+  const [signingIn, setSigningIn] = useState(false);
+  useEffect(() => {
+    const update = () => setBridge(getMobileComputersBridge());
+    window.addEventListener('aglit-mobile-computers-changed', update); update();
+    return () => window.removeEventListener('aglit-mobile-computers-changed', update);
+  }, []);
+  async function signIn() {
+    if (!bridge?.signIn || signingIn) return;
+    setSigningIn(true); setSignInError('');
+    try { await bridge.signIn(); onClose(); }
+    catch (failure) { setSignInError(failure instanceof Error ? failure.message : 'Unable to open sign-in'); }
+    finally { setSigningIn(false); }
+  }
+  if (!bridge?.signIn) return null;
+  return <footer className="border-t border-neutral-200 px-2 pb-1.5 pt-2">
+    <button type="button" disabled={signingIn} onClick={() => void signIn()} className="min-h-12 w-full rounded-xl bg-neutral-900 px-4 text-sm font-semibold text-white disabled:opacity-50">Login to view other employees</button>
+    {signInError && <p role="alert" className="px-3 py-2 text-xs text-red-700">{signInError}</p>}
+  </footer>;
 }

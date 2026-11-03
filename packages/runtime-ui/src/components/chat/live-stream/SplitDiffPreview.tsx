@@ -8,6 +8,19 @@ interface SplitDiffPreviewProps {
   className?: string;
 }
 
+export type DiffStats = {
+  added: number;
+  removed: number;
+};
+
+export const summarizeDiff = (diff: string | null | undefined): DiffStats | null => {
+  if (!diff) return null;
+  const rows = parseDiffRows(diff);
+  const added = rows.filter(row => row.type === 'added').length;
+  const removed = rows.filter(row => row.type === 'removed').length;
+  return added || removed ? { added, removed } : null;
+};
+
 const PATCH_BOUNDARY_LINE = /^\*{3}\s+(?:Begin|End)\s+Patch\s*$/iu;
 const PATCH_FILE_HEADER_LINE = /^\*{3}\s+(?:Update|Add|Delete)\s+File:\s*(?<path>.+?)\s*$/iu;
 const PATCH_MOVE_HEADER_LINE = /^\*{3}\s+Move to:\s*.+?\s*$/iu;

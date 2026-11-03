@@ -296,6 +296,7 @@ export const ChatInputPanel = memo(function ChatInputPanel({
         source: 'queue_button',
       });
       setQueueDialogOpen(true);
+      void todo?.onOpenDialogRequest?.();
     }
   }, [canQueueCurrentMessage, followUpMessage, sessionId, todo, trimmedMessage.length]);
   const shouldShowEnqueueButton = Boolean(

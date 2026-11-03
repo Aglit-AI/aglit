@@ -49,7 +49,7 @@ function desktopManagedDataPlugin(packageDir) {
       return contents === undefined ? undefined : { contents, loader: 'js', resolveDir: path.dirname(args.path) };
     });
     const names = { 'managed-device-registry.json': 'managedRuntimeRegistry',
-      'generated-enterprise-workspaces.json': 'managedRuntimeWorkspaces',
+      'team-device-roster.json': 'managedRuntimeWorkspaces',
       'registered-device-catalog.json': 'managedRuntimeCatalog' };
     // Resolve private JSON into a virtual module before filesystem loading.
     // The old onLoad filter matched pipeline/data, not pipeline-app/data.

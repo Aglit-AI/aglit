@@ -2,8 +2,8 @@ import Foundation
 import StoreKit
 import Security
 
-private let productID = "ai.aglit.desktop.monthly"
-private let bundleID = "ai.aglit.desktop.store"
+private let productID = "ai.aglit.anywhere.monthly"
+private let bundleID = "ai.aglit.mobile"
 private let teamID = "JXF6MR68Q8"
 private enum BillingFailure: Error { case invalid, context, unavailable, unverified }
 public typealias Reply = @convention(c) (UnsafePointer<CChar>, UnsafeMutableRawPointer?) -> Void

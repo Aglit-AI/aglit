@@ -60,6 +60,15 @@ function ReadyNativeComputerHostPage({ editRequest = 0, sourceUrl, onClose, onDi
         cancelled() { linuxPreviewDiagnostic('setup-cancelled'); if (!cancelled) { if (value.computer.state().configured) onClose(); else onReviewTerms(); } },
       });
       disposeSetup = setup.dispose;
+      const request = value.bridge.request;
+      value.bridge.request = async input => {
+        const result = await request(input);
+        if (input.operationId === 'updateAgentName' && result.status === 200) {
+          if (cancelled) throw new Error('Computer closed');
+          await onNamed?.(value.computer.state().assistant_name);
+        }
+        return result;
+      };
       const readState = value.bridge.getConnectionState;
       value.bridge.getConnectionState = async () => {
         const state = await readState();

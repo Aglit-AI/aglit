@@ -1,4 +1,3 @@
-import { resolveManagedDeviceDisplayName } from '../agent/enterprise-agent-display-name';
 import { shouldInstallManagerTask } from './manager-task-installation';
 import {
   validateEmployeeManagement,
@@ -269,7 +268,6 @@ function selectManifestExport(
 ): Record<string, unknown> | undefined {
   const preferredCandidates = [
     moduleExports.DEFAULT_WORKSPACE_PACKAGE,
-    moduleExports.AGLIT_AGLIT_PACKAGE,
     moduleExports.default,
   ];
   for (const candidate of preferredCandidates) {
@@ -2177,11 +2175,6 @@ function toManagedAgentResource(
     `agent-${fallbackIndex + 1}`
   );
   const clonedAgent = deepClone(rawAgent);
-  const assignedDeviceId = deviceAssignments.find(
-    entry => entry.agentId === originalId
-  )?.primaryLaptopDeviceId;
-  const employeeName = resolveManagedDeviceDisplayName(assignedDeviceId);
-  if (employeeName) clonedAgent.name = employeeName;
   clonedAgent.systemPrompt = withManagerRolePrompt(
     clonedAgent.systemPrompt,
     originalId,

@@ -7,7 +7,7 @@ import { PRODUCT_WELCOME_DOCUMENT } from './generated/product-welcome-document';
 const localDocument = (url: string) => url === 'about:blank' || url.startsWith('about:blank#');
 
 /** The shared website presentation, exported offline with no account or runtime bridge. */
-export function MobilePublicWelcomeWebView({ active, onViewPlans, onContactEnterprise, children }: { active: boolean; onViewPlans(): void; onContactEnterprise(): void; children: ReactNode }) {
+export function MobilePublicWelcomeWebView({ active, onViewPlans, children }: { active: boolean; onViewPlans(): void; children: ReactNode }) {
   const web = useRef<WebView>(null);
   const [ready, setReady] = useState(false);
   const [failed, setFailed] = useState(false);
@@ -62,12 +62,11 @@ export function MobilePublicWelcomeWebView({ active, onViewPlans, onContactEnter
           if (!message || typeof message !== 'object' || Array.isArray(message)
             || Object.keys(message).length !== 3 || message.document !== currentDocument.current
             || !Number.isSafeInteger(message.sequence) || message.sequence <= lastSequence.current
-            || !['aglit:welcome-ready', 'aglit:view-plans', 'aglit:enterprise-contact'].includes(message.type)) return;
+            || !['aglit:welcome-ready', 'aglit:view-plans'].includes(message.type)) return;
           lastSequence.current = message.sequence;
           if (message.type === 'aglit:welcome-ready') setReady(true);
           else if (activeRef.current && ready && !failed) {
             if (message.type === 'aglit:view-plans') { activeRef.current = false; onViewPlans(); }
-            else onContactEnterprise();
           }
         } catch { /* Unknown document messages never reach account or purchase actions. */ }
       }} /> : null}

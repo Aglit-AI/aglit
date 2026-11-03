@@ -84,16 +84,13 @@ test('native final effects run after the durable projection and finish before fi
   const state = {};
   const runtime = new CodexInvocationRuntime({ agentId: 'agent', sessionId: 'chat', runtimeState: state,
     verboseLog() {}, safeWrite: event => events.push(event), logAssistantMessage: (text, options) => durable.push({ text, metadata: options.metadata }),
-    getAuditedReplyRevision: () => 99 }, {
+  }, {
     recordProviderEvent: () => null, replaceGeneratedImageAttachmentLinks: text => text,
-    completeNativeFinal: async item => { effects++; assert.equal(durable[0].text, item.text); assert.deepEqual(durable[0].metadata.speechToolExecutionIds, ['speech']); assert.equal(durable[0].metadata.audioPath, '/owned/audio.wav'); await new Promise(resolve => { release = resolve; }); },
+    completeNativeFinal: async item => { effects++; assert.equal(durable[0].text, item.text); await new Promise(resolve => { release = resolve; }); },
   });
   runtime.handleInvocationStart({ prompt: 'hello' });
   runtime.handleInvocationEvent({ type: 'turn.started' });
-  runtime.handleInvocationEvent({ type: 'native.response', speechReceipts: [
-    { executionId: 'speech', threadId: 'thread', turnId: 'turn', audioPath: '/owned/audio.wav' },
-    { executionId: 'foreign', threadId: 'other', turnId: 'turn', audioPath: '/foreign/audio.wav' },
-  ], message: { method: 'item/completed', params: {
+  runtime.handleInvocationEvent({ type: 'native.response', message: { method: 'item/completed', params: {
     threadId: 'thread', turnId: 'turn', item: { type: 'agentMessage', id: 'final', phase: 'final_answer', text: 'Done' },
   } } });
   runtime.handleInvocationEvent({ type: 'turn.completed' });

@@ -50,7 +50,7 @@ export function changesHostDelivery(paths:readonly string[]):boolean{
  // its original acceptance receipts. Unknown packages remain conservative.
  return paths.some(p=>{
   if(isReleaseDocumentation(p))return false;
-  if(/^packages\/(?:pipeline|pipeline-app)\/data\/(?:managed-device-registry|generated-enterprise-workspaces)\.json$/.test(p))return true;
+  if(/^packages\/(?:pipeline|pipeline-app)\/data\/(?:managed-device-registry|team-device-roster)\.json$/.test(p))return true;
   if(/^packages\/public-api\/src\/worker\/(?:pipeline-targets|team-access-catalog|managed-device-registry-types)\.ts$/.test(p))return true;
   if(/^packages\/(?:public-api|public-api-client|pipeline|pipeline-app|mobile-app|web-app|shared-ui|model-proxy-service)\//.test(p))return false;
   if(/^packages\/desktop-app\//.test(p)&&!/^packages\/desktop-app\/scripts\/(?:gcp-sign-windows\.js|utils\/managed-macos-signing-keychain\.js)$/.test(p))return false;

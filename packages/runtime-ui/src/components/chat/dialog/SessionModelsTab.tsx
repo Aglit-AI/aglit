@@ -20,6 +20,8 @@ export function SessionModelsTab({
   disabledReason,
 }: SessionModelsTabProps) {
   const [provider, setProvider] = useState<Provider | null>(settings?.chatProvider ?? null);
+  const [connectionId, setConnectionId] = useState<string | null>(settings?.chatEndpointId || null);
+  const [valid, setValid] = useState(false);
   const [model, setModel] = useState(settings?.chatModel ?? '');
   const [useModelProxy,setUseModelProxy]=useState(settings?.useModelProxy===true);
   const [dirty, setDirty] = useState(false);
@@ -30,6 +32,7 @@ export function SessionModelsTab({
     if (dirty) return;
     setProvider(settings?.chatProvider ?? null);
     setModel(settings?.chatModel ?? '');
+    setConnectionId(settings?.chatEndpointId || null);
     setUseModelProxy(settings?.useModelProxy===true);
   }, [dirty, settings]);
 
@@ -43,6 +46,7 @@ export function SessionModelsTab({
         chatProvider: provider,
         useModelProxy,
         chatModel: model,
+        chatEndpointId: connectionId ?? '',
       });
       setDirty(false);
     } catch (saveError) {
@@ -64,6 +68,9 @@ export function SessionModelsTab({
         agentId={agentId}
         provider={provider}
         model={model}
+        connectionId={connectionId}
+        onConnectionChange={id => { setConnectionId(id); setDirty(true); }}
+        onValidityChange={setValid}
         disabled={disabled || saving}
         useModelProxy={useModelProxy}
         onModelProxyChange={enabled=>{setUseModelProxy(enabled);setDirty(true)}}
@@ -82,7 +89,7 @@ export function SessionModelsTab({
         <button
           type="button"
           onClick={() => void save()}
-          disabled={!dirty || disabled || saving || !provider || !model || !onChange}
+          disabled={!valid || !dirty || disabled || saving || !provider || !model || !onChange}
           className="rounded-md bg-sky-600 px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-sky-500 disabled:opacity-50"
         >
           {saving ? 'Saving…' : 'Save'}

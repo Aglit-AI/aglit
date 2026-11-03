@@ -126,6 +126,17 @@ export function extractTypedOutput<T>(
   const nativeOutput = unwrapRecord(nativeMeta?.result) ?? unwrapRecord(nativeMeta?.data);
   if (nativeOutput) return nativeOutput as T;
 
+  // Native and MCP transports can persist structured business output as text.
+  const textCandidates = [envelope?.text, ...(Array.isArray(envelope?.content)
+    ? envelope.content.map((item: unknown) => unwrapRecord(item)?.text) : [])];
+  for (const text of textCandidates) {
+    if (typeof text !== 'string') continue;
+    try {
+      const decoded = unwrapRecord(JSON.parse(text));
+      if (decoded) return decoded as T;
+    } catch { /* Human-readable tool text is handled by its specialized preview. */ }
+  }
+
   // Direct business results are as authoritative as their persisted JSON form.
   // Presentation metadata (previewKind, reason, status) must not hide file text
   // or other structured output that is already present in the response.

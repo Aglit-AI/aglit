@@ -88,7 +88,7 @@ $defs:
         type: string
         enum:
           - device
-        description: Use this device's saved model connection, account or pool settings for this chat. This selects existing authorized connections only.
+        description: Use this device's saved model connection, account or pool settings and reasoning default for this chat. Explicit request or session reasoning overrides take precedence. This selects existing authorized connections only.
       reasoning_effort:
         type: string
         enum:

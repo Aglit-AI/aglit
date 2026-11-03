@@ -157,8 +157,3 @@ export async function customerHostConfiguredAgent():Promise<string>{
  configuredLocalAgent=data.agents[0].id;
  return configuredLocalAgent;
 }
-
-export function customerHostEnvironmentLabel(): 'Local Dev' | 'Canary' | null {
- const environment=customerHostBridge()?.environment;
- return environment==='development'?'Local Dev':environment==='canary'?'Canary':null;
-}

@@ -20,42 +20,25 @@ export function getHardwareDeviceId(): string {
 }
 
 /**
- * Get a human-readable device name for this machine.
- * Uses the OS hostname, with common domain suffixes stripped.
- */
-export function getDeviceName(): string {
-  const hostname = os.hostname();
-  // Remove common domain suffixes for cleaner display
-  return hostname.replace(/\.(local|localdomain|lan|home)$/i, '');
-}
-
-export function resolveDeviceName(deviceNameOverride?: string | null): string {
-  const trimmedOverride = typeof deviceNameOverride === 'string' ? deviceNameOverride.trim() : '';
-  return trimmedOverride || getDeviceName();
-}
-
-/**
  * Get full device info for registration.
  */
-export function getDeviceInfo(deviceNameOverride?: string | null): {
+export function getDeviceInfo(employeeName: string): {
   deviceId: string;
   deviceName: string;
 } {
+  if (!employeeName?.trim()) throw new Error('Employee profile name required');
   return {
     deviceId: getHardwareDeviceId(),
-    deviceName: resolveDeviceName(deviceNameOverride),
+    deviceName: employeeName.trim(),
   };
 }
 
 export function getManagedRemoteAccessDeviceOverrides(): {
   deviceId?: string;
-  deviceName?: string;
 } {
   const deviceId = process.env.AGLIT_REMOTE_ACCESS_DEVICE_ID?.trim() || '';
-  const deviceName = process.env.AGLIT_REMOTE_ACCESS_DEVICE_NAME?.trim() || '';
   return {
     ...(deviceId ? { deviceId } : {}),
-    ...(deviceName ? { deviceName } : {}),
   };
 }
 
@@ -327,13 +310,13 @@ const resolveRootStoragePath = (): string => {
   return '/';
 };
 
-export async function getDetailedDeviceInfo(deviceNameOverride?: string | null): Promise<{
+export async function getDetailedDeviceInfo(employeeName: string): Promise<{
   deviceId: string;
   deviceName: string;
   platform: RegisteredDevicePlatform;
   specs: RegisteredDeviceSpecs;
 }> {
-  const baseInfo = getDeviceInfo(deviceNameOverride);
+  const baseInfo = getDeviceInfo(employeeName);
   let storageGb: number | undefined;
   let storageFreeGb: number | undefined;
 

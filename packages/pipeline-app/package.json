@@ -6,7 +6,6 @@
   "files": [
     "data",
     "runtime-device-data.cjs",
-    "presets",
     "workspaces.config.json",
     "workspaces",
     "scripts",
@@ -39,9 +38,6 @@
   "scripts": {
     "build:managed-workspaces": "node scripts/workspaces.cjs build",
     "build": "pnpm --dir ../public-api run build",
-    "workspaces:aglit:build": "node scripts/workspaces.cjs build aglit",
-    "workspaces:aglit:export": "node scripts/workspaces.cjs export aglit",
-    "workspaces:aglit:watch": "node scripts/workspaces.cjs watch aglit",
     "workspaces:defaults:build": "node scripts/workspaces.cjs build defaults",
     "workspaces:defaults:export": "node scripts/workspaces.cjs export defaults",
     "workspaces:defaults:watch": "node scripts/workspaces.cjs watch defaults",
@@ -50,13 +46,10 @@
     "accounts:upload": "node ../../scripts/deploy/managed-device-account-secrets.mjs upload",
     "accounts:check": "node ../../scripts/deploy/managed-device-account-secrets.mjs check",
     "secrets:check:canary": "pnpm run accounts:check -- --tags canary",
-    "doctor:secrets": "tmpdir=$(mktemp -d) && AGLIT_MANAGED_DEVICES_SECRETS_ROOT=$tmpdir node --experimental-strip-types ../../scripts/deploy/managed-device-registry.mts resolve-mac --registry data/managed-device-registry.json --device-id 6ff440cb793a8849 >/dev/null && AGLIT_MANAGED_DEVICES_SECRETS_ROOT=$tmpdir node --experimental-strip-types ../../scripts/deploy/managed-device-registry.mts resolve-windows --registry data/managed-device-registry.json --device-id 7ff0961a4b103a28 >/dev/null && AGLIT_MANAGED_DEVICES_SECRETS_ROOT=$tmpdir node --experimental-strip-types ../../scripts/deploy/managed-device-registry.mts resolve-linux --registry data/managed-device-registry.json --device-id 17c125cde5b5f413 >/dev/null && rm -rf $tmpdir",
     "export:defaults": "node scripts/workspaces.cjs export",
     "workspaces:defaults:build-dev": "node scripts/workspaces.cjs build-dev defaults",
     "workspaces:defaults:deploy-dev": "node scripts/workspaces.cjs deploy-dev defaults",
     "workspaces:defaults:deploy": "node scripts/workspaces.cjs deploy defaults",
-    "workspaces:aglit:validate:configs": "node --experimental-strip-types workspaces/aglit/scripts/validate-configs.ts",
-    "workspaces:aglit:import:user-data": "node --experimental-strip-types workspaces/aglit/scripts/import-user-data.ts",
     "deploy": "node scripts/deploy.cjs",
     "build:ui": "pnpm --dir ../runtime-ui run build:management && tsc -p tsconfig.app.json && node -e \"for (const file of ['package-cd-report.cjs', 'package-cd-report.d.cts']) require('node:fs').copyFileSync('src/' + file, 'dist/' + file)\" && node scripts/build-remote-browser.cjs && node ../../scripts/build/fix-esm-imports.js",
     "dev:ui": "tsc -p tsconfig.app.json",
@@ -69,15 +62,6 @@
     "./local-execution": {
       "types": "./src/device-pipeline-local-execution.d.cts",
       "default": "./src/device-pipeline-local-execution.cjs"
-    },
-    "./presets/demo": {
-      "types": "./presets/demo/index.d.ts",
-      "import": "./presets/demo/index.cjs",
-      "require": "./presets/demo/index.cjs"
-    },
-    "./workspaces/aglit": {
-      "types": "./workspaces/aglit/dist/src/index.d.ts",
-      "import": "./workspaces/aglit/dist/src/index.js"
     },
     "./ui": {
       "types": "./dist/index.d.ts",
@@ -148,6 +132,10 @@
       "types": "./src/original-windows-agle-receipt.d.cts",
       "import": "./src/original-windows-agle-receipt.cjs",
       "require": "./src/original-windows-agle-receipt.cjs"
+    },
+    "./workspaces/defaults": {
+      "types": "./workspaces/defaults/dist/src/index.d.ts",
+      "import": "./workspaces/defaults/dist/src/index.js"
     }
   },
   "dependencies": {
@@ -177,12 +165,6 @@
       ],
       "ui": [
         "dist/index.d.ts"
-      ],
-      "presets/demo": [
-        "presets/demo/index.d.ts"
-      ],
-      "workspaces/aglit": [
-        "workspaces/aglit/dist/src/index.d.ts"
       ],
       "device-service": [
         "src/device-pipeline-service.d.cts"
@@ -222,6 +204,9 @@
       ],
       "original-windows-agle-handoff": [
         "src/original-windows-agle-receipt.d.cts"
+      ],
+      "workspaces/defaults": [
+        "workspaces/defaults/dist/src/index.d.ts"
       ]
     }
   },

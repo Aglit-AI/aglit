@@ -20,7 +20,7 @@ import {
 import {
   substituteVariables,
   stripNamespaceMarkers,
-} from '../tool/first-party-providers/system/tools/avatar-tool';
+} from './speech-text-variables';
 import { ROOT_AGENT_FILLER_PHRASES } from '../agent/system/root-agent';
 import { container } from 'tsyringe';
 import { PathManager } from '../../utils/path-manager';

@@ -17,7 +17,7 @@ const MANAGED_DEVICE_REGISTRY_PATH = path.join(
 const GENERATED_WORKSPACES_PATH = path.join(
   REPO_ROOT,
   'packages',
-  'pipeline-app', 'data', 'generated-enterprise-workspaces.json'
+  'pipeline-app', 'data', 'team-device-roster.json'
 );
 const ENTERPRISE_WORKSPACES_DIR = path.join(
   REPO_ROOT,

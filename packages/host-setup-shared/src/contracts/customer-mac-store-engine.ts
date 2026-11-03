@@ -4,14 +4,14 @@ import {createHash} from 'node:crypto';
 export interface MacStoreEnginePackage {
   kind: 'aglit-mac-store-engine-package-v1';
   sourceCommit: string; version: string;
-  bundleIdentifier: 'ai.aglit.desktop.store'; teamIdentifier: 'JXF6MR68Q8';
+  bundleIdentifier: 'ai.aglit.mobile'; teamIdentifier: 'JXF6MR68Q8';
   codePrefixBytes: number; codePrefixSha256: string;
 }
 export function parseMacStoreEnginePackage(value: unknown): Readonly<MacStoreEnginePackage> {
   const v = value as MacStoreEnginePackage;
   if (!v || typeof v !== 'object' || Array.isArray(v) ||
       Object.keys(v).sort().join(',') !== 'bundleIdentifier,codePrefixBytes,codePrefixSha256,kind,sourceCommit,teamIdentifier,version' ||
-      v.kind !== 'aglit-mac-store-engine-package-v1' || v.bundleIdentifier !== 'ai.aglit.desktop.store' || v.teamIdentifier !== 'JXF6MR68Q8' ||
+      v.kind !== 'aglit-mac-store-engine-package-v1' || v.bundleIdentifier !== 'ai.aglit.mobile' || v.teamIdentifier !== 'JXF6MR68Q8' ||
       typeof v.sourceCommit !== 'string' || !/^[a-f0-9]{40}$/.test(v.sourceCommit) ||
       typeof v.version !== 'string' || !/^\d+\.\d+\.\d+$/.test(v.version) || v.version.split('.').some(x=>Number(x)>65535) ||
       !Number.isSafeInteger(v.codePrefixBytes) || v.codePrefixBytes < 32 || v.codePrefixBytes > 4*1024**2 ||

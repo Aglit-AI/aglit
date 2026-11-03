@@ -7,11 +7,14 @@ import type { RemoteAccessRequest } from '../middleware/remote-api-access-securi
 import { getAuthenticatedRemoteChannel } from '../middleware/remote-channel-principal';
 
 const ajv = new Ajv({ strict: false, allErrors: false });
+ajv.addFormat('uuid', /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i);
 const validators = new Map<string, ReturnType<Ajv['compile']>>();
 export function validateModelOperation(operation: keyof typeof RUNTIME_API_ROUTE_DEFS, body: unknown) {
   let validate = validators.get(operation);
   if (!validate) { const schema = RUNTIME_API_ROUTE_DEFS[operation].requestBodySchema;
-    if (!schema) throw Error('Model request schema missing'); validate = ajv.compile(schema); validators.set(operation,validate); }
+    if (!schema) throw Error('Model request schema missing');
+    validate = ajv.compile({ ...schema, components: { schemas: RUNTIME_API_COMPONENT_SCHEMAS } });
+    validators.set(operation,validate); }
   if (!validate(body)) throw Error('Invalid or unknown model connection inputs');
 }
 const validateResponse = ajv.compile(RUNTIME_API_COMPONENT_SCHEMAS.ModelResponseRequest);

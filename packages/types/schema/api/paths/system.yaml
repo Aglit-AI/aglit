@@ -428,8 +428,6 @@
                         type: boolean
                       remoteAccessDeviceId:
                         type: string
-                      remoteAccessDeviceName:
-                        type: string
                       isDemoComputer:
                         type: boolean
                       requireTwoFactor:
@@ -670,8 +668,6 @@
                         type: boolean
                       remoteAccessDeviceId:
                         type: string
-                      remoteAccessDeviceName:
-                        type: string
                       developerModeEnabled:
                         type: boolean
                       isDemoComputer:
@@ -741,8 +737,6 @@
                       enableAnywhereAccess:
                         type: boolean
                       remoteAccessDeviceId:
-                        type: string
-                      remoteAccessDeviceName:
                         type: string
                       developerModeEnabled:
                         type: boolean

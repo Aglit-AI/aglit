@@ -46,10 +46,6 @@ import * as path from 'path';
 import { container, delay, inject, singleton } from 'tsyringe';
 import { isAnySessionAssetUri, stripAnySessionAssetScheme } from '../../config/app-scheme';
 import { DefaultAgentService } from '../agent/default-agent-service';
-import {
-  isSlugDerivedAgentDisplayName,
-  resolveEnterpriseAgentDisplayName,
-} from '../agent/enterprise-agent-display-name';
 import { PausedToolService } from '../../runtime/desktop-approvals';
 import { FileStorageManager } from '../core/file-storage-manager';
 import { PerformanceMetricsService } from '../core/performance-metrics-service';
@@ -85,7 +81,6 @@ import {
   wasSessionFinalized,
 } from './chat-orchestrator-service';
 import { isSuccessfulTerminalSystemToolResult } from './provider-finalization-policy';
-import { getManagedRemoteAccessDeviceOverrides } from '../remote/remote-access-service';
 import { projectToolExecutionsForChat } from './tool-execution-projection';
 import { resolveTaskIdentityFromToolExecutions } from './chat-task-identity';
 import {
@@ -279,28 +274,6 @@ const readTodoSummaryContext = async (
 
 type RecentSessionMetadata = SessionMetadata & {
   remoteAuth?: SessionContext['remoteAuth'];
-};
-
-const resolveCanonicalAgentName = (
-  agentId: string | undefined,
-  agentName: string | null | undefined
-): string | null => {
-  const enterpriseDisplayName = resolveEnterpriseAgentDisplayName(agentId);
-  if (enterpriseDisplayName) {
-    return enterpriseDisplayName;
-  }
-
-  if (typeof agentName !== 'string') {
-    return null;
-  }
-  const trimmed = agentName.trim();
-  if (!trimmed) {
-    return null;
-  }
-  if (isSlugDerivedAgentDisplayName(agentId, trimmed)) {
-    return resolveEnterpriseAgentDisplayName(agentId) ?? null;
-  }
-  return trimmed;
 };
 
 const getLatestVisualFramePathFromLiveStream = (
@@ -989,8 +962,6 @@ const resolvePresentationFromExecutionRecords = (params: {
 @singleton()
 export class ChatHistoryService {
   private lastScanTime: Date | null = null;
-  private agentNameCache: Map<string, string> = new Map();
-  private userAgentCacheLoaded = false;
   private recentConversationResponseCache: Map<string, RecentConversationResponseCacheEntry> =
     new Map();
   private recentConversationCacheGeneration = 0;
@@ -2910,7 +2881,7 @@ export class ChatHistoryService {
           : {}),
       };
       const preview = logScan.recentPreviewLatestMessage ?? logScan.firstUserMessage ?? undefined;
-      return {
+      return this.withCurrentNativeQuestion({
         id: sessionId,
         agentId,
         agentName,
@@ -2925,7 +2896,7 @@ export class ChatHistoryService {
         ...(preview ? { preview } : {}),
         messageCount: logScan.messageCount,
         toolExecutionCount: logScan.totalToolCalls,
-      } as SessionConversation;
+      } as SessionConversation);
     }
 
     // For paged window requests, avoid parsing history that's not requested.
@@ -3085,6 +3056,10 @@ export class ChatHistoryService {
 
     if (
       allMessages.length === 0 &&
+      // A tool-only projection can be empty while the persisted chat has messages.
+      // Reuse the manifest already read above instead of mistaking omission for absence.
+      (shouldLoadMessages ||
+        timelineRoleCounts.user + timelineRoleCounts.assistant + timelineRoleCounts.system === 0) &&
       allToolExecutions.length === 0 &&
       !hasToolUseData &&
       !hasTerminalData &&
@@ -3775,6 +3750,20 @@ ${toolsList}
     return conversation;
   }
 
+  /** Live questions cannot be cached: only their original RPC waiter is actionable. */
+  private withCurrentNativeQuestion(conversation: SessionConversation): SessionConversation {
+    const live = this.pausedToolService.getSessionPausedAction(conversation.id);
+    const question = live?.type === 'manual' && live.userInputRequest &&
+      live.agentId === conversation.agentId && live.sessionId === conversation.id &&
+      this.pausedToolService.hasExecutionOwner(live.id) && !wasSessionFinalized(conversation.id)
+      ? live : null;
+    if (!question && !conversation.pausedAction?.userInputRequest) return conversation;
+    return { ...conversation, pausedAction: question,
+      sessionContext: { ...conversation.sessionContext,
+        hasPendingApproval: Boolean(question) || Boolean(conversation.pendingApprovals?.length) },
+    };
+  }
+
   private projectConversationForOptions(
     conversation: SessionConversation,
     options: ConversationHydrationOptions,
@@ -3816,7 +3805,7 @@ ${toolsList}
         : pagedTools.nextOffset
       : 0;
 
-    return {
+    return this.withCurrentNativeQuestion({
       ...conversation,
       messages: options.includeMessages ? pagedMessages.items : [],
       toolExecutions: options.includeToolExecutions
@@ -3833,7 +3822,7 @@ ${toolsList}
         hasOlderToolExecutions,
         nextToolExecutionOffset,
       },
-    };
+    });
   }
 
   private stripFullToolDataForProjection(
@@ -4094,7 +4083,7 @@ ${toolsList}
     sessionId: string
   ): Promise<Record<string, LiveStream>> {
     const result: Record<string, LiveStream> = {};
-    const managedDeviceNameOverride = await this.resolveManagedRemoteAccessDeviceNameOverride();
+    const managedDeviceNameOverride = await this.loadAgentName(sessionPath, agentId);
     const addEntries = (entries: Record<string, unknown> | null | undefined): void => {
       if (!entries || typeof entries !== 'object') {
         return;
@@ -4169,26 +4158,6 @@ ${toolsList}
       ...liveStream,
       frames: liveStream.frames.slice(-LIVE_STREAM_SNAPSHOT_FRAME_LIMIT),
     };
-  }
-
-  private async resolveManagedRemoteAccessDeviceNameOverride(): Promise<string> {
-    const managedOverride = getManagedRemoteAccessDeviceOverrides().deviceName?.trim() || '';
-    if (managedOverride) {
-      return managedOverride;
-    }
-
-    try {
-      const raw = await fs.promises.readFile(
-        path.join(this.storageManager.userDataPath, 'system-settings.json'),
-        'utf-8'
-      );
-      const parsed = JSON.parse(raw) as { settings?: { remoteAccessDeviceName?: unknown } };
-      return typeof parsed.settings?.remoteAccessDeviceName === 'string'
-        ? parsed.settings.remoteAccessDeviceName.trim()
-        : '';
-    } catch {
-      return '';
-    }
   }
 
   private async resolveValidatedRecentPreviewFramePath(
@@ -5447,130 +5416,12 @@ ${toolsList}
     };
   }
 
-  /**
-   * Load agent name from persisted session metadata.
-   */
-  private async loadAgentName(sessionPath: string, agentId: string): Promise<string> {
-    const sessionConfig = await readSessionConfigAsync(sessionPath);
-    const configAgentName = resolveCanonicalAgentName(
-      agentId,
-      typeof sessionConfig?.agentName === 'string' ? sessionConfig.agentName : null
-    );
-    if (configAgentName) {
-      return configAgentName;
-    }
-
-    const snapshotPathCandidates = [
-      typeof sessionConfig?.agentFilePath === 'string' &&
-      sessionConfig.agentFilePath.trim().length > 0
-        ? sessionConfig.agentFilePath.trim()
-        : null,
-      path.join(sessionPath, 'agent.json'),
-    ].filter((candidate): candidate is string => Boolean(candidate));
-
-    for (const snapshotPath of snapshotPathCandidates) {
-      try {
-        if (!fs.existsSync(snapshotPath)) {
-          continue;
-        }
-        const snapshot = JSON.parse(await fs.promises.readFile(snapshotPath, 'utf-8')) as Record<
-          string,
-          unknown
-        >;
-        const snapshotName = resolveCanonicalAgentName(
-          agentId,
-          typeof snapshot.name === 'string'
-            ? snapshot.name
-            : typeof snapshot.displayName === 'string'
-              ? snapshot.displayName
-              : null
-        );
-        if (snapshotName) {
-          return snapshotName;
-        }
-      } catch (error) {
-        console.warn(`⚠️  [SessionHistoryService] Failed to read agent snapshot:`, error);
-      }
-    }
-
-    const agentsMdPath = path.join(sessionPath, 'agents.md');
-
-    if (fs.existsSync(agentsMdPath)) {
-      try {
-        const content = await fs.promises.readFile(agentsMdPath, 'utf-8');
-        const nameMatch = content.match(/- \*\*Agent Name\*\*: (.+)/);
-        if (nameMatch) {
-          const extractedName = typeof nameMatch[1] === 'string' ? nameMatch[1].trim() : '';
-          const canonicalExtractedName = resolveCanonicalAgentName(agentId, extractedName);
-          if (
-            canonicalExtractedName &&
-            canonicalExtractedName !== 'N/A' &&
-            canonicalExtractedName !== agentId
-          ) {
-            return canonicalExtractedName;
-          }
-        }
-      } catch (error) {
-        console.warn(`⚠️  [SessionHistoryService] Failed to read agents.md:`, error);
-      }
-    }
-
-    const resolvedName = resolveCanonicalAgentName(
-      agentId,
-      await this.getAgentNameFromConfig(agentId)
-    );
-    if (resolvedName) {
-      return resolvedName;
-    }
-
-    const canonicalOverride = resolveCanonicalAgentName(agentId, null);
-    if (canonicalOverride) {
-      return canonicalOverride;
-    }
-
-    return resolveCanonicalAgentName(agentId, agentId) ?? agentId;
-  }
-
-  private async getAgentNameFromConfig(agentId: string): Promise<string | null> {
-    if (this.agentNameCache.has(agentId)) {
-      const cachedAgentName = resolveCanonicalAgentName(agentId, this.agentNameCache.get(agentId));
-      if (cachedAgentName) {
-        this.agentNameCache.set(agentId, cachedAgentName);
-      }
-      return cachedAgentName;
-    }
-
-    const defaultAgentName = resolveCanonicalAgentName(
-      agentId,
-      DefaultAgentService.getAgentById(agentId)?.name
-    );
-    if (defaultAgentName) {
-      this.agentNameCache.set(agentId, defaultAgentName);
-      return defaultAgentName;
-    }
-
-    if (!this.userAgentCacheLoaded) {
-      try {
-        const storedAgents = await this.storageManager.get<AgentConfig[]>('agents', 'list');
-        if (storedAgents) {
-          for (const agent of storedAgents) {
-            if (!agent?.id) {
-              continue;
-            }
-            const canonicalAgentName = resolveCanonicalAgentName(agent.id, agent.name);
-            if (canonicalAgentName) {
-              this.agentNameCache.set(agent.id, canonicalAgentName);
-            }
-          }
-        }
-      } catch (error) {
-        console.warn(`⚠️  [SessionHistoryService] Failed to load agent names from storage:`, error);
-      } finally {
-        this.userAgentCacheLoaded = true;
-      }
-    }
-
-    return resolveCanonicalAgentName(agentId, this.agentNameCache.get(agentId));
+  /** Names are current employee profile data, never session snapshots. */
+  private async loadAgentName(_sessionPath: string, agentId: string): Promise<string> {
+    const service = container.resolve<{ getAgent(id: string, options: { skipProviderHydration: boolean }): Promise<AgentConfig | null> }>('AgentManagementService');
+    const agent = await service.getAgent(agentId, { skipProviderHydration: true });
+    if (!agent?.name?.trim()) throw new Error('Employee profile name unavailable');
+    return agent.name.trim();
   }
 
   /**
@@ -5945,8 +5796,6 @@ ${toolsList}
    */
   clearCache(): void {
     this.conversationDetailInFlight.clear();
-    this.agentNameCache.clear();
-    this.userAgentCacheLoaded = false;
     this.sessionMetadataCache.allAgents = null;
     this.sessionMetadataCache.allAgentsLightweight = null;
     this.sessionMetadataCache.byAgent.clear();

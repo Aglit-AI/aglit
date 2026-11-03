@@ -6,7 +6,7 @@ import { clearRemoteSession } from '../utils/remoteSessionApi';
 import { clearAllSigningKeys } from '../utils/requestSigning';
 import { setAnalyticsUserIdentity } from '../utils/analytics';
 import { webPublicApiClient, webPublicApiSecurity, setWebRemoteAuthenticatedAccount } from '../lib/publicApiClient';
-import { isLocalWebAppHost, isLocalWebDevHost } from '../config';
+import { APP_ORIGIN, DOMAIN_NAME, isLocalWebAppHost, isLocalWebDevHost } from '../config';
 
 interface User {
   id: string;
@@ -42,11 +42,11 @@ const APPLE_CLIENT_ID = import.meta.env.VITE_APPLE_CLIENT_ID || 'ai.aglit.signin
 const FACEBOOK_APP_ID =
   import.meta.env.VITE_FACEBOOK_APP_ID || import.meta.env.VITE_META_APP_ID || '1457037565868722';
 // Default redirect base for OAuth callbacks
-const DEFAULT_REDIRECT_BASE = import.meta.env.VITE_APP_HOST || 'https://console.aglit.ai';
+const DEFAULT_REDIRECT_BASE = APP_ORIGIN;
 const OAUTH_CALLBACK_PATH = '/oauth/callback';
 const APPLE_OAUTH_CALLBACK_PATH = '/auth/apple/callback';
 const FACEBOOK_WEB_STATE_PREFIX = 'facebook::';
-const HOST_COOKIE_DOMAINS = ['aglit.ai', 'aglit.app', 'aglit.test'] as const;
+const HOST_COOKIE_DOMAINS = [DOMAIN_NAME, 'aglit.app', 'aglit.test'] as const;
 
 const isBrowser = typeof window !== 'undefined';
 
@@ -221,7 +221,7 @@ export const ensureHostSessionCookies = (payload: HostSessionPayload) => {
   }
 
   const { hostname, protocol } = window.location;
-  const isProdAppHost = hostname.endsWith('aglit.ai');
+  const isProdAppHost = hostname === DOMAIN_NAME || hostname.endsWith(`.${DOMAIN_NAME}`);
   const isLocalAppHost = isLocalWebAppHost(hostname);
   const shouldSetCookies = isProdAppHost || isLocalAppHost;
   if (!shouldSetCookies) {

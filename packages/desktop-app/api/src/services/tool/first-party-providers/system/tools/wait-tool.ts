@@ -34,9 +34,9 @@ function formatUserInterruptNotice(message: string, internalMessage: boolean): s
     );
   }
   return [
-    '[SYSTEM HINT] Use p1_system with action="speak" to acknowledge the user\'s follow-up before any other tool or extended reasoning. Keep the acknowledgment to one short sentence. After the speak action completes, continue the work so subsequent reasoning starts in a new thought card.',
+    '[SYSTEM HINT] Use Codex native assistant commentary to acknowledge the user\'s follow-up briefly, then continue the work. Deliver the completed response as a native final answer. During Voice, use the original Codex realtime harness for speech.',
     '',
-    '[INSTRUCTIONS] User follow-up received while waiting. Acknowledge it with the speak action, then follow the latest direction.',
+    '[INSTRUCTIONS] User follow-up received while waiting. Acknowledge it with native assistant commentary, then follow the latest direction. Do not invoke a separate messaging or speech tool.',
     '',
     '[USER MESSAGE] ' + message,
   ].join('\n');

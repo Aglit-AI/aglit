@@ -1,0 +1,23 @@
+const fs=require('node:fs'),path=require('node:path');
+const repo=path.resolve(__dirname,'../../..');
+const argv=process.argv.slice(2),option=name=>{const i=argv.indexOf(name);return i<0?null:argv[i+1]};
+const profile=option('--profile');
+const directory=option('--output');
+if(!profile||!directory)throw Error('Explicit isolated profile and output are required');
+const receipt=require(path.join(repo,'packages/desktop-app/shared/computer-use-development.cjs')).readComputerUseDevelopment();
+if(!receipt||receipt.profile!==profile)throw Error('Matching supported source-development receipt required');
+const sdk=require(path.join(repo,'packages/sdk'));const configPath=path.join(profile,'ipc/sdk-ipc.json');
+(async()=>{
+ fs.mkdirSync(directory,{recursive:true});
+ const sessionFile=path.join(directory,'agent-setup-session.json');
+ if(fs.existsSync(sessionFile))throw Error('An agent creation was already attempted; inspect it before retrying');
+ const existing=await sdk.callLocalSdk({method:'GET',path:'/agents'},{configPath,timeoutMs:15000});
+ if(existing.agents?.some(a=>a.name==='Local MLX tax benchmark'))throw Error('Benchmark agent already exists');
+ const session=await sdk.callLocalSdk({method:'POST',path:'/chats/init',body:{agentId:'root-agent',provider:'custom',model:'mlx-community/Qwen3.5-9B-4bit',focus:true}},{configPath,timeoutMs:30000});
+ if(!session.success||!session.sessionId)throw Error('Source setup chat unavailable');
+ fs.writeFileSync(sessionFile,JSON.stringify(session,null,2),{flag:'wx'});
+ const prompt='You perform public-record verification and coding benchmarks using actual Aglit tools. Honor tool schemas, scope and approvals. Work only on the requested files and public portals. Preserve original state-qualified identifiers and report the actual entered value. Focus the intended input before typing, replace old values, verify the accepted value, then submit the public lookup. Inspect the resulting page before classifying. An empty form, stale result, unavailable control or no displayed result never proves not-found or validity. A registration-entry gate is not license-validity proof. Normalize identifiers only according to visible portal instructions. Save an original screenshot per result and report blockers accurately. Do not log in, file taxes, make payments, bypass challenges or send messages to external people. For independent state batches, use separate owned chats with explicit deliverables and join their results; keep edits to one shared file under one owner. Keep context concise and use runtime tools to recover exact state. Never claim a task succeeded without its observable result.';
+ const args={action:'create',name:'Local MLX tax benchmark',description:'Isolated source-only local model benchmark',systemPrompt:prompt,toolIds:['p1_codex_browser','p1_codex_computer','p1_file','p1_terminal','p1_chat','p1_task','p1_todo','p1_system'],providerSettings:{chatProvider:'custom',chatModel:'mlx-community/Qwen3.5-9B-4bit',visionProvider:'custom',visionModel:'mlx-community/Qwen3.5-9B-4bit'},x_aglit_ai_tool_reason:'Create the isolated local-model benchmark agent requested by Allen; preserve production agents and settings.'};
+ const result=await sdk.callLocalSdk({method:'POST',path:`/agents/${session.agentId}/tools/execute`,body:{jsonrpc:'2.0',id:'local-mlx-benchmark-agent',method:'tools/call',params:{name:'p1_agent',arguments:args},_meta:{sessionId:session.sessionId},context:{agentId:session.agentId,sessionId:session.sessionId}}},{configPath,timeoutMs:240000});
+ fs.writeFileSync(path.join(directory,'agent-create-result.json'),JSON.stringify(result,null,2));console.log(JSON.stringify(result).slice(0,1800));
+})().catch(e=>{console.error(e.name,e.message);process.exitCode=1});

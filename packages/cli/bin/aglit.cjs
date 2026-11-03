@@ -19,7 +19,8 @@ const help = `Aglit Computer Use
   aglit init                    Install and register this computer
     [--name "Computer name"] [--provider codex|claude|auto]
     [--account EMAIL] [--channel latest|canary|embedded] [--allow-ssh on|off]
-  aglit install                 Install the signed Desktop runtime
+  aglit install                 Install the verified Desktop runtime
+    --accept-unsigned-windows   Accept company-published unsigned Windows releases
   aglit ui
   aglit ssh on|off|status|list
   aglit ssh DEVICE_ID --fingerprint VERIFIED_SHA256 [--command COMMAND]
@@ -75,7 +76,7 @@ async function main() {
   const delegated = installation.development ? null : updates.delegate(__filename); if (delegated !== null) { process.exitCode = delegated; return; }
   const { values, positionals } = parseArgs({ options: {
     'allow-ssh': { type: 'string' }, command: { type: 'string' }, 'two-factor': { type: 'string' }, connections: { type: 'string' }, attempt: { type: 'string' }, reauth: {type:'boolean'},
-    harness: { type: 'boolean' }, application: {type: 'string'},
+    harness: { type: 'boolean' }, 'accept-unsigned-windows': {type: 'boolean'}, application: {type: 'string'},
     device: { type: 'string' }, fingerprint: { type: 'string' }, challenge: { type: 'string' }, code: { type: 'string' }, connection: { type: 'string' }, model: { type: 'string' }, name: { type: 'string' }, provider: { type: 'string' }, account: { type: 'string' },
     home: { type: 'string' }, repo: { type: 'string' }, branch: { type: 'string' }, team: { type: 'string' }, workspace: { type: 'string' }, check: { type: 'boolean' }, channel: { type: 'string' }, json: { type: 'boolean' }, help: { type: 'boolean', short: 'h' },
   }, allowPositionals: true, strict: true });
@@ -84,7 +85,7 @@ async function main() {
   const [command = 'init', email, connectionId] = require('../src/command-groups.cjs').commandGroups(positionals);
   const options = {
     models: ['home','device','fingerprint','name','json','challenge','code','connection','connections','model','harness','attempt','reauth'],
-    install: ['json', 'channel'], init: ['name', 'provider', 'account', 'json', 'channel', 'allow-ssh'],
+    install: ['json', 'channel', 'accept-unsigned-windows'], init: ['name', 'provider', 'account', 'json', 'channel', 'accept-unsigned-windows', 'allow-ssh'],
     ssh: ['fingerprint', 'command', 'json'], ui: ['json', 'channel'], status: ['json'], update: ['check', 'channel', 'json', 'application'], updates: ['json'], enable: ['two-factor'], disable: [], rename: ['name', 'json'], console: ['json'], teams: ['json'], team: ['name', 'team', 'workspace', 'json'], pipelines: ['json'], 'pipelines-list': ['json'], 'pipelines-init': ['repo','branch','json'], 'models-accounts': ['json'], browser: ['json'], invite: ['team'], uninstall: [],
   };
   if (!Object.hasOwn(options, command) || Object.keys(values).some(key => !options[command].includes(key)) || require('../src/command-groups.cjs').commandGroups(positionals).length > (command === 'models' ? 3 : ['invite', 'updates', 'browser', 'ssh'].includes(command) ? 2 : 1)) throw Error('Invalid command or options. Run aglit --help.');
@@ -122,7 +123,7 @@ async function main() {
     ui.finish('Automatic updates'); return;
   }
   if (command === 'install') {
-    const receipt = await ui.step('Download and verify Desktop', () => installation.install(values.channel));
+    const receipt = await ui.step('Download and verify Desktop', () => installation.install(values.channel, values['accept-unsigned-windows'] === true));
     updates.initialize(values.channel);
     if (interactive) ui.info('Desktop installed. Run aglit init to register this computer.');
     else ui.result(receipt);
@@ -149,7 +150,7 @@ async function main() {
   if (command === 'init') {
     if (!installed()) {
       if (!interactive && !name) throw Error('Provide --name for unattended setup');
-      await ui.step('Download and verify Desktop', () => installation.install(values.channel));
+      await ui.step('Download and verify Desktop', () => installation.install(values.channel, values['accept-unsigned-windows'] === true));
     }
   }
   if (!installed()) throw Error('Run aglit init to install and register this computer first.');

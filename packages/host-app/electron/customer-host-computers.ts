@@ -1,6 +1,5 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { randomUUID } from 'node:crypto';
 import { parseCustomerHostComputerCatalog, parseCustomerHostComputerSelection } from '../../host-setup-shared/src/contracts/customer-host-computers';
 import type { CustomerHostComputerOption } from '../../host-setup-shared/src/contracts/customer-host-computers';
 import type { CustomerControllerStorage } from './customer-controller-storage';
@@ -72,19 +71,6 @@ export function createCustomerHostComputers<T extends CustomerHostComputerContex
       }
       return options;
     },
-    create: () => exclusive(async () => {
-      await contexts.get(selectedId)!.assertSelectionIdle?.();
-      const ids = await catalog();
-      try { await privateDirectory(root); } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
-        await privateDirectory(root, true);
-      }
-      const id = randomUUID(), profile = path.join(root, id); await privateDirectory(profile, true);
-      // Persist before starting native setup. A failed/cancelled setup remains
-      // recoverable as this employee; retry must never allocate over another.
-      await deps.storage.put(namespace, 'catalog', { version: 1, ids: [...ids, id] });
-      const context = await selectContext(id, true); await context.show();
-    }),
     select: (id: string) => exclusive(async () => {
       await contexts.get(selectedId)!.assertSelectionIdle?.();
       const context = await selectContext(id, true); await context.show();

@@ -1,3 +1,4 @@
+import { useSessionConversationStore } from '../../stores/sessionConversationStore';
 import { resolveSessionAssetSrc } from '@/components/shared/SecureMedia';
 import { useProviderSettingsStore } from '@/stores/providerSettingsStore';
 
@@ -41,6 +42,7 @@ import {
   getLanguageFromPath,
 } from './tool-previews';
 import { BrowserActionPreview } from './tool-previews/BrowserActionPreview';
+import { extractPatchFilePath } from './live-stream/SplitDiffPreview';
 import { EmployeeActionPreview } from './tool-previews/EmployeeActionPreview';
 import { EmployeeRosterPreview } from './tool-previews/EmployeeRosterPreview';
 import { StandardToolPreview } from './tool-previews/StandardToolPreview';
@@ -274,8 +276,7 @@ const extractScreenshotUrl = (
     }
     if (
       /^data:image\//i.test(trimmed) ||
-      /^https?:\/\//i.test(trimmed) ||
-      trimmed.startsWith('/')
+      /^https?:\/\//i.test(trimmed)
     ) {
       return trimmed;
     }
@@ -555,6 +556,15 @@ function FormattedToolRequestAndResponseComponent({
   const executionSessionIdFromMetadata =
     typeof execution.metadata?.sessionId === 'string' ? execution.metadata.sessionId : null;
   const executionSessionId = sessionId ?? executionSessionIdFromMetadata;
+  const todoProofOutput = toolId === 'p1_todo'
+    ? extractTypedOutput<{ proof?: { id?: string; toolExecutionId?: string } }>(result, previewMeta)
+    : null;
+  const todoProofId = todoProofOutput?.proof?.toolExecutionId ?? todoProofOutput?.proof?.id;
+  const todoProofExecution = useSessionConversationStore(state => {
+    if (!executionSessionId || !todoProofId || todoProofId === execution.id) return null;
+    const source = state.conversations[executionSessionId]?.toolExecutions.find(tool => tool.id === todoProofId);
+    return source && normalizeToolIdentifier(source.toolId || source.toolName || '') !== 'p1_todo' ? source : null;
+  });
   const storeSessionStreams = useLiveStreamStore(state =>
     executionSessionId ? (state.streams[executionSessionId] ?? null) : null
   );
@@ -575,10 +585,7 @@ function FormattedToolRequestAndResponseComponent({
       }
       const state = useLiveStreamStore.getState();
       if (executionSessionId) {
-        const sessionMatch = state.streams[executionSessionId]?.[trimmed];
-        if (sessionMatch) {
-          return sessionMatch;
-        }
+        return state.streams[executionSessionId]?.[trimmed] ?? null;
       }
       for (const sessionStreams of Object.values(state.streams)) {
         const match = sessionStreams?.[trimmed];
@@ -1000,9 +1007,21 @@ function FormattedToolRequestAndResponseComponent({
       : toolId
   ) as TypedToolId;
   const standardVisualAction = argsRecord.action;
-  const nativeTerminal = componentPreviewMeta?.source === 'codex-lifecycle-hook' &&
+  const mobileTerminalOutput = execution.toolName === 'mini_computer.local_tool' && argsRecord.action === 'terminal_execute'
+    ? extractTypedOutput<{ text?: string; output?: string }>(result) : null;
+  const nativeTerminal = mobileTerminalOutput ? {
+    command: argsRecord.command,
+    output: mobileTerminalOutput.output ?? mobileTerminalOutput.text,
+  } : componentPreviewMeta?.source === 'codex-lifecycle-hook' &&
     componentPreviewMeta?.terminal && typeof componentPreviewMeta.terminal === 'object'
       ? componentPreviewMeta.terminal as Record<string, unknown> : null;
+  if (componentPreviewMeta?.source === 'codex-lifecycle-hook' &&
+      componentPreviewMeta.nativeToolName === 'apply_patch' && typeof argsRecord.patch === 'string') {
+    if (showResponse && execution.isError) return fallbackResponse;
+    const patchPath = extractPatchFilePath(argsRecord.patch);
+    return <FileUpdatePreview filePath={patchPath ?? 'Patch'} diff={argsRecord.patch}
+      language={getLanguageFromPath(patchPath)} action="patch" />;
+  }
   if (nativeTerminal) {
     return <TerminalActionTimelinePreview action={typeof nativeTerminal.command === 'string' ? 'type' : 'view'}
       command={toTrimmedString(nativeTerminal.command)}
@@ -1019,7 +1038,7 @@ function FormattedToolRequestAndResponseComponent({
   if (isStandardVisualAction(typedToolId, standardVisualAction, previewMeta)) {
     const standardFrameSrc =
       previewFrame && typeof previewFrame.path === 'string'
-        ? (resolveSessionAssetSrc([previewFrame.path]) ?? previewFrame.path)
+        ? resolveSessionAssetSrc([previewFrame.path])
         : extractScreenshotUrl(result, previewMeta);
     const standardOverlay =
       standardVisualAction === 'click' && previewFrame
@@ -1040,7 +1059,7 @@ function FormattedToolRequestAndResponseComponent({
         streamLabel={previewStreamLabel}
         streamIcon={previewStreamIcon}
         resolveStreamById={effectiveResolveStreamById}
-        resolveAssetUrl={path => resolveSessionAssetSrc([path]) ?? path}
+        resolveAssetUrl={path => resolveSessionAssetSrc([path]) ?? ''}
       />
     );
   }
@@ -1195,10 +1214,21 @@ function FormattedToolRequestAndResponseComponent({
         processStatus?: string;
         outputUnchanged?: boolean;
       }>(result, componentPreviewMeta);
-      // The structured result is the only terminal-content contract. Transport Markdown is for
-      // the model/audit trail and must never become the user-facing terminal preview body.
-      const terminalOutput =
-        action === 'open' ? null : toTrimmedString(typedTerminalOutput?.output);
+      // Opening with a command stores its audited output separately from the session result.
+      // Transport Markdown must never become the user-facing terminal preview body.
+      let terminalEnvelope = resultRecord;
+      if (!terminalEnvelope && typeof result === 'string') {
+        try {
+          const parsed = JSON.parse(result);
+          if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) terminalEnvelope = parsed;
+        } catch { /* Plain transport text is not structured terminal output. */ }
+      }
+      const envelopeMeta = terminalEnvelope?._meta as Record<string, unknown> | undefined;
+      const commandResult = [envelopeMeta?.commandResult, componentPreviewMeta?.commandResult,
+        terminalEnvelope?.commandResult].find(value => value && typeof value === 'object') as
+        Record<string, unknown> | undefined;
+      const terminalOutput = toTrimmedString(typedTerminalOutput?.output) ??
+        toTrimmedString(commandResult?.output);
       const executedCommand =
         toTrimmedString(args.command) ??
         (action === 'type' ? toTrimmedString(args.text) : null) ??
@@ -1583,7 +1613,7 @@ function FormattedToolRequestAndResponseComponent({
                 args={args}
                 result={result}
                 isError={execution.isError}
-                _meta={componentPreviewMeta}
+                _meta={{ ...componentPreviewMeta, isExecuting: execution.metadata?.isExecuting }}
               />
             );
           }
@@ -1596,6 +1626,9 @@ function FormattedToolRequestAndResponseComponent({
                 result={result}
                 isError={execution.isError}
                 _meta={componentPreviewMeta}
+                proofPreview={todoProofExecution ? (
+                  <FormattedToolRequestAndResponse execution={todoProofExecution} sessionId={executionSessionId} showResponse={true} />
+                ) : undefined}
               />
             );
           }

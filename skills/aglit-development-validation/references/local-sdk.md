@@ -13,6 +13,30 @@ Inspect the persisted assistant reply and terminal provider outcome; a send
 receipt or model-discovery response is insufficient. Never invent team records,
 credentials or authorization metadata to make the check pass.
 
+For local model bridges, qualify a complete namespaced tool round trip through
+Codex app-server: definitions, tool choice, historical calls, streamed call names,
+call IDs and arguments must survive translation. Reject unsupported tool kinds
+instead of silently dropping them. A completed reasoning item without a final
+assistant answer is not a successful reply. Record requested and effective
+thinking controls explicitly; summary formatting must not be mistaken for a
+reasoning-effort selection. Measure native device memory and swap alongside
+model allocation, without adding overlapping RSS and MLX counters.
+
+MLX-VLM's `--model` option eagerly preloads weights. For a private SDK setup that
+needs only catalog discovery, omit preload and verify that weights remain
+unloaded, then exercise the first real inference. Record prefill chunk size and
+measure memory with the actual UI/browser running; a standalone model peak does
+not establish whole-device fit.
+
+Compare compact tool names with readable names on the same frozen task snapshots
+before adopting a compressed vocabulary. Fewer characters may use the same token
+count while reducing action accuracy. Keep raw model commands, and limit any
+vocabulary translation to action names; preserve arguments and observations.
+Use `JSON.stringify` for machine-readable `nodeRepl.write` results; object display
+can be JavaScript inspection text rather than JSON. Preserve actual executor
+errors in subsequent observations, and never infer that a failed call had no
+side effects or automatically replay a possibly dispatched action.
+
 Qualify the actual MCP child too. An API can boot while an external development
 output cannot resolve its runtime dependencies, and a model-only response can
 succeed while native browser assets are absent. Keep outputs under Pipeline,

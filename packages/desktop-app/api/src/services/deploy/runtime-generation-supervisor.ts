@@ -1855,14 +1855,6 @@ const getManagedRemoteAccessDeviceId = (): string | null => {
   );
 };
 
-const getManagedRemoteAccessDeviceName = (): string => {
-  const configured = getManagedLaunchEnvValue('AGLIT_REMOTE_ACCESS_DEVICE_NAME');
-  if (configured) {
-    return configured;
-  }
-  return os.hostname().replace(/\.(local|lan)$/i, '') || 'Managed Device';
-};
-
 const getFallbackDeviceId = (): string =>
   crypto
     .createHash('sha256')
@@ -4117,7 +4109,6 @@ export class RuntimeGenerationSupervisor {
     if(windowsSource)args.push('--aglit-windows-source-session='+windowsSource.admission.sourceSessionId,'--aglit-development-generation='+windowsSource.generation);
     const managedRuntime = !developmentEntryPath && isManagedRuntimeSupervisor();
     const managedDeviceId = getManagedRemoteAccessDeviceId();
-    const managedDeviceName = getManagedRemoteAccessDeviceName();
     const niceValue = getManagedGenerationNiceValue();
     const launchCommand = buildManagedGenerationLaunchCommand(executablePath, args, niceValue);
     const managedWebRtcFanoutEnv = [
@@ -4190,7 +4181,6 @@ export class RuntimeGenerationSupervisor {
                     AGLIT_MANAGED_DEVICE_ID: managedDeviceId,
                   }
                 : {}),
-              ...(managedDeviceName ? { AGLIT_REMOTE_ACCESS_DEVICE_NAME: managedDeviceName } : {}),
               ...(process.env.AGLIT_MANAGED_REQUIRE_TWO_FACTOR != null
                 ? {
                     AGLIT_MANAGED_REQUIRE_TWO_FACTOR: process.env.AGLIT_MANAGED_REQUIRE_TWO_FACTOR,
@@ -6557,8 +6547,7 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
       }
 
       const deviceId = getManagedRemoteAccessDeviceId() || getFallbackDeviceId();
-      const deviceName = getManagedRemoteAccessDeviceName();
-      const { connectorToken, transport } = await this.requestCloudflareConnectorToken(deviceId, deviceName);
+      const { connectorToken, transport } = await this.requestCloudflareConnectorToken(deviceId);
       // A managed connector outlives its launching controller. Reattach by the
       // current device's signed connector identity, never by an arbitrary cloudflared PID.
       const existingPids = await listCloudflaredConnectorPidsForToken(connectorToken, transport === 'private');
@@ -6588,7 +6577,6 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
         metadata: {
           purpose: 'user-remote-access',
           deviceId,
-          deviceName,
           cloudflareTunnelToken: connectorToken,
           cloudflareTunnelTransport: transport,
         },
@@ -6678,8 +6666,7 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
   }
 
   private async requestCloudflareConnectorToken(
-    deviceId: string,
-    deviceName: string
+    deviceId: string
   ): Promise<{ connectorToken: string; transport: 'private' | 'public' }> {
     const keypair = getOrGenerateSupervisorRSAKeypair();
     const timestamp = Date.now();
@@ -6698,7 +6685,6 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
       deviceTunnel: {
         private_transport_version: 1,
         deviceId,
-        deviceName,
         localPort: this.stableRemotePort,
         runtimeMode: 'production',
         isPackaged: process.env.AGLIT_IS_PACKAGED === '1',

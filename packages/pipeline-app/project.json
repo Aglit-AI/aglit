@@ -8,7 +8,6 @@
         "command": "pnpm run build"
       },
       "outputs": [
-        "{projectRoot}/workspaces/aglit/dist",
         "{projectRoot}/dist"
       ]
     }

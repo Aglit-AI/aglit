@@ -6,6 +6,7 @@ const crypto = require('node:crypto');
 const { execFileSync } = require('node:child_process');
 const HOST = 'com.openai.codexextension';
 const store = require('./store-identity.json');
+const bundledManifest = require('./manifest.json');
 
 function read(file, limit = 65536) {
   const st = fs.lstatSync(file);
@@ -18,7 +19,7 @@ function prepared(userData) {
   const manifest = read(path.join(root, 'manifest.json'));
   const id = [...crypto.createHash('sha256').update(Buffer.from(manifest.key, 'base64')).digest().subarray(0,16)]
     .map(b=>String.fromCharCode(97+(b>>4),97+(b&15))).join('');
-  if (manifest.name !== 'Aglit AI' || !manifest.permissions?.includes('debugger') || !manifest.permissions?.includes('nativeMessaging') ||
+  if (manifest.name !== bundledManifest.name || !manifest.permissions?.includes('debugger') || !manifest.permissions?.includes('nativeMessaging') ||
       manifest.background?.service_worker !== 'background.js' || !fs.statSync(path.join(root,'codex-background.js')).isFile() ||
       fs.existsSync(metadata) && read(metadata).extensionId !== id) throw Error('Prepared combined Aglit extension required');
   return {root, id, version: manifest.version};
@@ -47,7 +48,7 @@ function inspect(userData, chromeRoot = browserRoot()) {
           let manifest;
           try {
             manifest = read(path.join(root,'manifest.json'));
-            if (manifest.key !== store.publicKey || manifest.name !== 'Aglit AI' ||
+            if (manifest.key !== store.publicKey || manifest.name !== bundledManifest.name ||
                 manifest.version !== extension.version.split('.').slice(0,3).join('.') ||
                 !['background.js','codex-background.js'].every(file=>fs.readFileSync(path.join(root,file)).equals(fs.readFileSync(path.join(extension.root,file))))) continue;
           } catch { continue; }

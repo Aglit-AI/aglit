@@ -1931,9 +1931,17 @@ const buildHeaders = async (
   let signingHeaders: Record<string, string> | null = null;
 
   if (isRemoteSessionContext && !isPublicAuthPath(_path)) {
+    const sessionToken = options?.remoteSessionTokenOverride ?? getRemoteSessionToken();
+    if (!sessionToken) {
+      dispatchRemoteSessionAuthRequired('runtime-api', 'missing_session');
+      const error = new Error('Remote session required - please re-authenticate');
+      (error as any).status = 401;
+      (error as any).body = { reason: 'missing_session' };
+      throw error;
+    }
     signingHeaders = await getSigningHeaders(body ?? {}, {
       method: _method, path: buildUrlForContext(context, _path, options),
-      sessionToken: options?.remoteSessionTokenOverride ?? getRemoteSessionToken() ?? '',
+      sessionToken,
     });
     if (!signingHeaders) throw new Error('Verified remote signing identity unavailable');
   }

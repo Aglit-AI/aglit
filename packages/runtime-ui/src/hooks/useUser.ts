@@ -102,7 +102,7 @@ export function useAllTools() {
 // ============================================================================
 
 // Map Plan enum values to lowercase for backwards compatibility
-export type UserTier = 'free' | 'pro' | 'business' | 'enterprise';
+export type UserTier = 'free' | 'pro' | 'business';
 
 const SUBSCRIPTION_AUTH_RETRY_COOLDOWN_MS = 60_000;
 const SUBSCRIPTION_AUTH_RETRY_STORAGE_KEY = 'aglit-subscription-auth-retry-blocked-until';
@@ -151,10 +151,11 @@ interface UserContextState {
 }
 
 // Convert plan to UserTier for backward compatibility
-const planToTier = (_plan: Plan | 'Free' | undefined): UserTier => {
-  // Always return 'pro' to simulate a paid subscription, effectively removing
-  // the 'Upgrade to Pro' messages and enabling all subscription-gated features.
-  return 'pro';
+const planToTier = (plan: Plan | 'Free' | undefined): UserTier => {
+  if (plan === 'Business') return 'business';
+  // Retired paid subscription records keep their access without a separate tier.
+  if (plan === 'Pro' || String(plan).toLowerCase().startsWith('enterprise')) return 'pro';
+  return 'free';
 };
 
 export const useUserContext = create<UserContextState>()((set, get) => ({
@@ -173,9 +174,7 @@ export const useUserContext = create<UserContextState>()((set, get) => ({
         ? 'Pro'
         : tier === 'business'
           ? 'Business'
-          : tier === 'enterprise'
-            ? 'EnterpriseBasic'
-            : 'Free';
+          : 'Free';
     set({
       subscription: {
         ...get().subscription,

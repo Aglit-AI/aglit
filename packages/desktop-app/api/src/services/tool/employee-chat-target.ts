@@ -46,7 +46,7 @@ export function assertLocalEmployeeChatTarget(input: {
   ) {
     throw new Error(
       "p1_chat cannot deliver to this task's remote manager device. Local session IDs do not authorize remote delivery. " +
-        'Use speak/respond_to_user in the existing employee task chat for manager review. No local message was queued.'
+        'Use native assistant messages in the existing employee task chat for manager review. No local message was queued.'
     );
   }
 }

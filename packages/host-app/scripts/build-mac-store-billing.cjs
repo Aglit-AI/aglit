@@ -11,7 +11,7 @@ function build({ output, nodeHeaders, arch = process.arch }) {
     '-framework', 'Security', '-Xlinker', '-install_name', '-Xlinker', '@rpath/libAglitStoreKit.dylib', path.join(native, 'mac-store-billing.swift'), '-o', path.join(output, 'libAglitStoreKit.dylib')]);
   run(['clang++', '-std=c++17', '-target', target, '-bundle', '-undefined', 'dynamic_lookup', '-I', nodeHeaders,
     path.join(native, 'mac-store-billing.cc'), '-L', output, '-lAglitStoreKit', '-Wl,-rpath,@loader_path', '-o', path.join(output, 'aglit-storekit.node')]);
-  return { directory: output, bundleId: 'ai.aglit.desktop.store', teamId: 'JXF6MR68Q8', files: ['aglit-storekit.node', 'libAglitStoreKit.dylib'] };
+  return { directory: output, bundleId: 'ai.aglit.mobile', teamId: 'JXF6MR68Q8', files: ['aglit-storekit.node', 'libAglitStoreKit.dylib'] };
 }
 if (require.main === module) {
   const args = process.argv.slice(2);

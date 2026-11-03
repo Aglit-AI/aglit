@@ -223,6 +223,7 @@ const buildEnumType = (name, schema) => {
  */
 const extractOperations = (paths, allSpecs, context) => {
   const operations = [];
+  const defaultSecurity = allSpecs[context]?.security || [];
 
   for (const [pathPattern, methods] of Object.entries(paths)) {
     // Handle $ref to base paths
@@ -247,7 +248,7 @@ const extractOperations = (paths, allSpecs, context) => {
             localSdkAlternative: resolvedOperation['x-aglit-local-sdk-alternative'] === true,
             nativeMainOnly: resolvedOperation['x-aglit-native-main-only'] === true,
             desktopSettingsOnly: resolvedOperation['x-aglit-desktop-settings-only'] === true,
-            security: (resolvedOperation.security || methods.security || []).flatMap(requirement =>
+            security: (resolvedOperation.security || methods.security || defaultSecurity).flatMap(requirement =>
               Object.keys(requirement || {})
             ),
             rejectUnknownQuery: resolvedOperation['x-aglit-reject-unknown-query'] === true,
@@ -279,7 +280,7 @@ const extractOperations = (paths, allSpecs, context) => {
         localSdkAlternative: op['x-aglit-local-sdk-alternative'] === true,
         nativeMainOnly: op['x-aglit-native-main-only'] === true,
         desktopSettingsOnly: op['x-aglit-desktop-settings-only'] === true,
-        security: (op.security || methods.security || []).flatMap(requirement =>
+        security: (op.security || methods.security || defaultSecurity).flatMap(requirement =>
           Object.keys(requirement || {})
         ),
         rejectUnknownQuery: op['x-aglit-reject-unknown-query'] === true,

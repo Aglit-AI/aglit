@@ -4,6 +4,8 @@ import type { FileStorageManager } from '../core/file-storage-manager';
 import { mountCustomerModelCatalog } from './customer-model-catalog';
 import { userModelConnections, currentModelOwner } from './user-model-connections';
 import { validateNativeModelResponse } from '../../routers/model-connections-router';
+import { createModelConnectionRealtimeBroker } from './model-connection-realtime-broker';
+import { hasSourceDevelopmentModelCatalog } from '../../../source-development-model-catalog';
 
 const state = globalThis as typeof globalThis & { __aglitPrepareUserModelConnections?: () => Promise<void>; __aglitUserModelBrokerV1?: { ownerId: string; sessionId: string; close(): Promise<void> } };
 export const hasUserModelConnectionBroker = () => Boolean(state.__aglitUserModelBrokerV1);
@@ -12,6 +14,8 @@ export function registerUserModelConnectionPreparation(prepare: () => Promise<vo
   state.__aglitPrepareUserModelConnections = prepare;
 }
 export async function prepareSelectedUserModelConnection(storage: FileStorageManager) {
+  // The verified private source entry already owns its loopback catalog binding.
+  if (hasSourceDevelopmentModelCatalog()) return;
   if (state.__aglitPrepareUserModelConnections) {
     await state.__aglitPrepareUserModelConnections();
     await prepareUserModelConnectionBroker(storage);
@@ -20,11 +24,17 @@ export async function prepareSelectedUserModelConnection(storage: FileStorageMan
 export async function resolveUserModelConnectionId(storage: FileStorageManager, provider: string, useModelProxy: boolean, endpointId?: string) {
   const snapshot = await (await userModelConnections(storage)).snapshot();
   if (useModelProxy) {
-    if (!snapshot.proxying_enabled || snapshot.selection.status !== 'selected') throw Error('Configure model proxying in user settings');
+    if (!snapshot.proxying_enabled) throw Error('Set up Model Proxy with aglit models setup');
+    if (endpointId?.startsWith('remote:') || endpointId?.startsWith('local:')) {
+      const selected = snapshot.connections.find(value => value.id === endpointId && value.available && value.models.length > 0);
+      if (!selected) throw Error('Selected model proxy is unavailable');
+      return selected.id;
+    }
+    if (snapshot.selection.status !== 'selected') throw Error('Choose a configured model proxy account');
     return snapshot.selection.connection_id!;
   }
   const candidates = snapshot.connections.filter(value => value.kind === 'local' && value.available &&
-    !value.id.startsWith('local:pool:') && (!endpointId || value.id === 'local:custom:'+endpointId) &&
+    !value.id.startsWith('local:pool:') && (!endpointId || value.id === endpointId || value.id === 'local:custom:'+endpointId) &&
     value.models.some(model => model.provider === provider));
   if (candidates.length !== 1) throw Error('Choose one connected '+provider+' account in user settings');
   return candidates[0].id;
@@ -39,10 +49,24 @@ export async function prepareUserModelConnectionBroker(storage: FileStorageManag
   const assertOwner = async () => { const current = await currentModelOwner(storage);
     if (current.ownerId !== owner.ownerId || current.sessionId !== owner.sessionId) throw Error('Model account changed'); };
   const service = await userModelConnections(storage);
-  const server = createServer(async(req,res) => {
+  const authenticated = (req: import('node:http').IncomingMessage) => {
     const credential = req.headers.authorization;
-    if (typeof credential !== 'string' || credential.length !== token.length+7 ||
-        !timingSafeEqual(Buffer.from(credential),Buffer.from('Bearer '+token))) { res.writeHead(401);res.end();return; }
+    if (typeof credential !== 'string') return false;
+    const supplied = Buffer.from(credential), expected = Buffer.from('Bearer ' + token);
+    return supplied.length === expected.length && timingSafeEqual(supplied, expected);
+  };
+  const realtime = createModelConnectionRealtimeBroker({ signal: lifetime.signal, authenticate: authenticated,
+    account: async req => {
+      await assertOwner();
+      const id = req.headers['x-aglit-model-connection-id'];
+      if (id !== undefined && (typeof id !== 'string' || !/^[A-Za-z0-9._:-]{1,200}$/.test(id)))
+        throw Error('Original model connection required');
+      return service.acquireNativeVoiceAccount(id);
+    },
+  });
+  const server = createServer(async(req,res) => {
+    if (!authenticated(req)) { res.writeHead(401);res.end();return; }
+    if (await realtime.handle(req, res)) return;
     const caller = new AbortController(), stop = () => caller.abort();
     res.once('close',stop); lifetime.signal.addEventListener('abort',stop,{once:true});
     let result: Awaited<ReturnType<typeof service.dispatch>> | undefined;
@@ -73,11 +97,13 @@ export async function prepareUserModelConnectionBroker(storage: FileStorageManag
     }catch{if(!res.headersSent){res.writeHead(503,{'content-type':'application/json'});res.end(JSON.stringify({error:'Model connection unavailable'}))}else res.destroy()}
     finally{clearInterval(timer);caller.abort();res.off('close',stop);lifetime.signal.removeEventListener('abort',stop);await result?.release()}
   });
-  await new Promise<void>((resolve,reject)=>{server.once('error',reject);server.listen(0,'127.0.0.1',resolve)});
+  server.on('upgrade', realtime.upgrade);
+  try { await new Promise<void>((resolve,reject)=>{server.once('error',reject);server.listen(0,'127.0.0.1',resolve)}); }
+  catch (error) { realtime.close(); server.close(); throw error; }
   const address=server.address();if(!address||typeof address==='string')throw Error('Model broker unavailable');
   const baseUrl=`http://127.0.0.1:${address.port}/v1`;
   let unmount: (()=>void)|undefined;
-  const broker={ownerId:owner.ownerId,sessionId:owner.sessionId,async close(){lifetime.abort();unmount?.();
+  const broker={ownerId:owner.ownerId,sessionId:owner.sessionId,async close(){lifetime.abort();realtime.close();unmount?.();
     if(state.__aglitUserModelBrokerV1===broker)delete state.__aglitUserModelBrokerV1;
     if(process.env.AGLIT_LOCAL_MODEL_PROXY_BASE_URL===baseUrl){delete process.env.AGLIT_LOCAL_MODEL_PROXY_BASE_URL;delete process.env.AGLIT_PROXY_DUMMY_TOKEN;}
     server.closeAllConnections();if(server.listening)await new Promise<void>(resolve=>server.close(()=>resolve()));

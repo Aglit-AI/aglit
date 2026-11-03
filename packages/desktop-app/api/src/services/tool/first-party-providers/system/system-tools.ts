@@ -136,9 +136,7 @@ import { DesktopSessionTool } from './tools/desktop-session-tool';
 import { ExecuteToolsTool } from './tools/execute-tools';
 import { ListToolNamesTool } from './tools/list-tool-names';
 import { PublicChatTool } from './tools/public-chat-tool';
-// AvatarTool is the internal speech engine; speak is exposed only through p1_system.
 import { ApprovalsTool } from './tools/approvals-tool';
-import { AvatarTool } from './tools/avatar-tool';
 import { DeviceTool } from './tools/device-tool';
 import { AnywhereAccessTool } from './tools/anywhere-access-tool';
 import { TranscribeAudioTool } from './tools/transcribe-audio-tool';
@@ -250,8 +248,7 @@ export class SystemToolsProvider {
   // System runtime tools (used by agents at runtime)
   private listToolsTool: ListToolNamesTool;
   private executeToolsTool: ExecuteToolsTool;
-  // Internal speech engine for the canonical p1_system action=speak surface.
-  private avatarTool: AvatarTool;
+  // Wait for runtime updates; Codex owns user-facing messages and speech.
   private waitTool: WaitTool;
   private updateSystemTool: UpdateSystemTool;
   private viewLiveStreamsTool: ViewLiveStreamsTool;
@@ -314,7 +311,6 @@ export class SystemToolsProvider {
     // System runtime tools
     this.listToolsTool = new ListToolNamesTool();
     this.executeToolsTool = new ExecuteToolsTool();
-    this.avatarTool = new AvatarTool();
     this.waitTool = new WaitTool();
     this.viewLiveStreamsTool = new ViewLiveStreamsTool(this.streamStateRepository);
     this.updateSystemTool = new UpdateSystemTool();
@@ -436,7 +432,7 @@ export class SystemToolsProvider {
     // p1_memory is the unified tool with type: 'app' | 'website'
     const memoryTools: ProviderTool[] = [this.schemaTool('p1_memory')];
 
-    // Core consolidated tool (speak, wait, approve, reject, stop_session, update)
+    // Core consolidated tool (wait, approve, reject, stop_session, update)
     const coreTool = this.schemaTool('p1_system');
 
     // Remote tool (only for remote MCP access - web/mobile clients)
@@ -445,7 +441,7 @@ export class SystemToolsProvider {
     const tools: ProviderTool[] = [
       // System runtime tools first
       ...systemRuntimeTools,
-      // Core consolidated tool (speak, wait, approve, reject, stop_session, update)
+      // Core consolidated tool (wait, approve, reject, stop_session, update)
       coreTool,
       this.schemaTool('p1_vm'),
       // Remote tool (for remote MCP access)
@@ -502,7 +498,7 @@ export class SystemToolsProvider {
 
       // â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
       // CONSOLIDATED CORE TOOL
-      // Routes based on action: speak, wait, approve, reject, stop_session, update
+      // Routes based on action: wait, approve, reject, stop_session, update
       // â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
       case 'p1_system': {
         const action = args.action as string | undefined;
@@ -517,8 +513,6 @@ export class SystemToolsProvider {
               return this.createErrorResult('Original host VM action is unavailable, held, unsupported, or has an unresolved request. Inspect status before taking further action.', { action: 'host_vm_control' });
             }
           }
-          case 'speak':
-            return this.avatarTool.execute(args, context);
           case 'open_windowed_chats':
             return openWindowedChats(args, context, this.taskTool);
           case 'list_tools':
@@ -1871,7 +1865,7 @@ export class SystemToolsProvider {
     };
     // Use the original persisted item, never a replacement supplied by a second delivery path.
     const text = finalItem.content.trim();
-    const attachments = this.normalizeRespondToUserAttachments(finalItem.metadata?.attachments, context);
+    const attachments = this.normalizeFinalResponseAttachments(finalItem.metadata?.attachments, context);
     if (attachments.error) return { delivered: false, reason: attachments.error };
     const metadataProof = finalItem.metadata?.proof as { assetUri?: string; mimeType?: string; thumbnailAssetUri?: string } | undefined;
     const inlineProof = /!\[[^\]]*\]\((\/session-assets\/[^\s)]+)\)/.exec(text)?.[1];
@@ -1912,7 +1906,7 @@ export class SystemToolsProvider {
     const { context, targetAgentId, targetAgent, resolvedFinalMessage, completesTask,
       deferTodoReply, proofImageForRelays, normalizedAttachments,
       hideFinalMessageInConversation } = input;
-    await this.runBoundedRespondToUserRelay('Slack', context.sessionId, () =>
+    await this.runBoundedResponseRelay('Slack', context.sessionId, () =>
       this.postSlackRelayMessage(context.sessionId, resolvedFinalMessage.trim())
     );
     const emailAttachments = proofImageForRelays.path
@@ -1921,14 +1915,11 @@ export class SystemToolsProvider {
           proofImageForRelays.path
         )
       : normalizedAttachments.emailAttachments;
-    await this.runBoundedRespondToUserRelay('email', context.sessionId, () =>
+    await this.runBoundedResponseRelay('email', context.sessionId, () =>
       this.postEmailRelayMessage(context.sessionId, resolvedFinalMessage.trim(), {
         agentId: targetAgentId,
         attachments: emailAttachments,
       })
-    );
-    await this.runBoundedRespondToUserRelay('speech', context.sessionId, () =>
-      this.maybeSpeakEmailRelayMessage(context.sessionId, resolvedFinalMessage.trim(), context)
     );
     if (context?.sessionId) {
       await this.taskService.syncChatSessionTaskMetadata(context.sessionId, {
@@ -4948,7 +4939,7 @@ export class SystemToolsProvider {
     }
   }
 
-  private async runBoundedRespondToUserRelay(
+  private async runBoundedResponseRelay(
     relayName: string,
     sessionId: string | undefined,
     operation: () => Promise<void>
@@ -5107,111 +5098,7 @@ export class SystemToolsProvider {
     }
   }
 
-  private buildEmailRelaySpeakText(text: string): string | null {
-    if (typeof text !== 'string') {
-      return null;
-    }
-
-    let normalized = text.trim();
-    if (!normalized) {
-      return null;
-    }
-
-    normalized = normalized.replace(
-      /\$\{(\w+):(\w+)(?::([^}|]+))?(?:\s*\|\|\s*['"][^"']+['"])?\}/g,
-      ''
-    );
-    normalized = normalized.replace(/```[\s\S]*?```/g, ' ');
-    normalized = normalized.replace(/\[([^\]]+)\]\([^)]+\)/g, '$1');
-    normalized = normalized.replace(/\*\*([^*]+)\*\*/g, '$1');
-    normalized = normalized.replace(/\*([^*]+)\*/g, '$1');
-    normalized = normalized.replace(/_([^_]+)_/g, '$1');
-    normalized = normalized.replace(/`([^`]+)`/g, '$1');
-    normalized = normalized.replace(/^\s*#{1,6}\s+/gm, '');
-    normalized = normalized.replace(/^\s*[-*]\s+/gm, '');
-    normalized = normalized.replace(/^\s*\d+\.\s+/gm, '');
-    normalized = normalized.replace(/\s+/g, ' ').trim();
-    if (!normalized) {
-      return null;
-    }
-
-    const firstSentenceMatch = normalized.match(/[^.!?]+[.!?]/);
-    const candidate = firstSentenceMatch?.[0]?.trim() || normalized;
-    if (candidate.length <= 220) {
-      return candidate;
-    }
-    return `${candidate.slice(0, 217).trimEnd()}...`;
-  }
-
-  private async maybeSpeakEmailRelayMessage(
-    sessionId: string | undefined,
-    speechText: string,
-    context?: ToolExecutionContext
-  ): Promise<void> {
-    const trimmedSessionId = typeof sessionId === 'string' ? sessionId.trim() : '';
-    if (!trimmedSessionId) {
-      return;
-    }
-
-    const speakText = this.buildEmailRelaySpeakText(speechText);
-    if (!speakText) {
-      return;
-    }
-
-    try {
-      const emailRelayService = container.resolve(TaskEmailRelayService);
-      if (!emailRelayService.getSessionRelayTarget(trimmedSessionId)) {
-        return;
-      }
-    } catch {
-      return;
-    }
-
-    if (!context?.agentId || !context?.sessionId) {
-      return;
-    }
-
-    try {
-      const sessionPath = path.join(
-        PathManager.getUserDataPath(),
-        'agents',
-        context.agentId,
-        'sessions',
-        context.sessionId
-      );
-      const sessionConfig = readSessionConfig(sessionPath);
-      if (sessionConfig?.voiceMode !== true) {
-        return;
-      }
-    } catch (error) {
-      console.warn(
-        '[SystemTools] Failed to confirm session voice mode before speech generation:',
-        error
-      );
-      return;
-    }
-
-    try {
-      await this.avatarTool.execute(
-        {
-          action: 'speak',
-          text: speakText,
-        },
-        {
-          ...(context ?? {}),
-          id: `${context?.id ?? 'system'}:email_relay_speak`,
-          sessionId: trimmedSessionId,
-        }
-      );
-    } catch (error) {
-      console.warn(
-        `[SystemTools] Email relay speak failed for session ${trimmedSessionId}:`,
-        error
-      );
-    }
-  }
-
-  private normalizeRespondToUserAttachments(
+  private normalizeFinalResponseAttachments(
     attachmentsInput: unknown,
     context?: ToolExecutionContext
   ): {

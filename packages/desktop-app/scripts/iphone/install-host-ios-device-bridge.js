@@ -606,13 +606,19 @@ function buildTunneldLaunchDaemonPlist({
     <string>${xmlEscape(port)}</string>
     <string>--protocol</string>
     <string>${xmlEscape(protocol)}</string>
+    <!-- Use usbmux for physical USB. CDC-NCM/Bonjour discovery can block the tunnel event loop. -->
+    <string>--no-usb</string>
+    <string>--no-wifi</string>
+    <string>--no-mobdev2</string>
+    <string>--usbmux</string>
   </array>
   <key>RunAtLoad</key>
   <true/>
   <key>KeepAlive</key>
   <true/>
   <key>ProcessType</key>
-  <string>Background</string>
+  <!-- Device input depends on this HTTP service responding within interactive deadlines. -->
+  <string>Interactive</string>
   <key>EnvironmentVariables</key>
   <dict>
     <key>HOME</key>

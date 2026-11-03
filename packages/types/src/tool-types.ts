@@ -275,13 +275,12 @@ export interface ToolExecutionOptions {
 }
 
 // System tools that represent completion/final actions (should not auto-continue)
-// Note: These are now actions within p1_system: "get_system_prompt", "respond_to_user"
+// Native Codex messages own replies; p1_system contains session actions.
 export const SYSTEM_TOOLS = ['p1_system'] as const;
 
 export type SystemTool = (typeof SYSTEM_TOOLS)[number];
 
-// The respond_to_user tool ID - always available to all agents
-// Note: Responding is now done via p1_system with action: "respond_to_user"
+// Legacy system-tool classification retained for existing tool consumers.
 export const FINALIZE_TOOL_ID = 'p1_system' as const;
 
 // Todo tool - always available to all agents
@@ -479,8 +478,8 @@ export function deriveToolIcon(toolName?: string | null): string | null {
     return TOOL_ICON_FILE;
   }
 
-  // System tools (including p1_todo, p1_wait)
-  if (normalized.startsWith('p1_system_') || normalized === 'p1_todo' || normalized === 'p1_wait') {
+  // System tools (including p1_todo)
+  if (normalized.startsWith('p1_system_') || normalized === 'p1_todo') {
     return TOOL_ICON_SYSTEM;
   }
 

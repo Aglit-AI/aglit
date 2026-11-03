@@ -1,3 +1,6 @@
+import { resolveInitSessionAgentId } from '../chat/session-init-agent-resolver';
+import { getConfiguredTeamId } from '../tool/first-party-providers/system/tools/workspace-scope';
+import { isSourceDevelopmentSdkRuntime } from '../../../source-development-sdk-operator';
 import { executeToolCall } from '@aglit-ai/runtime-api/provider/tools';
 import { EmployeeProfileStore, normalizeEmployeeAssets, validateEmployeeProfileConfig } from '@aglit-ai/runtime-api/provider/employee-profiles';
 import { createToolApprovalRequestLifetime } from './tool-approval-request-lifetime';
@@ -96,7 +99,6 @@ import {
   captureApprovalNotificationWithDeadline,
   createApprovalNotificationPreview,
 } from './approval-notification-preview';
-import { resolveEnterpriseAgentDisplayName } from './enterprise-agent-display-name';
 import { ROOT_AGENT_ID } from './system/root-agent';
 import {
   consumerToolApprovalMode,
@@ -158,21 +160,6 @@ const MAX_UNKNOWN_TOOL_LOG_LENGTH = 2000;
 const TOOL_ID_APPROVAL_PATTERN = /\b(p1_[a-z0-9_]+)\b/gi;
 const NEVER_APPROVAL_TOOL_IDS = new Set(['p1_todo']);
 const DISABLED_AGENT_TOOL_IDS = new Set<ToolId>();
-function resolveCanonicalAgentName(
-  agentId: string | undefined,
-  agentName: string | undefined
-): string | undefined {
-  const enterpriseDisplayName = resolveEnterpriseAgentDisplayName(agentId);
-  if (enterpriseDisplayName) {
-    return enterpriseDisplayName;
-  }
-  if (typeof agentName !== 'string') {
-    return undefined;
-  }
-  const trimmedName = agentName.trim();
-  return trimmedName.length > 0 ? trimmedName : undefined;
-}
-
 const NEVER_APPROVAL_SYSTEM_ACTIONS = new Set([
   'speak',
   'wait',
@@ -726,25 +713,9 @@ const mergeManagedAgentWithPersistedState = (
   managedAgent: AgentConfig,
   persistedAgent: AgentConfig
 ): AgentConfig => {
-  const preservedFields = [
-    'remoteMcpEnabled',
-    'remotePublicChatEnabled',
-    'remotePublicChatDomain',
-    'remotePublicChatUrl',
-    'remoteAccessPublicKey',
-  ] as const;
-
-  const persistedRecord = persistedAgent as unknown as Record<string, unknown>;
-  const preserved: Record<string, unknown> = {};
-  for (const field of preservedFields) {
-    if (persistedRecord[field] !== undefined) {
-      preserved[field] = persistedRecord[field];
-    }
-  }
-
   return {
     ...managedAgent,
-    ...(preserved as Partial<AgentConfig>),
+    ...persistedAgent,
     id: managedAgent.id,
   };
 };
@@ -961,20 +932,6 @@ class ToolExecutionCancelledError extends Error {
   }
 }
 
-/**
- * Fields in providerSettings that should ALWAYS come from packaged defaults for root-agent.
- * These are not user-customizable and will be reset on app updates.
- * Add new packaged-only fields here to ensure they're preserved during agent updates.
- */
-const ROOT_AGENT_PACKAGED_PROVIDER_FIELDS = ['ttsVoice', 'ttsSpeed', 'ttsProvider'] as const;
-
-/**
- * Fields in providerSettings that should be DELETED from root-agent stored settings.
- * The root-agent should always inherit chatProvider/chatModel from system settings,
- * never storing its own override. This prevents stale provider settings from persisting.
- */
-const ROOT_AGENT_SYSTEM_INHERITED_FIELDS = ['chatProvider', 'chatModel'] as const;
-
 // Cache for resolved agent configs to avoid redundant hydration
 // during session init → stream request sequence (30 second TTL)
 const AGENT_CONFIG_CACHE_TTL_MS = 30000;
@@ -1087,36 +1044,10 @@ export class AgentManagementService {
     return currentUserEmail ? [currentUserEmail] : [];
   }
 
-  private async resolveNotificationAgentName(
-    agentId: string,
-    fallbackName: string | undefined,
-    options?: { sessionId?: string }
-  ): Promise<string | undefined> {
-    const { resolveWorkspaceScope } = await import('../tool/first-party-providers/system/tools/workspace-scope');
-    const { workspaceId } = await resolveWorkspaceScope(this.storageManager, {});
-    if (!workspaceId) {
-      return (await this.getAgent(agentId))?.name?.trim() || fallbackName;
-    }
-
-    // Progress emitters need not carry a display name. Resolve the actual scoped
-    // employee before considering primary-assistant branding or caller snapshots.
-    const scopedAgent = await getManagedWorkspaceAgent(this.storageManager, workspaceId, agentId);
-    if (scopedAgent?.name?.trim()) return scopedAgent.name.trim();
-
-    const snapshot = await this.getManagedSnapshotSafely(
-      `resolveNotificationAgentName:${agentId}:${workspaceId}`
-    );
-    const reference = snapshot.references.find(entry => entry.id === workspaceId);
-    const primaryAssistantAgentId = reference?.primaryAssistantAgentId?.trim();
-    const primaryAssistantName = reference?.primaryAssistantName?.trim();
-
-    if (
-      primaryAssistantName &&
-      (agentId === ROOT_AGENT_ID || agentId === primaryAssistantAgentId)
-    ) {
-      return primaryAssistantName;
-    }
-    return fallbackName;
+  private async resolveNotificationAgentName(agentId: string): Promise<string> {
+    const agent = await this.getAgent(agentId, { skipProviderHydration: true });
+    if (!agent?.name?.trim()) throw new Error('Employee profile name unavailable');
+    return agent.name.trim();
   }
 
   private async resolveNotificationTaskContext(sessionId: string): Promise<{
@@ -1581,7 +1512,7 @@ export class AgentManagementService {
   }
 
   /**
-   * Only root-agent has update/delete restrictions.
+   * The root agent keeps its identity; saved configuration overrides defaults.
    * All other agents (including other default agents) are fully modifiable.
    */
   private isRootAgent(agentId: string): boolean {
@@ -1779,6 +1710,15 @@ export class AgentManagementService {
   }
 
   // Get agent data (includes hidden agents)
+  /** The installed employee profile owns the device's product name. */
+  async getInstalledEmployee(): Promise<AgentConfig> {
+    const id = await resolveInitSessionAgentId(this, this.storageManager, ROOT_AGENT_ID,
+      isSourceDevelopmentSdkRuntime() ? null : (await getConfiguredTeamId(this.storageManager)) ?? null);
+    const employee = id ? await this.getAgent(id, { skipProviderHydration: true }) : null;
+    if (!employee?.name?.trim()) throw new Error('Installed employee profile unavailable');
+    return employee;
+  }
+
   async getAgent(
     agentId: string,
     options?: { skipReload?: boolean; skipProviderHydration?: boolean }
@@ -1945,12 +1885,8 @@ export class AgentManagementService {
     agent = withDefaultAgentExamplePhrases(agent);
     const sourceToolIds = Array.isArray(agent.toolIds) ? [...agent.toolIds] : [];
     const toolIds = this.ensureAlwaysEnabledToolIds(sourceToolIds);
-    const canonicalAgentName = resolveCanonicalAgentName(agent.id, agent.name);
     let changed = false;
     if (toolIds.length !== sourceToolIds.length || toolIds.some((id, index) => id !== sourceToolIds[index])) {
-      changed = true;
-    }
-    if (canonicalAgentName && canonicalAgentName !== agent.name) {
       changed = true;
     }
 
@@ -1967,7 +1903,6 @@ export class AgentManagementService {
 
     return {
       ...agent,
-      ...(canonicalAgentName ? { name: canonicalAgentName } : {}),
       toolIds,
     };
   }
@@ -2110,7 +2045,7 @@ export class AgentManagementService {
 
   async createAgent(agentConfig: Omit<AgentConfig, 'id'> & { id?: string }, options?: { ignoreCodeManagedRootName?: boolean }): Promise<AgentConfig> {
     if (agentConfig.providerSettings?.chatProvider !== undefined || agentConfig.providerSettings?.chatModel !== undefined)
-      await assertCustomerModelSelection(agentConfig.providerSettings?.chatProvider, agentConfig.providerSettings?.chatModel, agentConfig.providerSettings?.useModelProxy);
+      await assertCustomerModelSelection(agentConfig.providerSettings?.chatProvider, agentConfig.providerSettings?.chatModel, agentConfig.providerSettings?.useModelProxy, agentConfig.providerSettings?.chatEndpointId);
     if (agentConfig.id === ROOT_AGENT_ID) {
       throw new Error('The root agent is code-managed; use its supported settings update instead.');
     }
@@ -2174,12 +2109,6 @@ export class AgentManagementService {
 
   // Update an existing agent configuration
   async updateAgent(agentId: string, updates: Partial<AgentConfig>, options?: { ignoreCodeManagedRootName?: boolean }): Promise<AgentConfig> {
-    if (await isManagedAgentId(this.storageManager, agentId)) {
-      throw new Error(
-        `Agent "${agentId}" is managed by an Aglit pointer reference and is read-only. Open the Aglits page to update the source reference.`
-      );
-    }
-
     const existingAgent = await this.getRawAgentById(agentId);
     if (!existingAgent) {
       throw new Error(`Agent not found: ${agentId}`);
@@ -2188,47 +2117,8 @@ export class AgentManagementService {
     if (updates.providerSettings?.chatProvider !== undefined || updates.providerSettings?.chatModel !== undefined)
       await assertCustomerModelSelection(updates.providerSettings?.chatProvider ?? existingAgent.providerSettings?.chatProvider,
         updates.providerSettings?.chatModel ?? existingAgent.providerSettings?.chatModel,
-        updates.providerSettings?.useModelProxy ?? existingAgent.providerSettings?.useModelProxy);
-
-    // Prevent editing of default agents, except for remote access configuration
-    const allowedDefaultOverrideFields = [
-      'name',
-      'systemPrompt',
-      'remoteMcpEnabled',
-      'remotePublicChatEnabled',
-      'remotePublicChatDomain',
-      'remotePublicChatUrl',
-      'remoteAccessPublicKey',
-      'publicationStatus',
-      'provider',
-      'model',
-      'startDirectory',
-      'toolTimeoutSeconds',
-      'prewarmOnStartup',
-      'enableAutopilotByDefault',
-      'riskInstructions',
-      'examplePhrases',
-      'introductionPhrases',
-      'facts',
-    ];
-
-    // Only root-agent has update restrictions - all other agents are fully modifiable
-    if (this.isRootAgent(agentId)) {
-      const updateKeys = Object.keys(updates);
-      const hasDisallowedUpdates = updateKeys.some(
-        key => !allowedDefaultOverrideFields.includes(key)
-      );
-
-      if (hasDisallowedUpdates) {
-        const disallowedKeys = updateKeys.filter(
-          key => !allowedDefaultOverrideFields.includes(key)
-        );
-        throw new Error(
-          `Cannot modify root-agent fields: ${disallowedKeys.join(', ')}. ` +
-            `Allowed fields: ${allowedDefaultOverrideFields.join(', ')}`
-        );
-      }
-    }
+        updates.providerSettings?.useModelProxy ?? existingAgent.providerSettings?.useModelProxy,
+        updates.providerSettings?.chatEndpointId ?? existingAgent.providerSettings?.chatEndpointId);
 
     // Generate unique name if there are duplicates and name is being updated
     if (updates.name && updates.name.toLowerCase() !== existingAgent.name?.toLowerCase()) {
@@ -2255,43 +2145,8 @@ export class AgentManagementService {
         : (existingAgent.toolIds as ToolId[] | undefined)
     );
 
-    // For root-agent, use packaged defaults for specific providerSettings fields (voice, avatar, etc.)
-    // This ensures agent updates (like remote access changes) don't lose user customizations
-    let baseAgent = existingAgent;
-    if (this.isRootAgent(agentId)) {
-      const defaultRootAgent = DefaultAgentService.getAgentById(ROOT_AGENT_ID);
-      if (defaultRootAgent) {
-        const existingProviderSettings = existingAgent.providerSettings || {};
-        const defaultProviderSettings = defaultRootAgent.providerSettings || {};
-
-        // Start with existing user settings, then override with packaged-only fields
-        const mergedProviderSettings = {
-          ...existingProviderSettings, // Preserve all user customizations
-        };
-
-        // Apply packaged defaults for fields that shouldn't be user-overridden
-        for (const field of ROOT_AGENT_PACKAGED_PROVIDER_FIELDS) {
-          if (field in defaultProviderSettings) {
-            (mergedProviderSettings as Record<string, unknown>)[field] = (
-              defaultProviderSettings as Record<string, unknown>
-            )[field];
-          }
-        }
-        // Remove system-inherited fields so root-agent uses system settings instead
-        for (const field of ROOT_AGENT_SYSTEM_INHERITED_FIELDS) {
-          delete (mergedProviderSettings as Record<string, unknown>)[field];
-        }
-
-        baseAgent = {
-          ...existingAgent,
-          version: defaultRootAgent.version, // Always use packaged version
-          providerSettings: mergedProviderSettings,
-        };
-      }
-    }
-
     const updatedAgent: AgentConfig = {
-      ...baseAgent,
+      ...existingAgent,
       ...updates,
       id: agentId, // Always preserve the original ID
       updatedAt: now,
@@ -2302,17 +2157,6 @@ export class AgentManagementService {
         {},
       assets: normalizedAssets,
     };
-
-    // For root-agent, ensure system-inherited fields are removed from providerSettings
-    // This must happen AFTER the merge since updates.providerSettings could re-add them
-    if (this.isRootAgent(agentId) && updatedAgent.providerSettings) {
-      const cleanedProviderSettings = { ...updatedAgent.providerSettings };
-      for (const field of ROOT_AGENT_SYSTEM_INHERITED_FIELDS) {
-        delete (cleanedProviderSettings as Record<string, unknown>)[field];
-      }
-      updatedAgent.providerSettings =
-        Object.keys(cleanedProviderSettings).length > 0 ? cleanedProviderSettings : undefined;
-    }
 
     // Skip validation for remote access only updates on default agents
     const remoteAccessOnlyFields = [
@@ -2345,6 +2189,10 @@ export class AgentManagementService {
     await this.profiles.save(normalizedAgent);
 
     resolvedAgentCache.delete(agentId);
+    if (updates.name !== undefined && this.remoteAccessService) {
+      const installed = await this.getInstalledEmployee();
+      if (installed.id === agentId) await this.remoteAccessService.refreshEmployeeRegistration();
+    }
     verboseLog(`🔧 [AGENT-MANAGEMENT] Agent ${agentId} updated and persisted to disk`);
     verboseLog('🔧 [AGENT-MANAGEMENT] Updated agent:', {
       agentId,
@@ -4431,18 +4279,29 @@ export class AgentManagementService {
   }): Promise<void> {
     const executionId = `codex-native-${crypto.createHash('sha256')
       .update(`${params.sessionId}:${params.executionId}`).digest('hex')}`;
+    const presentation = createToolPresentation({
+      toolName: params.toolName,
+      resolvedToolId: params.metadata.resolvedToolId ?? params.toolName,
+      displayName: params.metadata.displayName,
+      actionLabel: params.metadata.actionLabel,
+      appIcon: params.metadata.appIcon,
+      appId: params.metadata.appId,
+      previewKind: params.metadata.previewKind,
+      nativeToolName: params.metadata.nativeToolName,
+    });
+    const metadata = { ...params.metadata, ...presentation, presentation };
     await this.logToolExecution(params.agentId, params.toolName, params.arguments,
       params.result, params.sessionPath, {
         toolExecutionId: executionId,
-        displayName: String(params.metadata.displayName),
-        metadata: params.metadata,
+        displayName: presentation.displayName,
+        metadata,
         throwOnError: true,
       });
     emitEventToSession(params.sessionId, {
       type: 'tool_complete', provider: 'codex', data: {
         id: executionId, toolName: params.toolName,
         arguments: params.arguments, result: params.result,
-        timestamp: new Date().toISOString(), metadata: params.metadata,
+        timestamp: new Date().toISOString(), metadata, presentation,
       },
     }, params.agentId);
   }
@@ -6885,9 +6744,7 @@ export class AgentManagementService {
         notificationAgentId,
         sessionId,
         {
-          agentName: await this.resolveNotificationAgentName(notificationAgentId, agentName, {
-            sessionId,
-          }),
+          agentName: await this.resolveNotificationAgentName(notificationAgentId),
           finalMessage,
           imageUrl,
           attentionKind,
@@ -6933,7 +6790,6 @@ export class AgentManagementService {
     const accessToken = await this.getCurrentUserAccessToken();
     try {
       const taskContext = await this.resolveNotificationTaskContext(sessionId);
-      const sessionOwner = this.resolveNotificationSessionOwner(sessionId);
       // The request_clarification caller passes the executing provider's agent identity.
       // Persisted session/task metadata may still describe the parent that launched it, so
       // it is fallback presentation context only and must never override the live agent.
@@ -6942,17 +6798,7 @@ export class AgentManagementService {
         notificationAgentId,
         sessionId
       );
-      const fallbackNotificationAgentName =
-        agentName ||
-        (sessionOwner.agentId === notificationAgentId ? sessionOwner.agentName : undefined) ||
-        notificationAgentId;
-      const notificationAgentName = await this.resolveNotificationAgentName(
-        notificationAgentId,
-        fallbackNotificationAgentName,
-        {
-          sessionId,
-        }
-      );
+      const notificationAgentName = await this.resolveNotificationAgentName(notificationAgentId);
       await this.pushNotificationService.sendTaskClarificationRequiredNotification(
         accessToken,
         notificationAgentId,
@@ -7000,7 +6846,6 @@ export class AgentManagementService {
 
     try {
       const taskContext = await this.resolveNotificationTaskContext(sessionId);
-      const sessionOwner = this.resolveNotificationSessionOwner(sessionId);
       // The executing agent owns the todo evidence. Delegated tasks can retain
       // their manager's assignment; that must not change the proof's asset scope.
       const notificationAgentId = agentId;
@@ -7011,22 +6856,7 @@ export class AgentManagementService {
         notificationAgentId,
         sessionId
       );
-      const notificationAgent =
-        notificationAgentId === agentId
-          ? null
-          : await this.getAgent(notificationAgentId).catch(() => null);
-      const mayUseSessionOwnerName =
-        !taskContext.assignedAgentId && sessionOwner.agentId === notificationAgentId;
-      const fallbackNotificationAgentName =
-        (notificationAgentId === agentId ? agentName : undefined) ||
-        notificationAgent?.name ||
-        (mayUseSessionOwnerName ? sessionOwner.agentName : undefined) ||
-        notificationAgentId;
-      const notificationAgentName = await this.resolveNotificationAgentName(
-        notificationAgentId,
-        fallbackNotificationAgentName,
-        { sessionId }
-      );
+      const notificationAgentName = await this.resolveNotificationAgentName(notificationAgentId);
       const notificationScope = this.resolveNotificationSessionScope(
         notificationAgentId,
         sessionId
@@ -7085,9 +6915,7 @@ export class AgentManagementService {
         {
           senderName,
           recipientName:
-            (await this.resolveNotificationAgentName(agentId, recipientName, {
-              sessionId,
-            })) || recipientName,
+            (await this.resolveNotificationAgentName(agentId)),
           message,
           ticketId: task?.taskTicketId,
           deviceId: scope.deviceId,

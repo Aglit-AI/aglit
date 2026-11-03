@@ -47,7 +47,7 @@ async function inspect(config,job,version,build){
  const now=Math.floor(Date.now()/1000),head=Buffer.from(JSON.stringify({alg:'ES256',kid:env.APP_STORE_CONNECT_KEY_ID||env.ASC_KEY_ID,typ:'JWT'})).toString('base64url'),body=Buffer.from(JSON.stringify({iss:env.APP_STORE_CONNECT_ISSUER_ID||env.ASC_ISSUER_ID,aud:'appstoreconnect-v1',iat:now,exp:now+120})).toString('base64url');
  const unsigned=head+'.'+body,token=unsigned+'.'+crypto.sign('sha256',Buffer.from(unsigned),{key,dsaEncoding:'ieee-p1363'}).toString('base64url');
  const get=async p=>{const r=await fetch('https://api.appstoreconnect.apple.com/v1'+p,{headers:{Authorization:'Bearer '+token},signal:AbortSignal.timeout(15000)});if(!r.ok)throw Error('Apple observation unavailable');return r.json();};
- const builds=await get('/builds?filter[app]=6754395814&filter[version]='+build+'&limit=2');
+ const builds=await get('/builds?filter[app]=6754395814&filter[preReleaseVersion.platform]=IOS&filter[version]='+build+'&limit=2');
  if(builds.links?.next||builds.data?.length!==1||builds.meta?.paging?.total!==1)throw Error('Ambiguous Apple build');
  const b=builds.data[0];if(!uuid.test(b.id)||b.attributes.version!==build||b.attributes.processingState!=='VALID'||b.attributes.expired!==false)throw Error('Apple native build unavailable');
  const [train,beta,groups]=await Promise.all([get('/builds/'+b.id+'/preReleaseVersion'),get('/builds/'+b.id+'/buildBetaDetail'),get('/apps/6754395814/betaGroups?limit=200')]);

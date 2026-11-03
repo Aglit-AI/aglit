@@ -8,6 +8,10 @@
       "types": "./provider/ssh-access.d.cts",
       "default": "./provider/ssh-access.cjs"
     },
+    "./provider/codex-response-stream": {
+      "types": "./provider/codex-response-stream.d.cts",
+      "default": "./provider/codex-response-stream.cjs"
+    },
     "./provider/codex-voice": {
       "types": "./provider/codex-voice.d.cts",
       "default": "./provider/codex-voice.cjs"

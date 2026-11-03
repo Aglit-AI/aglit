@@ -14,3 +14,4 @@ export function createCodexVoiceGateway(rpc: CodexVoiceRpc, ready: () => boolean
 };
 
 export function supportsCodexVoice(provider: string | null | undefined, nativeAvailable?: boolean): boolean;
+export function codexVoicePlanEligible(plan: unknown): boolean;

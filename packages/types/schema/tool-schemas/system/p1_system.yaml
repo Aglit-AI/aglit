@@ -2,7 +2,6 @@ p1_system:
   displayName: System
   description: Core session/system actions.
   x_aglit_ai_autoexecute:
-    - speak
     - wait
     - set_chat_title
     - execute_app_js
@@ -20,7 +19,6 @@ p1_system:
     - get_system_prompt
   inputSchema:
     oneOf:
-      - $ref: ./speak.yaml#/$defs/P1SystemSpeakInput
       - $ref: ./wait.yaml#/$defs/P1SystemWaitInput
       - $ref: ./native_mcp_reconcile.yaml#/$defs/P1SystemNativeMcpReconcileInput
       - $ref: ./native_mcp_legacy_cancel.yaml#/$defs/P1SystemNativeMcpLegacyCancelInput
@@ -60,7 +58,6 @@ p1_system:
     discriminator:
       propertyName: action
       mapping:
-        speak: ./speak.yaml#/$defs/P1SystemSpeakInput
         wait: ./wait.yaml#/$defs/P1SystemWaitInput
         native_mcp_reconcile: ./native_mcp_reconcile.yaml#/$defs/P1SystemNativeMcpReconcileInput
         native_mcp_legacy_cancel: ./native_mcp_legacy_cancel.yaml#/$defs/P1SystemNativeMcpLegacyCancelInput
@@ -99,13 +96,10 @@ p1_system:
         play_video: ./play_video.yaml#/$defs/P1SystemPlayVideoInput
   outputSchema:
     oneOf:
-      - $ref: ./speak.yaml#/$defs/P1SystemSpeakOutput
       - $ref: ./wait.yaml#/$defs/P1SystemWaitOutput
       - $ref: ./native_mcp_reconcile.yaml#/$defs/P1SystemNativeMcpReconcileOutput
       - $ref: ./native_mcp_legacy_cancel.yaml#/$defs/P1SystemNativeMcpLegacyCancelOutput
       - $ref: ./native_mcp_approval_coverage.yaml#/$defs/P1SystemNativeMcpApprovalCoverageOutput
-      - $ref: ./request_clarification.yaml#/$defs/P1SystemRequestClarificationOutput
-      - $ref: ./respond_to_user.yaml#/$defs/P1SystemRespondToUserOutput
       - $ref: ./get_chat_config.yaml#/$defs/P1SystemGetChatConfigOutput
       - $ref: ./update_chat_config.yaml#/$defs/P1SystemUpdateChatConfigOutput
       - $ref: ./host_vm_control.yaml#/$defs/P1SystemHostVmControlOutput

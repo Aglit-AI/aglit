@@ -79,6 +79,8 @@ if (!Array.isArray(config.files)) config.files = [];
 for (const pattern of [
   '!**/managed-device-data.json',
   '!**/managed-device-registry.json',
+  '!**/team-device-roster.json',
+  '!**/hosted-sites.json',
   '!**/generated-enterprise-workspaces.json',
   '!**/registered-device-catalog.json',
   '!**/managed-vm-images.json',

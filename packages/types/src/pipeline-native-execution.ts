@@ -31,7 +31,9 @@ export function parsePipelineNativeReceiptRead(value: unknown): PipelineNativeRe
   return value as unknown as PipelineNativeReceiptRead;
 }
 export function parsePipelineNativeAuthorizationRequest(value: unknown): PipelineNativeAuthorizationRequest {
-  exact(value, ['sourceDeviceId', 'sourcePipelineId', 'repositoryUrl', 'branch', 'configPath']);
+  const scoped = value as Record<string, unknown> | null;
+  exact(value, ['sourceDeviceId', 'sourcePipelineId', 'repositoryUrl', 'branch', 'configPath', ...(scoped && Object.hasOwn(scoped, 'scopeKind') ? ['scopeKind'] : [])]);
+  if (value.scopeKind !== undefined && !['workspace','owner-account'].includes(String(value.scopeKind))) throw Error('Invalid native pipeline scope');
   if (!isPipelineDeviceId(value.sourceDeviceId) || !id.test(String(value.sourcePipelineId)) ||
       !text(value.repositoryUrl, 2048) || !text(value.branch, 200) ||
       !/^[A-Za-z0-9][A-Za-z0-9._/-]*$/.test(value.branch) || value.branch.includes('..') || value.branch.includes('//') || value.branch.endsWith('/') || value.branch.endsWith('.lock') ||
@@ -42,9 +44,12 @@ export function parsePipelineNativeAuthorizationRequest(value: unknown): Pipelin
 }
 
 export function parsePipelineNativeBindingRequest(value: unknown): PipelineNativeBindingRequest {
-  exact(value, ['sourcePipelineId','platform','targetDeviceId','workspaceId','authorizationId']);
+  const scoped = value as Record<string, unknown> | null;
+  const owner = scoped?.scopeKind === 'owner-account';
+  exact(value, ['sourcePipelineId','platform','targetDeviceId','authorizationId', ...(owner ? ['scopeKind'] : ['workspaceId', ...(scoped && Object.hasOwn(scoped,'scopeKind') ? ['scopeKind'] : [])]), ...(scoped && Object.hasOwn(scoped,'nodeKey') ? ['nodeKey'] : [])]);
   if (!id.test(String(value.sourcePipelineId)) || !['darwin','win32','linux'].includes(String(value.platform)) ||
-      !isPipelineDeviceId(value.targetDeviceId) || !/^[A-Za-z0-9_-]{1,256}$/.test(String(value.workspaceId)) ||
+      !isPipelineDeviceId(value.targetDeviceId) || (!owner && (!/^[A-Za-z0-9_-]{1,256}$/.test(String(value.workspaceId)) || value.scopeKind !== undefined && value.scopeKind !== 'workspace')) ||
+      value.nodeKey !== undefined && !/^[a-z0-9][a-z0-9-]{0,63}(?:\/[a-z0-9][a-z0-9-]{0,63}){0,8}$/.test(String(value.nodeKey)) ||
       !uuid.test(String(value.authorizationId))) throw Error('Invalid native pipeline binding');
   return value as unknown as PipelineNativeBindingRequest;
 }

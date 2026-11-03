@@ -157,7 +157,7 @@ export class CustomerMacStoreCustody implements NativeCustomerGuestCustody {
     this.live();const record=await this.consumer.current();if(!record)return{state:'new',setupMethod:'vendor',imageDigest:customerMacVendorImage.digest};
     return{state:this.creating?'creating':record.state==='enrolled'?'enrolled':'setup',vmId:record.vmId,setupMethod:'vendor',imageDigest:record.imageDigest,
       ...((this.creating||this.issuing)&&this.progress?this.progress:{}),...(!this.creating&&record.state==='interrupted'?{phase:'Setup was interrupted. Your mini computer is preserved.'}:{}),
-      manuallyStopped:record.manuallyStopped,renewalRequired:!this.issued,
+      manuallyStopped:record.manuallyStopped,renewalRequired:!this.issued||Date.now()>=this.issued.enrollment.expiresAt,
       ...(this.issued?{configuration:this.configurations.get(this.issued.enrollment.revision)}:{})};
   }
   async resolve(vmId:string):Promise<Readonly<NativeCustomerGuestEnrollment>>{
@@ -166,8 +166,18 @@ export class CustomerMacStoreCustody implements NativeCustomerGuestCustody {
   private async activate():Promise<Readonly<NativeCustomerGuestEnrollment>>{
     let record=await this.record();await this.consumer.start(record);record=await this.record();
     if(this.issuing)return this.issuing;
-    if(this.issued){await this.assertLive(this.issued.enrollment);return this.issued.enrollment}
+    if(this.issued&&Date.now()<this.issued.enrollment.expiresAt){await this.assertLive(this.issued.enrollment);return this.issued.enrollment}
     const pending=(async()=>{const owner=await this.deps.localPrincipal();await this.consumer.assertLive(record,owner);
+      // Expiry revokes the old capability, not the saved VM or its enrollment.
+      // Join its original transport before issuing a fresh native capability.
+      if(this.issued){
+        const previous=this.issued;
+        if(Date.now()<previous.enrollment.expiresAt)throw denied();
+        for(const item of this.subscriptions){if(JSON.stringify(item.enrollment)===JSON.stringify(previous.enrollment)){item.revoke();this.subscriptions.delete(item)}}
+        await this.transports.get(previous.enrollment.revision)?.close();
+        this.live();if(this.issued!==previous)throw denied();await this.consumer.assertLive(record,owner);
+        this.transports.delete(previous.enrollment.revision);this.issued=undefined;this.artifactStamp=undefined;this.developmentGuest=undefined;
+      }
       const live=async()=>{this.live();await this.consumer.assertLive(record,owner);};
       const options=this.consumer.options(record),guestIp=await this.consumer.privateAddress(record,this.cancellation.signal);
       const stable=await stableCustomerMacStoreEnrollment({record,storage:this.deps.storage,assertLive:live,
@@ -258,7 +268,7 @@ export class CustomerMacStoreCustody implements NativeCustomerGuestCustody {
     }catch(error){await transport.close();throw error}
   }
   async stop(enrollment:Readonly<NativeCustomerGuestEnrollment>,_ssh:readonly string[],_destination:string){
-    const held=this.issued;if(!held||held.enrollment.revision!==enrollment.revision)throw denied();const transport=this.transports.get(enrollment.revision);await transport?.close();this.transports.delete(enrollment.revision);if(this.developmentGuest?.enrollment.revision===enrollment.revision)this.developmentGuest=undefined;
+    const held=this.issued;if(!held||JSON.stringify(held.enrollment)!==JSON.stringify(enrollment))throw denied();const transport=this.transports.get(enrollment.revision);await transport?.close();this.transports.delete(enrollment.revision);if(this.developmentGuest?.enrollment.revision===enrollment.revision)this.developmentGuest=undefined;
   }
   async options(){return(await this.activate()).options}
   async renew(){await this.options()}
