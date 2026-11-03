@@ -4,7 +4,7 @@ export type PrivateDeviceTransportEnv = {
   AGLIT_DEVICE_TRANSPORT?: string;
   /** Deployment-owned ports, never caller-provided destinations. */
   AGLIT_PRIVATE_DEVICE_PORTS?: Record<string, number>;
-  /** Development operator configuration only. Literal Tailscale IPv4 origins. */
+  /** Development operator configuration only. Verified HTTPS Tailscale Serve origins. */
   AGLIT_DEV_TAILSCALE_ORIGINS?: Record<string, string>;
 };
 
@@ -13,11 +13,13 @@ export function developmentTailscaleOrigin(env: PrivateDeviceTransportEnv, devic
   const routes = env.AGLIT_DEV_TAILSCALE_ORIGINS;
   if (!routes || !Object.prototype.hasOwnProperty.call(routes, deviceId)) return null;
   const url = new URL(routes[deviceId]);
-  const parts = url.hostname.split('.');
-  const ip = parts.map(Number);
-  if (url.protocol !== 'http:' || parts.length !== 4 || parts.some((part, index) => String(ip[index]) !== part || ip[index] > 255) ||
-      ip[0] !== 100 || ip[1] < 64 || ip[1] > 127 || !url.port || url.username || url.password ||
-      url.pathname !== '/' || url.search || url.hash) throw Error('Invalid development Tailscale route');
+  // TLS protects account headers even if a CGNAT route is misconfigured or the
+  // VPN disconnects. Never treat a numeric 100.x address as network attestation.
+  // The operator must use tailnet-only Serve, never public Funnel.
+  const label = '[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?';
+  if (url.protocol !== 'https:' || !new RegExp('^' + label + '\\.' + label + '\\.ts\\.net$').test(url.hostname) ||
+      url.username || url.password || url.pathname !== '/' || url.search || url.hash)
+    throw Error('Verified HTTPS Tailscale Serve route required');
   return url.origin;
 }
 

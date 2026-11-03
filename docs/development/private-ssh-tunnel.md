@@ -5,11 +5,18 @@
 Production requires `ENVIRONMENT=production` and the existing private Cloudflare
 VPC binding. Development requires `ENVIRONMENT=development` plus an operator-owned
 `AGLIT_DEV_TAILSCALE_ORIGINS` map, for example
-`{"device-id":"http://TAILNET_IP:59117"}`. It accepts only literal IPv4 addresses
-in Tailscale's `TAILNET_IP/10` range, with an explicit port and no credentials,
-path or query. The map is server configuration, never a request parameter.
-Missing or invalid SSH routes fail closed; production ignores the development map.
-Bind the development destination API to its Tailscale interface, not `0.0.0.0`.
+`{"device-id":"https://computer.tailnet-name.ts.net:8443"}`. It accepts only verified
+HTTPS Tailscale device origins, with no credentials, path or query. The map is
+server configuration, never a request parameter. Use tailnet-only
+[Tailscale Serve](https://tailscale.com/docs/features/tailscale-serve), never public
+Funnel. Bind the native development API to loopback behind Serve. Do not disable
+certificate verification. Numeric `100.x` HTTP origins are rejected: that address
+range alone cannot attest to VPN routing, and a routing mistake must not expose
+account headers. Missing or invalid SSH routes fail closed; production ignores
+the development map.
+The operator must preserve tailnet-only Serve configuration and disable Funnel
+for that service; a `.ts.net` spelling alone cannot prove a separate operator has
+not published the service. This implementation never configures Funnel.
 Existing viewer authentication, signed requests, device fingerprint verification
 and encrypted preparation still apply. Private routing alone grants no access.
 
@@ -217,3 +224,15 @@ relay passed after the banner-race fix. The actual consolidated Worker authorize
 callback also passed private-owner admission and public/employee/capability,
 impersonation and shared-owner denial before target record/team fallback (fixture
 identity and billing dependencies).
+
+The final development transport probe rejected HTTP, numeric-IP, public-host,
+credential, path and query origins; an actual verified HTTPS Tailscale Serve fetch
+passed. Twenty-five signed upgrades (including ten extra CLI sessions and a
+four-of-five concurrent source-capacity check) passed on the same host. An
+additional real CLI connection from Agle to Brian's original physical host over
+verified HTTPS Tailscale Serve ran a command that asserted Brian's existing OS
+username and hostname. This used a random, disposable fixture capability and
+fixture account/bootstrap data, not real OAuth or production admission. Brian's
+owned SSH profile and Serve process were confirmed removed afterward. Its prior
+Serve configuration was empty and was restored; Agle's preexisting port 443
+forwarder was preserved.

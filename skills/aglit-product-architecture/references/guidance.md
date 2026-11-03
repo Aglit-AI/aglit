@@ -104,3 +104,6 @@ Attach the client WebSocket stream before awaiting `open`: an HTTP upgrade and
 first SSH banner can arrive in the same TCP read. A Tailscale-address relay
 exposed lost banners that loopback-only checks missed; stress real CLI sessions
 after changing stream setup.
+Development tailnet routing must protect account headers with verified HTTPS;
+a numeric CGNAT address alone is not network attestation. Use tailnet-only
+Tailscale Serve and preserve existing configuration; never enable Funnel.

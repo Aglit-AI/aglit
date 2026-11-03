@@ -24,6 +24,7 @@ type Outgoing = {
 export class SshTunnelService {
   private readonly incoming: SshTunnelStreams;
   private readonly outgoing = new Map<string, Outgoing>();
+  private connecting = 0;
   private registrationCheck?: { scope: string; expires: number; pending?: Promise<void> };
   constructor(private readonly storage: FileStorageManager) {
     this.incoming = new SshTunnelStreams(storage.userDataPath);
@@ -133,9 +134,14 @@ export class SshTunnelService {
     return this.incoming.claim(JSON.stringify([email, sessionId]), tunnelId);
   }
   async connect(input: { device_id: string; identity_fingerprint: string; challenge_id?: string; code?: string }) {
+    if (this.outgoing.size + this.connecting >= 4) throw Error('SSH tunnel capacity reached');
+    this.connecting++;
+    try { return await this.connectPrepared(input); }
+    finally { this.connecting--; }
+  }
+  private async connectPrepared(input: { device_id: string; identity_fingerprint: string; challenge_id?: string; code?: string }) {
     const owner = await this.owner(), status = await this.status();
     if (!status.enabled || !status.available) throw Error('Turn on Allow SSH between your devices first');
-    if (this.outgoing.size >= 4) throw Error('SSH tunnel capacity reached');
     const endpoint = { device_id: input.device_id, identity_fingerprint: input.identity_fingerprint };
     const identity = async (requireEnabled: boolean) => {
       const current = await this.owner(), access = requireEnabled ? await this.status() : null;
