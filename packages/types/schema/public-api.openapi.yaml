@@ -3659,13 +3659,13 @@ components:
         minLength: 1
   schemas:
     SubscriptionAccessStatus:
-      description: Authenticated account eligibility shared across platforms. The bundled free-release policy may grant access without a purchase; hasSubscription always describes verified store ownership.
+      description: Authenticated account eligibility shared across platforms. The bundled free-release policy may grant access without a purchase; hasSubscription always describes verified subscription ownership.
       type: object
       additionalProperties: false
       required: [userId, hasSubscription, teamExempt, trialStartedAt, trialExpiresAt, trialActive, entitled, store, expiresAt, productId, appleAccountToken, googleAccountId]
       properties:
         userId: { type: string }
-        hasSubscription: { type: boolean, description: Actual active store subscription; free-release access never creates paid ownership. }
+        hasSubscription: { type: boolean, description: Actual active verified subscription; free-release access never creates paid ownership. }
         teamExempt: { type: boolean, const: false, deprecated: true, description: Team membership does not grant subscription access. }
         trialStartedAt: { type: [number, 'null'], description: Effective account trial start in Unix milliseconds; defaults to Aglit account creation. }
         trialExpiresAt: { type: [number, 'null'], description: End of the persisted account trial in Unix milliseconds; existing grants remain unchanged. }

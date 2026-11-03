@@ -278,8 +278,6 @@ to the user; do not repeat entries until macOS imposes an account lockout.
 Use this on physical Windows hosts that must stay reachable for remote work.
 
 - Set sleep timeout to never on AC and battery.
-- Set physical-host lid-close action to Do nothing on AC and battery (`SUB_BUTTONS LIDACTION 0`); an HDMI display plug and execution-state keep-awake task do not replace this setting.
-- Require native `powercfg` exit success and verify AC/DC readback before declaring host or guest power preparation complete. In `/qh` output, range values precede the final two AC/DC indices.
 - Set display timeout to never on AC and battery when user-visible validation needs the desktop.
 - Disable hibernation.
 - Set Wi-Fi power saving to maximum performance.

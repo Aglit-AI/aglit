@@ -13,6 +13,7 @@
     "build:management": "node scripts/build-management.cjs"
   },
   "dependencies": {
+    "@aglit-ai/runtime-api": "workspace:*",
     "@aglit-ai/crypto": "workspace:*",
     "@aglit-ai/public-api-client": "workspace:*",
     "@aglit-ai/shared-ui": "workspace:*",
