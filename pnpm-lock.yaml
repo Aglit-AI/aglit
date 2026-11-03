@@ -1115,6 +1115,9 @@ importers:
 
   packages/host-setup-shared:
     dependencies:
+      unique-names-generator:
+        specifier: 4.7.1
+        version: 4.7.1
       react:
         specifier: ^19.2.8
         version: 19.2.8
@@ -13336,6 +13339,10 @@ packages:
   zwitch@2.0.4:
     resolution: {integrity: sha512-bXE4cR/kVZhKZX/RjPEflHaKVhUVl85noU3v6b8apfQEc1x4A+zBxjZ4lN8LqGd6WZ3dl98pY4o717VFmoPp+A==}
 
+  unique-names-generator@4.7.1:
+    resolution: {integrity: sha512-lMx9dX+KRmG8sq6gulYYpKWZc9RlGsgBR6aoO8Qsm3qvkSJ+3rAymr+TnV8EDMrIrwuFJ4kruzMWM/OpYzPoow==}
+    engines: {node: '>=8'}
+
 snapshots:
 
   7zip-bin@5.2.0: {}
@@ -13369,6 +13376,7 @@ snapshots:
   '@aglit-ai/host-setup-shared@file:packages/host-setup-shared(react@19.2.8)':
     dependencies:
       react: 19.2.8
+      unique-names-generator: 4.7.1
 
   '@aglit-ai/pipeline-app@file:packages/pipeline-app(expo@54.0.34(@babel/core@7.29.7(supports-color@5.5.0))(react-native-webview@13.15.0(react-native@0.81.5(patch_hash=752c288651fa98dabb090447ca486fee3d4b749d6cd7ea51fe8ff1546d220c25)(@babel/core@7.29.7(supports-color@5.5.0))(@react-native-community/cli@18.0.1(supports-color@5.5.0)(typescript@5.9.3))(@types/react@19.2.6)(react@19.2.8)(supports-color@5.5.0))(react@19.2.8))(react-native@0.81.5(patch_hash=752c288651fa98dabb090447ca486fee3d4b749d6cd7ea51fe8ff1546d220c25)(@babel/core@7.29.7(supports-color@5.5.0))(@react-native-community/cli@18.0.1(supports-color@5.5.0)(typescript@5.9.3))(@types/react@19.2.6)(react@19.2.8)(supports-color@5.5.0))(react@19.2.8)(supports-color@5.5.0)(typescript@5.9.3))(lucide-react@0.454.0(react@19.2.8))(react-dom@19.2.8(react@19.2.8))(react-markdown@10.1.0(@types/react@19.2.6)(react@19.2.8)(supports-color@5.5.0))(react@19.2.8)(supports-color@5.5.0)(zod@4.6.7)':
     dependencies:
@@ -28594,3 +28602,5 @@ snapshots:
       use-sync-external-store: 1.6.0(react@19.2.8)
 
   zwitch@2.0.4: {}
+
+  unique-names-generator@4.7.1: {}

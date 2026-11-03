@@ -30,7 +30,7 @@ export const customerLocalDraftSchema = {
   type: 'object', additionalProperties: false,
   required: ['providers', 'primaryProvider', 'model', 'systemPrompt'],
   properties: {
-    employeeName: { type: 'string', maxLength: 100, default: customerDefaultEmployeeName },
+    employeeName: { type: 'string', maxLength: 100 },
     providers: { type: 'array', minItems: 1, maxItems: customerMacLocalProviders.length, uniqueItems: true, items: { enum: customerMacLocalProviders } },
     primaryProvider: { enum: customerMacLocalProviders },
     model: { type: 'string', minLength: 1, maxLength: 128 },

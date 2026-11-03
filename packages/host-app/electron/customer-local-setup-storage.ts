@@ -1,3 +1,4 @@
+import { createCustomerEmployeeName } from '../../host-setup-shared/src/contracts/customer-employee-name';
 import { PROVIDER_MODELS, getDefaultModel } from '@aglit-ai/types';
 import type { FileStorageManager } from '../../host-setup-shared/src/contracts/customer-host-record-storage';
 import { customerDefaultEmployeeName, customerLocalProviders, customerMacLocalProviders, type CustomerLocalDraft, type CustomerLocalProvider } from '../../host-setup-shared/src/contracts/customer-local-setup-contract';
@@ -86,7 +87,10 @@ export function customerLocalSetupStorage(storage: Pick<FileStorageManager, 'get
       const draft = parseCustomerLocalDraft(input);
       const save = async () => {
         const owner = await localPrincipal();
-        await read();
+        const existing = await read();
+        if (!(input as CustomerLocalDraft).employeeName?.trim()) {
+          draft.employeeName = existing?.employeeName ?? createCustomerEmployeeName();
+        }
         await storage.put(namespace, 'configuration', { kind: currentKind, owner, draft });
         if (!sameLocalOsIdentity(owner, await localPrincipal())) throw new Error('Local configuration ownership changed');
         return draft;

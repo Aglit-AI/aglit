@@ -1,3 +1,4 @@
+import { createCustomerEmployeeName } from '../../host-setup-shared/src/contracts/customer-employee-name';
 import { resolveCustomerDefaultEmployeeName } from '../../host-setup-shared/src/contracts/customer-local-setup-contract';
 import { Platform } from 'react-native';
 import * as Crypto from 'expo-crypto';
@@ -84,7 +85,7 @@ export async function openLocalComputerRegistry(nativeAccountId: string) {
   return {
     accountNamespace: namespace,
     get: load,
-    create(name = resolveCustomerDefaultEmployeeName('mobile')) { return serial(namespace, () => createRecord(Crypto.randomUUID(), name)); },
+    create(name = createCustomerEmployeeName()) { return serial(namespace, () => createRecord(Crypto.randomUUID(), name)); },
     rename(ref: LocalComputerRef, name: string) {
       own(ref);
       return serial(namespace, async () => {
@@ -114,7 +115,7 @@ export async function openLocalComputerRegistry(nativeAccountId: string) {
           if (await read(descriptorKey('legacy')) === null) return createRecord('legacy', name);
           return load('legacy');
         });
-        const ref = legacy ?? await createRecord(Crypto.randomUUID(), resolveCustomerDefaultEmployeeName('mobile'));
+        const ref = legacy ?? await createRecord(Crypto.randomUUID(), createCustomerEmployeeName());
         await write(prefix + 'default', ref.id);
         return ref;
       });
