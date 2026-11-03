@@ -103,7 +103,7 @@ async function main() {
     fs.writeFileSync(path.join(directory, 'checked-package.json'), JSON.stringify(checked) + '\n', {flag: 'wx', mode: 0o600});
     if (check) { console.log(JSON.stringify({...receipt, published: false})); return; }
     need(run('git', ['rev-parse', 'HEAD'], {cwd: root}).trim() === revision, 'RELEASE_SOURCE_CHANGED');
-    await require('./npm-runtime-readiness.cjs').assertLatestReady(manifest.os ? ['mac'] : ['mac', 'win']);
+    // CLI publication is independent of native runtime build/publication readiness.
     const existing = await fetch(registry + '@aglit-ai%2fcli', {signal: AbortSignal.timeout(15000)});
     if (existing.ok) {
       const value = await existing.json();

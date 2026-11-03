@@ -41,6 +41,12 @@ exports.default = async function notarizing(context) {
     }
   }
 
+  // Desktop releases retain Developer ID sealing above but never submit to Apple.
+  if (process.env.AGLIT_GITHUB_RELEASE === '1' && process.env.AGLIT_GITHUB_RELEASE_PACKAGE === 'desktop-app') {
+    log('Desktop company signature complete; notarization is not part of this release');
+    return;
+  }
+
   // Skip if explicitly disabled
   if (process.env.APPLE_SKIP_NOTARIZE === '1') {
     log('⏭️  Skipping notarization (APPLE_SKIP_NOTARIZE=1)');

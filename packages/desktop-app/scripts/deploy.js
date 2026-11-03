@@ -8222,7 +8222,7 @@ async function packageInstallers({ noSign = false, version = '', standardArchive
     }
   }
 
-  if (platform === 'darwin' && !noSign && !managedVmShell) {
+  if (platform === 'darwin' && !noSign && !managedVmShell && !githubRelease) {
     assertMacNotarizationCredentials();
   }
 
@@ -8251,11 +8251,7 @@ async function packageInstallers({ noSign = false, version = '', standardArchive
     if (!standardArchiveOnly) validateMacReleaseArtifacts(releaseDir, version, { requireUpdaterManifest: !githubRelease });
     if (!noSign) {
       verifyMacCodeSigning(releaseDir);
-      if (!managedVmShell) verifyMacNotarization(releaseDir);
-      if (githubRelease && !managedVmShell && !standardArchiveOnly) {
-        const arch = process.arch === 'arm64' ? 'arm64' : 'x64';
-        await require('./notarize').notarizeDmg(path.join(releaseDir, `Aglit.AI-${version}-mac-${arch}.dmg`));
-      }
+      if (!managedVmShell && !githubRelease) verifyMacNotarization(releaseDir);
     }
   }
 
