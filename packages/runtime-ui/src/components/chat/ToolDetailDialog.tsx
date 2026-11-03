@@ -422,6 +422,7 @@ function ToolDetailDialogComponent({
     : false;
   const detailToolArguments = detailExecution?.arguments || {};
   const detailHasArguments = Object.keys(detailToolArguments).length > 0;
+  const detailHasVisibleArguments = hasApprovalRequestFallback(detailToolArguments);
   const isExecuteToolsDialog =
     (typeof previewExecutionArgs?.action === 'string' &&
       previewExecutionArgs.action.trim().toLowerCase() === 'execute_tools') ||
@@ -431,7 +432,7 @@ function ToolDetailDialogComponent({
   const showApprovalRequestFallback =
     isApprovalMode &&
     !detailHasRenderableRequestContent &&
-    hasApprovalRequestFallback(detailToolArguments, proposalReason ?? fallbackToolReason);
+    detailHasVisibleArguments;
   const isTerminalTool =
     detailPresentation.rawToolName === 'p1_terminal' ||
     detailPresentation.rawToolName.startsWith('p1_terminal_');
@@ -465,7 +466,7 @@ function ToolDetailDialogComponent({
     return selectedExecuteToolsChild?.result ? selectedExecuteToolsChild : null;
   }, [execution, hasVisibleExecuteToolsChildren, selectedExecuteToolsChild]);
   const showFormattedResponse = responseExecution ? hasFormattedView(responseExecution) : false;
-  const showStructuredRequestFallback = detailHasArguments && !detailHasRenderableRequestContent;
+  const showStructuredRequestFallback = detailHasVisibleArguments && !detailHasRenderableRequestContent;
 
   // Extract result for JSON view
   const toolResult = useMemo(() => {
@@ -483,7 +484,7 @@ function ToolDetailDialogComponent({
     detailHasRenderableRequestContent ||
     showStructuredRequestFallback ||
     showApprovalRequestFallback ||
-    detailHasArguments;
+    (developerModeEnabled && detailHasArguments);
   const hasDetailsPanel = hasRequestTab || hasResult;
   const memoizedResultJson = useMemo(
     () => (toolResult ? JSON.stringify(toolResult, null, 2) : null),
@@ -646,7 +647,7 @@ function ToolDetailDialogComponent({
             <Image size={12} />
           </button>
         )}
-        <button
+        {(hasStreamPreview || developerModeEnabled) && <button
           type="button"
           onClick={() => setViewMode('formatted')}
           title={t('common.toolDetail.viewModes.formatted')}
@@ -657,7 +658,7 @@ function ToolDetailDialogComponent({
           }`}
         >
           <FileText size={12} />
-        </button>
+        </button>}
         {developerModeEnabled && (
           <button
             type="button"
