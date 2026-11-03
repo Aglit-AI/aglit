@@ -17,7 +17,7 @@ import { StreamFooter } from '../../shared/StreamFooter';
 import { ToolPillIcon } from '../shared/ToolPillIcon';
 import { useIsTimelineToolPreview } from '../tool-previews/TimelineToolPreviewContext';
 import { useToolPreviewFocus } from '../tool-previews/preview-focus';
-import { ToolPreviewHeader } from '../tools/components/ToolPreviewHeader';
+import { ToolPreviewHeader, useIsToolPreviewBody } from '../tools/components/ToolPreviewHeader';
 import { TerminalStreamView } from './TerminalStreamView';
 import { isTerminalTranscriptPath } from './terminalAssetPath';
 import { capTerminalContentForVariant } from './terminalContentLimits';
@@ -103,6 +103,7 @@ export const ToolLiveStreamPreview = memo(function ToolLiveStreamPreview({
   const focusSavedTarget = useToolPreviewFocus();
   const { t } = useTypedTranslation();
   const isTimelinePreview = useIsTimelineToolPreview();
+  const isArtifactBody = useIsToolPreviewBody();
   const title = rawTitle ?? t('liveStream.preview.defaultTitle');
 
   const shouldLogPreview = useMemo(() => {
@@ -651,7 +652,7 @@ export const ToolLiveStreamPreview = memo(function ToolLiveStreamPreview({
 
   return (
     <div className={`space-y-2 text-black ${className}`}>
-      {!hideHeader ? (
+      {!hideHeader && !isArtifactBody ? (
         <div className={headerClassName}>
           <ToolPreviewHeader
             icon={headerIcon}

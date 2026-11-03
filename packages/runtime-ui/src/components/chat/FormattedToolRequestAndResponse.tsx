@@ -459,8 +459,13 @@ export const hasFormattedView = (execution: ToolExecutionRecord): boolean => {
   return Boolean(resolveExecutionToolId(execution)?.trim());
 };
 
+/** Prompt inspections have an exact window image only after the action runs. */
+export const isImageOnlySystemPromptRequest = (execution: ToolExecutionRecord | null): boolean =>
+  Boolean(execution && resolveExecutionToolId(execution) === 'p1_codex_computer' &&
+    ['inspect_system_prompt', 'respond_system_prompt'].includes(String(execution.arguments?.action ?? '')));
+
 export const hasMeaningfulFormattedRequest = (execution: ToolExecutionRecord): boolean => {
-  if (!hasFormattedView(execution)) {
+  if (!hasFormattedView(execution) || isImageOnlySystemPromptRequest(execution)) {
     return false;
   }
   const executionToolId = resolveExecutionToolId(execution);
