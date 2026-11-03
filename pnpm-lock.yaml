@@ -1121,6 +1121,9 @@ importers:
       react:
         specifier: ^19.2.8
         version: 19.2.8
+      unique-names-generator:
+        specifier: 4.7.1
+        version: 4.7.1
     devDependencies:
       '@types/node':
         specifier: ^20.0.0
@@ -1402,6 +1405,9 @@ importers:
 
   packages/pipeline-app:
     dependencies:
+      '@aglit-ai/runtime-ui':
+        specifier: workspace:*
+        version: link:../runtime-ui
       '@aglit-ai/host-setup-shared':
         specifier: workspace:*
         version: link:../host-setup-shared
@@ -1660,6 +1666,9 @@ importers:
         specifier: ^5.0.8
         version: 5.0.13(@types/react@19.2.6)(immer@11.1.7)(react@19.2.8)(use-sync-external-store@1.6.0(react@19.2.8))
     devDependencies:
+      esbuild:
+        specifier: 0.28.1
+        version: 0.28.1
       '@types/node':
         specifier: ^20.14.9
         version: 20.19.39
@@ -1754,6 +1763,9 @@ importers:
 
   packages/team-app:
     dependencies:
+      '@aglit-ai/runtime-ui':
+        specifier: workspace:*
+        version: link:../runtime-ui
       '@aglit-ai/public-api-client':
         specifier: workspace:*
         version: link:../public-api-client
@@ -1887,12 +1899,6 @@ packages:
 
   '@aglit-ai/crypto@file:packages/crypto':
     resolution: {directory: packages/crypto, type: directory}
-
-  '@aglit-ai/host-setup-shared@file:packages/host-setup-shared':
-    resolution: {directory: packages/host-setup-shared, type: directory}
-
-  '@aglit-ai/pipeline-app@file:packages/pipeline-app':
-    resolution: {directory: packages/pipeline-app, type: directory}
 
   '@aglit-ai/public-api-client@file:packages/public-api-client':
     resolution: {directory: packages/public-api-client, type: directory}
@@ -12682,6 +12688,10 @@ packages:
 
   unified@11.0.5:
     resolution: {integrity: sha512-xKvGhPWw3k84Qjh8bI3ZeJjqnyadK+GEFtazSfZv/rKeTkTjOJho6mFqh2SM96iIcZokxiOpg78GazTSg8+KHA==}
+
+  unique-names-generator@4.7.1:
+    resolution: {integrity: sha512-lMx9dX+KRmG8sq6gulYYpKWZc9RlGsgBR6aoO8Qsm3qvkSJ+3rAymr+TnV8EDMrIrwuFJ4kruzMWM/OpYzPoow==}
+    engines: {node: '>=8'}
 
   unist-util-find-after@5.0.0:
     resolution: {integrity: sha512-amQa0Ep2m6hE2g72AugUItjbuM8X8cGQnFoHk0pGfrFeT9GZhzN5SW8nRsiGKK7Aif4CrACPENkA6P/Lw6fHGQ==}
@@ -27948,6 +27958,8 @@ snapshots:
       is-plain-obj: 4.1.0
       trough: 2.2.0
       vfile: 6.0.3
+
+  unique-names-generator@4.7.1: {}
 
   unist-util-find-after@5.0.0:
     dependencies:

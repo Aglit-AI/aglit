@@ -6816,9 +6816,8 @@ export class AgentManagementService {
    * @param agentId - Agent identifier
    * @param agentName - Agent display name
    * @param sessionId - Session identifier
-   * @param finalMessage - The final message from respond_to_user tool (notification body)
+   * @param finalMessage - The canonical native final message (notification body)
    * @param initialUserMessage - The first user message in the session (for notification title)
-   * @param followUpSuggestions - Optional array of follow-up suggestions from finalize
    * @param imageUrl - Optional URL to an image to display in the notification (visual proof)
    */
   public async sendSessionCompletedPushNotification(
@@ -6827,7 +6826,6 @@ export class AgentManagementService {
     sessionId: string,
     finalMessage: string,
     initialUserMessage: string,
-    followUpSuggestions?: string[],
     imageUrl?: string,
     attentionKind: 'reply' | 'speak' = 'reply'
   ): Promise<void> {
@@ -6892,7 +6890,6 @@ export class AgentManagementService {
           }),
           finalMessage,
           imageUrl,
-          followUpSuggestions,
           attentionKind,
           allowedNotificationRecipientEmails: notificationRecipientEmails,
           taskName: taskContext.taskName,
@@ -7455,7 +7452,8 @@ export class AgentManagementService {
         entry: import('../../runtime/desktop-approvals').PendingApprovalEntry
       ) => Promise<void>;
     },
-    decisionGuard?: () => Promise<void>
+    decisionGuard?: () => Promise<void>,
+    userInputAnswers?: import('@aglit-ai/types').NativeUserInputAnswers
   ): Promise<CallToolResult> {
     const approvals = this.getToolApprovalService();
     if (!approvals) throw new Error('Tool approval service is unavailable');
@@ -7468,6 +7466,7 @@ export class AgentManagementService {
       if (approvals.getPendingApproval(toolExecutionId) !== pending) throw new Error('Approval changed');
       decisionOptions.validate(pending);
     }
+    if (pending.userInputRequest && manualActionId) throw new Error('Answer the original native questions');
     if (pending.pausedType !== 'manual' && !approvals.hasExecutionOwner(toolExecutionId)) {
       throw new Error('The original tool call is no longer waiting; start a new request.');
     }
@@ -7476,6 +7475,7 @@ export class AgentManagementService {
       status: 'approved', resolvedAt: new Date().toISOString(),
       ...(decisionOptions?.decisionActor ? { decisionActor: decisionOptions.decisionActor } : {}),
       ...(manualActionId ? { chosenActionId: manualActionId } : {}),
+      ...(userInputAnswers ? { userInputAnswers } : {}),
     });
     if (!entry) throw new Error('Approval already resolved');
     return { content: [{ type: 'text', text: 'Decision delivered to the original tool call.' }], isError: false };
@@ -7699,6 +7699,22 @@ export class AgentManagementService {
     const latest = pendingApprovals[pendingApprovals.length - 1];
     const fallbackToolName = latest.presentation.resolvedToolId || latest.toolName;
     const fallbackSessionId = latest.sessionId || sessionId;
+
+    if (latest.userInputRequest) {
+      if (!message || latest.userInputRequest.questions.length !== 1 ||
+          latest.userInputRequest.questions.some(question => question.isSecret === true) ||
+          /^(?:approve(?:d| all)?|allow|deny|reject)[.!\s]*$/i.test(message) ||
+          !toolApprovalService.hasExecutionOwner(latest.id)) {
+        return { handled: true, success: false, action: 'reply', toolExecutionId: latest.id,
+          error: 'Answer the questions in the original chat.' };
+      }
+      const question = latest.userInputRequest.questions[0];
+      toolApprovalService.consumePendingApproval(latest.id, {
+        status: 'approved', userInputAnswers: { [question.id]: { answers: [message] } },
+      });
+      this.reactivateChatTaskAfterApproval(fallbackSessionId);
+      return { handled: true, success: true, action: 'reply', toolExecutionId: latest.id };
+    }
 
     const waitingSystemAction =
       latest.pausedType === 'manual' &&

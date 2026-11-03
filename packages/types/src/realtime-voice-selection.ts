@@ -40,7 +40,7 @@ export interface RealtimeVoiceCatalog {
 
 export interface EmployeeRealtimeVoiceSelection {
   voice: string;
-  source: 'explicit' | 'configured-gender' | 'legacy-default' | 'neutral';
+  source: 'explicit' | 'configured-gender' | 'legacy-default' | 'platform-default' | 'neutral';
 }
 
 /** Resolve authorized employee configuration, never a caller's claimed identity or name. */
@@ -49,7 +49,8 @@ export function selectEmployeeRealtimeVoice(
     | Pick<ProviderModelSettings, 'voiceGender' | 'realtimeVoice' | 'ttsVoice'>
     | null
     | undefined,
-  catalog: RealtimeVoiceCatalog
+  catalog: RealtimeVoiceCatalog,
+  defaults?: { gender?: EmployeeVoiceGender }
 ): EmployeeRealtimeVoiceSelection {
   const requireSupported = (voice: string): string => {
     if (!catalog.supported.includes(voice)) {
@@ -79,5 +80,9 @@ export function selectEmployeeRealtimeVoice(
   if (gender) return { voice: requireSupported(catalog[gender]), source: 'configured-gender' };
   if (legacyGender)
     return { voice: requireSupported(catalog[legacyGender]), source: 'legacy-default' };
+  if (defaults?.gender) {
+    if (!['feminine', 'masculine'].includes(defaults.gender)) throw new Error('Invalid default voice gender.');
+    return { voice: requireSupported(catalog[defaults.gender]), source: 'platform-default' };
+  }
   return { voice: requireSupported(catalog.neutral), source: 'neutral' };
 }

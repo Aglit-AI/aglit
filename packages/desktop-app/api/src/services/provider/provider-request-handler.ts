@@ -189,6 +189,7 @@ import { resolveSessionPath } from '../chat/session-path-resolver';
 import {
   appendSessionTimelineEntry,
   hasSessionTimelineEntries,
+  readFirstSessionTimelineMatches,
   readRecentSessionTimelineEntries,
 } from '@aglit-ai/runtime-api/node/conversations/session-timeline-log';
 import type { ChatOrchestratorService } from '../chat/chat-orchestrator-service';
@@ -449,11 +450,6 @@ export function handleSuccessfulAuditedReplyToolEvent(
       : '';
   const summary =
     typeof invocation.arguments.summary === 'string' ? invocation.arguments.summary.trim() : '';
-  const followUpSuggestions = Array.isArray(invocation.arguments.followUpSuggestions)
-    ? invocation.arguments.followUpSuggestions.filter(
-        (value): value is string => typeof value === 'string' && value.trim().length > 0
-      )
-    : [];
   const attachments = Array.isArray(invocation.arguments.attachments)
     ? invocation.arguments.attachments
     : undefined;
@@ -467,7 +463,6 @@ export function handleSuccessfulAuditedReplyToolEvent(
     auditedHandoff: true,
     ...(finalMessage ? { finalMessage } : {}),
     ...(summary ? { summary } : {}),
-    ...(followUpSuggestions.length > 0 ? { followUpSuggestions } : {}),
     ...(attachments ? { attachments } : {}),
     ...(bugs ? { bugs } : {}),
     timestamp: new Date().toISOString(),
@@ -2147,7 +2142,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
           `1c) When multiple near-identical screenshots/frames exist, use the latest relevant frame from the active stream; do not stall trying to find an exact historical image match.\n` +
           `2) Otherwise, ${buildAutomaticSpokenReplyInstruction()}\n` +
           `3) If the task is multi-step, call p1_todo action:"add" to create a plan.\n` +
-          `4) The FINAL tool call for each handled user message MUST usually be p1_system respond_to_user (ALL providers: Codex, Claude, Qwen). The exception is when you intentionally enter an awaiting-user-input state via p1_system request_clarification. Use request_clarification only when unresolved todos remain and you need to actively ask a new question.\n\n` +
+          `4) Deliver the response as the native final message. Use native request_user_input when user input is required.\n\n` +
           `[USER MESSAGE] ${userQuery}`;
         const sessionPath = resolveSessionPath(storageManager, {
           agentId,
@@ -2360,6 +2355,39 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
           return;
         }
         verboseLog('âœ… [ProviderInvocationRouter] API key validated');
+      }
+
+      // Persisted user IDs are transport acceptance receipts, not a second session store.
+      // Internal controllers intentionally consume a previously logged input.
+      const findAcceptedUserTurn = () => {
+        if (!sessionId || !queuedMessageId || !trimmedIncomingQuery || internalDispatch ||
+            hiddenInvocation || isPrewarmInvocation || suppressUserMessageLog === true) return;
+        return readFirstSessionTimelineMatches(
+          resolveSessionPath(storageManager, { agentId, sessionId }),
+          {
+            limit: 1,
+            roles: ['user'],
+            predicate: entry =>
+              (entry.metadata as Record<string, unknown> | undefined)?.clientMessageId === queuedMessageId,
+          }
+        )[0];
+      };
+      const reconnectAcceptedUserTurn = async (accepted: { content?: unknown }) => {
+        if (accepted.content !== query) {
+          res.write(`data: ${JSON.stringify({
+            type: 'error',
+            error: 'This message ID was already accepted with different content',
+            sessionId,
+          })}\n\n`);
+          res.end();
+          return;
+        }
+        await handleReconnection({ req, res, sessionId: sessionId!, agentId });
+      };
+      const acceptedUserTurn = findAcceptedUserTurn();
+      if (acceptedUserTurn) {
+        await reconnectAcceptedUserTurn(acceptedUserTurn);
+        return;
       }
 
       // Allow reconnection without query - just subscribe to existing streams
@@ -3189,19 +3217,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
             typeof messagePayload === 'object' &&
             (messagePayload as Record<string, unknown>).role === 'assistant'
           ) {
-            const assistantContent = (messagePayload as Record<string, unknown>).content;
-            const assistantText =
-              typeof assistantContent === 'string'
-                ? assistantContent
-                : collectProviderFailureText(assistantContent);
-            if (
-              isCodexCliUserFacingFailure(assistantText) &&
-              false
-            ) {
-              recordProviderErrorDetailHint(assistantText);
-            } else {
-              attemptProducedAssistantOutput = true;
-            }
+            attemptProducedAssistantOutput = true;
           }
         }
         const resolveRespondToUserMessage = (): string | null => {
@@ -4571,6 +4587,14 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
 
       const userMessageTimestamp = Date.now();
 
+      // Context preparation can yield to another request. Recheck immediately before the
+      // synchronous append so concurrent retries cannot both persist and execute this ID.
+      const concurrentlyAcceptedUserTurn = findAcceptedUserTurn();
+      if (concurrentlyAcceptedUserTurn) {
+        await reconnectAcceptedUserTurn(concurrentlyAcceptedUserTurn);
+        return;
+      }
+
       // Log user message to the session timeline (unless suppressed or hidden mode)
       if (!hidden && !suppressUserMessageLog && !prewarmMessageConsumed) {
         const userLogEntry = {
@@ -4865,18 +4889,18 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
 
         const startInvocation = (): void => {
           if (launchClaimReleased || terminalPolicyFailure) return;
-          const additionalEnvForAttempt = getAdditionalEnvForInvocationAttempt(invocationProvider);
+          const additionalEnvForAttempt = getAdditionalEnvForInvocationAttempt(effectiveProviderForAgent);
           appendModelConnectionDebugLog('provider_start_invocation', {
             agentId,
             sessionId: actualSessionId,
-            invocationProvider,
-            invocationModel,
+            effectiveProviderForAgent,
+            effectiveModelForAgent,
           });
           appendSessionProviderDebugLog(sessionPath, 'provider_start_invocation', {
             agentId,
             sessionId: actualSessionId,
-            invocationProvider,
-            invocationModel,
+            effectiveProviderForAgent,
+            effectiveModelForAgent,
             requestElapsedMs: Math.round(performance.now() - requestReceivedAt),
           });
           const defaultWorkingDirectory = resolveProviderWorkingDirectory();
@@ -4893,19 +4917,21 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
             : nativeSearchWorkspacePath;
           sessionOrchestratorService
             .startInvocation({
-              provider: invocationProvider,
+              provider: effectiveProviderForAgent,
               agentId,
               sessionId: actualSessionId,
               sessionPath,
               prompt: invocationPromptForAttempt,
+              ...(!internalDispatch && !hiddenInvocation && !isPrewarmInvocation &&
+                  suppressUserMessageLog !== true ? { clientUserMessageId: userTurnId } : {}),
               isSubInvocation: isSubInvocation === true,
-              retainCodexProcess: invocationProvider === 'codex' && process.platform === 'win32' &&
+              retainCodexProcess: effectiveProviderForAgent === 'codex' && process.platform === 'win32' &&
                 process.env.AGLIT_LOCAL_GUEST === '1' && !hiddenInvocation && isSubInvocation !== true && !isPrewarmInvocation,
-              codexAmbientContext: invocationProvider === 'codex' ? codexAmbientContext : undefined,
-              codexColdDeveloperInstructions: invocationProvider === 'codex' ? systemPromptForSession : undefined,
+              codexAmbientContext: effectiveProviderForAgent === 'codex' ? codexAmbientContext : undefined,
+              codexColdDeveloperInstructions: effectiveProviderForAgent === 'codex' ? systemPromptForSession : undefined,
               developerInstructions:
                 codexResidentPromptPrepared ? codexResidentDeveloperInstructions : systemPromptForSession,
-              model: invocationModel ?? null,
+              model: effectiveModelForAgent ?? null,
               agentConfig,
               workingDirectory: invocationWorkingDirectory,
               nativeSearchWorkspacePath,
@@ -4919,7 +4945,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
               },
             })
             .then(async (invocationHandle: ProviderInvocationHandle) => {
-              const adapter = sessionOrchestratorService.getAdapter(invocationProvider);
+              const adapter = sessionOrchestratorService.getAdapter(effectiveProviderForAgent);
               const toolUseDir = path.join(sessionPath, 'tool-use');
               let attemptHandled = false;
               // Skip for hidden mode (ephemeral invocations)
@@ -4945,7 +4971,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
               // result. Give it the same durable window as task work instead of interpreting 90s
               // without streamed output as abandonment.
               const requiresExtendedIdleWindow =
-                isTaskBackedSession || invocationProvider === 'codex';
+                isTaskBackedSession || effectiveProviderForAgent === 'codex';
               const defaultIdleTimeoutMs =
                 requiresExtendedIdleWindow
                     ? TASK_PROVIDER_IDLE_TIMEOUT_MS
@@ -4978,7 +5004,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
                   const activeTools = getActiveToolCount(actualSessionId);
                   if (
                     shouldAbortQuietProviderInvocation({
-                      provider: invocationProvider,
+                      provider: effectiveProviderForAgent,
                       assistantOutputObserved: attemptProducedAssistantOutput,
                       activeToolCount: activeTools,
                       hasUnresolvedTodos: hasUnresolvedSessionTodos(sessionPath),
@@ -5148,7 +5174,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
                   }
                 },
                 verboseLog,
-                runtimeState: {},
+                runtimeState: { nativeReplyEffectsEnabled: !hiddenInvocation && isSubInvocation !== true && !isPrewarmInvocation },
               };
 
               if (typeof adapter.handleInvocationStart === 'function') {
@@ -5557,7 +5583,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
                 if (!firstOutputReceived) {
                   firstOutputReceived = true;
                   appendSessionProviderDebugLog(sessionPath, 'provider_first_stdout', {
-                    sessionId: actualSessionId, provider: invocationProvider,
+                    sessionId: actualSessionId, provider: effectiveProviderForAgent,
                     requestElapsedMs: Math.round(performance.now() - requestReceivedAt),
                     invocationElapsedMs: Math.round(performance.now() - invocationStartedAt),
                   });
@@ -5616,7 +5642,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
 
                 const duration = Date.now() - startTime;
                 appendSessionProviderDebugLog(sessionPath, kind === 'turn' ? 'provider_turn_completed' : 'provider_process_exit', {
-                  sessionId: actualSessionId, provider: invocationProvider, code, signal,
+                  sessionId: actualSessionId, provider: effectiveProviderForAgent, code, signal,
                   requestElapsedMs: Math.round(performance.now() - requestReceivedAt),
                   invocationElapsedMs: Math.round(performance.now() - invocationStartedAt),
                 });

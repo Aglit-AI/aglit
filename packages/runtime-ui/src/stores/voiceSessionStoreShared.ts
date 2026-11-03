@@ -96,7 +96,6 @@ export interface VoiceSessionState {
   isCompact: boolean;
   greetingTrigger: number;
   pendingStreamClick: string | null;
-  pendingSuggestion: string | null;
   showReasoningDialog: boolean;
   pendingQueuedMessageFiller: string | null;
 }
@@ -162,8 +161,6 @@ export interface VoiceSessionActions {
   triggerGreeting: (sessionId: string) => void;
   triggerStreamClick: (sessionId: string, streamId: string) => void;
   clearStreamClick: (sessionId: string) => void;
-  triggerSuggestion: (sessionId: string, text: string) => void;
-  clearSuggestion: (sessionId: string) => void;
   setShowReasoningDialog: (sessionId: string, show: boolean) => void;
   triggerQueuedMessageFiller: (sessionId: string, fillerText: string) => void;
   clearQueuedMessageFiller: (sessionId: string) => void;
@@ -219,7 +216,6 @@ export const DEFAULT_SESSION_STATE: VoiceSessionState = {
   isCompact: false,
   greetingTrigger: 0,
   pendingStreamClick: null,
-  pendingSuggestion: null,
   showReasoningDialog: false,
   pendingQueuedMessageFiller: null,
 };

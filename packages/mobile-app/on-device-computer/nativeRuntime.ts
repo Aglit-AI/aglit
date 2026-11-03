@@ -138,7 +138,15 @@ export function createMobileNativeRuntime(options: RuntimeOptions): PrivateNativ
         if (input.operationId === 'approveToolPublic' || input.operationId === 'rejectToolPublic') {
           const body = input.body as Record<string, unknown>;
           if (typeof body.targetSessionId !== 'string' || body.agentId !== sessions.agentId || body.manualActionId !== undefined) throw new Error('Invalid mobile approval scope');
-          sessions.decideToolApproval(body.targetSessionId, input.pathParams.toolExecutionId, input.operationId === 'approveToolPublic');
+          const pending = sessions.conversation(body.targetSessionId).pausedAction;
+          if (pending?.id === input.pathParams.toolExecutionId && pending.userInputRequest) {
+            if (input.operationId === 'approveToolPublic' && !object(body.userInputAnswers)) throw new Error('Answer the pending questions');
+            await sessions.decideUserInput(body.targetSessionId, input.pathParams.toolExecutionId,
+              input.operationId === 'approveToolPublic' ? body.userInputAnswers as import('@aglit-ai/types').NativeUserInputAnswers : null);
+          } else {
+            if (body.userInputAnswers !== undefined) throw new Error('No matching user input request');
+            sessions.decideToolApproval(body.targetSessionId, input.pathParams.toolExecutionId, input.operationId === 'approveToolPublic');
+          }
           return response(200, { success: true });
         }
         if (input.operationId === 'providerStreamPublic') {

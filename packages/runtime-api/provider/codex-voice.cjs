@@ -1,5 +1,5 @@
 /** Account-bound Codex voice negotiation. Hosts own credentials and microphone capture. */
-function createCodexVoiceGateway(rpc, ready, supportedVoices) {
+function createCodexVoiceGateway(rpc, ready, supportedVoices, thread) {
   let closed = false;
   let active = null;
   const stopThread = (threadId) => rpc.request('thread/realtime/stop', { threadId }).then(() => {}, () => {});
@@ -20,6 +20,8 @@ function createCodexVoiceGateway(rpc, ready, supportedVoices) {
       const call = { id: input.callId, threadId: undefined, cancel: () => rejectAnswer(new Error('Voice start was cancelled.')) };
       active = call;
       let generation;
+      let stage = 'native_thread';
+      const startedAt = Date.now();
       const current = () => !closed && active === call && ready() && rpc.provider === 'codex' && rpc.generation === generation;
       const unsubscribe = rpc.subscribe(message => {
         if (message.method === 'bridge/failed') { call.cancel(); return; }
@@ -34,28 +36,32 @@ function createCodexVoiceGateway(rpc, ready, supportedVoices) {
       });
       const timer = setTimeout(() => rejectAnswer(new Error('Codex voice took too long to connect. Please try again.')), 20000);
       try {
-        const opening = rpc.request('thread/start', { ephemeral: true, approvalPolicy: 'never', sandbox: 'read-only', dynamicTools: [] });
-        void opening.then(result => {
-          if (active !== call && typeof result?.thread?.id === 'string') void stopThread(result.thread.id);
-        }, () => {});
-        const result = await Promise.race([opening, answer]);
         generation = rpc.generation;
-        if (typeof result?.thread?.id !== 'string' || !result.thread.id) throw new Error('Codex did not open a voice session.');
-        call.threadId = result.thread.id;
+        if (!thread || typeof thread.getThreadId !== 'function') throw new Error('Open the native chat before starting Voice.');
+        call.threadId = await thread.getThreadId();
+        if (typeof call.threadId !== 'string' || !call.threadId) throw new Error('Native chat is not ready for Voice.');
         if (!current()) throw new Error('Voice start was cancelled.');
+        stage = 'thread/realtime/start';
         await Promise.all([
           answer,
           rpc.request('thread/realtime/start', {
             threadId: call.threadId, transport: { type: 'webrtc', sdp: input.sdp },
-            outputModality: 'audio', voice: input.voice, model: 'gpt-live-1-codex',
-            version: 'v3', clientManagedHandoffs: true, delegationAckFiller: false,
-            includeStartupContext: false,
-            prompt: 'You are the voice transport for Aglit. Delegate every user request to the client immediately using the exact words spoken. Never perform work, answer requests, approve tools, or greet. Remain silent while work is running. Read only client-supplied speakable context faithfully.',
+            outputModality: 'audio', voice: input.voice, version: 'v3',
           }),
         ]);
         if (!current()) throw new Error('Voice start was cancelled.');
         return await answer;
       } catch (error) {
+        // Bounded diagnostics contain no SDP, tokens, account identifiers or raw upstream payloads.
+        const message = typeof error?.message === 'string' ? error.message : '';
+        const status = /\b(?:HTTP|status|code)\s*[:=]?\s*([45]\d\d)\b/i.exec(message)?.[1];
+        const category = /404|not found|does not exist/i.test(message) ? 'not_found'
+          : /401|403|unauthori[sz]ed|forbidden/i.test(message) ? 'authorization'
+          : /cancel|abort/i.test(message) ? 'cancelled'
+          : /timed? out|too long/i.test(message) ? 'timeout' : 'native_error';
+        console.warn('[CodexVoice]', { stage, category,
+          ...(typeof error?.code === 'number' ? { code: error.code } : {}),
+          ...(status ? { status: Number(status) } : {}), elapsedMs: Date.now() - startedAt });
         if (call.threadId) await stopThread(call.threadId);
         if (active === call) active = null;
         if (error?.code === -32601) throw new Error('This installation needs an update to connect Codex Voice.');

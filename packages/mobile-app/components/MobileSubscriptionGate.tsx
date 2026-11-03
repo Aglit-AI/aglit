@@ -40,7 +40,7 @@ async function withSubscriptionTimeout<T>(timeoutMs: number, request: (signal: A
 /** Optional Pro purchase coordinator. Personal app use never depends on billing.
  * Anywhere Access remains authorized by the server, independently of this UI. */
 export function MobileSubscriptionGate(props: Props) {
-  return releasePolicy.paidAccessEnabled
+  return releasePolicy.purchasesEnabled
     ? <PaidMobileSubscriptionGate {...props} />
     : <SubscriptionPlansContext.Provider value={null}>{props.children}</SubscriptionPlansContext.Provider>;
 }
@@ -125,9 +125,9 @@ function PaidMobileSubscriptionGate({ client, accountEmail, onSignOut, startWith
     onError: () => { if (mounted.current && !dismissedRef.current) setError('Unable to reach the store. Please try again.'); },
   });
   useEffect(() => {
-    if (iap.connected && !status?.entitled && !dismissed) void iap.fetchProducts({ skus: [PRODUCT_ID], type: 'subs' })
+    if (iap.connected && !status?.hasSubscription && !dismissed) void iap.fetchProducts({ skus: [PRODUCT_ID], type: 'subs' })
       .catch(() => { if (mounted.current && !dismissedRef.current) setError('Subscription pricing is unavailable. Please try again.'); });
-  }, [iap.connected, iap.fetchProducts, status?.entitled, dismissed]);
+  }, [iap.connected, iap.fetchProducts, status?.hasSubscription, dismissed]);
   const product = iap.subscriptions.find(item => item.id === PRODUCT_ID);
   const androidTrialOffer = product?.platform === 'android'
     ? product.subscriptionOffers.find(offer => {
@@ -177,7 +177,7 @@ function PaidMobileSubscriptionGate({ client, accountEmail, onSignOut, startWith
       const current = await refresh();
       if (!mounted.current) return;
       if (dismissedRef.current || intent !== purchaseIntent.current) { setBusy(false); return; }
-      if (current.entitled) { setBusy(false); return; }
+      if (current.hasSubscription) { setBusy(false); return; }
       await iap.requestPurchase({ type: 'subs', request: {
         apple: { sku: PRODUCT_ID, appAccountToken: current.appleAccountToken, andDangerouslyFinishTransactionAutomatically: false },
         google: { skus: [PRODUCT_ID], obfuscatedAccountId: current.googleAccountId,

@@ -190,6 +190,8 @@ export interface ProviderInvocationRequest {
   sessionId: string;
   sessionPath: string;
   prompt?: string;
+  /** Stable transport identity forwarded to the native Codex user item. */
+  clientUserMessageId?: string;
   /** Runtime instructions kept separate from the user's native conversation. */
   developerInstructions?: string;
   codexAmbientContext?: CodexAmbientContext;
@@ -5279,6 +5281,7 @@ configEnv.OPENAI_MODEL = requestedModel;
     appendProviderStartupStage(sessionPath, 'spawn_invocation_started', { provider });
     if (commandSpec.codexNativeInput) {
       commandSpec.codexNativeInput.developerInstructions = request.developerInstructions ?? '';
+      commandSpec.codexNativeInput.clientUserMessageId = request.clientUserMessageId;
       if (process.platform === 'win32' && process.env.AGLIT_LOCAL_GUEST === '1' && request.isSubInvocation !== true && request.retainCodexProcess === true) {
         commandSpec.codexNativeInput.ambientContext = request.codexAmbientContext;
         commandSpec.codexNativeInput.coldDeveloperInstructions = request.codexColdDeveloperInstructions ?? request.developerInstructions ?? '';

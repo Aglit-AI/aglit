@@ -258,6 +258,11 @@ const isRemoteScopedRouteLocation = (): boolean => {
 };
 
 export default function App(props: AppProps = {}) {
+  useEffect(() => {
+    const requested = new URLSearchParams(window.location.search).get('settings');
+    if (requested === 'teams' || requested === 'pipelines')
+      useSettingsStore.getState().openSettings('account', 'account-' + requested);
+  }, []);
   if (isPrivateNativeRuntimeView()) return <AppShell {...props} remoteScoped={false} />;
   // Hosted entry pages share employee authentication and never bootstrap a local desktop.
   const isHostedBrowser =

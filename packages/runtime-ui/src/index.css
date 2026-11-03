@@ -558,17 +558,6 @@ body,
   box-shadow: 0 0 0 2px rgb(14 165 233 / 0.3);
 }
 
-.chat-follow-up-suggestion-chip {
-  border-color: rgb(56 189 248 / 0.4);
-  background: rgb(14 165 233 / 0.1);
-  color: #ffffff;
-}
-
-.chat-follow-up-suggestion-chip:hover {
-  border-color: rgb(56 189 248 / 0.7);
-  background: rgb(14 165 233 / 0.2);
-}
-
 .chat-message-agent-bubble {
   border-color: rgb(30 41 59 / 0.6);
   background: rgb(15 23 42 / 0.74);
@@ -3699,20 +3688,6 @@ body.aglit-stream-fullscreen-active [contenteditable='true'] {
 .aglit-new-chat-embedded-panel [class*='bg-blue-']:not([data-voice-control]),
 .aglit-new-chat-embedded-panel [class*='bg-cyan-'] {
   background: rgb(245 245 245 / 0.9) !important;
-}
-
-.aglit-new-chat-embedded-panel .chat-follow-up-suggestion-chip,
-.aglit-remote-chat-light-theme .chat-follow-up-suggestion-chip {
-  border-color: rgb(212 212 212 / 0.95) !important;
-  background: rgb(245 245 245 / 0.95) !important;
-  color: #171717 !important;
-}
-
-.aglit-new-chat-embedded-panel .chat-follow-up-suggestion-chip:hover,
-.aglit-remote-chat-light-theme .chat-follow-up-suggestion-chip:hover {
-  border-color: rgb(163 163 163 / 0.95) !important;
-  background: #ffffff !important;
-  color: #0a0a0a !important;
 }
 
 /* The remote chat shell is intentionally monochrome. Legacy timeline and

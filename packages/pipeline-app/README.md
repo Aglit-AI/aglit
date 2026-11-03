@@ -27,16 +27,15 @@ The UI and release catalog share the existing `aglit-public-api` Worker and auth
 
 ## Frontend ownership
 
-`src/` owns the Pipeline browser controller and nonce-protected HTML renderer.
-`@aglit-ai/shared-ui/management` supplies the common page, theme, buttons, dialogs
-and status badges used by Teams. `pnpm --filter @aglit-ai/pipeline-app build:ui`
-compiles only this frontend to `dist/`; managed workspace builds stay separate.
+The Pipeline UI and scoped browser transport are owned by
+`packages/runtime-ui/src/management/pipelines`. `ManagementSettings` mounts them
+inside the shared user-settings dialog, using the existing session, device keys
+and scoped remote transport on the app origin. No independent app path is needed.
 
-The public API imports `@aglit-ai/pipeline-app/ui` after its existing authentication
-and operator checks. Backend policy helpers and generated API route metadata stay
-authoritative. The package rename preserves `/pipeline`, hosted URLs, flow IDs,
-runtime state, device identities and historical release artifact directories.
-
+This package retains native execution, workspace configuration and compatibility
+UI exports. `build:ui` prepares the shared management modules before compiling
+those exports. Old hosted document links redirect to Console settings; machine
+API paths and signed publication origins retain their existing contracts.
 
 ## Employee execution
 

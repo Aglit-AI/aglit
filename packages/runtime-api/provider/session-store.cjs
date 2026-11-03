@@ -1,3 +1,4 @@
+const { resolveCodexUserInput } = require('./codex-adapter.cjs');
 /** Bounded transport replay. Cursors select data only; the host authorizes the session. */
 class SessionEventStream {
   constructor(options = {}) {
@@ -184,6 +185,10 @@ class NativeSessionStore {
                     conversation.sessionContext?.deviceId !== options.deviceId || !Array.isArray(conversation.messages) || !Array.isArray(conversation.toolExecutions) ||
                     (entry.threadId !== undefined && typeof entry.threadId !== 'string') || store.sessions.has(conversation.id))
                     throw new Error('Saved session scope is invalid');
+                // A stored question is a UI projection; a restarted process has no original RPC waiter.
+                if (conversation.pausedAction?.userInputRequest) conversation.pausedAction = null;
+                if (Array.isArray(conversation.pendingApprovals))
+                    conversation.pendingApprovals = conversation.pendingApprovals.filter(item => !item.userInputRequest);
                 store.sessions.set(conversation.id, { ...entry, conversation: restore(conversation) });
             }
         }
@@ -278,10 +283,61 @@ class NativeSessionStore {
             this.emit(sessionId, 'tool_start', { data: clone(tool) });
         }
     }
+    async requestUserInput(sessionId, request, signal) {
+        const entry = this.entry(sessionId);
+        return resolveCodexUserInput(request, {
+            threadId: entry.threadId, turnId: request.turnId, signal,
+            request: async question => {
+                const id = question.itemId, conversation = entry.conversation;
+                if (this.approvals.has(id) || conversation.pausedAction?.status === 'pending')
+                    throw new Error('Another action is already awaiting input');
+                let decide;
+                const decision = new Promise(resolve => { decide = resolve; });
+                this.approvals.set(id, { sessionId, kind: 'user-input', request: question, signal, decide });
+                const abort = () => decide(null);
+                signal.addEventListener('abort', abort, { once: true });
+                try {
+                    await this.mutate(() => {
+                        conversation.pausedAction = { id, type: 'manual', status: 'pending', createdAt: new Date(),
+                            agentId: this.agentId, sessionId, userInputRequest: clone(question),
+                            message: question.questions.map(item => item.question).join('\n') };
+                        conversation.pendingApprovals = [conversation.pausedAction];
+                    });
+                    this.emit(sessionId, 'history_refresh');
+                    if (signal.aborted) abort();
+                    const response = await decision;
+                    if (!response || signal.aborted) throw new Error('User input cancelled');
+                    return response;
+                } finally {
+                    signal.removeEventListener('abort', abort);
+                    this.approvals.delete(id);
+                    await this.mutate(() => {
+                        if (conversation.pausedAction?.id === id) conversation.pausedAction = null;
+                        conversation.pendingApprovals = (conversation.pendingApprovals ?? []).filter(item => item.id !== id);
+                    });
+                    this.emit(sessionId, 'history_refresh');
+                }
+            },
+        });
+    }
+    async decideUserInput(sessionId, id, answers) {
+        this.entry(sessionId);
+        const pending = this.approvals.get(id);
+        if (!pending || pending.sessionId !== sessionId || pending.kind !== 'user-input')
+            throw new Error('No pending user input request in this chat');
+        if (answers === null) { this.approvals.delete(id); pending.decide(null); return; }
+        const result = await resolveCodexUserInput(pending.request, {
+            threadId: pending.request.threadId, turnId: pending.request.turnId, signal: pending.signal,
+            request: async () => ({ answers }),
+        });
+        if (this.approvals.get(id) !== pending) throw new Error('User input request is no longer active');
+        this.approvals.delete(id);
+        pending.decide(result);
+    }
     decideToolApproval(sessionId, id, approved) {
         this.entry(sessionId);
         const pending = this.approvals.get(id);
-        if (!pending || pending.sessionId !== sessionId)
+        if (!pending || pending.sessionId !== sessionId || pending.kind === 'user-input')
             throw new Error('No pending approval in this chat');
         this.approvals.delete(id);
         pending.decide(approved);
@@ -413,7 +469,7 @@ class NativeSessionStore {
             this.emit(sessionId, 'message_start');
             accepted?.();
             let assistantPublished = false;
-            const runner = this.runner({ sessionId, threadId: this.entry(sessionId).threadId, timing, taskId: this.entry(sessionId).conversation.taskId }, event => {
+            const runner = this.runner({ sessionId, clientMessageId, threadId: this.entry(sessionId).threadId, timing, taskId: this.entry(sessionId).conversation.taskId }, event => {
                 if (event.type === 'message_added')
                     assistantPublished = true;
                 eventWrites = eventWrites.then(() => this.publish(sessionId, event));

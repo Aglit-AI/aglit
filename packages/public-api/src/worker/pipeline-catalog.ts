@@ -71,12 +71,16 @@ export function canonicalPipelinePagePath(path:string):string|null {
   return pipelinePageRoutes.find(page=>page.path===normalized||page.aliases.includes(normalized))?.path??null;
 }
 
-/** Public Pipeline pages have one origin; APIs retain their existing auth boundary. */
-export function pipelinePageRedirect(url:URL,method:string):string|null {
-  if(!['GET','HEAD'].includes(method)||!(url.hostname==='aglit.ai'||url.hostname.endsWith('.aglit.ai')))return null;
-  const path=url.pathname.replace(/\/$/,'')||'/';
-  const legacy=path==='/pipeline'||path==='/pipeline/login'?'/':path.startsWith('/pipeline/')?canonicalPipelinePagePath(path.slice('/pipeline'.length)):null;
-  const canonical=legacy??(url.hostname==='pipelines.aglit.ai'?canonicalPipelinePagePath(url.pathname):null);
-  if(canonical===null||url.origin==='https://pipelines.aglit.ai'&&url.pathname===canonical)return null;
-  const target=new URL(canonical,'https://pipelines.aglit.ai');target.search=url.search;return target.href;
+/** Retired document links converge on Console; machine API and signing origins are unchanged. */
+export function pipelinePageRedirect(url: URL, method: string): string | null {
+  if (!['GET', 'HEAD'].includes(method)) return null;
+  const path = url.pathname.replace(/\/$/, '') || '/';
+  const legacy = path === '/pipeline' || path === '/pipeline/login' ? '/'
+    : path.startsWith('/pipeline/') && path !== '/pipeline/remote-client.js'
+      ? canonicalPipelinePagePath(path.slice('/pipeline'.length)) : null;
+  const canonical = legacy ?? (url.hostname === 'pipelines.aglit.ai' ? canonicalPipelinePagePath(path) : null);
+  if (canonical === null) return null;
+  const target = new URL('/?settings=pipelines', url.hostname.endsWith('.aglit.app') ? 'https://console.aglit.app' : 'https://console.aglit.ai');
+  if (canonical !== '/') target.hash = canonical.startsWith('/p/') ? canonical : canonical.slice(1);
+  return target.href;
 }

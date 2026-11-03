@@ -22,7 +22,7 @@ export class CodexAdapter {
   listSkills(options?: { cwds?: string[]; forceReload?: boolean; perCwdExtraUserRoots?: { cwd:string;extraUserRoots:string[] }[] }): Promise<any>;
   setSkillEnabled(path: string, enabled: boolean): Promise<any>;
   listThreads(options?: Record<string, unknown>): Promise<any>;
-  readThread(threadId: string): Promise<any>;
+  readThread(threadId: string, options?: { includeTurns?: boolean }): Promise<any>;
   listTurns(threadId: string, options?: { cursor?: string | null; limit?: number; sortDirection?: 'asc' | 'desc'; itemsView?: 'notLoaded' | 'summary' | 'full' }): Promise<any>;
   listItems(threadId: string, options?: { turnId?: string; cursor?: string | null; limit?: number; sortDirection?: 'asc' | 'desc' }): Promise<any>;
   renameThread(threadId: string, name: string): Promise<any>;
@@ -31,3 +31,13 @@ export class CodexAdapter {
   deleteThread(threadId: string): Promise<any>;
   interrupt(threadId: string, turnId: string): Promise<any>;
 }
+
+/** Canonical generated native question contract, shared by every surface. */
+export type CodexUserInputRequest = import('@aglit-ai/types').NativeUserInputRequest;
+export type CodexUserInputResponse = { answers: import('@aglit-ai/types').NativeUserInputAnswers };
+export function resolveCodexUserInput(params: unknown, options: {
+  threadId: string; turnId: string; signal: AbortSignal;
+  request(request: CodexUserInputRequest, signal: AbortSignal): Promise<CodexUserInputResponse>;
+}): Promise<CodexUserInputResponse>;
+export function validateCodexUserInputRequest(params: unknown, scope: { threadId: string; turnId: string }): CodexUserInputRequest;
+export function validateCodexUserInputResponse(request: CodexUserInputRequest, response: unknown): CodexUserInputResponse;

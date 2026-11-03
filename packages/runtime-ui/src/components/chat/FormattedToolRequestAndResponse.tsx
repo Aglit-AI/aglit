@@ -98,8 +98,6 @@ import {
   CloseDesktopSessionResponse,
   CloseTerminalProfileResourcesRequest,
   CloseTerminalProfileResourcesResponse,
-  CompareAgentVersionsRequest,
-  CompareAgentVersionsResponse,
   // System (publishing)
   CreateApiKeyRequest,
   CreateApiKeyResponse,
@@ -147,10 +145,6 @@ import {
   FinalizeMessageResponse,
   GetAgentRequest,
   GetAgentResponse,
-  GetAgentVersionRequest,
-  GetAgentVersionResponse,
-  GetAgentVersionsRequest,
-  GetAgentVersionsResponse,
   GetBrowserProfileRequest,
   GetBrowserProfileResourcesRequest,
   GetBrowserProfileResourcesResponse,
@@ -1856,46 +1850,6 @@ function FormattedToolRequestAndResponseComponent({
           );
         }
         return <CreateApiKeyRequest args={args} />;
-      }
-      // Version actions (consolidated from p1_system_agent_version)
-      if (agentAction === 'list_versions') {
-        if (showResponse) {
-          return (
-            <GetAgentVersionsResponse
-              args={args}
-              result={result}
-              isError={execution.isError}
-              _meta={componentPreviewMeta}
-            />
-          );
-        }
-        return <GetAgentVersionsRequest args={args} />;
-      }
-      if (agentAction === 'get_version') {
-        if (showResponse) {
-          return (
-            <GetAgentVersionResponse
-              args={args}
-              result={result}
-              isError={execution.isError}
-              _meta={componentPreviewMeta}
-            />
-          );
-        }
-        return <GetAgentVersionRequest args={args} />;
-      }
-      if (agentAction === 'compare_versions') {
-        if (showResponse) {
-          return (
-            <CompareAgentVersionsResponse
-              args={args}
-              result={result}
-              isError={execution.isError}
-              _meta={componentPreviewMeta}
-            />
-          );
-        }
-        return <CompareAgentVersionsRequest args={args} />;
       }
       // Store actions (consolidated from p1_system_agent_store)
       if (agentAction === 'publish') {

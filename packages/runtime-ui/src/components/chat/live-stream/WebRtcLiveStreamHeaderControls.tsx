@@ -289,7 +289,7 @@ export function WebRtcLiveStreamHeaderControls({
   }, [isTouchLayout, showTypePanel]);
   const useHorizontalDockLayout =
     panelPlacement === 'dock-left' &&
-    (isTouchLayout ? !isPhysicalLandscapeViewport : isStreamRotated);
+    (isTouchLayout ? !isPhysicalLandscapeViewport : isFullscreenLike || isStreamRotated);
   // Manual stream rotation changes the viewer's visual orientation without
   // changing the device orientation. Keep the actions legible in that same
   // orientation on both touch and pointer layouts.
@@ -881,7 +881,7 @@ export function WebRtcLiveStreamHeaderControls({
                         ? 'fixed left-1/2 top-1/2 w-[min(30rem,calc(100dvh-1.5rem))] -translate-x-1/2 -translate-y-1/2 rotate-90'
                         : 'fixed bottom-[max(0.5rem,var(--aglit-native-safe-area-bottom,env(safe-area-inset-bottom,0px)))] left-1/2 w-[min(30rem,calc(100vw-1.5rem))] -translate-x-1/2'
                     : dockedDesktopPanel
-                      ? 'fixed bottom-2 left-1/2 w-[min(24rem,calc(100vw-1.5rem))] -translate-x-1/2'
+                      ? `fixed ${isFullscreenLike ? 'bottom-16' : 'bottom-2'} left-1/2 w-[min(24rem,calc(100vw-1.5rem))] -translate-x-1/2`
                       : `absolute ${panelPositionClass} ${typePanelWidthClass}`
                 } ${isTouchLayout ? 'border-white/20 bg-black text-white' : ''}`}
                 style={

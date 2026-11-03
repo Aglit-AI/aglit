@@ -2,9 +2,10 @@
 .aglit-product-introduction * { box-sizing:border-box; }
 .aglit-product-introduction .aglit-intro-hero { display:grid; grid-template-columns:minmax(0,.86fr) minmax(0,1.14fr); align-items:center; gap:44px; width:100%; max-width:1600px; margin:0 auto; padding:56px 40px; }
 .aglit-product-introduction .aglit-intro-copy,.aglit-product-introduction .aglit-intro-visual { min-width:0; }
+.aglit-product-introduction .aglit-intro-copy { container-type:inline-size; }
 .aglit-product-introduction .aglit-intro-kicker { margin-bottom:24px; font-size:10px; font-weight:750; letter-spacing:.13em; }
-.aglit-product-introduction .aglit-intro-title { margin:0 0 24px; font-size:clamp(42px,6.6vw,100px); font-weight:750; line-height:.96; letter-spacing:-.065em; color:#080808; }
-.aglit-product-introduction .aglit-intro-title span { color:inherit; }
+.aglit-product-introduction .aglit-intro-title { margin:0 0 24px; font-size:min(84px,13cqw); font-weight:750; line-height:.96; letter-spacing:-.065em; color:#080808; }
+.aglit-product-introduction .aglit-intro-title span { display:block; white-space:nowrap; color:inherit; }
 .aglit-product-introduction .aglit-intro-description { margin:0; max-width:500px; color:#525252; font-size:17px; line-height:1.65; }
 .aglit-product-introduction .aglit-intro-actions { display:flex; flex-wrap:wrap; align-items:center; gap:12px; margin-top:28px; }
 .aglit-product-introduction .aglit-intro-button { display:inline-flex; align-items:center; justify-content:center; min-height:48px; border:1px solid #080808; border-radius:8px; background:#080808; padding:12px 24px; color:#fff; font-family:inherit; font-size:14px; font-weight:600; line-height:1.4; cursor:pointer; }
@@ -24,12 +25,12 @@
 .aglit-product-introduction .aglit-intro-platforms p { max-width:768px; margin:16px 0 0; color:#525252; font-size:14px; line-height:1.7; }
 @media (max-width:900px) {
  .aglit-product-introduction .aglit-intro-hero { grid-template-columns:minmax(0,1fr); gap:32px; padding:40px 24px; }
- .aglit-product-introduction .aglit-intro-title { max-width:720px; font-size:clamp(42px,9vw,76px); }
+ .aglit-product-introduction .aglit-intro-title { max-width:720px; font-size:min(76px,13cqw); }
  .aglit-product-introduction .aglit-intro-details { padding:0 24px 40px; }
 }
 @media (max-width:560px) {
  .aglit-product-introduction .aglit-intro-hero { padding:28px 22px; gap:30px; }
- .aglit-product-introduction .aglit-intro-title { font-size:46px; }
+ .aglit-product-introduction .aglit-intro-title { font-size:min(46px,13cqw); }
  .aglit-product-introduction .aglit-intro-description { font-size:15px; line-height:1.6; }
  .aglit-product-introduction .aglit-intro-actions { margin-top:22px; }
  .aglit-product-introduction .aglit-intro-details { padding:0 22px 36px; }

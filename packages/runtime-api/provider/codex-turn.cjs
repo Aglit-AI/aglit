@@ -1,10 +1,11 @@
-const { codexTextInput } = require('./codex-adapter.cjs');
+const { codexTextInput, resolveCodexUserInput } = require('./codex-adapter.cjs');
 const { projectCodexResponse } = require('./codex-response-stream.cjs');
 
 /** One native turn. Transport, tool policy/execution and UI persistence are supplied by the host. */
 async function runCodexTurn(options) {
   const { harness, threadId, signal } = options;
   const tools = new AbortController();
+  const questions = new Map();
   let turnId = null, output = '', completedNormally = false, settled = false;
   const early = [];
   let earlySize = 0, publications = Promise.resolve();
@@ -31,7 +32,11 @@ async function runCodexTurn(options) {
       if (envelope.method === 'bridge/failed') { finish(new Error('Codex disconnected')); return; }
       if (settled) { rejectCall(envelope); return; }
       const serverCall = envelope.id !== undefined && Boolean(envelope.method);
-      if (params?.threadId !== threadId || (serverCall && !options.handleServerRequest)) { rejectCall(envelope); return; }
+      if (params?.threadId !== threadId || (serverCall && !options.handleServerRequest && !options.requestUserInput)) { rejectCall(envelope); return; }
+      if (envelope.method === 'serverRequest/resolved') {
+        questions.get(`${typeof params.requestId}:${params.requestId}`)?.abort();
+        return;
+      }
       if (!serverCall && !['item/agentMessage/delta', 'item/completed', 'turn/completed'].includes(envelope.method ?? '')) return;
       const eventTurnId = envelope.method === 'turn/completed' ? params.turn?.id : params.turnId;
       if (typeof eventTurnId !== 'string') { rejectCall(envelope); return; }
@@ -48,8 +53,19 @@ async function runCodexTurn(options) {
           (envelope.method === 'item/completed' && params.item?.type === 'agentMessage' && params.item.text)) options.firstResponse?.();
       if (serverCall) {
         // Policy remains with the tool owner. An unhandled request is denied, never auto-approved.
-        void Promise.resolve().then(() => options.handleServerRequest(envelope, tools.signal, publish))
-          .then(result => options.reply(envelope.id, result)).catch(error => finish(error));
+        if (envelope.method === 'item/tool/requestUserInput' && options.requestUserInput) {
+          const key = `${typeof envelope.id}:${envelope.id}`, controller = new AbortController();
+          const abortQuestion = () => controller.abort();
+          tools.signal.addEventListener('abort', abortQuestion, { once: true });
+          questions.set(key, controller);
+          void resolveCodexUserInput(params, { threadId, turnId, signal: controller.signal, request: options.requestUserInput })
+            .then(result => { if (!controller.signal.aborted) return options.reply(envelope.id, result); })
+            .catch(error => { if (!controller.signal.aborted) finish(error); })
+            .finally(() => { tools.signal.removeEventListener('abort', abortQuestion); questions.delete(key); });
+        } else {
+          void Promise.resolve().then(() => options.handleServerRequest?.(envelope, tools.signal, publish))
+            .then(result => options.reply(envelope.id, result)).catch(error => finish(error));
+        }
         return;
       }
       for (const event of projectCodexResponse(envelope)) {
@@ -75,7 +91,7 @@ async function runCodexTurn(options) {
   signal.addEventListener('abort', abort, { once: true });
   try {
     if (signal.aborted) throw new Error('Stopped. Your files are saved.');
-    const result = await harness.submit({ threadId, input: options.input ?? [codexTextInput(options.text)] }, late => {
+    const result = await harness.submit({ threadId, clientUserMessageId: options.clientUserMessageId, input: options.input ?? [codexTextInput(options.text)] }, late => {
       if (typeof late?.turn?.id === 'string') void harness.interrupt(threadId, late.turn.id).catch(() => {});
     });
     turnId = result.turn.id;

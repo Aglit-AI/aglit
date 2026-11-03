@@ -422,8 +422,6 @@ export const useSessionHistory = ({
           toolExecutions: mergedTools,
           pausedAction: baseConversation.pausedAction,
           sessionContext: mergedContext,
-          followUpSuggestions:
-            baseConversation.followUpSuggestions ?? olderChunk.followUpSuggestions,
           bugs: baseConversation.bugs ?? olderChunk.bugs,
         })
       );

@@ -284,6 +284,7 @@ function createCodexSystemAdapter(bindings) {
                 runtime = new codex_invocation_cjs_1.CodexInvocationRuntime(context, {
                     randomUUID: () => crypto.randomUUID(),
                     observeLifecycleHook: hook => observeCodexLifecycleHook(context, hook),
+                    completeNativeFinal: item => bindings.completeNativeFinal?.(context, item),
                     recordProviderEvent: event => {
                         recordCodexFailureEvent(context.sessionPath, event);
                         return recordDelegatedRepairProviderEvent(context.sessionId, 'codex', event);
@@ -477,8 +478,8 @@ function createCodexSystemAdapter(bindings) {
             const hasImageGenerationOverride = sanitizedProviderArgs.some(arg => /features\.image_generation\s*=/i.test(arg));
             if (!hasImageGenerationOverride) {
                 sanitizedProviderArgs.push('-c', 'features.image_generation=true');
-                sanitizedProviderArgs.push('-c', 'features.default_mode_request_user_input=false');
             }
+            sanitizedProviderArgs.push('-c', `features.default_mode_request_user_input=${!disableAllTools}`);
             const enableProviderApplyPatch = (enableNativeEditTools || nativeIoEnabled) && !disableAllTools;
             sanitizedProviderArgs.push('-c', `features.apply_patch_freeform=${enableProviderApplyPatch ? 'true' : 'false'}`);
             sanitizedProviderArgs.push('-c', `include_apply_patch_tool=${enableProviderApplyPatch ? 'true' : 'false'}`);
@@ -1172,6 +1173,8 @@ ${modelConnectionConfig}`;
         }
         async flushPostToolResults(context) {
             await context.runtimeState.nativeHookProjectionQueue;
+            await context.runtimeState.nativeFinalCompletionQueue;
+            if (context.runtimeState.nativeFinalCompletionError) throw context.runtimeState.nativeFinalCompletionError;
             if (context.runtimeState.nativeHookProjectionError)
                 throw context.runtimeState.nativeHookProjectionError;
             if (context.runtimeState.codexNativeControlObserved === true) {

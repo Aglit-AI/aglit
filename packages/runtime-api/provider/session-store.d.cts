@@ -1,3 +1,4 @@
+import type { CodexUserInputRequest, CodexUserInputResponse } from './codex-adapter.cjs';
 import type { ActiveSessionSnapshot, LiveStream, SessionConversation, SessionMessage, ToolExecutionRecord } from "@aglit-ai/types";
 export type SessionTurnTiming = {
     mark(phase: "accepted" | "message_saved" | "runtime_ready" | "account_ready" | "thread_ready" | "turn_started" | "first_response" | "provider_complete" | "provider_error" | "complete" | "stopped" | "error"): void;
@@ -38,6 +39,7 @@ export type NativeSessionRunner = {
 };
 export type NativeSessionRunnerFactory = (session: {
     sessionId: string;
+    clientMessageId?: string;
     threadId?: string;
     timing?: SessionTurnTiming;
     taskId?: string;
@@ -85,6 +87,8 @@ export declare class NativeSessionStore {
         action: string;
     }>, signal: AbortSignal): Promise<boolean>;
     decideToolApproval(sessionId: string, id: string, approved: boolean): void;
+    requestUserInput(sessionId: string, request: CodexUserInputRequest, signal: AbortSignal): Promise<CodexUserInputResponse>;
+    decideUserInput(sessionId: string, id: string, answers: CodexUserInputResponse['answers'] | null): Promise<void>;
     isBusy(): boolean;
     setChatTitle(sessionId: string, title: string): Promise<{
         action: string;

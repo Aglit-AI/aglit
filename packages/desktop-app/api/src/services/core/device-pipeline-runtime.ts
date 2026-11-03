@@ -2,7 +2,11 @@ import path from 'node:path';
 import os from 'node:os';
 import { performance } from 'node:perf_hooks';
 import { PathManager } from '../../utils/path-manager';
-import type { createDevicePipelineService } from '@aglit-ai/pipeline-app/device-service';
+import { createDevicePipelineService } from '@aglit-ai/pipeline-app/device-service';
+import fs from 'node:fs';
+import crypto from 'node:crypto';
+import { container } from 'tsyringe';
+import { FileStorageManager } from './file-storage-manager';
 import { isOriginalRepository } from '@aglit-ai/pipeline-app/legacy-custody';
 import { getLocalSessionDeviceId } from '@aglit-ai/runtime-api/node/conversations/session-config-utils';
 import { createDevicePipelineAgentAdapter } from './device-pipeline-agent-adapter';
@@ -83,6 +87,23 @@ function scheduleLegacyHistoryArchive(): void {
   });
 }
 
+/** Source development has its own real scheduler and durable store. It never
+ * adopts the installed controller, release ownership or cross-device grants. */
+let sourceDevelopmentRuntime = false;
+function sourceDevelopmentProfile(): string | null {
+  if (!process.env.AGLIT_DEV_COMPUTER_USE_ROOT) return null;
+  const { app } = require('electron') as typeof import('electron');
+  if (!app || app.isPackaged || process.env.NODE_ENV !== 'development')
+    throw new Error('Source Pipeline runtime requires the native development app');
+  const receipt = require('../../../../shared/computer-use-development.cjs').readComputerUseDevelopment();
+  const storage = container.resolve<FileStorageManager>('StorageManager');
+  if (!receipt || fs.realpathSync(storage.userDataPath) !== receipt.profile ||
+      fs.realpathSync(process.execPath) !== receipt.executable ||
+      crypto.createHash('sha256').update(fs.readFileSync(receipt.executable)).digest('hex') !== receipt.sha256)
+    throw new Error('Source Pipeline runtime differs from its development profile');
+  return receipt.profile;
+}
+
 /** Only the automatically created migration hold is obsolete. User holds,
  * saved gates, admitted commands and historical records keep their authority. */
 async function retireLegacyAdmissionHolds(service: Service): Promise<void> {
@@ -98,6 +119,17 @@ async function retireLegacyAdmissionHolds(service: Service): Promise<void> {
 export function getDevicePipelineRuntime(): Service {
   if (closing || stopped) throw new Error('Pipeline runtime is shutting down');
   if (runtime) return runtime;
+  const developmentProfile = sourceDevelopmentProfile();
+  if (developmentProfile) {
+    runtime = createDevicePipelineService({
+      stateRoot: path.join(developmentProfile, 'pipelines'),
+      admissionPolicy: () => ({ allowed: sourceDevelopmentProfile() === developmentProfile }),
+      externalAdmissionPolicy: () => ({ allowed: false, reason: 'Source development cannot admit cross-device execution' }),
+      onError: error => console.error('[Pipelines development]', error),
+    });
+    sourceDevelopmentRuntime = true;
+    return runtime;
+  }
   const evidence = createLegacyPipelineRemoteEvidenceReader();
   legacyEvidence = evidence;
   let agent: ReturnType<typeof createDevicePipelineAgentAdapter> | undefined;
@@ -166,6 +198,7 @@ export function startDevicePipelineRuntime(): void {
   try {
     const service = getDevicePipelineRuntime();
     service.start();
+    if (sourceDevelopmentRuntime) return;
     controllerAdoption?.start();
     void controllerAdoption!.tick().then(() => retireLegacyAdmissionHolds(service)).then(scheduleLegacyHistoryArchive).catch(error => {
       console.error('[Pipelines] Unable to retire automatic migration hold', error);
@@ -188,6 +221,7 @@ export function startDevicePipelineRuntime(): void {
 /** Reads may arrive on the same request that lazily starts the controller.
  * Other lifecycle phases remain subject to the original facade's custody guards. */
 export async function waitForDevicePipelineStartup(): Promise<void> {
+  if (sourceDevelopmentRuntime && runtime && !closing && !stopped) return;
   const deadline = performance.now() + 5000;
   while (!closing && !stopped) {
     const status = controller?.inspect();
@@ -214,6 +248,7 @@ export async function closeDevicePipelineRuntime(): Promise<void> {
     // A failed close retains the singleton and its real parent custody. It is
     // never evidence that the worker, native handles or SQL owner have closed.
     runtime = undefined;
+    sourceDevelopmentRuntime = false;
     controller = undefined;
     controllerAdoption = undefined;
     historyEnumerationComplete = false;

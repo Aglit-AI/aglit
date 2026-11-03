@@ -14,7 +14,6 @@ import {
   ShieldCheck,
   Smartphone,
   Trash2,
-  UserPlus,
   Wrench,
 } from 'lucide-react';
 
@@ -22,9 +21,7 @@ import type { ApiAgent } from '../../../types/api';
 import { getRuntimeAPI } from '../../../api/runtime-api';
 import { useTaskQueryIdentity } from '../../../hooks/useTaskQueryIdentity';
 import { useRemoteWorkspaceSelection } from '../../../hooks/useRemoteWorkspaceSelection';
-import { useRemoteBootstrapStore } from '../../../stores/remoteBootstrapStore';
 import { Dialog } from '../../Dialog';
-import { TeamAccessSettings } from '../../settings/TeamAccessSettings';
 import { AgentDevicesSettings } from '../../settings/AgentDevicesSettings';
 import type { RemoteHeaderDeviceOption } from '../../aglit/RemoteDeviceSelector';
 import { AgentApprovalSettingsPanel } from '../../settings/AgentApprovalSettingsPanel';
@@ -64,8 +61,7 @@ export type AgentMemoryTab =
   | 'virtual-machine'
   | 'passwords'
   | 'approvals'
-  | 'models'
-  | 'access';
+  | 'models';
 
 type AgentMemoriesData = RuntimeApi.GetAgentMemoryOverviewOutput['memories'];
 type EntityMemory = AgentMemoriesData['apps'][string][number];
@@ -118,10 +114,6 @@ const AgentMemoryDialogContent = memo(function AgentMemoryDialogContent({
     return () => { current = false; };
   }, [isOpen, agentId]);
   const { selectedWorkspace, deviceId } = useRemoteWorkspaceSelection();
-  const deviceTeamId = useRemoteBootstrapStore(state =>
-    state.remoteHeaderDevices.find(device => device.deviceId === deviceId)?.employeeTeam?.id
-  );
-  const teamId = selectedWorkspace.teamId?.trim() || deviceTeamId;
   const settingsIdentity = useTaskQueryIdentity();
   const skillsScope = JSON.stringify([agentId, deviceId, selectedWorkspace.id, settingsIdentity.key, settingsIdentity.ready]);
   const scopeGeneration = useRef({ key: skillsScope, generation: 0 });
@@ -444,7 +436,6 @@ const AgentMemoryDialogContent = memo(function AgentMemoryDialogContent({
   const allTabs: { id: AgentMemoryTab; label: string; icon: React.ReactNode }[] = [
     { id: 'overview', label: 'System Prompt', icon: <Bot className="h-3.5 w-3.5" /> },
     { id: 'models', label: 'Models', icon: <Bot className="h-3.5 w-3.5" /> },
-    { id: 'access', label: 'Access', icon: <UserPlus className="h-3.5 w-3.5" /> },
     { id: 'passwords', label: 'Passwords', icon: <KeyRound className="h-3.5 w-3.5" /> },
     { id: 'approvals', label: 'Approval Settings', icon: <ShieldCheck className="h-3.5 w-3.5" /> },
     { id: 'equipment', label: 'Equipment', icon: <Laptop className="h-3.5 w-3.5" /> },
@@ -1060,7 +1051,6 @@ const AgentMemoryDialogContent = memo(function AgentMemoryDialogContent({
             {activeTab === 'passwords' && renderPasswordsTab()}
             {activeTab === 'approvals' && renderApprovalSettingsTab()}
             {activeTab === 'models' && <AgentModelsSettings key={skillsScope} agentId={agentId} providerSettings={agentConfig?.providerSettings} />}
-            {activeTab === 'access' && <TeamAccessSettings teamId={teamId} />}
               </>
             ) : (
               <div className="py-8 text-center text-xs text-neutral-600">

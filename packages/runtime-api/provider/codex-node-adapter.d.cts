@@ -45,6 +45,7 @@ export interface CodexSystemBindings<Guard extends { manifestPath: string }> {
   recordDelegatedRepairProviderEvent(sessionId: string, provider: string, event: unknown): { message: string; severity: string; fingerprint: string } | null;
   recordDelegatedRepairQuotaFailure(sessionId: string, provider: string): unknown;
   observeCodexLifecycleHook(context: AdapterInvocationContext, hook: Record<string, any>): Promise<void>;
+  completeNativeFinal?(context: AdapterInvocationContext, item: { threadId: string; turnId: string; itemId: string; text: string }): Promise<unknown>;
   writeCodexLifecycleHook(env: Environment): void;
 }
 

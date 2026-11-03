@@ -953,6 +953,10 @@ paths:
                 properties:
                   success:
                     type: boolean
+  /chats/{sessionId}/voice/offer:
+    $ref: runtime-api.openapi.yaml#/paths/~1chats~1{sessionId}~1voice~1offer
+  /chats/{sessionId}/voice/stop:
+    $ref: runtime-api.openapi.yaml#/paths/~1chats~1{sessionId}~1voice~1stop
   /chats/{sessionId}/voice-mode:
     post:
       operationId: updateVoiceMode
@@ -1331,6 +1335,8 @@ paths:
                   type: string
                 manualActionId:
                   type: string
+                userInputAnswers:
+                  $ref: './runtime-api.openapi.yaml#/components/schemas/NativeUserInputAnswers'
       responses:
         '200':
           description: Approval result

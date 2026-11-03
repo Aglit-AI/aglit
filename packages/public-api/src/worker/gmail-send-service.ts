@@ -1,4 +1,8 @@
 export type GmailSendEnv = {
+  ENVIRONMENT?: string;
+  /** Explicit loopback-only development transport; credentials stay in the remote preview. */
+  AGLIT_DEV_GMAIL_SEND_URL?: string;
+  AGLIT_DEV_GMAIL_SEND_TOKEN?: string;
   GOOGLE_GMAIL_SEND_FROM_EMAIL?: string;
   GOOGLE_GMAIL_SEND_SERVICE_ACCOUNT_JSON?: string;
   GOOGLE_GMAIL_SEND_SERVICE_ACCOUNT_CLIENT_EMAIL?: string;
@@ -149,6 +153,13 @@ const getServiceAccountAccessToken = async (
 };
 
 export const hasGmailSendCredentials = (env: GmailSendEnv): boolean => {
+  if (env.ENVIRONMENT === 'development' && env.AGLIT_DEV_GMAIL_SEND_URL && env.AGLIT_DEV_GMAIL_SEND_TOKEN) {
+    try {
+      const url = new URL(env.AGLIT_DEV_GMAIL_SEND_URL);
+      if (url.protocol === 'http:' && url.hostname === '127.0.0.1' && url.pathname === '/send' &&
+          !url.username && !url.password && !url.search && !url.hash) return true;
+    } catch { return false; }
+  }
   if (!env.GOOGLE_GMAIL_SEND_DELEGATED_USER_EMAIL?.trim()) {
     return false;
   }
@@ -171,6 +182,24 @@ export const sendGmailRawMessage = async (
   rawMimeMessage: string,
   options: GmailSendOptions = {}
 ): Promise<{ delivery: GmailSendDelivery }> => {
+  if (env.ENVIRONMENT === 'development' && env.AGLIT_DEV_GMAIL_SEND_URL) {
+    const url = new URL(env.AGLIT_DEV_GMAIL_SEND_URL);
+    if (url.protocol !== 'http:' || url.hostname !== '127.0.0.1' || url.pathname !== '/send' ||
+        url.username || url.password || url.search || url.hash || !env.AGLIT_DEV_GMAIL_SEND_TOKEN || options.fromEmail)
+      throw new Error('Invalid development public email transport');
+    let response: Response;
+    try {
+      response = await fetch(url, { method: 'POST', redirect: 'manual', signal: AbortSignal.timeout(30000),
+        headers: { authorization: `Bearer ${env.AGLIT_DEV_GMAIL_SEND_TOKEN}`, 'content-type': 'application/json' },
+        body: JSON.stringify({ raw: rawMimeMessage }) });
+    } catch (error) { console.warn('[Development email] Loopback transport unavailable', error instanceof Error ? error.message : 'Network failure'); throw new GmailSendUncertainError('Development email response was interrupted; inspect Sent before retrying.'); }
+    console.info('[Development email] Transport status', response.status);
+    if (!response.ok) {
+      if (response.status >= 500) throw new GmailSendUncertainError('Development email outcome is uncertain; inspect Sent before retrying.');
+      throw new Error('Development email transport rejected the message');
+    }
+    return { delivery: 'gmail-service-account' };
+  }
   const serviceAccountToken = await getServiceAccountAccessToken(env, Boolean(options.fromEmail));
   if (options.fromEmail) {
     if (!/^[^\s@<>]+@[a-z0-9.-]+\.[a-z]{2,}$/i.test(options.fromEmail)) throw new Error('Invalid sender alias');

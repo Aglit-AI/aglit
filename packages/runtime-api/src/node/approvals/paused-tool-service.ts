@@ -2,7 +2,8 @@ import { replaceJsonFileDurably, replaceJsonFileDurablySync } from './native-mcp
 import fs from 'fs';
 import path from 'path';
 import { isDeepStrictEqual } from 'node:util';
-import type { SessionPausedAction, ToolPresentation } from '@aglit-ai/types';
+import type { SessionPausedAction, ToolPresentation, NativeUserInputRequest, NativeUserInputAnswers } from '@aglit-ai/types';
+import { validateCodexUserInputRequest, validateCodexUserInputResponse } from '../../../provider/codex-adapter.cjs';
 import { findOriginalApprovalRecord, isDeliveredClarificationRecord } from './original-approval-record';
 import { readRecentSessionTimelineEntries } from '../conversations/session-timeline-log';
 import { inspectDurableRecoveryApprovals, inspectRecoverySession, type NativeMcpRecoveryGate } from './native-mcp-recovery-gate';
@@ -80,6 +81,8 @@ export interface PendingApprovalEntry {
   pausedType?: PausedActionType;
   manualActions?: ManualActionChoice[];
   chosenActionId?: string;
+  userInputRequest?: NativeUserInputRequest;
+  userInputAnswers?: NativeUserInputAnswers;
   /** Process owning the original paused execution; routing metadata, never authorization. */
   executionOwnerPid?: number;
 }
@@ -145,8 +148,9 @@ export class PausedToolService {
     const trimmed = value.trim();
     return trimmed.length > 0 ? trimmed : null;
   }
-  private isLegacyRespondToUserWait(entry: Pick<PendingApprovalEntry, 'pausedType' | 'arguments'>) {
-    return entry.pausedType === 'manual' && entry.arguments?.action === 'respond_to_user';
+  private isRetiredManualInteraction(entry: Pick<PendingApprovalEntry, 'pausedType' | 'arguments' | 'toolName'>) {
+    return entry.pausedType === 'manual' && entry.toolName === 'p1_system' &&
+      ['respond_to_user', 'request_clarification'].includes(entry.arguments?.action);
   }
   private isPendingApprovalExpired(
     entry: Pick<PendingApprovalEntry, 'requestedAt'> & { pausedType?: PausedActionType }
@@ -324,7 +328,7 @@ export class PausedToolService {
       entry =>
         entry.sessionId === sessionId &&
         entry.status === 'pending' &&
-        this.isLegacyRespondToUserWait(entry)
+        this.isRetiredManualInteraction(entry)
     );
     for (const entry of staleEntries) {
       void this.deleteFromStorage(entry.id, entry);
@@ -406,7 +410,7 @@ export class PausedToolService {
     this.pruneFinalizedSessionApprovals(sessionId);
     const latestPendingEntry =
       Array.from(this.pendingApprovals.values())
-        .filter(entry => entry.sessionId === sessionId && entry.status === 'pending')
+        .filter(entry => entry.sessionId === sessionId && entry.status === 'pending' && this.hasExecutionOwner(entry.id))
         .sort((left, right) => Date.parse(right.requestedAt) - Date.parse(left.requestedAt))[0] ??
       null;
     const hasPending = latestPendingEntry !== null;
@@ -435,6 +439,7 @@ export class PausedToolService {
       ...(entry.sessionId ? { sessionId: entry.sessionId } : {}),
       ...(entry.streamId ? { streamId: entry.streamId } : {}),
       ...(entry.message ? { message: entry.message } : {}),
+      ...(entry.userInputRequest ? { userInputRequest: entry.userInputRequest } : {}),
       ...(entry.approvalRequest ? { approvalRequest: entry.approvalRequest } : {}),
       ...(typeof entry.riskScore === 'number' ? { riskScore: entry.riskScore } : {}),
       ...(entry.approvalImage ? { approvalImage: entry.approvalImage } : {}),
@@ -487,6 +492,7 @@ export class PausedToolService {
       resolvedAt?: string;
       message?: string;
       chosenActionId?: string;
+      userInputAnswers?: NativeUserInputAnswers;
       decisionActor?: ApprovalDecisionActor;
     }
   ): void {
@@ -498,6 +504,13 @@ export class PausedToolService {
       return;
     }
 
+    if (entry.userInputRequest) {
+      if (resolution.status === 'approved') {
+        if (!this.hasExecutionOwner(toolExecutionId)) throw new Error('The original native question is no longer waiting');
+        validateCodexUserInputResponse(entry.userInputRequest, { answers: resolution.userInputAnswers });
+      }
+    }
+
     const resolvedEntry = {
       ...entry,
       status: resolution.status,
@@ -505,12 +518,15 @@ export class PausedToolService {
       message: resolution.message,
       ...(resolution.decisionActor ? { decisionActor: resolution.decisionActor } : {}),
       ...(resolution.chosenActionId ? { chosenActionId: resolution.chosenActionId } : {}),
+      ...(entry.userInputRequest && resolution.userInputAnswers ? { userInputAnswers: resolution.userInputAnswers } : {}),
     };
     // Manager decisions must be attributable on the original durable execution before
     // any live caller can observe the terminal transition. Fail closed if unavailable.
-    this.persistToolUseApprovalResolution(resolvedEntry, true);
-    this.pendingApprovals.set(toolExecutionId, resolvedEntry);
-    this.saveToStorage(resolvedEntry);
+    // Answers belong only to the live native RPC. Never persist secret values in audit/storage.
+    const { userInputAnswers: _answers, ...durableEntry } = resolvedEntry;
+    this.persistToolUseApprovalResolution(durableEntry, true);
+    this.pendingApprovals.set(toolExecutionId, durableEntry);
+    this.saveToStorage(durableEntry);
     // Clear the pending approval status on the active session
     if (entry.sessionId) {
       this.syncSessionPendingApproval(entry.sessionId);
@@ -619,7 +635,7 @@ export class PausedToolService {
       approvalStatus: entry.status,
       ...(entry.decisionActor ? { approvalDecisionActor: entry.decisionActor } : {}),
       ...(entry.chosenActionId ? { chosenActionId: entry.chosenActionId } : {}),
-      isExecuting: entry.status === 'approved' && this.hasExecutionOwner(entry.id),
+      isExecuting: !entry.userInputRequest && entry.status === 'approved' && this.hasExecutionOwner(entry.id),
       resolvedAt,
     };
     parsed.response = {
@@ -649,11 +665,10 @@ export class PausedToolService {
               console.warn(`⚠️ [PausedToolService] Retaining unknown approval payload: ${key}`);
               continue;
             }
-            if (this.isLegacyRespondToUserWait(entry)) {
-              await this.deleteFromStorage(key, entry);
-              clearedCount++;
-              continue;
-            }
+            // Persisted question data cannot recreate the original native RPC waiter.
+            if (entry.userInputRequest && !this.hasExecutionOwner(entry.id)) continue;
+            // Old manual interactions are history only; never recreate an executable waiter.
+            if (this.isRetiredManualInteraction(entry)) continue;
             if (
               entry &&
               entry.status === 'pending' &&
@@ -701,6 +716,8 @@ export class PausedToolService {
   }
 
   private shouldRestorePendingApproval(entry: PendingApprovalEntry): boolean {
+    if (this.isRetiredManualInteraction(entry)) return false;
+    if (entry.userInputRequest && !this.hasExecutionOwner(entry.id)) return false;
     if (this.isPendingApprovalExpired(entry)) {
       return false;
     }
@@ -1127,11 +1144,10 @@ export class PausedToolService {
 
   registerPendingApproval(entry: PendingApprovalEntry): void {
     this.resolvedApprovalTombstones.delete(entry.id);
-    if (this.isLegacyRespondToUserWait(entry)) {
+    if (this.isRetiredManualInteraction(entry)) {
       console.log(
-        `ℹ️ [PausedToolService] Ignoring obsolete respond_to_user wait ${entry.id} for ${entry.sessionId ?? 'unknown session'}`
+        `ℹ️ [PausedToolService] Ignoring retired manual interaction ${entry.id} for ${entry.sessionId ?? 'unknown session'}`
       );
-      void this.deleteFromStorage(entry.id);
       return;
     }
     if (
@@ -1202,16 +1218,12 @@ export class PausedToolService {
   }
 
   registerUserInputRequest(entry: PendingApprovalEntry): void {
-    if (entry.arguments?.action !== 'request_clarification') {
-      console.warn(
-        `[PausedToolService] Refusing non-clarification manual interaction ${entry.id}: ${String(entry.arguments?.action ?? 'unknown')}`
-      );
-      return;
-    }
-    this.registerPendingApproval({
-      ...entry,
-      pausedType: 'manual',
+    if (!entry.userInputRequest) throw new Error('Original native user input request required');
+    validateCodexUserInputRequest(entry.userInputRequest, {
+      threadId: entry.userInputRequest.threadId, turnId: entry.userInputRequest.turnId,
     });
+    this.registerPendingApproval({ ...entry, pausedType: 'manual' });
+    void this.notifyEmailRelayPendingApproval(entry);
   }
 
   getPendingApproval(toolExecutionId: string): PendingApprovalEntry | undefined {
@@ -1284,6 +1296,7 @@ export class PausedToolService {
         parsed.metadata && typeof parsed.metadata === 'object'
           ? (parsed.metadata as Record<string, any>)
           : null;
+      if (metadata?.userInputRequest && !this.hasExecutionOwner(toolExecutionId)) return null;
       const request =
         parsed.request && typeof parsed.request === 'object'
           ? (parsed.request as Record<string, any>)
@@ -1292,6 +1305,8 @@ export class PausedToolService {
         request?.arguments && typeof request.arguments === 'object'
           ? (request.arguments as Record<string, any>)
           : null;
+      if (metadata?.pausedType === 'manual' && request?.toolName === 'p1_system' &&
+          ['respond_to_user', 'request_clarification'].includes(requestArguments?.action)) return null;
       const response =
         parsed.response && typeof parsed.response === 'object'
           ? (parsed.response as Record<string, any>)
@@ -1533,6 +1548,7 @@ export class PausedToolService {
       resolvedAt?: string;
       message?: string;
       chosenActionId?: string;
+      userInputAnswers?: NativeUserInputAnswers;
       decisionActor?: ApprovalDecisionActor;
     }
   ): PendingApprovalEntry | undefined {
@@ -1546,9 +1562,10 @@ export class PausedToolService {
     }
 
     // After potential resolution, explicitly delete the entry
+    const resolvedForStorage = this.pendingApprovals.get(toolExecutionId);
     this.resolvedApprovalTombstones.set(toolExecutionId, Date.now());
     this.pendingApprovals.delete(toolExecutionId);
-    void this.deleteFromStorage(toolExecutionId);
+    void this.deleteFromStorage(toolExecutionId, resolvedForStorage);
     if (entry.sessionId) {
       this.syncSessionPendingApproval(entry.sessionId);
     }
@@ -1621,7 +1638,7 @@ export class PausedToolService {
 
   getSessionPendingApprovals(sessionId: string | undefined): SessionPausedAction[] {
     return this.listPendingApprovalsForSession(sessionId)
-      .filter(entry => entry.pausedType !== 'manual')
+      .filter(entry => entry.pausedType !== 'manual' && this.hasExecutionOwner(entry.id))
       .sort((left, right) => Date.parse(left.requestedAt) - Date.parse(right.requestedAt))
       .map(entry => this.toSessionPausedAction(entry));
   }
@@ -1638,7 +1655,7 @@ export class PausedToolService {
         .filter(
           entry =>
             entry.sessionId === sessionId &&
-            entry.status === 'pending' &&
+            entry.status === 'pending' && this.hasExecutionOwner(entry.id) &&
             (!this.bindings.wasSessionFinalized(sessionId) || entry.pausedType === 'manual')
         )
         .sort((left, right) => Date.parse(right.requestedAt) - Date.parse(left.requestedAt))[0] ??
@@ -1699,6 +1716,7 @@ export class PausedToolService {
       const resolved = await new Promise<PendingApprovalEntry>((resolve, reject) => {
         registered = { resolve, reject };
         this.approvalResolvers.set(toolExecutionId, registered);
+        this.syncSessionPendingApproval(entry.sessionId);
         abort = () => reject(new Error('Approval request cancelled'));
         options.abortSignal?.addEventListener('abort', abort, { once: true });
         if (options.abortSignal?.aborted) abort();
@@ -1711,6 +1729,7 @@ export class PausedToolService {
       if (abort) options.abortSignal?.removeEventListener('abort', abort);
       if (this.approvalResolvers.get(toolExecutionId) === registered)
         this.approvalResolvers.delete(toolExecutionId);
+      this.syncSessionPendingApproval(entry.sessionId);
     }
   }
 

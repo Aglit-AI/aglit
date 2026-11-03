@@ -21,9 +21,9 @@ export async function testComputerUseModelHarness(deps: {
         '-c', 'features.shell_tool=false', '-c', 'features.unified_exec=false', '-c', 'features.browser_use=false',
         '-c', 'features.browser_use_external=false', '-c', 'features.in_app_browser=false', '-c', 'features.plugins=false',
         '-c', 'features.remote_plugin=false', '-c', 'web_search="disabled"',
-        '--model', deps.model, '-c', 'model_provider="aglit"', '-c', 'model_providers.aglit.name="Aglit"',
-        '-c', 'model_providers.aglit.base_url=' + JSON.stringify(baseUrl), '-c', 'model_providers.aglit.wire_api="responses"',
-        '-c', 'model_providers.aglit.env_key="AGLIT_MODEL_TEST_KEY"', '-c', 'model_providers.aglit.requires_openai_auth=false',
+        '--model', deps.model, '-c', 'model_provider="model_connection"', '-c', 'model_providers.model_connection.name="Model connection"',
+        '-c', 'model_providers.model_connection.base_url=' + JSON.stringify(baseUrl), '-c', 'model_providers.model_connection.wire_api="responses"',
+        '-c', 'model_providers.model_connection.env_key="AGLIT_MODEL_TEST_KEY"', '-c', 'model_providers.model_connection.requires_openai_auth=false',
         '--output-last-message', output, 'Reply exactly AGLIT_HARNESS_OK'], {
           cwd: directory, stdio: 'ignore', windowsHide: true,
           env: { ...process.env, CODEX_HOME: directory, AGLIT_MODEL_TEST_KEY: token },

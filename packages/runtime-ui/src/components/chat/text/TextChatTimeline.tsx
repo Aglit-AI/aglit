@@ -45,6 +45,7 @@ import { Dialog } from '../../Dialog';
 import AssistantReasoningDialog from '../AssistantReasoningDialog';
 import { ToolDetailDialog } from '../ToolDetailDialog';
 import { UserActionChatDialogArea } from '../UserActionChatDialogCard';
+import { NativeUserInputCard } from '../NativeUserInputCard';
 import { useChatSettingsStore } from '../dialog/chatSettingsStore';
 import { isApprovalDialogDismissed } from '../dialog/useToolApprovalUI';
 import { ChatParticipantAvatar } from '../shared/ChatParticipantAvatar';
@@ -1093,10 +1094,10 @@ export function buildTimelineItems(
     const persistedSpeechExecutionIds = new Set(
       sourceMessages.flatMap(message => {
         const metadata = message.metadata as Record<string, unknown> | undefined;
-        return message.role === 'assistant' &&
-          typeof metadata?.toolExecutionId === 'string' && metadata.toolExecutionId.trim()
-          ? [metadata.toolExecutionId.trim()]
-          : [];
+        if (message.role !== 'assistant') return [];
+        const origins = [metadata?.toolExecutionId,
+          ...(Array.isArray(metadata?.speechToolExecutionIds) ? metadata.speechToolExecutionIds : [])];
+        return origins.flatMap(id => typeof id === 'string' && id.trim() ? [id.trim()] : []);
       })
     );
     const assistantTextTools = filterExecuteToolsChildExecutions(session.toolExecutions);
@@ -4206,9 +4207,25 @@ export const TextChatTimeline = memo(function TextChatTimeline({
   }, [streamingPreviewVisible, trackTimelineEvent]);
 
   const userActionCardElement = (
+    <>
+    {session.pausedAction?.type === 'manual' && session.pausedAction.status === 'pending' &&
+      session.pausedAction.agentId === agentId && session.pausedAction.sessionId === sessionId &&
+      session.pausedAction.userInputRequest ? (
+        <div className={timelineMessagePaddingClass}>
+          <NativeUserInputCard key={session.pausedAction.id}
+            request={session.pausedAction.userInputRequest}
+            onAnswer={async userInputAnswers => {
+              const result = await getRuntimeAPI().approvePendingTool(session.pausedAction!.id, {
+                agentId, sessionId, userInputAnswers,
+                ...(deviceId ? { ownerScope: { deviceId, agentId } } : {}),
+              });
+              if (!result.success) throw new Error('The question is no longer waiting for an answer.');
+            }} />
+        </div>
+      ) : null}
     <UserActionChatDialogArea
       className={timelineMessagePaddingClass}
-      approvalPending={pendingToolApproval?.status === 'pending'}
+      approvalPending={isNativeApprovalPausedAction(pendingToolApproval) && pendingToolApproval.status === 'pending'}
       approval={
         isNativeApprovalPausedAction(pendingApproval) && canOpenApprovalDialog
           ? {
@@ -4223,6 +4240,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
       }
       taskAction={taskActionCard}
     />
+    </>
   );
 
   if (displayItems.length === 0) {

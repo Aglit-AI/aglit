@@ -5,10 +5,12 @@
   "type": "module",
   "description": "Shared Aglit React renderer for desktop and browser runtime shells",
   "exports": {
-    "./*": "./src/*"
+    "./*": "./src/*",
+    "./management/*": "./dist/management/*.js"
   },
   "scripts": {
-    "type-check": "tsc -p tsconfig.json --noEmit"
+    "type-check": "tsc -p tsconfig.json --noEmit",
+    "build:management": "node scripts/build-management.cjs"
   },
   "dependencies": {
     "@aglit-ai/runtime-api": "workspace:*",
@@ -52,6 +54,7 @@
     "@types/react": "19.2.6",
     "@types/react-dom": "19.2.3",
     "@types/three": "^0.182.0",
-    "typescript": "^5.5.4"
+    "typescript": "^5.5.4",
+    "esbuild": "0.28.1"
   }
 }

@@ -48,6 +48,7 @@ head_sampling_rate = 0.1
 
 [vars.AGLIT_PRIVATE_DEVICE_PORTS]
 f7a52289-a221-4bb9-adaf-c4e79e73c0b0 = 49118
+e0677a88-c13e-4c39-bcd6-0f08628f67eb = 49118
 164113b09bc60bdf = 49118
 17c125cde5b5f413 = 49118
 1941d46707f6af42 = 49118
@@ -138,6 +139,10 @@ tunnel_id = "01011b46-2128-4c22-900f-adbff9ee7489"
 [[vpc_networks]]
 binding = "DEVICE_VPC_FC9035E43A728BF5"
 tunnel_id = "f56b05f5-5000-4741-9674-df01fd76a19d"
+
+[[vpc_networks]]
+binding = "DEVICE_VPC_E0677A88_C13E_4C39_BCD6_0F08628F67EB"
+tunnel_id = "9c1baeee-db65-4361-859c-a5d58caea861"
 
 [dev]
 host = "localhost"

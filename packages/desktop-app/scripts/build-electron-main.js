@@ -169,8 +169,9 @@ function readDevelopmentSourceManifest() {
 
 function stagePipelineControllerManifest(outputDir) {
   const {createManifest}=require(path.resolve(packageDir,'../pipeline-app/src/pipeline-controller-manifest.cjs'));
-  const developmentGuest=process.env.NODE_ENV==='development'&&process.env.AGLIT_LOCAL_GUEST==='1';
-  const sourceCommit=developmentGuest
+  const developmentSource=process.env.NODE_ENV==='development'&&
+    (process.env.AGLIT_LOCAL_GUEST==='1'||Boolean(process.env.AGLIT_DEV_SOURCE_MANIFEST));
+  const sourceCommit=developmentSource
     ? readDevelopmentSourceManifest().baseCommit
     : execFileSync('git',['rev-parse','HEAD'],{cwd:packageDir,encoding:'utf8',timeout:5000}).trim();
   const manifest=createManifest({root:outputDir,sourceCommit,entry:'pipeline-controller-worker.js',files:[
@@ -194,6 +195,35 @@ async function build() {
 
     if (!fs.existsSync(outDir)) {
       fs.mkdirSync(outDir, { recursive: true });
+    }
+
+    if (!controlPlaneOnly) {
+      // Package exports resolve compiled Node modules, not their TypeScript source.
+      // Build that boundary even when the optional Electron typecheck is skipped.
+      execFileSync(process.execPath, [require.resolve('typescript/bin/tsc'), '-p',
+        path.resolve(packageDir, '../runtime-api/tsconfig.node.json')], {
+        cwd: path.resolve(packageDir, '../..'), stdio: 'inherit',
+      });
+      const runtimeModule = require.resolve('@aglit-ai/runtime-api/node/approvals/paused-tool-service');
+      delete require.cache[runtimeModule];
+      const { PausedToolService } = require(runtimeModule);
+      const nativeRequest = { threadId: 'build-thread', turnId: 'build-turn', itemId: 'build-item',
+        isBlocking: false, autoResolutionMs: null,
+        questions: [{ id: 'choice', header: 'Choice', question: 'Choose' }] };
+      let registered;
+      PausedToolService.prototype.registerUserInputRequest.call({
+        registerPendingApproval: entry => { registered = entry; },
+        notifyEmailRelayPendingApproval: async () => {},
+      }, { userInputRequest: nativeRequest });
+      const schema = require('@aglit-ai/types/generated/runtime-api-types').RUNTIME_API_COMPONENT_SCHEMAS;
+      if (registered?.userInputRequest !== nativeRequest ||
+          !schema.NativeUserInputRequest?.properties?.questions ||
+          !schema.NativeUserInputAnswers?.additionalProperties)
+        throw new Error('Compiled native question contract required before bundling');
+      console.log('[build-electron-main] Shared runtime contract verified', JSON.stringify({
+        module: runtimeModule,
+        sha256: require('crypto').createHash('sha256').update(fs.readFileSync(runtimeModule)).digest('hex'),
+      }));
     }
 
     // Type-check first to catch TypeScript errors before bundling
@@ -287,6 +317,10 @@ async function build() {
       logLevel: 'info',
       external: externalModules,
     });
+    const mutableRuntimeImports = Object.values(mainBuild.metafile.outputs).flatMap(output =>
+      output.imports.filter(value => value.external && value.path.startsWith('@aglit-ai/runtime-api')));
+    if (mutableRuntimeImports.length)
+      throw new Error('Shared runtime modules must be bundled into the selected generation');
     assertNoPrivateManagedData(mainBuild.metafile);
     if (controlPlaneOnly) {
       // The supervisor pair is bundled together. Publish only their own files;

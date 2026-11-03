@@ -33,6 +33,7 @@
   "dependencies": {
     "@aglit-ai/crypto": "workspace:*",
     "@aglit-ai/public-api-client": "workspace:*",
+    "@aglit-ai/root-workspace": "workspace:*",
     "@aglit-ai/sdk": "workspace:*",
     "@aglit-ai/shared-ui": "workspace:*",
     "@aglit-ai/types": "workspace:*",
@@ -117,8 +118,7 @@
     "undici": "7.30.1",
     "unified": "^11.0.5",
     "ws": "8.21.0",
-    "zustand": "^5.0.8",
-    "@aglit-ai/root-workspace": "workspace:*"
+    "zustand": "^5.0.8"
   },
   "optionalDependencies": {
     "@hurdlegroup/robotjs": "^0.8.2",

@@ -1,19 +1,13 @@
 # Teams app
 
-`src/` owns the responsive frontend for https://teams.aglit.ai. The Public API
-Worker authenticates every request; current accepted administrators manage their
-own teams and invitations. No email address has a global directory override.
+The Teams UI is owned by `packages/runtime-ui/src/management/teams` and mounted
+by `ManagementSettings` inside the shared user-settings dialog. There is no
+separate Teams app route. Public API remains the authority for team membership,
+administrator permissions, invitations and acceptance; browser state grants no access.
 
-`@aglit-ai/shared-ui/management` owns the common page shell, theme, buttons,
-dialogs and status badges; each app retains its own layout and controller.
-Generated `public-api-client/generated-routes` supplies API URLs.
-
-Build the renderer module with `pnpm run build:module` after types,
-public-api-client and `shared-ui build:management`. Public API prerequisites
-perform this sequence;
-the workspace development supervisor also watches the frontend packages.
-The Worker consumes the compiled `dist` entry, preserving its TypeScript source
-boundary and nonce/CSP behavior.
+This package retains thin compatibility exports for existing Public API build
+consumers. `build:module` prepares the shared management modules before compiling
+those exports. The old Teams hostname redirects document links to Console settings.
 
 Teams are created from a signed-in computer with `aglit team --name "Team name"`.
 The CLI reads the installed local workspace and assistant, then associates the

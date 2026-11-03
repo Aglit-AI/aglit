@@ -1,7 +1,7 @@
 import { managementFaviconLink, type ManagementFavicon } from './favicons';
 
 /** Lightweight shared components for nonce-protected administration pages. */
-export function managementComponents() {
+export function managementComponents(root: ParentNode = document.body) {
   const element = <K extends keyof HTMLElementTagNameMap>(tag: K, text?: string, className?: string) => {
     const node = document.createElement(tag);
     if (text) node.textContent = text;
@@ -39,7 +39,7 @@ export function managementComponents() {
     let accepted = false;
     cancel.onclick = () => dialog.close();
     submit.onclick = () => { accepted = true; dialog.close(); };
-    append(content, detail, dialogActions(cancel, submit)); append(document.body, dialog);
+    append(content, detail, dialogActions(cancel, submit)); append(root, dialog);
     dialog.addEventListener('close', () => { dialog.remove(); resolve(accepted); }, { once: true });
     dialog.showModal(); cancel.focus();
   });

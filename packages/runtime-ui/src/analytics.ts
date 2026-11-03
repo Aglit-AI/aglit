@@ -412,7 +412,7 @@ class AnalyticsService {
       return;
     }
     try {
-      document.title = event.title || `Aglit AI - ${this.getPageTitle(event.page)}`;
+      // Product navigation owns the document title; telemetry must not overwrite employee/settings branding.
 
       if (window.history && typeof window.history.pushState === 'function') {
         window.dispatchEvent(

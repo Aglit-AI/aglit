@@ -82,6 +82,7 @@ import type {
   VisualFrame,
 } from '@aglit-ai/types';
 import {
+  DEFAULT_AGENT_EXAMPLE_PHRASES,
   RuntimeApiEndpoint,
   WELL_KNOWN_APP_IDS,
   buildRemoteBrowserRoutePath,
@@ -2571,7 +2572,12 @@ export const NewChatPage = React.memo(function NewChatPage() {
       selectedAssistant?.examplePhrases,
     ]
   );
-  const rotatingComposerExamplePhrases = agentExamplePhrases;
+  const rotatingComposerExamplePhrases = React.useMemo(
+    () => agentExamplePhrases.length > 0
+      ? agentExamplePhrases
+      : collectConfiguredExamplePhraseStrings(DEFAULT_AGENT_EXAMPLE_PHRASES),
+    [agentExamplePhrases]
+  );
   const rotatingComposerExamplePhrase = useIntervalRotation(
     rotatingComposerExamplePhrases,
     EXAMPLE_PHRASE_ROTATION_INTERVAL_MS

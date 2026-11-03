@@ -601,6 +601,10 @@ app.use('*', createRemoteRequestMiddleware());
 // before any dev proxy, mounted worker, tunnel, bootstrap, or asset fallback.
 app.use('*', async (c, next) => {
   const url = new URL(c.req.url);
+  if (['GET', 'HEAD'].includes(c.req.method) && ['/team', '/team/login'].includes(url.pathname))
+    return c.redirect('/?settings=teams', 308);
+  if (['GET', 'HEAD'].includes(c.req.method) && url.hostname === 'teams.aglit.ai' && ['/', '/team', '/access', '/team/login'].includes(url.pathname))
+    return c.redirect('https://console.aglit.ai/?settings=teams' + url.hash, 308);
   const pipelineRedirect=pipelinePageRedirect(url,c.req.method);
   if(pipelineRedirect){c.header('Cache-Control','private, no-store');return c.redirect(pipelineRedirect,308);}
   // The existing schema-owned email bootstrap is shared by standalone sites.
@@ -793,7 +797,7 @@ app.on('HEAD','/setup/local-employee', c => {
 app.route('/', invitationPublicSurfaces);
 
 // Browser fallback is the same public, metadata-free icon as the declared PNG.
-app.on(['GET', 'HEAD'], '/favicon.ico', c => c.redirect('/favicon.png', 302));
+app.on(['GET', 'HEAD'], ['/favicon.ico', '/apple-touch-icon.png', '/remote-access/favicon.ico'], c => c.redirect('/favicon.png', 302));
 app.get('/favicon.png', c => serveRemoteDeviceSurfaceAsset(c));
 app.on('HEAD', '/favicon.png', c => serveRemoteDeviceSurfaceAsset(c));
 // OAuth providers return the browser to this SPA route before an Aglit session

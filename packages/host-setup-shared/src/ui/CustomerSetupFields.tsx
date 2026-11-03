@@ -11,8 +11,8 @@ export function CustomerSetupNameInput({ value, onChange }: { value: string; onC
   return <label className="block"><span className="sr-only">Name</span><input className="block w-full rounded-xl border border-neutral-200 bg-neutral-50 px-4 py-4 text-center text-2xl font-medium tracking-tight transition-colors focus:border-neutral-400 focus:bg-white focus:outline-none focus:ring-4 focus:ring-neutral-100"
     value={value} maxLength={100} onChange={event => onChange(event.target.value)} /></label>;
 }
-export function CustomerSetupModelSelect({ value, onChange, disabled, children, mobile = false }: { value: string; onChange(value: string): void; disabled: boolean; children: ReactNode; mobile?: boolean }) {
-  return <label className="aglit-setup-step mx-auto block max-w-sm text-left text-sm text-neutral-500">Model<select className={`mt-2 block w-full rounded-xl border border-neutral-200 bg-white px-4 py-3 ${mobile ? 'text-base' : 'text-sm'} text-neutral-950 transition-colors focus:border-neutral-400 focus:outline-none focus:ring-4 focus:ring-neutral-100`}
+export function CustomerSetupModelSelect({ value, onChange, disabled, children, mobile = false, fullWidth = false }: { value: string; onChange(value: string): void; disabled: boolean; children: ReactNode; mobile?: boolean; fullWidth?: boolean }) {
+  return <label className={`aglit-setup-step block text-left text-sm text-neutral-500 ${fullWidth ? 'w-full' : 'mx-auto max-w-sm'}`}>Model<select className={`mt-2 block w-full rounded-xl border border-neutral-200 bg-white px-4 py-3 ${mobile ? 'text-base' : 'text-sm'} text-neutral-950 transition-colors focus:border-neutral-400 focus:outline-none focus:ring-4 focus:ring-neutral-100`}
     disabled={disabled} value={value} onChange={event => onChange(event.target.value)}>{children}</select></label>;
 }
 export function CustomerSetupProviderButton({ id, label, connected, selected, unsupported, accountSetupRequired, disabled, onSelect, unavailableLabel }: {

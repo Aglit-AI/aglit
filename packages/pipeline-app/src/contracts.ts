@@ -1,2 +1,2 @@
-/** Closed page metadata; configured native pipelines supply their own steps. */
-export type PipelinePageRoute = { name: string; description: string; packageName?: string; pipelineId?: string; path: string; aliases: string[] };
+// UI ownership lives in runtime-ui; retained for existing package consumers.
+export * from '../../runtime-ui/dist/management/pipelines/contracts.js';

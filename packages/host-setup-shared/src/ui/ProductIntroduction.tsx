@@ -18,7 +18,8 @@ export function ProductIntroduction({ variant = 'app', actions, preview, details
       <div className="aglit-intro-copy">
         {variant === 'marketing' ? <div className="aglit-intro-kicker">AGLIT / MINI COMPUTERS FOR AGENTS</div> : null}
         <h1 className="aglit-intro-title">
-          {productCopy.headline}
+          {productCopy.headline.split(' ').slice(0, 2).join(' ')}{' '}
+          <span>{productCopy.headline.split(' ').slice(2).join(' ')}</span>
         </h1>
         <p className="aglit-intro-description">{productIntro.description}</p>
         <div className="aglit-intro-actions">{actions}</div>

@@ -58,7 +58,7 @@
     "workspaces:aglit:validate:configs": "node --experimental-strip-types workspaces/aglit/scripts/validate-configs.ts",
     "workspaces:aglit:import:user-data": "node --experimental-strip-types workspaces/aglit/scripts/import-user-data.ts",
     "deploy": "node scripts/deploy.cjs",
-    "build:ui": "tsc -p tsconfig.app.json && node -e \"for (const file of ['package-cd-report.cjs', 'package-cd-report.d.cts']) require('node:fs').copyFileSync('src/' + file, 'dist/' + file)\" && node scripts/build-remote-browser.cjs && node ../../scripts/build/fix-esm-imports.js",
+    "build:ui": "pnpm --dir ../runtime-ui run build:management && tsc -p tsconfig.app.json && node -e \"for (const file of ['package-cd-report.cjs', 'package-cd-report.d.cts']) require('node:fs').copyFileSync('src/' + file, 'dist/' + file)\" && node scripts/build-remote-browser.cjs && node ../../scripts/build/fix-esm-imports.js",
     "dev:ui": "tsc -p tsconfig.app.json",
     "watch:ui": "tsc -p tsconfig.app.json --watch --preserveWatchOutput",
     "build:assets": "pnpm run build:managed-workspaces && pnpm run build:ui",
@@ -159,7 +159,8 @@
     "fast-xml-parser": "^5.11.2",
     "@aglit-ai/public-api-client": "workspace:*",
     "@aglit-ai/shared-ui": "workspace:*",
-    "yaml": "2.9.1"
+    "yaml": "2.9.1",
+    "@aglit-ai/runtime-ui": "workspace:*"
   },
   "devDependencies": {
     "typescript": "^5.9.3",

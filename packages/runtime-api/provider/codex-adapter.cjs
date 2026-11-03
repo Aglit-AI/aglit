@@ -46,8 +46,8 @@ class CodexAdapter {
     return this.request('thread/list', options);
   }
 
-  async readThread(threadId) {
-    const result = await this.request('thread/read', { threadId, includeTurns: false });
+  async readThread(threadId, options = {}) {
+    const result = await this.request('thread/read', { threadId, includeTurns: options.includeTurns === true });
     if (result?.thread?.id !== threadId) throw new Error('Codex returned a different thread');
     return result;
   }
@@ -86,4 +86,47 @@ function codexTextInput(text) {
   return { type: 'text', text, text_elements: [] };
 }
 
-module.exports = { CodexAdapter, codexTextInput };
+/** One native question boundary for every transport. IDs correlate; the host callback owns authorization. */
+function validateCodexUserInputRequest(params, { threadId, turnId }) {
+  const object = (value, keys) => value && typeof value === 'object' && !Array.isArray(value) &&
+    Object.keys(value).every(key => keys.includes(key));
+  const text = value => typeof value === 'string' && value.length > 0;
+  if (!object(params, ['threadId', 'turnId', 'itemId', 'isBlocking', 'autoResolutionMs', 'questions']) ||
+      params.threadId !== threadId || params.turnId !== turnId || !text(params.itemId) ||
+      typeof params.isBlocking !== 'boolean' ||
+      (params.autoResolutionMs != null && (!Number.isSafeInteger(params.autoResolutionMs) || params.autoResolutionMs < 0)) ||
+      !Array.isArray(params.questions) || !params.questions.length) throw Error('Invalid native user input request');
+  const ids = new Set();
+  for (const question of params.questions) {
+    if (!object(question, ['id', 'header', 'question', 'isOther', 'isSecret', 'options']) ||
+        !text(question.id) || ids.has(question.id) || !text(question.header) || !text(question.question) ||
+        ['isOther', 'isSecret'].some(key => question[key] !== undefined && typeof question[key] !== 'boolean') ||
+        (question.options != null && (!Array.isArray(question.options) || question.options.some(option =>
+          !object(option, ['label', 'description']) || !text(option.label) || typeof option.description !== 'string'))))
+      throw Error('Invalid native user input question');
+    ids.add(question.id);
+  }
+  return params;
+}
+
+function validateCodexUserInputResponse(params, response) {
+  const object = (value, keys) => value && typeof value === 'object' && !Array.isArray(value) &&
+    Object.keys(value).every(key => keys.includes(key));
+  const ids = new Set(params.questions.map(question => question.id));
+  if (!object(response, ['answers']) || !object(response.answers, [...ids]) ||
+      Object.values(response.answers).some(answer => !object(answer, ['answers']) ||
+        !Array.isArray(answer.answers) || answer.answers.some(value => typeof value !== 'string')))
+    throw Error('Invalid native user input response');
+  return response;
+}
+
+async function resolveCodexUserInput(params, { threadId, turnId, signal, request }) {
+  validateCodexUserInputRequest(params, { threadId, turnId });
+  if (signal.aborted) throw Error('Native user input cancelled');
+  const response = await request(params, signal);
+  if (signal.aborted) throw Error('Native user input cancelled');
+  return validateCodexUserInputResponse(params, response);
+}
+
+module.exports = { CodexAdapter, codexTextInput, resolveCodexUserInput,
+  validateCodexUserInputRequest, validateCodexUserInputResponse };

@@ -1,0 +1,122 @@
+'use strict';
+const { CodexAdapter } = require('./codex-adapter.cjs');
+
+/** Scope is supplied by the admitted runtime, never by HTTP input or the saved pointer itself. */
+function validateCodexHistoryBinding(binding, scope) {
+  const keys = ['version', 'originalDeviceId', 'agentId', 'accountNamespace', 'threadId', 'originalCodexHome', 'rolloutPath'];
+  if (!binding || typeof binding !== 'object' || Array.isArray(binding) ||
+      Object.keys(binding).some(key => !keys.includes(key)) || binding.version !== 1)
+    throw new Error('Invalid native history binding');
+  for (const key of ['originalDeviceId', 'agentId', 'accountNamespace', 'originalCodexHome']) {
+    string(scope[key], key);
+    if (binding[key] !== scope[key]) throw new Error('Native history binding belongs to another owner');
+  }
+  string(binding.threadId, 'thread ID');
+  if (binding.rolloutPath !== undefined) string(binding.rolloutPath, 'rollout path');
+  return Object.freeze({ ...binding });
+}
+
+const string = (value, name) => {
+  if (typeof value !== 'string' || !value.trim()) throw new Error(`Missing native history ${name}`);
+  return value;
+};
+const page = options => {
+  if (!options || typeof options !== 'object' || Array.isArray(options) ||
+      Object.keys(options).some(key => !['cursor', 'limit', 'archived'].includes(key)))
+    throw new Error('Unknown native history page input');
+  const { cursor, limit = 50, archived = false } = options;
+  if (!Number.isInteger(limit) || limit < 1 || limit > 50 || typeof archived !== 'boolean' ||
+      (cursor !== undefined && cursor !== null && (typeof cursor !== 'string' || cursor.length > 8192)))
+    throw new Error('Invalid native history page');
+  return { limit, archived, ...(cursor ? { cursor } : {}) };
+};
+const date = seconds => {
+  if (!Number.isFinite(seconds)) throw new Error('Invalid native history timestamp');
+  return new Date(seconds * 1000).toISOString();
+};
+
+/** Internal projection over an already authorized original-owner lease. No process or catalogue of its own. */
+class CodexHistory {
+  constructor(owner) {
+    for (const key of ['originalDeviceId', 'agentId', 'agentName', 'accountNamespace', 'originalCodexHome'])
+      string(owner[key], key);
+    if (typeof owner.assertCurrent !== 'function' || typeof owner.request !== 'function')
+      throw new Error('An admitted native owner lease is required');
+    this.owner = Object.freeze({ ...owner, assertCurrent: owner.assertCurrent.bind(owner), request: owner.request.bind(owner) });
+    this.adapter = new CodexAdapter(async (method, params) => {
+      await this.owner.assertCurrent();
+      const response = await this.owner.request(method, params);
+      await this.owner.assertCurrent();
+      return response;
+    });
+  }
+
+  summary(thread, archived) {
+    const id = string(thread.id, 'thread ID');
+    return {
+      id, agentId: this.owner.agentId, agentName: this.owner.agentName,
+      title: typeof thread.name === 'string' && thread.name.trim() ? thread.name : thread.preview || '',
+      preview: typeof thread.preview === 'string' ? thread.preview : '',
+      startTime: date(thread.createdAt), lastActivity: date(thread.updatedAt),
+      messageCount: 0, toolExecutionCount: 0, hasErrors: false,
+      status: thread.status?.type === 'active' ? 'active' : 'completed',
+      ...(typeof archived === 'boolean' ? { archived } : {}),
+      sessionContext: { deviceId: this.owner.originalDeviceId },
+    };
+  }
+
+  async list(options = {}) {
+    const input = page(options);
+    const response = await this.adapter.listThreads({ ...input, sortKey: 'updated_at', sortDirection: 'desc',
+      sourceKinds: ['cli', 'vscode', 'exec', 'appServer', 'subAgent', 'subAgentReview', 'subAgentCompact', 'subAgentThreadSpawn', 'subAgentOther', 'unknown'] });
+    if (!Array.isArray(response?.data)) throw new Error('Invalid native thread page');
+    return {
+      success: true, summaries: response.data.map(thread => this.summary(thread, input.archived)),
+      nextCursor: response.nextCursor ?? null, hasMore: Boolean(response.nextCursor),
+    };
+  }
+
+  async read(threadId, options = {}) {
+    string(threadId, 'thread ID');
+    const input = page(options);
+    let { thread } = await this.adapter.readThread(threadId);
+    let items;
+    if (!thread.historyMode || thread.historyMode === 'legacy') {
+      // Legacy native rollouts do not implement items/list. The native reader is
+      // still authoritative; never relabel the writer or fabricate item pages.
+      if (input.cursor) throw new Error('Native legacy history does not support item cursors');
+      ({ thread } = await this.adapter.readThread(threadId, { includeTurns: true }));
+      items = { data: (thread.turns ?? []).flatMap(turn =>
+        (turn.items ?? []).map(item => ({ item, turnId: turn.id }))), nextCursor: null };
+    } else {
+      items = await this.adapter.listItems(threadId, {
+        limit: input.limit, ...(input.cursor ? { cursor: input.cursor } : {}), sortDirection: 'asc',
+      });
+    }
+    if (!Array.isArray(items?.data)) throw new Error('Invalid native item page');
+    const messages = [];
+    for (const entry of items.data) {
+      const item = entry?.item;
+      if (item?.type !== 'userMessage' && item?.type !== 'agentMessage') continue;
+      const id = string(item.id, 'item ID');
+      const content = item.type === 'agentMessage' ? item.text :
+        (item.content ?? []).filter(part => part.type === 'text').map(part => part.text).join('\n');
+      if (typeof content !== 'string') throw new Error('Invalid native message');
+      messages.push({ id, role: item.type === 'userMessage' ? 'user' : 'assistant', content,
+        timestamp: typeof entry.startedAtMs === 'number' ? new Date(entry.startedAtMs).toISOString() : date(thread.createdAt),
+        finalized: true, messageType: 'message',
+        ...(item.clientId ? { clientMessageId: item.clientId } : {}),
+        metadata: { nativeThreadId: threadId, nativeTurnId: entry.turnId, nativeItemId: id },
+      });
+    }
+    return { conversation: { ...this.summary(thread), messages },
+      nextCursor: items.nextCursor ?? null, hasMore: Boolean(items.nextCursor),
+      // Server-private pointer. HTTP adapters must return conversation/page only.
+      binding: { version: 1, originalDeviceId: this.owner.originalDeviceId,
+        agentId: this.owner.agentId, accountNamespace: this.owner.accountNamespace,
+        threadId, originalCodexHome: this.owner.originalCodexHome,
+        ...(typeof thread.path === 'string' ? { rolloutPath: thread.path } : {}) },
+    };
+  }
+}
+module.exports = { CodexHistory, validateCodexHistoryBinding };

@@ -196,6 +196,9 @@ const buildInterface = (name, schema, schemas, allSpecs = {}) => {
     lines.push(' */');
   }
   lines.push(`export interface ${name} {`);
+  if (schema.additionalProperties && typeof schema.additionalProperties === 'object') {
+    lines.push(`  [key: string]: ${buildType(schema.additionalProperties, schemas, allSpecs)};`);
+  }
   const props = schema.properties || {};
   Object.entries(props).forEach(([key, value]) => {
     if (value.description) {

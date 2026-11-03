@@ -162,11 +162,20 @@ import { injectMobileWebViewBridgeRepair } from './utils/mobileWebViewBridgeRepa
 import { resolveMobileWebViewReloadTarget } from './utils/mobileWebViewRuntimeRecovery';
 import { createMobileVoiceRuntimeUrl } from './voice/mobileVoiceRuntimeUrl';
 import { NativeComputerHostPage } from './on-device-computer/NativeComputerHostPage';
+import type { NativeRuntimeDiagnostic } from './on-device-computer/localHost';
 import { DEVICE_LOCAL_COMPUTER_SCOPE } from './on-device-computer/computerRegistry';
 import releasePolicy from '../host-setup-shared/src/billing/release-policy.json';
 
 const MOBILE_KEEP_AWAKE_TAG = 'aglit-mobile-app-keep-awake';
 const SHOW_WEBVIEW_DEBUG_OVERLAY = false;
+let nativeComputerDiagnosticRemaining = 40;
+const reportNativeComputerDiagnostic = __DEV__ ? (event: NativeRuntimeDiagnostic) => {
+  if ((event.status < 400 && event.operationId !== 'viewer') || nativeComputerDiagnosticRemaining-- <= 0) return;
+  const detail = event.error?.replace(/https?:\/\/[^\s]+/g, value => {
+    try { const url = new URL(value); return url.origin + url.pathname; } catch { return '[URL]'; }
+  }).slice(0, 500);
+  console.warn('[mini-computer]', { operation: event.operationId, status: event.status, detail });
+} : undefined;
 const remoteRuntimeClient = createRuntimeApiClient({
   baseUrl: resolveRemoteRuntimeBaseUrlForDevice(null),
   context: 'remote',
@@ -2950,6 +2959,7 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
     </View>;
     if (localComputers.visible && localComputers.active && localComputers.computers) {
       return <NativeComputerHostPage key={localComputers.active.accountNamespace + ':' + localComputers.active.id}
+        onDiagnostic={reportNativeComputerDiagnostic}
         editRequest={localComputers.editRequest} computerRef={localComputers.active} computers={localComputers.computers} onNamed={localComputers.renamed}
         sourceUrl={`${((__DEV__ && process.env.EXPO_PUBLIC_NATIVE_RUNTIME_UI_URL) || REMOTE_SURFACE_HOST_URL).replace(/\/+$/, '')}/setup/local-employee?client=mobile`}
         onClose={localComputers.close} />;
@@ -3032,6 +3042,7 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
           aglit_public_chat_session: publicSessionIdRef.current ?? '',
           aglit_csrf_token: csrfTokenRef.current ?? '',
         } } : null}><NativeComputerHostPage key={localComputers.active.accountNamespace + ':' + localComputers.active.id}
+          onDiagnostic={reportNativeComputerDiagnostic}
           editRequest={localComputers.editRequest} computerRef={localComputers.active} computers={mobileEmployeeComputers} onNamed={localComputers.renamed}
           sourceUrl={`${((__DEV__ && process.env.EXPO_PUBLIC_NATIVE_RUNTIME_UI_URL) || REMOTE_SURFACE_HOST_URL).replace(/\/+$/, '')}/setup/local-employee?client=mobile`} onClose={localComputers.close} /></BrowserAccount.Provider>}
       </MobileAppModal>

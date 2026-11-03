@@ -3,11 +3,6 @@ import { Hono, type Context } from 'hono';
 import type { GmailSendEnv } from './gmail-send-service';
 import { GmailSendUncertainError, getGmailSendFromEmail, sendGmailRawMessage } from './gmail-send-service';
 import {
-  bootstrapInvitationConversation,
-  resolveInvitationConversationScope,
-} from './team-access-bootstrap';
-import { invitationBootstrapPolicy } from './team-access-bootstrap-policy';
-import {
   teamsForEmail,
   type TeamDefinition,
   teamDefinition,
@@ -79,13 +74,13 @@ export async function deliverTeamInvitation(
       delivery = result.delivery;
       error = result.error;
     } else {
-      const senderEmail = getGmailSendFromEmail(env, team.managerEmail);
+      const senderEmail = getGmailSendFromEmail(env, '');
+      if (!senderEmail) throw new Error('Public invitation sender is not configured. No device email was sent.');
       await sendGmailRawMessage(
         env,
-        buildTeamWelcomeEmail(team, claim.member, env.ENVIRONMENT, senderEmail).raw,
-        {
-          fromEmail: senderEmail,
-        }
+        // This is the configured public sender, exactly as for login codes.
+        // Employee Send-as aliases use the separate verified alias path.
+        buildTeamWelcomeEmail(team, claim.member, env.ENVIRONMENT, senderEmail, false).raw
       );
     }
   } catch (failure) {
@@ -102,38 +97,9 @@ export async function deliverTeamInvitation(
   });
   return delivery;
 }
-/** Welcome-chat flow for invitations sent through the ordinary team settings API. */
+/** Invitations never contact an employee computer or start a conversation before consent. */
 export async function sendApprovedTeamInvitation(c: Context, team: TeamDefinition, actorEmail: string, value: string) {
-  const approved = await requestTeamPolicy<TeamPolicy>(c.env, team, {
-    action: 'view',
-    email: actorEmail,
-  });
-  const member = approved.members.find(entry => entry.email === value);
-  if (!member?.invitationId || member.status === 'revoked')
-    throw new TeamPolicyError('Current invitation required', 409);
-  const { createInvitationBootstrapRuntime } = await import('./remote-access/worker-app');
-  const runtime = createInvitationBootstrapRuntime(
-    c,
-    team,
-    member,
-    buildTeamWelcomeEmail(team, member, c.env.ENVIRONMENT).text
-  );
-  await bootstrapInvitationConversation({
-    actorEmail,
-    team,
-    scope: resolveInvitationConversationScope(team, member.email),
-    policy: invitationBootstrapPolicy(c.env, team, actorEmail.trim().toLowerCase()),
-    runtime,
-  });
-  await deliverTeamInvitation(c.env, team, actorEmail, value, async (claimedMember, attempt) => {
-    if (!claimedMember.conversation?.sessionId || !runtime.deliverEmail)
-      throw new TeamPolicyError('Invitation sender runtime unavailable', 409);
-    return runtime.deliverEmail(
-      resolveInvitationConversationScope(team, claimedMember.email),
-      claimedMember.conversation.sessionId,
-      attempt
-    );
-  });
+  return deliverTeamInvitation(c.env, team, actorEmail, value);
 }
 app.post('/email-access', async c => {
   const signedDevice = c.get('managedDeviceAuth');

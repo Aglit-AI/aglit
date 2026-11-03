@@ -1,7 +1,7 @@
 import { dispatchToolCall, type ToolCatalogue } from '@aglit-ai/runtime-api/provider/tools';
 import { buildEmployeeSystemPrompt } from '@aglit-ai/runtime-api/provider/prompt';
 import { runCodexTurn } from '@aglit-ai/runtime-api/provider/codex-turn';
-import { CodexAdapter } from '@aglit-ai/runtime-api/provider/codex-adapter';
+import { CodexAdapter, type CodexUserInputRequest, type CodexUserInputResponse } from '@aglit-ai/runtime-api/provider/codex-adapter';
 import { selectCodexAccountModel } from '@aglit-ai/runtime-api/provider/account-model';
 import { ProviderRpc, type ProviderRpcMessage as RpcMessage } from '@aglit-ai/runtime-api/provider/rpc';
 import { startMobileTurnTiming, type MobileTurnTiming } from './mobileTurnTiming';
@@ -22,7 +22,7 @@ export type MobileProviderEvent =
   | { type: 'tool_complete'; id: string; input: ExecuteOnDeviceComputerToolInput; result: { text: string; path?: string; url?: string }; toolName?: string; toolReason?: string; riskScore?: number }
   | { type: 'tool_error'; id: string; input?: ExecuteOnDeviceComputerToolInput; error: string; toolName?: string; toolReason?: string; riskScore?: number }
   | { type: 'thread'; threadId: string };
-export type MobileCodexSession = { setChatTitle?: (title: string) => Promise<Record<string, unknown>>; approveTool?: (id: string, input: Readonly<{ action: string }>, signal: AbortSignal) => Promise<boolean>; taskTool?: { description: string; execute(input: unknown): Promise<Record<string, unknown>> }; threadId?: string; timing?: MobileTurnTiming; instructions: string; publish(event: MobileProviderEvent): Promise<void> };
+export type MobileCodexSession = { clientMessageId?: string; requestUserInput?: (request: CodexUserInputRequest, signal: AbortSignal) => Promise<CodexUserInputResponse>; setChatTitle?: (title: string) => Promise<Record<string, unknown>>; approveTool?: (id: string, input: Readonly<{ action: string }>, signal: AbortSignal) => Promise<boolean>; taskTool?: { description: string; execute(input: unknown): Promise<Record<string, unknown>> }; threadId?: string; timing?: MobileTurnTiming; instructions: string; publish(event: MobileProviderEvent): Promise<void> };
 export function mobileComputerInstructions(assistant: string, systemPrompt = '') {
   const schema = RUNTIME_API_ROUTE_DEFS.executeOnDeviceComputerTool.requestBodySchema!;
   const platformInstructions = `You are ${assistant}, the assistant in an Aglit on-device mini computer.\n` +
@@ -333,6 +333,7 @@ export class MobileCodexAdapter {
       }] : [];
       const startParams = {
         model, ephemeral: !this.session, approvalPolicy: 'never', environments: [],
+        config: { 'features.default_mode_request_user_input': visible && Boolean(this.session?.requestUserInput) },
         baseInstructions: this.session?.instructions ?? mobileComputerInstructions(assistant, systemPrompt),
         dynamicTools: visible ? [...(this.session?.taskTool || titleTool.length ? [{ type: 'namespace', name: 'aglit', description: 'Chat and tasks saved on this phone', tools: [...titleTool, ...(this.session?.taskTool ? [{ type: 'function', name: 'p1_task', description: this.session.taskTool.description, inputSchema: toolInputSchema }] : [])] }] : []), { type: 'namespace', name: 'mini_computer', description: 'This phone’s local computer', tools: [{
           type: 'function', name: 'local_tool', description: 'Use the on-device files, bounded terminal, and WebKit browser.',
@@ -344,7 +345,7 @@ export class MobileCodexAdapter {
       const result = await this.harness.openThread({
         threadId: this.session?.threadId,
         start: startParams,
-        resume: { model, approvalPolicy: 'never', baseInstructions: startParams.baseInstructions },
+        resume: { model, approvalPolicy: 'never', baseInstructions: startParams.baseInstructions, config: startParams.config },
       });
       if (generation !== connection.generation || provider !== connection.provider) throw new Error('Provider account changed');
       this.thread = { id: result.thread.id, model, assistant, tools: visible, generation: connection.generation, catalogue: startParams.dynamicTools };
@@ -356,7 +357,7 @@ export class MobileCodexAdapter {
     const threadId = this.thread.id;
     if (visible) this.event({ role: 'user', text: message });
     return runCodexTurn<MobileProviderEvent>({
-      harness: this.harness, threadId, text: message, signal,
+      harness: this.harness, threadId, clientUserMessageId: this.session?.clientMessageId, text: message, signal,
       timeoutMs: MOBILE_TOOL_APPROVAL_TIMEOUT_MS + 120000,
       subscribe: receive => connection.subscribe(receive),
       reply: (id, result) => connection.reply(id, result),
@@ -366,6 +367,7 @@ export class MobileCodexAdapter {
       started: () => timing?.mark('turn_started'),
       message: text => { if (visible) this.event({ role: 'assistant', text }); },
       interrupted: () => this.clear(),
+      requestUserInput: visible ? this.session?.requestUserInput : undefined,
       handleServerRequest: visible ? async (envelope, toolSignal, publish) => {
         if (envelope.method !== 'item/tool/call') return undefined;
         const params = envelope.params;

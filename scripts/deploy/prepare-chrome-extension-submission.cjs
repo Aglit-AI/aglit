@@ -44,9 +44,10 @@ const sources = [];
 for (const name of selected) {
   const row = mac.images.find(row=>row.file==='apple/mac/'+name);
   if (!row) throw Error('Canonical desktop screenshot missing: '+name);
-  const source = path.join(repo,'packages/store-screenshots/images',row.file), target = path.join(images,name);
+  const sourceFile = row.storeFile || row.file;
+  const source = path.join(repo,'packages/store-screenshots/images',sourceFile), target = path.join(images,name);
   execFileSync('/usr/bin/sips',['-z','800','1280',source,'--out',target],{stdio:'pipe'});
-  sources.push({file:name,source:row.file,sourceSha256:crypto.createHash('sha256').update(fs.readFileSync(source)).digest('hex'),caption:row.caption});
+  sources.push({file:name,source:sourceFile,sourceSha256:crypto.createHash('sha256').update(fs.readFileSync(source)).digest('hex'),caption:row.caption});
 }
 fs.writeFileSync(path.join(output,'listing-assets.json'),JSON.stringify(sources,null,2)+'\n');
 fs.writeFileSync(path.join(output,'submission-notes.txt'),
