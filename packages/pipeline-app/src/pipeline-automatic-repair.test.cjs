@@ -83,3 +83,35 @@ test('actual notification adapter targets only the authenticated local owner and
  assert.deepEqual(Array.from(sent[0][3].recipientEmails),[owner.ownerEmail]);assert.equal(sent[0][0],null);assert.doesNotMatch(JSON.stringify(sent),/SECRET/);
  await assert.rejects(scope.notify({event:'blocked',task:{...owner,ownerEmail:'other@example.test'}}),/owner differs/);assert.equal(sent.length,1);
 });
+test('actual Pipeline admission takes current device model settings instead of employee defaults',async()=>{
+ const filename=path.resolve(__dirname,'../../desktop-app/api/src/services/core/device-pipeline-agent-adapter.ts'),source=fs.readFileSync(filename,'utf8');
+ const method=source.slice(source.indexOf('    async start('),source.indexOf('    async notifyRepair('));
+ const js=require('esbuild').transformSync('const adapter={'+method+'};this.start=adapter.start;', {loader:'ts'}).code;
+ const owner={deviceId:'original-device',agentId:'employee-agent',workspaceId:'workspace',ownerEmail:'owner@example.test'},created=[],queued=[];
+ let configured={chatProvider:'grok',chatModel:'device-model',reasoningEffort:'high'};
+ const scope={storage:{},localOwner:async()=>owner,systemSettings:{getSettings:async()=>({providerSettings:configured})},
+  getManagedWorkspaceAgent:async()=>({id:owner.agentId,providerSettings:{chatProvider:'codex',chatModel:'employee-model'}}),
+  getManagedWorkspaceDeviceAssignments:async()=>[{employeeId:'original-worker',primaryLaptopDeviceId:owner.deviceId,agentId:owner.agentId}],
+  normalizeProviderInput:value=>value||null,normalizeProviderReasoningEffort:value=>value,PROVIDER_DEFAULT_MODEL_SELECTION:'default',randomUUID:crypto.randomUUID,
+  tasks:{createTask:async input=>{created.push(input);return {id:'task-'+created.length};}},
+  enqueue:{enqueue:async input=>{queued.push(input);return {run:{id:'run-'+queued.length,state:'queued'}};}}};
+ vm.runInNewContext(js,scope);
+ await scope.start({...context,instruction:'Run the original workflow',admissionKey:'first'});
+ let args=created[0].sequence.tool.config.arguments;
+ assert.equal(args.provider,'grok');assert.equal(args.chat_model,'device-model');assert.equal(args.reasoning_effort,'high');
+ assert.equal(created[0].sequence.tool.config.agentId,owner.agentId);assert.equal(queued[0].trigger.payload.sourceCommit,context.sourceCommit);
+ configured={chatProvider:'codex'};
+ await scope.start({...context,instruction:'Repair this workflow',admissionKey:'second',repair:true});
+ args=created[1].sequence.tool.config.arguments;
+ assert.equal(args.provider,'codex');assert.equal(args.chat_model,'default');assert.equal(Object.hasOwn(args,'reasoning_effort'),false);
+ assert.equal(created[1].name,'Repair blocked pipeline');
+ configured={};
+ await assert.rejects(scope.start({...context,instruction:'No provider configured',admissionKey:'third'}),error=>error.pipelineAgentAdmissionNotStarted===true);
+ assert.equal(created.length,2);assert.equal(queued.length,2);
+});
+test('repair task owns routine unblocking without asking the owner to coordinate viewers',async()=>{
+ const f=fixture();await f.step();
+ assert.match(f.starts[0].instruction,/You own unblocking this Pipeline through verified completion/);
+ assert.match(f.starts[0].instruction,/do not ask the owner to identify or close viewing sessions/);
+ assert.match(f.starts[0].instruction,/preserve executing tasks and provider work/);
+});

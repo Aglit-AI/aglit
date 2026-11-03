@@ -22,6 +22,7 @@ function identity(pid){const actual=nativeProcessIdentity(pid);need(typeof actua
 function exited(pid){try{process.kill(pid,0);return false;}catch(error){return error.code==='ESRCH';}}
 function previousBoot(parent){
  try{
+  if(!/^[A-Za-z]{3} [A-Za-z]{3}\s+\d{1,2} \d{2}:\d{2}:\d{2} \d{4}$/.test(parent.birth))return false;
   const value=require('node:child_process').execFileSync('/usr/sbin/sysctl',['-n','kern.boottime'],{encoding:'utf8',timeout:3000,maxBuffer:1024}).trim();
   const match=/^\{ sec = (\d+), usec = \d+ \} .+$/.exec(value),birth=Date.parse(parent.birth),boot=match&&Number(match[1])*1000;
   return Number.isFinite(birth)&&Number.isSafeInteger(boot)&&boot<=Date.now()&&birth+1000<boot;
