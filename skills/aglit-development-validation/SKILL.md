@@ -82,6 +82,17 @@ installation separately from `runtimeUpdated` and native process adoption. New
 native control actions and the signed-application loader still require a
 compatible installed Desktop; their CLI client does not establish compatibility.
 
+The npm-delivered Desktop policy requires the company Developer ID signature,
+source/integrity/privacy inspection and native custody, without app or DMG
+notarization submissions, staple validation or CLI Gatekeeper assessment. Keep
+Host and Store policies separate. Retained older Apple submissions are not a
+gate for a new signing-only Desktop release. Never publish a failed old build.
+The original publication runner needs its existing identity-denylist policy in
+the OS deployer store; use its GUI deployer context to provision/verify that
+private configuration without printing values. Read exact frozen source blobs
+from Git objects with path/mode/size/hash checks; keep the live reviewed-head
+check against GitHub.
+
 When handing Pipelines from a source poller to the installed runtime, verify the next actual dependency preparation and completed-receipt progression. Launch Services must receive the selected native package-manager PATH explicitly, and the owned login entry must preserve it. A ready controller alone did not prove these paths; an older installed controller also failed to save a completed receipt before preparing its next stage. Preserve original native commands and use the supported release/recovery path.
 
 Public API publication custody uses a hashed native hardware identity and OS account. DHCP can change the network hostname mid-deployment. Keep legacy intents immutable; a mismatched legacy hostname needs explicit trusted original-occurrence evidence during protected reconciliation, including its positive native closure and actual provider readback.
