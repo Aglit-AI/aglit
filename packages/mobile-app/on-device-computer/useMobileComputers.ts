@@ -78,7 +78,7 @@ export function useMobileComputers(accountId: string | null, automatic: boolean,
     return { version: 1, kind: 'mobile-computers',
       async list(input) { const page = parseMobileComputerPageInput(input); current(); const result = await registry.list(page); current();
         return { computers: result.computers.map(({ id, name }) => ({ id, name })), ...(result.nextCursor ? { nextCursor: result.nextCursor } : {}) }; },
-      async create() { setEditRequest(0); current(); const ref = await registry.create('Lucas'); current(); explicitSelection.current = accountScope; setActive(ref); setVisible(true); },
+      async create() { setEditRequest(0); current(); const ref = await registry.create(); current(); explicitSelection.current = accountScope; setActive(ref); setVisible(true); },
       async edit(input) { const { id } = parseMobileComputerSelection(input); current(); const ref = await registry.get(id); current(); explicitSelection.current = accountScope; setActive(ref); setEditRequest(value => value + 1); setVisible(true); },
       async select(input) { setEditRequest(0); linuxPreviewDiagnostic('select-requested'); const { id } = parseMobileComputerSelection(input); current(); const ref = await registry.get(id); current(); explicitSelection.current = accountScope; setActive(ref); setVisible(true); linuxPreviewDiagnostic('select-resolved'); },
     };

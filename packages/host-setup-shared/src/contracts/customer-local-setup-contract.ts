@@ -11,6 +11,9 @@ export function parseCustomerMacHostPlatform(value:unknown):Readonly<CustomerMac
 }
 /** Native setup contract. These fields never authenticate a backend account. */
 export const customerDefaultEmployeeName = 'Lucas';
+export function resolveCustomerDefaultEmployeeName(platform: 'desktop' | 'mobile'): string {
+  return platform === 'mobile' ? 'Myra' : customerDefaultEmployeeName;
+}
 export const customerLocalProviders = ['codex'] as const;
 export const customerMacLocalProviders = ['codex', 'grok', 'muse', 'antigravity', 'claude'] as const;
 export const customerWindowsLocalProviders = customerMacLocalProviders;
