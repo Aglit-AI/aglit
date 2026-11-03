@@ -1833,10 +1833,10 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
                 zIndex: zIndex ?? 0,
               }
           : {}),
-        ...(isPreview && !borderless
+        ...(!isFullscreenLike && isPreview && !borderless
           ? { height: `${previewHeight - 10}px`, minHeight: `${previewHeight - 10}px` }
           : {}),
-        ...(fitPreviewToContent && isPreview
+        ...(!isFullscreenLike && fitPreviewToContent && isPreview
           ? { width: 'fit-content', maxWidth: '100%' }
           : { width: '100%' }),
         ...(!isFullscreenLike && (!isPreview || hideWindowChrome || zIndex !== undefined)
@@ -1889,12 +1889,12 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
         } ${isInteractive ? 'cursor-none' : 'cursor-default'} ${streamSurfaceRadiusClass} relative flex items-center justify-center overflow-hidden bg-transparent outline-none`}
         style={{
           ...(alignedFullscreenMediaViewportStyle ?? {}),
-          // The native phone desktop is portrait-shaped. Respect the media
-          // height reserved above its action rail so contain keeps the dock visible.
-          ...(isMobileNativeRuntimeView() && streamType === 'desktop' && isFullscreenLike
+          // Fullscreen reserves a separate action rail. A flex-growing media
+          // box would ignore that height and place the desktop behind its controls.
+          ...(isFullscreenLike
             ? { flex: 'none', minHeight: 0 }
             : {}),
-          ...(isPreview && !borderless ? { height: `${previewBodyHeight}px` } : {}),
+          ...(!isFullscreenLike && isPreview && !borderless ? { height: `${previewBodyHeight}px` } : {}),
           ...(isInteractive
             ? {
                 touchAction: 'none' as const,
