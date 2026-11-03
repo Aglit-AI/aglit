@@ -26,6 +26,7 @@ import {
   FormattedToolRequestAndResponse,
   hasFormattedView,
   hasMeaningfulFormattedRequest,
+  isImageOnlySystemPromptRequest,
 } from './FormattedToolRequestAndResponse';
 import { ToolLiveStreamPreview } from './live-stream/ToolLiveStreamPreview';
 import { isTerminalTranscriptPath } from './live-stream/terminalAssetPath';
@@ -479,12 +480,12 @@ function ToolDetailDialogComponent({
   }, [responseExecution?.result]);
 
   const hasResult = !isApprovalMode && Boolean(toolResult);
-  const hasRequestTab =
+  const hasRequestTab = !isImageOnlySystemPromptRequest(detailExecution) && (
     hasStreamPreview ||
     detailHasRenderableRequestContent ||
     showStructuredRequestFallback ||
     showApprovalRequestFallback ||
-    (developerModeEnabled && detailHasArguments);
+    (developerModeEnabled && detailHasArguments));
   const hasDetailsPanel = hasRequestTab || hasResult;
   const memoizedResultJson = useMemo(
     () => (toolResult ? JSON.stringify(toolResult, null, 2) : null),
