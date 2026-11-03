@@ -204,7 +204,7 @@ function candidateSnapshot(release) {
 }
 
 function localSourceBlob(source,relative,maximum,optional=false) {
-  need(/^[a-f0-9]{40}$/.test(source)&&typeof relative==='string'&&/^[A-Za-z0-9._/-]+$/.test(relative)&&
+  need(/^[a-f0-9]{40}$/.test(source)&&typeof relative==='string'&&/^[A-Za-z0-9._@/-]+$/.test(relative)&&
     !relative.startsWith('/')&&!relative.split('/').some(part=>!part||part==='.'||part==='..')&&
     Number.isSafeInteger(maximum)&&maximum>0&&maximum<=4*1024**2,'source-lock-proof');
   const env={...process.env,GIT_NO_REPLACE_OBJECTS:'1',GIT_NO_LAZY_FETCH:'1',GIT_OPTIONAL_LOCKS:'0',GIT_TERMINAL_PROMPT:'0'};
