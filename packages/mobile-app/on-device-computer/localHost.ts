@@ -194,7 +194,9 @@ export async function openLocalHost(report?: (event: NativeRuntimeDiagnostic) =>
       report?.({ operationId: 'ensureDesktopLiveStream', status: 503, error: error instanceof Error ? error.message : 'Unable to announce the mini desktop' });
     }
   });
-  const base = createMobileNativeRuntime({ computer: runtime, sessions: store, tasks, state: () => runtime.state(), validate: validateNativeInput, report });
+  const base = createMobileNativeRuntime({ computer: runtime, sessions: store, tasks, state: () => runtime.state(),
+    models: () => runtime.providerModels(), updateModelSelection: (provider, model) => runtime.updateModelSelection(provider, model),
+    updateSystemPrompt: text => runtime.updateSystemPrompt(text), validate: validateNativeInput, report });
   const voice = createCodexVoiceGateway(mobileCodexVoiceRpc, () => alive && runtime.state().configured && runtime.state().provider_connected, OPENAI_CODEX_REALTIME_VOICES);
   const bridge = { ...base, voice: voice.gateway,
     async openStream(input: Parameters<typeof base.openStream>[0], listener: Parameters<typeof base.openStream>[1]) {
