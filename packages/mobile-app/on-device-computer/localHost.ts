@@ -6,7 +6,7 @@ import { createNativeActivityStreams } from './nativeActivityStreams';
 import { parseSessionAssetReference } from '../../types/src/session-asset-reference';
 import * as Crypto from 'expo-crypto';
 import { OnDeviceComputer } from './runtime';
-import { openComputerPersistence, openNativeSessionPersistence, openNativeTaskPersistence } from './persistence';
+import { openComputerPersistence, openNativeSessionPersistence, openNativeTaskPersistence, type MissingSnapshotKind } from './persistence';
 import { computerStorageBinding, type LocalComputerRef } from './computerRegistry';
 import { NativeSessionStore, normalizeNativeHarnessEvents } from './sessionStore';
 import { createMobileNativeRuntime, nativeRuntimeBase64 } from './nativeRuntime';
@@ -25,6 +25,12 @@ const computers = new Map<string, Promise<OnDeviceComputer>>();
 const taskStores = new Map<string, Promise<NativeTaskStore>>();
 const taskTools = new Map<string, import('./provider').MobileCodexSession['taskTool']>();
 const sessionStores = new Map<string, Promise<NativeSessionStore>>();
+const missingSnapshots = new Map<string, Set<MissingSnapshotKind>>();
+function rememberMissingSnapshot(key: string, kind: MissingSnapshotKind) {
+  const kinds = missingSnapshots.get(key) ?? new Set<MissingSnapshotKind>();
+  kinds.add(kind); missingSnapshots.set(key, kinds);
+}
+
 const browserActions = new Set(['browser_navigate', 'browser_inspect', 'browser_click', 'browser_type', 'browser_back', 'browser_tab_open', 'browser_tab_close', 'browser_tab_select']);
 const cacheKey = (computer?: LocalComputerRef) => computer ? computerStorageBinding(computer).cacheKey : 'legacy-compatibility';
 /** No-argument access preserves the old native QA/setup entrypoint. Product callers
@@ -34,7 +40,7 @@ export function getLocalComputer(computerRef?: LocalComputerRef) {
   bindNativeCodexAccount(computerRef?.accountNamespace);
   let opening = computers.get(key);
   if (!opening) {
-    opening = openComputerPersistence(computerRef).then(OnDeviceComputer.open).catch(error => { computers.delete(key); throw error; });
+    opening = openComputerPersistence(computerRef, kind => rememberMissingSnapshot(key, kind)).then(OnDeviceComputer.open).catch(error => { computers.delete(key); throw error; });
     computers.set(key, opening);
   }
   return opening;
@@ -46,7 +52,7 @@ export async function openLocalHost(report?: (event: NativeRuntimeDiagnostic) =>
   const runtime = await getLocalComputer(computerRef);
   let sessions = sessionStores.get(key);
   if (!sessions) { sessions = (async () => {
-    const persistence = await openNativeSessionPersistence(computerRef);
+    const persistence = await openNativeSessionPersistence(computerRef, kind => rememberMissingSnapshot(key, kind));
     return NativeSessionStore.open({
       agentId: persistence.agentId, deviceId: runtime.state().device_id,
       state: () => runtime.state(), persistence, uuid: Crypto.randomUUID,
@@ -64,7 +70,7 @@ export async function openLocalHost(report?: (event: NativeRuntimeDiagnostic) =>
   const notices = computerRef ? createNativeTaskNotifications(computerRef) : { notify: async () => {}, reschedule: async () => {} };
   const previousTasks = taskStores.get(key);
   const openingTasks = (async () => { if (previousTasks) await (await previousTasks).close();
-    return NativeTaskStore.open({ sessions: store, persistence: await openNativeTaskPersistence(computerRef), uuid: Crypto.randomUUID,
+    return NativeTaskStore.open({ sessions: store, persistence: await openNativeTaskPersistence(computerRef, kind => rememberMissingSnapshot(key, kind)), uuid: Crypto.randomUUID,
     canStart: () => AppState.currentState === 'active' && runtime.state().configured && runtime.state().provider_connected,
     beforeMutation: async () => { await requestNativeTaskNotificationPermission(); },
     ...notices, report: error => report?.({ operationId: 'nativeTasks', status: 503, error }),
@@ -228,6 +234,11 @@ export async function openLocalHost(report?: (event: NativeRuntimeDiagnostic) =>
     invalidate() { if (!alive) return; alive = false; voice.close(); clearPreviewRetry(); void tasks.close(); if (taskStores.get(key) === openingTasks) { taskStores.delete(key); taskTools.delete(key); } taskForeground.remove(); previewRevision++; queuedPreview = null; pendingPreview = null; unsubscribeBrowserStreams(); unsubscribeActivity(); activity.invalidate(); base.invalidate(); void streams.invalidate().catch(() => {}); surface = null; windowSurface = null; },
   };
   return { computer: runtime, bridge, releaseViewers: () => streams.releaseViewers(),
+    get storageRecoveryNotice() {
+      const labels = [...(missingSnapshots.get(key) ?? [])].map(kind => ({ workspace: 'files', sessions: 'chats', tasks: 'tasks' })[kind]);
+      return labels.length ? `Saved ${labels.join(', ')} weren’t found on this device. Your settings have been kept.` : '';
+    },
+    dismissStorageRecoveryNotice() { missingSnapshots.delete(key); },
     setWindowSurface(value: WindowSurface | null) {
       if (!alive || value && windowSurface?.tag === value.tag && windowSurface.app === value.app && windowSurface.width === value.width && windowSurface.height === value.height) return;
       windowSurface = value;

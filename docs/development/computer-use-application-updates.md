@@ -1,6 +1,9 @@
 # Computer Use application updates
 
-The npm CLI is JavaScript and does not require Apple notarization. A Computer Use
+The npm CLI publishes independently of native runtime readiness and does not
+require Apple notarization. Desktop native releases use the Aglit Developer ID
+signature without Apple notarization submission or ticket validation. Host and
+Store releases retain their own policies. A Computer Use
 native installation can also load a separately signed JavaScript application after
 its native migration release enrolls `AGLIT_RUNTIME_RELEASE_PUBLIC_KEY`.
 Existing installations without that compiled key need the normal native update

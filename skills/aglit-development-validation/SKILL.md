@@ -73,6 +73,15 @@ plain and UTF-16 credential rejection before normal publication.
 
 For CLI updater edits, exercise the real Git-source npm pack and complete privacy scan. Its public company-publisher predicate is admitted by an exact reviewed updater hash; update that narrow hash after reviewing the changed module, and verify a modified updater still fails at that gate. Syntax checks do not exercise this boundary.
 
+CLI npm delivery and Desktop native adoption are separate lanes. A CLI-only
+release does not require a new Apple notarization when its declared platforms
+already have qualified published runtime graphs. Run the actual npm publisher
+readiness, pack/privacy and registry readback checks; retain those guards and
+leave platforms without a qualified runtime unpublished. Verify CLI installation
+separately from `runtimeUpdated` and native process adoption. New native control
+actions and the signed-application loader still require a compatible installed
+Desktop; publishing their CLI client does not establish that compatibility.
+
 When handing Pipelines from a source poller to the installed runtime, verify the next actual dependency preparation and completed-receipt progression. Launch Services must receive the selected native package-manager PATH explicitly, and the owned login entry must preserve it. A ready controller alone did not prove these paths; an older installed controller also failed to save a completed receipt before preparing its next stage. Preserve original native commands and use the supported release/recovery path.
 
 Public API publication custody uses a hashed native hardware identity and OS account. DHCP can change the network hostname mid-deployment. Keep legacy intents immutable; a mismatched legacy hostname needs explicit trusted original-occurrence evidence during protected reconciliation, including its positive native closure and actual provider readback.

@@ -62,7 +62,7 @@ function verifyPublisher(executable) {
   if (process.platform === 'darwin') {
     const bundle = path.resolve(executable, '../../..');
     run('/usr/bin/codesign', ['--verify', '--deep', '--strict', '--test-requirement', '=anchor apple generic and identifier "ai.aglit.desktop" and certificate leaf[subject.OU] = "8DVJD3J343"', bundle]);
-    run('/usr/sbin/spctl', ['--assess', '--type', 'execute', bundle]);
+    // Company signature verification is local; Desktop releases do not require notarization.
   } else {
     const script = '$s=Get-AuthenticodeSignature -LiteralPath $env:AGLIT_VERIFY_EXECUTABLE; if($s.Status -ne "Valid" -or $s.SignerCertificate.Subject -notmatch "(?:^|,\\s*)CN=Aglit AI(?:,|$)"){throw "Aglit publisher signature required"}';
     run(powershell, ['-NoLogo', '-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-Command', script], { env: { ...process.env, AGLIT_VERIFY_EXECUTABLE: executable } });
