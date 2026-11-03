@@ -38,3 +38,28 @@ For a bounded route check that needs no code watching, set
 `AGLIT_API_HMR_DISABLE_WATCH=1`; otherwise this entry starts a shared runtime
 TypeScript watcher and can write an existing owner's runtime output. Sign in
 normally in the isolated profile and stop the exact owned API tree afterward.
+
+## Source pipeline and invitation checks
+
+The source Computer Use profile uses the actual Pipeline scheduler in its own
+profile-local store. It must not adopt the installed controller or release
+receipts. Preserve the native development receipt/executable checks and the
+cross-device admission denial. Launch Services needs the standalone Node directory
+in the explicit session PATH; otherwise the first real command can fail admission
+even while catalog reads succeed. Verify a completed native attempt and its saved
+exit code through the actual user-settings UI.
+
+For no-reply invitation checks, inspect the delivered MIME and rendered footer.
+The private Worker refresh resolves the authored shared email template directly;
+a stale types artifact previously reintroduced reply instructions despite the
+no-reply body. Open the real invitation URL signed out, sign in as its recipient,
+verify it remains pending, then explicitly accept and reload. A sign-in-code email
+alone does not verify invitation delivery or acceptance. The private API now owns
+real email delivery by default through `private-dev-email.cjs` when separate local
+sender credentials are absent. Verify its startup, real inbox receipt and recovery
+without changing the original signing settings. This normal development service
+lives with the API; do not stop it as an ad-hoc QA process. Temporary remote sender
+previews must have no production routes/data bindings, a private loopback token,
+a bounded lifetime and an exact recipient allowlist; stop them and restore only
+their owned local settings after verification. Workers fetch uses redirect manual
+with explicit rejection; redirect error is unsupported in workerd.
