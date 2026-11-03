@@ -900,6 +900,9 @@ importers:
         specifier: ^5.0.8
         version: 5.0.13(@types/react@19.2.6)(immer@11.1.7)(react@19.2.8)(use-sync-external-store@1.6.0(react@19.2.8))
     devDependencies:
+      '@aglit-ai/runtime-ui':
+        specifier: workspace:*
+        version: link:../runtime-ui
       7zip-bin:
         specifier: ^5.2.0
         version: 5.2.0
@@ -1070,6 +1073,9 @@ importers:
         specifier: 8.21.0
         version: 8.21.0
     devDependencies:
+      '@aglit-ai/host-setup-shared':
+        specifier: workspace:*
+        version: link:../host-setup-shared
       '@electron/asar':
         specifier: ^4.3.0
         version: 4.3.0
@@ -1121,9 +1127,6 @@ importers:
       react:
         specifier: ^19.2.8
         version: 19.2.8
-      unique-names-generator:
-        specifier: 4.7.1
-        version: 4.7.1
     devDependencies:
       '@types/node':
         specifier: ^20.0.0
@@ -13349,9 +13352,6 @@ packages:
   zwitch@2.0.4:
     resolution: {integrity: sha512-bXE4cR/kVZhKZX/RjPEflHaKVhUVl85noU3v6b8apfQEc1x4A+zBxjZ4lN8LqGd6WZ3dl98pY4o717VFmoPp+A==}
 
-  unique-names-generator@4.7.1:
-    resolution: {integrity: sha512-lMx9dX+KRmG8sq6gulYYpKWZc9RlGsgBR6aoO8Qsm3qvkSJ+3rAymr+TnV8EDMrIrwuFJ4kruzMWM/OpYzPoow==}
-    engines: {node: '>=8'}
 
 snapshots:
 
@@ -28615,4 +28615,3 @@ snapshots:
 
   zwitch@2.0.4: {}
 
-  unique-names-generator@4.7.1: {}
