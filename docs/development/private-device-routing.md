@@ -221,3 +221,17 @@ The CLI persists five available ports in its private `runtime-ports.json`; the
 installed runtime reconstructs the same ports on login-item launch. Existing
 employee listeners must remain intact. Provision the private binding only for
 the actual CLI-owned remote listener, never another profile's occupied port.
+
+Mike's Desktop release keychain refresh uses the exact provisioned Developer ID
+backup in the deployer OS credential store. It derives the dedicated keychain
+password in memory and passes it to the native unlock helper through stdin;
+no login-keychain ACL or search-list change is required. The actual lock,
+refresh, fresh-process signing and strict verification were exercised on Mike.
+His notarization profile uses the existing company Apple API key, validated
+before storing; no Apple credential was created or rotated.
+
+An incomplete pnpm 12 installation left its text bootstrap marker in place.
+Node's shell fallback could report the version while the native Pipeline child
+could not execute it. Run the installed vendor's `install.js`, verify the actual
+native command/closure, and give the admitted executable a private byte-identical
+copy when its installer hardlinks the download. Preserve prior failed evidence.

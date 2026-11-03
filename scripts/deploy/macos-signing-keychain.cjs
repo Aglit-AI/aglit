@@ -83,7 +83,13 @@ function prepareManagedMacSigningKeychain({ log = console.log, warn = console.wa
     return null;
   }
 
-  const password = resolveManagedMacCodeSignKeychainPassword(credentials);
+  let password = resolveManagedMacCodeSignKeychainPassword(credentials);
+  if (!password && keychainPath === path.join(os.homedir(), 'Library', 'Keychains', 'aglit-desktop-developer-id.keychain-db')) {
+    const saved = require('../dev/deployer-secrets.cjs').readSecretJson('aglit-desktop-developer-id-signing-8DVJD3J343');
+    if (saved.certificateSha1 !== '037d572d42c4c78722434cc7d3932889aae140b0' || typeof saved.pkcs12Password !== 'string' || !saved.pkcs12Password)
+      throw Error('Original provisioned Desktop Developer ID credential required');
+    password = require('node:crypto').createHmac('sha256', saved.pkcs12Password).update('aglit-desktop-release-keychain-v1').digest('base64url');
+  }
   if (!password) {
     log(`Using managed macOS signing keychain: ${keychainPath}`);
     log(
