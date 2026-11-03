@@ -44,10 +44,10 @@
     "prepare:windows-store-submission": "node scripts/prepare-windows-store-submission.cjs"
   },
   "dependencies": {
-    "@aglit-ai/host-setup-shared": "workspace:*",
     "ws": "8.21.0"
   },
   "devDependencies": {
+    "@aglit-ai/host-setup-shared": "workspace:*",
     "@electron/asar": "^4.3.0",
     "@electron/notarize": "^3.1.1",
     "adm-zip": "0.6.1",

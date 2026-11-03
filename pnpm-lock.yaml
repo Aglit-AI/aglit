@@ -900,6 +900,9 @@ importers:
         specifier: ^5.0.8
         version: 5.0.13(@types/react@19.2.6)(immer@11.1.7)(react@19.2.8)(use-sync-external-store@1.6.0(react@19.2.8))
     devDependencies:
+      '@aglit-ai/runtime-ui':
+        specifier: workspace:*
+        version: link:../runtime-ui
       7zip-bin:
         specifier: ^5.2.0
         version: 5.2.0
@@ -1066,13 +1069,13 @@ importers:
 
   packages/host-app:
     dependencies:
-      '@aglit-ai/host-setup-shared':
-        specifier: workspace:*
-        version: link:../host-setup-shared
       ws:
         specifier: 8.21.0
         version: 8.21.0
     devDependencies:
+      '@aglit-ai/host-setup-shared':
+        specifier: workspace:*
+        version: link:../host-setup-shared
       '@electron/asar':
         specifier: ^4.3.0
         version: 4.3.0
