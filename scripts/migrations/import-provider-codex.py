@@ -9,6 +9,7 @@ histories are preserved in their original homes, never rewritten.
 from __future__ import annotations
 
 import argparse
+import base64
 from dataclasses import replace
 from datetime import datetime
 import hashlib
@@ -23,7 +24,24 @@ MAX_SOURCE_BYTES = 256 * 1024 * 1024
 UUID_NAMESPACE = uuid.UUID('2d494f83-6570-53c5-b6cf-348aa4ca8696')
 # These adapters consume a single explicitly selected transcript. Database and
 # multi-file formats need a separately qualified source closure before use.
-SINGLE_FILE_INPUTS = {'claude'}
+SINGLE_FILE_INPUTS = {'claude', 'pi', 'omp', 'opencode', 'muse', 'qwen', 'kilo'}
+
+
+def source_snapshot(source, source_format):
+    """Hash only the explicitly selected native source, including Grok's two-file closure."""
+    if source_format == 'grok':
+        if source.is_symlink() or not source.is_dir():
+            raise ValueError('Expected an explicit native Grok session directory')
+        files = [source / 'summary.json', source / 'updates.jsonl']
+        for file in files:
+            beneath(str(file), source)
+            digest(file)
+        data = [file.read_bytes() for file in files]
+        size = sum(len(value) for value in data)
+        if size > MAX_SOURCE_BYTES:
+            raise ValueError('Grok source exceeds the conversion budget')
+        return hashlib.sha256(b'\0'.join(data)).hexdigest(), size
+    return digest(source), source.stat().st_size
 
 
 def closed(value, required, optional=()):
@@ -79,13 +97,14 @@ def validate_plan(plan):
         seen.add(source)
         if not isinstance(entry['sourceSha256'], str) or not re.fullmatch(r'[a-f0-9]{64}', entry['sourceSha256']):
             raise ValueError('Invalid source hash')
-        if digest(source) != entry['sourceSha256']:
+        if entry['sourceFormat'] not in SINGLE_FILE_INPUTS | {'grok', 'codex'}:
+            raise ValueError('Source format needs an explicit bounded native source adapter')
+        source_hash, source_size = source_snapshot(source, entry['sourceFormat'])
+        if source_hash != entry['sourceSha256']:
             raise ValueError('Source changed since the owner plan was issued')
-        total_bytes += source.stat().st_size
+        total_bytes += source_size
         if total_bytes > MAX_SOURCE_BYTES:
             raise ValueError('Plan exceeds the bounded in-memory conversion budget')
-        if entry['sourceFormat'] != 'codex' and entry['sourceFormat'] not in SINGLE_FILE_INPUTS:
-            raise ValueError('Source format needs a qualified bounded adapter')
         refs = entry.get('artifactReferences', [])
         if not isinstance(refs, list) or any(not isinstance(r, str) or not r.startswith('/session-assets/' + owner['agentId'] + '/') or '?' in r or '#' in r for r in refs):
             raise ValueError('Only original session-scoped artifact references are retained')
@@ -151,7 +170,7 @@ def convert_owner_plan(plan, upstream_source):
         session = load(source, Format(entry['sourceFormat']))
         if any(event.kind in {EventKind.TOOL_CALL, EventKind.TOOL_RESULT} and not event.tool_call_id for event in session.events):
             raise ValueError('Missing tool IDs require a qualified deterministic repair plan')
-        if session.source_sha256 != entry['sourceSha256'] or digest(source) != entry['sourceSha256']:
+        if session.source_sha256 != entry['sourceSha256'] or source_snapshot(source, entry['sourceFormat'])[0] != entry['sourceSha256']:
             raise ValueError('Source changed during conversion')
         identity = json.dumps([owner['deviceId'], owner['agentId'], owner['accountNamespace'], entry['sourceFormat'], str(source), session.session_id], separators=(',', ':'))
         target_id = str(uuid.uuid5(UUID_NAMESPACE, identity))
@@ -179,13 +198,17 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--plan', type=Path, required=True)
     parser.add_argument('--upstream-source', type=Path, required=True)
+    parser.add_argument('--emit-native', action='store_true', help=argparse.SUPPRESS)
     args = parser.parse_args()
     results = convert_owner_plan(json.loads(args.plan.read_text()), args.upstream_source)
-    # Deliberately no install flag yet: real writes require the native owner's
-    # resolved thread/home binding and post-import native validation adapter.
+    # Installation and native verification are owned by the Node entry point;
+    # this pure serializer never starts provider processes or writes history.
     print(json.dumps({'kind': 'aglit-offline-codex-import-dry-run-v1', 'upstreamCommit': PIN['commit'],
                       'inferenceCalls': 0, 'sourcePreserved': True,
-                      'entries': [{k: v for k, v in r.items() if k != 'nativeBytes'} for r in results]}, indent=2))
+                      'entries': [{**{k: v for k, v in r.items() if k != 'nativeBytes'},
+                                   **({'nativeBase64': base64.b64encode(r['nativeBytes']).decode('ascii')}
+                                      if args.emit_native and 'nativeBytes' in r else {})}
+                                  for r in results]}, indent=2))
 
 
 if __name__ == '__main__':
