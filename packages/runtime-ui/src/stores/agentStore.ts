@@ -8,10 +8,8 @@ import { create } from 'zustand';
 import { runtimeAPI } from '../api/runtime-api';
 import { privateNativeRuntimeConfiguredAgent, isPrivateNativeRuntimeView } from '../api/private-native-runtime';
 import { getRemoteSessionToken } from '../config/api-auth-storage';
-import { executeTool } from '../hooks/useToolsAPI';
 import { getRemoteRuntime } from '../config/remote-runtime';
 import { crossWindowSync } from './crossWindowSync';
-import { ensureAgentName } from '../utils/agentName';
 import { buildManagedSourceStableKey, resolveManagedAgentSource } from '../utils/aglitWorkspace';
 import { isCanonicalRemoteDeviceSurfacePath } from '../utils/remoteSurfaceScope';
 import { useRemoteScopeStore } from './remoteScopeStore';
@@ -51,8 +49,6 @@ interface AgentState {
   agents: Agent[];
   currentAgentId: string | null;
   upsertAgentFromConfig: (agent: ApiAgent) => void;
-  createAgent: (name?: string, scope?: AgentScope) => Agent;
-  deleteAgent: (id: string) => Promise<void>;
   renameAgent: (id: string, name: string) => void;
   setCurrentAgent: (id: string | null) => void;
   setAgentTools: (id: string, toolIds: string[]) => void;
@@ -343,15 +339,8 @@ const loadAgentsFromBackend = async (): Promise<Agent[]> => {
   }
 
   try {
-    const result = await executeTool({
-      toolName: 'p1_agent',
-      args: { action: 'list' },
-      x_aglit_ai_tool_reason: 'UI: Load agents',
-    });
-    if (!result.success || !result.data) {
-      throw new Error(result.error || 'Failed to load agents');
-    }
-    const rawAgents = (result.data as { agents?: Array<unknown> }).agents ?? [];
+    const result = await runtimeAPI.listAgents();
+    const rawAgents = result.agents ?? [];
     const agents: Agent[] = (rawAgents as Array<{ id?: string; [key: string]: unknown }>)
       .filter(
         (agent): agent is { id: string; [key: string]: unknown } =>
@@ -458,45 +447,6 @@ export const useAgentStore = create<AgentState>()(
           agents: [updatedAgent, ...state.agents],
         };
       });
-    },
-    createAgent: (name?: string, scope: AgentScope = 'local') => {
-      const id =
-        typeof crypto !== 'undefined' && (crypto as any).randomUUID
-          ? (crypto as any).randomUUID()
-          : `${Date.now()}_${Math.random().toString(36).slice(2)}`;
-      const agentName = ensureAgentName(name);
-      const agent: Agent = {
-        id,
-        name: agentName,
-        toolIds: [],
-        toolIdToAgentSpecificToolContext: {},
-        examplePhrases: [],
-        introductionPhrases: [],
-        fillerPhrases: [...DEFAULT_FILLER_PHRASES],
-        assets: [],
-        avatarEmotions: [],
-        avatarActions: [],
-        scope,
-      };
-      set(state => ({ agents: [agent, ...state.agents], currentAgentId: id }));
-      return agent;
-    },
-    deleteAgent: async (id: string) => {
-      // Persist deletion to backend (IPC or REST depending on environment)
-      const result = await executeTool({
-        toolName: 'p1_agent',
-        args: { action: 'delete', agentId: id },
-        x_aglit_ai_tool_reason: 'UI: Delete agent',
-      });
-      if (!result.success) {
-        throw new Error(result.error || 'Failed to delete agent');
-      }
-
-      // If backend deletion succeeded, update local state
-      set(state => ({
-        agents: state.agents.filter(a => a.id !== id),
-        currentAgentId: state.currentAgentId === id ? null : state.currentAgentId,
-      }));
     },
     renameAgent: (id: string, name: string) => {
       set(state => ({ agents: state.agents.map(a => (a.id === id ? { ...a, name } : a)) }));

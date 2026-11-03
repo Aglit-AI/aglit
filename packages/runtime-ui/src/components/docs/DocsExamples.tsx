@@ -1,5 +1,5 @@
 import { CopyableCodeSnippet } from '@/components/CopyableCodeSnippet';
-import { type ToolOutput, executeTool } from '@/hooks/useToolsAPI';
+import { typedApi, type Schemas } from '../../api/desktop-api';
 import { useTypedTranslation } from '@/i18n';
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
@@ -183,9 +183,7 @@ const generateToolArgs = (
   return args;
 };
 
-// Extract the 'list' variant from the discriminated union to access the 'tools' property
-type P1ToolListOutput = Extract<ToolOutput<'p1_tool'>, { action: 'list' }>;
-type ToolListEntry = NonNullable<P1ToolListOutput['tools']>[number];
+type ToolListEntry = Schemas['Tool'];
 
 const buildToolRequest = (
   tool: ToolListEntry,
@@ -262,8 +260,7 @@ const resolveExampleRequest = (request: DocsExampleRequest, context: DocsExample
 
 const extractContext = (
   response: unknown,
-  toolId?: string,
-  requestPath?: string
+  toolId?: string
 ): Partial<DocsExampleContext> => {
   if (!response || typeof response !== 'object') {
     return {};
@@ -329,23 +326,6 @@ const extractContext = (
     updates.toolId = toolIdCandidate;
   }
 
-  if (typeof requestPath === 'string') {
-    const normalizedPath = requestPath.toLowerCase();
-    const profileIdFromResponse =
-      result?.profile?.id ||
-      result?.profileId ||
-      responseObj?.profile?.id ||
-      responseObj?.profileId;
-    if (typeof profileIdFromResponse === 'string' && profileIdFromResponse.trim().length > 0) {
-      updates.profileId = profileIdFromResponse;
-      if (normalizedPath.includes('/browser-profiles')) {
-        updates.browserProfileId = profileIdFromResponse;
-
-      } else if (normalizedPath.includes('/desktop-app-profiles')) {
-        updates.desktopProfileId = profileIdFromResponse;
-      }
-    }
-  }
 
   return updates;
 };
@@ -387,12 +367,8 @@ export function DocsExamples({
     const fetchTools = async () => {
       setLoadingTools(true);
       try {
-        const response = await executeTool({
-          toolName: 'p1_tool',
-          args: { action: 'list' },
-          x_aglit_ai_tool_reason: 'UI: Load tools for docs examples',
-        });
-        const availableTools: ToolListEntry[] = response.data?.tools ?? [];
+        const response = await typedApi.get('/user/tools');
+        const availableTools: ToolListEntry[] = response.tools ?? [];
         const entries = toolIds
           .map(toolId => availableTools.find(tool => tool.id === toolId))
           .filter((tool): tool is ToolListEntry => Boolean(tool))
@@ -521,7 +497,7 @@ export function DocsExamples({
         if (response.ok) {
           setContext(prev => ({
             ...prev,
-            ...extractContext(result, example.id, example.request.path),
+            ...extractContext(result, example.id),
           }));
         }
       } catch (error: unknown) {

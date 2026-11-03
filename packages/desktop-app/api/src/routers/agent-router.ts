@@ -139,6 +139,8 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
         memoryEnabled: agent.memoryEnabled ?? true,
         providerSettings: agent.providerSettings,
         toolIds: agent.toolIds ?? [],
+        toolIdToAgentSpecificToolContext: agent.toolIdToAgentSpecificToolContext ?? {},
+        maxToolResponseSize: agent.maxToolResponseSize,
         enableAutopilotByDefault: agent.enableAutopilotByDefault ?? false,
       } });
     } catch (error) {

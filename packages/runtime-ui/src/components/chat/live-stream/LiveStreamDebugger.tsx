@@ -1,19 +1,16 @@
 import { useTypedTranslation } from '@/i18n';
 
-import { memo, useCallback, useEffect, useMemo, useState } from 'react';
+import { memo, useCallback, useMemo, useState } from 'react';
 
 import type { LiveStream } from '@aglit-ai/types';
 import { Check, ChevronLeft, ChevronRight, Copy, Download, MoreVertical } from 'lucide-react';
 
-import { p1_profileTools } from '../../../generated/tool-client';
-import { useToast } from '../../../hooks/useToast';
-import { isDeferredToolExecutionResult } from '../../../hooks/useToolsAPI';
 import { useProviderSettingsStore } from '../../../stores/providerSettingsStore';
 import { openExternalUrl } from '../../../utils/externalLinks';
 import { Dialog } from '../../Dialog';
 import { SecureImage } from '../../shared/SecureMedia';
 
-type DebuggerTab = 'overview' | 'tools' | 'frames' | 'settings';
+type DebuggerTab = 'overview' | 'tools' | 'frames';
 
 /** Browser bundle IDs - browsers are apps with these specific bundle IDs */
 const BROWSER_BUNDLE_IDS = new Set([
@@ -29,7 +26,6 @@ const isBrowserAppId = (appId: string | undefined): boolean =>
 
 interface LiveStreamDebuggerProps {
   stream: LiveStream;
-  browserProfileId?: string;
   isOpen: boolean;
   onClose: () => void;
 }
@@ -434,118 +430,11 @@ const FramesTab = memo(function FramesTab({ stream }: { stream: LiveStream }) {
 });
 
 /**
- * Settings tab content for browser streams.
- */
-const SettingsTab = memo(function SettingsTab({
-  stream,
-  browserProfileId,
-}: {
-  stream: LiveStream;
-  browserProfileId?: string;
-}) {
-  const { t } = useTypedTranslation();
-  const toast = useToast();
-  const [launching, setLaunching] = useState(false);
-
-  const handleLaunchProfile = useCallback(async () => {
-    if (!browserProfileId) {
-      return;
-    }
-    setLaunching(true);
-    try {
-      const result = await p1_profileTools.profile(
-        {
-          profile: 'browser',
-          action: 'launch',
-          args: {
-            profileId: browserProfileId,
-            headless: false,
-          },
-        },
-        'UI: Launch browser profile from live stream debugger'
-      );
-
-      if (result.success) {
-        toast.success(t('liveStream.browserProfileOpening'));
-      } else {
-        if (
-          result.deferred ||
-          isDeferredToolExecutionResult({ error: result.error, raw: result.raw })
-        ) {
-          return;
-        }
-        toast.error(result.error || t('liveStream.browserProfileFailed'));
-      }
-    } catch (error) {
-      console.error('Failed to open browser profile:', error);
-      toast.error(t('liveStream.browserProfileUnreachable'));
-    } finally {
-      setLaunching(false);
-    }
-  }, [browserProfileId, toast, t]);
-
-  if (stream.appId !== 'browser') {
-    return (
-      <div className="rounded-xl border border-slate-800/70 bg-slate-900/70 p-4 text-sm text-slate-300">
-        {t('liveStream.debugger.settings.unavailable')}
-      </div>
-    );
-  }
-
-  return (
-    <div className="space-y-4">
-      <div className="rounded-2xl border border-slate-800/70 bg-slate-900/60 p-4">
-        <div className="space-y-3">
-          <div>
-            <h3 className="text-sm font-semibold uppercase tracking-wide text-slate-200">
-              {t('liveStream.debugger.settings.manageCredentialsTitle')}
-            </h3>
-            <p className="mt-1 text-sm text-slate-300">
-              {t('liveStream.debugger.settings.manageCredentialsDescription')}
-            </p>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-3">
-            <button
-              type="button"
-              onClick={handleLaunchProfile}
-              disabled={!browserProfileId || launching}
-              className="inline-flex items-center justify-center rounded-lg border border-sky-500/60 bg-sky-500/10 px-4 py-2 text-sm font-semibold text-sky-100 transition-colors hover:border-sky-400 hover:bg-sky-500/20 disabled:cursor-not-allowed disabled:opacity-50"
-            >
-              {launching
-                ? t('liveStream.debugger.settings.opening')
-                : t('liveStream.debugger.settings.openBrowser')}
-            </button>
-            {browserProfileId ? (
-              <span className="text-xs text-slate-400">
-                {t('liveStream.debugger.settings.profileIdLabel')}{' '}
-                <code className="rounded bg-slate-800 px-1.5 py-0.5 text-[11px] text-slate-200">
-                  {browserProfileId}
-                </code>
-              </span>
-            ) : (
-              <span className="text-xs text-amber-300">
-                {t('liveStream.debugger.settings.missingProfileId')}
-              </span>
-            )}
-          </div>
-
-          <p className="text-xs text-slate-400">
-            {t('liveStream.debugger.settings.reuseCookiesHint')}
-          </p>
-        </div>
-      </div>
-    </div>
-  );
-});
-
-/**
  * LiveStreamDebugger - Dialog to inspect stream details, tools, and frames.
  * Only available in development mode.
  */
 export const LiveStreamDebugger = memo(function LiveStreamDebugger({
   stream,
-  browserProfileId,
   isOpen,
   onClose,
 }: LiveStreamDebuggerProps) {
@@ -568,13 +457,6 @@ export const LiveStreamDebugger = memo(function LiveStreamDebugger({
 
   const framesCount = stream.frames?.length ?? 0;
   const annotationsCount = stream.annotations?.length ?? 0;
-  const isBrowserStream = isBrowserAppId(stream.appId);
-
-  useEffect(() => {
-    if (!isBrowserStream && activeTab === 'settings') {
-      setActiveTab('overview');
-    }
-  }, [activeTab, isBrowserStream]);
 
   return (
     <Dialog
@@ -606,13 +488,6 @@ export const LiveStreamDebugger = memo(function LiveStreamDebugger({
               onClick={() => setActiveTab('frames')}
               count={framesCount}
             />
-            {isBrowserStream && (
-              <TabButton
-                label={t('liveStream.debugger.tabs.settings')}
-                isActive={activeTab === 'settings'}
-                onClick={() => setActiveTab('settings')}
-              />
-            )}
           </div>
           <div className="flex items-center gap-2 pb-2">
             <button
@@ -648,9 +523,6 @@ export const LiveStreamDebugger = memo(function LiveStreamDebugger({
         {activeTab === 'overview' && <OverviewTab stream={stream} />}
         {activeTab === 'tools' && <ToolsTab stream={stream} />}
         {activeTab === 'frames' && <FramesTab stream={stream} />}
-        {activeTab === 'settings' && isBrowserStream && (
-          <SettingsTab stream={stream} browserProfileId={browserProfileId} />
-        )}
       </div>
     </Dialog>
   );
@@ -661,10 +533,8 @@ export const LiveStreamDebugger = memo(function LiveStreamDebugger({
  */
 export const LiveStreamDebugButton = memo(function LiveStreamDebugButton({
   stream,
-  browserProfileId,
 }: {
   stream: LiveStream;
-  browserProfileId?: string;
 }) {
   const { t } = useTypedTranslation();
   const developerModeEnabled = useProviderSettingsStore(state => state.developerModeEnabled);
@@ -686,7 +556,6 @@ export const LiveStreamDebugButton = memo(function LiveStreamDebugButton({
       </button>
       <LiveStreamDebugger
         stream={stream}
-        browserProfileId={browserProfileId}
         isOpen={isOpen}
         onClose={() => setIsOpen(false)}
       />

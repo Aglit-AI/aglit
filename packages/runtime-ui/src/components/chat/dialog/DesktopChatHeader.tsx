@@ -33,7 +33,6 @@ import { useProviderSettingsStore } from '../../../stores/providerSettingsStore'
 import { findManagedAgentByIdentity } from '../../../utils/aglitWorkspace';
 import type { PersistedTaskPresentationMetadata } from '../../../utils/persistedTaskTitle';
 import { AnchoredLauncherMenu, LauncherMenuItem } from '../../AnchoredLauncherMenu';
-import type { HomeAgentSettingsDialogKey } from '../../home/HomeAgentSettingsDialogs';
 import { stripPastedTags } from '../PastedContentInput';
 import { ChatHeaderStar } from '../shared/ChatHeaderStar';
 import { HoverScrollTitle } from '../shared/HoverScrollTitle';
@@ -79,7 +78,7 @@ type DesktopChatHeaderBarProps = {
   showDeveloperControls: boolean;
   toolApprovalMode?: ToolApprovalMode;
   onApprovalModeChange?: (mode: 'read_only' | 'intelligent') => void;
-  onOpenPermissionsDialog?: () => void;
+  onOpenEmployeeSettingsDialog?: () => void;
   onOpenAgentSettingsDialog?: () => void;
   onReportIssue?: () => void;
   onCloseWindow?: () => void;
@@ -123,7 +122,7 @@ const DesktopChatHeaderBar = memo(function DesktopChatHeaderBar({
 
 
 
-  onOpenPermissionsDialog,
+  onOpenEmployeeSettingsDialog,
   onOpenAgentSettingsDialog,
   onReportIssue,
   onCloseWindow,
@@ -247,7 +246,7 @@ const DesktopChatHeaderBar = memo(function DesktopChatHeaderBar({
     : undefined;
   const showAgentMenu =
     typeof onApprovalModeChange === 'function' ||
-    typeof onOpenPermissionsDialog === 'function' ||
+    typeof onOpenEmployeeSettingsDialog === 'function' ||
     typeof onOpenAgentSettingsDialog === 'function' ||
     typeof onReportIssue === 'function';
   const whiteForegroundStyle = useMemo(
@@ -528,14 +527,14 @@ const DesktopChatHeaderBar = memo(function DesktopChatHeaderBar({
         >
           <div className="pb-1">
             <div className="px-1">
-              {typeof onOpenPermissionsDialog === 'function' ? (
+              {typeof onOpenEmployeeSettingsDialog === 'function' ? (
                 <LauncherMenuItem
                   icon={<Shield className="h-[11px] w-[11px]" />}
-                  label="Permissions"
+                  label="Employee settings"
                   subtitle="Websites, folders, terminal, apps"
                   onClick={() => {
                     setMenuOpen(false);
-                    onOpenPermissionsDialog();
+                    onOpenEmployeeSettingsDialog();
                   }}
                 />
               ) : null}
@@ -668,7 +667,7 @@ export function DesktopChatHeader({
   onAutopilotToggle,
 }: DesktopChatHeaderProps) {
   const [memoryDialogOpen, setMemoryDialogOpen] = useState(false);
-  const [activeAgentDialog, setActiveAgentDialog] = useState<HomeAgentSettingsDialogKey>(null);
+  const [employeeSettingsOpen, setEmployeeSettingsOpen] = useState(false);
 
   const openSettings = useChatSettingsStore(state => state.openSettings);
   const developerModeEnabled = useProviderSettingsStore(state => state.developerModeEnabled);
@@ -810,7 +809,7 @@ export function DesktopChatHeader({
         showDeveloperControls={developerModeEnabled}
         toolApprovalMode={toolApprovalMode}
         onApprovalModeChange={handleApprovalModeChange}
-        onOpenPermissionsDialog={() => setActiveAgentDialog('security')}
+        onOpenEmployeeSettingsDialog={() => setEmployeeSettingsOpen(true)}
         onOpenAgentSettingsDialog={handleOpenMemory}
         onReportIssue={onReportIssue}
         onCloseWindow={handleCloseWindow}
@@ -826,10 +825,10 @@ export function DesktopChatHeader({
         initialAgentConfig={agentForDialogs}
       /></Suspense> : null}
 
-      {activeAgentDialog ? <Suspense fallback={null}><HomeAgentSettingsDialogs
+      {employeeSettingsOpen ? <Suspense fallback={null}><HomeAgentSettingsDialogs
         agent={agentForDialogs}
-        activeDialog={activeAgentDialog}
-        onClose={() => setActiveAgentDialog(null)}
+        isOpen={employeeSettingsOpen}
+        onClose={() => setEmployeeSettingsOpen(false)}
       /></Suspense> : null}
     </>
   );

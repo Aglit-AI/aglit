@@ -50,6 +50,7 @@
     "scripts"
   ],
   "dependencies": {
+    "@aglit-ai/runtime-api": "workspace:*",
     "@aglit-ai/types": "workspace:*",
     "@aglit-ai/sdk": "workspace:*",
     "adm-zip": "^0.6.1",

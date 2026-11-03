@@ -1,3 +1,4 @@
+import { createMobileEmployeeTool } from './on-device-computer/employeeTool';
 import { BrowserAccount } from './on-device-computer/browserAccount';
 import { useMobileComputers } from './on-device-computer/useMobileComputers';
 import { MobileLegalDocuments, useMobileLegalDocuments } from './components/MobileLegalDocuments';
@@ -2743,6 +2744,47 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
       signing: signingKeysRef.current,
       encryption: encryptionKeysRef.current,
     }), []);
+  const nativeEmployeeTool = useMemo(() => remoteEmployeeAccount ? createMobileEmployeeTool(
+    getNativeDeviceReadContext,
+    () => {
+      const value = mobileRosterRef.current;
+      if (value.account !== remoteEmployeeAccount || value.owner !== remoteEmployeeAccount || !value.loaded || value.error) throw new Error('Employee list unavailable');
+      return value.devices.map(device => ({ id: device.deviceId, name: device.deviceName, team: device.employeeTeam?.name || 'Personal Team' }));
+    },
+    async (deviceId, signal) => {
+      if (signal?.aborted) throw new Error('Employee action stopped');
+      const captured = getNativeDeviceReadContext();
+      const assertCurrent = () => {
+        const current = getNativeDeviceReadContext(), roster = mobileRosterRef.current;
+        if (captured.accountId !== remoteEmployeeAccount || current.accountId !== captured.accountId || current.scopeId !== captured.scopeId ||
+            current.signing !== captured.signing || current.encryption !== captured.encryption ||
+            roster.account !== remoteEmployeeAccount || roster.owner !== remoteEmployeeAccount || !roster.loaded || roster.error ||
+            !current.deviceIds.includes(deviceId)) throw new Error('Employee account scope changed');
+      };
+      assertCurrent();
+      const old = captured.sessions[deviceId];
+      if (old?.sessionToken && old.serverPublicKey && old.verifiedAccountId === captured.accountId && /^[0-9a-f]{64}$/.test(old.verifiedIdentityFingerprint ?? '')) return;
+      const clientInstanceId = clientInstanceIdRef.current;
+      if (!clientInstanceId || !captured.signing?.privateKeyBase64 || !captured.signing.publicKeyBase64 ||
+          !captured.encryption?.privateKeyBase64 || !captured.encryption.publicKeyBase64) throw new Error('Native client keys unavailable');
+      const controller = new AbortController(), timer = setTimeout(() => controller.abort(), 15000);
+      const abort = () => controller.abort();
+      signal?.addEventListener('abort', abort, { once: true });
+      if (signal?.aborted) controller.abort();
+      try {
+        const session = await bootstrapVerifiedMobileDeviceSession({
+          accountId: remoteEmployeeAccount, deviceId, clientInstanceId,
+          signing: { privateKeyBase64: captured.signing.privateKeyBase64, publicKeyBase64: captured.signing.publicKeyBase64, algorithm: captured.signing.algorithm },
+          encryption: { privateKeyBase64: captured.encryption.privateKeyBase64, publicKeyBase64: captured.encryption.publicKeyBase64 },
+          headers: captured.headers, signal: controller.signal,
+          isCurrent: () => { try { assertCurrent(); return !controller.signal.aborted; } catch { return false; } },
+          authenticate: (target, options) => requestRemoteAuthenticate(target, { ...options, credentials: 'omit' }),
+        });
+        assertCurrent();
+        persistRemoteSessionMap({ ...remoteSessionByDeviceRef.current, [deviceId]: session });
+      } finally { clearTimeout(timer); signal?.removeEventListener('abort', abort); }
+    }
+  ) : undefined, [remoteEmployeeAccount, getNativeDeviceReadContext, persistRemoteSessionMap]);
   const nativeDeviceRefreshRef = useRef(new Map<string, Promise<void>>());
   const onNativeDeviceRead = useCallback(async (message: unknown) => {
     const controller = new AbortController();
@@ -2977,7 +3019,7 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
       <Pressable accessibilityRole="button" onPress={localComputers.retry}><Text>Retry setup</Text></Pressable>
     </View>;
     if (localComputers.visible && localComputers.active && localComputers.computers) {
-      return <NativeComputerHostPage key={localComputers.active.accountNamespace + ':' + localComputers.active.id}
+      return <NativeComputerHostPage employeeTool={nativeEmployeeTool} key={localComputers.active.accountNamespace + ':' + localComputers.active.id}
         onDiagnostic={reportNativeComputerDiagnostic}
         editRequest={localComputers.editRequest} computerRef={localComputers.active} computers={localComputers.computers} onNamed={localComputers.renamed}
         sourceUrl={`${((__DEV__ && process.env.EXPO_PUBLIC_NATIVE_RUNTIME_UI_URL) || REMOTE_SURFACE_HOST_URL).replace(/\/+$/, '')}/setup/local-employee?client=mobile`}
@@ -3060,7 +3102,7 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
           aglit_session_id: publicSessionIdRef.current ?? '',
           aglit_public_chat_session: publicSessionIdRef.current ?? '',
           aglit_csrf_token: csrfTokenRef.current ?? '',
-        } } : null}><NativeComputerHostPage key={localComputers.active.accountNamespace + ':' + localComputers.active.id}
+        } } : null}><NativeComputerHostPage employeeTool={nativeEmployeeTool} key={localComputers.active.accountNamespace + ':' + localComputers.active.id}
           onDiagnostic={reportNativeComputerDiagnostic}
           editRequest={localComputers.editRequest} computerRef={localComputers.active} computers={mobileEmployeeComputers} onNamed={localComputers.renamed}
           sourceUrl={`${((__DEV__ && process.env.EXPO_PUBLIC_NATIVE_RUNTIME_UI_URL) || REMOTE_SURFACE_HOST_URL).replace(/\/+$/, '')}/setup/local-employee?client=mobile`} onClose={localComputers.close} /></BrowserAccount.Provider>}

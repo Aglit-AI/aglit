@@ -1,5 +1,6 @@
 'use strict';
 const { CodexAdapter } = require('./codex-adapter.cjs');
+const { visibleUserMessage } = require('./prompt.cjs');
 
 /** Scope is supplied by the admitted runtime, never by HTTP input or the saved pointer itself. */
 function validateCodexHistoryBinding(binding, scope) {
@@ -103,7 +104,8 @@ class CodexHistory {
       const content = item.type === 'agentMessage' ? item.text :
         (item.content ?? []).filter(part => part.type === 'text').map(part => part.text).join('\n');
       if (typeof content !== 'string') throw new Error('Invalid native message');
-      messages.push({ id, role: item.type === 'userMessage' ? 'user' : 'assistant', content,
+      messages.push({ id, role: item.type === 'userMessage' ? 'user' : 'assistant',
+        content: item.type === 'userMessage' ? visibleUserMessage(content) : content,
         timestamp: typeof entry.startedAtMs === 'number' ? new Date(entry.startedAtMs).toISOString() : date(thread.createdAt),
         finalized: true, messageType: 'message',
         ...(item.clientId ? { clientMessageId: item.clientId } : {}),

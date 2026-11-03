@@ -32,7 +32,6 @@ import {
   Puzzle,
   Settings,
   Terminal,
-  Tv,
   User,
   Wrench,
 } from 'lucide-react';
@@ -835,10 +834,6 @@ export const Sidebar = memo(function Sidebar({
     'apps',
     'browser',
     'container',
-    'devices',
-    'devices-tv',
-    'devices-smart-home',
-    'devices-printers',
   ];
   const isSecuritySectionActive = securityGroupViews.includes(currentView);
   const isWorkspacesSectionActive = isActiveView('aglits');
@@ -866,12 +861,6 @@ export const Sidebar = memo(function Sidebar({
       label: t('common.sidebar.security.items.apps.label'),
       Icon: Puzzle,
       title: t('common.sidebar.security.items.apps.description'),
-    },
-    {
-      view: 'devices',
-      label: 'Devices',
-      Icon: Tv,
-      title: 'TVs, printers, and smart home devices',
     },
     {
       view: 'browser',

@@ -1,3 +1,12 @@
+/** The desktop harness supplies browser, computer, file and shell capabilities. */
+export const AGLIT_MCP_TOOL_IDS = [
+  'p1_system', 'p1_employee', 'p1_task', 'p1_todo', 'p1_chat', 'p1_passwords',
+] as const;
+
+export function isAglitMcpTool(toolId: string): boolean {
+  return (AGLIT_MCP_TOOL_IDS as readonly string[]).includes(toolId);
+}
+
 /** Canary restrictions only narrow the local bridge; backend authorization remains authoritative. */
 export function selectDeployCanaryAgent(metadata: unknown): string {
   const payload = metadata as { success?: unknown; agents?: unknown } | null;
@@ -56,7 +65,7 @@ export function resolveMcpCatalogToolIds(
     }
     return ['p1_system'];
   }
-  return [...new Set<string>([...(Array.isArray(configured) ? configured : []), ...alwaysEnabled])];
+  return [...new Set<string>([...(Array.isArray(configured) ? configured : []), ...alwaysEnabled])].filter(isAglitMcpTool);
 }
 
 export function assertDeployCanaryCall(

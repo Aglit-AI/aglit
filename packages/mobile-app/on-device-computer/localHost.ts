@@ -25,6 +25,7 @@ export type DesktopSurface = { tag: number; width: number; height: number; input
 
 const computers = new Map<string, Promise<OnDeviceComputer>>();
 const taskStores = new Map<string, Promise<NativeTaskStore>>();
+const employeeTools = new Map<string, import('./employeeTool').MobileEmployeeTool>();
 const taskTools = new Map<string, import('./provider').MobileCodexSession['taskTool']>();
 const sessionStores = new Map<string, Promise<NativeSessionStore>>();
 const missingSnapshots = new Map<string, Set<MissingSnapshotKind>>();
@@ -48,9 +49,10 @@ export function getLocalComputer(computerRef?: LocalComputerRef) {
   return opening;
 }
 export type NativeRuntimeDiagnostic = { operationId: string; status: number; error?: string; tool?: string; action?: string };
-export async function openLocalHost(report?: (event: NativeRuntimeDiagnostic) => void, computerRef?: LocalComputerRef) {
+export async function openLocalHost(report?: (event: NativeRuntimeDiagnostic) => void, computerRef?: LocalComputerRef, employeeTool?: import('./employeeTool').MobileEmployeeTool) {
   await requireMobileComputerTerms();
   const key = cacheKey(computerRef);
+  if (employeeTool) employeeTools.set(key, employeeTool); else employeeTools.delete(key);
   const runtime = await getLocalComputer(computerRef);
   let sessions = sessionStores.get(key);
   if (!sessions) { sessions = (async () => {
@@ -63,7 +65,7 @@ export async function openLocalHost(report?: (event: NativeRuntimeDiagnostic) =>
         requestUserInput: (request, signal) => store.requestUserInput(sessionId, request, signal),
         setChatTitle: title => store.setChatTitle(sessionId, title),
         todoTool: { execute: input => store.todo(sessionId, input) },
-        clientMessageId, threadId, timing, taskTool: taskTools.get(key), instructions: mobileComputerInstructions(runtime.state().assistant_name, runtime.state().system_prompt) + (taskId ? `\nThis chat belongs to saved local task ${JSON.stringify(taskId)}. Inspect it with p1_task get. A finished response does not complete the task. For a one-time task, use p1_task update with status completed only after verifying the requested work is done. If you need login, approval, or user input, explain that and leave the task open. Keep recurring tasks active.` : ''),
+        clientMessageId, threadId, timing, employeeTool: employeeTools.get(key), taskTool: taskTools.get(key), instructions: mobileComputerInstructions(runtime.state().assistant_name, runtime.state().system_prompt) + (taskId ? `\nThis chat belongs to saved local task ${JSON.stringify(taskId)}. Inspect it with p1_task get. A finished response does not complete the task. For a one-time task, use p1_task update with status completed only after verifying the requested work is done. If you need login, approval, or user input, explain that and leave the task open. Keep recurring tasks active.` : ''),
         publish: normalizeNativeHarnessEvents(publish),
       }),
     });
@@ -228,7 +230,8 @@ export async function openLocalHost(report?: (event: NativeRuntimeDiagnostic) =>
       report?.({ operationId: 'ensureDesktopLiveStream', status: 503, error: error instanceof Error ? error.message : 'Unable to announce the mini desktop' });
     }
   });
-  const base = createMobileNativeRuntime({ computer: runtime, sessions: store, tasks, voiceAvailable: async () => codexVoicePlanEligible(await mobileCodexVoicePlan(computerRef?.accountNamespace)), memories: () => runtime.codexMemories(), updateMemory: input => runtime.updateCodexMemory(input), updateName: name => runtime.updateName(name), updateSystemPrompt: prompt => runtime.updateSystemPrompt(prompt), settings: () => runtime.agentSettings(), updateApprovalSettings: settings => runtime.updateApprovalSettings(settings), updateSkillNotes: text => runtime.updateSkillNotes(text), models: () => runtime.providerModels(), updateModelSelection: (provider, model) => runtime.updateModelSelection(provider, model), state: () => runtime.state(), validate: validateNativeInput, report });
+  const base = createMobileNativeRuntime({
+    employeeTool: employeeTools.get(key), computer: runtime, sessions: store, tasks, voiceAvailable: async () => codexVoicePlanEligible(await mobileCodexVoicePlan(computerRef?.accountNamespace)), memories: () => runtime.codexMemories(), updateMemory: input => runtime.updateCodexMemory(input), updateName: name => runtime.updateName(name), updateSystemPrompt: prompt => runtime.updateSystemPrompt(prompt), settings: () => runtime.agentSettings(), updateApprovalSettings: settings => runtime.updateApprovalSettings(settings), updateSkillNotes: text => runtime.updateSkillNotes(text), models: () => runtime.providerModels(), updateModelSelection: (provider, model) => runtime.updateModelSelection(provider, model), state: () => runtime.state(), validate: validateNativeInput, report });
   type VoiceCall = { callId: string; sessionId: string; preparing: boolean; negotiated?: boolean; accountPlan?: string;
     owner?: ReturnType<typeof createCodexVoiceGateway>; unsubscribe?: () => void };
   let voiceCall: VoiceCall | undefined;
@@ -334,7 +337,7 @@ export async function openLocalHost(report?: (event: NativeRuntimeDiagnostic) =>
         ...(typeof action === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(action) ? { action } : {}) });
       return result;
     },
-    invalidate() { if (!alive) return; alive = false; voice.close(); clearPreviewRetry(); void tasks.close(); if (taskStores.get(key) === openingTasks) { taskStores.delete(key); taskTools.delete(key); } taskForeground.remove(); previewRevision++; queuedPreview = null; pendingPreview = null; unsubscribeBrowserStreams(); unsubscribeActivity(); activity.invalidate(); base.invalidate(); void streams.invalidate().catch(() => {}); surface = null; windowSurface = null; },
+    invalidate() { if (!alive) return; alive = false; voice.close(); clearPreviewRetry(); void tasks.close(); if (taskStores.get(key) === openingTasks) { taskStores.delete(key); taskTools.delete(key); employeeTools.delete(key); } taskForeground.remove(); previewRevision++; queuedPreview = null; pendingPreview = null; unsubscribeBrowserStreams(); unsubscribeActivity(); activity.invalidate(); base.invalidate(); void streams.invalidate().catch(() => {}); surface = null; windowSurface = null; },
   };
   return { computer: runtime, bridge, releaseViewers: () => streams.releaseViewers(),
     get storageRecoveryNotice() {

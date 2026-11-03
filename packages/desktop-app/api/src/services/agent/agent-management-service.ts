@@ -51,7 +51,7 @@ import {
 } from '../tool/tool-input-schema-validation';
 import { TaskService } from '../task/task-service';
 import { requireBiometricToolApproval } from '../tool/first-party-providers/system/tools/biometric-approval';
-import { validateToolInputArgs } from '../tool/first-party-providers/system/tools/execute-tools';
+import { validateToolInputArgs } from '../../utils/tool-input-validation';
 import { PausedToolService, PendingApprovalEntry } from '../../runtime/desktop-approvals';
 
 import { LiveStreamControllerService } from '../live-stream/live-stream-controller-service';
@@ -65,7 +65,6 @@ import {
   getManagedWorkspaceAgent,
   isManagedAgentId,
 } from '../workspace/workspace-service';
-import { LocalToolsProviderService } from '../tool/local-tools-provider-service';
 import type {
   PersistedStreamSnapshot,
   RemoteAccessService,
@@ -996,8 +995,6 @@ export class AgentManagementService {
   private liveStreamControllerService: LiveStreamControllerService | null;
   constructor(
     private toolsProviderService: ToolsProviderService | null,
-    @inject(delay(() => LocalToolsProviderService))
-    private localToolsProviderService: LocalToolsProviderService | null,
     @inject('StorageManager') private storageManager: FileStorageManager,
     private toolApprovalService: PausedToolService,
     @inject('LiveStreamControllerService') liveStreamController?: LiveStreamControllerService,
@@ -4620,28 +4617,6 @@ export class AgentManagementService {
     };
   }
 
-  private describeCustomToolTarget(customToolName: string): string | null {
-    const normalized = customToolName
-      .trim()
-      .replace(/^custom_web_/i, '')
-      .replace(/^custom_/i, '')
-      .replace(/[_-]+/g, ' ')
-      .trim();
-    if (!normalized) {
-      return null;
-    }
-
-    return normalized
-      .split(/\s+/)
-      .map(token => {
-        if (token.length <= 3) {
-          return token.toUpperCase();
-        }
-        return token.charAt(0).toUpperCase() + token.slice(1);
-      })
-      .join(' ');
-  }
-
   private validateSheetsImageRequestBeforeApproval(
     toolName: string,
     args: Record<string, unknown>
@@ -4673,126 +4648,14 @@ export class AgentManagementService {
   }
 
   private async validateCustomToolInvocationBeforeApproval(
-    args: Record<string, any>,
-    toolsProviderService: ToolsProviderService
+    _args: Record<string, any>,
+    _toolsProviderService: ToolsProviderService
   ): Promise<CallToolResult | null> {
-    const action = typeof args.action === 'string' ? args.action.trim() : '';
-    const providedTopLevelParameters = Object.keys(args);
-
-    if (!action) {
-      return this.buildToolValidationErrorResult({
-        code: 'SCHEMA_VALIDATION_FAILED',
-        error: 'Schema validation failed: missing required parameter(s): action',
-        missingParameters: ['action'],
-        requiredParameters: ['action'],
-        providedParameters: providedTopLevelParameters,
-        toolId: 'p1_custom',
-      });
-    }
-
-    if (action !== 'invoke' && action !== 'get_schema') {
-      return null;
-    }
-
-    const customToolName =
-      typeof args.x_aglit_tool_name === 'string' ? args.x_aglit_tool_name.trim() : '';
-    if (!customToolName) {
-      return this.buildToolValidationErrorResult({
-        code: 'SCHEMA_VALIDATION_FAILED',
-        error: 'Schema validation failed: missing required parameter(s): x_aglit_tool_name',
-        missingParameters: ['x_aglit_tool_name'],
-        requiredParameters: ['x_aglit_tool_name'],
-        providedParameters: providedTopLevelParameters,
-        toolId: 'p1_custom',
-      });
-    }
-
-    const resolvedCustomTool = await toolsProviderService.findTool(customToolName);
-    const resolvedLocalCustomTool =
-      resolvedCustomTool || typeof this.localToolsProviderService?.findCustomTool !== 'function'
-        ? null
-        : await this.localToolsProviderService.findCustomTool(customToolName);
-    const isResolvedCustomTool = Boolean(
-      resolvedCustomTool &&
-      (resolvedCustomTool.providerType === 'local' ||
-        resolvedCustomTool.providerId === 'local' ||
-        resolvedCustomTool.id.startsWith('custom_'))
-    );
-    const hasResolvedLocalCustomTool = Boolean(resolvedLocalCustomTool);
-    if (!isResolvedCustomTool && !hasResolvedLocalCustomTool) {
-      const targetLabel = this.describeCustomToolTarget(customToolName);
-      const nextStepHint = targetLabel
-        ? `Custom tool "${customToolName}" is unavailable. Continue with p1_codex_browser for the same ${targetLabel} flow. Read its native API documentation before acting.`
-        : `Custom tool "${customToolName}" is unavailable. Continue with p1_codex_browser web control for the same task. Read its native API documentation before acting.`;
-      return this.buildToolValidationErrorResult({
-        code: 'INVALID_TOOL_REFERENCE',
-        error: `Invalid custom tool reference: ${customToolName}`,
-        providedParameters: providedTopLevelParameters,
-        toolId: 'p1_custom',
-        invalidParameter: 'x_aglit_tool_name',
-        fallbackToolId: 'p1_codex_browser',
-        fallbackReason: 'custom_tool_unavailable',
-        nextStepHint,
-      });
-    }
-
-    if (action !== 'invoke') {
-      return null;
-    }
-
-    const resolvedCustomToolReference = resolvedCustomTool ?? {
-      id: resolvedLocalCustomTool!.id,
-      inputSchema: resolvedLocalCustomTool!.tool?.inputSchema,
-      isReadOnly: resolvedLocalCustomTool!.tool?.isReadOnly,
-    };
-
-    const payload =
-      args.payload && typeof args.payload === 'object' && !Array.isArray(args.payload)
-        ? (args.payload as Record<string, unknown>)
-        : {};
-    const payloadAction =
-      typeof payload.action === 'string' ? payload.action.trim().toLowerCase() : undefined;
-    const sheetsValidationFailure = this.validateSheetsImageRequestBeforeApproval(
-      resolvedCustomToolReference.id,
-      payload
-    );
-    if (sheetsValidationFailure) {
-      return sheetsValidationFailure;
-    }
-    const customInvokeReadOnly = this.resolveAutoExecuteSetting(
-      resolvedCustomToolReference.isReadOnly,
-      payloadAction
-    );
-    const customInvokeApprovalPolicy = this.resolveInputSchemaActionApprovalPolicy(
-      resolvedCustomToolReference.inputSchema,
-      payload
-    );
-    delete args.__customToolInvokeReadOnly;
-    delete args.__customToolApprovalPolicy;
-    this.customInvokeApprovalHints.set(args, {
-      readOnly: customInvokeReadOnly === true,
-      approvalPolicy: customInvokeApprovalPolicy,
-    });
-
-    const requiredFields = getRequiredSchemaFields(resolvedCustomToolReference.inputSchema);
-    if (requiredFields.length === 0) {
-      return null;
-    }
-
-    const missingRequiredFields = requiredFields.filter(field =>
-      isMissingRequiredValue(payload[field])
-    );
-    if (missingRequiredFields.length === 0) {
-      return null;
-    }
-
     return this.buildToolValidationErrorResult({
-      code: 'SCHEMA_VALIDATION_FAILED',
-      error: `Schema validation failed: missing required parameter(s): ${missingRequiredFields.join(', ')}`,
-      missingParameters: missingRequiredFields,
-      requiredParameters: requiredFields,
-      providedParameters: Object.keys(payload),
-      toolId: resolvedCustomToolReference.id,
+      code: 'INVALID_TOOL_REFERENCE',
+      error: 'Custom tools have been retired. Use the harness or built-in tools.',
+      providedParameters: [],
+      toolId: 'p1_custom',
     });
   }
 

@@ -25,8 +25,6 @@ import {
 import { DEFAULT_MAX_TOOL_RESPONSE_SIZE } from './tool-response-size';
 import { buildPresentationToolReason } from './tool-reason';
 import { FirstPartyToolsProviderService } from './first-party-tools-provider-service';
-import { LocalToolsProviderService } from './local-tools-provider-service';
-import { ThirdPartyMcpToolsProviderService } from './third-party-mcp-tools-provider-service';
 import type { AgentManagementService } from '../agent/agent-management-service';
 import { ToolExecutionStreamingInterceptor } from './tool-execution-streaming-interceptor';
 import { ToolMetricsService } from './tool-metrics-service';
@@ -91,10 +89,6 @@ export class ToolsProviderService extends ToolRegistry {
   constructor(
     @inject(FirstPartyToolsProviderService)
     private readonly firstPartyProvider: FirstPartyToolsProviderService,
-    @inject(delay(() => LocalToolsProviderService))
-    private readonly localProvider: LocalToolsProviderService,
-    @inject(ThirdPartyMcpToolsProviderService)
-    private readonly thirdPartyProvider: ThirdPartyMcpToolsProviderService,
     @inject('AgentManagementService')
     private readonly agentManagementService: AgentManagementService,
     @inject(delay(() => ToolExecutionStreamingInterceptor))
@@ -112,8 +106,6 @@ export class ToolsProviderService extends ToolRegistry {
   ) {
     super([
       { type: 'first-party', adapter: firstPartyProvider },
-      { type: 'local', adapter: localProvider },
-      { type: 'third-party', adapter: thirdPartyProvider },
     ]);
   }
 
@@ -787,48 +779,6 @@ export class ToolsProviderService extends ToolRegistry {
       }
       throw error;
     }
-  }
-
-  async getProvider(providerId: string) {
-    return this.thirdPartyProvider.getProvider(providerId);
-  }
-
-  async addProvider(config: Parameters<ThirdPartyMcpToolsProviderService['addProvider']>[0]) {
-    const provider = await this.thirdPartyProvider.addProvider(config);
-    await this.refreshToolCache();
-    return provider;
-  }
-
-  async removeProvider(providerId: string) {
-    const result = await this.thirdPartyProvider.removeProvider(providerId);
-    await this.refreshToolCache();
-    return result;
-  }
-
-  async initiateOAuth(providerId: string) {
-    return this.thirdPartyProvider.initiateOAuth(providerId);
-  }
-
-  async completeOAuth(code: string, state: string) {
-    return this.thirdPartyProvider.completeOAuth(code, state);
-  }
-
-  async handleOAuthCallback(code: string, state: string) {
-    return this.thirdPartyProvider.handleOAuthCallback(code, state);
-  }
-
-  async testConnection(providerId: string) {
-    return this.thirdPartyProvider.testConnection(providerId);
-  }
-
-  async getProviderStatus() {
-    return this.thirdPartyProvider.getProviderStatus();
-  }
-
-  async reconnectProvider(providerId: string) {
-    const result = await this.thirdPartyProvider.reconnectProvider(providerId);
-    await this.refreshToolCache();
-    return result;
   }
 
   private recordToolExecutionMetric(

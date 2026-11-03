@@ -10,6 +10,7 @@ type Schema = Record<string, unknown>;
 type RuntimeOptions = {
   sessions: NativeSessionStore;
   tasks?: NativeTaskStore;
+  employeeTool?: import('./employeeTool').MobileEmployeeTool;
   computer?: { state(): unknown; desktopState(): unknown };
   updateMemory?(input: { name: string; text: string; expectedText: string }): Promise<void>;
   memories?(): Promise<import('@aglit-ai/types').RuntimeApi.GetAgentCodexMemoriesOutput>;
@@ -191,7 +192,7 @@ export function createMobileNativeRuntime(options: RuntimeOptions): PrivateNativ
             if (!closed(body, ['jsonrpc', 'id', 'method', 'params', 'context', '_meta']) || body.jsonrpc !== '2.0' || body.method !== 'tools/call' || typeof body.id !== 'string' || body.id.length > 256)
               throw new Error('Invalid native tool envelope');
             if (!closed(params, ['name', 'arguments'])) throw new Error('Invalid native tool parameter fields');
-            if (!['p1_task', 'p1_todo', 'p1_system'].includes(String((params as Record<string, unknown>).name))) {
+            if (!['p1_task', 'p1_todo', 'p1_system', 'p1_employee'].includes(String((params as Record<string, unknown>).name))) {
               const knownNames = ['p1_terminal', 'p1_file', 'p1_desktop', 'p1_browser', 'p1_codex_browser', 'p1_codex_computer', 'p1_livestream'];
               const name = (params as Record<string, unknown>).name;
               throw new Error('Unsupported native tool name: ' + (typeof name === 'string' && (knownNames.includes(name) || /^(?:aglit[._])?p1_[a-z_]{1,48}$/.test(name)) ? name : typeof name));
@@ -218,6 +219,9 @@ export function createMobileNativeRuntime(options: RuntimeOptions): PrivateNativ
               else if (values.action === 'set_chat_title' && Object.keys(values).every(key => ['action', 'title'].includes(key))) data = await sessions.setChatTitle(selectors[0] as string, values.title as string);
               else if (values.action === 'stop_session' && Object.keys(values).every(key => ['action', 'sessionId'].includes(key)) && (values.sessionId === undefined || values.sessionId === selectors[0])) { sessions.stop(selectors[0] as string); data = { action: 'stop_session', success: true }; }
               else throw new Error('Unsupported native system action');
+            } else if (name === 'p1_employee') {
+              if (!options.employeeTool) throw new Error('Employee communication unavailable');
+              data = await options.employeeTool.execute(values);
             } else data = name === 'p1_todo' ? await sessions.todo(selectors[0] as string, values) : await options.tasks!.execute(values);
             return response(200, { jsonrpc: '2.0', id: body.id, result: { content: [{ type: 'text', text: JSON.stringify(data) }], _meta: { result: data } } });
           }
