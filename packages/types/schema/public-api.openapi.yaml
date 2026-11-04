@@ -3659,13 +3659,13 @@ components:
         minLength: 1
   schemas:
     SubscriptionAccessStatus:
-      description: Authenticated account eligibility shared across platforms. The bundled free-release policy may grant access without a purchase; hasSubscription always describes verified store ownership.
+      description: Authenticated account eligibility shared across platforms. The bundled free-release policy may grant access without a purchase; hasSubscription always describes verified subscription ownership.
       type: object
       additionalProperties: false
       required: [userId, hasSubscription, teamExempt, trialStartedAt, trialExpiresAt, trialActive, entitled, store, expiresAt, productId, appleAccountToken, googleAccountId]
       properties:
         userId: { type: string }
-        hasSubscription: { type: boolean, description: Actual active store subscription; free-release access never creates paid ownership. }
+        hasSubscription: { type: boolean, description: Actual active verified subscription; free-release access never creates paid ownership. }
         teamExempt: { type: boolean, const: false, deprecated: true, description: Team membership does not grant subscription access. }
         trialStartedAt: { type: [number, 'null'], description: Effective account trial start in Unix milliseconds; defaults to Aglit account creation. }
         trialExpiresAt: { type: [number, 'null'], description: End of the persisted account trial in Unix milliseconds; existing grants remain unchanged. }
@@ -3891,8 +3891,8 @@ components:
     PipelineListenerContinuation: {"type":"object","additionalProperties":false,"required":["parentJobId","parentUpdatedAt","parentSource","parentBuildPid","parentBuildBirthDigest","parentBuildPlanDigest","continuedAt"],"properties":{"parentJobId":{"type":"string","pattern":"^[A-Za-z0-9._-]{1,128}$"},"parentUpdatedAt":{"type":"integer","minimum":1},"parentSource":{"type":"string","pattern":"^[a-f0-9]{40}$"},"parentBuildPid":{"type":"integer","minimum":1},"parentBuildBirthDigest":{"type":"string","pattern":"^[a-f0-9]{64}$"},"parentBuildPlanDigest":{"type":"string","pattern":"^[a-f0-9]{64}$"},"continuedAt":{"type":"integer","minimum":1},"kind":{"const":"windows-detached-original-v1"},"parentInspection":{"$ref":"#/components/schemas/PipelineListenerHandoffInspection"}},"dependentRequired":{"kind":["parentInspection"],"parentInspection":["kind"]}}
     PipelineListenerUpdate:
       oneOf:
-        - {"type":"object","additionalProperties":false,"required":["state","source","deviceId","physicalHost","revision","requestedAt","updatedAt","oldPid","newPid","reason"],"properties":{"state":{"enum":["waiting-idle","staging-build","handoff-build","build-ready","staging","handoff","verified"]},"source":{"type":"string","pattern":"^[a-f0-9]{40}$"},"deviceId":{"const":"6274c588cc041450"},"physicalHost":{"const":"allens-macbook-pro.tailnet.ts.net"},"revision":{"type":"integer","minimum":0},"requestedAt":{"type":"integer"},"updatedAt":{"type":"integer"},"oldPid":{"type":["integer","null"],"minimum":1},"newPid":{"type":["integer","null"],"minimum":1},"reason":{"enum":["none","original-command-busy","original-feature-busy","native-outcome-unconfirmed"]},"version":{"const":2},"buildOldPid":{"type":["integer","null"],"minimum":1},"buildNewPid":{"type":["integer","null"],"minimum":1},"buildBirthDigest":{"type":["string","null"],"pattern":"^[a-f0-9]{64}$"},"newBirthDigest":{"type":["string","null"],"pattern":"^[a-f0-9]{64}$"}}}
-        - {"type":"object","additionalProperties":false,"required":["state","source","deviceId","physicalHost","revision","requestedAt","updatedAt","oldPid","newPid","reason","version"],"properties":{"state":{"enum":["waiting-idle","staging-build","handoff-build","build-ready","staging","handoff","verified"]},"source":{"type":"string","pattern":"^[a-f0-9]{40}$"},"deviceId":{"const":"ecc0ab8810cb1ebf"},"physicalHost":{"const":"allens-windows.tailnet.ts.net"},"revision":{"type":"integer","minimum":0},"requestedAt":{"type":"integer"},"updatedAt":{"type":"integer"},"oldPid":{"type":["integer","null"],"minimum":1},"newPid":{"type":["integer","null"],"minimum":1},"reason":{"enum":["none","original-command-busy","original-feature-busy","native-outcome-unconfirmed"]},"version":{"const":3},"buildOldPid":{"type":["integer","null"],"minimum":1},"buildNewPid":{"type":["integer","null"],"minimum":1},"buildBirthDigest":{"type":["string","null"],"pattern":"^[a-f0-9]{64}$"},"newBirthDigest":{"type":["string","null"],"pattern":"^[a-f0-9]{64}$"},"profile":{"$ref":"#/components/schemas/PipelineWindowsDesktopProfile"}}}
+        - {"type":"object","additionalProperties":false,"required":["state","source","deviceId","physicalHost","revision","requestedAt","updatedAt","oldPid","newPid","reason"],"properties":{"state":{"enum":["waiting-idle","staging-build","handoff-build","build-ready","staging","handoff","verified"]},"source":{"type":"string","pattern":"^[a-f0-9]{40}$"},"deviceId":{"type":"string","pattern":"^[a-f0-9]{16}$"},"physicalHost":{"type":"string","pattern":"^[a-z0-9-]+\\.tailnet\\.ts\\.net$","maxLength":253},"revision":{"type":"integer","minimum":0},"requestedAt":{"type":"integer"},"updatedAt":{"type":"integer"},"oldPid":{"type":["integer","null"],"minimum":1},"newPid":{"type":["integer","null"],"minimum":1},"reason":{"enum":["none","original-command-busy","original-feature-busy","native-outcome-unconfirmed"]},"version":{"const":2},"buildOldPid":{"type":["integer","null"],"minimum":1},"buildNewPid":{"type":["integer","null"],"minimum":1},"buildBirthDigest":{"type":["string","null"],"pattern":"^[a-f0-9]{64}$"},"newBirthDigest":{"type":["string","null"],"pattern":"^[a-f0-9]{64}$"}}}
+        - {"type":"object","additionalProperties":false,"required":["state","source","deviceId","physicalHost","revision","requestedAt","updatedAt","oldPid","newPid","reason","version"],"properties":{"state":{"enum":["waiting-idle","staging-build","handoff-build","build-ready","staging","handoff","verified"]},"source":{"type":"string","pattern":"^[a-f0-9]{40}$"},"deviceId":{"type":"string","pattern":"^[a-f0-9]{16}$"},"physicalHost":{"type":"string","pattern":"^[a-z0-9-]+\\.tailnet\\.ts\\.net$","maxLength":253},"revision":{"type":"integer","minimum":0},"requestedAt":{"type":"integer"},"updatedAt":{"type":"integer"},"oldPid":{"type":["integer","null"],"minimum":1},"newPid":{"type":["integer","null"],"minimum":1},"reason":{"enum":["none","original-command-busy","original-feature-busy","native-outcome-unconfirmed"]},"version":{"const":3},"buildOldPid":{"type":["integer","null"],"minimum":1},"buildNewPid":{"type":["integer","null"],"minimum":1},"buildBirthDigest":{"type":["string","null"],"pattern":"^[a-f0-9]{64}$"},"newBirthDigest":{"type":["string","null"],"pattern":"^[a-f0-9]{64}$"},"profile":{"$ref":"#/components/schemas/PipelineWindowsDesktopProfile"}}}
     PipelineWindowsDesktopProfile:
       description: Immutable native custody pins for the original Windows listener job. No secret paths or key material.
       type: object
@@ -4632,7 +4632,7 @@ components:
       required: [location, deviceId, deviceName, connected, revision, canMove]
       properties:
         location: { type: string, enum: [cloud, moving, device], readOnly: true }
-        deviceId: { type: string, const: 6274c588cc041450, readOnly: true }
+        deviceId: { type: string, pattern: '^[a-f0-9]{16}$', readOnly: true }
         deviceName: { type: string, readOnly: true }
         connected: { type: boolean, readOnly: true }
         revision: { type: integer, minimum: 0, readOnly: true }
@@ -4758,7 +4758,7 @@ components:
           properties:
             type: { type: string, const: challenge }
             version: { type: integer, const: 1 }
-            deviceId: { type: string, const: 6274c588cc041450 }
+            deviceId: { type: string, pattern: '^[a-f0-9]{16}$' }
             nonce: { type: string, format: uuid }
         - type: object
           additionalProperties: false

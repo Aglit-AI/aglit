@@ -5,6 +5,7 @@ import {
   CalendarClock,
   File,
   Globe,
+  Hourglass,
   Image,
   Layers,
   ListChecks,
@@ -51,6 +52,13 @@ export const resolveCoreToolPillGlyph = (
   }
   if (isTaskToolName(normalized)) {
     return <CalendarClock className={className} aria-hidden="true" />;
+  }
+  if (
+    normalized === 'p1_wait' ||
+    normalized === 'p1_system_wait' ||
+    (normalized === 'p1_system' && normalizedAction === 'wait')
+  ) {
+    return <Hourglass className={className} aria-hidden="true" />;
   }
   if (normalized === 'p1_employee' || normalized.startsWith('p1_employee_')) {
     return <UserRound className={className} aria-hidden="true" />;

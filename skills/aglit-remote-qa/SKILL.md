@@ -214,3 +214,8 @@ including after restart. Session snapshots, generated personal aliases and
 environment labels must not override it. A CLI “logged in” flag is not a model
 pass: exercise a real first turn and same-native-thread follow-up with a saved
 MCP tool result. Record a model-owner sign-in gate before inference as blocked.
+
+Exercise the actual global Recent Chats request without an `agentId` query. Each
+authenticated device endpoint must resolve its installed primary employee from
+backend configuration; a successful explicitly filtered SDK request does not
+prove the browser's default all-employee path works.

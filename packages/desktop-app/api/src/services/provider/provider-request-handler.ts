@@ -4297,7 +4297,8 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
           if (sessionAutoApproveTools !== undefined) {
             updatedConfig.autoApproveTools = sessionAutoApproveTools;
           }
-          if (sessionAutoApproveTools === true) {
+          if (directCodexConnectionId) additionalEnv.AGLIT_MODEL_CONNECTION_ID = directCodexConnectionId;
+        if (sessionAutoApproveTools === true) {
             const workspaceRoot = resolveCodingWorkspace();
             if (workspaceRoot) {
               updatedConfig.project = workspaceRoot;
