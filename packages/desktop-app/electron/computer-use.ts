@@ -222,7 +222,7 @@ export function initializeComputerUse(setup: NativeSetup): void {
       case 'update-accept': return updateControl(input.action);
       case 'ssh-discover': return sshTunnels(storage).discovery();
       case 'ssh-status': return sshTunnels(storage).status();
-      case 'ssh-configure': return sshTunnels(storage).configure(input.enabled === 'true');
+      case 'ssh-configure': throw Error('SSH follows Anywhere Access. Change Anywhere Access in local user settings with OS authentication.');
       case 'ssh-connect': return sshTunnels(storage).connect(input as { device_id: string; identity_fingerprint: string });
       case 'ssh-exchange': return sshTunnels(storage).exchangeOutgoing({ tunnel_id: input.tunnel_id, sequence: Number(input.sequence), data: input.data, eof: input.eof === 'true' });
       case 'ssh-close': await sshTunnels(storage).closeOutgoing(input.tunnel_id); return { closed: true };

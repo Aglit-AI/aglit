@@ -421,8 +421,12 @@ export function createSystemRouter(
       ...(requireTwoFactor === undefined ? {} : { requireAnywhereAccessTwoFactor: requireTwoFactor }),
     });
 
-    if (!enableAnywhereAccess || requireTwoFactor === true)
-      await container.resolve(RemoteSessionService).revokeAllSessions();
+    if (!enableAnywhereAccess || requireTwoFactor === true) {
+      const storage = deps?.storageManager || container.resolve<FileStorageManager>('FileStorageManager');
+      const { sshTunnels } = await import('../services/remote/ssh-tunnel-service');
+      try { await sshTunnels(storage).stop(); }
+      finally { await container.resolve(RemoteSessionService).revokeAllSessions(); }
+    }
     const updateResult = await remoteAccessService.updateUserRemoteAccessSetting(
       userId,
       enableAnywhereAccess

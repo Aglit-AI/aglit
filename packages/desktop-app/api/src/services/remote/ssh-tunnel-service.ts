@@ -15,7 +15,6 @@ import { getPublicApiBaseUrl, getAppBaseUrl } from '../../config/remote-config';
 import { createDesktopPublicApiClient, createBearerAuthHeaders } from '../../utils/public-api-client';
 import { describeSshAccess } from '@aglit-ai/runtime-api/provider/ssh-access';
 
-type Preference = { enabled: boolean; ownerId: string; email: string };
 type Outgoing = {
   id: string; remoteId: string; directory: string; sequence: number; busy: boolean; touched: number;
   stream: Duplex; disconnected(): boolean; assertCurrent(): Promise<unknown>; stopHeartbeat(): void;
@@ -67,12 +66,19 @@ export class SshTunnelService {
   }
   async status() {
     const owner = await this.owner();
-    const saved = await this.storage.get<Preference>('computer-use', 'ssh');
     const settings = await container.resolve(SystemSettingsService).getSettings();
     let fingerprint: string | null = null;
     if (settings.enableAnywhereAccess) fingerprint = (await readRemoteDeviceIdentity(this.storage.userDataPath)).fingerprint;
-    return { supported: sshHostingSupported(), enabled: saved?.enabled === true && saved.ownerId === owner.ownerId && saved.email === owner.email,
-      available: settings.enableAnywhereAccess === true && sshHostingSupported(), device_id: settings.remoteAccessDeviceId ?? null,
+    const enabled = settings.enableAnywhereAccess === true && sshHostingSupported();
+    if (enabled) {
+      if (!settings.remoteAccessDeviceId) throw Error('SSH registered device required');
+      await this.assertRegisteredOwner(owner, settings.remoteAccessDeviceId);
+      const current = await container.resolve(SystemSettingsService).getSettings();
+      if (!current.enableAnywhereAccess || current.remoteAccessDeviceId !== settings.remoteAccessDeviceId)
+        throw Error('Anywhere Access changed during SSH status');
+    }
+    return { supported: sshHostingSupported(), enabled,
+      available: enabled, device_id: settings.remoteAccessDeviceId ?? null,
       identity_fingerprint: fingerprint, username: require('node:os').userInfo().username };
   }
   async discovery(expectedEmail?: string) {
@@ -96,27 +102,10 @@ export class SshTunnelService {
     if (!Array.isArray(data.devices)) throw Error('Invalid SSH inventory');
     return describeSshAccess(data.devices);
   }
-  async configure(enabled: boolean) {
-    const owner = await this.owner();
-    if (enabled && !sshHostingSupported()) throw Error('Private SSH hosting is currently qualified on macOS only');
-    if (enabled && !(await container.resolve(SystemSettingsService).getSettings()).enableAnywhereAccess)
-      throw Error('Enable Anywhere Access before allowing SSH');
-    // Check the actual native binary/config path before saving enabled.
-    if (enabled) {
-      const { execFileSync } = await import('node:child_process');
-      execFileSync('/usr/sbin/sshd', ['-V'], { timeout: 5000, stdio: 'ignore' });
-      await privateSshDirectory(this.storage.userDataPath);
-    }
-    await this.storage.put('computer-use', 'ssh', { enabled, ownerId: owner.ownerId, email: owner.email });
-    if (!enabled) await this.stop();
-    return this.status();
-  }
   async assertIncoming(email: string, token: string, expectedSession?: string) {
     const owner = await this.owner();
-    const saved = await this.storage.get<Preference>('computer-use', 'ssh');
     const settings = await container.resolve(SystemSettingsService).getSettings();
-    if (!sshHostingSupported() || !settings.enableAnywhereAccess || !saved?.enabled || saved.ownerId !== owner.ownerId ||
-        saved.email !== owner.email || email !== owner.email) throw Error('SSH owner access denied');
+    if (!sshHostingSupported() || !settings.enableAnywhereAccess || email !== owner.email) throw Error('SSH owner access denied');
     if (!settings.remoteAccessDeviceId) throw Error('SSH registered device required');
     await this.assertRegisteredOwner(owner, settings.remoteAccessDeviceId);
     const session = (await container.resolve(RemoteSessionService).validateSessionToken({ userEmail: email, sessionToken: token })).session;
@@ -141,12 +130,12 @@ export class SshTunnelService {
   }
   private async connectPrepared(input: { device_id: string; identity_fingerprint: string; challenge_id?: string; code?: string }) {
     const owner = await this.owner(), status = await this.status();
-    if (!status.enabled || !status.available) throw Error('Turn on Allow SSH between your devices first');
+    if (!status.enabled || !status.available) throw Error('Enable Anywhere Access before using private SSH');
     const endpoint = { device_id: input.device_id, identity_fingerprint: input.identity_fingerprint };
     const identity = async (requireEnabled: boolean) => {
       const current = await this.owner(), access = requireEnabled ? await this.status() : null;
       if (current.ownerId !== owner.ownerId || current.sessionId !== owner.sessionId || current.email !== owner.email || access && (!access.enabled || !access.available))
-        throw Error('SSH account or preference changed');
+        throw Error('SSH account or Anywhere Access changed');
       return current;
     };
     const deps = { endpoint, origin: getPublicApiBaseUrl(), consoleOrigin: getAppBaseUrl(),
@@ -215,7 +204,7 @@ export class SshTunnelService {
     await entry.request('closeSshTunnel', { tunnel_id: entry.remoteId }).catch(() => undefined);
     await fs.rm(entry.directory, { recursive: true, force: true });
   }
-  async stop() { await this.incoming.closeAll(); await Promise.all([...this.outgoing.keys()].map(id => this.closeOutgoing(id))); }
+  async stop() { this.registrationCheck = undefined; await this.incoming.closeAll(); await Promise.all([...this.outgoing.keys()].map(id => this.closeOutgoing(id))); }
 }
 // Native controls and API routes may be bundled separately in the same process.
 const registry = globalThis as typeof globalThis & { __aglitPrivateSshServices?: Map<string, SshTunnelService> };

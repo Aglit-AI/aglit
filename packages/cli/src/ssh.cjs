@@ -2,27 +2,23 @@
 const { spawn } = require('node:child_process');
 const path = require('node:path');
 
-async function setupSsh(control, ui, requested) {
+async function setupSsh(control, ui) {
   let status;
   try { status = await control('ssh-status'); }
   catch (error) {
     if (!/Unknown Computer Use command or field/.test(error.message)) throw error;
-    if (requested !== undefined) throw Error('Update the Aglit runtime before configuring SSH.');
     ui.info('SSH setup requires an updated runtime.'); return;
   }
   if (!status.supported) {
-    if (requested === 'on') throw Error('Private SSH hosting is currently qualified on macOS only.');
     ui.info('SSH hosting is not supported on this platform yet.'); return status;
   }
-  const enabled = requested === undefined ? ui.interactive ? await ui.ssh(status.enabled) : status.enabled : requested === 'on';
-  if (enabled !== status.enabled) status = await control('ssh-configure', { enabled: String(enabled) });
   return status;
 }
 
 async function sshCommand(control, command, values, question) {
   if (command === 'list') return control('ssh-discover');
-  if (['on','off','status'].includes(command)) return control(command === 'status' ? 'ssh-status' : 'ssh-configure',
-    command === 'status' ? {} : { enabled: String(command === 'on') });
+  if (['on','off'].includes(command)) throw Error('SSH follows Anywhere Access. Change Anywhere Access in local user settings.');
+  if (command === 'status') return control('ssh-status');
   if (process.platform !== 'darwin') throw Error('Private SSH connections are currently qualified on macOS only.');
   let connection = await control('ssh-connect', { device_id: command, identity_fingerprint: values.fingerprint });
   if (connection.authentication_required) {
