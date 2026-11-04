@@ -1,3 +1,5 @@
+import { deleteMobileComputer, mobileComputerDeletionAvailable } from './computerDeletion';
+import { LinuxComputer } from './linuxComputer';
 import { Linking, Platform } from 'react-native';
 import { getInitialMobileLaunchURL, mobileBrowserLinkURL, type MobileBrowserLinkRequest } from './browserLinks';
 import * as Notifications from 'expo-notifications';
@@ -13,6 +15,9 @@ import { linuxPreviewDiagnostic } from './linuxPreviewDiagnostics';
 export function useMobileComputers(accountId: string | null, automatic: boolean, accountReady = false) {
   const [loaded, setLoaded] = useState<{ scope: object; registry: LocalComputerRegistry } | null>(null);
   const [active, setActive] = useState<LocalComputerRef | null>(null);
+  const activeComputer = useRef(active); activeComputer.current = active;
+  const computerAction = useRef(false);
+  const draftPrevious = useRef<{ scope: object; createdId: string; previous: LocalComputerRef | null } | null>(null);
   const [visible, setVisible] = useState(false);
   const [editRequest, setEditRequest] = useState(0);
   const [failure, setFailure] = useState<{ scope: object; message: string } | null>(null);
@@ -129,13 +134,55 @@ export function useMobileComputers(accountId: string | null, automatic: boolean,
     const current = () => { if (scope.current !== accountScope) throw new Error('Mobile account changed'); };
     return { version: 1, kind: 'mobile-computers',
       ...(accountId === DEVICE_LOCAL_COMPUTER_SCOPE ? { async signIn() { current(); setVisible(false); } } : {}),
-      async list(input) { const page = parseMobileComputerPageInput(input); current(); const result = await registry.list(page); current();
-        return { computers: result.computers.map(({ id, name }) => ({ id, name })), ...(result.nextCursor ? { nextCursor: result.nextCursor } : {}) }; },
-      async edit(input) { const { id } = parseMobileComputerSelection(input); current(); const selected = await registry.get(id); current(); const ref = await registry.select(selected); current(); explicitSelection.current = accountScope; setActive(previous => previous?.id === ref.id && previous.accountNamespace === ref.accountNamespace ? previous : ref); setEditRequest(value => value + 1); setVisible(true); },
-      async select(input) { setEditRequest(0); linuxPreviewDiagnostic('select-requested'); const { id } = parseMobileComputerSelection(input); current(); const selected = await registry.get(id); current(); const ref = await registry.select(selected); current(); explicitSelection.current = accountScope; setActive(previous => previous?.id === ref.id && previous.accountNamespace === ref.accountNamespace ? previous : ref); setVisible(true); linuxPreviewDiagnostic('select-resolved'); },
+      async create() {
+        current();
+        if (!LinuxComputer.supportsMultipleComputers) throw new Error('Update the native Linux engine to create an isolated employee');
+        if (computerAction.current) throw new Error('Finish the current employee action first');
+        computerAction.current = true;
+        try {
+          const ref = await registry.create(); current();
+          draftPrevious.current = { scope: accountScope, createdId: ref.id, previous: activeComputer.current };
+          explicitSelection.current = accountScope; setEditRequest(0); setActive(ref); setVisible(true);
+        } finally { computerAction.current = false; }
+      },
+      ...(mobileComputerDeletionAvailable() ? {
+        async delete(input: { id: string }) {
+          const { id } = parseMobileComputerSelection(input); current();
+          if (computerAction.current) throw new Error('Finish the current employee action first');
+          computerAction.current = true;
+          try {
+            await registry.remove(id, deleteMobileComputer); current();
+            if (activeComputer.current?.id !== id) return;
+            setActive(null);
+            const page = await registry.list();
+            let next: LocalComputerRef | undefined;
+            for (const ref of page.computers) {
+              if (ref.id !== id && !await registry.isDeleting(ref.id)) { next = ref; break; }
+            }
+            if (next) { await registry.select(next); current(); setActive(next); }
+            else setVisible(false);
+          } finally { computerAction.current = false; }
+        },
+      } : {}),
+      async list(input) {
+        const page = parseMobileComputerPageInput(input); current();
+        const result = await registry.list(page); current();
+        const computers = await Promise.all(result.computers.map(async ref => {
+          const deleting = await registry.isDeleting(ref.id);
+          return { id: ref.id, name: ref.name, canDelete: mobileComputerDeletionAvailable(), canSelect: !deleting,
+            ...(deleting ? {} : await registry.preview(ref)) };
+        }));
+        current(); return { computers, ...(result.nextCursor ? { nextCursor: result.nextCursor } : {}) };
+      },
+      async edit(input) { if (computerAction.current) throw new Error('Finish the current employee action first'); const { id } = parseMobileComputerSelection(input); current(); const selected = await registry.get(id); current(); const ref = await registry.select(selected); current(); explicitSelection.current = accountScope; setActive(previous => previous?.id === ref.id && previous.accountNamespace === ref.accountNamespace ? previous : ref); setEditRequest(value => value + 1); setVisible(true); },
+      async select(input) { if (computerAction.current) throw new Error('Finish the current employee action first'); setEditRequest(0); linuxPreviewDiagnostic('select-requested'); const { id } = parseMobileComputerSelection(input); current(); const selected = await registry.get(id); current(); const ref = await registry.select(selected); current(); explicitSelection.current = accountScope; setActive(previous => previous?.id === ref.id && previous.accountNamespace === ref.accountNamespace ? previous : ref); setVisible(true); linuxPreviewDiagnostic('select-resolved'); },
     };
   }, [registry, accountId]);
-  return { computers, editRequest, browserLink: browserLink?.scope === accountScope ? browserLink.request : undefined,
+  return { computers, editRequest,
+    cancelCreation: draftPrevious.current?.scope === accountScope && draftPrevious.current.createdId === active?.id ? () => {
+      const previous = draftPrevious.current; if (!previous || previous.scope !== scope.current) return;
+      draftPrevious.current = null; setEditRequest(0); setActive(previous.previous); setVisible(Boolean(previous.previous));
+    } : undefined, browserLink: browserLink?.scope === accountScope ? browserLink.request : undefined,
     consumeBrowserLink: (id: number) => setBrowserLink(previous => previous?.request.id === id ? null : previous), active: registry ? active : null, visible: !!registry && visible,
     opening: Boolean(automatic && registry && !active && failure?.scope !== accountScope),
     error: failure?.scope === accountScope ? failure.message : '', close: () => { linuxPreviewDiagnostic('close-requested'); setVisible(false); },
@@ -150,6 +197,6 @@ export function useMobileComputers(accountId: string | null, automatic: boolean,
         if (scope.current === accountScope) setFailure({ scope: accountScope, message: error.message });
       });
     } : undefined,
-    async renamed(name: string) { if (!active || !registry || scope.current !== accountScope) throw new Error('Computer closed'); await registry.rename(active, name); },
+    async renamed(name: string) { if (!active || !registry || scope.current !== accountScope) throw new Error('Computer closed'); const ref = await registry.rename(active, name); await registry.select(ref); if (draftPrevious.current?.createdId === active.id) draftPrevious.current = null; },
   };
 }

@@ -2,7 +2,7 @@ import { useSessionHistoryStore } from '../../stores/sessionHistoryStore';
 import { usePageStore } from '../../stores/pageStore';
 import { CustomerMobileAgentSetup } from '../../../../host-setup-shared/src/ui/CustomerMobileAgentSetup';
 import { reportStartupTiming } from '../../utils/startupTiming';
-import { isMobileNativeRuntimeView, mobileNativeRuntimeBridge } from '../../api/private-native-runtime';
+import { isMobileNativeRuntimeView, mobileNativeRuntimeBridge, mobileNativeRuntimeVoiceAvailable } from '../../api/private-native-runtime';
 import {useAgentConfigStore} from '../../stores/agentConfigStore';
 import {CustomerHostConnectionRecovery} from '../../../../host-setup-shared/src/ui/CustomerHostConnectionRecovery';
 import type {CustomerHostConnectionState} from '../../../../host-setup-shared/src/contracts/customer-host-sdk';
@@ -23,18 +23,15 @@ import '../../../../host-setup-shared/src/ui/product-introduction.css';
 const AgentMemoryDialog=lazy(()=>import('../chat/dialog/AgentMemoryDialog').then(module=>({default:module.AgentMemoryDialog})));
 
 let productImport: Promise<typeof import('../../App')> | undefined;
-const loadProduct = () => productImport ??= import('../../App').catch(error => {
- productImport = undefined;
- throw error;
-});
-const Product=lazy(async()=>{
+const loadProduct = () => productImport ??= (async()=>{
  const started=performance.now();
  const report=(stage:string)=>reportStartupTiming(`Mini computer UI import ${stage}`,started);
  const pending=setTimeout(()=>report('pending'),15000);
- try{const module=await loadProduct();report('ready');setTimeout(()=>report('task completed'),0);return module;}
- catch(error){report('failed');throw error;}
+ try{const module=await import('../../App');report('ready');setTimeout(()=>report('task completed'),0);return module;}
+ catch(error){productImport=undefined;report('failed');throw error;}
  finally{clearTimeout(pending);}
-});
+})();
+const Product=lazy(loadProduct);
 /** Public metadata-free entry. Local state is supplied only by the native bridge;
  * neither a URL nor this component authenticates any cloud/runtime request. */
 export function NativeRuntimeConsolePage(){
@@ -52,6 +49,7 @@ export function NativeRuntimeConsolePage(){
  const [connectionState,setConnectionState]=useState<CustomerHostConnectionState['state']>('unavailable');
  const [connecting,setConnecting]=useState(false);
  const [connectFailed,setConnectFailed]=useState(false);
+ const [,setVoiceAvailable]=useState(false);
  const handledSettingsRequest=useRef(0);
  useEffect(()=>{
   const openRequestedSettings=()=>{
@@ -85,8 +83,11 @@ export function NativeRuntimeConsolePage(){
    if(mobileNativeRuntimeBridge()===host&&(document.visibilityState==='hidden'||['inactive','background'].includes((window as Window & {__AGLIT_MOBILE_APP_STATE__?:string}).__AGLIT_MOBILE_APP_STATE__??'active'))){
     if(!cancelled)timer=setTimeout(()=>void poll(),2000);return;
    }
+   const started=performance.now();
    try{const state=host?await readPrivateNativeRuntimeState():'unavailable';if(cancelled)return;
+    setVoiceAvailable(mobileNativeRuntimeVoiceAvailable()===true);
     if(state==='ready'&&!wasReady){
+     reportStartupTiming('Mini computer native capability ready',started);
      // Load the shared renderer alongside metadata, after native capability admission.
      void loadProduct().catch(()=>{});
      clearRemoteRuntimeWindowState();
@@ -95,6 +96,7 @@ export function NativeRuntimeConsolePage(){
      if(cancelled)return;
      if(!agent||agent.id!==agentId)throw Error('Original mini computer employee unavailable');
      setNativeAgent(agent);
+     reportStartupTiming('Mini computer metadata ready',started);
     }else if(state!=='ready')setNativeAgent(null);
     wasReady=state==='ready';setConnectionState(state);
    }catch{if(!cancelled){
@@ -126,7 +128,7 @@ export function NativeRuntimeConsolePage(){
  if(connectionState==='setup'&&setup)return <CustomerSetupEntry/>;
  if(connectionState!=='ready'||!nativeAgent)return <CustomerHostConnectionRecovery disconnected={connectionState==='disconnected'} connecting={connecting} connectFailed={connectFailed} onConnect={host?.connect?connect:undefined}/>;
  return <QueryClientProvider client={queryClient}><NativeRuntimeAgentContext.Provider value={nativeAgent}>
-   <Suspense fallback={<div role="status" className="flex min-h-screen items-center justify-center bg-white text-neutral-950">Opening your mini computer…</div>}><Product initialView={initialView==='local-employee-setup'?'new-chat':initialView??'new-chat'}/></Suspense>
+   <Suspense fallback={null}><Product initialView={initialView==='local-employee-setup'?'new-chat':initialView??'new-chat'}/></Suspense>
  </NativeRuntimeAgentContext.Provider></QueryClientProvider>;
 }
 

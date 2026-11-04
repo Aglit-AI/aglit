@@ -9,7 +9,7 @@ import {CUSTOMER_DOWNLOAD_DRAIN_PENDING_SCHEMA} from './customer-download-guest-
 import type {CustomerDownloadQualification} from './customer-download-observer';
 import { admitComputerSetupResources, readComputerSetupResources } from './customer-computer-resources';
 import {customerMiniComputerLauncher} from './customer-mini-computer-menu';
-import {customerMiniComputerRoot,customerSelectedMiniComputer} from './customer-mini-computers';
+import {customerMiniComputerDeleted,customerMiniComputerRoot,customerSelectedMiniComputer} from './customer-mini-computers';
 import {parseCustomerHostComputersRequest} from '../../host-setup-shared/src/contracts/customer-host-computers';
 import {CUSTOMER_HOST_CONSOLE_ORIGIN,CUSTOMER_HOST_CONSOLE_SETUP} from '../../host-setup-shared/src/contracts/customer-host-console';
 import type {CustomerWindowsDevelopmentApplication} from './customer-windows-guest-runtime';
@@ -290,6 +290,8 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
   let visibleState:Record<string,unknown>&{vm:Awaited<ReturnType<typeof setup.getState>>['vm']}|undefined;
   const invokeNative = async (fields: { action: string; input?: unknown }) => {
     const window = assertWindow();
+    if (customerMiniComputerDeleted(profile) && fields.action !== 'state' && fields.action !== 'state-native')
+      throw Error('Deleted employee cannot be set up again');
     if (fields.action === 'save') parseCustomerLocalDraft(fields.input);
     if(fields.action==='oauth-provider')parseCustomerOAuthAccountRequest(fields.input);
     if(fields.action==='complete-oauth-code'){const input=parseCustomerOAuthCodeRequest(fields.input);await oauthAccounts.complete(input);assertWindow();return{success:true};}
@@ -538,8 +540,22 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
     const selected=customerSelectedMiniComputer(profile,assertRuntime),selectedId=selected.id??'original';
     if(request.action==='list'){
       const [draft,controls]=await Promise.all([choices.read(),setup.vmControls.state()]);assertRuntime();if(!allowed())throw Error('Original Host window changed');
-      return computerLauncher.collection.list().map(profile=>({id:profile.id??'original',name:profile.profile===selected.profile?draft?.employeeName??('Mini computer '+profile.number):'Mini computer '+profile.number,selected:profile.profile===selected.profile,
+      return computerLauncher.collection.list().map(profile=>({id:profile.id??'original',name:profile.profile===selected.profile?draft?.employeeName??('Mini computer '+profile.number):'Mini computer '+profile.number,selected:profile.profile===selected.profile,canDelete:profile.profile===selected.profile&&Boolean(setup.deleteComputer),
         controls:profile.profile===selected.profile?controls:{state:'unavailable' as const,canStart:false,canStop:false,canRestart:false}}));
+    }
+    if(request.action==='create'){ setup.assertSelectionIdle(); await computerLauncher.open(await computerLauncher.collection.create()); return; }
+    if(request.action==='delete'){
+      if(request.computerId!==selectedId||!setup.deleteComputer)throw Error('Open this employee in its managing Host window before deleting it');
+      setup.assertSelectionIdle();assertWindow();
+      const rootProfile=customerMiniComputerRoot(profile);
+      await setup.deleteComputer();await choices.deleteChoices();
+      await fs.promises.writeFile(path.join(profile,'employee-deleted-v1'),'deleted',{flag:'wx',mode:0o600});
+      assertRuntime();
+      // The deleted profile may no longer launch. Hand off to an existing native
+      // Host owner; the root remains the management shell if none survives.
+      try { const remaining=computerLauncher.collection.list();await computerLauncher.open(remaining[0]??{number:1,profile:rootProfile}); }
+      finally { setTimeout(()=>app.quit(),100); }
+      return;
     }
     if(request.action==='select'){
       const profile=computerLauncher.collection.list().find(profile=>(profile.id??'original')===request.computerId);

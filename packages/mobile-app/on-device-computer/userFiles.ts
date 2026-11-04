@@ -3,6 +3,7 @@ import type { WorkspaceEntry } from './workspace';
 
 type SelectedFile = { id: string; name: string; kind: 'file'; uri?: string };
 type UserFilesBridge = {
+  deleteScope(scope: string): Promise<void>;
   list(scope: string): Promise<SelectedFile[]>;
   pickFiles(scope: string): Promise<SelectedFile[]>;
   pickPhotos(scope: string): Promise<SelectedFile[]>;
@@ -34,6 +35,10 @@ const entries = (files: SelectedFile[]): WorkspaceEntry[] => files.map(file => (
   kind: 'file', name: file.name, path: `${root}/${file.id}/${encodeURIComponent(file.name).slice(0, 350)}`,
 }));
 export const userFiles = {
+  async delete(scope: string) {
+    await bridge().deleteScope(scope);
+    for (const key of previews.keys()) if (key.startsWith(scope + ':')) previews.delete(key);
+  },
   async list(scope: string) { return entries(await bridge().list(scope)); },
   async pick(scope: string, photos = false) { return entries(await (photos ? bridge().pickPhotos(scope) : bridge().pickFiles(scope))); },
   cached(scope: string, path: string) { return previews.get(`${scope}:${fileId(path)}`); },

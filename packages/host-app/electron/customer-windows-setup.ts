@@ -237,6 +237,11 @@ export function createCustomerWindowsSetup(deps:CustomerWindowsSetupDependencies
     stop:cancelAndStop,
   });
   return {
+    deleteComputer: custody.deleteComputer ? async () => {
+      if(operation)throw Error('Finish the current computer action first');
+      await cancelAndStop(); await deps.disconnectGuest?.();
+      await custody.deleteComputer!(); configuration=undefined;diskLayoutCapability=undefined;
+    } : undefined,
     vmControls,vmEngine,closeOriginalVm,startupCheckpoint,assertHostCloseAvailable,
     lifecycle:{readState:lifecycleState,prepareSuspendMode:lifecycleState,
       suspendComputer:async()=>{await closeOriginalVm('host-close');return lifecycleState();},

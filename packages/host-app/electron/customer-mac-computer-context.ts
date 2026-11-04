@@ -6,6 +6,7 @@ import { startCustomerGuestModelSelection } from './customer-guest-model-selecti
 import type { mountCustomerControllerAccounts } from './customer-controller-accounts';
 import type { CustomerHostProductConnection } from './customer-host-product-connection';
 import type { CustomerHostComputerContext } from './customer-host-computers';
+import type { AdmittedMacStoreRuntime } from './customer-mac-store-runtime';
 
 type MacSetup = Extract<ReturnType<typeof mountCustomerSetup>, { custody: unknown }>;
 export interface CustomerMacComputerContext extends CustomerHostComputerContext {
@@ -16,6 +17,7 @@ export interface CustomerMacComputerContext extends CustomerHostComputerContext 
 /** One native setup/runtime owner per profile. No global selected-VM pointers. */
 export function openCustomerMacComputerContext(deps: {
   profile: string; window(): BrowserWindow; origin: string;
+  macStoreRuntime?: Readonly<AdmittedMacStoreRuntime>;
   accounts: ReturnType<typeof mountCustomerControllerAccounts>;
   assertRuntime(): void; active(): boolean;
   show(setup: boolean): Promise<void>;
@@ -29,7 +31,7 @@ export function openCustomerMacComputerContext(deps: {
       return setup.authority.resolve(options);
     },
   }, () => {
-    if (!setup || !('custody' in setup)) throw Error('Native Mac computer required');
+    if (!setup || !('custody' in setup) || !('tartExecutable' in setup.custody)) throw Error('Native Tart enrollment required');
     return setup.custody.tartExecutable();
   });
   const shutdown = async () => {
@@ -40,12 +42,13 @@ export function openCustomerMacComputerContext(deps: {
     product = undefined; deps.changed();
   };
   const created = mountCustomerSetup({ profile: deps.profile, registerIpc: false,
+    ...(deps.macStoreRuntime ? { macStoreRuntime: deps.macStoreRuntime } : {}),
     storage: createCustomerControllerStorage(deps.profile, deps.assertRuntime), accounts: deps.accounts,
     window: deps.window, origin: deps.origin, active: deps.active,
     status: () => controller.getStatus(), guestModels: startCustomerGuestModelSelection,
     startGuest: async options => {
       const active = await controller.start(options);
-      await setup.custody.completeExplicitVendorStart(options);
+      if ('completeExplicitVendorStart' in setup.custody) await setup.custody.completeExplicitVendorStart(options);
       product = { url: active.url, token: active.token, isLive: () => controller.getStatus().state === 'ready' };
       deps.changed(); await deps.show(false); return { success: true, ...active.status };
     }, stopGuest: shutdown, openProduct: () => deps.show(false),
@@ -55,6 +58,7 @@ export function openCustomerMacComputerContext(deps: {
   setup = created;
   return { setup, connection: () => product,
     assertSelectionIdle: () => setup.assertSelectionIdle(),
+    delete: setup.deleteComputer,
     describe: () => setup.describeComputer(),
     async show() {
       await deps.show(!product?.isLive?.());
