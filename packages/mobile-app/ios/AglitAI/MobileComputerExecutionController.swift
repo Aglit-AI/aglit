@@ -284,9 +284,11 @@ final class MobileComputerExecutionController {
 
   private func expire(_ execution: Execution, reason: String) {
     guard executions.removeValue(forKey: execution.id) === execution else { return }
-    changed(execution.id, "ended", false)
     cleanup(execution, success: false)
+    // The removed execution already denies native work. Publish its cause
+    // before the ended-state event can replace it with a generic interruption.
     expired(execution.id, reason)
+    changed(execution.id, "ended", false)
     resolve(execution, result: .failure(Failure.cancelled))
   }
 
