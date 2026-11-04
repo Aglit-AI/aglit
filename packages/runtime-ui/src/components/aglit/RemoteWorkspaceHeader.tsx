@@ -228,6 +228,7 @@ export function RemoteWorkspaceHeader({
           <button
             type="button"
             onClick={() => {
+              // Native exposes signIn only while the Aglit account is signed out.
               const signIn = mobileNativeRuntimeBridge()?.signIn;
               if (signIn) void signIn().catch(() => openSettings('account'));
               else openSettings('account');

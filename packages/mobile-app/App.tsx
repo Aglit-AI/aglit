@@ -3260,7 +3260,7 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
         authorized={Boolean(mobileComputerAccount && localComputers.active && localComputers.computers)}
         onDiagnostic={reportNativeComputerDiagnostic} editRequest={localComputers.editRequest}
         computerRef={mountedComputer} computers={shouldShowNativeLogin ? localComputers.computers : mobileEmployeeComputers}
-        onNamed={localComputers.renamed} onSignIn={shouldShowNativeLogin ? () => { setNativeAccountRequested(true); localComputers.close(); } : undefined}
+        onNamed={localComputers.renamed} onSignIn={!hasSession ? () => { setNativeAccountRequested(true); localComputers.close(); } : undefined}
         sourceUrl={`${((__DEV__ && process.env.EXPO_PUBLIC_NATIVE_RUNTIME_UI_URL) || REMOTE_SURFACE_HOST_URL).replace(/\/+$/, '')}/setup/local-employee?client=mobile`}
         onClose={localComputers.close} /></BrowserAccount.Provider>
     </View>}

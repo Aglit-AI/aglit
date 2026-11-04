@@ -1,4 +1,4 @@
-import { privateNativeRuntimeBridge } from '../api/private-native-runtime';
+import { mobileNativeRuntimeBridge, privateNativeRuntimeBridge } from '../api/private-native-runtime';
 import { useTypedTranslation } from '@/i18n';
 import {
   type DependencySetupStatus,
@@ -823,6 +823,12 @@ export const Sidebar = memo(function Sidebar({
   }, [checkAuth, showSettingsLoginDialog]);
 
   const handleSettingsButtonClick = React.useCallback(() => {
+    // Native exposes this capability only while the Aglit account is signed out.
+    const nativeSignIn = mobileNativeRuntimeBridge()?.signIn;
+    if (nativeSignIn) {
+      void nativeSignIn().catch(() => openSettings('account'));
+      return;
+    }
     if (hasRemoteSidebarAccount) {
       openSettings('account');
       return;
