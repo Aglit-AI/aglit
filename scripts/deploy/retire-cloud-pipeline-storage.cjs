@@ -52,7 +52,8 @@ async function exportArchive(directory){
 }
 async function deleteKv(directory){
  privateDirectory(directory);const manifest=JSON.parse(fs.readFileSync(path.join(directory,'manifest.json'))),record=manifest.files?.find(row=>row.file==='kv.json');need(manifest.version===1&&manifest.namespaceId===namespaceId&&manifest.durableNamespaceId===durableNamespaceId&&record,'Original retirement manifest required');
- for(const row of manifest.files){need(['kv.json','durable-object.json'].includes(row.file)&&digest(fs.readFileSync(path.join(directory,row.file)))===row.sha256,'Retirement archive changed');}
+ need(manifest.files.length===3&&manifest.files.some(row=>row.file==='durable-object-kv.json'),'Preserve original Durable Object application values before deleting cloud records');
+ for(const row of manifest.files){need(['kv.json','durable-object.json','durable-object-kv.json'].includes(row.file)&&digest(fs.readFileSync(path.join(directory,row.file)))===row.sha256,'Retirement archive changed');}
  const backup=JSON.parse(fs.readFileSync(path.join(directory,'kv.json')));need(backup.version===1&&backup.namespaceId===namespaceId&&backup.records.every(row=>allowed(row.name)),'Retirement archive scope differs');
  const io=await session(),settings=await io.api('/workers/scripts/aglit-public-api/settings');need(!settings.result.bindings.some(row=>row.name==='PIPELINE_STATE'),'Remove the cloud Pipeline binding before deleting its KV records');
  const namespaces=await io.api('/workers/durable_objects/namespaces');need(!namespaces.result.some(row=>row.id===durableNamespaceId),'Retire the archived Pipeline Durable Object before deleting its KV mirrors');
@@ -61,5 +62,15 @@ async function deleteKv(directory){
  let deleted=0;for(let at=0;at<current.length;at+=100){const batch=current.slice(at,at+100),values=(await io.api(io.kv+'/bulk/get',{keys:batch.map(row=>row.name),type:'text'})).result.values;need(batch.every(row=>values[row.name]===known.get(row.name).value),'Cloud Pipeline value changed after archival');await io.api(io.kv+'/bulk',batch.map(row=>row.name),'DELETE');deleted+=batch.length;}
  need((await io.keys()).length===0,'Cloud Pipeline keys were recreated; retire the remaining caller');return {deleted,sharedNamespacePreserved:true};
 }
-if(require.main===module){const [action,directory]=process.argv.slice(2);if(!['export','delete-kv'].includes(action)||!directory)throw Error('Use export <private-directory> or delete-kv <verified-private-directory>');(action==='export'?exportArchive(directory):deleteKv(directory)).then(result=>console.log(JSON.stringify(result))).catch(error=>{console.error(error.message);process.exitCode=1;});}
-module.exports={exportArchive,deleteKv,prefixes};
+async function completeApplicationKv(directory,download){
+ privateDirectory(directory);need(path.isAbsolute(download),'Original private archive download required');
+ const bytes=fs.readFileSync(download);need(bytes.length<=4*1024*1024,'Application archive exceeds bound');const value=JSON.parse(bytes);
+ need(value.version===1&&value.namespaceId===durableNamespaceId&&value.objectName==='pipeline-v1'&&(value.alarmAt===null||Number.isSafeInteger(value.alarmAt)&&value.alarmAt>=0)&&Array.isArray(value.values)&&value.values.length<1000,'Original application archive scope differs');
+ const keys=new Set();for(const row of value.values){need(Array.isArray(row)&&row.length===2&&typeof row[0]==='string'&&!keys.has(row[0]),'Application archive keys differ');keys.add(row[0]);}
+ const manifestFile=path.join(directory,'manifest.json'),manifest=JSON.parse(fs.readFileSync(manifestFile));need(manifest.version===1&&manifest.durableNamespaceId===durableNamespaceId&&manifest.files.length===2,'Original SQL/KV archive manifest required');
+ for(const row of manifest.files)need(['kv.json','durable-object.json'].includes(row.file)&&digest(fs.readFileSync(path.join(directory,row.file)))===row.sha256,'Retirement archive changed');
+ manifest.files.push(write(directory,'durable-object-kv.json',value));manifest.applicationValues=value.values.length;
+ const temporary=manifestFile+'.'+process.pid+'.tmp';fs.writeFileSync(temporary,JSON.stringify(manifest),{flag:'wx',mode:0o600});fs.renameSync(temporary,manifestFile);return {complete:true,applicationValues:value.values.length};
+}
+if(require.main===module){const [action,directory,download]=process.argv.slice(2);if(!['export','complete-kv','delete-kv'].includes(action)||!directory)throw Error('Use export <private-directory>, complete-kv <private-directory> <download>, or delete-kv <verified-private-directory>');(action==='export'?exportArchive(directory):action==='complete-kv'?completeApplicationKv(directory,download):deleteKv(directory)).then(result=>console.log(JSON.stringify(result))).catch(error=>{console.error(error.message);process.exitCode=1;});}
+module.exports={exportArchive,completeApplicationKv,deleteKv,prefixes};
