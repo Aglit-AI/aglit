@@ -89,8 +89,6 @@
 	<string>Aglit AI needs microphone access for voice input and recording features in your agents.</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>
 	<string>Aglit AI saves images to Photos when you ask.</string>
-	<key>NSPhotoLibraryUsageDescription</key>
-	<string>Aglit AI accesses photos you select to use in your computer tasks.</string>
 	<key>NSSupportsLiveActivities</key>
 	<true/>
 	<key>NSUserActivityTypes</key>
