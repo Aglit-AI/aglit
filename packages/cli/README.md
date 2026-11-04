@@ -56,6 +56,12 @@ the user. On macOS, Screen Recording and Accessibility must be granted before
 quit while the application shell stays hidden. Login-item registration starts
 the same private profile on the next user login.
 
+Setup requests native screen-capture and Accessibility consent one at a time,
+waiting up to 110 seconds for each grant before continuing. If macOS previously
+denied access, enable the application in the opened System Settings pane. An
+unapproved permission stops setup with remote access disabled; rerun `aglit init`
+to resume. macOS may require an application restart after a screen-capture grant.
+
 `--team` selects the existing backend team/invitation scope. It does not grant team
 members access to a separately registered personal computer. The backend requires
 current accepted membership/admin authority for its operations; a pending
