@@ -1,6 +1,6 @@
 import { installAppNavigationInterceptor } from './utils/appNavigation';
 import { RemoteAccountSettings } from './components/settings/RemoteAccountSettings';
-import { isPrivateNativeRuntimeView, privateNativeRuntimeBridge } from './api/private-native-runtime';
+import { isPrivateNativeRuntimeView, privateNativeRuntimeBridge, mobileNativeRuntimeBridge } from './api/private-native-runtime';
 import { useRemoteConnectionFailureNotice } from './hooks/useRemoteConnectionFailureNotice';
 import { parseTeamInvitationUrl } from '@aglit-ai/types';
 import { type TypedTFunction, useTypedTranslation } from '@/i18n';
@@ -255,7 +255,10 @@ export default function App(props: AppProps = {}) {
     if (requested === 'teams' || requested === 'pipelines')
       useSettingsStore.getState().openSettings('account', 'account-' + requested);
   }, []);
-  if (isPrivateNativeRuntimeView()) return <><AppShell {...props} remoteScoped={false} /><RemoteAccountSettings /></>;
+  const [privateNativeSurface] = useState(() =>
+    Boolean(mobileNativeRuntimeBridge()) || isPrivateNativeRuntimeView()
+  );
+  if (privateNativeSurface) return <><AppShell {...props} remoteScoped={false} /><RemoteAccountSettings /></>;
   // Hosted entry pages share employee authentication and never bootstrap a local desktop.
   const isHostedBrowser =
     !isElectronDesktopContext() &&
@@ -326,37 +329,14 @@ function RemoteScopedApp() {
     window.location.replace(buildRemoteWorkspaceHomepageLoginUrl(window.location.href));
   }, [shouldRedirectBrowserHostedRemoteLogin]);
 
-  if (remote.status === 'needs_2fa') {
-    return <React.Suspense fallback={<div className="flex h-screen items-center justify-center"><div className="aglit-remote-loading-mark" aria-label="Loading Aglit" /></div>}><RemoteTwoFactorPage
-      onComplete={remote.onTwoFactorComplete}
-      targetDeviceName={remote.remoteHeaderDevices.find(
-        device => device.deviceId === remote.remoteHeaderSelectedDeviceId
-      )?.deviceName}
-    /></React.Suspense>;
-  }
-
-  // Employee connection failures must never replace account navigation. This
-  // recovery surface does not mount or authorize the failed employee's runtime.
-  if (remote.status === 'error') {
-    return (
-      <>
-        <RemoteEmployeeUnavailable
-          devices={remote.remoteHeaderDevices}
-          selectedDeviceId={remote.remoteHeaderSelectedDeviceId}
-          onSelect={remote.onSelectRemoteHeaderDevice}
-          onRefresh={remote.onRefreshRemoteHeaderDevices}
-          onRetry={remote.onRetry}
-          retryLabel={remote.retryLabel}
-          authError={remote.oauthError}
-          error={remote.error}
-          connecting={connectingAfterFailure}
-        />
-        {retainedChatDock}
-      </>
-    );
-  }
-
-  const bootstrapFallback = (
+  const bootstrapFallback = remote.status === 'needs_2fa' ? (
+    <React.Suspense fallback={<div className="flex h-screen items-center justify-center"><div className="aglit-remote-loading-mark" aria-label="Loading Aglit" /></div>}>
+      <RemoteTwoFactorPage
+        onComplete={remote.onTwoFactorComplete}
+        targetDeviceName={remote.remoteHeaderDevices.find(device => device.deviceId === remote.remoteHeaderSelectedDeviceId)?.deviceName}
+      />
+    </React.Suspense>
+  ) : (
     <>
       <div className="safe-area-container relative flex h-screen min-h-screen w-full flex-col bg-[#fbfbfc]">
         {remote.shouldShowMobileAppHint && !remote.showLoginDialog ? (
@@ -382,13 +362,13 @@ function RemoteScopedApp() {
           </div>
         ) : null}
       </div>
-      {retainedChatDock}
     </>
   );
 
-  // Keep navigation available when employee bootstrap fails. Only the recovery
-  // surface is mounted for an unavailable employee; runtime authorization is unchanged.
+  // Bootstrap changes presentation/readiness, never the mounted shell identity.
+  // The boundary retains an admitted shell inertly while recovery is visible.
   return (
+    <>
     <RemoteWorkspaceShellBoundary
       status={remote.status}
       remoteAuthenticated={remote.remoteAuthenticated}
@@ -409,8 +389,9 @@ function RemoteScopedApp() {
       fallback={bootstrapFallback}
     >
       <AppShell remoteScoped={true} />
-      {retainedChatDock}
     </RemoteWorkspaceShellBoundary>
+    {retainedChatDock}
+    </>
   );
 }
 

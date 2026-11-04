@@ -129,6 +129,7 @@ export function MobileAuthenticatedWebViewPage({
       },
       recover: () => {
         retainedDocumentReady.current = false;
+        setShellVisible(false);
         setWebViewFailed(false);
         setLoadTimedOut(false);
         // Resume the current route; only Android needs a new native instance
@@ -159,15 +160,13 @@ export function MobileAuthenticatedWebViewPage({
     };
   }, [webViewRef]);
   useEffect(() => {
-    // A probe for an old document cannot recover a newer route/auth scope.
+    // Only a new native document resets liveness/presentation. Employee, auth
+    // and source updates rebind the existing document in place.
     recoveryRef.current?.documentChanged();
     documentBridgeInjectionPendingRef.current = true;
     documentRetryBlocked.current = false;
     setWebViewFailed(false);
-  }, [reloadKey, source]);
-  useEffect(() => {
-    setShellVisible(false);
-  }, [reloadKey, source]);
+  }, [processGeneration]);
   useEffect(() => {
     setLoadTimedOut(false);
     if (ready || noEmployees || shellVisible) {

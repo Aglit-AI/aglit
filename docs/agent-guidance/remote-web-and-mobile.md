@@ -85,6 +85,23 @@ sequenceDiagram
 
 ## Document continuity during navigation
 
+The continuity audit covers each ownership layer, rather than treating every flash
+as a WebView reload:
+
+| Boundary | Invariant |
+| --- | --- |
+| Native shell parents | Retain both local and remote WebViews under account/computer/desktop overlays. |
+| Native WebView props | Immutable launch source; no account/employee/route key; reject top-level replacement after admission. |
+| Native recovery | Only a confirmed renderer termination may recreate/reload; heartbeat timeout cannot. |
+| Mobile presentation | Employee/source changes cannot reset document liveness or shell visibility. |
+| Root app selection | Pin native/remote surface identity at mount; readiness gates operations, not tree selection. |
+| Remote bootstrap | Keep one boundary and admitted AppShell through booting and connection errors; hide/inert recovery content; clear private subtree on account revocation. |
+| Dock ownership | One owner outside bootstrap fallback and retained employee shell. |
+| Primary navigation | Retained Chat/Tasks shells, history routing and internal-anchor fallback. |
+| Secondary lazy pages | Local Suspense boundary, never the full application fallback. |
+| Stream handoff | Retain stage through transport readiness changes; disable interaction and defer new WebRTC until authorized. |
+
+
 Chat, Tasks, notification clicks and internal Back/recovery links must use route
 state or `navigateWithinApp` from `runtime-ui/src/utils/appNavigation.ts`.
 The shared AppShell installs a bubble-phase fallback for unhandled primary app
@@ -167,8 +184,9 @@ login, two-factor and unavailable recovery behavior.
 
 The employee-unavailable fallback uses `RemoteWorkspaceHeader` inside the standard
 `aglit-new-chat-main-shell` spacing. Keep its employee selector, new-chat action,
-recent-chat menu, Tasks link and Account dialog available without mounting the
-unavailable employee's runtime content. A selector-only navigation bar loses the
+recent-chat menu, Tasks link and Account dialog available without admitting the
+unavailable employee's runtime content. A previously admitted shell may stay
+mounted, hidden and inert; readiness and API authorization remain revoked. A selector-only navigation bar loses the
 shared layout and recovery controls. Navigation targets remain subject to the
 existing authenticated bootstrap and chat reads.
 
