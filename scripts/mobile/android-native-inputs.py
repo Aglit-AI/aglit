@@ -26,7 +26,8 @@ if build == ROOT or ROOT in build.parents:
 build.mkdir(parents=True, exist_ok=True)
 with (build / "build.lock").open("w") as lock:
     fcntl.flock(lock, fcntl.LOCK_EX)
-    owner = {"kind": "aglit-android-native-inputs-v1", "codexRevision": "be2951ea34f0d295ed0becf97079f92fa5f6950e"}
+    release = json.loads((ROOT / "packages/runtime-api/provider/codex-release.json").read_text())
+    owner = {"kind": "aglit-android-native-inputs-v1", "codexRevision": release["revision"], "codexVersion": release["version"]}
     owner_path = build / "owner.json"
     if owner_path.exists():
         if json.loads(owner_path.read_text()) != owner:

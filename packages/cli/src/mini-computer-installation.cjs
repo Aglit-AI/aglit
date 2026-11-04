@@ -43,7 +43,23 @@ function readContext() {
       owner.kind === 'customer-windows-local-guest-owner-v1' && uuid.test(owner.guestHardwareId) &&
       owner.vmId === 'aglit-' + owner.guestHardwareId && /^S-1-5-21-(\d+-){3}\d+$/.test(owner.guestSid) &&
       typeof owner.hostBinding === 'string' && owner.hostBinding.length <= 256);
-    const script = String.raw`$ErrorActionPreference='Stop';$r=[Console]::In.ReadToEnd()|ConvertFrom-Json;$sid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value;$c=Get-CimInstance Win32_ComputerSystem;if(!($c.Model -ceq 'VirtualBox' -or ($c.Model -ceq 'Virtual Machine' -and $c.Manufacturer -ceq 'Microsoft Corporation')) -or $sid -cne $r.owner.guestSid -or (Get-CimInstance Win32_ComputerSystemProduct).UUID.ToLowerInvariant() -cne $r.owner.guestHardwareId){throw 'Original enrolled VM required'};foreach($p in @($r.parent,$r.profile,$r.file)){$i=Get-Item -LiteralPath $p -Force;$a=Get-Acl -LiteralPath $p;if(($i.Attributes -band [IO.FileAttributes]::ReparsePoint)-or !$a.AreAccessRulesProtected -or $a.GetOwner([Security.Principal.SecurityIdentifier]).Value -cne $sid){throw 'Private native owner required'};foreach($rule in $a.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])){if($rule.AccessControlType -ne 'Allow' -or $rule.IdentityReference.Value -notin @($sid,'S-1-5-18')){throw 'Private native owner required'}}};[Console]::Write('verified')`;
+    const script = String.raw`
+$ErrorActionPreference='Stop';$r=[Console]::In.ReadToEnd()|ConvertFrom-Json
+$sid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value;$c=Get-CimInstance Win32_ComputerSystem
+if(!($c.Model -ceq 'VirtualBox' -or ($c.Model -ceq 'Virtual Machine' -and $c.Manufacturer -ceq 'Microsoft Corporation')) -or $sid -cne $r.owner.guestSid -or (Get-CimInstance Win32_ComputerSystemProduct).UUID.ToLowerInvariant() -cne $r.owner.guestHardwareId){throw 'Original enrolled VM required'}
+$paths=@($r.parent,$r.profile,$r.file)
+if(Test-Path -LiteralPath $r.root){
+ $paths+=$r.root;$receipt=Join-Path $r.root 'installation.json'
+ if(Test-Path -LiteralPath $receipt){$paths+=$receipt}
+}
+foreach($p in $paths){
+ $i=Get-Item -LiteralPath $p -Force;$a=Get-Acl -LiteralPath $p
+ if(($i.Attributes -band [IO.FileAttributes]::ReparsePoint)-or ($i.PSIsContainer -and !$a.AreAccessRulesProtected) -or $a.GetOwner([Security.Principal.SecurityIdentifier]).Value -cne $sid){throw 'Private native owner required'}
+ foreach($rule in $a.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])){
+  if($rule.AccessControlType -ne 'Allow' -or $rule.IdentityReference.Value -notin @($sid,'S-1-5-18')){throw 'Private native owner required'}
+ }
+}
+[Console]::Write('verified')`;
     const output = execFileSync(path.join(process.env.SystemRoot, 'System32/WindowsPowerShell/v1.0/powershell.exe'),
       ['-NoLogo','-NoProfile','-NonInteractive','-Command',script],
       {input:JSON.stringify({...locations,file,owner}),encoding:'utf8',windowsHide:true,timeout:30000,maxBuffer:4096});
@@ -57,4 +73,32 @@ function current() {
   need(process.env.AGLIT_CLI_MINI_COMPUTER === '1');
   return readContext();
 }
-module.exports = {paths, readContext, current};
+function runtimeContext(executable) {
+  const context = readContext(), file = path.join(context.root,'installation.json');
+  const directory = fs.lstatSync(context.root), stat = fs.lstatSync(file);
+  need(directory.isDirectory() && !directory.isSymbolicLink() && fs.realpathSync(context.root) === context.root &&
+    stat.isFile() && !stat.isSymbolicLink() && stat.nlink === 1 && stat.size > 0 && stat.size <= 65536 && fs.realpathSync(file) === file);
+  if (process.platform === 'darwin') need(directory.uid === process.getuid() && !(directory.mode & 0o077) && stat.uid === process.getuid() && !(stat.mode & 0o077));
+  const installation = JSON.parse(fs.readFileSync(file,'utf8'));
+  need(installation.kind === 'aglit-computer-use-installation-v1' && installation.root === context.root && installation.profile === context.profile &&
+    installation.miniComputerOwnerSha256 === context.ownerSha256 && typeof installation.executable === 'string' &&
+    installation.miniComputerBootstrapVersion === 1 &&
+    ['runtime','runtimes'].some(name=>installation.executable.startsWith(path.join(context.root,name)+path.sep)) &&
+    fs.realpathSync(installation.executable) === fs.realpathSync(executable) && /^[a-f0-9]{64}$/.test(installation.sha256) &&
+    /^[a-f0-9]{40}$/.test(installation.sourceCommit) && /^\d+\.\d+\.\d+$/.test(installation.version));
+  return Object.freeze({...context,installation:Object.freeze(installation)});
+}
+function assertNoLegacyRuntime(context) {
+  need(readContext().ownerSha256 === context.ownerSha256);
+  if (process.platform === 'darwin') {
+    const rows = execFileSync('/bin/ps',['-axo','comm='],{encoding:'utf8',timeout:10000,maxBuffer:2*1024**2});
+    if (rows.split('\n').some(row=>path.basename(row.trim()) === 'Aglit AI'))
+      throw Error('An existing Desktop still owns this mini computer; close it normally before the CLI handoff');
+  } else {
+    const output = execFileSync(path.join(process.env.SystemRoot,'System32/WindowsPowerShell/v1.0/powershell.exe'),
+      ['-NoProfile','-NonInteractive','-Command',"$ErrorActionPreference='Stop';[Console]::Write(@(Get-CimInstance Win32_Process -Filter \"Name='Aglit AI.exe'\").Count)"],
+      {encoding:'utf8',windowsHide:true,timeout:15000,maxBuffer:1024});
+    if (output !== '0') throw Error('An existing Desktop still owns this mini computer; close it normally before the CLI handoff');
+  }
+}
+module.exports = {paths, readContext, runtimeContext, current, assertNoLegacyRuntime};

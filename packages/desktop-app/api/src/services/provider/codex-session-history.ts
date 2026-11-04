@@ -15,6 +15,7 @@ import { resolveSessionPath } from '../chat/session-path-resolver';
 import { readCustomerGuestLocalOwner, matchesCustomerGuestLocalConfigurationReceipt } from '../user/customer-guest-local-owner';
 import { isSourceDevelopmentSdkRuntime, assertSourceDevelopmentSdkOwner } from '../../../source-development-sdk-operator';
 import { resolveKeyBoundEmployeeScope } from '../devices/employee-device-scope';
+import { readComputerUseHistoryOwner } from './computer-use-history-owner';
 import { acquireOwnedCodexHistoryLease, hasOwnedCodexHistoryOwner } from './codex-native-invocation';
 import { resolveCodexNativeCommand } from './codex-native-command';
 import { withColdCodexHistoryHome, registerColdCodexHistoryCloser } from './codex-history-home-custody';
@@ -61,6 +62,11 @@ async function nativeHistoryOwner(storage: FileStorageManager, agentId: string,
     assertSourceDevelopmentSdkOwner();
     return { namespace: `source:${digest(profileRoot + ':' + originalDeviceId)}`, evidence: profileRoot };
   }
+  const computerUse = await readComputerUseHistoryOwner(profileRoot, originalDeviceId, agentId);
+  if (computerUse) return {
+    namespace: `computer-use:${digest(JSON.stringify([profileRoot, originalDeviceId, computerUse.ownerId]))}`,
+    evidence: JSON.stringify(computerUse),
+  };
   const managed = await resolveKeyBoundEmployeeScope(storage, originalDeviceId);
   if (!managed || managed.agentId !== agentId || config.workspaceId && config.workspaceId !== managed.workspaceId)
     throw scopeDenied('Native history employee assignment unavailable');

@@ -6,6 +6,7 @@ async function runCodexTurn(options) {
   const { harness, threadId, signal } = options;
   const tools = new AbortController();
   const questions = new Map();
+  const followUps = new Map();
   let turnId = options.observeTurnId ?? null, output = '', completedNormally = false, settled = false;
   const early = [];
   let earlySize = 0, publications = Promise.resolve();
@@ -68,6 +69,10 @@ async function runCodexTurn(options) {
         }
         return;
       }
+      if (envelope.method === 'item/completed' && params.item?.type === 'userMessage') {
+        const receipt = followUps.get(params.item.clientId);
+        if (receipt) { followUps.delete(params.item.clientId); receipt.resolve(true); }
+      }
       if (options.observeTurnId && envelope.method === 'item/completed' && params.item?.type === 'userMessage') {
         const item = params.item;
         const text = (item.content ?? []).filter(part => part.type === 'text' && typeof part.text === 'string')
@@ -88,6 +93,24 @@ async function runCodexTurn(options) {
       }
     } catch (error) { finish(error); }
   };
+  const detachFollowUp = options.followUp?.(async (text, clientUserMessageId) => {
+    // A completed turn must never receive a steer for a different turn.
+    if (settled || signal.aborted || !turnId) return false;
+    let resolve, reject;
+    const receipt = new Promise((yes, no) => { resolve = yes; reject = no; });
+    void receipt.catch(() => {});
+    followUps.set(clientUserMessageId, { resolve, reject });
+    try {
+      await harness.submit({ threadId, turnId, clientUserMessageId, input: [codexTextInput(text)] });
+      return await receipt;
+    } catch (error) {
+      followUps.delete(clientUserMessageId);
+      // This native rejection proves nothing was enqueued. The session owner
+      // can deliver it after the completed turn, retaining its original order.
+      if (error.code === -32600 && error.message === 'no active turn to steer') return false;
+      throw error;
+    }
+  });
   const unsubscribe = options.subscribe(receive);
   const abort = () => {
     tools.abort();
@@ -116,6 +139,9 @@ async function runCodexTurn(options) {
     return output;
   } finally {
     for (const envelope of early.splice(0)) rejectCall(envelope);
+    detachFollowUp?.();
+    for (const receipt of followUps.values()) receipt.reject(new Error('Native follow-up delivery is unconfirmed; the saved message is retained.'));
+    followUps.clear();
     clearTimeout(timer); signal.removeEventListener('abort', abort); tools.abort(); unsubscribe();
     let drainTimer;
     try {

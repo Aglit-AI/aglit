@@ -363,6 +363,7 @@ export function CustomerLocalSetupPage({ embedded = false, accountsOnly = false 
 
       <section hidden={embedded || step !== 0} className="space-y-4" aria-label="Mini computer setup">
         <h2 className={embedded ? "text-lg font-semibold" : "sr-only"}>{steps[0]}</h2>
+        <p className="text-sm text-neutral-500">An AI provider is required. An Aglit account is optional for local use and recommended for secure remote control.</p>
         {state && state.platform.supported === false && <p role="alert">{state.platform.reason === 'windows-hypervisor-unavailable' ? 'Windows virtualization could not be verified. Restart Windows and try again.' : 'Mini computer setup requires an Apple silicon Mac or a supported Windows 11 computer.'}</p>}
         {state?.platform.supported && state.platform.os === 'windows' && state.platform.preparation !== 'ready' && <div className="space-y-3">
           <p>{state.platform.preparation === 'enable-virtualization' ? 'Turn on virtualization in your computer’s startup settings, then reopen Aglit.' : state.platform.preparation === 'restart-windows' ? 'Restart Windows to finish preparing your mini computer, then reopen Aglit.' : state.platform.vmEngine === 'openvmm' ? 'Open Windows settings, choose More Windows features, and turn on Windows Hypervisor Platform. Windows may ask for administrator approval and a restart.' : 'Restore the Windows features required by this existing mini computer on its original host.'}</p>

@@ -4,7 +4,7 @@ import type { LocalComputerRef } from './computerRegistry';
 import type { MobileComputersBridge } from '../../host-setup-shared/src/contracts/mobile-computers';
 import { createMobileAgentSetup } from './mobileSetup';
 import { useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, findNodeHandle, Platform, Pressable, SafeAreaView, StatusBar, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, BackHandler, findNodeHandle, Platform, Pressable, SafeAreaView, StatusBar, StyleSheet, Text, View } from 'react-native';
 import { ComputerDesktop } from './OnDeviceComputerPage';
 import { openLocalHost, type NativeRuntimeDiagnostic } from './localHost';
 import { NativeRuntimeWebView } from './NativeRuntimeWebView';
@@ -15,14 +15,14 @@ import { linuxPreviewDiagnostic } from './linuxPreviewDiagnostics';
 type Host = Awaited<ReturnType<typeof openLocalHost>>;
 
 /** Native host shell. Chat, history and tool presentation belong to the shared product App. */
-type Props = { employeeTool?: import('./employeeTool').MobileEmployeeTool; editRequest?: number; sourceUrl: string; onClose(): void; computerRef?: LocalComputerRef; computers?: MobileComputersBridge; onNamed?(name: string): Promise<void>; onDiagnostic?(event: NativeRuntimeDiagnostic): void };
+type Props = { active?: boolean; employeeTool?: import('./employeeTool').MobileEmployeeTool; editRequest?: number; sourceUrl: string; onClose(): void; computerRef?: LocalComputerRef; computers?: MobileComputersBridge; onNamed?(name: string): Promise<void>; onDiagnostic?(event: NativeRuntimeDiagnostic): void };
 
 export function NativeComputerHostPage(props: Props) {
   const [reviewTerms, setReviewTerms] = useState(false);
-  return <MobileComputerTermsGate review={reviewTerms} onContinue={() => setReviewTerms(false)}><ReadyNativeComputerHostPage {...props} onReviewTerms={() => setReviewTerms(true)} /></MobileComputerTermsGate>;
+  return <MobileComputerTermsGate review={reviewTerms} onContinue={() => setReviewTerms(false)}><ReadyNativeComputerHostPage {...props} active={props.active !== false && !reviewTerms} onReviewTerms={() => setReviewTerms(true)} /></MobileComputerTermsGate>;
 }
 
-function ReadyNativeComputerHostPage({ editRequest = 0, sourceUrl, onClose, onDiagnostic, computerRef, computers, onNamed, onReviewTerms, employeeTool }: Props & { onReviewTerms(): void }) {
+function ReadyNativeComputerHostPage({ active = true, editRequest = 0, sourceUrl, onClose, onDiagnostic, computerRef, computers, onNamed, onReviewTerms, employeeTool }: Props & { onReviewTerms(): void }) {
   const [taskRoute, setTaskRoute] = useState<string | null>(null);
   useEffect(() => {
     setTaskRoute(null);
@@ -44,6 +44,11 @@ function ReadyNativeComputerHostPage({ editRequest = 0, sourceUrl, onClose, onDi
     if (!editRequest) return;
     setDesktop(false);
   }, [editRequest]);
+  useEffect(() => {
+    if (!active || !desktop || Platform.OS !== 'android') return;
+    const subscription = BackHandler.addEventListener('hardwareBackPress', () => { setDesktop(false); return true; });
+    return () => subscription.remove();
+  }, [active, desktop]);
   const surfaceSize = useRef({ width: 0, height: 0 });
   useEffect(() => {
     let cancelled = false, opened: Host | undefined, disposeSetup: (() => void) | undefined;
@@ -87,7 +92,7 @@ function ReadyNativeComputerHostPage({ editRequest = 0, sourceUrl, onClose, onDi
   return <View style={[s.root, { backgroundColor: showDesktop ? '#143448' : fullscreen ? '#000' : '#fff' }]}>
     {showDesktop && <View pointerEvents="none" style={[StyleSheet.absoluteFill, { bottom: '50%', backgroundColor: '#24485e' }]} />}
     <SafeAreaView style={[s.flex, Platform.OS === 'android' && { paddingTop: StatusBar.currentHeight ?? 0 }]}>
-    <StatusBar hidden={fullscreen && !showDesktop} barStyle={fullscreen && !showDesktop ? 'light-content' : 'dark-content'} />
+    {active && <StatusBar hidden={fullscreen && !showDesktop} barStyle={fullscreen && !showDesktop ? 'light-content' : 'dark-content'} />}
     <View style={[s.flex, { overflow: 'hidden' }]}>
     {host ? <>
       {!!storageNotice && <View style={{ paddingHorizontal: 16, paddingVertical: 10, backgroundColor: '#f3f4f6', flexDirection: 'row', gap: 12, alignItems: 'center' }}>
@@ -110,17 +115,13 @@ function ReadyNativeComputerHostPage({ editRequest = 0, sourceUrl, onClose, onDi
           return { x: 0, y: 0, width: Math.round(width * scale), height: Math.round(height * scale) };
         }}>
         <ComputerDesktop computer={host.computer} onSetup={() => { editing.current = true; setDesktop(false); }} onMinimize={() => setDesktop(false)} onConfigured={() => setDesktop(false)}
-          active={showDesktop} onWindowSurface={host.setWindowSurface}
+          active={active && showDesktop} onWindowSurface={host.setWindowSurface}
           onClose={() => setDesktop(false)} />
         </DesktopInputSurface>
       </View>
-      {<View style={showDesktop ? s.hidden : [s.flex, { backgroundColor: '#fff' }]} pointerEvents={showDesktop ? 'none' : 'auto'}>
-        <NativeRuntimeWebView agentSettingsRequest={configured ? editRequest : 0} onClose={back} active={!showDesktop} onFullscreenChange={setFullscreen} onViewerDiagnostic={onDiagnostic ? stage => onDiagnostic({ operationId: 'viewer', status: 0, error: stage }) : undefined} onDocumentReset={() => { void host.releaseViewers(); }} nativeRuntime={host.bridge} computers={computers} sourceUrl={taskRoute ?? sourceUrl} onOpenComputer={() => { if (!host.computer.state().configured) throw new Error('Finish setup first'); setDesktop(true); }} />
-      </View>}
-      {!showDesktop && !fullscreen && <View style={{ paddingHorizontal: 16, paddingVertical: 6, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: '#d8dce2', backgroundColor: '#fff' }}>
-        <Pressable accessibilityRole="button" accessibilityLabel="Open mini computer" onPress={() => setDesktop(true)} style={{ minHeight: 44, alignItems: 'center', justifyContent: 'center' }}>
-          <Text style={{ color: '#245ac5', fontSize: 16, fontWeight: '600' }}>Open computer</Text>
-        </Pressable>
+      {/* Preserve the chat viewport as well as its document while the desktop is open. */}
+      {<View collapsable={false} style={[s.flex, { backgroundColor: '#fff' }, showDesktop && { opacity: 0 }]} pointerEvents={showDesktop ? 'none' : 'auto'} accessibilityElementsHidden={showDesktop} importantForAccessibility={showDesktop ? 'no-hide-descendants' : 'auto'}>
+        <NativeRuntimeWebView agentSettingsRequest={configured ? editRequest : 0} onClose={back} active={active && !showDesktop} onFullscreenChange={setFullscreen} onViewerDiagnostic={onDiagnostic ? stage => onDiagnostic({ operationId: 'viewer', status: 0, error: stage }) : undefined} onDocumentReset={() => { void host.releaseViewers(); }} nativeRuntime={host.bridge} computers={computers} sourceUrl={taskRoute ?? sourceUrl} onOpenComputer={() => { if (!host.computer.state().configured) throw new Error('Finish setup first'); setDesktop(true); }} />
       </View>}
     </> : <View style={[s.content, { flex: 1, justifyContent: 'center', alignItems: 'center' }]}>
       {!error && <ActivityIndicator color="#171717" accessibilityLabel="Opening computer" />}

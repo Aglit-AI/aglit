@@ -23,7 +23,12 @@ try {
   const file = fs.lstatSync(entry);
   if (!file.isFile() || file.isSymbolicLink() || fs.realpathSync(entry) !== entry || file.size > 1024 * 1024 ||
       crypto.createHash('sha256').update(fs.readFileSync(entry)).digest('hex') !== current.sha256) throw Error();
-  const result = spawnSync(process.execPath, [entry, ...process.argv.slice(2)], {stdio: 'inherit', windowsHide: true});
+  const installation = path.join(root,'installation.json');
+  const installed = JSON.parse(fs.readFileSync(installation,'utf8'));
+  const miniComputer = installed.miniComputerOwnerSha256 !== undefined;
+  if (miniComputer && (path.basename(root) !== 'cli-installation' || !/^[a-f0-9]{64}$/.test(installed.miniComputerOwnerSha256))) throw Error();
+  const target = miniComputer ? path.join(path.dirname(entry),'aglit-mini-computer.cjs') : entry;
+  const result = spawnSync(process.execPath, [target, ...process.argv.slice(2)], {stdio: 'inherit', windowsHide: true});
   process.exitCode = result.status ?? 1;
 } catch {
   process.stderr.write('Aglit private CLI launcher is unavailable. Reinstall @aglit-ai/cli to repair it.\n'); process.exitCode = 1;

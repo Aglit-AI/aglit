@@ -4,6 +4,39 @@
 - In desktop dev, `/agents/:agentId/tools/execute` is localhost-HTTP-first. IPC is a compatibility fallback only when explicitly requested with `AGLIT_SDK_TRANSPORT=ipc`; do not silently fall back to IPC after an HTTP failure.
 - An ended provider stream does not prove the native job is terminal. A bounded inspection can cancel its stream, and an error response can precede background recovery. Preserve that result and freshly observe the exact original session's job state before stopping its VM or replacing its app. Unknown/active work retains custody; do not infer completion from a timer or a released registry file alone.
 
+## Missing Dev tray and unanswered WebRTC offers
+
+A listening SDK API does not establish Electron startup completion. In the
+November 3, 2026 local-dev incident, startup stopped at
+`createWindow_skipped` (`managed-runtime-headless`), awaiting
+`ensureRemoteDesktopHostWindow` before `initializeStatusTray_start`. The hidden
+renderer readiness probe waited indefinitely for `hostEligible` and
+`pendingPollScheduled`. Viewers authenticated and loaded chats, but host sessions
+had `hasAnswer: false`. This explains the missing tray and connection timeout;
+the original renderer boot failure's trigger was not captured. Do not label this
+a compilation failure solely from these symptoms.
+
+- Identify the original development profile, listener and selected compiled
+  entry in `source-app/package.json`; current Electron source edits do not prove
+  that generation includes them. Distinguish renderer Vite HMR from compiled main.
+- Inspect that profile's `logs/startup-profile.jsonl` for the last milestone and
+  use authenticated local `GET /chats/remote-desktop/webrtc/host` for answer
+  progress. Its API `ready: true` alone does not prove renderer readiness. Keep
+  SDK credentials in memory and out of logs.
+- Check active work through the bounded `GET /chats/active` SSE snapshot and
+  coordinate executing tasks before recovery. During authorized repair, gracefully
+  restart the exact original dev runtime through its existing launcher/service,
+  preserving profile, identity and selected generation. Inspect whether its
+  supervisor already restarted it before launching anything else. Viewers may
+  reconnect; unknown or active provider work must retain custody.
+- Verify tray startup completes, host answers appear, and the stable Console
+  route displays live video with nonzero dimensions and advancing playback time.
+  Rebuild only when evidence identifies a compilation or generation mismatch.
+
+The observed recovery reused the same compiled generation: tray initialization
+finished in about four seconds and Console video advanced at 1920×1080. A restart
+recovered this incident; it did not prove a permanent fix for the unbounded wait.
+
 ## Source agent behavioral validation
 
 A setup-terminal error about an unconfigured team does not prove the source
@@ -53,6 +86,14 @@ restart. Reuse those public assets; never copy an account or authentication stor
 - A source native main bundle alone is not a provider runtime. The same selected generation must contain the pinned `runtime/node` plus both MCP stdio entry and bundle. Reuse `prepare-dev-runtime-emulation.js` and its workspace/provider package closure, then pass its runtime root and resources through the normal launcher environment. Check `PathManager` resolution and the actual Node/Codex `--version` before retrying a chat. Include `@aglit-ai/runtime-api` in that closure for worker modules; a working bundled API does not prove a plain SQLite worker can resolve them.
 
 ## Isolated Desktop API checks
+
+`dev:api` selects `api/tsconfig.dev.json`, resolving changed crypto and generated
+runtime contracts from source. A green source fixture does not prove the dev entry
+can load compiled dependencies. Exercise actual startup before adding another peer;
+repair a missing source export or malformed generated contract at its owner instead
+of copying a production profile or trusting stale `dist` files. Isolated standalone
+operator profile names must contain `(Dev)`; a healthy listener under another name
+does not establish local operator authorization.
 
 `dev:api` runs `applyDevUserDataIsolation`, which replaces raw
 `AGLIT_USER_DATA_PATH`, `SERVER_PORT`, and related listener overrides. Select a

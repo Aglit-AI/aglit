@@ -7,7 +7,6 @@ export function applyMobileWebViewRuntimeFailureRecovery({
   hasHydrated,
   markNotReady,
   notifyWebView,
-  reloadWebView,
 }: {
   sourceIsRemoteSurface: boolean;
   renderedChatTargetKey: string | null | undefined;
@@ -17,7 +16,6 @@ export function applyMobileWebViewRuntimeFailureRecovery({
   hasHydrated: boolean;
   markNotReady: () => void;
   notifyWebView: () => void;
-  reloadWebView: () => void;
 }): string | null {
   // A runtime exception in an already mounted chat does not establish renderer
   // death. Reloading it destroys microphone/playback and can repeat forever.
@@ -25,14 +23,13 @@ export function applyMobileWebViewRuntimeFailureRecovery({
     return previousRecoveryKey;
   }
   const recoveryKey = renderedChatTargetKey;
-  // One automatic bootstrap recovery per target, including alternating failures.
-  // Explicit retry, auth repair and native renderer termination stay separate.
+  // Report each bootstrap failure once without replacing the live document.
+  // Explicit retry and native process-termination recovery stay separate.
   if (previousRecoveryKey === recoveryKey) {
     return previousRecoveryKey;
   }
   markNotReady();
   notifyWebView();
-  reloadWebView();
   return recoveryKey;
 }
 

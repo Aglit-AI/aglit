@@ -900,6 +900,9 @@ importers:
         specifier: ^5.0.8
         version: 5.0.13(@types/react@19.2.6)(immer@11.1.7)(react@19.2.8)(use-sync-external-store@1.6.0(react@19.2.8))
     devDependencies:
+      '@aglit-ai/cli':
+        specifier: workspace:*
+        version: link:../cli
       '@aglit-ai/runtime-ui':
         specifier: workspace:*
         version: link:../runtime-ui
@@ -1073,6 +1076,9 @@ importers:
         specifier: 8.21.0
         version: 8.21.0
     devDependencies:
+      '@aglit-ai/cli':
+        specifier: workspace:*
+        version: link:../cli
       '@aglit-ai/host-setup-shared':
         specifier: workspace:*
         version: link:../host-setup-shared

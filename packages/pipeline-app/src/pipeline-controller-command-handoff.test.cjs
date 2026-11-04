@@ -1,0 +1,62 @@
+'use strict';
+const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),os=require('node:os'),path=require('node:path'),crypto=require('node:crypto'),Module=require('node:module');
+const {createDevicePipelineService}=require('./device-pipeline-service.cjs');
+const {createControllerParentBridge}=require('./pipeline-controller-parent-bridge.cjs');
+const hash=v=>crypto.createHash('sha256').update(JSON.stringify(v)).digest('hex');
+function write(file,value){fs.mkdirSync(path.dirname(file),{recursive:true,mode:0o700});fs.writeFileSync(file,JSON.stringify(value),{mode:0o600});}
+function fixture(){
+ const root=fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()),'pipeline-command-handoff-'));fs.chmodSync(root,0o700);
+ const pipelineId='pipeline-fixture',runId='run-fixture',attemptId='attempt-fixture',sourceCommit='a'.repeat(40),configRevision='b'.repeat(64),token=crypto.randomUUID();
+ const directory=path.join(root,'commands',pipelineId,runId,attemptId),launchPath=path.join(directory,'launch.json'),receiptPath=path.join(directory,'receipt.json');
+ const run={id:runId,pipelineId,sourceCommit,configRevision,createdAt:new Date().toISOString(),commands:[{id:'check',attempts:[{id:attemptId,kind:'command',token,status:'running'}]}]};
+ const oldSupervisor=path.join(root,'original-signed-generation','device-pipeline-command.js');
+ const owners=[{pipelineId,runId,attemptId,sourceCommit,configRevision,kind:'command',reference:{launchPath,receiptPath,token,supervisorPath:oldSupervisor,heldUnknown:false}}];
+ const closedAt=new Date().toISOString(),drainId=crypto.randomUUID();
+ const state={version:1,repositories:{},pipelines:{[pipelineId]:{id:pipelineId,activeRunId:runId,runIds:[runId]}},controllerDrain:{drainId,requestedAt:closedAt,closedAt}};
+ const receipt={version:1,drainId,stateSha256:hash(state),closedAt};
+ const proof={ownersSha256:hash(owners),proofSha256:hash('original-native-transfer')};
+ const handoff={receipt,owners,ownersSha256:hash(owners),transferProofSha256:proof.proofSha256};
+ write(path.join(root,'state.json'),state);write(path.join(root,'runs',pipelineId,runId+'.json'),run);
+ write(launchPath,{token,runId,sourceCommit,configRevision});write(receiptPath,{token,closureConfirmed:true,status:'failed',exitCode:1});
+ write(path.join(root,'controller-handoffs',drainId+'.json'),handoff);write(path.join(root,'controller-parent-transfers',proof.ownersSha256+'.json'),proof);
+ const binding={version:1,id:crypto.randomUUID(),manifestSha256:'c'.repeat(64),previousStateSha256:receipt.stateSha256};
+ return {root,receipt,binding,handoff,run,launchPath,receiptPath,oldSupervisor,cleanup(){fs.rmSync(root,{recursive:true,force:true});}};
+}
+function legacyEngine(){
+ const filename=require.resolve('./device-pipeline-service.cjs'),m=new Module(filename,module);m.filename=filename;m.paths=module.paths;
+ let source=fs.readFileSync(filename,'utf8');source=source.replace('const owners=controllerOwnerReferences(stored.owners),ownersSha256=', 'const owners=controllerOwnerReferences(),ownersSha256=');
+ m._compile(source,filename);return m.exports.createDevicePipelineService;
+}
+test('real SQLite engine reproduces old-generation path mismatch, then resumes exact original native closed owner',async()=>{
+ const f=fixture();let service;
+ try{
+  const bridge=createControllerParentBridge({stateRoot:f.root});
+  service=legacyEngine()(bridge.options);await assert.rejects(service.resumeControllerAfterHandoff(f.receipt,f.binding),/Frozen admitted controller owners changed/);await service.close();
+  assert.equal(JSON.parse(fs.readFileSync(path.join(f.root,'state.json'))).controllerDrain.drainId,f.receipt.drainId);
+  let transferred;const original=bridge.options.controllerOwnershipTransfer;
+  service=createDevicePipelineService({...bridge.options,controllerOwnershipTransfer:async input=>{transferred=input;return original(input);}});
+  await service.resumeControllerAfterHandoff(f.receipt,f.binding);
+  assert.deepEqual(transferred.owners,f.handoff.owners);assert.equal(transferred.owners[0].reference.supervisorPath,f.oldSupervisor);
+  const state=JSON.parse(fs.readFileSync(path.join(f.root,'state.json')));assert.equal(state.controllerDrain,undefined);assert.deepEqual(state.controllerActivation,f.binding);
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(f.root,'controller-handoffs',f.receipt.drainId+'.json'))),f.handoff);
+  await service.resumeControllerAfterHandoff(f.receipt,f.binding);assert.deepEqual((await service.getControllerActivation(f.binding)).binding,f.binding);
+ }finally{await service?.close();f.cleanup();}
+});
+for(const [name,mutate] of [
+ ['changed launch token',f=>{const x=JSON.parse(fs.readFileSync(f.launchPath));x.token=crypto.randomUUID();write(f.launchPath,x);} ],
+ ['changed receipt token',f=>write(f.receiptPath,{token:crypto.randomUUID(),closureConfirmed:true})],
+ ['changed source',f=>{const x=JSON.parse(fs.readFileSync(f.launchPath));x.sourceCommit='d'.repeat(40);write(f.launchPath,x);}],
+ ['changed configuration',f=>{const x=JSON.parse(fs.readFileSync(f.launchPath));x.configRevision='d'.repeat(64);write(f.launchPath,x);}],
+ ['tampered owner snapshot',f=>{f.handoff.owners[0].reference.supervisorPath='/claimed.js';write(path.join(f.root,'controller-handoffs',f.receipt.drainId+'.json'),f.handoff);} ],
+ ['missing original transfer proof',f=>fs.unlinkSync(path.join(f.root,'controller-parent-transfers',f.handoff.ownersSha256+'.json'))],
+ ['different original transfer proof',f=>write(path.join(f.root,'controller-parent-transfers',f.handoff.ownersSha256+'.json'),{ownersSha256:f.handoff.ownersSha256,proofSha256:'f'.repeat(64)})],
+])test(name+' denies activation without catalog rewrite',async()=>{
+ const f=fixture();let service;try{mutate(f);let calls=0;const bridge=createControllerParentBridge({stateRoot:f.root});service=createDevicePipelineService({...bridge.options,controllerOwnershipTransfer:async input=>{calls++;return bridge.options.controllerOwnershipTransfer(input);}});await assert.rejects(service.resumeControllerAfterHandoff(f.receipt,f.binding));assert.equal(JSON.parse(fs.readFileSync(path.join(f.root,'state.json'))).controllerDrain.drainId,f.receipt.drainId);if(!name.includes('transfer proof'))assert.equal(calls,0);}finally{await service?.close();f.cleanup();}
+});
+test('unknown original command remains held; reattachment does not fabricate closure',async()=>{
+ const f=fixture();let service;try{write(f.receiptPath,{token:f.handoff.owners[0].reference.token,status:'running',closureConfirmed:false});const bridge=createControllerParentBridge({stateRoot:f.root});service=createDevicePipelineService(bridge.options);await service.resumeControllerAfterHandoff(f.receipt,f.binding);assert.equal(JSON.parse(fs.readFileSync(f.receiptPath)).closureConfirmed,false);assert.equal(JSON.parse(fs.readFileSync(path.join(f.root,'runs','pipeline-fixture','run-fixture.json'))).commands[0].attempts[0].status,'running');}finally{await service?.close();f.cleanup();}
+});
+
+test('native binding changes during parent observation deny commit',async()=>{
+ const f=fixture();let service;try{const bridge=createControllerParentBridge({stateRoot:f.root});service=createDevicePipelineService({...bridge.options,controllerOwnershipTransfer:async input=>{const proof=await bridge.options.controllerOwnershipTransfer(input);const launch=JSON.parse(fs.readFileSync(f.launchPath));launch.configRevision='e'.repeat(64);write(f.launchPath,launch);return proof;}});await assert.rejects(service.resumeControllerAfterHandoff(f.receipt,f.binding),/Original admitted command handoff binding changed/);assert.equal(JSON.parse(fs.readFileSync(path.join(f.root,'state.json'))).controllerDrain.drainId,f.receipt.drainId);}finally{await service?.close();f.cleanup();}
+});

@@ -7,7 +7,7 @@ type ModelEndpointCatalog = RuntimeApi.ModelEndpointCatalog;
 type ModelResponseRequest = RuntimeApi.ModelResponseRequest;
 import type { ModelConnectionState, RegisteredModelEndpoint } from './model-connection-store';
 import { selectModelConnection } from '../../../provider/model-connections.cjs';
-import { localModelPools } from './local-model-pools';
+import { localModelPools, nativeVoiceAccountAvailable } from './local-model-pools';
 export type ModelDispatch = { response: Response; release(): Promise<void> };
 export type ModelAccessCredential = LiteLLMAccountBinding & { expiresAt?: number };
 /** Backend-only original-device capability; never serialized into a catalogue. */
@@ -39,15 +39,22 @@ export class ModelConnectionService {
     const selected = selectModelConnection(local, connectionId ?? state.preferred_connection_id);
     if (selected.status !== 'selected') throw unavailable();
     connectionId = selected.connection_id!;
-    const own = local.find(value => value.id === connectionId);
+    const pool = state.pools?.find(value => value.id === connectionId);
+    // Select only a currently eligible member of this authorized pool. A call
+    // retains that account; token refresh may not switch its upstream identity.
+    const accountId = pool ? pool.connection_ids.find(id => local.some(value =>
+      value.id === id && !id.startsWith('local:pool:') && nativeVoiceAccountAvailable(value))) : connectionId;
+    const own = local.find(value => value.id === accountId);
     const model = own?.models.find(value => value.provider === 'codex');
-    if (!own?.available || !own.native_voice || !own.readCredential || !model ||
-        connectionId.startsWith('local:pool:')) throw unavailable();
+    if (!own || !nativeVoiceAccountAvailable(own) || !model ||
+        connectionId.startsWith('local:pool:') && !pool) throw unavailable();
     const read = async () => {
       await this.deps.assertOwner();
-      if ((await this.state()).preferred_connection_id !== state.preferred_connection_id) throw unavailable();
-      const current = (await this.local()).find(value => value.id === connectionId);
-      if (!current?.available || !current.native_voice || !current.readCredential ||
+      const currentState = await this.state();
+      if (currentState.preferred_connection_id !== state.preferred_connection_id || pool &&
+          JSON.stringify(currentState.pools?.find(value => value.id === connectionId)) !== JSON.stringify(pool)) throw unavailable();
+      const current = (await this.local()).find(value => value.id === accountId);
+      if (!current || !nativeVoiceAccountAvailable(current) || !current.readCredential ||
           !current.models.some(value => value.id === model.id && value.provider === 'codex')) throw unavailable();
       const binding = await current.readCredential(model.id);
       await this.deps.assertOwner();
@@ -63,7 +70,7 @@ export class ModelConnectionService {
     const first = await read();
     const original = { accountId: first.accountId, upstreamAccountId: first.upstreamAccountId };
     const namespace = createHash('sha256').update(JSON.stringify([
-      this.deps.ownerId, this.deps.scopeId, connectionId, original.accountId, original.upstreamAccountId,
+      this.deps.ownerId, this.deps.scopeId, connectionId, accountId, original.accountId, original.upstreamAccountId,
     ])).digest('hex');
     const current = async () => {
       const binding = await read();

@@ -45,6 +45,7 @@ Measure native action time, proof projection, frame publication, and viewer deli
 - Native Codex screenshot-only results can omit tab IDs. Duplicate owned URLs must fail evidence binding rather than use last-active routing. Direct MCP-only threads have no resumable rollout; a stable metadata scope alone did not restore Chrome's debugger after process restart on Agle. Verify both boundaries before replacing legacy providers. Native `turn_ended` requires the installed hook's `hook_event_name`, `session_id`, and `turn_id` fields; invoking it with an empty object fails.
 
 - Keep tool outputs minimal and structured.
+- Mobile page-world helpers must be self-contained source literals: app-bundler transforms can introduce helpers outside the target realm when using function.toString(). Exercise the actual minified helper, including Promise results and stale nested-frame refusal, before native packaging. Fixture acceptance does not establish WebKit/Android device support. Report page-hook availability and coverage explicitly when console/fetch/XHR properties cannot be instrumented.
 - Prefer JavaScript evaluation and robust selectors over brittle click chains.
 - Follow tab-first reliability and focus-safe navigation defaults.
 - Never emit secrets in logs or structured output.

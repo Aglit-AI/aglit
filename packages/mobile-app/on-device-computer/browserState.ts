@@ -9,7 +9,7 @@ export type BrowserPersistence = { profileId: string; load(): Promise<unknown>; 
 
 /** These are app-owned browser records, never an authorization capability. */
 export function savedBrowserURL(value: unknown): string | null {
-  if (typeof value !== 'string' || value.length > 2048) return null;
+  if (typeof value !== 'string') return null;
   if (value === '') return '';
   try {
     const url = new URL(value);

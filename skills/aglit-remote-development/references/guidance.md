@@ -123,3 +123,15 @@ Native voice startup must preserve the original startup error: a realtime error 
 For Codex voice qualification, record the account plan returned by the original native `account/read` without logging tokens or account IDs. A successful desktop call on a different Pro account does not qualify a phone account. The November 3 phone reported Free and returned HTTP 404 from AVAS while a different desktop Pro account connected. Check current official Codex voice eligibility separately from regular ChatGPT voice availability; preserve the selected account and do not infer entitlement from the model catalog. Keep upstream refusal authoritative, with a closed actionable error and no synthetic user turn or alternate account fallback.
 
 Free-account voice controls must follow the backend account capability. The native phone reads the original bound `account/read` plan and supplies only `voiceAvailable`; both new and existing chat composers hide the button when false, and the offer handler rejects before preparing a native thread. Web/Desktop use the selected connection’s `native_voice` capability rather than provider identity. Missing plan/capability stays hidden. An inference proxy or account-pool catalog alone does not establish realtime voice support; require an explicitly selected, authorized voice-capable route and a real negotiation before advertising it. Preserve credentials on their existing native ownership boundary.
+
+A quiet provider is not proof that its native turn is stuck. The shared chat's old
+15-second first-event watchdog called the Desktop IPC cancellation path, which
+kills the provider process. Reconcile the original chat and reconnect its observer
+without cancelling admitted work; dispose watchdog timers in `finally` so failed
+requests cannot affect later retries. Keep explicit Stop and native failure
+boundaries authoritative. Mobile follow-ups must reach the installed native
+runtime's durable JSON acknowledgement path (`providerStreamPublic`), with the
+original agent/device/session and stable client message ID. A working native
+`turn/steer` adapter does not qualify the composer if an active-task UI guard or an
+unsupported Desktop pending-message route still prevents submission. Require an
+actual same-thread response after a quiet interval, plus cancellation retention.

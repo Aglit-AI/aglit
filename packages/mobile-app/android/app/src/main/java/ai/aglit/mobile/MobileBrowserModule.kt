@@ -27,9 +27,9 @@ import java.util.UUID
 private fun profileUUID(value: String): Boolean = runCatching {
   UUID.fromString(value).toString().equals(value, ignoreCase = true)
 }.getOrDefault(false)
-private fun secureWebsite(raw: String): Boolean = runCatching {
+private fun securePageNavigation(raw: String): Boolean = runCatching {
   val url = java.net.URI(raw)
-  raw.length <= 2048 && url.scheme.equals("https", true) && url.host != null && url.rawUserInfo == null
+  url.scheme.equals("https", true) && url.host != null && url.rawUserInfo == null
 }.getOrDefault(false)
 
 /** Native storage selector only. The app still owns tool admission and live tab refs. */
@@ -40,6 +40,7 @@ class MobileBrowserScope(context: ThemedReactContext) : ReactViewGroup(context) 
   val profileReady get() = boundProfile != null && profileId == boundProfile
   var aglitCookies = "{}"
     set(value) { field = value; prepareChildren(this) }
+  var aglitOrigin = ""
   private fun prepareChildren(group: ViewGroup) {
     for (i in 0 until group.childCount) {
       val child = group.getChildAt(i)
@@ -75,6 +76,11 @@ class MobileBrowserView(private val react: ThemedReactContext) : FrameLayout(rea
   private var disposed = false
   private val calls = mutableMapOf<String, Long>()
   private val queued = mutableSetOf<String>()
+  private val callLeases = mutableMapOf<String, String>()
+  private val leaseSubscriptions = mutableMapOf<String, () -> Unit>()
+  private fun clearCallLease(id: String) { callLeases.remove(id); leaseSubscriptions.remove(id)?.invoke() }
+  private fun activeLease(id: String): Boolean =
+    (react.getNativeModule("MobileComputerExecutionModule") as? MobileComputerExecutionModule)?.isLeaseActive(id) == true
   private var seededCookies: String? = null
   private fun scope(): MobileBrowserScope? {
     var ancestor = parent
@@ -121,7 +127,7 @@ class MobileBrowserView(private val react: ThemedReactContext) : FrameLayout(rea
         override fun shouldOverrideUrlLoading(v: WebView, request: WebResourceRequest): Boolean {
           val url = request.url.toString()
           val inline = !request.isForMainFrame && (url == "about:blank" || url == "about:srcdoc" || request.url.scheme in listOf("data", "blob"))
-          if (!secureWebsite(url) && !inline) return true
+          if (!securePageNavigation(url) && !inline) return true
           return if (inline) false else delegate.shouldOverrideUrlLoading(v, request)
         }
         override fun shouldInterceptRequest(v: WebView, request: WebResourceRequest): WebResourceResponse? = delegate.shouldInterceptRequest(v, request)
@@ -166,29 +172,32 @@ class MobileBrowserView(private val react: ThemedReactContext) : FrameLayout(rea
     }
     react.getJSModule(RCTEventEmitter::class.java).receiveEvent(id, "topChange", data)
   }
-  private fun afterCookies(promise: Promise, action: () -> Unit) {
+  private fun afterCookies(promise: Promise, onFailure: () -> Unit = {}, action: () -> Unit) {
     val v = web ?: error("Browser unavailable"); val owner = boundScope ?: error("Browser unavailable")
     check(scope() === owner && owner.profileReady)
     val raw = owner.aglitCookies
-    if (seededCookies == raw) { action(); return }
+    val origin = owner.aglitOrigin
+    if (origin !in listOf("https://console.aglit.ai", "https://console.aglit.app")) { action(); return }
+    val seedKey = origin + raw
+    if (seededCookies == seedKey) { action(); return }
     val values = runCatching { JSONObject(raw) }.getOrElse { JSONObject() }
     val manager = WebViewCompat.getProfile(v).cookieManager
     val names = listOf("aglit_access_token", "aglit_session_id", "aglit_public_chat_session", "aglit_csrf_token")
     var pending = names.size
     names.forEach { name ->
       val value = Uri.encode(values.optString(name, ""))
-      manager.setCookie("https://console.aglit.ai/", "$name=$value; Path=/; Secure; SameSite=Lax" + if (value.isEmpty()) "; Max-Age=0" else "") {
+      manager.setCookie("$origin/", "$name=$value; Path=/; Secure; SameSite=Lax" + if (value.isEmpty()) "; Max-Age=0" else "") {
         pending--
         if (pending == 0) {
           manager.flush()
-          if (!disposed && web === v && scope() === owner && owner.profileReady && owner.aglitCookies == raw) { seededCookies = raw; action() }
-          else promise.reject("browser", "Browser profile changed or tab closed")
+          if (!disposed && web === v && scope() === owner && owner.profileReady && owner.aglitCookies == raw && owner.aglitOrigin == origin) { seededCookies = seedKey; action() }
+          else { onFailure(); promise.reject("browser", "Browser profile changed or tab closed") }
         }
       }
     }
   }
   fun navigate(address: String, promise: Promise) {
-    require(secureWebsite(address)) { "Enter an HTTPS website address" }
+    require(securePageNavigation(address)) { "Enter an HTTPS website address" }
     afterCookies(promise) { runCatching { tab(tabId); web!!.loadUrl(address); promise.resolve(null) }.onFailure { promise.reject("browser", it.message, it) } }
   }
   fun navigation(operation: String) {
@@ -201,26 +210,43 @@ class MobileBrowserView(private val react: ThemedReactContext) : FrameLayout(rea
       else -> error("Unknown browser control")
     }
   }
-  fun exchange(id: String, message: String, promise: Promise) {
+  fun exchange(id: String, message: String, promise: Promise, lease: String? = null) {
     require(id.length in 1..128 && message.length <= 512000 && calls.size + queued.size < 16 && !calls.containsKey(id) && queued.add(id))
-    afterCookies(promise) {
-      if (!queued.remove(id)) { promise.reject("browser", "Browser action cancelled"); return@afterCookies }
+    try {
+      if (lease != null) {
+        callLeases[id] = lease
+        leaseSubscriptions[id] = (react.getNativeModule("MobileComputerExecutionModule") as? MobileComputerExecutionModule)!!.observeLeaseEnd(lease) { cancel(id) }
+      }
+      afterCookies(promise, { queued.remove(id); clearCallLease(id) }) {
+      if (!queued.remove(id)) { clearCallLease(id); promise.reject("browser", "Browser action cancelled"); return@afterCookies }
       val current = host
-      if (disposed || current == null || runCatching { tab(tabId) === this }.getOrDefault(false).not()) { promise.reject("browser", "Browser tab closed"); return@afterCookies }
+      if (disposed || current == null || runCatching { tab(tabId) === this }.getOrDefault(false).not()) { clearCallLease(id); promise.reject("browser", "Browser tab closed"); return@afterCookies }
+      if (lease != null && !activeLease(lease)) { clearCallLease(id); promise.reject("browser", "Computer work lease ended"); return@afterCookies }
+      if (lease == null && react.lifecycleState != com.facebook.react.common.LifecycleState.RESUMED) { promise.reject("browser", "Return to Aglit to continue browser work"); return@afterCookies }
       var completed = false
-      val call = current.exchange(message) { result, failure ->
-        completed = true; calls.remove(id)
+      val call = current.exchange(message, id, {
+        !disposed && (if (lease != null) activeLease(lease) else react.lifecycleState == com.facebook.react.common.LifecycleState.RESUMED)
+      }) { result, failure ->
+        completed = true; calls.remove(id); clearCallLease(id)
         if (failure != null) promise.reject("browser", failure) else promise.resolve(result)
       }
       if (!completed) calls[id] = call
-    }
+    } } catch (failure: Exception) { queued.remove(id); clearCallLease(id); throw failure }
   }
-  fun cancel(id: String) { queued.remove(id); calls.remove(id)?.let { host?.cancel(it) } }
-  fun approve(id: Long, allow: Boolean) { host?.answerApproval(id, allow) }
+  fun cancel(id: String) { queued.remove(id); clearCallLease(id); calls.remove(id)?.let { host?.cancel(it) } }
+  fun approve(id: Long, allow: Boolean) {
+    val nativeCall = host?.approvalCall(id)
+    val call = calls.entries.firstOrNull { it.value == nativeCall }?.key
+    val liveCall = call != null && !disposed
+    val foreground = react.lifecycleState == com.facebook.react.common.LifecycleState.RESUMED
+    val leased = call?.let { callLeases[it] }?.let { activeLease(it) } == true
+    host?.answerApproval(id, allow && liveCall && (foreground || leased))
+  }
   fun dispose() {
     disposed = true
     if (tabs[tabId]?.get() === this) tabs.remove(tabId)
     host?.close(); host = null; calls.clear(); queued.clear()
+    leaseSubscriptions.keys.toList().forEach { clearCallLease(it) }; callLeases.clear()
     web?.let { view -> view.stopLoading(); WebViewCompat.getProfile(view).cookieManager.flush(); removeView(view); view.destroy() }; web = null
   }
 }
@@ -230,6 +256,7 @@ class MobileBrowserScopeManager : ViewGroupManager<MobileBrowserScope>() {
   override fun createViewInstance(context: ThemedReactContext) = MobileBrowserScope(context)
   @ReactProp(name = "profileId") fun profile(view: MobileBrowserScope, value: String?) { view.profileId = value.orEmpty() }
   @ReactProp(name = "aglitCookies") fun cookies(view: MobileBrowserScope, value: String?) { view.aglitCookies = value ?: "{}" }
+  @ReactProp(name = "aglitOrigin") fun origin(view: MobileBrowserScope, value: String?) { view.aglitOrigin = value.orEmpty() }
   @ReactProp(name = "linuxHandle") fun linux(view: MobileBrowserScope, value: String?) {}
 }
 class MobileBrowserViewManager : SimpleViewManager<MobileBrowserView>() {
@@ -242,15 +269,21 @@ class MobileBrowserViewManager : SimpleViewManager<MobileBrowserView>() {
 class MobileBrowserModule(context: ReactApplicationContext) : ReactContextBaseJavaModule(context) {
   override fun getName() = "MobileBrowserModule"
   override fun getConstants(): MutableMap<String, Any> = mutableMapOf("available" to true, "renderAvailable" to true, "mcpAvailable" to true, "persistentProfiles" to true)
-  private fun action(id: String, promise: Promise, block: (MobileBrowserView) -> Unit) = UiThreadUtil.runOnUiThread {
-    try { block(MobileBrowserView.tab(id)) } catch (failure: Exception) { promise.reject("browser", failure.message, failure) }
+  private fun action(id: String, promise: Promise, block: (MobileBrowserView) -> Unit) {
+    UiThreadUtil.runOnUiThread {
+      try { block(MobileBrowserView.tab(id)) } catch (failure: Exception) { promise.reject("browser", failure.message, failure) }
+    }
   }
   @ReactMethod fun navigateForTab(id: String, address: String, promise: Promise) = action(id, promise) { it.navigate(address, promise) }
   @ReactMethod fun navigationForTab(id: String, operation: String, promise: Promise) = action(id, promise) { it.navigation(operation); promise.resolve(null) }
   @ReactMethod fun backForTab(id: String, promise: Promise) = action(id, promise) { it.navigation("back"); promise.resolve(null) }
   @ReactMethod fun exchangeForTab(id: String, call: String, message: String, promise: Promise) = action(id, promise) { it.exchange(call, message, promise) }
+  @ReactMethod fun exchangeForTabWithLease(id: String, call: String, message: String, lease: String, promise: Promise) = action(id, promise) {
+    check((reactApplicationContext.getNativeModule("MobileComputerExecutionModule") as? MobileComputerExecutionModule)?.isLeaseActive(lease) == true) { "Computer work lease ended" }
+    it.exchange(call, message, promise, lease)
+  }
   @ReactMethod fun cancelForTab(id: String, call: String) { UiThreadUtil.runOnUiThread { runCatching { MobileBrowserView.tab(id).cancel(call) } } }
-  @ReactMethod fun approveForTab(id: String, request: Double, allow: Boolean) { UiThreadUtil.runOnUiThread { runCatching { MobileBrowserView.tab(id).approve(request.toLong(), allow && reactApplicationContext.lifecycleState == com.facebook.react.common.LifecycleState.RESUMED) } } }
+  @ReactMethod fun approveForTab(id: String, request: Double, allow: Boolean) { UiThreadUtil.runOnUiThread { runCatching { MobileBrowserView.tab(id).approve(request.toLong(), allow) } } }
   @ReactMethod fun loopbackForTab(id: String, address: String, promise: Promise) { promise.reject("unavailable", "Local Linux website previews are not available on Android") }
   @ReactMethod fun previewForTab(id: String, message: String, promise: Promise) { promise.reject("unavailable", "Workspace website previews are not available in this Android build") }
   @ReactMethod fun addListener(name: String) {}

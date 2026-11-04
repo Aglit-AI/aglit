@@ -47,17 +47,8 @@ export function createMobileWebViewLivenessRecovery({
       if (active) requestRecovery();
       else deferredTermination = true;
     },
-    foreground(canProbe: boolean, retryFailedDocument = false) {
+    foreground(canProbe: boolean) {
       if (disposed) return;
-      // Called only for a real background→active transition. Permit one new attempt
-      // after a transient document failure, including a previously offline retry.
-      if (retryFailedDocument) {
-        deferredTermination = false;
-        recovered = false;
-        recovering = false;
-        requestRecovery();
-        return;
-      }
       if (deferredTermination) {
         deferredTermination = false;
         requestRecovery();
@@ -67,7 +58,9 @@ export function createMobileWebViewLivenessRecovery({
       const token = `${instance}-${++sequence}`;
       pending = token;
       timer = schedule(() => {
-        if (pending === token) requestRecovery();
+        // A busy JS thread or slow resume does not prove the document died.
+        // Only a native process-termination event may automatically replace it.
+        if (pending === token) cancelProbe();
       }, MOBILE_WEBVIEW_LIVENESS_TIMEOUT_MS);
       try {
         inject(`(() => {
@@ -80,7 +73,7 @@ export function createMobileWebViewLivenessRecovery({
           return true;
         })();`);
       } catch {
-        requestRecovery();
+        cancelProbe();
       }
     },
     acknowledge(token: unknown) {

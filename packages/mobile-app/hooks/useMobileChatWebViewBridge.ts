@@ -127,7 +127,6 @@ export function useMobileChatWebViewBridge(props: any) {
     buildAuthHeaders,
     transferPublicAuthSession,
     repairRemoteSessionAuth,
-    setWebViewReloadKey,
     runtime,
     isRemoteSurface = false,
     mountedChatTarget,
@@ -309,11 +308,6 @@ export function useMobileChatWebViewBridge(props: any) {
             );
           }
         },
-        reloadWebView: () => {
-          if (typeof setWebViewReloadKey === 'function') {
-            setWebViewReloadKey((value: number) => value + 1);
-          }
-        },
       });
     },
     [
@@ -322,7 +316,6 @@ export function useMobileChatWebViewBridge(props: any) {
       renderedChatTargetKey,
       setChatReady,
       setLoadedChatTargetKey,
-      setWebViewReloadKey,
     ]
   );
 
@@ -1729,7 +1722,6 @@ export function useMobileChatWebViewBridge(props: any) {
       setTwoFactorChallenge,
       setTwoFactorCode,
       setTwoFactorError,
-      setWebViewReloadKey,
       sharedKeychainModule,
       showAnywhereAccessDialog,
       signRawWithKey,

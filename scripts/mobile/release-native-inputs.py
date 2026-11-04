@@ -402,7 +402,7 @@ def main():
         archive = args.proxy_source_archive.resolve(strict=True)
         if digest(archive) != 'f4d23cd79d113a7ecbfe6964c6d2712ae75f7997b998990168815f72beccfdb1':
             raise RuntimeError('Pinned CLIProxyAPI8.0.39 source archive required')
-        sources = [ROOT / 'scripts/mobile/release-native-inputs.py', ROOT / 'scripts/mobile/build-codex-embed.py', ROOT / 'scripts/mobile/build-vitre-embed.py']
+        sources = [ROOT / 'packages/runtime-api/provider/codex-release.json', ROOT / 'scripts/mobile/release-native-inputs.py', ROOT / 'scripts/mobile/build-codex-embed.py', ROOT / 'scripts/mobile/build-vitre-embed.py']
         for directory in [ROOT / 'scripts/mobile/cli-proxy-embed', ROOT / 'packages/mobile-app/native/codex', ROOT / 'packages/mobile-app/native/vitre']:
             sources += [p for p in directory.rglob('*') if p.is_file() and p.suffix in ['.py', '.go', '.rs', '.kt', '.toml', '.in', '.lock'] and not any(x in p.relative_to(directory).parts for x in ['target', '__pycache__'])]
         inputs = {str(path.relative_to(ROOT)): digest(path) for path in sorted(set(sources))}

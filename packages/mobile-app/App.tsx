@@ -1260,7 +1260,7 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
     : hasSession && userEmail && remoteAuthBootstrapReady
       ? userEmail.trim().toLowerCase() : null;
   const localComputers = useMobileComputers(mobileComputerAccount, Boolean(mobileComputerAccount && !launchScopedChatTarget && !notificationChatTarget && !scopedChatTarget?.sessionId), Boolean(remoteAuthBootstrapReady && !isRestoringSession && (!hasSession || userEmail)));
-  const remoteEmployeeAccount = hasSession && !shouldShowNativeLogin && !isRestoringSession && remoteAuthBootstrapReady
+  const remoteEmployeeAccount = hasSession && !shouldShowNativeLogin && remoteAuthBootstrapReady
     ? userEmail?.trim().toLowerCase() ?? null : null;
   // The native local-computer document has no public-auth transport. Supply its
   // selector from the same authenticated roster used by the remote WebView.
@@ -1371,8 +1371,7 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
     const cachedSource = webViewSourceCacheRef.current;
     if (
       cachedSource &&
-      cachedSource.reloadKey === webViewReloadKey &&
-      cachedSource.launchRevision === externalLaunchRevision
+      cachedSource.reloadKey === webViewReloadKey
     ) {
       return cachedSource.source;
     }
@@ -1545,6 +1544,29 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
       userEmail,
     ]
   );
+
+  useEffect(() => {
+    const cached = webViewSourceCacheRef.current;
+    if (!cached || cached.launchRevision === externalLaunchRevision || !isMobileWebViewRenderReady || !mobileWebChatDeviceId) return;
+    const target = notificationChatTarget ?? launchScopedChatTarget;
+    if (!target || !matchesNotificationChatScope(target, mobileWebChatDeviceId)) return;
+    const url = buildMobileRemoteChatUrl(target.agentId ?? effectiveMobileWebRouteAgentId, {
+      deviceId: mobileWebChatDeviceId, sessionId: target.sessionId, mode: target.mode,
+      audit: target.audit, loginToken: target.loginToken,
+    });
+    // Install the current native scope before asking the shared router to navigate.
+    // A notification/deep link changes history, never the WebView's launch source.
+    if (injectSafeMobileJavaScript(chatWebViewRef.current, 'external-chat-navigation', `
+      ${mobileWebBridgeScript}
+      (function() {
+        var target = new URL(${JSON.stringify(url)}, location.href);
+        if (target.origin !== location.origin) return;
+        history.pushState(null, '', target.pathname + target.search + target.hash);
+        window.dispatchEvent(new PopStateEvent('popstate'));
+        window.dispatchEvent(new Event('aglitMobileBridgeRuntimeUpdated'));
+      })(); true;
+    `)) cached.launchRevision = externalLaunchRevision;
+  }, [externalLaunchRevision, isMobileWebViewRenderReady, mobileWebChatDeviceId, notificationChatTarget, launchScopedChatTarget, effectiveMobileWebRouteAgentId, mobileWebBridgeScript]);
 
   const acceptWebSessionSnapshot = useCallback(
     async (value: unknown): Promise<boolean> => {
@@ -1835,9 +1857,9 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
           ...remoteSessionByDeviceRef.current,
           [deviceId]: verifiedSession,
         });
-        // Keep the pending native Voice bridge request alive during startup repair.
+        // Refresh transport in the retained document, including pending native requests.
         applyRemoteSessionForDevice(deviceId, session, {
-          reloadWebView: reason !== 'voice_start',
+          reloadWebView: false,
         });
         console.log('[mobile-web-shell] Remote session repair succeeded', {
           deviceId,
@@ -3003,6 +3025,7 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
     pendingInvitation.clear();
   };
 
+  const renderSurface = () => {
   if (!remoteAuthBootstrapReady || !pendingInvitation.ready || isSwitchingAccount) {
     return (
       <View style={[styles.safeArea, styles.mobileWebShellLoading]}>
@@ -3019,13 +3042,6 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
       <Text accessibilityRole="alert">Unable to open your mobile computer. {localComputers.error}</Text>
       <Pressable accessibilityRole="button" onPress={localComputers.retry}><Text>Retry setup</Text></Pressable>
     </View>;
-    if (localComputers.visible && localComputers.active && localComputers.computers) {
-      return <NativeComputerHostPage employeeTool={nativeEmployeeTool} key={localComputers.active.accountNamespace + ':' + localComputers.active.id}
-        onDiagnostic={reportNativeComputerDiagnostic}
-        editRequest={localComputers.editRequest} computerRef={localComputers.active} computers={localComputers.computers} onNamed={localComputers.renamed}
-        sourceUrl={`${((__DEV__ && process.env.EXPO_PUBLIC_NATIVE_RUNTIME_UI_URL) || REMOTE_SURFACE_HOST_URL).replace(/\/+$/, '')}/setup/local-employee?client=mobile`}
-        onClose={localComputers.close} />;
-    }
     if (!localComputers.error && (!localComputers.computers || localComputers.opening)) {
       return <View style={[styles.safeArea, styles.mobileWebShellLoading]}>
         <StatusBar style="dark" backgroundColor="#f3f4f7" />
@@ -3065,11 +3081,6 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
     );
   }
 
-  if (pendingInvitation.teamId) {
-    return <MobileTeamInvitationPage key={pendingInvitation.teamId} teamId={pendingInvitation.teamId}
-      email={userEmail} client={invitationClient} onSignIn={handleReturnToSignIn}
-      onContinue={continueFromInvitation} />;
-  }
 
   return (
     <MobileSubscriptionGate key={userEmail} client={invitationClient} accountEmail={userEmail} onSignOut={handleReturnToSignIn}>
@@ -3097,17 +3108,6 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
           onLayout={handleAuthenticatedSafeAreaContentLayout}
         />
       </SafeAreaView>
-      <MobileAppModal visible={Boolean(mobileComputerAccount && localComputers.visible)} animationType="slide" presentationStyle="fullScreen" onRequestClose={localComputers.close}>
-        {mobileComputerAccount && localComputers.visible && localComputers.active && <BrowserAccount.Provider value={hasSession && userEmail ? { account: userEmail.trim().toLowerCase(), cookies: {
-          aglit_access_token: (accessTokenRef.current ?? '').replace(/^Bearer /, ''),
-          aglit_session_id: publicSessionIdRef.current ?? '',
-          aglit_public_chat_session: publicSessionIdRef.current ?? '',
-          aglit_csrf_token: csrfTokenRef.current ?? '',
-        } } : null}><NativeComputerHostPage employeeTool={nativeEmployeeTool} key={localComputers.active.accountNamespace + ':' + localComputers.active.id}
-          onDiagnostic={reportNativeComputerDiagnostic}
-          editRequest={localComputers.editRequest} computerRef={localComputers.active} computers={mobileEmployeeComputers} onNamed={localComputers.renamed}
-          sourceUrl={`${((__DEV__ && process.env.EXPO_PUBLIC_NATIVE_RUNTIME_UI_URL) || REMOTE_SURFACE_HOST_URL).replace(/\/+$/, '')}/setup/local-employee?client=mobile`} onClose={localComputers.close} /></BrowserAccount.Provider>}
-      </MobileAppModal>
       <MobileAuthenticatedWebViewPage
         styles={styles}
         source={mobileWebChatSource}
@@ -3126,7 +3126,7 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
         onReturnToSignIn={handleReturnToSignIn}
         debugLabel={SHOW_WEBVIEW_DEBUG_OVERLAY ? webViewDebugLabel : null}
         safeAreaInsets={authenticatedWebContentInset}
-        onMessage={event => { event.persist(); void (async () => { if (!computerDocument || !await computerDocument.handle(event)) await handleWebViewMessage(event); })(); }}
+        onMessage={event => { event.persist?.(); void (async () => { if (!computerDocument || !await computerDocument.handle(event)) await handleWebViewMessage(event); })(); }}
         onLoadStart={event => {
           computerDocument?.reset();
           // The Android WebView also reports in-app history changes as navigation.
@@ -3206,6 +3206,33 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
     </LinearGradient>
     </MobileSubscriptionGate>
   );
+  };
+  const invitationVisible = Boolean(pendingInvitation.teamId && !shouldShowNativeLogin && !isSwitchingAccount);
+  const computerVisible = Boolean(localComputers.visible && !isSwitchingAccount && !invitationVisible);
+  return <View style={{ flex: 1 }}>
+    <View style={{ flex: 1 }} pointerEvents={computerVisible || invitationVisible ? 'none' : 'auto'} accessibilityElementsHidden={computerVisible || invitationVisible} importantForAccessibility={computerVisible || invitationVisible ? 'no-hide-descendants' : 'auto'}>{renderSurface()}</View>
+    {mobileComputerAccount && localComputers.active && localComputers.computers && <View
+      collapsable={false} pointerEvents={computerVisible ? 'auto' : 'none'}
+      accessibilityElementsHidden={!computerVisible} importantForAccessibility={computerVisible ? 'auto' : 'no-hide-descendants'}
+      style={{ position: 'absolute', left: 0, right: 0, top: 0, bottom: 0, opacity: computerVisible ? 1 : 0, zIndex: computerVisible ? 1 : -1 }}>
+      <BrowserAccount.Provider value={hasSession && userEmail ? { account: userEmail.trim().toLowerCase(), origin: REMOTE_SURFACE_HOST_URL, cookies: {
+        aglit_access_token: (accessTokenRef.current ?? '').replace(/^Bearer /, ''),
+        aglit_session_id: publicSessionIdRef.current ?? '',
+        aglit_public_chat_session: publicSessionIdRef.current ?? '',
+        aglit_csrf_token: csrfTokenRef.current ?? '',
+      } } : null}><NativeComputerHostPage active={computerVisible} employeeTool={nativeEmployeeTool}
+        key={localComputers.active.accountNamespace + ':' + localComputers.active.id}
+        onDiagnostic={reportNativeComputerDiagnostic} editRequest={localComputers.editRequest}
+        computerRef={localComputers.active} computers={shouldShowNativeLogin ? localComputers.computers : mobileEmployeeComputers}
+        onNamed={localComputers.renamed}
+        sourceUrl={`${((__DEV__ && process.env.EXPO_PUBLIC_NATIVE_RUNTIME_UI_URL) || REMOTE_SURFACE_HOST_URL).replace(/\/+$/, '')}/setup/local-employee?client=mobile`}
+        onClose={localComputers.close} /></BrowserAccount.Provider>
+    </View>}
+    {invitationVisible && pendingInvitation.teamId && <View style={{ position: 'absolute', left: 0, right: 0, top: 0, bottom: 0, zIndex: 2, backgroundColor: '#fff' }}>
+      <MobileTeamInvitationPage key={pendingInvitation.teamId} teamId={pendingInvitation.teamId}
+        email={userEmail} client={invitationClient} onSignIn={handleReturnToSignIn} onContinue={continueFromInvitation} />
+    </View>}
+  </View>;
 }
 
 export default function App(): React.JSX.Element {

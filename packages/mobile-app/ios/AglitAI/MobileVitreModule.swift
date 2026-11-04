@@ -5,9 +5,9 @@ import WebKit
 import AglitVitre
 #endif
 
-private func mobileWebsite(_ url: URL?) -> Bool {
+private func mobileWebsite(_ url: URL?, maximumLength: Int? = 2048) -> Bool {
   guard let url else { return false }
-  return url.scheme == "https" && url.host != nil && url.user == nil && url.password == nil && url.absoluteString.count <= 2048
+  return url.scheme == "https" && url.host != nil && url.user == nil && url.password == nil && (maximumLength.map { url.absoluteString.count <= $0 } ?? true)
 }
 
 // Inline child documents are normal website content. Address-bar/MCP navigation
@@ -21,29 +21,147 @@ private func mobileSubframeDocument(_ url: URL?, isMainFrame: Bool?) -> Bool {
   }
 }
 
-// Page observations are untrusted, just like the DOM snapshot. Never collect
-// headers, bodies, query strings, fragments, console text or credential values.
+// Page observations are untrusted, just like the DOM snapshot. Never persist
+// headers, raw bodies, query strings, fragments, console text or credential values.
+// CRD directory replies are read transiently only for bounded, anonymous counts.
 private let mobileBrowserNetworkScript = #"""
 (() => {
   if (Object.prototype.hasOwnProperty.call(window, '__aglitNetworkSnapshot')) return;
-  const entries = [], limit = 80;
+  const entries = [], rpc = [], errors = [], limit = 80, maxBody = 1048576;
+  const crd = location.origin === 'https://remotedesktop.google.com';
+  const rpcIDs = ['PTh6kb', 'jh3iPd'];
+  const rpcClasses = ['ok', 'cancelled', 'unknown', 'invalid-argument', 'deadline-exceeded', 'not-found', 'already-exists', 'permission-denied', 'resource-exhausted', 'failed-precondition', 'aborted', 'out-of-range', 'unimplemented', 'internal', 'unavailable', 'data-loss', 'unauthenticated'];
   const origin = value => {
     try { const u = new URL(value, location.href); return ['https:', 'http:'].includes(u.protocol) ? u.origin : null; }
     catch { return null; }
   };
   const clock = () => performance.now();
+  const bounded = (list, value, cap) => { list.push(value); if (list.length > cap) list.shift(); };
   const record = (kind, destination, status, started, outcome) => {
-    entries.push({kind, origin: origin(destination), status: Number.isInteger(status) && status >= 0 && status <= 599 ? status : null,
-      duration_ms: Math.max(0, Math.round(clock() - started)), outcome});
-    if (entries.length > limit) entries.shift();
+    bounded(entries, {kind, origin: origin(destination), status: Number.isInteger(status) && status >= 0 && status <= 599 ? status : null,
+      duration_ms: Math.max(0, Math.round(clock() - started)), outcome}, limit);
+  };
+  const endpoint = value => {
+    if (!crd) return null;
+    try {
+      const u = new URL(value, location.href);
+      if (u.origin !== location.origin || u.pathname !== '/_/RemotingUi/data/batchexecute') return null;
+      const ids = rpcIDs.filter(id => (u.searchParams.get('rpcids') || '').split(',').includes(id));
+      return ids.length ? ids : null;
+    } catch { return null; }
+  };
+  let signalTimer = null;
+  const signal = () => {
+    if (!crd || signalTimer !== null || !window.webkit?.messageHandlers?.aglitCRDProbe) return;
+    signalTimer = setTimeout(() => {
+      signalTimer = null;
+      try { window.webkit.messageHandlers.aglitCRDProbe.postMessage(null); } catch {}
+    }, 1100);
+  };
+  const rpcRecord = (id, transport, status, outcome, extra = {}) => {
+    bounded(rpc, {rpc: id, transport, http_status: status, outcome, ...extra}, 20); signal();
+  };
+  const skipped = (ids, transport, status, outcome) => ids.forEach(id => rpcRecord(id, transport, status, outcome));
+  // Current public generated messages: GetHostList field1 repeated HostInfo;
+  // GetHost field1 single HostInfo. Neither message has a leading sentinel.
+  const hostSummary = (payload, id) => {
+    if (!Array.isArray(payload) || payload.length > 8 || payload.slice(1).some(v => v != null)) return null;
+    const first = payload[0];
+    const hosts = first == null ? [] : id === 'PTh6kb' ? first : [first];
+    if (!Array.isArray(hosts) || hosts.length > 5000) return null;
+    const result = {host_count: hosts.length, name_present_count: 0, status_histogram: {unset: 0, offline: 0, online: 0, other: 0},
+      timestamps_present_count: 0, timestamps_equal_count: 0, version_present_count: 0};
+    const timestamp = value => {
+      if (value == null) return '0';
+      if (typeof value === 'number') return Number.isSafeInteger(value) && value >= 0 ? String(value) : null;
+      return typeof value === 'string' && /^\d{1,20}$/.test(value) ? value.replace(/^0+(?=\d)/, '') : null;
+    };
+    for (const host of hosts) {
+      if (!Array.isArray(host) || host.length < 3 || host.length > 64 ||
+          typeof host[0] !== 'string' || !host[0] || typeof host[1] !== 'string' || !host[1] ||
+          host[2] != null && typeof host[2] !== 'string' || host[11] != null && typeof host[11] !== 'string') return null;
+      const created = timestamp(host[3]), seen = timestamp(host[8]), status = host[6] == null ? 1 : host[6];
+      if (created === null || seen === null || !Number.isInteger(status) || status < 0 || status > 2147483647) return null;
+      if (host[2]) result.name_present_count++;
+      result.status_histogram[status === 0 ? 'unset' : status === 1 ? 'offline' : status === 2 ? 'online' : 'other']++;
+      if (host[3] != null && host[8] != null) result.timestamps_present_count++;
+      if (created === seen) result.timestamps_equal_count++;
+      if (host[11]) result.version_present_count++;
+    }
+    return result;
+  };
+  const inspectBody = (text, ids, transport, status) => {
+    if (text.length > maxBody || new TextEncoder().encode(text).byteLength > maxBody) { skipped(ids, transport, status, 'body-limit'); return; }
+    const source = text.replace(/^\)\]\}'[^\n]*(?:\n|$)/, '').trim();
+    let chunks;
+    try { chunks = [JSON.parse(source)]; }
+    catch {
+      // Batchexecute uses XSSI + decimal byte-length lines + one JSON chunk per line.
+      const lines = source.split('\n').filter(line => line.trim() && !/^\d+$/.test(line.trim()));
+      if (lines.length > 128) { skipped(ids, transport, status, 'unknown-envelope'); return; }
+      try { chunks = lines.map(line => JSON.parse(line)); }
+      catch { skipped(ids, transport, status, 'unknown-envelope'); return; }
+    }
+    const found = new Set();
+    const visit = (row, depth) => {
+      if (!Array.isArray(row) || depth > 4) return;
+      if (row[0] === 'wrb.fr' && ids.includes(row[1])) {
+        const id = row[1]; found.add(id);
+        if (row[2] == null) {
+          const code = Array.isArray(row[5]) ? row[5][0] : null;
+          if (Number.isInteger(code) && code > 0 && code <= 16) rpcRecord(id, transport, status, 'rpc-error', {rpc_error_code: code, rpc_error_class: rpcClasses[code]});
+          else rpcRecord(id, transport, status, 'missing-payload');
+        } else if (typeof row[2] === 'string') {
+          try {
+            const summary = hostSummary(JSON.parse(row[2]), id);
+            rpcRecord(id, transport, status, summary ? 'host-summary' : 'unknown-host-shape', summary || {});
+          } catch { rpcRecord(id, transport, status, 'unknown-host-shape'); }
+        } else rpcRecord(id, transport, status, 'unknown-host-shape');
+        return;
+      }
+      for (const item of row) if (Array.isArray(item)) visit(item, depth + 1);
+    };
+    chunks.forEach(chunk => visit(chunk, 0));
+    skipped(ids.filter(id => !found.has(id)), transport, status, 'target-rpc-missing');
+  };
+  let readers = 0;
+  const inspectFetch = async (response, ids) => {
+    if (readers >= 2) { skipped(ids, 'fetch', response.status, 'reader-limit'); return; }
+    readers++;
+    let reader, timer, timedOut = false;
+    try {
+      if (!response.body || !response.clone) { skipped(ids, 'fetch', response.status, 'body-unavailable'); return; }
+      reader = response.clone().body.getReader();
+      timer = setTimeout(() => { timedOut = true; skipped(ids, 'fetch', response.status, 'body-timeout'); void reader.cancel().catch(() => {}); }, 5000);
+      const decoder = new TextDecoder(), parts = []; let size = 0;
+      while (true) {
+        const {value, done} = await reader.read();
+        if (timedOut) return;
+        if (done) break;
+        size += value.byteLength;
+        if (size > maxBody) { skipped(ids, 'fetch', response.status, 'body-limit'); void reader.cancel().catch(() => {}); return; }
+        parts.push(decoder.decode(value, {stream: true}));
+      }
+      parts.push(decoder.decode()); inspectBody(parts.join(''), ids, 'fetch', response.status);
+    } catch { if (!timedOut) skipped(ids, 'fetch', response.status, 'body-unavailable'); }
+    finally { clearTimeout(timer); readers--; if (reader) try { reader.releaseLock(); } catch {} }
   };
   const requestUrl = input => { try { return typeof input === 'string' || input instanceof URL ? String(input) : input.url; } catch { return ''; } };
   const originalFetch = window.fetch;
   if (originalFetch) window.fetch = function(...args) {
     const started = clock(), url = requestUrl(args[0]);
     const promise = Reflect.apply(originalFetch, this, args);
-    promise.then(response => record('fetch', response.url || url, response.status, started, response.ok ? 'completed' : 'http-error'),
-      () => record('fetch', url, null, started, 'failed'));
+    promise.then(response => {
+      record('fetch', response.url || url, response.status, started, response.ok ? 'completed' : 'http-error');
+      const ids = endpoint(url);
+      if (ids) {
+        if (endpoint(response.url || url)) void inspectFetch(response, ids);
+        else skipped(ids, 'fetch', response.status, 'redirected');
+      }
+    }, () => {
+      record('fetch', url, null, started, 'failed');
+      const ids = endpoint(url); if (ids) skipped(ids, 'fetch', 0, 'transport-error');
+    }).catch(() => {});
     return promise;
   };
   const xhrs = new WeakMap(), open = XMLHttpRequest.prototype.open, send = XMLHttpRequest.prototype.send;
@@ -57,8 +175,17 @@ private let mobileBrowserNetworkScript = #"""
     if (info) {
       info.started = clock();
       this.addEventListener('loadend', () => {
-        record('xhr', this.responseURL || info.url, this.status, info.started,
-          this.status === 0 ? 'failed' : this.status >= 400 ? 'http-error' : 'completed');
+        try {
+          record('xhr', this.responseURL || info.url, this.status, info.started,
+            this.status === 0 ? 'failed' : this.status >= 400 ? 'http-error' : 'completed');
+          const ids = endpoint(info.url);
+          if (ids) {
+            if (!endpoint(this.responseURL || info.url)) skipped(ids, 'xhr', this.status, 'redirected');
+            else if (this.status === 0) skipped(ids, 'xhr', 0, 'transport-error');
+            else if (!this.responseType || this.responseType === 'text') inspectBody(this.responseText, ids, 'xhr', this.status);
+            else skipped(ids, 'xhr', this.status, 'body-unavailable');
+          }
+        } catch {}
       }, {once: true});
     }
     return Reflect.apply(send, this, args);
@@ -68,9 +195,31 @@ private let mobileBrowserNetworkScript = #"""
       for (const item of list.getEntries()) record('resource', item.name, item.responseStatus, clock() - item.duration, 'observed');
     }).observe({type: 'resource', buffered: true});
   } catch {}
+  if (crd) {
+    const classes = ['Error', 'TypeError', 'ReferenceError', 'SyntaxError', 'RangeError', 'EvalError', 'URIError', 'AggregateError', 'DOMException', 'ModuleLoadFailure'];
+    const errorRecord = (kind, value, filename, line) => {
+      const item = {kind, error_class: 'unknown'};
+      try { if (classes.includes(value && value.name)) item.error_class = value.name; } catch {}
+      try { const u = new URL(filename); if (origin(u.href) && u.pathname.length <= 512) { item.source_origin = u.origin; item.source_path = u.pathname; } } catch {}
+      if (Number.isInteger(line) && line > 0) item.line = Math.min(line, 10000000);
+      bounded(errors, item, 20); signal();
+    };
+    addEventListener('error', event => errorRecord('error', event.error, event.filename, event.lineno));
+    addEventListener('unhandledrejection', event => errorRecord('unhandledrejection', event.reason));
+  }
+  if (crd) addEventListener('DOMContentLoaded', signal, {once: true});
+  // Current public CRD row selectors, verified on the authenticated baseline.
+  // Read text transiently for counts only; never return host names or IDs.
+  const crdDOM = () => {
+    const rows = Array.from(document.querySelectorAll('a[href*="/access/session/"]')).slice(0, 5000);
+    return {row_count: rows.length,
+      name_present_count: rows.filter(e => !!e.querySelector('[jsname="ihllYc"]')?.textContent.trim()).length,
+      online_label_count: rows.filter(e => e.querySelector('[jsname="lvwUA"]')?.textContent.trim() === 'Online').length,
+      offline_label_count: rows.filter(e => e.querySelector('[jsname="lvwUA"]')?.textContent.trim() === 'Offline').length};
+  };
   Object.defineProperty(window, '__aglitNetworkSnapshot', {value: () => JSON.stringify({
-    coverage: 'Top-frame fetch/XHR status and resource timing only; no headers, bodies or WebSocket messages. Cross-origin status may be unavailable. Page observations are untrusted.',
-    entries
+    coverage: 'Untrusted top-frame fetch/XHR status and resource timing. On CRD only, bounded directory RPC aggregates and JS error categories. No saved headers, bodies, identities, keys, URL queries or messages.',
+    entries, ...(crd ? {crd: {dom: crdDOM(), document: {ready_state: document.readyState, visibility_state: document.visibilityState, has_focus: document.hasFocus()}, rpc, errors}} : {})
   })});
 })();
 """#
@@ -159,11 +308,14 @@ private final class MobileVitreBrowserScope: UIView {
   }
   @objc var linuxHandle: String = ""
   private var cookieUpdates = DispatchGroup()
+  @objc var aglitOrigin: String = "" { didSet { seedCookies() } }
   @objc var aglitCookies: String = "{}" {
     didSet { seedCookies() }
   }
   private func seedCookies() {
-      guard profileReady, let dataStore else { return }
+      guard profileReady, let dataStore,
+            ["https://console.aglit.ai", "https://console.aglit.app"].contains(aglitOrigin),
+            let host = URL(string: aglitOrigin)?.host else { return }
       // Host-only cookies: never copy Safari storage or authenticate arbitrary sites.
       let values = (aglitCookies.data(using: .utf8).flatMap { try? JSONDecoder().decode([String: String].self, from: $0) }) ?? [:]
       let names = ["aglit_access_token", "aglit_session_id", "aglit_public_chat_session", "aglit_csrf_token"]
@@ -172,7 +324,7 @@ private final class MobileVitreBrowserScope: UIView {
         let value = values[name] ?? ""
         guard let encoded = value.addingPercentEncoding(withAllowedCharacters: CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_.!~*'()")),
               let cookie = HTTPCookie(properties: [
-                .domain: "console.aglit.ai", .path: "/", .name: name, .value: encoded,
+                .domain: host, .path: "/", .name: name, .value: encoded,
                 .secure: "TRUE", .expires: value.isEmpty ? Date(timeIntervalSince1970: 0) : Date().addingTimeInterval(86400),
               ]) else { continue }
         group.enter()
@@ -202,7 +354,7 @@ private final class WeakVitreTab {
 }
 
 @objc(MobileVitreView)
-final class MobileVitreView: UIView, WKNavigationDelegate {
+final class MobileVitreView: UIView, WKNavigationDelegate, WKUIDelegate {
   static weak var current: MobileVitreView?
   private static var tabs: [String: WeakVitreTab] = [:]
   static func tab(_ id: String) -> MobileVitreView? {
@@ -220,6 +372,11 @@ final class MobileVitreView: UIView, WKNavigationDelegate {
   }
   private var web: WKWebView?
   private var observations: [NSKeyValueObservation] = []
+  private var executionObservers: [NSObjectProtocol] = []
+  private var boundExecutions = Set<String>()
+  private var priorInactivePolicy: Int?
+  private struct BrowserCallLease { let execution: String? }
+  private var callLeases: [String: BrowserCallLease] = [:]
   private var lastError = ""
   private var failedURL: URL?
   private weak var boundScope: MobileVitreBrowserScope?
@@ -249,12 +406,47 @@ final class MobileVitreView: UIView, WKNavigationDelegate {
   private var calls: [String: Int64] = [:]
   #endif
 
-  private func admittedWebsite(_ url: URL?) -> Bool {
-    mobileWebsite(url) || (boundScope?.admitsLoopback(url) ?? false)
+  private func admittedWebsite(_ url: URL?, pageNavigation: Bool = false) -> Bool {
+    // Google embeds signed widget URLs longer than the address/tool input limit.
+    // Page-created HTTPS navigation retains the same origin-shape restrictions.
+    mobileWebsite(url, maximumLength: pageNavigation ? nil : 2048) || (boundScope?.admitsLoopback(url) ?? false)
   }
   override init(frame: CGRect) {
     website = WorkspaceWebsite()
     super.init(frame: frame)
+    for name in [MobileComputerExecutionModule.stateChangedNotification, UIApplication.willResignActiveNotification, UIApplication.didEnterBackgroundNotification, UIApplication.didBecomeActiveNotification] {
+      executionObservers.append(NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+        MainActor.assumeIsolated { self?.prepareBrowser(); self?.executionStateChanged() }
+      })
+    }
+  }
+  private func authorizedCall(_ id: String) -> Bool {
+    guard Self.tab(tabId) === self, let binding = callLeases[id] else { return false }
+    if let execution = binding.execution { return MobileComputerExecutionModule.current?.allowsBrowserWork(execution) == true }
+    return UIApplication.shared.applicationState == .active
+  }
+  private func executionStateChanged() {
+    #if AGLIT_VITRE_EMBEDDED
+    for id in Array(callLeases.keys) where !authorizedCall(id) { cancel(id) }
+    #endif
+    boundExecutions = Set(boundExecutions.filter { MobileComputerExecutionModule.current?.hasExecution($0) == true })
+    guard let web, #available(iOS 17.0, *) else { return }
+    let continued = boundExecutions.contains { MobileComputerExecutionModule.current?.hasContinuedGrant($0) == true }
+    if continued {
+      if priorInactivePolicy == nil {
+        priorInactivePolicy = web.configuration.preferences.inactiveSchedulingPolicy.rawValue
+        #if DEBUG
+        NSLog("[MobileComputerExecution] browser-policy continued prior=%ld", priorInactivePolicy!)
+        #endif
+      }
+      web.configuration.preferences.inactiveSchedulingPolicy = .none
+    } else if let prior = priorInactivePolicy, let policy = WKPreferences.InactiveSchedulingPolicy(rawValue: prior) {
+      web.configuration.preferences.inactiveSchedulingPolicy = policy
+      #if DEBUG
+      NSLog("[MobileComputerExecution] browser-policy restored=%ld", prior)
+      #endif
+      priorInactivePolicy = nil
+    }
   }
   fileprivate func prepareBrowser() {
     guard let scope = enclosingScope(), scope.profileReady, let dataStore = scope.dataStore else { return }
@@ -266,17 +458,25 @@ final class MobileVitreView: UIView, WKNavigationDelegate {
       }
       return
     }
+    guard UIApplication.shared.applicationState == .active else { return }
     let configuration = WKWebViewConfiguration()
     configuration.websiteDataStore = dataStore
     configuration.allowsInlineMediaPlayback = true
     configuration.preferences.javaScriptCanOpenWindowsAutomatically = false
     configuration.userContentController.addUserScript(WKUserScript(source: mobileBrowserNetworkScript, injectionTime: .atDocumentStart, forMainFrameOnly: true))
+    if let telemetry = CRDDevTelemetry(snapshot: { [weak self] reply in
+      guard let self else { reply(nil); return }
+      self.networkDiagnostics({ value in reply(value as? [String: Any]) }, reject: { _, _, _ in reply(nil) })
+    }) {
+      configuration.userContentController.add(telemetry, name: CRDDevTelemetry.handlerName)
+    }
     configuration.setURLSchemeHandler(website, forURLScheme: "aglit-workspace")
     let web = WKWebView(frame: bounds, configuration: configuration)
     #if DEBUG
     if #available(iOS 16.4, *) { web.isInspectable = true }
     #endif
     self.web = web; boundScope = scope
+    web.uiDelegate = self
     web.allowsBackForwardNavigationGestures = true
     addSubview(web)
     Self.current = self
@@ -295,12 +495,17 @@ final class MobileVitreView: UIView, WKNavigationDelegate {
                     web.observe(\.canGoBack) { [weak self] _, _ in self?.changed() },
                     web.observe(\.canGoForward) { [weak self] _, _ in self?.changed() }]
     registerTab()
+    executionStateChanged()
   }
   required init?(coder: NSCoder) { fatalError("init(coder:) unavailable") }
   override func didMoveToSuperview() { super.didMoveToSuperview(); prepareBrowser() }
   override func didMoveToWindow() { super.didMoveToWindow(); prepareBrowser() }
   override func layoutSubviews() { super.layoutSubviews(); prepareBrowser(); web?.frame = bounds }
   deinit {
+    for observer in executionObservers { NotificationCenter.default.removeObserver(observer) }
+    if #available(iOS 17.0, *), let prior = priorInactivePolicy, let policy = WKPreferences.InactiveSchedulingPolicy(rawValue: prior) {
+      web?.configuration.preferences.inactiveSchedulingPolicy = policy
+    }
     finishPreview(NSError(domain: NSURLErrorDomain, code: NSURLErrorCancelled))
     #if AGLIT_VITRE_EMBEDDED
     host?.close()
@@ -311,10 +516,19 @@ final class MobileVitreView: UIView, WKNavigationDelegate {
       guard website.admits(action.request.url) else { decisionHandler(.cancel); return }
       decisionHandler(.allow); return
     }
-    guard admittedWebsite(action.request.url) || mobileSubframeDocument(action.request.url, isMainFrame: action.targetFrame?.isMainFrame) else { decisionHandler(.cancel); return }
+    guard admittedWebsite(action.request.url, pageNavigation: true) || mobileSubframeDocument(action.request.url, isMainFrame: action.targetFrame?.isMainFrame) else { decisionHandler(.cancel); return }
     if let delegate = vitreDelegate, delegate.responds(to: NSSelectorFromString("webView:decidePolicyForNavigationAction:decisionHandler:")) {
       delegate.webView?(webView, decidePolicyFor: action, decisionHandler: decisionHandler)
     } else { decisionHandler(.allow) }
+  }
+  // WebKit does not open target=_blank links without a UI delegate. Keep
+  // user-opened HTTPS destinations in this controlled browser and its profile.
+  // Workspace previews retain their strict no-external-navigation policy.
+  func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
+               for action: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
+    guard !localWebsite, action.targetFrame == nil, admittedWebsite(action.request.url, pageNavigation: true) else { return nil }
+    webView.load(action.request)
+    return nil
   }
   func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
     failedURL = nil
@@ -356,7 +570,7 @@ final class MobileVitreView: UIView, WKNavigationDelegate {
       "canGoBack": web?.canGoBack ?? false, "canGoForward": web?.canGoForward ?? false, "finished": finished])
   }
   func navigateWebsite(_ address: String) throws {
-    guard let web, Self.tab(tabId) === self, let url = URL(string: address), admittedWebsite(url) else {
+    guard let web, Self.tab(tabId) === self, let url = URL(string: address), admittedWebsite(url, pageNavigation: true) else {
       throw NSError(domain: "MobileVitre", code: 1, userInfo: [NSLocalizedDescriptionKey: "Enter a secure website address"])
     }
     finishPreview(NSError(domain: NSURLErrorDomain, code: NSURLErrorCancelled))
@@ -404,24 +618,44 @@ final class MobileVitreView: UIView, WKNavigationDelegate {
     }
     localWebsite = false; previewNavigation = web.load(URLRequest(url: url))
   }
+  func bindExecution(_ id: String) -> Bool {
+    guard MobileComputerExecutionModule.current?.allowsBrowserWork(id) == true else { return false }
+    boundExecutions.insert(id); executionStateChanged(); return true
+  }
   func back() {
     guard let web, Self.tab(tabId) === self, let item = web.backForwardList.backItem else { return }
     if item.url.scheme == "aglit-workspace" && !website.admits(item.url) { return }
     localWebsite = item.url.scheme == "aglit-workspace"
     web.goBack()
   }
-  func exchange(_ id: String, message: String, resolve: @escaping RCTPromiseResolveBlock, reject: @escaping RCTPromiseRejectBlock) {
+  func exchange(_ id: String, message: String, lease: String? = nil, resolve: @escaping RCTPromiseResolveBlock, reject: @escaping RCTPromiseRejectBlock) {
     #if AGLIT_VITRE_EMBEDDED
+    guard !id.isEmpty, id.count <= 256, callLeases[id] == nil else { reject("vitre_call", "Browser call identifier is unavailable", nil); return }
+    if let lease {
+      guard MobileComputerExecutionModule.current?.allowsBrowserWork(lease) == true else { reject("vitre_execution", "Computer work lease ended or app is inactive", nil); return }
+      boundExecutions.insert(lease)
+    } else if UIApplication.shared.applicationState != .active { reject("vitre_execution", "Return to Aglit to use the browser", nil); return }
     guard let host else { reject("unavailable", "Vitre is unavailable", nil); return }
     var remoteNavigation = false
     // Only the trusted native MCP caller can leave a project for a remote website.
     if let data = message.data(using: .utf8), let request = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
       request["method"] as? String == "tools/call", let params = request["params"] as? [String: Any], params["name"] as? String == "navigate",
       let args = params["arguments"] as? [String: Any], let url = args["url"] as? String, admittedWebsite(URL(string: url)) { localWebsite = false; remoteNavigation = true }
+    callLeases[id] = BrowserCallLease(execution: lease)
+    #if DEBUG
+    NSLog("[MobileComputerExecution] browser-call admitted lease=%d app=%ld", lease == nil ? 0 : 1, UIApplication.shared.applicationState.rawValue)
+    #endif
+    executionStateChanged()
     var finished = false
-    let call = host.exchange(message: message, completion: { [weak self] result, error in
+    let call = host.exchange(message: message, clientCallId: id, authorized: { [weak self] in
+      KotlinBoolean(bool: self?.authorizedCall(id) == true)
+    }, completion: { [weak self] result, error in
       finished = true
+      #if DEBUG
+      NSLog("[MobileComputerExecution] browser-call settled error=%d app=%ld", error == nil ? 0 : 1, UIApplication.shared.applicationState.rawValue)
+      #endif
       self?.calls.removeValue(forKey: id)
+      self?.callLeases.removeValue(forKey: id)
       if let self, remoteNavigation { self.localWebsite = self.committedLocalWebsite }
       if let error { reject("vitre", error, nil) } else { resolve(self?.website.publicMessage(result ?? "") ?? result ?? "") }
     })
@@ -463,18 +697,98 @@ final class MobileVitreView: UIView, WKNavigationDelegate {
         if let status = item["status"] as? Int, (0...599).contains(status) { entry["status"] = status }
         return entry
       }
+      var result: [String: Any] = ["coverage": "Untrusted top-frame fetch/XHR status and resource timing; CRD-only directory RPC aggregates and JS error categories. No saved headers, raw bodies, identities, keys, URL queries, messages or WebSocket data.", "entries": sanitized]
+      if document?.scheme == "https", document?.host == "remotedesktop.google.com", document?.port == nil || document?.port == 443,
+         let crd = snapshot["crd"] as? [String: Any] {
+        // Page-owned observations are not trusted: copy only fixed categories and bounded counts.
+        func integer(_ value: Any?, maximum: Int) -> Int? {
+          guard let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID(),
+                number.doubleValue.isFinite, number.doubleValue >= 0, number.doubleValue <= Double(maximum),
+                number.doubleValue.rounded() == number.doubleValue else { return nil }
+          return number.intValue
+        }
+        let outcomes = ["host-summary", "rpc-error", "missing-payload", "unknown-host-shape", "target-rpc-missing", "unknown-envelope", "body-limit", "body-unavailable", "body-timeout", "reader-limit", "redirected", "transport-error"]
+        let rpcs = (crd["rpc"] as? [[String: Any]] ?? []).prefix(20).compactMap { item -> [String: Any]? in
+          guard let rpc = item["rpc"] as? String, ["PTh6kb", "jh3iPd"].contains(rpc),
+                let transport = item["transport"] as? String, ["fetch", "xhr"].contains(transport),
+                let outcome = item["outcome"] as? String, outcomes.contains(outcome),
+                let status = integer(item["http_status"], maximum: 599) else { return nil }
+          var entry: [String: Any] = ["rpc": rpc, "transport": transport, "http_status": status, "outcome": outcome]
+          if outcome == "rpc-error" {
+            guard let code = integer(item["rpc_error_code"], maximum: 16), code > 0 else { return nil }
+            entry["rpc_error_code"] = code
+            entry["rpc_error_class"] = ["ok", "cancelled", "unknown", "invalid-argument", "deadline-exceeded", "not-found", "already-exists", "permission-denied", "resource-exhausted", "failed-precondition", "aborted", "out-of-range", "unimplemented", "internal", "unavailable", "data-loss", "unauthenticated"][code]
+          }
+          if outcome == "host-summary" {
+            guard let count = integer(item["host_count"], maximum: 5000),
+                  let histogram = item["status_histogram"] as? [String: Any],
+                  Set(histogram.keys) == Set(["unset", "offline", "online", "other"]) else { return nil }
+            var total = 0, statuses: [String: Int] = [:]
+            for key in ["unset", "offline", "online", "other"] {
+              guard let value = integer(histogram[key], maximum: count) else { return nil }
+              statuses[key] = value; total += value
+            }
+            guard total == count else { return nil }
+            entry["host_count"] = count; entry["status_histogram"] = statuses
+            for key in ["name_present_count", "timestamps_present_count", "timestamps_equal_count", "version_present_count"] {
+              guard let value = integer(item[key], maximum: count) else { return nil }
+              entry[key] = value
+            }
+          }
+          return entry
+        }
+        let classes = ["unknown", "Error", "TypeError", "ReferenceError", "SyntaxError", "RangeError", "EvalError", "URIError", "AggregateError", "DOMException", "ModuleLoadFailure"]
+        let errors = (crd["errors"] as? [[String: Any]] ?? []).prefix(20).compactMap { item -> [String: Any]? in
+          guard let kind = item["kind"] as? String, ["error", "unhandledrejection"].contains(kind),
+                let category = item["error_class"] as? String, classes.contains(category) else { return nil }
+          var entry: [String: Any] = ["kind": kind, "error_class": category]
+          if let raw = item["source_origin"] as? String, raw.utf8.count <= 2048, let url = URL(string: raw),
+             let scheme = url.scheme, ["https", "http"].contains(scheme), let host = url.host {
+            var origin = URLComponents(); origin.scheme = scheme; origin.host = host; origin.port = url.port
+            entry["source_origin"] = origin.string
+          }
+          if let path = item["source_path"] as? String, path.hasPrefix("/"), path.utf8.count <= 512,
+             !path.contains("?"), !path.contains("#"), !path.unicodeScalars.contains(where: { $0.value < 32 || $0.value == 127 }) {
+            entry["source_path"] = path
+          }
+          if let line = integer(item["line"], maximum: 10000000), line > 0 { entry["line"] = line }
+          return entry
+        }
+        var diagnostic: [String: Any] = ["rpc": rpcs, "errors": errors]
+        if let dom = crd["dom"] as? [String: Any], let sanitizedDOM = CRDDevTelemetry.domAggregate(dom) {
+          diagnostic["dom"] = sanitizedDOM
+        }
+        if let raw = crd["document"] as? [String: Any] {
+          var state: [String: Any] = [:]
+          if let ready = raw["ready_state"] as? String, ["loading", "interactive", "complete"].contains(ready) { state["ready_state"] = ready }
+          if let visibility = raw["visibility_state"] as? String, ["visible", "hidden"].contains(visibility) { state["visibility_state"] = visibility }
+          if let focus = raw["has_focus"] as? NSNumber, CFGetTypeID(focus) == CFBooleanGetTypeID() { state["has_focus"] = focus.boolValue }
+          diagnostic["document"] = state
+        }
+        result["crd"] = diagnostic
+      }
       finished = true
-      resolve(["coverage": "Untrusted top-frame fetch/XHR status and resource timing; no headers, bodies, URL paths/queries or WebSocket messages. Cross-origin status may be unavailable.", "entries": sanitized])
+      resolve(result)
     }
   }
   func cancel(_ id: String) {
     #if AGLIT_VITRE_EMBEDDED
-    if let call = calls.removeValue(forKey: id) { host?.cancel(id: call) }
+    callLeases.removeValue(forKey: id)
+    if let call = calls.removeValue(forKey: id) {
+      #if DEBUG
+      NSLog("[MobileComputerExecution] browser-call cancelled app=%ld", UIApplication.shared.applicationState.rawValue)
+      #endif
+      host?.cancel(id: call)
+    }
     #endif
   }
   func approve(_ id: Int64, allow: Bool) {
     #if AGLIT_VITRE_EMBEDDED
-    host?.answerApproval(id: id, allow: allow)
+    guard let host, let origin = host.approvalCall(id: id)?.int64Value,
+          let client = calls.first(where: { $0.value == origin })?.key else {
+      host?.answerApproval(id: id, allow: false); return
+    }
+    host.answerApproval(id: id, allow: allow && authorizedCall(client))
     #endif
   }
 }
@@ -497,6 +811,9 @@ final class MobileVitreModule: RCTEventEmitter {
   @objc(networkDiagnosticsForTab:resolver:rejecter:)
   func networkDiagnosticsForTab(_ tabId: String, resolve: @escaping RCTPromiseResolveBlock, reject: @escaping RCTPromiseRejectBlock) {
     DispatchQueue.main.async {
+      // This legacy diagnostic is not a lease-bound MCP call. Background
+      // network inspection uses the authorized Vitre evaluate route instead.
+      guard UIApplication.shared.applicationState == .active else { reject("vitre_execution", "Return to Aglit for this browser action", nil); return }
       guard let view = MobileVitreView.tab(tabId) else { reject("unavailable", "Browser tab is closed", nil); return }
       view.networkDiagnostics(resolve, reject: reject)
     }
@@ -519,6 +836,7 @@ final class MobileVitreModule: RCTEventEmitter {
   @objc(navigateForTab:address:resolver:rejecter:)
   func navigateForTab(_ tabId: String, address: String, resolve: @escaping RCTPromiseResolveBlock, reject: @escaping RCTPromiseRejectBlock) {
     DispatchQueue.main.async {
+      guard UIApplication.shared.applicationState == .active else { reject("vitre_execution", "Return to Aglit for this browser action", nil); return }
       guard let view = MobileVitreView.tab(tabId) else { reject("unavailable", "Browser tab is closed", nil); return }
       view.afterAccountCookies { [weak view] in
         guard let view, MobileVitreView.tab(tabId) === view else { reject("unavailable", "Browser tab is closed", nil); return }
@@ -530,6 +848,7 @@ final class MobileVitreModule: RCTEventEmitter {
   @objc(navigationForTab:operation:resolver:rejecter:)
   func navigationForTab(_ tabId: String, operation: String, resolve: @escaping RCTPromiseResolveBlock, reject: @escaping RCTPromiseRejectBlock) {
     DispatchQueue.main.async {
+      guard UIApplication.shared.applicationState == .active else { reject("vitre_execution", "Return to Aglit for this browser action", nil); return }
       guard let view = MobileVitreView.tab(tabId) else { reject("unavailable", "Browser tab is closed", nil); return }
       do { try view.navigation(operation); resolve(nil) }
       catch { reject("navigation", error.localizedDescription, error) }
@@ -546,6 +865,16 @@ final class MobileVitreModule: RCTEventEmitter {
       }
     }
   }
+  @objc(exchangeForTabWithLease:identifier:message:lease:resolver:rejecter:)
+  func exchangeForTabWithLease(_ tabId: String, identifier: String, message: String, lease: String, resolve: @escaping RCTPromiseResolveBlock, reject: @escaping RCTPromiseRejectBlock) {
+    DispatchQueue.main.async {
+      guard let view = MobileVitreView.tab(tabId) else { reject("unavailable", "Browser tab is closed", nil); return }
+      view.afterAccountCookies { [weak view] in
+        guard let view, MobileVitreView.tab(tabId) === view else { reject("unavailable", "Browser tab is closed", nil); return }
+        view.exchange(identifier, message: message, lease: lease, resolve: resolve, reject: reject)
+      }
+    }
+  }
   @objc(cancelForTab:identifier:) func cancelForTab(_ tabId: String, identifier: String) {
     DispatchQueue.main.async { MobileVitreView.tab(tabId)?.cancel(identifier) }
   }
@@ -554,13 +883,23 @@ final class MobileVitreModule: RCTEventEmitter {
   }
   @objc(backForTab:resolver:rejecter:) func backForTab(_ tabId: String, resolve: @escaping RCTPromiseResolveBlock, reject: @escaping RCTPromiseRejectBlock) {
     DispatchQueue.main.async {
+      guard UIApplication.shared.applicationState == .active else { reject("vitre_execution", "Return to Aglit for this browser action", nil); return }
       guard let view = MobileVitreView.tab(tabId) else { reject("unavailable", "Browser tab is closed", nil); return }
+      view.back(); resolve(nil)
+    }
+  }
+  @objc(backForTabWithLease:lease:resolver:rejecter:)
+  func backForTabWithLease(_ tabId: String, lease: String, resolve: @escaping RCTPromiseResolveBlock, reject: @escaping RCTPromiseRejectBlock) {
+    DispatchQueue.main.async {
+      guard MobileComputerExecutionModule.current?.allowsBrowserWork(lease) == true else { reject("vitre_execution", "Computer work lease ended or app is inactive", nil); return }
+      guard let view = MobileVitreView.tab(tabId), view.bindExecution(lease) else { reject("unavailable", "Browser tab or execution is unavailable", nil); return }
       view.back(); resolve(nil)
     }
   }
   @objc(loopbackForTab:address:resolver:rejecter:)
   func loopbackForTab(_ tabId: String, address: String, resolve: @escaping RCTPromiseResolveBlock, reject: @escaping RCTPromiseRejectBlock) {
     DispatchQueue.main.async {
+      guard UIApplication.shared.applicationState == .active else { reject("vitre_execution", "Return to Aglit for this browser action", nil); return }
       guard let view = MobileVitreView.tab(tabId) else { reject("unavailable", "Browser tab is closed", nil); return }
       do { try view.navigateLoopback(address) { error in
         if let error { reject("loopback", error.localizedDescription, error) } else { resolve(nil) }
@@ -569,6 +908,7 @@ final class MobileVitreModule: RCTEventEmitter {
   }
   @objc(previewForTab:message:resolver:rejecter:) func previewForTab(_ tabId: String, message: String, resolve: @escaping RCTPromiseResolveBlock, reject: @escaping RCTPromiseRejectBlock) {
     DispatchQueue.main.async {
+      guard UIApplication.shared.applicationState == .active else { reject("vitre_execution", "Return to Aglit for this browser action", nil); return }
       guard let view = MobileVitreView.tab(tabId) else { reject("unavailable", "Browser tab is closed", nil); return }
       do { try view.preview(message) { error in
         if let error { reject("preview", error.localizedDescription, error) } else { resolve(nil) }
@@ -583,12 +923,16 @@ final class MobileVitreModule: RCTEventEmitter {
     }
   }
   @objc(cancel:) func cancel(_ id: String) { DispatchQueue.main.async { MobileVitreView.current?.cancel(id) } }
-  @objc(approve:allow:) func approve(_ id: NSNumber, allow: Bool) { DispatchQueue.main.async { MobileVitreView.current?.approve(id.int64Value, allow: allow) } }
+  @objc(approve:allow:) func approve(_ id: NSNumber, allow: Bool) { DispatchQueue.main.async { MobileVitreView.current?.approve(id.int64Value, allow: allow && UIApplication.shared.applicationState == .active) } }
   @objc(back:rejecter:) func back(_ resolve: @escaping RCTPromiseResolveBlock, reject: @escaping RCTPromiseRejectBlock) {
-    DispatchQueue.main.async { MobileVitreView.current?.back(); resolve(nil) }
+    DispatchQueue.main.async {
+      guard UIApplication.shared.applicationState == .active else { reject("vitre_execution", "Return to Aglit for this browser action", nil); return }
+      MobileVitreView.current?.back(); resolve(nil)
+    }
   }
   @objc(preview:resolver:rejecter:) func preview(_ message: String, resolve: @escaping RCTPromiseResolveBlock, reject: @escaping RCTPromiseRejectBlock) {
     DispatchQueue.main.async {
+      guard UIApplication.shared.applicationState == .active else { reject("vitre_execution", "Return to Aglit for this browser action", nil); return }
       guard let view = MobileVitreView.current else { reject("unavailable", "Open the browser first", nil); return }
       do {
         try view.preview(message) { error in
@@ -597,4 +941,135 @@ final class MobileVitreModule: RCTEventEmitter {
       } catch { reject("preview", error.localizedDescription, error) }
     }
   }
+}
+
+
+// Temporary, signed-Info opt-in. The production bundle can never enable it.
+final class CRDDevTelemetry: NSObject, WKScriptMessageHandler, URLSessionTaskDelegate {
+  static let handlerName = "aglitCRDProbe"
+  private let expires: TimeInterval
+  private let snapshot: (@escaping ([String: Any]?) -> Void) -> Void
+  private var remaining = 8
+  private var last = -Double.infinity
+  private var pending = false
+  private func makeSession() -> URLSession {
+    let config = URLSessionConfiguration.ephemeral
+    config.httpCookieStorage = nil
+    config.httpShouldSetCookies = false
+    config.urlCredentialStorage = nil
+    config.urlCache = nil
+    config.timeoutIntervalForRequest = 5
+    config.timeoutIntervalForResource = 8
+    return URLSession(configuration: config, delegate: self, delegateQueue: nil)
+  }
+
+  static func enabled(bundleID: String?, info: [String: Any], now: TimeInterval) -> TimeInterval? {
+    guard bundleID == "ai.aglit.mobile.dev",
+          let value = info["AglitCRDProbeExpiresAt"] as? NSNumber,
+          CFGetTypeID(value) != CFBooleanGetTypeID(), value.doubleValue.isFinite,
+          value.doubleValue > now, value.doubleValue <= now + 48 * 3600 else { return nil }
+    return value.doubleValue
+  }
+
+  init?(bundle: Bundle = .main, snapshot: @escaping (@escaping ([String: Any]?) -> Void) -> Void) {
+    guard let expiry = Self.enabled(bundleID: bundle.bundleIdentifier, info: bundle.infoDictionary ?? [:], now: Date().timeIntervalSince1970) else { return nil }
+    expires = expiry; self.snapshot = snapshot
+    super.init()
+  }
+
+  // Script body is a trigger only. Origin comes from WebKit, never from JS.
+  func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+    let origin = message.frameInfo.securityOrigin
+    guard message.name == Self.handlerName, message.frameInfo.isMainFrame,
+          origin.protocol == "https", origin.host == "remotedesktop.google.com",
+          origin.port == 0 || origin.port == 443,
+          message.body is NSNull, Date().timeIntervalSince1970 < expires,
+          remaining > 0, !pending, ProcessInfo.processInfo.systemUptime - last >= 1 else { return }
+    pending = true; last = ProcessInfo.processInfo.systemUptime; remaining -= 1
+    snapshot { [weak self] result in
+      guard let self else { return }
+      self.pending = false
+      guard Date().timeIntervalSince1970 < self.expires, let result, let request = Self.request(result) else { return }
+      let session = self.makeSession()
+      session.dataTask(with: request) { _, _, _ in session.finishTasksAndInvalidate() }.resume()
+    }
+  }
+
+  static func request(_ result: [String: Any]) -> URLRequest? {
+    guard let aggregate = Self.aggregate(result),
+            let bytes = try? JSONSerialization.data(withJSONObject: aggregate, options: [.sortedKeys]),
+            let text = String(data: bytes, encoding: .utf8), text.utf8.count <= 2200,
+            let body = try? JSONSerialization.data(withJSONObject: ["kind": "probe", "file": "crd-native", "message": "crd-v1:" + text]) else { return nil }
+      var request = URLRequest(url: URL(string: "https://console.aglit.app/__aglit_dev_startup_error")!)
+      request.httpMethod = "POST"; request.httpBody = body
+      request.httpShouldHandleCookies = false
+      request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+      // Fixed collector origin required by the existing dev gateway; never copy page headers.
+      request.setValue("https://console.aglit.app", forHTTPHeaderField: "Origin")
+    return request
+  }
+
+  static func domAggregate(_ dom: [String: Any]) -> [String: Int]? {
+    var result: [String: Int] = [:]
+    for key in ["row_count", "name_present_count", "online_label_count", "offline_label_count"] {
+      guard let n = dom[key] as? NSNumber, CFGetTypeID(n) != CFBooleanGetTypeID(),
+            n.doubleValue.isFinite, n.doubleValue >= 0, n.doubleValue <= 5000,
+            n.doubleValue.rounded() == n.doubleValue else { return nil }
+      result[key] = n.intValue
+    }
+    guard let rows = result["row_count"], result["name_present_count"]! <= rows,
+          result["online_label_count"]! + result["offline_label_count"]! <= rows else { return nil }
+    return result
+  }
+
+  // Second projection of the existing native-sanitized result. No generic
+  // network entries, script paths, origins, history, identities or auth fields.
+  static func aggregate(_ result: [String: Any]) -> [String: Any]? {
+    guard let crd = result["crd"] as? [String: Any] else { return nil }
+    func count(_ value: Any?, max: Int = 5000) -> Int? {
+      guard let n = value as? NSNumber, CFGetTypeID(n) != CFBooleanGetTypeID(),
+            n.doubleValue.isFinite, n.doubleValue >= 0, n.doubleValue <= Double(max),
+            n.doubleValue.rounded() == n.doubleValue else { return nil }
+      return n.intValue
+    }
+    var output: [String: Any] = [:]
+    if let dom = crd["dom"] as? [String: Any], let counts = Self.domAggregate(dom) { output["dom"] = counts }
+    if let document = crd["document"] as? [String: Any] {
+      var state: [String: Any] = [:]
+      for (key, allowed) in [("ready_state", ["loading", "interactive", "complete"]), ("visibility_state", ["hidden", "visible"])] {
+        if let value = document[key] as? String, allowed.contains(value) { state[key] = value }
+      }
+      if let value = document["has_focus"] as? NSNumber, CFGetTypeID(value) == CFBooleanGetTypeID() { state["has_focus"] = value.boolValue }
+      output["document"] = state
+    }
+    let outcomes = ["host-summary", "rpc-error", "missing-payload", "unknown-host-shape", "target-rpc-missing", "unknown-envelope", "body-limit", "body-unavailable", "body-timeout", "reader-limit", "redirected", "transport-error"]
+    output["rpc"] = (crd["rpc"] as? [[String: Any]] ?? []).suffix(3).compactMap { item -> [String: Any]? in
+      guard let rpc = item["rpc"] as? String, ["PTh6kb", "jh3iPd"].contains(rpc),
+            let outcome = item["outcome"] as? String, outcomes.contains(outcome),
+            let status = count(item["http_status"], max: 599) else { return nil }
+      var record: [String: Any] = ["rpc": rpc, "outcome": outcome, "http_status": status]
+      if outcome == "rpc-error", let code = count(item["rpc_error_code"], max: 16), code > 0 { record["rpc_error_code"] = code }
+      if outcome == "host-summary" {
+        guard let hosts = count(item["host_count"]), let histogram = item["status_histogram"] as? [String: Any] else { return nil }
+        var statuses: [String: Int] = [:]
+        for key in ["unset", "offline", "online", "other"] {
+          guard let value = count(histogram[key], max: hosts) else { return nil }; statuses[key] = value
+        }
+        guard statuses.values.reduce(0, +) == hosts else { return nil }
+        record["host_count"] = hosts; record["status_histogram"] = statuses
+        for key in ["name_present_count", "timestamps_present_count", "timestamps_equal_count", "version_present_count"] {
+          guard let value = count(item[key], max: hosts) else { return nil }; record[key] = value
+        }
+      }
+      return record
+    }
+    let classes = ["unknown", "Error", "TypeError", "ReferenceError", "SyntaxError", "RangeError", "EvalError", "URIError", "AggregateError", "DOMException", "ModuleLoadFailure"]
+    output["errors"] = (crd["errors"] as? [[String: Any]] ?? []).suffix(5).compactMap { item -> String? in
+      guard let category = item["error_class"] as? String, classes.contains(category) else { return nil }; return category
+    }
+    return output
+  }
+
+  // Never forward this unauthenticated diagnostic to a redirected destination.
+  func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) { completionHandler(nil) }
 }

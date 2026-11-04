@@ -50,8 +50,7 @@ export interface CustomerWindowsSetupDependencies {
   assertControlActive?():void;
 }
 /** Root mounts this only behind first-party native IPC, not public account APIs. */
-export function createCustomerWindowsSetup(deps:CustomerWindowsSetupDependencies) {
-  let imageSource: 'automatic' | 'downloaded' = 'automatic';
+export function createCustomerWindowsSetup(deps:CustomerWindowsSetupDependencies) {  let imageSource: 'automatic' | 'downloaded' = 'automatic';
   let owner: {sid:string;hostBinding:string}|undefined;
   let operation:AbortController|undefined,operationClosed:Promise<void>|undefined;
   let operationSettled: Promise<void> = Promise.resolve();
@@ -429,10 +428,11 @@ export function createCustomerWindowsSetup(deps:CustomerWindowsSetupDependencies
     openVm:() => exclusive(async signal => {
       if(!await custody.hasPreparedInstallation()){reportActivation('Preparing Windows…');await runtime.resumeUnattendedPreparation(signal);}
       reportActivation('Starting your mini computer…');await custody.open(deps.backgroundVm?'headless':'separate',signal);
-      await runtime.waitForEnrollment(signal);
+      reportActivation('waiting for Windows guest enrollment');await runtime.waitForEnrollment(signal);
       await diskGrowth?.complete((expand,expected)=>runtime.diskGeometry(expand,signal,expected));
       if(await configured())reportActivation('Connecting your mini computer…');
     }),
+    developmentInstallerConsole:async()=>{await live();if(!custody.developmentInstallerConsole)throw Error('Original source installer console unavailable');return custody.developmentInstallerConsole();},
     retireDevelopmentSoftware:(apply=false) => exclusive(signal => runtime.retireDevelopmentSoftware(signal,apply)),
     stopVm:() => exclusive(async () => custody.stop()),
     cancelAndStop,

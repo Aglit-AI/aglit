@@ -286,6 +286,7 @@ if (process.env.AGLIT_PACKAGE_RELEASE_VERSION) {
 }
 const info = {
   computerUseControlVersion: 1,
+  miniComputerBootstrapVersion: 1,
   version,
   buildId,
   fingerprint,

@@ -13,10 +13,11 @@ function options(args,env=process.env){
  for(let i=0;i<args.length;i++){
   const flag=args[i];if(seen.has(flag))throw Error('Duplicate Host development option');seen.add(flag);
   if(flag==='--compile-only')value.compileOnly=true;
+  else if(flag==='--cli-setup')value.cliSetup=true;
   else if(flag==='--app'&&args[i+1])value.app=args[++i];
   else if(flag==='--profile-id'&&args[i+1])value.profileId=args[++i];
   else if(flag==='--desktop-source-root'&&args[i+1])value.desktopSourceRoot=args[++i];
-  else throw Error('Use Host development [--app /absolute/Aglit.app] [--profile-id UUID] [--desktop-source-root /absolute/checkout] [--compile-only]. VM request files are not used.');
+  else throw Error('Use Host development [--app /absolute/Aglit.app] [--profile-id UUID] [--desktop-source-root /absolute/checkout] [--cli-setup] [--compile-only]. VM request files are not used.');
  }
  if(!path.isAbsolute(value.app)||path.resolve(value.app)!==value.app||!value.app.endsWith('.app'))throw Error('An absolute development Host app path is required');
  if(value.profileId&&!/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(value.profileId))throw Error('A development profile UUID is required');
@@ -83,7 +84,7 @@ async function main(args=process.argv.slice(2)){
   // exact installation instead of requiring an unrelated root workspace install.
   const hostRequire=createRequire(path.join(root,'packages/host-app/package.json'));
   const watcherRequire=createRequire(hostRequire.resolve('tailwindcss/package.json'));
-  desktopWatcher=require(path.join(desktopScripts,'dev-electron-watcher.js')).runDevElectronWatcher(developmentEnv,{
+  if(!selected.cliSetup)desktopWatcher=require(path.join(desktopScripts,'dev-electron-watcher.js')).runDevElectronWatcher(developmentEnv,{
    guestAdapter:require(path.join(desktopScripts,'customer-development-guest-adapter.cjs')).createCustomerDevelopmentGuestAdapter({sourceTransport:transport}),
    fileWatcher:watcherRequire('chokidar'),
   });
@@ -92,7 +93,7 @@ async function main(args=process.argv.slice(2)){
   const launch=async()=>{
    launchDeadline=Date.now()+30000;
    const logs=path.join(output,'native-'+(++launchSequence));for(const suffix of ['.out.log','.err.log'])fs.writeFileSync(logs+suffix,'',{flag:'wx',mode:0o600});
-   const child=spawn('/usr/bin/open',[...(selected.profileId?['-n']:[]),'-a',app,'--stdout',logs+'.out.log','--stderr',logs+'.err.log','--args','--aglit-host-source='+id,'--aglit-host-source-transport='+transport.port+':'+transport.publicKey,...(selected.profileId?['--aglit-mac-development-profile='+selected.profileId]:[])],{stdio:'inherit'});
+   const child=spawn('/usr/bin/open',[...(selected.profileId?['-n']:[]),'-a',app,'--env','AGLIT_HOST_DEV_CLI_SETUP='+(selected.cliSetup?'1':'0'),'--stdout',logs+'.out.log','--stderr',logs+'.err.log','--args','--aglit-host-source='+id,'--aglit-host-source-transport='+transport.port+':'+transport.publicKey,...(selected.profileId?['--aglit-mac-development-profile='+selected.profileId]:[])],{stdio:'inherit'});
    await new Promise((resolve,reject)=>{child.once('error',reject);child.once('close',code=>code===0?resolve():reject(Error('Development Host launch failed')));});
   };
   monitor=setInterval(()=>{if(observing||closed)return;observing=true;void(async()=>{

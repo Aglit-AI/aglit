@@ -1,0 +1,124 @@
+# Mobile browser execution lifetime
+
+Browser visibility and permission to execute are separate. A website cannot
+create an execution grant, approve a tool, or start background work.
+
+## Android
+
+User-started model work acquires the existing `MobileComputerExecutionModule`
+foreground-service lease. Browser actions may continue while backgrounded only
+when their in-process abort signal is bound to that live lease. Ordinary manual
+navigation and restored tabs still require the foreground. Notification denial,
+Stop, native expiry, cancellation and teardown revoke background execution.
+Android 13 and newer request notification permission on the first explicit
+computer task, before native admission. Denial retains foreground operation.
+The local-only setup path does not depend on push-notification enrollment.
+
+```mermaid
+flowchart LR
+  User[Foreground user starts work] --> Lease[Native execution lease]
+  Lease --> Service[Foreground service and Stop notification]
+  Lease --> JS[Headless task on existing React runtime]
+  Lease --> Signal[Process-local browser signal capability]
+  Signal --> RPC[Existing authorized browser MCP path]
+  Stop[Completion, Stop or expiry] --> Revoke[Abort work and end exact Headless task]
+```
+
+React Native 0.81 pauses its JavaScript timer scheduler when the Activity pauses
+unless a Headless JS task is active. The task registered by `backgroundExecution.ts`
+holds the existing operation's lifetime promise; it does not start tools, create
+another runtime, persist jobs or replay requests. Native cleanup finishes the
+exact task ID, and JavaScript cleanup resolves its lifetime promise.
+If React Native finishes the owned Headless task unexpectedly, native observation
+revokes that lease too; the service must not keep claiming a timer-scheduling
+grant after that task ends. Normal cleanup removes its mapping first, so ending
+one lease cannot revoke another or emit a spurious interruption.
+
+Fresh human approvals remain foreground-only. The native Vitre challenge can
+settle in the background only for the exact action already admitted by the app's
+existing approval policy and covered by the live lease. Sensitive fields remain
+manual. A service does not guarantee indefinite browser scheduling or survival
+under memory pressure, device battery restrictions, or OS service time limits.
+The service does not acquire a CPU wake lock. Continuing while the user opens
+another app and continuing with the screen off are separate acceptance cases.
+Do not infer screen-off or Doze support from a foreground-service notification.
+Likewise, a site can pause its own hidden-page media or connections even when
+the app and JavaScript scheduler remain alive.
+
+The Android RPC carries a process-local execution lease through a separate
+native method, outside tool JSON. Native admission binds it to that exact tab
+and call. Vitre carries the originating call through its coroutine context into
+each challenge; both the app's risk/text check and the native live-call/lease
+check must agree. Lease end cancels native calls synchronously, including when
+background JavaScript has not yet handled the expiry event. Another task's
+active service never authorizes an unrelated call.
+
+## iOS investigation
+
+iOS browser actions remain foreground-only. `WKPreferences.inactiveSchedulingPolicy`
+is public, but describes idle/detached WebViews rather than overriding application
+suspension. WebKit may transiently resume a renderer for navigation or JavaScript
+evaluation. This warrants a bounded experiment with a real execution grant, not
+an always-running-browser claim.
+
+Before enabling it, expose the actual continued-processing grant transition:
+the current controller initially returns `limited` and can later upgrade to
+`continued` internally. Test native grant expiry, app background, screen lock,
+navigation, snapshot, approved input, renderer loss and cancellation separately.
+Change inactive scheduling only for live work and restore its default afterward.
+
+## Acceptance status
+
+Android foreground Google Apps and actual agent MCP navigate/inspect/type/click
+passed in the task-owned Android 16 emulator. Immediate Home during a separate
+turn produced the safe interruption message, with no foreground service observed.
+After notification admission and exact native lease/challenge binding were
+updated, a warm-browser background task passed: Home at 02:13:02 UTC, followed by
+Selenium submission of `AGLIT-ANDROID-BG-1813` before foreground return. The
+concurrent activity dump showed Aglit `STOPPED` and the launcher resumed. The
+notification's actual Stop action also cancelled a separate task, removed its
+service, and produced the explicit stopped message. A pending human approval
+was revoked across Home/return; tapping its stale Approve button did not execute
+the action, and the UI reported it was not approved.
+
+Opening a never-created native browser view after backgrounding did not pass:
+Android deferred its layout and the existing ten-second readiness deadline
+failed closed. Open the browser before starting background work. Screen-off,
+Doze, independent concurrent leases, system expiry and renderer-loss acceptance
+remain unverified. These were private Android 16 emulator checks, not a release
+or physical Android-device acceptance.
+iOS foreground MCP navigate/inspect/type/click
+passed on physical QA Dev build 10; that does not establish background support.
+
+## Bounded Android acceptance
+
+Use the task-owned app/profile on the assigned Android QA runner, preserving
+the existing employee and account. Confirm notification permission and the
+foreground-service notification before backgrounding. Keep one device-control
+owner, capture only bounded task logs, and stop the owned emulator afterward.
+
+Record the app revision, OS/WebView versions, foreground/background timestamps,
+native admission/expiry reason, actual MCP action receipts and inspected result.
+Receipts must establish that the action ran while the Activity was backgrounded;
+a successful page after returning to the app alone does not prove that timing.
+
+| Case | Action and expected observable result |
+| --- | --- |
+| Screen on, another app open | Foreground-start one agent task. Background Aglit before its next browser action. Within a 60-second observation window, it navigates, inspects, types a unique harmless value into the Selenium demo form and submits it. The result URL and page contain that value; action timestamps precede foreground return. |
+| No new authority | Background during a pending human approval. The action is denied/interrupted; no click or input executes. Repeat an already admitted action under the live service lease and verify its one native challenge settles without a new dialog. |
+| Stop | While a browser call is pending, use the existing Computer work notification's Stop action. Verify native expiry, model/tool cancellation, notification removal and no later page mutation. |
+| Independent leases | Start two explicit tasks, cancel one through its own chat, and verify the other retains its exact service/Headless task and can complete. Notification Stop intentionally stops all Computer work. |
+| No service grant | In the isolated QA profile, deny Computer work notifications. Foreground work remains usable; backgrounding interrupts it and cannot claim continuation. Restore the profile's prior permission afterward. |
+| Foreground admission race | Start work and immediately background. A grant established before background may continue; an interrupted/ungranted admission must fail closed, with no stranded service or Headless task. |
+| Screen off | Repeat one bounded harmless task with the screen off for at most two minutes. Record this separately from the screen-on pass. Do not change global Doze, battery optimization, or device sleep settings to manufacture a pass. |
+| Expiry and teardown | Verify service/system interruption and renderer loss produce explicit failure, release exact tasks and never replay input after foreground return or relaunch. Restore saved tabs without replaying the stopped task. |
+
+The Selenium demo is `https://www.selenium.dev/selenium/web/web-form.html`.
+Use a marker such as `AGLIT-BG-<timestamp>`; do not enter credentials or submit
+real-user data. Only the specific cases described above are recorded as passed.
+
+References: [React Native timer scheduling](https://github.com/facebook/react-native/blob/v0.81.5/packages/react-native/ReactAndroid/src/main/java/com/facebook/react/modules/core/JavaTimerManager.kt),
+[Android service time limits](https://developer.android.com/develop/background-work/services/fgs/timeout),
+[Android notification permission](https://developer.android.com/develop/ui/views/notifications/notification-permission),
+[WebKit inactive scheduling](https://developer.apple.com/documentation/webkit/wkpreferences/inactiveschedulingpolicy-swift.property),
+[WebKit background renderer discussion](https://bugs.webkit.org/show_bug.cgi?id=283794#c4).

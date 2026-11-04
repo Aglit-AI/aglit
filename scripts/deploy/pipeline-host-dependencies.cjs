@@ -5,8 +5,70 @@ const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypt
 const {execFileSync}=require('node:child_process');
 const {createRequire}=require('node:module');
 const shortWindows=process.platform==='win32'&&process.arch==='x64'&&process.versions.node.split('.')[0]==='24';
-const PROTOCOL=shortWindows?'aglit-host-dependencies-v5-win-short32-copy':'aglit-host-dependencies-v3-copy';
+const PREVIOUS_PROTOCOL=shortWindows?'aglit-host-dependencies-v5-win-short32-copy':'aglit-host-dependencies-v3-copy';
+const PROTOCOL=shortWindows?'aglit-host-dependencies-v6-win-source-workspaces-copy':'aglit-host-dependencies-v4-source-workspaces-copy';
 const digest=bytes=>crypto.createHash('sha256').update(bytes).digest('hex');
+const sections=['dependencies','devDependencies','optionalDependencies','peerDependencies'];
+function sourceWorkspaces(host,frozen){
+ const allowedWorkspaces=new Map([['@aglit-ai/host-setup-shared','packages/host-setup-shared'],['@aglit-ai/cli','packages/cli']]);
+ const workspaces=[];
+ // These two packages are source inputs to the Host compiler/bootstrap. Their
+ // registry dependencies belong to this isolated install, while their authored
+ // manifests and resolved workspace links remain frozen in its input receipt.
+ for(const section of sections){
+  if(!host[section])continue;host[section]={...host[section]};
+  for(const [name,pin]of Object.entries(host[section])){
+   if(typeof pin!=='string'||! /^(?:workspace:|link:|file:)/.test(pin))continue;
+   const directory=allowedWorkspaces.get(name);
+   if(section!=='devDependencies'||pin!=='workspace:*'||!directory)throw Error('Unapproved Host source workspace dependency');
+   const manifest=JSON.parse(frozen(directory+'/package.json',1024**2));
+   if(manifest.name!==name)throw Error('Exact Host source workspace identity required');
+   for(const lifecycle of ['preinstall','install','postinstall','prepare','prepublish','pnpm:devPreinstall'])if(manifest.scripts?.[lifecycle])throw Error('Source workspace lifecycle requires explicit projection support');
+   for(const key of sections)for(const value of Object.values(manifest[key]??{}))if(typeof value!=='string'||/^(?:workspace:|link:|file:)/.test(value))throw Error('Source workspace requires independently locked registry dependencies');
+   workspaces.push({name,directory,section,pin,manifest});delete host[section][name];
+  }
+ }
+ return workspaces;
+}
+function projectSourceWorkspaces(host,hostImporter,sharedRows,lock,workspaces){
+ const importer={...hostImporter,dependencies:{...hostImporter.dependencies,...sharedRows}};
+ for(const section of ['devDependencies','optionalDependencies'])if(importer[section])importer[section]={...importer[section]};
+ for(const workspace of workspaces){
+  const linked=hostImporter[workspace.section]?.[workspace.name],expected='link:'+path.posix.relative('packages/host-app',workspace.directory);
+  if(!linked||Object.keys(linked).sort().join(',')!=='specifier,version'||linked.specifier!==workspace.pin||linked.version!==expected)throw Error('Exact frozen Host workspace link required');
+  const original=lock.importers[workspace.directory];if(!original)throw Error('Frozen source workspace importer unavailable');
+  for(const section of ['dependencies','devDependencies','optionalDependencies'])for(const [name,row]of Object.entries(original[section]??{})){
+   const pin=workspace.manifest[section]?.[name]??(section==='dependencies'?workspace.manifest.peerDependencies?.[name]:undefined);
+   if(pin===undefined||row.specifier!==pin||typeof row.version!=='string'||/^(?:workspace:|link:|file:)/.test(row.version))throw Error('Closed frozen source workspace importer required');
+  }
+  delete importer[workspace.section][workspace.name];
+  for(const section of ['dependencies','devDependencies','optionalDependencies'])for(const [name,pin]of Object.entries(workspace.manifest[section]??{})){
+   const row=original[section]?.[name];
+   if(!row||row.specifier!==pin||typeof row.version!=='string'||/^(?:workspace:|link:|file:)/.test(row.version))throw Error('Exact frozen source workspace registry row required');
+   const existing=sections.filter(key=>host[key]?.[name]!==undefined);
+   if(existing.length){
+    if(existing.some(key=>host[key][name]!==pin||JSON.stringify(importer[key]?.[name])!==JSON.stringify(row)))throw Error('Conflicting Host source workspace dependency');
+   }else{
+    const target=section==='optionalDependencies'?'optionalDependencies':'devDependencies';
+    (host[target]??={})[name]=pin;(importer[target]??={})[name]=row;
+   }
+  }
+  for(const [name,pin]of Object.entries(workspace.manifest.peerDependencies??{})){
+   const providers=sections.filter(section=>host[section]?.[name]===pin&&importer[section]?.[name]);
+   if(providers.length!==1)throw Error('Explicit compatible Host workspace peer required');
+   const row=original.dependencies?.[name]??original.devDependencies?.[name];
+   if(row&&(row.specifier!==pin||JSON.stringify(row)!==JSON.stringify(importer[providers[0]][name])))throw Error('Frozen Host workspace peer resolution differs');
+  }
+  workspace.importer=original;
+ }
+ return importer;
+}
+function assertRegistryWorkspaces(host,source,frozen){
+ const names=new Set(Object.keys(host.dependencies??{}).concat(Object.keys(host.devDependencies??{}),Object.keys(host.optionalDependencies??{}),Object.keys(host.peerDependencies??{})));
+ const manifests=fs.readdirSync(path.join(source,'packages'),{withFileTypes:true}).filter(e=>e.isDirectory()).map(e=>'packages/'+e.name+'/package.json');
+ manifests.push('packages/sdk/typescript/package.json');
+ for(const name of manifests){if(name==='packages/host-app/package.json'||!fs.existsSync(path.join(source,name)))continue;const pkg=JSON.parse(frozen(name,1024**2));if(names.has(pkg.name))throw Error('Host dependency on a local workspace requires explicit projection support');}
+}
 function planHostDependencies(source,revision,dependencyRoot){
  if(!/^[a-f0-9]{40}$/.test(revision)||!path.isAbsolute(source)||fs.realpathSync(source)!==source)throw Error('Canonical frozen host source required');
  const files=new Map();
@@ -21,19 +83,16 @@ function planHostDependencies(source,revision,dependencyRoot){
  const sharedDependencies=shared.dependencies??{};
  for(const [name,pin]of Object.entries(sharedDependencies)){if(typeof pin!=='string'||/^(?:workspace:|link:|file:)/.test(pin)||originalHost.dependencies?.[name]!==undefined&&originalHost.dependencies[name]!==pin)throw Error('Compatible locked shared Host dependencies required');}
  const host={...originalHost,dependencies:{...originalHost.dependencies,...sharedDependencies}};
+ const workspaces=sourceWorkspaces(host,frozen);
  if(!path.isAbsolute(dependencyRoot??'')||fs.realpathSync(dependencyRoot)!==dependencyRoot)throw Error('Canonical provisioned runner dependency root required');
  const own=createRequire(path.join(dependencyRoot,'package.json')),parser=own.resolve('yaml/package.json'),realParser=fs.realpathSync(parser);
  if(!realParser.startsWith(dependencyRoot+path.sep)||JSON.parse(fs.readFileSync(realParser)).version!==root.devDependencies?.yaml||!/^\d+\.\d+\.\d+$/.test(root.devDependencies?.yaml??''))throw Error('Exact frozen YAML parser must be provisioned in the runner runtime');
  const yaml=own('yaml');
  const docs=bytes=>{const values=yaml.parseAllDocuments(bytes.toString('utf8'),{uniqueKeys:true});if(!values.length||values.some(d=>d.errors.length))throw Error('Valid unique-key host dependency YAML required');return values.map(d=>d.toJS({maxAliasCount:0}));};
  if(host.name!=='@aglit-ai/host-app'||!root.packageManager||!/^pnpm@\d+\.\d+\.\d+(?:\+sha(?:224|256|384|512)\.[a-f0-9]+)?$/.test(root.packageManager))throw Error('Exact host package and package-manager pin required');
- for(const section of ['dependencies','devDependencies','optionalDependencies','peerDependencies'])for(const pin of Object.values(host[section]??{}))
+ for(const section of sections)for(const pin of Object.values(host[section]??{}))
   if(typeof pin!=='string'||/^(?:workspace:|link:|file:)/.test(pin))throw Error('Host-only installer requires independently locked registry dependencies');
  for(const name of ['preinstall','install','postinstall','prepare','prepublish','pnpm:devPreinstall'])if(host.scripts?.[name]||root.scripts?.[name])throw Error('Host lifecycle script requires explicit projection support');
- const names=new Set(Object.keys(host.dependencies??{}).concat(Object.keys(host.devDependencies??{}),Object.keys(host.optionalDependencies??{}),Object.keys(host.peerDependencies??{})));
- const manifests=fs.readdirSync(path.join(source,'packages'),{withFileTypes:true}).filter(e=>e.isDirectory()).map(e=>'packages/'+e.name+'/package.json');
- manifests.push('packages/sdk/typescript/package.json');
- for(const name of manifests){if(name==='packages/host-app/package.json'||!fs.existsSync(path.join(source,name)))continue;const pkg=JSON.parse(frozen(name,1024**2));if(names.has(pkg.name))throw Error('Host dependency on a local workspace requires explicit projection support');}
  for(const name of ['.pnpmfile.cjs','.pnpmfile.js','pnpmfile.cjs'])if(fs.existsSync(path.join(source,name)))throw Error('Host-only dependency projection requires explicit pnpmfile support');
  const policies=docs(frozen('pnpm-workspace.yaml',1024**2));
  if(policies.length!==1||!policies[0]||typeof policies[0]!=='object'||Array.isArray(policies[0]))throw Error('One frozen workspace policy required');
@@ -44,7 +103,9 @@ function planHostDependencies(source,revision,dependencyRoot){
  const lock=locks.at(-1),hostImporter=lock.importers['packages/host-app'],sharedImporter=lock.importers['packages/host-setup-shared'];
  if(!hostImporter||!sharedImporter)throw Error('Frozen host and shared setup importers required');
  const sharedRows={};for(const [name,pin]of Object.entries(sharedDependencies)){const row=sharedImporter.dependencies?.[name];if(!row||row.specifier!==pin||hostImporter.dependencies?.[name]&&JSON.stringify(hostImporter.dependencies[name])!==JSON.stringify(row))throw Error('Exact shared setup lock row required');sharedRows[name]=row;}
- const importer={...hostImporter,dependencies:{...hostImporter.dependencies,...sharedRows}};
+ const importer=projectSourceWorkspaces(host,hostImporter,sharedRows,lock,workspaces);
+ if(workspaces.length)files.set('source-workspaces.json',Buffer.from(JSON.stringify({kind:'aglit-host-source-workspaces-v1',packages:workspaces})+'\n'));
+ assertRegistryWorkspaces(host,source,frozen);
  for(const section of ['dependencies','devDependencies','optionalDependencies'])for(const row of Object.values(importer[section]??{}))
   if(typeof row?.version!=='string'||/^(?:workspace:|link:|file:)/.test(row.version))throw Error('Resolved registry host importer required');
  // Follow the frozen graph, including optional platform packages and resolved
@@ -157,7 +218,7 @@ function planHostDependencies(source,revision,dependencyRoot){
     const receipt=path.join(oldDirectory,'.inputs.json'),stat=fs.lstatSync(receipt);
     if(!stat.isFile()||stat.isSymbolicLink()||stat.nlink!==1||stat.size<1||stat.size>1024**2||process.getuid&&(stat.uid!==process.getuid()||(stat.mode&0o077)))throw Error('Protected previous host dependency inputs required');
     const bytes=fs.readFileSync(receipt),record=JSON.parse(bytes);
-    if(!['aglit-host-dependencies-v2',...(shortWindows?['aglit-host-dependencies-v4-win-short-copy']:[]),PROTOCOL].includes(record.protocol)||!['files,protocol','files,protocol,source'].includes(Object.keys(record).sort().join(','))||record.source!==undefined&&!/^[a-f0-9]{40}$/.test(record.source)||!Array.isArray(record.files)||record.files.length<4||record.files.length>64||oldDirectory!==legacy&&(shortWindows&&record.protocol===PROTOCOL?digest(bytes).slice(0,32):digest(bytes))!==path.basename(oldDirectory))throw Error('Original host dependency receipt preserved');
+    if(!['aglit-host-dependencies-v2',...(shortWindows?['aglit-host-dependencies-v4-win-short-copy']:[]),PREVIOUS_PROTOCOL,PROTOCOL].includes(record.protocol)||!['files,protocol','files,protocol,source'].includes(Object.keys(record).sort().join(','))||record.source!==undefined&&!/^[a-f0-9]{40}$/.test(record.source)||!Array.isArray(record.files)||record.files.length<4||record.files.length>64||oldDirectory!==legacy&&(shortWindows&&[PREVIOUS_PROTOCOL,PROTOCOL].includes(record.protocol)?digest(bytes).slice(0,32):digest(bytes))!==path.basename(oldDirectory))throw Error('Original host dependency receipt preserved');
     for(const row of record.files){
      if(!Array.isArray(row)||row.length!==2||typeof row[0]!=='string'||!row[0]||path.isAbsolute(row[0])||row[0].split('/').some(p=>!p||p==='.'||p==='..')||!/^[a-f0-9]{64}$/.test(row[1]))throw Error('Original host dependency receipt preserved');
      const oldFile=path.join(oldDirectory,row[0]),oldStat=fs.lstatSync(oldFile);

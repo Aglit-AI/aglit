@@ -498,6 +498,7 @@ export const useSessionStreamingStore = create<SessionStreamingState>()(
           continue;
         const awaitingUserMessage =
           summary.awaitingUserMessage === true || context?.awaitingUserMessage === true;
+        const interrupted = executionStatus === 'interrupted';
         get().markSessionActive(summary.id, {
           // Global history reads bind this owner through the target's verified channel.
           deviceId: typeof context?.deviceId === 'string' && context.deviceId.trim()
@@ -507,10 +508,13 @@ export const useSessionStreamingStore = create<SessionStreamingState>()(
           agentName: summary.agentName,
           title: summary.title,
           lastActivity,
-          hasPendingApproval: summary.hasPendingApproval === true,
-          awaitingUserMessage,
+          hasPendingApproval: !interrupted && summary.hasPendingApproval === true,
+          awaitingUserMessage: !interrupted && awaitingUserMessage,
+          // Interrupted work remains unfinished, but its provider turn has stopped.
+          // Reopening history must not retain cached text/tool/approval activity.
+          ...(interrupted ? { turnEnded: true, pausedAction: null } : {}),
           // Durable task state must not manufacture model text streaming.
-          isStreaming: awaitingUserMessage ? false : (existing?.isStreaming ?? false),
+          isStreaming: interrupted || awaitingUserMessage ? false : (existing?.isStreaming ?? false),
           showInRecentConversations: true,
         });
         if (executionStatus === 'completed') get().markSessionEnded(summary.id);

@@ -25,7 +25,7 @@ export function createMobileAgentSetup(computer: OnDeviceComputer, options: {
       if (request && request.provider !== selected) choose(request.provider);
       const supported = computer.providerSupported(selected);
       const connected = supported && await computer.providerStatus();
-      const models = (connected ? await computer.providerModels() : []).slice(0, 100);
+      const models = connected ? await computer.providerModels() : [];
       const accounts = supported ? await computer.providerAccounts() : [];
       current();
       const state = computer.state();
@@ -34,7 +34,7 @@ export function createMobileAgentSetup(computer: OnDeviceComputer, options: {
       return { phase: connected ? state.configured && selected === computer.configuredProvider && models.some(item => item.id === state.model) && !options.editing() ? 'ready' : 'name' : 'provider',
         capabilities: mobileOAuthProviders.map(provider => ({ provider, supported: computer.providerSupported(provider) })),
         accounts,
-        account: { provider: selected, status: !supported ? 'unavailable' : connected ? 'connected' : 'sign-in-required', accountId: accounts.find(account => account.selected)?.id, models: models.slice(0, 100), defaultModel: model },
+        account: { provider: selected, status: !supported ? 'unavailable' : connected ? 'connected' : 'sign-in-required', accountId: accounts.find(account => account.selected)?.id, models, defaultModel: model },
         draft: { employeeName: state.assistant_name, provider: selected, model, systemPrompt: state.system_prompt ?? '' } };
     },
     async connectProvider(input) {

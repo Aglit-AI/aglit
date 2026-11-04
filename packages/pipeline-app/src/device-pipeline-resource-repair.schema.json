@@ -1,0 +1,138 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "version",
+    "id",
+    "kind",
+    "scope",
+    "leader",
+    "members"
+  ],
+  "properties": {
+    "version": {
+      "const": 1
+    },
+    "id": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$"
+    },
+    "kind": {
+      "const": "local-disk"
+    },
+    "scope": {
+      "$ref": "#/$defs/scope"
+    },
+    "leader": {
+      "$ref": "#/$defs/selector"
+    },
+    "members": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 512,
+      "items": {
+        "$ref": "#/$defs/selector"
+      }
+    },
+    "repair": {
+      "type": "object",
+      "description": "Existing private stepRepair state; never a source or native execution grant."
+    },
+    "clearedAt": {
+      "type": "string",
+      "format": "date-time"
+    }
+  },
+  "$defs": {
+    "scope": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "deviceId",
+        "agentId",
+        "ownerEmail"
+      ],
+      "properties": {
+        "deviceId": {
+          "type": "string",
+          "pattern": "^(?:[a-f0-9]{16}|[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})$"
+        },
+        "agentId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "ownerEmail": {
+          "type": "string",
+          "maxLength": 320,
+          "pattern": "^[^\\s@]+@[^\\s@]+$"
+        },
+        "workspaceId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        }
+      }
+    },
+    "selector": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "pipelineId",
+        "runId",
+        "commandId",
+        "sourceCommit",
+        "configRevision",
+        "attemptId"
+      ],
+      "properties": {
+        "pipelineId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 96
+        },
+        "runId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 96
+        },
+        "commandId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "sourceCommit": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{40}$"
+        },
+        "configRevision": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "attemptId": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$"
+        }
+      }
+    },
+    "reference": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "key",
+        "id"
+      ],
+      "properties": {
+        "key": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "id": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$"
+        }
+      }
+    }
+  }
+}

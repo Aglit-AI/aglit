@@ -4491,6 +4491,19 @@ export class RuntimeAPI {
       throw new Error('Message is required');
     }
 
+    if (mobileNativeRuntimeBridge()) {
+      // The phone owns durable acceptance and steering on its original native
+      // thread. Its stream route also provides a JSON acknowledgement.
+      const deviceId = options?.deviceId?.trim();
+      const path = deviceId ? `/chats/stream?deviceId=${encodeURIComponent(deviceId)}` : '/chats/stream';
+      return makeRequest<{ success: boolean; sessionId?: string }>(this.context, 'POST', path, {
+        sessionId: targetSessionId,
+        query: trimmedMessage,
+        ...(options?.agentId ? { agentId: options.agentId } : {}),
+        ...(options?.clientMessageId ? { queuedMessageId: options.clientMessageId } : {}),
+      }, { sessionId: targetSessionId, signal: options?.signal, remoteTunnelRetryLimit: 0 });
+    }
+
     const basePath = this.getRoutePath(RuntimeApiEndpoint.QUEUE_PENDING_MESSAGE, {
       sessionId: targetSessionId,
     });

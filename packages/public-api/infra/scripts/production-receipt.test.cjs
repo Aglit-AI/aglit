@@ -36,3 +36,15 @@ test('retains existing validation rejection and transport-loss classifications',
  const transport=records();delete transport[1].code;transport[1].message='fetch failed';
  assert.equal(inactiveOutput(held(transport),args),'unchanged');
 });
+
+test('session-only output requires the original step time and exact invocation',()=>{
+ const rows=records().slice(0,1),start=Date.parse(rows[0].timestamp);
+ assert.equal(inactiveOutput(held(rows),args),null);
+ assert.equal(inactiveOutput(held(rows),args,start),'unchanged');
+ for(const change of [
+  row=>{row.wrangler_version='4.155.0';},row=>{row.command_line_args=[...args,'--env','other'];},
+  row=>{row.timestamp=new Date(start-1).toISOString();},row=>{row.timestamp=new Date(Date.now()+10000).toISOString();},
+  row=>{row.extra=true;},row=>{row.log_file_path='relative';},
+ ]){const row={...rows[0]};change(row);assert.throws(()=>inactiveOutput(held([row]),args,start));}
+ assert.equal(inactiveOutput(held([...rows,{type:'deploy',version:1}]),args,start),null);
+});

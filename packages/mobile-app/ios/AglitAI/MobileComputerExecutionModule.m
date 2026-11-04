@@ -5,6 +5,8 @@
 
 RCT_EXTERN_METHOD(begin:(nonnull NSString *)identifier title:(nonnull NSString *)title
                   resolver:(RCTPromiseResolveBlock)resolver rejecter:(RCTPromiseRejectBlock)rejecter)
+RCT_EXTERN_METHOD(getState:(nonnull NSString *)identifier
+                  resolver:(RCTPromiseResolveBlock)resolver rejecter:(RCTPromiseRejectBlock)rejecter)
 RCT_EXTERN_METHOD(progress:(nonnull NSString *)identifier)
 RCT_EXTERN_METHOD(end:(nonnull NSString *)identifier success:(BOOL)success
                   resolver:(RCTPromiseResolveBlock)resolver rejecter:(RCTPromiseRejectBlock)rejecter)

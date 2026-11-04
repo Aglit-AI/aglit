@@ -50,6 +50,10 @@ export function createDevicePipelineAgentAdapter(dependencies: DependencyContain
     return { deviceId, agentId: ROOT_AGENT_ID, workspaceId: undefined, ownerEmail };
   }
   return {
+    async getRepairScope() {
+      const owner = await localOwner();
+      return {deviceId:owner.deviceId,agentId:owner.agentId,ownerEmail:owner.ownerEmail,...(owner.workspaceId?{workspaceId:owner.workspaceId}:{})};
+    },
     async start(input: PipelineAgentAdmission): Promise<PipelineAgentTask> {
       let admissionStarted=false;
       try {

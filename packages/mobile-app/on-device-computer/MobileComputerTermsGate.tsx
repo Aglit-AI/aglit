@@ -28,8 +28,7 @@ export function MobileComputerTermsGate({ children, review = false, onContinue }
     catch { setError('Unable to save your acceptance. Please try again.'); }
     finally { setSaving(false); }
   };
-  if (accepted && !review) return <>{children}</>;
-  return <SafeAreaView style={s.page}>
+  const terms = <SafeAreaView style={s.page}>
     <StatusBar barStyle="dark-content" hidden={false} />
     {!ready ? <ActivityIndicator accessibilityLabel="Loading setup terms" style={s.loading} /> : <ScrollView contentContainerStyle={s.content}>
       <View accessible={false} style={s.illustration}>
@@ -60,6 +59,10 @@ export function MobileComputerTermsGate({ children, review = false, onContinue }
       <Text style={s.note}>Runs on this phone. No Aglit account required.</Text>
     </ScrollView>}
   </SafeAreaView>;
+  return <View style={{ flex: 1 }}>
+    {accepted && <View collapsable={false} pointerEvents={review ? 'none' : 'auto'} accessibilityElementsHidden={review} importantForAccessibility={review ? 'no-hide-descendants' : 'auto'} style={[{ flex: 1 }, review && { opacity: 0 }]}>{children}</View>}
+    {(!accepted || review) && <View style={accepted ? StyleSheet.absoluteFill : { flex: 1 }}>{terms}</View>}
+  </View>;
 }
 const s = StyleSheet.create({
   page: { flex: 1, backgroundColor: '#fff', paddingTop: Platform.OS === 'android' ? StatusBar.currentHeight ?? 0 : 0 },

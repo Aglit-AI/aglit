@@ -5,7 +5,7 @@ const fs = require('node:fs'), os = require('node:os'), path = require('node:pat
 const {spawnSync} = require('node:child_process');
 const {createRequire} = require('node:module');
 const root = path.resolve(__dirname, '../..');
-const files = ['README.md', 'bin/aglit.cjs', 'package.json', 'src/application-updates.cjs', 'src/browser-setup.cjs', 'src/control.cjs', 'src/command-groups.cjs', 'src/setup-account.cjs', 'src/ssh.cjs', 'src/ssh-proxy.cjs', 'src/extract.cjs', 'src/installation.cjs', 'src/launcher.cjs', 'src/model-connections.cjs', 'src/mac-audio.cjs', 'src/runtime-download.cjs', 'src/ui.cjs', 'src/update-worker.cjs', 'src/updates.cjs'];
+const files = ['README.md', 'bin/aglit.cjs', 'bin/aglit-mini-computer.cjs', 'src/mini-computer-installation.cjs', 'package.json', 'src/application-updates.cjs', 'src/browser-setup.cjs', 'src/control.cjs', 'src/command-groups.cjs', 'src/setup-account.cjs', 'src/ssh.cjs', 'src/ssh-proxy.cjs', 'src/extract.cjs', 'src/installation.cjs', 'src/launcher.cjs', 'src/model-connections.cjs', 'src/mac-audio.cjs', 'src/runtime-download.cjs', 'src/ui.cjs', 'src/update-worker.cjs', 'src/updates.cjs'];
 const registry = 'https://registry.npmjs.org/';
 const privacy = require('./release-privacy-policy.cjs');
 function need(value, code) { if (!value) throw Object.assign(Error(code), {code}); }
@@ -21,7 +21,7 @@ function run(program, args, options = {}) {
   need(!result.error && !result.signal && result.status === 0, 'RELEASE_COMMAND_FAILED');
   return result.stdout;
 }
-function prepare(directory, {revision} = {}) {
+function prepare(directory, {revision, bootstrap = false} = {}) {
   need(revision === undefined || /^[a-f0-9]{40}$/.test(revision), 'RELEASE_SOURCE_REVISION');
   const source = path.join(root, 'packages/cli');
   for (const name of files) {
@@ -51,7 +51,7 @@ function prepare(directory, {revision} = {}) {
   if (process.env.AGLIT_PACKAGE_CD_SOURCE_COMMIT !== undefined) {
     const source = process.env.AGLIT_PACKAGE_CD_SOURCE_COMMIT;
     need(/^[a-f0-9]{40}$/.test(source) && run('git', ['rev-parse', 'HEAD'], {cwd: root}).trim() === source, 'RELEASE_SOURCE_REVISION');
-    manifest.version = require('./package-release-version.cjs').packageVersion(root, 'cli', source, true);
+    if (!bootstrap) manifest.version = require('./package-release-version.cjs').packageVersion(root, 'cli', source, true);
   }
   delete manifest.scripts;
   delete manifest.devDependencies;

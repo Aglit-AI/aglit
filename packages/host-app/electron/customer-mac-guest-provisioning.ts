@@ -4,7 +4,7 @@ import type { NativeCustomerGuestEnrollment } from './customer-mac-guest-authori
 import type { CustomerHostVmCloseIntent } from '../../host-setup-shared/src/contracts/customer-host-vm-lifecycle';
 import { customerMacGuestAwakeCommand } from './customer-mac-guest-awake';
 import { spawn } from 'node:child_process';
-import { createHash } from 'node:crypto';
+import { createHash,randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -16,6 +16,7 @@ import type { NativeCustomerGuestBaseline as CustomerGuestBaseline } from '../..
 import {admittedCustomerGuestBaseline} from './customer-development-guest-baseline';
 import {customerGuestArchiveIdentity,type CustomerGuestArchiveIdentity} from './customer-guest-archive-identity';
 import {stageStreamedCustomerGuestRepair} from './customer-guest-streamed-repair';
+import {customerMacCliBootstrapCommand,customerMacCliStopCommand} from './customer-mac-cli-bootstrap';
 import {parseCustomerGuestAppInstallStep,type CustomerGuestAppInstallStep} from '../../host-setup-shared/src/contracts/customer-guest-app-install-failure';
 
 /** Resolved by authenticated native custody, never from renderer settings or setup leases. */
@@ -56,6 +57,7 @@ export interface CustomerGuestArtifact {
   file: string;
   sha256: string;
   nativeBaseline?: CustomerGuestBaseline;
+  cliBootstrap?: import('../../host-setup-shared/src/contracts/customer-cli-bootstrap.cjs').CustomerCliBootstrap;
 }
 
 /** Fixed SSH policy, shared by controller and native activation validation. */
@@ -463,7 +465,12 @@ export async function resumeCustomerGuestApp(
 ):Promise<void>{
   if(!/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}@(10\.|192\.168\.)[0-9.]+$/.test(destination))
     throw new Error('Customer guest requires enrolled private SSH transport');
-  await assertLive();const identity=await customerGuestArchiveIdentity(appArchive.file,appArchive.sha256);
+  await assertLive();
+  if(appArchive.cliBootstrap){
+    if(appArchive.nativeBaseline||appArchive.sha256!==appArchive.cliBootstrap.archiveSha256)throw Error('Original CLI artifact required');
+    await runCustomerGuestCommand('ssh',[...sshArgs,destination,customerMacCliBootstrapCommand(vmId,appArchive.cliBootstrap)],assertLive,signal,31*60000,'install');return;
+  }
+  const identity=await customerGuestArchiveIdentity(appArchive.file,appArchive.sha256);
   await runCustomerGuestCommand('ssh',[...sshArgs,destination,customerGuestExistingAppCommand(vmId,teamId,identity,apiPort,appArchive.nativeBaseline)],assertLive,signal,120000,'install');
 }
 
@@ -480,6 +487,10 @@ export async function installCustomerGuestApp(
   // Destination and SSH args are built by the controller from enrolled settings, not shell payloads.
   if (!/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}@(10\.|192\.168\.)[0-9.]+$/.test(destination))
     throw new Error('Customer guest requires enrolled private SSH transport');
+  if(appArchive.cliBootstrap){
+    if(appArchive.nativeBaseline||appArchive.sha256!==appArchive.cliBootstrap.archiveSha256)throw Error('Original CLI artifact required');
+    await transferCustomerGuestApp(appArchive,appArchive.cliBootstrap,customerMacCliBootstrapCommand(vmId,appArchive.cliBootstrap),sshArgs,destination,assertLive,signal,31*60000);return;
+  }
   const command = customerGuestInstallCommand(vmId, teamId, appArchive.sha256, apiPort, appArchive.nativeBaseline);
   await assertLive();
   const identity=await customerGuestArchiveIdentity(appArchive.file,appArchive.sha256);
@@ -577,28 +588,34 @@ with os.scandir(profile) as entries:
   await runCustomerGuestCommand('ssh',[...sshArgs,destination,command],assertLive,signal,120000,'install');
 }
 
-async function transferCustomerGuestApp(appArchive:CustomerGuestArtifact,identity:Readonly<CustomerGuestArchiveIdentity>,command:string,sshArgs:readonly string[],destination:string,assertLive:()=>Promise<void>,signal:AbortSignal):Promise<void>{
+async function transferCustomerGuestApp(appArchive:CustomerGuestArtifact,identity:Readonly<Pick<CustomerGuestArchiveIdentity,'archiveBytes'|'expandedBytes'>>,command:string,sshArgs:readonly string[],destination:string,assertLive:()=>Promise<void>,signal:AbortSignal,timeoutMs=120000):Promise<void>{
   await runCustomerGuestCommand('ssh', [...sshArgs, destination, customerMacGuestAwakeCommand], assertLive, signal, 120000, 'keepawake');
   const directory = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'aglit-customer-app-'));
   try {
     const archive = await stageCustomerGuestArtifact(appArchive, directory, 'app.zip');
-    await runCustomerGuestCommand('ssh', [...sshArgs, destination,
-      'set -eu; umask 077; root="$HOME/Library/Application Support/Aglit Customer Guest"; test ! -L "$root"; mkdir -p "$root"; test "$(stat -f %u "$root")" = "$(id -u)"; chmod 700 "$root"; test ! -e "$root/incoming.zip"; test ! -L "$root/incoming.zip"; '+
+    const incomingName=appArchive.cliBootstrap?'incoming-cli-'+appArchive.sha256+'.zip':'incoming.zip';
+    const cachedCheck='import os,sys,stat,hashlib; p=sys.argv[1]; exists=os.path.lexists(p); s=os.lstat(p) if exists else None; assert not exists or (stat.S_ISREG(s.st_mode) and s.st_nlink==1 and s.st_uid==os.getuid() and not(s.st_mode&63) and s.st_size==int(sys.argv[2]) and hashlib.sha256(open(p,"rb").read()).hexdigest()==sys.argv[3]); print("present" if exists else "absent")';
+    const prepared=await runCustomerGuestCommand('ssh', [...sshArgs, destination,
+      'set -eu; umask 077; root="$HOME/Library/Application Support/Aglit Customer Guest"; test ! -L "$root"; mkdir -p "$root"; test "$(stat -f %u "$root")" = "$(id -u)"; chmod 700 "$root"; '+
+      (appArchive.cliBootstrap?'':'test ! -e "$root/incoming.zip"; test ! -L "$root/incoming.zip"; ')+
       '/usr/bin/python3 -c '+shellQuote('import os,sys; s=os.statvfs(sys.argv[1]); sys.exit(0 if s.f_bavail*s.f_frsize >= int(sys.argv[2]) else 73)')+' "$root" '+shellQuote(String(identity.archiveBytes+identity.expandedBytes+256*1024**2))],
       assertLive, signal, 120000, 'prepare-install');
+    const present=appArchive.cliBootstrap?await runCustomerGuestCommand('ssh',[...sshArgs,destination,'/usr/bin/python3 -I -c '+shellQuote(cachedCheck)+' "$HOME/Library/Application Support/Aglit Customer Guest/'+incomingName+'" '+shellQuote(String(identity.archiveBytes))+' '+shellQuote(appArchive.sha256)],assertLive,signal,120000,'prepare-install'):prepared;
     // Stream the archive via SSH to a fixed path; no remote scp path interpretation.
     await assertLive();
     if (signal.aborted) throw new Error('Customer guest activation revoked');
-    await new Promise<void>((resolve, reject) => {
+    if(!appArchive.cliBootstrap||present.trim()!=='present')await new Promise<void>((resolve, reject) => {
+      const partial=appArchive.cliBootstrap?incomingName+'.partial-'+randomUUID():incomingName;
+      const finish=appArchive.cliBootstrap?'; /usr/bin/python3 -I -c '+shellQuote('import os,sys,stat,hashlib; p,d=sys.argv[1:3]; s=os.lstat(p); assert stat.S_ISREG(s.st_mode) and s.st_nlink==1 and s.st_uid==os.getuid() and not(s.st_mode&63) and s.st_size==int(sys.argv[3]) and hashlib.sha256(open(p,"rb").read()).hexdigest()==sys.argv[4]; os.link(p,d); os.unlink(p)')+' "$HOME/Library/Application Support/Aglit Customer Guest/'+partial+'" "$HOME/Library/Application Support/Aglit Customer Guest/'+incomingName+'" '+shellQuote(String(identity.archiveBytes))+' '+shellQuote(appArchive.sha256):'';
       const child = spawn('ssh', [...sshArgs, destination,
-        'set -C; umask 077; cat > "$HOME/Library/Application Support/Aglit Customer Guest/incoming.zip"'],
+        'set -eC; umask 077; cat > "$HOME/Library/Application Support/Aglit Customer Guest/'+partial+'"'+finish],
         { stdio: ['pipe', 'ignore', 'ignore'], signal });
       const timer = setTimeout(() => child.kill('SIGKILL'), 120000);
       child.once('error', error => { clearTimeout(timer); reject(error); });
       child.once('exit', code => { clearTimeout(timer); code === 0 ? resolve() : reject(new Error('Guest app transfer failed')); });
       void pipeline(fs.createReadStream(archive), child.stdin!).catch(error => { child.kill(); reject(error); });
     });
-    await runCustomerGuestCommand('ssh', [...sshArgs, destination, command], assertLive, signal, 120000, 'install');
+    await runCustomerGuestCommand('ssh', [...sshArgs, destination, command], assertLive, signal, timeoutMs, 'install');
   } finally {
     await fs.promises.rm(directory, { recursive: true, force: true });
   }
@@ -612,6 +629,7 @@ export function customerGuestStopCommand(vmId: string): string {
     'set -eu',
     'root="$HOME/Library/Application Support/Aglit Customer Guest"',
     'test ! -L "$root"',
+    customerMacCliStopCommand(vmId),
     'plist="$root/runtime.plist"',
     'uid="$(id -u)"',
     'if launchctl print "gui/$uid/' + label + '" >/dev/null 2>&1; then',

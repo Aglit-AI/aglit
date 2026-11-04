@@ -83,6 +83,8 @@ async function main() {
   const interactive = Boolean(process.stdin.isTTY && process.stderr.isTTY && !values.json && !process.env.CI);
   if (values.help || !positionals.length && !interactive) { process.stdout.write(help); return; }
   const [command = 'init', email, connectionId] = require('../src/command-groups.cjs').commandGroups(positionals);
+  if (installation.miniComputer && !['install','status','update','updates'].includes(command))
+    throw Error('Use the native mini computer entry; its enrollment and setup remain owned by the Host');
   const options = {
     models: ['home','device','fingerprint','name','json','challenge','code','connection','connections','model','harness','attempt','reauth'],
     install: ['json', 'channel', 'accept-unsigned-windows'], init: ['name', 'provider', 'account', 'json', 'channel', 'accept-unsigned-windows', 'allow-ssh'],

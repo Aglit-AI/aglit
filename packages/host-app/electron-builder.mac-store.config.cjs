@@ -43,14 +43,17 @@ const identities=execFileSync('/usr/bin/security',['find-identity','-v','-p','co
 if(!identities.includes(identity))throw Error('Provisioned MAS signing identity is absent from this Keychain');
 const output=input('AGLIT_CUSTOMER_OUTPUT_DIR'),parent=fs.lstatSync(path.dirname(output));
 if(fs.existsSync(output)||!parent.isDirectory()||parent.isSymbolicLink()||parent.uid!==process.getuid()||(parent.mode&0o077)||fs.realpathSync(path.dirname(output))!==path.dirname(output))throw Error('New private task-owned MAS output required');
+const cliBootstrap=require('../../scripts/deploy/prepare-mini-computer-cli.cjs').prepareHostCliBootstrap(repo);
+const publicResourceLimit=name=>name==='customer-cli-bootstrap.zip'?64*1024**2:262144;
 const publicInputs=[
+  ...cliBootstrap.resources.map(({to,from})=>[to,from]),
   ['customer-host-entry.json',entryPath,entryBytes],
   ['customer-guest-baseline.json',input('AGLIT_CUSTOMER_GUEST_BASELINE_MANIFEST')],
   ['customer-fleet-public-keys.json',input('AGLIT_CUSTOMER_FLEET_PUBLIC_KEYS')],
   ...(process.env.AGLIT_CUSTOMER_GUEST_RELEASE_TRUST?[['customer-guest-release-trust.json',input('AGLIT_CUSTOMER_GUEST_RELEASE_TRUST')]]:[]),
   ['PrivacyInfo.xcprivacy',path.join(__dirname,'resources/PrivacyInfo.xcprivacy')],
-].map(([to,from,bytes])=>({to,from,bytes:bytes||read(from,262144)}));
-for(const resource of publicInputs)assertPublicHostBytes(resource.bytes);
+].map(([to,from,bytes])=>({to,from,bytes:bytes||read(from,publicResourceLimit(to))}));
+for(const resource of publicInputs)if(!cliBootstrap.verifiedResource(resource.to,resource.bytes))assertPublicHostBytes(resource.bytes);
 const baseline=require(path.join(controller.app,'controller/baseline-admission.cjs'));
 const currentBaseline=baseline.parseCustomerGuestBaseline(JSON.parse(publicInputs.find(row=>row.to==='customer-guest-baseline.json').bytes));
 const developmentGuestDirectory=process.env.AGLIT_MAC_STORE_DEVELOPMENT_GUEST_RESOURCES;
@@ -73,14 +76,14 @@ if(checkOAuthProxyExecutable(oauthBytes,'darwin-arm64')!=='vendor'||crypto.creat
 const oauthResources=[{from:oauthExecutable,to:'cli-proxy-api/cli-proxy-api'},{from:oauthLicense,to:'cli-proxy-api/LICENSE'}];
 const entitlements=path.join(__dirname,'resources/entitlements.mac-store.plist'),inherit=path.join(__dirname,'resources/entitlements.mac-store-inherit.plist'),engine=path.join(__dirname,'resources/entitlements.mac-store-engine.plist');
 const command=(args)=>execFileSync('/usr/bin/codesign',args,{stdio:['ignore','pipe','pipe'],maxBuffer:262144});
-const assertInputs=()=>{controller.verify();runtime.verify();icon.verify();developmentGuest?.verify();developmentDesktop?.verify();if(!read(profile,1048576).equals(profileBytes)||!read(oauthExecutable,268435456).equals(oauthBytes)||!read(oauthLicense,65536).equals(licenseBytes))throw Error('Original MAS inputs changed');for(const resource of publicInputs)if(!read(resource.from,262144).equals(resource.bytes))throw Error('Original public MAS resource changed');};
+const assertInputs=()=>{controller.verify();runtime.verify();icon.verify();developmentGuest?.verify();developmentDesktop?.verify();if(!read(profile,1048576).equals(profileBytes)||!read(oauthExecutable,268435456).equals(oauthBytes)||!read(oauthLicense,65536).equals(licenseBytes))throw Error('Original MAS inputs changed');for(const resource of publicInputs)if(!read(resource.from,publicResourceLimit(resource.to)).equals(resource.bytes))throw Error('Original public MAS resource changed');};
 function verifyVersions(appPath){
   const info=JSON.parse(execFileSync('/usr/bin/plutil',['-convert','json','-o','-',path.join(appPath,'Contents/Info.plist')],{stdio:['ignore','pipe','pipe'],maxBuffer:1048576}));
   if(info.CFBundleVersion!==buildNumber||info.CFBundleShortVersionString!==entry.version)throw Error('MAS native marketing/build versions differ from frozen inputs');
 }
 const resources=context=>path.join(context.appOutDir,context.packager.appInfo.productFilename+'.app','Contents/Resources');
 function copied(root){
-  runtime.verifyCopied(root);for(const resource of publicInputs)if(!read(path.join(root,resource.to),262144).equals(resource.bytes))throw Error('Copied public MAS resource differs');
+  runtime.verifyCopied(root);for(const resource of publicInputs)if(!read(path.join(root,resource.to),publicResourceLimit(resource.to)).equals(resource.bytes))throw Error('Copied public MAS resource differs');
   developmentGuest?.verifyCopied(root);developmentDesktop?.verifyCopied(root);
   if(!read(path.join(root,'cli-proxy-api/LICENSE'),65536).equals(licenseBytes)||!['vendor','publisher-required'].includes(checkOAuthProxyExecutable(read(path.join(root,'cli-proxy-api/cli-proxy-api'),268435456),'darwin-arm64')))throw Error('Copied MAS OAuth library differs');
   for(const name of ['customer-tart-channel','customer-tart-lifetime','customer-mac-vnc-client','customer-restore-image','customer-vendor-bootstrap','host-update','app-update.yml'])if(fs.existsSync(path.join(root,name)))throw Error('Non-MAS runtime resource in Store package');

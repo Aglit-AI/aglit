@@ -31,6 +31,13 @@ pnpm dev --app /absolute/Aglit.app
 pnpm dev --compile-only
 ```
 
+For fresh CLI bootstrap acceptance, run the same admitted signed Host with a
+task-owned `--profile-id UUID` and `--cli-setup`. This keeps Host source reload
+but uses the ordinary CLI installation path instead of the Desktop source/HMR
+adapter. The signed source session supplies the qualified CLI capsule; this
+selector grants no VM or account authority. Keep ordinary development on its
+existing profile and omit `--cli-setup` to retain Desktop HMR.
+
 The launcher compiles the real Host controller, preload and setup renderer into
 a private source session under the owned checkout's `.dev` directory. Its
 read-only server binds an ephemeral IPv4 loopback port and serves only the five

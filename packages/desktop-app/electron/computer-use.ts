@@ -13,6 +13,7 @@ import { app, shell } from 'electron';
 import { readRemoteDeviceIdentity } from '../api/src/services/remote/remote-device-identity';
 import { prepareComputerUseModelConnections, importComputerUseCodexAccount } from './computer-use-model-connection';
 import { currentModelOwner, userModelConnections } from '../api/src/services/provider/user-model-connections';
+import { mountComputerUseHistoryOwner } from '../api/src/services/provider/computer-use-history-owner';
 import { prepareUserModelConnectionBroker, registerUserModelConnectionPreparation } from '../api/src/services/provider/model-connection-broker';
 import { validateModelOperation } from '../api/src/routers/model-connections-router';
 import fs from 'node:fs';
@@ -64,6 +65,10 @@ export function initializeComputerUse(setup: NativeSetup): void {
   if (installation.kind !== (development ? 'aglit-computer-use-development-v1' : 'aglit-computer-use-installation-v1') ||
       fs.realpathSync(installation.executable) !== fs.realpathSync(app.getPath('exe')))
     throw new Error('Computer Use installed executable differs');
+  if (!development) {
+    const releaseSchedulerOwner = require('../api/src/services/task/computer-use-scheduler-owner.cjs').mount(profile);
+    app.once('before-quit', releaseSchedulerOwner);
+  }
   let nativeComputerUseHelperAvailable = false;
   if (!development) {
     configureBundledComputerUseHelper(process.resourcesPath);
@@ -77,6 +82,22 @@ export function initializeComputerUse(setup: NativeSetup): void {
   const settings = container.resolve(SystemSettingsService);
   const remote = container.resolve<RemoteAccessService>('RemoteAccessService');
   const local = (method: string, route: string) => BaseRouter.handleApiRequest({ method, path: route }, { isIpc: true });
+  const releaseHistoryOwner = mountComputerUseHistoryOwner(profile, async () => {
+    const receipt = JSON.parse(fs.readFileSync(path.join(root, 'installation.json'), 'utf8'));
+    if (storage.userDataPath !== profile || fs.realpathSync(profile) !== profile ||
+        receipt.kind !== installation.kind || receipt.executable !== installation.executable ||
+        fs.realpathSync(receipt.executable) !== fs.realpathSync(app.getPath('exe')))
+      throw Error('Original Computer Use installation required');
+    const owner = await currentModelOwner(storage);
+    const config = await settings.getSettings();
+    const registered = await storage.get<{ userId: string; deviceId: string }>('computer-use', 'registration-owner');
+    if (!registered || registered.userId !== owner.ownerId || registered.deviceId !== config.remoteAccessDeviceId)
+      throw Error('Original registered Computer Use owner required');
+    const employee = await container.resolve<AgentManagementService>('AgentManagementService').getInstalledEmployee();
+    return { profileRoot: profile, deviceId: registered.deviceId, agentId: employee.id,
+      ownerId: owner.ownerId, email: owner.email, sessionId: owner.sessionId };
+  });
+  app.once('before-quit', releaseHistoryOwner);
 
 
   // Read the explicit current session again after refresh. Never select an account

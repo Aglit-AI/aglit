@@ -93,6 +93,8 @@
         "READ_MEDIA_IMAGES",
         "FOREGROUND_SERVICE",
         "FOREGROUND_SERVICE_DATA_SYNC",
+        "FOREGROUND_SERVICE_MICROPHONE",
+        "FOREGROUND_SERVICE_MEDIA_PLAYBACK",
         "POST_NOTIFICATIONS",
         "NFC"
       ],
@@ -125,11 +127,7 @@
           ]
         }
       ],
-      "versionCode": 69,
-      "blockedPermissions": [
-        "android.permission.FOREGROUND_SERVICE_MICROPHONE",
-        "android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK"
-      ]
+      "versionCode": 69
     },
     "autolinking": {
       "exclude": [

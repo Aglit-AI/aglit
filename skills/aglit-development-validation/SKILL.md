@@ -33,7 +33,7 @@ Manually starting builds, packaging, signing or deployments requires Allen’s e
 
 ## Load only the relevant boundary
 
-- [Local SDK execution](references/local-sdk.md): desktop tool execution, seeding and smoke checks.
+- [Local SDK execution](references/local-sdk.md): desktop tool execution, seeding, smoke checks, and missing Dev tray/unanswered WebRTC host startup diagnosis.
 - [Installer and native admission](references/installer-admission.md): desktop packaging, signed helper custody, sparse build inputs and platform qualification. Search this reference for the affected component before reading its relevant section.
 - [Workspace conventions](../aglit-workspace-conventions/SKILL.md): source ownership, sparse checkout and dependencies.
 
@@ -74,6 +74,8 @@ scans retained. Check changed code/icon/ASAR and unknown email, wrong context,
 plain and UTF-16 credential rejection before normal publication.
 
 For CLI updater edits, exercise the real Git-source npm pack and complete privacy scan. Its public company-publisher predicate is admitted by an exact reviewed updater hash; update that narrow hash after reviewing the changed module, and verify a modified updater still fails at that gate. Syntax checks do not exercise this boundary.
+
+Qualify Windows CLI bootstrap creation and its mandatory cached reconstruction on the original native runner. Deep npm vendor reads need canonical local-drive admission followed by extended filesystem paths; npm's own package-import resolver additionally needs a short private reconstruction directory within the same Pipeline artifact root. Preserve exact official archive SRI, vendor membership, the complete CLI privacy scan and deterministic archive comparison; retain failed attempts and leave OS path policy unchanged. Native control clients serialized from a minified Host must require their builtins inside the function; exercise that actual serialized function before treating compilation as proof.
 
 CLI is the canonical Desktop installation and update path. Publish qualified
 same-source Desktop runtimes before the CLI and pin them in its public manifest.

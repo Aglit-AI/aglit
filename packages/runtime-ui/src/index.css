@@ -2854,10 +2854,10 @@ body.aglit-stream-fullscreen-active [contenteditable='true'] {
   .aglit-new-chat-composer-actions
     [data-chat-attachment-controls='true']
     > [data-chat-attachment-trigger='true'] {
-    min-height: 32px !important;
-    min-width: 32px !important;
-    height: 32px !important;
-    width: 32px !important;
+    min-height: 40px !important;
+    min-width: 40px !important;
+    height: 40px !important;
+    width: 40px !important;
   }
 
   .aglit-new-chat-composer-actions > .aglit-new-chat-speak-action {

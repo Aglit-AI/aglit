@@ -1,8 +1,9 @@
+import { browserDebuggerScript } from './browserDebugging';
 import { requireMobileNativeComponent } from '../components/common/mobileNativeComponent';
 import { isAuthorizedMobileToolInput } from './toolTrust';
-import { BrowserAccount } from './browserAccount';
+import { BrowserAccount, browserAccountOrigin, DEFAULT_BROWSER_HOME } from './browserAccount';
 import { useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { Alert, AppState, Keyboard, Linking, NativeEventEmitter, NativeModules, Platform, Share, Text, View, type ViewProps, type NativeSyntheticEvent } from 'react-native';
+import { Alert, AppState, Keyboard, Linking, NativeEventEmitter, NativeModules, Platform, Share, StyleSheet, Text, View, type ViewProps, type NativeSyntheticEvent } from 'react-native';
 import { randomUUID } from 'expo-crypto';
 import type { BrowserAction, OnDeviceComputer } from './runtime';
 import { computerStyles as s } from './styles';
@@ -13,6 +14,7 @@ import { browserAddressURL, browserLoadError, browserPageTitle, readBrowserSnaps
   MAX_BROWSER_TABS, MAX_BROWSER_HISTORY, MAX_BROWSER_BOOKMARKS,
   type BrowserPersistence, type BrowserSnapshot, type BrowserBookmark } from './browserState';
 import { BrowserChrome, type BrowserPanel } from './BrowserChrome';
+import { canContinueMobileBrowserWork, mobileBrowserExecutionLease } from './backgroundExecution';
 
 export function computerBrowserUrl(raw: string, loopbackOrigin?: string): string {
   const local = /^(localhost|127\.0\.0\.1)(:\d+)?([/?#]|$)/.test(raw);
@@ -20,7 +22,7 @@ export function computerBrowserUrl(raw: string, loopbackOrigin?: string): string
   if (loopbackOrigin && url.protocol === 'http:' && url.hostname === 'localhost') url.hostname = '127.0.0.1';
   if (url.protocol === 'aglit-workspace:' && url.host === 'preview' && !url.username && !url.password && !url.search && !url.hash && url.href.length <= 2048) return url.href;
   if (loopbackOrigin && url.protocol === 'http:' && !url.username && !url.password && url.href.length <= 2048 && url.origin === loopbackOrigin) return url.href;
-  if (url.protocol !== 'https:' || url.username || url.password || url.href.length > 2048) throw new Error('Enter an HTTPS website address');
+  if (url.protocol !== 'https:' || url.username || url.password) throw new Error('Enter an HTTPS website address');
   return url.href;
 }
 
@@ -35,7 +37,9 @@ const nativeModule = Platform.OS === 'android' ? NativeModules.MobileBrowserModu
 const native = nativeModule as undefined | {
   available: boolean; renderAvailable?: boolean; mcpAvailable?: boolean; persistentProfiles?: boolean;
   exchangeForTab?(tabId: string, id: string, message: string): Promise<string>; cancelForTab(tabId: string, id: string): void;
+  exchangeForTabWithLease?(tabId: string, id: string, message: string, lease: string): Promise<string>;
   approveForTab(tabId: string, id: number, allow: boolean): void; backForTab(tabId: string): Promise<void>;
+  backForTabWithLease?(tabId: string, lease: string): Promise<void>;
   navigateForTab?(tabId: string, address: string): Promise<void>;
   navigationForTab?(tabId: string, operation: 'back' | 'forward' | 'reload' | 'stop'): Promise<void>;
   loopbackForTab(tabId: string, address: string): Promise<void>;
@@ -46,7 +50,7 @@ const NativeBrowser = native ? requireMobileNativeComponent<ViewProps & {
   tabId: string; onChange: (event: NativeSyntheticEvent<BrowserChange>) => void;
 }>(Platform.OS === 'android' ? 'MobileBrowserView' : 'MobileVitreView') : null;
 
-const NativeBrowserScope = native ? requireMobileNativeComponent<ViewProps & { profileId: string; linuxHandle?: string; aglitCookies?: string }>(Platform.OS === 'android' ? 'MobileBrowserScope' : 'MobileVitreBrowserScope') : null;
+const NativeBrowserScope = native ? requireMobileNativeComponent<ViewProps & { profileId: string; linuxHandle?: string; aglitOrigin?: string; aglitCookies?: string }>(Platform.OS === 'android' ? 'MobileBrowserScope' : 'MobileVitreBrowserScope') : null;
 
 type BrowserProps = { computer: OnDeviceComputer; active: boolean; onActivate: () => void };
 export function ComputerBrowser(props: BrowserProps) {
@@ -72,7 +76,8 @@ function ReadyComputerBrowser({ computer, active, onActivate, profile, saved }: 
   const account = useContext(BrowserAccount);
   const [state, setState] = useState<BrowserState>(() => {
     if (saved) return { tabs: saved.tabs.map(item => ({ ...newTab(item.url), id: item.id, title: item.title, restoreURL: item.url })), activeId: saved.activeId };
-    const tab = newTab(); return { tabs: [tab], activeId: tab.id };
+    const home = (account?.origin && browserAccountOrigin(account.origin)) || new URL(DEFAULT_BROWSER_HOME).origin;
+    const tab = { ...newTab(home + '/'), restoreURL: home + '/' }; return { tabs: [tab], activeId: tab.id };
   });
   const [bookmarks, setBookmarks] = useState(saved?.bookmarks ?? []), bookmarksRef = useRef(bookmarks);
   const [history, setHistory] = useState(saved?.history ?? []), historyRef = useRef(history);
@@ -99,8 +104,10 @@ function ReadyComputerBrowser({ computer, active, onActivate, profile, saved }: 
   const homeRequested = useRef(new Set<string>());
   const [startingLocal, setStartingLocal] = useState(false);
   const waiting = useRef(new Map<string, Set<(error?: Error) => void>>());
+  const waitingSignals = useRef(new WeakMap<(error?: Error) => void, AbortSignal | undefined>());
   const activeRequests = useRef(new Map<string, string>());
-  const admittedActions = useRef(new Map<string, { id: string; action: BrowserAction; signal?: AbortSignal; consumed: boolean }>());
+  const requestSignals = useRef(new Map<string, AbortSignal | undefined>());
+  const admittedActions = useRef(new Map<string, { id: string; action: BrowserAction; signal?: AbortSignal; script?: string; consumed: boolean }>());
   const update = (next: BrowserState) => { current.current = next; setState(next); };
   const owned = (id: string) => {
     const tab = current.current.tabs.find(item => item.id === id);
@@ -120,29 +127,37 @@ function ReadyComputerBrowser({ computer, active, onActivate, profile, saved }: 
       const abort = () => finish(new Error('Stopped'));
       const timer = setTimeout(() => finish(new Error('Browser tab did not finish opening')), 10000);
       const listeners = waiting.current.get(id) ?? new Set(); listeners.add(finish); waiting.current.set(id, listeners);
+      waitingSignals.current.set(finish, signal);
       signal?.addEventListener('abort', abort, { once: true });
     });
   };
-  const rpc = async (tabId: string, method: string, params: Record<string, unknown>, signal?: AbortSignal, admitted?: BrowserAction) => {
+  const exchange = (tabId: string, id: string, message: string, signal?: AbortSignal) => {
+    const lease = mobileBrowserExecutionLease(signal);
+    if (lease && native?.exchangeForTabWithLease) return native.exchangeForTabWithLease(tabId, id, message, lease);
+    if (AppState.currentState !== 'active') throw new Error('Return to Aglit to continue browser work.');
+    return native!.exchangeForTab!(tabId, id, message);
+  };
+  const rpc = async (tabId: string, method: string, params: Record<string, unknown>, signal?: AbortSignal, admitted?: BrowserAction, script?: string) => {
     if (!native?.exchangeForTab || native.mcpAvailable === false) throw new Error('Page interaction tools are not available in this browser build');
     await waitForView(tabId, signal); owned(tabId);
     if (signal?.aborted) throw new Error('Stopped');
     if (admitted && admittedActions.current.has(tabId)) throw new Error('A browser action is already running in this tab');
     const id = String(++sequence.current), abort = () => native.cancelForTab(tabId, id);
     signal?.addEventListener('abort', abort, { once: true }); activeRequests.current.set(id, tabId);
-    if (admitted && isAuthorizedMobileToolInput(admitted)) admittedActions.current.set(tabId, { id, action: admitted, signal, consumed: false });
+    requestSignals.current.set(id, signal);
+    if (admitted && isAuthorizedMobileToolInput(admitted)) admittedActions.current.set(tabId, { id, action: admitted, signal, script, consumed: false });
     try {
-      const raw = await native.exchangeForTab(tabId, id, JSON.stringify({ jsonrpc: '2.0', id, method, params }));
+      const raw = await exchange(tabId, id, JSON.stringify({ jsonrpc: '2.0', id, method, params }), signal);
       owned(tabId); if (signal?.aborted) throw new Error('Stopped');
       const response = JSON.parse(raw);
       if (response.error) throw new Error(response.error.message ?? 'Vitre request failed');
       return response.result;
-    } finally { signal?.removeEventListener('abort', abort); activeRequests.current.delete(id); if (admittedActions.current.get(tabId)?.id === id) admittedActions.current.delete(tabId); }
+    } finally { signal?.removeEventListener('abort', abort); activeRequests.current.delete(id); requestSignals.current.delete(id); if (admittedActions.current.get(tabId)?.id === id) admittedActions.current.delete(tabId); }
   };
   const ready = (tabId: string, signal?: AbortSignal) => {
     if (!initialized.current.has(tabId)) {
       const task = rpc(tabId, 'initialize', { protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: 'aglit-mobile', version: '1.0.0' } }, signal)
-        .then(async () => { owned(tabId); await native!.exchangeForTab!(tabId, 'initialized', JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' })); })
+        .then(async () => { owned(tabId); await exchange(tabId, 'initialized', JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }), signal); })
         .catch(failure => { initialized.current.delete(tabId); throw failure; });
       initialized.current.set(tabId, task);
     }
@@ -160,10 +175,13 @@ function ReadyComputerBrowser({ computer, active, onActivate, profile, saved }: 
   };
   const listing = () => ({ active_tab_id: current.current.activeId, max_tabs: MAX_TABS, tabs: current.current.tabs.map(tab => ({ tab_id: tab.id, url: tab.url, title: tab.title, active: tab.id === current.current.activeId })) });
   const execute = async (action: BrowserAction, signal?: AbortSignal) => {
-    if (AppState.currentState !== 'active') throw new Error('Return to Aglit to continue browser work.');
+    if (AppState.currentState !== 'active' && !canContinueMobileBrowserWork(signal)) throw new Error('Return to Aglit to continue browser work.');
     if (signal?.aborted || !mounted.current) throw new Error('Stopped');
     if ('tab_id' in action && action.tab_id !== undefined) owned(action.tab_id);
-    if (action.action === 'browser_navigate' || (action.action === 'browser_tab_open' && action.url !== undefined)) computerBrowserUrl(action.url!, computer.browserHome);
+    if (action.action === 'browser_navigate' || (action.action === 'browser_tab_open' && action.url !== undefined)) {
+      const url = computerBrowserUrl(action.url!, computer.browserHome);
+      if (isAuthorizedMobileToolInput(action) && url.length > 2048) throw new Error('Browser tool addresses are limited to 2048 characters');
+    }
     if (action.action === 'browser_tab_open' && current.current.tabs.length >= MAX_TABS) throw new Error(`Close a tab before opening another (maximum ${MAX_TABS})`);
     if ((action.action === 'browser_navigate' || action.action === 'browser_tab_open') && action.url && computer.browserHome && computerBrowserUrl(action.url, computer.browserHome).startsWith(computer.browserHome + '/')) {
       setStartingLocal(true);
@@ -219,7 +237,36 @@ function ReadyComputerBrowser({ computer, active, onActivate, profile, saved }: 
     }
     await ready(tabId, signal); owned(tabId);
     if (signal?.aborted) throw new Error('Stopped');
-    if (action.action === 'browser_back') { await native!.backForTab(tabId); return { text: `Requested back navigation in tab ${tabId}. Inspect after it loads.` }; }
+    if (action.action === 'browser_capabilities') {
+      const catalog = await rpc(tabId, 'tools/list', {}, signal);
+      const enabled = new Set((catalog.tools ?? []).map((tool: { name: string }) => tool.name));
+      return { text: JSON.stringify({ tab_id: tabId, engine: Platform.OS === 'ios' ? 'WebKit' : 'Android System WebView',
+        native_tools: [...enabled], privileged_debugger: enabled.has('evaluate'),
+        available_debug_actions: enabled.has('evaluate') ? ['browser_evaluate', 'browser_debug_console', 'browser_debug_network', 'browser_debug_frames', 'browser_debug_scripts', 'browser_script_source'] : [],
+        javascript: enabled.has('evaluate') ? 'Page expressions and Promises; effects may outlive cancellation' : 'Unavailable in this native build',
+        console: 'Bounded page console/errors from first debugger call; objects summarized, earlier events unavailable',
+        network: 'Page fetch/XHR metadata after first debugger call plus resource timing; no bodies/headers/workers/WebSockets',
+        scripts: 'DOM scripts; inline text or re-fetched same-origin source, not executed bytecode',
+        frames: 'Same-origin frame evaluation; cross-origin metadata only; frame eval may be restricted by page CSP',
+        breakpoints: false, stepping: false, native_devtools_protocol: false,
+        security: 'Privileged page execution is enabled by default. No protected-field sandbox. Task/tab authority and approval policy still apply.' }) };
+    }
+    if (action.action === 'browser_evaluate' || action.action === 'browser_script_source' ||
+        action.action === 'browser_debug_console' || action.action === 'browser_debug_network' ||
+        action.action === 'browser_debug_frames' || action.action === 'browser_debug_scripts') {
+      const script = browserDebuggerScript(action);
+      const result = await rpc(tabId, 'tools/call', { name: 'evaluate', arguments: { session: 'browser', script } }, signal, action, script);
+      const text = (result.content ?? []).filter((item: { type: string }) => item.type === 'text').map((item: { text: string }) => item.text).join('\n');
+      if (result.isError) throw new Error(text);
+      if (text.length > 100000) throw new Error('Debugger output exceeded the response limit; request a smaller page.');
+      return { text: `Tab ${tabId} — untrusted privileged debugger result\n${text}` };
+    }
+    if (action.action === 'browser_back') {
+      const lease = mobileBrowserExecutionLease(signal);
+      if (Platform.OS === 'ios' && lease && native!.backForTabWithLease) await native!.backForTabWithLease(tabId, lease);
+      else await native!.backForTab(tabId);
+      return { text: `Requested back navigation in tab ${tabId}. Inspect after it loads.` };
+    }
     const names = { browser_navigate: 'navigate', browser_tab_open: 'navigate', browser_inspect: 'snapshot', browser_click: 'click', browser_type: 'type' } as const;
     const args: Record<string, unknown> = { session: 'browser' };
     if (action.action === 'browser_navigate' || action.action === 'browser_tab_open') args.url = computerBrowserUrl(action.url!, computer.browserHome);
@@ -244,15 +291,18 @@ function ReadyComputerBrowser({ computer, active, onActivate, profile, saved }: 
     const approvals = native?.exchangeForTab && native.mcpAvailable !== false ? new NativeEventEmitter(nativeModule).addListener('MobileVitreApproval', raw => {
       const request = JSON.parse(raw);
       if (typeof request.tabId !== 'string' || !current.current.tabs.some(tab => tab.id === request.tabId)) return;
-      const answer = (allow: boolean) => native.approveForTab(request.tabId, request.id, allow && AppState.currentState === 'active');
-      if (AppState.currentState !== 'active') { answer(false); return; }
       // This exact in-process RPC already passed the app's risk gate. Settle
       // its one native challenge without presenting a second human decision.
       const admitted = admittedActions.current.get(request.tabId);
+      const allowedState = () => AppState.currentState === 'active' || canContinueMobileBrowserWork(admitted?.signal);
+      const answer = (allow: boolean) => native.approveForTab(request.tabId, request.id, allow && allowedState());
+      if (!allowedState()) { answer(false); return; }
       if (admitted && !admitted.consumed && !admitted.signal?.aborted &&
+          (!native.exchangeForTabWithLease || request.callId === admitted.id) &&
           activeRequests.current.get(admitted.id) === request.tabId &&
           isAuthorizedMobileToolInput(admitted.action) &&
-          ((admitted.action.action === 'browser_click' && request.action === 'click') ||
+          ((request.action === 'evaluate' && admitted.script !== undefined && request.script === admitted.script) ||
+           (admitted.action.action === 'browser_click' && request.action === 'click') ||
            (admitted.action.action === 'browser_type' && ['type', 'input'].includes(request.action) &&
             request.text === admitted.action.text.slice(0, 240)))) {
         admitted.consumed = true;
@@ -265,9 +315,11 @@ function ReadyComputerBrowser({ computer, active, onActivate, profile, saved }: 
     const lifecycle = AppState.addEventListener('change', state => {
       if (state === 'active') return;
       persist();
-      for (const [id, tabId] of activeRequests.current) native?.cancelForTab(tabId, id);
+      for (const [id, tabId] of activeRequests.current) {
+        if (!canContinueMobileBrowserWork(requestSignals.current.get(id))) native?.cancelForTab(tabId, id);
+      }
       for (const listeners of waiting.current.values()) for (const finish of [...listeners]) {
-        finish(new Error('Return to Aglit to continue browser work.'));
+        if (!canContinueMobileBrowserWork(waitingSignals.current.get(finish))) finish(new Error('Return to Aglit to continue browser work.'));
       }
     });
     return () => {
@@ -339,7 +391,7 @@ function ReadyComputerBrowser({ computer, active, onActivate, profile, saved }: 
       historyRef.current = next; setHistory(next);
     }
   };
-  return <View style={active ? s.flex : s.hidden}>
+  return <View collapsable={false} style={[s.flex, !active && { ...StyleSheet.absoluteFillObject, opacity: 0 }]} pointerEvents={active ? 'auto' : 'none'} accessibilityElementsHidden={!active} importantForAccessibility={active ? 'auto' : 'no-hide-descendants'}>
     <BrowserChrome active={active} address={tab.address} title={tab.title} loading={tab.loading} progress={tab.progress}
       canGoBack={tab.canGoBack} canGoForward={tab.canGoForward} controlsAvailable={Boolean(native?.navigationForTab)}
       bookmarked={Boolean(bookmarkURL && bookmarks.some(item => item.url === bookmarkURL))}
@@ -355,8 +407,8 @@ function ReadyComputerBrowser({ computer, active, onActivate, profile, saved }: 
       empty={!tab.url && !tab.loading && !tab.error} error={tab.error ? browserLoadError(tab.error) : undefined}>
       {startingLocal && <Text accessibilityLiveRegion="polite" style={s.small}>Opening your local page…</Text>}
       {openedView && NativeBrowser && NativeBrowserScope ? <NativeBrowserScope key={profile.profileId} profileId={profile.profileId}
-        aglitCookies={JSON.stringify(account?.cookies ?? {})} linuxHandle={computer.browserLinuxHandle ?? ''} style={s.flex} collapsable={false}>
-        {state.tabs.map(item => <View key={item.id} style={item.id === tab.id ? s.flex : s.hidden}>
+        aglitOrigin={account?.origin ? browserAccountOrigin(account.origin) ?? '' : ''} aglitCookies={JSON.stringify(account?.cookies ?? {})} linuxHandle={computer.browserLinuxHandle ?? ''} style={s.flex} collapsable={false}>
+        {state.tabs.map(item => <View key={item.id} collapsable={false} style={[s.flex, item.id !== tab.id && { ...StyleSheet.absoluteFillObject, opacity: 0 }]} pointerEvents={item.id === tab.id ? 'auto' : 'none'} accessibilityElementsHidden={item.id !== tab.id} importantForAccessibility={item.id === tab.id ? 'auto' : 'no-hide-descendants'}>
           <NativeBrowser tabId={item.id} style={s.flex} onChange={event => change(item.id, event.nativeEvent)} />
         </View>)}
       </NativeBrowserScope> : openedView ? <Text style={s.body}>Update Aglit to open websites in this browser.</Text> : null}

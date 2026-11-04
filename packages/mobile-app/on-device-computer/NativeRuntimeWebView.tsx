@@ -136,8 +136,22 @@ function bootstrap(origin: string, secret: string, openComputer: boolean, connec
 export function NativeRuntimeWebView({ nativeRuntime, sourceUrl, computers, active = true, agentSettingsRequest = 0, onOpenComputer, onDocumentReset, onViewerDiagnostic, onFullscreenChange, onClose }: NativeRuntimeWebViewProps) {
   const openLegalDocument = useMobileLegalDocuments();
   const origin = useMemo(() => pinnedOrigin(sourceUrl), [sourceUrl]);
-  const secret = useMemo(() => Crypto.randomUUID(), [nativeRuntime, sourceUrl]);
+  // This is document identity, not a disposable render cache. Route changes
+  // and Fast Refresh must not generate a new key and destroy the WebView.
+  const capability = useRef<{ runtime: PrivateNativeRuntimeBridge; origin: string; secret: string } | null>(null);
+  if (!capability.current || capability.current.runtime !== nativeRuntime || capability.current.origin !== origin) {
+    capability.current = { runtime: nativeRuntime, origin, secret: Crypto.randomUUID() };
+  }
+  const secret = capability.current.secret;
   const ref = useRef<WebView>(null);
+  const diagnosticRemaining = useRef(40);
+  const diagnostic = (stage: string) => {
+    if (diagnosticRemaining.current-- > 0) onViewerDiagnostic?.(`chat-document/${stage}`);
+  };
+  useEffect(() => {
+    diagnostic('mounted');
+    return () => diagnostic('unmounted');
+  }, []);
   const syncAppState = (state = AppState.currentState) => ref.current?.injectJavaScript(buildMobileWebViewAppStateScript(state, 'native-runtime'));
   useEffect(() => {
     const subscription = AppState.addEventListener('change', syncAppState);
@@ -149,6 +163,7 @@ export function NativeRuntimeWebView({ nativeRuntime, sourceUrl, computers, acti
     const returningFromDesktop = active && !previousActive.current;
     previousActive.current = active;
     if (!returningFromDesktop) return;
+    diagnostic('return-to-chat');
     // The retained document can still have an audit dialog/fullscreen open.
     // Minimize returns to its chat without reloading or replacing that document.
     ref.current?.injectJavaScript("window.dispatchEvent(new CustomEvent('aglit:native-desktop-return-to-chat'));true;");
@@ -242,6 +257,8 @@ export function NativeRuntimeWebView({ nativeRuntime, sourceUrl, computers, acti
   }
   useEffect(() => {
     host.current.live = true;
+    // Re-handshake a retained document after a native effect/bridge refresh.
+    ref.current?.injectJavaScript(documentBootstrap);
     const unsubscribe = nativeRuntime.onInvalidated(() => {
       inject({ type: 'invalidated' }); reset(); host.current.live = false;
     });
@@ -288,7 +305,7 @@ export function NativeRuntimeWebView({ nativeRuntime, sourceUrl, computers, acti
         Object.keys(frame).some(key => !['version', 'token', 'document', 'id', 'method', 'payload'].includes(key))) return;
     if (frame.method === 'hello') {
       if (frame.id !== 'bootstrap' || frame.payload !== undefined) return;
-      if (state.document !== frame.document) { reset(); onDocumentReset?.(); state.document = frame.document; }
+      if (state.document !== frame.document) { diagnostic(state.document ? 'replaced' : 'connected'); reset(); onDocumentReset?.(); state.document = frame.document; }
       syncAppState();
       return;
     }
@@ -392,11 +409,11 @@ export function NativeRuntimeWebView({ nativeRuntime, sourceUrl, computers, acti
   return <WebView key={secret} ref={ref} style={styles.webview} source={{ uri: sourceUrl }}
     originWhitelist={['*']} injectedJavaScriptBeforeContentLoaded={documentBootstrap}
     injectedJavaScriptBeforeContentLoadedForMainFrameOnly injectedJavaScriptForMainFrameOnly
-    onLoadEnd={() => { ref.current?.injectJavaScript(documentBootstrap); settingsDocumentLoaded.current = true; requestAgentSettings(); }}
+    onLoadEnd={() => { diagnostic('load-end'); ref.current?.injectJavaScript(documentBootstrap); settingsDocumentLoaded.current = true; requestAgentSettings(); }}
     onMessage={event => { void onMessage({ nativeEvent: { ...event.nativeEvent } }); }}
     // Android reports SPA route changes here too. Only a new document handshake
     // replaces the capability; navigating within chat must retain its streams.
-    onLoadStart={() => { settingsDocumentLoaded.current = false; }}
+    onLoadStart={() => { diagnostic('load-start'); settingsDocumentLoaded.current = false; }}
     // Recovery reuses the same document capabilities; neither bootstrap replaces a live installation.
     onLoadProgress={Platform.OS === 'android' ? () => { ref.current?.injectJavaScript(documentBootstrap); } : undefined}
     onShouldStartLoadWithRequest={request => {
@@ -411,8 +428,8 @@ export function NativeRuntimeWebView({ nativeRuntime, sourceUrl, computers, acti
       return decision === 'allow';
     }}
     onNavigationStateChange={state => { canGoBack.current = state.canGoBack; }}
-    onContentProcessDidTerminate={() => { reset(); ref.current?.reload(); }}
-    onRenderProcessGone={() => { reset(); ref.current?.reload(); }} onError={reset}
+    onContentProcessDidTerminate={() => { diagnostic('webkit-process-terminated'); reset(); ref.current?.reload(); }}
+    onRenderProcessGone={() => { diagnostic('renderer-process-gone'); reset(); ref.current?.reload(); }} onError={event => { if (Platform.OS === 'ios' && event.nativeEvent.code === -999) return; diagnostic('load-error'); reset(); }}
     onOpenWindow={event => { if (activeRef.current && host.current.document) openLink(event.nativeEvent.targetUrl); }}
     // Shared chat panels own scrolling and keyboard layout, as in the
     // authenticated mobile WebView. Keep native page panning out of that layout.

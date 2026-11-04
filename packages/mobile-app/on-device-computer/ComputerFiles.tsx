@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Alert, Platform, ScrollView, Text, View } from 'react-native';
+import { Alert, Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
 import WebView from 'react-native-webview';
 import { createElement } from 'react';
 import type { OnDeviceComputer } from './runtime';
@@ -22,6 +22,7 @@ export function ComputerFiles({ computer, active = true }: { computer: OnDeviceC
   const [status, setStatus] = useState('');
   const [busy, setBusy] = useState(false);
   const [preview, setPreview] = useState(false);
+  const [previewContent, setPreviewContent] = useState<string | null>(null);
   const editor = useRef<CodeEditorHandle>(null);
   const refresh = async () => {
     try { const result = await computer.client.execute('executeOnDeviceComputerTool', { action: 'files_list', path }); setEntries(result.entries ?? []); }
@@ -39,11 +40,11 @@ export function ComputerFiles({ computer, active = true }: { computer: OnDeviceC
     if (entry.kind === 'directory') { setPath(entry.path); return; }
     const isPhoto = photo || (entry.path.startsWith('/user-files/') && /\.(?:heic|heif|jpe?g|png|gif|webp|avif)$/i.test(entry.name));
     if (isPhoto) {
-      setContent(''); setSavedContent(''); setPreview(false); setSelectedPhoto(true); setSelected(entry.path);
+      setContent(''); setSavedContent(''); setPreview(false); setPreviewContent(null); setSelectedPhoto(true); setSelected(entry.path);
       return;
     }
     const file = await computer.client.execute('executeOnDeviceComputerTool', { action: 'files_read', path: entry.path });
-    setContent(file.text); setSavedContent(file.text); setPreview(false); setSelectedPhoto(false); setSelected(entry.path);
+    setContent(file.text); setSavedContent(file.text); setPreview(false); setPreviewContent(null); setSelectedPhoto(false); setSelected(entry.path);
   };
   const pick = (photo: boolean) => operation(async () => {
     const result = await computer.client.execute('executeOnDeviceComputerTool', { action: photo ? 'photos_pick' : 'files_pick' });
@@ -70,14 +71,20 @@ export function ComputerFiles({ computer, active = true }: { computer: OnDeviceC
     {!!error && <Text accessibilityRole="alert" style={s.error}>{error}</Text>}
     {!!status && <Text style={s.success}>{status}</Text>}
     {selected ? <>
-      {selectedPhoto ? <View style={[s.flex, { justifyContent: 'center', alignItems: 'center' }]}><Text style={s.heading}>{decodeURIComponent(selected.split('/').pop()!)}</Text><Text style={s.small}>Photo</Text></View> : preview ? Platform.OS === 'web' ? createElement('iframe', { title: 'Workspace HTML preview', srcDoc: content, sandbox: 'allow-scripts', style: { flex: 1, width: '100%', minHeight: 300, border: 0 } }) :
-        <WebView source={{ html: content, baseUrl: 'https://workspace.aglit.invalid/' }} style={s.flex} incognito
-          originWhitelist={['*']} allowFileAccess={false} allowFileAccessFromFileURLs={false}
-          allowUniversalAccessFromFileURLs={false} mixedContentMode="never" sharedCookiesEnabled={false}
-          onShouldStartLoadWithRequest={request => request.url === 'about:blank' || request.url.startsWith('https://workspace.aglit.invalid/')}
-          javaScriptCanOpenWindowsAutomatically={false} setSupportMultipleWindows={false} /> :
-        <CodeEditor ref={editor} filename={selected} value={content} onChangeText={setContent} readOnly={busy} active={active} />}
-      {/\.html?$/i.test(selected) && <InputPressable inputVisible={active} accessibilityRole="button" disabled={busy} style={s.link} onPress={() => void operation(async () => { if (!preview) setContent(await editorValue()); setPreview(value => !value); })}><Text style={s.linkText}>{preview ? 'Edit HTML' : 'Preview HTML'}</Text></InputPressable>}
+      {selectedPhoto ? <View style={[s.flex, { justifyContent: 'center', alignItems: 'center' }]}><Text style={s.heading}>{decodeURIComponent(selected.split('/').pop()!)}</Text><Text style={s.small}>Photo</Text></View> : <View style={s.flex}>
+        <View collapsable={false} style={[s.flex, preview && { opacity: 0 }]} pointerEvents={preview ? 'none' : 'auto'} accessibilityElementsHidden={preview} importantForAccessibility={preview ? 'no-hide-descendants' : 'auto'}>
+          <CodeEditor ref={editor} filename={selected} value={content} onChangeText={setContent} readOnly={busy} active={active && !preview} />
+        </View>
+        {previewContent !== null && <View collapsable={false} style={[StyleSheet.absoluteFill, !preview && { opacity: 0 }]} pointerEvents={preview ? 'auto' : 'none'} accessibilityElementsHidden={!preview} importantForAccessibility={preview ? 'auto' : 'no-hide-descendants'}>
+          {Platform.OS === 'web' ? createElement('iframe', { title: 'Workspace HTML preview', srcDoc: previewContent, sandbox: 'allow-scripts', style: { flex: 1, width: '100%', minHeight: 300, border: 0 } }) :
+          <WebView source={{ html: previewContent, baseUrl: 'https://workspace.aglit.invalid/' }} style={s.flex} incognito
+            originWhitelist={['*']} allowFileAccess={false} allowFileAccessFromFileURLs={false}
+            allowUniversalAccessFromFileURLs={false} mixedContentMode="never" sharedCookiesEnabled={false}
+            onShouldStartLoadWithRequest={request => request.url === 'about:blank' || request.url.startsWith('https://workspace.aglit.invalid/')}
+            javaScriptCanOpenWindowsAutomatically={false} setSupportMultipleWindows={false} />}
+        </View>}
+      </View>}
+      {/\.html?$/i.test(selected) && <InputPressable inputVisible={active} accessibilityRole="button" disabled={busy} style={s.link} onPress={() => void operation(async () => { if (!preview) setPreviewContent(await editorValue()); setPreview(value => !value); })}><Text style={s.linkText}>{preview ? 'Edit HTML' : 'Preview HTML'}</Text></InputPressable>}
       <View style={s.row}>
         {selectedPhoto ? <InputPressable inputVisible={active} accessibilityRole="button" disabled={busy} style={[s.button, s.flex]} onPress={() => void operation(async () => {
           await computer.client.execute('executeOnDeviceComputerTool', { action: 'photos_save', path: selected }); setStatus('Saved to Photos');

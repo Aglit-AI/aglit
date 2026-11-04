@@ -111,6 +111,7 @@ class NativeSessionStore {
     approvalTimeoutMs;
     sessions = new Map();
     active = new Map();
+    textTurns = new Map();
     eventStream = new SessionEventStream();
     writes = Promise.resolve();
     approvals = new Map();
@@ -579,15 +580,70 @@ class NativeSessionStore {
             throw new Error('Enter a message of at most 16000 characters');
         if (!this.state().provider_connected)
             throw new Error('Connect your ChatGPT account first');
-        if (this.active.size)
+        if (this.active.size && (!this.textTurns.has(sessionId) || this.textTurns.get(sessionId).closed))
             throw new Error('Wait for the running chat to finish');
     }
+    async followUp(sessionId, text, clientMessageId, accepted) {
+        const lane = this.textTurns.get(sessionId);
+        if (!lane || lane.closed || (lane.runner && !lane.runner.followUp)) throw new Error('The running provider cannot receive follow-ups');
+        if (lane.pending.length >= 32) throw new Error('Too many pending follow-ups');
+        const message = { id: this.uuid(), role: 'user', content: text, timestamp: new Date(), sessionId,
+            status: 'sent', clientMessageId: clientMessageId ?? this.uuid(), metadata: { nativeDelivery: 'pending' } };
+        // Reserve ordering before persistence yields. The active owner waits for this tail.
+        lane.pending.push(message);
+        let saved, saveFailed;
+        const receipt = new Promise((resolve, reject) => { saved = resolve; saveFailed = reject; });
+        void receipt.catch(() => {});
+        lane.receipts.set(message.clientMessageId, { text, receipt });
+        const saving = lane.saves.then(async () => {
+            await this.mutate(() => {
+                const conversation = this.entry(sessionId).conversation;
+                conversation.messages.push(message); conversation.lastActivity = message.timestamp;
+            });
+            this.emit(sessionId, 'message_added', { message: clone(message), data: clone(message) });
+            saved();
+            accepted?.();
+        });
+        lane.saves = saving.catch(error => { saveFailed(error); });
+        const operation = lane.tail.then(async () => {
+            await saving;
+            if (!lane.runner || lane.controller.signal.aborted || lane.pending[0] !== message) return;
+            // Mark attempts before crossing the native boundary. An uncertain steer
+            // stays saved and must not be blindly replayed after cancellation.
+            await this.mutate(() => { this.entry(sessionId).conversation.messages.find(item => item.id === message.id).metadata.nativeDelivery = 'unconfirmed'; });
+            const delivered = await lane.runner.followUp(text, message.clientMessageId);
+            await this.mutate(() => { this.entry(sessionId).conversation.messages.find(item => item.id === message.id).metadata.nativeDelivery = delivered ? 'delivered' : 'pending'; });
+            if (delivered) lane.pending.splice(lane.pending.indexOf(message), 1);
+        });
+        lane.tail = operation.catch(error => {
+            saveFailed(error);
+            lane.error = error;
+            this.emit(sessionId, 'provider_error', { message: error instanceof Error ? error.message : 'Follow-up delivery failed' });
+        });
+        return operation;
+    }
     async run(sessionId, text, clientMessageId, accepted) {
+        if (clientMessageId) {
+            const reserved = this.textTurns.get(sessionId)?.receipts.get(clientMessageId);
+            if (reserved) {
+                if (reserved.text !== text) throw new Error('Client message identifier already has different content');
+                await reserved.receipt; accepted?.(); return;
+            }
+            if (this.hasAcceptedMessage(sessionId, clientMessageId, text)) { accepted?.(); return; }
+        }
         this.assertCanRun(sessionId, text);
+        if (this.textTurns.has(sessionId)) return this.followUp(sessionId, text, clientMessageId, accepted);
         const timing = this.createTiming();
         timing.mark('accepted');
         const controller = new AbortController();
         this.active.set(sessionId, controller);
+        const lane = { controller, pending: this.entry(sessionId).conversation.messages.filter(message => message.metadata?.nativeDelivery === 'pending'), tail: Promise.resolve(), saves: Promise.resolve(), runner: null, closed: false, receipts: new Map() };
+        const recovered = [...lane.pending];
+        let saved, saveFailed;
+        const receipt = new Promise((resolve, reject) => { saved = resolve; saveFailed = reject; });
+        void receipt.catch(() => {});
+        if (clientMessageId) lane.receipts.set(clientMessageId, { text, receipt });
+        this.textTurns.set(sessionId, lane);
         let stopped = false;
         let eventWrites = Promise.resolve();
         try {
@@ -602,6 +658,7 @@ class NativeSessionStore {
                     conversation.sessionContext.titleSource = 'first_message';
                 }
             });
+            saved();
             timing.mark('message_saved');
             this.emit(sessionId, 'message_added', { message: clone(message), data: clone(message) });
             this.emit(sessionId, 'active_chats_changed');
@@ -619,9 +676,28 @@ class NativeSessionStore {
             };
             const runner = prepared?.runner ?? this.runner({ sessionId, clientMessageId, threadId: this.entry(sessionId).threadId, timing, taskId: this.entry(sessionId).conversation.taskId }, publish);
             if (prepared) prepared.publish = publish;
+            lane.runner = runner;
             let output;
             try {
-                output = await runner.run(text, controller.signal, clientMessageId);
+                if (recovered.length) {
+                    lane.pending.splice(recovered.length, 0, message);
+                    await this.mutate(() => { this.entry(sessionId).conversation.messages.find(item => item.id === message.id).metadata = { nativeDelivery: 'pending' }; });
+                } else output = await runner.run(text, controller.signal, clientMessageId);
+                // A follow-up accepted while startup/final publication was in flight
+                // uses the same runner/thread as soon as steering is no longer possible.
+                while (true) {
+                    const tail = lane.tail;
+                    await tail;
+                    if (tail !== lane.tail) continue;
+                    if (controller.signal.aborted) throw new Error('Stopped');
+                    const pending = lane.pending.shift();
+                    if (!pending) { lane.closed = true; if (lane.error) throw lane.error; break; }
+                    const saved = this.entry(sessionId).conversation.messages.find(item => item.id === pending.id);
+                    if (saved?.metadata?.nativeDelivery !== 'pending') continue;
+                    await this.mutate(() => { this.entry(sessionId).conversation.messages.find(item => item.id === pending.id).metadata.nativeDelivery = 'unconfirmed'; });
+                    output = await runner.run(pending.content, controller.signal, pending.clientMessageId);
+                    await this.mutate(() => { this.entry(sessionId).conversation.messages.find(item => item.id === pending.id).metadata.nativeDelivery = 'delivered'; });
+                }
                 if (prepared) this.preparedVoiceRunners.delete(sessionId);
             } finally { if (prepared) prepared.publish = event => this.publish(sessionId, event); }
             await eventWrites;
@@ -638,6 +714,7 @@ class NativeSessionStore {
             timing.mark('complete');
         }
         catch (error) {
+            saveFailed(error);
             await eventWrites.catch(() => { });
             stopped = controller.signal.aborted;
             timing.mark(stopped ? 'stopped' : 'error');
@@ -647,6 +724,9 @@ class NativeSessionStore {
             throw error;
         }
         finally {
+            lane.closed = true;
+            await lane.tail;
+            this.textTurns.delete(sessionId);
             this.active.delete(sessionId);
             this.emit(sessionId, 'active_chats_changed');
         }

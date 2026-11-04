@@ -117,7 +117,7 @@ function initialize(channel) {
   if (channel && channel !== value.channel) { saveSettings({channel}); value = state(); }
   const updating = path.join(installation.root, 'updating.lock');
   if (fs.existsSync(updating)) { const owner = privateJson(updating); if (owner.pid !== process.pid && live(owner.pid)) return value; }
-  if (!value.current || compareVersions(identity.version, value.current.version) > 0) {
+  if (!value.current || (!installation.miniComputer && compareVersions(identity.version, value.current.version) > 0)) {
     const parent = path.join(installation.root, 'cli'); fs.mkdirSync(parent, {recursive: true, mode: 0o700});
     const prefix = path.join(parent, identity.version + '-' + crypto.randomUUID());
     copyPackage(ownPackage, packageDirectory(prefix), true);
@@ -128,8 +128,12 @@ function initialize(channel) {
 function delegate(entry) {
   if (!fs.existsSync(stateFile)) return null;
   const current = state().current;
-  if (!current || compareVersions(current.version, identity.version) <= 0) return null;
-  const target = path.join(packageDirectory(current.directory), 'bin/aglit.cjs');
+  if (!current || (!installation.miniComputer && compareVersions(current.version, identity.version) <= 0)) return null;
+  const selectedPackage = fs.realpathSync(packageDirectory(current.directory));
+  // A Host seed version is not a registry release ranking. Follow the admitted
+  // pointer, but never recurse between the two bins of that same package.
+  if (installation.miniComputer && path.dirname(path.dirname(fs.realpathSync(entry))) === selectedPackage) return null;
+  const target = path.join(selectedPackage, installation.miniComputer ? 'bin/aglit-mini-computer.cjs' : 'bin/aglit.cjs');
   if (fs.realpathSync(entry) === fs.realpathSync(target)) return null;
   const result = spawnSync(process.execPath, [target, ...process.argv.slice(2)], {stdio: 'inherit', windowsHide: true});
   if (result.error) throw Error('Updated CLI could not start'); return result.status ?? 1;
@@ -575,6 +579,7 @@ function ensureWorker(runtimePid) {
   const script = path.join(packageDirectory(value.current.directory), 'src/update-worker.cjs'); installation.canonical(script);
   const log = fs.openSync(path.join(installation.root, 'updater.log'), 'a', 0o600);
   const env = {...process.env}; for (const key of Object.keys(env)) if (/^AGLIT_|^VITE_|^NODE_OPTIONS$|^NODE_PATH$|^ELECTRON_RUN_AS_NODE$/.test(key)) delete env[key];
+  if (installation.miniComputer) env.AGLIT_CLI_MINI_COMPUTER = '1';
   const child = spawn(process.execPath, [script, String(runtimePid)], {detached: true, windowsHide: true, env, stdio: ['ignore', log, log]}); child.on('error', () => {}); child.unref(); fs.closeSync(log);
 }
 module.exports = {compareVersions, state, initialize, delegate, manifest, bootstrap, adoptBootstrap, status, update, automatic, ensureWorker, stopWorker, prepareUninstall, lock, writeJson, privateJson, live, stage, settings, runtimeStopped, rememberStatus, recoverActivation, runtimeVersion, runtimeTag, releaseManifests, validateInstalledGraph};

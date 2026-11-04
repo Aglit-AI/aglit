@@ -9,11 +9,17 @@ Keep the current device-bound task/run and original physical host. Daily and Pip
 
 Measure actual free bytes and relevant pressure before/after. Keep a bounded outside-Git disposition ledger; recheck ownership, native use and release/service pins before mutation. Unknown or stale state stays protected. Preserve user data, credentials and active/paused work; use the supported collector and its original locks. Report removed, retained and unknown outcomes separately from logical/shared allocation. A merged fix or successful preview does not prove installed adoption or recovered capacity.
 
-A closed build does not retire a reusable compiler cache. Preserve caches used by an ongoing task or planned build, including between iterations. If reclaimed space is being consumed again, identify the current growing writer before further deletion; do not repeatedly purge intermediates that the same task regenerates. Require positive retirement or redundant-artifact proof instead.
+A closed build does not retire a reusable compiler cache. Preserve caches used by an ongoing task or planned build, including between iterations. When the user retires a host's build role, check actual remaining publisher, worker and development consumers, then retire its unused build caches; hypothetical future local builds are not a retention pin. If reclaimed space is being consumed again, identify the current growing writer before further deletion; do not repeatedly purge intermediates that the same task regenerates. Require positive retirement or redundant-artifact proof instead.
 
 
 Pipeline and local release output belongs under ~/.aglit-ai/pipelines.
-Reuse fixed target build/output folders. Automatic Pipeline, pnpm-prune,
+Reuse fixed target build/output folders. Log directories are for bounded diagnostics,
+not cloned checkouts, app bundles, installer archives or VM/image qualification
+workspaces. Normal log rotation does not retire those payloads. Include Library/Logs,
+app containers, recovery roots and Projects in whole-device allocation accounting;
+classify their contents rather than assuming a folder name describes its role.
+
+Automatic Pipeline, pnpm-prune,
 mobile-output and guest deploy-cache cleanup jobs have been removed at Allen's
 request; do not restore them or make their retired metadata checks a release
 prerequisite. For an explicitly authorized purge, stop the relevant writers,

@@ -1,0 +1,13 @@
+{
+  "kind": "aglit-mac-host-transport-v1",
+  "archive": {
+    "url": "https://nodejs.org/dist/v24.15.0/node-v24.15.0-darwin-arm64.tar.gz",
+    "member": "node-v24.15.0-darwin-arm64/bin/node",
+    "bytes": 51450940,
+    "sha256": "372331b969779ab5d15b949884fc6eaf88d5afe87bde8ba881d6400b9100ffc4"
+  },
+  "node": {
+    "bytes": 119944608,
+    "sha256": "3200fbd9f7fd4410426dd541e10d1ab829d3472f270d743c7fabd1696c03fe32"
+  }
+}

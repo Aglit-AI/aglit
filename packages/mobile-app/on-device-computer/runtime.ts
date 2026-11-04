@@ -15,7 +15,7 @@ import { LinuxComputer, LinuxTerminal } from './linuxComputer';
 import { validateNativeInput } from './schemaValidation';
 import { bindNativeCodexAccount, MobileCodexAdapter, type AgentEvent, type MobileCodexSession } from './provider';
 import type { LoginChallenge } from './provider';
-import { withMobileComputerExecution, type MobileComputerExecution } from './backgroundExecution';
+import { withMobileComputerExecution, bindMobileBrowserExecution, canContinueMobileBrowserWork, type MobileComputerExecution } from './backgroundExecution';
 
 export type BrowserAction = Extract<ExecuteOnDeviceComputerToolInput, { action: `browser_${string}` }>;
 export type ComputerPersistence = {
@@ -253,7 +253,7 @@ export class OnDeviceComputer {
     const execute = (toolSignal: AbortSignal) => executeApprovedMobileTool(
       input, toolSignal,
       (approved, approvalSignal) => requestMobileToolApproval(approved, approvalSignal, `Mobile computer ${this.storage.deviceId}`, present),
-      (approved, approvedSignal) => this.performTool(approved, approvedSignal), riskScore, this.configuration?.enable_autopilot_by_default === true
+      (approved, approvedSignal) => this.performTool(approved, approvedSignal, execution), riskScore, this.configuration?.enable_autopilot_by_default === true
     );
     // Model tools reuse their turn's native lease. The codex exec command also
     // delegates lifetime protection to its provider turn rather than nesting it.
@@ -269,7 +269,7 @@ export class OnDeviceComputer {
     });
   }
 
-  private async performTool(input: ExecuteOnDeviceComputerToolInput, signal?: AbortSignal): Promise<OnDeviceComputerToolResult> {
+  private async performTool(input: ExecuteOnDeviceComputerToolInput, signal?: AbortSignal, execution?: MobileComputerExecution): Promise<OnDeviceComputerToolResult> {
     validateNativeInput(RUNTIME_API_ROUTE_DEFS.executeOnDeviceComputerTool.requestBodySchema!, input);
     if (signal?.aborted) throw new Error('Stopped');
     switch (input.action) {
@@ -328,27 +328,28 @@ export class OnDeviceComputer {
         } catch (error) { this.appendTerminal(`${(error as Error).message}\n`); throw error; }
         finally { signal?.removeEventListener('abort', cancel); if (this.activeTerminal === controller) this.activeTerminal = null; this.publishDesktop(); }
       }
-      default: return this.browserAction(input, signal);
+      default: return this.browserAction(input, signal, execution);
     }
   }
 
-  private async browserAction(input: BrowserAction, signal?: AbortSignal) {
+  private async browserAction(input: BrowserAction, signal?: AbortSignal, execution?: MobileComputerExecution) {
     const foregroundRequired = () => new Error('Return to Aglit to continue browser work. Browser interaction and approvals require the app to be active.');
-    if (AppState.currentState !== 'active') throw foregroundRequired();
+    if (AppState.currentState !== 'active' && !execution?.canContinueInBackground?.()) throw foregroundRequired();
     if (signal?.aborted) throw signal.reason ?? new Error('Stopped');
     if (!this.browser) throw new Error('Open this computer in the app to use its browser');
     const controller = new AbortController();
+    bindMobileBrowserExecution(controller.signal, execution);
     let rejectStopped: (error: Error) => void = () => {};
     const stopped = new Promise<never>((_, reject) => { rejectStopped = reject; });
     const cancel = (error: Error) => { controller.abort(error); rejectStopped(error); };
     const forwardAbort = () => cancel(signal?.reason instanceof Error ? signal.reason : new Error('Stopped'));
     signal?.addEventListener('abort', forwardAbort, { once: true });
     const lifecycle = AppState.addEventListener('change', state => {
-      if (state !== 'active') cancel(foregroundRequired());
+      if (state !== 'active' && !canContinueMobileBrowserWork(controller.signal)) cancel(foregroundRequired());
     });
     try {
       if (signal?.aborted) forwardAbort();
-      if (AppState.currentState !== 'active') cancel(foregroundRequired());
+      if (AppState.currentState !== 'active' && !canContinueMobileBrowserWork(controller.signal)) cancel(foregroundRequired());
       // Native cancellation dismisses pending Vitre work. Race its promise so
       // a hidden approval cannot leave the model waiting for an absent user.
       return await Promise.race([this.browser(input, controller.signal), stopped]);
@@ -373,6 +374,7 @@ export class OnDeviceComputer {
         session.clientMessageId = clientMessageId;
         return invoke(signal, owned => adapter.run(message, this.configuration!.model, this.configuration!.assistant_name, owned, this.effectiveSystemPrompt()));
       },
+      followUp: (message: string, clientMessageId: string) => adapter.followUp(message, clientMessageId),
       prepareVoice: (signal: AbortSignal) => invoke(signal, owned => adapter.prepareVoiceThread(this.configuration!.model, this.configuration!.assistant_name, owned, this.effectiveSystemPrompt())),
       observeVoiceTurn: (turnId: string, signal: AbortSignal) => invoke(signal, owned => adapter.observeVoiceTurn(turnId, owned)),
       releaseVoice: () => adapter.releaseVoice(),

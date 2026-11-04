@@ -7,6 +7,7 @@ type Handler = (request: Request, response: Response) => Promise<unknown>;
 type State = {
   accessControl?: Handler;
   nativeControl?: (input: Record<string, string>) => Promise<unknown>;
+  miniComputerControl?: (input: Record<string, string>) => Promise<unknown>;
   commandTail: Promise<unknown>;
   retiring: boolean;
 };
@@ -20,6 +21,11 @@ export function registerComputerUseAccessControl(handler: Handler): void {
 
 export function registerComputerUseNativeControl(handler: (input: Record<string, string>) => Promise<unknown>): void {
   state.nativeControl = handler;
+}
+export function registerMiniComputerNativeControl(handler: (input: Record<string,string>)=>Promise<unknown>):void {
+  if (!process.argv.includes('--aglit-mini-computer-cli') || process.env.AGLIT_LOCAL_GUEST !== '1')
+    throw Error('Original CLI mini computer runtime required');
+  state.miniComputerControl = handler;
 }
 
 export function validateComputerUseInput(value: unknown): Record<string, string> {
@@ -110,6 +116,16 @@ async function dispatch(request: ControlRequest): Promise<unknown> {
     return getDevicePipelineRuntime().readNativeCliAcceptanceProjection({runId:input.run_id,sourceCommit:input.source});
   }
   const { nativeControl, accessControl } = state;
+  if (state.miniComputerControl) {
+    if (request.method !== 'POST' || request.path !== COMPUTER_USE_CONTROL_PATH ||
+      Object.keys(request).some(key=>!['method','path','body','params','headers'].includes(key)) ||
+      [request.params,request.headers].some(value=>value!==undefined&&(!value||typeof value!=='object'||Array.isArray(value)||Object.keys(value).length)))
+      throw Error('Invalid native mini computer request');
+    const input = validateComputerUseInput(request.body);
+    if (!['status','update-status','update-prepare','update-accept'].includes(input.action))
+      throw Error('Mini computer enrollment and settings remain owned by the Host');
+    return state.miniComputerControl(input);
+  }
   if (!process.argv.includes('--computer-use') || process.env.AGLIT_MANAGED_DEVICE === '1' || process.env.AGLIT_LOCAL_GUEST === '1' || !nativeControl || !accessControl)
     throw new Error('This runtime is not an initialized Computer Use installation');
   if (request.method !== 'POST' || request.path !== COMPUTER_USE_CONTROL_PATH ||

@@ -1,5 +1,7 @@
+import {miniComputerCliRuntime} from './mini-computer-environment';
 import './computer-use-environment';
 import 'reflect-metadata';
+import {initializeMiniComputerCli} from './mini-computer-cli';
 import { initializeRemoteSecurityWindow } from './remote-security-window';
 import { createLocalModelConnectionsRouter } from '../api/src/routers/local-model-connections-router';
 
@@ -3550,6 +3552,7 @@ if (process.env.AGLIT_LOCAL_GUEST === '1' && process.platform === 'darwin') {
 const hasProcessFlag = (flag: string): boolean => process.argv.includes(flag);
 
 const shouldStartHiddenForManagedRuntime = (): boolean => {
+  if (miniComputerCliRuntime) return true;
   if (isComputerUse()) return !isComputerUseHeaded();
   // The desktop app is a bridge/runtime, so local development should not steal focus
   // merely because the dev stack restarted. Developers can opt into the local shell
@@ -11770,6 +11773,7 @@ if (shouldRunRuntimeSupervisor) {
         logStartupMilestone('initializeServices_end', { durationMs: Date.now() - start });
       }
       servicesInitialized = true;
+      initializeMiniComputerCli();
       initializeRemoteSecurityWindow(container.resolve(RemoteSessionService));
       initializeComputerUse({
         permissions: getComputerUsePermissionStatus,

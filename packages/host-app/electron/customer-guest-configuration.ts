@@ -8,7 +8,13 @@ export function customerGuestConfigurationFailure(value:unknown):CustomerGuestCo
 }
 const configurationFailureProgram = `const failConfigurationRequest=async(res,action)=>{let code='unavailable';const reader=res.body?.getReader();let bytes=Buffer.alloc(0);try{if(reader){while(true){const part=await reader.read();if(part.done)break;if(bytes.length+part.value.length>4096){bytes.fill(0);bytes=Buffer.alloc(0);await reader.cancel();break}bytes=Buffer.concat([bytes,part.value]);}try{const value=JSON.parse(bytes.toString('utf8'));if(value&&Object.keys(value).join(',')==='error'&&${JSON.stringify(configurationFailureCodes)}.includes(value.error))code=value.error}catch{}}}catch{}finally{bytes.fill(0);reader?.releaseLock()}process.stderr.write(JSON.stringify({kind:'aglit-guest-configuration-failure-v1',action,httpStatus:res.status,code})+'\\n');throw Error()};`;
 
-export const guestProgram = (source: string) => '"$HOME/Library/Application Support/Aglit Customer Guest/Aglit AI.app/Contents/Resources/app.asar.unpacked/dist-electron/runtime/node" -e ' + ("'" + source.replace(/'/g, "'\\''") + "'");
+import macHostTransport from '../../host-setup-shared/src/contracts/customer-mac-host-transport.json';
+export const guestProgram = (source: string) =>
+  'set -eu; root="$HOME/Library/Application Support/Aglit Customer Guest"; node="$root/host-transport-v1/node"; '+
+  'if test -e "$node"; then test ! -L "$node"; test "$(stat -f %u "$node")" = "$(id -u)"; '+
+  'test "$(stat -f %Lp "$node")" = 700; test "$(/usr/bin/shasum -a 256 "$node" | /usr/bin/cut -d " " -f 1)" = '+
+  macHostTransport.node.sha256+'; else test ! -e "$root/cli-runtime.plist"; node="$root/Aglit AI.app/Contents/Resources/app.asar.unpacked/dist-electron/runtime/node"; fi; '+
+  '"$node" -e '+("'"+source.replace(/'/g,"'\\''")+"'");
 export const guestPrelude = `const fs=require('fs'),path=require('path');const root=path.join(process.env.HOME,'Library/Application Support/Aglit Customer Guest/profile');let input='';process.stdin.on('data',b=>{input+=b;if(input.length>131072)process.exit(1)});process.stdin.on('end',async()=>{try{const data=JSON.parse(input);`;
 export const guestEnd = `}catch{process.exitCode=1}});`;
 export type CustomerGuestRpc = (source: string, data: object, cleanup?: boolean) => Promise<string>;

@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from 'react';
-import { ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Keyboard, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { ArrowLeft, ArrowRight, Bookmark, Clock, ExternalLink, Globe, Plus, RotateCw, Search, Share2, Square, X, type LucideIcon } from 'lucide-react-native';
 import { InputPressable } from './DesktopInputSurface';
 import { InputTextField } from './InputTextField';
@@ -34,23 +34,36 @@ function Button({ icon: Icon, label, active, onPress, disabled = false, selected
 
 export function BrowserChrome(p: Props) {
   const [filter, setFilter] = useState('');
-  const panel = (value: BrowserPanel) => { setFilter(''); p.onPanelChange(value); };
-  const open = (url: string) => { panel(null); p.onOpen(url); };
+  const [addressFocused, setAddressFocused] = useState(false);
+  const [addressEdited, setAddressEdited] = useState(false);
+  const panel = (value: BrowserPanel) => {
+    if (value) { setAddressFocused(false); p.onAddressFocus(false); Keyboard.dismiss(); }
+    setFilter(''); p.onPanelChange(value);
+  };
+  const open = (url: string) => { setAddressFocused(false); p.onAddressFocus(false); panel(null); p.onOpen(url); };
+  const go = () => { setAddressFocused(false); p.onAddressFocus(false); p.onGo(); };
+  const query = addressEdited ? p.address.trim().toLowerCase() : '';
+  const seen = new Set<string>();
+  const suggestions = [...p.history, ...p.bookmarks].filter(site => {
+    if (seen.has(site.url) || !(site.title + ' ' + site.url).toLowerCase().includes(query)) return false;
+    seen.add(site.url); return true;
+  }).slice(0, 6);
   const saved = p.panel === 'history' ? p.history : p.bookmarks;
   const matching = saved.filter(site => (site.title + ' ' + site.url).toLowerCase().includes(filter.toLowerCase()));
   return <View style={b.root}>
     <View style={b.addressRow}>
       <View style={b.addressPill}>
         <Search size={17} color="#737980" />
-        <InputTextField inputVisible={p.active} value={p.address} onChangeText={p.onAddress} onSubmit={p.onGo}
-          onFocus={() => p.onAddressFocus(true)} onBlur={() => p.onAddressFocus(false)}
+        <InputTextField inputVisible={p.active} value={p.address} onChangeText={value => { setAddressEdited(true); p.onAddress(value); }} onSubmit={go}
+          onFocus={() => { setAddressEdited(false); setAddressFocused(true); panel(null); p.onAddressFocus(true); }}
+          onBlur={() => { setAddressFocused(false); p.onAddressFocus(false); }}
           style={b.address} placeholder="Search or enter website" placeholderTextColor="#737980"
           accessibilityLabel="Search or website address" keyboardType="url" returnKeyType="go"
-          autoCapitalize="none" autoCorrect={false} selectTextOnFocus clearButtonMode="while-editing" maxLength={2048} />
+          autoCapitalize="none" autoCorrect={false} selectTextOnFocus clearButtonMode="while-editing" />
         <Button active={p.active} icon={p.loading ? X : RotateCw} label={p.loading ? 'Stop loading' : 'Reload page'}
           disabled={!p.controlsAvailable || (!p.address && !p.loading)} onPress={() => p.onNavigation(p.loading ? 'stop' : 'reload')} />
       </View>
-      <InputPressable inputVisible={p.active} accessibilityRole="button" accessibilityLabel="Open address" onPress={p.onGo} style={b.go}><ArrowRight size={21} color="#245ac5" /></InputPressable>
+      <InputPressable inputVisible={p.active} accessibilityRole="button" accessibilityLabel="Open address" onPress={go} style={b.go}><ArrowRight size={21} color="#245ac5" /></InputPressable>
     </View>
     <View style={b.progressTrack}>{p.loading && <View style={[b.progress, { width: `${Math.max(4, Math.min(100, p.progress * 100))}%` }]} />}</View>
     {!!p.storageError && <View style={b.notice}><Text style={b.noticeText}>{p.storageError}</Text><InputPressable inputVisible={p.active} accessibilityRole="button" onPress={p.onRetrySave} style={b.smallButton}><Text style={b.link}>Retry</Text></InputPressable></View>}
@@ -68,6 +81,18 @@ export function BrowserChrome(p: Props) {
           </InputPressable>) : <Text style={b.emptyText}>Search above or enter a website. Save pages with the bookmark button to find them here.</Text>}
           {p.bookmarks.length > 12 && <InputPressable inputVisible={p.active} accessibilityRole="button" onPress={() => panel('bookmarks')} style={b.smallButton}><Text style={b.link}>Show all bookmarks</Text></InputPressable>}
         </>}
+      </ScrollView>}
+      {p.active && addressFocused && <ScrollView style={b.suggestions} keyboardShouldPersistTaps="always" keyboardDismissMode="none" accessibilityLabel="Address suggestions">
+        {addressEdited && !!p.address.trim() && <InputPressable inputVisible={p.active} accessibilityRole="button"
+          accessibilityLabel={`Search for ${p.address.trim()}`} onPress={() => open('https://duckduckgo.com/?q=' + encodeURIComponent(p.address.trim()))} style={b.site}>
+          <Search size={19} color="#626a75" /><View style={b.siteText}><Text style={b.siteTitle} numberOfLines={1}>{p.address.trim()}</Text><Text style={b.siteURL}>Search DuckDuckGo</Text></View>
+        </InputPressable>}
+        {suggestions.map(site => <InputPressable key={site.url} inputVisible={p.active} accessibilityRole="button"
+          accessibilityLabel={`Open ${site.title || displayURL(site.url)}`} onPress={() => open(site.url)} style={b.site}>
+          {'visitedAt' in site ? <Clock size={19} color="#626a75" /> : <Bookmark size={19} color="#626a75" />}
+          <View style={b.siteText}><Text style={b.siteTitle} numberOfLines={1}>{site.title || displayURL(site.url)}</Text><Text style={b.siteURL} numberOfLines={1}>{displayURL(site.url)}</Text></View>
+        </InputPressable>)}
+        {!suggestions.length && !p.address.trim() && <Text style={b.emptyText}>Search or enter a website. Recent pages and bookmarks appear here.</Text>}
       </ScrollView>}
       {p.panel && <View style={b.library}>
         <View style={b.libraryHeading}><Text style={b.libraryTitle}>{p.panel === 'tabs' ? `Tabs (${p.tabs.length})` : p.panel === 'history' ? 'History' : 'Bookmarks'}</Text>
@@ -119,6 +144,7 @@ const b = StyleSheet.create({
   message: { alignItems: 'center', paddingVertical: 26, gap: 12 }, messageTitle: { color: '#1d1d1f', fontSize: 20, fontWeight: '600', textAlign: 'center' },
   messageDetail: { color: '#70757d', fontSize: 14, lineHeight: 21, textAlign: 'center' }, retry: { minHeight: 44, justifyContent: 'center', paddingHorizontal: 18 },
   toolbar: { flexDirection: 'row', justifyContent: 'space-around', alignItems: 'center', minHeight: 48, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: '#d6d8dd' },
+  suggestions: { ...StyleSheet.absoluteFillObject, backgroundColor: '#fff', paddingHorizontal: 14, zIndex: 1 },
   library: { ...StyleSheet.absoluteFillObject, backgroundColor: '#fff', paddingHorizontal: 14 },
   libraryHeading: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }, libraryTitle: { fontSize: 20, fontWeight: '600', color: '#1d1d1f' },
   segments: { flexDirection: 'row', borderBottomWidth: StyleSheet.hairlineWidth, borderColor: '#d6d8dd' },

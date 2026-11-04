@@ -1175,7 +1175,7 @@ const ConversationMessageItem = memo(function ConversationMessageItem({
               onAssistantCardClick(assistantMessageKey, message as AssistantChainMessage)
             }
           >
-            Activity: {formatWorkedDuration(compactReasoningDurationMs)}
+            Worked for {formatWorkedDuration(compactReasoningDurationMs)}
           </button>
         </div>
       </div>

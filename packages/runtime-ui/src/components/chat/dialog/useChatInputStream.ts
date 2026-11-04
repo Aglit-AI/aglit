@@ -199,12 +199,6 @@ export const useChatInputStream = (
         });
         updateAwaitingUserMessageState(activeSessionId);
       }
-      if (mobileNativeRuntimeBridge() && !isKnownEndedSession && !isKnownStoppedSession &&
-        (completedSessionSendGates.sessionStreaming || completedSessionSendGates.sendInFlight || completedSessionSendGates.pendingApproval)) {
-        showError('Wait for the current phone task to finish before sending another message.');
-        reportDeliveryFailure();
-        return;
-      }
       const awaitingUserMessage = activeSessionId
         ? !isKnownEndedSession &&
           (awaitingUserMessageRef.current[activeSessionId] ||
@@ -796,96 +790,88 @@ export const useChatInputStream = (
           if (resolvedSessionId) {
             void hydrateSession(resolvedSessionId, { force: true });
           }
-          if (isScopedRemoteContext) {
-            if (resolvedSessionId && subscriptionAgentId) {
-              void sessionEventsManager
-                .forceReconnect(resolvedSessionId, subscriptionAgentId)
-                .catch(error => {
-                  console.warn(
-                    '[ChatDialogController] Failed first-event remote session reconnect',
-                    {
-                      sessionId: resolvedSessionId,
-                      reconnectAgentId: subscriptionAgentId,
-                      error,
-                    }
-                  );
+          // A quiet provider may still be preparing or reasoning. Reconnect the
+          // observer without cancelling the admitted native invocation. Desktop
+          // maps controller.abort() to killing the provider process.
+          if (resolvedSessionId && subscriptionAgentId) {
+            void sessionEventsManager
+              .forceReconnect(resolvedSessionId, subscriptionAgentId)
+              .catch(error => {
+                console.warn('[ChatDialogController] Failed first-event session reconnect', {
+                  sessionId: resolvedSessionId,
+                  reconnectAgentId: subscriptionAgentId,
+                  error,
                 });
-            }
-            return;
-          }
-          try {
-            controller.abort();
-          } catch {}
-          clearStopLatch();
-          setLoading(false);
-          if (resolvedSessionId) {
-            markSessionActive(resolvedSessionId, { isStreaming: false, lastActivity: Date.now() });
+              });
           }
         }, 15000);
 
-        await streamSessionProviderInvocation(
-          {
-            deviceId: invocationDeviceId,
-            agentId: normalizedInvocationAgentId,
-            body: {
-              query: messageWithSystemPrompt,
-              ...(attachments && attachments.length > 0
-                ? {
-                    attachments: attachments.map(attachment => ({
-                      name: attachment.name,
-                      mimeType: attachment.mimeType,
-                      size: attachment.size,
-                      base64: attachment.base64,
-                      ...(attachment.appId ? { appId: attachment.appId } : {}),
-                      ...(attachment.appName ? { appName: attachment.appName } : {}),
-                      ...(attachment.windowId ? { windowId: attachment.windowId } : {}),
-                      ...(attachment.tabId ? { tabId: attachment.tabId } : {}),
-                      ...(attachment.tabName ? { tabName: attachment.tabName } : {}),
-                      ...(attachment.windowName ? { windowName: attachment.windowName } : {}),
-                      ...(attachment.appIcon ? { appIcon: attachment.appIcon } : {}),
-                    })),
+        try {
+          await streamSessionProviderInvocation(
+            {
+              deviceId: invocationDeviceId,
+              agentId: normalizedInvocationAgentId,
+              body: {
+                query: messageWithSystemPrompt,
+                ...(attachments && attachments.length > 0
+                  ? {
+                      attachments: attachments.map(attachment => ({
+                        name: attachment.name,
+                        mimeType: attachment.mimeType,
+                        size: attachment.size,
+                        base64: attachment.base64,
+                        ...(attachment.appId ? { appId: attachment.appId } : {}),
+                        ...(attachment.appName ? { appName: attachment.appName } : {}),
+                        ...(attachment.windowId ? { windowId: attachment.windowId } : {}),
+                        ...(attachment.tabId ? { tabId: attachment.tabId } : {}),
+                        ...(attachment.tabName ? { tabName: attachment.tabName } : {}),
+                        ...(attachment.windowName ? { windowName: attachment.windowName } : {}),
+                        ...(attachment.appIcon ? { appIcon: attachment.appIcon } : {}),
+                      })),
+                    }
+                  : {}),
+                sessionId: resolvedSessionId ?? undefined,
+                ...(normalizedClientMessageId ? { queuedMessageId: normalizedClientMessageId } : {}),
+                ...(!(mobileNativeRuntimeBridge() || isPrivateNativeRuntimeView()) ? {
+                  suppressUserMessageLog,
+                  enableBrowserStream: effectiveStreamPreferences.browser,
+                  enableDesktopStream: shouldEnableDesktopStream,
+                  enableBrowserStreaming: effectiveStreamPreferences.browser,
+                  enableDesktopStreaming: shouldEnableDesktopStream,
+                } : {}),
+                ...(voiceMode ? { voiceMode: true } : {}),
+              },
+              signal: controller.signal,
+              onStart: streamId => {
+                activeStreamIdRef.current = streamId;
+              },
+              onEvent: event => {
+                if (!firstEventReceived) {
+                  firstEventReceived = true;
+                  setLoading(false);
+                  if (firstEventTimeoutId !== null) {
+                    clearTimeout(firstEventTimeoutId);
+                    firstEventTimeoutId = null;
                   }
-                : {}),
-              sessionId: resolvedSessionId ?? undefined,
-              ...(normalizedClientMessageId ? { queuedMessageId: normalizedClientMessageId } : {}),
-              ...(!(mobileNativeRuntimeBridge() || isPrivateNativeRuntimeView()) ? {
-                suppressUserMessageLog,
-                enableBrowserStream: effectiveStreamPreferences.browser,
-                enableDesktopStream: shouldEnableDesktopStream,
-                enableBrowserStreaming: effectiveStreamPreferences.browser,
-                enableDesktopStreaming: shouldEnableDesktopStream,
-              } : {}),
-              ...(voiceMode ? { voiceMode: true } : {}),
-            },
-            signal: controller.signal,
-            onStart: streamId => {
-              activeStreamIdRef.current = streamId;
-            },
-            onEvent: event => {
-              if (!firstEventReceived) {
-                firstEventReceived = true;
-                setLoading(false);
-                if (firstEventTimeoutId !== null) {
-                  clearTimeout(firstEventTimeoutId);
-                  firstEventTimeoutId = null;
+                  if (earlyReconcileTimeoutId !== null) {
+                    clearTimeout(earlyReconcileTimeoutId);
+                    earlyReconcileTimeoutId = null;
+                  }
                 }
-                if (earlyReconcileTimeoutId !== null) {
-                  clearTimeout(earlyReconcileTimeoutId);
-                  earlyReconcileTimeoutId = null;
-                }
-              }
-              processEventWrapper(event);
+                processEventWrapper(event);
+              },
             },
-          },
-          storedConversation,
-          currentSession?.id === resolvedSessionId ? currentSession : null,
-          isPublicRemoteContext
-        );
-        if (earlyReconcileTimeoutId !== null) {
-          clearTimeout(earlyReconcileTimeoutId);
-        }
-        if (firstEventTimeoutId !== null) {
-          clearTimeout(firstEventTimeoutId);
+            storedConversation,
+            currentSession?.id === resolvedSessionId ? currentSession : null,
+            isPublicRemoteContext
+          );
+        } finally {
+          if (earlyReconcileTimeoutId !== null) {
+            clearTimeout(earlyReconcileTimeoutId);
+          }
+          if (firstEventTimeoutId !== null) {
+            clearTimeout(firstEventTimeoutId);
+          }
         }
       };
 

@@ -6,6 +6,7 @@ import {
   type RemoteRouteIdentity,
   type RemoteRouteView,
 } from '@aglit-ai/types';
+import { getNativeRemoteDeviceId } from '@aglit-ai/public-api-client/browser-native-bootstrap';
 import { create } from 'zustand';
 
 import {
@@ -438,6 +439,12 @@ export const useRemoteRouteStore = create<RemoteRouteState>((set, get) => ({
       deviceId: nextState.deviceId,
     });
     if (areRemoteRouteSnapshotsEqual(currentSnapshot, nextState)) {
+      // The store can initialize before the native bridge. Resend its route
+      // only until native confirms the same employee; confirmation rehydrates.
+      const nativeDeviceId = getNativeRemoteDeviceId();
+      if (nativeDeviceId && nextState.deviceId && nativeDeviceId !== nextState.deviceId) {
+        dispatchRemoteRouteChanged(nextState, 'hydrate');
+      }
       return;
     }
     set(current => ({

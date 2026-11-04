@@ -2,14 +2,16 @@
 """Build the pinned Apache-2.0 Codex harness in an owned external build directory."""
 import argparse
 import hashlib
+import json
 import os
 import pathlib
 import re
 import shutil
 import subprocess
 
-REVISION = "6ff1e1ca3b30fc8b914720681fcf5fe62e95f856"  # rust-v0.166.0
 ROOT = pathlib.Path(__file__).resolve().parents[2]
+RELEASE = json.loads((ROOT / "packages/runtime-api/provider/codex-release.json").read_text())
+REVISION = RELEASE["revision"]
 
 
 def run(*args, cwd=None):
@@ -131,6 +133,9 @@ shutil.copytree(source / "src", crate / "src", dirs_exist_ok=True)
 manifest = (source / "Cargo.toml.in").read_text().replace("@CODEX_RS@", str(upstream / "codex-rs"))
 # Preserve the pinned upstream dependency replacements in this standalone crate.
 upstream_manifest = (upstream / "codex-rs/Cargo.toml").read_text()
+workspace_version = re.search(r'\[workspace.package\]\s*version = "([^"]+)"', upstream_manifest)
+if not workspace_version or workspace_version.group(1) != RELEASE["version"]:
+    raise SystemExit("Native Codex version differs from the shared runtime catalog")
 manifest += "\n" + upstream_manifest[upstream_manifest.index("[patch.crates-io]"):]
 (crate / "Cargo.toml").write_text(manifest)
 if not (crate / "Cargo.lock").exists():

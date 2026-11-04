@@ -1,6 +1,6 @@
 'use strict';
 // Preserve selector provenance before native allocation; new Mac output cleanup
-// is delegated only after terminal custody to the reference-aware collector.
+// is transaction-owned and never schedules a pool collector.
 const fs = require('node:fs'), path = require('node:path'), os = require('node:os'), crypto = require('node:crypto');
 const { execFileSync } = require('node:child_process');
 const files = require('./package-receipt-files.cjs');
@@ -42,9 +42,10 @@ function assertBuildReservation(reference, packageName, platform, sourceRoot, so
   const original = files.read(reference.evidence);
   need(original && original.sha256 === reference.sha256, 'Original package build reservation changed');
   const record = JSON.parse(original.bytes);
-  need(record.kind === 'aglit-native-package-build-operation-v1' && record.version === 1 && record.id === reference.id && record.packageName === packageName && record.platform === platform && record.sourceRoot === sourceRoot && record.source === source && record.state === 'building' && record.resourceJobId === (resourceJobId ?? null) && record.outputSuffix === (resourceJobId ?? record.id) && UUID.test(record.outputSuffix), 'Package build reservation differs from selected producer');
+  need(record.kind === 'aglit-native-package-build-operation-v1' && record.version === 1 && record.id === reference.id && record.packageName === packageName && record.platform === platform && record.sourceRoot === sourceRoot && record.source === source && record.state === 'building' && record.resourceJobId === (resourceJobId ?? null) && (record.outputSuffix === (resourceJobId ?? record.id) || record.outputLifecycleVersion === 1) && UUID.test(record.outputSuffix), 'Package build reservation differs from selected producer');
   need(path.basename(reference.evidence) === 'operation.json' && path.basename(path.dirname(reference.evidence)) === reference.id && path.basename(path.dirname(path.dirname(reference.evidence))) === '.package-operations-' + packageName, 'Original private package operation capsule required');
   const allocation = record.outputLifecycleVersion === 1 ? require('./package-output-allocation.cjs').original(path.dirname(reference.evidence), record.allocationSha256) : null;
+  need(record.outputSuffix === (resourceJobId ?? record.id) || allocation?.slot && allocation.outputSuffix === record.outputSuffix,'Original slot suffix differs');
   const outputs = plannedOutputs(sourceRoot, packageName, platform, record.outputSuffix, allocation);
   need(JSON.stringify(record.plannedOutputs) === JSON.stringify(outputs), 'Package build output reservation changed');
   return { outputSuffix: record.outputSuffix, outputs, allocation };
@@ -61,7 +62,7 @@ async function begin(options) {
   const resourceJobId = process.env.AGLIT_PIPELINE_RESOURCE_JOB_ID;
   need(resourceJobId === undefined || UUID.test(resourceJobId), 'Original Pipeline resource job identity required');
   const sourceAdmission = sourcePolicy?.buildAdmission(sourceRoot, packageName, platform) ?? null;
-  const id = crypto.randomUUID(), outputSuffix = resourceJobId ?? id;
+  const id = crypto.randomUUID();let outputSuffix = resourceJobId ?? id;
   const releaseRoot = path.join(home, '.aglit-ai', 'pipelines', 'release-artifacts');
   files.canonical(releaseRoot); fs.mkdirSync(releaseRoot, { recursive: true }); files.directory(releaseRoot);
   const root = path.join(releaseRoot, '.package-operations-' + packageName); await files.privateDirectory(root);
@@ -69,8 +70,10 @@ async function begin(options) {
   try { while (inventory.readSync() !== null) need(++entries <= 65536, 'Package operation metadata inventory budget reached; preserve original evidence'); } finally { inventory.closeSync(); }
   const capsule = path.join(root, id); files.exclusiveDirectory(capsule);
   const allocation = platform === 'mac' ? require('./package-output-allocation.cjs').plan({sourceRoot,packageName,platform,id,outputSuffix,capsule,home}) : null;
+  try {
+  if(allocation?.slot)outputSuffix=allocation.outputSuffix;
   const outputs = plannedOutputs(sourceRoot,packageName,platform,outputSuffix,allocation);
-  for (const output of Object.values(outputs).filter(Boolean)) { files.canonical(output); if (allocation?.version !== 2) need(!fs.existsSync(output), 'Reserved package output already exists; preserve original build'); }
+  for (const output of Object.values(outputs).filter(Boolean)) { files.canonical(output); if (allocation?.version !== 2 && !allocation?.slot) need(!fs.existsSync(output), 'Reserved package output already exists; preserve original build'); }
   const allocationSha256 = allocation ? files.hash(JSON.stringify(allocation)+'\n') : null;
   if (allocation) files.exclusive(path.join(capsule,'allocation.json'),JSON.stringify(allocation)+'\n');
   if (previous) files.exclusive(path.join(capsule, 'previous-package-receipt.json'), previous.bytes);
@@ -105,13 +108,27 @@ async function begin(options) {
     async finish(success) {
       need(!closed && typeof success === 'boolean' && (!success || published || !selectReceipt && archived), 'Original unfinished package build required');
       update({ state: success ? 'built' : 'build-attention', selectedReceiptPublished: published, finishedAt: new Date().toISOString(), nativeDescendantClosureVerified: false }); closed = true;
+      try {
       if (success && published && sourceAdmission) sourcePolicy.selectBuild({sourceRoot, packageName, capsule, record, builtBytes:completedBytes});
+      if (success && allocation && packageName === 'desktop-app') {
+        try { const result = await require('./package-expanded-stage.cjs').finish(capsule); console.log('[PackageOutput] Expanded staging: '+JSON.stringify(result)); }
+        catch { console.warn('[PackageOutput] Optional staging disposal unavailable; signed build remains selected.'); }
+      }
       if (success && windowsOutput) {
         try { return await require('./windows-build-output-custody.cjs').seal(windowsOutput,{record,operation:expected,builtBytes:completedBytes}); }
         catch { console.warn('[PackageOutput] Original Windows build result is complete; native asset witness deferred with all outputs preserved.'); return {disposition:'preserved',sourceRetirementAuthorized:false,nativeDescendantClosureVerified:false}; }
       }
+      } finally {
+      if (allocation?.slot) {
+        try { const c=require('./package-output-lifecycle.cjs').frozenContext(capsule,sourceRoot);const held=files.read(path.join(c.execution,'root.json')),native=held&&JSON.parse(held.bytes);if(native?.state==='closed'&&native.nativeRecordedProcessGroupsClosedVerified===true&&native.nativeDescendantClosureVerified===false&&require('./package-output-lifecycle.cjs').inspectGroups(c).closed)require('./package-output-slots.cjs').release(allocation); } catch { /* Unknown native outcome keeps its fixed slot reserved. */ }
+      }
+      }
 
     },
   };
+  } catch(error) {
+    if(allocation?.slot)try{require('./package-output-slots.cjs').release(allocation);}catch{/* Preserve only an unknown changed claim. */}
+    throw error;
+  }
 }
 module.exports = { begin, assets, validateBuild, plannedOutputs, assertBuildReservation, sourceHead };

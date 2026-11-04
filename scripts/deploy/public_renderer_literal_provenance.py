@@ -31,6 +31,10 @@ _INTRO_KEYS = ('titleLead', 'titleEnd', 'description', 'platformTitle',
                'platformDescription', 'personalPlanNotice', 'enterpriseLabel', 'enterpriseEmail')
 _INTRO_FREE_RELEASE_KEYS = ('description', 'platformTitle', 'platformDescription',
                            'personalPlanNotice', 'freeReleaseNotice', 'enterpriseLabel', 'enterpriseEmail')
+_INTRO_SUPPORT_KEYS = ('description', 'platformTitle', 'platformDescription',
+                       'personalPlanNotice', 'freeReleaseNotice', 'supportLabel', 'supportEmail')
+_INTRO_SUPPORT_CONTACT = b'"supportEmail": "support@aglit.ai"'
+_INTRO_SUPPORT_LINK = b'<a href={`mailto:${productIntro.supportEmail}`}>{productIntro.supportEmail}</a>'
 _INTRO_CONTACT = b'"enterpriseEmail": "support@aglit.ai"'
 _INTRO_IMPORT = b"import productIntro from './product-intro-copy.json';"
 _INTRO_LINK = b'<a href={`mailto:${productIntro.enterpriseEmail}`}>{productIntro.enterpriseEmail}</a>'
@@ -123,15 +127,21 @@ class Provenance:
                     result[key] = value
                 return result
             copy = json.loads(blobs[OPTIONAL_SOURCE_PATHS[0]], object_pairs_hook=unique)
-            self._intro_contact = (type(copy) is dict and tuple(copy) in (_INTRO_KEYS, _INTRO_FREE_RELEASE_KEYS)
-                and copy.get('enterpriseEmail') == 'support@aglit.ai'
-                and blobs[OPTIONAL_SOURCE_PATHS[0]].count(_INTRO_CONTACT) == 1
+            support = type(copy) is dict and tuple(copy) == _INTRO_SUPPORT_KEYS
+            field = 'supportEmail' if support else 'enterpriseEmail'
+            contact = _INTRO_SUPPORT_CONTACT if support else _INTRO_CONTACT
+            link = _INTRO_SUPPORT_LINK if support else _INTRO_LINK
+            self._intro_contact = (type(copy) is dict and tuple(copy) in (_INTRO_KEYS, _INTRO_FREE_RELEASE_KEYS, _INTRO_SUPPORT_KEYS)
+                and copy.get(field) == 'support@aglit.ai'
+                and blobs[OPTIONAL_SOURCE_PATHS[0]].count(contact) == 1
                 and _INTRO_IMPORT in blobs[OPTIONAL_SOURCE_PATHS[1]]
-                and _INTRO_LINK in blobs[OPTIONAL_SOURCE_PATHS[1]])
+                and link in blobs[OPTIONAL_SOURCE_PATHS[1]])
             if self._intro_contact:
                 self._intro_keys = tuple(copy)
+                self._intro_field = field.encode('ascii')
+                self._intro_expression = contact
                 self._rules.append(('product-intro-public-contact', OPTIONAL_SOURCE_PATHS[0],
-                    _INTRO_CONTACT, re.compile(rb'(?<![A-Za-z0-9_$])enterpriseEmail:'
+                    contact, re.compile(rb'(?<![A-Za-z0-9_$])' + self._intro_field + rb':'
                     rb'(?P<quote>[`\"\'])(?P<public1>support@aglit\.ai)(?P=quote)')))
         self._subscription_consumer = next((name for name in OPTIONAL_SOURCE_PATHS[3:5] if name in blobs), None)
         self._subscription_keys = ({
@@ -179,7 +189,7 @@ class Provenance:
                 if tuple(key.decode('ascii') for key, _ in fields) != self._intro_keys:
                     continue
                 binding = match['binding']
-                if fields[-1] != (b'enterpriseEmail', binding) or sum(value == binding for _, value in fields) != 1:
+                if fields[-1] != (self._intro_field, binding) or sum(value == binding for _, value in fields) != 1:
                     continue
                 begin, finish = match.span('public')
                 if not start <= begin < finish <= end:
@@ -187,7 +197,7 @@ class Provenance:
                 name = OPTIONAL_SOURCE_PATHS[0]
                 return {'role': 'product-intro-hoisted-public-contact', 'sourceCommit': self._source,
                         'sourcePath': name, 'sourceBlobSha256': self._hashes[name],
-                        'sourceExpressionSha256': _sha(_INTRO_CONTACT),
+                        'sourceExpressionSha256': _sha(self._intro_expression),
                         'contextSha256': _sha(match.group()), 'matchSha256': _sha(body[start:end]),
                         'start': start, 'end': end, 'maskStart': begin, 'maskEnd': finish}
         if self._subscription_contact:

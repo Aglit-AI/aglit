@@ -1153,10 +1153,12 @@ class SSESubscriptionManager {
 
     let session = this.sessions.get(sessionId);
 
-    // Auto-create session entry if we receive a global event for an unknown session
-    // (e.g., voice-initiated session that hasn't appeared in a snapshot yet).
-    // This ensures per-session subscription is established immediately.
-    if (!session && eventAgentId) {
+    // Only live activity can create an entry before its first snapshot (e.g. voice).
+    // Late title/message/tool receipts still hydrate history below, but cannot
+    // recreate an active invocation after a complete snapshot removed it.
+    const startsActivity = eventType === 'message_start' || eventType === 'text_delta' ||
+      eventType === 'tool_start' || eventType === 'follow_up_received';
+    if (!session && eventAgentId && startsActivity) {
       debugLog(
         `🆕 [SSEManager] Auto-creating session from global event: ${sessionId} (agent=${eventAgentId})`
       );

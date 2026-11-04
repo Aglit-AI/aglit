@@ -37,6 +37,8 @@ export type NativeProviderEvent = {
 };
 export type NativeSessionRunner = {
     run(message: string, signal: AbortSignal, clientMessageId?: string): Promise<string | void>;
+    /** False means no native input was enqueued; rejection means delivery is unconfirmed. */
+    followUp?(message: string, clientMessageId: string): Promise<boolean>;
     prepareVoice?(signal: AbortSignal): Promise<string>;
     observeVoiceTurn?(turnId: string, signal: AbortSignal): Promise<string>;
     releaseVoice?(): void;
@@ -60,6 +62,7 @@ export declare class NativeSessionStore {
     private readonly approvalTimeoutMs;
     private sessions;
     private active;
+    private textTurns;
     readonly eventStream: SessionEventStream;
     private writes;
     private approvals;
@@ -132,6 +135,7 @@ export declare class NativeSessionStore {
     isActive(sessionId: string): boolean;
     hasAcceptedMessage(sessionId: string, clientMessageId: string, text: string): boolean;
     private publish;
+    private followUp;
     assertCanRun(sessionId: string, text: string): void;
     run(sessionId: string, text: string, clientMessageId?: string, accepted?: () => void): Promise<void>;
     stop(sessionId: string): void;

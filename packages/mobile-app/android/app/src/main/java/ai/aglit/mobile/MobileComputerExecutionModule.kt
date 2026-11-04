@@ -1,5 +1,6 @@
 package ai.aglit.mobile
 
+import android.util.Log
 import com.facebook.react.bridge.Arguments
 import com.facebook.react.bridge.Promise
 import com.facebook.react.bridge.ReactApplicationContext
@@ -7,14 +8,72 @@ import com.facebook.react.bridge.ReactContextBaseJavaModule
 import com.facebook.react.bridge.ReactMethod
 import com.facebook.react.common.LifecycleState
 import com.facebook.react.modules.core.DeviceEventManagerModule
+import com.facebook.react.jstasks.HeadlessJsTaskConfig
+import com.facebook.react.jstasks.HeadlessJsTaskContext
+import com.facebook.react.jstasks.HeadlessJsTaskEventListener
 
 /** Lifetime protection for user-started work; this module does not execute tools. */
 class MobileComputerExecutionModule(private val context: ReactApplicationContext) :
-  ReactContextBaseJavaModule(context) {
+  ReactContextBaseJavaModule(context), HeadlessJsTaskEventListener {
   @Volatile private var invalidated = false
   private val ownedIds = mutableSetOf<String>() // Main/UI thread only.
+  private val jsTasks = mutableMapOf<String, Int>()
+  private var observingJsTasks = false
+  private val leaseEndListeners = mutableMapOf<String, MutableSet<() -> Unit>>()
+  private fun notifyLeaseEnded(id: String) { leaseEndListeners.remove(id)?.toList()?.forEach { it() } }
+
+  private fun finishJsTask(id: String) {
+    jsTasks.remove(id)?.let { HeadlessJsTaskContext.getInstance(context).finishTask(it) }
+  }
+
+  private fun expired(id: String, reason: String) {
+    Log.i("AglitComputerExecution", "Native execution expired: $reason")
+    ownedIds.remove(id)
+    notifyLeaseEnded(id)
+    finishJsTask(id)
+    if (!invalidated && context.hasActiveReactInstance()) {
+      context.getJSModule(DeviceEventManagerModule.RCTDeviceEventEmitter::class.java)
+        .emit("MobileComputerExecutionExpired", Arguments.createMap().apply {
+          putString("id", id)
+          putString("reason", reason)
+        })
+    }
+  }
+
+  override fun onHeadlessJsTaskStart(taskId: Int) {}
+
+  override fun onHeadlessJsTaskFinish(taskId: Int) {
+    // An unexpectedly finished JS task no longer protects RN's timer scheduler.
+    // Normal end/expiry removes the mapping before calling finishTask.
+    val id = jsTasks.entries.firstOrNull { it.value == taskId }?.key ?: return
+    jsTasks.remove(id)
+    MobileComputerExecutionService.end(id)
+    expired(id, "js_task_ended")
+  }
 
   override fun getName() = "MobileComputerExecutionModule"
+
+  // Internal app-native capability check, never exported to a website or tool.
+  // The caller is serialized on the UI thread with lease admission/expiry.
+  internal fun isLeaseActive(id: String): Boolean {
+    val owned = ownedIds.contains(id)
+    val headless = jsTasks.containsKey(id)
+    val active = context.hasActiveReactInstance()
+    val allowed = !invalidated && owned && headless && active
+    if (!allowed) Log.i("AglitComputerExecution", "Native lease unavailable: invalidated=$invalidated owned=$owned headless=$headless reactActive=$active")
+    return allowed
+  }
+
+  internal fun observeLeaseEnd(id: String, listener: () -> Unit): () -> Unit {
+    check(isLeaseActive(id)) { "Computer work lease ended" }
+    leaseEndListeners.getOrPut(id) { mutableSetOf() }.add(listener)
+    return {
+      leaseEndListeners[id]?.let { listeners ->
+        listeners.remove(listener)
+        if (listeners.isEmpty()) leaseEndListeners.remove(id)
+      }
+    }
+  }
 
   @ReactMethod fun addListener(eventName: String) {}
   @ReactMethod fun removeListeners(count: Int) {}
@@ -42,26 +101,31 @@ class MobileComputerExecutionModule(private val context: ReactApplicationContext
         promise.reject("EXECUTION_NOTIFICATIONS_REQUIRED", "Enable Computer work notifications before running work in the background.")
         return@runOnUiQueueThread
       }
+      if (!observingJsTasks) {
+        HeadlessJsTaskContext.getInstance(context).addTaskEventListener(this)
+        observingJsTasks = true
+      }
       ownedIds.add(id)
       MobileComputerExecutionService.begin(context, id, title.trim(), { error ->
         if (error != null) ownedIds.remove(id)
         if (!invalidated) {
           if (error == null) {
-            promise.resolve("foreground-service")
+            try {
+              check(ownedIds.contains(id) && context.hasActiveReactInstance()) { "Computer work ended before admission" }
+              jsTasks[id] = HeadlessJsTaskContext.getInstance(context).startTask(
+                HeadlessJsTaskConfig("AglitMobileComputerExecution", Arguments.createMap().apply { putString("id", id) }, 0L, true)
+              )
+              Log.i("AglitComputerExecution", "Native foreground-service lease admitted")
+              promise.resolve("foreground-service")
+            } catch (failure: Exception) {
+              ownedIds.remove(id); finishJsTask(id); MobileComputerExecutionService.end(id)
+              promise.reject("EXECUTION_UNAVAILABLE", "Android could not keep computer work active.", failure)
+            }
           } else {
             promise.reject("EXECUTION_UNAVAILABLE", "Android could not protect this work in the background.", error)
           }
         }
-      }, { reason ->
-        ownedIds.remove(id)
-        if (!invalidated && context.hasActiveReactInstance()) {
-          context.getJSModule(DeviceEventManagerModule.RCTDeviceEventEmitter::class.java)
-            .emit("MobileComputerExecutionExpired", Arguments.createMap().apply {
-              putString("id", id)
-              putString("reason", reason)
-            })
-        }
-      })
+      }, { reason -> expired(id, reason) })
     }
   }
 
@@ -75,7 +139,10 @@ class MobileComputerExecutionModule(private val context: ReactApplicationContext
   @ReactMethod
   fun end(id: String, success: Boolean, promise: Promise) {
     context.runOnUiQueueThread {
+      Log.i("AglitComputerExecution", "Native execution ended: success=$success owned=${ownedIds.contains(id)}")
       if (ownedIds.remove(id)) MobileComputerExecutionService.end(id)
+      notifyLeaseEnded(id)
+      finishJsTask(id)
       if (!invalidated) promise.resolve(null)
     }
   }
@@ -85,6 +152,10 @@ class MobileComputerExecutionModule(private val context: ReactApplicationContext
     context.runOnUiQueueThread {
       ownedIds.toList().forEach { MobileComputerExecutionService.end(it) }
       ownedIds.clear()
+      leaseEndListeners.keys.toList().forEach { notifyLeaseEnded(it) }
+      jsTasks.keys.toList().forEach { finishJsTask(it) }
+      if (observingJsTasks) HeadlessJsTaskContext.getInstance(context).removeTaskEventListener(this)
+      observingJsTasks = false
     }
     super.invalidate()
   }

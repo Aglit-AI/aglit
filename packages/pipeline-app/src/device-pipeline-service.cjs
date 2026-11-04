@@ -16,6 +16,7 @@ const exec=(command,args,options={})=>execFileAsync(command,args,{env:sessionCom
 const {compilePipelineConfig} = require('./pipeline-config.cjs');
 const {admitAgentAcceptance}=require('./pipeline-agent-acceptance.cjs');
 const {stepRepair,repairable,isRepairActive,parseRepairResult}=require('./pipeline-automatic-repair.cjs');
+const resourceRepair=require('./device-pipeline-resource-repair.cjs');
 const {validatePipelineResult,redactPipelineResult}=require('./device-pipeline-result.cjs');
 const {pipelineTargetMetadata}=require('./device-pipeline-metadata.cjs');
 const {createPipelineHistoryIndex}=require('./device-pipeline-history-index.cjs');
@@ -260,7 +261,14 @@ function createDevicePipelineService(options = {}) {
     record.configurationErrors=errors;
     return found;
   }
-  function publicRun(run){return projectRun(run,repo(run.repositoryId).repositoryUrl);}
+  function publicRun(run){
+    const output=projectRun(run,repo(run.repositoryId).repositoryUrl);
+    for(let index=0;index<run.commands.length;index++){
+      const group=resourceRepair.groupFor(state.resourceBlockages,run.commands[index].resourceRepair);
+      if(group)output.commands[index].resourceBlockage={id:group.id,kind:'local-disk',phase:group.clearedAt?'cleared':isRepairActive(group.repair)?group.repair.phase:'blocked',...(group.repair?.task?{task:{taskId:group.repair.task.taskId,runId:group.repair.task.runId}}:{})};
+    }
+    return output;
+  }
   function safePublicPipeline(value) {
     const {dependencyPaths,sourcePaths,publisherInputs,nodes,runIds,controlReceipts,legacyAdoption,legacyCompanionAdoption,...result}=value;
     const repository=repo(value.repositoryId);
@@ -601,17 +609,19 @@ function createDevicePipelineService(options = {}) {
   }
   async function repairRun(value,run){
     const policy=run.config.repair??{enabled:true,notify:true};
-    if(policy.enabled!==true&&!run.commands.some(command=>isRepairActive(command.repair)))return;
+    if(policy.enabled!==true&&!run.commands.some(command=>isRepairActive(command.repair)||resourceRepair.active(state.resourceBlockages,command.resourceRepair)))return;
     for(const command of run.commands){
       const node=run.nodes.find(item=>item.key===command.key),last=command.attempts.at(-1);
-      if(!node||(state.controllerDrain||repo(value.repositoryId).admissionHold)&&!isRepairActive(command.repair)||!isRepairActive(command.repair)&&((value.gates[node.key]??node.enabledByDefault)===false||!repairable(command)))continue;
+      const repairing=isRepairActive(command.repair)||resourceRepair.active(state.resourceBlockages,command.resourceRepair);
+      if(!node||(state.controllerDrain||repo(value.repositoryId).admissionHold)&&!repairing||!repairing&&((value.gates[node.key]??node.enabledByDefault)===false||!repairable(command)))continue;
       // Capacity selectors locate only this service's original private records; metadata alone never proves closure.
       const capacityId=command.status==='pending'?command.capacityWait?.attemptId:undefined;
-      let capacityClosed=false;
+      let capacityClosed=false,capacityReceipt;
       if(typeof capacityId==='string'&&/^[a-f0-9-]{36}$/.test(capacityId)){
         const directory=attemptDirectory(run,{id:capacityId}),launch=read(path.join(directory,'launch.json'),null),receipt=read(path.join(directory,'receipt.json'),null);
         capacityClosed=!!(launch&&receipt&&typeof launch.token==='string'&&/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(launch.token)&&launch.token===receipt.token&&launch.runId===run.id&&launch.sourceCommit===run.sourceCommit&&launch.configRevision===run.configRevision&&launch.script===node.command&&
           receipt.status==='waiting'&&receipt.closureConfirmed===true&&receipt.executionStarted===false&&typeof receipt.capacityReason==='string');
+        if(capacityClosed)capacityReceipt=receipt;
       }
       const originalAttemptId=capacityClosed?capacityId:last?.id;
       const context={pipelineId:run.pipelineId,runId:run.id,commandId:node.key,sourceCommit:run.sourceCommit,configRevision:run.configRevision,node:clone(node),
@@ -630,10 +640,40 @@ function createDevicePipelineService(options = {}) {
       }
       let local=last?.kind!=='remote'&&(!node.platform||node.platform===process.platform);
       if(local&&(node.employeeId||options.executionAdapter?.requiresRemote)){try{local=!!options.executionAdapter?.requiresRemote&&await options.executionAdapter.requiresRemote({pipelineId:run.pipelineId,node:clone(node)})===false;}catch{local=false;}}
+      if(local&&capacityClosed&&capacityReceipt.capacityReason==='low-space'&&!command.repair){
+        if(state.controllerDrain)continue;
+        state.resourceBlockages||={};
+        try{
+          const result=await resourceRepair.step({groups:state.resourceBlockages,context,observedAt:capacityReceipt.completedAt,policy,adapter:options.agentAdapter,
+            resolveContext:readResourceRepairContext,probe:probeResourceRepairCapacity,archive:group=>{const file=path.join(stateRoot,'resource-blockages',group.id+'.json'),previous=read(file,null);if(previous){if(JSON.stringify(previous)!==JSON.stringify(group))throw Error('Original resource blockage audit changed');}else atomic(file,group);},save:()=>{save();saveRun(run);},now});
+          if(result.reference)command.resourceRepair=result.reference;
+          if(result.active)command.waitReason='Waiting for the original-device disk unblock agent';else if(result.reason)command.waitReason=result.reason;
+        }catch{command.waitReason='Original-device disk unblock custody unavailable; existing task preserved';}
+        saveRun(run);continue;
+      }
       const result=await stepRepair({holder:command,policy,context,adapter:options.agentAdapter,save:()=>saveRun(run),now,local});
       if(last&&command.repair?.task)last.repairTask=clone(command.repair.task);
       if(result.retry){command.status='pending';delete command.retryAt;delete command.capacityRetryAt;delete command.waitReason;saveRun(run);}
     }
+  }
+  function readResourceRepairContext(selected){
+    const run=getRunRecord(selected.pipelineId,selected.runId),command=run.commands.find(value=>value.key===selected.commandId),node=run.nodes.find(value=>value.key===selected.commandId);
+    if(!command||!node?.command||run.sourceCommit!==selected.sourceCommit||run.configRevision!==selected.configRevision)throw Error('Original resource member source binding changed');
+    const directory=attemptDirectory(run,{id:selected.attemptId}),launch=read(path.join(directory,'launch.json'),null),receipt=read(path.join(directory,'receipt.json'),null);
+    if(!launch||!receipt||typeof launch.token!=='string'||!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(launch.token)||launch.token!==receipt.token||
+      launch.runId!==run.id||launch.sourceCommit!==run.sourceCommit||launch.configRevision!==run.configRevision||launch.script!==node.command||receipt.status!=='waiting'||
+      receipt.closureConfirmed!==true||receipt.executionStarted!==false||receipt.capacityReason!=='low-space')throw Error('Original closed resource member receipt unavailable');
+    return {pipelineId:run.pipelineId,runId:run.id,commandId:node.key,sourceCommit:run.sourceCommit,configRevision:run.configRevision,node:clone(node),
+      cwd:path.resolve(run.buildDirectory,run.packagePath),cacheDirectory:run.cacheDirectory,buildDirectory:run.buildDirectory,attemptId:selected.attemptId,
+      reason:'Native disk admission is waiting',readOnly:false,logPath:path.join(directory,'log.json'),receiptPath:path.join(directory,'receipt.json')};
+  }
+  function probeResourceRepairCapacity(selected){
+    const context=readResourceRepairContext(selected),launch=read(path.join(attemptDirectory({pipelineId:selected.pipelineId,id:selected.runId},{id:selected.attemptId}),'launch.json'),null);
+    const originalConfig=launch.nativeEnvironment?.AGLIT_PIPELINE_RUNNER_CONFIG;
+    // The controller's environment is not the original supervisor's capacity
+    // context. A legacy/default binding without a captured pointer stays unknown.
+    if(typeof originalConfig!=='string'||!path.isAbsolute(originalConfig))throw Error('Original captured capacity configuration unavailable');
+    return nativeStorage.assertCapacity(nativeStorage.configuration(context.buildDirectory,launch.nativeEnvironment?.AGLIT_PACKAGE_CD_STATE_DIRECTORY||launch.stateDirectory||stateRoot,originalConfig));
   }
   async function advance(value) {
     if(!value.activeRunId)return;
@@ -667,7 +707,7 @@ function createDevicePipelineService(options = {}) {
     }
     // Save all admission decisions before starting children. Distinct ready
     // branches may run together; joins wait for every predecessor's outcome.
-    for(const node of run.nodes){const command=run.commands.find(item=>item.id===node.key);if(command.status!=='pending'||isRepairActive(command.repair))continue;
+    for(const node of run.nodes){const command=run.commands.find(item=>item.id===node.key);if(command.status!=='pending'||isRepairActive(command.repair)||resourceRepair.active(state.resourceBlockages,command.resourceRepair))continue;
       if(!node.needs.every(key=>run.commands.find(item=>item.id===key).status==='succeeded'))continue;
       if(command.capacityRetryAt && Date.now()<command.capacityRetryAt)continue;
       delete command.capacityRetryAt;
@@ -789,7 +829,7 @@ function createDevicePipelineService(options = {}) {
     })();
     try{return await ticking;}finally{ticking=undefined;}
   }
-  function controllerOwnerReferences(){
+  function controllerOwnerReferences(retainedOwners){
     const owners=[];for(const value of Object.values(state.pipelines)){
       if(value.preparationHold)owners.push({pipelineId:value.id,attemptId:value.id+'-source',sourceCommit:value.sourceCommit,configRevision:value.configRevision,kind:'source',reference:{heldUnknown:true,reason:value.preparationHold}});
       if(!value.activeRunId)continue;const run=getRunRecord(value.id,value.activeRunId);
@@ -800,12 +840,26 @@ function createDevicePipelineService(options = {}) {
         if(attempt.kind==='command'){
           const directory=attemptDirectory(run,attempt),launchPath=path.join(directory,'launch.json'),receiptPath=path.join(directory,'receipt.json'),receipt=read(receiptPath,null);
           reference={launchPath,receiptPath,token:attempt.token,supervisorPath:supervisorPath(),heldUnknown:attempt.status==='interrupted'};
+          if(retainedOwners){
+            // A handoff resumes the original admission, not this generation's
+            // supervisor. Only the private, hash-bound owner snapshot can select
+            // that path; every other admission field must remain identical.
+            const retained=retainedOwners.find(owner=>owner.pipelineId===base.pipelineId&&owner.runId===base.runId&&owner.attemptId===base.attemptId);
+            const original=retained?.reference,launch=read(launchPath,null);
+            if(!retained||retained.kind!=='command'||retained.sourceCommit!==base.sourceCommit||retained.configRevision!==base.configRevision||
+              !original||typeof original.supervisorPath!=='string'||!path.isAbsolute(original.supervisorPath)||
+              JSON.stringify({...original,supervisorPath:reference.supervisorPath})!==JSON.stringify(reference)||
+              !launch||!receipt||launch.token!==attempt.token||receipt.token!==attempt.token||launch.runId!==run.id||
+              launch.sourceCommit!==run.sourceCommit||launch.configRevision!==run.configRevision)
+              throw Error('Original admitted command handoff binding changed');
+            reference=clone(original);
+          }
         }else if(attempt.kind==='agent')reference=attempt.task?{task:clone(attempt.task)}:{heldUnknown:true,admissionKey:attempt.id};
         else reference=attempt.execution?{execution:clone(attempt.execution)}:{heldUnknown:true,admissionKey:attempt.id};
         owners.push({...base,reference});
       }
     }
-    owners.push(...external().controllerOwnerReferences());return owners;
+    owners.push(...resourceRepair.owners(state.resourceBlockages),...external().controllerOwnerReferences());return owners;
   }
   async function controllerDrainInspection(){
     const owners=controllerOwnerReferences(),ownersSha256=digest(JSON.stringify(owners)),operationInFlight=Boolean(ticking)||mutationsPending>0,drainId=state.controllerDrain?.drainId||null,stateSha256=digest(JSON.stringify(state));
@@ -880,9 +934,10 @@ function createDevicePipelineService(options = {}) {
     if(!input||input.version!==1||!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(input.drainId||'')||!/^[a-f0-9]{64}$/.test(input.stateSha256||'')||typeof input.closedAt!=='string'||!Number.isFinite(Date.parse(input.closedAt))||Object.keys(input).some(key=>!['version','drainId','stateSha256','closedAt'].includes(key)))throw Error('Closed controller handoff receipt required');
     const stored=read(path.join(stateRoot,'controller-handoffs',input.drainId+'.json'),null);
     if(!stored||JSON.stringify(input)!==JSON.stringify(stored.receipt)||state.controllerDrain?.drainId!==input.drainId||digest(JSON.stringify(state))!==input.stateSha256)throw Error('Exact private controller handoff receipt and catalog revision required');
-    const owners=controllerOwnerReferences(),ownersSha256=digest(JSON.stringify(owners));if(ownersSha256!==stored.ownersSha256)throw Error('Frozen admitted controller owners changed before reattachment');
+    if(!Array.isArray(stored.owners)||stored.owners.length>64||digest(JSON.stringify(stored.owners))!==stored.ownersSha256)throw Error('Original private controller owner snapshot changed');
+    const owners=controllerOwnerReferences(stored.owners),ownersSha256=digest(JSON.stringify(owners));if(ownersSha256!==stored.ownersSha256)throw Error('Frozen admitted controller owners changed before reattachment');
     const proof=owners.length?await options.controllerOwnershipTransfer?.({phase:'resume',owners:clone(owners),ownersSha256}):{ownersSha256,proofSha256:digest('closed-empty-owner-set')};
-    if(!proof||proof.ownersSha256!==ownersSha256||!/^[a-f0-9]{64}$/.test(proof.proofSha256||'')||digest(JSON.stringify(state))!==input.stateSha256||digest(JSON.stringify(controllerOwnerReferences()))!==ownersSha256)throw Error('Original parent owner custody remains unconfirmed');
+    if(!proof||proof.ownersSha256!==ownersSha256||proof.proofSha256!==stored.transferProofSha256||!/^[a-f0-9]{64}$/.test(proof.proofSha256||'')||digest(JSON.stringify(state))!==input.stateSha256||digest(JSON.stringify(controllerOwnerReferences(stored.owners)))!==ownersSha256)throw Error('Original parent owner custody remains unconfirmed');
     external().reattachControllerCustody(proof.custodyHandles||[]);delete state.controllerDrain;controllerTransfer=undefined;if(activation){state.controllerActivation=clone(activation);activationAttached=activation.id;}save();return {stateSha256:digest(JSON.stringify(state)),previousStateSha256:input.stateSha256};
   }
   function closeControllerForHandoff(){
@@ -990,5 +1045,5 @@ function validateLogSnapshot(value){
   let previous=-1;for(const chunk of value.chunks){if(!chunk||!Number.isSafeInteger(chunk.sequence)||chunk.sequence<=previous||!['stdout','stderr'].includes(chunk.stream)||typeof chunk.text!=='string'||chunk.text.length>4096)throw Error('Invalid native command log chunk');previous=chunk.sequence;}
   if(!value.available&&(value.chunks.length||value.complete))throw Error('Unavailable native logs cannot claim completion');return clone({available:value.available,chunks:value.chunks,complete:value.complete,truncated:value.truncated});
 }
-function projectRun(run,repositoryUrl){const {buildDirectory,cacheDirectory,scriptDefinitions,sourcePaths,...value}=run;const output=clone(value);output.targetMetadata=pipelineTargetMetadata({config:run.config,repositoryUrl,packagePath:run.packagePath,sourceCommit:run.sourceCommit});for(const command of output.commands){for(const attempt of command.attempts){delete attempt.token;delete attempt.supervisorPid;delete attempt.execution;}}return output;}
+function projectRun(run,repositoryUrl){const {buildDirectory,cacheDirectory,scriptDefinitions,sourcePaths,...value}=run;const output=clone(value);output.targetMetadata=pipelineTargetMetadata({config:run.config,repositoryUrl,packagePath:run.packagePath,sourceCommit:run.sourceCommit});for(const command of output.commands){delete command.resourceRepair;for(const attempt of command.attempts){delete attempt.token;delete attempt.supervisorPid;delete attempt.execution;}}return output;}
 module.exports={createDevicePipelineService,validateRepositoryUrl:repositoryUrl,repositoryIdentity};

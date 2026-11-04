@@ -5,6 +5,11 @@
 // inputs. Keep their defining modules and conditional signer/schema imports.
 // Mac-only command reconciliation is not part of these Windows entrypoints.
 const WINDOWS_DEPLOY_INPUTS=Object.freeze([
+ 'scripts/deploy/prepare-mini-computer-cli.cjs',
+ 'scripts/deploy/customer-cli-bootstrap-vendors.json',
+ 'scripts/deploy/verify-cli-bootstrap-vendor.py',
+ 'scripts/deploy/npm-package-release.cjs',
+ 'scripts/deploy/scan-npm-release.py',
  'scripts/deploy/README-package-publication-windows-retirement.md',
  'scripts/deploy/README-windows-build-output-custody.md',
  'scripts/deploy/action-tools-artifact-cache.cjs',
@@ -93,6 +98,9 @@ const WINDOWS_DEPLOY_INPUTS=Object.freeze([
  'scripts/deploy/package-native-build-receipt.schema.json',
  'scripts/deploy/package-native-publication.schema.json',
  'scripts/deploy/package-output-allocation.cjs',
+ 'scripts/deploy/package-expanded-stage.cjs',
+ 'scripts/deploy/package-output-slots.cjs',
+ 'scripts/deploy/package-output-slots.schema.json',
  'scripts/deploy/package-output-build-capacity.cjs',
  'scripts/deploy/package-output-lifecycle.cjs',
  'scripts/deploy/package-output-reader-policy.cjs',

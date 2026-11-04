@@ -24,12 +24,15 @@ import { readNativePhysicalHostBinding } from '../../host-setup-shared/src/nativ
 import { CustomerGuestRestoreJournal } from './customer-guest-restore-journal';
 import { installCustomerTartRuntime, customerTartRelease, customerVendorTartRelease, type CustomerTartRelease } from './customer-tart-runtime';
 import { isCustomerControllerPackage } from './customer-host-package';
-import { acquireCustomerGuestBaseline } from './customer-guest-baseline';
+import {acquireCustomerCliBootstrap} from './customer-cli-bootstrap';
+import {parseCustomerCliBootstrap} from '../../host-setup-shared/src/contracts/customer-cli-bootstrap.cjs';
+import {installCustomerGuestLocalOwner} from './customer-guest-local-owner';
+import {customerMacHostTransportCommand} from './customer-mac-cli-bootstrap';
 import type { NativeCustomerGuestCustody, NativeCustomerGuestEnrollment } from './customer-mac-guest-authority';
 import { validateLocalMacGuestOptions } from './local-mac-guest';
 import {
   customerGuestSshOptions, customerGuestStopCommand, installCustomerGuestApp,
-  shellQuote, type CustomerGuestArtifact,
+  shellQuote,runCustomerGuestCommand,type CustomerGuestArtifact,
 } from './customer-mac-guest-provisioning';
 
 const execute = promisify(execFile);
@@ -316,11 +319,11 @@ export class CustomerMacGuestCustody implements NativeCustomerGuestCustody {
     if (!this.artifact) {
       const directory = await fs.promises.mkdtemp(path.join(this.root, 'publisher-'));
       if (isCustomerControllerPackage(path.join(this.deps.appBundle, 'Contents/Resources'))) {
-        // A thin host is never a guest runtime artifact. Acquire the separately
-        // enrolled immutable native baseline; no whole-controller copy fallback.
+        // The thin Host supplies only the qualified CLI bootstrap. The CLI
+        // selects the published Desktop runtime inside the original guest.
         const owner = await this.owner();
-        this.artifact = await acquireCustomerGuestBaseline(directory,
-          () => this.scope(owner, owner.hostBinding), this.cancellation.signal);
+        this.artifact = await acquireCustomerCliBootstrap(directory,
+          () => this.scope(owner, owner.hostBinding));
         await this.verifyPublisher(true);
         return this.artifact;
       }
@@ -661,11 +664,13 @@ export class CustomerMacGuestCustody implements NativeCustomerGuestCustody {
             previous.kind !== 'customer-local-factory-runtime-v1' || !sameIdentity(parseCustomerLocalOsPrincipal(previous.owner), runtime.owner) ||
             previous.hostEnrollmentId !== runtime.owner.hostBinding || previous.restoreId !== runtime.restoreId || previous.publisherTeamId !== team ||
             !Number.isSafeInteger(previous.expiresAt) || previous.expiresAt <= 0 || !/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(previous.revision) ||
-            !/^[a-f0-9]{64}$/.test(previous.installedAsarSha256) || !previous.artifact || !['file,sha256','file,nativeBaseline,sha256'].includes(Object.keys(previous.artifact).sort().join(',')) ||
+            !/^[a-f0-9]{64}$/.test(previous.installedAsarSha256) || !previous.artifact || !['file,sha256','file,nativeBaseline,sha256','cliBootstrap,file,sha256'].includes(Object.keys(previous.artifact).sort().join(',')) ||
             typeof previous.artifact.file !== 'string' || !previous.artifact.file.startsWith(this.root + path.sep) || path.resolve(previous.artifact.file) !== previous.artifact.file ||
             !/^[a-f0-9]{64}$/.test(previous.artifact.sha256) || canonicalDesktopJson(validateLocalMacGuestOptions(previous.options)) !== canonicalDesktopJson(runtime.options) ||
             canonicalDesktopJson(validateCustomerMacFactoryRuntimeProvenance(previous.factoryProvenance)) !== canonicalDesktopJson(runtime.provenance))
           throw new Error('The original mini computer could not be reopened');
+        if(previous.artifact.cliBootstrap&&parseCustomerCliBootstrap(previous.artifact.cliBootstrap).archiveSha256!==previous.artifact.sha256)
+          throw new Error('The original CLI bootstrap artifact changed');
       }
       if(runtime.continuedForUpdate&&(!previous||!runtime.continuation||factoryEnrollmentDigest(previous)!==runtime.continuation.enrollmentSha256||Date.now()>=previous.expiresAt))throw new Error('Original native update enrollment changed');
       await this.verifyPublisher(true);
@@ -1003,6 +1008,10 @@ export class CustomerMacGuestCustody implements NativeCustomerGuestCustody {
       const observed=await readFactoryHostGuestState({enrollment,ssh,destination,agentId:issued.runtime.continuation.rootAgentId,signal,assertLive:()=>this.assertLive(enrollment)});
       if(observed.bootSessionUuid!==issued.runtime.continuation.bootSessionUuid||observed.guestStateSha256!==issued.runtime.continuation.guestStateSha256)throw new Error('Original guest changed during native update; VM remains held');
       this.configurationStates.set(enrollment.revision,{state:'ready',agentId:observed.agentId});return;
+    }
+    if(enrollment.artifact.cliBootstrap){
+      await runCustomerGuestCommand('ssh',[...ssh,destination,customerMacHostTransportCommand()],()=>this.assertLive(enrollment),signal,6*60000,'install');
+      await installCustomerGuestLocalOwner({enrollment,sshArgs:ssh,destination,signal,assertLive:()=>this.assertLive(enrollment)});
     }
     await installCustomerGuestApp(enrollment.options.vmId, enrollment.artifact, enrollment.publisherTeamId, ssh, destination,
       () => this.assertLive(enrollment), signal, enrollment.options.guestApiPort);

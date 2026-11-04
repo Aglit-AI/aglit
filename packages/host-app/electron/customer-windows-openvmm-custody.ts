@@ -9,7 +9,7 @@ import type {Writable} from 'node:stream';
 import {readCustomerWindowsNativeFacts} from './customer-windows-native';
 import {runCustomerWindowsVerification} from './customer-windows-private-custody';
 import {customerWindowsVhdxGrowth} from './customer-windows-vhdx-growth';
-import {ensureCustomerWindowsPrivateDirectory,type CustomerWindowsGuestDependencies,type CustomerWindowsGuestRecord,type CustomerWindowsCustody} from './customer-windows-guest-custody';
+import {ensureCustomerWindowsPrivateDirectory,type CustomerWindowsGuestDependencies,type CustomerWindowsGuestRecord,type CustomerWindowsCustody,type CustomerWindowsInstallerConsoleContext} from './customer-windows-guest-custody';
 import type {CustomerWindowsGuestUser} from './customer-windows-guest-credential-policy';
 import {customerWindowsGuestProgram} from './customer-windows-guest-program';
 import {openVmmGuestUiProgram} from './customer-windows-openvmm-ui-program';
@@ -21,7 +21,22 @@ import sshBootstrap from './customer-windows-openvmm-guest-ssh.ps1';
 import originalAnswerCleanup from './customer-windows-openvmm-answer-cleanup.ps1';
 const answerMedia=require('./customer-windows-openvmm-answer-media.cjs');
 type OwnedEngine=ChildProcess&{stdin:Writable};
+function readOriginalMetadataBytes(file:string):Buffer{
+ const named=fs.lstatSync(file,{bigint:true});
+ if(!named.isFile()||named.isSymbolicLink()||named.nlink!==1n||named.size<1n||named.size>4096n||fs.realpathSync(file).toLowerCase()!==file.toLowerCase())throw Error('Bounded original OpenVMM metadata required');
+ const stamp=(v:typeof named)=>[v.dev,v.ino,v.nlink,v.size,v.mtimeNs,v.ctimeNs,v.birthtimeNs].join(':');
+ const fd=fs.openSync(file,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW);
+ try{
+  const held=fs.fstatSync(fd,{bigint:true});if(!held.isFile()||stamp(held)!==stamp(named))throw Error('Original held OpenVMM metadata required');
+  const bytes=Buffer.alloc(Number(held.size));let offset=0;
+  while(offset<bytes.length){const count=fs.readSync(fd,bytes,offset,bytes.length-offset,offset);if(!count)throw Error('Complete original OpenVMM metadata required');offset+=count;}
+  const after=fs.lstatSync(file,{bigint:true});
+  if(after.isSymbolicLink()||stamp(fs.fstatSync(fd,{bigint:true}))!==stamp(held)||stamp(after)!==stamp(held)||fs.realpathSync(file).toLowerCase()!==file.toLowerCase())throw Error('Original OpenVMM metadata changed');
+  return bytes;
+ }finally{fs.closeSync(fd);}
+}
 const live=new Map<string,OwnedEngine>();
+const sourceConsoleOwnership=new WeakMap<OwnedEngine,{record:Buffer;settings:Buffer;diskDev:bigint;diskIno:bigint}>();
 const uuid=/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
 type Settings={kind:'aglit-openvmm-development-v1'|'aglit-windows-openvmm-v1';user:CustomerWindowsGuestUser;sshPort:number;vncPort:number;prepared:boolean;installed:boolean;resources:CustomerVmResources;revision:number};
 async function digest(file:string,signal?:AbortSignal){signal?.throwIfAborted();const h=createHash('sha256');for await(const b of fs.createReadStream(file,{signal}))h.update(b);signal?.throwIfAborted();return h.digest('hex');}
@@ -207,7 +222,7 @@ export class CustomerWindowsOpenVmmCustody implements CustomerWindowsCustody {
  private async openOriginal(_display:'separate'|'headless',signal?:AbortSignal){
   signal?.throwIfAborted();await this.native();const r=await this.ownerRecord(),s=this.settings(),paths=await this.ownedPaths();if(live.get(this.root)?.exitCode===null)return;if(await this.readControlState()!=='stopped')throw Error('Original development owner must release the engine');this.booting=true;await this.recordUnattendedPreparation();await this.deps.assertConsent('open-mini-computer',r.vmId);const assets=await this.assetsVerified();const vmgs=path.join(paths.machine,'state.vmgs');signal?.throwIfAborted();
   const disk=path.join(paths.machine,'system.vhdx'),original=fs.lstatSync(disk,{bigint:true}),firstBoot=s.prepared&&!s.installed&&original.size===4194304n;
-  const recordBytes=fs.readFileSync(path.join(this.root,'current.json')),settingsBytes=fs.readFileSync(path.join(this.root,'settings.json'));
+  const recordBytes=readOriginalMetadataBytes(path.join(this.root,'current.json')),settingsBytes=readOriginalMetadataBytes(path.join(this.root,'settings.json'));
   if(JSON.stringify(JSON.parse(recordBytes.toString()))!==JSON.stringify(r)||JSON.stringify(JSON.parse(settingsBytes.toString()))!==JSON.stringify(s))throw Error('Original first-boot metadata changed');
   let diskFd:number|undefined,directLogFd:number|undefined;
   if(firstBoot){diskFd=fs.openSync(disk,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW);const held=fs.fstatSync(diskFd,{bigint:true}),header=Buffer.alloc(8);if(held.dev!==original.dev||held.ino!==original.ino||held.size!==4194304n||held.nlink!==1n||fs.readSync(diskFd,header,0,8,0)!==8||header.toString('ascii')!=='vhdxfile'){fs.closeSync(diskFd);throw Error('Original blank VHDX required');}}
@@ -226,7 +241,7 @@ export class CustomerWindowsOpenVmmCustody implements CustomerWindowsCustody {
   // not delay the Worker's native resume/failure observations.
   const c:OwnedEngine=firstBoot?spawn(assets.engine,args,{cwd:this.deps.profile,windowsHide:true,stdio:['pipe',directLogFd!,directLogFd!]}):spawn(assets.engine,args,{cwd:this.deps.profile,windowsHide:true,stdio:'pipe'});
   const runningFile=path.join(paths.machine,'running.json'),runningJson=JSON.stringify({pid:c.pid,vmId:r.vmId,sshPort:s.sshPort,vncPort:s.vncPort});
-  let launchFailure:Error|undefined;c.once('error',error=>{launchFailure=error;});c.stdin.on('error',()=>{});live.set(this.root,c);
+  let launchFailure:Error|undefined;c.once('error',error=>{launchFailure=error;});c.stdin.on('error',()=>{});live.set(this.root,c);if(process.env.NODE_ENV==='development')sourceConsoleOwnership.set(c,{record:recordBytes,settings:settingsBytes,diskDev:original.dev,diskIno:original.ino});
   const log=firstBoot?undefined:fs.createWriteStream(logPath,{flags:'a',mode:0o600});if(log){c.stdout!.pipe(log,{end:false});c.stderr!.pipe(log,{end:false});}
   c.once('close',code=>{if(live.get(this.root)===c)live.delete(this.root);log?.end();fs.writeFileSync(path.join(paths.machine,'engine-exit.json'),JSON.stringify({pid:c.pid,exitCode:code,at:Date.now()}),{mode:0o600});try{const st=fs.lstatSync(runningFile);if(st.isFile()&&!st.isSymbolicLink()&&st.nlink===1&&st.size<512&&fs.readFileSync(runningFile,'utf8')===runningJson)fs.unlinkSync(runningFile);}catch{};});
   if(c.pid)fs.writeFileSync(runningFile,runningJson,{mode:0o600});
@@ -255,7 +270,48 @@ export class CustomerWindowsOpenVmmCustody implements CustomerWindowsCustody {
  }
  async startHeadless(signal:AbortSignal){signal.throwIfAborted();await this.open('headless',signal);}
  async waitForGuestDesktop(signal:AbortSignal){const deadline=Date.now()+25*60*1000;while(Date.now()<deadline){signal.throwIfAborted();if(await this.readControlState()!=='running')throw Error('OpenVMM guest stopped during installation');try{const r=await this.ownerRecord();await this.runGuestProgram(this.settings().user,'',"[Console]::Write('ready')",{},{guestHardwareId:r.vmId,guestSid:null},15000,signal);return;}catch{signal.throwIfAborted();}await new Promise(r=>setTimeout(r,2000));}throw Error('OpenVMM Windows installation did not finish');}
- async stop(beforeStop?:()=>Promise<unknown>){await this.native();const r=await this.record();if(!r)return;const c=live.get(this.root);if(!c||c.exitCode!==null)return;await this.deps.assertConsent('stop-mini-computer',r.vmId);await beforeStop?.();await this.runGuestProgram(this.settings().user,'',"& shutdown.exe /s /t 0;[Console]::Write('shutdown-requested')",{},{guestHardwareId:r.vmId,guestSid:null},30000);await new Promise<void>((resolve,reject)=>{const timer=setTimeout(()=>reject(Error('Graceful OpenVMM shutdown remains unconfirmed')),75000);c.once('close',()=>{clearTimeout(timer);resolve();});if(c.exitCode!==null){clearTimeout(timer);resolve();}});}
+ async stop(beforeStop?:()=>Promise<unknown>){
+  await this.native();const r=await this.record();if(!r)return;
+  const c=live.get(this.root);if(!c||c.exitCode!==null)return;
+  await this.deps.assertConsent('stop-mini-computer',r.vmId);await beforeStop?.();
+  const settings=this.settings();await this.ownedPaths();await this.native();
+  if((await this.ownerRecord()).vmId!==r.vmId||live.get(this.root)!==c)throw Error('Original live OpenVMM owner required');
+  // Before installation there is no authenticated guest shutdown service yet.
+  // Use only this owner's existing engine pipe; keep disk, TPM and identity.
+  const request=async()=>{
+   if(settings.installed){await this.runGuestProgram(settings.user,'',"& shutdown.exe /s /t 0;[Console]::Write('shutdown-requested')",{},{guestHardwareId:r.vmId,guestSid:null},30000);return;}
+   if(this.settings().installed||live.get(this.root)!==c||c.exitCode!==null||!c.stdin.writable)throw Error('Original installer engine required');
+   await new Promise<void>((resolve,reject)=>c.stdin.write('quit\n',error=>error?reject(error):resolve()));
+  };
+  await new Promise<void>((resolve,reject)=>{
+   let settled=false;
+   const finish=(error?:Error)=>{if(settled)return;settled=true;clearTimeout(timer);c.off('close',closed);error?reject(error):resolve();};
+   const closed=()=>finish(),timer=setTimeout(()=>finish(Error('Graceful OpenVMM shutdown remains unconfirmed')),75000);
+   c.once('close',closed);
+   if(c.exitCode!==null||c.signalCode!==null){finish();return;}
+   void request().catch(error=>finish(error instanceof Error?error:Error('Original OpenVMM shutdown unavailable')));
+  });
+ }
+
+ async developmentInstallerConsole():Promise<CustomerWindowsInstallerConsoleContext>{
+  if(process.env.NODE_ENV!=='development'||require('electron').app.isPackaged)throw Error('Source installer console required');
+  await this.native();const record=await this.ownerRecord(),settings=this.settings(),paths=await this.ownedPaths(),assets=await this.assetsVerified();
+  const child=live.get(this.root),held=child&&sourceConsoleOwnership.get(child);
+  if(settings.installed||!child||!held||!Number.isSafeInteger(child.pid)||child.exitCode!==null||child.signalCode!==null)throw Error('Original owned installer engine required');
+  const directories=[this.deps.profile,this.root,paths.machine].map(file=>({file,stat:fs.lstatSync(file,{bigint:true})}));
+  const cancel=new AbortController(),closed=()=>cancel.abort();child.once('close',closed);
+  let released=false;
+  const assertCurrent=()=>{
+   this.deps.assertRuntime();
+   if(released||cancel.signal.aborted||live.get(this.root)!==child||child.exitCode!==null||child.signalCode!==null)throw Error('Original installer console lease expired');
+   for(const {file,stat} of directories){const now=fs.lstatSync(file,{bigint:true});if(!now.isDirectory()||now.isSymbolicLink()||now.dev!==stat.dev||now.ino!==stat.ino||fs.realpathSync(file).toLowerCase()!==file.toLowerCase())throw Error('Original installer console profile changed');}
+   const disk=fs.lstatSync(path.join(paths.machine,'system.vhdx'),{bigint:true});
+   if(!disk.isFile()||disk.isSymbolicLink()||disk.nlink!==1n||disk.dev!==held.diskDev||disk.ino!==held.diskIno||!readOriginalMetadataBytes(path.join(this.root,'current.json')).equals(held.record)||!readOriginalMetadataBytes(path.join(this.root,'settings.json')).equals(held.settings))throw Error('Original installer console custody changed');
+   this.assetHandle!.assertCurrent();
+  };
+  const dispose=()=>{if(released)return;released=true;child.off('close',closed);cancel.abort();};
+  try{assertCurrent();return Object.freeze({enginePid:child.pid!,parentPid:process.pid,enginePath:fs.realpathSync(assets.engine),parentPath:fs.realpathSync(process.execPath),profile:fs.realpathSync(this.deps.profile),sid:record.sid,port:settings.vncPort,signal:cancel.signal,assertCurrent,dispose});}catch(error){dispose();throw error;}
+ }
  async readResources():Promise<CustomerVmResourceState>{await this.ownerRecord();const s=this.settings();return{values:s.resources,limits:this.limits(),stopped:(await this.readControlState())==='stopped',editable:true,revision:s.revision};}
  async saveResources(value:unknown){await this.native();await this.ownerRecord();if(await this.readControlState()!=='stopped')throw Error('Stop original OpenVMM guest before changing resources');const s=this.settings(),v=parseCustomerVmResources(value,this.limits());if(v.display!==null)throw Error('Experimental display changes unavailable');s.resources=v;s.revision++;this.writeSettings(s);return this.readResources();}
  async readUpdatePreservation():Promise<Awaited<ReturnType<CustomerWindowsCustody['readUpdatePreservation']>>>{throw Error('OpenVMM release update preservation not qualified');}

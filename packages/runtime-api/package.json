@@ -71,6 +71,10 @@
       "types": "./provider/codex-node-adapter.d.cts",
       "default": "./provider/codex-node-adapter.cjs"
     },
+    "./provider/codex-model-catalog": {
+      "types": "./provider/codex-model-catalog.d.cts",
+      "default": "./provider/codex-model-catalog.cjs"
+    },
     "./provider/account-model": {
       "types": "./provider/account-model.d.cts",
       "default": "./provider/account-model.cjs"
@@ -144,6 +148,9 @@
       ],
       "provider/codex-node-adapter": [
         "provider/codex-node-adapter.d.cts"
+      ],
+      "provider/codex-model-catalog": [
+        "provider/codex-model-catalog.d.cts"
       ],
       "provider/account-model": [
         "provider/account-model.d.cts"

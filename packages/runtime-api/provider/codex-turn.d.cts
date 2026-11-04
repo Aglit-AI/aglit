@@ -17,6 +17,7 @@ export function runCodexTurn<Event extends { type: string } = CodexTurnEvent>(op
   progress?(): void;
   firstResponse?(): void;
   started?(turnId: string): void;
+  followUp?(send: (text: string, clientMessageId: string) => Promise<boolean>): () => void;
   message?(text: string): void;
   interrupted?(): void;
   timeoutMs?: number;
