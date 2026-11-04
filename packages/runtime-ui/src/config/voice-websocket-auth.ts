@@ -6,7 +6,7 @@ const encodeCredential = (value: string): string => {
   const bytes = new TextEncoder().encode(value);
   let binary = '';
   for (const byte of bytes) binary += String.fromCharCode(byte);
-  return btoa(binary).replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/, '');
+  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 };
 
 /** Browsers cannot set upgrade headers. Keep credentials in offered protocols, never in the URL. */
