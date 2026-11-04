@@ -3054,6 +3054,7 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
   };
 
   const renderSurface = () => {
+  console.log("[codex-resume-qa-startup]", { remoteAuthBootstrapReady, invitationReady: pendingInvitation.ready, shouldShowNativeLogin, hasSession, isRestoringSession, localComputerOpening: localComputers.opening, localComputerVisible: localComputers.visible, hasLocalComputer: Boolean(localComputers.active) });
   if (!remoteAuthBootstrapReady || !pendingInvitation.ready || isSwitchingAccount) {
     return (
       <View style={[styles.safeArea, styles.mobileWebShellLoading]}>
