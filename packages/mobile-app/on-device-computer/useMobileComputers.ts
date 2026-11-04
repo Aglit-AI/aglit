@@ -1,4 +1,3 @@
-// @refresh reset
 import * as Notifications from 'expo-notifications';
 import { isNativeTaskNotification, resolveNativeTaskNotification, selectNativeTaskNotificationTarget, setNativeTaskNotificationAccount, suspendNativeTaskNotifications } from './taskNotifications';
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -23,7 +22,12 @@ export function useMobileComputers(accountId: string | null, automatic: boolean,
   useEffect(() => { linuxPreviewDiagnostic(`visible=${visible};active=${!!active};registry=${!!registry};account=${!!accountId}`); }, [visible, active, registry, accountId]);
   const automaticAccount = useRef<string | null>(null);
   const explicitSelection = useRef<object | null>(null);
+  const registryAttempt = useRef(retry);
   useEffect(() => {
+    // Fast Refresh reapplies effects. Keep the admitted registry and selection
+    // when neither the account nor an explicit retry changed.
+    if (loaded?.scope === accountScope && registryAttempt.current === retry) return;
+    registryAttempt.current = retry;
     let alive = true;
     setLoaded(null); setActive(null); setVisible(false); setFailure(null); automaticAccount.current = null; explicitSelection.current = null;
     bindNativeCodexAccount();

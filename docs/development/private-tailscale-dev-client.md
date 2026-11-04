@@ -44,6 +44,14 @@ private-web,metro}`. Their logs and generated native outputs live under the
 owning Pipeline directory. Restart only the relevant owned agent after a helper
 change. Ordinary source changes use Vite HMR or Metro Fast Refresh.
 
+A prepared Metro working directory can still serve live source through symlinks.
+Check the real path of the entry, App and changed module before diagnosing a
+source mismatch. A running packager status does not prove updates compile: inspect
+the current bundle response and HMR update stream. Keep source mappings for shared
+crypto exports in Metro. Do not add `@refresh reset` to the computer registry hook
+or dispose an unchanged native binding when Fast Refresh reapplies its effects.
+
+
 The console renderer's HTML adapter (`serve-private-dev-renderer.cjs`, port
 58885) defaults to the existing Desktop Vite server on 58884. The Worker still
 owns authenticated document injection and API routing; source modules and the
