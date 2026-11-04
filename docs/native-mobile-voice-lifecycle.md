@@ -32,3 +32,21 @@ explicit End stopping microphone/playback activity. Record the installed
 version/build and the original video/audio/native logs. Test lock separately
 from Home backgrounding. Coordinate physical validation and authorized release
 with Agle; source checks alone are not release acceptance.
+
+Native Codex Voice uses its original thread's automatic handoffs for browser,
+file and terminal requests. The mobile voice session supplies that computer's
+tool context as an initial developer item; recognition text never starts a
+second client-side tool turn. Native speech `itemCompleted` transcript segments
+are saved as ordinary user and assistant cards in the same chat. Older native
+clients use `transcriptDone` until canonical realtime items are observed. Each
+publisher belongs to one original thread and call, and the store requires its
+active native voice owner before admitting speech. Transport and tool-turn
+failures leave a visible diagnostic card without replaying the request.
+
+The composer preloads the chat renderer once native voice becomes available.
+Voice preferences are read ahead of the tap and briefly cached for the same
+employee and device; native plan reads are coalesced within one account
+generation. The private Dev client needs both Metro Fast Refresh for native
+JavaScript and Vite HMR for the shared WebView. Verify their served source and
+update streams separately. A TestFlight installation can use this live Dev
+path; its installed version alone does not establish its current source.

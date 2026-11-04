@@ -41,6 +41,27 @@ export function useOAuthRealtimeVoice(
   const scope = useRef<string | null>(null);
   const preferenceRequest = useRef(0);
   const resolvingPreference = useRef(false);
+  const preference = useRef<{
+    resolve: NonNullable<UseOAuthRealtimeVoiceOptions['resolveProviderSettings']>;
+    agentId: string; deviceId?: string | null; at: number;
+    pending: Promise<ProviderModelSettings | null | undefined>;
+  } | null>(null);
+  const readPreference = useCallback((starting: UseOAuthRealtimeVoiceOptions) => {
+    const resolve = starting.resolveProviderSettings!;
+    const cached = preference.current;
+    if (cached?.resolve === resolve && cached.agentId === starting.agentId &&
+      cached.deviceId === starting.runtimeDeviceId && Date.now() - cached.at < 30000)
+      return cached.pending;
+    const entry = { resolve, agentId: starting.agentId, deviceId: starting.runtimeDeviceId,
+      at: Date.now(), pending: Promise.resolve().then(resolve) };
+    preference.current = entry;
+    void entry.pending.catch(() => { if (preference.current === entry) preference.current = null; });
+    return entry.pending;
+  }, []);
+  useEffect(() => {
+    if (!options.disabled && options.resolveProviderSettings)
+      void readPreference(options).catch(() => {});
+  }, [options.disabled, options.agentId, options.runtimeDeviceId, options.resolveProviderSettings, readPreference]);
   const activeAgentId = useVoiceServiceStore(state => state.activeAgentId);
   const activeSessionId = useVoiceServiceStore(state => state.activeSessionId);
   const stop = useCallback(() => {
@@ -66,6 +87,8 @@ export function useOAuthRealtimeVoice(
       if (!sessionId || !starting.agentId)
         throw new Error('Select a chat before starting voice.');
       const request = ++preferenceRequest.current;
+      setError(null);
+      setRecordingState('connecting');
       const preferenceIsCurrent = () =>
         request === preferenceRequest.current && !callbacks.current.disabled && !call.current &&
         callbacks.current.agentId === starting.agentId &&
@@ -76,23 +99,37 @@ export function useOAuthRealtimeVoice(
       if (starting.resolveProviderSettings) {
         resolvingPreference.current = true;
         try {
-          providerSettings = await starting.resolveProviderSettings();
+          providerSettings = await readPreference(starting);
         } catch (cause) {
-          if (!preferenceIsCurrent()) return;
+          if (!preferenceIsCurrent()) {
+            if (request === preferenceRequest.current) stop();
+            return;
+          }
           setError(cause instanceof Error ? cause.message : 'Unable to read team voice.');
           setRecordingState('error');
           throw cause;
         } finally {
           if (request === preferenceRequest.current) resolvingPreference.current = false;
         }
-        if (!preferenceIsCurrent()) return;
+        if (!preferenceIsCurrent()) {
+          if (request === preferenceRequest.current) stop();
+          return;
+        }
       }
       const voiceSettings = {
         ...providerSettings,
         ttsVoice: starting.ttsVoiceOverride ?? providerSettings?.ttsVoice,
       };
       // Reject unsupported preferences before acquiring microphone ownership.
-      const voice = selectEmployeeRealtimeVoice(voiceSettings, OPENAI_CODEX_REALTIME_VOICE_CATALOG).voice;
+      let voice: ReturnType<typeof selectEmployeeRealtimeVoice>['voice'];
+      try {
+        voice = selectEmployeeRealtimeVoice(voiceSettings, OPENAI_CODEX_REALTIME_VOICE_CATALOG).voice;
+      } catch (cause) {
+        stop();
+        setError(cause instanceof Error ? cause.message : 'Unable to read team voice.');
+        setRecordingState('error');
+        throw cause;
+      }
       stopActiveBrowserVoice?.();
       stopActiveBrowserVoice = stop;
       setError(null);
@@ -156,7 +193,7 @@ export function useOAuthRealtimeVoice(
         throw cause;
       }
     },
-    [stop]
+    [stop, readPreference]
   );
   useEffect(() => {
     return stop;

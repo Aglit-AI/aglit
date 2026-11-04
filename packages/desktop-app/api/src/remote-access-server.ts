@@ -30,7 +30,7 @@ import { PathManager } from './utils/path-manager';
 import { copyLoopbackAuthorizationHeaders } from './utils/loopback-authorization-headers';
 import { createSubdomainResolver } from './middleware/subdomain-resolver-middleware';
 import { runtimeApiAuthorization } from './middleware/local-sdk-http-authorization';
-import { remoteAccessSecurity, type RemoteAccessRequest } from './middleware/remote-api-access-security-middleware';
+import { remoteAccessSecurity, verifyGoogleAccessToken, type RemoteAccessRequest } from './middleware/remote-api-access-security-middleware';
 import { mountRemoteChannelBoundary } from './middleware/remote-channel-boundary';
 import {
   isRemoteAccessAuthPath,
@@ -3058,6 +3058,45 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
  * Start the remote access server
  * The Cloudflare tunnel points directly to this server.
  */
+const VOICE_WEBSOCKET_PROTOCOL = 'aglit-voice-v1';
+const REMOTE_VOICE_WEBSOCKET_PATHS = new Set([
+  '/remote-access/api/voice/ws',
+  '/remote-access/user/api/voice/ws',
+  '/remote-access/public/api/voice/ws',
+]);
+
+function readVoiceUpgradeProtocols(header: string | string[] | undefined): {
+  sessionToken: string | null;
+  userToken: string | null;
+  hasCredentials: boolean;
+} {
+  if (header === undefined) return { sessionToken: null, userToken: null, hasCredentials: false };
+  if (typeof header !== 'string' || header.length > 12000) throw new Error('Invalid voice protocols');
+  const protocols = header.split(',').map(value => value.trim());
+  const sessionPrefix = 'aglit-voice-session-v1.';
+  const userPrefix = 'aglit-voice-user-v1.';
+  const sessions = protocols.filter(value => value.startsWith(sessionPrefix));
+  const users = protocols.filter(value => value.startsWith(userPrefix));
+  if (sessions.length === 0 && users.length === 0)
+    return { sessionToken: null, userToken: null, hasCredentials: false };
+  if (protocols[0] !== VOICE_WEBSOCKET_PROTOCOL || sessions.length > 1 || users.length > 1)
+    throw new Error('Invalid voice credential protocols');
+  const decode = (encoded: string): string => {
+    if (!/^[A-Za-z0-9_-]{1,5462}$/.test(encoded)) throw new Error('Invalid voice credential');
+    const bytes = Buffer.from(encoded, 'base64url');
+    if (bytes.toString('base64url') !== encoded || bytes.length > 4096)
+      throw new Error('Invalid voice credential');
+    const value = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+    if (!value || /[\x00-\x20\x7f]/.test(value)) throw new Error('Invalid voice credential');
+    return value;
+  };
+  return {
+    sessionToken: sessions[0] ? decode(sessions[0].slice(sessionPrefix.length)) : null,
+    userToken: users[0] ? decode(users[0].slice(userPrefix.length)) : null,
+    hasCredentials: true,
+  };
+}
+
 export async function startRemoteAccessServer(config: RemoteAccessServerConfig = {}): Promise<any> {
   const port = config.port || parseInt(process.env.REMOTE_ACCESS_SERVER_PORT || '49118', 10);
   // Keep startup permissions minimal by defaulting to loopback.
@@ -3103,14 +3142,33 @@ export async function startRemoteAccessServer(config: RemoteAccessServerConfig =
         }
 
         // Voice WebSocket endpoint
-        if (pathname === REMOTE_ACCESS_API_PREFIX + '/voice/ws') {
+        if (REMOTE_VOICE_WEBSOCKET_PATHS.has(pathname)) {
           // For remote access paths, validate the remote session token
           const isRemotePath = pathname.startsWith('/remote-access/');
           if (isRemotePath) {
+            let voiceProtocols: ReturnType<typeof readVoiceUpgradeProtocols>;
+            try {
+              voiceProtocols = readVoiceUpgradeProtocols(request.headers['sec-websocket-protocol']);
+            } catch {
+              socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n');
+              socket.destroy();
+              return;
+            }
+            const headerSession = typeof request.headers['x-aglit-remote-session'] === 'string'
+              ? request.headers['x-aglit-remote-session'].trim() : '';
+            const querySession = url.searchParams.get('session')?.trim() || '';
+            const queryRemoteSession = url.searchParams.get('remoteSession')?.trim() || '';
+            if (voiceProtocols.sessionToken &&
+                [headerSession, querySession, queryRemoteSession].some(value => value && value !== voiceProtocols.sessionToken)) {
+              socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n');
+              socket.destroy();
+              return;
+            }
             // Check header first (from worker proxy), then query params (direct connection in local dev)
             const remoteSessionToken =
-              (request.headers['x-aglit-remote-session'] as string | undefined)?.trim() ||
-              url.searchParams.get('session')?.trim() ||
+              voiceProtocols.sessionToken ||
+              headerSession ||
+              querySession ||
               '';
             const signature = url.searchParams.get('_sig')?.trim();
             const nonce = url.searchParams.get('_nonce')?.trim();
@@ -3181,12 +3239,27 @@ export async function startRemoteAccessServer(config: RemoteAccessServerConfig =
                 socket.destroy();
                 return;
               }
+              const userTokens = [
+                typeof request.headers['x-aglit-user-token'] === 'string'
+                  ? request.headers['x-aglit-user-token'].trim() : '',
+                voiceProtocols.userToken ?? '',
+                url.searchParams.get('token')?.trim() ?? '',
+              ].filter(Boolean);
+              if (new Set(userTokens).size === 1 && userTokens[0] &&
+                  userTokens[0].length <= 4096 && !/[\x00-\x20\x7f]/.test(userTokens[0])) {
+                const verifiedUser = await verifyGoogleAccessToken(userTokens[0]);
+                if (verifiedUser?.email?.toLowerCase() === session.userEmail.toLowerCase())
+                  (request as any).__verifiedVoiceUserToken = userTokens[0];
+              }
               const { key, peerSigningFingerprint } = await remoteSessionService.getEncryptionContext(session.sessionId);
               // Principal comes from the validated session, never URL/header claims.
               (request as any).userEmail = session.userEmail;
               (request as any).__e2eEncryptionKey = key;
               (request as any).__e2eRequestNonce = nonce;
               (request as any).__e2ePeerSigningFingerprint = peerSigningFingerprint;
+              (request as any).__verifiedRemoteVoiceSessionId = session.sessionId;
+              if (voiceProtocols.hasCredentials)
+                request.headers['sec-websocket-protocol'] = VOICE_WEBSOCKET_PROTOCOL;
             } catch (error) {
               console.error(`❌ [VoiceWS] Session validation error:`, error);
               socket.write('HTTP/1.1 500 Internal Server Error\r\n\r\n');
