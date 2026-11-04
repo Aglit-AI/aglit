@@ -51,6 +51,6 @@ export interface PrivateNativeRuntimeBridge {
   openComputer?(): Promise<void>;
   /** Opens the app-owned account flow from the existing shared account control. */
   signIn?(): Promise<void>;
-  /** Compatibility alias: opens the native account screen; native code owns OAuth. */
+  /** Starts the selected provider directly through native OAuth, without another picker. */
   signInWithProvider?(provider: MobileAccountAuthProvider): Promise<void>;
 }

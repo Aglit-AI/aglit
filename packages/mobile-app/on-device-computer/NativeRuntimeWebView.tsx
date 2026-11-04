@@ -1,9 +1,10 @@
+import { signInToMobileAccount } from './mobileAccountAuth';
 import { MOBILE_PROVIDER_SIGN_IN_TIMEOUT_MS } from '../../host-setup-shared/src/contracts/mobile-agent-setup';
 import { createComputerDocumentBridge } from './computerDocumentBridge';
 import { MOBILE_WEB_SURFACE_CSS } from '../utils/mobileWebSurface';
 import type { MobileComputersBridge } from '../../host-setup-shared/src/contracts/mobile-computers';
 import { useEffect, useMemo, useRef } from 'react';
-import { AppState, BackHandler, Keyboard, Linking, NativeModules, Platform, StyleSheet } from 'react-native';
+import { Alert, AppState, BackHandler, Keyboard, Linking, NativeModules, Platform, StyleSheet } from 'react-native';
 import { buildMobileWebViewAppStateScript } from '../utils/mobileWebViewDocumentBridge';
 import { useMobileLegalDocuments } from '../components/MobileLegalDocuments';
 import { externalMobileWebUrl, mobileWebNavigationDecision } from '../utils/mobileWebViewSecurity';
@@ -81,7 +82,7 @@ function bootstrap(origin: string, secret: string, openComputer: boolean, connec
     function closeStream(id){streams.delete(id);post(id,'close');}
     function call(method,payload){return new Promise(function(resolve,reject){
       if(!alive){reject(new Error('Native runtime disconnected'));return;}
-      var id='request-'+(++sequence),timer=setTimeout(function(){pending.delete(id);post(id,'cancel');reject(new Error('Native request timed out'));},method==='setupConnect'?${MOBILE_PROVIDER_SIGN_IN_TIMEOUT_MS + 240000}:method==='setupSave'?180000:60000);
+      var id='request-'+(++sequence),timer=setTimeout(function(){pending.delete(id);post(id,'cancel');reject(new Error('Native request timed out'));},method==='signInWithProvider'?300000:method==='setupConnect'?${MOBILE_PROVIDER_SIGN_IN_TIMEOUT_MS + 240000}:method==='setupSave'?180000:60000);
       pending.set(id,{resolve:resolve,reject:reject,timer:timer});post(id,method,payload);
     });}
     function invalidate(){if(!alive)return;alive=false;
@@ -432,12 +433,8 @@ export function NativeRuntimeWebView({ authorized = true, nativeRuntime, sourceU
       }
       else if (frame.method === 'connect') { if (!nativeRuntime.connect) throw new Error('Native connection is unavailable'); await nativeRuntime.connect(); }
       else if (frame.method === 'signInWithProvider') {
-        if (!record(frame.payload) || Object.keys(frame.payload).join(',') !== 'provider' ||
-            typeof frame.payload.provider !== 'string' || !['google', 'apple', 'facebook', 'x'].includes(frame.payload.provider)) {
-          throw new Error('Invalid account sign-in request');
-        }
         if (!activeRef.current || !onSignIn) throw new Error('Sign-in is unavailable');
-        onSignIn();
+        await signInToMobileAccount(frame.payload);
       }
       else if (frame.method === 'signIn') { if (!activeRef.current || !onSignIn) throw new Error('Sign-in is unavailable'); onSignIn(); }
       else if (frame.method === 'openComputer') { if (!onOpenComputer) throw new Error('Computer view is unavailable'); onOpenComputer(); }
@@ -483,7 +480,16 @@ export function NativeRuntimeWebView({ authorized = true, nativeRuntime, sourceU
     onLoadProgress={Platform.OS === 'android' ? () => { ref.current?.injectJavaScript(documentBootstrap); } : undefined}
     onShouldStartLoadWithRequest={request => {
       if (request.url === 'aglit-mobile://close-chat' || request.url.startsWith('aglit-mobile://close-chat?')) {
-        if (request.isTopFrame !== false && activeRef.current && host.current.document) onClose?.();
+        if (request.isTopFrame !== false && activeRef.current && host.current.document) {
+          const target = new URL(request.url);
+          if (target.search) {
+            const selected = /^\?provider=(google|apple|facebook|x)$/.exec(target.search);
+            if (!selected || !onSignIn) return false;
+            void signInToMobileAccount({ provider: selected[1] }).catch(() => {
+              Alert.alert('Unable to sign in', 'Please try signing in again.');
+            });
+          } else onClose?.();
+        }
         return false;
       }
       // Only user-clicked external pages may leave the trusted runtime document.

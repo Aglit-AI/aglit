@@ -143,9 +143,10 @@ existing authenticated bootstrap and chat reads.
 
 Signed-out mobile Account navigation reveals the existing native sign-in screen
 over the retained computer surface. Native code owns OAuth, credentials and
-encryption keys. Older installed clients can use the existing app-owned
-`aglit-mobile://close-chat` handoff from the shared login dialog; no new provider
-RPC is required. Optional Aglit sign-in must remain available while the local
+encryption keys. A provider button preserves its selection and starts that provider's native
+OAuth directly; it must not open a second provider picker. Older WebView documents
+can use the app-owned `aglit-mobile://close-chat?provider=google` handoff, handled
+by the HMR-updated native JavaScript without replacing the mounted document. Optional Aglit sign-in must remain available while the local
 computer is opening or has failed. The explicit `aglit-ai://account` app link
 opens that same native screen without resetting the computer or its WebView.
 Failed provider startup must clear the busy state and render an error rather
