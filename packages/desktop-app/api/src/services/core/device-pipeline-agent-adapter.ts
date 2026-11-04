@@ -19,11 +19,13 @@ import { hasProviderInvocationOwnerForSession } from '../chat/chat-orchestrator-
 import { readTaskRunActivity } from '../task/task-run-activity';
 import { SystemSettingsService } from '../system-settings-service';
 import { normalizeProviderInput, normalizeProviderReasoningEffort, PROVIDER_DEFAULT_MODEL_SELECTION } from '@aglit-ai/types';
+import { verifyPipelineQaEvidence } from './device-pipeline-qa-evidence';
 
 type PipelineAgentTask = { taskId: string; runId: string; sessionId?: string; status?: string; nativeStatus?: string; agentId?: string; workspaceId?: string; deviceId?: string; ownerEmail?: string };
 type PipelineAgentAdmission = {
   instruction: string; admissionKey: string; pipelineId: string; runId: string;
-  commandId: string; sourceCommit: string; configRevision: string; cwd: string; repair?: boolean; node?: {employeeId?:string};
+  commandId: string; sourceCommit: string; configRevision: string; cwd: string; repair?: boolean;
+  node?: Pick<import('../../../../../pipeline-app/src/pipeline-config.cjs').PipelineNode, 'employeeId' | 'acceptance' | 'agentModel'>;
 };
 
 /** Agent workflows use the same durable admission and outcomes as local tasks.
@@ -71,10 +73,11 @@ export function createDevicePipelineAgentAdapter(dependencies: DependencyContain
       // Pipeline work belongs to this device, including its current model
       // selection. A managed employee's authored defaults must not replace it.
       const configured = (await systemSettings.getSettings()).providerSettings;
-      const provider = normalizeProviderInput(configured?.chatProvider);
+      const requested = input.node?.agentModel;
+      const provider = normalizeProviderInput(requested?.provider ?? configured?.chatProvider);
       if (!provider) throw Error('Configure a model provider on the original pipeline device');
-      const chatModel = configured?.chatModel?.trim() || PROVIDER_DEFAULT_MODEL_SELECTION;
-      const reasoningEffort = normalizeProviderReasoningEffort(configured?.reasoningEffort);
+      const chatModel = (requested?.model ?? configured?.chatModel?.trim()) || PROVIDER_DEFAULT_MODEL_SELECTION;
+      const reasoningEffort = normalizeProviderReasoningEffort(requested?.reasoningEffort ?? configured?.reasoningEffort);
       const message = [
         input.instruction,
         '',
@@ -83,6 +86,9 @@ export function createDevicePipelineAgentAdapter(dependencies: DependencyContain
         `The selected source commit is ${input.sourceCommit}; configuration revision is ${input.configRevision}.`,
         'Preserve other active work, task identity, credentials, and deployment gates.',
         'Collect actual command or store evidence. Report unavailable evidence precisely; do not invent outcomes.',
+        ...(input.node?.acceptance && input.node.acceptance.target !== 'iris' ? [
+          'Each passed QA case must cite an original /session-assets/ screenshot returned by a successful device tool in this task session. Prior sessions, arbitrary URLs and prose are not native execution proof.',
+        ] : []),
       ].join('\n');
       admissionStarted=true;
       const task = await tasks.createTask({
@@ -110,6 +116,7 @@ export function createDevicePipelineAgentAdapter(dependencies: DependencyContain
         trigger: { kind: 'manual', key: `pipeline:${input.admissionKey}`, payload: {
           pipelineId: input.pipelineId, pipelineRunId: input.runId, commandId: input.commandId,
           sourceCommit: input.sourceCommit, configRevision: input.configRevision, cwd: input.cwd,
+          ...(input.node?.acceptance && input.node.acceptance.target !== 'iris' ? { pipelineQa: true } : {}),
         } },
         priority: 'p2', resourceKey: `${input.repair?'pipeline-repair':'pipeline'}:${input.pipelineId}:${input.commandId}`,
       });
@@ -146,6 +153,7 @@ export function createDevicePipelineAgentAdapter(dependencies: DependencyContain
         agentId:reference.agentId,workspaceId:reference.workspaceId,deviceId:reference.deviceId,ownerEmail:reference.ownerEmail };
       let status:string=run.state;
       let result: { message: string; truncated: boolean } | undefined;
+      let qaError: string | undefined;
       if(['succeeded','failed','cancelled'].includes(run.state)){
         const detail=await tasks.getTaskRunDetail(reference.taskId,reference.runId);
         if(!run.finishedAt||!detail||detail.run.id!==reference.runId||detail.run.taskId!==reference.taskId||!reference.agentId||!detail.run.finishedAt){status='running';}
@@ -161,8 +169,9 @@ export function createDevicePipelineAgentAdapter(dependencies: DependencyContain
             // separately so expanding a pipeline result does not fabricate a summary.
             try {
               const conversation = await history.getConversationById(detail.run.chatSessionId, reference.agentId, {
-                includeMessages: true, includeToolExecutions: false, includeFullToolData: false,
+                includeMessages: true, includeToolExecutions: run.payload?.pipelineQa === true, includeFullToolData: false,
                 messageLimit: 30, messageOffset: 0,
+                toolExecutionLimit: 256, toolExecutionOffset: 0,
               });
               if (conversation?.id === detail.run.chatSessionId && conversation.agentId === reference.agentId &&
                   conversation.sessionContext.taskId === reference.taskId) {
@@ -176,6 +185,12 @@ export function createDevicePipelineAgentAdapter(dependencies: DependencyContain
                 if (reply && typeof reply.content === 'string') {
                   const message = sanitizeToolResponseForStorage(reply.content);
                   result = { message: message.slice(0, 32768), truncated: message.length > 32768 };
+                  if (status === 'succeeded' && run.payload?.pipelineQa === true) {
+                    qaError = verifyPipelineQaEvidence({ message, sessionId: conversation.id,
+                      agentId: reference.agentId, startedAt: detail.run.startedAt, finishedAt: detail.run.finishedAt,
+                      tools: conversation.toolExecutions }) ?? undefined;
+                    if (qaError) status = 'failed';
+                  }
                 }
               }
             } catch { /* Missing history is unavailable output, never a successful invented reply. */ }
@@ -187,7 +202,7 @@ export function createDevicePipelineAgentAdapter(dependencies: DependencyContain
       return {
         status, task, ...(result ? { result } : {}), closureConfirmed:['succeeded','failed','cancelled'].includes(status), ...(completedAt && status!=='running' ? { completedAt } : {}),
         log: `Agent task: ${task.taskId}\nRun: ${task.runId}\n${task.sessionId ? `Session: ${task.sessionId}\n` : ''}Workflow status: ${status}\nDurable run status: ${run.state}\n${status!==run.state?'Waiting for canonical task outcome and provider closure evidence.\n':''}${run.waitReason ? `Waiting: ${run.waitReason}\n` : ''}`,
-        ...(run.state === 'failed' || run.state === 'cancelled' ? { error: `Agent task run ${run.state}` } : {}),
+        ...(qaError ? { error: qaError } : run.state === 'failed' || run.state === 'cancelled' ? { error: `Agent task run ${run.state}` } : {}),
       };
     },
   };

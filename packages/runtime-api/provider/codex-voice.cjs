@@ -52,7 +52,9 @@ function createCodexVoiceGateway(rpc, ready, supportedVoices, thread) {
             threadId: call.threadId, transport: { type: 'webrtc', sdp: input.sdp },
             outputModality: 'audio', voice: input.voice, version: 'v3',
             clientManagedHandoffs: false,
-            ...(thread.voiceInstructions ? { initialItems: [{ role: 'developer', text: thread.voiceInstructions }] } : {}),
+            initialItems: [{ role: 'developer', text:
+              'You are connected to this same Codex chat and its computer tools. Delegate requests to use the browser, apps, files or terminal to the backing Codex agent in this thread. Report completed actions only from its actual tool results; retain its existing permissions and approvals.' +
+              (thread.voiceInstructions ? '\n' + thread.voiceInstructions : '') }],
           }),
         ]);
         if (!current()) throw new Error('Voice start was cancelled.');
@@ -113,7 +115,7 @@ function createCodexVoiceTranscript(threadId, callId, publish) {
     const { role, text } = item ?? params;
     if (!['user', 'assistant'].includes(role) || typeof text !== 'string' || !text.trim() || text.length > 32000) return;
     if (item && (typeof item.id !== 'string' || !item.id || item.id.length > 256)) return;
-    const id = item ? `voice:${callId}:${item.id}` : `voice:${callId}:${++sequence}`;
+    const id = item ? item.id : `voice:${callId}:${++sequence}`;
     if (seen.has(id)) return;
     seen.add(id);
     if (seen.size > 256) seen.delete(seen.values().next().value);
@@ -122,3 +124,12 @@ function createCodexVoiceTranscript(threadId, callId, publish) {
   };
 }
 module.exports.createCodexVoiceTranscript = createCodexVoiceTranscript;
+
+/** The same native item identity is used by live cards and reopened history. */
+function codexVoiceMessage(threadId, transcript, timestamp = new Date()) {
+  return { id: transcript.id, role: transcript.role, content: transcript.text,
+    timestamp, messageType: 'message', finalized: true,
+    metadata: { nativeThreadId: threadId, nativeRealtimeSessionId: transcript.realtimeSessionId,
+      nativeItemId: transcript.id, source: transcript.source ?? 'native_voice_transcript' } };
+}
+module.exports.codexVoiceMessage = codexVoiceMessage;

@@ -140,12 +140,15 @@ async function admitDeviceNativeExecution(storage: FileStorageManager, agentId: 
   const file = path.join(sessionPath, 'session-config.json');
   const expected = { agentId, deviceId: parent.originalDeviceId, sessionId: threadId,
     nativeHistoryExecutionSourceSessionId: DEVICE_NATIVE_SOURCE, nativeHistoryAccountNamespace: parent.accountNamespace,
-    nativeCodexHistory: binding };
+    nativeCodexHistory: binding, modelConnectionSource: 'device' };
   await ensureSessionConfigFile(file, expected, current => {
     if (current.agentId !== agentId || current.deviceId !== parent.originalDeviceId ||
         current.nativeHistoryExecutionSourceSessionId !== DEVICE_NATIVE_SOURCE ||
         !sameBinding(current.nativeCodexHistory, binding)) throw scopeDenied('Native delivery owner changed');
-    return {};
+    // Native chats without an Aglit model choice inherit the installed device's
+    // configured connection, including its existing model proxy selection.
+    return current.modelConnectionSource === undefined && current.providerSettings === undefined
+      ? { modelConnectionSource: 'device' } : {};
   });
   const scope: NativeSessionHistoryScope = { ...parent, deviceNative: false, nativeExecution: true,
     sourceSessionId: threadId, sessionPath, nativeModelProvider: original.thread.modelProvider, assertCurrent: async () => {
@@ -308,7 +311,7 @@ export async function withNativeSessionHistory<T>(scope: NativeSessionHistorySco
         await scope.assertCurrent();
         if (readers.get(scope.originalCodexHome) !== original) throw Error('Original cold history owner changed');
       }, request: async (method, params) => {
-        if (!['thread/list', 'thread/read', 'thread/turns/list', 'thread/items/list'].includes(method)) throw Error('Native history lease is readonly');
+        if (!['thread/list', 'thread/read', 'thread/turns/list', 'thread/items/list', 'thread/timeline/list'].includes(method)) throw Error('Native history lease is readonly');
         await owner.assertCurrent(); const result = await original.reader.request(method, params); await owner.assertCurrent(); return result;
       } };
       cold = entry;

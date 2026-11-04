@@ -320,21 +320,51 @@ private final class WorkspaceWebsite: NSObject, WKURLSchemeHandler {
 /** The native composition selects an employee/account browser profile.
  * Tabs share its store; IDs are storage selectors, not tool authorization.
  * A mounted scope cannot switch profiles or adopt another scope's live tabs. */
+private enum MobileBrowserProfiles {
+  static let key = "aglit.browser-profile-owners.v1"
+  static func owner(_ profile: String) -> String? { UserDefaults.standard.dictionary(forKey: key)?[profile] as? String }
+  static func bind(_ profile: String, _ computer: String) -> Bool {
+    guard UUID(uuidString: profile) != nil, computer.range(of: "^mobile-[a-f0-9-]{36}$", options: .regularExpression) != nil else { return false }
+    if let existing = owner(profile) { return existing == computer }
+    var owners = UserDefaults.standard.dictionary(forKey: key) ?? [:]
+    owners[profile] = computer; UserDefaults.standard.set(owners, forKey: key); return true
+  }
+  static func remove(_ profile: String, _ computer: String) {
+    guard owner(profile) == computer else { return }
+    var owners = UserDefaults.standard.dictionary(forKey: key) ?? [:]
+    owners.removeValue(forKey: profile); UserDefaults.standard.set(owners, forKey: key)
+  }
+}
 private final class MobileVitreBrowserScope: UIView {
   private(set) var dataStore: WKWebsiteDataStore?
   private var boundProfile: UUID?
-  var profileReady: Bool { boundProfile != nil && UUID(uuidString: profileId) == boundProfile }
+  private var invalidated = false
+  var profileReady: Bool { boundProfile != nil && UUID(uuidString: profileId) == boundProfile && MobileBrowserProfiles.owner(profileId) == computerId }
+  @objc var computerId: String = "" { didSet { bindOwner() } }
+  private func bindOwner() {
+    guard !invalidated, MobileBrowserProfiles.bind(profileId, computerId) else { return }
+    seedCookies(); seedLinuxCookie(); setNeedsLayout()
+  }
   @objc var profileId: String = "" {
     didSet {
-      guard let identifier = UUID(uuidString: profileId), boundProfile == nil else { return }
+      guard !invalidated, let identifier = UUID(uuidString: profileId), boundProfile == nil else { return }
       boundProfile = identifier
+      _ = MobileBrowserProfiles.bind(profileId, computerId)
       if #available(iOS 17.0, *) { dataStore = WKWebsiteDataStore(forIdentifier: identifier) }
       else { dataStore = WKWebsiteDataStore.nonPersistent() }
       seedCookies()
+      seedLinuxCookie()
       setNeedsLayout()
     }
   }
-  @objc var linuxHandle: String = ""
+  @objc var linuxHandle: String = "" { didSet { seedLinuxCookie() } }
+  private func seedLinuxCookie() {
+    guard profileReady, let dataStore, let url = URL(string: "http://127.0.0.1"), let cookie = AglitLinuxPreviewCookieForHandle(linuxHandle),
+          let name = cookie["name"] as? String, let value = cookie["value"] as? String else { return }
+    for item in HTTPCookie.cookies(withResponseHeaderFields: ["Set-Cookie": "\(name)=\(value); Path=/; HttpOnly; SameSite=Strict"], for: url) {
+      let group = cookieUpdates; group.enter(); dataStore.httpCookieStore.setCookie(item) { group.leave() }
+    }
+  }
   private var cookieUpdates = DispatchGroup()
   @objc var aglitOrigin: String = "" { didSet { seedCookies() } }
   @objc var aglitCookies: String = "{}" {
@@ -367,6 +397,7 @@ private final class MobileVitreBrowserScope: UIView {
     }
     for child in subviews { prepare(child) }
   }
+  func invalidateProfile() { invalidated = true; dataStore = nil; boundProfile = nil }
   func afterCookies(_ action: @escaping () -> Void) { cookieUpdates.notify(queue: .main, execute: action) }
   func admitsLoopback(_ url: URL?) -> Bool {
     guard let url, let origin = AglitLinuxOriginForHandle(linuxHandle), let admitted = URL(string: origin),
@@ -384,7 +415,22 @@ private final class WeakVitreTab {
 @objc(MobileVitreView)
 final class MobileVitreView: UIView, WKNavigationDelegate, WKUIDelegate {
   static weak var current: MobileVitreView?
+  private static var deletedProfiles = Set<String>()
   private static var tabs: [String: WeakVitreTab] = [:]
+  static func deleteProfiles(_ identifiers: Set<String>) {
+    deletedProfiles.formUnion(identifiers)
+    for item in Array(tabs.values) {
+      guard let view = item.view, let profile = view.boundScope?.profileId, identifiers.contains(profile) else { continue }
+      view.web?.stopLoading()
+      view.finishPreview(NSError(domain: NSURLErrorDomain, code: NSURLErrorCancelled))
+      #if AGLIT_VITRE_EMBEDDED
+      view.host?.close(); view.host = nil
+      #endif
+      view.web?.removeFromSuperview(); view.web = nil
+      view.boundScope?.invalidateProfile(); view.boundScope = nil
+      tabs.removeValue(forKey: view.tabId)
+    }
+  }
   static func tab(_ id: String) -> MobileVitreView? {
     guard let view = tabs[id]?.view, view.web != nil, let scope = view.enclosingScope(), scope.profileReady, scope === view.boundScope else { return nil }
     #if AGLIT_VITRE_EMBEDDED
@@ -477,6 +523,7 @@ final class MobileVitreView: UIView, WKNavigationDelegate, WKUIDelegate {
     }
   }
   fileprivate func prepareBrowser() {
+    if let profile = enclosingScope()?.profileId, Self.deletedProfiles.contains(profile) { return }
     guard let scope = enclosingScope(), scope.profileReady, let dataStore = scope.dataStore else { return }
     // A live tab cannot be reparented to a different computer's cookie scope.
     if web != nil {
@@ -881,6 +928,39 @@ final class MobileVitreModule: RCTEventEmitter {
       guard UIApplication.shared.applicationState == .active else { reject("vitre_execution", "Return to Aglit for this browser action", nil); return }
       guard let view = MobileVitreView.tab(tabId) else { reject("unavailable", "Browser tab is closed", nil); return }
       view.networkDiagnostics(resolve, reject: reject)
+    }
+  }
+  @objc(deleteProfiles:identifiers:resolver:rejecter:)
+  func deleteProfiles(_ computer: String, identifiers: [String], resolve: @escaping RCTPromiseResolveBlock, reject: @escaping RCTPromiseRejectBlock) {
+    DispatchQueue.main.async {
+      guard computer.range(of: "^mobile-[a-f0-9-]{36}$", options: .regularExpression) != nil, identifiers.count <= 64, identifiers.allSatisfy({ UUID(uuidString: $0) != nil && (MobileBrowserProfiles.owner($0) == nil || MobileBrowserProfiles.owner($0) == computer) }) else { reject("profile", "Owned browser profiles required", nil); return }
+      MobileVitreView.deleteProfiles(Set(identifiers))
+      if #available(iOS 17.0, *) {
+        // Query identifiers without constructing a new store during deletion.
+        WKWebsiteDataStore.fetchAllDataStoreIdentifiers { existing in
+          guard identifiers.compactMap(UUID.init(uuidString:)).filter({ existing.contains($0) }).allSatisfy({ MobileBrowserProfiles.owner($0.uuidString.lowercased()) == computer || MobileBrowserProfiles.owner($0.uuidString) == computer }) else {
+            reject("profile", "Open this employee's browser once to verify its saved profile before deleting it", nil); return
+          }
+          let group = DispatchGroup()
+          var failure: Error?
+          for id in identifiers.compactMap(UUID.init(uuidString:)) where existing.contains(id) {
+            group.enter()
+            WKWebsiteDataStore.remove(forIdentifier: id) { error in
+              if let error { failure = error }
+              else {
+                MobileBrowserProfiles.remove(id.uuidString.lowercased(), computer)
+                MobileBrowserProfiles.remove(id.uuidString, computer)
+              }
+              group.leave()
+            }
+          }
+          group.notify(queue: .main) {
+            if let failure { reject("profile", "Browser data could not be removed; retry deletion", failure) }
+            else { resolve(nil) }
+          }
+        }
+      } else { resolve(nil) } // Older builds use nonpersistent stores, released above.
+
     }
   }
   private var listening = false

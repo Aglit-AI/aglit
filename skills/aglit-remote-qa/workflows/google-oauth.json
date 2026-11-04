@@ -1,0 +1,35 @@
+{
+  "version": 1,
+  "id": "google-oauth",
+  "title": "Complete Desktop Google OAuth for the selected QA account",
+  "platforms": [
+    "mac",
+    "windows"
+  ],
+  "prdReferences": [
+    "PRD.md:Managed Account Credentials And Google OAuth",
+    "packages/desktop-app/api/src/routers/user-oauth-router.ts:Google OAuth routes"
+  ],
+  "preconditions": [
+    "Use the original authorized Desktop host/profile and its existing Google account.",
+    "Record the current Desktop identity; preserve existing accounts and sessions.",
+    "Do not grant new scopes without the required approval."
+  ],
+  "prompt": "On the original authorized Desktop candidate, record the installed version/build and current account identity. Use the Desktop app's supported Google OAuth action to generate its consent URL and open it in the same managed browser profile. Select only the already authorized QA Google account. Complete the callback through the app's supported flow; stop if consent asks for new scopes without proper approval or verification is unavailable. Verify the Desktop OAuth store reports an active session for that exact account with the required workspace scopes: openid, userinfo.profile, userinfo.email, drive, drive.file, documents, spreadsheets, presentations, gmail.modify, and gmail.send. Then run existing read-only Google Docs, Gmail, and Sheets tools without additional permission prompts, and confirm the Desktop still shows the intended identity. Do not sign out, change security settings, replay callback data, send email, or modify user documents. Record a safe denial when session or required scope is absent.",
+  "passCriteria": [
+    "The Desktop OAuth store has an active session for the selected Google account with all required PRD workspace scopes.",
+    "Read-only Google Docs, Gmail, and Sheets tools work without an additional permission prompt; Desktop shows the matching identity.",
+    "The original device tool execution, same-task screenshot, and installed candidate version/build are recorded."
+  ],
+  "failureCriteria": [
+    "OAuth storage is missing the selected account or any required scope after callback completion.",
+    "Any read-only workspace tool fails for missing authorization, or Desktop returns as a different identity.",
+    "The callback fails or Google requires unavailable verification or unapproved new scope consent."
+  ],
+  "requiredEvidence": [
+    "original device tool execution",
+    "same-task screenshot",
+    "observed installed candidate version/build"
+  ],
+  "restoration": "Preserve the original Desktop profile and authorized Google account. Do not sign out, revoke access, grant unapproved scopes, or alter security settings; leave the app on its existing supported surface."
+}

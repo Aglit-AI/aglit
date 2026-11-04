@@ -19,3 +19,4 @@ export type CodexVoiceTranscript = { id: string; role: 'user' | 'assistant'; tex
 export function createCodexVoiceTranscript(threadId: string, callId: string,
   publish: (message: CodexVoiceTranscript) => Promise<void>
 ): (message: { method?: string; params?: any }) => Promise<void> | undefined;
+export function codexVoiceMessage(threadId: string, transcript: CodexVoiceTranscript, timestamp?: Date | string): import('@aglit-ai/types').SessionMessage;

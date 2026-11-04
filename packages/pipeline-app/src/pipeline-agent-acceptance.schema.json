@@ -7,13 +7,15 @@
     "kind",
     "sourceCommit",
     "target",
+    "candidate",
     "expectedVersion",
     "installedVersion",
+    "installedBuild",
     "cases"
   ],
   "properties": {
     "kind": {
-      "const": "aglit-canary-acceptance-v1"
+      "const": "aglit-canary-acceptance-v2"
     },
     "sourceCommit": {
       "type": "string",
@@ -27,12 +29,6 @@
         "android"
       ]
     },
-    "expectedVersion": {
-      "type": "string",
-      "minLength": 1,
-      "maxLength": 128,
-      "pattern": "\\S"
-    },
     "installedVersion": {
       "type": "string",
       "minLength": 1,
@@ -41,8 +37,8 @@
     },
     "cases": {
       "type": "array",
-      "minItems": 10,
-      "maxItems": 10,
+      "minItems": 1,
+      "maxItems": 1,
       "items": {
         "type": "object",
         "additionalProperties": false,
@@ -63,7 +59,15 @@
               "clarification",
               "stream-input",
               "reconnect",
-              "pipelines"
+              "pipelines",
+              "google-oauth",
+              "company-email",
+              "apple-login",
+              "two-factor",
+              "send-message",
+              "browser-proof",
+              "terminal-proof",
+              "agent-settings"
             ]
           },
           "status": {
@@ -86,159 +90,22 @@
             }
           }
         }
-      },
-      "allOf": [
-        {
-          "contains": {
-            "type": "object",
-            "required": [
-              "id"
-            ],
-            "properties": {
-              "id": {
-                "const": "version"
-              }
-            }
-          },
-          "minContains": 1,
-          "maxContains": 1
-        },
-        {
-          "contains": {
-            "type": "object",
-            "required": [
-              "id"
-            ],
-            "properties": {
-              "id": {
-                "const": "cold-launch"
-              }
-            }
-          },
-          "minContains": 1,
-          "maxContains": 1
-        },
-        {
-          "contains": {
-            "type": "object",
-            "required": [
-              "id"
-            ],
-            "properties": {
-              "id": {
-                "const": "chat"
-              }
-            }
-          },
-          "minContains": 1,
-          "maxContains": 1
-        },
-        {
-          "contains": {
-            "type": "object",
-            "required": [
-              "id"
-            ],
-            "properties": {
-              "id": {
-                "const": "follow-up"
-              }
-            }
-          },
-          "minContains": 1,
-          "maxContains": 1
-        },
-        {
-          "contains": {
-            "type": "object",
-            "required": [
-              "id"
-            ],
-            "properties": {
-              "id": {
-                "const": "tools"
-              }
-            }
-          },
-          "minContains": 1,
-          "maxContains": 1
-        },
-        {
-          "contains": {
-            "type": "object",
-            "required": [
-              "id"
-            ],
-            "properties": {
-              "id": {
-                "const": "approvals"
-              }
-            }
-          },
-          "minContains": 1,
-          "maxContains": 1
-        },
-        {
-          "contains": {
-            "type": "object",
-            "required": [
-              "id"
-            ],
-            "properties": {
-              "id": {
-                "const": "clarification"
-              }
-            }
-          },
-          "minContains": 1,
-          "maxContains": 1
-        },
-        {
-          "contains": {
-            "type": "object",
-            "required": [
-              "id"
-            ],
-            "properties": {
-              "id": {
-                "const": "stream-input"
-              }
-            }
-          },
-          "minContains": 1,
-          "maxContains": 1
-        },
-        {
-          "contains": {
-            "type": "object",
-            "required": [
-              "id"
-            ],
-            "properties": {
-              "id": {
-                "const": "reconnect"
-              }
-            }
-          },
-          "minContains": 1,
-          "maxContains": 1
-        },
-        {
-          "contains": {
-            "type": "object",
-            "required": [
-              "id"
-            ],
-            "properties": {
-              "id": {
-                "const": "pipelines"
-              }
-            }
-          },
-          "minContains": 1,
-          "maxContains": 1
-        }
-      ]
+      }
+    },
+    "candidate": {
+      "$ref": "./pipeline-agent-candidate.schema.json"
+    },
+    "installedBuild": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "\\S"
+    },
+    "expectedVersion": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "\\S"
     }
   }
 }

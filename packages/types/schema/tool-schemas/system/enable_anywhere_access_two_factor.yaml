@@ -8,7 +8,7 @@ $defs:
       action:
         type: string
         const: enable_anywhere_access_two_factor
-        description: Require 2FA security codes for Anywhere Access approvals and sessions.
+        description: Legacy action. Anywhere Access security codes are always required and cannot be configured.
   P1SystemEnableAnywhereAccessTwoFactorOutput:
     type: object
     required:

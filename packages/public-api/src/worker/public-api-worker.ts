@@ -13,7 +13,7 @@ import { macPackagePublicationPrincipal } from './pipeline-package-publication-a
 import { pipelineApp, isPipelineIngress, isPipelineRequest, isPipelinePageRequest, isPipelineRunner, authorizePipelineActor } from './pipeline-worker';
 import { isStandaloneEmailLoginRequest, renderStandaloneSignIn } from './standalone-site-login';
 import { canonicalPipelinePagePath, pipelinePageRedirect } from './pipeline-catalog';
-import type { PipelineEnv } from './pipeline-state';
+import type { PipelineEnv } from './pipeline-env';
 import {
   RemoteAuthenticationUnavailableError,
   remoteAuthenticationUnavailableResponse,
@@ -262,8 +262,8 @@ const PARENT_PUBLIC_API_ROUTES = [
   buildRouteMatcher('OPTIONS', /^\/remote-access\/api\/session\/sync$/),
   buildRouteMatcher('POST', /^\/remote-access\/api\/session\/sync$/),
   buildRouteMatcher('POST', /^\/api\/demo-requests$/),
-  // These isolated capability routes validate their own signed action/asset
-  // credentials in NOTIFICATION_CAPABILITIES.
+  // Retired notification actions return only a metadata-free error. Encrypted
+  // assets keep their isolated capability check in NOTIFICATION_CAPABILITIES.
   buildRouteMatcher('POST', /^\/remote-access\/api\/notification-actions$/),
   buildRouteMatcher('GET', /^\/remote-access\/api\/notification-assets\/[^/]+$/),
   buildRouteMatcher('HEAD', /^\/remote-access\/api\/notification-assets\/[^/]+$/),
@@ -346,17 +346,35 @@ const authenticateManagedDeviceApiRequest = async (
     );
   }
 
+  const signedNonce = c.req.header('x-aglit-request-nonce')?.trim() ?? '';
   if (isManagedModelRequest) {
     if (!c.env.AGLIT_ARTIFACTS) {
       return c.json({ error: 'model_replay_protection_unavailable' }, 503);
     }
     const nonceKey = createHash('sha256')
-      .update(JSON.stringify([deviceAuth.deviceId, c.req.header('x-aglit-request-nonce')]))
+      .update(JSON.stringify([deviceAuth.deviceId, signedNonce]))
       .digest('hex');
     const claimed = await c.env.AGLIT_ARTIFACTS.put(`managed-model/nonces/${nonceKey}`, '1', {
       onlyIf: { etagDoesNotMatch: '*' },
     });
     if (!claimed) return c.json({ error: 'device_signature_replayed' }, 409);
+  }
+
+  if (isManagedNotificationDelivery) {
+    if (!c.env.AGLIT_ARTIFACTS) {
+      return c.json({ error: 'notification_replay_protection_unavailable' }, 503);
+    }
+    const nonceKey = createHash('sha256')
+      .update(JSON.stringify([deviceAuth.deviceId, signedNonce]))
+      .digest('hex');
+    try {
+      const claimed = await c.env.AGLIT_ARTIFACTS.put(`managed-notification/nonces/${nonceKey}`, '1', {
+        onlyIf: { etagDoesNotMatch: '*' },
+      });
+      if (!claimed) return c.json({ error: 'device_signature_replayed' }, 409);
+    } catch {
+      return c.json({ error: 'notification_replay_protection_unavailable' }, 503);
+    }
   }
 
   c.set('managedDeviceAuth', deviceAuth);
@@ -626,7 +644,8 @@ app.use('*', async (c, next) => {
   }
   if (isPipelineRequest(url,c.req.path)) {
     if (url.hostname === 'pipelines.aglit.ai' &&
-        /^\/remote-access\/api\/(?:pipelines(?:\/|$)|auth$)/.test(url.pathname)) return next();
+        (/^\/remote-access\/api\/(?:pipelines(?:\/|$)|auth$)/.test(url.pathname) ||
+         url.pathname === '/remote-access/api/assets/read' && c.req.method === 'POST')) return next();
     if (!(url.pathname==='/api/pipeline/runner/connection' && c.req.header('Upgrade')?.toLowerCase()==='websocket')) c.header('Cache-Control', 'private, no-store');
     if (url.pathname === '/pipeline/login' && c.req.method === 'GET') return next();
     // Reuse the existing homepage session handoff; it validates source origin,
@@ -693,11 +712,14 @@ app.use('*', async (c, next) => {
   });
 });
 
-// Keep the public URL and cookie/auth origin stable while delegating the two
-// narrow OS-notification capability routes to their isolated Worker.
-app.all('/remote-access/api/notification-actions', c =>
-  c.env.NOTIFICATION_CAPABILITIES.fetch(c.req.raw)
-);
+// Keep the public URL and cookie/auth origin stable for the encrypted
+// OS-notification asset capability route.
+// Native notification actions cannot send private replies through the relay.
+// Open the app and use its verified encrypted remote channel instead.
+app.all('/remote-access/api/notification-actions', c => {
+  c.header('Cache-Control', 'no-store');
+  return c.json({ error: 'encrypted_channel_required' }, 410);
+});
 app.all('/remote-access/api/notification-assets/*', async c => {
   const assetId = c.req.path.split('/').pop();
   const token = c.req.query('token');
@@ -728,7 +750,9 @@ app.all('/remote-access/api/notification-assets/*', async c => {
 app.route('/', teamManagementApp);
 app.route('/', pipelineApp);
 app.use('*', async (c,next) => {
-  if (new URL(c.req.url).hostname === 'pipelines.aglit.ai' && /^\/remote-access\/api\/(?:pipelines(?:\/|$)|auth$)/.test(c.req.path)) return next();
+  if (new URL(c.req.url).hostname === 'pipelines.aglit.ai' &&
+      (/^\/remote-access\/api\/(?:pipelines(?:\/|$)|auth$)/.test(c.req.path) ||
+       c.req.path === '/remote-access/api/assets/read' && c.req.method === 'POST')) return next();
   if (new URL(c.req.url).hostname === 'pipelines.aglit.ai' && !isStandaloneEmailLoginRequest(new URL(c.req.url),c.req.method) && !(c.req.path === '/remote-access/api/session/sync' && c.req.method === 'POST')) return c.json({error:'Not found'},404);
   return next();
 });

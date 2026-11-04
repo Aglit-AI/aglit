@@ -1,16 +1,9 @@
 'use strict';
 // Read-only migration evidence. These production selectors never authorize work.
-const fs=require('node:fs'),crypto=require('node:crypto'),{execFileSync}=require('node:child_process');
-const {resolveCloudflareDeployToken}=require('../../../scripts/deploy/cloudflare-deploy-auth.cjs');
+const fs=require('node:fs'),crypto=require('node:crypto');
 const {packageCdGateKey,packageCdGateStages,parsePackageCdGate,parsePipelineCurrent,parsePipelineRunIndex,parsePipelineRunPacket,parsePipelineLogPacket,pipelineCurrentKey,pipelineRunKey,pipelineLogKey}=require('./package-cd-report.cjs');
 const account='8ccd8a0c0c37fbe50594937c55680004',namespace='99aecf1a9c394b069baf7342883406de';
 const hash=value=>crypto.createHash('sha256').update(value).digest('hex');
-function privateRead(file,encoding){
- const before=fs.lstatSync(file);
- if(!before.isFile()||before.isSymbolicLink()||before.nlink!==1||before.size<1||before.size>16384||typeof process.getuid!=='function'||before.uid!==process.getuid()||before.mode&0o077||fs.realpathSync(file)!==file)throw Error('Protected Cloudflare credential unavailable');
- const fd=fs.openSync(file,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW);
- try{const bytes=fs.readFileSync(fd),after=fs.lstatSync(file),held=fs.fstatSync(fd);if(['dev','ino','size','mtimeMs','ctimeMs'].some(key=>before[key]!==held[key]||held[key]!==after[key]))throw Error('Protected credential changed');return bytes.toString(encoding);}finally{fs.closeSync(fd);}
-}
 function originalSource(configuration){
  if(configuration?.report?.key==='package-cd:agle'&&!configuration.report.runner)return {runnerId:'agle',reportKey:'package-cd:agle'};
  if(configuration?.report?.runner==='eglit'&&(configuration.report.key===undefined||configuration.report.key==='package-cd:eglit')&&
@@ -34,28 +27,32 @@ async function mapFour(items, operation) {
 }
 function createLegacyPipelineRemoteEvidenceReader(){
  async function session(){
-  const token=resolveCloudflareDeployToken({readFile:privateRead,execute:(command,args,options)=>execFileSync(command,args,{...options,timeout:2000,maxBuffer:16384})});
-  const started=Date.now();let total=0,active=0;const queued=[];
+  const file=require('node:path').join(require('node:os').homedir(),'.aglit-ai/pipelines/legacy-cloud-archive/kv.json');
+  const before=fs.lstatSync(file);
+  if(!before.isFile()||before.isSymbolicLink()||before.nlink!==1||before.size<1||before.size>128*1024*1024||process.platform!=='win32'&&(before.uid!==process.getuid()||before.mode&0o077)||fs.realpathSync(file)!==file)throw Error('Private local Pipeline archive required');
+  const fd=fs.openSync(file,fs.constants.O_RDONLY|(fs.constants.O_NOFOLLOW||0));let bytes;
+  try{const held=fs.fstatSync(fd);bytes=fs.readFileSync(fd);const after=fs.lstatSync(file);if(['dev','ino','size','mtimeMs','ctimeMs'].some(key=>before[key]!==held[key]||held[key]!==after[key]))throw Error('Local Pipeline archive changed');}finally{fs.closeSync(fd);}
+  const archive=JSON.parse(bytes.toString('utf8'));
+  if(archive.version!==1||archive.accountId!==account||archive.namespaceId!==namespace||!Array.isArray(archive.records)||archive.records.length>20000)throw Error('Original local Pipeline archive required');
+  const records=new Map();
+  for(const record of archive.records){if(!record||typeof record.name!=='string'||records.has(record.name)||record.value!==null&&typeof record.value!=='string')throw Error('Invalid local Pipeline archive record');records.set(record.name,record);}
   async function get(suffix,maximum){
-   if(active<4)active++;else await new Promise(resolve=>queued.push(resolve));
-   try{return await fetchBounded(suffix,maximum);}finally{const next=queued.shift();if(next)next();else active--;}
+   let value;
+   if(suffix==='')value=JSON.stringify({success:true,result:{id:namespace}});
+   else if(suffix.startsWith('/values/'))value=records.get(decodeURIComponent(suffix.slice(8)))?.value??null;
+   else if(suffix.startsWith('/keys?')){
+    const query=new URLSearchParams(suffix.slice(6)),prefix=query.get('prefix'),limit=Number(query.get('limit')),cursor=query.get('cursor');
+    if(!prefix?.startsWith('pipeline-run-index:')||!Number.isSafeInteger(limit)||limit<1||limit>100)throw Error('Invalid local history selector');
+    // Older opaque Cloudflare cursors restart this immutable local enumeration.
+    // Appending validates original bindings and deduplicates retained rows; no
+    // saved history is removed and no network request is made.
+    let after='';if(cursor?.startsWith('local:')){after=Buffer.from(cursor.slice(6),'base64url').toString('utf8');if(!after.startsWith(prefix)||'local:'+Buffer.from(after).toString('base64url')!==cursor)throw Error('Invalid local history cursor');}
+    const selected=[...records.values()].filter(row=>row.name.startsWith(prefix)&&row.name>after).sort((a,b)=>a.name<b.name?-1:a.name>b.name?1:0);
+    const page=selected.slice(0,limit),next=selected.length>page.length?'local:'+Buffer.from(page.at(-1).name).toString('base64url'):'';
+    value=JSON.stringify({success:true,result:page.map(({name,metadata})=>({name,...(metadata===undefined?{}:{metadata})})),result_info:{cursor:next}});
+   }else throw Error('Unsupported local archive selector');
+   if(value!==null&&Buffer.byteLength(value)>maximum)throw Error('Local evidence byte limit exceeded');return value;
   }
-  async function fetchBounded(suffix,maximum){
-   if(Date.now()-started>60000)throw Error('Bounded canonical evidence read expired');
-   const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),Math.min(8000,60000-(Date.now()-started)));let response;
-   try{
-    response=await fetch('https://api.cloudflare.com/client/v4/accounts/'+account+'/storage/kv/namespaces/'+namespace+suffix,{method:'GET',headers:{Authorization:'Bearer '+token},signal:controller.signal,redirect:'error'});
-    if(response.status===404&&suffix.startsWith('/values/'))return null;
-    if(!response.ok)throw Error('Canonical evidence storage unavailable');
-    const reader=response.body?.getReader();if(!reader)throw Error('Canonical evidence response unavailable');
-    const chunks=[];let bytes=0;
-    try{while(true){const part=await reader.read();if(part.done)break;bytes+=part.value.byteLength;total+=part.value.byteLength;if(bytes>maximum||total>60*1024*1024){await reader.cancel();throw Error('Canonical evidence byte limit exceeded');}chunks.push(Buffer.from(part.value));}}
-    finally{reader.releaseLock();}
-    return Buffer.concat(chunks).toString('utf8');
-   }catch{throw Error('Canonical evidence read failed or exceeded its bound');}finally{clearTimeout(timer);}
-  }
-  const namespaceProof=JSON.parse(await get('',16384));
-  if(namespaceProof.success!==true||namespaceProof.result?.id!==namespace)throw Error('Canonical evidence namespace unavailable');
   return {get,read:key=>get('/values/'+encodeURIComponent(key),2*1024*1024)};
  }
  async function read({configuration,includeHistory,snapshot,historyPage}){

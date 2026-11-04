@@ -1156,14 +1156,6 @@ export class RemoteSessionService {
     });
   }
 
-  async createSessionForAuthenticatedDevice(
-    context: SilentSessionCreationContext
-  ): Promise<RemoteChallengeVerificationResult> {
-    await this.ensureInitialized();
-    await this.cleanupExpiredEntries();
-    return this.mintSession(context);
-  }
-
   /** A carried certificate cannot undo an explicit local revocation. Fresh PAKE is required. */
   async createSessionForEnrolledDevice(context: SilentSessionCreationContext, enrollmentIssuedAt: number) {
     await this.ensureInitialized();

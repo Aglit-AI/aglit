@@ -84,9 +84,12 @@ export function TeamInvitationPage({ teamId }: { teamId: string }) {
     }
   };
   const openInApp = (
-    <a className="block text-sm underline" href={buildNativeTeamInvitationUrl(teamId)}>
-      Open in Aglit app
-    </a>
+    <>
+      <p className="mb-3 text-sm">To access this team, you’ll need a one-time access code displayed on one of the team’s devices. Ask a team member with access to that device for the code.</p>
+      <a className="block text-sm underline" href={buildNativeTeamInvitationUrl(teamId)}>
+        Open in Aglit app
+      </a>
+    </>
   );
   return (
     <main className="flex min-h-screen items-center justify-center bg-[#f8f8f5] px-5 text-neutral-900">

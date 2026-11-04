@@ -270,6 +270,10 @@ export interface GeneratedPublicApiRoutes {
     input: {};
     output: components['schemas']['PipelineReadModel'];
   };
+  '/pipeline/retirement-archive': {
+    input: {};
+    output: Record<string, unknown>;
+  };
   '/pipeline/runner': {
     input: components['schemas']['PipelineRunnerRequest'];
     output: components['schemas']['PipelineRetentionInputs'] | Record<string, unknown>;
@@ -531,7 +535,9 @@ export interface GeneratedPublicApiRoutes {
     output: components['schemas']['GenericObject'];
   };
   '/users/me/push/devices': {
-    input: {} | components['schemas']['PublicApiPushDeviceRegistrationRequest'];
+    input: {
+  "recipientEmail"?: string;
+} | components['schemas']['PublicApiPushDeviceRegistrationRequest'];
     output: components['schemas']['GenericObject'] | components['schemas']['PublicApiPushDeviceRegistrationResponse'];
   };
   '/users/me/push/devices/:deviceId': {
@@ -706,7 +712,9 @@ export interface GeneratedPublicApiRoutes {
     output: components['schemas']['GenericObject'];
   };
   '/me/push/devices': {
-    input: {} | components['schemas']['PublicApiPushDeviceRegistrationRequest'];
+    input: {
+  "recipientEmail"?: string;
+} | components['schemas']['PublicApiPushDeviceRegistrationRequest'];
     output: components['schemas']['GenericObject'] | components['schemas']['PublicApiPushDeviceRegistrationResponse'];
   };
   '/me/push/devices/:deviceId': {
@@ -1190,6 +1198,14 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
   },
   '/pipeline/pipelines': {
     pathTemplate: '/pipeline/pipelines',
+    method: 'GET',
+    methods: ["GET"],
+    target: 'api',
+    responseKind: 'json',
+    requestBodyKeys: null,
+  },
+  '/pipeline/retirement-archive': {
+    pathTemplate: '/pipeline/retirement-archive',
     method: 'GET',
     methods: ["GET"],
     target: 'api',

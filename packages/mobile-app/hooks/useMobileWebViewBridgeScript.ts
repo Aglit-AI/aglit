@@ -408,6 +408,7 @@ export function buildMobileWebViewBridgeScript(params: any): string {
         var nativeVoiceCounter = 0;
         window.__AGLIT_NATIVE_VOICE_TRANSPORT__ = {
           isAvailable: true,
+          supportsVoiceHeaders: true,
           start: function(payload) {
             return new Promise(function(resolve, reject) {
               var id = String(++nativeVoiceCounter);

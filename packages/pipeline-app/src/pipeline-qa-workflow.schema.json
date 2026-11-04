@@ -1,0 +1,20 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Single-feature PRD QA workflow",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "id", "title", "platforms", "prdReferences", "preconditions", "prompt", "passCriteria", "failureCriteria", "requiredEvidence", "restoration"],
+  "properties": {
+    "version": {"const": 1},
+    "id": {"enum": ["google-oauth", "company-email", "apple-login", "two-factor", "send-message", "browser-proof", "terminal-proof", "agent-settings"]},
+    "title": {"type": "string", "minLength": 1, "maxLength": 160},
+    "platforms": {"type": "array", "minItems": 1, "maxItems": 5, "uniqueItems": true, "items": {"enum": ["web", "mac", "windows", "ios", "android"]}},
+    "prdReferences": {"type": "array", "minItems": 1, "maxItems": 4, "items": {"type": "string", "minLength": 1, "maxLength": 512}},
+    "preconditions": {"type": "array", "minItems": 1, "maxItems": 4, "items": {"type": "string", "minLength": 1, "maxLength": 512}},
+    "prompt": {"type": "string", "minLength": 1, "maxLength": 2400, "description": "At most 180 words; one feature and visible result."},
+    "passCriteria": {"type": "array", "minItems": 1, "maxItems": 3, "items": {"type": "string", "minLength": 1, "maxLength": 512}},
+    "failureCriteria": {"type": "array", "minItems": 1, "maxItems": 3, "items": {"type": "string", "minLength": 1, "maxLength": 512}},
+    "requiredEvidence": {"type": "array", "minItems": 3, "maxItems": 3, "items": {"type": "string", "minLength": 1, "maxLength": 512}},
+    "restoration": {"type": "string", "minLength": 1, "maxLength": 1024}
+  }
+}

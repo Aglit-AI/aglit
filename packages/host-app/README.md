@@ -110,6 +110,9 @@ The selected signed Development Host ingests compiled source and uses its normal
 setup flow. Subsequent runs reuse the same development profile and original VM.
 Fresh development setup does not require installing Tart or attaching an
 existing employee VM.
+The standalone Tart factory qualification and identify-recovery apps have been
+removed. Fresh setup retains the Cirrus Labs base image and guest-agent protocol;
+shared build queue and signing utilities remain required by current producers.
 
 The guest's signed generic Dev shell reuses the installed native/dependency
 resources and original profile. The Host publishes immutable JavaScript through

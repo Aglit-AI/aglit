@@ -3,7 +3,7 @@
 const { resolveCloudflareDeployToken } = require('./cloudflare-deploy-auth.cjs');
 const ACCOUNT_ID = '8ccd8a0c0c37fbe50594937c55680004';
 const BUCKET = 'aglit-package-artifacts';
-const NONCE_RULES = ['managed-model/nonces/', 'employee-delegation/nonces/'].map(prefix => ({
+const NONCE_RULES = ['managed-model/nonces/', 'managed-notification/nonces/', 'employee-delegation/nonces/', 'third-party-api/nonces/'].map(prefix => ({
   id: `aglit-${prefix.split('/')[0]}-nonce-retention`,
   enabled: true,
   conditions: { prefix },

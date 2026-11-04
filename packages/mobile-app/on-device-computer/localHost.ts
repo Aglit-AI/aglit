@@ -24,6 +24,8 @@ import { snapshotMobileDesktopView } from './mobileCapture';
 export type WindowSurface = { app: 'browser' | 'terminal' | 'files'; tag: number; width: number; height: number };
 export type DesktopSurface = { tag: number; width: number; height: number; input(input: MobileStreamInput, signal: AbortSignal): Promise<boolean> };
 
+const hostRevokers = new Map<string, () => void>();
+const retiredComputers = new Set<string>();
 const computers = new Map<string, Promise<OnDeviceComputer>>();
 const taskStores = new Map<string, Promise<NativeTaskStore>>();
 const employeeTools = new Map<string, import('./employeeTool').MobileEmployeeTool>();
@@ -39,7 +41,8 @@ const cacheKey = (computer?: LocalComputerRef) => computer ? computerStorageBind
 /** No-argument access preserves the old native QA/setup entrypoint. Product callers
  * must pass a ref issued by the authenticated native account registry. */
 export function getLocalComputer(computerRef?: LocalComputerRef) {
-  const key = cacheKey(computerRef); // Validates the opaque ref before changing provider scope.
+  const key = cacheKey(computerRef);
+  if (retiredComputers.has(key)) throw new Error('This employee was permanently deleted'); // Validates the opaque ref before changing provider scope.
   bindNativeCodexAccount(computerRef?.accountNamespace);
   let opening = computers.get(key);
   if (!opening) {
@@ -47,6 +50,15 @@ export function getLocalComputer(computerRef?: LocalComputerRef) {
     computers.set(key, opening);
   }
   return opening;
+}
+export async function retireLocalComputer(key: string) {
+  retiredComputers.add(key);
+  const tasks = taskStores.get(key), sessions = sessionStores.get(key), computer = computers.get(key);
+  hostRevokers.get(key)?.(); hostRevokers.delete(key);
+  if (computer) (await computer).stop();
+  if (tasks) await (await tasks).close();
+  if (sessions) await (await sessions).close();
+  taskStores.delete(key); taskTools.delete(key); employeeTools.delete(key); sessionStores.delete(key); computers.delete(key); missingSnapshots.delete(key);
 }
 export type NativeRuntimeDiagnostic = { operationId: string; status: number; error?: string; tool?: string; action?: string };
 export async function openLocalHost(report?: (event: NativeRuntimeDiagnostic) => void, computerRef?: LocalComputerRef, employeeTool?: import('./employeeTool').MobileEmployeeTool) {
@@ -256,6 +268,7 @@ export async function openLocalHost(report?: (event: NativeRuntimeDiagnostic) =>
       voiceCall = call;
       try {
         call.accountPlan = await mobileCodexVoicePlan(computerRef?.accountNamespace);
+        if (!voiceReady() || voiceCall !== call) throw new Error('Voice start was cancelled.');
         if (!codexVoicePlanEligible(call.accountPlan)) throw new Error('Codex voice requires an eligible paid ChatGPT account or a configured voice-capable proxy.');
         const threadId = await store.prepareNativeVoiceThread(sessionId);
         call.preparing = false;
@@ -299,7 +312,10 @@ export async function openLocalHost(report?: (event: NativeRuntimeDiagnostic) =>
         call.negotiated = true;
         return answer;
       } catch (error) {
-        call.unsubscribe?.(); store.releaseNativeVoiceThread(sessionId);
+        call.unsubscribe?.();
+        // A cancelled start may finish after a newer call acquired this chat.
+        // Only the current call may release the store's native voice owner.
+        if (voiceCall === call) store.releaseNativeVoiceThread(sessionId);
         call.owner?.close();
         if (voiceCall === call) voiceCall = undefined;
         throw error;
@@ -356,6 +372,7 @@ export async function openLocalHost(report?: (event: NativeRuntimeDiagnostic) =>
     },
     invalidate() { if (!alive) return; alive = false; voice.close(); clearPreviewRetry(); void tasks.close(); if (taskStores.get(key) === openingTasks) { taskStores.delete(key); taskTools.delete(key); employeeTools.delete(key); } taskForeground.remove(); previewRevision++; queuedPreview = null; pendingPreview = null; unsubscribeBrowserStreams(); unsubscribeActivity(); activity.invalidate(); base.invalidate(); void streams.invalidate().catch(() => {}); surface = null; windowSurface = null; },
   };
+  hostRevokers.set(key, () => bridge.invalidate());
   return { computer: runtime, bridge, releaseViewers: () => streams.releaseViewers(),
     get storageRecoveryNotice() {
       const labels = [...(missingSnapshots.get(key) ?? [])].map(kind => ({ workspace: 'files', sessions: 'chats', tasks: 'tasks' })[kind]);

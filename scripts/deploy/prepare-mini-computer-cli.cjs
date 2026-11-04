@@ -31,6 +31,8 @@ function bootstrapDependencies(repository) {
   // Other ordinary workspace links never become a home/global dependency fallback.
   if(!short&&!full)return normal;
   if(path.basename(modules)!=='node_modules'||fs.realpathSync(directory)!==directory)throw Error('Canonical projected Host dependencies required');
+  const projectionUse=require('./pipeline-host-projection-lifecycle.cjs').beginReader(repository,directory,'bootstrap');
+  try{
   const observations=[];
   const read=(file,maximum,privateFile=false)=>{
     const stat=fs.lstatSync(file),stamp=s=>[s.dev,s.ino,s.nlink,s.mode,s.uid,s.size,s.mtimeMs,s.ctimeMs].join(':');
@@ -80,19 +82,33 @@ function bootstrapDependencies(repository) {
   }
   if(!names.has('@aglit-ai/cli'))throw Error('Original projected CLI workspace required');
   for(const name of ['@aglit-ai/cli','@aglit-ai/host-setup-shared'])if((host.devDependencies?.[name]==='workspace:*')!==names.has(name))throw Error('Complete current Host workspace projection required');
-  return {dependencies:directory,dependencyRoot:directory,verify:()=>{
+  return {dependencies:directory,dependencyRoot:directory,projectionRoot:directory,projectionUse,verify:()=>{
     if(!fs.lstatSync(link).isSymbolicLink()||fs.realpathSync(link)!==modules)throw Error('Original Host dependency link changed');for(const verify of observations)verify();
   }};
+  }catch(error){try{projectionUse?.close();}catch{/* Preserve unresolved native custody. */}throw error;}
 }
 
 // Public bootstrap tools only. The original packaged Node runs this small CLI
 // seed; its normal verified npm updater selects the current compatible release.
 function prepareMiniComputerCli(runtimeDirectory, options = {}) {
+  const repository=path.resolve(__dirname,'../..');
+  const selected=options.dependencies===undefined?bootstrapDependencies(repository):{dependencies:options.dependencies,dependencyRoot:options.dependencyRoot??options.dependencies,verify:()=>{}};
+  const explicit=selected.projectionRoot??selected.dependencies;
+  const pool=path.dirname(explicit),projection=path.dirname(pool)===path.join(repository,'node_modules')&&['.pipeline-host-projects','h'].includes(path.basename(pool));
+  const use=Object.hasOwn(selected,'projectionUse')?selected.projectionUse:(projection?require('./pipeline-host-projection-lifecycle.cjs').beginReader(repository,explicit,'bootstrap'):null);
+  // An ordinary failure may close only a positively joined finite input scope.
+  // Aborts, spawn errors and unresolved commands leave its receipt protected.
+  try{
+    const value=prepareMiniComputerCliWithReader(runtimeDirectory,options,selected,use);
+    use?.close();return value;
+  }catch(error){try{use?.close();}catch{/* Preserve unresolved native custody. */}throw error;}
+}
+function prepareMiniComputerCliWithReader(runtimeDirectory, options, selected, use) {
+  const execFileSync=use?use.execFileSync:require('node:child_process').execFileSync;
   const repository = path.resolve(__dirname,'../..'), source = path.join(repository,'packages/cli');
   const manifest = JSON.parse(fs.readFileSync(path.join(source,'package.json'),'utf8'));
   if (manifest.name !== '@aglit-ai/cli' || !/^\d+\.\d+\.\d+$/.test(manifest.version)) throw Error('Canonical CLI source required');
   const target = path.join(runtimeDirectory,'mini-computer-cli');
-  const selected=options.dependencies===undefined?bootstrapDependencies(repository):{dependencies:options.dependencies,dependencyRoot:options.dependencyRoot??options.dependencies,verify:()=>{}};
   const dependencies = selected.dependencies, dependencyRoot = fs.realpathSync(selected.dependencyRoot);
   if(!fs.realpathSync(dependencies).startsWith(dependencyRoot+path.sep)&&fs.realpathSync(dependencies)!==dependencyRoot)
     throw Error('Bootstrap dependency lookup is outside its admitted source');
@@ -186,7 +202,7 @@ with zipfile.ZipFile(out,'x',compression=zipfile.ZIP_DEFLATED,compresslevel=6) a
 function hostCliBootstrapInputFingerprint(sourceRoot) {
   const root=fs.realpathSync(sourceRoot), fingerprint=crypto.createHash('sha256');
   const paths=['packages/cli/bin','packages/cli/src','packages/cli/package.json','packages/cli/README.md','packages/host-app/package.json','packages/host-setup-shared/package.json','package.json','pnpm-lock.yaml',
-    'scripts/deploy/prepare-mini-computer-cli.cjs','scripts/deploy/customer-cli-bootstrap-vendors.json','scripts/deploy/verify-cli-bootstrap-vendor.py',
+    'scripts/deploy/prepare-mini-computer-cli.cjs','scripts/deploy/pipeline-host-projection-lifecycle.cjs','scripts/deploy/pipeline-host-projection-lifecycle.schema.json','scripts/deploy/customer-cli-bootstrap-vendors.json','scripts/deploy/verify-cli-bootstrap-vendor.py',
     'scripts/deploy/npm-package-release.cjs','scripts/deploy/scan-npm-release.py','packages/host-setup-shared/src/contracts/customer-cli-bootstrap.schema.json',
     'packages/host-setup-shared/src/contracts/customer-cli-bootstrap.cjs','packages/host-setup-shared/src/contracts/customer-cli-bootstrap-tree.cjs'];
   function capture(relative) {

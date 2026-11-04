@@ -8,6 +8,7 @@ const http = require('node:http');
 const net = require('node:net');
 const {createGzip} = require('node:zlib');
 const {X509Certificate} = require('node:crypto');
+const {stripInlineDevSourcemap} = require('./strip-inline-dev-sourcemap.cjs');
 
 function start(filename) {
   const config = JSON.parse(fs.readFileSync(filename, 'utf8'));
@@ -186,6 +187,16 @@ function start(filename) {
           result.headers['x-aglit-source-map'] = 'external';
           if (fs.existsSync(filename + '.map')) result.headers.sourcemap = path.basename(filename) + '.map';
         }
+      }
+      if (request.method === 'GET' && result.statusCode === 200 && moduleRequest &&
+          /javascript/i.test(String(result.headers['content-type'] || '')) && !result.headers['content-encoding']) {
+        const source = responseBody;
+        const executable = stripInlineDevSourcemap();
+        source.on('error', error => executable.destroy(error));
+        response.once('close', () => executable.destroy());
+        responseBody = source.pipe(executable);
+        delete result.headers['content-length'];
+        result.headers['x-aglit-source-map'] = dependency ? 'external' : 'local-vite';
       }
       const compressible = request.method !== 'HEAD' && result.statusCode === 200 &&
         !result.headers['content-encoding'] && /(?:text\/(?!event-stream)|javascript|json|svg)/i.test(String(result.headers['content-type'] || ''));

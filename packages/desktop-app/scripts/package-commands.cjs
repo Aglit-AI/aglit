@@ -86,8 +86,9 @@ async function main() {
   }
   receiptFiles.unchanged(state,originalReceipt);
   if (verificationChannel) {
-    await require('../../../scripts/deploy/npm-desktop-runtime-release.cjs').verify(verificationChannel);
+    const verified=await require('../../../scripts/deploy/npm-desktop-runtime-release.cjs').verify(verificationChannel);
     receiptFiles.unchanged(state,originalReceipt);acceptance?.verify();
+    if(verificationChannel==='canary')require('../../pipeline-app/src/pipeline-agent-candidate.cjs').writeCandidate({kind:'aglit-release-candidate-v1',sourceCommit:source,packagePath:'packages/desktop-app',platform,version:verified.version,build:verified.version,artifactSha256:verified.archiveSha256,channel:'canary'});
     return;
   }
   await require('../../../scripts/deploy/npm-desktop-runtime-release.cjs').publish(channel);

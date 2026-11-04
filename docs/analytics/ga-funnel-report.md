@@ -1,5 +1,7 @@
 # GA4 Funnel Report
 
+> Tool contract update — November 4, 2026: legacy tool calls and acceptance procedures below are historical where they conflict with [current runtime tools and chat continuity](../agent-guidance/current-runtime-tools.md). Use native commentary/final answers and current advertised controls; retired tools must not be invoked. Preserve recorded evidence without treating it as current operational guidance.
+
 This report is designed to answer:
 - Are users getting successful responses?
 - Where do they drop before conversion?

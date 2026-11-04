@@ -28,7 +28,6 @@ public class AppDelegate: ExpoAppDelegate {
 #endif
 
     FirebaseApp.configure()
-    registerNativeNotificationCategories()
     NotificationCenterManager.shared.addDelegate(AglitNotificationActionExecutor.shared)
     let notificationDelegate = AglitForegroundNotificationDelegate(downstream: NotificationCenterManager.shared)
     foregroundNotificationDelegate = notificationDelegate
@@ -64,69 +63,6 @@ public class AppDelegate: ExpoAppDelegate {
     }
 
     return didFinishLaunching
-  }
-
-  private func registerNativeNotificationCategories() {
-    let backgroundOptions: UNNotificationActionOptions = []
-    let approve = UNNotificationAction(
-      identifier: "approve",
-      title: "Approve",
-      options: backgroundOptions)
-    let reject = UNNotificationAction(
-      identifier: "reject",
-      title: "Reject",
-      options: [.destructive])
-    let viewSession = UNNotificationAction(
-      identifier: "view_session",
-      title: "View Session",
-      options: [.foreground])
-    let reply = UNTextInputNotificationAction(
-      identifier: "reply",
-      title: "Reply",
-      options: backgroundOptions,
-      textInputButtonTitle: "Send",
-      textInputPlaceholder: "Type your reply...")
-    let addTodo = UNTextInputNotificationAction(
-      identifier: "add_todo",
-      title: "Add Todo",
-      options: backgroundOptions,
-      textInputButtonTitle: "Add",
-      textInputPlaceholder: "Add one or more todos…")
-    let reopenTodo = UNTextInputNotificationAction(
-      identifier: "reopen_todo",
-      title: "Reopen Todo",
-      options: backgroundOptions,
-      textInputButtonTitle: "Reopen",
-      textInputPlaceholder: "Reason required…")
-    let sendClarification = UNTextInputNotificationAction(
-      identifier: "send_clarification",
-      title: "Send Clarification",
-      options: backgroundOptions,
-      textInputButtonTitle: "Send",
-      textInputPlaceholder: "Clarify what the agent should do…")
-
-    UNUserNotificationCenter.current().setNotificationCategories([
-      UNNotificationCategory(
-        identifier: "tool_approval",
-        actions: [approve, reject],
-        intentIdentifiers: [],
-        options: []),
-      UNNotificationCategory(
-        identifier: "session_reply",
-        actions: [reply],
-        intentIdentifiers: [],
-        options: []),
-      UNNotificationCategory(
-        identifier: "task_actions",
-        actions: [reply, addTodo, sendClarification, viewSession],
-        intentIdentifiers: [],
-        options: []),
-      UNNotificationCategory(
-        identifier: "todo_actions",
-        actions: [reply, reopenTodo, addTodo, sendClarification],
-        intentIdentifiers: [],
-        options: []),
-    ])
   }
 
   // Linking API
@@ -167,160 +103,16 @@ public class AppDelegate: ExpoAppDelegate {
 private final class AglitNotificationActionExecutor: NotificationDelegate {
   static let shared = AglitNotificationActionExecutor()
 
-  private let supportedActions: Set<String> = [
+  private let retiredActions: Set<String> = [
     "reply", "approve", "reject", "add_todo", "reopen_todo", "send_clarification"
   ]
 
   func didReceive(_ response: UNNotificationResponse, completionHandler completion: @escaping () -> Void) -> Bool {
-    let action = response.actionIdentifier
-    guard supportedActions.contains(action) else { return false }
-
-    guard let userInfo = SharedKeychainModule.verifiedNotificationPayload(response.notification.request.content.userInfo) else {
-      NSLog("[NotificationActions] Rejected unverified or inactive-account notification")
-      completion()
-      return true
-    }
-    let userText = (response as? UNTextInputNotificationResponse)?.userText
-      .trimmingCharacters(in: .whitespacesAndNewlines)
-    return execute(request: response.notification.request, userInfo: userInfo,
-                   action: action, userText: userText, completion: completion)
-  }
-
-  // Both OS responses and the native foreground authority use the same scoped
-  // endpoint/idempotency path. The foreground caller freshly verifies trust at
-  // the actual tap/submission; private payloads never cross a JS bridge.
-  func execute(request: UNNotificationRequest, userInfo: [String: Any], action: String,
-               userText: String?, completion: @escaping () -> Void) -> Bool {
-    guard supportedActions.contains(action) else { return false }
-    guard
-      let endpointString = nonEmptyString(userInfo["notificationActionEndpoint"]),
-      let endpoint = URL(string: endpointString),
-      let token = nonEmptyString(userInfo["notificationActionToken"]),
-      let idempotencyKey = nonEmptyString(userInfo["notificationActionIdempotencyKey"])
-    else {
-      NSLog("[NotificationActions] Missing scoped action credential for %@", action)
-      completion()
-      return true
-    }
-
-    if action == "reopen_todo" && (userText?.isEmpty ?? true) {
-      NSLog("[NotificationActions] Reopen Todo requires a reason")
-      completion()
-      return true
-    }
-
-    var payload: [String: Any] = [
-      "action": action,
-      "idempotencyKey": idempotencyKey,
-    ]
-    if let userText, !userText.isEmpty {
-      payload[action == "reopen_todo" ? "reason" : "content"] = userText
-    }
-    for key in ["agentId", "sessionId", "taskId", "todoId", "deviceId"] {
-      if let value = nonEmptyString(userInfo[key]) { payload[key] = value }
-    }
-
-    var networkRequest = URLRequest(url: endpoint)
-    networkRequest.httpMethod = "POST"
-    networkRequest.setValue("application/json", forHTTPHeaderField: "Content-Type")
-    networkRequest.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-    networkRequest.setValue(idempotencyKey, forHTTPHeaderField: "Idempotency-Key")
-    networkRequest.httpBody = try? JSONSerialization.data(withJSONObject: payload)
-
-    let completionGate = NotificationActionCompletionGate(completion: completion)
-    let taskIdentifier = UIApplication.shared.beginBackgroundTask(
-      withName: "notification-action",
-      expirationHandler: { completionGate.finish() })
-    completionGate.setBackgroundTaskIdentifier(taskIdentifier)
-
-    let requestTask = URLSession.shared.dataTask(with: networkRequest) { [weak self] _, response, error in
-      let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-      let succeeded = error == nil && (200..<300).contains(status)
-      if let error {
-        NSLog("[NotificationActions] %@ failed: %@", action, error.localizedDescription)
-      } else {
-        NSLog("[NotificationActions] %@ completed with status %d", action, status)
-      }
-      if succeeded {
-        self?.removeResolvedNotification(request)
-      }
-      completionGate.finish()
-    }
-    requestTask.resume()
-
-    // Notification actions have a short OS execution budget. Keep the action alive until the
-    // scoped request is acknowledged, but always release it before iOS terminates the process.
-    DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 25) {
-      requestTask.cancel()
-      completionGate.finish()
-    }
+    guard retiredActions.contains(response.actionIdentifier) else { return false }
+    // Old delivered notifications may still carry native action buttons. The
+    // direct capability endpoint is retired; consume the tap without sending.
+    completion()
     return true
-  }
-
-  private func removeResolvedNotification(_ request: UNNotificationRequest) {
-    UNUserNotificationCenter.current().removeDeliveredNotifications(
-      withIdentifiers: [request.identifier]
-    )
-  }
-
-  private func nonEmptyString(_ value: Any?) -> String? {
-    guard let string = value as? String else { return nil }
-    let trimmed = string.trimmingCharacters(in: .whitespacesAndNewlines)
-    return trimmed.isEmpty ? nil : trimmed
-  }
-}
-
-private final class NotificationActionCompletionGate {
-  private let lock = NSLock()
-  private let completion: () -> Void
-  private var backgroundTaskIdentifier = UIBackgroundTaskIdentifier.invalid
-  private var finished = false
-
-  init(completion: @escaping () -> Void) {
-    self.completion = completion
-  }
-
-  func setBackgroundTaskIdentifier(_ identifier: UIBackgroundTaskIdentifier) {
-    lock.lock()
-    if finished {
-      lock.unlock()
-      if identifier != .invalid {
-        performOnMain {
-          UIApplication.shared.endBackgroundTask(identifier)
-        }
-      }
-      return
-    }
-    backgroundTaskIdentifier = identifier
-    lock.unlock()
-  }
-
-  func finish() {
-    lock.lock()
-    guard !finished else {
-      lock.unlock()
-      return
-    }
-    finished = true
-    let taskIdentifier = backgroundTaskIdentifier
-    lock.unlock()
-
-    // URLSession and the timeout both finish off-main. The notification completion enters
-    // UIKit's snapshot/state-restoration path, which requires the main thread.
-    performOnMain { [completion] in
-      if taskIdentifier != .invalid {
-        UIApplication.shared.endBackgroundTask(taskIdentifier)
-      }
-      completion()
-    }
-  }
-
-  private func performOnMain(_ operation: @escaping () -> Void) {
-    if Thread.isMainThread {
-      operation()
-    } else {
-      DispatchQueue.main.async(execute: operation)
-    }
   }
 }
 
@@ -464,8 +256,6 @@ final class AglitForegroundNotificationPresenter: NSObject {
     let owner: UUID
   }
   private var context: Context?
-  private var actionPrompt: UIAlertController?
-  private var actionInFlight = false
 
   private override init() {
     super.init()
@@ -480,9 +270,6 @@ final class AglitForegroundNotificationPresenter: NSObject {
     banner?.removeFromSuperview()
     banner = nil
     context = nil
-    actionInFlight = false
-    actionPrompt?.dismiss(animated: false)
-    actionPrompt = nil
   }
 
   func revoke() {
@@ -517,7 +304,7 @@ final class AglitForegroundNotificationPresenter: NSObject {
 
     let owner = UUID()
     let view = UIControl()
-    view.addAction(UIAction { [weak self] _ in self?.handleAction("view_session", owner: owner) }, for: .touchUpInside)
+    view.addAction(UIAction { [weak self] _ in self?.openChat(owner: owner) }, for: .touchUpInside)
     view.translatesAutoresizingMaskIntoConstraints = false
     view.backgroundColor = .secondarySystemBackground
     view.layer.cornerRadius = 14
@@ -557,20 +344,15 @@ final class AglitForegroundNotificationPresenter: NSObject {
       label.text = subtitle
       stack.insertArrangedSubview(label, at: 1)
     }
-    var actions = notificationActions(verified.payload)
-    if navigationURL(verified.payload) != nil { actions.insert(("view_session", "Open Chat"), at: 0) }
-    for offset in stride(from: 0, to: actions.count, by: 2) {
+    if navigationURL(verified.payload) != nil {
       let row = UIStackView()
       row.axis = .horizontal
       row.distribution = .fillEqually
       row.spacing = 12
-      for (action, label) in actions[offset..<min(offset + 2, actions.count)] {
-        let button = UIButton(type: .system)
-        button.setTitle(label, for: .normal)
-        if action == "reject" { button.setTitleColor(.systemRed, for: .normal) }
-        button.addAction(UIAction { [weak self] _ in self?.handleAction(action, owner: owner) }, for: .touchUpInside)
-        row.addArrangedSubview(button)
-      }
+      let button = UIButton(type: .system)
+      button.setTitle("Open Chat", for: .normal)
+      button.addAction(UIAction { [weak self] _ in self?.openChat(owner: owner) }, for: .touchUpInside)
+      row.addArrangedSubview(button)
       stack.addArrangedSubview(row)
     }
     stack.axis = .vertical
@@ -614,84 +396,20 @@ final class AglitForegroundNotificationPresenter: NSObject {
 
   @objc private func openBanner(_ gesture: UITapGestureRecognizer) {
     guard let name = gesture.name, let owner = UUID(uuidString: name) else { return }
-    handleAction("view_session", owner: owner)
+    openChat(owner: owner)
   }
 
-  private func validatedAction(owner: UUID) -> (context: Context, payload: [String: Any])? {
-    guard !actionInFlight, let context, context.owner == owner,
+  private func openChat(owner: UUID) {
+    guard let context, context.owner == owner,
           UIApplication.shared.applicationState == .active,
           context.expiresAt > Int64(Date().timeIntervalSince1970 * 1000),
           let payload = SharedKeychainModule.foregroundActionPayload(context.request,
-            account: context.account, generation: context.generation) else { return nil }
-    return (context, payload)
-  }
-
-  private func notificationActions(_ payload: [String: Any]) -> [(String, String)] {
-    switch notificationText(payload["category"]) {
-    case "tool_approval": return [("approve", "Approve"), ("reject", "Reject")]
-    case "session_reply": return [("reply", "Reply")]
-    case "task_actions": return [("reply", "Reply"), ("add_todo", "Add Todo"), ("send_clarification", "Clarify")]
-    case "todo_actions": return [("reply", "Reply"), ("reopen_todo", "Reopen Todo"), ("add_todo", "Add Todo"), ("send_clarification", "Clarify")]
-    default: return []
-    }
-  }
-
-  private func handleAction(_ action: String, owner: UUID, userText: String? = nil) {
-    guard let verified = validatedAction(owner: owner) else { return }
-    if action == "view_session" {
-      guard let url = navigationURL(verified.payload) else { return }
-      // Only the routing URL enters the existing linking boundary. Account and
-      // resource access remain governed by the normal authenticated app route.
-      _ = RCTLinkingManager.application(UIApplication.shared, open: url, options: [:])
-      invalidate()
-      return
-    }
-    guard notificationActions(verified.payload).contains(where: { $0.0 == action }) else { return }
-    if ["reply", "add_todo", "reopen_todo", "send_clarification"].contains(action), userText == nil {
-      showTextInput(action, owner: owner)
-      return
-    }
-    let text = userText?.trimmingCharacters(in: .whitespacesAndNewlines)
-    if userText != nil && (text?.isEmpty ?? true) {
-      scheduleDismissal(owner: owner, maximumSeconds: 8)
-      return
-    }
-    // Reverify at final submission, including after native text entry. This is
-    // the same main queue as revocation; no stale prompt can authorize a send.
-    guard let submitted = validatedAction(owner: owner) else { return }
-    actionInFlight = true
-    _ = AglitNotificationActionExecutor.shared.execute(request: submitted.context.request,
-      userInfo: submitted.payload, action: action, userText: text) { [weak self] in
-        guard let self, self.context?.owner == owner else { return }
-        self.invalidate()
-      }
-  }
-
-  private func showTextInput(_ action: String, owner: UUID) {
-    guard validatedAction(owner: owner) != nil, actionPrompt == nil,
-          var controller = banner?.window?.rootViewController else { return }
-    while let presented = controller.presentedViewController { controller = presented }
-    // Preserve an unrelated native approval/dialog rather than layering over it.
-    guard !(controller is UIAlertController) else { return }
-    let labels: [String: (String, String)] = [
-      "reply": ("Reply", "Type your reply…"), "add_todo": ("Add Todo", "Add one or more todos…"),
-      "reopen_todo": ("Reopen Todo", "Type your reason…"), "send_clarification": ("Clarify", "Clarify what the agent should do…")]
-    guard let (title, placeholder) = labels[action] else { return }
-    let prompt = UIAlertController(title: title, message: nil, preferredStyle: .alert)
-    prompt.addTextField { $0.placeholder = placeholder }
-    prompt.addAction(UIAlertAction(title: "Cancel", style: .cancel) { [weak self] _ in
-      guard let self, self.context?.owner == owner else { return }
-      self.actionPrompt = nil
-      self.scheduleDismissal(owner: owner, maximumSeconds: 8)
-    })
-    prompt.addAction(UIAlertAction(title: action == "reopen_todo" ? "Reopen" : "Send", style: .default) { [weak self, weak prompt] _ in
-      guard let self, self.context?.owner == owner else { return }
-      self.actionPrompt = nil
-      self.handleAction(action, owner: owner, userText: prompt?.textFields?.first?.text ?? "")
-    })
-    actionPrompt = prompt
-    scheduleDismissal(owner: owner, maximumSeconds: 300)
-    controller.present(prompt, animated: true)
+            account: context.account, generation: context.generation),
+          let url = navigationURL(payload) else { return }
+    // Only the routing URL enters the existing linking boundary. Account and
+    // resource access remain governed by the normal authenticated app route.
+    _ = RCTLinkingManager.application(UIApplication.shared, open: url, options: [:])
+    invalidate()
   }
 
   private func navigationURL(_ payload: [String: Any]) -> URL? {

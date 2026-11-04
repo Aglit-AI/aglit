@@ -95,57 +95,12 @@ function macCredential(){
   return{token:value.token,custody:before};
  }catch{throw Error('package-publication-mac-credential-unavailable');}
 }
-async function macReady(){
- const original=macCredential();
- let result;
- try{result=await fetch('https://pipelines.aglit.ai/api/pipeline/runner',{method:'POST',redirect:'error',headers:{Authorization:'Bearer '+original.token,'Content-Type':'application/json'},body:JSON.stringify({action:'package-publication-ready'}),signal:AbortSignal.timeout(15000)});}
- catch{throw Error('package-publication-readiness-unavailable');}
- need(same(macCredential(),original),'package-publication-mac-credential-changed');
- need(result.ok&&/^application\/json(?:\s*;|$)/i.test(result.headers.get('content-type')||''),'package-publication-readiness-denied');
- need(result.body,'package-publication-readiness-denied');const reader=result.body.getReader(),parts=[];let count=0;
- try{for(;;){const value=await reader.read();if(value.done)break;count+=value.value.length;need(count<=256,'package-publication-readiness-denied');parts.push(Buffer.from(value.value));}}
- finally{void reader.cancel().catch(()=>{});reader.releaseLock();}
- need(Buffer.concat(parts).toString('utf8')==='{"ready":true}','package-publication-readiness-denied');
- need(same(macCredential(),original),'package-publication-mac-credential-changed');
-}
+async function macReady(){ throw Error('legacy-github-publication-retired-use-npm-or-store-pipelines'); }
 function client(owner){
- const configFile=held(owner.configPath,true),config=JSON.parse(configFile.bytes);
- const explicit=Object.hasOwn(config,'commandCredentialPath')||Object.hasOwn(config,'ingressCredentialPath');
- const mac=process.platform==='darwin'&&!explicit;
- const original=mac?macCredential():null;
- if(!mac)need(typeof config.commandCredentialPath==='string'&&typeof config.ingressCredentialPath==='string');
- // Mac publication uses an independent Keychain principal with no runner or
- // ingress authority. Existing Windows native credential custody is unchanged.
- const endpoint='https://pipelines.aglit.ai/api/pipeline/runner';
- return async(action,settlement)=>{
-  unchanged(owner.configPath,configFile,true);
-  let role,ingress,headers;
-  if(mac){
-   need(owner.binding.platform==='mac','package-publication-mac-native-required');
-   need(same(macCredential(),original),'package-publication-mac-credential-changed');
-   headers={Authorization:'Bearer '+original.token,'Content-Type':'application/json'};
-  }else{
-   role=held(config.commandCredentialPath);ingress=held(config.ingressCredentialPath);
-   const token=role.bytes.toString('utf8').trim(),gate=ingress.bytes.toString('utf8').trim();
-   need(token.length>0&&token.length<=8192&&gate.length>0&&gate.length<=8192&&!/[\r\n]/.test(token+gate));
-   headers={Authorization:'Bearer '+token,'x-aglit-pipeline-ingress':gate,'Content-Type':'application/json'};
-  }
-  const body={action,binding:owner.binding,ownerNonce:owner.ownerNonce,...(settlement?{settlement}:{})};
-  require('./package-publication.cjs').parsePackagePublicationRequest(body);
-  let remote;
-  try{remote=await fetch(endpoint,{method:'POST',redirect:'error',headers,body:JSON.stringify(body),signal:AbortSignal.timeout(15000)});}
-  catch{throw Error('package-publication-coordinator-unavailable');}
-  unchanged(owner.configPath,configFile,true);
-  if(mac)need(same(macCredential(),original),'package-publication-mac-credential-changed');
-  else{unchanged(config.commandCredentialPath,role);unchanged(config.ingressCredentialPath,ingress);}
-  need(remote.ok,'package-publication-coordinator-http-'+remote.status);
-  need(/^application\/json(?:\s*;|$)/i.test(remote.headers.get('content-type')||''),'package-publication-coordinator-content-type');
-  need(remote.body);const reader=remote.body.getReader(),chunks=[];let total=0;
-  try{for(;;){const part=await reader.read();if(part.done)break;total+=part.value.length;need(total<=32768);chunks.push(Buffer.from(part.value));}}
-  finally{await reader.cancel().catch(()=>{});reader.releaseLock();}
-  if(mac)need(same(macCredential(),original),'package-publication-mac-credential-changed');
-  return response(JSON.parse(Buffer.concat(chunks).toString('utf8')),owner);
- };
+ // Current Desktop publishes through npm with native custody; Host uses its
+ // store pipelines. Retained GitHub release recovery must not contact a cloud
+ // mutex or reinterpret its disappearance as permission to publish.
+ throw Error('legacy-cloud-publication-retired-preserve-original-receipts');
 }
 function sourceFiles(input){
  need(input.sourceRoot===ROOT);const env={...process.env,GIT_OPTIONAL_LOCKS:'0',GIT_NO_LAZY_FETCH:'1',GIT_NO_REPLACE_OBJECTS:'1',GIT_TERMINAL_PROMPT:'0'};

@@ -64,6 +64,7 @@ export function MobileTeamInvitationPage({ teamId, email, client, onSignIn, onCo
         {invitation ? <>
           <Text accessibilityRole="header" style={styles.title}>Meet {invitation.managerName}</Text>
           <Text style={styles.description}>Your manager and {invitation.teamName} can help with projects, sprints and recurring work.</Text>
+          <Text style={styles.description}>To access this team, you’ll need a one-time access code displayed on one of the team’s devices. Ask a team member with access to that device for the code.</Text>
           {invitation.status === 'accepted' ? <Text style={styles.description}>You’re part of the team.</Text> : null}
           <TouchableOpacity accessibilityRole="button" disabled={busy} style={styles.button}
             onPress={() => void (invitation.status === 'accepted' ? continueWithTeam() : accept())}>

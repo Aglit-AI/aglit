@@ -63,6 +63,10 @@ class CodexAdapter {
     return this.request('thread/items/list', { ...options, threadId });
   }
 
+  listTimeline(threadId, options = {}) {
+    return this.request('thread/timeline/list', { ...options, threadId });
+  }
+
   renameThread(threadId, name) {
     return this.request('thread/name/set', { threadId, name });
   }

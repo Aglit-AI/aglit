@@ -24,6 +24,7 @@ import { runtimeAPI } from '../api/runtime-api';
 import { encryptVoiceSocketMessages } from '../utils/encrypted-voice-socket';
 import {
   getRemoteSessionClientId, getRemoteSessionToken, getAccessTokenFromCookie, getRemoteUserToken, } from '../config/api';
+import { voiceWebSocketProtocols } from '../config/voice-websocket-auth';
 import { useProviderSettingsStore } from './providerSettingsStore';
 
 // Re-export types for consumers
@@ -32,6 +33,7 @@ import type { VoiceEvent, SpeakerSegment } from '../hooks/useAudioRecorder';
 
 interface MobileNativeVoiceTransport {
   isAvailable?: boolean;
+  supportsVoiceHeaders?: boolean;
   start: (payload: {
     wsUrl: string;
     configJson: string;
@@ -622,8 +624,11 @@ function computePcmEnergy(pcmData: Int16Array): number {
   return Math.sqrt(sumSquares / pcmData.length);
 }
 
-async function getWebSocketUrl(options?: { e2eEnabled?: boolean }): Promise<string> {
-  if(isCustomerHostGuestView())return 'native-guest-voice:';
+async function getWebSocketConnection(options?: { e2eEnabled?: boolean; legacyQueryCredentials?: boolean }): Promise<{
+  url: string;
+  protocols: string[];
+}> {
+  if(isCustomerHostGuestView())return { url: 'native-guest-voice:', protocols: [] };
   // Build the WebSocket path based on context
   const wsPath = '/voice/ws';
 
@@ -631,16 +636,17 @@ async function getWebSocketUrl(options?: { e2eEnabled?: boolean }): Promise<stri
   const httpUrl = runtimeAPI.getStreamUrl(wsPath);
   const baseOrigin = typeof window !== 'undefined' ? window.location.origin : 'http://localhost';
   const baseUrl = new URL(httpUrl, baseOrigin);
-  if (runtimeAPI.isRemote()) {
-    const sessionToken = getRemoteSessionToken();
-    if (sessionToken) {
+  const isRemote = runtimeAPI.isRemote();
+  const sessionToken = isRemote ? getRemoteSessionToken() : null;
+  const accessToken = isRemote ? getAccessTokenFromCookie() || getRemoteUserToken() : null;
+  if (isRemote) {
+    // Older installed mobile bridges only accept a URL. Keep that path until the
+    // updated native bridge advertises scoped voice headers.
+    if (options?.legacyQueryCredentials && sessionToken) {
       baseUrl.searchParams.set('session', sessionToken);
       baseUrl.searchParams.set('remoteSession', sessionToken);
     }
-    // Try to get access token for WebSocket auth (browsers can't send Authorization headers)
-    // First try cookie (mobile uses this), then fall back to remote user token from meta tag
-    const accessToken = getAccessTokenFromCookie() || getRemoteUserToken();
-    if (accessToken) {
+    if (options?.legacyQueryCredentials && accessToken) {
       baseUrl.searchParams.set('token', accessToken);
     }
     if (options?.e2eEnabled) {
@@ -655,10 +661,15 @@ async function getWebSocketUrl(options?: { e2eEnabled?: boolean }): Promise<stri
   }
 
   const unsignedUrl = baseUrl.toString();
-  const signedUrl = runtimeAPI.isRemote()
+  const signedUrl = isRemote
     ? await runtimeAPI.signSecurityUrl(unsignedUrl)
     : unsignedUrl;
-  return signedUrl.replace(/^http:/, 'ws:').replace(/^https:/, 'wss:');
+  return {
+    url: signedUrl.replace(/^http:/, 'ws:').replace(/^https:/, 'wss:'),
+    protocols: isRemote && !options?.legacyQueryCredentials
+      ? voiceWebSocketProtocols(sessionToken, accessToken)
+      : [],
+  };
 }
 
 function normalizeWakeWord(value: string): string {
@@ -815,14 +826,15 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
           e2eEnabled = encryptionStatus.e2eEnabled;
         }
 
-        const wsUrl = await getWebSocketUrl({ e2eEnabled });
+        const connection = await getWebSocketConnection({ e2eEnabled });
+        const wsUrl = connection.url;
         if (!isCurrentConnection()) return;
         console.log('🎤 [VoiceService] Connecting encrypted voice transport');
 
         const capturedCrypto = e2eEnabled ? await runtimeAPI.captureRemoteChannelCrypto() : null;
         if (!isCurrentConnection()) return;
         if (e2eEnabled && !capturedCrypto) throw new Error('Voice encryption context unavailable');
-        const ws = isCustomerHostGuestView()?createCustomerHostVoiceSocket():new WebSocket(wsUrl);
+        const ws = isCustomerHostGuestView()?createCustomerHostVoiceSocket():new WebSocket(wsUrl, connection.protocols);
         ws.binaryType = 'arraybuffer';
         const voiceChannel = capturedCrypto ? encryptVoiceSocketMessages(ws, {
           verifiedIdentityFingerprint: capturedCrypto.verifiedIdentityFingerprint,
@@ -1256,7 +1268,11 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
           const configJson = JSON.stringify(
             buildConfigPayload(latestState, prepared.subscription, uniqueWakeWords)
           );
-          const wsUrl = await getWebSocketUrl({ e2eEnabled });
+          const connection = await getWebSocketConnection({
+            e2eEnabled,
+            legacyQueryCredentials: nativeTransport.supportsVoiceHeaders !== true,
+          });
+          const wsUrl = connection.url;
           if (!isCurrentTransport()) return;
           if (e2eEnabled && !aesKeyBase64) {
             set({

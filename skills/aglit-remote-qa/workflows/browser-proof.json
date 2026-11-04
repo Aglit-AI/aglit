@@ -1,0 +1,30 @@
+{
+  "version": 1,
+  "id": "browser-proof",
+  "title": "Browser action proof survives chat reopen",
+  "platforms": ["web", "mac", "windows", "ios", "android"],
+  "prdReferences": ["PRD.md:Active Product Quality Program (AGLI-35)"],
+  "preconditions": [
+    "An authorized account can open the target chat on the candidate app.",
+    "On mobile, select an authorized remote desktop employee so browser actions target that employee, not the phone's local computer.",
+    "The existing browser tool is available in that chat.",
+    "The candidate build and device identity are observable."
+  ],
+  "prompt": "In one existing authorized chat, use the browser tool to open a harmless public page and perform one visible page action, such as clicking a page link. Inspect the tool result and its proof image: confirm the image depicts the resulting page, inspect its original dimensions and content, and confirm its execution is bound to this chat and browser session. Reopen the same chat, open the saved tool detail, and verify that the same high-quality proof visibly renders there. Capture the product screen and record the installed candidate version/build. Do not use a thumbnail, URL, or HTTP status alone as proof.",
+  "passCriteria": [
+    "The browser tool visibly completes the harmless page action and its execution/proof is scoped to the same chat and browser session.",
+    "The original proof image has inspectable dimensions and content showing the resulting page; the saved tool detail visibly renders it after chat reopen.",
+    "The original device tool execution, same-task screenshot, and installed candidate version/build are recorded."
+  ],
+  "failureCriteria": [
+    "The tool action fails, targets an unowned browser session, or has no matching execution proof.",
+    "The proof image is absent, unrelated, or cannot be inspected at its original dimensions/content, or does not render in reopened tool detail.",
+    "The task screenshot or observed installed candidate version/build is unavailable."
+  ],
+  "requiredEvidence": [
+    "original device tool execution",
+    "same-task screenshot",
+    "observed installed candidate version/build"
+  ],
+  "restoration": "Close only any browser tab created for this task using the supported browser UI/tool, and restore the original chat and browser selection; preserve existing accounts, settings, tabs, and session state."
+}

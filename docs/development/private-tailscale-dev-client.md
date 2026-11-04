@@ -63,6 +63,14 @@ dependency cache. Prebundle linked CommonJS leaves used by the browser (such as
 `@aglit-ai/runtime-api/provider/codex-voice`) rather than bundling React workspace
 source, which would prevent its hot updates.
 
+The private gateway strips inline data-URL source-map comments from source module
+responses before compression, using a bounded streaming transform. Vite's original
+local listener retains the debugger maps, and optimized dependencies retain their
+external map references. This changes no executable module or Fast Refresh code.
+For the November 4 new-chat regression, NewChatPage's compressed source fell from
+216,966 to 52,636 bytes when its inline map was excluded. Wire size and bundle
+preparation time are separate from measured on-device chat latency.
+
 Keep `ai.aglit.development.renderer`, the full bundle watcher, disabled during
 source iteration so each edit does not also rebuild the entire renderer.
 Previously opened bundled tabs retain their hashed assets; reload once to enter
