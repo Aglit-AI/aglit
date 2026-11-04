@@ -1,6 +1,6 @@
 'use strict';
 // Preserve selector provenance before native allocation; new Mac output cleanup
-// is delegated only after terminal custody to the reference-aware collector.
+// is transaction-owned and never schedules a pool collector.
 const fs = require('node:fs'), path = require('node:path'), os = require('node:os'), crypto = require('node:crypto');
 const { execFileSync } = require('node:child_process');
 const files = require('./package-receipt-files.cjs');
@@ -106,6 +106,10 @@ async function begin(options) {
       need(!closed && typeof success === 'boolean' && (!success || published || !selectReceipt && archived), 'Original unfinished package build required');
       update({ state: success ? 'built' : 'build-attention', selectedReceiptPublished: published, finishedAt: new Date().toISOString(), nativeDescendantClosureVerified: false }); closed = true;
       if (success && published && sourceAdmission) sourcePolicy.selectBuild({sourceRoot, packageName, capsule, record, builtBytes:completedBytes});
+      if (success && allocation && packageName === 'desktop-app') {
+        const result = await require('./package-expanded-stage.cjs').finish(capsule);
+        console.log('[PackageOutput] Expanded staging: '+JSON.stringify(result));
+      }
       if (success && windowsOutput) {
         try { return await require('./windows-build-output-custody.cjs').seal(windowsOutput,{record,operation:expected,builtBytes:completedBytes}); }
         catch { console.warn('[PackageOutput] Original Windows build result is complete; native asset witness deferred with all outputs preserved.'); return {disposition:'preserved',sourceRetirementAuthorized:false,nativeDescendantClosureVerified:false}; }
