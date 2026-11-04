@@ -1011,7 +1011,9 @@ export class PushNotificationService {
       envelope: encrypted.envelope,
       authentication: encrypted.authentication,
       mimeType: localSource.mimeType,
-      fileName: localSource.fileName,
+      // The extension selects the attachment type from mimeType. Do not expose
+      // the original local basename to the relay or notification provider.
+      fileName: 'notification-image',
       expiresAt: new Date(expiresAtMs).toISOString(),
     };
 
@@ -2525,7 +2527,7 @@ export class PushNotificationService {
       type: 'session_error',
       title: 'Aglit AI',
       body: 'Something went wrong',
-      data: {},
+      data: { agentId, sessionId },
     };
 
     return this.sendToUser(accessToken, payload, sensitivePayload);

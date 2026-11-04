@@ -790,7 +790,7 @@ async function resolveWorkspaceAgentFromApiKey(
 
 
 
-async function verifyGoogleAccessToken(
+export async function verifyGoogleAccessToken(
   accessToken: string
 ): Promise<{ email: string; id?: string } | null> {
   const cached = tokenVerificationCache.get(accessToken);
