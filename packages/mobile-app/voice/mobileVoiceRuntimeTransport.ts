@@ -1,4 +1,4 @@
-import { RuntimeApiEndpoint, type SessionConversation, type ToolInput } from '@aglit-ai/types';
+import { RuntimeApiEndpoint, type SessionConversation, type ToolInput, type OpenAiCodexRealtimeVoice } from '@aglit-ai/types';
 import {
   readRemoteSessionJsonResponse,
   type RemoteSessionResponseDecoder,
@@ -11,7 +11,7 @@ import { buildMobileMcpToolCall } from '../lib/mobileMcpToolCall';
 import type { MobileVoiceScope } from './mobileRealtimeVoiceController';
 import type { MobileVoiceTurn } from './mobileVoiceOutbox';
 
-type Endpoint = typeof RuntimeApiEndpoint.GET_CHAT | typeof RuntimeApiEndpoint.EXECUTE_TOOL_PUBLIC;
+export type MobileVoiceRuntimeEndpoint = typeof RuntimeApiEndpoint.GET_CHAT | typeof RuntimeApiEndpoint.EXECUTE_TOOL_PUBLIC | typeof RuntimeApiEndpoint.ANSWER_CODEX_VOICE_OFFER | typeof RuntimeApiEndpoint.STOP_CODEX_VOICE_CALL;
 type Credentials = { accountId: string; provider: RemoteSessionCryptoProvider };
 type Dependencies = {
   getAccountId(): string | null;
@@ -19,7 +19,7 @@ type Dependencies = {
   resolveCredentials(scope: MobileVoiceScope): Credentials;
   url(
     scope: MobileVoiceScope,
-    endpoint: Endpoint,
+    endpoint: MobileVoiceRuntimeEndpoint,
     params: Record<string, string>,
     query: Record<string, string | number | boolean>
   ): string;
@@ -90,6 +90,59 @@ export function createMobileVoiceRuntimeTransport(dependencies: Dependencies) {
   };
 
   return {
+    createVoiceCall(scope: MobileVoiceScope, voice: OpenAiCodexRealtimeVoice, callId: string) {
+      const target = { ...scope };
+      const client = requester(target, dependencies.getAccountId() ?? '');
+      const input = { agentId: target.agentId, callId };
+      const query = { deviceId: target.deviceId };
+      const abort = new AbortController();
+      let offered = false;
+      let stopped = false;
+      let stopping: Promise<void> | undefined;
+      const stop = (): Promise<void> => {
+        if (stopped) return stopping ?? Promise.resolve();
+        stopped = true;
+        abort.abort();
+        if (!offered) return Promise.resolve();
+        const url = dependencies.url(target, RuntimeApiEndpoint.STOP_CODEX_VOICE_CALL,
+          { sessionId: target.sessionId }, query);
+        stopping = bounded(new AbortController().signal, async signal => {
+          const { response } = await client.requestJson(url, {
+            method: 'POST', body: input, encrypt: true, signal,
+          });
+          if (!response.ok) throw failure('Unable to stop this Voice call.', response.status);
+        });
+        return stopping;
+      };
+      return {
+        stop,
+        async answerOffer(sdp: string, signal: AbortSignal): Promise<{ sdp: string }> {
+          if (offered || stopped || signal.aborted) throw new Error('Voice start was cancelled.');
+          if (!sdp || sdp.length > 65536) throw new Error('Invalid voice offer.');
+          offered = true;
+          const cancel = () => { void stop().catch(() => {}); };
+          signal.addEventListener('abort', cancel, { once: true });
+          try {
+            const url = dependencies.url(target, RuntimeApiEndpoint.ANSWER_CODEX_VOICE_OFFER,
+              { sessionId: target.sessionId }, query);
+            const { response, data } = await bounded(abort.signal, signal =>
+              client.requestJson<{ sdp?: string }>(url, {
+                method: 'POST', body: { ...input, sdp, voice }, encrypt: true, signal,
+              }));
+            if (!response.ok) throw failure('Unable to connect this chat’s model account to Voice.', response.status);
+            if (stopped || signal.aborted) throw new Error('Voice start was cancelled.');
+            if (typeof data?.sdp !== 'string' || !data.sdp || data.sdp.length > 65536)
+              throw failure('Invalid Voice answer.', 502);
+            return { sdp: data.sdp };
+          } catch (error) {
+            await stop().catch(() => {});
+            throw error;
+          } finally {
+            signal.removeEventListener('abort', cancel);
+          }
+        },
+      };
+    },
     readConversation: async (
       scope: MobileVoiceScope,
       signal: AbortSignal
