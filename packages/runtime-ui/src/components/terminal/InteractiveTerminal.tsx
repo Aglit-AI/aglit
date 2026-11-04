@@ -1,4 +1,4 @@
-import { TerminalStreamView } from '@/components/chat/live-stream/TerminalStreamView';
+import { TerminalStreamView } from '@/components/chat/live-stream/LazyTerminalStreamView';
 import { useTerminalStream } from '@/components/chat/live-stream/useTerminalStream';
 
 import { ReactNode, memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';

@@ -27,6 +27,7 @@ export function reportStartupTiming(stage: string, startedAt?: number): void {
   if (typeof window === 'undefined') return;
   const report = (window as ReporterWindow).__AGLIT_REPORT_STARTUP_ERROR__;
   if (!report) return;
+  performance.mark(`aglit-startup:${stage}`);
   const assets = (performance.getEntriesByType('resource') as PerformanceResourceTiming[])
     .flatMap(entry => {
       let path: string;

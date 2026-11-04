@@ -16,7 +16,7 @@ import {
   type TerminalSessionOption,
 } from '../../terminal/TerminalSessionHeader';
 import { useStandaloneTerminalStream } from '../../terminal/useStandaloneTerminalStream';
-import { TerminalStreamView } from '../live-stream/TerminalStreamView';
+import { TerminalStreamView } from '../live-stream/LazyTerminalStreamView';
 import { useTerminalStream } from '../live-stream/useTerminalStream';
 import { ChatSurfaceDialog } from './ChatSurfaceDialog';
 import { shouldFillParentTerminalOverlay } from './terminalOverlayLayout';

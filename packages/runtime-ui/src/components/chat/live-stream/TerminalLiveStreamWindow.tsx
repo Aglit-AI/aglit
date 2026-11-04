@@ -9,7 +9,7 @@ import { Terminal } from 'lucide-react';
 import { useRemoteScopeStore } from '../../../stores/remoteScopeStore';
 import { LiveStreamWindowFooter, PREVIEW_FOOTER_HEIGHT } from './LiveStreamWindowFooter';
 import { LiveStreamWindowHeader } from './LiveStreamWindowHeader';
-import { TerminalStreamView } from './TerminalStreamView';
+import { TerminalStreamView } from './LazyTerminalStreamView';
 import type { LiveStreamInteractionMode, TerminalStreamWindowProps } from './live-stream-props';
 import {
   PREVIEW_COMPACT_HEIGHT,

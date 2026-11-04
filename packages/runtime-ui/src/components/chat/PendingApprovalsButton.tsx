@@ -1,9 +1,10 @@
 import type { SessionConversation } from '@aglit-ai/types';
+import { lazy, Suspense } from 'react';
 import { AlertTriangle } from 'lucide-react';
 
 import { usePendingApprovalGroups } from '../../hooks/usePendingApprovalGroups';
 import type { ApprovalChatTarget } from '../../utils/pendingApprovalGroups';
-import { PendingToolApprovalsDialog } from './PendingToolApprovalsDialog';
+const PendingToolApprovalsDialog = lazy(() => import('./PendingToolApprovalsDialog').then(module => ({ default: module.PendingToolApprovalsDialog })));
 
 export function PendingApprovalsButton({
   targets,
@@ -39,7 +40,7 @@ export function PendingApprovalsButton({
         <AlertTriangle size={16} aria-hidden="true" />
       </button>
       {approvals.isOpen ? (
-        <PendingToolApprovalsDialog
+        <Suspense fallback={null}><PendingToolApprovalsDialog
           key={identity}
           identity={identity}
           items={approvals.items}
@@ -47,7 +48,7 @@ export function PendingApprovalsButton({
           error={approvals.error}
           onRetry={() => void approvals.open()}
           onClose={approvals.close}
-        />
+        /></Suspense>
       ) : null}
     </>
   );

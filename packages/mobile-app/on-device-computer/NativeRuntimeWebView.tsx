@@ -7,7 +7,7 @@ import { useEffect, useMemo, useRef } from 'react';
 import { Alert, AppState, BackHandler, Keyboard, Linking, NativeModules, Platform, StyleSheet } from 'react-native';
 import { buildMobileWebViewAppStateScript } from '../utils/mobileWebViewDocumentBridge';
 import { useMobileLegalDocuments } from '../components/MobileLegalDocuments';
-import { buildRetainedMobileRouteScript, retainedMobileWebNavigationDecision, externalMobileWebUrl } from '../utils/mobileWebViewSecurity';
+import { buildRetainedMobileRouteScript, retainedMobileWebNavigationDecision, externalMobileWebUrl, isTrustedMobileWebUrl } from '../utils/mobileWebViewSecurity';
 import * as Crypto from 'expo-crypto';
 import { WebView, type WebViewMessageEvent } from 'react-native-webview';
 import type { PrivateNativeRuntimeBridge, PrivateNativeRuntimeRequest, PrivateNativeRuntimeStreamEvent } from '../../host-setup-shared/src/contracts/private-native-runtime';
@@ -500,6 +500,12 @@ export function NativeRuntimeWebView({ authorized = true, nativeRuntime, sourceU
       }
       // Only user-clicked external pages may leave the trusted runtime document.
       if (request.isTopFrame !== false && request.navigationType === 'click' && openLegalDocument(request.url)) return false;
+      // Explicit recovery (including stale development chunks) needs a new
+      // document. Normal links and task/chat routing retain the existing one.
+      if (request.isTopFrame !== false && request.navigationType === 'reload' && isTrustedMobileWebUrl(request.url, origin)) {
+        retainedDocumentReady.current = false;
+        return true;
+      }
       const decision = retainedMobileWebNavigationDecision(request, origin, retainedDocumentReady.current);
       if (decision === 'route') {
         diagnostic('document-navigation-blocked');
@@ -519,9 +525,9 @@ export function NativeRuntimeWebView({ authorized = true, nativeRuntime, sourceU
     hideKeyboardAccessoryView scalesPageToFit={false}
     contentInsetAdjustmentBehavior="never" automaticallyAdjustContentInsets={false}
     allowsInlineMediaPlayback mediaPlaybackRequiresUserAction={false} allowsAirPlayForMediaPlayback={false}
-    // Source dependency fingerprints change during development. Keep those
-    // modules out of the persistent WebKit cache; native account/chat storage is separate.
-    incognito={__DEV__} cacheEnabled={!__DEV__}
+    // Honor source revalidation and versioned dependency URLs instead of
+    // discarding the whole renderer cache on every development launch.
+    cacheEnabled
     sharedCookiesEnabled={false} thirdPartyCookiesEnabled={false} javaScriptCanOpenWindowsAutomatically={false}
     allowFileAccess={false} allowFileAccessFromFileURLs={false} allowUniversalAccessFromFileURLs={false}
     mixedContentMode="never" setSupportMultipleWindows={false} allowsBackForwardNavigationGestures={false}
