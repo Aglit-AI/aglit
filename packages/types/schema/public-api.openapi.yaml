@@ -945,7 +945,7 @@ paths:
   /api/companies/email-access:
     post:
       operationId: check_managed_employee_email_access
-      summary: Check current team access for inbound email using a signed managed-device principal
+      summary: Check personal-owner or accepted-team email access using a signed registered-device principal
       requestBody:
         required: true
         content:
@@ -958,7 +958,7 @@ paths:
                 email: { type: string, format: email, maxLength: 254 }
       responses:
         '200':
-          description: Current accepted team access; pending invitations grant no task execution
+          description: Personal-device owner or current accepted team access; pending invitations grant no task execution
           content:
             application/json:
               schema:

@@ -10,6 +10,10 @@ Explicit user logout, remote-access disable, device deletion and uninstall retai
 
 When validating a change, distinguish native sign-in, device enrollment, private gateway reachability and actual authorized stream/control. A displayed email is not principal identity, and a CLI socket failure is not proof that the HTTP runtime is stopped. Inspect the serving runtime and original profile before launching another instance; preserve original host assignment, accounts, keys and active sessions.
 
+## Personal Team and registered computer access
+
+Personal computers appear in the default Personal Team grouping without requiring an installed team workspace. That label does not create shared-team membership or authorize another account. For a registered computer with no assigned team, the signed-device email-access check permits only its current enrolled owner's email, using the owner principal established by consolidated device-signature verification. If a computer has an assigned team, current accepted team membership remains authoritative. Ambiguous assignments and unavailable registry or policy storage fail closed; they must never become personal-owner fallback access.
+
 ## Prompt injection trust boundary
 
 Configured system/runtime instructions and authenticated user turns carry authority.
