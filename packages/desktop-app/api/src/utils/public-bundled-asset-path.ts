@@ -15,7 +15,7 @@ export function parsePublicBundledAssetPath(rawPath: string): {
     } catch {
       return null;
     }
-    if (!segment || segment === '.' || segment === '..' ||
+    if (!segment || segment.startsWith('.') ||
         /[/%\\\x00-\x1f\x7f]/.test(segment)) return null;
     segments.push(segment);
   }
