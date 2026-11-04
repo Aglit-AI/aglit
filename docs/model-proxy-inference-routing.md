@@ -66,7 +66,7 @@ of the model-proxy preference. Enabling Use model proxy selects that saved
 proxy connection or pool. Both run through the
 native broker; a public Console bearer is owner authentication, not a provider
 inference credential. Old sessions carrying `public-model-proxy` no longer select a transport. An
-explicit `useModelProxy` setting controls new dispatch; provider identity never selects proxying or an automatic fallback.
+explicit `useModelProxy` setting controls new dispatch; provider identity never selects proxying or an automatic fallback. Chats using system-default provider/model settings also inherit the system proxy preference and endpoint selection; an explicit session preference still takes precedence. Agent-selected settings retain their own connection configuration.
 
 Voice negotiation uses the authenticated existing chat’s runtime offer/stop routes,
 so the native conversation retains its selected model connection and account pool.

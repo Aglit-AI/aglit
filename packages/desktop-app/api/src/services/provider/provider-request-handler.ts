@@ -3756,7 +3756,8 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         providerSource === 'session' ? sessionConfigModel :
           providerSource === 'agent' ? agentModel : systemDefaultModel;
       await prepareSelectedUserModelConnection(storageManager);
-      const connectionSettings: ProviderModelSettings | undefined = sessionModelConnectionSource === 'device'
+      // System-selected models inherit the system proxy/endpoint settings too.
+      const connectionSettings: ProviderModelSettings | undefined = sessionModelConnectionSource === 'device' || providerSource === 'system'
         ? (await (systemSettingsService ?? container.resolve(SystemSettingsService)).getSettings()).providerSettings
         : effectiveAgentProviderSettings;
       const useModelProxy=resolveModelProxyPreference({session:sessionModelConnectionSource === 'device' ? connectionSettings?.useModelProxy === true : sessionConfigUseModelProxy,agent:connectionSettings?.useModelProxy});
