@@ -69,7 +69,7 @@ function assertRegistryWorkspaces(host,source,frozen){
  manifests.push('packages/sdk/typescript/package.json');
  for(const name of manifests){if(name==='packages/host-app/package.json'||!fs.existsSync(path.join(source,name)))continue;const pkg=JSON.parse(frozen(name,1024**2));if(names.has(pkg.name))throw Error('Host dependency on a local workspace requires explicit projection support');}
 }
-function planHostDependencies(source,revision,dependencyRoot){
+function planHostDependencies(source,revision,dependencyRoot,lane){
  if(!/^[a-f0-9]{40}$/.test(revision)||!path.isAbsolute(source)||fs.realpathSync(source)!==source)throw Error('Canonical frozen host source required');
  const files=new Map();
  const frozen=(name,maximum=32*1024**2)=>{
@@ -175,7 +175,7 @@ function planHostDependencies(source,revision,dependencyRoot){
   if(executable.length>=260)throw Error('Frozen Windows host executable path exceeds CreateProcess limit; preserve source and use the short native host lane');
  }
  const ownedDirectory=dir=>{
-  if(!fs.existsSync(dir))fs.mkdirSync(dir,{mode:0o700});
+  if(!fs.existsSync(dir)){if(process.platform==='win32')require('./pipeline-windows-private.cjs').createExclusiveDirectory(dir);else fs.mkdirSync(dir,{mode:0o700});}
   const s=fs.lstatSync(dir);if(!s.isDirectory()||s.isSymbolicLink()||fs.realpathSync(dir)!==dir||process.getuid&&(s.uid!==process.getuid()||(s.mode&0o077)))throw Error('Private owned host dependency directory required');
  };
  const same=(file,bytes)=>{const s=fs.lstatSync(file);if(!s.isFile()||s.isSymbolicLink()||s.nlink!==1||s.size!==bytes.length||process.getuid&&(s.uid!==process.getuid()||(s.mode&0o077))||!fs.readFileSync(file).equals(bytes))throw Error('Host dependency projection changed; preserve original');};
@@ -194,6 +194,7 @@ function planHostDependencies(source,revision,dependencyRoot){
   if(fs.readdirSync(directory).some(name=>!allowed.has(name)))throw Error('Unknown host dependency project input; preserve original');
   sameOwner();for(const [name,bytes]of files)same(path.join(directory,name),bytes);
  };
+ let projectionOwner;
  const prepare=()=>{
   const modules=path.join(source,'node_modules');ownedDirectory(modules);
   if(fs.readdirSync(modules).some(name=>!['.pipeline-host','.pipeline-host-projects',...(shortWindows?['h']:[])].includes(name)))throw Error('Host dependency root contains another installation; preserve original');
@@ -201,12 +202,14 @@ function planHostDependencies(source,revision,dependencyRoot){
   // and its pnpm store; identical bytes continue to select the same project.
   ownedDirectory(projects);
   if(fs.existsSync(directory))sameOwner();
+  else if(lane)projectionOwner=require('./pipeline-host-projection-lifecycle.cjs').createProjection({sourceRoot:source,projectionRoot:directory,revision,lane,inputs:owner});
   else{ownedDirectory(directory);fs.writeFileSync(path.join(directory,'.inputs.json'),owner,{flag:'wx',mode:0o600});}
   for(const [name,bytes]of files){const file=path.join(directory,name);let parent=directory;for(const dir of name.split('/').slice(0,-1)){parent=path.join(parent,dir);ownedDirectory(parent);}if(fs.existsSync(file))same(file,bytes);else fs.writeFileSync(file,bytes,{flag:'wx',mode:0o600});}
   verify();
  };
  const verifyLink=()=>{const file=path.join(source,'packages/host-app/node_modules');if(!fs.lstatSync(file).isSymbolicLink()||fs.realpathSync(file)!==path.join(directory,'node_modules'))throw Error('Canonical host dependency link required');};
- const link=()=>{
+ const link=()=>require('./pipeline-host-projection-lifecycle.cjs').withSelection(source,directory,()=>{
+  if(projectionOwner)require('./pipeline-host-projection-lifecycle.cjs').markSelected(projectionOwner);
   verify();const target=path.join(directory,'node_modules'),file=path.join(source,'packages/host-app/node_modules');
   if(!fs.statSync(target).isDirectory()||fs.realpathSync(target)!==target)throw Error('Canonical projected host modules required');
   try{const s=fs.lstatSync(file);if(!s.isSymbolicLink())throw Error('Original host modules preserved');
@@ -235,7 +238,7 @@ function planHostDependencies(source,revision,dependencyRoot){
    }
   }
   catch(error){if(error.code!=='ENOENT')throw error;fs.symlinkSync(target,file,process.platform==='win32'?'junction':'dir');}
- };
- return {protocol:PROTOCOL,directory,modules:path.join(directory,'node_modules/.modules.yaml'),fingerprint:digest(owner),prepare,verify,verifyLink,link};
+ });
+ return {protocol:PROTOCOL,directory,modules:path.join(directory,'node_modules/.modules.yaml'),fingerprint:digest(owner),prepare,verify,verifyLink,link,owner:()=>projectionOwner};
 }
 module.exports={planHostDependencies};
