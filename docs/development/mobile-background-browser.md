@@ -283,3 +283,41 @@ database in native Rust. It preserves the original rollout and thread identity.
 Source inspection alone does not qualify it: it still requires the rebuilt
 native app and a continuation of the original affected chat. Dev17 does not
 contain that native change.
+
+
+## Standalone Dev18 qualification
+
+Signed Dev18 `1.0.0 (18)` installed on the physical QA iPhone and launched with
+`AGLIT_DEV_AUTO_CONNECT_METRO=0`. It embeds source `394244a668673fce6999aeaf5e13bb02f8aae50d`
+and Hermes bytecode SHA256
+`3c0caaad9131c62e4aa0dbc4467db563ce07c7d56bfb7760a97aa6af2118b8b2`.
+Every reconstructed signed app file matched Brian's signed output, and strict
+signature verification passed. The original QA chat retained its saved recovery
+notice and read `QA-RECOVERY-SAVED` from the original file.
+
+Calculator was confirmed foreground at 17:24:23.768 UTC. Bash printed
+`QA18-BG-CODE:55` with timestamp 17:24:28, and the browser changed the Selenium
+QA field once to `QA18-BG` at 17:24:34.217. Aglit returned to foreground at
+17:25:50.217. Native PID2835 and the selected chat remained unchanged. A bounded
+native collector exited normally but returned no matching receipts; this pass
+uses inspected terminal and DOM timestamps rather than claiming native logs
+proved it.
+
+For the separate screen-lock check, native locked-state reads were true at
+17:28:37.873 and 17:29:53.786. The browser's single DOM mutation to
+`QA18-LOCK` was timestamped 17:28:41.540, inside that interval. Bash completed
+at 17:28:34, after the power press but before the first affirmative lock query;
+that terminal result is excluded from the strict locked-state timing claim.
+
+The first standalone console import spent time on its existing Suspense loading
+screen before opening successfully. This development-surface cold-load delay
+is not recorded as a permanent startup failure or a production startup pass.
+
+Dev18 reuses the original admitted Dev16 native binary and does **not** include
+the Rust paginated-history repair. Guarded original-compiler reuse stopped
+before compilation because the recorded original cohort's `rust-target`
+directory is absent. Retained component folders contain final archives, not
+the missing compiler objects. No native guard was relaxed and no replacement
+compiler cache lane was created. The existing archive, symbols, source and IPAs
+remain preserved. Passcode-protected data loss and the original affected
+paginated-history continuation remain unqualified.
