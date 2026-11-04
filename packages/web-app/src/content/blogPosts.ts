@@ -37,8 +37,8 @@ export const BLOG_POSTS: BlogPostEntry[] = [
   {
     "slug": "private-tunnels-2fa-end-to-end-encryption",
     "title": "How Aglit Protects Remote Access: Private Tunnels, 2FA, and End-to-End Encryption",
-    "summary": "Secure SSH lets authorized agents work across your enrolled personal Macs. Here is how private tunnels, device verification, and encrypted sessions protect that access.",
-    "description": "Learn how Aglit protects remote computer access with private Cloudflare tunnels, optional device security-code verification, encrypted payloads, and opt-in OpenSSH.",
+    "summary": "How device pairing, signed requests, private tunnels, and encryption protect Anywhere Access and remote computer control.",
+    "description": "Learn how Aglit pairs trusted devices, checks signed remote requests, protects desktop control, and limits the damage of a compromised relay.",
     "topic": "secure-computer-agent",
     "targetKeywords": [
       "Aglit security",
@@ -52,14 +52,35 @@ export const BLOG_POSTS: BlogPostEntry[] = [
       "browser-automation-security-checklist"
     ],
     "publishedAt": "2026-11-03",
-    "updatedAt": "2026-11-03",
-    "readTime": "6 min read",
+    "updatedAt": "2026-11-04",
+    "readTime": "8 min read",
     "sections": [
       {
         "heading": "Remote access needs several independent checks",
         "paragraphs": [
           "A computer agent can work with your browser, files, and terminal. Access to that computer deserves the same care as access to your own keyboard. A private network route, an account login, and encryption each solve a different part of that problem.",
           "Aglit combines those layers: a private route to the computer, explicit account and device authorization, optional device security-code verification, and encrypted session payloads. Our new SSH integration reuses that private route and the maintained OpenSSH implementation."
+        ]
+      },
+      {
+        "heading": "How a new device earns trust",
+        "paragraphs": [
+          "Signing in identifies an account; it does not by itself give a new client control of a computer. The destination shows a short-lived six-digit code. The client and destination use that code in a password-authenticated key exchange (PAKE), which confirms possession without sending the code or a reusable code verifier through the relay.",
+          "The exchange binds the account, destination, challenge, client instance, and the client's signing and encryption public keys. The destination signs a proof of its identity and the session transcript; the client checks that proof against a trusted device fingerprint. Pairing can issue a key-bound remote session; a previously enrolled client can present its trusted device certificate instead. A session token alone is insufficient for a protected request: the client must also sign the request with its private key, including its method, path, body, timestamp, and fresh nonce. The destination checks the signature and rejects replay."
+        ]
+      },
+      {
+        "heading": "How trust reaches your other devices",
+        "paragraphs": [
+          "After pairing, a trusted computer can sign a client-enrollment certificate that names the account, client keys, team, and exact trusted-computer roster. It broadcasts that certificate to the other computers through signed, encrypted device-to-device messages. The relay delivers those messages; it cannot create a valid device signature.",
+          "Each receiving computer checks the sender against its own locally trusted roster, verifies the certificate signature and destination identity, and rejects replay before caching it. A missed broadcast does not silently grant access: the client can present the certificate later, and the destination repeats the checks. Changing the trusted roster requires the normal reviewed device-enrollment path. A broadcast is a way to distribute a device's decision, not a server-issued grant to every device."
+        ]
+      },
+      {
+        "heading": "What a server compromise can and cannot do",
+        "paragraphs": [
+          "If an attacker controls only Aglit's relay or account service, a stolen or fabricated server-side access token should not let them forge the client private-key signature, the trusted computer's enrollment signature, or the encrypted pairing proof. The destination performs those checks itself. The attacker would need a trusted client or destination key, access to a trusted device or its unlocked session, or another flaw in the endpoint or verification path to take control through that route.",
+          "This is a defense-in-depth boundary, not a claim that server compromise is harmless. A hostile server can deny service, observe routing metadata, and may attack account recovery, software delivery, or an unpaired/legacy path. An already paired, compromised client can act with its granted authority. Protect device keys, review enrollment and sessions, and keep the endpoint software updated."
         ]
       },
       {
@@ -88,11 +109,25 @@ export const BLOG_POSTS: BlogPostEntry[] = [
         ]
       },
       {
+        "heading": "Desktop control uses the same access boundaries",
+        "paragraphs": [
+          "Viewing a desktop, sending mouse or keyboard input, and invoking remote computer tools are sensitive operations. The public gateway first checks the account and device scope; the destination checks the active viewer session, signed requests, and the requested operation. Encrypted session payloads protect supported control traffic through the relay. A device ID or a visible stream is never permission to send input.",
+          "A person who controls an authorized desktop session can still interact with everything that OS user can reach. End-to-end encryption protects traffic in transit; it does not sandbox the remote desktop or prevent a trusted user from making harmful changes."
+        ]
+      },
+      {
         "heading": "Cross-agent device control on your enrolled devices",
         "paragraphs": [
           "An agent on one enrolled personal Mac can use secure SSH to run work on another enrolled personal Mac under the same account. This gives agents a way to work across your devices through the existing private tunnel, with explicit access at the destination.",
           "On compatible desktop runtimes, agents can discover the SSH connection convention and personal-device candidates, then use the CLI with an independently verified destination fingerprint. Enrollment supplies candidates; it does not automatically enable SSH. The destination must have “Allow SSH between your devices” turned on.",
           "This is account-authorized device control, not an automatic trust relationship between every agent or team member. The remote shell has the destination OS user's authority. The currently verified SSH rollout is the macOS canary; native mobile SSH execution and Windows SSH remain outside that qualification."
+        ]
+      },
+      {
+        "heading": "For teams, put computer control inside a VM",
+        "paragraphs": [
+          "For team-controlled computers, we recommend running Aglit Host from the Microsoft Store or Apple App Store with its computer environment in a virtual machine. Keep the physical host, personal accounts, signing keys, and other work outside the team's guest environment. Review who can join the team, what each teammate can control, and how the VM is updated and restored.",
+          "A malicious teammate with legitimate control can add malicious code or use the guest's tools within that guest's authority. Device signatures prove which trusted identity made a request; they do not prove the request is benevolent. Store distribution and a VM reduce exposure to unreviewed binaries and help contain guest activity, but they do not replace teammate review, least privilege, OS security, or backup and recovery."
         ]
       },
       {
@@ -121,7 +156,7 @@ export const BLOG_POSTS: BlogPostEntry[] = [
       {
         "heading": "Using remote access carefully",
         "paragraphs": [
-          "Use the device security-code option when you want that additional verification step. Keep your identity-provider MFA enabled, maintain OS updates, and verify device fingerprints through a channel you already trust. Only enable SSH on devices where you intend to allow an authenticated owner shell.",
+          "Use the device security-code option while it remains configurable; we are changing device enrollment to require this verification. Keep your identity-provider MFA enabled, maintain OS updates, and verify device fingerprints through a channel you already trust. Only enable SSH on devices where you intend to allow an authenticated owner shell.",
           "Our aim is to make remote access useful while keeping its boundaries explicit: private device routing, checked account and device access, encrypted payloads, and a way to revoke the session. We will keep publishing the scope of what we have verified as the rollout progresses."
         ]
       },
