@@ -268,6 +268,7 @@ export async function openLocalHost(report?: (event: NativeRuntimeDiagnostic) =>
       voiceCall = call;
       try {
         call.accountPlan = await mobileCodexVoicePlan(computerRef?.accountNamespace);
+        if (!voiceReady() || voiceCall !== call) throw new Error('Voice start was cancelled.');
         if (!codexVoicePlanEligible(call.accountPlan)) throw new Error('Codex voice requires an eligible paid ChatGPT account or a configured voice-capable proxy.');
         const threadId = await store.prepareNativeVoiceThread(sessionId);
         call.preparing = false;
@@ -311,7 +312,10 @@ export async function openLocalHost(report?: (event: NativeRuntimeDiagnostic) =>
         call.negotiated = true;
         return answer;
       } catch (error) {
-        call.unsubscribe?.(); store.releaseNativeVoiceThread(sessionId);
+        call.unsubscribe?.();
+        // A cancelled start may finish after a newer call acquired this chat.
+        // Only the current call may release the store's native voice owner.
+        if (voiceCall === call) store.releaseNativeVoiceThread(sessionId);
         call.owner?.close();
         if (voiceCall === call) voiceCall = undefined;
         throw error;
