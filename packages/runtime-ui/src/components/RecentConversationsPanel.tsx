@@ -1,4 +1,5 @@
 import { isCustomerHostGuestView } from '../api/customer-host-transport';
+import { isMobileNativeRuntimeView } from '../api/private-native-runtime';
 import { resolveSessionAssetSrc } from '@/components/shared/SecureMedia';
 import { useTypedTranslation } from '@/i18n';
 
@@ -1711,7 +1712,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
       currentCycleStartDate,
     ]
   );
-  const stars = useChatStars(isRemoteWorkspaceContext && remoteWorkspaceAuthReady, summaries, {
+  const stars = useChatStars((isRemoteWorkspaceContext || isMobileNativeRuntimeView()) && remoteWorkspaceAuthReady, summaries, {
     deviceId: effectiveRemoteDeviceId,
   });
   const starRefFor = (summary: P1ChatConversationSummary) =>
@@ -2876,7 +2877,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
                 </div>
               );
             })}
-            {!stars.ready && !stars.error ? (
+            {stars.loading ? (
               <p className="py-2 text-xs text-neutral-500">Loading starred chats…</p>
             ) : null}
             {stars.ready && starredSummaries.length === 0 ? (

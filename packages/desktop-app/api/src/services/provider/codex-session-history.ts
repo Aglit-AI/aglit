@@ -531,7 +531,7 @@ export async function prepareNativeSessionHistory(storage: FileStorageManager, a
  * homes and enriches labels; absence from Aglit's transcript cache never filters
  * a native thread. Each employee endpoint is already independently authorized. */
 export async function listNativeEmployeeConversations(storage: FileStorageManager, agentId: string,
-  options: { limit: number; offset: number; signal?: AbortSignal }): Promise<{ conversations: any[]; totalCount: number; hasMore: boolean; lastScanTime: Date }> {
+  options: { limit: number; offset: number; signal?: AbortSignal; searchTerm?: string }): Promise<{ conversations: any[]; totalCount: number; hasMore: boolean; lastScanTime: Date }> {
   if (!safeId(agentId) || !Number.isInteger(options.offset) || options.offset < 0 ||
       !Number.isInteger(options.limit) || options.limit < 1 || options.limit > 100)
     throw Error('Invalid native recent chat page');
@@ -567,7 +567,8 @@ export async function listNativeEmployeeConversations(storage: FileStorageManage
         const summaries: any[] = [], cursors = new Set<string>();
         let cursor: string | undefined, exhausted = false;
         do {
-          const page = await history.list({ limit: Math.min(50, Math.max(1, desired - summaries.length)), ...(cursor ? { cursor } : {}) });
+          const page = await history.list({ limit: Math.min(50, Math.max(1, desired - summaries.length)), ...(cursor ? { cursor } : {}),
+            ...(options.searchTerm !== undefined ? { searchTerm: options.searchTerm } : {}) });
           consumed += page.summaries.length;
           if (consumed > 2000) throw Error('Native recent history exceeds its read budget');
           summaries.push(...page.summaries);
@@ -577,7 +578,7 @@ export async function listNativeEmployeeConversations(storage: FileStorageManage
           cursor = page.nextCursor; cursors.add(cursor);
         } while (true);
         // A sole native thread is unambiguous; never choose the latest of forks.
-        if (!scope.deviceNative && !metadata.nativeCodexHistory && exhausted && summaries.length === 1) {
+        if (!options.searchTerm && !scope.deviceNative && !metadata.nativeCodexHistory && exhausted && summaries.length === 1) {
           const result = await owner.request('thread/read', { threadId: summaries[0].id, includeTurns: false });
           if (result?.thread?.id !== summaries[0].id) throw Error('Native chat identity changed');
           const binding = nativeThreadBinding(scope, summaries[0].id, result.thread.path);

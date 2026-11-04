@@ -19,7 +19,7 @@ export function validateCodexHistoryBinding(binding: unknown, scope: Pick<CodexH
   'originalDeviceId' | 'agentId' | 'accountNamespace' | 'originalCodexHome'>): Readonly<CodexHistoryBinding>;
 export class CodexHistory {
   constructor(owner: CodexHistoryOwner);
-  list(options?: CodexHistoryPage): Promise<{
+  list(options?: CodexHistoryPage & { searchTerm?: string }): Promise<{
     success: true;
     summaries: Array<Record<string, unknown>>;
     nextCursor: string | null;

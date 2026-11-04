@@ -353,6 +353,7 @@ export function useMobileRemoteDevices(props: any) {
       if (resolvedNextActiveDeviceId !== activeRemoteDeviceIdRef.current) {
         applyRemoteSessionForDevice(resolvedNextActiveDeviceId, null, { reloadWebView: false });
       }
+      return devices;
     } catch (error) {
       if (requestGeneration !== remoteDevicesRequestGenerationRef.current ||
           accountId !== currentAccountRef.current) {
@@ -391,7 +392,7 @@ export function useMobileRemoteDevices(props: any) {
       return;
     }
     if (!publicAuthReady || !remoteAuthBootstrapReady) return;
-    const refresher = createDeviceMetadataRefresher(loadRemoteDevices);
+    const refresher = createDeviceMetadataRefresher(async () => { await loadRemoteDevices(); });
     const subscription = AppState.addEventListener('change', state =>
       refresher.setActive(state === 'active')
     );
