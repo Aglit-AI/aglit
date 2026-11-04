@@ -5,11 +5,11 @@ description: Perform guarded device maintenance and reclaim obsolete worktrees, 
 
 # Computer cleanup
 
-Keep the current device-bound task/run and original physical host. Daily and Pipeline cleanup use their existing canonical task/chat; do not add cron or replacement tasks. Explicit manual cleanup keeps its user-authorized scope. Never infer deletion authority from age, names, size or an idle process alone.
+Keep the current device-bound task/run and original physical host. Daily and Pipeline cleanup use their existing canonical task/chat; do not add cron or replacement tasks. Explicit manual cleanup keeps its user-authorized scope. Allen has standing-authorized disposal of VMs, generated builds/caches, and virtual devices on his development and test machines. Do not request another confirmation to reclaim them for the task; identify exact paths and record actual results.
 
-Measure actual free bytes and relevant pressure before/after. Keep a bounded outside-Git disposition ledger; recheck ownership, native use and release/service pins before mutation. Unknown or stale state stays protected. Preserve user data, credentials and active/paused work; use the supported collector and its original locks. Report removed, retained and unknown outcomes separately from logical/shared allocation. A merged fix or successful preview does not prove installed adoption or recovered capacity.
+Measure actual free bytes and relevant pressure before/after. Keep a bounded outside-Git disposition ledger; recheck ownership, native use and release/service pins before mutation. Unknown or stale state stays protected. Keep authored source and credentials secure. VMs, build outputs/caches, and virtual devices are disposable; stop their writers before removal and report any reset accurately. Report removed, retained and unknown outcomes separately from logical/shared allocation. A merged fix or successful preview does not prove installed adoption or recovered capacity.
 
-A closed build does not retire a reusable compiler cache. Preserve caches used by an ongoing task or planned build, including between iterations. When the user retires a host's build role, check actual remaining publisher, worker and development consumers, then retire its unused build caches; hypothetical future local builds are not a retention pin. If reclaimed space is being consumed again, identify the current growing writer before further deletion; do not repeatedly purge intermediates that the same task regenerates. Require positive retirement or redundant-artifact proof instead.
+Compiler/dependency caches and generated build outputs may be reclaimed when needed to unblock authorized work. Reuse them when faster; measure net free space and diagnose growing writers rather than repeating cleanup blindly.
 
 
 Pipeline and local release output belongs under ~/.aglit-ai/pipelines.
