@@ -14,6 +14,14 @@ profiles and employee identities. Never install a development Host, start source
 services, run a local source build, or move an employee to another computer.
 Build machines Iris, Mike and Brian do not substitute for these canaries.
 
+Credentials are already saved on Miki and Joe. When provider sign-in is needed,
+enter **allen@aglit.ai** in that device's own browser and use its existing saved
+password, passkey or AutoFill. Reuse an already signed-in session. An empty email
+field or a passkey-only record does not mean credentials are missing; do not ask
+Allen for a replacement password before exercising the saved sign-in path. Keep
+credentials and profiles on their original device and preserve required OS or
+provider authentication.
+
 Mobile acceptance uses an existing authorized, registered physical iPhone/iPad
 or Android phone. Resolve its actual bridge/UDID/serial and inspect a fresh screen
 before interaction. Do not retag it as an installer canary. No simulator/emulator
@@ -102,6 +110,10 @@ The existing release owner handles a failed/blocked result; do not repeatedly
 relaunch tests or rebuild unchanged source to hide it.
 
 ## CLI lifecycle on original Iris
+
+For provider sign-in on Iris, enter **allen@aglit.ai** and reuse the existing
+saved sign-in and provider account. Do not reset accounts or copy a credential
+from another device.
 
 The CLI's `candidate` stage publishes an immutable `cli-candidate` version; it
 never advances `latest`. Its `cli-device-journeys` workflow must run through the
