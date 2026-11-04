@@ -9,6 +9,7 @@ const WINDOWS_DEPLOY_INPUTS=Object.freeze([
  'scripts/deploy/customer-cli-bootstrap-vendors.json',
  'scripts/deploy/verify-cli-bootstrap-vendor.py',
  'scripts/deploy/npm-package-release.cjs',
+ 'scripts/deploy/cli-device-acceptance.cjs',
  'scripts/deploy/scan-npm-release.py',
  'scripts/deploy/README-package-publication-windows-retirement.md',
  'scripts/deploy/README-windows-build-output-custody.md',
