@@ -1266,10 +1266,10 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
           ? req.query.agentId.trim()
           : undefined);
       const authenticatedRequest = req as RemoteAccessRequest;
-      await assertNativeHistoryRequestAccess(req, storageManager);
       const nativeAgentId = localScope?.agentId ?? authenticatedRequest.agentId ?? agentId ??
         (await agentManagementService.getInstalledEmployee()).id;
       if (!nativeAgentId) throw new NativeHistoryAccessError('The installed employee is unavailable for native history');
+      await assertNativeHistoryRequestAccess(req, storageManager, { agentId: nativeAgentId });
       const result = await listNativeEmployeeConversations(storageManager, nativeAgentId, { limit, offset, signal: cancellation.signal });
 
       const employee = await agentManagementService.getAgent(nativeAgentId, { skipProviderHydration: true });
