@@ -365,6 +365,21 @@ components:
               id: { type: string }
               key: { type: string }
               status: { type: string }
+              resourceBlockage:
+                type: object
+                additionalProperties: false
+                required: [id, kind, phase]
+                properties:
+                  id: { type: string, format: uuid }
+                  kind: { type: string, const: local-disk }
+                  phase: { type: string }
+                  task:
+                    type: object
+                    additionalProperties: false
+                    required: [taskId, runId]
+                    properties:
+                      taskId: { type: string }
+                      runId: { type: string }
               attempts:
                 type: array
                 items:

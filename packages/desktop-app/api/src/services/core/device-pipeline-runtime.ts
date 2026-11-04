@@ -174,6 +174,7 @@ export function getDevicePipelineRuntime(): Service {
       branch: node.branch, sourceCommit: run.sourceCommit,
     })?.nativeEnvironment ?? {},
     agentAdapter: {
+      getRepairScope: () => agentRuntime().getRepairScope(),
       start: input => agentRuntime().start(input),
       poll: reference => agentRuntime().poll(reference),
       notifyRepair: input => agentRuntime().notifyRepair(input),

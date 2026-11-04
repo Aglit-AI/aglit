@@ -2,6 +2,7 @@
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),vm=require('node:vm'),crypto=require('node:crypto');
 const {stepRepair,repairable,isRepairActive,parseRepairResult}=require('./pipeline-automatic-repair.cjs');
 const {compilePipelineConfig}=require('./pipeline-config.cjs');
+const resourceRepair=require('./device-pipeline-resource-repair.cjs');
 const context={pipelineId:'pipeline',runId:'run',commandId:'windows/build',sourceCommit:'a'.repeat(40),configRevision:'b'.repeat(64),node:{employeeId:'original-worker'},cwd:'/owned/source',cacheDirectory:'/owned/cache',buildDirectory:'/owned/source',attemptId:'attempt',reason:'Missing local tool',readOnly:false};
 const report=(fields={})=>({kind:'aglit-pipeline-repair-v1',sourceCommit:context.sourceCommit,commandId:context.commandId,outcome:'repaired',retrySafe:true,summary:'Verified the original tool on this device',evidence:['test://original-tool-result'],...fields});
 function fixture(){
@@ -62,10 +63,12 @@ test('actual destination reconciliation preserves failed native receipt while it
 test('actual origin reconciliation retains repair ownership and retries only the original closed command',async()=>{
  const code=fs.readFileSync(path.join(__dirname,'device-pipeline-service.cjs'),'utf8');
  const repairCode=code.slice(code.indexOf('  async function repairRun(value,run){'),code.indexOf('  async function advance(value)'));
- const ownerCode=code.slice(code.indexOf('  function controllerOwnerReferences(){'),code.indexOf('  async function controllerDrainInspection()'));
+ const ownerStart=code.indexOf('  function controllerOwnerReferences('),ownerEnd=code.indexOf('  async function controllerDrainInspection()',ownerStart);
+ assert(ownerStart>=0&&ownerEnd>ownerStart,'Controller owner extraction must include its actual function');
+ const ownerCode=code.slice(ownerStart,ownerEnd);
  const f=fixture(),node={key:context.commandId,enabledByDefault:true,employeeId:'original-worker'},command={id:node.key,key:node.key,status:'failed',attempts:[{id:'attempt',kind:'command',status:'failed',closureConfirmed:true}]};
  const run={...context,id:context.runId,config:{repair:{enabled:true,notify:true}},packagePath:'',nodes:[node],commands:[command]},value={id:context.pipelineId,activeRunId:run.id,gates:{}};
- const scope={stepRepair,repairable,isRepairActive,parseRepairResult,path,process,clone:structuredClone,now:()=>new Date().toISOString(),saveRun(){},repo:()=>({}),attemptDirectory:(_run,a)=>'/owned/commands/'+a.id,state:{pipelines:{pipeline:value}},getRunRecord:()=>run,external:()=>({controllerOwnerReferences:()=>[]}),options:{agentAdapter:f.adapter,executionAdapter:{requiresRemote:async()=>false}}};
+ const scope={stepRepair,repairable,isRepairActive,parseRepairResult,resourceRepair,path,process,clone:structuredClone,now:()=>new Date().toISOString(),saveRun(){},repo:()=>({}),attemptDirectory:(_run,a)=>'/owned/commands/'+a.id,state:{pipelines:{pipeline:value}},getRunRecord:()=>run,external:()=>({controllerOwnerReferences:()=>[]}),options:{agentAdapter:f.adapter,executionAdapter:{requiresRemote:async()=>false}}};
  vm.runInNewContext(repairCode+ownerCode+';this.repairRun=repairRun;this.owners=controllerOwnerReferences;',scope);
  await scope.repairRun(value,run);assert.equal(f.starts.length,1);assert.equal(command.status,'failed');assert.equal(scope.owners()[0].reference.task.taskId,'repair-task');
  f.setReceipt({status:'succeeded',closureConfirmed:true,result:{message:JSON.stringify(report()),truncated:false}});
@@ -191,11 +194,13 @@ test('actual capacity repair admits once, needs original closed pre-spawn record
   const launch={token:'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb',runId:run.id,sourceCommit:run.sourceCommit,configRevision:run.configRevision,script:'build'};
   const receipt={token:proof==='mismatched-token'?'cccccccc-cccc-cccc-cccc-cccccccccccc':'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb',status:'waiting',closureConfirmed:proof!=='unknown',executionStarted:false,capacityReason:'disk'};
   if(proof==='missing-token'){delete launch.token;delete receipt.token;}if(proof==='empty-token'){launch.token=receipt.token='';}
-  const scope={stepRepair,repairable,isRepairActive,parseRepairResult,path,process,clone:structuredClone,now:()=>new Date().toISOString(),saveRun(){},repo:()=>({}),state:{},attemptDirectory:(_run,a)=>'/owned/commands/'+a.id,read:file=>file.endsWith('launch.json')?launch:receipt,options:{agentAdapter:f.adapter,executionAdapter:{requiresRemote:async()=>false}}};
+  const scope={stepRepair,repairable,isRepairActive,parseRepairResult,resourceRepair,path,process,clone:structuredClone,now:()=>new Date().toISOString(),saveRun(){},repo:()=>({}),state:{},attemptDirectory:(_run,a)=>'/owned/commands/'+a.id,read:file=>file.endsWith('launch.json')?launch:receipt,options:{agentAdapter:f.adapter,executionAdapter:{requiresRemote:async()=>false}}};
   vm.runInNewContext(code+';this.repairRun=repairRun;',scope);
   await scope.repairRun(value,run);await scope.repairRun(value,run);assert.equal(f.starts.length,1);
-  const launchLoop=source.slice(source.indexOf("    for(const node of run.nodes){const command=run.commands.find(item=>item.id===node.key);if(command.status!=='pending'||isRepairActive(command.repair))continue;"),source.indexOf("    if(run.commands.every(item=>['succeeded','failed','interrupted','skipped'].includes(item.status)"));
-  let launches=0;const ready={run,value,isRepairActive,Date,launch:async()=>{launches++;}};vm.runInNewContext('this.admitReady=async()=>{'+launchLoop+'};',ready);await ready.admitReady();assert.equal(launches,0);
+  const launchStart=source.indexOf("    for(const node of run.nodes){const command=run.commands.find(item=>item.id===node.key);if(command.status!=='pending'||isRepairActive(command.repair)"),launchEnd=source.indexOf("    if(run.commands.every(item=>['succeeded','failed','interrupted','skipped'].includes(item.status)",launchStart);
+  assert(launchStart>=0&&launchEnd>launchStart,'Actual ready-command loop must be extracted');
+  const launchLoop=source.slice(launchStart,launchEnd);
+  let launches=0;const ready={run,value,isRepairActive,resourceRepair,state:scope.state,Date,launch:async()=>{launches++;}};vm.runInNewContext('this.admitReady=async()=>{'+launchLoop+'};',ready);await ready.admitReady();assert.equal(launches,0);
   assert.equal(f.starts[0].readOnly,proof!=='closed');assert.match(f.starts[0].instruction,/exact before\/after deletion ledger/);assert.match(f.starts[0].instruction,/Never reduce disk\/memory floors/);assert.match(f.starts[0].instruction,/Preserve needed source, compiler dependencies/);
   f.setReceipt({status:'succeeded',closureConfirmed:true,result:{message:JSON.stringify(report()),truncated:false}});
   await scope.repairRun(value,run);await scope.repairRun(value,run);assert.equal(f.starts.length,1);

@@ -48,10 +48,11 @@ function terminalCapacityObserver() {
   };
 }
 
-function configuration(directory, stateDirectory) {
+function configuration(directory, stateDirectory, runnerConfig) {
   // Reuse an existing original-host binding when present; standalone physical
   // builders still enforce their native filesystem reserve without a controller.
-  const file = process.env.AGLIT_PIPELINE_RUNNER_CONFIG || path.join(os.homedir(), '.aglit-ai/pipeline/config.json');
+  if(runnerConfig!==undefined&&(typeof runnerConfig!=='string'||!path.isAbsolute(runnerConfig)))throw Error('Original absolute native capacity configuration required');
+  const file = runnerConfig || process.env.AGLIT_PIPELINE_RUNNER_CONFIG || path.join(os.homedir(), '.aglit-ai/pipeline/config.json');
   let original = {}, found = false;
   try {
     if (!path.isAbsolute(file)) throw Error('Absolute existing capacity configuration required');
