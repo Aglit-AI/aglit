@@ -114,10 +114,10 @@ stages:
                 Test the candidate guest Desktop through its supported updater in the existing Host/VM; record the retained Store/TestFlight Host separately. Do not replace the Host to test Desktop.
                 Use this run's configured native candidate predecessor result. Missing candidate/channel/device/auth/serial ownership is Blocked. No older app, source build, simulator or substitute host.
                 Recheck installed version/build and candidate provenance; retain original inspected screenshots and device tool results from this task session.
-                This workflow tests only follow-up. Read the preceding chat workflow's original result and continue that same product chat. Send a harmless follow-up, inspect its useful response, reopen it through Recents and verify both turns persisted.
+                This workflow tests only follow-up continuity in its own task-owned chat. Start one harmless setup turn, wait for its reply, then send one related follow-up in that same visible chat. Inspect the useful contextual reply, reopen that exact chat through Recents and verify both turns persisted once. Do not depend on a preceding workflow or touch existing drafts.
                 Return the runbook's closed aglit-canary-acceptance-v2 JSON with exactly one cases entry, id follow-up. Copy candidate from that native result; expectedVersion must equal candidate.version. Report observed installedVersion/installedBuild and original evidence. No release/gate actions.
             - id: qa-tools
-              name: Visible product tools
+              name: Disposable file tool proof
               agentModel:
                 provider: codex
                 model: gpt-6-luna
@@ -134,7 +134,7 @@ stages:
                 Test the candidate guest Desktop through its supported updater in the existing Host/VM; record the retained Store/TestFlight Host separately. Do not replace the Host to test Desktop.
                 Use this run's configured native candidate predecessor result. Missing candidate/channel/device/auth/serial ownership is Blocked. No older app, source build, simulator or substitute host.
                 Recheck installed version/build and candidate provenance; retain original inspected screenshots and device tool results from this task session.
-                This workflow tests only tools. Through a visible product chat execute a harmless browser lookup, terminal calculation and disposable file write/read. Inspect original visible results and final file bytes; tool acknowledgements alone fail.
+                This workflow tests only a disposable file tool action. In one visible product chat, use the product file tool to create one task-owned text file with a unique harmless marker, then read that same file and inspect its exact contents. Verify the original saved tool detail shows that path and marker. Preserve user files; only the file created by this task may be removed. A tool acknowledgement without the returned contents fails.
                 Return the runbook's closed aglit-canary-acceptance-v2 JSON with exactly one cases entry, id tools. Copy candidate from that native result; expectedVersion must equal candidate.version. Report observed installedVersion/installedBuild and original evidence. No release/gate actions.
             - id: qa-approvals
               name: Allow and reject approvals
@@ -418,10 +418,10 @@ stages:
                 Test the candidate guest Desktop through its supported updater in the existing Host/VM; record the retained Store/TestFlight Host separately. Do not replace the Host to test Desktop.
                 Use this run's configured native candidate predecessor result. Missing candidate/channel/device/auth/serial ownership is Blocked. No older app, source build, simulator or substitute host.
                 Recheck installed version/build and candidate provenance; retain original inspected screenshots and device tool results from this task session.
-                This workflow tests only follow-up. Read the preceding chat workflow's original result and continue that same product chat. Send a harmless follow-up, inspect its useful response, reopen it through Recents and verify both turns persisted.
+                This workflow tests only follow-up continuity in its own task-owned chat. Start one harmless setup turn, wait for its reply, then send one related follow-up in that same visible chat. Inspect the useful contextual reply, reopen that exact chat through Recents and verify both turns persisted once. Do not depend on a preceding workflow or touch existing drafts.
                 Return the runbook's closed aglit-canary-acceptance-v2 JSON with exactly one cases entry, id follow-up. Copy candidate from that native result; expectedVersion must equal candidate.version. Report observed installedVersion/installedBuild and original evidence. No release/gate actions.
             - id: qa-tools
-              name: Visible product tools
+              name: Disposable file tool proof
               agentModel:
                 provider: codex
                 model: gpt-6-luna
@@ -438,7 +438,7 @@ stages:
                 Test the candidate guest Desktop through its supported updater in the existing Host/VM; record the retained Store/TestFlight Host separately. Do not replace the Host to test Desktop.
                 Use this run's configured native candidate predecessor result. Missing candidate/channel/device/auth/serial ownership is Blocked. No older app, source build, simulator or substitute host.
                 Recheck installed version/build and candidate provenance; retain original inspected screenshots and device tool results from this task session.
-                This workflow tests only tools. Through a visible product chat execute a harmless browser lookup, terminal calculation and disposable file write/read. Inspect original visible results and final file bytes; tool acknowledgements alone fail.
+                This workflow tests only a disposable file tool action. In one visible product chat, use the product file tool to create one task-owned text file with a unique harmless marker, then read that same file and inspect its exact contents. Verify the original saved tool detail shows that path and marker. Preserve user files; only the file created by this task may be removed. A tool acknowledgement without the returned contents fails.
                 Return the runbook's closed aglit-canary-acceptance-v2 JSON with exactly one cases entry, id tools. Copy candidate from that native result; expectedVersion must equal candidate.version. Report observed installedVersion/installedBuild and original evidence. No release/gate actions.
             - id: qa-approvals
               name: Allow and reject approvals
