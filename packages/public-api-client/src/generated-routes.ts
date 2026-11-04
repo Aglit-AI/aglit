@@ -270,6 +270,10 @@ export interface GeneratedPublicApiRoutes {
     input: {};
     output: components['schemas']['PipelineReadModel'];
   };
+  '/pipeline/retirement-archive': {
+    input: {};
+    output: Record<string, unknown>;
+  };
   '/pipeline/runner': {
     input: components['schemas']['PipelineRunnerRequest'];
     output: components['schemas']['PipelineRetentionInputs'] | Record<string, unknown>;
@@ -1190,6 +1194,14 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
   },
   '/pipeline/pipelines': {
     pathTemplate: '/pipeline/pipelines',
+    method: 'GET',
+    methods: ["GET"],
+    target: 'api',
+    responseKind: 'json',
+    requestBodyKeys: null,
+  },
+  '/pipeline/retirement-archive': {
+    pathTemplate: '/pipeline/retirement-archive',
     method: 'GET',
     methods: ["GET"],
     target: 'api',

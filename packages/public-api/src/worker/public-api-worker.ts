@@ -13,7 +13,7 @@ import { macPackagePublicationPrincipal } from './pipeline-package-publication-a
 import { pipelineApp, isPipelineIngress, isPipelineRequest, isPipelinePageRequest, isPipelineRunner, authorizePipelineActor } from './pipeline-worker';
 import { isStandaloneEmailLoginRequest, renderStandaloneSignIn } from './standalone-site-login';
 import { canonicalPipelinePagePath, pipelinePageRedirect } from './pipeline-catalog';
-import type { PipelineEnv } from './pipeline-state';
+import type { PipelineEnv } from './pipeline-env';
 import {
   RemoteAuthenticationUnavailableError,
   remoteAuthenticationUnavailableResponse,

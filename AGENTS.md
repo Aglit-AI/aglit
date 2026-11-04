@@ -2,6 +2,13 @@
 
 Keep shared context small. Use the relevant discoverable skill in `skills/`; read only the reference needed for the task. Aglit runtime `p1_*` instructions apply only when operating that runtime, not to ordinary Codex chat bookkeeping.
 
+## Cloudflare resources require explicit human approval
+
+- **NEVER create, provision, enable or expand a Cloudflare resource or service without explicit human approval for that resource and its purpose.** This includes Durable Objects and SQLite namespaces, KV, D1, R2, Queues, Workflows, Workers, tunnels and paid-plan or capacity changes. Free tiers, existing credentials, broad feature requests and permission to deploy existing code do not grant approval for new cloud resources. Explain the resource, persistence and potential billing before requesting approval; do not silently add bindings or migrations that provision it on the next deployment.
+- **Cloudflare is a simple remote-access proxy. NOTHING about Pipelines belongs in cloud storage.** Keep pipeline definitions, queues, gates, leases, execution records, logs, history, publication coordination and controller state on the authorized devices. Do not introduce or retain cloud pipeline databases, archives or mirrors as an implementation convenience. Reuse the authenticated device API and existing proxy transport.
+- Allen explicitly requested removal of the existing cloud pipeline persistence on November 4, 2026. Preserve existing records locally and verify the device-owned replacement before deleting the cloud copy. This removal authorization does not authorize creating replacement Cloudflare resources or disabling unrelated remote access.
+
+
 ## Shared physical iPhone ownership
 
 - November 04, 2026 07:54 PST: Background-browser chat `01a1a560-81df-7ea3-8023-cdd2c4d3df7d` reacquired QA iPhone `00000000-0000000000000000` for Allen-authorized continuity/interruption/timeout follow-up. Latest recorded owner released; read-only source confirms original production PID1282 unchanged. Login chat is active but its recorded scope excludes QA phone and requires another authorized laptop; no new phone reservation is recorded. Preserve accounts, original app and pending Google tab; bounded Dev app source validation only, no simulator or control-service restart. Serial phone input reserved until release.

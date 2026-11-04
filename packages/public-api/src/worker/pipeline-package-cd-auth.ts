@@ -1,30 +1,15 @@
 import type { Context, Next } from 'hono';
-import { timingSafeEqual } from 'node:crypto';
-import type { KVNamespace } from '@cloudflare/workers-types';
-import { packageCdRunner, packageCdRunnerToken, parsePackageCdRunnerReport } from '../../../pipeline-app/src/package-cd-report.cjs';
+import { packageCdRunner, parsePackageCdRunnerReport } from '../../../pipeline-app/src/package-cd-report.cjs';
 
 export const packageCdRunnerPrefix = '/api/pipeline/package-cd/runners/';
 /** Installed only in the consolidated pre-dispatch boundary, before all handlers/fallbacks. */
-export async function authorizePackageCdRunner(c: Context, next: Next) {
-  const url=new URL(c.req.url), root=packageCdRunnerPrefix+packageCdRunner.id;
-  if(url.origin!==packageCdRunner.origin||!(c.req.method==='POST'&&[root+'/report',root+'/execution',root+'/logs'].includes(url.pathname)||c.req.method==='GET'&&(url.pathname===root+'/gates'||url.pathname===root+'/recovery'))) return c.json({error:'Queue credential scope denied'},401);
-  const authorization=c.req.header('Authorization') || '';
-  if(!authorization.startsWith('Bearer ')||!packageCdRunnerToken.test(authorization.slice(7))) return c.json({error:'Queue credential required'},401);
-  const kv=(c.env as {SCOPED_REMOTE_DEVICES?:KVNamespace}).SCOPED_REMOTE_DEVICES;
-  if(!kv)return c.json({error:'Queue credential storage unavailable'},503);
-  let record:{version:number;sha256:string};
-  try {
-    const text=await kv.get(packageCdRunner.credentialKey);
-    if(text===null)return c.json({error:'Queue credential required'},401);
-    if(text.length>256)throw Error('Invalid credential record');
-    record=JSON.parse(text);
-    if(!record||Array.isArray(record)||Object.keys(record).length!==2||record.version!==1||typeof record.sha256!=='string'||!/^[a-f0-9]{64}$/.test(record.sha256)||Object.keys(record).some(key=>!['version','sha256'].includes(key)))throw Error('Invalid credential record');
-  } catch {return c.json({error:'Queue credential storage unavailable'},503);}
-  const digest=new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(authorization.slice(7))));
-  const expected=Uint8Array.from({length:32},(_,i)=>Number.parseInt(record.sha256.slice(i*2,i*2+2),16));
-  if(!timingSafeEqual(digest,expected))return c.json({error:'Queue credential required'},401);
-  c.set('packageCdRunner',packageCdRunner);
-  return next();
+export async function authorizePackageCdRunner(c: Context, _next: Next) {
+  // Explicit metadata-free retirement response. No credential lookup, accepted
+  // principal, storage access or forwarding survives on the old report ingress.
+  const url = new URL(c.req.url), root = packageCdRunnerPrefix + packageCdRunner.id;
+  if (!(c.req.method === 'POST' && [root + '/report', root + '/execution', root + '/logs'].includes(url.pathname) || c.req.method === 'GET' && [root + '/gates', root + '/recovery'].includes(url.pathname))) return c.json({ error: 'Not found' }, 404);
+  c.header('Cache-Control', 'private, no-store');
+  return c.json({ error: 'cloud_pipeline_retired' }, 410);
 }
 /** Bound streaming bytes, including requests without a truthful Content-Length. */
 export async function readPackageCdRunnerJson<T>(request: Request, parse: (text: string) => T): Promise<T> {
