@@ -70,7 +70,7 @@ function compilationDiagnostic(error){
  const sourceName=value=>{
   if(typeof value!=='string'||value.length>2048)return null;
   const relative=(path.isAbsolute(value)?path.relative(repo,value):value).split(path.sep).join('/');
-  return relative.length<=512&&(/^(?:packages\/(?:host-app|host-setup-shared|types)\/|node_modules\/)/.test(relative)||relative==='packages/model-proxy-service/src/codex-account-models.ts')&&/^[A-Za-z0-9@./_+()=-]+$/.test(relative)&&!relative.split('/').some(part=>part==='..'||part==='.env')?relative:null;
+  return relative.length<=512&&/^(?:packages\/|scripts\/|node_modules\/)/.test(relative)&&/^[A-Za-z0-9@./_+()=-]+$/.test(relative)&&!relative.split('/').some(part=>part==='..'||part==='.env')?relative:null;
  };
  const number=value=>Number.isSafeInteger(value)&&value>=0&&value<=1000000?value:null;
  const bundle=Array.isArray(error?.errors)?error.errors.slice(0,8).map(item=>{
