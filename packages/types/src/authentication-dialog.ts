@@ -1,5 +1,5 @@
 /** Shared visual contract for account authentication prompts and completion pages. */
-export const AUTHENTICATION_SECURITY_ICON_SVG = '<svg viewBox="0 0 48 48" width="48" height="48" fill="none" aria-hidden="true"><path d="M24 5 39 11v11c0 10-7 17-15 21C16 39 9 32 9 22V11L24 5Z" fill="#fafafa" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><rect x="17" y="21" width="14" height="11" rx="3" fill="white" stroke="currentColor" stroke-width="1.6"/><path d="M20 21v-4a4 4 0 0 1 8 0v4M24 25v3" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>';
+export const AUTHENTICATION_SECURITY_ICON_SVG = '<svg viewBox="0 0 48 48" width="48" height="48" fill="none" aria-hidden="true"><rect x="11" y="21" width="26" height="21" rx="5" fill="#fafafa" stroke="currentColor" stroke-width="1.6"/><path d="M16 21v-8a8 8 0 0 1 16 0v8M24 29v6" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>';
 
 export const AUTHENTICATION_DIALOG_CSS = `
 .aglit-auth-surface{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif}
