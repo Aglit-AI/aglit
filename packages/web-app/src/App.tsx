@@ -1,3 +1,7 @@
+import { detectMobileEmbed } from '../../runtime-ui/src/utils/mobileEmbed';
+import { NativeAppLinkHandoff } from '../../runtime-ui/src/components/NativeAppLinkHandoff';
+import { nativeAppRouteLink } from '../../runtime-ui/src/utils/nativeAppLinks';
+import { useState } from 'react';
 import productCopy from '../../types/src/product-copy.json';
 import {getCustomerLocalSetupBridge} from '../../host-setup-shared/src/ui/customerSetupBridge';
 import { type ComponentProps, Suspense, lazy, useEffect, useMemo } from 'react';
@@ -485,6 +489,32 @@ function SeoListener() {
 // Serves both aglit.ai (landing) and console.aglit.ai (authenticated app)
 // Domain separation is for OAuth cookie security only
 function App() {
+  const [continueInBrowser, setContinueInBrowser] = useState(false);
+  const params = new URLSearchParams(typeof window === 'undefined' ? '' : window.location.search);
+  const iosBrowser = typeof navigator !== 'undefined' && (/iPhone|iPad|iPod/.test(navigator.userAgent) ||
+    (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1));
+  let handoff: { href: string; destination: URL } | null = null;
+  if (iosBrowser && !detectMobileEmbed() && !continueInBrowser && params.get('login') === '1') {
+    try {
+      const destination = new URL(params.get('redirectTo') || '/', APP_ORIGIN);
+      if ([new URL(APP_ORIGIN).origin, window.location.origin].includes(destination.origin) &&
+          destination.searchParams.get('openInBrowser') !== '1') {
+        const href = nativeAppRouteLink(destination.href);
+        if (href) handoff = { href, destination };
+      }
+    } catch { /* Invalid return locations keep normal login validation. */ }
+  }
+  if (handoff) {
+    const target = handoff;
+    return <NativeAppLinkHandoff href={target.href} onContinueInBrowser={() => {
+      target.destination.searchParams.set('openInBrowser', '1');
+      const url = new URL(window.location.href);
+      url.searchParams.set('redirectTo', target.destination.href);
+      window.history.replaceState(window.history.state, '', url.href);
+      setContinueInBrowser(true);
+    }} />;
+  }
+
   if (typeof window !== 'undefined' && window.location.pathname === '/app-welcome') return <AppWelcomePage />;
   const nativeHost=typeof window!=='undefined'&&window.location.origin===APP_ORIGIN&&
     getCustomerLocalSetupBridge()&&!new URLSearchParams(window.location.search).has('cloud')&&

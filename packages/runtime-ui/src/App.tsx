@@ -1,3 +1,6 @@
+import { NativeAppLinkHandoff } from './components/NativeAppLinkHandoff';
+import { nativeAppRouteLink } from './utils/nativeAppLinks';
+import { detectMobileEmbed } from './utils/mobileEmbed';
 import { installAppNavigationInterceptor } from './utils/appNavigation';
 import { RemoteAccountSettings } from './components/settings/RemoteAccountSettings';
 import { isPrivateNativeRuntimeView, privateNativeRuntimeBridge, mobileNativeRuntimeBridge } from './api/private-native-runtime';
@@ -250,6 +253,7 @@ const isRemoteScopedRouteLocation = (): boolean => {
 };
 
 export default function App(props: AppProps = {}) {
+  const [continueInBrowser, setContinueInBrowser] = useState(() => typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('openInBrowser') === '1');
   useEffect(() => {
     const requested = new URLSearchParams(window.location.search).get('settings');
     if (requested === 'teams' || requested === 'pipelines')
@@ -275,6 +279,16 @@ export default function App(props: AppProps = {}) {
   }
   const inviteTeamId = typeof window !== 'undefined' ? parseTeamInvitationUrl(window.location.href) : null;
   if (isHostedBrowser && inviteTeamId && /^[a-z0-9-]{1,80}$/.test(inviteTeamId)) return <TeamInvitationPage teamId={inviteTeamId} />;
+  // Browser-entitled iOS apps use an explicit custom-scheme handoff.
+  const externalIOSBrowser = isHostedBrowser && !detectMobileEmbed() &&
+    (/iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)) &&
+    /Safari/.test(navigator.userAgent);
+  const nativeLink = externalIOSBrowser && !continueInBrowser && new URLSearchParams(window.location.search).get('openInBrowser') !== '1' ? nativeAppRouteLink(window.location.href) : null;
+  if (nativeLink) return <NativeAppLinkHandoff href={nativeLink} onContinueInBrowser={() => {
+    const url = new URL(window.location.href); url.searchParams.set('openInBrowser', '1');
+    window.history.replaceState(window.history.state, '', url.href);
+    setContinueInBrowser(true);
+  }} />;
   if (props.remoteScoped || isRemoteScopedRouteLocation() || isHostedBrowser) {
     return <><RemoteScopedApp /><RemoteAccountSettings /></>;
   }

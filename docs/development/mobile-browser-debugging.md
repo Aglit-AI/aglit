@@ -120,10 +120,13 @@ Removing this permission alone does not qualify the app for the browser
 entitlement. iOS now registers HTTP/HTTPS schemes and routes OS-delivered web
 links directly into the selected local computer's browser (or the default local
 computer when none is selected), without model inference or a tool grant.
-The scene delegate retains the initial HTTP/HTTPS URL in memory for the native
-bridge, so React can recover a link delivered before its listener attaches.
-Existing console.aglit.ai / console.aglit.app universal links retain their
-account/chat/invitation handlers. Cold web-link launch does not restore a saved
+The scene delegate retains initial HTTP/HTTPS and Aglit custom-scheme URLs in
+memory for the native bridge. Readers wait for initial scene connection (with a
+bounded background-launch fallback), so React can recover a link delivered
+before its listener attaches.
+Ordinary HTTP/HTTPS links, including Console links, render web content in the
+browser; explicit Aglit custom schemes select native account/chat/invitation
+routes. Cold web-link launch does not restore a saved
 remote chat over the requested page. Pending links are scoped to the native
 computer account and do not carry across an account switch.
 
@@ -139,3 +142,39 @@ accepted by Apple as satisfying the on-launch browsing requirement. A follow-up
 to case 30000005028854 describes the exact flow and asks for that determination
 and any supported service-worker-only route. Formal compliance certification
 must wait for Apple's answer and rebuilt-app cold/warm URL-opening acceptance.
+
+
+## App-link fallback without Universal Links
+
+The iOS source no longer claims applinks:console.aglit.ai in Expo configuration
+or either native entitlement file. APNs, communication notifications, Sign in
+with Apple, NFC, Keychain and app-group declarations are retained. Android's
+Universal Link and invitation behavior is unchanged.
+
+Invitations retain their existing “Open in Aglit app” custom-scheme link, which
+is available even before web sign-in. Shared chat/new-chat and scoped task URLs
+offer an explicit app handoff in ordinary iOS browsers, including at the login
+return page before website authentication. “Continue in browser” keeps normal
+web authorization and carries openInBrowser=1 in the return target to avoid a
+second handoff after sign-in; this flag grants no access. Handoff targets include
+only validated route identity and mode, never login tokens or follow-up text.
+Native notification callbacks and existing scoped notification targets are
+unchanged.
+
+Inside Aglit's WKWebView, only a user-activated app link from the HTTPS Console
+origin may open a native Aglit route. Workspace previews, third-party frames,
+script navigation and instruction/token parameters cannot use this handoff.
+iOS invitation restoration consumes explicit custom-scheme intent, rather than
+mistaking an ordinary default-browser HTTP request for a native invitation.
+The native scene buffer also retains custom-scheme links for cold app launch.
+Native parsers accept the isolated aglit-ai-dev scheme for internal Dev builds;
+a Console app button inside Dev returns to Dev rather than opening production.
+Public website links continue to target the production scheme.
+
+Validation: the actual development website in Chrome with iPhone identification
+rendered invitation, shared-chat and task app links before website sign-in.
+A shared-chat URL carrying dummy loginToken/followup parameters produced a
+native URL containing only its original route IDs. Native AppDelegate and
+MobileVitreModule passed real Swift typechecking against the retained 16-source
+native cohort on Brian. This is not rebuilt-app cold/warm launch or notification
+acceptance, and it does not grant real service-worker capability.

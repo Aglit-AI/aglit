@@ -545,6 +545,22 @@ final class MobileVitreView: UIView, WKNavigationDelegate, WKUIDelegate {
       guard website.admits(action.request.url) else { decisionHandler(.cancel); return }
       decisionHandler(.allow); return
     }
+    // The explicit app button on our own HTTPS pages can return to native chat.
+    // No script-triggered app launch, third-party frame, auth token or instruction payload.
+    let origin = action.sourceFrame.securityOrigin
+    if action.navigationType == .linkActivated, origin.protocol == "https",
+       ["console.aglit.ai", "console.aglit.app"].contains(origin.host),
+       let url = action.request.url, url.scheme == "aglit-ai", url.user == nil, url.password == nil,
+       url.port == nil, url.absoluteString.count <= 2048,
+       ["invitations", "employees", "session", "remote", "chat", "text", "voice", "dashboard", "home", "account"].contains(url.host ?? ""),
+       let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
+       (components.queryItems ?? []).allSatisfy({ ["agentId", "deviceId", "mode", "taskId", "audit"].contains($0.name) }) {
+      decisionHandler(.cancel)
+      var destination = components
+      if Bundle.main.bundleIdentifier?.hasSuffix(".dev") == true { destination.scheme = "aglit-ai-dev" }
+      if let target = destination.url { UIApplication.shared.open(target, options: [:]) }
+      return
+    }
     guard admittedWebsite(action.request.url, pageNavigation: true) || mobileSubframeDocument(action.request.url, isMainFrame: action.targetFrame?.isMainFrame) else { decisionHandler(.cancel); return }
     if let delegate = vitreDelegate, delegate.responds(to: NSSelectorFromString("webView:decidePolicyForNavigationAction:decisionHandler:")) {
       delegate.webView?(webView, decidePolicyFor: action, decisionHandler: decisionHandler)
@@ -838,9 +854,24 @@ final class MobileVitreViewManager: RCTViewManager {
 final class MobileVitreModule: RCTEventEmitter {
   static weak var current: MobileVitreModule?
   static var initialBrowserURL: String?
+  private static var initialSceneConnected = false
+  private static var initialURLReaders: [UUID: RCTPromiseResolveBlock] = [:]
+  static func didConnectInitialScene() {
+    guard !initialSceneConnected else { return }
+    initialSceneConnected = true
+    let readers = initialURLReaders; initialURLReaders.removeAll()
+    for reader in readers.values { reader(initialBrowserURL) }
+  }
   @objc(getInitialBrowserURL:rejecter:)
   func getInitialBrowserURL(_ resolve: @escaping RCTPromiseResolveBlock, reject: @escaping RCTPromiseRejectBlock) {
-    DispatchQueue.main.async { resolve(Self.initialBrowserURL) }
+    DispatchQueue.main.async {
+      if Self.initialSceneConnected { resolve(Self.initialBrowserURL); return }
+      let id = UUID(); Self.initialURLReaders[id] = resolve
+      // Background notification launches need not create a scene.
+      DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
+        Self.initialURLReaders.removeValue(forKey: id)?(Self.initialBrowserURL)
+      }
+    }
   }
   @objc(networkDiagnosticsForTab:resolver:rejecter:)
   func networkDiagnosticsForTab(_ tabId: String, resolve: @escaping RCTPromiseResolveBlock, reject: @escaping RCTPromiseRejectBlock) {
