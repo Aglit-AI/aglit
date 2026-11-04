@@ -685,6 +685,22 @@ const submitSessionSyncRedirectForm = (
     return;
   }
 
+  // Console owns its sign-in session. The public homepage must navigate there
+  // without posting credentials to its origin-restricted session-sync endpoint.
+  const consoleOrigin = new URL(APP_ORIGIN).origin;
+  if (
+    window.location.origin === HOME_ORIGIN &&
+    !isLocalWebHost(new URL(HOME_ORIGIN).hostname) &&
+    new URL(targetOrigin).origin === consoleOrigin &&
+    consoleOrigin !== window.location.origin
+  ) {
+    const destination = new URL(redirectTo, consoleOrigin);
+    if (destination.origin === consoleOrigin) {
+      window.location.assign(destination.href);
+    }
+    return;
+  }
+
   const syncUrl = new URL(USER_SESSION_SYNC_PATH, targetOrigin);
   const deviceId = options?.deviceId?.trim();
   if (
