@@ -142,4 +142,10 @@ function recoverPreparedActivation(stateRoot,binding,state){
  const assertCurrent=()=>{selection.assertCurrent();catalog.assertCurrent();checkpoint.assertCurrent();retention.assertCurrent();verifyManifest(proof.previousSelection.candidate.root,proof.previousSelection.candidate.manifest);verifyManifest(selection.value.candidate.root,selection.value.candidate.manifest);assertEmpty();need(process.connected===true&&same(identity(process.pid),worker)&&same(identity(process.ppid),parent));priorParentsClosed(stateRoot,parent);};
  assertCurrent();return {commit(next){need(same(next,{...state,controllerActivation:binding,controllerDrain:undefined}));assertCurrent();const before=files.read(path.join(stateRoot,'state.json'));need(before.sha256===catalog.sha256);files.replace(path.join(stateRoot,'state.json'),json(next),before,assertCurrent);}};
 }
-module.exports={committedPreparedActivation,prepareReplacement,recoverPreparedActivation};
+// Read-only native proof. The supervisor supplies its own actual occurrence;
+// the explicit argument also permits bounded diagnostics, never an admission.
+function assertPriorControllerParentsClosed(stateRoot,current=identity(process.pid)){
+ need(process.platform==='darwin'&&closed(current,['pid','birth'])&&same(current,identity(current.pid)));
+ priorParentsClosed(stateRoot,current);
+}
+module.exports={committedPreparedActivation,prepareReplacement,recoverPreparedActivation,assertPriorControllerParentsClosed};

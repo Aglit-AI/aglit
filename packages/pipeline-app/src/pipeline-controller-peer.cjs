@@ -1,5 +1,7 @@
 'use strict';
 const contract=require('./pipeline-controller-protocol.cjs');
+const returnedErrors=new WeakSet();
+const isControllerReturnedError=error=>!!error&&typeof error==='object'&&returnedErrors.has(error);
 /** Private inherited IPC only. Function references are capabilities of this one
  * parent/child connection, never names resolved from caller-controlled globals. */
 function createControllerPeer({endpoint,channel,dispatch,timeoutMs=180000}){
@@ -35,7 +37,7 @@ function createControllerPeer({endpoint,channel,dispatch,timeoutMs=180000}){
   if(frame.type==='return'){
    const selected=pending.get(frame.id);if(!selected)return;
    pending.delete(frame.id);clearTimeout(selected.timer);bytesPending-=selected.size;for(const ref of selected.issued)functions.delete(ref);
-   if(frame.error){const error=Error(frame.error);if(frame.admissionNotStarted===true)error.pipelineAdmissionNotStarted=true;selected.reject(error);}else{try{selected.resolve(decode(frame.value));}catch(error){selected.reject(error);}}return;
+   if(frame.error){const error=Error(frame.error);returnedErrors.add(error);if(frame.admissionNotStarted===true)error.pipelineAdmissionNotStarted=true;selected.reject(error);}else{try{selected.resolve(decode(frame.value));}catch(error){selected.reject(error);}}return;
   }
   const frameBytes=Buffer.byteLength(JSON.stringify(frame));
   if(active>=contract.MAX_PENDING||activeBytes+frameBytes>contract.MAX_PENDING_BYTES){try{send({version:1,channel,id:frame.id,type:'return',error:'Controller IPC operation capacity exceeded'});}catch{}return;}
@@ -54,4 +56,4 @@ function createControllerPeer({endpoint,channel,dispatch,timeoutMs=180000}){
  endpoint.on('message',receive);endpoint.on('disconnect',stop);
  return {call,close:stop,inspect:()=>({pending:pending.size,active,connected:!stopped&&endpoint.connected})};
 }
-module.exports={createControllerPeer};
+module.exports={createControllerPeer,isControllerReturnedError};
