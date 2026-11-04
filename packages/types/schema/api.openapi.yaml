@@ -4488,6 +4488,7 @@ components:
           type: string
         chatEndpointId:
           type: string
+          description: Configured model connection ID or legacy custom endpoint ID. The original device validates account ownership and model access.
         visionProvider:
           $ref: '#/components/schemas/Provider'
         visionModel:
