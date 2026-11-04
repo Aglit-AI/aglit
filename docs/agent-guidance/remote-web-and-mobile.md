@@ -93,6 +93,15 @@ Only known same-origin chat/tasks/computer routes and recognized navigation
 parameters are intercepted. Keep OAuth, login, checkout, invitations, downloads,
 external destinations and explicit crash recovery on their existing paths.
 
+Both native shell WebViews additionally enforce
+`retainedMobileWebNavigationDecision`: after the first admitted document,
+top-level same-origin navigations are cancelled and forwarded to the in-document
+router. This catches unhandled anchors, scripted location assignments and reload
+requests. Unknown routes remain blocked rather than refreshing the shell. Keep
+this latch through account/runtime changes; reset it only for a confirmed native
+renderer termination. Initial bootstrap redirects remain admitted. This policy
+belongs to the product shell, not the employee's controlled browser.
+
 Primary Chat/Tasks shells mount together and remain mounted across navigation;
 inactive Tasks pauses task queries. Keep lazy secondary pages inside their own
 Suspense boundary so a chunk load cannot hide AppShell or account navigation.

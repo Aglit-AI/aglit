@@ -7,7 +7,7 @@ import { useEffect, useMemo, useRef } from 'react';
 import { Alert, AppState, BackHandler, Keyboard, Linking, NativeModules, Platform, StyleSheet } from 'react-native';
 import { buildMobileWebViewAppStateScript } from '../utils/mobileWebViewDocumentBridge';
 import { useMobileLegalDocuments } from '../components/MobileLegalDocuments';
-import { externalMobileWebUrl, mobileWebNavigationDecision } from '../utils/mobileWebViewSecurity';
+import { buildRetainedMobileRouteScript, retainedMobileWebNavigationDecision, externalMobileWebUrl } from '../utils/mobileWebViewSecurity';
 import * as Crypto from 'expo-crypto';
 import { WebView, type WebViewMessageEvent } from 'react-native-webview';
 import type { PrivateNativeRuntimeBridge, PrivateNativeRuntimeRequest, PrivateNativeRuntimeStreamEvent } from '../../host-setup-shared/src/contracts/private-native-runtime';
@@ -207,6 +207,7 @@ export function NativeRuntimeWebView({ authorized = true, nativeRuntime, sourceU
     // Account changes update the retained document's capability without navigation.
     ref.current?.injectJavaScript(`window.dispatchEvent(new CustomEvent('aglitNativeAccountAvailability',{detail:${JSON.stringify({ token: secret, available: signInAvailable })}}));true;`);
   }, [secret, signInAvailable]);
+  const retainedDocumentReady = useRef(false);
   const canGoBack = useRef(false);
   useEffect(() => {
     if (!active || Platform.OS !== 'android') return;
@@ -362,6 +363,7 @@ export function NativeRuntimeWebView({ authorized = true, nativeRuntime, sourceU
         Object.keys(frame).some(key => !['version', 'token', 'document', 'id', 'method', 'payload'].includes(key))) return;
     if (frame.method === 'hello') {
       if (frame.id !== 'bootstrap' || frame.payload !== undefined) return;
+      retainedDocumentReady.current = true;
       if (state.document !== frame.document) { diagnostic(state.document ? 'replaced' : 'connected'); reset(); onDocumentReset?.(); state.document = frame.document; }
       syncAppState();
       return;
@@ -468,7 +470,7 @@ export function NativeRuntimeWebView({ authorized = true, nativeRuntime, sourceU
 
   const documentBootstrap = bootstrap(origin, secret, Boolean(onOpenComputer), Boolean(nativeRuntime.connect), Boolean(onViewerDiagnostic), Boolean(nativeRuntime.setup), Boolean(nativeRuntime.voice), Boolean(onSignIn)) +
     computerBootstrap;
-  return <WebView key={secret} ref={ref} style={styles.webview} source={documentSource.current}
+  return <WebView ref={ref} style={styles.webview} source={documentSource.current}
     originWhitelist={['*']} injectedJavaScriptBeforeContentLoaded={documentBootstrap}
     injectedJavaScriptBeforeContentLoadedForMainFrameOnly injectedJavaScriptForMainFrameOnly
     onLoadEnd={() => { diagnostic('load-end'); ref.current?.injectJavaScript(documentBootstrap); settingsDocumentLoaded.current = true; requestAgentSettings(); applyPendingRoute(); }}
@@ -494,13 +496,18 @@ export function NativeRuntimeWebView({ authorized = true, nativeRuntime, sourceU
       }
       // Only user-clicked external pages may leave the trusted runtime document.
       if (request.isTopFrame !== false && request.navigationType === 'click' && openLegalDocument(request.url)) return false;
-      const decision = mobileWebNavigationDecision(request, origin);
+      const decision = retainedMobileWebNavigationDecision(request, origin, retainedDocumentReady.current);
+      if (decision === 'route') {
+        diagnostic('document-navigation-blocked');
+        ref.current?.injectJavaScript(buildRetainedMobileRouteScript(request.url));
+        return false;
+      }
       if (decision === 'external') openLink(request.url);
       return decision === 'allow';
     }}
     onNavigationStateChange={state => { canGoBack.current = state.canGoBack; }}
-    onContentProcessDidTerminate={() => { diagnostic('webkit-process-terminated'); reset(); ref.current?.reload(); }}
-    onRenderProcessGone={() => { diagnostic('renderer-process-gone'); reset(); ref.current?.reload(); }} onError={event => { if (Platform.OS === 'ios' && event.nativeEvent.code === -999) return; diagnostic('load-error'); reset(); }}
+    onContentProcessDidTerminate={() => { diagnostic('webkit-process-terminated'); retainedDocumentReady.current = false; reset(); ref.current?.reload(); }}
+    onRenderProcessGone={() => { diagnostic('renderer-process-gone'); retainedDocumentReady.current = false; reset(); ref.current?.reload(); }} onError={event => { if (Platform.OS === 'ios' && event.nativeEvent.code === -999) return; diagnostic('load-error'); reset(); }}
     onOpenWindow={event => { if (activeRef.current && host.current.document) openLink(event.nativeEvent.targetUrl); }}
     // Shared chat panels own scrolling and keyboard layout, as in the
     // authenticated mobile WebView. Keep native page panning out of that layout.

@@ -53,6 +53,25 @@ export function mobileWebNavigationDecision(
     : 'block';
 }
 
+/**
+ * Once admitted, the shell owns one document for its lifetime. Even an accidental
+ * location.assign/reload or unhandled anchor must not replace that document.
+ * Child frames retain their existing origin policy.
+ */
+export function retainedMobileWebNavigationDecision(
+  request: { url?: unknown; navigationType?: string; isTopFrame?: boolean },
+  trustedOrigin: string,
+  documentReady: boolean
+): 'allow' | 'route' | 'external' | 'block' {
+  const decision = mobileWebNavigationDecision(request, trustedOrigin);
+  return documentReady && request.isTopFrame !== false && decision === 'allow'
+    ? 'route' : decision;
+}
+
+export function buildRetainedMobileRouteScript(url: string): string {
+  return `window.dispatchEvent(new CustomEvent('aglit:navigate-within-app',{detail:${JSON.stringify(url)}}));true;`;
+}
+
 /** Check again in the destination document: native navigation callbacks can race redirects. */
 export function guardMobileWebViewScript(script: string, trustedOrigin: string): string {
   return `(function(){ try { var u = new URL(window.location.href); if (u.origin !== ${JSON.stringify(trustedOrigin)} || u.username || u.password || window.top !== window.self) return true; } catch (_) { return true; }\n${script}\n})(); true;`;

@@ -48,6 +48,14 @@ export function installAppNavigationInterceptor(): () => void {
     if (navigateWithinApp(anchor.href)) event.preventDefault();
   };
   // Bubble phase preserves component handlers, including existing chat-dock navigation.
+  const nativeRoute = (event: Event) => {
+    const href = event instanceof CustomEvent ? event.detail : null;
+    if (typeof href === 'string') navigateWithinApp(href);
+  };
   document.addEventListener('click', click);
-  return () => document.removeEventListener('click', click);
+  window.addEventListener('aglit:navigate-within-app', nativeRoute);
+  return () => {
+    document.removeEventListener('click', click);
+    window.removeEventListener('aglit:navigate-within-app', nativeRoute);
+  };
 }
