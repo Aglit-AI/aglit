@@ -3125,7 +3125,7 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
         onReturnToSignIn={handleReturnToSignIn}
         debugLabel={SHOW_WEBVIEW_DEBUG_OVERLAY ? webViewDebugLabel : null}
         safeAreaInsets={authenticatedWebContentInset}
-        onMessage={event => { event.persist(); void (async () => { if (!computerDocument || !await computerDocument.handle(event)) await handleWebViewMessage(event); })(); }}
+        onMessage={event => { event.persist?.(); void (async () => { if (!computerDocument || !await computerDocument.handle(event)) await handleWebViewMessage(event); })(); }}
         onLoadStart={event => {
           computerDocument?.reset();
           // The Android WebView also reports in-app history changes as navigation.
