@@ -7,7 +7,7 @@ import { useEffect, useMemo, useRef } from 'react';
 import { Alert, AppState, BackHandler, Keyboard, Linking, NativeModules, Platform, StyleSheet } from 'react-native';
 import { buildMobileWebViewAppStateScript } from '../utils/mobileWebViewDocumentBridge';
 import { useMobileLegalDocuments } from '../components/MobileLegalDocuments';
-import { buildRetainedMobileRouteScript, retainedMobileWebNavigationDecision, externalMobileWebUrl } from '../utils/mobileWebViewSecurity';
+import { buildRetainedMobileRouteScript, retainedMobileWebNavigationDecision, externalMobileWebUrl, isTrustedMobileWebUrl } from '../utils/mobileWebViewSecurity';
 import * as Crypto from 'expo-crypto';
 import { WebView, type WebViewMessageEvent } from 'react-native-webview';
 import type { PrivateNativeRuntimeBridge, PrivateNativeRuntimeRequest, PrivateNativeRuntimeStreamEvent } from '../../host-setup-shared/src/contracts/private-native-runtime';
@@ -500,6 +500,17 @@ export function NativeRuntimeWebView({ authorized = true, nativeRuntime, sourceU
       }
       // Only user-clicked external pages may leave the trusted runtime document.
       if (request.isTopFrame !== false && request.navigationType === 'click' && openLegalDocument(request.url)) return false;
+      // Vite reloads after a dev-server restart or an unaccepted HMR update.
+      // Admit that real reload only in live development, revoking the old document
+      // while retaining the native computer, its account and running work.
+      if (__DEV__ && request.isTopFrame !== false && request.navigationType === 'reload' &&
+          isTrustedMobileWebUrl(request.url, origin)) {
+        diagnostic('development-reload');
+        retainedDocumentReady.current = false;
+        settingsDocumentLoaded.current = false;
+        reset();
+        return true;
+      }
       const decision = retainedMobileWebNavigationDecision(request, origin, retainedDocumentReady.current);
       if (decision === 'route') {
         diagnostic('document-navigation-blocked');
