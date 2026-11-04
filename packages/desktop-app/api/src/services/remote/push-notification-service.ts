@@ -1423,7 +1423,14 @@ export class PushNotificationService {
       // private content locally and encrypt only to endpoint-enrolled recipients.
       const prepared = preparePrivatePushPayload(payload, sensitivePayload);
       payload = prepared.outer;
-      sensitivePayload = prepared.sensitive;
+      // OS notification actions sent reply text through a relay capability.
+      // The app's existing verified remote channel owns those actions now.
+      sensitivePayload = { ...prepared.sensitive, actionable: false };
+      for (const key of [
+        'category', 'categoryId', 'notificationActionEndpoint',
+        'notificationActionToken', 'notificationActionIdempotencyKey',
+        'notificationActionExpiresAt', 'notificationActionAllowed',
+      ]) delete sensitivePayload[key];
       let perDevicePayloads: Array<{ deviceId: string; payload: PushNotificationPayload }>;
       const relayEncryptedAssets: Array<{ assetId: string; token: string; blob: EncryptedBlobPayload }> = [];
       let relayEncryptedAssetsBytes = 0;

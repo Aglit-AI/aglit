@@ -262,8 +262,8 @@ const PARENT_PUBLIC_API_ROUTES = [
   buildRouteMatcher('OPTIONS', /^\/remote-access\/api\/session\/sync$/),
   buildRouteMatcher('POST', /^\/remote-access\/api\/session\/sync$/),
   buildRouteMatcher('POST', /^\/api\/demo-requests$/),
-  // These isolated capability routes validate their own signed action/asset
-  // credentials in NOTIFICATION_CAPABILITIES.
+  // Retired notification actions return only a metadata-free error. Encrypted
+  // assets keep their isolated capability check in NOTIFICATION_CAPABILITIES.
   buildRouteMatcher('POST', /^\/remote-access\/api\/notification-actions$/),
   buildRouteMatcher('GET', /^\/remote-access\/api\/notification-assets\/[^/]+$/),
   buildRouteMatcher('HEAD', /^\/remote-access\/api\/notification-assets\/[^/]+$/),
@@ -711,11 +711,14 @@ app.use('*', async (c, next) => {
   });
 });
 
-// Keep the public URL and cookie/auth origin stable while delegating the two
-// narrow OS-notification capability routes to their isolated Worker.
-app.all('/remote-access/api/notification-actions', c =>
-  c.env.NOTIFICATION_CAPABILITIES.fetch(c.req.raw)
-);
+// Keep the public URL and cookie/auth origin stable for the encrypted
+// OS-notification asset capability route.
+// Native notification actions cannot send private replies through the relay.
+// Open the app and use its verified encrypted remote channel instead.
+app.all('/remote-access/api/notification-actions', c => {
+  c.header('Cache-Control', 'no-store');
+  return c.json({ error: 'encrypted_channel_required' }, 410);
+});
 app.all('/remote-access/api/notification-assets/*', async c => {
   const assetId = c.req.path.split('/').pop();
   const token = c.req.query('token');
