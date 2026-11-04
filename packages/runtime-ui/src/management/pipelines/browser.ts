@@ -541,6 +541,11 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
   listen('aglit:pipelines-changed', () => { markReadModelStale(); render(); });
   back.onclick = event => { event.preventDefault(); selectedPage = null; render(); };
   listen('pagehide', () => { active = false; stopReads(); clearProofUrls(); });
-  listen('pageshow', () => { active = true; }); navigate(); void refresh();
+  listen('pageshow', event => {
+    active = true;
+    // pagehide revokes image URLs; a retained document must rebuild proof and
+    // re-read its original asset through authorization instead of showing a stale URL.
+    if ((event as PageTransitionEvent).persisted) render();
+  }); navigate(); void refresh();
   return () => { active = false; stopReads(); clearProofUrls(); for (const remove of listeners) remove(); };
 }
