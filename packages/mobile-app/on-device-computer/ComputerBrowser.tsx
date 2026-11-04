@@ -270,7 +270,7 @@ function ReadyComputerBrowser({ computer, active, onActivate, profile, saved }: 
       } catch (error) {
         const message = error instanceof Error ? error.message : 'Browser evaluation failed';
         if (/timed?\s*out|timeout|did not settle|deadline|cancel|interrupt|expir|stopped/i.test(message)) {
-          throw new Error(`${message}. Browser evaluation outcome is unknown: submitted JavaScript may have changed the page or may finish later. Inspect the current page before deciding what to do. Do not automatically repeat the evaluation.`);
+          throw new Error(`${message.replace(/[.!?]\s*$/, '')}. Browser evaluation outcome is unknown: submitted JavaScript may have changed the page or may finish later. Inspect the current page before deciding what to do. Do not automatically repeat the evaluation.`);
         }
         throw error;
       }

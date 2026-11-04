@@ -277,8 +277,12 @@ export const parseRemoteRouteFromWindow = (): RemoteRouteSnapshot => {
   // without putting native employee metadata in the public URL. Reloading the
   // document must not discard that presentation pointer. Native reads still
   // authorize the selected session, and explicit New chat writes a null pointer.
-  const localHistory = mobileNativeRuntimeBridge() ? window.history.state?.aglitRemoteRouteScope : null;
-  const localSessionId = !deviceId && localHistory?.deviceId === null ? trimString(localHistory.sessionId) : null;
+  const localLanding = ['/', '/setup/local-employee'].includes(url.pathname) &&
+    [...url.searchParams.keys()].every(key => key === 'client');
+  const localHistory = mobileNativeRuntimeBridge() && localLanding ? window.history.state?.aglitRemoteRouteScope : null;
+  const localSessionId = !deviceId && localHistory?.deviceId === null &&
+    typeof localHistory.sessionId === 'string' && localHistory.sessionId.length <= 512
+    ? trimString(localHistory.sessionId) : null;
   const sessionId =
     routeState.sessionId ??
     trimString(url.searchParams.get('sessionId')) ??

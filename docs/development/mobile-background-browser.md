@@ -246,3 +246,40 @@ is retained as an inspection fixture; unrelated tabs remain preserved.
 The grant, protected-data, approval, Bash and viewer-continuity limits above
 still apply. New navigation to the Selenium demo is now a separate observed
 pass; arbitrary sites, credentials and background page timers are not implied.
+
+
+## November 4 recovery follow-up
+
+Source integration `8036eb0f0d7` was exercised on the same physical QA phone
+using Dev17's existing native binary and the current Metro/console development
+sources. These checks qualify the shared source behavior, not a newly embedded
+TestFlight build. Task evidence is under
+`~/.aglit-ai/pipelines/mobile-background-product-20261103/followup-20261104/`
+on Agle.
+
+- With Calculator foreground from 16:00:50 to 16:02:04 UTC, Bash produced
+  `QA17-LOCK-CODE:55` at 16:01:16. The same native process, console page and
+  selected QA chat remained on return.
+- The actual loaded route module recovered the existing local chat pointer.
+  Explicit New chat cleared it, and explicit login navigation did not restore
+  the previous chat. The pointer does not authorize native history access.
+- A six-second browser Promise completed once while backgrounded in this run.
+  A separate fifteen-second Promise exceeded the native ten-second evaluation
+  deadline and completed only after foreground return. Its invocation counter
+  remained one. The visible result now identifies the outcome as unknown and
+  directs inspection before deciding whether to repeat; timeout is not proof
+  that page effects were cancelled.
+- A controlled app restart interrupted an actively running QA task. The original
+  chat retained its saved messages and one ordinary assistant recovery notice,
+  with status interrupted and no automatic replay. Explicitly asking only to
+  read `/home/mobile/qa-recovery.txt` returned `QA-RECOVERY-SAVED` and completed.
+  A second cold restart retained the same single notice ID and completed status.
+- The phone reported `PasswordProtected:false`. No passcode or security setting
+  was changed. Protected-data lock acceptance remains open; the native
+  protected-data interruption boundary must remain enforced.
+
+The older paginated-history repair initializes the existing scoped Codex state
+database in native Rust. It preserves the original rollout and thread identity.
+Source inspection alone does not qualify it: it still requires the rebuilt
+native app and a continuation of the original affected chat. Dev17 does not
+contain that native change.
