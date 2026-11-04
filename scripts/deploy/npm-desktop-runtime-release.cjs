@@ -410,7 +410,7 @@ function assertNoStagingReaders(directory) {
   need(!result.error && [0,1].includes(result.status) && !result.signal && !result.stdout?.trim() && !result.stderr?.trim(), 'NPM_RUNTIME_CLEANUP_NATIVE_READER');
 }
 async function finalizePublished(context, version, prepared, qpackage, retained) {
-  let closed = !retained;
+  let closed = !retained, assertPublisher = () => {};
   try {
     const base = path.join(os.homedir(), '.aglit-ai/pipelines/staging/npm-runtime-' + context.built.platform), selected = path.join(base, context.built.version + '.json'), directory = path.join(base, context.built.version);
     if (retained) {
@@ -420,7 +420,8 @@ async function finalizePublished(context, version, prepared, qpackage, retained)
       const original = authority.isAdmittedPipelinePublication(context.admission, 'desktop-app', context.built.platform, context.built.source)
         ? context.admission : authority.admitPipelinePublication({root,packageName:'desktop-app',platform:context.built.platform,source:context.built.source});
       need(original, 'NPM_RUNTIME_CLEANUP_PUBLISHER_CLOSURE_UNAVAILABLE');
-      authority.assertClosedPublisherAttempts(original); original.assertUnchanged?.(); context.assert(); closed = true;
+      assertPublisher = () => { closed = false; authority.assertClosedPublisherAttempts(original); original.assertUnchanged?.(); context.assert(); closed = true; };
+      assertPublisher();
     }
     if (!fs.existsSync(directory)) { files.canonical(directory); return closed; }
     if (retained) {
@@ -463,7 +464,7 @@ async function finalizePublished(context, version, prepared, qpackage, retained)
     context.assert(); files.unchanged(prepared.file,prepared.original);
     if (retained || process.platform === 'darwin') assertNoStagingReaders(directory);
     for (const entry of snapshots) need(stamp(fs.lstatSync(entry.file,{bigint:true})) === entry.stamp, 'NPM_RUNTIME_CLEANUP_CHANGED');
-    cleanup(packages,directory); return closed;
+    assertPublisher(); cleanup(packages,directory); return closed;
   } catch { console.warn('NPM runtime verified; redundant staging retained because its exact cleanup scope or native closure could not be confirmed.'); return closed; }
 }
 function runPromotion(args, options, diagnosticFile) {
