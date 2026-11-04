@@ -79,6 +79,13 @@ links and direct handler invocation do not verify the user-icon navigation:
 capture the preceding shared screen and use real taps through Account and Google.
 Provider setup, Google-page startup, completed account login and authenticated
 Anywhere Access are separate checks.
+The configured mini-computer screen's existing user icon is the acceptance
+entry; never add another icon to get around incomplete simulator setup.
+For retained documents, the native host publishes signed-in/out presentation
+availability in place. The existing icon can use the app-owned sign-in route
+when its frozen older runtime object lacks the newer RPC. Native checks the
+current signed-out callback and active trusted document before opening login;
+signed-in clicks retain the existing WebView settings behavior.
 
 ## Native scene lifecycle
 

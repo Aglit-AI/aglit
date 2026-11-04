@@ -203,10 +203,12 @@ export function NativeRuntimeWebView({ authorized = true, nativeRuntime, sourceU
     onFullscreenChange?.(false);
   }, [active, onFullscreenChange]);
   const signInAvailable = Boolean(onSignIn);
+  // This is presentation metadata, not authority: every native handoff still
+  // requires the current signed-out callback and the active trusted document.
+  const accountAvailabilityScript = `(function(){if(window!==window.top||location.origin!==${JSON.stringify(origin)})return;document.documentElement?.setAttribute('data-aglit-native-account-sign-in',${JSON.stringify(String(signInAvailable))});window.dispatchEvent(new CustomEvent('aglitNativeAccountAvailability',{detail:${JSON.stringify({ token: secret, available: signInAvailable })}}));})();true;`;
   useEffect(() => {
-    // Account changes update the retained document's capability without navigation.
-    ref.current?.injectJavaScript(`window.dispatchEvent(new CustomEvent('aglitNativeAccountAvailability',{detail:${JSON.stringify({ token: secret, available: signInAvailable })}}));true;`);
-  }, [secret, signInAvailable]);
+    ref.current?.injectJavaScript(accountAvailabilityScript);
+  }, [accountAvailabilityScript]);
   const retainedDocumentReady = useRef(false);
   const canGoBack = useRef(false);
   useEffect(() => {
@@ -473,7 +475,7 @@ export function NativeRuntimeWebView({ authorized = true, nativeRuntime, sourceU
   return <WebView ref={ref} style={styles.webview} source={documentSource.current} webviewDebuggingEnabled={__DEV__}
     originWhitelist={['*']} injectedJavaScriptBeforeContentLoaded={documentBootstrap}
     injectedJavaScriptBeforeContentLoadedForMainFrameOnly injectedJavaScriptForMainFrameOnly
-    onLoadEnd={() => { diagnostic('load-end'); ref.current?.injectJavaScript(documentBootstrap); settingsDocumentLoaded.current = true; requestAgentSettings(); applyPendingRoute(); }}
+    onLoadEnd={() => { diagnostic('load-end'); ref.current?.injectJavaScript(documentBootstrap); ref.current?.injectJavaScript(accountAvailabilityScript); settingsDocumentLoaded.current = true; requestAgentSettings(); applyPendingRoute(); }}
     onMessage={event => { void onMessage({ nativeEvent: { ...event.nativeEvent } }); }}
     // Android reports SPA route changes here too. Only a new document handshake
     // replaces the capability; navigating within chat must retain its streams.
@@ -484,7 +486,9 @@ export function NativeRuntimeWebView({ authorized = true, nativeRuntime, sourceU
       if (request.url === 'aglit-mobile://close-chat' || request.url.startsWith('aglit-mobile://close-chat?')) {
         if (request.isTopFrame !== false && activeRef.current && host.current.document) {
           const target = new URL(request.url);
-          if (target.search) {
+          if (target.search === '?action=sign-in') {
+            onSignIn?.();
+          } else if (target.search) {
             const selected = /^\?provider=(google|apple|facebook|x)$/.exec(target.search);
             if (!selected || !onSignIn) return false;
             void signInToMobileAccount({ provider: selected[1] }).catch(() => {

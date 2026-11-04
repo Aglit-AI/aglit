@@ -1,4 +1,4 @@
-import { mobileNativeRuntimeBridge } from '@/api/private-native-runtime';
+import { mobileNativeAccountSignIn } from '@/api/private-native-runtime';
 import { isElectronDesktopContext } from '@/config/app-execution-context';
 import { useEscapeToClose } from '@/hooks/useEscapeToClose';
 import { useAgentConfigStore } from '@/stores/agentConfigStore';
@@ -229,7 +229,7 @@ export function RemoteWorkspaceHeader({
             type="button"
             onClick={() => {
               // Native exposes signIn only while the Aglit account is signed out.
-              const signIn = mobileNativeRuntimeBridge()?.signIn;
+              const signIn = mobileNativeAccountSignIn();
               if (signIn) void signIn().catch(() => openSettings('account'));
               else openSettings('account');
             }}
