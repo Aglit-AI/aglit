@@ -28,7 +28,10 @@ export function authorizePipelineActor(c: Context): Response | undefined {
   if (!auth) return c.json({ error: 'Human authentication required' }, 401);
   if (auth.isImpersonating || !['session', 'oauth-token'].includes(auth.source || '') || !isPipelineOperator(auth.actor?.email)) return c.json({ error: 'Pipeline access denied' }, 403);
 }
-export const pipelineApp = new Hono<{ Bindings: PipelineEnv }>();
+export const pipelineApp = new Hono<{
+  Bindings: PipelineEnv;
+  Variables: { authContext?: { actor?: { email?: string }; isImpersonating?: boolean; source?: string } };
+}>();
 pipelineApp.use('*', async (c, next) => { c.header('Cache-Control', 'private, no-store'); await next(); });
 function renderPipelinePage(c: Context) {
   if (new URL(c.req.url).hostname !== 'pipelines.aglit.ai') return c.json({ error: 'Not found' }, 404);
