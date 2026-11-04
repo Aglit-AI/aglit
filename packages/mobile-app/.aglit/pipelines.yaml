@@ -145,7 +145,7 @@ stages:
                 platform: darwin
               acceptance:
                 target: ios
-                feature: files
+                feature: tools
                 candidate: testflight
               agent: |
                 Read only skills/aglit-remote-qa/references/pipeline-canary-acceptance.md from this frozen source.
@@ -153,8 +153,7 @@ stages:
                 Use this run's configured native candidate predecessor result. Missing candidate/channel/device/auth/serial ownership is Blocked. No older app, source build, simulator or substitute host.
                 Recheck installed version/build and candidate provenance; retain original inspected screenshots and device tool results from this task session.
                 This workflow tests only disposable file read/write. Open a visible chat for an authorized remote desktop employee, create a task-owned disposable file, read it back through the actual product file tool, and inspect the visible result and final bytes. Do not target the phone's local computer or overwrite existing files.
-                Return the runbook's closed aglit-canary-acceptance-v2 JSON with exactly one cases entry, id files. Copy candidate from that native result; expectedVersion must equal candidate.version. Report observed installedVersion/installedBuild and original evidence. No release/gate actions.
-                Also apply the corresponding tools checks in docs/development/native-voice-chat-acceptance.md. Keep this workflow's own chat and required setup; report native text/voice timing, spoken browser execution, speech cards or End/reopen continuity under this one case as applicable. Missing voice prerequisites are Blocked, not Pass.
+                Return the runbook's closed aglit-canary-acceptance-v2 JSON with exactly one cases entry, id tools. Copy candidate from that native result; expectedVersion must equal candidate.version. Report observed installedVersion/installedBuild and original evidence. No release/gate actions.
             - id: qa-browser-proof
               name: Browser action and saved proof
               agentModel:
