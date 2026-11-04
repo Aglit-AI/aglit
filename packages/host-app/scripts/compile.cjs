@@ -15,8 +15,8 @@ function own(name){const file=require.resolve(name+'/package.json',{paths:[contr
  const lines=section?.split('\n'),at=lines?.indexOf('      '+name+':'),version=at>=0?lines.slice(at+1,at+5).find(x=>x.startsWith('        version: '))?.slice(17).split('(')[0]:undefined;
  if(!version||p.version!==version)throw Error('Exact controller importer dependency required');return require(path.dirname(real));}
 function sourceAllowed(relative){
- // Pure schema projection shared with OAuth; this leaf has no runtime imports.
- if(relative==='packages/runtime-api/provider/response-tools.cjs')return true;
+ // Pure provider contracts and their release metadata; native transport stays with the Host.
+ if(['response-tools.cjs','codex-model-catalog.cjs','codex-release.json'].some(name=>relative==='packages/runtime-api/provider/'+name))return true;
  if(relative==='packages/host-app/windows-store-identity.json')return true;
  if(relative==='packages/host-setup-shared/src/billing/release-policy.json')return true;
  // Fixed same-volume clone primitive used by the admitted development shell migration.
@@ -109,7 +109,7 @@ async function build(output){
  const policyInputs=managedViewerPolicyInputs(source);
  compileStage='dependencies';
  const esbuild=own('esbuild');own('yaml');
- const alias={'@aglit-ai/runtime-api/provider/response-tools':path.join(repo,'packages/runtime-api/provider/response-tools.cjs'),'@aglit-ai/types':path.join(repo,'packages/types/src/provider-types.ts'),bufferutil:path.join(controller,'src/customer-ws-native-disabled.ts'),'utf-8-validate':path.join(controller,'src/customer-ws-native-disabled.ts')};
+ const alias={'@aglit-ai/runtime-api/provider/codex-model-catalog':path.join(repo,'packages/runtime-api/provider/codex-model-catalog.cjs'),'@aglit-ai/runtime-api/provider/response-tools':path.join(repo,'packages/runtime-api/provider/response-tools.cjs'),'@aglit-ai/types':path.join(repo,'packages/types/src/provider-types.ts'),bufferutil:path.join(controller,'src/customer-ws-native-disabled.ts'),'utf-8-validate':path.join(controller,'src/customer-ws-native-disabled.ts')};
  // Resolve these public workspace contracts from their authored source. The
  // frozen Host compiler does not depend on a previously generated shared dist.
  Object.assign(alias,{
