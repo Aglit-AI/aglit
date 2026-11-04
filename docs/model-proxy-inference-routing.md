@@ -133,3 +133,5 @@ one approval decision when required, and checks cancellation before execution.
 Mobile supplies native approval presentation and Files, terminal and browser
 implementations. Desktop still owns its durable tool approvals, audit recording
 and native integrations; removing profile versioning does not bypass those checks.
+
+Personal computers authorize agent model settings through their existing native installation-owner capability and authenticated encrypted viewer channel. No workspace enrollment is required when no workspace is installed. The viewer, local owner, installed agent, registered device and current OAuth session must still match; team device-settings authorization remains bound to the enrolled workspace and key.
