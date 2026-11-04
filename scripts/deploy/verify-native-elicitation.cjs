@@ -56,6 +56,131 @@ function select(source, historical = false) {
     assert.equal(matches.length, 1, 'unique-start-initializer-binding'); return matches[0];
   });
   const first = selectedDeclarations[0], last = selectedDeclarations.at(-1);
+  // Browser-host startup now owns a guarded spawn. Select the same actual
+  // policy/child/runtime expressions; never execute the browser service in this
+  // consent-only fixture, and reject extra startup statements or cleanup shapes.
+  let guardedChild = null, browserLifecycle = null;
+  const childRow = selectedDeclarations[policyName ? 1 : 0];
+  const unparen = node => { while (ts.isParenthesizedExpression(node)) node = node.expression; return node; };
+  const commaParts = node => {
+    node = unparen(node);
+    return ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.CommaToken
+      ? [...commaParts(node.left), ...commaParts(node.right)] : [node];
+  };
+  const callTarget = node => {
+    node = unparen(node);
+    if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.CommaToken) {
+      assert.ok(ts.isNumericLiteral(node.left) && node.left.text === '0', 'closed-native-call-prefix');
+      node = node.right;
+    }
+    return node;
+  };
+  const assertKnownCallImport = (target, exported, moduleName) => {
+    const namespace = ts.isPropertyAccessExpression(target) ? identifier(target.expression, 'native-start-import') : null;
+    const local = namespace || identifier(target, 'native-start-import');
+    let matches = 0;
+    for (const statement of ast.statements) {
+      if (ts.isImportDeclaration(statement) && ts.isStringLiteral(statement.moduleSpecifier) &&
+          statement.moduleSpecifier.text.replace(/^node:/, '') === moduleName) {
+        const imported = statement.importClause?.namedBindings;
+        if (namespace && imported && ts.isNamespaceImport(imported) && imported.name.text === local) matches++;
+        if (!namespace && imported && ts.isNamedImports(imported)) for (const item of imported.elements)
+          if (item.name.text === local && (item.propertyName?.text || item.name.text) === exported) matches++;
+      }
+      if (namespace && ts.isVariableStatement(statement)) for (const declaration of statement.declarationList.declarations) {
+        if (!ts.isIdentifier(declaration.name) || declaration.name.text !== local || !declaration.initializer) continue;
+        const found = [];
+        const visit = node => {
+          if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === 'require' &&
+              node.arguments.length === 1 && ts.isStringLiteral(node.arguments[0])) found.push(node.arguments[0].text.replace(/^node:/, ''));
+          ts.forEachChild(node, visit);
+        };
+        visit(declaration.initializer);
+        if (found.length === 1 && found[0] === moduleName) matches++;
+      }
+    }
+    assert.equal(matches, 1, 'actual-native-start-module');
+    return local;
+  };
+  if (!childRow.declaration.initializer) {
+    assert.ok(policyName && childRow.index === first.index + 4, 'ordered-browser-startup-bindings');
+    const [owner, executor, access] = declarations.slice(first.index + 1, childRow.index);
+    assert.ok(!owner.declaration.initializer && ts.isIdentifier(owner.declaration.name), 'browser-runtime-owner-binding');
+    const uuid = executor.declaration.initializer, init = access.declaration.initializer;
+    assert.ok(uuid && ts.isCallExpression(uuid) && uuid.arguments.length === 0, 'browser-executor-uuid');
+    const uuidTarget = callTarget(uuid.expression);
+    assert.ok(ts.isIdentifier(uuidTarget) && uuidTarget.text === 'randomUUID' ||
+      ts.isPropertyAccessExpression(uuidTarget) && uuidTarget.name.text === 'randomUUID', 'browser-executor-uuid');
+    assertKnownCallImport(uuidTarget, 'randomUUID', 'crypto');
+    assert.ok(init && ts.isConditionalExpression(init) && ts.isBinaryExpression(init.condition) &&
+      init.condition.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken &&
+      ts.isIdentifier(init.condition.left), 'browser-host-platform-guard');
+    const platform = init.condition.right;
+    assert.ok(ts.isBinaryExpression(platform) && platform.operatorToken.kind === ts.SyntaxKind.EqualsEqualsEqualsToken &&
+      ts.isPropertyAccessExpression(platform.left) && ts.isIdentifier(platform.left.expression) &&
+      platform.left.expression.text === 'process' && platform.left.name.text === 'platform' &&
+      ts.isStringLiteral(platform.right) && platform.right.text === 'darwin', 'browser-host-platform-guard');
+    assert.ok(ts.isIdentifier(init.whenFalse) && init.whenFalse.text === 'undefined' ||
+      ts.isVoidExpression(init.whenFalse) && ts.isNumericLiteral(init.whenFalse.expression) && init.whenFalse.expression.text === '0', 'browser-host-empty-branch');
+    assert.ok(ts.isAwaitExpression(init.whenTrue) && ts.isCallExpression(init.whenTrue.expression), 'browser-host-awaited-start');
+    const host = init.whenTrue.expression, target = callTarget(host.expression);
+    assert.ok(ts.isIdentifier(target) && target.text === 'startNativeBrowserAccessHost' ||
+      ts.isPropertyAccessExpression(target) && target.name.text === 'startNativeBrowserAccessHost', 'browser-host-start-call');
+    const hostImport = assertKnownCallImport(target, 'startNativeBrowserAccessHost', './browser/native-browser-access-host');
+    assert.ok(host.arguments.length === 1 && ts.isObjectLiteralExpression(host.arguments[0]) &&
+      host.arguments[0].properties.length === 2, 'browser-host-closed-options');
+    assert.equal(identifier(property(host.arguments[0], 'executorId'), 'browser-executor-reference'), executor.declaration.name.getText(ast));
+    let admitted = property(host.arguments[0], 'assertAdmitted');
+    if (ts.isCallExpression(admitted)) {
+      assert.ok(admitted.arguments.length === 2 && ts.isStringLiteral(admitted.arguments[1]) &&
+        admitted.arguments[1].text === 'assertAdmitted', 'browser-admission-function-name');
+      admitted = admitted.arguments[0];
+    }
+    assert.ok(ts.isArrowFunction(admitted) && admitted.modifiers?.some(modifier => modifier.kind === ts.SyntaxKind.AsyncKeyword) &&
+      admitted.parameters.length === 1 && ts.isBlock(admitted.body), 'browser-host-admission-callback');
+    const accessName = identifier(access.declaration.name, 'browser-host-binding');
+    const statements = starts[0].body.statements, guarded = statements[childRow.statementIndex + 1];
+    assert.ok(ts.isTryStatement(guarded) && !guarded.finallyBlock && guarded.tryBlock.statements.length === 1 && guarded.catchClause &&
+      ts.isIdentifier(guarded.catchClause.variableDeclaration?.name), 'guarded-native-child-spawn');
+    const spawnStatement = guarded.tryBlock.statements[0];
+    assert.ok(ts.isExpressionStatement(spawnStatement) && ts.isBinaryExpression(spawnStatement.expression) &&
+      spawnStatement.expression.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+      identifier(spawnStatement.expression.left, 'guarded-child-assignment') === childRow.declaration.name.getText(ast), 'guarded-native-child-assignment');
+    guardedChild = spawnStatement.expression.right;
+    const caught = guarded.catchClause, catchStatements = caught.block.statements;
+    let cleanup, thrown;
+    if (catchStatements.length === 1 && ts.isThrowStatement(catchStatements[0])) {
+      const parts = commaParts(catchStatements[0].expression); assert.equal(parts.length, 2, 'closed-child-spawn-catch'); [cleanup, thrown] = parts;
+    } else {
+      assert.ok(catchStatements.length === 2 && ts.isExpressionStatement(catchStatements[0]) && ts.isThrowStatement(catchStatements[1]), 'closed-child-spawn-catch');
+      cleanup = catchStatements[0].expression; thrown = catchStatements[1].expression;
+    }
+    assert.ok(ts.isCallExpression(cleanup) && cleanup.arguments.length === 0 && ts.isPropertyAccessExpression(cleanup.expression) &&
+      cleanup.expression.questionDotToken && cleanup.expression.name.text === 'close' &&
+      identifier(cleanup.expression.expression, 'browser-close-binding') === accessName, 'browser-close-on-spawn-failure');
+    assert.equal(identifier(thrown, 'original-spawn-error'), caught.variableDeclaration.name.text, 'original-spawn-error');
+    const mergeStatement = statements[access.statementIndex + 1];
+    let merge;
+    if (ts.isIfStatement(mergeStatement)) {
+      assert.ok(!mergeStatement.elseStatement && identifier(mergeStatement.expression, 'browser-env-guard') === accessName &&
+        ts.isExpressionStatement(mergeStatement.thenStatement), 'closed-browser-env-merge'); merge = mergeStatement.thenStatement.expression;
+    } else {
+      assert.ok(ts.isExpressionStatement(mergeStatement) && ts.isBinaryExpression(mergeStatement.expression) &&
+        mergeStatement.expression.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken &&
+        identifier(mergeStatement.expression.left, 'browser-env-guard') === accessName, 'closed-browser-env-merge'); merge = mergeStatement.expression.right;
+    }
+    assert.ok(ts.isCallExpression(merge) && ts.isPropertyAccessExpression(merge.expression) &&
+      ts.isIdentifier(merge.expression.expression) && merge.expression.expression.text === 'Object' && merge.expression.name.text === 'assign' &&
+      merge.arguments.length === 2 && ts.isPropertyAccessExpression(merge.arguments[1]) && merge.arguments[1].name.text === 'env' &&
+      identifier(merge.arguments[1].expression, 'browser-env-source') === accessName, 'closed-browser-env-merge');
+    const next = statements[last.statementIndex + 1];
+    assert.ok(ts.isExpressionStatement(next), 'browser-runtime-owner-assignment');
+    const assigned = commaParts(next.expression)[0];
+    assert.ok(ts.isBinaryExpression(assigned) && assigned.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+      identifier(assigned.left, 'browser-runtime-owner') === owner.declaration.name.getText(ast) &&
+      identifier(assigned.right, 'browser-runtime-value') === runtimeName, 'browser-runtime-owner-assignment');
+    browserLifecycle = {accessName, hostImport, guarded, mergeStatement, merge};
+  }
   const auxiliaryBindings = new Map();
   const childClosed = runtimeObject.properties.filter(node => node.name && propertyName(node.name) === 'childClosed');
   if (childClosed.length) {
@@ -97,19 +222,20 @@ function select(source, historical = false) {
         ts.isIdentifier(starts[0].parameters[index].name) && arg.text === starts[0].parameters[index].name.text), 'native-assets-session-binding');
     auxiliaryBindings.set(closureName, 'Promise.resolve()');
     auxiliaryBindings.set(assetName, 'undefined');
-    assert.ok(selectedDeclarations.slice(0,-1).every((row,index) => row.index === first.index + index), 'ordered-native-initializer');
+    if (!browserLifecycle) assert.ok(selectedDeclarations.slice(0,-1).every((row,index) => row.index === first.index + index), 'ordered-native-initializer');
   } else {
     assert.ok(selectedDeclarations.every((row, index) => row.index === first.index + index), 'ordered-native-initializer');
   }
   const between = starts[0].body.statements.slice(first.statementIndex, last.statementIndex + 1);
-  assert.ok(between.every(ts.isVariableStatement), 'closed-native-initializer-statements');
+  assert.ok(between.every(statement => ts.isVariableStatement(statement) || browserLifecycle &&
+    (statement === browserLifecycle.guarded || statement === browserLifecycle.mergeStatement)), 'closed-native-initializer-statements');
   if (policyName) {
     const snapshot = first.declaration.initializer;
     assert.ok(snapshot && ts.isAwaitExpression(snapshot) && ts.isCallExpression(snapshot.expression) &&
       ts.isIdentifier(snapshot.expression.expression) && snapshot.expression.expression.text === 'usesVmNativePermissionPolicy' &&
       snapshot.expression.arguments.length === 0, 'actual-vm-policy-snapshot');
   }
-  const child = selectedDeclarations[policyName ? 1 : 0].declaration.initializer;
+  const child = guardedChild || childRow.declaration.initializer;
   assert.ok(child && ts.isCallExpression(child) && child.arguments.length === 3 && ts.isObjectLiteralExpression(child.arguments[2]), 'actual-child-initializer');
   const commandAccess = (node, name) => {
     assert.ok(ts.isPropertyAccessExpression(node) && node.name.text === name && ts.isIdentifier(node.expression), 'actual-child-command');
@@ -119,6 +245,7 @@ function select(source, historical = false) {
   assert.equal(commandAccess(child.arguments[1], 'args'), commandName, 'same-child-command');
   assert.equal(commandAccess(property(child.arguments[2], 'env'), 'env'), commandName, 'same-child-environment');
   const sessionPathName = identifier(property(child.arguments[2], 'cwd'), 'child-working-directory');
+  if (browserLifecycle) assert.equal(commandAccess(browserLifecycle.merge.arguments[0], 'env'), commandName, 'browser-env-child-command');
   const fixtureBindings = new Map([[commandName, "{command:'inert-native-child',args:[],env:{}}"], [sessionPathName, "'fixture-scope'"]]);
   assert.equal(fixtureBindings.size, 2, 'distinct-child-fixture-bindings');
   for (const [name,value] of auxiliaryBindings) { assert.ok(!fixtureBindings.has(name), 'distinct-native-lifecycle-fixture'); fixtureBindings.set(name,value); }
@@ -128,6 +255,16 @@ function select(source, historical = false) {
   for (const spread of runtimeObject.properties.filter(ts.isSpreadAssignment)) {
     let expression = spread.expression;
     while (ts.isParenthesizedExpression(expression)) expression = expression.expression;
+    if (browserLifecycle && ts.isConditionalExpression(expression) && ts.isIdentifier(expression.condition) &&
+        expression.condition.text === browserLifecycle.accessName) {
+      assert.ok(ts.isObjectLiteralExpression(expression.whenTrue) && expression.whenTrue.properties.length === 1 &&
+        ts.isObjectLiteralExpression(expression.whenFalse) && expression.whenFalse.properties.length === 0 &&
+        commandAccess(property(expression.whenTrue, 'browserAccessClose'), 'close') === browserLifecycle.accessName,
+        'closed-native-browser-close-spread');
+      assert.ok(!fixtureBindings.has(browserLifecycle.accessName) && !selectedNames.includes(browserLifecycle.accessName), 'distinct-browser-host-fixture');
+      fixtureBindings.set(browserLifecycle.accessName, 'undefined');
+      continue;
+    }
     assert.ok(ts.isConditionalExpression(expression) && ts.isBinaryExpression(expression.condition) &&
       ts.isObjectLiteralExpression(expression.whenTrue) && ts.isObjectLiteralExpression(expression.whenFalse) &&
       expression.whenFalse.properties.length === 0, 'closed-customer-browser-spread');
@@ -157,7 +294,9 @@ function select(source, historical = false) {
     for (const name of [browser, cancellation]) { assert.ok(!fixtureBindings.has(name) && !selectedNames.includes(name), 'distinct-fixture-binding'); fixtureBindings.set(name, 'undefined'); }
   }
   const fixtureInitialization = [...fixtureBindings].map(([name, value]) => `const ${name}=${value};`).join('\n');
-  const initialization = selectedDeclarations.map(({declaration}) => `const ${declaration.getText(ast)};`).join('\n');
+  if (browserLifecycle) assert.ok(fixtureBindings.has(browserLifecycle.accessName), 'required-browser-close-binding');
+  const initialization = selectedDeclarations.map(({declaration}) => guardedChild && declaration === childRow.declaration
+    ? `const ${declaration.name.getText(ast)}=${guardedChild.getText(ast)};` : `const ${declaration.getText(ast)};`).join('\n');
   const helpers = ast.statements.filter(node => ts.isFunctionDeclaration(node) && node.name?.text === 'usesVmNativePermissionPolicy');
   assert.ok(helpers.length === 1 || historical && helpers.length === 0, 'unique-vm-policy-helper');
   const bindings = [];
@@ -206,7 +345,9 @@ function select(source, historical = false) {
   // These module bindings must resolve exactly as in production start(). A
   // shadowed helper/import outside the selected slice must never be replaced
   // accidentally by the fixture's safe module alias.
-  const externalBindings = new Set(['usesVmNativePermissionPolicy', ...aliases.keys(), ...(auxiliaryBindings.size ? ['Promise'] : [])]);
+  const externalBindings = new Set(['usesVmNativePermissionPolicy', ...aliases.keys(), ...(auxiliaryBindings.size ? ['Promise'] : []),
+    ...(browserLifecycle ? [browserLifecycle.hostImport, 'Object', 'process'] : [])]);
+  if (browserLifecycle) assert.ok(!bindings.includes('Object') && !bindings.includes('process'), 'unshadowed-native-browser-globals');
   const localNames = node => {
     if (ts.isIdentifier(node)) return [node.text];
     if (ts.isObjectBindingPattern(node) || ts.isArrayBindingPattern(node)) return node.elements.flatMap(item => ts.isBindingElement(item) ? localNames(item.name) : []);

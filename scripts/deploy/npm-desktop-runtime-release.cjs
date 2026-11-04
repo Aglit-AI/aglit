@@ -45,6 +45,7 @@ function capturePublicationSource(directory, source, reviewDirectory = directory
     'scripts/deploy/github-package-release.cjs','scripts/deploy/scan-github-release.py',
     'scripts/deploy/public_technical_literal_provenance.py','scripts/deploy/public-technical-literal-provenance.json',
     'scripts/deploy/public_renderer_literal_provenance.py',
+    'scripts/deploy/verify-native-elicitation.cjs',
     'scripts/deploy/pipeline-publication-source-admission.cjs'];
   const held = new Map();
   function codeSnapshot(file) {
