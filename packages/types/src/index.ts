@@ -379,6 +379,7 @@ export * from './memory/entity-memory-types';
 
 // HTML templates
 export * from './html-templates';
+export * from './account-passkeys';
 
 // Shared defaults
 export * from './defaults/agent-profiles';
