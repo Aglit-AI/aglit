@@ -141,13 +141,15 @@ unavailable employee's runtime content. A selector-only navigation bar loses the
 shared layout and recovery controls. Navigation targets remain subject to the
 existing authenticated bootstrap and chat reads.
 
-Mobile Account navigation stays in the shared WebView settings dialog. Provider
-buttons on the private mobile runtime delegate through the closed
-`signInWithProvider` native bridge to the existing native account handlers;
-browser redirects and desktop OAuth endpoints do not establish native Anywhere
-Access authentication. Native code retains credentials and encryption keys.
-Failed provider startup must clear the busy state and render an error in the
-dialog rather than leave enabled-looking buttons with no visible response.
+Signed-out mobile Account navigation reveals the existing native sign-in screen
+over the retained computer surface. Native code owns OAuth, credentials and
+encryption keys. Older installed clients can use the existing app-owned
+`aglit-mobile://close-chat` handoff from the shared login dialog; no new provider
+RPC is required. Optional Aglit sign-in must remain available while the local
+computer is opening or has failed. The explicit `aglit-ai://account` app link
+opens that same native screen without resetting the computer or its WebView.
+Failed provider startup must clear the busy state and render an error rather
+than silently discard the failure.
 
 Normal mobile startup presents the WebView document's loading UI directly.
 `MobileAuthenticatedWebViewPage` must not cover it with a native spinner,

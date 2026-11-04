@@ -1,4 +1,3 @@
-import { signInToMobileAccount } from './mobileAccountAuth';
 import { MOBILE_PROVIDER_SIGN_IN_TIMEOUT_MS } from '../../host-setup-shared/src/contracts/mobile-agent-setup';
 import { createComputerDocumentBridge } from './computerDocumentBridge';
 import { MOBILE_WEB_SURFACE_CSS } from '../utils/mobileWebSurface';
@@ -82,7 +81,7 @@ function bootstrap(origin: string, secret: string, openComputer: boolean, connec
     function closeStream(id){streams.delete(id);post(id,'close');}
     function call(method,payload){return new Promise(function(resolve,reject){
       if(!alive){reject(new Error('Native runtime disconnected'));return;}
-      var id='request-'+(++sequence),timer=setTimeout(function(){pending.delete(id);post(id,'cancel');reject(new Error('Native request timed out'));},method==='signInWithProvider'?300000:method==='setupConnect'?${MOBILE_PROVIDER_SIGN_IN_TIMEOUT_MS + 240000}:method==='setupSave'?180000:60000);
+      var id='request-'+(++sequence),timer=setTimeout(function(){pending.delete(id);post(id,'cancel');reject(new Error('Native request timed out'));},method==='setupConnect'?${MOBILE_PROVIDER_SIGN_IN_TIMEOUT_MS + 240000}:method==='setupSave'?180000:60000);
       pending.set(id,{resolve:resolve,reject:reject,timer:timer});post(id,method,payload);
     });}
     function invalidate(){if(!alive)return;alive=false;
@@ -433,8 +432,12 @@ export function NativeRuntimeWebView({ authorized = true, nativeRuntime, sourceU
       }
       else if (frame.method === 'connect') { if (!nativeRuntime.connect) throw new Error('Native connection is unavailable'); await nativeRuntime.connect(); }
       else if (frame.method === 'signInWithProvider') {
+        if (!record(frame.payload) || Object.keys(frame.payload).join(',') !== 'provider' ||
+            typeof frame.payload.provider !== 'string' || !['google', 'apple', 'facebook', 'x'].includes(frame.payload.provider)) {
+          throw new Error('Invalid account sign-in request');
+        }
         if (!activeRef.current || !onSignIn) throw new Error('Sign-in is unavailable');
-        await signInToMobileAccount(frame.payload);
+        onSignIn();
       }
       else if (frame.method === 'signIn') { if (!activeRef.current || !onSignIn) throw new Error('Sign-in is unavailable'); onSignIn(); }
       else if (frame.method === 'openComputer') { if (!onOpenComputer) throw new Error('Computer view is unavailable'); onOpenComputer(); }

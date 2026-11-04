@@ -310,15 +310,10 @@ export function useAuth(): UseAuthResult {
 
         const nativeAccount = mobileNativeRuntimeBridge();
         if (nativeAccount) {
-          const provider = path === '/oauth/google/auth-url' ? 'google'
-            : path === '/oauth/apple/auth-url' ? 'apple'
-              : path === '/oauth/facebook/auth-url' ? 'facebook'
-                : path === '/oauth/x/auth-url' ? 'x' : null;
-          if (!provider || !nativeAccount.signInWithProvider) {
-            throw new Error('Native account sign-in is unavailable. Update the mobile app and try again.');
-          }
-          // The shared document stays mounted; native OAuth owns the session and keys.
-          await nativeAccount.signInWithProvider(provider);
+          // Native sign-in owns the encrypted Anywhere Access session. Older
+          // clients expose the same handoff through the app-owned close route.
+          if (nativeAccount.signIn) await nativeAccount.signIn();
+          else window.location.assign('aglit-mobile://close-chat');
           setIsSigningIn(false);
           return;
         }

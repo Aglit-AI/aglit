@@ -1,3 +1,4 @@
+import { mobileNativeRuntimeBridge } from '@/api/private-native-runtime';
 import { isElectronDesktopContext } from '@/config/app-execution-context';
 import { useEscapeToClose } from '@/hooks/useEscapeToClose';
 import { useAgentConfigStore } from '@/stores/agentConfigStore';
@@ -226,7 +227,11 @@ export function RemoteWorkspaceHeader({
           ) : null}
           <button
             type="button"
-            onClick={() => openSettings('account')}
+            onClick={() => {
+              const signIn = mobileNativeRuntimeBridge()?.signIn;
+              if (signIn) void signIn().catch(() => openSettings('account'));
+              else openSettings('account');
+            }}
             className="aglit-new-chat-account-button"
             aria-label="Account"
             title="Account"

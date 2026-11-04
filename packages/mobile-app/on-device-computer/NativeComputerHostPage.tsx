@@ -161,6 +161,7 @@ function ReadyNativeComputerHostPage({ authorized = true, active = true, editReq
       <Text style={{ color: '#525252', fontSize: 15, lineHeight: 22, textAlign: 'center' }}>{error ? 'Unable to open computer' : 'Opening your computer…'}</Text>
       {!!error && <Text accessibilityRole="alert" style={s.error}>{error}</Text>}
       {!!error && <Pressable accessibilityRole="button" style={s.button} onPress={() => setAttempt(value => value + 1)}><Text style={s.buttonText}>Retry</Text></Pressable>}
+      {onSignIn && <Pressable accessibilityRole="button" style={s.link} onPress={onSignIn}><Text style={s.linkText}>Sign in to Aglit</Text></Pressable>}
       <Pressable accessibilityRole="button" style={s.link} onPress={back}><Text style={[s.linkText, { color: '#171717' }]}>Back</Text></Pressable>
     </View>}
   </View></SafeAreaView></View>;

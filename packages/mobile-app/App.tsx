@@ -496,6 +496,23 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
   const pendingInvitation = usePendingTeamInvitation();
   const openInvitationConversationRef = useRef<((target: ScopedMobileChatTarget) => Promise<void>) | null>(null);
   const [isPublicLoginRequired, setIsPublicLoginRequired] = useState(false);
+  const [nativeAccountRequested, setNativeAccountRequested] = useState(false);
+  useEffect(() => { if (hasSession) setNativeAccountRequested(false); }, [hasSession]);
+  useEffect(() => {
+    let current = true;
+    const openNativeAccount = (address: string | null) => {
+      if (!current || hasSession || !address) return;
+      try {
+        const url = new URL(address);
+        if ((url.protocol === 'aglit-ai:' || url.protocol === 'aglit-ai-dev:') &&
+            url.hostname === 'account' && (url.pathname === '' || url.pathname === '/') &&
+            !url.search && !url.hash) setNativeAccountRequested(true);
+      } catch { /* Other app links keep their existing handlers. */ }
+    };
+    void Linking.getInitialURL().then(openNativeAccount).catch(() => {});
+    const listener = Linking.addEventListener('url', event => openNativeAccount(event.url));
+    return () => { current = false; listener.remove(); };
+  }, [hasSession]);
   const [isSwitchingAccount, setIsSwitchingAccount] = useState(false);
   const accountSwitchInFlightRef = useRef(false);
   const [isRestoringSession, setIsRestoringSession] = useState(false);
@@ -3036,14 +3053,16 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
   }
 
   if (shouldShowNativeLogin) {
-    if (localComputers.error) return <View style={[styles.safeArea, { justifyContent: 'center', padding: 24, gap: 16 }]}>
+    if (!nativeAccountRequested && localComputers.error) return <View style={[styles.safeArea, { justifyContent: 'center', padding: 24, gap: 16 }]}>
       <Text accessibilityRole="alert">Unable to open your mobile computer. {localComputers.error}</Text>
       <Pressable accessibilityRole="button" onPress={localComputers.retry}><Text>Retry setup</Text></Pressable>
+      <Pressable accessibilityRole="button" onPress={() => setNativeAccountRequested(true)}><Text>Sign in to Aglit</Text></Pressable>
     </View>;
-    if (!localComputers.error && (!localComputers.computers || localComputers.opening)) {
+    if (!nativeAccountRequested && !localComputers.error && (!localComputers.computers || localComputers.opening)) {
       return <View style={[styles.safeArea, styles.mobileWebShellLoading]}>
         <StatusBar style="dark" backgroundColor="#f3f4f7" />
         <Text style={styles.mobileWebShellLoadingText}>Opening your mobile computer…</Text>
+        <Pressable accessibilityRole="button" onPress={() => setNativeAccountRequested(true)}><Text>Sign in to Aglit</Text></Pressable>
       </View>;
     }
     if (releasePolicy.paidAccessEnabled && showSignedOutPlans) return <MobileSubscriptionGate client={invitationClient} accountEmail={null} startWithPlans onDismissPlans={() => setShowSignedOutPlans(false)} onSignOut={() => setShowSignedOutPlans(false)}>{null}</MobileSubscriptionGate>;
@@ -3068,7 +3087,7 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
                 <Text accessibilityRole="alert">Unable to open your mobile computer: {localComputers.error}</Text>
                 <Pressable accessibilityRole="button" onPress={localComputers.retry}><Text>Retry</Text></Pressable>
               </>}
-              {localComputers.reopen && <Pressable accessibilityRole="button" accessibilityLabel="Back to mobile computer" onPress={localComputers.reopen} style={{ alignSelf: 'flex-start', paddingHorizontal: 0, paddingVertical: 12 }}>
+              {(nativeAccountRequested || localComputers.reopen) && <Pressable accessibilityRole="button" accessibilityLabel="Back to mobile computer" onPress={() => { setNativeAccountRequested(false); localComputers.reopen?.(); }} style={{ alignSelf: 'flex-start', paddingHorizontal: 0, paddingVertical: 12 }}>
                 <Text style={{ fontSize: 16, fontWeight: '600' }}>‹ Back</Text>
               </Pressable>}
               <MobileLoginPage onViewPlans={() => setShowSignedOutPlans(true)} />
@@ -3212,7 +3231,7 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
   if (localComputers.active) retainedComputer.current = localComputers.active;
   const mountedComputer = localComputers.active ?? retainedComputer.current;
   const invitationVisible = Boolean(pendingInvitation.teamId && !shouldShowNativeLogin && !isSwitchingAccount);
-  const computerVisible = Boolean(localComputers.visible && !isSwitchingAccount && !invitationVisible);
+  const computerVisible = Boolean(localComputers.visible && !nativeAccountRequested && !isSwitchingAccount && !invitationVisible);
   const remoteSurfaceMounted = useRef(false);
   if (mobileWebChatSource) remoteSurfaceMounted.current = true;
   const remoteSurfaceVisible = !shouldShowNativeLogin && !isSwitchingAccount &&
@@ -3241,7 +3260,7 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
         authorized={Boolean(mobileComputerAccount && localComputers.active && localComputers.computers)}
         onDiagnostic={reportNativeComputerDiagnostic} editRequest={localComputers.editRequest}
         computerRef={mountedComputer} computers={shouldShowNativeLogin ? localComputers.computers : mobileEmployeeComputers}
-        onNamed={localComputers.renamed} onSignIn={shouldShowNativeLogin ? localComputers.close : undefined}
+        onNamed={localComputers.renamed} onSignIn={shouldShowNativeLogin ? () => { setNativeAccountRequested(true); localComputers.close(); } : undefined}
         sourceUrl={`${((__DEV__ && process.env.EXPO_PUBLIC_NATIVE_RUNTIME_UI_URL) || REMOTE_SURFACE_HOST_URL).replace(/\/+$/, '')}/setup/local-employee?client=mobile`}
         onClose={localComputers.close} /></BrowserAccount.Provider>
     </View>}
