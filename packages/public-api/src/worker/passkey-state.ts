@@ -88,7 +88,9 @@ export class PasskeyState {
       ticket.challenge = options.challenge;
       ticket.challengeExpires = Date.now() + 2 * 60_000;
       await this.ctx.storage.put(key, ticket);
-      return json({ mode: ticket.mode, options });
+      // Prefer built-in or synced passkeys without excluding security keys.
+      // authenticatorAttachment would restrict enrollment rather than just guide it.
+      return json({ mode: ticket.mode, options: { ...options, hints: ['client-device', 'hybrid', 'security-key'] } });
     }
     if (path !== '/verify' || !ticket.challenge || !ticket.challengeExpires || ticket.challengeExpires <= Date.now() || !body.credential || typeof body.credential !== 'object') return invalid();
     const challenge = ticket.challenge;
