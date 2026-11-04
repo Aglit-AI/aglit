@@ -39,6 +39,8 @@
 			<array>
 				<string>aglit-ai</string>
 				<string>aglit</string>
+				<string>http</string>
+				<string>https</string>
 				<string>com.googleusercontent.apps.457287340016-t3q5764gajh0ra0rs3psj9tosltjpn92</string>
 			</array>
 		</dict>

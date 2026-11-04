@@ -14,7 +14,7 @@ export function savedBrowserURL(value: unknown): string | null {
   try {
     const url = new URL(value);
     if (url.username || url.password || !url.hostname) return null;
-    if (url.protocol !== 'https:' && !(url.protocol === 'aglit-workspace:' && url.hostname === 'preview')) return null;
+    if (url.protocol !== 'https:' && url.protocol !== 'http:' && !(url.protocol === 'aglit-workspace:' && url.hostname === 'preview')) return null;
     // Do not restore one-time sign-in responses or save bearer values in history.
     const sensitive = /^(code|access_token|id_token|refresh_token|token|samlresponse|session_token)$/i;
     let hasSensitiveValue = false;

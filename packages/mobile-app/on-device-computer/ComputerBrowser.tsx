@@ -1,3 +1,4 @@
+import type { MobileBrowserLinkRequest } from './browserLinks';
 import { browserDebuggerScript } from './browserDebugging';
 import { requireMobileNativeComponent } from '../components/common/mobileNativeComponent';
 import { isAuthorizedMobileToolInput } from './toolTrust';
@@ -22,7 +23,7 @@ export function computerBrowserUrl(raw: string, loopbackOrigin?: string): string
   if (loopbackOrigin && url.protocol === 'http:' && url.hostname === 'localhost') url.hostname = '127.0.0.1';
   if (url.protocol === 'aglit-workspace:' && url.host === 'preview' && !url.username && !url.password && !url.search && !url.hash && url.href.length <= 2048) return url.href;
   if (loopbackOrigin && url.protocol === 'http:' && !url.username && !url.password && url.href.length <= 2048 && url.origin === loopbackOrigin) return url.href;
-  if (url.protocol !== 'https:' || url.username || url.password) throw new Error('Enter an HTTPS website address');
+  if ((url.protocol !== 'https:' && !(Platform.OS === 'ios' && url.protocol === 'http:')) || !url.hostname || url.username || url.password) throw new Error(Platform.OS === 'ios' ? 'Enter an HTTP or HTTPS website address' : 'Enter an HTTPS website address');
   return url.href;
 }
 
@@ -52,7 +53,7 @@ const NativeBrowser = native ? requireMobileNativeComponent<ViewProps & {
 
 const NativeBrowserScope = native ? requireMobileNativeComponent<ViewProps & { profileId: string; linuxHandle?: string; aglitOrigin?: string; aglitCookies?: string }>(Platform.OS === 'android' ? 'MobileBrowserScope' : 'MobileVitreBrowserScope') : null;
 
-type BrowserProps = { computer: OnDeviceComputer; active: boolean; onActivate: () => void };
+type BrowserProps = { browserLink?: MobileBrowserLinkRequest; onBrowserLinkHandled?(id: number): void; computer: OnDeviceComputer; active: boolean; onActivate: () => void };
 export function ComputerBrowser(props: BrowserProps) {
   const account = useContext(BrowserAccount);
   const key = account?.account ?? 'device-local';
@@ -72,7 +73,7 @@ export function ComputerBrowser(props: BrowserProps) {
   return <ReadyComputerBrowser key={opened.profile.profileId} {...props} profile={opened.profile} saved={opened.saved} />;
 }
 
-function ReadyComputerBrowser({ computer, active, onActivate, profile, saved }: BrowserProps & { profile: BrowserPersistence; saved: BrowserSnapshot | null }) {
+function ReadyComputerBrowser({ browserLink, onBrowserLinkHandled, computer, active, onActivate, profile, saved }: BrowserProps & { profile: BrowserPersistence; saved: BrowserSnapshot | null }) {
   const account = useContext(BrowserAccount);
   const [state, setState] = useState<BrowserState>(() => {
     if (saved) return { tabs: saved.tabs.map(item => ({ ...newTab(item.url), id: item.id, title: item.title, restoreURL: item.url })), activeId: saved.activeId };
@@ -364,6 +365,15 @@ function ReadyComputerBrowser({ computer, active, onActivate, profile, saved }: 
     uiAction({ action: 'browser_navigate', url: item.restoreURL, tab_id: item.id });
   }, [active, state, computer]);
   const open = (url: string) => { Keyboard.dismiss(); uiAction({ action: 'browser_navigate', url, tab_id: tab.id }); };
+  const handledBrowserLink = useRef<number | null>(null);
+  useEffect(() => {
+    if (!browserLink || handledBrowserLink.current === browserLink.id) return;
+    handledBrowserLink.current = browserLink.id;
+    // OS-delivered links are direct user navigation, never model/tool admission.
+    void execute({ action: current.current.tabs.length < MAX_TABS ? 'browser_tab_open' : 'browser_navigate', url: browserLink.url })
+      .catch(failure => { if (mounted.current) Alert.alert('Couldn’t open website', failure.message); })
+      .finally(() => onBrowserLinkHandled?.(browserLink.id));
+  }, [browserLink]);
   const navigate = () => {
     try { open(browserAddressURL(tab.address, value => computerBrowserUrl(value, computer.browserHome))); }
     catch (failure) { edit(tab.id, { error: (failure as Error).message }); }

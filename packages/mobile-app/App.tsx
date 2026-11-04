@@ -1,3 +1,4 @@
+import { getInitialMobileLaunchURL, mobileBrowserLinkURL } from './on-device-computer/browserLinks';
 import { createMobileEmployeeTool } from './on-device-computer/employeeTool';
 import { BrowserAccount } from './on-device-computer/browserAccount';
 import { useMobileComputers } from './on-device-computer/useMobileComputers';
@@ -705,9 +706,13 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
       void openScopedChatUrl(event.url);
     });
 
-    void Linking.getInitialURL()
+    void getInitialMobileLaunchURL()
       .then(async initialUrl => {
         if (cancelled || initialScopedLaunchHydratedRef.current) return;
+        if (Platform.OS === 'ios' && mobileBrowserLinkURL(initialUrl)) {
+          initialScopedLaunchHydratedRef.current = true;
+          return;
+        }
         if (pendingInvitation.teamId) {
           initialScopedLaunchHydratedRef.current = true;
           return;
@@ -3259,6 +3264,7 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
       } } : null}><NativeComputerHostPage active={computerVisible} employeeTool={nativeEmployeeTool}
         authorized={Boolean(mobileComputerAccount && localComputers.active && localComputers.computers)}
         onDiagnostic={reportNativeComputerDiagnostic} editRequest={localComputers.editRequest}
+        browserLink={localComputers.browserLink} onBrowserLinkHandled={localComputers.consumeBrowserLink}
         computerRef={mountedComputer} computers={shouldShowNativeLogin ? localComputers.computers : mobileEmployeeComputers}
         onNamed={localComputers.renamed} onSignIn={!hasSession ? () => { setNativeAccountRequested(true); localComputers.close(); } : undefined}
         sourceUrl={`${((__DEV__ && process.env.EXPO_PUBLIC_NATIVE_RUNTIME_UI_URL) || REMOTE_SURFACE_HOST_URL).replace(/\/+$/, '')}/setup/local-employee?client=mobile`}

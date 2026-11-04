@@ -1,3 +1,4 @@
+import type { MobileBrowserLinkRequest } from './browserLinks';
 import { consumeNativeTaskNotificationTarget, subscribeNativeTaskNotificationTarget } from './taskNotifications';
 import { MobileComputerTermsGate } from './MobileComputerTermsGate';
 import type { LocalComputerRef } from './computerRegistry';
@@ -15,14 +16,14 @@ import { linuxPreviewDiagnostic } from './linuxPreviewDiagnostics';
 type Host = Awaited<ReturnType<typeof openLocalHost>>;
 
 /** Native host shell. Chat, history and tool presentation belong to the shared product App. */
-type Props = { authorized?: boolean; active?: boolean; employeeTool?: import('./employeeTool').MobileEmployeeTool; editRequest?: number; sourceUrl: string; onClose(): void; onSignIn?(): void; computerRef?: LocalComputerRef; computers?: MobileComputersBridge; onNamed?(name: string): Promise<void>; onDiagnostic?(event: NativeRuntimeDiagnostic): void };
+type Props = { browserLink?: MobileBrowserLinkRequest; onBrowserLinkHandled?(id: number): void; authorized?: boolean; active?: boolean; employeeTool?: import('./employeeTool').MobileEmployeeTool; editRequest?: number; sourceUrl: string; onClose(): void; onSignIn?(): void; computerRef?: LocalComputerRef; computers?: MobileComputersBridge; onNamed?(name: string): Promise<void>; onDiagnostic?(event: NativeRuntimeDiagnostic): void };
 
 export function NativeComputerHostPage(props: Props) {
   const [reviewTerms, setReviewTerms] = useState(false);
   return <MobileComputerTermsGate review={reviewTerms} onContinue={() => setReviewTerms(false)}><ReadyNativeComputerHostPage {...props} active={props.active !== false && !reviewTerms} onReviewTerms={() => setReviewTerms(true)} /></MobileComputerTermsGate>;
 }
 
-function ReadyNativeComputerHostPage({ authorized = true, active = true, editRequest = 0, sourceUrl, onClose, onSignIn, onDiagnostic, computerRef, computers, onNamed, onReviewTerms, employeeTool }: Props & { onReviewTerms(): void }) {
+function ReadyNativeComputerHostPage({ browserLink, onBrowserLinkHandled, authorized = true, active = true, editRequest = 0, sourceUrl, onClose, onSignIn, onDiagnostic, computerRef, computers, onNamed, onReviewTerms, employeeTool }: Props & { onReviewTerms(): void }) {
   const employeeToolRef = useRef(employeeTool);
   employeeToolRef.current = employeeTool;
   const employeeToolProxy = useRef<Props['employeeTool']>(undefined);
@@ -120,6 +121,7 @@ function ReadyNativeComputerHostPage({ authorized = true, active = true, editReq
     lifetime.dispose = () => { linuxPreviewDiagnostic('host-disposed'); cancelled = true; disposeSetup?.(); opened?.bridge.invalidate(); opened?.computer.stop(); };
     return cleanup;
   }, [attempt, authorized, computerRef, currentEmployeeTool]);
+  useEffect(() => { if (browserLink && active && runtimeReady) setDesktop(true); }, [browserLink, active, runtimeReady]);
   const showDesktop = desktop;
   const back = () => { if (configured) onClose(); else onReviewTerms(); };
   return <View pointerEvents={host && !runtimeReady ? 'none' : 'auto'} accessibilityElementsHidden={Boolean(host && !runtimeReady)} style={[s.root, host && !runtimeReady && { opacity: 0 }, { backgroundColor: showDesktop ? '#143448' : fullscreen ? '#000' : '#fff' }]}>
@@ -147,7 +149,7 @@ function ReadyNativeComputerHostPage({ authorized = true, active = true, editReq
           const scale = 'coordinateSystem' in input && input.coordinateSystem === 'viewport' ? Math.min(2, 1024 / Math.max(width, height)) : 1;
           return { x: 0, y: 0, width: Math.round(width * scale), height: Math.round(height * scale) };
         }}>
-        <ComputerDesktop computer={host.computer} onSetup={() => { editing.current = true; setDesktop(false); }} onMinimize={() => setDesktop(false)} onConfigured={() => setDesktop(false)}
+        <ComputerDesktop computer={host.computer} browserLink={active && runtimeReady ? browserLink : undefined} onBrowserLinkHandled={onBrowserLinkHandled} onSetup={() => { editing.current = true; setDesktop(false); }} onMinimize={() => setDesktop(false)} onConfigured={() => setDesktop(false)}
           active={active && runtimeReady && showDesktop} onWindowSurface={host.setWindowSurface}
           onClose={() => setDesktop(false)} />
         </DesktopInputSurface>

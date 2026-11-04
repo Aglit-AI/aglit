@@ -75,7 +75,7 @@ export const collectConfiguredExamplePhraseStrings = (...sources: unknown[]): st
 export const DEFAULT_AGENT_EXAMPLE_PHRASES: AgentExamplePhrase[] = [
   { phrase: 'How do I use Aglit?' },
   { phrase: 'What can you help me with?' },
-  { phrase: 'Show me how to get started.' },
+  { phrase: 'Open the browser and search the web for me.' },
 ];
 
 export const withDefaultAgentExamplePhrases = <T extends { examplePhrases?: AgentExamplePhrase[] }>(

@@ -117,5 +117,25 @@ and selected-file grants remain unchanged. This source change requires a new
 native binary; installed builds retain their existing declarations.
 
 Removing this permission alone does not qualify the app for the browser
-entitlement: HTTP/HTTPS URL handling and launch-time browsing controls still
-need implementation and product verification before certifying compliance.
+entitlement. iOS now registers HTTP/HTTPS schemes and routes OS-delivered web
+links directly into the selected local computer's browser (or the default local
+computer when none is selected), without model inference or a tool grant.
+The scene delegate retains the initial HTTP/HTTPS URL in memory for the native
+bridge, so React can recover a link delivered before its listener attaches.
+Existing console.aglit.ai / console.aglit.app universal links retain their
+account/chat/invitation handlers. Cold web-link launch does not restore a saved
+remote chat over the requested page. Pending links are scoped to the native
+computer account and do not carry across an account switch.
+
+Ordinary iOS browser navigation now accepts explicit HTTP as well as HTTPS;
+typed addresses still default to HTTPS. Workspace-preview restrictions and
+HTTPS-only Aglit cookie injection are unchanged. Android's existing HTTPS
+admission is unchanged. HTTP pages can be saved in browser history/bookmarks;
+sensitive callback URLs remain excluded.
+
+The launch layout is unchanged. One shared default example is now “Open the
+browser and search the web for me.” This assistant-based entry has not been
+accepted by Apple as satisfying the on-launch browsing requirement. A follow-up
+to case 30000005028854 describes the exact flow and asks for that determination
+and any supported service-worker-only route. Formal compliance certification
+must wait for Apple's answer and rebuilt-app cold/warm URL-opening acceptance.

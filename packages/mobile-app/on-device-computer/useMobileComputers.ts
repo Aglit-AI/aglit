@@ -1,3 +1,5 @@
+import { Linking, Platform } from 'react-native';
+import { getInitialMobileLaunchURL, mobileBrowserLinkURL, type MobileBrowserLinkRequest } from './browserLinks';
 import * as Notifications from 'expo-notifications';
 import { isNativeTaskNotification, resolveNativeTaskNotification, selectNativeTaskNotificationTarget, setNativeTaskNotificationAccount, suspendNativeTaskNotifications } from './taskNotifications';
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -19,10 +21,53 @@ export function useMobileComputers(accountId: string | null, automatic: boolean,
   if (scope.current.accountId !== accountId) scope.current = { accountId };
   const accountScope = scope.current;
   const registry = loaded?.scope === accountScope ? loaded.registry : null;
-  useEffect(() => { linuxPreviewDiagnostic(`visible=${visible};active=${!!active};registry=${!!registry};account=${!!accountId}`); }, [visible, active, registry, accountId]);
   const automaticAccount = useRef<string | null>(null);
   const explicitSelection = useRef<object | null>(null);
   const registryAttempt = useRef(retry);
+  const [browserLinkRevision, setBrowserLinkRevision] = useState(0);
+  const [browserLink, setBrowserLink] = useState<{ scope: object; request: MobileBrowserLinkRequest } | null>(null);
+  const pendingBrowserLink = useRef<{ scope: object | null; request: MobileBrowserLinkRequest } | null>(null);
+  const browserLinkSequence = useRef(0);
+  const initialBrowserLinkHandled = useRef(false);
+  const lastBrowserLink = useRef({ url: '', at: 0 });
+  useEffect(() => {
+    if (Platform.OS !== 'ios') return;
+    let alive = true;
+    const receive = (address: string | null) => {
+      const url = mobileBrowserLinkURL(address);
+      if (!alive || !url) return;
+      if (lastBrowserLink.current.url === url && Date.now() - lastBrowserLink.current.at < 1000) return;
+      lastBrowserLink.current = { url, at: Date.now() };
+      pendingBrowserLink.current = { scope: scope.current.accountId ? scope.current : null,
+        request: { id: ++browserLinkSequence.current, url } };
+      setBrowserLinkRevision(value => value + 1);
+    };
+    const listener = Linking.addEventListener('url', event => receive(event.url));
+    // A warm incoming link wins over a slower initial-link lookup.
+    const sequence = browserLinkSequence.current;
+    void getInitialMobileLaunchURL().then(address => {
+      if (!alive || initialBrowserLinkHandled.current) return;
+      initialBrowserLinkHandled.current = true;
+      if (browserLinkSequence.current === sequence) receive(address);
+    }).catch(() => {});
+    return () => { alive = false; listener.remove(); };
+  }, []);
+  useEffect(() => {
+    const pending = pendingBrowserLink.current;
+    if (!registry || !pending) return;
+    pendingBrowserLink.current = null;
+    if (pending.scope && pending.scope !== accountScope) return;
+    explicitSelection.current = accountScope;
+    void (active ? Promise.resolve(active) : registry.defaultComputer()).then(ref => {
+      if (scope.current !== accountScope || pending.request.id !== browserLinkSequence.current) return;
+      setEditRequest(0); setActive(ref); setVisible(true);
+      setBrowserLink({ scope: accountScope, request: pending.request });
+    }).catch(error => {
+      if (scope.current === accountScope) setFailure({ scope: accountScope, message: error.message });
+    });
+  }, [registry, browserLinkRevision]);
+
+  useEffect(() => { linuxPreviewDiagnostic(`visible=${visible};active=${!!active};registry=${!!registry};account=${!!accountId}`); }, [visible, active, registry, accountId]);
   useEffect(() => {
     // Fast Refresh reapplies effects. Keep the admitted registry and selection
     // when neither the account nor an explicit retry changed.
@@ -90,7 +135,8 @@ export function useMobileComputers(accountId: string | null, automatic: boolean,
       async select(input) { setEditRequest(0); linuxPreviewDiagnostic('select-requested'); const { id } = parseMobileComputerSelection(input); current(); const selected = await registry.get(id); current(); const ref = await registry.select(selected); current(); explicitSelection.current = accountScope; setActive(previous => previous?.id === ref.id && previous.accountNamespace === ref.accountNamespace ? previous : ref); setVisible(true); linuxPreviewDiagnostic('select-resolved'); },
     };
   }, [registry, accountId]);
-  return { computers, editRequest, active: registry ? active : null, visible: !!registry && visible,
+  return { computers, editRequest, browserLink: browserLink?.scope === accountScope ? browserLink.request : undefined,
+    consumeBrowserLink: (id: number) => setBrowserLink(previous => previous?.request.id === id ? null : previous), active: registry ? active : null, visible: !!registry && visible,
     opening: Boolean(automatic && registry && !active && failure?.scope !== accountScope),
     error: failure?.scope === accountScope ? failure.message : '', close: () => { linuxPreviewDiagnostic('close-requested'); setVisible(false); },
     retry: () => setRetry(value => value + 1),
