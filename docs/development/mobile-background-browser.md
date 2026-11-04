@@ -65,8 +65,9 @@ afterward. Fresh approvals still require the foreground.
 `WKPreferences.inactiveSchedulingPolicy` does not override application
 suspension. A continued-processing grant protects app execution, but does not
 establish reliable WebKit rendering, page timers or third-party site behavior.
-Physical background-browser acceptance remains unverified. Loss of protected
-data revokes execution in the current controller. Screen-off and protected-data
+The bounded physical checks below establish ordinary DOM actions under a live
+grant; page timers can still stall. Loss of protected data revokes execution
+in the current controller. Screen-off and protected-data
 loss are different observations: a phone without passcode protection can remain
 data-accessible while its screen is locked. Do not claim locked-iPhone browser
 support from a continued-processing admission or a power-button receipt.
@@ -157,3 +158,43 @@ no phone input, app reload or remount was performed in this follow-up. Login and
 persistent-WebView QA retain first device-input priority. Historical emulator
 receipts above remain historical evidence only. Physical acceptance still
 requires an inspected result whose action timestamps precede foreground return.
+
+
+## November 4 physical iPhone acceptance
+
+The installed QA-only Dev16 native app (iPhone15,2, iOS 26.5.2) was tested
+with the current JavaScript through the existing private Metro adapter.
+This is not acceptance of the older embedded Dev16 JavaScript or a TestFlight
+publication. Evidence is in
+~/.aglit-ai/pipelines/mobile-background-product-20261103/ on Agle.
+
+The reproducible foreground continuation failure was "list_turns is not supported
+yet": the embedded store cannot serve default paginated history on resume.
+New mobile threads explicitly select supported legacy rollout history.
+The native model environment uses workspace-write permission, matching local
+file editing; native shell tools remain disabled and custom-tool risk/approval
+checks remain authoritative. A new chat and follow-up passed. Existing threads
+created with unsupported paginated history have not been migrated.
+
+| Actual condition | Inspected outcome |
+| --- | --- |
+| Foreground | Wrote and executed a Bash summation script; output QA-CODE-OK:55. A six-second browser Promise also returned. |
+| Calculator foreground from 09:37:39 UTC | Browser inspection and ordinary input succeeded; terminal output QA-SYNC-CODE:55 at 09:38:06; final DOM result at 09:38:11.980 contained QA-SYNC-DONE and QA-SYNC-OTHER. These preceded foreground return. |
+| Lock screen captured about 09:53:26 UTC; unlocked 09:55:29.726 | Field became QA-LOCK2; script output QA-LOCK2-CODE:55 at 09:53:37; final DOM result at 09:53:42.612 contained QA-LOCK2-DONE and that input value. The saved chat retained both results. |
+| Page Promise with another app open | A six-second page timer timed out at the ten-second evaluator boundary. Do not replay it automatically: its marker appeared later. Ordinary synchronous DOM calls are a separate pass. |
+| Foreground viewer return | The development WebView returned to new chat; reopening the saved QA chat recovered results. Continuous viewer/selection retention has not passed. |
+
+The first locked-state query reported false during transition, so the visible
+in-flight lock-screen screenshot is part of the proof. A later native WDA query
+reported true before unlock. The first nominal lock attempt opened Siri and is
+excluded. A short 50-ms power press and bottom-edge upward swipe established
+real lock/unlock; the configured half-second named button is not reliable proof.
+CoreDevice universal-HID touch requires iOS 27 on this device; existing Appium
+touch worked.
+
+These checks do not establish indefinite execution, background navigation to new
+sites, protected-data-unavailable execution, OS-expiry recovery or third-party
+login behavior. Fresh human approval requires foreground. Screen lock on this
+QA profile is not proof of data-protected lock support. The terminal supplies
+bounded Bash, not native binaries, Python or package installation. Work must
+begin in foreground with the browser initialized and an actual continued grant.

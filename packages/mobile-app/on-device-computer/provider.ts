@@ -451,7 +451,9 @@ export class MobileCodexAdapter {
       }] : [];
       const todoTools = this.session?.todoTool ? [{ type: 'function', name: 'p1_todo', description: 'Manage this chat’s saved todos. request_json: {action:"add",items:["Outcome"]}, {action:"view",statusFilter?:"pending"|"in_progress"|"completed"|"not_possible"|"unresolved"|"resolved"}, or {action:"mark_done",todoId,completionSummary,proof:{toolExecutionId,caption?}}. Completion requires an earlier successful source tool in this chat. Cancel with cancelledType (not_possible/no_longer_needed/error/other) and cancelledReason instead of summary/proof. Keep blocked work open.', inputSchema: toolInputSchema }] : [];
       const startParams = {
-        model, ephemeral: !this.session, approvalPolicy: 'never', environments: [],
+        // The embedded store has no paginated turn index. Keep persisted
+        // threads resumable through its supported rollout history.
+        model, historyMode: 'legacy', sandbox: 'workspace-write', ephemeral: !this.session, approvalPolicy: 'never', environments: [],
         config: { 'features.default_mode_request_user_input': visible && Boolean(this.session?.requestUserInput) },
         baseInstructions: this.session?.instructions ?? mobileComputerInstructions(assistant, systemPrompt),
         dynamicTools: visible ? [...(this.session?.employeeTool || this.session?.taskTool || titleTool.length || todoTools.length ? [{ type: 'namespace', name: 'aglit', description: 'Chat and tasks saved on this phone', tools: [...titleTool, ...todoTools, ...(this.session?.employeeTool ? [{ type: 'function', name: 'p1_employee', description: this.session.employeeTool.description, inputSchema: toolInputSchema }] : []), ...(this.session?.taskTool ? [{ type: 'function', name: 'p1_task', description: this.session.taskTool.description, inputSchema: toolInputSchema }] : [])] }] : []), { type: 'namespace', name: 'mini_computer', description: 'This phone’s local computer', tools: [{
@@ -469,7 +471,7 @@ export class MobileCodexAdapter {
       const result = await this.harness.openThread({
         threadId: this.session?.threadId,
         start: startParams,
-        resume: { model, approvalPolicy: 'never', baseInstructions: startParams.baseInstructions, config: startParams.config },
+        resume: { model, sandbox: 'workspace-write', approvalPolicy: 'never', baseInstructions: startParams.baseInstructions, config: startParams.config },
       });
       if (generation !== connection.generation || provider !== connection.provider) throw new Error('Provider account changed');
       this.thread = { id: result.thread.id, model, assistant, tools: visible, generation: connection.generation, catalogue: startParams.dynamicTools };
