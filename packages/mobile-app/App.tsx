@@ -1298,7 +1298,15 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
       return value.devices;
     };
     return { ...localComputers.computers,
-      async listRemote() { return { employees: roster().map(device => ({ id: device.deviceId, name: device.deviceName, ...(device.employeeTeam ? { team: device.employeeTeam.name } : {}) })) }; },
+      async listRemote() {
+        const current = mobileRosterRef.current;
+        if (current.account !== remoteEmployeeAccount) throw new Error('Employee account changed');
+        // Retry must refresh the authenticated inventory, not replay its cached error.
+        const devices = current.owner === remoteEmployeeAccount && current.loaded && !current.error
+          ? current.devices : await loadRemoteDevices();
+        if (!devices || mobileRosterRef.current.account !== remoteEmployeeAccount) throw new Error('Employee list unavailable');
+        return { employees: devices.map(device => ({ id: device.deviceId, name: device.deviceName, ...(device.employeeTeam ? { team: device.employeeTeam.name } : {}) })) };
+      },
       async editRemote({ id }: { id: string }) {
         const device = roster().find(device => device.deviceId === id);
         if (!device) throw new Error('Employee unavailable');
@@ -1322,7 +1330,7 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
         localComputers.close();
       },
     };
-  }, [localComputers.computers, remoteEmployeeAccount, applyRemoteSessionForDevice]);
+  }, [localComputers.computers, remoteEmployeeAccount, applyRemoteSessionForDevice, loadRemoteDevices]);
   useEffect(() => {
     const target = pendingRemoteSettings.current;
     if (target && target.account !== remoteEmployeeAccount) { pendingRemoteSettings.current = null; return; }
@@ -3268,7 +3276,7 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
         computerRef={mountedComputer} computers={shouldShowNativeLogin ? localComputers.computers : mobileEmployeeComputers}
         onNamed={localComputers.renamed} onSignIn={!hasSession ? () => { setNativeAccountRequested(true); localComputers.close(); } : undefined}
         sourceUrl={`${((__DEV__ && process.env.EXPO_PUBLIC_NATIVE_RUNTIME_UI_URL) || REMOTE_SURFACE_HOST_URL).replace(/\/+$/, '')}/setup/local-employee?client=mobile`}
-        onClose={localComputers.close} /></BrowserAccount.Provider>
+        onClose={localComputers.close} onCancelSetup={localComputers.cancelCreation} /></BrowserAccount.Provider>
     </View>}
     {invitationVisible && pendingInvitation.teamId && <View style={{ position: 'absolute', left: 0, right: 0, top: 0, bottom: 0, zIndex: 2, backgroundColor: '#fff' }}>
       <MobileTeamInvitationPage key={pendingInvitation.teamId} teamId={pendingInvitation.teamId}

@@ -63,8 +63,8 @@ export function validateComputerUseInput(value: unknown): Record<string, string>
   if (input.action === 'pipelines-init' && (typeof input.repository_url !== 'string' || !input.repository_url || input.repository_url.length > 2048 || /[\r\n\0]/.test(input.repository_url) || typeof input.branch !== 'string' || !input.branch || input.branch.length > 256 || /[\r\n\0]/.test(input.branch)))
     throw new Error('Expected repository URL and branch');
   if(input.action==='pipelines-cli-acceptance'&&(!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(input.run_id||'')||!/^[a-f0-9]{40}$/.test(input.source||'')))throw Error('Invalid original CLI acceptance input');
-  if (input.action === 'enable' && input.requireTwoFactor !== undefined && !['true', 'false'].includes(input.requireTwoFactor))
-    throw new Error('Two-factor preference must be true or false');
+  if (input.action === 'enable' && input.requireTwoFactor !== undefined && input.requireTwoFactor !== 'true')
+    throw new Error('Security codes are required and cannot be disabled');
   if (input.action.startsWith('models-') && Object.entries(input).some(([key,value]) => typeof value !== 'string' || value.length > (key === 'connection_ids' ? 8192 : key === 'home' ? 4096 : 512) || /[\x00-\x1f\x7f]/.test(value)))
     throw new Error('Invalid model connection control input');
   if(input.action==='models-setup' && (typeof input.connection_id!=='string'||! /^(?:local|remote):[A-Za-z0-9._:-]{1,180}$/.test(input.connection_id)))throw Error('Choose a model connection');

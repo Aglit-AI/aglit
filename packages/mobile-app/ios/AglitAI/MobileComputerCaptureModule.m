@@ -444,6 +444,14 @@ RCT_EXPORT_METHOD(startViewCapture:(nonnull NSNumber *)viewTag resolver:(RCTProm
 }
 RCT_EXPORT_METHOD(snapshotDesktopView:(nonnull NSNumber *)viewTag resolver:(RCTPromiseResolveBlock)resolve
                   rejecter:(RCTPromiseRejectBlock)reject) {
+  [self snapshotViewTag:viewTag maximum:1024 resolver:resolve rejecter:reject];
+}
+RCT_EXPORT_METHOD(snapshotDesktopThumbnail:(nonnull NSNumber *)viewTag resolver:(RCTPromiseResolveBlock)resolve
+                  rejecter:(RCTPromiseRejectBlock)reject) {
+  [self snapshotViewTag:viewTag maximum:256 resolver:resolve rejecter:reject];
+}
+- (void)snapshotViewTag:(NSNumber *)viewTag maximum:(NSInteger)maximum resolver:(RCTPromiseResolveBlock)resolve
+              rejecter:(RCTPromiseRejectBlock)reject {
 #if __has_include(<react-native-webrtc/WebRTCModule.h>)
   UIView *view = [viewTag isKindOfClass:NSNumber.class] && viewTag.integerValue > 0
     ? [self.bridge.uiManager viewForReactTag:viewTag] : nil;
@@ -464,6 +472,14 @@ RCT_EXPORT_METHOD(snapshotDesktopView:(nonnull NSNumber *)viewTag resolver:(RCTP
     if (error || !image.CGImage) {
       reject(@"snapshot_failed", error.localizedDescription ?: @"Desktop pixels are unavailable.", error); return;
     }
+    if (maximum < 1024) {
+      CGFloat scale=MIN(1.0,(CGFloat)maximum/MAX(image.size.width,image.size.height));
+      CGSize size=CGSizeMake(MAX(1,round(image.size.width*scale)),MAX(1,round(image.size.height*scale)));
+      UIGraphicsImageRendererFormat *format=[UIGraphicsImageRendererFormat defaultFormat];format.scale=1;format.opaque=YES;
+      UIGraphicsImageRenderer *renderer=[[UIGraphicsImageRenderer alloc] initWithSize:size format:format];
+      image=[renderer imageWithActions:^(UIGraphicsImageRendererContext *context){[image drawInRect:(CGRect){CGPointZero,size}];}];
+    }
+    NSUInteger limit=maximum<1024?24576:450000;
     size_t width = CGImageGetWidth(image.CGImage), height = CGImageGetHeight(image.CGImage);
     if (!width || !height || MAX(width, height) > 1024) {
       reject(@"snapshot_size", @"Desktop snapshot dimensions exceed the limit.", nil); return;
@@ -471,9 +487,9 @@ RCT_EXPORT_METHOD(snapshotDesktopView:(nonnull NSNumber *)viewTag resolver:(RCTP
     NSData *jpeg = nil;
     for (NSNumber *quality in @[@0.7, @0.45, @0.25]) {
       jpeg = UIImageJPEGRepresentation(image, quality.doubleValue);
-      if (jpeg.length && jpeg.length <= 450000) break;
+      if (jpeg.length && jpeg.length <= limit) break;
     }
-    if (!jpeg.length || jpeg.length > 450000) {
+    if (!jpeg.length || jpeg.length > limit) {
       reject(@"snapshot_size", @"Desktop snapshot exceeds the byte limit.", nil); return;
     }
     resolve(@{ @"base64": [jpeg base64EncodedStringWithOptions:0], @"mimeType": @"image/jpeg",

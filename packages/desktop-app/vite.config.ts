@@ -531,6 +531,12 @@ export default defineConfig(async ({ mode, command }): Promise<UserConfig> => {
       host: desktopHost,
       port: desktopPort,
       strictPort: true,
+      // Readiness evidence only; this never authorizes a native operation or
+      // permits terminating a service discovered on this port.
+      headers: env.AGLIT_DEV_COMPUTER_USE_ROOT ? {
+        'X-Aglit-Dev-API-Origin': `http://${loopbackHost}:${serverPort}`,
+        'X-Aglit-Dev-Remote-Origin': localRemoteAccessOrigin,
+      } : undefined,
       allowedHosts: true,
       open: false, // Prevent auto-opening browser since we use Electron
       hmr: {

@@ -29,7 +29,7 @@ const help = `Aglit Computer Use
   aglit console
   aglit update [--check] [--channel latest|canary|embedded] [--json]
   aglit updates on|off|status [--json]
-  aglit enable [--two-factor on|off] | disable
+  aglit enable | disable
   aglit teams list
   aglit teams init --name "Team name" [--team TEAM_ID] [--workspace WORKSPACE_ID]
   aglit teams enroll --team TEAM_ID [--codes-file PRIVATE_JSON_FILE]
@@ -93,8 +93,8 @@ async function main() {
   if (!Object.hasOwn(options, command) || Object.keys(values).some(key => !options[command].includes(key)) || require('../src/command-groups.cjs').commandGroups(positionals).length > (command === 'models' ? 3 : ['invite', 'updates', 'browser', 'ssh'].includes(command) ? 2 : 1)) throw Error('Invalid command or options. Run aglit --help.');
   if (values['allow-ssh'] !== undefined && !['on','off'].includes(values['allow-ssh'])) throw Error('Choose --allow-ssh on or off.');
   if (command === 'ssh' && (!email || (['on','off','status','list'].includes(email) ? values.fingerprint || values.command : !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(email) || !/^[a-f0-9]{64}$/.test(values.fingerprint ?? '') || values.json))) throw Error('Use aglit ssh on|off|status|list or aglit ssh DEVICE_ID --fingerprint VERIFIED_SHA256 [--command COMMAND].');
-  if (values['two-factor'] !== undefined && !['on', 'off'].includes(values['two-factor']))
-    throw Error('Choose --two-factor on or off.');
+  if (values['two-factor'] !== undefined && values['two-factor'] !== 'on')
+    throw Error('Security codes are required and cannot be disabled.');
   if (installation.development && !['ssh','models','status','init','models-accounts','enable','disable','ui','browser','teams','team','team-enroll','invite'].includes(command)) throw Error('Source profile supports model/setup, teams, access and window commands; installed runtime management is separate');
   if (command === 'browser' && !['setup','status'].includes(email)) throw Error('Use aglit browser setup|status');
   if (command === 'updates' && !['on', 'off', 'status'].includes(email)) throw Error('Use aglit updates on|off|status');
