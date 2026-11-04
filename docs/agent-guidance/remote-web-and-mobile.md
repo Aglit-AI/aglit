@@ -173,7 +173,7 @@ shared layout and recovery controls. Navigation targets remain subject to the
 existing authenticated bootstrap and chat reads.
 
 Signed-out mobile Account navigation reveals the existing native sign-in screen
-over the retained computer surface. Native code owns OAuth, credentials and
+over the retained computer surface. Mobile provider setup also exposes the optional Account action before an AI provider is connected. Native code owns OAuth, credentials and
 encryption keys. A provider button preserves its selection and starts that provider's native
 OAuth directly; it must not open a second provider picker. Older WebView documents
 can use the app-owned `aglit-mobile://close-chat?provider=google` handoff, handled

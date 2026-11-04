@@ -107,7 +107,7 @@ export function NativeRuntimeConsolePage(){
  </main>;
  // Keep the same settings dialog available for its native stopped-VM controls.
  // The guest App remains unmounted and runtime authorization remains revoked.
- if(connectionState==='setup'&&mobileNativeRuntimeBridge()?.setup)return <CustomerMobileAgentSetup adapter={mobileNativeRuntimeBridge()!.setup!}/>;
+ if(connectionState==='setup'&&mobileNativeRuntimeBridge()?.setup)return <CustomerMobileAgentSetup adapter={mobileNativeRuntimeBridge()!.setup!} onAccount={mobileNativeRuntimeBridge()?.signIn}/>;
  if(connectionState==='setup'&&setup&&agentSettingsOpen&&agentSettingsTarget)return <QueryClientProvider client={queryClient}>
   <Suspense fallback={<div className="flex min-h-screen items-center justify-center"><div className="aglit-remote-loading-mark" aria-label="Loading Aglit" /></div>}><AgentMemoryDialog isOpen localVmSettingsOnly onClose={closeAgentSettings}
    agentId={agentSettingsTarget.agentId} agentName={agentSettingsTarget.agentName??undefined}/></Suspense>
