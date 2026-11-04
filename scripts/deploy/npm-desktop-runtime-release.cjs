@@ -176,9 +176,10 @@ function splitArchive(archive, runtime, directory) {
   packages.push(savePackage(output, 'descriptor', packageManifest(version, runtime.platform, runtime.windowsSigningPolicy ? 'Verified Aglit Desktop runtime' : 'Signed Aglit Desktop runtime', content.path, {dependencies}), content));
   return {runtime: descriptor, packages};
 }
-async function prepare(context) {
+async function prepare(context, retainedOnly = false) {
+  need(typeof retainedOnly === 'boolean', 'NPM_RUNTIME_PREPARATION_MODE');
   const base = path.join(os.homedir(), '.aglit-ai/pipelines/staging/npm-runtime-' + context.built.platform);
-  await files.privateDirectory(base, true);
+  if (retainedOnly) files.directory(base, true); else await files.privateDirectory(base, true);
   const selected = path.join(base, context.built.version + '.json'), previous = files.read(selected);
   if (previous) {
     const plan = JSON.parse(previous.bytes);
@@ -202,6 +203,7 @@ async function prepare(context) {
     }
     context.assert(); return {plan, file: selected, original: previous};
   }
+  need(!retainedOnly, 'NPM_RUNTIME_CLEANUP_RETAINED_PLAN_REQUIRED');
   need(same(await builds.assets(context.built.directory, context.built.version, 'desktop-app', context.built.platform), context.built.assets), 'NPM_RUNTIME_SELECTED_ASSETS_CHANGED');
   const directory = path.join(base, context.built.version);
   const zip = context.built.assets.find(asset => asset.name.endsWith('.zip'));
@@ -348,7 +350,11 @@ async function publishOriginal(context, channel) {
   catch (error) { need(['NPM_RUNTIME_CHANNEL_UNAVAILABLE', 'NPM_RUNTIME_QUALIFICATION_UNAVAILABLE'].includes(error.message), error.message); }
   if (existing) {
     need(existing.sourceCommit === context.built.source && existing.archiveSha256 === context.built.assets.find(asset => asset.name.endsWith('.zip'))?.sha256, 'NPM_RUNTIME_EXISTING_QUALIFICATION_DIFFERS');
-    return promote(context, channel, version);
+    const result = await promote(context, channel, version);
+    recordPublished(context, channel, result, false);
+    const closed = await finalizePublished(context, version, undefined, undefined, true);
+    if (closed) recordPublished(context, channel, result);
+    return result;
   }
   const prepared = await prepare(context), plan = prepared.plan;
   const token = await publisherToken();
@@ -373,11 +379,92 @@ async function publishOriginal(context, channel) {
   await publishPackage(qpackage, context, token, context.built.platform);
   context.assert(); files.unchanged(prepared.file, prepared.original);
   const result = await promote(context, channel, qualification.runtimeVersion);
-  const evidence = path.join(path.dirname(prepared.file), context.built.version + '-published-' + channel + '.json');
-  if (!fs.existsSync(evidence)) files.exclusive(evidence, json(result));
-  try { cleanup(plan.packages.concat(qpackage), plan.directory); }
-  catch { console.warn('NPM runtime verified; redundant staging retained because its exact cleanup scope could not be confirmed.'); }
+  recordPublished(context, channel, result);
+  await finalizePublished(context, qualification.runtimeVersion, prepared, qpackage, false);
   console.log(JSON.stringify({phase: 'npm-runtime-published', ...result})); return result;
+}
+function recordPublished(context, channel, result, write = true) {
+  need(typeof write === 'boolean', 'NPM_RUNTIME_PUBLISHED_EVIDENCE_MODE'); context.assert();
+  const evidence = path.join(os.homedir(), '.aglit-ai/pipelines/staging/npm-runtime-' + context.built.platform, context.built.version + '-published-' + channel + '.json');
+  if (!fs.existsSync(path.dirname(evidence))) return;
+  const previous = files.read(evidence);
+  if (previous) need(same(JSON.parse(previous.bytes), result), 'NPM_RUNTIME_PUBLISHED_EVIDENCE_CHANGED');
+  else if (write) files.exclusive(evidence, json(result));
+}
+function cleanupHash(file) {
+  files.canonical(file); const before = fs.lstatSync(file, {bigint:true});
+  need(before.isFile() && !before.isSymbolicLink() && before.nlink === 1n && before.size <= 70n * 1024n ** 2n &&
+    (typeof process.getuid !== 'function' || before.uid === BigInt(process.getuid())), 'NPM_RUNTIME_CLEANUP_FILE');
+  const fd = fs.openSync(file, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0)), hash256 = crypto.createHash('sha256'), hash512 = crypto.createHash('sha512');
+  try {
+    need(stamp(fs.fstatSync(fd, {bigint:true})) === stamp(before), 'NPM_RUNTIME_CLEANUP_CHANGED');
+    const buffer = Buffer.alloc(1024 ** 2); let size = 0, count;
+    while ((count = fs.readSync(fd, buffer, 0, buffer.length, null))) { size += count; need(size <= Number(before.size), 'NPM_RUNTIME_CLEANUP_CHANGED'); hash256.update(buffer.subarray(0,count)); hash512.update(buffer.subarray(0,count)); }
+    need(size === Number(before.size) && stamp(fs.fstatSync(fd, {bigint:true})) === stamp(before) && stamp(fs.lstatSync(file, {bigint:true})) === stamp(before), 'NPM_RUNTIME_CLEANUP_CHANGED');
+    return {size, sha256:hash256.digest('hex'), integrity:'sha512-' + hash512.digest('base64')};
+  } finally { fs.closeSync(fd); }
+}
+function assertNoStagingReaders(directory) {
+  if (process.platform !== 'darwin') throw Error('NPM_RUNTIME_CLEANUP_NATIVE_READERS_UNAVAILABLE');
+  const result = spawnSync('/usr/sbin/lsof', ['-nP','+D',directory,'-Fpn'], {encoding:'utf8',timeout:10000,maxBuffer:65536,stdio:['ignore','pipe','pipe']});
+  need(!result.error && [0,1].includes(result.status) && !result.signal && !result.stdout?.trim() && !result.stderr?.trim(), 'NPM_RUNTIME_CLEANUP_NATIVE_READER');
+}
+async function finalizePublished(context, version, prepared, qpackage, retained) {
+  let closed = !retained;
+  try {
+    const base = path.join(os.homedir(), '.aglit-ai/pipelines/staging/npm-runtime-' + context.built.platform), selected = path.join(base, context.built.version + '.json'), directory = path.join(base, context.built.version);
+    if (retained) {
+      // A built-source capability proves bytes, not a prior publisher's closure.
+      // Obtain only the already supported original native Pipeline capability.
+      const authority = require('./pipeline-publication-source-admission.cjs');
+      const original = authority.isAdmittedPipelinePublication(context.admission, 'desktop-app', context.built.platform, context.built.source)
+        ? context.admission : authority.admitPipelinePublication({root,packageName:'desktop-app',platform:context.built.platform,source:context.built.source});
+      need(original, 'NPM_RUNTIME_CLEANUP_PUBLISHER_CLOSURE_UNAVAILABLE');
+      authority.assertClosedPublisherAttempts(original); original.assertUnchanged?.(); context.assert(); closed = true;
+    }
+    if (!fs.existsSync(directory)) { files.canonical(directory); return closed; }
+    if (retained) {
+      need(files.read(selected), 'NPM_RUNTIME_CLEANUP_RETAINED_PLAN_REQUIRED');
+      // The private selected plan already exists. This branch may never allocate
+      // staging or invoke native inspection in prepare(). Partial copies defer.
+      prepared = await prepare(context, true);
+    }
+    need(prepared && prepared.file === selected && prepared.plan.directory === directory, 'NPM_RUNTIME_CLEANUP_RETAINED_SCOPE');
+    const plan = prepared.plan;
+    const publicQualification = await registry.manifest(version + '.qualification');
+    need(publicQualification, 'NPM_RUNTIME_CLEANUP_QUALIFICATION_UNAVAILABLE');
+    const proof = contract.qualification(publicQualification.aglitRuntimeQualification);
+    need(proof.runtimeVersion === version && proof.sourceCommit === context.built.source && same(proof.archive,plan.runtime.archive) && same(proof.inspection,plan.inspection), 'NPM_RUNTIME_CLEANUP_PUBLIC_SOURCE_DIFFERS');
+    const qdir = path.join(directory,'qualification'), expectedManifest = packageManifest(version + '.qualification', context.built.platform, 'Native-inspected Aglit Desktop npm release', 'runtime/release-inspection.json', {aglitRuntimeQualification:proof});
+    files.directory(qdir,true); files.directory(path.join(qdir,'runtime'),true);
+    if (!qpackage) qpackage = {directory:qdir,manifest:expectedManifest,payloads:[{path:'runtime/release-inspection.json',size:Buffer.byteLength(json(proof)),sha256:sha(Buffer.from(json(proof)))}],inputs:Object.fromEntries(['package.json','runtime/release-inspection.json'].map(name=>[name,stamp(fs.lstatSync(path.join(qdir,name),{bigint:true}))]))};
+    need(qpackage.directory === qdir && same(qpackage.manifest,expectedManifest), 'NPM_RUNTIME_CLEANUP_QUALIFICATION_CHANGED');
+    const packages = plan.packages.concat(qpackage);
+    files.directory(directory,true);
+    need(same(fs.readdirSync(directory).sort(),packages.map(item=>path.basename(item.directory)).sort()), 'NPM_RUNTIME_CLEANUP_UNKNOWN_OUTPUT');
+    validateCleanup(packages,directory);
+    const snapshotPaths = [directory,...packages.flatMap(item=>[item.directory,path.join(item.directory,'runtime'),...fs.readdirSync(item.directory).filter(name=>name!=='runtime').map(name=>path.join(item.directory,name)),path.join(item.directory,item.payloads[0].path)])];
+    const snapshots = snapshotPaths.map(file=>({file,stamp:stamp(fs.lstatSync(file,{bigint:true}))}));
+    for (const [index,item] of packages.entries()) {
+      unchangedPackage(item); files.directory(item.directory,true);
+      need(item.directory === path.join(directory,index < plan.runtime.chunks.length ? 'part-' + String(index).padStart(2,'0') : index === plan.runtime.chunks.length ? 'descriptor' : 'qualification'), 'NPM_RUNTIME_CLEANUP_PACKAGE_SCOPE');
+      need(cleanupHash(path.join(item.directory,'package.json')).size <= 65536 && same(JSON.parse(fs.readFileSync(path.join(item.directory,'package.json'),'utf8')),item.manifest), 'NPM_RUNTIME_CLEANUP_MANIFEST_CHANGED');
+      const publicPackage = await registry.manifest(item.manifest.version), expected = index === packages.length - 1 ? publicQualification.dist.integrity : proof.packages[index]?.integrity;
+      need(publicPackage && publicPackage.dist.integrity === expected, 'NPM_RUNTIME_CLEANUP_PUBLIC_INTEGRITY');
+      const content = cleanupHash(path.join(item.directory,item.payloads[0].path));
+      need(content.size === item.payloads[0].size && content.sha256 === item.payloads[0].sha256, 'NPM_RUNTIME_CLEANUP_PAYLOAD_CHANGED');
+      for (const name of fs.readdirSync(item.directory)) {
+        const file = path.join(item.directory,name);
+        if (name.endsWith('.tgz')) need(cleanupHash(file).integrity === expected, 'NPM_RUNTIME_CLEANUP_TARBALL_CHANGED');
+        else if (name === 'npmrc') need(fs.readFileSync(file,'utf8') === 'registry=https://registry.npmjs.org/\n', 'NPM_RUNTIME_CLEANUP_PENDING_CREDENTIAL');
+        else if (name === 'publication.json') { const intent = JSON.parse(files.read(file).bytes); need(Object.keys(intent).sort().join(',') === 'accepted,integrity,version' && typeof intent.accepted === 'boolean' && intent.version === item.manifest.version && intent.integrity === expected, 'NPM_RUNTIME_CLEANUP_INTENT_CHANGED'); }
+      }
+    }
+    context.assert(); files.unchanged(prepared.file,prepared.original);
+    if (retained || process.platform === 'darwin') assertNoStagingReaders(directory);
+    for (const entry of snapshots) need(stamp(fs.lstatSync(entry.file,{bigint:true})) === entry.stamp, 'NPM_RUNTIME_CLEANUP_CHANGED');
+    cleanup(packages,directory); return closed;
+  } catch { console.warn('NPM runtime verified; redundant staging retained because its exact cleanup scope or native closure could not be confirmed.'); return closed; }
 }
 function runPromotion(args, options, diagnosticFile) {
   const fd = fs.openSync(diagnosticFile,'wx',0o600);
@@ -411,7 +498,7 @@ async function promote(context, channel, version) {
   const result = await verify(channel); context.assert();
   return result;
 }
-function cleanup(packages, directory) {
+function validateCleanup(packages, directory) {
   // Only redundant, fully published data copies are removed. The original signed
   // native output and private plan/inspection/qualification receipts are retained.
   for (const item of packages) {
@@ -422,9 +509,12 @@ function cleanup(packages, directory) {
     const runtime = path.join(item.directory, 'runtime'); files.directory(runtime, true);
     need(same(fs.readdirSync(runtime), [path.basename(item.payloads[0].path)]), 'NPM_RUNTIME_CLEANUP_PAYLOAD');
     for (const file of [path.join(runtime, path.basename(item.payloads[0].path)), ...entries.filter(name => name !== 'runtime').map(name => path.join(item.directory, name))]) {
-      const stat = fs.lstatSync(file); need(stat.isFile() && !stat.isSymbolicLink() && stat.nlink === 1 && fs.realpathSync(file) === file, 'NPM_RUNTIME_CLEANUP_FILE');
+      const stat = fs.lstatSync(file); need(stat.isFile() && !stat.isSymbolicLink() && stat.nlink === 1 && (typeof process.getuid !== 'function' || stat.uid === process.getuid()) && fs.realpathSync(file) === file, 'NPM_RUNTIME_CLEANUP_FILE');
     }
   }
+}
+function cleanup(packages, directory) {
+  validateCleanup(packages,directory);
   for (const item of packages) {
     const runtime = path.join(item.directory, 'runtime');
     fs.unlinkSync(path.join(runtime, path.basename(item.payloads[0].path))); fs.rmdirSync(runtime);
