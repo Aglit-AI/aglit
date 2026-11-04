@@ -1,5 +1,6 @@
 'use strict';
-// New builds own immutable occurrence outputs; existing fixed slots remain readable.
+// New builds reuse four bounded payload slots and retain immutable audit capsules.
+// Legacy occurrence outputs remain explicit migration debt, never auto-adopted.
 const fs=require('node:fs'),path=require('node:path'),os=require('node:os'),crypto=require('node:crypto');
 const {spawnSync}=require('node:child_process');
 const files=require('./package-receipt-files.cjs');
@@ -34,17 +35,22 @@ function plan({sourceRoot,packageName,platform,id,outputSuffix,capsule,home=os.h
  const selected=configuration(sourceRoot,home),base=selected.selectedRoot;
  need(base!==sourceRoot&&!sourceRoot.startsWith(base+path.sep)&&!base.startsWith(sourceRoot+path.sep),'Package payloads must remain outside source');
  files.canonical(base);fs.mkdirSync(base,{recursive:true,mode:0o700});files.directory(base,true);
- const parent=path.join(base,'native-packages'),payload=path.join(parent,'github-build-'+outputSuffix);
+ const binding=device(base);need(device(capsule).volumeUuid===binding.volumeUuid,'Original package capsule and payload must share the same native volume');
+ const parent=path.join(base,'native-packages');
+ const selectedSlot=require('./package-output-slots.cjs').reserve({parent,packageName,id,capsule,sourceRoot,inventory:()=>slotInventory(parent,base,packageName),canReuse:payload=>{try{const pointer=JSON.parse(files.read(path.join(payload,'allocation-owner.json')).bytes),previous=original(pointer.capsule,pointer.allocationSha256);return previous.packageName===packageName&&previous.payloadRoot===payload&&reusable(previous);}catch{return false;}}});
+ outputSuffix=selectedSlot.outputSuffix;const payload=selectedSlot.slot.payloadRoot;
+ try{
  files.canonical(parent);files.canonical(payload);
  const workspace=path.join(capsule,'build-logs');
- const binding=device(base);need(device(capsule).volumeUuid===binding.volumeUuid,'Original package capsule and payload must share the same native volume');
  const outputs={workspace,outputDirectory:path.join(payload,'artifacts'),customerOutput:packageName==='host-app'?path.join(payload,'customer'):null,controllerOutput:packageName==='host-app'?path.join(payload,'controller'):null};
- return {kind:'aglit-normal-package-output-allocation-v1',version:1,id,sourceRoot,packageName,platform,outputSuffix,capsule,home,configuration:selected,artifactRoot:base,artifactRootIdentity:directoryIdentity(base),device:binding,parent,payloadRoot:payload,outputs};
+ return {kind:'aglit-normal-package-output-allocation-v1',version:1,slot:selectedSlot.slot,id,sourceRoot,packageName,platform,outputSuffix,capsule,home,configuration:selected,artifactRoot:base,artifactRootIdentity:directoryIdentity(base),device:binding,parent,payloadRoot:payload,outputs};
+ }catch(error){try{require('./package-output-slots.cjs').release({id,capsule,sourceRoot,parent,payloadRoot:payload,outputSuffix,packageName,slot:selectedSlot.slot});}catch{}throw error;}
 }
 function original(capsule,expectedSha256){
  files.directory(capsule,true);const raw=files.read(path.join(capsule,'allocation.json'));need(raw&&raw.sha256===expectedSha256,'Original immutable package allocation changed');
  const a=JSON.parse(raw.bytes);need(a.kind==='aglit-normal-package-output-allocation-v1'&&[1,2].includes(a.version)&&UUID.test(a.id)&&UUID.test(a.outputSuffix)&&a.capsule===capsule&&path.basename(capsule)===a.id&&['desktop-app','host-app'].includes(a.packageName)&&a.platform==='mac'&&path.basename(path.dirname(capsule))==='.package-operations-'+a.packageName,'Original package allocation contract required');
  need(a.parent===path.join(a.artifactRoot,'native-packages')&&a.payloadRoot===(a.version===1?path.join(a.parent,'github-build-'+a.outputSuffix):path.join(a.parent,a.packageName+'-'+a.platform+'-'+process.arch))&&a.outputs.workspace===(a.version===1?path.join(capsule,'build-logs'):path.join(a.artifactRoot,'workspaces',a.packageName+'-'+a.platform+'-'+process.arch))&&a.outputs.outputDirectory===path.join(a.payloadRoot,'artifacts')&&a.outputs.customerOutput===(a.packageName==='host-app'?path.join(a.payloadRoot,'customer'):null)&&a.outputs.controllerOutput===(a.packageName==='host-app'?path.join(a.payloadRoot,'controller'):null),'Original exact package output paths changed');
+ if(a.slot){const slots=require('./package-output-slots.cjs');slots.validate(a.slot);need(a.slot.id===a.id&&a.slot.capsule===a.capsule&&a.slot.sourceRoot===a.sourceRoot&&a.slot.payloadRoot===a.payloadRoot&&slots.suffix(a.packageName,a.slot.index)===a.outputSuffix,'Original fixed slot binding changed');}
  return a;
 }
 function unchanged(a){
@@ -55,21 +61,39 @@ function unchanged(a){
  // config never changes or adopts an already allocated payload path.
  need(JSON.stringify(current)===JSON.stringify(a.configuration),'Original package output root selection changed');
 }
+function slotInventory(parent,base,packageName){
+ const names=fs.readdirSync(parent),fixed=new Set(Array.from({length:4},(_,index)=>'github-build-'+require('./package-output-slots.cjs').suffix(packageName,index)));let fixedCount=0,legacyCount=0;
+ // This is bounded generation accounting, not legacy custody adoption. Neither
+ // unreadable old metadata nor a historical collector receipt blocks new slots.
+ for(const name of names){if(fixed.has(name))fixedCount++;else if(name.startsWith('github-build-'))legacyCount++;}
+ return {fixedCount,legacyCount,legacyNamesSha256:files.hash(JSON.stringify(names.filter(name=>name.startsWith('github-build-')&&!fixed.has(name)).sort()))};
+}
+function reusable(a,heldLock){
+ let lock;
+ try{
+  lock=heldLock||require('./package-output-use.cjs').lock(a.capsule);const operation=files.read(path.join(a.capsule,'operation.json'));need(operation,'Previous native output owner unavailable');const o=JSON.parse(operation.bytes);need(['built','build-attention'].includes(o.state),'Previous native output producer is active');
+  const lifecycle=require('./package-output-lifecycle.cjs'),context=lifecycle.frozenContext(a.capsule,a.sourceRoot),root=JSON.parse(files.read(path.join(context.execution,'root.json')).bytes);need(root.state==='closed'&&root.nativeRecordedProcessGroupsClosedVerified===true&&root.nativeDescendantClosureVerified===false&&lifecycle.inspectGroups(context).closed===true,'Previous native execution remains open');const uses=require('./package-output-use.cjs').inspectUses(a.capsule);need(uses.complete&&uses.active.length===0&&Array.isArray(uses.unknownReaders)&&uses.unknownReaders.length===0,'Previous native output has an input reader');
+  const references=require('./package-output-references.cjs'),components=[];
+  for(const name of fs.readdirSync(a.payloadRoot)){if(name==='allocation-owner.json')continue;need(['artifacts','customer','controller'].includes(name),'Unknown native output entry');const folder=path.join(a.payloadRoot,name);if(name==='artifacts'){for(const child of fs.readdirSync(folder)){const p=path.join(folder,child);components.push({id:files.hash('artifacts/'+child),role:'artifacts/'+child,path:p,kind:fs.lstatSync(p).isDirectory()?'directory':'file'});}}else components.push({id:files.hash(name),role:name,path:folder,kind:'directory'});}
+  for(const component of components){const snap=references.snapshot({allocation:a,component,operationRoot:path.dirname(a.capsule)});need(snap.complete&&snap.matches.length===0,'Current, rollback, pending or unknown input preserves old slot');const fresh=references.assertUnchanged(snap);need(fresh.complete&&fresh.matches.length===0,'Native slot input changed');}
+  files.unchanged(path.join(a.capsule,'operation.json'),operation);lock.assertHeld();return true;
+ }catch{return false;}finally{if(!heldLock)try{lock?.close();}catch{}}
+}
 function allocate(a){
- unchanged(a);
+ unchanged(a);if(a.slot)require('./package-output-slots.cjs').assert(a);
  // Retained fixed-slot reservations keep their existing reader guards.
  // Keep active native readers and original package input admission intact.
  const paths=[a.payloadRoot,a.outputs.workspace].filter(p=>fs.existsSync(p));
- let previousLock;
+ let previousLock,previousAllocation,previousPointer;
  try{
   if(fs.existsSync(a.payloadRoot)){
    files.directory(a.payloadRoot,true);
    const pointer=files.read(path.join(a.payloadRoot,'allocation-owner.json'));
    need(pointer,'Existing fixed package slot has no build owner');
-   const owner=JSON.parse(pointer.bytes),previous=original(owner.capsule,owner.allocationSha256);
-   need(previous.version===2&&previous.id===owner.id&&previous.payloadRoot===a.payloadRoot&&previous.packageName===a.packageName,'Fixed package slot belongs to another producer');
+   const owner=JSON.parse(pointer.bytes),previous=original(owner.capsule,owner.allocationSha256);previousAllocation=previous;previousPointer=pointer;
+   need((a.slot?previous.slot&&reusable(previous):previous.version===2)&&previous.id===owner.id&&previous.payloadRoot===a.payloadRoot&&previous.packageName===a.packageName,'Fixed package slot belongs to another producer');
    const use=require('./package-output-use.cjs');
-   previousLock=use.lock(previous.capsule);
+   previousLock=use.lock(previous.capsule);if(a.slot)need(reusable(previous,previousLock),'Previous fixed slot gained a protected input');
    need(use.inspectUses(previous.capsule).active.length===0,'Fixed package slot has an active reader');
    const operation=files.read(path.join(previous.capsule,'operation.json'));
    need(operation,'Previous fixed package build owner is unavailable');
@@ -79,14 +103,23 @@ function allocate(a){
   }
   if(paths.length){
    const ps=spawnSync('/bin/ps',['-axo','pid=,ppid=,args='],{encoding:'utf8',timeout:10000,maxBuffer:16*1024*1024});
-   const open=spawnSync('/usr/sbin/lsof',['-nP','-Fpn'],{encoding:'utf8',timeout:60000,maxBuffer:64*1024*1024});
-   need(!ps.error&&ps.status===0&&!ps.stderr&&!open.error&&open.status===0&&!open.stderr,'Native fixed-slot use is unavailable');
-   const names=open.stdout.split('\n').filter(line=>line.startsWith('n')).map(line=>line.slice(1));
+   const opens=paths.map(p=>spawnSync('/usr/sbin/lsof',['-nP','-Fpn','+D',p],{encoding:'utf8',timeout:30000,maxBuffer:16*1024*1024}));
+   need(!ps.error&&ps.status===0&&!ps.stderr&&opens.every(open=>!open.error&&(open.status===0||open.status===1&&!open.stdout)&&!open.stderr),'Native fixed-slot use is unavailable');
+   const names=opens.flatMap(open=>open.stdout.split('\n')).filter(line=>line.startsWith('n')).map(line=>line.slice(1));
    const rows=ps.stdout.split('\n').map(line=>/^\s*(\d+)\s+(\d+)\s+(.*)$/.exec(line)).filter(Boolean).map(row=>({pid:Number(row[1]),parent:Number(row[2]),args:row[3]}));
    const ancestors=new Set([process.pid]);let pid=process.ppid;
    for(let i=0;i<64&&pid>0&&!ancestors.has(pid);i++){ancestors.add(pid);pid=rows.find(row=>row.pid===pid)?.parent??0;}
    need(!paths.some(p=>rows.some(row=>!ancestors.has(row.pid)&&row.args.includes(p))||names.some(name=>name===p||name.startsWith(p+path.sep))),'Fixed package slot is in native use');
+   let replacement;
+   if(a.slot&&previousAllocation){
+    need(reusable(previousAllocation,previousLock),'Previous fixed slot input changed before replacement');files.unchanged(path.join(a.payloadRoot,'allocation-owner.json'),previousPointer);
+    const directory=path.join(previousAllocation.capsule,'slot-replacements');fs.mkdirSync(directory,{recursive:true,mode:0o700});files.directory(directory,true);
+    const before=fs.statfsSync(a.payloadRoot),intent={kind:'aglit-native-fixed-slot-replacement-v1',previousId:previousAllocation.id,replacementId:a.id,payloadRoot:a.payloadRoot,previousAllocationSha256:JSON.parse(previousPointer.bytes).allocationSha256,previousPointerSha256:previousPointer.sha256,replacedAt:Date.now(),historicalCustodyClaim:false};
+    const file=path.join(directory,a.id+'.intent.json');files.exclusive(file,JSON.stringify(intent)+'\n');replacement={directory,intent,freeBeforeBytes:before.bavail*before.bsize};
+   }
    for(const p of paths){files.directory(p,true);fs.rmSync(p,{recursive:true,force:false});}
+   if(replacement){const after=fs.statfsSync(a.parent);files.exclusive(path.join(replacement.directory,a.id+'.complete.json'),JSON.stringify({...replacement.intent,disposition:'superseded-generated-slot-replaced',observedFreeDeltaBytes:after.bavail*after.bsize-replacement.freeBeforeBytes,uniqueReclaimedBytes:null})+'\n');}
+
   }
   fs.mkdirSync(path.dirname(a.outputs.workspace),{recursive:true,mode:0o700});
   files.exclusiveDirectory(a.outputs.workspace);

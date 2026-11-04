@@ -399,7 +399,16 @@ try:
  db=sqlite3.connect('file:'+urllib.parse.quote(str(p),safe='/')+'?mode=ro',uri=True,timeout=.25)
  try:
   db.execute('PRAGMA query_only=ON');db.execute('PRAGMA busy_timeout=250');db.set_progress_handler(lambda:1 if time.monotonic()>deadline else 0,1000);db.execute('BEGIN')
-  migration=db.execute('SELECT legacy_mtime_ms,migrated_at FROM storage_migrations WHERE namespace=? LIMIT 1',('deploy',)).fetchone();assert migration is not None and all(isinstance(x,int)and x>=0 for x in migration),'Original deploy namespace migration is not committed'
+  migration=db.execute('SELECT legacy_mtime_ms,migrated_at FROM storage_migrations WHERE namespace=? LIMIT 1',('deploy',)).fetchone()
+  if migration is None:
+   # Namespaces migrate lazily. A canonical database with no deploy rows has
+   # no durable deploy selector yet; legacy/fallback selectors remain projected.
+   expected={'storage_entries':[('namespace','TEXT',1,1),('key','TEXT',1,2),('value','TEXT',0,0),('deleted','INTEGER',1,0),('updated_at','INTEGER',1,0)],'storage_migrations':[('namespace','TEXT',0,1),('legacy_mtime_ms','INTEGER',1,0),('migrated_at','INTEGER',1,0)]}
+   for table,columns in expected.items():
+    assert db.execute('SELECT type FROM sqlite_master WHERE name=?',(table,)).fetchone()==('table',),'Canonical runtime storage table required'
+    assert [(r[1],r[2],r[3],r[5])for r in db.execute('PRAGMA table_info('+table+')')]==columns,'Canonical runtime storage schema required'
+   assert db.execute('SELECT 1 FROM storage_entries WHERE namespace=? LIMIT 1',('deploy',)).fetchone()is None,'Unmigrated deploy entries remain ambiguous'
+  else:assert all(isinstance(x,int)and x>=0 for x in migration),'Original deploy namespace migration is not committed'
   length=db.execute('SELECT length(value) FROM storage_entries WHERE namespace=? AND key=? AND deleted=0 LIMIT 1',('deploy','runtime-generations')).fetchone();assert length is None or isinstance(length[0],int)and 0<=length[0]<=1048576
   row=db.execute('SELECT value FROM storage_entries WHERE namespace=? AND key=? AND deleted=0 LIMIT 1',('deploy','runtime-generations')).fetchone()if length else None
   value=None
@@ -408,7 +417,7 @@ try:
   db.execute('ROLLBACK')
  finally:db.close()
  after=p.lstat();held=os.fstat(f);assert(s.st_dev,s.st_ino,s.st_uid,s.st_mode)==(after.st_dev,after.st_ino,after.st_uid,after.st_mode)==(held.st_dev,held.st_ino,held.st_uid,held.st_mode)
- print(json.dumps({'value':value,'selectedValueSha256':hashlib.sha256(row[0].encode()).hexdigest()if row else None,'namespaceMigration':list(migration),'native':[str(s.st_dev),str(s.st_ino),str(s.st_uid),str(s.st_mode),str(s.st_birthtime)]}))
+ print(json.dumps({'value':value,'selectedValueSha256':hashlib.sha256(row[0].encode()).hexdigest()if row else None,'namespaceMigration':list(migration)if migration else None,'namespaceKnownEmpty':migration is None,'native':[str(s.st_dev),str(s.st_ino),str(s.st_uid),str(s.st_mode),str(s.st_birthtime)]}))
 finally:os.close(f)`;
  const r=spawnSync('/usr/bin/python3',['-c',script,file],{encoding:'utf8',timeout:5000,maxBuffer:2*1024**2,stdio:['ignore','pipe','pipe']});need(!r.error&&!r.signal&&r.status===0&&!r.stderr,'Exact read-only durable runtime key unavailable');const v=JSON.parse(r.stdout);controls.push({path:file,selectedNamespace:'deploy',selectedKey:'runtime-generations',...Object.fromEntries(Object.entries(v).filter(([k])=>!['value','selectedValueSha256'].includes(k))),selectedInputAuthoritySha256:runtimeInputDigest(v.value||null)});return v.value||null;
 }
@@ -1294,6 +1303,20 @@ function captureBuildEnvironment({observed,role,root,home,allocation:a,source}){
  const bins=[path.join(root,'packages/desktop-app/node_modules/.bin'),path.join(home,'.cache/node/corepack/v1/pnpm/12.6.0/dist/node-gyp-bin'),path.join(root,'node_modules/.bin'),path.dirname(observed.argv[0]),'/opt/homebrew/bin','/usr/bin','/bin','/usr/sbin','/sbin'];need(p.PATH===bins.join(':'),'Unknown BUILD executable search path');scopes.push(...bins);
  return {scopes,publicConfig};
 }
+function buildOperationCapsule(home,reference){
+ need(UUID.test(reference.id||''),'Original BUILD operation identity required');
+ const roots=[path.join(home,'.aglit-ai/pipelines/release-artifacts'),path.join(home,'.aglit-ai/release-artifacts')],capsule=path.dirname(exactPath(reference.evidence));
+ need(roots.some(root=>capsule===path.join(root,'.package-operations-desktop-app',reference.id))&&reference.evidence===path.join(capsule,'operation.json'),'Original BUILD capsule route differs');return capsule;
+}
+function assertBuildOutputSuffix(op,a,capsule,controls){
+ need(a.outputSuffix===op.outputSuffix,'Original BUILD output suffix differs');
+ if(!a.slot){need(a.outputSuffix===op.id,'Original legacy BUILD output suffix differs');return;}
+ const slots=require('./package-output-slots.cjs');slots.validate(a.slot);
+ need(equal(allocations.original(capsule,op.allocationSha256),a)&&a.id===op.id&&a.slot.id===op.id&&a.outputSuffix===slots.suffix(op.packageName,a.slot.index),'Original BUILD slot allocation differs');
+ const claim=slots.assert(a),held=readControl(path.join(a.parent,'.'+a.packageName+'-slot-'+a.slot.index,'owner.json'),controls,{canonicalJson:true});need(held.control.sha256===claim.sha256,'Original BUILD slot claim changed');
+ const pointer=readControl(path.join(a.payloadRoot,'allocation-owner.json'),controls,{canonicalJson:true});strictKeys(pointer.value,['kind','id','capsule','allocationSha256']);
+ need(pointer.value.kind==='aglit-normal-package-output-owner-v1'&&pointer.value.id===op.id&&pointer.value.capsule===capsule&&pointer.value.allocationSha256===op.allocationSha256,'Original BUILD slot payload owner differs');
+}
 function captureBuildInputs(row,home,controls,references){
  need(process.platform==='darwin'&&row&&['build-github-package.cjs','deploy.js'].includes(row.basename)&&Number.isSafeInteger(row.pid)&&row.pid>1,'Exact native Desktop BUILD reader required');
  const root=sourceRoot(row.source),owner=lifecycle.occurrence(row.pid);need(owner.uid===process.getuid()&&owner.ppid===row.ppid&&lifecycle.sameOccurrence(owner,row.nativeOccurrence),'Original BUILD occurrence changed');nativeInvocationUnchanged(row,owner);
@@ -1301,10 +1324,11 @@ function captureBuildInputs(row,home,controls,references){
  const policy=require('./package-cd-capture-reader-policy.cjs'),profile=policy.buildFiles,heldPolicy=readControl(path.join(__dirname,'package-cd-capture-reader-policy.cjs'),controls,{json:false,maximum:65536});need(heldPolicy.source==="'use strict';\n// Dependency-only current-main metadata/worker input envelope.\nmodule.exports=Object.freeze("+JSON.stringify(policy)+");\n"&&object(profile)&&Object.keys(profile).length===174,'Closed reviewed BUILD source profile required');
  const self=readControl(__filename,controls,{json:false,maximum:2*1024**2});for(const [relative,digest]of Object.entries(profile)){const digests=relative==='packages/desktop-app/scripts/deploy.js'&&equal(digest,['573a94734a115fcbbff1674173d82c2b5a782fcb43425216cd5aefa82a587a74','f84edf352fd77840675b826ec29f3432b6ccf69d602422fdccb47ea7e5b8b9e6'])?digest:[digest];need(digests.every(v=>typeof v==='string'&&SHA.test(v))&&!relative.split('/').includes('..')&&!path.isAbsolute(relative),'Closed BUILD profile route required');const c=readControl(path.join(root,relative),controls,{json:false,maximum:2*1024**2});need((digests.includes(c.control.sha256)||relative==='scripts/deploy/package-output-references.cjs'&&[self.control.sha256,'d956b28c33b60a320775f560410010e72e3c72a7afcdd408a5f6b83c4c261540','f546362dcff4b330b12097f5b917058ef134787a6b253462da2dbe79cce820bc'].includes(c.control.sha256))&&sourcePredatesOccurrence(c.control,owner),'Unreviewed or post-start BUILD source');}
  const special=observed.special,reference=special.AGLIT_PACKAGE_BUILD_RESERVATION;strictKeys(reference,['evidence','id','sha256']);need(UUID.test(reference.id)&&SHA.test(reference.sha256)&&equal(reference,special.AGLIT_PACKAGE_OUTPUT_OPERATION),'Original BUILD operation references differ');
- const capsule=path.join(home,'.aglit-ai/release-artifacts/.package-operations-desktop-app',reference.id);need(reference.evidence===path.join(capsule,'operation.json'),'Original BUILD capsule route differs');
- const operation=readControl(reference.evidence,controls),op=operation.value;need(operation.control.sha256===reference.sha256&&op.kind==='aglit-native-package-build-operation-v1'&&op.version===1&&op.outputLifecycleVersion===1&&op.id===reference.id&&op.state==='building'&&op.sourceRoot===root&&op.packageName==='desktop-app'&&op.platform==='mac'&&op.resourceJobId===null&&op.outputSuffix===op.id&&SOURCE.test(op.source)&&SHA.test(op.allocationSha256),'Original active BUILD operation differs');
- const allocation=readControl(path.join(capsule,'allocation.json'),controls),a=allocation.value;need(allocation.control.sha256===op.allocationSha256&&a.kind==='aglit-normal-package-output-allocation-v1'&&a.version===1&&a.id===op.id&&a.outputSuffix===op.id&&a.sourceRoot===root&&a.capsule===capsule&&a.home===home&&a.packageName==='desktop-app'&&a.platform==='mac'&&equal(op.plannedOutputs,a.outputs),'Original BUILD allocation differs');
- need(a.configuration.file===path.join(home,'.aglit-ai/pipeline/config.json')&&a.configuration.absent===false&&a.configuration.selectedRoot===a.artifactRoot&&a.parent===path.join(a.artifactRoot,'native-packages')&&a.payloadRoot===path.join(a.parent,'github-build-'+a.id)&&equal(a.outputs,{workspace:path.join(capsule,'build-logs'),outputDirectory:path.join(a.payloadRoot,'artifacts'),customerOutput:null,controllerOutput:null}),'Original BUILD allocation selectors differ');
+ const capsule=buildOperationCapsule(home,reference);
+ const operation=readControl(reference.evidence,controls),op=operation.value;need(operation.control.sha256===reference.sha256&&op.kind==='aglit-native-package-build-operation-v1'&&op.version===1&&op.outputLifecycleVersion===1&&op.id===reference.id&&op.state==='building'&&op.sourceRoot===root&&op.packageName==='desktop-app'&&op.platform==='mac'&&op.resourceJobId===null&&UUID.test(op.outputSuffix)&&SOURCE.test(op.source)&&SHA.test(op.allocationSha256),'Original active BUILD operation differs');
+ const allocation=readControl(path.join(capsule,'allocation.json'),controls),a=allocation.value;need(allocation.control.sha256===op.allocationSha256&&a.kind==='aglit-normal-package-output-allocation-v1'&&a.version===1&&a.id===op.id&&a.outputSuffix===op.outputSuffix&&a.sourceRoot===root&&a.capsule===capsule&&a.home===home&&a.packageName==='desktop-app'&&a.platform==='mac'&&equal(op.plannedOutputs,a.outputs),'Original BUILD allocation differs');
+ assertBuildOutputSuffix(op,a,capsule,controls);
+ need(a.configuration.file===path.join(home,'.aglit-ai/pipeline/config.json')&&a.configuration.absent===false&&a.configuration.selectedRoot===a.artifactRoot&&a.parent===path.join(a.artifactRoot,'native-packages')&&a.payloadRoot===path.join(a.parent,'github-build-'+a.outputSuffix)&&equal(a.outputs,{workspace:path.join(capsule,'build-logs'),outputDirectory:path.join(a.payloadRoot,'artifacts'),customerOutput:null,controllerOutput:null}),'Original BUILD allocation selectors differ');
  const configured=readControl(a.configuration.file,controls);need(configured.control.sha256===a.configuration.sha256&&require('./pipeline-build-workspace.cjs').artifactRoot(configured.value)===a.artifactRoot&&equal(a.device,allocations.device(a.artifactRoot))&&equal(a.artifactRootIdentity,allocations.directoryIdentity(a.artifactRoot)),'Original BUILD native device/configuration changed');
  const created=readControl(path.join(capsule,'allocated.json'),controls);need(created.value.kind==='aglit-normal-package-output-created-v1'&&created.value.id===a.id&&equal(created.value.device,a.device)&&equal(created.value.payloadIdentity,allocations.directoryIdentity(a.payloadRoot)),'Original BUILD created payload changed');
  const configPath=path.join(home,'.aglit-ai/package-cd/config.json'),config=readControl(configPath,controls),build=require('../../packages/pipeline-app/scripts/package-cd-build-current.cjs');need(projectKnownAuthority('package-cd-config',config.value,{...config.control,cdCapturedProjected:true}).complete&&config.value.stateDirectory===path.join(home,'.aglit-ai/package-cd/state'),'Original BUILD PackageCD config unavailable');
@@ -1369,9 +1393,18 @@ function captureDependencyInputControls(controls){
  });
 }
 
+// Only a closed producer's immutable allocation configuration is historical.
+// Current canonical and selected/native custom configurations remain authorities.
+function pipelineConfigurationRequests(a,closedProducer,controls){
+ const requests=[{kind:'pipeline-config',path:path.join(a.home,'.aglit-ai/pipeline/config.json'),optional:true}];
+ if(closedProducer){controls.push({path:a.configuration.file,historicalAllocationConfiguration:true,originallyAbsent:a.configuration.absent,originalSha256:a.configuration.sha256??null});}
+ else if(!a.configuration.absent)requests.push({kind:'pipeline-config-provenance',path:a.configuration.file});
+ else{const absent=readControl(a.configuration.file,controls,{optional:true});need(absent===null,'Original default config changed');controls.push({path:a.configuration.file,originalConfigurationAbsent:true});}
+ return requests;
+}
 function referenceSnapshot(request){
  const a=request.allocation||request.controllerSource||request.captureDependencies,component=request.component,operationRoot=request.operationRoot,sourceAdmission=controllerSourceContexts.get(a)||captureDependencyContexts.get(a);
- const controls=[],references=[],unknownReaders=[],queue=[],seen=new Set(),readerRoots=new Set(),inputContracts=new Map(),nativeOwners=new Map(),frozenOwners=new Map(),selectedFrozenRoots=new Set();let bytes=0;const deadline=Date.now()+30000;Object.defineProperty(controls,'budget',{value:{deadline,maximumControls:4096,maximumBytes:16*1024**2,bytes:0,captureDependency:captureDependencyContexts.has(a),byteIdentities:new Set()}});
+ const controls=[],references=[],unknownReaders=[],queue=[],seen=new Set(),readerRoots=new Set(),inputContracts=new Map(),nativeOwners=new Map(),frozenOwners=new Map(),selectedFrozenRoots=new Set();let bytes=0,closedProducer=false;const deadline=Date.now()+30000;Object.defineProperty(controls,'budget',{value:{deadline,maximumControls:4096,maximumBytes:16*1024**2,bytes:0,captureDependency:captureDependencyContexts.has(a),byteIdentities:new Set()}});
  const enqueue=(kind,p,extra={})=>queue.push({kind,path:exactPath(p),...extra});
  const cdContexts=(v,c)=>{
   // Missing captured-source dependencies defer collection explicitly; no foreign source fallback.
@@ -1392,16 +1425,15 @@ function referenceSnapshot(request){
    const reference=current.value.sourceAdmission.reference,frozen=readControl(exactPath(reference.file),controls,{maximum:65536});
    need(frozen.control.sha256===reference.sha256&&equal(frozen.value,current.value.sourceAdmission.admission),'Original operation admission record changed');
   }
-  let nativeProducerClosed=false;try{const c=lifecycle.frozenContext(a.capsule,a.sourceRoot),v=readControl(path.join(c.execution,'root.json'),controls);nativeProducerClosed=v.value.state==='closed'&&v.value.nativeRecordedProcessGroupsClosedVerified===true&&v.value.nativeDescendantClosureVerified===false&&lifecycle.inspectGroups(c).closed;controls.push({path:path.join(c.execution,'groups'),selectedNativeGroupsClosed:nativeProducerClosed});}catch(error){unknown(unknownReaders,'native-package-producer',String(error.message).slice(0,200));}if(nativeProducerClosed&&closedSupersededCaptureOperation(current.value,a.home,controls))supersededCaptureOperations.add(current.value);apply('normal-package-operation',current.value,current.control,{nativeProducerClosed});
+  let nativeProducerClosed=false;try{const c=lifecycle.frozenContext(a.capsule,a.sourceRoot),v=readControl(path.join(c.execution,'root.json'),controls);nativeProducerClosed=v.value.state==='closed'&&v.value.nativeRecordedProcessGroupsClosedVerified===true&&v.value.nativeDescendantClosureVerified===false&&lifecycle.inspectGroups(c).closed;controls.push({path:path.join(c.execution,'groups'),selectedNativeGroupsClosed:nativeProducerClosed});}catch(error){unknown(unknownReaders,'native-package-producer',String(error.message).slice(0,200));}closedProducer=nativeProducerClosed&&['built','build-attention'].includes(current.value.state);if(nativeProducerClosed&&closedSupersededCaptureOperation(current.value,a.home,controls))supersededCaptureOperations.add(current.value);apply('normal-package-operation',current.value,current.control,{nativeProducerClosed});
   }
   // Previous/built audit receipts are provenance only; current stateFile and
   // explicit registered read scopes protect actual inputs. Never self-pin history.
-  if(!sourceAdmission){
-  if(!a.configuration.absent)enqueue('pipeline-config-provenance',a.configuration.file);
-  else{const absent=readControl(a.configuration.file,controls,{optional:true});need(absent===null,'Original default config changed');controls.push({path:a.configuration.file,originalConfigurationAbsent:true});}
-  }
+  const producerConfigurations=sourceAdmission?[]:pipelineConfigurationRequests(a,closedProducer,controls);
   enqueue('package-cd-config',path.join(a.home,'.aglit-ai/package-cd/config.json'),{optional:true});
   const selected=selectedContexts(a.home,a.artifactRoot,{captureDependencies:Boolean(request.captureRequest)});const admissionReaderRoots=[...new Set([...(selected.selectedSourceScripts||[]),...selected.nativeReaderScripts].filter(r=>r.basename==='pipeline-runner.cjs').map(r=>sourceRoot(r.source)))];controls.push(...selected.controls);unknownReaders.push(...selected.unknownReaders);for(const c of selected.configs)enqueue(c.kind,c.path);
+  // Explicit native/registered selections precede optional canonical discovery.
+  for(const q of producerConfigurations)enqueue(q.kind,q.path,{optional:q.optional===true});
   // Only actual selected/native sources are reader authority; allocation.sourceRoot
   // remains immutable terminal provenance and is not a permanent live reader.
   configuredCodeRoots(selected.selectedSourceScripts||[],a.artifactRoot,selectedFrozenRoots);
