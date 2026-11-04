@@ -56,6 +56,15 @@ test('only genuine public HTTP observations permit honest unhealthy reconciliati
    const next=await f.api.beginPublication();next.close();assert.equal(JSON.parse(fs.readFileSync(path.join(f.store,'selected.json'))).status,'pending');
   }finally{f.cleanup();}
   {const healthy=fixture();try{mode='healthy';const result=await healthy.api.reconcilePendingPublication({...healthy.options,apply:true});assert.equal(result.outcome,'complete');assert.equal(result.completedSteps,4);assert.equal('failedPublicEvidence' in result,false);}finally{healthy.cleanup();}}
+  {const f=fixture();try{
+   mode='healthy';fs.unlinkSync(path.join(f.capsule,'step-04.result.json'));
+   const preview=await f.api.reconcilePendingPublication(f.options);assert.equal(preview.outcome,'partial');assert.equal(preview.completedSteps,3);assert.equal(preview.uploadedSteps,4);
+   const applied=await f.api.reconcilePendingPublication({...f.options,apply:true});assert.equal(applied.outcome,'partial');
+   const receipt=JSON.parse(fs.readFileSync(path.join(f.capsule,'reconciliation.json')));assert.equal(receipt.steps[3].resultSha256,null);assert.equal(fs.existsSync(path.join(f.capsule,'step-04.result.json')),false);
+   assert.equal(JSON.parse(fs.readFileSync(path.join(f.store,'selected.json'))).status,'reconciled-partial');
+   const next=await f.api.beginPublication();next.close();
+  }finally{f.cleanup();}}
+  {const f=fixture();try{mode='healthy';fs.unlinkSync(path.join(f.capsule,'step-03.result.json'));await assert.rejects(f.api.reconcilePendingPublication({...f.options,apply:true}));}finally{f.cleanup();}}
   for(const kind of ['fake','timeout','provider','native','wrongclosure','owner','source','secrets','race','partial','bytes','unknown-url']){
    const f=fixture();try{mode=kind==='fake'||kind==='timeout'?kind:'http';if(kind==='provider')f.providerFail();if(kind==='native')f.nativeFail();if(kind==='wrongclosure'){const old=f.options.assertNativeClosure;f.options.assertNativeClosure=()=>({...old(),sourceCommit:'c'.repeat(40)});}if(kind==='owner')f.proxy.ownerMatches=()=>false;if(kind==='source'){const file=path.join(f.capsule,'step-01.intent.json'),value=JSON.parse(fs.readFileSync(file));value.sourceCommit='c'.repeat(40);fs.writeFileSync(file,JSON.stringify(value)+'\n');}if(kind==='secrets'){const old=f.proxy.inspect;f.proxy.inspect=async w=>({...await old(w),secretBindings:[]});}if(kind==='race')f.race();if(kind==='partial')fs.unlinkSync(path.join(f.capsule,'step-04.result.json'));if(kind==='bytes')fs.appendFileSync(path.join(f.capsule,'step-04.ndjson'),'bad');if(kind==='unknown-url'){f.proxy.publicChecks=async()=>{throw Object.assign(Error('unknown'),{failedPublicEvidence:{status:500}});};}
     await assert.rejects(f.api.reconcilePendingPublication({...f.options,apply:true}),kind);if(kind!=='race')assert.equal(JSON.parse(fs.readFileSync(path.join(f.store,'selected.json'))).status,'pending');assert.equal(fs.existsSync(path.join(f.capsule,'reconciliation.json')),false);
