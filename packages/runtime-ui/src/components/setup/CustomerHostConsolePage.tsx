@@ -1,3 +1,5 @@
+import { useSessionHistoryStore } from '../../stores/sessionHistoryStore';
+import { usePageStore } from '../../stores/pageStore';
 import { CustomerMobileAgentSetup } from '../../../../host-setup-shared/src/ui/CustomerMobileAgentSetup';
 import { reportStartupTiming } from '../../utils/startupTiming';
 import { mobileNativeRuntimeBridge } from '../../api/private-native-runtime';
@@ -71,7 +73,11 @@ export function NativeRuntimeConsolePage(){
  useEffect(()=>{
   let cancelled=false,wasReady=false,timer:ReturnType<typeof setTimeout>|undefined;
   const stopObserving=subscribePrivateNativeRuntimeInvalidation(()=>{
-   if(cancelled)return;wasReady=false;setNativeAgent(null);setConnectionState('unavailable');
+   if(cancelled)return;wasReady=false;
+   queryClient.clear();
+   useSessionHistoryStore.setState({summaries:[]});
+   usePageStore.getState().setCurrentView('new-chat');
+   setNativeAgent(null);setConnectionState('unavailable');
   });
   async function poll(){
    try{const state=host?await readPrivateNativeRuntimeState():'unavailable';if(cancelled)return;

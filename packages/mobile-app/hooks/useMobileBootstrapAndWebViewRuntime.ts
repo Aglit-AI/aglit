@@ -184,14 +184,13 @@ export function useMobileBootstrapAndWebViewRuntime(props: any) {
         if (typeof closeChatModal === 'function') {
           closeChatModal();
         }
-        if (typeof setWebViewReloadKey === 'function') {
-          setWebViewReloadKey((key: number) => key + 1);
-        }
+        injectMobileWebViewBridgeRepair(chatWebViewRef, 'public-auth-inactive');
         console.info('[auth] Public auth inactive; cleared stale mobile chat surface', { reason });
       }
     },
     [
       closeChatModal,
+      chatWebViewRef,
       setAuthError,
       setChatReady,
       setHasSession,

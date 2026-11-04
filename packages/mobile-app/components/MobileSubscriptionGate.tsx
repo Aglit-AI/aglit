@@ -9,7 +9,7 @@ import type { createMobilePublicApiClient } from '../lib/publicApiClient';
 import releasePolicy from '../../host-setup-shared/src/billing/release-policy.json';
 
 type Status = PublicApiSchema.components['schemas']['SubscriptionAccessStatus'];
-type Props = { client: ReturnType<typeof createMobilePublicApiClient>; accountEmail: string | null; onSignOut: () => void; startWithPlans?: boolean; onDismissPlans?: () => void; children: React.ReactNode };
+type Props = { active?: boolean; client: ReturnType<typeof createMobilePublicApiClient>; accountEmail: string | null; onSignOut: () => void; startWithPlans?: boolean; onDismissPlans?: () => void; children: React.ReactNode };
 const PRODUCT_ID = 'ai.aglit.anywhere.monthly';
 const SubscriptionPlansContext = createContext<(() => void) | null>(null);
 export const useMobileSubscriptionPlans = () => useContext(SubscriptionPlansContext);
@@ -45,7 +45,7 @@ export function MobileSubscriptionGate(props: Props) {
     : <SubscriptionPlansContext.Provider value={null}>{props.children}</SubscriptionPlansContext.Provider>;
 }
 
-function PaidMobileSubscriptionGate({ client, accountEmail, onSignOut, startWithPlans = false, onDismissPlans, children }: Props) {
+function PaidMobileSubscriptionGate({ active = true, client, accountEmail, onSignOut, startWithPlans = false, onDismissPlans, children }: Props) {
   const mounted = useRef(true);
   const [status, setStatus] = useState<Status | null>(null);
   const [checking, setChecking] = useState(true);
@@ -59,27 +59,38 @@ function PaidMobileSubscriptionGate({ client, accountEmail, onSignOut, startWith
   const [introEligible, setIntroEligible] = useState(false);
   const [requiresSignIn, setRequiresSignIn] = useState(false);
   const inFlight = useRef<Promise<Status> | null>(null);
+  const accountScope = useRef({ email: accountEmail });
+  if (accountScope.current.email !== accountEmail) accountScope.current = { email: accountEmail };
+  const inFlightScope = useRef(accountScope.current);
   const refresh = useCallback(() => {
-    if (inFlight.current) return inFlight.current;
+    const scope = accountScope.current;
+    if (inFlight.current && inFlightScope.current === scope) return inFlight.current;
+    inFlightScope.current = scope;
     setChecking(true);
     const request = (async () => {
       try {
         const next = await withSubscriptionTimeout(15000, signal => client.invoke('/subscriptions/access', {}, { signal }));
-        if (mounted.current) { setStatus(next); setError(''); setRequiresSignIn(false); }
+        if (mounted.current && accountScope.current === scope) { setStatus(next); setError(''); setRequiresSignIn(false); }
         return next;
       } catch (failure) {
-        if (mounted.current) {
+        if (mounted.current && accountScope.current === scope) {
           const signIn = failure instanceof PublicApiClientError && failure.status === 401;
           setStatus(null); setRequiresSignIn(signIn);
           setError(signIn ? 'Your session expired. Use Switch Accounts to sign in again.' : 'Unable to check your subscription. Check your connection and try again.');
         }
         throw new Error('Unable to check account subscription');
-      } finally { if (mounted.current) setChecking(false); }
+      } finally { if (mounted.current && accountScope.current === scope) setChecking(false); }
     })();
     inFlight.current = request;
     void request.then(() => { if (inFlight.current === request) inFlight.current = null; }, () => { if (inFlight.current === request) inFlight.current = null; });
     return request;
-  }, [client]);
+  }, [client, accountEmail]);
+  useEffect(() => {
+    purchaseIntent.current++;
+    setStatus(null); setError(''); setRequiresSignIn(false);
+    dismissedRef.current = !startWithPlans;
+    setDismissed(!startWithPlans);
+  }, [accountEmail]);
   useEffect(() => {
     mounted.current = true;
     if (!accountEmail) { setChecking(false); return () => { mounted.current = false; }; }
@@ -204,7 +215,7 @@ function PaidMobileSubscriptionGate({ client, accountEmail, onSignOut, startWith
   };
   return <SubscriptionPlansContext.Provider value={openPlans}>
     {children}
-    <MobileAppModal visible={!dismissed} animationType="slide" presentationStyle="fullScreen" onRequestClose={closePlans}>
+    <MobileAppModal visible={active && !dismissed} animationType="slide" presentationStyle="fullScreen" onRequestClose={closePlans}>
       <MobileSubscriptionPage accountEmail={accountEmail} accessStatus={status}
         onClose={closePlans}
         checking={checking} busy={busy} requiresSignIn={!accountEmail || requiresSignIn} canRestore={iap.connected && Boolean(accountEmail)} error={error}

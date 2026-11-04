@@ -24,6 +24,7 @@ export type NativeRuntimeWebViewProps = {
   nativeRuntime: PrivateNativeRuntimeBridge;
   computers?: MobileComputersBridge;
   active?: boolean;
+  authorized?: boolean;
   agentSettingsRequest?: number;
   /** Native composition input. Never accept this URL from a website or route parameter. */
   sourceUrl: string;
@@ -77,7 +78,7 @@ function bootstrap(origin: string, secret: string, openComputer: boolean, connec
     var token=${JSON.stringify(secret)},documentId=Array.from(crypto.getRandomValues(new Uint8Array(16)),byte=>byte.toString(16).padStart(2,'0')).join(''),sequence=0,alive=true;
     var pending=new Map(),streams=new Map(),invalidated=new Set();
     function post(id,method,payload){if(!alive)return;window.ReactNativeWebView.postMessage(JSON.stringify({version:1,token:token,document:documentId,id:id,method:method,...(payload===undefined?{}:{payload:payload})}));}
-    addEventListener('aglitNativeRuntimeBootstrap',function(event){if(event.detail===token)post('bootstrap','hello');});
+    addEventListener('aglitNativeRuntimeBootstrap',function(event){if(event.detail===token){alive=true;post('bootstrap','hello');}});
     function closeStream(id){streams.delete(id);post(id,'close');}
     function call(method,payload){return new Promise(function(resolve,reject){
       if(!alive){reject(new Error('Native runtime disconnected'));return;}
@@ -87,7 +88,7 @@ function bootstrap(origin: string, secret: string, openComputer: boolean, connec
     function invalidate(){if(!alive)return;alive=false;
       pending.forEach(function(item){clearTimeout(item.timer);item.reject(new Error('Native runtime disconnected'));});pending.clear();
       streams.forEach(function(listener){try{listener({type:'error'});}catch(_){}});streams.clear();
-      invalidated.forEach(function(listener){try{listener();}catch(_){}});invalidated.clear();
+      invalidated.forEach(function(listener){try{listener();}catch(_){}});
     }
     Object.defineProperty(window,'__aglitNativeRuntimeReceive',{configurable:false,value:function(frame){
       if(!alive||frame.token!==token||frame.document!==documentId)return;
@@ -139,14 +140,40 @@ function bootstrap(origin: string, secret: string, openComputer: boolean, connec
 }
 
 /** The original product UI receives only the private runtime capability. The controlled browser is a different native surface. */
-export function NativeRuntimeWebView({ nativeRuntime, sourceUrl, computers, active = true, agentSettingsRequest = 0, onOpenComputer, onSignIn, onDocumentReset, onViewerDiagnostic, onFullscreenChange, onClose }: NativeRuntimeWebViewProps) {
+export function NativeRuntimeWebView({ authorized = true, nativeRuntime, sourceUrl, computers, active = true, agentSettingsRequest = 0, onOpenComputer, onSignIn, onDocumentReset, onViewerDiagnostic, onFullscreenChange, onClose }: NativeRuntimeWebViewProps) {
   const openLegalDocument = useMobileLegalDocuments();
   const origin = useMemo(() => pinnedOrigin(sourceUrl), [sourceUrl]);
-  // This is document identity, not a disposable render cache. Route changes
-  // and Fast Refresh must not generate a new key and destroy the WebView.
-  const capability = useRef<{ runtime: PrivateNativeRuntimeBridge; origin: string; secret: string } | null>(null);
-  if (!capability.current || capability.current.runtime !== nativeRuntime || capability.current.origin !== origin) {
-    capability.current = { runtime: nativeRuntime, origin, secret: Crypto.randomUUID() };
+  const authority = useRef({ runtime: nativeRuntime, authorized });
+  authority.current = { runtime: nativeRuntime, authorized };
+  // The source is a launch document. Subsequent trusted routes use History,
+  // otherwise a task notification tears down every chat stream and viewer.
+  const documentSource = useRef({ uri: sourceUrl });
+  if (new URL(documentSource.current.uri).origin !== origin) throw new Error('Native runtime origin changed');
+  const routePending = useRef(false);
+  const previousSourceUrl = useRef(sourceUrl);
+  if (previousSourceUrl.current !== sourceUrl) {
+    previousSourceUrl.current = sourceUrl;
+    routePending.current = true;
+  }
+  const routeScript = `(() => {
+    const target = new URL(${JSON.stringify(sourceUrl)});
+    if (location.origin !== target.origin || location.href === target.href) return true;
+    history.pushState(history.state, '', target.pathname + target.search + target.hash);
+    dispatchEvent(new PopStateEvent('popstate'));
+    dispatchEvent(new Event('aglit:remote-route-change'));
+    return true;
+  })();true;`;
+  const applyPendingRoute = () => {
+    if (!routePending.current || !settingsDocumentLoaded.current) return;
+    routePending.current = false;
+    ref.current?.injectJavaScript(routeScript);
+  };
+  useEffect(applyPendingRoute, [routeScript]);
+  // Keep document identity through route, account and native runtime updates.
+  // Revoke/rebind capabilities without generating a new WebView key.
+  const capability = useRef<{ origin: string; secret: string } | null>(null);
+  if (!capability.current || capability.current.origin !== origin) {
+    capability.current = { origin, secret: Crypto.randomUUID() };
   }
   const secret = capability.current.secret;
   const ref = useRef<WebView>(null);
@@ -203,7 +230,7 @@ export function NativeRuntimeWebView({ nativeRuntime, sourceUrl, computers, acti
   host.current.voiceCalls ??= new Set();
 
   const computerDocument = useMemo(() => computers ? createComputerDocumentBridge({ origin, token: secret, computers,
-    current: () => host.current.live,
+    current: () => host.current.live && authority.current.authorized && authority.current.runtime === nativeRuntime,
     send: script => ref.current?.injectJavaScript(script),
   }) : null, [computers, origin, secret]);
 
@@ -241,6 +268,7 @@ export function NativeRuntimeWebView({ nativeRuntime, sourceUrl, computers, acti
     pump();
   }
   function enqueue(id: string, event: PrivateNativeRuntimeStreamEvent) {
+    if (!authority.current.authorized || authority.current.runtime !== nativeRuntime) return;
     const state = host.current;
     if (!state.live || !state.streams.has(id)) return;
     const events: PrivateNativeRuntimeStreamEvent[] = [];
@@ -255,28 +283,46 @@ export function NativeRuntimeWebView({ nativeRuntime, sourceUrl, computers, acti
     }
     pump();
   }
-  function reset() {
+  function reset(runtime = nativeRuntime) {
     computerDocument?.reset();
     onFullscreenChange?.(false);
     const state = host.current;
     state.generation++; state.requests.clear();
-    for (const callId of state.voiceCalls) void nativeRuntime.voice?.stop(callId).catch(() => {});
+    for (const callId of state.voiceCalls) void runtime.voice?.stop(callId).catch(() => {});
     state.voiceCalls.clear();
     for (const stream of state.streams.values()) { stream.closed = true; stream.close?.(); }
     state.streams.clear(); state.queue = []; state.inFlight = null; state.backlog = 0;
     if (state.timer) clearTimeout(state.timer); state.timer = null; state.document = null;
   }
+  const runtimeLifetime = useRef<{ epoch: number; runtime: PrivateNativeRuntimeBridge | null }>({ epoch: 0, runtime: null });
   useEffect(() => {
+    const lifetime = runtimeLifetime.current;
+    const epoch = ++lifetime.epoch;
+    if (lifetime.runtime && lifetime.runtime !== nativeRuntime) {
+      inject({ type: 'invalidated' });
+      reset(lifetime.runtime);
+    }
+    lifetime.runtime = nativeRuntime;
     host.current.live = true;
     // Re-handshake a retained document after a native effect/bridge refresh.
     ref.current?.injectJavaScript(documentBootstrap);
     const unsubscribe = nativeRuntime.onInvalidated(() => {
       inject({ type: 'invalidated' }); reset(); host.current.live = false;
     });
-    return () => { unsubscribe(); reset(); host.current.live = false; };
+    return () => {
+      unsubscribe();
+      // A same-scope Fast Refresh setup runs before this microtask. Only a
+      // real unmount tears down its streams; replacement scopes revoke above.
+      queueMicrotask(() => {
+        if (lifetime.epoch !== epoch) return;
+        inject({ type: 'invalidated' }); reset(); host.current.live = false;
+      });
+    };
   }, [nativeRuntime, secret]);
 
   async function onMessage(event: Pick<WebViewMessageEvent, 'nativeEvent'>) {
+    if (!authority.current.authorized || authority.current.runtime !== nativeRuntime ||
+      runtimeLifetime.current.runtime !== nativeRuntime) return;
     if (computerDocument && await computerDocument.handle(event)) return;
     const state = host.current;
     try { if (!state.live || new URL(event.nativeEvent.url).origin !== origin || bytes(event.nativeEvent.data) > MAX_MESSAGE) return; }
@@ -356,7 +402,7 @@ export function NativeRuntimeWebView({ nativeRuntime, sourceUrl, computers, acti
     }
     const generation = state.generation, document = frame.document;
     state.requests.add(frame.id);
-    const current = () => state.live && state.generation === generation && state.document === document && state.requests.has(frame.id);
+    const current = () => authority.current.authorized && authority.current.runtime === nativeRuntime && state.live && state.generation === generation && state.document === document && state.requests.has(frame.id);
     try {
       let result: unknown;
       if (frame.method === 'voiceOffer' || frame.method === 'voiceStop') {
@@ -422,10 +468,10 @@ export function NativeRuntimeWebView({ nativeRuntime, sourceUrl, computers, acti
 
   const documentBootstrap = bootstrap(origin, secret, Boolean(onOpenComputer), Boolean(nativeRuntime.connect), Boolean(onViewerDiagnostic), Boolean(nativeRuntime.setup), Boolean(nativeRuntime.voice), Boolean(onSignIn)) +
     computerBootstrap;
-  return <WebView key={secret} ref={ref} style={styles.webview} source={{ uri: sourceUrl }}
+  return <WebView key={secret} ref={ref} style={styles.webview} source={documentSource.current}
     originWhitelist={['*']} injectedJavaScriptBeforeContentLoaded={documentBootstrap}
     injectedJavaScriptBeforeContentLoadedForMainFrameOnly injectedJavaScriptForMainFrameOnly
-    onLoadEnd={() => { diagnostic('load-end'); ref.current?.injectJavaScript(documentBootstrap); settingsDocumentLoaded.current = true; requestAgentSettings(); }}
+    onLoadEnd={() => { diagnostic('load-end'); ref.current?.injectJavaScript(documentBootstrap); settingsDocumentLoaded.current = true; requestAgentSettings(); applyPendingRoute(); }}
     onMessage={event => { void onMessage({ nativeEvent: { ...event.nativeEvent } }); }}
     // Android reports SPA route changes here too. Only a new document handshake
     // replaces the capability; navigating within chat must retain its streams.

@@ -1,3 +1,4 @@
+import { injectMobileWebViewBridgeRepair } from '../../utils/mobileWebViewBridgeRepair';
 import { useCallback, useEffect, useRef } from 'react';
 import { Alert, Platform } from 'react-native';
 
@@ -643,16 +644,16 @@ export function useAuthSession(props: any) {
           throw new Error('Session transfer returned an incomplete handoff');
         }
         await applyAuthPayload(payload);
-        // Cookie-only transfers also need to rebuild the WebView form.
+        // Publish refreshed cookies through the existing document bridge.
         setAccessTokenVersion((version: number) => version + 1);
-        setWebViewReloadKey((version: number) => version + 1);
+        injectMobileWebViewBridgeRepair(chatWebViewRef, 'session-cookie-repaired');
       } catch {
         // Transport failures are not evidence of invalid credentials.
         webSessionSyncAttemptRef.current = null;
         setAuthError('Could not reconnect. Please try again.');
         Alert.alert('Could not reconnect', 'Check your connection and try again.', [
           { text: 'Cancel', style: 'cancel' },
-          { text: 'Retry', onPress: () => setWebViewReloadKey((version: number) => version + 1) },
+          { text: 'Retry', onPress: () => { void recoverWebSessionSync(); } },
         ]);
       } finally {
         setIsRestoringSession(false);
@@ -664,6 +665,7 @@ export function useAuthSession(props: any) {
     return webSessionSyncRecoveryRef.current;
   }, [
     applyAuthPayload,
+    chatWebViewRef,
     buildAuthHeaders,
     csrfTokenRef,
     publicSessionIdRef,

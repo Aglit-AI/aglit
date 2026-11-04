@@ -82,10 +82,10 @@ export function MobileAuthenticatedWebViewPage({
   onHttpError,
 }: MobileAuthenticatedWebViewPageProps): React.JSX.Element {
   // A roster/loading transition may hide the shell without discarding its document.
-  // The enclosing account scope owns revocation and remounting on account changes.
+  // The native bridge revokes account scope without replacing the document.
   const retainedSource = useRef(source);
-  if (source && 'uri' in source && isTrustedMobileWebUrl(source.uri, TRUSTED_MOBILE_WEB_ORIGIN)) retainedSource.current = source;
-  const documentSource = source ?? retainedSource.current;
+  if (!retainedSource.current && source && 'uri' in source && isTrustedMobileWebUrl(source.uri, TRUSTED_MOBILE_WEB_ORIGIN)) retainedSource.current = source;
+  const documentSource = retainedSource.current;
   const openLegalDocument = useMobileLegalDocuments();
   const openSubscriptionPlans = useMobileSubscriptionPlans();
   const documentUrlRef = useRef<string | undefined>(
@@ -133,6 +133,7 @@ export function MobileAuthenticatedWebViewPage({
         // after renderer death. Ordinary retries keep the existing WebView.
         recoveryInputs.current.onRetry();
         if (Platform.OS === 'android') setProcessGeneration(value => value + 1);
+        else webViewRef.current?.reload();
       },
       exhausted: () => {
         setWebViewFailed(true);

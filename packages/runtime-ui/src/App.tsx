@@ -520,6 +520,8 @@ function AppShell({
     : (remoteRouteFromLocation?.page ?? currentView);
   const effectiveView = remoteScoped ? effectiveRemoteView : currentView;
   const isTasksSurface = effectiveView === 'tasks';
+  const tasksMounted = useRef(false);
+  if (isTasksSurface) tasksMounted.current = true;
   const isMockChatSurface =
     effectiveView === 'new-chat' || effectiveView === 'chat' || isTasksSurface;
   const showSharedShell = effectiveShowShell && !isMobileEmbeddedRemote && !isMockChatSurface;
@@ -2317,14 +2319,13 @@ function AppShell({
                   className="relative z-10 h-full w-full"
                   style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
                 >
-                  {isTasksSurface ? (
+                  {tasksMounted.current ? (
                     <div
-                      className={`absolute inset-0 ${
-                        remoteScoped ? '' : 'animate-page-transition'
-                      }`}
+                      aria-hidden={!isTasksSurface || undefined}
+                      className={`absolute inset-0 ${isTasksSurface ? '' : 'invisible pointer-events-none'}`}
                     >
                       <React.Suspense fallback={<div role="status" aria-label="Loading tasks" className="flex h-full items-center justify-center"><div className="aglit-remote-loading-mark" /></div>}>
-                        <TasksPage />
+                        <TasksPage active={isTasksSurface} />
                       </React.Suspense>
                     </div>
                   ) : null}
