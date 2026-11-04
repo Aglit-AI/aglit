@@ -510,7 +510,7 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
             !url.search && !url.hash) setNativeAccountRequested(true);
       } catch { /* Other app links keep their existing handlers. */ }
     };
-    void Linking.getInitialURL().then(openNativeAccount).catch(() => {});
+    void getInitialMobileLaunchURL().then(openNativeAccount).catch(() => {});
     const listener = Linking.addEventListener('url', event => openNativeAccount(event.url));
     return () => { current = false; listener.remove(); };
   }, [hasSession]);

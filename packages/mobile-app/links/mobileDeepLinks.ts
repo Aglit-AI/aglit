@@ -1,6 +1,6 @@
 import { type ChatModeParam, isValidChatModeParam, parseTeamInvitationUrl } from '@aglit-ai/types';
 
-const AGLIT_DEEP_LINK_PREFIXES = ['aglit-ai://'];
+const AGLIT_DEEP_LINK_PREFIXES = ['aglit-ai://', 'aglit-ai-dev://'];
 const PRIMARY_DEEP_LINK_SCHEME = 'aglit-ai';
 
 export const DEFAULT_VOICE_CHAT_MODE: ChatModeParam = 'voice';
@@ -21,7 +21,7 @@ const parseNativeAglitUrl = (
 ): { host: string; pathParts: string[]; queryParams: Record<string, string> } | null => {
   try {
     const parsed = new URL(url);
-    if (parsed.protocol !== `${PRIMARY_DEEP_LINK_SCHEME}:`) {
+    if (!['aglit-ai:', 'aglit-ai-dev:'].includes(parsed.protocol) || parsed.username || parsed.password || parsed.port) {
       return null;
     }
     const queryParams: Record<string, string> = {};

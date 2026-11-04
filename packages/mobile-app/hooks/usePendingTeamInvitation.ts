@@ -1,3 +1,5 @@
+import { Platform } from 'react-native';
+import { getInitialMobileLaunchURL, mobileBrowserLinkURL } from '../on-device-computer/browserLinks';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import * as Linking from 'expo-linking';
 import * as SecureStore from 'expo-secure-store';
@@ -5,6 +7,11 @@ import { parseTeamInvitationUrl } from '@aglit-ai/types';
 import { parseDeepLink } from '../links/mobileDeepLinks';
 
 const STORAGE_KEY = 'aglit.pendingTeamInvitation';
+const nativeInvitationTarget = (address: string): string | null => {
+  try { return Platform.OS !== 'ios' || ['aglit-ai:', 'aglit-ai-dev:'].includes(new URL(address).protocol) ? parseTeamInvitationUrl(address) : null; }
+  catch { return null; }
+};
+
 /** Persist routing intent across native sign-in; server auth still selects the recipient. */
 export function usePendingTeamInvitation() {
   const [teamId, setTeamId] = useState<string | null>(null);
@@ -23,17 +30,17 @@ export function usePendingTeamInvitation() {
     let cancelled = false;
     const initialRevision = revision.current;
     const subscription = Linking.addEventListener('url', event => {
-      const value = parseTeamInvitationUrl(event.url);
+      const value = nativeInvitationTarget(event.url);
       if (value) select(value);
     });
-    void Promise.all([Linking.getInitialURL().catch(() => null), SecureStore.getItemAsync(STORAGE_KEY).catch(() => null)])
+    void Promise.all([getInitialMobileLaunchURL().catch(() => null), SecureStore.getItemAsync(STORAGE_KEY).catch(() => null)])
       .then(([url, saved]) => {
         if (cancelled || revision.current !== initialRevision) return;
         const explicitTarget = url ? parseDeepLink(url) : null;
-        const value = explicitTarget?.type === 'invitation' ? explicitTarget.teamId
-          : explicitTarget ? null
-          : saved && /^[a-z0-9-]{1,80}$/.test(saved) ? saved : null;
-        if (value) select(value);
+        const value = url ? nativeInvitationTarget(url) : null;
+        const pending = value || ((explicitTarget || mobileBrowserLinkURL(url)) ? null
+          : saved && /^[a-z0-9-]{1,80}$/.test(saved) ? saved : null);
+        if (pending) select(pending);
       })
       .finally(() => { if (!cancelled) setReady(true); })
       .catch(() => {});

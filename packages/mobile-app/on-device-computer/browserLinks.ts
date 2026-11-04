@@ -8,8 +8,6 @@ export function mobileBrowserLinkURL(address: string | null): string | null {
   try {
     const url = new URL(address);
     if (!['http:', 'https:'].includes(url.protocol) || !url.hostname || url.username || url.password) return null;
-    // Preserve existing Aglit universal-link routes, including chats and invitations.
-    if (['console.aglit.ai', 'console.aglit.app'].includes(url.hostname)) return null;
     return url.href;
   } catch { return null; }
 }
