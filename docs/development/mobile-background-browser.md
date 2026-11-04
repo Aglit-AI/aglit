@@ -65,14 +65,25 @@ afterward. Fresh approvals still require the foreground.
 `WKPreferences.inactiveSchedulingPolicy` does not override application
 suspension. A continued-processing grant protects app execution, but does not
 establish reliable WebKit rendering, page timers or third-party site behavior.
-Physical background-browser acceptance remains unverified. Protected-data lock
-revokes execution in the current controller; do not claim locked-iPhone browser
-support from a continued-processing admission.
+Physical background-browser acceptance remains unverified. Loss of protected
+data revokes execution in the current controller. Screen-off and protected-data
+loss are different observations: a phone without passcode protection can remain
+data-accessible while its screen is locked. Do not claim locked-iPhone browser
+support from a continued-processing admission or a power-button receipt.
 
 Validate native grant expiry, app background, screen lock, navigation, snapshot,
 approved input, renderer loss and cancellation separately. Preserve the existing
 WebView across background/foreground and authentication/navigation transitions;
 do not reload or remount it to recover execution.
+
+The native browser's `browser_capabilities` response includes an `execution`
+snapshot. `ios_continued_grant_api` reports whether the installed native module
+has the state query and lease-bound RPC; current source JavaScript cannot add
+those native methods. `can_continue_in_background_now` reports only the live
+execution bound to that call, not a lasting grant or physical acceptance.
+Foreground start and fresh human approval remain required, and the OS can
+revoke work. A protected-data interruption now explicitly asks the user to
+unlock, return and restart; it preserves saved work and does not replay input.
 
 ## Acceptance status
 

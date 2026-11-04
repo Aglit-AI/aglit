@@ -156,7 +156,9 @@ export async function withMobileComputerExecution<T>(
           if (event?.id !== id || typeof event.reason !== 'string') return;
           stop(new MobileComputerInterruptedError(event.reason === 'notification-stop'
             ? 'Computer work was stopped from its notification. Saved files and messages are preserved.'
-            : 'The system ended background computer execution. Return to Aglit and start the task again. Saved files and messages are preserved.'));
+            : event.reason === 'protected_data_unavailable'
+              ? 'Computer work stopped because the locked phone made protected data unavailable. Unlock your phone, return to Aglit and start the task again. Saved files and messages are preserved.'
+              : 'The system ended background computer execution. Return to Aglit and start the task again. Saved files and messages are preserved.'));
         });
         const queryIOSState = async () => {
           let timer: ReturnType<typeof setTimeout> | undefined;

@@ -242,6 +242,14 @@ function ReadyComputerBrowser({ computer, active, onActivate, profile, saved }: 
       const enabled = new Set((catalog.tools ?? []).map((tool: { name: string }) => tool.name));
       return { text: JSON.stringify({ tab_id: tabId, engine: Platform.OS === 'ios' ? 'WebKit' : 'Android System WebView',
         native_tools: [...enabled], wait_for: enabled.has('wait_for'), privileged_debugger: enabled.has('evaluate'),
+        execution: {
+          foreground_start_required: true,
+          can_continue_in_background_now: canContinueMobileBrowserWork(signal),
+          ios_continued_grant_api: Platform.OS === 'ios' ? typeof NativeModules.MobileComputerExecutionModule?.getState === 'function' && typeof native?.exchangeForTabWithLease === 'function' : undefined,
+          fresh_approval_requires_foreground: true,
+          protected_data_loss_interrupts: Platform.OS === 'ios' ? true : undefined,
+          os_may_end_execution: true,
+        },
         available_debug_actions: enabled.has('evaluate') ? ['browser_evaluate', 'browser_debug_console', 'browser_debug_network', 'browser_debug_frames', 'browser_debug_scripts', 'browser_script_source'] : [],
         javascript: enabled.has('evaluate') ? 'Page expressions and Promises; effects may outlive cancellation' : 'Unavailable in this native build',
         console: 'Bounded page console/errors from first debugger call; objects summarized, earlier events unavailable',
